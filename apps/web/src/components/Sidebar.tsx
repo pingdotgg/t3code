@@ -26,8 +26,14 @@ import {
   type DragStartEvent,
   type Modifier,
 } from "@dnd-kit/core";
-import { SortableContext } from "@dnd-kit/sortable";
+import {
+  arrayMove,
+  SortableContext,
+  useSortable,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
 import { restrictToFirstScrollableAncestor, restrictToVerticalAxis } from "@dnd-kit/modifiers";
+import { CSS } from "@dnd-kit/utilities";
 import {
   canSnooze,
   effectiveSnoozed,
@@ -95,6 +101,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ComponentProps,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
@@ -146,7 +153,7 @@ import {
   useThreadActions,
 } from "../hooks/useThreadActions";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
-import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
+import { keepOrder, useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
 import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
@@ -951,6 +958,28 @@ function useSidebarLookups() {
   };
 }
 
+function SortableProjectScopeItem({
+  sortableId,
+  sortable,
+  className,
+  ...props
+}: ComponentProps<typeof ComboboxItem> & { sortableId: string; sortable: boolean }) {
+  const { listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: sortableId,
+    disabled: !sortable,
+  });
+  return (
+    <ComboboxItem
+      {...props}
+      // Base UI prevents the row's pointerdown to keep input focus, and dnd-kit ignores prevented events.
+      onPointerDownCapture={(event) => listeners?.onPointerDown?.(event)}
+      ref={setNodeRef}
+      style={{ transform: CSS.Translate.toString(transform), transition }}
+      className={cn(className, isDragging && "relative z-10")}
+    />
+  );
+}
+
 function ProjectScopeRowIcon(props: { isSelected: boolean; children: ReactNode }) {
   return (
     <span className="relative flex shrink-0">
@@ -989,6 +1018,12 @@ function checkThreadOperations(
 }
 
 const SIDEBAR_DRAG_DISTANCE = 6;
+const PROJECT_SCOPE_DND_MODIFIERS = [restrictToVerticalAxis, restrictToFirstScrollableAncestor];
+const PROJECT_SCOPE_POINTER_SENSOR_OPTIONS = {
+  distance: SIDEBAR_DRAG_DISTANCE,
+  onAttach: () => {},
+  onFinish: () => {},
+};
 
 // dnd-kit's 20% edge zone at full speed runs the list away while the pointer rests near the bottom.
 const SIDEBAR_AUTO_SCROLL: AutoScrollOptions = { threshold: { x: 0, y: 0.05 }, acceleration: 3 };
@@ -1307,11 +1342,43 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const showProjectEnvironments = projectGroupsSpanEnvironments(projectGroups);
   const rowLayout = resolveSidebarRowLayout(storedRowLayout);
   // Pinning from a row keeps rows in place while the menu is open.
-  const projectScopeItems = useOrderWhileOpen(
+  const openingOrderProjectScopeItems = useOrderWhileOpen(
     lookupProjectScopeItems,
     (item) => item.value,
     projectScopeMenuState.open,
   );
+  // A drag moves its row at once; the opening order still holds rows a pin would move.
+  const [droppedProjectScopeOrder, setDroppedProjectScopeOrder] = useState<string[] | null>(null);
+  if (!projectScopeMenuState.open && droppedProjectScopeOrder !== null) {
+    setDroppedProjectScopeOrder(null);
+  }
+  const projectScopeItems = keepOrder(
+    openingOrderProjectScopeItems,
+    droppedProjectScopeOrder,
+    (item) => item.value,
+  );
+  const sidebarProjectSortOrder = useClientSettings((s) => s.sidebarProjectSortOrder);
+  const reorderProjects = useUiStateStore((store) => store.reorderProjects);
+  const projectScopeSensors = useSensors(
+    useSensor(SidebarPointerSensor, PROJECT_SCOPE_POINTER_SENSOR_OPTIONS),
+  );
+  const handleProjectScopeDragEnd = ({ active, over }: DragEndEvent) => {
+    if (!over || active.id === over.id) return;
+    const activeProject = projectGroupByScopeKey.get(String(active.id));
+    const overProject = projectGroupByScopeKey.get(String(over.id));
+    if (!activeProject || !overProject) return;
+    const keys = projectScopeItems.map((item) => item.value);
+    setDroppedProjectScopeOrder(
+      arrayMove(keys, keys.indexOf(activeProject.projectKey), keys.indexOf(overProject.projectKey)),
+    );
+    const memberKeys = (project: SidebarProjectSnapshot) =>
+      project.memberProjects.map((member) => member.physicalProjectKey);
+    reorderProjects(
+      [...new Set(projectGroups.flatMap(memberKeys))],
+      memberKeys(activeProject),
+      memberKeys(overProject),
+    );
+  };
   const selectedProjectScopeItem =
     projectScopeKeys.length > 1
       ? null
@@ -3719,95 +3786,110 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     <ComboboxEmpty>
                       <T>No matching projects.</T>
                     </ComboboxEmpty>
-                    <ComboboxList aria-multiselectable>
-                      {(item: (typeof projectScopeItems)[number]) => {
-                        if (item.value === ADD_PROJECT_SCOPE_ITEM_VALUE) {
-                          return (
-                            <ComboboxItem key={item.value} hideIndicator value={item}>
-                              <FolderPlusIcon className="size-4 shrink-0" />
-                              <span className="min-w-0 truncate text-sm">{item.label}</span>
-                              {/* Keeps "Add project" as tall as the project rows. */}
-                              <span className="ml-auto size-7 shrink-0 sm:size-6" />
-                            </ComboboxItem>
-                          );
-                        }
-                        const project = projectGroupByScopeKey.get(item.value) ?? null;
-                        const isSelected = project
-                          ? projectScopeKeys.includes(item.value)
-                          : projectScopeKeys.length === 0;
-                        return (
-                          <ComboboxItem
-                            key={item.value}
-                            hideIndicator
-                            value={item}
-                            aria-selected={isSelected}
-                            // The icon badge marks selection; Base UI's single value would shade one row.
-                            data-selected={undefined}
-                            onContextMenu={(event) => {
-                              if (project) handleProjectSettings(event, project);
-                            }}
-                          >
-                            <ProjectScopeRowIcon isSelected={isSelected}>
-                              {project ? (
-                                <ProjectFavicon
-                                  project={project}
-                                  fallbackProjects={groupIconFallbacks(
-                                    project.memberProjects,
-                                    project,
-                                  )}
-                                  className="size-4 shrink-0"
-                                />
-                              ) : (
-                                <FolderIcon className="size-4 shrink-0" />
-                              )}
-                            </ProjectScopeRowIcon>
-                            <span className="min-w-0 truncate text-sm">{item.label}</span>
-                            {project && showProjectEnvironments ? (
-                              <ProjectEnvironmentBadge
-                                group={project}
-                                primaryEnvironmentId={primaryEnvironmentId}
-                                machineByEnvironmentId={environmentMachineById}
-                              />
-                            ) : null}
-                            {project ? (
-                              <ProjectRowActions
-                                pin={
-                                  canPinProject(project) ? (
-                                    <ProjectPinButton
-                                      name={project.displayName}
-                                      pinned={project.pinned}
-                                      shortcutLabel={shortcutLabelForCommand(
-                                        keybindings,
-                                        "thread.pin",
+                    <DndContext
+                      sensors={projectScopeSensors}
+                      modifiers={PROJECT_SCOPE_DND_MODIFIERS}
+                      onDragEnd={handleProjectScopeDragEnd}
+                    >
+                      <SortableContext
+                        items={filteredProjectScopeItems
+                          .map((item) => item.value)
+                          .filter((value) => projectGroupByScopeKey.has(value))}
+                        strategy={verticalListSortingStrategy}
+                      >
+                        <ComboboxList aria-multiselectable>
+                          {(item: (typeof projectScopeItems)[number]) => {
+                            if (item.value === ADD_PROJECT_SCOPE_ITEM_VALUE) {
+                              return (
+                                <ComboboxItem key={item.value} hideIndicator value={item}>
+                                  <FolderPlusIcon className="size-4 shrink-0" />
+                                  <span className="min-w-0 truncate text-sm">{item.label}</span>
+                                  {/* Keeps "Add project" as tall as the project rows. */}
+                                  <span className="ml-auto size-7 shrink-0 sm:size-6" />
+                                </ComboboxItem>
+                              );
+                            }
+                            const project = projectGroupByScopeKey.get(item.value) ?? null;
+                            const isSelected = project
+                              ? projectScopeKeys.includes(item.value)
+                              : projectScopeKeys.length === 0;
+                            return (
+                              <SortableProjectScopeItem
+                                key={item.value}
+                                sortableId={item.value}
+                                sortable={project !== null && sidebarProjectSortOrder === "manual"}
+                                hideIndicator
+                                value={item}
+                                aria-selected={isSelected}
+                                // The icon badge marks selection; Base UI's single value would shade one row.
+                                data-selected={undefined}
+                                onContextMenu={(event) => {
+                                  if (project) handleProjectSettings(event, project);
+                                }}
+                              >
+                                <ProjectScopeRowIcon isSelected={isSelected}>
+                                  {project ? (
+                                    <ProjectFavicon
+                                      project={project}
+                                      fallbackProjects={groupIconFallbacks(
+                                        project.memberProjects,
+                                        project,
                                       )}
-                                      onToggle={() => toggleProjectGroupPin(project)}
+                                      className="size-4 shrink-0"
                                     />
-                                  ) : null
-                                }
-                                settings={
-                                  <Button
-                                    size="icon-xs"
-                                    variant="ghost-muted"
-                                    tabIndex={-1}
-                                    aria-hidden="true"
-                                    title={gt`Project settings for ${{ project: project.displayName }}`}
-                                    onPointerDown={(event) => event.stopPropagation()}
-                                    onClick={(event) => {
-                                      void handleProjectSettings(event, project);
-                                    }}
-                                  >
-                                    <SettingsIcon className="size-3.5" />
-                                  </Button>
-                                }
-                              />
-                            ) : (
-                              // Keeps "All projects" as tall as the project rows.
-                              <span className="ml-auto size-7 shrink-0 sm:size-6" />
-                            )}
-                          </ComboboxItem>
-                        );
-                      }}
-                    </ComboboxList>
+                                  ) : (
+                                    <FolderIcon className="size-4 shrink-0" />
+                                  )}
+                                </ProjectScopeRowIcon>
+                                <span className="min-w-0 truncate text-sm">{item.label}</span>
+                                {project && showProjectEnvironments ? (
+                                  <ProjectEnvironmentBadge
+                                    group={project}
+                                    primaryEnvironmentId={primaryEnvironmentId}
+                                    machineByEnvironmentId={environmentMachineById}
+                                  />
+                                ) : null}
+                                {project ? (
+                                  <ProjectRowActions
+                                    pin={
+                                      canPinProject(project) ? (
+                                        <ProjectPinButton
+                                          name={project.displayName}
+                                          pinned={project.pinned}
+                                          shortcutLabel={shortcutLabelForCommand(
+                                            keybindings,
+                                            "thread.pin",
+                                          )}
+                                          onToggle={() => toggleProjectGroupPin(project)}
+                                        />
+                                      ) : null
+                                    }
+                                    settings={
+                                      <Button
+                                        size="icon-xs"
+                                        variant="ghost-muted"
+                                        tabIndex={-1}
+                                        aria-hidden="true"
+                                        title={gt`Project settings for ${{ project: project.displayName }}`}
+                                        onPointerDown={(event) => event.stopPropagation()}
+                                        onClick={(event) => {
+                                          void handleProjectSettings(event, project);
+                                        }}
+                                      >
+                                        <SettingsIcon className="size-3.5" />
+                                      </Button>
+                                    }
+                                  />
+                                ) : (
+                                  // Keeps "All projects" as tall as the project rows.
+                                  <span className="ml-auto size-7 shrink-0 sm:size-6" />
+                                )}
+                              </SortableProjectScopeItem>
+                            );
+                          }}
+                        </ComboboxList>
+                      </SortableContext>
+                    </DndContext>
                   </ComboboxPopup>
                 </Combobox>
               }
