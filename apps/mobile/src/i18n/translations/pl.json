@@ -15082,5 +15082,9 @@
   "5a6ecd53c23f1ef1": [["address"], " · sparowano bezpośrednio"],
   "d26940b4c84bc412": "Nie udało się sparować bezpośrednio",
   "cf60d69dc03bf548": "Podczas parowania ta trasa została zmieniona lub usunięta.",
-  "20102b1884591f73": "Brak agentów"
+  "20102b1884591f73": "Brak agentów",
+  "03e2a1a563e63bdd": ["Otwórz ", ["product"], ", aby odświeżyć"],
+  "411b7bb1f166a143": ["Jeszcze ", ["count"], " wątków · Otwórz ", ["product"]],
+  "6364778bdff4867d": "Zaloguj się, aby zobaczyć aktywność agentów",
+  "4dd477a63fc7e647": "Liczba aktywności jest niedostępna"
 }

@@ -14003,5 +14003,9 @@
   "5a6ecd53c23f1ef1": [["address"], " · emparejado directamente"],
   "d26940b4c84bc412": "No se pudo emparejar directamente",
   "cf60d69dc03bf548": "Esta ruta se modificó o se eliminó durante el emparejamiento.",
-  "20102b1884591f73": "Aún no hay agentes"
+  "20102b1884591f73": "Aún no hay agentes",
+  "03e2a1a563e63bdd": ["Abre ", ["product"], " para actualizar"],
+  "411b7bb1f166a143": [["count"], " hilos más · Abre ", ["product"]],
+  "6364778bdff4867d": "Inicia sesión para ver la actividad de los agentes",
+  "4dd477a63fc7e647": "Recuento de actividad no disponible"
 }

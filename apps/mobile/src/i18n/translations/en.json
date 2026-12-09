@@ -13780,5 +13780,9 @@
   "5a6ecd53c23f1ef1": [["address"], " · paired directly"],
   "d26940b4c84bc412": "Could not pair directly",
   "cf60d69dc03bf548": "This route changed or was removed while pairing.",
-  "20102b1884591f73": "No agents yet"
+  "20102b1884591f73": "No agents yet",
+  "03e2a1a563e63bdd": ["Open ", ["product"], " to refresh"],
+  "411b7bb1f166a143": [["count"], " more threads · Open ", ["product"]],
+  "6364778bdff4867d": "Sign in to see agent activity",
+  "4dd477a63fc7e647": "Activity count unavailable"
 }

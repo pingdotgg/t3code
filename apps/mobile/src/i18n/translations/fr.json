@@ -14044,5 +14044,9 @@
   "5a6ecd53c23f1ef1": [["address"], " · associé directement"],
   "d26940b4c84bc412": "Impossible d’associer directement",
   "cf60d69dc03bf548": "Cette route a été modifiée ou supprimée pendant l’association.",
-  "20102b1884591f73": "Pas encore d’agent"
+  "20102b1884591f73": "Pas encore d’agent",
+  "03e2a1a563e63bdd": ["Ouvrir ", ["product"], " pour actualiser"],
+  "411b7bb1f166a143": [["count"], " fils de plus · Ouvrir ", ["product"]],
+  "6364778bdff4867d": "Connectez-vous pour voir l’activité des agents",
+  "4dd477a63fc7e647": "Nombre d’activités indisponible"
 }

@@ -27,6 +27,15 @@ export function agentActivityText(
   resolve: MessageResolver = m,
 ): AgentActivityText {
   return {
+    workingFormat: resolve(msg`${{ count: "{count}" }} working`),
+    working: {
+      "0": resolve(msg`${{ count: 0 }} working`),
+      ...countTable(maxCount, (count) => resolve(msg`${{ count }} working`)),
+    },
+    moreThreads: countTable(maxCount, (count) =>
+      resolve(msg`${{ count }} more threads · Open ${{ product: "T3" }}`),
+    ),
+    openToRefresh: resolve(msg`Open ${{ product: "T3" }} to refresh`),
     outOfDate: resolve(msg("Out of date")),
     failed: resolve(msg({ context: "agent work status" })`Failed`),
     done: resolve(msg({ context: "agent work status" })`Done`),

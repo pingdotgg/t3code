@@ -13845,5 +13845,9 @@
   "5a6ecd53c23f1ef1": [["address"], " · parkopplad direkt"],
   "d26940b4c84bc412": "Det gick inte att parkoppla direkt",
   "cf60d69dc03bf548": "Den här rutten ändrades eller togs bort under parkopplingen.",
-  "20102b1884591f73": "Inga agenter än"
+  "20102b1884591f73": "Inga agenter än",
+  "03e2a1a563e63bdd": ["Öppna ", ["product"], " för att uppdatera"],
+  "411b7bb1f166a143": [["count"], " fler trådar · Öppna ", ["product"]],
+  "6364778bdff4867d": "Logga in för att se agentaktivitet",
+  "4dd477a63fc7e647": "Antalet aktiviteter är inte tillgängligt"
 }
