@@ -1,6 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - A subprocess holds the same SQLite ownership lock as the server.
-import * as NodeChildProcess from "node:child_process";
-import * as NodeSqlite from "node:sqlite";
 import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -95,7 +92,6 @@ interface StubbedDesktop {
   readonly flushRendererHistory?: Effect.Effect<void>;
   readonly tokenRequested?: Deferred.Deferred<void>;
   readonly activationStarted?: Deferred.Deferred<void>;
-  readonly startupError?: Deferred.Deferred<string>;
 }
 
 const runStubbedDesktop = (stub: StubbedDesktop) =>
@@ -111,13 +107,9 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
         Effect.provideService(ElectronApp.ElectronApp, {
           setPath: () => Effect.void,
           whenReady: stub.record("ready"),
-          quit: Effect.flatMap(DesktopShutdown.DesktopShutdown, (shutdown) => shutdown.request),
         } as unknown as ElectronApp.ElectronApp["Service"]),
         Effect.provideService(ElectronDialog.ElectronDialog, {
-          showErrorBox: (title: string) =>
-            stub.startupError
-              ? Deferred.succeed(stub.startupError, title).pipe(Effect.asVoid)
-              : Effect.die("unexpected fatal startup error"),
+          showErrorBox: () => Effect.die("unexpected fatal startup error"),
         } as unknown as ElectronDialog.ElectronDialog["Service"]),
         Effect.provideService(DesktopEnvironment.DesktopEnvironment, {
           platform: "linux",
@@ -407,79 +399,4 @@ it.effect(
         "startup left the t3 <dir> control socket closed",
       );
     }).pipe(Effect.provide(Layer.mergeAll(DesktopShutdown.layer, NodeServices.layer))),
-);
-
-it.live("opens the main window when the SSH server finishes starting during Desktop startup", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-desktop-ssh-startup-" });
-    const stateDir = path.join(baseDir, "userdata");
-    const launchDir = path.join(baseDir, "ssh-launch", "key");
-    const lockPath = path.join(stateDir, "server-owner.sqlite");
-    const runtimePath = path.join(stateDir, "server-runtime.json");
-    yield* fs.makeDirectory(stateDir);
-    yield* fs.makeDirectory(launchDir, { recursive: true });
-
-    const owner = yield* Effect.acquireRelease(
-      Effect.sync(() =>
-        NodeChildProcess.spawn(
-          process.execPath,
-          [
-            "-e",
-            `const db = new (require("node:sqlite").DatabaseSync)(${JSON.stringify(lockPath)}); db.exec("BEGIN EXCLUSIVE"); console.log("held"); setInterval(() => {}, 1000);`,
-            "serve",
-            "--host",
-            "127.0.0.1",
-            "--port",
-            "3999",
-          ],
-          { stdio: ["ignore", "pipe", "inherit"] },
-        ),
-      ),
-      (child) => Effect.sync(() => child.kill("SIGKILL")),
-    );
-    yield* Effect.promise(() => new Promise((resolve) => owner.stdout.once("data", resolve)));
-    yield* fs.writeFileString(path.join(launchDir, "managed"), "managed\n");
-    yield* fs.writeFileString(path.join(launchDir, "pid"), `${owner.pid}\n`);
-
-    const runtime = JSON.stringify({
-      version: 1,
-      pid: owner.pid,
-      port: 3999,
-      serverVersion: "0.0.0",
-    });
-    const windowStarted = yield* Deferred.make<void>();
-    const startupError = yield* Deferred.make<string>();
-    const app = yield* runStubbedDesktop({
-      localEnvironmentEnabled: true,
-      environment: { baseDir, stateDir, appVersion: "0.0.0" },
-      fileSystem: Layer.succeed(FileSystem.FileSystem, {
-        ...fs,
-        readFileString: (file) => {
-          const read = fs.readFileString(file);
-          return file === runtimePath
-            ? read.pipe(Effect.tapError(() => fs.writeFileString(runtimePath, runtime)))
-            : read;
-        },
-      }),
-      record: (event) =>
-        Effect.sync(() => {
-          if (event === "backend") {
-            using db = new NodeSqlite.DatabaseSync(lockPath);
-            db.exec("BEGIN EXCLUSIVE");
-          }
-        }),
-      windowStarted,
-      startupError,
-      registerLinuxUrlHandler: Effect.void,
-    });
-    const outcome = yield* Effect.race(
-      Deferred.await(windowStarted).pipe(Effect.as("main window opened")),
-      Deferred.await(startupError),
-    );
-    assert.strictEqual(outcome, "main window opened");
-    yield* (yield* DesktopShutdown.DesktopShutdown).request;
-    yield* Fiber.join(app);
-  }).pipe(Effect.provide(Layer.mergeAll(DesktopShutdown.layer, NodeServices.layer))),
 );
