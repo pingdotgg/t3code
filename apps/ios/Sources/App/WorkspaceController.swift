@@ -741,7 +741,13 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         let machines = hosts.map { host in
             TokenUsageViewController.Machine(environment: host.environment,
                 name: MachineInbox.name(host.environment, among: environments), rpc: host.rpc,
-                labels: Dictionary((host.catalog?.providers ?? []).map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first }))
+                labels: Dictionary((host.catalog?.providers ?? []).map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first }),
+                currentLimits: { [weak host] in
+                    guard let host, host.catalogReady, let sessions = host.sessions,
+                          sessions.machine(host.environment.id) === host, sessions.widgets?.enabled.contains(.usage) == true,
+                          host.environment.permissions.isSuperset(of: ["orchestration:read", "diagnostics:read"]) else { return [] }
+                    return host.configuration?.usage ?? []
+                })
         }
         if let lastUsage, lastUsage.viewControllers.count == 1,
            let usage = lastUsage.topViewController as? TokenUsageViewController, usage.matches(machines) {
