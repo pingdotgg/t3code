@@ -17084,6 +17084,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         OrchestrationV2Subagent["completionDelivery"]
       >;
       readonly now: DateTime.Utc;
+      readonly leadingEvents?: ReadonlyArray<Omit<OrchestrationV2DomainEvent, "id">>;
     }) {
       const { projection, parentRun, cohort, now } = input;
       const threadId = projection.thread.id;
@@ -17158,6 +17159,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ];
       });
       yield* writeSystemEvents([
+        ...(input.leadingEvents ?? []),
         ...taskEvents,
         {
           type: "run.updated",
@@ -17282,10 +17284,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         if (parentRun === undefined || cohort === undefined || cohort.disposition !== "open") {
           continue;
         }
+        const ofParent = unread.filter(({ ownership }) => ownership.parentRunId === parentRunId);
         // An unaccepted wake is still the cohort's delivery and is offered again as it is.
-        const accepted = unread.filter(
-          ({ message, ownership }) =>
-            ownership.parentRunId === parentRunId && cohort.delivery?.messageId !== message.id,
+        if (ofParent.some(({ message }) => cohort.delivery?.messageId === message.id)) {
+          yield* offerDelegatedCompletionDelivery(threadId, parentRunId);
+        }
+        const accepted = ofParent.filter(
+          ({ message }) => cohort.delivery?.messageId !== message.id,
         );
         if (accepted.length === 0) continue;
         const taskIds = new Set(accepted.flatMap(({ ownership }) => ownership.taskIds));
@@ -17302,24 +17307,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
         const now = yield* DateTime.now;
         // Interrupted marks a dropped wake as handed to a new one, so it is reopened only once.
-        yield* writeSystemEvents(
-          accepted.map(({ item }) => ({
-            type: "turn-item.updated" as const,
-            threadId,
-            runId,
-            ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
-            providerInstanceId: parentRun.providerInstanceId,
-            occurredAt: now,
-            payload: { ...item, status: "interrupted" as const, completedAt: now, updatedAt: now },
-          })),
-        );
-        if (nextTaskStates.size === 0) continue;
+        // It commits with the tasks' reset, so neither can land without the other.
+        const markers = accepted.map(({ item }) => ({
+          type: "turn-item.updated" as const,
+          threadId,
+          runId,
+          ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+          providerInstanceId: parentRun.providerInstanceId,
+          occurredAt: now,
+          payload: { ...item, status: "interrupted" as const, completedAt: now, updatedAt: now },
+        }));
+        if (nextTaskStates.size === 0) {
+          yield* writeSystemEvents(markers);
+          continue;
+        }
         yield* settleDelegatedCompletionTasks({
           projection,
           parentRun,
           cohort,
           nextTaskStates,
           now,
+          leadingEvents: markers,
         });
       }
     },
@@ -17366,13 +17374,42 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   ) {
     const projection = yield* readNotificationAcceptance(command.threadId, command.messageId);
     const now = yield* DateTime.now;
-    const parentRunId = yield* acceptDelegatedCompletionDelivery({
-      command,
-      events,
-      projection,
-      messageId: command.messageId,
-      now,
-    });
+    // A wake whose run ended before this acceptance landed, still unread, stays undelivered
+    // so it is offered again; that run's end already passed the reopen of accepted wakes.
+    const hostRunId = projection.messages[0]?.runId ?? null;
+    const readHost = <A, E>(effect: Effect.Effect<A, E>) =>
+      effect.pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+        ),
+      );
+    const hostEnded =
+      hostRunId !== null &&
+      (yield* readHost(
+        projectionStore.getThreadRecords(command.threadId, ["runs"], { runIds: [hostRunId] }),
+      )).runs.some(
+        (run) => run.id === hostRunId && delegatedTaskTerminalStatus(run.status) !== null,
+      );
+    const unreadAfterEnd =
+      hostEnded &&
+      (yield* readHost(
+        projectionStore.getThreadRecords(command.threadId, ["turnItems"], {
+          turnItemRunIds: [hostRunId],
+          turnItemTypes: ["notification"],
+          turnItemStatuses: ["pending", "cancelled"],
+        }),
+      )).turnItems.some(
+        (item) => item.id === idAllocator.derive.userTurnItem({ messageId: command.messageId }),
+      );
+    const parentRunId = unreadAfterEnd
+      ? undefined
+      : yield* acceptDelegatedCompletionDelivery({
+          command,
+          events,
+          projection,
+          messageId: command.messageId,
+          now,
+        });
     if (parentRunId === undefined) {
       yield* emit(
         events,
