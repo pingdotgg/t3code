@@ -373,6 +373,8 @@ interface ThreadState {
   directory: string;
   /** False when a reconnect may have missed a session.moved; the next turn re-reads it once. */
   directoryFresh: boolean;
+  /** Advanced by every observed move, so a late session lookup cannot overwrite a newer one. */
+  directoryRevision: number;
   agent: string;
   title: string | undefined;
   rules: ReadonlyArray<Rule> | undefined;
@@ -988,6 +990,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       starts: 0,
       directory,
       directoryFresh: true,
+      directoryRevision: 0,
       agent: "build",
       title: undefined,
       rules: undefined,
@@ -3539,7 +3542,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       // so the next turn registers T3's servers in the new directory instead of the old one.
       if (event.type === "session.moved") {
         const moved = threads.get(event.data.sessionID);
-        if (moved !== undefined) moved.directory = event.data.location.directory;
+        if (moved !== undefined) {
+          moved.directory = event.data.location.directory;
+          moved.directoryFresh = true;
+          moved.directoryRevision += 1;
+        }
         return;
       }
       const holder = sessionId === undefined ? undefined : holderOf(sessionId);
@@ -4701,6 +4708,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       // The stream may have missed a session.moved while it was down, so a reconnect
       // re-reads the native location once instead of trusting the last observed directory.
       if (!state.directoryFresh) {
+        const revision = state.directoryRevision;
         const native = yield* client.session.get({ sessionID: Session.ID.make(sessionId) }).pipe(
           Effect.timeout(REQUEST_REPLY_TIMEOUT),
           Effect.catchCause((cause) =>
@@ -4711,7 +4719,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           ),
         );
         if (native !== undefined) {
-          state.directory = native.location.directory;
+          // A move observed while the read was pending is newer than its answer.
+          if (state.directoryRevision === revision) {
+            state.directory = native.location.directory;
+          }
           state.directoryFresh = true;
         }
       }
