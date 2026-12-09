@@ -119,7 +119,7 @@ final class T3NativeImageViewer: NSObject {
       }
       urls[index] = url
       load(index, retry: false)
-    } else if let url, url != urls[index], loads[index] != nil {
+    } else if let url, url != urls[index], !decoded.contains(index) && !failedLoads.contains(index) {
       pendingUrls[index] = url
     } else if let url, url != urls[index], failedLoads.contains(index) {
       urls[index] = url
@@ -158,7 +158,6 @@ final class T3NativeImageViewer: NSObject {
       do {
         let file = try await Self.prepareFile(url: url, title: title)
         guard !finished, !Task.isCancelled else { Self.remove(file); return }
-        pendingUrls[index] = nil
         if let previous = files[index] { Self.remove(previous) }
         files[index] = file
         decoded.remove(index)
@@ -213,6 +212,7 @@ final class T3NativeImageViewer: NSObject {
       }
       settled = true
       if let image {
+        pendingUrls[index] = nil
         decoded.insert(index)
         controller?.setImage(image, at: index, full: true)
       } else {
@@ -222,6 +222,8 @@ final class T3NativeImageViewer: NSObject {
         // A thumbnail cannot establish that the downloaded original is an image.
         Self.remove(file)
         files[index] = nil
+        if let next = pendingUrls.removeValue(forKey: index) { urls[index] = next }
+        failedLoads.insert(index)
         controller?.setFailed(at: index, retryable: true)
       }
     }
@@ -265,9 +267,8 @@ final class T3NativeImageViewer: NSObject {
   nonisolated private static func containsSVG(_ file: URL) -> Bool {
     guard let handle = try? FileHandle(forReadingFrom: file) else { return false }
     defer { try? handle.close() }
-    guard let prefix = try? handle.read(upToCount: 256),
-      let text = String(data: prefix, encoding: .utf8) else { return false }
-    return text.contains("<svg")
+    guard let prefix = try? handle.read(upToCount: 256) else { return false }
+    return prefix.range(of: Data("<svg".utf8)) != nil
   }
 
   /// Copies the original into its own directory, named for sharing and with the extension its bytes call for.

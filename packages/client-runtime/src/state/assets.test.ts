@@ -27,6 +27,7 @@ import { resolveMediaSource } from "../mediaSource.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import {
   ASSET_URL_MAX_IN_FLIGHT,
+  assetUrlStateFromResult,
   createAssetEnvironmentAtoms,
   makeRevisionedAssetUrlFamily,
 } from "./assets.ts";
@@ -201,7 +202,11 @@ describe("desktop-local media fallback", () => {
                 calls.push(environmentId);
                 return environmentId === remote
                   ? Effect.fail(new AssetWorkspaceAssetNotFoundError({ resource }))
-                  : Effect.succeed({ relativeUrl: "/api/assets/t/local.png", expiresAt });
+                  : Effect.succeed({
+                      relativeUrl: "/api/assets/t/local.png",
+                      expiresAt,
+                      fileRevision: "local-file",
+                    });
               }),
           },
         } as unknown as RpcSession.RpcSession;
@@ -266,7 +271,16 @@ describe("desktop-local media fallback", () => {
         Effect.map((result) => ({
           loaded: result._tag === "Success",
           calls: [...calls],
-          ...(result._tag === "Success" ? { expiresAt: result.success.expiresAt } : {}),
+          ...(result._tag === "Success"
+            ? {
+                asset: result.success,
+                expiresAt: result.success.expiresAt,
+                state: assetUrlStateFromResult(
+                  AsyncResult.success(result.success),
+                  "https://media-remote.test",
+                ),
+              }
+            : {}),
         })),
       );
     };
@@ -283,12 +297,58 @@ describe("desktop-local media fallback", () => {
       recordServerClock(local, { serverTimeMs: -3_600_000, requestedAtMs: 0, receivedAtMs: 0 });
       try {
         const fallback = yield* load("/tmp/repo/docs/report.png");
-        expect(fallback).toEqual({
+        expect(fallback).toMatchObject({
           loaded: true,
           calls: [remote, local],
           expiresAt: clientNow + 10_800_000,
+          state: {
+            _tag: "Success",
+            url: "https://media-local.test/api/assets/t/local.png",
+            expiresAt: clientNow + 10_800_000,
+          },
         });
-        expect((fallback.expiresAt ?? 0) - toServerClock(remote, clientNow)).toBe(3_600_000);
+        expect((fallback.asset?.expiresAt ?? 0) - toServerClock(remote, clientNow)).toBe(3_600_000);
+        recordServerClock(remote, { serverTimeMs: 0, requestedAtMs: 0, receivedAtMs: 0 });
+        expect((fallback.asset?.expiresAt ?? 0) - toServerClock(remote, clientNow)).toBe(3_600_000);
+        expect(fallback.state?._tag === "Success" ? fallback.state.expiresAt : null).toBe(
+          clientNow + 3_600_000,
+        );
+        if (!fallback.asset) throw new Error("Missing fallback asset");
+        const retentionRegistry = AtomRegistry.make();
+        try {
+          const query = Atom.make(AsyncResult.success(fallback.asset));
+          const family = makeRevisionedAssetUrlFamily(
+            () => query,
+            () => clientNow + 65 * 60_000,
+          );
+          const node = family({
+            environmentId: remote,
+            input: { resource: revisionedResource },
+            revision: "corrected-clock",
+          });
+          const release = retentionRegistry.mount(node);
+          retentionRegistry.get(node);
+          retentionRegistry.set(
+            query,
+            AsyncResult.success({
+              ...fallback.asset,
+              relativeUrl: "https://media-local.test/fresh.png",
+              expiresAt: clientNow + 125 * 60_000,
+            }),
+          );
+          const retained = retentionRegistry.get(node);
+          expect(retained._tag === "Success" ? retained.value.relativeUrl : null).toBe(
+            "https://media-local.test/fresh.png",
+          );
+          release();
+        } finally {
+          retentionRegistry.dispose();
+        }
+        recordServerClock(local, { serverTimeMs: 0, requestedAtMs: 0, receivedAtMs: 0 });
+        expect(fallback.asset?.expiresAt).toBe(clientNow);
+        expect(fallback.state?._tag === "Success" ? fallback.state.expiresAt : null).toBe(
+          clientNow,
+        );
       } finally {
         for (const environmentId of [remote, local])
           recordServerClock(environmentId, {

@@ -327,6 +327,7 @@ export const markdownForNativeRendering = (markdown: string): string =>
 function linkUrls(markdown: string): ReadonlySet<string> {
   const prepared = markdownWithMultilineFileLinks(markdown);
   const urls = new Set<string>();
+  for (const video of nativeMarkdownDocument(markdown).videoByAlias.values()) urls.add(video.url);
   if (prepared.includes("]("))
     for (const href of extractMarkdownLinkHrefs(prepared)) urls.add(href);
   if (prepared.includes("`")) {
@@ -795,7 +796,7 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
   const hiddenImageUrls = new Map(
     [...definitions]
       .filter(([label, url]) => nativeDefinitions.get(label) !== url)
-      .map(([, url]) => [url, url.replaceAll("\\", "\\\\")]),
+      .map(([, url]) => [url, isWindowsAbsolutePath(url) ? url : url.replaceAll("\\", "\\\\")]),
   );
   for (const [index, partIndex] of retainedTables.entries()) {
     const part = parts[partIndex];

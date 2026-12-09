@@ -121,7 +121,9 @@ export function assetUrlStateFromResult(
   return {
     _tag: "Success",
     url,
-    expiresAt: result.value.expiresAt,
+    get expiresAt() {
+      return result.value.expiresAt;
+    },
     ...(result.value.sourcePath !== undefined ? { sourcePath: result.value.sourcePath } : {}),
     ...(result.value.imageDimensions !== undefined
       ? { imageDimensions: result.value.imageDimensions }
@@ -293,11 +295,14 @@ export function createAssetEnvironmentAtoms<R, E>(
     return {
       ...asset,
       relativeUrl: new URL(asset.relativeUrl, local.httpBaseUrl).href,
-      // Consumers compare expiry against the requesting environment's clock.
-      expiresAt:
-        asset.expiresAt +
-        toServerClock(supervisor.target.environmentId, 0) -
-        toServerClock(local.environmentId, 0),
+      // Clock probes can correct either offset while this URL remains cached.
+      get expiresAt() {
+        return (
+          asset.expiresAt +
+          toServerClock(supervisor.target.environmentId, 0) -
+          toServerClock(local.environmentId, 0)
+        );
+      },
     };
   });
   const createUrl = createEnvironmentQueryAtomFamily(runtime, {

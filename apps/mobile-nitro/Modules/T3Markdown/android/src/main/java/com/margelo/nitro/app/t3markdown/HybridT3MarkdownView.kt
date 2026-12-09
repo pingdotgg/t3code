@@ -989,13 +989,17 @@ private constructor(
         else -> HTML_RAW_OPEN_RE.find(line)?.let { "</${it.groupValues[1].lowercase(Locale.ROOT)}>" }
       }
       var end = start
+      fun insideItem(index: Int) = contentIndent == 0 || lines[index].isBlank() || indentation(lines[index]) >= contentIndent
       if (closer != null) {
         // These end on the line that closes them, blank lines or not.
-        while (end < lines.size && !lines[end].lowercase(Locale.ROOT).contains(closer)) end++
-        return (end + 1).coerceAtMost(lines.size)
+        while (end < lines.size && insideItem(end)) {
+          if (lines[end].lowercase(Locale.ROOT).contains(closer)) return end + 1
+          end++
+        }
+        return end
       }
       if (!HTML_BLOCK_RE.containsMatchIn(line) && !HTML_TAG_LINE_RE.matches(line)) return start
-      while (end < lines.size && lines[end].isNotBlank()) end++
+      while (end < lines.size && lines[end].isNotBlank() && insideItem(end)) end++
       return end
     }
 
@@ -1541,7 +1545,14 @@ private constructor(
         return at + 1
       }
       val lastStart = lineStart(end - 1)
-      if (isTableRow(markdown, lastStart, end)) {
+      var previousEnd = lastStart - 1
+      if (previousEnd > 0 && markdown[previousEnd] == '\n' && markdown[previousEnd - 1] == '\r') previousEnd--
+      val previousStart = lineStart(previousEnd - 1)
+      val delimiter = previousEnd > 0 && startsTable(listOf(
+        markdown.substring(previousStart, previousEnd).replaceFirst(TASK_QUOTE_PREFIX_RE, ""),
+        markdown.substring(lastStart, end).replaceFirst(TASK_QUOTE_PREFIX_RE, ""),
+      ), 0)
+      if (isTableRow(markdown, lastStart, end) && !delimiter) {
         var rowEnd = end
         while (rowEnd > lastStart && markdown[rowEnd - 1].isWhitespace()) rowEnd--
         if (rowEnd - lastStart < 2 || markdown[rowEnd - 1] != '|') end = lastStart

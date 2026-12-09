@@ -6,6 +6,7 @@ import {
   joinLinksJson,
   nativeMarkdownDocument,
   markdownLinksJson,
+  markdownLinkUrls,
   markdownParts,
   markdownWithMultilineFileLinks,
   markdownForNativeRendering,
@@ -639,6 +640,22 @@ describe("markdownParts", () => {
   });
 
   it("retains table image references across outside-image splits", () => {
+    for (const destination of [
+      String.raw`C:\work\.clips\demo.mp4`,
+      String.raw`https://example.com/demo.mp4?q=a\\!b`,
+    ]) {
+      const list = "- Results\n  | Clip |\n  | --- |\n  | ![Demo][p] |";
+      const definition = `<details>\n[p]: ${destination}\n</details>`;
+      const unsplit = nativeMarkdownDocument(`${list}\n\n${definition}`);
+      const table = markdownParts(`${list}\n\n![Outside](./outside.png)\n\n${definition}`)[0];
+      if (table?.kind !== "markdown") throw new Error("Missing retained table");
+      const split = nativeMarkdownDocument(table.text);
+      const url = [...unsplit.videoByAlias.values()][0]?.url;
+      expect(url).toBeDefined();
+      expect([...split.videoByAlias.values()][0]?.url).toBe(url);
+      expect(markdownLinkUrls(`${list}\n\n${definition}`)).toContain(url);
+    }
+
     for (const [reference, alt] of [
       ["![Plot][p]", "Plot"],
       ["![p][]", "p"],

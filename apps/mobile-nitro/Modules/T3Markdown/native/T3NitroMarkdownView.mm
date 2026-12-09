@@ -992,7 +992,10 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
   NSString *markdown = container.cachedMarkdown;
   if (_linkDestinations.count == 0 ||
       (![markdown containsString:@"t3-video:"] && ![markdown containsString:@"t3-file:"])) return;
-  MarkdownASTNode *parsed = [_parser parseMarkdown:markdown flags:_flags isGFM:YES];
+  ENRMMd4cFlags *copyFlags = [_flags copy];
+  // The serializer already escaped literal path backslashes for CommonMark.
+  copyFlags.preserveWindowsPaths = NO;
+  MarkdownASTNode *parsed = [_parser parseMarkdown:markdown flags:copyFlags isGFM:YES];
   BOOL changed = NO;
   MarkdownASTNode *copy = T3CopyWithDestinations(parsed, _linkDestinations, &changed);
   if (changed) {
