@@ -1,3 +1,6 @@
+"%@ (shared)" = "%@ (geteilt)";
+"%@ cores" = "%@ Kerne";
+"%@ left for T3 Code data and worktrees." = "Für T3 Code-Daten und Worktrees sind noch %@ frei.";
 "%@\n\nRun %@ in a terminal on %@." = "%1$@\n\nFühre %2$@ in einem Terminal auf %3$@ aus.";
 "%@ (guest)" = "%@ (Gast)";
 "%@ (suggested)" = "%@ (empfohlen)";
@@ -35,9 +38,14 @@
 "%lld steps" = "Schritte (%lld)";
 "%lld/%lld completed" = "%lld/%lld abgeschlossen";
 " (old)" = " (alt)";
+"1 core" = "1 Kern";
 "1 day" = "1 Tag";
+"1 hour" = "1 Stunde";
 "1 token" = "1 Token";
+"CPU overload" = "CPU überlastet";
 "Changes in preview (%lld)" = "Änderungen in der Vorschau (%lld)";
+"The machine status changed. Check the thread before trying again." = "Der Rechnerstatus hat sich geändert. Prüfe den Thread vor einem neuen Versuch.";
+"The server did not confirm that the agent stopped." = "Der Server hat den Stopp des Agenten nicht bestätigt.";
 "The server file contains unreadable bytes. Your draft is still here." = "Die Datei auf dem Server enthält nicht lesbare Bytes. Dein Entwurf ist noch da.";
 "[Image]" = "[Bild]";
 "A guest sees the full thread, including command output and reasoning. You review each message before it goes to the agent." = "Ein Gast sieht den ganzen Thread samt Befehlsausgaben und Überlegungen. Du prüfst jede Nachricht, bevor sie an den Agenten geht.";
@@ -77,6 +85,9 @@
 "After each turn" = "Nach jeder Runde";
 "Agent" = "Agent";
 "Agent tools" = "Agentenwerkzeuge";
+"Agents and builds are waiting for a free CPU." = "Agenten und Builds warten auf freie CPU-Kapazität.";
+"Agents are waiting for disk reads and writes." = "Agenten warten auf Lese- und Schreibvorgänge.";
+"Agents are waiting for memory. Stopping a large agent can help the others." = "Agenten warten auf freien Arbeitsspeicher. Stoppe einen Agenten mit hohem Speicherbedarf, um anderen zu helfen.";
 "Agents" = "Agenten";
 "Agents can interact with the browser on this environment." = "Agenten können den Browser in dieser Umgebung bedienen.";
 "Agents can work in checked folders. Unchecking a folder keeps its files. Repositories inside the project are included automatically." = "Agenten können in den ausgewählten Ordnern arbeiten. Wenn du einen Ordner abwählst, bleiben seine Dateien erhalten. Repositorys im Projekt sind automatisch ausgewählt.";
@@ -494,6 +505,7 @@
 "Empty folder" = "Leerer Ordner";
 "Enable %@" = "%@ aktivieren";
 "Enabled" = "Aktiviert";
+"End the turn in “%@” on %@ and kill its agent processes? Processes shared with other working threads stay open." = "Den Durchgang in „%@“ auf %@ stoppen und die Agentenprozesse beenden? Prozesse, die andere aktive Threads nutzen, laufen weiter.";
 "Enter 1 to 1440 minutes. Leave empty for no limit." = "Gib 1 bis 1440 Minuten ein. Leer lassen für kein Limit.";
 "Enter 10 to 3600 seconds. Leave empty for 120." = "Gib 10 bis 3600 Sekunden ein. Leer lassen für 120.";
 "Enter a file name without a path." = "Gib einen Dateinamen ohne Pfad ein.";
@@ -574,6 +586,10 @@
 "Follow the provider’s instructions to sign in on the server." = "Folge den Anweisungen des Anbieters, um dich auf dem Server anzumelden.";
 "Follow up…" = "Nachricht ergänzen…";
 "For crash logs, open Settings → Privacy & Security → Analytics & Improvements → Analytics Data. Check each log for private information before sharing it." = "Absturzprotokolle findest du unter Einstellungen → Datenschutz & Sicherheit → Analyse & Verbesserungen → Analysedaten. Prüfe jedes Protokoll vor dem Teilen auf private Informationen.";
+"Force stop %@" = "Stopp von %@ erzwingen";
+"Force stop cancelled" = "Stopp abgebrochen";
+"Force stop the agent?" = "Stopp des Agenten erzwingen?";
+"Force stop" = "Stopp erzwingen";
 "Fork from this response" = "Ab dieser Antwort verzweigen";
 "Fork thread" = "Thread verzweigen";
 "Forward" = "Vorwärts";
@@ -715,7 +731,11 @@
 "Local servers" = "Lokale Server";
 "Look up repository" = "Repository suchen";
 "Looking up repository…" = "Repository wird gesucht…";
+"Low disk space" = "Wenig Speicherplatz";
+"Low memory" = "Wenig Arbeitsspeicher";
 "Machine linked" = "Rechner verknüpft";
+"Machine warning" = "Rechnerwarnung";
+"Machine warnings" = "Rechnerwarnungen";
 "Machines" = "Rechner";
 "Manage T3 Connect" = "T3 Connect verwalten";
 "Mark as unviewed" = "Als nicht angesehen markieren";
@@ -802,6 +822,7 @@
 "Next stop" = "Nächster Abschnitt";
 "No active connection" = "Keine aktive Verbindung";
 "No active threads" = "Keine aktiven Threads";
+"No active warnings" = "Keine aktiven Warnungen";
 "No activity in this period." = "Keine Aktivität in diesem Zeitraum.";
 "No agents or background work" = "Keine Agenten oder Hintergrundaufgaben";
 "No archived threads" = "Keine archivierten Threads";
@@ -851,6 +872,8 @@
 "None" = "Keine";
 "Not installed" = "Nicht installiert";
 "Not now" = "Nicht jetzt";
+"Not responding to Stop · Force stop" = "Keine Reaktion · Stopp erzwingen";
+"Not responding to Stop" = "Keine Reaktion auf Stopp";
 "Not saved offline" = "Nicht offline gespeichert";
 "Not sent. Review the draft." = "Nicht gesendet. Entwurf prüfen.";
 "Not signed in" = "Nicht angemeldet";
@@ -1004,6 +1027,7 @@
 "Reload stream" = "Stream neu laden";
 "Reload the stream to reconnect device controls." = "Lade den Stream neu, um die Gerätesteuerung wieder zu verbinden.";
 "Reload without cache" = "Ohne Cache neu laden";
+"Remove unused worktrees before the disk fills up and agents fail." = "Entferne ungenutzte Worktrees, bevor der Datenträger voll ist und Agenten ausfallen.";
 "Remove" = "Entfernen";
 "Remove %@" = "%@ entfernen";
 "Remove %@ from favorites" = "%@ aus Favoriten entfernen";
@@ -1231,6 +1255,7 @@
 "Share…" = "Teilen…";
 "Shift-Command-Return uses the other delivery option for one message." = "Mit Umschalt-Befehl-Eingabe wählst du für eine Nachricht die andere Sendeoption.";
 "Shift-Return inserts a new line." = "Mit Umschalt-Eingabe fügst du einen Zeilenumbruch ein.";
+"Show machine warning" = "Rechnerwarnung anzeigen";
 "Show" = "Anzeigen";
 "Show all" = "Alle anzeigen";
 "Show all threads" = "Alle Threads anzeigen";
@@ -1277,6 +1302,7 @@
 "Skipped" = "Übersprungen";
 "Sleep" = "Wartezeit";
 "Sleeping" = "Wartezeit läuft";
+"Slow disk" = "Langsamer Datenträger";
 "Smaller" = "Kleiner";
 "Snooze" = "Zurückstellen";
 "Snooze rate-limited threads" = "Threads bei erreichtem Limit zurückstellen";
@@ -1429,6 +1455,8 @@
 "The thread changed. Select %@ again when the thread is idle." = "Der Thread hat sich geändert. Wähle %@ erneut, sobald der Thread inaktiv ist.";
 "The thread list changed. Reopen Arrange threads and try again." = "Die Thread-Liste hat sich geändert. Öffne „Threads anordnen“ erneut und versuche es noch einmal.";
 "The thread moved during checkout." = "Der Thread wurde während des Checkouts verschoben.";
+"The turn stopped. Other threads still use this agent process." = "Der Durchgang wurde gestoppt. Andere Threads nutzen diesen Agentenprozess noch.";
+"The turn stopped. The agent is still shutting down." = "Der Durchgang wurde gestoppt. Der Agent wird noch beendet.";
 "The workspace changed. Check it before sending." = "Der Arbeitsbereich hat sich geändert. Prüfe ihn vor dem Senden.";
 "The worktree is not at the pull request head. Check for local changes and try again." = "Der Worktree entspricht nicht dem letzten Commit des Pull Requests. Prüfe, ob es lokale Änderungen gibt, und versuche es erneut.";
 "There is no room for another backup. Export the copies you need before you delete the earlier backups. The first backup, the latest text and repair backups and your draft will stay on this device." = "Es ist kein Platz für ein weiteres Backup. Exportiere die Kopien, die du brauchst, bevor du die früheren Backups löschst. Das erste Backup, das letzte Text-Backup, das letzte Backup vor der Reparatur und dein Entwurf bleiben auf diesem Gerät.";
@@ -1436,6 +1464,8 @@
 "These repositories kept their changes" = "Diese Repositorys behielten ihre Änderungen";
 "Thinking" = "Denkt nach";
 "This account cannot be changed." = "Dieses Konto kann nicht geändert werden.";
+"This agent is using %@ while memory is low." = "Dieser Agent nutzt %@. Der Arbeitsspeicher ist knapp.";
+"This agent is using %@ while the CPU is overloaded." = "Dieser Agent nutzt %@. Die CPU ist überlastet.";
 "This app could not connect. Try Result or Static." = "Die App konnte keine Verbindung herstellen. Wähle „Ergebnis“ oder „Statisch“.";
 "This attachment is unavailable" = "Der Anhang ist nicht verfügbar";
 "This can clear cached files for other tabs on the host." = "Dabei können auch zwischengespeicherte Dateien anderer Tabs auf dem Host gelöscht werden.";
@@ -1524,6 +1554,7 @@
 "Toggle sidebar" = "Seitenleiste umschalten";
 "Token usage and cost" = "Tokenverbrauch und Kosten";
 "Tokens" = "Tokens";
+"Tomorrow at 9 AM" = "Morgen um 9 Uhr";
 "Tomorrow morning" = "Morgen früh";
 "Tool" = "Tool";
 "Tool calls in chat" = "Werkzeugaufrufe im Chat";
@@ -1573,6 +1604,7 @@
 "Unsettle" = "Erledigt aufheben";
 "Unsnooze" = "Zurückstellen aufheben";
 "Unsupported app request." = "Diese App-Anfrage wird nicht unterstützt.";
+"Until it clears" = "Bis das Problem behoben ist";
 "Untitled thread" = "Unbenannter Thread";
 "Unused links" = "Ungenutzte Links";
 "Up" = "Nach oben";
@@ -1631,6 +1663,7 @@
 "Waiting for terminal output…" = "Warten auf Terminalausgabe…";
 "Wake now" = "Jetzt wecken";
 "Wake time" = "Aufweckzeit";
+"Warnings on %lld machines" = "Warnungen auf %lld Rechnern";
 "Watch live" = "Live verfolgen";
 "Webhook" = "Webhook";
 "Webhook settings" = "Webhook-Einstellungen";

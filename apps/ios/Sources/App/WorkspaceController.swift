@@ -31,6 +31,24 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     }
     private let primaryNavigation = WorkspaceColumn()
     var inbox: MachinesViewController? { primaryNavigation.viewControllers.first as? MachinesViewController }
+    private(set) var inboxDestination: ThreadDestination?
+    private var incomingChat: ChatController?
+
+    // The shared inbox moves with the window root. Attach it before pushing
+    // the selected chat, including when this machine last showed another chat.
+    func prepareInboxSelection(_ destination: ThreadDestination) {
+        skipRestoration()
+        inboxDestination = destination
+        incomingChat = nil
+        if shellReady, environment.permissions.contains("orchestration:read"),
+           let thread = sidebar.displayedShell.threads.first(where: { $0.id == destination.id }),
+           !sidebar.visibleThreads([thread]).isEmpty, let project = project(thread.projectId),
+           !openChats.contains(where: { $0.threadID == thread.id }) {
+            incomingChat = makeChat(thread, in: project)
+            incomingChat?.prepareThread()
+        }
+        if isViewLoaded { UIView.performWithoutAnimation { show(.primary) } }
+    }
 
     func setInbox(_ inbox: MachinesViewController?) {
         let root: UIViewController = inbox ?? sidebar
@@ -145,6 +163,13 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
 
     private var tasks: [Task<Void, Never>] = []
     var offlineSends: [String: Task<Void, Never>] = [:]
+    var forceStopping = Set<String>() {
+        didSet {
+            guard oldValue != forceStopping else { return }
+            updatePressure()
+            chat?.updateStopNotice()
+        }
+    }
     private var stopped = false
     private(set) var receivedShell = false
     private(set) var snapshot = ShellSnapshot()
@@ -164,7 +189,9 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     private var restoredSelection = false
     private var selectionKey: String { "openThread/" + environment.id }
     private var savedThreadID: String? { UserDefaults.standard.string(forKey: selectionKey) }
-    private(set) var catalog: ProviderCatalog?
+    private(set) var configuration: ChatCommands.Configuration?
+    var catalog: ProviderCatalog? { configuration?.catalog }
+    var hostPressure: HostPressure? { catalogReady && !stopped ? configuration?.pressure : nil }
     private var transportError: String?
     private var shellError: String?
     private var catalogError: String?
@@ -202,12 +229,19 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         setForeground(view.window?.windowScene?.activationState == .foregroundActive)
+        if let inboxDestination {
+            self.inboxDestination = nil
+            openThread(inboxDestination, fromList: true)
+            incomingChat = nil
+        }
         restoreIfNeeded()
         checkSharedItems()
     }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        inboxDestination = nil
+        incomingChat = nil
         setForeground(false)
     }
 
@@ -267,7 +301,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         // UIKit moves the detail item into the sidebar stack during collapse.
         // Let both bars participate, then hide the one above the chat and inspector.
         if columns != nil { secondaryNavigation.setNavigationBarHidden(false, animated: false) }
-        return chat == nil && columns == nil ? .primary : .secondary
+        return inboxDestination != nil || (chat == nil && columns == nil) ? .primary : .secondary
     }
 
     func splitViewController(_ svc: UISplitViewController, displayModeForExpandingToProposedDisplayMode proposed: DisplayMode) -> DisplayMode {
@@ -455,6 +489,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         cancelOpening()
         guard let project = project(thread.projectId) else { reportFailure(WorkspaceError.unavailable); return nil }
         let existing = openChats.first { $0.threadID == thread.id }
+            ?? (incomingChat?.threadID == thread.id ? incomingChat : nil)
         let directory = thread.worktreePath ?? project.workspaceRoot
         if let existing, existing.project.id == project.id, existing.cwd.utf8.elementsEqual(directory.utf8),
            existing.thread?.archivedAt == thread.archivedAt {
@@ -462,8 +497,16 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
             return existing
         }
         // A linked page can miss a checkout change while off screen. Replace it instead of keeping two owners.
-        let target = ChatController(workspace: self, project: project, thread: thread)
+        let target = makeChat(thread, in: project)
         showChat(target, linked: linked && existing == nil)
+        return target
+    }
+
+    private func makeChat(_ thread: ThreadSummary, in project: Project) -> ChatController {
+        let target = ChatController(workspace: self, project: project, thread: thread)
+        if let index = recentText.firstIndex(where: { $0.id == thread.id }) {
+            target.timeline.prepareReturn(recentText.remove(at: index).rows)
+        }
         return target
     }
 
@@ -501,6 +544,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
 
     func showChat(_ controller: ChatController, linked: Bool) {
         if !connected { wake() }
+        if viewIfLoaded?.window != nil { controller.prepareThread() }
         saveReadingPosition()
         restoredSelection = true
         if controller === chat, let tools = controller.threadTools, inspector === tools {
@@ -586,6 +630,19 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         else if !openChats.contains(controller) { rememberTools(controller) }
     }
 
+    func finishBackgroundLaunch(_ created: ThreadSummary, send: OfflineSend) {
+        guard let value = ComposerDrafts.readIfValid(send.key), !value.hasContent, value.pendingSend == nil,
+              value.workspace == send.attempt.workspace, value.choice == send.selection, value.reviewOrigin == nil,
+              !openChats.contains(where: { $0.draftID == send.key }) else { return }
+        ComposerDrafts.save(.init(), for: send.key)
+        ComposerDrafts.persist()
+        sessions?.finishDraft(send.key, sentTo: created.id)
+        let directory = created.worktreePath ?? send.directory
+        for entry in recentTools where entry.project == created.projectId {
+            entry.tools.promote(draftID: send.key, to: created, directory: directory)
+        }
+    }
+
     private func recordSelection(_ id: String?) {
         guard !stopped else { return }
         sidebar.select(threadID: id, draft: id == nil ? chat : nil)
@@ -611,11 +668,16 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         if recentText.count > 4 { recentText.removeLast() }
     }
 
+    func initialLayout(in timeline: TimelineViewController, thread id: String) -> TimelineViewController.Opening? {
+        let pane = inboxDestination != nil ? sessions?.active?.viewIfLoaded : (isCollapsed ? viewIfLoaded : detailNavigation.viewIfLoaded)
+        guard let pane, pane.bounds.width > 0, bookmarks[find: id] == nil else { return nil }
+        let metrics = TimelineMetrics(width: pane.bounds.width, category: pane.traitCollection.preferredContentSizeCategory,
+                                      previews: true, workspacePreviews: environment.permissions.contains("filesystem:read"))
+        return timeline.opening(at: bookmarks[id], metrics: metrics)
+    }
+
     func restoreReadingPosition(of chat: ChatController) {
         guard let id = chat.threadID else { return }
-        if let index = recentText.firstIndex(where: { $0.id == id }) {
-            chat.timeline.resumeText = recentText.remove(at: index).rows
-        }
         chat.timeline.restore(bookmarks[id], find: bookmarks[find: id])
     }
 
@@ -850,10 +912,15 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
             },
             Task { [weak self, commands] in
                 do {
-                    for try await value in commands.catalogUpdates() {
+                    for try await update in commands.configurationUpdates() {
                         guard !Task.isCancelled, let self else { return }
-                        catalog = value
-                        deliverOfflineReplies()
+                        let value = update.catalog
+                        let catalogChanged = value != catalog
+                        let pressureChanged = configuration?.pressure != update.pressure
+                        configuration = update
+                        if pressureChanged || update.pressure != nil { updatePressure() }
+                        guard catalogChanged else { continue }
+                        deliverOfflineSends()
                         sidebar.scratchWorkspaceRoot = value.scratchWorkspaceRoot
                         sidebar.hiddenTags = value.hiddenThreadTags
                         sidebar.deliverTriage()
@@ -925,9 +992,15 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         Task { [data] in await data.releaseRecentThreads() }
     }
 
+    private func updatePressure() {
+        sidebar.updatePressure()
+        sessions?.active?.inbox?.updatePressure()
+    }
+
     private func updateStatus() {
         let wasWritable = sidebar.canWrite
         sidebar.setOnline(shellReady)
+        updatePressure()
         (chat?.threadTools?.topViewController as? SourceFileViewController)?.refreshAgentActivity()
         updateWorkspaceButtons()
         for page in openChats { page.threadTools?.updateButtons() }
@@ -937,8 +1010,8 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         if !wasWritable && canOperate { chat?.markVisited() }
         if canOperate {
             sidebar.deliverTriage()
-            deliverOfflineReplies()
-        } else { stopOfflineReplies() }
+            deliverOfflineSends()
+        } else { stopOfflineSends() }
         if pendingCompose { follow(.compose) }
     }
 
@@ -963,7 +1036,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     func stop() {
         guard !stopped else { return }
         stopped = true
-        stopOfflineReplies()
+        stopOfflineSends()
         lastReview = nil
         lastUsage = nil
         recentText.removeAll()

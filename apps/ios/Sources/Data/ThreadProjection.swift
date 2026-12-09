@@ -32,7 +32,9 @@ final class ThreadProjection {
     private var shellTasks: [JSON]?
     private var latestOrdinal: Int
     private var supersededRoots: Set<String> = []
-    private var interruptRequests: [String: String] = [:]
+    private var interruptRequests: [String: ThreadDetail.StopRequest] = [:]
+    private var interruptResults: [String: String] = [:]
+    private var latestStartedRun: String?
     private var sessions: [JSON]
     private var providerThreads: [JSON]
     private var compactingRuns: Set<String> = []
@@ -241,8 +243,12 @@ final class ThreadProjection {
         if row["type"] == "handoff_request" || row["type"] == "feedback_request", let id = row["id"].string {
             appRequests[id] = row
         }
-        if row["type"] == "run_interrupt_request", let id = row["id"].string {
-            interruptRequests[id] = row["status"] == "cancelled" ? nil : row["runId"].string
+        if row["type"] == "run_interrupt_request", let id = row["id"].string, let run = row["runId"].string {
+            interruptRequests[id] = row["status"] == "cancelled" ? nil :
+                .init(run: run, unresponsive: row["unresponsiveAt"] != .null)
+        }
+        if row["type"] == "run_interrupt_result", let id = row["id"].string {
+            interruptResults[id] = row["status"] == "cancelled" ? nil : row["runId"].string
         }
         if row["type"] == "compaction", let id = row["runId"].string {
             if row["status"] == "running" { compactingRuns.insert(id) }
@@ -295,16 +301,31 @@ final class ThreadProjection {
         }
         guard tasks != detail.backgroundTasks else { return false }
         detail.backgroundTasks = tasks
+        refreshStop()
         return true
+    }
+
+    private func refreshStop() {
+        let active = ["preparing", "starting", "running"].contains(detail.thread.status)
+        guard let id = active ? detail.thread.activeRunId : latestStartedRun,
+              !interruptResults.values.contains(id),
+              let request = interruptRequests.values.first(where: { $0.run == id }),
+              active || (request.unresponsive && !detail.backgroundTasks.isEmpty) else {
+            detail.stopRequest = nil
+            return
+        }
+        detail.stopRequest = request
     }
 
     private func refreshRunState() {
         var latest: JSON = .null
+        var started: JSON = .null
         var active: JSON = .null
         var queued: [JSON] = []
         for run in detail.rewindRuns.values {
             let ordinal = run["ordinal"].int ?? 0
             if ordinal > (latest["ordinal"].int ?? -1) { latest = run }
+            if run["status"] != "queued", ordinal > (started["ordinal"].int ?? -1) { started = run }
             if run["status"] == "queued" {
                 let message = messages[run["userMessageId"].string ?? ""] ?? .null
                 if message["delegatedCompletion"] != .null || message["notification"] != .null { continue }
@@ -317,6 +338,7 @@ final class ThreadProjection {
         detail.thread.status = active["status"].string ?? latest["status"].string ?? "idle"
         detail.thread.activeRunId = active["id"].string
         detail.thread.isRunning = active != .null
+        latestStartedRun = started["id"].string
         detail.queuedRuns = queued.sorted {
             ($0["queuePosition"].int ?? $0["ordinal"].int ?? 0) < ($1["queuePosition"].int ?? $1["ordinal"].int ?? 0)
         }
@@ -329,6 +351,7 @@ final class ThreadProjection {
         }
         refreshCapabilities()
         refreshBackgroundTasks()
+        refreshStop()
     }
 
     @discardableResult
@@ -369,7 +392,7 @@ final class ThreadProjection {
         let message = messages[run["userMessageId"].string ?? ""]
         let compact = message?["text"].string?.split(whereSeparator: \.isWhitespace).first?.lowercased() == "/compact"
         let blocked = compactingRuns.contains(id) && (turns["activeSteeringDuringCompaction"] != true || compact)
-        detail.supportsSteer = supported && !starting && !blocked && !interruptRequests.values.contains(id)
+        detail.supportsSteer = supported && !starting && !blocked && !interruptRequests.values.contains { $0.run == id }
         return providerChanged || previous != detail.supportsSteer || rollback != detail.supportsRollback
     }
 
@@ -382,7 +405,7 @@ final class ThreadProjection {
             return false
         }
         if item.raw["type"] == "run_interrupt_result", let node = item.raw["nodeId"].string,
-           supersededRoots.contains(node), !interruptRequests.values.contains(id) { return false }
+           supersededRoots.contains(node), !interruptRequests.values.contains(where: { $0.run == id }) { return false }
         return true
     }
 
@@ -415,6 +438,8 @@ final class ThreadProjection {
         let ordinal = row["ordinal"].int ?? 0
         retainControlItem(row)
         let request = row["requestId"].string != nil || row["type"] == "handoff_request" || row["type"] == "feedback_request"
+        let interrupt = row["type"] == "run_interrupt_request" || row["type"] == "run_interrupt_result"
+        if interrupt { refreshStop() }
         if request { refreshRequests() }
         if row["type"] == "run_interrupt_request" { pruneHiddenItems() }
         if row["type"] == "run_interrupt_request" || row["type"] == "compaction" { refreshCapabilities() }
@@ -447,7 +472,7 @@ final class ThreadProjection {
             let inWindow = item.runId.flatMap { firstRunOrdinals[$0] }.map { $0 <= ordinal } ?? false
             if !live && !inWindow {
                 unloadedEdits[item.id] = row
-                return request
+                return request || interrupt
             }
         }
         latestOrdinal = max(latestOrdinal, ordinal)

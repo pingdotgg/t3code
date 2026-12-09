@@ -77,6 +77,11 @@ struct ShellSnapshot: Equatable, Sendable {
 }
 
 struct ThreadDetail: Equatable, Sendable {
+    struct StopRequest: Equatable, Sendable {
+        let run: String
+        let unresponsive: Bool
+    }
+
     var subscription: RPCSubscription?
     var sequence = 0
     var thread: ThreadSummary
@@ -99,6 +104,7 @@ struct ThreadDetail: Equatable, Sendable {
     var goal: ThreadGoal? = nil
     var subagents: [JSON] = []
     var backgroundTasks: [JSON] = []
+    var stopRequest: StopRequest?
     // A fresh server window can omit the reader's current position after a long disconnect.
     let timelineSnapshot = UUID()
     // Unchanged for text edits and tail appends, so the timeline can keep existing row indices.

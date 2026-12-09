@@ -78,7 +78,7 @@ struct SidebarDraft: Equatable, Sendable {
     var queued = false
 
     func label(destination: String?, wrapTitle: Bool = true) -> SidebarList.Label {
-        let draft = String(localized: "Draft")
+        let draft = queued ? String(localized: "Queued") : String(localized: "Draft")
         let detail = [title == draft ? nil : draft, destination, checkout].compactMap { $0 }.joined(separator: " · ")
         return .init(title: title, detail: detail, date: nil, state: .draft, unread: false, wrapTitle: wrapTitle)
     }
@@ -140,7 +140,7 @@ struct SidebarDraft: Equatable, Sendable {
     private let draft: ComposerDraft
     var worktreePath: String? { draft.workspace?["worktreePath"].string }
 
-    var pending: Bool { draft.pendingSend != nil || draft.outbox != nil }
+    var pending: Bool { draft.pendingSend != nil || draft.outbox?.paused == false }
     var canCopy: Bool { !pending && draft.hasContent }
 
     var messages: [DraftMessage] {
@@ -202,7 +202,7 @@ struct SidebarDraft: Equatable, Sendable {
         let copy = try await draft.message.independentDraft()
         // The draft, its visibility and the selected project can change while files copy.
         guard source.draftRoute(preview.id) != nil, let current = ComposerDrafts.readIfValid(preview.id),
-              current.pendingSend == nil, current.outbox == nil, current.message == draft.message,
+              current.pendingSend == nil, current.outbox?.paused != false, current.message == draft.message,
               let project = target.draftProject(projectID), !project.isScratch(root: target.sidebar.scratchWorkspaceRoot) else {
             copy.attachments.forEach { $0.remove() }
             throw ComposerProblem("This item is no longer available.")

@@ -1,11 +1,14 @@
 "%@\n\nRun %@ in a terminal on %@." = "%@\n\nRun %@ in a terminal on %@.";
 "%@ (guest)" = "%@ (guest)";
+"%@ (shared)" = "%@ (shared)";
 "%@ (suggested)" = "%@ (suggested)";
 "%@ (this session)" = "%@ (this session)";
+"%@ cores" = "%@ cores";
 "%@ exceeds the 10 MB image limit." = "%@ exceeds the 10 MB image limit.";
 "%@ exceeds the 50 MB file limit." = "%@ exceeds the 50 MB file limit.";
 "%@ is a guest" = "%@ is a guest";
 "%@ is empty." = "%@ is empty.";
+"%@ left for T3 Code data and worktrees." = "%@ left for T3 Code data and worktrees.";
 "%@ of cost" = "%@ of cost";
 "%@ of records" = "%@ of records";
 "%@ of tokens" = "%@ of tokens";
@@ -67,11 +70,13 @@
 "Delete “%@”?" = "Delete “%@”?";
 "Disable %@?" = "Disable %@?";
 "Enable %@" = "Enable %@";
+"End the turn in “%@” on %@ and kill its agent processes? Processes shared with other working threads stay open." = "End the turn in “%@” on %@ and kill its agent processes? Processes shared with other working threads stay open.";
 "Every %@" = "Every %@";
 "Exit code %lld" = "Exit code %lld";
 "Expires %@" = "Expires %@";
 "Files confirmed %lld of %lld" = "Files confirmed %lld of %lld";
 "First line %lld. Tap the last line." = "First line %lld. Tap the last line.";
+"Force stop %@" = "Force stop %@";
 "Future messages will use %@. Uncommitted files stay in their current folder." = "Future messages will use %@. Uncommitted files stay in their current folder.";
 "Go to thread %lld" = "Go to thread %lld";
 "Image %lld" = "Image %lld";
@@ -138,6 +143,8 @@
 "The server returned HTTP %lld." = "The server returned HTTP %lld.";
 "The shell exited with code %lld." = "The shell exited with code %lld.";
 "The thread changed. Select %@ again when the thread is idle." = "The thread changed. Select %@ again when the thread is idle.";
+"This agent is using %@ while memory is low." = "This agent is using %@ while memory is low.";
+"This agent is using %@ while the CPU is overloaded." = "This agent is using %@ while the CPU is overloaded.";
 "This changes the default branch %@." = "This changes the default branch %@.";
 "This draft will use %@." = "This draft will use %@.";
 "This ends all sessions and erases %@." = "This ends all sessions and erases %@.";
@@ -153,4 +160,5 @@
 "Use a request field such as %@. Leave empty to turn off." = "Use a request field such as %@. Leave empty to turn off.";
 "Use a reset credit for %@?" = "Use a reset credit for %@?";
 "Using %@" = "Using %@";
+"Warnings on %lld machines" = "Warnings on %lld machines";
 "Zoom (%lld%%)" = "Zoom (%lld%%)";

@@ -41,7 +41,6 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         let window = UIWindow(windowScene: scene)
         self.window = window
         window.backgroundColor = .black
-        window.rootViewController = UIViewController()
         #if canImport(UIKit, _version: 9127.0.85)
         if #available(iOS 27.1, *) {
             // Observe the window so a presented reader gets the same behavior as chat.
@@ -58,9 +57,12 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             })
         }
         #endif
-        window.makeKeyAndVisible()
         // Hosted tests supply their own windows and must never reconnect a saved account.
-        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else {
+            window.rootViewController = UIViewController()
+            window.makeKeyAndVisible()
+            return
+        }
         incomingURL = connectionOptions.urlContexts.first?.url
         sessions.configure = { [weak self] in self?.configure($0) }
         sessions.onActivate = { [weak self] target, done in self?.activate(target, then: done) }
@@ -218,6 +220,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             } else {
                 window?.rootViewController = HorizontalNavigation(rootViewController: accounts(for: nil))
             }
+            // Fast credential reads can finish while a temporary root is still appearing.
+            if window?.isHidden == true { window?.makeKeyAndVisible() }
             done()
             if let target, target.opening == nil { sessions.recordSelection(in: target) }
         }

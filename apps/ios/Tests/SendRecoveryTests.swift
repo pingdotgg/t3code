@@ -49,7 +49,7 @@ final class SendRecoveryTests: XCTestCase {
         let choice = ChatSelection(instanceId: "work", model: "swift")
         var draft = ComposerDraft(text: "Check", choice: choice)
         let attempt = PendingSend(threadID: "t", workspace: nil, message: draft.message)
-        let reply = OfflineReply(environmentID: environment, attempt: attempt, projectID: "p", directory: "/work",
+        let reply = OfflineSend(environmentID: environment, attempt: attempt, projectID: "p", directory: "/work",
                                  branch: "main", selection: choice, previous: choice)
         ComposerDrafts.save(draft, for: reply.key)
         XCTAssertFalse(ComposerViewController.transition(reply, to: .sending))
@@ -69,6 +69,23 @@ final class SendRecoveryTests: XCTestCase {
         XCTAssertEqual(ComposerDrafts.read(reply.key).text, "Next")
         XCTAssertNil(reopened.pendingSend)
         await rpc.close()
+    }
+
+    func testQueuedLaunchRequiresTheSameProjectFolderAndPermissionAfterReconnect() throws {
+        let config: JSON = ["providers": [["instanceId": "work", "models": [["slug": "swift"]]]]]
+        let catalog = ProviderCatalog(config: config)
+        let choice = ChatSelection(instanceId: "work", model: "swift", runtimeMode: "full-access")
+        let attempt = PendingSend(threadID: "t", workspace: ["type": "root"], message: ComposerDraft(text: "Fix").message)
+        let send = OfflineSend(environmentID: "mac", attempt: attempt, projectID: "p", directory: "/work",
+                               branch: nil, selection: choice, previous: nil, launchDraft: "mac/new/p")
+        let project = Project(id: "p", title: "Work", workspaceRoot: "/work")
+        XCTAssertTrue(send.accepts(project: project, catalog: catalog))
+        var moved = project
+        moved.workspaceRoot = "/other"
+        XCTAssertFalse(send.accepts(project: moved, catalog: catalog))
+        var restricted = config
+        restricted["managedPolicy"] = ["limits": ["maxRuntimeMode": "approval-required"]]
+        XCTAssertFalse(send.accepts(project: project, catalog: ProviderCatalog(config: restricted)))
     }
 
     func testAReusedBranchCannotRedirectTheDraftToAnotherCheckout() async throws {

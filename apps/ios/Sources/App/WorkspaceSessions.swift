@@ -40,7 +40,13 @@ final class WorkspaceSessions {
         let inbox = MachinesViewController(defaults: defaults)
         inbox.onMachine = { [weak self] id in self?.select(id, combined: false) { $0.show(.primary) } }
         inbox.onThread = { [weak self] id, target in
-            self?.select(id) { $0.openThread(target, fromList: true) }
+            guard let self, let next = machine(id) else { return }
+            if active !== next, active?.isCollapsed == true, next.viewIfLoaded?.window == nil {
+                next.prepareInboxSelection(target)
+                select(id)
+            } else {
+                select(id) { $0.openThread(target, fromList: true) }
+            }
         }
         inbox.onCompose = { [weak self] in self?.compose() }
         return inbox
@@ -150,7 +156,8 @@ final class WorkspaceSessions {
 
     func recordSelection(in workspace: WorkspaceController) {
         // Each machine restores its own chat, even when another machine is on screen.
-        guard active?.visibleWorkspace === workspace, machine(workspace.environment.id) === workspace else { return }
+        guard active?.visibleWorkspace === workspace, machine(workspace.environment.id) === workspace,
+              workspace.inboxDestination == nil else { return }
         let id = workspace.recentChatID
         guard recentThreads.first != id else { return }
         // A new chat can have an edited file before it has a message.

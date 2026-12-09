@@ -1,3 +1,6 @@
+"%@ (shared)" = "%@（共享）";
+"%@ cores" = "%@ 核";
+"%@ left for T3 Code data and worktrees." = "T3 Code 数据和工作树可用空间还剩 %@。";
 "%@\n\nRun %@ in a terminal on %@." = "%1$@\n\n请在 %3$@ 的终端中运行 %2$@。";
 "%@ (guest)" = "%@（访客）";
 "%@ (suggested)" = "%@（建议）";
@@ -35,9 +38,14 @@
 "%lld steps" = "%lld 个步骤";
 "%lld/%lld completed" = "已完成 %lld/%lld";
 " (old)" = "（更改前）";
+"1 core" = "1 核";
 "1 day" = "1 天";
+"1 hour" = "1 小时";
 "1 token" = "1 token";
+"CPU overload" = "CPU 过载";
 "Changes in preview (%lld)" = "预览中的更改（%lld 处）";
+"The machine status changed. Check the thread before trying again." = "主机状态已更改。请检查会话后重试。";
+"The server did not confirm that the agent stopped." = "服务器未确认智能体已停止。";
 "The server file contains unreadable bytes. Your draft is still here." = "服务器文件包含无法读取的字节。草稿仍保留在此设备上。";
 "[Image]" = "[图片]";
 "A guest sees the full thread, including command output and reasoning. You review each message before it goes to the agent." = "访客可以查看完整会话，包括命令输出和推理过程。每条消息都需你审核后才会发送给智能体。";
@@ -77,6 +85,9 @@
 "After each turn" = "每轮结束后";
 "Agent" = "智能体";
 "Agent tools" = "智能体工具";
+"Agents and builds are waiting for a free CPU." = "智能体和构建任务正在等待可用的 CPU。";
+"Agents are waiting for disk reads and writes." = "智能体正在等待磁盘读写。";
+"Agents are waiting for memory. Stopping a large agent can help the others." = "智能体正在等待可用内存。停止内存占用较大的智能体可能有助于其他智能体运行。";
 "Agents" = "智能体";
 "Agents can interact with the browser on this environment." = "智能体可以操作此环境中的浏览器。";
 "Agents can work in checked folders. Unchecking a folder keeps its files. Repositories inside the project are included automatically." = "智能体可以在勾选的文件夹中工作。取消勾选会保留其中的文件。项目内的仓库会自动包含在内。";
@@ -494,6 +505,7 @@
 "Empty folder" = "空文件夹";
 "Enable %@" = "启用 %@";
 "Enabled" = "启用";
+"End the turn in “%@” on %@ and kill its agent processes? Processes shared with other working threads stay open." = "结束 %2$@ 上“%1$@”中的本轮任务并终止其智能体进程？其他运行中的会话共用的进程将继续运行。";
 "Enter 1 to 1440 minutes. Leave empty for no limit." = "输入 1 到 1440 分钟。留空表示不限。";
 "Enter 10 to 3600 seconds. Leave empty for 120." = "输入 10 到 3600 秒。留空则为 120 秒。";
 "Enter a file name without a path." = "请输入不含路径的文件名。";
@@ -574,6 +586,10 @@
 "Follow the provider’s instructions to sign in on the server." = "请按照提供方的说明在服务器上登录。";
 "Follow up…" = "继续提问…";
 "For crash logs, open Settings → Privacy & Security → Analytics & Improvements → Analytics Data. Check each log for private information before sharing it." = "要查看崩溃日志，请打开“设置”→“隐私与安全性”→“分析与改进”→“分析数据”。共享前，请逐一检查日志中是否有隐私信息。";
+"Force stop %@" = "强制停止 %@";
+"Force stop cancelled" = "已取消强制停止";
+"Force stop the agent?" = "强制停止智能体？";
+"Force stop" = "强制停止";
 "Fork from this response" = "从这条回复分叉";
 "Fork thread" = "分叉会话";
 "Forward" = "前进";
@@ -715,7 +731,11 @@
 "Local servers" = "本地服务器";
 "Look up repository" = "查找仓库";
 "Looking up repository…" = "正在查找仓库…";
+"Low disk space" = "磁盘空间不足";
+"Low memory" = "内存不足";
 "Machine linked" = "机器已关联";
+"Machine warning" = "主机警告";
+"Machine warnings" = "主机警告";
 "Machines" = "机器";
 "Manage T3 Connect" = "管理 T3 Connect";
 "Mark as unviewed" = "标记为未查看";
@@ -802,6 +822,7 @@
 "Next stop" = "下一小节";
 "No active connection" = "没有活动连接";
 "No active threads" = "没有活跃会话";
+"No active warnings" = "暂无警告";
 "No activity in this period." = "此时间段内没有活动。";
 "No agents or background work" = "没有智能体或后台任务";
 "No archived threads" = "没有已归档会话";
@@ -851,6 +872,8 @@
 "None" = "无";
 "Not installed" = "未安装";
 "Not now" = "暂不";
+"Not responding to Stop · Force stop" = "未响应停止请求 · 强制停止";
+"Not responding to Stop" = "未响应停止请求";
 "Not saved offline" = "未离线保存";
 "Not sent. Review the draft." = "未发送。请检查草稿。";
 "Not signed in" = "未登录";
@@ -1004,6 +1027,7 @@
 "Reload stream" = "重新加载画面";
 "Reload the stream to reconnect device controls." = "请重新加载画面以恢复设备控制。";
 "Reload without cache" = "忽略缓存并刷新";
+"Remove unused worktrees before the disk fills up and agents fail." = "请移除不再使用的工作树，以免磁盘占满导致智能体运行失败。";
 "Remove" = "移除";
 "Remove %@" = "移除 %@";
 "Remove %@ from favorites" = "从收藏中移除 %@";
@@ -1231,6 +1255,7 @@
 "Share…" = "分享…";
 "Shift-Command-Return uses the other delivery option for one message." = "按 Shift-Command-回车 仅对此条消息使用另一种发送方式。";
 "Shift-Return inserts a new line." = "按 Shift-回车 换行。";
+"Show machine warning" = "显示主机警告";
 "Show" = "显示";
 "Show all" = "全部显示";
 "Show all threads" = "显示全部会话";
@@ -1277,6 +1302,7 @@
 "Skipped" = "已跳过";
 "Sleep" = "定时等待";
 "Sleeping" = "定时等待中";
+"Slow disk" = "磁盘速度慢";
 "Smaller" = "缩小";
 "Snooze" = "稍后处理";
 "Snooze rate-limited threads" = "稍后处理达到限额的会话";
@@ -1429,6 +1455,8 @@
 "The thread changed. Select %@ again when the thread is idle." = "会话已更改。请在会话空闲时重新选择 %@。";
 "The thread list changed. Reopen Arrange threads and try again." = "会话列表已更改。请重新打开“整理会话”后再试。";
 "The thread moved during checkout." = "会话在切换工作副本时已移动。";
+"The turn stopped. Other threads still use this agent process." = "本轮已停止。其他会话仍在使用此智能体进程。";
+"The turn stopped. The agent is still shutting down." = "本轮已停止。智能体仍在关闭中。";
 "The workspace changed. Check it before sending." = "工作区已更改。请先检查，再发送。";
 "The worktree is not at the pull request head. Check for local changes and try again." = "工作树未指向此 PR 的最新提交。请检查本地更改后重试。";
 "There is no room for another backup. Export the copies you need before you delete the earlier backups. The first backup, the latest text and repair backups and your draft will stay on this device." = "无法再保存更多备份。请先导出需要的副本，再删除较早的备份。首次备份、最新的文本备份、最近一次修复前的备份和草稿仍会保留在此设备上。";
@@ -1436,6 +1464,8 @@
 "These repositories kept their changes" = "以下仓库保留了更改";
 "Thinking" = "正在思考";
 "This account cannot be changed." = "无法更改此账户。";
+"This agent is using %@ while memory is low." = "内存不足，此智能体正在使用 %@。";
+"This agent is using %@ while the CPU is overloaded." = "CPU 过载，此智能体正在使用 %@。";
 "This app could not connect. Try Result or Static." = "此应用无法连接。请尝试切换到“结果”或“静态”。";
 "This attachment is unavailable" = "附件不可用";
 "This can clear cached files for other tabs on the host." = "这也可能清除主机上其他标签页的缓存文件。";
@@ -1524,6 +1554,7 @@
 "Toggle sidebar" = "切换侧边栏";
 "Token usage and cost" = "令牌用量和费用";
 "Tokens" = "token";
+"Tomorrow at 9 AM" = "明天上午 9 点";
 "Tomorrow morning" = "明天上午";
 "Tool" = "工具";
 "Tool calls in chat" = "聊天中的工具调用";
@@ -1573,6 +1604,7 @@
 "Unsettle" = "恢复会话";
 "Unsnooze" = "现在处理";
 "Unsupported app request." = "不支持应用发出的此类请求。";
+"Until it clears" = "直到问题解决";
 "Untitled thread" = "未命名会话";
 "Unused links" = "未使用的链接";
 "Up" = "向上";
@@ -1631,6 +1663,7 @@
 "Waiting for terminal output…" = "正在等待终端输出…";
 "Wake now" = "立即唤醒";
 "Wake time" = "唤醒时间";
+"Warnings on %lld machines" = "%lld 台主机有警告";
 "Watch live" = "实时查看";
 "Webhook" = "Webhook";
 "Webhook settings" = "Webhook 设置";

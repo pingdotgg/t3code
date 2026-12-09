@@ -424,6 +424,26 @@ final class DataTests: XCTestCase {
         XCTAssertFalse(state.detail.supportsSteer)
     }
 
+    func testForceStopStaysBoundToTheRunThatIgnoredStop() throws {
+        let state = try ThreadProjection(snapshot: snapshot())
+        var stop: JSON = ["type": "run_interrupt_request", "id": "stop", "runId": "r", "ordinal": 4, "status": "waiting"]
+        try state.apply(update(11, "turn-item.updated", stop))
+        XCTAssertEqual(state.detail.stopRequest, .init(run: "r", unresponsive: false))
+        stop["unresponsiveAt"] = "2026-12-01T13:00:00Z"
+        try state.apply(update(12, "turn-item.updated", stop))
+        try state.apply(update(13, "run.created", ["id": "next", "ordinal": 3, "status": "queued"]))
+        XCTAssertEqual(state.detail.stopRequest, .init(run: "r", unresponsive: true))
+
+        try state.apply(update(14, "run.updated", ["id": "r", "ordinal": 2, "status": "interrupted"]))
+        XCTAssertNil(state.detail.stopRequest)
+        _ = state.setShellTasks([["taskId": "remaining"]])
+        XCTAssertEqual(state.detail.stopRequest?.run, "r")
+        try state.apply(update(15, "run.updated", ["id": "next", "ordinal": 3, "status": "running"]))
+        XCTAssertNil(state.detail.stopRequest)
+        try state.apply(update(16, "turn-item.updated", stop))
+        XCTAssertNil(state.detail.stopRequest)
+    }
+
     func testIdleRewindUsesAttachedSessionAndLiveCheckpointScope() throws {
         var input = snapshot()
         input["projection"]["thread"]["activeProviderThreadId"] = "provider"

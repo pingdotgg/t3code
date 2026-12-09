@@ -1,3 +1,6 @@
+"%@ (shared)" = "%@（共有）";
+"%@ cores" = "%@ コア";
+"%@ left for T3 Code data and worktrees." = "T3 Code のデータとワークツリーに使える残り容量は %@ です。";
 "%@\n\nRun %@ in a terminal on %@." = "%1$@\n\n%3$@ のターミナルで %2$@ を実行してください。";
 "%@ (guest)" = "%@（ゲスト）";
 "%@ (suggested)" = "%@（推奨）";
@@ -35,9 +38,14 @@
 "%lld steps" = "%lld ステップ";
 "%lld/%lld completed" = "%lld/%lld 完了";
 " (old)" = "（変更前）";
+"1 core" = "1 コア";
 "1 day" = "1日";
+"1 hour" = "1 時間";
 "1 token" = "1 トークン";
+"CPU overload" = "CPU の過負荷";
 "Changes in preview (%lld)" = "プレビューの変更箇所（%lld 件）";
+"The machine status changed. Check the thread before trying again." = "マシンの状態が変わりました。スレッドを確認してから再試行してください。";
+"The server did not confirm that the agent stopped." = "サーバーからエージェントの停止を確認できませんでした。";
 "The server file contains unreadable bytes. Your draft is still here." = "サーバー上のファイルに読み取れないバイトが含まれています。下書きはここに残っています。";
 "[Image]" = "[画像]";
 "A guest sees the full thread, including command output and reasoning. You review each message before it goes to the agent." = "ゲストはコマンド出力や推論を含むスレッド全体を閲覧できます。エージェントに送る前に各メッセージを確認できます。";
@@ -77,6 +85,9 @@
 "After each turn" = "ターンごと";
 "Agent" = "エージェント";
 "Agent tools" = "エージェントのツール";
+"Agents and builds are waiting for a free CPU." = "エージェントとビルドが CPU の空きを待っています。";
+"Agents are waiting for disk reads and writes." = "エージェントがディスクの読み書きを待っています。";
+"Agents are waiting for memory. Stopping a large agent can help the others." = "エージェントがメモリの空きを待っています。使用量の多いエージェントを停止すると、他の処理が進むことがあります。";
 "Agents" = "エージェント";
 "Agents can interact with the browser on this environment." = "エージェントがこの環境のブラウザを操作できます。";
 "Agents can work in checked folders. Unchecking a folder keeps its files. Repositories inside the project are included automatically." = "エージェントはチェックを入れたフォルダで作業できます。チェックを外してもファイルは削除されません。プロジェクト内のリポジトリは自動的に含まれます。";
@@ -494,6 +505,7 @@
 "Empty folder" = "空のフォルダ";
 "Enable %@" = "%@ を有効にする";
 "Enabled" = "有効";
+"End the turn in “%@” on %@ and kill its agent processes? Processes shared with other working threads stay open." = "%2$@ 上の「%1$@」のターンとエージェントのプロセスを終了しますか？他の実行中のスレッドと共有しているプロセスは継続します。";
 "Enter 1 to 1440 minutes. Leave empty for no limit." = "1～1440分で入力してください。空欄なら無制限です。";
 "Enter 10 to 3600 seconds. Leave empty for 120." = "10～3600秒で入力してください。空欄なら120秒です。";
 "Enter a file name without a path." = "パスを含めずにファイル名を入力してください。";
@@ -574,6 +586,10 @@
 "Follow the provider’s instructions to sign in on the server." = "プロバイダーの手順に従って、サーバー上でサインインしてください。";
 "Follow up…" = "続きのメッセージ…";
 "For crash logs, open Settings → Privacy & Security → Analytics & Improvements → Analytics Data. Check each log for private information before sharing it." = "クラッシュログは「設定」→「プライバシーとセキュリティ」→「解析と改善」→「解析データ」で確認できます。共有する前に、各ログに個人情報が含まれていないか確認してください。";
+"Force stop %@" = "%@ を強制停止";
+"Force stop cancelled" = "強制停止をキャンセルしました";
+"Force stop the agent?" = "エージェントを強制停止しますか？";
+"Force stop" = "強制停止";
 "Fork from this response" = "この返信から分岐";
 "Fork thread" = "スレッドを分岐";
 "Forward" = "進む";
@@ -715,7 +731,11 @@
 "Local servers" = "ローカルサーバー";
 "Look up repository" = "リポジトリを検索";
 "Looking up repository…" = "リポジトリを検索しています…";
+"Low disk space" = "ディスク容量不足";
+"Low memory" = "メモリ不足";
 "Machine linked" = "マシンをリンクしました";
+"Machine warning" = "マシンの警告";
+"Machine warnings" = "マシンの警告";
 "Machines" = "マシン";
 "Manage T3 Connect" = "T3 Connect を管理";
 "Mark as unviewed" = "未確認にする";
@@ -802,6 +822,7 @@
 "Next stop" = "次の項目へ";
 "No active connection" = "接続していません";
 "No active threads" = "アクティブなスレッドなし";
+"No active warnings" = "現在、警告はありません";
 "No activity in this period." = "この期間の利用はありません。";
 "No agents or background work" = "エージェントもバックグラウンド処理もありません";
 "No archived threads" = "アーカイブ済みのスレッドはありません";
@@ -851,6 +872,8 @@
 "None" = "なし";
 "Not installed" = "未インストール";
 "Not now" = "今はしない";
+"Not responding to Stop · Force stop" = "停止要求に応答なし · 強制停止";
+"Not responding to Stop" = "停止要求に応答していません";
 "Not saved offline" = "オフライン用に未保存";
 "Not sent. Review the draft." = "未送信です。下書きを確認してください。";
 "Not signed in" = "サインインしていません";
@@ -1004,6 +1027,7 @@
 "Reload stream" = "ストリームを再読み込み";
 "Reload the stream to reconnect device controls." = "デバイスを再び操作するには、ストリームを再読み込みしてください。";
 "Reload without cache" = "キャッシュを使わず再読み込み";
+"Remove unused worktrees before the disk fills up and agents fail." = "ディスクがいっぱいになってエージェントが失敗する前に、不要なワークツリーを削除してください。";
 "Remove" = "削除";
 "Remove %@" = "%@ を削除";
 "Remove %@ from favorites" = "%@ をお気に入りから削除";
@@ -1231,6 +1255,7 @@
 "Share…" = "共有…";
 "Shift-Command-Return uses the other delivery option for one message." = "Shift-Command-Return で今回のみ別の送信方法を使います。";
 "Shift-Return inserts a new line." = "Shift-Return で改行を挿入します。";
+"Show machine warning" = "マシンの警告を表示";
 "Show" = "表示";
 "Show all" = "すべて表示";
 "Show all threads" = "すべてのスレッドを表示";
@@ -1277,6 +1302,7 @@
 "Skipped" = "スキップ済み";
 "Sleep" = "時間指定の待機";
 "Sleeping" = "指定時間まで待機中";
+"Slow disk" = "ディスクが低速です";
 "Smaller" = "小さくする";
 "Snooze" = "スヌーズ";
 "Snooze rate-limited threads" = "上限に達したスレッドをスヌーズ";
@@ -1429,6 +1455,8 @@
 "The thread changed. Select %@ again when the thread is idle." = "スレッドが変更されました。処理終了後に %@ を選び直してください。";
 "The thread list changed. Reopen Arrange threads and try again." = "スレッド一覧が変更されました。「スレッドを並べ替え」を開き直して再試行してください。";
 "The thread moved during checkout." = "チェックアウト中にスレッドが移動しました。";
+"The turn stopped. Other threads still use this agent process." = "ターンを停止しました。他のスレッドがこのエージェントのプロセスを使用中です。";
+"The turn stopped. The agent is still shutting down." = "ターンを停止しました。エージェントは終了処理中です。";
 "The workspace changed. Check it before sending." = "ワークスペースが変わりました。送信前に確認してください。";
 "The worktree is not at the pull request head. Check for local changes and try again." = "ワークツリーがプルリクエストの最新コミットと一致しません。ローカルの変更を確認してから、もう一度お試しください。";
 "There is no room for another backup. Export the copies you need before you delete the earlier backups. The first backup, the latest text and repair backups and your draft will stay on this device." = "これ以上バックアップを保存できません。以前のバックアップを削除する前に、必要なコピーを書き出してください。最初のバックアップ、テキストの最新バックアップ、直近の修復前に作成したバックアップ、下書きはこのデバイスに残ります。";
@@ -1436,6 +1464,8 @@
 "These repositories kept their changes" = "次のリポジトリには変更が残っています";
 "Thinking" = "思考中";
 "This account cannot be changed." = "このアカウントは変更できません。";
+"This agent is using %@ while memory is low." = "メモリが不足している状態で、このエージェントは %@ を使用しています。";
+"This agent is using %@ while the CPU is overloaded." = "CPU に過負荷がかかっている状態で、このエージェントは %@ を使用しています。";
 "This app could not connect. Try Result or Static." = "このアプリは接続できませんでした。「結果」か「静的表示」をお試しください。";
 "This attachment is unavailable" = "添付ファイルを利用できません";
 "This can clear cached files for other tabs on the host." = "ホスト上の他のタブのキャッシュファイルも削除されることがあります。";
@@ -1524,6 +1554,7 @@
 "Toggle sidebar" = "サイドバーの表示を切り替え";
 "Token usage and cost" = "トークン使用量と費用";
 "Tokens" = "トークン";
+"Tomorrow at 9 AM" = "明日の午前9時";
 "Tomorrow morning" = "明日の朝";
 "Tool" = "ツール";
 "Tool calls in chat" = "チャット内のツール呼び出し";
@@ -1573,6 +1604,7 @@
 "Unsettle" = "対応済みを解除";
 "Unsnooze" = "スヌーズを解除";
 "Unsupported app request." = "アプリからのこのリクエストには対応していません。";
+"Until it clears" = "解消するまで";
 "Untitled thread" = "無題のスレッド";
 "Unused links" = "未使用のリンク";
 "Up" = "上";
@@ -1631,6 +1663,7 @@
 "Waiting for terminal output…" = "ターミナルの出力を待機中…";
 "Wake now" = "今すぐ再開";
 "Wake time" = "再開時刻";
+"Warnings on %lld machines" = "%lld 台のマシンで警告";
 "Watch live" = "リアルタイムで見る";
 "Webhook" = "Webhook";
 "Webhook settings" = "Webhook 設定";

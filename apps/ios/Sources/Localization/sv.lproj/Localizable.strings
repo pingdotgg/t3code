@@ -1,3 +1,6 @@
+"%@ (shared)" = "%@ (delad)";
+"%@ cores" = "%@ kärnor";
+"%@ left for T3 Code data and worktrees." = "%@ kvar för data och arbetsträd i T3 Code.";
 "%@\n\nRun %@ in a terminal on %@." = "%@\n\nKör %@ i en terminal på %@.";
 "%@ (guest)" = "%@ (gäst)";
 "%@ (suggested)" = "%@ (förslag)";
@@ -35,9 +38,14 @@
 "%lld steps" = "Steg (%lld)";
 "%lld/%lld completed" = "%lld/%lld klara";
 " (old)" = " (gammal)";
+"1 core" = "1 kärna";
 "1 day" = "1 dag";
+"1 hour" = "1 timme";
 "1 token" = "1 token";
+"CPU overload" = "Överbelastad processor";
 "Changes in preview (%lld)" = "Ändringar i förhandsvisningen (%lld)";
+"The machine status changed. Check the thread before trying again." = "Datorns status har ändrats. Kontrollera tråden innan du försöker igen.";
+"The server did not confirm that the agent stopped." = "Servern bekräftade inte att agenten stannade.";
 "The server file contains unreadable bytes. Your draft is still here." = "Filen på servern innehåller oläsbara byte. Ditt utkast finns kvar här.";
 "[Image]" = "[Bild]";
 "A guest sees the full thread, including command output and reasoning. You review each message before it goes to the agent." = "Gästen ser hela tråden, inklusive kommandoutdata och resonemang. Du granskar varje meddelande innan det går till agenten.";
@@ -77,6 +85,9 @@
 "After each turn" = "Efter varje tur";
 "Agent" = "Agent";
 "Agent tools" = "Agentverktyg";
+"Agents and builds are waiting for a free CPU." = "Agenter och byggen väntar på en ledig processor.";
+"Agents are waiting for disk reads and writes." = "Agenter väntar på läsning och skrivning på disken.";
+"Agents are waiting for memory. Stopping a large agent can help the others." = "Agenter väntar på ledigt minne. Om du stoppar en agent som använder mycket minne kan det hjälpa de andra.";
 "Agents" = "Agenter";
 "Agents can interact with the browser on this environment." = "Agenter kan styra webbläsaren i den här miljön.";
 "Agents can work in checked folders. Unchecking a folder keeps its files. Repositories inside the project are included automatically." = "Agenter kan arbeta i markerade mappar. Om du avmarkerar en mapp finns filerna kvar. Arkiv i projektet ingår automatiskt.";
@@ -494,6 +505,7 @@
 "Empty folder" = "Tom mapp";
 "Enable %@" = "Aktivera %@";
 "Enabled" = "Aktiverad";
+"End the turn in “%@” on %@ and kill its agent processes? Processes shared with other working threads stay open." = "Avsluta turen i ”%@” på %@ och stoppa agentens processer? Processer som delas med andra aktiva trådar fortsätter att köras.";
 "Enter 1 to 1440 minutes. Leave empty for no limit." = "Ange 1 till 1440 minuter. Lämna tomt för ingen gräns.";
 "Enter 10 to 3600 seconds. Leave empty for 120." = "Ange 10 till 3600 sekunder. Lämna tomt för 120.";
 "Enter a file name without a path." = "Ange ett filnamn utan sökväg.";
@@ -574,6 +586,10 @@
 "Follow the provider’s instructions to sign in on the server." = "Följ leverantörens anvisningar för att logga in på servern.";
 "Follow up…" = "Följ upp…";
 "For crash logs, open Settings → Privacy & Security → Analytics & Improvements → Analytics Data. Check each log for private information before sharing it." = "Du hittar kraschloggar under Inställningar → Integritet och säkerhet → Analys och förbättringar → Analysdata. Kontrollera om loggarna innehåller privata uppgifter innan du delar dem.";
+"Force stop %@" = "Tvinga %@ att stanna";
+"Force stop cancelled" = "Tvingat stopp avbrutet";
+"Force stop the agent?" = "Tvinga agenten att stanna?";
+"Force stop" = "Tvinga stopp";
 "Fork from this response" = "Förgrena från det här svaret";
 "Fork thread" = "Förgrena tråd";
 "Forward" = "Framåt";
@@ -715,7 +731,11 @@
 "Local servers" = "Lokala servrar";
 "Look up repository" = "Sök efter arkiv";
 "Looking up repository…" = "Söker efter arkiv…";
+"Low disk space" = "Ont om diskutrymme";
+"Low memory" = "Ont om minne";
 "Machine linked" = "Datorn har länkats";
+"Machine warning" = "Datorvarning";
+"Machine warnings" = "Datorvarningar";
 "Machines" = "Datorer";
 "Manage T3 Connect" = "Hantera T3 Connect";
 "Mark as unviewed" = "Markera som ej sedd";
@@ -802,6 +822,7 @@
 "Next stop" = "Nästa avsnitt";
 "No active connection" = "Ingen aktiv anslutning";
 "No active threads" = "Inga aktiva trådar";
+"No active warnings" = "Inga aktiva varningar";
 "No activity in this period." = "Ingen aktivitet under perioden.";
 "No agents or background work" = "Inga agenter eller bakgrundsuppgifter";
 "No archived threads" = "Inga arkiverade trådar";
@@ -851,6 +872,8 @@
 "None" = "Inga";
 "Not installed" = "Inte installerat";
 "Not now" = "Inte nu";
+"Not responding to Stop · Force stop" = "Inget svar · Tvinga stopp";
+"Not responding to Stop" = "Svarar inte på stopp";
 "Not saved offline" = "Inte sparat offline";
 "Not sent. Review the draft." = "Inte skickat. Granska utkastet.";
 "Not signed in" = "Inte inloggad";
@@ -1004,6 +1027,7 @@
 "Reload stream" = "Läs in strömmen igen";
 "Reload the stream to reconnect device controls." = "Läs in strömmen igen för att återansluta enhetskontrollerna.";
 "Reload without cache" = "Läs in utan cache";
+"Remove unused worktrees before the disk fills up and agents fail." = "Ta bort oanvända arbetsträd innan disken blir full och agenterna slutar fungera.";
 "Remove" = "Ta bort";
 "Remove %@" = "Ta bort %@";
 "Remove %@ from favorites" = "Ta bort %@ från favoriter";
@@ -1231,6 +1255,7 @@
 "Share…" = "Dela…";
 "Shift-Command-Return uses the other delivery option for one message." = "Skift-Kommando-Retur använder det andra sändningsalternativet för ett enda meddelande.";
 "Shift-Return inserts a new line." = "Skift-Retur infogar en radbrytning.";
+"Show machine warning" = "Visa datorvarning";
 "Show" = "Visa";
 "Show all" = "Visa alla";
 "Show all threads" = "Visa alla trådar";
@@ -1277,6 +1302,7 @@
 "Skipped" = "Överhoppat";
 "Sleep" = "Tidsfördröjning";
 "Sleeping" = "Väntar på att tiden ska gå ut";
+"Slow disk" = "Långsam disk";
 "Smaller" = "Mindre";
 "Snooze" = "Snooza";
 "Snooze rate-limited threads" = "Pausa trådar som nått gränsen";
@@ -1429,6 +1455,8 @@
 "The thread changed. Select %@ again when the thread is idle." = "Tråden ändrades. Välj %@ igen när tråden är inaktiv.";
 "The thread list changed. Reopen Arrange threads and try again." = "Trådlistan har ändrats. Öppna ”Ordna trådar” igen och försök på nytt.";
 "The thread moved during checkout." = "Tråden flyttades under bytet av arbetskopia.";
+"The turn stopped. Other threads still use this agent process." = "Turen har stoppats. Andra trådar använder fortfarande agentens process.";
+"The turn stopped. The agent is still shutting down." = "Turen har stoppats. Agenten håller fortfarande på att stängas av.";
 "The workspace changed. Check it before sending." = "Arbetsytan har ändrats. Kontrollera den innan du skickar.";
 "The worktree is not at the pull request head. Check for local changes and try again." = "Worktree pekar inte på den senaste committen i denna pull request. Kontrollera om det finns lokala ändringar och försök igen.";
 "There is no room for another backup. Export the copies you need before you delete the earlier backups. The first backup, the latest text and repair backups and your draft will stay on this device." = "Det finns inte plats för fler säkerhetskopior. Exportera de kopior du behöver innan du raderar de tidigare säkerhetskopiorna. Den första säkerhetskopian, den senaste textkopian, den senaste kopian från före reparationen och ditt utkast finns kvar på den här enheten.";
@@ -1436,6 +1464,8 @@
 "These repositories kept their changes" = "Ändringarna finns kvar i de här arkiven";
 "Thinking" = "Tänker";
 "This account cannot be changed." = "Det går inte att ändra det här kontot.";
+"This agent is using %@ while memory is low." = "Agenten använder %@ trots att det är ont om minne.";
+"This agent is using %@ while the CPU is overloaded." = "Agenten använder %@ medan processorn är överbelastad.";
 "This app could not connect. Try Result or Static." = "Appen kunde inte ansluta. Prova ”Resultat” eller ”Statisk”.";
 "This attachment is unavailable" = "Bilagan är inte tillgänglig";
 "This can clear cached files for other tabs on the host." = "Det här kan även radera cachade filer för andra flikar på värddatorn.";
@@ -1524,6 +1554,7 @@
 "Toggle sidebar" = "Växla sidofält";
 "Token usage and cost" = "Tokenanvändning och kostnad";
 "Tokens" = "Token";
+"Tomorrow at 9 AM" = "I morgon kl. 9";
 "Tomorrow morning" = "I morgon bitti";
 "Tool" = "Verktyg";
 "Tool calls in chat" = "Verktygsanrop i chatten";
@@ -1573,6 +1604,7 @@
 "Unsettle" = "Markera som ej klar";
 "Unsnooze" = "Avsluta snooze";
 "Unsupported app request." = "Den här begäran från appen stöds inte.";
+"Until it clears" = "Tills problemet är löst";
 "Untitled thread" = "Namnlös tråd";
 "Unused links" = "Oanvända länkar";
 "Up" = "Upp";
@@ -1631,6 +1663,7 @@
 "Waiting for terminal output…" = "Väntar på utdata från terminalen…";
 "Wake now" = "Väck nu";
 "Wake time" = "Tid för återupptagning";
+"Warnings on %lld machines" = "Varningar på %lld datorer";
 "Watch live" = "Följ live";
 "Webhook" = "Webhook";
 "Webhook settings" = "Webhookinställningar";

@@ -68,7 +68,75 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     private var metrics = TimelineMetrics(width: 0, category: .large)
     private var viewport = CGSize.zero
     private var texts: [String: TimelineText] = [:]
-    var resumeText: [String: TimelineText] = [:]
+    private var resumeText: [String: TimelineText] = [:]
+
+    // Rebuild long messages' glyphs while UIKit sets up the destination. Only
+    // the matching revision and viewport can claim a prepared layout.
+    func prepareReturn(_ saved: [String: TimelineText]) {
+        resumeText = saved
+        let replies = saved.filter { $0.value.isLongReply }
+        guard !replies.isEmpty else { return }
+        let work = Task.detached(priority: .userInitiated) {
+            replies.mapValues { text in
+                autoreleasepool { TimelineText(snapshot: text, prepareLayout: true) }
+            }
+        }
+        installWhenReady(work)
+    }
+
+    // Start with the saved reading position or the last reply, before the
+    // split view finishes its first layout. A changed width invalidates it.
+    func opening(at bookmark: Bookmark?, metrics: TimelineMetrics) -> Opening? {
+        guard items.isEmpty, resumeText.isEmpty, rendering == nil else { return nil }
+        if let anchor = bookmark?.anchor {
+            guard case .item(let id) = anchor.id else { return nil }
+            return Opening(target: self, entry: id, metrics: metrics)
+        }
+        return Opening(target: self, entry: nil, metrics: metrics)
+    }
+
+    struct Opening: Sendable {
+        fileprivate weak var target: TimelineViewController?
+        fileprivate let entry: String?
+        fileprivate let metrics: TimelineMetrics
+
+        func prepare(_ items: [TimelineItem]) {
+            let reply = if let entry { items.first { $0.id == entry } }
+                else { items.suffix(4).last { $0.kind == .assistant || $0.kind == .user } }
+            guard let reply, reply.kind == .assistant, reply.text.utf8.count > 4096 else { return }
+            let work = Task.detached(priority: .userInitiated) {
+                [reply.id: autoreleasepool { TimelineText(item: reply, metrics: metrics) }]
+            }
+            Task { @MainActor in
+                guard let target, target.items.isEmpty, target.rendering == nil else { return }
+                target.installWhenReady(work)
+            }
+        }
+    }
+
+    private func installWhenReady(_ work: Task<[String: TimelineText], Never>) {
+        rendering = Task { [weak self] in
+            let ready = await work.value
+            guard let self, !Task.isCancelled else { return }
+            rendering = nil
+            for (id, text) in ready { resumeText[id] = text }
+            guard !rows.isEmpty else { return }
+            restoreVisibleText()
+            refresh(measured: ready.keys.compactMap { self.indices[.item($0)] })
+            for text in ready.values { _ = text.takeLayout() }
+        }
+    }
+
+    private func restoreVisibleText() {
+        guard !resumeText.isEmpty, !rows.isEmpty else { return }
+        for (id, text) in resumeText {
+            guard text.metrics == metrics, let index = indices[.item(id)], let item = rows[index].body(in: items),
+                  item.revision == text.revision else { resumeText[id] = nil; continue }
+            if text.isLongReply && rendering != nil { continue }
+            texts[id] = text
+            resumeText[id] = nil
+        }
+    }
 
     func visibleText() -> [String: TimelineText] {
         var remaining = 65_536
@@ -88,6 +156,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     private var readyWindow: Range<Int>?
     private(set) var rendering: Task<Void, Never>?
     private var followsEnd = true
+    var followsLatest: Bool { followsEnd && restoring == nil && findSession == nil }
     private var jumping = false
     private var updating = false
 
@@ -270,6 +339,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         restoring = nil
         rendering?.cancel()
         rendering = nil
+        resumeText.removeAll()
         texts.removeAll()
         previousWidths.removeAll()
         evictedHeights.removeAll()
@@ -413,13 +483,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         }
         rows = next
         indices = Dictionary(uniqueKeysWithValues: rows.enumerated().map { ($0.element.id, $0.offset) })
-        if !resumeText.isEmpty, !rows.isEmpty {
-            for (id, text) in resumeText where text.metrics == metrics {
-                guard let index = indices[.item(id)], rows[index].body(in: items)?.revision == text.revision else { continue }
-                texts[id] = text
-            }
-            resumeText.removeAll()
-        }
+        restoreVisibleText()
         layout.frames = TimelineFrames(heights: rows.map { height(for: $0) })
         if (start > 0 || end < oldCount), end - start <= 3 {
             applyPosition(.history(remove: start..<end, insert: start..<nextEnd))
@@ -431,7 +495,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
 
     private func height(for row: TimelineRow) -> CGFloat {
         let item = row.body(in: items)
-        let text = item.flatMap { texts[$0.id] }
+        let text = item.flatMap { texts[$0.id] ?? resumeText[$0.id] }
         // Reverting a tall row to its estimate during a cache miss would clamp
         // the reading offset before the worker can restore the measured height.
         if text == nil, let item, !item.text.isEmpty, let height = evictedHeights[item.id] { return height }
@@ -766,7 +830,9 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         rendering = Task { [weak self] in
             let results = await Task.detached(priority: .userInitiated) {
                 work.map { item, previous in
-                    autoreleasepool { (item.id, TimelineText(item: item, metrics: metrics, previous: previous)) }
+                    autoreleasepool {
+                        (item.id, TimelineText(item: item, metrics: metrics, previous: previous))
+                    }
                 }
             }.value
             guard let self, !Task.isCancelled else { return }
@@ -778,6 +844,8 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
                 previousWidths[id] = previous?.canKeepAlongside(text) == true ? previous : nil
             }
             refresh(measured: results.compactMap { self.indices[.item($0.0)] })
+            // A fast fling can leave the entire batch offscreen.
+            for (_, text) in results { _ = text.takeLayout() }
         }
     }
 

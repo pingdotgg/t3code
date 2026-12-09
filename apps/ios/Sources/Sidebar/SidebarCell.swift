@@ -34,6 +34,7 @@ extension SidebarList.State {
 
 final class SidebarCell: UITableViewCell {
     private let timestamp = UILabel()
+    private(set) var pressureID: MachineInbox.ID?
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
         backgroundColor = .black
@@ -53,7 +54,8 @@ final class SidebarCell: UITableViewCell {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    func show(_ label: SidebarList.Label) {
+    func show(_ label: SidebarList.Label, id: MachineInbox.ID? = nil) {
+        pressureID = id
         accessibilityCustomActions = nil
         accessibilityValue = nil
         let largeText = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
@@ -83,6 +85,7 @@ final class SidebarCell: UITableViewCell {
         if largeText {
             let detail = [date, content.secondaryText].compactMap { $0 }.joined(separator: " · ")
             content.secondaryText = detail.isEmpty ? nil : detail
+            timestamp.text = nil
             accessoryView = nil
         } else {
             timestamp.text = date
@@ -104,7 +107,35 @@ final class SidebarCell: UITableViewCell {
         accessibilityTraits = .button
     }
 
+    func clearWarning() {
+        accessibilityValue = nil
+        accessibilityCustomActions = nil
+        accessoryView = timestamp.text == nil ? nil : timestamp
+    }
+
+    func warning(_ message: String, show: @escaping () -> Void) {
+        accessibilityValue = message
+        let action = String(localized: "Show machine warning")
+        accessibilityCustomActions = [UIAccessibilityCustomAction(name: action) { _ in show(); return true }]
+        var config = UIButton.Configuration.plain()
+        config.contentInsets = .zero
+        config.image = UIImage(systemName: "exclamationmark.triangle.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13))
+        config.imagePlacement = .bottom
+        config.imagePadding = 3
+        config.baseForegroundColor = .systemOrange
+        if let date = timestamp.text {
+            var title = AttributedString(date)
+            title.font = timestamp.font
+            title.foregroundColor = .secondaryLabel
+            config.attributedTitle = title
+        }
+        let button = UIButton(configuration: config, primaryAction: UIAction { _ in show() })
+        button.frame.size = CGSize(width: max(44, button.intrinsicContentSize.width.rounded(.up)), height: 44)
+        accessoryView = button
+    }
+
     func heading(_ title: String, machine: String? = nil, count: Int, collapsed: Bool, project: Bool, create: (() -> Void)?) {
+        pressureID = nil
         var content = UIListContentConfiguration.cell()
         let font = UIFontMetrics(forTextStyle: .subheadline).scaledFont(for: .systemFont(ofSize: 15, weight: .semibold))
         let text = NSMutableAttributedString(string: title, attributes: [.font: font, .foregroundColor: UIColor.label])
@@ -143,6 +174,7 @@ final class SidebarCell: UITableViewCell {
     }
 
     func action(_ title: String, symbol: String, color: UIColor) {
+        pressureID = nil
         var content = UIListContentConfiguration.cell()
         content.text = title
         content.textProperties.color = color

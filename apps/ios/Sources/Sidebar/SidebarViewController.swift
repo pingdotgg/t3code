@@ -1,6 +1,6 @@
 import UIKit
 
-final class SidebarViewController: UITableViewController, UISearchBarDelegate {
+final class SidebarViewController: ThreadListViewController, UISearchBarDelegate {
     var returnButton: UIBarButtonItem? { didSet { if isViewLoaded { updateButtons() } } }
     var allMachines: UIAction? { didSet { if isViewLoaded { updateButtons() } } }
     var workspace: WorkspaceData?
@@ -126,6 +126,12 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
     private var delivery: Task<Void, Never>?
     private var sendingTriage: String?
     private lazy var undo = SidebarUndo(presenter: self) { [weak self] in self?.updateToolbar() }
+    private lazy var pressure = HostPressureNotice(presenter: self, machines: { [weak self] in
+        [self?.owner].compactMap { $0 }
+    }, changed: { [weak self] in self?.updateToolbar() }, open: { [weak self] id, thread in
+        guard let owner = self?.owner, owner.environment.id == id else { return }
+        owner.openThread(thread, fromList: true)
+    })
     private lazy var selectionButton = UIBarButtonItem(menu: UIMenu(children: [
         UIDeferredMenuElement.uncached { [weak self] complete in
             guard let self else { complete([]); return }
@@ -137,7 +143,10 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
         let cell = table.dequeueReusableCell(withIdentifier: "row", for: path) as! SidebarCell
         switch row {
         case .thread(let id):
-            if let label = list.labels[id] { cell.show(label) }
+            if let label = list.labels[id] {
+                cell.show(label, id: .init(machine: environmentID, thread: id))
+                pressure.mark(cell)
+            }
         case .draft(let id):
             if let label = list.draftLabels[id] { cell.show(label) }
         case .group(let group):
@@ -207,6 +216,7 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         visible = true
+        updatePressure()
         updateToolbar(animated: animated)
         // Leave the existing rows in place under the finger during an interactive Back.
         if transitionCoordinator?.isInteractive == true { visible = false; return }
@@ -1133,8 +1143,13 @@ extension SidebarViewController {
         return triageTask
     }
 
+    func updatePressure() {
+        guard isViewLoaded else { return }
+        pressure.update()
+    }
+
     private func updateToolbar(animated: Bool = true) {
-        toolbarItems = selecting ? nil : undo.items ?? workspaceButtons
+        toolbarItems = selecting ? nil : undo.items ?? pressure.toolbar(workspaceButtons)
         guard visible, navigationController?.topViewController === self else { return }
         navigationController?.setToolbarHidden(toolbarItems?.isEmpty != false, animated: animated)
     }

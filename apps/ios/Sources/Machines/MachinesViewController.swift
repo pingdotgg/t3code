@@ -1,6 +1,6 @@
 import UIKit
 
-final class MachinesViewController: UITableViewController, UITextFieldDelegate {
+final class MachinesViewController: ThreadListViewController, UITextFieldDelegate {
     var onMachine: ((String) -> Void)?
     var onThread: ((String, ThreadDestination) -> Void)?
     var onCompose: (() -> Void)?
@@ -30,6 +30,12 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
     }
 
     private weak var active: WorkspaceController?
+    private lazy var pressure = HostPressureNotice(presenter: self, machines: { [weak self] in
+        guard let self else { return [] }
+        return machines.compactMap { self.feeds[$0]?.workspace }
+    }, changed: { [weak self] in self?.updateToolbar() }, open: { [weak self] id, thread in
+        self?.onThread?(id, thread)
+    })
     private var machines: [String] = []
     private var feeds: [String: MachineFeed] = [:]
     private let search = UISearchTextField()
@@ -93,7 +99,10 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
             return cell
         case .thread(let id):
             let cell = table.dequeueReusableCell(withIdentifier: "thread", for: path) as! SidebarCell
-            if let entry = display.entries[id] { cell.show(entry.label) }
+            if let entry = display.entries[id] {
+                cell.show(entry.label, id: id)
+                pressure.mark(cell)
+            }
             return cell
         case .older(let loading):
             let cell = table.dequeueReusableCell(withIdentifier: "thread", for: path) as! SidebarCell
@@ -148,6 +157,7 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
             }
         }
         feeds = next
+        updatePressure()
         if let project, feeds[project.machine] == nil { self.project = nil }
         if visible { updateAll() }
     }
@@ -413,14 +423,20 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
         }
     }
 
+    func updatePressure() {
+        guard isViewLoaded else { return }
+        pressure.update()
+    }
+
     private func updateToolbar() {
-        toolbarItems = undo.items ?? shortcuts
+        toolbarItems = undo.items ?? pressure.toolbar(shortcuts)
         if visible { navigationController?.setToolbarHidden(toolbarItems?.isEmpty != false, animated: false) }
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         visible = true
+        updatePressure()
         updateToolbar()
         if transitionCoordinator?.isInteractive == true { visible = false; return }
         updateAll()

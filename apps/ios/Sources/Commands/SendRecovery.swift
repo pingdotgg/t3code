@@ -6,6 +6,17 @@ struct PendingSend: Codable, Equatable, Sendable {
     let workspace: JSON?
     let message: DraftMessage
 
+    func launchedThread(projectID: String, text: String, selection: ChatSelection) -> ThreadSummary {
+        var summary = ThreadSummary(id: threadID, projectId: projectID, title: String(text.prefix(70)))
+        summary.modelSelection = selection.modelSelection
+        summary.runtimeMode = selection.runtimeMode
+        summary.interactionMode = selection.interactionMode
+        summary.branch = workspace?["branch"].string
+        summary.worktreePath = workspace?["worktreePath"].string
+        summary.isRunning = true
+        return summary
+    }
+
     func wasAccepted(detail: ThreadDetail?, call: (String, JSON) async throws -> JSON) async throws -> Bool {
         // A queued run has a message ID before it has a timeline item.
         if let detail, !detail.isCached, detail.thread.id == threadID,

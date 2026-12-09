@@ -81,8 +81,8 @@ final class WorkspaceIntegrationTests: XCTestCase {
             let data = WorkspaceData(rpc: rpc, environmentID: environment.id)
             let commands = ChatCommands(rpc: rpc)
             let selection = ChatSelection(instanceId: "devReplay", model: "multi-turn")
-            let catalog = try await commands.catalogUpdates().first { catalog in
-                catalog.providers.contains { provider in
+            let catalog = try await commands.configurationUpdates().first { config in
+                config.catalog.providers.contains { provider in
                     provider.id == selection.instanceId && provider.name == "Replay (dev)" &&
                         provider.models.contains { $0.id == selection.model }
                 }

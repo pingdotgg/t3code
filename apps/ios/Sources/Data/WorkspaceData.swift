@@ -3,6 +3,7 @@ import Foundation
 // Reduce every server event in order off the main actor. UIKit only needs the newest completed
 // projection, including when the main thread is busy tracking a gesture or resizing the window.
 actor WorkspaceData {
+    typealias SnapshotPreparation = @Sendable ([TimelineItem]) -> Void
     private let rpc: RPCClient
     private let environmentID: String
     private let cacheOwner: WorkspaceCache.Owner
@@ -205,7 +206,8 @@ actor WorkspaceData {
         return detail
     }
 
-    func thread(_ id: String, includePreview: Bool = true) -> AsyncThrowingStream<ThreadDetail, Error> {
+    func thread(_ id: String, includePreview: Bool = true,
+                prepare: SnapshotPreparation? = nil) -> AsyncThrowingStream<ThreadDetail, Error> {
         recent.removeAll { $0 == id }
         let feed = feeds[id] ?? Feed<ThreadDetail>()
         feeds[id] = feed
@@ -223,7 +225,8 @@ actor WorkspaceData {
             }
         }
         if feed.worker == nil {
-            feed.worker = Task { await followThread(id, feed: feed) }
+            let first = threads[id] == nil ? prepare : nil
+            feed.worker = Task { await followThread(id, feed: feed, prepare: first) }
         }
         return stream
     }
@@ -246,7 +249,9 @@ actor WorkspaceData {
         while recent.count > 4 { threads[recent.removeFirst()] = nil }
     }
 
-    private func followThread(_ id: String, feed: Feed<ThreadDetail>) async {
+    private func followThread(_ id: String, feed: Feed<ThreadDetail>,
+                              prepare: SnapshotPreparation?) async {
+        var prepare = prepare
         var failure: Error?
         do {
             var input: JSON = [
@@ -263,6 +268,9 @@ actor WorkspaceData {
                     guard state.detail.thread.id == id else { throw WorkspaceReadError.invalidSnapshot }
                     _ = state.setShellTasks(shellTasks(id))
                     threads[id] = state
+                    // Let the selected chat start layout before the main actor drains the stream.
+                    prepare?(state.detail.items)
+                    prepare = nil
                     publishThread(state, to: feed)
                 } else if let state = threads[id], try state.apply(update, from: subscription) {
                     if update["kind"] == "synchronized" {

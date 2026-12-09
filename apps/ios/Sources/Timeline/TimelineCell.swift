@@ -40,7 +40,7 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
     private let bubble = UIView()
     private let headerButton = UIButton(type: .system)
     private let chevron = UIImageView()
-    private let body = MarkdownTextView()
+    private var body = MarkdownTextView()
     private var more: UIButton?
     private var userExpansion: Bool?
     private var files: [UIButton] = []
@@ -68,14 +68,18 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         chevron.contentMode = .scaleAspectFit
         chevron.tintColor = .secondaryLabel
         contentView.addSubview(chevron)
+        configureBody()
+    }
+
+    private func configureBody() {
         body.delegate = self
+        body.accessibilityOpenURL = openURL
+        body.accessibilityBeginReading = onRead
         body.backgroundColor = .clear
         body.isEditable = false
         body.isSelectable = true
-        body.textContainerInset = .zero
-        body.textContainer.lineFragmentPadding = 0
         body.textContainer.widthTracksTextView = false
-        body.linkTextAttributes = [.foregroundColor: UIColor.systemBlue]
+        if body.textStorage.length == 0 { body.linkTextAttributes = [.foregroundColor: UIColor.systemBlue] }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -163,6 +167,12 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
                 let removed = NSRange(location: length, length: body.textStorage.length - length)
                 let added = NSRange(location: length, length: text.string.length - length)
                 body.textStorage.replaceCharacters(in: removed, with: text.string.attributedSubstring(from: added))
+            } else if let text, selection.length == 0, !body.isFirstResponder, let layout = text.takeLayout() {
+                let displayed = body.superview != nil
+                body.removeFromSuperview()
+                body = MarkdownTextView(layout: layout, height: text.size.height)
+                configureBody()
+                if displayed { setDisplayed(true) }
             } else if let text {
                 body.attributedText = text.string
             } else if item?.kind == .assistant, waitForFormatting || item?.isStreaming == true {
@@ -251,6 +261,7 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
     // Look up a glyph only when saving a position or changing width. A fraction
     // of the message height drifts when prose wraps but code keeps its lines.
     func readingLine(at offset: CGFloat, keeping character: Int?) -> ReadingLine? {
+        layoutIfNeeded()
         guard text != nil, !body.isHidden, offset >= body.frame.minY, offset < body.frame.maxY else { return nil }
         let y = offset - body.frame.minY + body.bounds.minY
         let manager = body.layoutManager

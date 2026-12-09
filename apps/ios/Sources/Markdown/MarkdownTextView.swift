@@ -1,5 +1,18 @@
 import UIKit
 
+final class MarkdownLayout {
+    let storage = NSTextStorage()
+    let manager: NSLayoutManager = MarkdownLayoutManager()
+    let container: NSTextContainer
+
+    init(width: CGFloat) {
+        container = NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        manager.addTextContainer(container)
+        storage.addLayoutManager(manager)
+    }
+}
+
 final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
     private struct Controls {
         let button: UIButton
@@ -8,7 +21,7 @@ final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
         var task: Task<Void, Never>?
     }
 
-    private let storage = NSTextStorage()
+    private let storage: NSTextStorage
     private var controls: [MarkdownAccessory: Controls] = [:]
 
     override var readingScroll: UIScrollView? {
@@ -20,12 +33,11 @@ final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
         return nil
     }
 
-    init() {
-        let container = NSTextContainer(size: CGSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
-        let layout = MarkdownLayoutManager()
-        storage.addLayoutManager(layout)
-        layout.addTextContainer(container)
-        super.init(frame: .zero, textContainer: container)
+    init(layout: MarkdownLayout = MarkdownLayout(width: 0), height: CGFloat = 0) {
+        storage = layout.storage
+        let container = layout.container
+        let frame = CGRect(x: 0, y: 0, width: container.size.width, height: height)
+        super.init(frame: frame, textContainer: container)
         // Disabling scrolling makes UITextView resize its text container and lay
         // out the entire reply whenever a streamed line changes the cell height.
         // Keep the unbounded container and let the timeline own the pan gesture.
@@ -35,8 +47,7 @@ final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
         showsHorizontalScrollIndicator = false
         contentInsetAdjustmentBehavior = .never
         textContainerInset = .zero
-        container.lineFragmentPadding = 0
-        container.widthTracksTextView = true
+        if frame.width == 0 { container.widthTracksTextView = true }
         NotificationCenter.default.addObserver(self, selector: #selector(updateInsertButtons),
                                                name: FileRecoveryButton.editorChanged, object: nil)
     }

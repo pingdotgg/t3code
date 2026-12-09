@@ -1,3 +1,6 @@
+"%@ (shared)" = "%@ (общий)";
+"%@ cores" = "Ядра: %@";
+"%@ left for T3 Code data and worktrees." = "Осталось %@ для данных и рабочих деревьев T3 Code.";
 "%@\n\nRun %@ in a terminal on %@." = "%@\n\nВыполните %@ в терминале на %@.";
 "%@ (guest)" = "%@ (гость)";
 "%@ (suggested)" = "%@ (рекомендуется)";
@@ -35,9 +38,14 @@
 "%lld steps" = "Шаги (%lld)";
 "%lld/%lld completed" = "Завершено %lld/%lld";
 " (old)" = " (предыдущая версия)";
+"1 core" = "1 ядро";
 "1 day" = "1 день";
+"1 hour" = "1 час";
 "1 token" = "1 токен";
+"CPU overload" = "Процессор перегружен";
 "Changes in preview (%lld)" = "Изменения в области просмотра (%lld)";
+"The machine status changed. Check the thread before trying again." = "Состояние компьютера изменилось. Проверьте ветку и повторите попытку.";
+"The server did not confirm that the agent stopped." = "Сервер не подтвердил остановку агента.";
 "The server file contains unreadable bytes. Your draft is still here." = "Файл на сервере содержит нечитаемые байты. Ваш черновик по-прежнему доступен.";
 "[Image]" = "[Изображение]";
 "A guest sees the full thread, including command output and reasoning. You review each message before it goes to the agent." = "Гость видит весь тред, включая вывод команд и рассуждения. Вы проверяете каждое сообщение перед отправкой агенту.";
@@ -77,6 +85,9 @@
 "After each turn" = "После каждого хода";
 "Agent" = "Агент";
 "Agent tools" = "Инструменты агента";
+"Agents and builds are waiting for a free CPU." = "Агенты и сборки ждут освобождения процессора.";
+"Agents are waiting for disk reads and writes." = "Агенты ждут окончания чтения и записи на диск.";
+"Agents are waiting for memory. Stopping a large agent can help the others." = "Агенты ждут освобождения памяти. Чтобы помочь остальным, можно остановить агента с большим расходом памяти.";
 "Agents" = "Агенты";
 "Agents can interact with the browser on this environment." = "Агенты могут управлять браузером в этом окружении.";
 "Agents can work in checked folders. Unchecking a folder keeps its files. Repositories inside the project are included automatically." = "Агенты могут работать в отмеченных папках. Если снять отметку, файлы останутся на месте. Репозитории внутри проекта добавляются автоматически.";
@@ -494,6 +505,7 @@
 "Empty folder" = "Пустая папка";
 "Enable %@" = "Включить %@";
 "Enabled" = "Включена";
+"End the turn in “%@” on %@ and kill its agent processes? Processes shared with other working threads stay open." = "Завершить ход в ветке «%@» на компьютере %@ и остановить процессы агента? Процессы, которые используют другие активные ветки, продолжат работу.";
 "Enter 1 to 1440 minutes. Leave empty for no limit." = "Введите от 1 до 1440 минут. Оставьте поле пустым, чтобы не задавать лимит.";
 "Enter 10 to 3600 seconds. Leave empty for 120." = "Введите от 10 до 3600 секунд. Оставьте поле пустым для 120.";
 "Enter a file name without a path." = "Введите имя файла без пути.";
@@ -574,6 +586,10 @@
 "Follow the provider’s instructions to sign in on the server." = "Следуйте инструкциям провайдера, чтобы войти в аккаунт на сервере.";
 "Follow up…" = "Ещё одно сообщение…";
 "For crash logs, open Settings → Privacy & Security → Analytics & Improvements → Analytics Data. Check each log for private information before sharing it." = "Чтобы найти журналы сбоев, откройте «Настройки» → «Конфиденциальность и безопасность» → «Аналитика и улучшения» → «Данные аналитики». Перед отправкой проверьте каждый журнал на наличие личных данных.";
+"Force stop %@" = "Принудительно остановить %@";
+"Force stop cancelled" = "Принудительная остановка отменена";
+"Force stop the agent?" = "Остановить агента принудительно?";
+"Force stop" = "Остановить принудительно";
 "Fork from this response" = "Создать ответвление от этого ответа";
 "Fork thread" = "Создать ответвление треда";
 "Forward" = "Вперёд";
@@ -715,7 +731,11 @@
 "Local servers" = "Локальные серверы";
 "Look up repository" = "Найти репозиторий";
 "Looking up repository…" = "Поиск репозитория…";
+"Low disk space" = "Мало места на диске";
+"Low memory" = "Мало памяти";
 "Machine linked" = "Компьютер привязан";
+"Machine warning" = "Предупреждение компьютера";
+"Machine warnings" = "Предупреждения компьютеров";
 "Machines" = "Машины";
 "Manage T3 Connect" = "Управление T3 Connect";
 "Mark as unviewed" = "Отметить как непросмотренный";
@@ -802,6 +822,7 @@
 "Next stop" = "Следующий пункт";
 "No active connection" = "Нет активного подключения";
 "No active threads" = "Нет активных тредов";
+"No active warnings" = "Нет активных предупреждений";
 "No activity in this period." = "За этот период активности нет.";
 "No agents or background work" = "Нет агентов и фоновых задач";
 "No archived threads" = "Нет архивных тредов";
@@ -851,6 +872,8 @@
 "None" = "Ничего";
 "Not installed" = "Не установлено";
 "Not now" = "Не сейчас";
+"Not responding to Stop · Force stop" = "Нет ответа · Остановить принудительно";
+"Not responding to Stop" = "Нет ответа на запрос остановки";
 "Not saved offline" = "Не сохранено для работы офлайн";
 "Not sent. Review the draft." = "Не отправлено. Проверьте черновик.";
 "Not signed in" = "Вход не выполнен";
@@ -1004,6 +1027,7 @@
 "Reload stream" = "Перезагрузить трансляцию";
 "Reload the stream to reconnect device controls." = "Перезагрузите трансляцию, чтобы снова управлять устройством.";
 "Reload without cache" = "Обновить без кеша";
+"Remove unused worktrees before the disk fills up and agents fail." = "Удалите ненужные рабочие деревья, пока диск не заполнился и агенты не перестали работать.";
 "Remove" = "Удалить";
 "Remove %@" = "Удалить %@";
 "Remove %@ from favorites" = "Удалить %@ из избранного";
@@ -1231,6 +1255,7 @@
 "Share…" = "Поделиться…";
 "Shift-Command-Return uses the other delivery option for one message." = "Shift-Command-Return меняет способ отправки только для этого сообщения.";
 "Shift-Return inserts a new line." = "Shift-Return вставляет перенос строки.";
+"Show machine warning" = "Показать предупреждение компьютера";
 "Show" = "Показать";
 "Show all" = "Показать все";
 "Show all threads" = "Показать все треды";
@@ -1277,6 +1302,7 @@
 "Skipped" = "Пропущено";
 "Sleep" = "Таймер";
 "Sleeping" = "Ожидание по таймеру";
+"Slow disk" = "Медленный диск";
 "Smaller" = "Мельче";
 "Snooze" = "Отложить";
 "Snooze rate-limited threads" = "Откладывать треды при достижении лимита";
@@ -1429,6 +1455,8 @@
 "The thread changed. Select %@ again when the thread is idle." = "Тред изменился. Снова выберите %@, когда тред освободится.";
 "The thread list changed. Reopen Arrange threads and try again." = "Список тредов изменился. Снова откройте «Упорядочить треды» и повторите попытку.";
 "The thread moved during checkout." = "Тред переместился во время переключения.";
+"The turn stopped. Other threads still use this agent process." = "Ход остановлен. Другие ветки всё ещё используют этот процесс агента.";
+"The turn stopped. The agent is still shutting down." = "Ход остановлен. Агент ещё завершает работу.";
 "The workspace changed. Check it before sending." = "Рабочая область изменилась. Проверьте её перед отправкой.";
 "The worktree is not at the pull request head. Check for local changes and try again." = "Рабочее дерево не соответствует последнему коммиту пул-реквеста. Проверьте локальные изменения и повторите попытку.";
 "There is no room for another backup. Export the copies you need before you delete the earlier backups. The first backup, the latest text and repair backups and your draft will stay on this device." = "Нет места для ещё одной резервной копии. Прежде чем удалить предыдущие копии, экспортируйте нужные. На этом устройстве останутся первая копия, последняя копия текста, последняя копия до исправления и ваш черновик.";
@@ -1436,6 +1464,8 @@
 "These repositories kept their changes" = "В этих репозиториях изменения сохранились";
 "Thinking" = "Думает";
 "This account cannot be changed." = "Этот аккаунт нельзя изменить.";
+"This agent is using %@ while memory is low." = "Этот агент использует %@ при нехватке памяти.";
+"This agent is using %@ while the CPU is overloaded." = "Использование ресурсов агентом при перегрузке процессора: %@.";
 "This app could not connect. Try Result or Static." = "Приложению не удалось подключиться. Выберите «Результат» или «Статика».";
 "This attachment is unavailable" = "Вложение недоступно";
 "This can clear cached files for other tabs on the host." = "При этом могут удалиться и кешированные файлы других вкладок на хосте.";
@@ -1524,6 +1554,7 @@
 "Toggle sidebar" = "Показать или скрыть боковую панель";
 "Token usage and cost" = "Расход токенов и стоимость";
 "Tokens" = "Токены";
+"Tomorrow at 9 AM" = "Завтра в 9:00";
 "Tomorrow morning" = "Завтра утром";
 "Tool" = "Инструмент";
 "Tool calls in chat" = "Вызовы инструментов в чате";
@@ -1573,6 +1604,7 @@
 "Unsettle" = "Вернуть из разобранных";
 "Unsnooze" = "Вернуть из отложенных";
 "Unsupported app request." = "Запрос приложения не поддерживается.";
+"Until it clears" = "До устранения проблемы";
 "Untitled thread" = "Тред без названия";
 "Unused links" = "Неиспользованные ссылки";
 "Up" = "Вверх";
@@ -1631,6 +1663,7 @@
 "Waiting for terminal output…" = "Ожидание вывода терминала…";
 "Wake now" = "Разбудить сейчас";
 "Wake time" = "Время возобновления";
+"Warnings on %lld machines" = "Предупреждения на %lld компьютерах";
 "Watch live" = "Следить в реальном времени";
 "Webhook" = "Вебхук";
 "Webhook settings" = "Настройки вебхука";

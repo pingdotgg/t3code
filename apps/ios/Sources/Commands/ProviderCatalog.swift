@@ -83,6 +83,7 @@ struct ProviderCatalog: Equatable, Sendable {
     let guestSharingEnabled: Bool
     let maxFileUploadBytes: Int?
     let supportsTriage: Bool
+    let supportsForceStop: Bool
     let supportsIssueLinkedThreads: Bool
     let supportsFreshContext: Bool
     let supportsHandoff: Bool
@@ -101,6 +102,7 @@ struct ProviderCatalog: Equatable, Sendable {
         let capabilities = config["environment"]["capabilities"]
         maxFileUploadBytes = capabilities["fileAttachments"]["maxUploadBytes"].int
         supportsTriage = capabilities["triage"].bool == true
+        supportsForceStop = capabilities["threadForceStop"].bool == true
         supportsIssueLinkedThreads = capabilities["issueLinkedThreads"].bool == true
         supportsFreshContext = capabilities["freshContext"].bool == true
         hiddenThreadTags = SidebarTags.hiddenTags(settings: settings)

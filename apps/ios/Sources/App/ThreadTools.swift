@@ -69,8 +69,13 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
 
     func promote(from draft: ChatController) {
         guard source === draft, let thread = draft.thread, thread.projectId == draft.project.id,
-              let context, case .draft = context.target, context.directory.utf8.elementsEqual(draft.cwd.utf8) else { return }
-        self.context = Context(target: .thread(thread.id), directory: draft.cwd)
+              case .draft(let key) = context?.target else { return }
+        promote(draftID: key, to: thread, directory: draft.cwd)
+    }
+
+    func promote(draftID: String, to thread: ThreadSummary, directory: String) {
+        guard context == Context(target: .draft(draftID), directory: directory) else { return }
+        context = Context(target: .thread(thread.id), directory: directory)
         git?.promote(to: thread)
         updateButtons()
     }

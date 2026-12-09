@@ -58,17 +58,34 @@ final class TimelineText {
         return prefixes.first { $0.revision == old.revision }?.length
     }
     private let liveLayout: TextMeasurement?
+    // Hand the first long layout to one cell. A streaming worker must never
+    // mutate the TextKit objects after UIKit takes ownership.
+    private var prepared: MarkdownLayout?
+
+    @MainActor func takeLayout() -> MarkdownLayout? {
+        defer { prepared = nil }
+        return prepared
+    }
+
+    let isLongReply: Bool
 
     // Returning to a recent chat needs its visible text and line breaks, not
     // the worker’s mutable TextKit stack or the stream’s edit history.
-    init(snapshot text: TimelineText) {
+    init(snapshot text: TimelineText, prepareLayout: Bool = false) {
         revision = text.revision
+        isLongReply = text.isLongReply
         metrics = text.metrics
         string = text.string
         accessories = text.accessories
         size = text.size
         prefixes = []
         liveLayout = nil
+        if prepareLayout {
+            let layout = MarkdownLayout(width: metrics.width)
+            layout.storage.setAttributedString(string)
+            layout.manager.ensureLayout(for: layout.container)
+            prepared = layout
+        }
     }
 
     // Keep only geometry for a return fold. Never pin a second formatted
@@ -101,6 +118,7 @@ final class TimelineText {
                 .paragraphStyle: paragraph
             ])
         }
+        isLongReply = item.kind == .assistant && rendered.length > 4096
         let reusable = previous?.metrics == metrics ? previous?.liveLayout : nil
         if let previous, previous.string === rendered ||
             (previous.string.length == rendered.length && previous.string.isEqual(to: rendered)) {
@@ -122,7 +140,12 @@ final class TimelineText {
         }
         let layout = reusable ?? TextMeasurement(width: width)
         (size, accessories) = layout.measure(string, previous: previous?.string, prefix: prefixes.first?.length)
-        liveLayout = item.isStreaming ? layout : nil
+        if previous == nil, isLongReply {
+            prepared = layout.text
+            liveLayout = nil
+        } else {
+            liveLayout = item.isStreaming ? layout : nil
+        }
     }
 
     private func extendingPrefixes(to length: Int) -> [(revision: UInt64, length: Int)] {
@@ -163,21 +186,17 @@ final class TimelineText {
 // finish late, so serialize edits and check which text the stack actually holds.
 private final class TextMeasurement {
     private let lock = NSLock()
-    private let storage = NSTextStorage()
-    private let manager = NSLayoutManager()
-    private let container: NSTextContainer
+    let text: MarkdownLayout
     private var measured: NSAttributedString?
 
     init(width: CGFloat) {
-        container = NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude))
-        container.lineFragmentPadding = 0
-        manager.addTextContainer(container)
-        storage.addLayoutManager(manager)
+        text = MarkdownLayout(width: width)
     }
 
     func measure(_ next: NSAttributedString, previous: NSAttributedString?, prefix: Int?) -> (CGSize, [AccessoryLine]) {
         lock.lock()
         defer { lock.unlock() }
+        let storage = text.storage, manager = text.manager, container = text.container
         if let prefix, previous === measured {
             let remove = NSRange(location: prefix, length: storage.length - prefix)
             let insert = NSRange(location: prefix, length: next.length - prefix)

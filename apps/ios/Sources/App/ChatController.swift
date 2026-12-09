@@ -46,6 +46,7 @@ final class ChatController: UIViewController {
     private let guest = GuestStatusButton()
     private lazy var rewind = ThreadRewind(commands: commands, data: data, composer: composer)
     private let banner = UIButton(type: .system)
+    private let stopNotice = UIButton(type: .system)
     private let queue = UIButton(type: .system)
     private let start = UIButton(type: .system)
     private let missingProject = UIButton(type: .system)
@@ -79,10 +80,15 @@ final class ChatController: UIViewController {
         timeline.cwd = directory
     }
 
+    private var opening: Task<AsyncThrowingStream<ThreadDetail, Error>, Never>?
     private var subscription: Task<Void, Never>?
+    private var previewDelay: Task<Void, Never>?
+    private var syncingOnOpen: Bool { subscription == nil || previewDelay != nil }
+    private var preview: ThreadDetail?
     private var history: Task<Void, Never>?
     private var loadingHistory: TimelineRequest?
     private var streamError: String?
+    private var hasAppeared = false
     private(set) var connectionMessage: String?
     var focusOnAppear: Bool
     private lazy var showList = UIBarButtonItem(primaryAction: UIAction(
@@ -96,7 +102,7 @@ final class ChatController: UIViewController {
     })
     private var bottomClearance: NSLayoutConstraint!
     private var finding = false
-    private lazy var controls = UIStackView(arrangedSubviews: [banner, guest, agents, queue, goal, start, missingProject, fileRecovery, composer.view])
+    private lazy var controls = UIStackView(arrangedSubviews: [banner, stopNotice, guest, agents, queue, goal, start, missingProject, fileRecovery, composer.view])
     private var controlsCenter: NSLayoutConstraint!
     private var controlsWidth: NSLayoutConstraint!
     private var preferredWidth: NSLayoutConstraint!
@@ -181,9 +187,14 @@ final class ChatController: UIViewController {
 
         banner.isHidden = true
         banner.addAction(UIAction { [weak self] _ in self?.workspace?.retry() }, for: .touchUpInside)
+        stopNotice.isHidden = true
+        stopNotice.addAction(UIAction { [weak self] _ in
+            guard let self, let workspace, let thread, let forceStop else { return }
+            forceStop.confirm(on: workspace, from: self, name: thread.title) { [weak self] in self?.forceStop }
+        }, for: .touchUpInside)
         queue.isHidden = true
         queue.showsMenuAsPrimaryAction = true
-        for button in [banner, queue, start, missingProject] {
+        for button in [banner, stopNotice, queue, start, missingProject] {
             let height = button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
             height.priority = .init(999)
             height.isActive = true
@@ -349,14 +360,20 @@ final class ChatController: UIViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        // UIKit briefly reattaches the old detail as the inbox moves between machines.
+        guard workspace?.inboxDestination == nil else { return }
         fileRecovery.update()
         subscribeIfNeeded()
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        hasAppeared = true
         workspace?.showing(self)
-        if focusOnAppear { focusOnAppear = false; composer.focus() }
+        if focusOnAppear {
+            focusOnAppear = false
+            if !composer.queuedForDelivery { composer.focus() }
+        }
         markVisited()
         revealSearchIfReady()
     }
@@ -379,6 +396,7 @@ final class ChatController: UIViewController {
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        hasAppeared = false
         if view.window == nil && presentedViewController == nil && workspace?.presentedViewController == nil {
             stop()
             workspace?.returnedToList(from: self)
@@ -387,8 +405,10 @@ final class ChatController: UIViewController {
 
     func stop() {
         if subscription != nil { workspace?.rememberVisibleText(of: self) }
+        opening = nil
         subscription?.cancel()
         subscription = nil
+        endPreviewDelay()
         detail?.subscription = nil
         prompts.canOperate = false
         history?.cancel()
@@ -541,14 +561,8 @@ final class ChatController: UIViewController {
                 let id = try await commands.launch(projectID: project.id, text: submission.text, selection: submission.selection,
                     attachments: uploads, workspace: target, threadID: attempt.threadID, messageID: attempt.messageID,
                     generateTitle: submission.selection.instanceId != "devReplay", socketID: workspace?.catalog?.synchronizedSocketID)
-                var summary = ThreadSummary(id: id, projectId: project.id, title: String(submission.text.prefix(70)))
-                summary.modelSelection = submission.selection.modelSelection
-                summary.runtimeMode = submission.selection.runtimeMode
-                summary.interactionMode = submission.selection.interactionMode
-                summary.branch = target["branch"].string
-                summary.worktreePath = target["worktreePath"].string
-                summary.isRunning = true
-                created = summary
+                guard id == attempt.threadID else { throw WorkspaceError.unavailable }
+                created = attempt.launchedThread(projectID: project.id, text: submission.text, selection: submission.selection)
             } else { throw WorkspaceError.unavailable }
         }
         if workspace?.hasReplacement(for: self, sentTo: attempt.threadID) == true { return }
@@ -557,16 +571,19 @@ final class ChatController: UIViewController {
             guard selectedWorkspace == attempt.workspace else {
                 throw ComposerProblem("The previous message was sent. Check the new workspace before sending again.")
             }
-            let previousDraftID = draftID
-            thread = created
-            composer.promoteDraft(to: draftID)
-            linkReviewAfterSend(attempt.message.text)
-            workspace?.selectCreated(created.id, replacing: previousDraftID, from: self)
-            updateHeading()
-            refreshComposer()
-            if viewIfLoaded?.window != nil { subscribeIfNeeded() }
-            markVisited()
-        }
+            adopt(created, attempt: attempt)
+        } else { timeline.followAfterSend() }
+    }
+
+    func adopt(_ created: ThreadSummary, attempt: PendingSend) {
+        let previousDraftID = draftID
+        thread = created
+        composer.promoteDraft(to: draftID)
+        linkReviewAfterSend(attempt.message.text)
+        workspace?.selectCreated(created.id, replacing: previousDraftID, from: self)
+        updateHeading()
+        refreshComposer()
+        if viewIfLoaded?.window != nil { subscribeIfNeeded() }
         timeline.followAfterSend()
     }
 
@@ -582,21 +599,57 @@ final class ChatController: UIViewController {
     }
 
     func markVisited() {
-        guard canOperate, let threadID, viewIfLoaded?.window != nil else { return }
+        // Either the first live snapshot or the push can finish first. Visit once both are ready.
+        guard hasAppeared, canOperate, let threadID, viewIfLoaded?.window != nil else { return }
         Task { [commands] in try? await commands.visit(threadID: threadID) }
+    }
+
+    // Let the data actor start the selected chat while UIKit builds its navigation stack.
+    // The stream keeps only the newest projection until the view is ready to consume it.
+    func prepareThread() {
+        guard let id = threadID, subscription == nil, opening == nil else { return }
+        let needsPreview = detail == nil
+        let layout = needsPreview ? workspace?.initialLayout(in: timeline, thread: id) : nil
+        opening = Task.detached(priority: .userInitiated) { [data] in
+            await data.thread(id, includePreview: needsPreview) { items in layout?.prepare(items) }
+        }
+    }
+
+    private func endPreviewDelay(showSaved: Bool = false) {
+        previewDelay?.cancel()
+        previewDelay = nil
+        let saved = preview
+        preview = nil
+        if showSaved, let saved { apply(saved) }
     }
 
     private func subscribeIfNeeded() {
         guard let id = threadID, subscription == nil else { return }
+        prepareThread()
+        guard let opening else { return }
+        self.opening = nil
         streamError = nil
-        setConnectionMessage(workspace?.connectionMessage)
-        if detail != nil { updateHeading() }
-        // A retained timeline can include history far outside the saved preview.
-        let needsPreview = detail == nil
-        subscription = Task { [weak self, data] in
+        // A retired live reply can be hundreds of lines behind. Give a fast sync
+        // first paint, but keep saved messages available on slower connections.
+        if workspace?.shellReady == true {
+            previewDelay = Task { [weak self] in
+                do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+                guard !Task.isCancelled, let self else { return }
+                endPreviewDelay(showSaved: true)
+                updateBanner()
+            }
+        }
+        subscription = Task { [weak self] in
             do {
-                for try await next in await data.thread(id, includePreview: needsPreview) {
+                for try await next in await opening.value {
                     guard !Task.isCancelled, let self, threadID == id else { return }
+                    if previewDelay != nil, next.subscription != nil {
+                        endPreviewDelay()
+                    } else if previewDelay != nil, detail == nil, timeline.followsLatest,
+                              thread?.isRunning == true || next.thread.isRunning {
+                        preview = next
+                        continue
+                    }
                     apply(next)
                 }
                 guard !Task.isCancelled else { return }
@@ -605,10 +658,13 @@ final class ChatController: UIViewController {
                 guard !Task.isCancelled else { return }
                 self?.streamError = error.localizedDescription
             }
+            self?.endPreviewDelay(showSaved: true)
             self?.detail?.subscription = nil
             self?.updateBanner()
             self?.refreshComposer()
         }
+        setConnectionMessage(workspace?.connectionMessage)
+        if detail != nil { updateHeading() }
     }
 
     func retryIfNeeded() {
@@ -628,7 +684,7 @@ final class ChatController: UIViewController {
         if subscriptionChanged || runningChanged || old?.thread.title != next.thread.title || old?.thread.branch != next.thread.branch {
             updateHeading()
         }
-        if subscriptionChanged || wasWritable != canCompose || runningChanged ||
+        if subscriptionChanged || wasWritable != canCompose || runningChanged || old?.stopRequest != next.stopRequest ||
             old?.supportsSteer != next.supportsSteer || old?.isCached != next.isCached ||
             old?.thread.modelSelection != next.thread.modelSelection || old?.thread.runtimeMode != next.thread.runtimeMode ||
             old?.thread.interactionMode != next.thread.interactionMode || old?.thread.archivedAt != next.thread.archivedAt ||
@@ -685,7 +741,7 @@ final class ChatController: UIViewController {
             empty.text = String(localized: "Reconnect to load messages")
             return
         }
-        empty.isHidden = bannerMessage != nil || thread == nil || detail?.items.isEmpty == false
+        empty.isHidden = bannerMessage != nil || thread == nil || detail?.items.isEmpty == false || (detail == nil && syncingOnOpen)
         guard !empty.isHidden else { return }
         if let detail {
             empty.text = detail.thread.isRunning ? String(localized: "Working…") : String(localized: "No messages yet")
@@ -767,7 +823,7 @@ final class ChatController: UIViewController {
 
     private var bannerMessage: String? {
         if let error = streamError ?? connectionMessage { return error }
-        if syncingThread { return String(localized: "Syncing this chat…") }
+        if syncingThread && !syncingOnOpen { return String(localized: "Syncing this chat…") }
         return showingCache ? String(localized: "Showing saved messages") : nil
     }
 
@@ -795,8 +851,32 @@ final class ChatController: UIViewController {
         banner.accessibilityHint = syncing ? nil : String(localized: "Retry connection")
     }
 
+    private var forceStop: ForceStop? {
+        guard let workspace, workspace.chat === self, let detail, let stop = detail.stopRequest,
+              stop.unresponsive else { return nil }
+        return ForceStop(on: workspace, thread: detail.thread.id, run: stop.run, subscription: activeSubscription)
+    }
+
+    func updateStopNotice() {
+        guard isViewLoaded, let stop = detail?.stopRequest, activeSubscription != nil else {
+            stopNotice.isHidden = true
+            return
+        }
+        let stopping = threadID.map { workspace?.forceStopping.contains($0) == true } ?? false
+        let allowed = !stopping && forceStop != nil
+        var config = UIButton.Configuration.plain()
+        config.title = allowed ? String(localized: "Not responding to Stop · Force stop") :
+            stop.unresponsive && !stopping ? String(localized: "Not responding to Stop") : String(localized: "Stopping…")
+        config.baseForegroundColor = allowed ? .systemRed : .secondaryLabel
+        stopNotice.configuration = config
+        stopNotice.isUserInteractionEnabled = allowed
+        stopNotice.accessibilityTraits = allowed ? .button : .staticText
+        stopNotice.isHidden = false
+    }
+
     func refreshComposer() {
         guard isViewLoaded else { return }
+        updateStopNotice()
         agents.update(detail: detail, canOperate: canOperate, catalog: workspace?.catalog)
         prompts.commands = liveCommands ?? commands
         prompts.canOperate = canOperate
