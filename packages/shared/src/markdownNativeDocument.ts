@@ -183,7 +183,7 @@ function htmlTags(content: string): RegExpExecArray[] {
 }
 
 function attribute(tag: string, name: string): string | null {
-  const attributes = /([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/y;
+  const attributes = /([\w.:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/y;
   let cursor = /^<\/?[\w:-]+/.exec(tag)?.[0].length ?? 0;
   while (cursor < tag.length) {
     while (cursor < tag.length && /\s/.test(tag[cursor]!)) cursor += 1;
@@ -942,7 +942,10 @@ function transformNativeMarkdown(
             const rowEnd = row.position?.end.offset;
             if (rowStart === undefined || rowEnd === undefined) continue;
             const raw = source.slice(rowStart, rowEnd);
-            if (!raw.includes("|") || (row !== child.children[0] && /^\d+[.)][ \t]/.test(raw))) {
+            if (
+              !raw.includes("|") ||
+              (row !== child.children[0] && /^(?:\d+[.)][ \t]|`{3,})/.test(raw))
+            ) {
               tableEdits.push({ start: rowStart, end: rowStart, content: "| " });
               const trimmed = raw.trimEnd();
               if (!trimmed.endsWith("|") || isEscaped(trimmed, trimmed.length - 1))

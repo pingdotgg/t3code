@@ -212,16 +212,16 @@ final class T3NativeImageViewer: NSObject {
         guard !finished, !Task.isCancelled, isNearCurrent(index), files[index] == file else { return }
       }
       settled = true
-      if let image = image ?? (isSVG ? source.flatMap(Self.render(_:)) : nil) {
+      if let image {
         decoded.insert(index)
         controller?.setImage(image, at: index, full: true)
       } else {
-        // A corrupt download or an SVG whose thumbnail is scrolled away; retrying downloads it again.
-        // A file that is not an image must not reach Share.
-        if !isSVG {
-          Self.remove(file)
-          files[index] = nil
+        if isSVG, let placeholder = source.flatMap(Self.render(_:)) {
+          controller?.setImage(placeholder, at: index, full: false)
         }
+        // A thumbnail cannot establish that the downloaded original is an image.
+        Self.remove(file)
+        files[index] = nil
         controller?.setFailed(at: index, retryable: true)
       }
     }

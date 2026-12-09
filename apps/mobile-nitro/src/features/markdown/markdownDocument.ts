@@ -387,7 +387,7 @@ export type MarkdownPart =
     };
 
 const BLOCK_PREFIX = /^(?: {4,}|\t|[ \t]{0,3}(?:>|[-*+] |\d+[.)] |#{1,6}(?: |$)|\|))/;
-const HTML_ATTR = /([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/y;
+const HTML_ATTR = /([\w.:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/y;
 
 function normalizeRefLabel(label: string): string {
   return label
@@ -795,7 +795,7 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
   const hiddenImageUrls = new Map(
     [...definitions]
       .filter(([label, url]) => nativeDefinitions.get(label) !== url)
-      .map(([, url]) => [url, url]),
+      .map(([, url]) => [url, url.replaceAll("\\", "\\\\")]),
   );
   for (const [index, partIndex] of retainedTables.entries()) {
     const part = parts[partIndex];

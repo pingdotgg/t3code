@@ -314,16 +314,16 @@ type MintResult = AsyncResult.AsyncResult<{
   fileRevision?: string;
 }>;
 
-const minted = (n: number, fileRevision?: string): MintResult =>
+const minted = (n: number, fileRevision?: string, expiresAt = 60 * 60_000): MintResult =>
   AsyncResult.success({
     relativeUrl: `/a/${n}`,
-    expiresAt: 60 * 60_000,
+    expiresAt,
     ...(fileRevision === undefined ? {} : { fileRevision }),
   });
 
 // A stand-in for the asset URL query: a refresh starts a mint (counted, shown as
 // waiting) and `settle` completes the latest one.
-function setup(initial: MintResult) {
+function setup(initial: MintResult, now: () => number = () => 0) {
   let mints = 0;
   // Node removal runs on the registry's scheduler; `unmount` flushes it so the
   // next mount of the same revision builds a fresh node.
@@ -342,10 +342,7 @@ function setup(initial: MintResult) {
       registry.set(server, AsyncResult.waiting(registry.get(server)));
     },
   ).pipe(Atom.keepAlive);
-  const revisioned = makeRevisionedAssetUrlFamily(
-    () => query,
-    () => 0,
-  );
+  const revisioned = makeRevisionedAssetUrlFamily(() => query, now);
   const atom = (revision: string | null) =>
     revisioned({
       environmentId: revisionedEnvironmentId,
@@ -359,7 +356,8 @@ function setup(initial: MintResult) {
       for (const task of scheduled.splice(0)) task();
     };
   };
-  const settle = (fileRevision?: string) => registry.set(server, minted(mints + 1, fileRevision));
+  const settle = (fileRevision?: string, expiresAt?: number) =>
+    registry.set(server, minted(mints + 1, fileRevision, expiresAt));
   const url = (revision: string | null) => {
     const result = registry.get(atom(revision));
     return result._tag === "Success" ? result.value.relativeUrl : null;
@@ -405,5 +403,29 @@ describe("makeRevisionedAssetUrlFamily", () => {
     settle("file-b");
     expect(url("mutation-4")).toBe("/a/5");
     edited();
+
+    recordServerClock(revisionedEnvironmentId, {
+      serverTimeMs: 120 * 60_000,
+      requestedAtMs: 0,
+      receivedAtMs: 0,
+    });
+    try {
+      let clientNow = 0;
+      const skewed = setup(minted(0, "same-file", 180 * 60_000), () => clientNow);
+      const initial = skewed.mount("first");
+      skewed.settle("same-file", 180 * 60_000);
+      initial();
+      clientNow = 65 * 60_000;
+      const refresh = skewed.mount("next");
+      skewed.settle("same-file", 245 * 60_000);
+      expect(skewed.url("next")).not.toBe("/a/0");
+      refresh();
+    } finally {
+      recordServerClock(revisionedEnvironmentId, {
+        serverTimeMs: undefined,
+        requestedAtMs: 0,
+        receivedAtMs: 0,
+      });
+    }
   });
 });

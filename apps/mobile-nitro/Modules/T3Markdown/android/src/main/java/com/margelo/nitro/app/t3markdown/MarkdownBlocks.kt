@@ -745,10 +745,11 @@ private class TableGridView(context: Context) : View(context) {
           val right = left + shown.columnWidths[column]
           if (gridX < right) {
             val cell = shown.cells[row][column] ?: return null
-            val cellX = (gridX - left - shown.padH).toInt()
-            val cellY = (gridY - top - shown.padV).toInt()
-            return imageAt(cell, cellX, cellY)?.let { CellTarget(it, true) }
-              ?: linkAt(cell, cellX, cellY)?.let { CellTarget(it, false) }
+            val cellX = gridX - left - shown.padH
+            val cellY = gridY - top - shown.padV
+            if (cellX < 0 || cellY < 0 || cellX >= cell.width || cellY >= cell.height) return null
+            return imageAt(cell, cellX.toInt(), cellY.toInt())?.let { CellTarget(it, true) }
+              ?: linkAt(cell, cellX.toInt(), cellY.toInt())?.let { CellTarget(it, false) }
           }
           left = right
         }

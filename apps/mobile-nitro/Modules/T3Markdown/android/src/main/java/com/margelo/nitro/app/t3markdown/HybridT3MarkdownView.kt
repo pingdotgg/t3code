@@ -978,8 +978,8 @@ private constructor(
         HR_RE.matches(trimmed)
 
     /** Where the HTML block that starts at `start` ends, or `start` when that line starts none. */
-    private fun htmlBlockEnd(lines: List<String>, start: Int): Int {
-      val line = lines[start]
+    private fun htmlBlockEnd(lines: List<String>, start: Int, contentIndent: Int = 0): Int {
+      val line = dropIndent(lines[start], contentIndent)
       val trimmed = line.trimStart()
       if (!trimmed.startsWith("<") || line.length - trimmed.length > 3) return start
       val closer = when {
@@ -1025,6 +1025,27 @@ private constructor(
       var end = 0
       while (end < line.length && (line[end] == ' ' || line[end] == '\t')) end++
       return columns(line, end)
+    }
+
+    private fun quoteBody(line: String): String {
+      val prefix = StringBuilder()
+      var column = 0
+      var end = 0
+      var sawQuote = false
+      var indent = -1
+      // Resolve tab stops before dropping quote padding; code-body tabs remain literal.
+      while (end < line.length && (!sawQuote || indent < 4) &&
+        (line[end] == ' ' || line[end] == '\t' || line[end] == '>')) {
+        val char = line[end++]
+        val width = if (char == '\t') 4 - column % 4 else 1
+        if (char == '\t') prefix.append(" ".repeat(width)) else prefix.append(char)
+        column += width
+        if (char == '>') {
+          sawQuote = true
+          indent = -1
+        } else if (sawQuote) indent += width
+      }
+      return (prefix.toString().trimStart() + line.substring(end)).substring(1).removePrefix(" ")
     }
 
     private fun dropIndent(line: String, columns: Int): String {
@@ -1201,7 +1222,7 @@ private constructor(
           while (i < lines.size) {
             val candidate = lines[i].trimStart()
             if (!candidate.startsWith(">")) break
-            val body = candidate.substring(1).removePrefix(" ")
+            val body = quoteBody(lines[i])
             // Past this depth the markers are dropped, so a line of them cannot exhaust the stack.
             quoted.add(if (quoteDepth + 1 >= MAX_QUOTE_DEPTH) body.trimStart { it == '>' || it.isWhitespace() } else body)
             i++
@@ -1216,7 +1237,7 @@ private constructor(
 
         // HTML block: drawn by neither iOS nor the React Native app, which show only its absence.
         if (trimmed[0] == '<') {
-          val end = htmlBlockEnd(lines, i)
+          val end = htmlBlockEnd(lines, i, listOwner(i, afterList)?.content ?: 0)
           if (end > i) {
             i = end
             continue
@@ -1307,6 +1328,7 @@ private constructor(
           i += 2
           while (i < lines.size && lines[i].isNotBlank() && lines[i].contains("|") &&
             !UL_RE.matches(lines[i]) && !OL_RE.matches(lines[i]) && !startsBlock(lines[i].trim()) &&
+            (!lines[i].trimStart().startsWith("<") || htmlBlockEnd(lines, i, if (tableInList) tableContent else 0) == i) &&
             (!tableInList || indentation(lines[i]) >= tableContent)) {
             rows.add(
               splitTableRow(lines[i].trim()).take(columns.size).map { cell ->

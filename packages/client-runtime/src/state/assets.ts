@@ -218,7 +218,10 @@ export function makeRevisionedAssetUrlFamily(
         }
         const show = (value: AsyncResult.AsyncResult<AssetCreateUrlResult, unknown>) => {
           const previous = shownByResource.get(resourceKey);
-          const shown = previous === undefined ? value : keepUnchangedFile(previous, value, now());
+          const shown =
+            previous === undefined
+              ? value
+              : keepUnchangedFile(previous, value, toServerClock(environmentId, now()));
           shownByResource.set(resourceKey, shown);
           return shown;
         };
