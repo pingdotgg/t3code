@@ -54,8 +54,8 @@ export function markdownLinkPill(label: string): NonNullable<MarkdownLinkEntry["
 
 /** Two `linksJson` arrays as one, `first`'s entries in front; neither is parsed. */
 export function joinLinksJson(first: string, second: string): string {
-  if (first === "") return second;
-  if (second === "") return first;
+  if (first === "" || /^\s*\[\s*\]\s*$/.test(first)) return second;
+  if (second === "" || /^\s*\[\s*\]\s*$/.test(second)) return first;
   return `${first.slice(0, -1)},${second.slice(1)}`;
 }
 const SCHEME = /^[a-z][a-z\d+.-]*:/i;

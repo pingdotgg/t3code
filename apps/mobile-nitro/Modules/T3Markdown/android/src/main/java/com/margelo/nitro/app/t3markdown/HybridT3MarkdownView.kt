@@ -649,7 +649,7 @@ private constructor(
       val ordered = if (unordered == null) OL_RE.matchEntire(line) else null
       val body = unordered?.groupValues?.get(2) ?: ordered?.groupValues?.get(3)
       val contentIndent = if (body != null) columns(line, line.length - body.length) else minIndent
-      if (indentation(next) < maxOf(minIndent, contentIndent)) return false
+      if (indentation(next) - maxOf(minIndent, contentIndent) !in 0..3) return false
       val delimiter = next.trim()
       return line.contains("|") && TABLE_SEP_RE.matches(delimiter) &&
         splitTableRow(tableHeader(line)).size == splitTableRow(delimiter).size
@@ -1101,6 +1101,17 @@ private constructor(
         if (trimmed.isEmpty()) {
           i++
           continue
+        }
+
+        // A block within an item does not end its list; source indentation does.
+        if (listIndents.isNotEmpty()) {
+          if (!UL_RE.matches(line) && !OL_RE.matches(line)) {
+            val indent = indentation(line)
+            while (listIndents.lastOrNull()?.let { indent < it.content } == true) {
+              listIndents.removeAt(listIndents.lastIndex)
+            }
+          }
+          afterList = listIndents.isNotEmpty()
         }
 
         // Fenced code block

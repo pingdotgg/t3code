@@ -3,6 +3,7 @@ import { markdownReferenceDefinitionsForFragments } from "@t3tools/shared/markdo
 
 import {
   extractInlineMarkdownImageUrls,
+  joinLinksJson,
   nativeMarkdownDocument,
   markdownLinksJson,
   markdownParts,
@@ -148,6 +149,11 @@ describe("markdownParts", () => {
         expect(JSON.parse(android.embeddedLinksJson)).toEqual([
           { url: "t3-video:0:0", destination: url + prepared },
         ]);
+        for (const caller of ["[]", "[ ]", " \n[\t]\n "]) {
+          expect(JSON.parse(joinLinksJson(android.embeddedLinksJson, caller))).toEqual([
+            { url: "t3-video:0:0", destination: url + prepared },
+          ]);
+        }
         expect(android.text).toContain("[Demo](<t3-video:0:0>)");
       }
       const collision = nativeMarkdownDocument(
