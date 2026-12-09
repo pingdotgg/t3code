@@ -11599,7 +11599,6 @@
   "ce89e5688d38d96b": "Effacer la recherche de libellés",
   "9717a51a17fd5411": "Effacer la recherche d’auteurs",
   "1fc9cb5575a6829b": "Commentaire de revue en ligne",
-  "f286c9e7cc8566bc": "Les commentaires enregistrés restent privés jusqu’à l’envoi de votre revue.",
   "6abedddab8d0c2ae": "La branche a changé. Revenez au diff actuel et sélectionnez à nouveau la ligne.",
   "7766a956419c9155": "Fermer les libellés",
   "4c2d1fc98c26cca8": "Ce dépôt a plus de libellés que ceux listés ici. Appliquez les autres chez le fournisseur.",
@@ -11671,16 +11670,6 @@
       }
     ]
   ],
-  "8b2ce8900d073683": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " consulté masqué"],
-        "other": [["count"], " consultés masqués"]
-      }
-    ]
-  ],
   "d880dd7789e809a9": "Diff indisponible",
   "011c9d839deef1b2": [
     "Ouvrez cette ",
@@ -11707,7 +11696,6 @@
   ],
   "624da266e73f125b": "Sélectionnez une ligne actuelle, puis choisissez « Déplacer le brouillon sur cette ligne » dans son menu.",
   "8731a3896978fa9f": "La branche a changé. Rechargez avant d’ajouter des commentaires de ligne.",
-  "099f09dc56979b98": "Chargement d’autres fichiers…",
   "b53051b56dba06cd": ["Pile, ", ["position"], " sur ", ["total"]],
   "c8ada5773ef2b87e": ["Pile, ", ["position"], " sur ", ["total"], ", pile enregistrée affichée"],
   "10dd46df0a211c98": [
@@ -11739,54 +11727,7 @@
   "406bfbc6b51dda02": "Aucun check signalé.",
   "aae32516bbde10a3": "Ouvrir la discussion résolue dans la vue d’ensemble",
   "27322e827210ee7b": "Ouvrir la discussion non résolue dans la vue d’ensemble",
-  "9a6397f82ad26163": ["Ouvrir la discussion résolue dans ", ["path"]],
-  "2ea75752b27ee653": ["Ouvrir la discussion non résolue dans ", ["path"]],
   "61f42539358d6835": ["Voir le commit ", ["sha"], ", ", ["headline"]],
-  "928d3424675dfce4": [
-    {
-      "t": "Text",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    {
-      "t": "Text",
-      "i": 3,
-      "c": " a approuvé"
-    }
-  ],
-  "e22ef57cbb035e7f": [
-    {
-      "t": "Text",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    {
-      "t": "Text",
-      "i": 3,
-      "c": " a demandé des modifications"
-    }
-  ],
-  "d8c589a7b99420a2": [
-    {
-      "t": "Text",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    {
-      "t": "Text",
-      "i": 3,
-      "c": " a commenté"
-    }
-  ],
   "e8209ed8444d2a47": [
     {
       "t": "Text",
@@ -13434,23 +13375,8 @@
   "a7d580b66c9dff55": [["product"], ", ", ["title"]],
   "d818bb7d6e141dec": "Conversations",
   "266afba0a5935799": "PR",
-  "d25bb6870d32fe56": [
-    "Démarré",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "4c968027a95196eb": "Options du guide",
-  "cfe4a7be59986805": ["Étape ", ["position"], " : ", ["title"]],
-  "8c1c30d4693ca746": "Étape suivante",
   "0bd195c272af522b": "Les guides de revue sont désactivés sur ce serveur.",
-  "8752362ce9807391": "Ce guide a été réécrit. Revenez en arrière pour commencer la nouvelle visite.",
-  "895ce63c150664bc": "Les extraits sont masqués jusqu’à ce que le guide soit réécrit pour la tête actuelle.",
-  "00e01016036ec853": "Notes sur cette étape",
   "8a79c29136eccfc5": "Questions à se poser",
-  "b626be04f15c5cbd": ["Ouvrir ", ["path"], " à la ligne ", ["line"], " dans le diff complet"],
   "a28a72ca7a62c2a7": "Impossible de démarrer le guide de revue.",
   "74676ac4a7cd9524": "Préfixe de branche",
   "ea59a37d51ad7dd7": "Instructions de nommage des branches",
@@ -14044,5 +13970,449 @@
   "5a6ecd53c23f1ef1": [["address"], " · associé directement"],
   "d26940b4c84bc412": "Impossible d’associer directement",
   "cf60d69dc03bf548": "Cette route a été modifiée ou supprimée pendant l’association.",
-  "20102b1884591f73": "Pas encore d’agent"
+  "20102b1884591f73": "Pas encore d’agent",
+  "3995fe971f20af63": "Fichier",
+  "d1f0946c6e3bcdaa": ["Anciennes lignes ", ["start"], "–", ["line"]],
+  "70b409fc8a76952f": ["Lignes ", ["start"], "–", ["line"]],
+  "6e5af6a492d5dfa5": ["Ancienne ligne ", ["start"], " → ligne ", ["line"]],
+  "84ea1138ebe5570f": ["Ligne ", ["start"], " → ancienne ligne ", ["line"]],
+  "475f4b1dfb2c4000": [
+    "Ouvert · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " commentaire"],
+        "other": [["count"], " commentaires"]
+      }
+    ]
+  ],
+  "8b49a761d77ea2a9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " commentaire résolu"],
+        "other": [["count"], " commentaires résolus"]
+      }
+    ],
+    " de ",
+    ["authors"]
+  ],
+  "d04e81dba4da8984": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " commentaire résolu"],
+        "other": [["count"], " commentaires résolus"]
+      }
+    ]
+  ],
+  "eaabcdf871fdf742": "Impossible de joindre le fichier",
+  "0d2b7c021ceb1524": "Réessayez l’envoi.",
+  "4424fe889f9179d4": "Envoi de la pièce jointe",
+  "a13e3bbafd7c8946": "Joindre des fichiers",
+  "33e9dbf039a55ca6": "Impossible de résoudre la conversation",
+  "1ed22aa5e9ea4085": "Impossible de rouvrir la conversation",
+  "e6af256ac36d14bb": "Son état précédent a été rétabli. Réessayez.",
+  "1ddeb314d934b01f": "Impossible de publier la réponse",
+  "852bf9e3b3dc0065": "Votre réponse a été conservée. Réessayez.",
+  "9d7869aadd7bd073": "Impossible de charger plus de commentaires",
+  "2d2c887fcaf58f1c": ["Voir le diff de ", ["path"]],
+  "823762cfae334a4c": "Réduire la conversation",
+  "9fe82cc5ff72fe82": "Réduire",
+  "50fbaac66a32bdb7": "Rouvrir la conversation",
+  "c8533e9ed07cd0a1": "Supprimer ce commentaire ?",
+  "8da2cb2319c96a81": "Abandonner",
+  "d28adaebdc6623b7": "Résoudre la conversation",
+  "a56008a20d8b5b26": "Charger plus de commentaires",
+  "e5cfa2ed817ba430": "Répondre à cette conversation",
+  "33f824e0f5289eb8": "Laisser une réponse…",
+  "f61468b177b2655c": "Envoyer la réponse",
+  "daafcd8343c662a4": "Obsolète",
+  "b3dc9cdd6640d122": "Rouvrir",
+  "38c48980775b1d47": "Impossible de modifier le commentaire",
+  "8fb96bc3c28a3c26": "Votre brouillon a été conservé. Réessayez.",
+  "09d23c747a71d5ff": "Impossible d’enregistrer la réaction",
+  "353896a3e1940ac9": "Ajouter une réaction",
+  "c8d12cc7e0c3a6f9": "Actions du commentaire",
+  "48d4d0679ecb2f74": "Résoudre le fil de discussion",
+  "2cd5860cbfb76e1b": "Rouvrir le fil de discussion",
+  "8b79005cd09badb1": "Supprimer le commentaire",
+  "fcc9219c0741ee4d": "Copier",
+  "bc60e0718341776b": "Lien vers le commentaire",
+  "63d910456a3170e5": "Ajouter à la zone de saisie",
+  "fc2edf7140b6543d": "Ouvrir dans GitHub",
+  "1b604ba15b1939c0": "Ouvrir sur l’hôte",
+  "1f34e0afd9577de0": "Fermer l’éditeur de commentaire",
+  "74986395dafe43f4": "Annuler la modification",
+  "6773af25319e7561": "Modifier le texte du commentaire",
+  "2b0940f360f69398": "Modifiez votre commentaire…",
+  "5f7a4e7f59510be1": "Enregistrer",
+  "a486801c4a7a2a53": "Modifier le commentaire",
+  "d72744baae2c15cf": "Non résolu",
+  "2263d9174fc07d1d": "Résolue",
+  "915c92ecde05b381": "En attente",
+  "e642af5a671c822e": [["open"], " ouverts · ", ["resolved"], " résolus"],
+  "ae07e897e02f18ca": "Impossible de charger les commentaires",
+  "e610d483027bd95c": "Chargement des commentaires…",
+  "5f641c82febbe10f": [" · ", ["count"], " en attente"],
+  "4d009b78ddb1c203": "Fermer les commentaires",
+  "1aa1ce70ac0b076b": "Aucun commentaire résolu.",
+  "d5c42f5bd78afe83": "Aucun commentaire non résolu.",
+  "d31dc412ebd02566": "Commentaires",
+  "e88d6c7bd7be2fab": "Ouvrir le commentaire en attente",
+  "be1da3273ffdb5bd": "Réessayer",
+  "f4b3df4a4d08f181": "Chargement des commentaires…",
+  "38dc57799a58802f": "Fermer le sélecteur de commits",
+  "cc61c0e08d01bcfe": "All",
+  "d3a64610e780ec0f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " commit sélectionné"],
+        "other": [["count"], " commits sélectionnés"]
+      }
+    ]
+  ],
+  "7c6198fdd5ff505a": "Commit sans titre",
+  "42cd13dc6ba7b175": "Plage de commits",
+  "a65ad03dda72be9a": "Tous",
+  "1dc2d6ddee950a0e": "Depuis le dernier examen",
+  "75afe88df347078f": [
+    "Show more (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " left)"
+  ],
+  "ac28cb3aced97223": "Ajouté à la zone de saisie",
+  "2054c14de93397f9": "Open",
+  "9fee73fef652b246": "Commentaires",
+  "a6a76a325bb6d635": "Aucun fichier ne correspond à cette vue.",
+  "b431c388c1ddb203": "Charger plus de fichiers",
+  "7303e882498e46a9": "Attendez la fin de l’enregistrement du commentaire en attente.",
+  "c253bd35fe5ec124": "Impossible d’enregistrer le brouillon sur cet appareil.",
+  "6c2b9dd1aa637e06": "Votre commentaire est enregistré sur cet appareil. Attendez l’actualisation du compte, puis enregistrez à nouveau.",
+  "48862a514f9165fb": "Impossible d’enregistrer le commentaire de revue",
+  "6d7226dacbe919c5": [
+    ["error"],
+    "\nVotre brouillon est conservé dans T3. Réessayez de l’enregistrer."
+  ],
+  "ed610e1f84f850e9": "Échec de l’enregistrement.",
+  "7629a52e715e3b44": "Ajouter à la revue",
+  "c3d42aa8782d2a64": "Rédigez un commentaire sur ces lignes…",
+  "065157c3ed8518be": "Privé jusqu’à la soumission de la revue.",
+  "a7d42554f320a35d": "Le compte a changé. Fermez cet éditeur, puis rouvrez-le pour le compte actuel.",
+  "f05c4ce8ec003199": [
+    "Fusionner #",
+    ["number"],
+    " dans ",
+    ["branch"],
+    " avant que les conditions requises soient remplies."
+  ],
+  "e56aeeb3084da8d3": "Les conditions de fusion ne sont pas remplies. La fusion automatique attend qu’elles le soient.",
+  "0e75c8cef628aa20": "Les conditions de fusion ne sont pas remplies.",
+  "c2634cb776c19ee9": "Fusionner avec les droits d’administration",
+  "a0c26025143bf2e4": "Contourner les règles et fusionner",
+  "18bd73747fce5ed3": "Confirmer la fusion",
+  "374dac09151d4578": "En attente",
+  "49bc95c097e6c588": "La revue a été soumise, mais cet appareil n’a pas pu enregistrer l’effacement du brouillon. Réessayez d’enregistrer sans soumettre à nouveau.",
+  "f0ca7f4a753eb8c2": "Verdict de la revue",
+  "23b12e3bf47afca0": ["Verdict de la revue : ", ["verdict"]],
+  "bd2bcb0da5930161": "Réessayer l’enregistrement",
+  "30f6db03422ec848": "Comment",
+  "88e538873a8ddccf": [
+    "Les anciens brouillons de cet appareil ne contiennent aucune information de compte. Restaurez-les uniquement si vous les avez rédigés pour ",
+    ["viewer"],
+    "."
+  ],
+  "888b29a299853f7c": "Restaurer mes anciens brouillons",
+  "29a631b083c67b73": ["Restaurer les brouillons pour ", ["viewer"], " ?"],
+  "ed67329a417bddae": "Continuez uniquement si vous avez rédigé ces anciens brouillons pour ce compte. Ils seront accessibles à ce compte sur cet appareil.",
+  "7deea0fcfb052036": "J’ai rédigé ces brouillons",
+  "e779577731632a77": "Impossible de restaurer les brouillons",
+  "45282365339ad0c0": "Les anciens brouillons sont conservés sur cet appareil. Réessayez.",
+  "05e4c03658f49056": "Réessayer de charger la revue en attente",
+  "84642af8201695d3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " commentaire de ligne en attente sera publié avec cette revue"],
+        "other": [["count"], " commentaires de ligne en attente seront publiés avec cette revue"]
+      }
+    ]
+  ],
+  "9ed8308e2810ed47": "Fichiers avec des commentaires non résolus",
+  "f61c4a12d3c5db17": "Masquer les fichiers examinés",
+  "a29f81315b1e9732": "Regrouper par type de fichier",
+  "952373cdc545df22": "Masquer les modifications d’espaces",
+  "cf39e31e00f6a3d7": "Voir les fichiers",
+  "01bf8abbf9409627": "Options d’affichage",
+  "c7a5ce82a5328a00": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " commit"],
+        "other": [["count"], " commits"]
+      }
+    ]
+  ],
+  "bfcbd0e4fc7f6967": "Plage de commits",
+  "a815cf9061406c28": "Développer tous les fichiers",
+  "b0d9a093a0157f79": "Réduire tous les fichiers",
+  "a9c0c472db8a71b6": "Options du code",
+  "bdb74a01c58f95b9": "Fichiers de ce chapitre",
+  "0de18a179403cdf8": "Aucun fichier avec des commentaires non résolus",
+  "7886f8c6e3883804": "Aucun fichier non examiné",
+  "1795a50114dd7118": "Aucun fichier ne correspond aux filtres actuels de la revue.",
+  "584094cea8d87ca2": "Afficher tous les fichiers",
+  "c25404ae9a5d67a5": "Chargement d’autres fichiers…",
+  "4d465780ef0f46e7": ["Commentaire · ", ["range"]],
+  "fc09b2c29743bc12": "Effacer la sélection de lignes",
+  "b9f013faa0494d8b": "Tout développer",
+  "62b21aa03339236f": "Tout réduire",
+  "7b469159372dea1a": "a approuvé",
+  "7a75cec73cac7b65": "a demandé des modifications",
+  "4a60040b29284931": "revue rejetée",
+  "39c0e8ab78a5e63f": "a examiné",
+  "a642cea2d43da5d9": "a commenté",
+  "5a9b17c6932278ea": "Impossible de copier le lien du commentaire en attente",
+  "c92ccefa370915da": "Cet appareil n’a pas pu enregistrer l’identifiant du commentaire sur l’hôte. Réessayez de l’enregistrer avant de copier.",
+  "98d42d6a1ac665de": "Cette connexion ne permet pas de supprimer les commentaires de revue enregistrés.",
+  "fbf17ff512926827": "The comment was removed from the host, but this device could not save the draft. Retry to finish discarding it.",
+  "2d9765122afc2f72": "Impossible de supprimer le commentaire en attente",
+  "b7f06a71ea655cd4": "Impossible d’ajouter à la zone de saisie",
+  "f81dd334ffe54c2b": "Chapitres",
+  "838cc1714e5b2b1a": ["Chapitre ", ["position"], " sur ", ["count"], " : ", ["title"]],
+  "a34817342affc27f": ["Marquer le chapitre ", ["position"], " comme non examiné"],
+  "013802155c5269c2": ["Marquer le chapitre ", ["position"], " comme examiné"],
+  "2eadad21918d4f2e": "Chapitre précédent",
+  "8235cb84aab88fdf": "Chapitre suivant",
+  "34c81041f82d774b": [
+    "Chapitre ",
+    ["position"],
+    " sur ",
+    ["count"],
+    " · Chargement du nombre de fichiers examinés…"
+  ],
+  "047f71207c2525db": [
+    "Chapitre ",
+    ["position"],
+    " sur ",
+    ["count"],
+    " · ",
+    ["reviewedCount"],
+    " fichiers examinés sur ",
+    ["fileCount"]
+  ],
+  "4d6851557ad60082": "Modifications non commitées",
+  "c6d5d1e5a385481b": "Modifications de la branche",
+  "a9b44e753b5d602a": "Sélectionner la comparaison",
+  "fb5baa4cb583f568": "Comparer les modifications",
+  "3aa25e28acb0eda4": "Tours précédents",
+  "2b13fab35b7128bd": ["Comparer les modifications : ", ["title"]],
+  "473f8eed565f5c68": "Fermer les options d’affichage",
+  "1f9c6e33c5fc4ef4": "Options d’affichage",
+  "887c06ad6b116711": "Marquer comme examiné",
+  "ded5fc7e465b0d3d": "Marquer comme non examiné",
+  "bffc0568e5a8a02f": "Copier le chemin du dossier",
+  "45b4d7e5a6b17336": [["path"], ", ", ["count"], " commentaires non résolus"],
+  "6d3172a129c15b75": "Voir le diff",
+  "2f449a6bcdd155d5": ["Copier l’ancien chemin : ", ["path"]],
+  "92b9944ef7271db5": [
+    ["path"],
+    ", anciennement ",
+    ["previousPath"],
+    ", ",
+    ["count"],
+    " commentaires non résolus"
+  ],
+  "5fda8d68ea0f5c2b": ["Marquer ", ["path"], " comme non vu"],
+  "262698da2963bd94": ["Marquer ", ["path"], " comme vu"],
+  "0096ad82b84123a7": "Indexées",
+  "3b945f0472f0f102": "Non indexées",
+  "c367eebfba5f8a58": "Git",
+  "a4ae0aa6b940b8a4": "Aucune modification restante dans ce fichier.",
+  "5b0b466b40b0918e": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Retirer la ligne de l’index",
+        "other": "Retirer les lignes de l’index"
+      }
+    ]
+  ],
+  "06f9e90e1247e080": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Indexer la ligne",
+        "other": "Indexer les lignes"
+      }
+    ]
+  ],
+  "92db1b7ba47aea19": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Annuler les modifications de la ligne",
+        "other": "Annuler les modifications des lignes"
+      }
+    ]
+  ],
+  "3e7941e28abc74c5": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": ["Ligne ", ["range"], " sélectionnée"],
+        "other": ["Lignes ", ["range"], " sélectionnées"]
+      }
+    ]
+  ],
+  "c95d0449a0e282ee": "Commenter les lignes sélectionnées",
+  "b08431a8b71a4691": "Actions sur les lignes sélectionnées",
+  "32ad6b9868508897": "Commentaire",
+  "191733cdbbea0571": "Plus",
+  "503e8bb1219c5c6c": "Impossible de mettre à jour les modifications",
+  "499d2a2bb103a9e9": "L’action ayant échoué a été annulée. Vos autres modifications ont été conservées.",
+  "da3bef3e2f229610": "Tous les fichiers modifiés",
+  "b5511321ac7949d6": ["Annuler les modifications de ", ["path"], " ?"],
+  "d66039bb9d81da25": "Annuler toutes les modifications non indexées ?",
+  "6dde8e451e4b5d9c": "Les modifications non indexées seront abandonnées et les fichiers non suivis sélectionnés seront supprimés. Les modifications indexées seront conservées.",
+  "46d4484de4539cca": "Annuler les modifications",
+  "eabd659ba451f63d": "Impossible d’annuler les modifications",
+  "103f5dd2605125d9": "Actualisez, puis réessayez.",
+  "d4787e5fcfa2aafa": [
+    [
+      "kind",
+      "select",
+      {
+        "hunk": "Annuler les modifications de ce bloc ?",
+        "line": "Annuler les modifications de la ligne sélectionnée ?",
+        "other": "Annuler les modifications des lignes sélectionnées ?"
+      }
+    ]
+  ],
+  "3b70f9caa7c5f822": [
+    [
+      "kind",
+      "select",
+      {
+        "hunk": [
+          "Seules les modifications de ce bloc dans ",
+          ["path"],
+          " seront abandonnées. Les autres modifications et les modifications indexées seront conservées."
+        ],
+        "line": [
+          "Seules les modifications de la ligne sélectionnée dans ",
+          ["path"],
+          " seront abandonnées. Les autres modifications et les modifications indexées seront conservées."
+        ],
+        "other": [
+          "Seules les modifications des lignes sélectionnées dans ",
+          ["path"],
+          " seront abandonnées. Les autres modifications et les modifications indexées seront conservées."
+        ]
+      }
+    ]
+  ],
+  "3e7d925ae0340538": "Impossible de générer un message de commit",
+  "1d7712f55da16691": "Vérifiez votre modèle de rédaction pour la gestion de versions dans les paramètres, puis réessayez.",
+  "97a708c0e505f3cb": "Impossible de commiter",
+  "7386bf05fdceff51": "Vérifiez vos modifications indexées et les paramètres de Git ou de rédaction pour la gestion de versions, puis réessayez.",
+  "2dd5d934c287c184": "Commit effectué, mais échec du push",
+  "1eec8959b2f971d9": "Commit et push effectués",
+  "23d4f128be98b54f": "Commit effectué",
+  "f8f4b4be71ee4e5a": "Votre commit est enregistré localement. Vérifiez la connexion au dépôt distant, puis réessayez de pousser depuis le menu Git.",
+  "0fe15ba1bd3d9853": "Message (généré si laissé vide)",
+  "ba0b8725e629a5c3": "Générer un message de commit",
+  "47c9b0e8048ab70d": "Génération…",
+  "3d283f34ef383a25": "Options de commit",
+  "6ec9d8e42c6a3897": "Commiter (modifier le dernier commit)",
+  "53c688f31e049505": "Commiter et pousser",
+  "93cf8e327919eca0": "Chargement des modifications…",
+  "3df759ed0a5b984b": "Les modifications sont indisponibles.",
+  "b5933a178052c94a": "Aucune modification non commitée.",
+  "0f46548ae14296fa": "La visionneuse native de diff est indisponible.",
+  "2535b73c37ec3ce4": "Aucune modification restante dans ce fichier.",
+  "7b37814dad8c51ca": "Aucune modification indexée.",
+  "b1618a6d80a7b014": "Aucune modification non indexée.",
+  "b1bc1b87351698b7": ["Annuler les modifications de ", ["path"]],
+  "f57a16e00104a44c": "Annuler toutes les modifications non indexées",
+  "b6587ff68ed8bcaf": "Retirer tous les fichiers de l’index",
+  "023b82e641ba4951": ["Retirer ", ["path"], " de l’index"],
+  "bcc52965f2d0b247": "Indexer tous les fichiers",
+  "ed226b0462374cd9": ["Indexer ", ["path"]],
+  "109dfcc6f424f33b": "Voir toutes les modifications indexées",
+  "b18b35406b584385": "Voir toutes les modifications non indexées",
+  "bf07d2125e14f953": ["indexé : ", ["path"]],
+  "3e2f2164e9fbd352": ["non indexé : ", ["path"]],
+  "4e3fe45cca63431d": "Branches et worktrees…",
+  "56ea5eea3b26ff3c": "Changer de branche, associer une pull request",
+  "024d310ffc472d0c": "Autres actions Git",
+  "e171de075722c876": "Chargement de l’espace de travail",
+  "3d1f43fa3cd76533": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " of ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " files reviewed"
+  ],
+  "279db454150dc083": [
+    "View diff for ",
+    ["path"],
+    ", ",
+    ["additions"],
+    " additions, ",
+    ["deletions"],
+    " deletions"
+  ],
+  "3bdb17e3f7363e6a": ["Voir le diff de ", ["path"]],
+  "fe9b5a06de4464c6": [["path"], " vu"],
+  "ae999fdedb5860cb": "Aucun fichier modifié.",
+  "a37964a5445e7719": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " of",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " files reviewed"
+  ],
+  "25816786406f7e41": "En attente de génération du guide",
+  "ba89f6b9afa4d85b": "Recherche d’un guide enregistré. Vous pouvez explorer les fichiers ci-dessous.",
+  "76284d0591aecafa": "Le guide démarre automatiquement si la connexion dispose d’un accès en écriture.",
+  "75839bcaf86451d9": "Poursuivez votre lecture pendant la mise à jour du guide.",
+  "6adb7822c760228f": "Explorez les fichiers pendant la rédaction du guide.",
+  "96f660ae00c1004b": [["reviewed"], " chapitres examinés sur ", ["total"]],
+  "6e90329e2acf2625": "Actions du guide",
+  "5f5c38753fedab8f": ["Chapitre ", ["position"], " : ", ["title"]],
+  "22f417411b43a1d1": "À regarder de près",
+  "23698c50ca3225c6": [["reviewed"], " fichiers examinés sur ", ["total"]],
+  "0c2c2ffae1029f72": ["Chapitre ", ["position"], " sur ", ["count"]],
+  "dce6f3a6224c094a": "Ce guide a été réécrit. Revenez en arrière pour ouvrir les nouveaux chapitres.",
+  "3da8b85d56da8b07": "La branche a changé. Réécrivez le guide avant d’examiner ses chapitres.",
+  "0a5645e7d24a4aea": "Chargement du chapitre…",
+  "891446b313bd798d": "Réduire la description du chapitre",
+  "fdaf39275431fc28": "Développer la description du chapitre",
+  "b0d48050e9c73d85": "Génération du guide"
 }

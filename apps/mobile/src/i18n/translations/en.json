@@ -11356,7 +11356,6 @@
   "ce89e5688d38d96b": "Clear label search",
   "9717a51a17fd5411": "Clear author search",
   "1fc9cb5575a6829b": "Inline review comment",
-  "f286c9e7cc8566bc": "Saved comments are private until you submit your review.",
   "6abedddab8d0c2ae": "The branch changed. Return to the current diff and select the line again.",
   "7766a956419c9155": "Close labels",
   "4c2d1fc98c26cca8": "This repository has more labels than are listed here. Apply the rest on the provider.",
@@ -11428,16 +11427,6 @@
       }
     ]
   ],
-  "8b2ce8900d073683": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " viewed hidden"],
-        "other": [["count"], " viewed hidden"]
-      }
-    ]
-  ],
   "d880dd7789e809a9": "Diff unavailable",
   "011c9d839deef1b2": [
     "Open this ",
@@ -11466,7 +11455,6 @@
   ],
   "624da266e73f125b": "Select a current line, then choose “Move draft to this line” from its menu.",
   "8731a3896978fa9f": "The branch changed. Reload before adding line comments.",
-  "099f09dc56979b98": "Loading more files…",
   "b53051b56dba06cd": ["Stack, ", ["position"], " of ", ["total"]],
   "c8ada5773ef2b87e": ["Stack, ", ["position"], " of ", ["total"], ", showing saved stack"],
   "10dd46df0a211c98": [
@@ -11498,54 +11486,7 @@
   "406bfbc6b51dda02": "No checks reported.",
   "aae32516bbde10a3": "Open resolved discussion in the overview",
   "27322e827210ee7b": "Open unresolved discussion in the overview",
-  "9a6397f82ad26163": ["Open resolved discussion in ", ["path"]],
-  "2ea75752b27ee653": ["Open unresolved discussion in ", ["path"]],
   "61f42539358d6835": ["View commit ", ["sha"], ", ", ["headline"]],
-  "928d3424675dfce4": [
-    {
-      "t": "Text",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    {
-      "t": "Text",
-      "i": 3,
-      "c": " approved"
-    }
-  ],
-  "e22ef57cbb035e7f": [
-    {
-      "t": "Text",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    {
-      "t": "Text",
-      "i": 3,
-      "c": " requested changes"
-    }
-  ],
-  "d8c589a7b99420a2": [
-    {
-      "t": "Text",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    {
-      "t": "Text",
-      "i": 3,
-      "c": " commented"
-    }
-  ],
   "e8209ed8444d2a47": [
     {
       "t": "Text",
@@ -13178,23 +13119,8 @@
   "a7d580b66c9dff55": [["product"], ", ", ["title"]],
   "d818bb7d6e141dec": "Threads",
   "266afba0a5935799": "Pulls",
-  "d25bb6870d32fe56": [
-    "Started",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "4c968027a95196eb": "Guide options",
-  "cfe4a7be59986805": ["Stop ", ["position"], ": ", ["title"]],
-  "8c1c30d4693ca746": "Next stop",
   "0bd195c272af522b": "Review guides are disabled for this server.",
-  "8752362ce9807391": "This guide was rewritten. Go back to start the new tour.",
-  "895ce63c150664bc": "Excerpts are hidden until the guide is rewritten for the current head.",
-  "00e01016036ec853": "Notes on this stop",
   "8a79c29136eccfc5": "Questions to consider",
-  "b626be04f15c5cbd": ["Open ", ["path"], " at line ", ["line"], " in full diff"],
   "a28a72ca7a62c2a7": "Could not start the review guide.",
   "74676ac4a7cd9524": "Branch prefix",
   "ea59a37d51ad7dd7": "Branch naming instructions",
@@ -13780,5 +13706,441 @@
   "5a6ecd53c23f1ef1": [["address"], " · paired directly"],
   "d26940b4c84bc412": "Could not pair directly",
   "cf60d69dc03bf548": "This route changed or was removed while pairing.",
-  "20102b1884591f73": "No agents yet"
+  "20102b1884591f73": "No agents yet",
+  "3995fe971f20af63": "File",
+  "d1f0946c6e3bcdaa": ["Old lines ", ["start"], "–", ["line"]],
+  "70b409fc8a76952f": ["Lines ", ["start"], "–", ["line"]],
+  "6e5af6a492d5dfa5": ["Old line ", ["start"], " → line ", ["line"]],
+  "84ea1138ebe5570f": ["Line ", ["start"], " → old line ", ["line"]],
+  "475f4b1dfb2c4000": [
+    "Open · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " comment"],
+        "other": [["count"], " comments"]
+      }
+    ]
+  ],
+  "8b49a761d77ea2a9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " resolved comment"],
+        "other": [["count"], " resolved comments"]
+      }
+    ],
+    " from ",
+    ["authors"]
+  ],
+  "d04e81dba4da8984": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " resolved comment"],
+        "other": [["count"], " resolved comments"]
+      }
+    ]
+  ],
+  "eaabcdf871fdf742": "Could not attach the file",
+  "0d2b7c021ceb1524": "Try uploading again.",
+  "4424fe889f9179d4": "Uploading attachment",
+  "a13e3bbafd7c8946": "Attach files",
+  "33e9dbf039a55ca6": "Could not resolve the conversation",
+  "1ed22aa5e9ea4085": "Could not reopen the conversation",
+  "e6af256ac36d14bb": "Its previous state has been restored. Try again.",
+  "1ddeb314d934b01f": "Reply could not be posted",
+  "852bf9e3b3dc0065": "Your reply has been kept. Try again.",
+  "9d7869aadd7bd073": "More comments could not be loaded",
+  "2d2c887fcaf58f1c": ["View ", ["path"], " diff"],
+  "823762cfae334a4c": "Collapse conversation",
+  "9fe82cc5ff72fe82": "Collapse",
+  "50fbaac66a32bdb7": "Unresolve conversation",
+  "c8533e9ed07cd0a1": "Discard this comment?",
+  "8da2cb2319c96a81": "Discard",
+  "d28adaebdc6623b7": "Resolve conversation",
+  "a56008a20d8b5b26": "Load more comments",
+  "e5cfa2ed817ba430": "Reply to this conversation",
+  "33f824e0f5289eb8": "Leave a reply…",
+  "f61468b177b2655c": "Send reply",
+  "daafcd8343c662a4": "Outdated",
+  "b3dc9cdd6640d122": "Unresolve",
+  "38c48980775b1d47": "Could not edit the comment",
+  "8fb96bc3c28a3c26": "Your draft has been kept. Try again.",
+  "09d23c747a71d5ff": "Could not save the reaction",
+  "353896a3e1940ac9": "Add reaction",
+  "c8d12cc7e0c3a6f9": "Comment actions",
+  "48d4d0679ecb2f74": "Resolve thread",
+  "2cd5860cbfb76e1b": "Unresolve thread",
+  "8b79005cd09badb1": "Discard comment",
+  "fcc9219c0741ee4d": "Copy",
+  "bc60e0718341776b": "Link to comment",
+  "63d910456a3170e5": "Add to composer",
+  "fc2edf7140b6543d": "Open in GitHub",
+  "1b604ba15b1939c0": "Open on host",
+  "1f34e0afd9577de0": "Close comment editor",
+  "74986395dafe43f4": "Cancel editing",
+  "6773af25319e7561": "Edit comment body",
+  "2b0940f360f69398": "Edit your comment…",
+  "5f7a4e7f59510be1": "Save",
+  "a486801c4a7a2a53": "Edit comment",
+  "d72744baae2c15cf": "Unresolved",
+  "2263d9174fc07d1d": "Resolved",
+  "915c92ecde05b381": "Pending",
+  "e642af5a671c822e": [["open"], " open · ", ["resolved"], " resolved"],
+  "ae07e897e02f18ca": "Could not load comments",
+  "e610d483027bd95c": "Loading comments…",
+  "5f641c82febbe10f": [" · ", ["count"], " pending"],
+  "4d009b78ddb1c203": "Close comments",
+  "1aa1ce70ac0b076b": "No resolved comments.",
+  "d5c42f5bd78afe83": "No unresolved comments.",
+  "d31dc412ebd02566": "Comments",
+  "e88d6c7bd7be2fab": "Open pending comment",
+  "be1da3273ffdb5bd": "Try again",
+  "f4b3df4a4d08f181": "Loading comments…",
+  "38dc57799a58802f": "Close commit picker",
+  "cc61c0e08d01bcfe": "All",
+  "d3a64610e780ec0f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " commit selected"],
+        "other": [["count"], " commits selected"]
+      }
+    ]
+  ],
+  "7c6198fdd5ff505a": "Untitled commit",
+  "42cd13dc6ba7b175": "Commit range",
+  "a65ad03dda72be9a": "All",
+  "1dc2d6ddee950a0e": "Since last reviewed",
+  "75afe88df347078f": [
+    "Show more (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " left)"
+  ],
+  "ac28cb3aced97223": "Added to composer",
+  "2054c14de93397f9": "Open",
+  "9fee73fef652b246": "Comments",
+  "a6a76a325bb6d635": "No files match this view.",
+  "b431c388c1ddb203": "Load more files",
+  "7303e882498e46a9": "Wait for the pending comment to finish saving.",
+  "c253bd35fe5ec124": "Could not save the draft on this device.",
+  "6c2b9dd1aa637e06": "Your comment is saved on this device. Wait for the account refresh, then save again.",
+  "48862a514f9165fb": "Could not save the review comment",
+  "6d7226dacbe919c5": [["error"], "\nYour draft is kept in T3. Try saving again."],
+  "ed610e1f84f850e9": "Saving failed.",
+  "7629a52e715e3b44": "Add to review",
+  "c3d42aa8782d2a64": "Write feedback on these lines…",
+  "065157c3ed8518be": "Private until you submit the review.",
+  "a7d42554f320a35d": "The account changed. Close this editor and reopen it for the current account.",
+  "f05c4ce8ec003199": [
+    "Merge #",
+    ["number"],
+    " into ",
+    ["branch"],
+    " before its requirements are met."
+  ],
+  "e56aeeb3084da8d3": "Merge requirements have not passed. Auto-merge waits for them to be met.",
+  "0e75c8cef628aa20": "Merge requirements have not passed.",
+  "c2634cb776c19ee9": "Merge with admin permissions",
+  "a0c26025143bf2e4": "Bypass rules and merge",
+  "18bd73747fce5ed3": "Confirm merge",
+  "374dac09151d4578": "Pending",
+  "49bc95c097e6c588": "The review was submitted, but this device could not save the cleared draft. Retry saving without submitting again.",
+  "f0ca7f4a753eb8c2": "Review verdict",
+  "23b12e3bf47afca0": ["Review verdict: ", ["verdict"]],
+  "bd2bcb0da5930161": "Retry saving",
+  "30f6db03422ec848": "Comment",
+  "88e538873a8ddccf": [
+    "Earlier drafts on this device have no account information. Restore them only if you wrote them for ",
+    ["viewer"],
+    "."
+  ],
+  "888b29a299853f7c": "Restore my earlier drafts",
+  "29a631b083c67b73": ["Restore drafts for ", ["viewer"], "?"],
+  "ed67329a417bddae": "Only continue if you wrote these earlier drafts for this account. They will become available to this account on this device.",
+  "7deea0fcfb052036": "I wrote these drafts",
+  "e779577731632a77": "Could not restore the drafts",
+  "45282365339ad0c0": "The earlier drafts are kept on this device. Try again.",
+  "05e4c03658f49056": "Retry loading pending review",
+  "84642af8201695d3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pending line comment will post with this review"],
+        "other": [["count"], " pending line comments will post with this review"]
+      }
+    ]
+  ],
+  "9ed8308e2810ed47": "Files with unresolved comments",
+  "f61c4a12d3c5db17": "Hide reviewed files",
+  "a29f81315b1e9732": "Group by file type",
+  "952373cdc545df22": "Hide whitespace changes",
+  "cf39e31e00f6a3d7": "View files",
+  "01bf8abbf9409627": "View options",
+  "c7a5ce82a5328a00": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " commit"],
+        "other": [["count"], " commits"]
+      }
+    ]
+  ],
+  "bfcbd0e4fc7f6967": "Commit range",
+  "a815cf9061406c28": "Expand all files",
+  "b0d9a093a0157f79": "Collapse all files",
+  "a9c0c472db8a71b6": "Code options",
+  "bdb74a01c58f95b9": "Files in this chapter",
+  "0de18a179403cdf8": "No files with unresolved comments",
+  "7886f8c6e3883804": "No unreviewed files",
+  "1795a50114dd7118": "No files match the current review filters.",
+  "584094cea8d87ca2": "Show all files",
+  "c25404ae9a5d67a5": "Loading more files…",
+  "4d465780ef0f46e7": ["Comment · ", ["range"]],
+  "fc09b2c29743bc12": "Clear line selection",
+  "b9f013faa0494d8b": "Expand all",
+  "62b21aa03339236f": "Collapse all",
+  "7b469159372dea1a": "approved",
+  "7a75cec73cac7b65": "requested changes",
+  "4a60040b29284931": "review dismissed",
+  "39c0e8ab78a5e63f": "reviewed",
+  "a642cea2d43da5d9": "commented",
+  "5a9b17c6932278ea": "Could not copy the pending comment link",
+  "c92ccefa370915da": "This device could not save the hosted identity. Retry to save it before copying.",
+  "98d42d6a1ac665de": "This connection cannot discard saved review comments.",
+  "fbf17ff512926827": "The comment was removed from the host, but this device could not save the draft. Retry to finish discarding it.",
+  "2d9765122afc2f72": "Could not discard the pending comment",
+  "b7f06a71ea655cd4": "Couldn't add to the composer",
+  "f81dd334ffe54c2b": "Chapters",
+  "838cc1714e5b2b1a": ["Chapter ", ["position"], " of ", ["count"], ": ", ["title"]],
+  "a34817342affc27f": ["Mark chapter ", ["position"], " unreviewed"],
+  "013802155c5269c2": ["Mark chapter ", ["position"], " reviewed"],
+  "2eadad21918d4f2e": "Previous chapter",
+  "8235cb84aab88fdf": "Next chapter",
+  "34c81041f82d774b": ["Chapter ", ["position"], " of ", ["count"], " · Loading review counts…"],
+  "047f71207c2525db": [
+    "Chapter ",
+    ["position"],
+    " of ",
+    ["count"],
+    " · ",
+    ["reviewedCount"],
+    " of ",
+    ["fileCount"],
+    " files reviewed"
+  ],
+  "4d6851557ad60082": "Uncommitted changes",
+  "c6d5d1e5a385481b": "Branch changes",
+  "a9b44e753b5d602a": "Select comparison",
+  "fb5baa4cb583f568": "Compare changes",
+  "3aa25e28acb0eda4": "Earlier turns",
+  "2b13fab35b7128bd": ["Compare changes: ", ["title"]],
+  "473f8eed565f5c68": "Close view options",
+  "1f9c6e33c5fc4ef4": "View options",
+  "887c06ad6b116711": "Mark as reviewed",
+  "ded5fc7e465b0d3d": "Mark as unreviewed",
+  "bffc0568e5a8a02f": "Copy folder path",
+  "45b4d7e5a6b17336": [["path"], ", ", ["count"], " unresolved comments"],
+  "6d3172a129c15b75": "View diff",
+  "2f449a6bcdd155d5": ["Copy old path: ", ["path"]],
+  "92b9944ef7271db5": [
+    ["path"],
+    ", renamed from ",
+    ["previousPath"],
+    ", ",
+    ["count"],
+    " unresolved comments"
+  ],
+  "5fda8d68ea0f5c2b": ["Mark ", ["path"], " as unviewed"],
+  "262698da2963bd94": ["Mark ", ["path"], " as viewed"],
+  "0096ad82b84123a7": "Staged",
+  "3b945f0472f0f102": "Unstaged",
+  "c367eebfba5f8a58": "Git",
+  "a4ae0aa6b940b8a4": "No changes remaining in this file.",
+  "5b0b466b40b0918e": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Unstage line",
+        "other": "Unstage lines"
+      }
+    ]
+  ],
+  "06f9e90e1247e080": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Stage line",
+        "other": "Stage lines"
+      }
+    ]
+  ],
+  "92db1b7ba47aea19": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Revert line",
+        "other": "Revert lines"
+      }
+    ]
+  ],
+  "3e7941e28abc74c5": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": ["Line ", ["range"], " selected"],
+        "other": ["Lines ", ["range"], " selected"]
+      }
+    ]
+  ],
+  "c95d0449a0e282ee": "Comment on selected lines",
+  "b08431a8b71a4691": "Selected line actions",
+  "32ad6b9868508897": "Comment",
+  "191733cdbbea0571": "More",
+  "503e8bb1219c5c6c": "Could not update changes",
+  "499d2a2bb103a9e9": "The failed action was rolled back. Your other changes have been kept.",
+  "da3bef3e2f229610": "All changed files",
+  "b5511321ac7949d6": ["Revert ", ["path"], "?"],
+  "d66039bb9d81da25": "Revert all unstaged changes?",
+  "6dde8e451e4b5d9c": "Unstaged changes will be discarded and selected untracked files deleted. Staged changes are kept.",
+  "46d4484de4539cca": "Revert",
+  "eabd659ba451f63d": "Could not revert changes",
+  "103f5dd2605125d9": "Refresh and try again.",
+  "d4787e5fcfa2aafa": [
+    [
+      "kind",
+      "select",
+      {
+        "hunk": "Revert this hunk?",
+        "line": "Revert the selected line?",
+        "other": "Revert the selected lines?"
+      }
+    ]
+  ],
+  "3b70f9caa7c5f822": [
+    [
+      "kind",
+      "select",
+      {
+        "hunk": [
+          "Only this hunk in ",
+          ["path"],
+          " will be discarded. Other edits and staged changes are kept."
+        ],
+        "line": [
+          "Only the selected line in ",
+          ["path"],
+          " will be discarded. Other edits and staged changes are kept."
+        ],
+        "other": [
+          "Only the selected lines in ",
+          ["path"],
+          " will be discarded. Other edits and staged changes are kept."
+        ]
+      }
+    ]
+  ],
+  "3e7d925ae0340538": "Could not generate a commit message",
+  "1d7712f55da16691": "Check your source-control writing model in Settings and try again.",
+  "97a708c0e505f3cb": "Could not commit",
+  "7386bf05fdceff51": "Check your staged changes and Git or source-control writer settings, then try again.",
+  "2dd5d934c287c184": "Committed, but push failed",
+  "1eec8959b2f971d9": "Committed and pushed",
+  "23d4f128be98b54f": "Committed",
+  "f8f4b4be71ee4e5a": "Your commit is saved locally. Check the remote connection and retry pushing from the Git menu.",
+  "0fe15ba1bd3d9853": "Message (blank generates one)",
+  "ba0b8725e629a5c3": "Generate commit message",
+  "47c9b0e8048ab70d": "Generating…",
+  "3d283f34ef383a25": "Commit options",
+  "6ec9d8e42c6a3897": "Commit (Amend)",
+  "53c688f31e049505": "Commit & Push",
+  "93cf8e327919eca0": "Loading changes…",
+  "3df759ed0a5b984b": "Changes are unavailable.",
+  "b5933a178052c94a": "No uncommitted changes.",
+  "0f46548ae14296fa": "The native diff viewer is unavailable.",
+  "2535b73c37ec3ce4": "No changes remaining in this file.",
+  "7b37814dad8c51ca": "No staged changes.",
+  "b1618a6d80a7b014": "No unstaged changes.",
+  "b1bc1b87351698b7": ["Revert ", ["path"]],
+  "f57a16e00104a44c": "Revert all unstaged changes",
+  "b6587ff68ed8bcaf": "Unstage all files",
+  "023b82e641ba4951": ["Unstage ", ["path"]],
+  "bcc52965f2d0b247": "Stage all files",
+  "ed226b0462374cd9": ["Stage ", ["path"]],
+  "109dfcc6f424f33b": "View all staged changes",
+  "b18b35406b584385": "View all unstaged changes",
+  "bf07d2125e14f953": ["staged: ", ["path"]],
+  "3e2f2164e9fbd352": ["unstaged: ", ["path"]],
+  "4e3fe45cca63431d": "Branches & worktrees…",
+  "56ea5eea3b26ff3c": "Switch branch, link a pull request",
+  "024d310ffc472d0c": "More git actions",
+  "e171de075722c876": "Loading workspace",
+  "3d1f43fa3cd76533": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " of ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " files reviewed"
+  ],
+  "279db454150dc083": [
+    "View diff for ",
+    ["path"],
+    ", ",
+    ["additions"],
+    " additions, ",
+    ["deletions"],
+    " deletions"
+  ],
+  "3bdb17e3f7363e6a": ["View diff for ", ["path"]],
+  "fe9b5a06de4464c6": ["Viewed ", ["path"]],
+  "ae999fdedb5860cb": "No changed files.",
+  "a37964a5445e7719": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " of",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " files reviewed"
+  ],
+  "25816786406f7e41": "Waiting to generate guide",
+  "ba89f6b9afa4d85b": "Checking for a saved guide. You can explore the files below.",
+  "76284d0591aecafa": "The guide starts automatically when connected with write access.",
+  "75839bcaf86451d9": "Keep reading while the guide updates.",
+  "6adb7822c760228f": "Explore the files while the guide is written.",
+  "96f660ae00c1004b": [["reviewed"], " of ", ["total"], " chapters reviewed"],
+  "6e90329e2acf2625": "Guide actions",
+  "5f5c38753fedab8f": ["Chapter ", ["position"], ": ", ["title"]],
+  "22f417411b43a1d1": "Look closely",
+  "23698c50ca3225c6": [["reviewed"], " of ", ["total"], " files reviewed"],
+  "0c2c2ffae1029f72": ["Chapter ", ["position"], " of ", ["count"]],
+  "dce6f3a6224c094a": "This guide was rewritten. Go back to open the new chapters.",
+  "3da8b85d56da8b07": "The branch changed. Rewrite the guide before reviewing its chapters.",
+  "0a5645e7d24a4aea": "Loading chapter…",
+  "891446b313bd798d": "Collapse chapter description",
+  "fdaf39275431fc28": "Expand chapter description",
+  "b0d48050e9c73d85": "Generating guide"
 }

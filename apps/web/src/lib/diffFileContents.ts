@@ -21,6 +21,7 @@ interface GitDiffFileContentsSource {
   readonly environmentId: EnvironmentId;
   readonly cwd: string;
   readonly sourceKind: ReviewDiffPreviewSourceKind;
+  readonly workingTreeScope?: "staged" | "unstaged";
   readonly baseRef: string | null;
   readonly headRef: string | null;
   readonly cacheKey: string;
@@ -130,7 +131,7 @@ function createDiffFileContentsLoader(
     }
     if (!reproducesPatch(fileDiff, contents.oldContents, contents.newContents)) {
       throw new Error(
-        m(msg("This file changed since the diff was loaded. Refresh the diff to expand it.")),
+        m(msg`This file changed since the diff was loaded. Refresh the diff to expand it.`),
       );
     }
     return {
@@ -154,6 +155,7 @@ export function createGitDiffFileContentsLoader<E>(
       input: {
         cwd: source.cwd,
         sourceKind: source.sourceKind,
+        ...(source.workingTreeScope ? { workingTreeScope: source.workingTreeScope } : {}),
         changeType,
         baseRef: source.baseRef,
         headRef: source.headRef,

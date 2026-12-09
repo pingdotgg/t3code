@@ -5,6 +5,7 @@ import {
   buildReviewParsedDiff,
   buildReviewSectionItems,
   filterReviewParsedDiffToFolder,
+  getDefaultReviewSectionId,
   resolveReviewSelectedSectionId,
   type ReviewRenderableFile,
   type ReviewSectionItem,
@@ -285,6 +286,26 @@ describe("buildReviewSectionItems", () => {
       ["git:working-tree", true, true],
       ["git:branch-range", false, false],
     ]);
+  });
+
+  it("holds the uncommitted comparison while git preview is loading", () => {
+    const items = buildReviewSectionItems({
+      checkpoints: [],
+      gitSections: [],
+      turnDiffById: {},
+      gitSectionStates: { "working-tree": "loading", "branch-range": null },
+    });
+
+    expect(items).toEqual([
+      expect.objectContaining({
+        id: "git:working-tree",
+        kind: "working-tree",
+        title: "Uncommitted",
+        diff: null,
+        isLoading: true,
+      }),
+    ]);
+    expect(getDefaultReviewSectionId(items)).toBe("git:working-tree");
   });
 });
 

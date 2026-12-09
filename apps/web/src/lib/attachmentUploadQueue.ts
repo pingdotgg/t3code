@@ -143,7 +143,7 @@ function deletePendingUpload(environmentId: EnvironmentId, attachmentId: string)
   });
 }
 
-function uploadBytes(input: {
+export function uploadAttachmentBytes(input: {
   readonly url: string;
   readonly file: File;
   readonly mimeType: string;
@@ -170,13 +170,13 @@ function uploadBytes(input: {
     });
     xhr.addEventListener("error", () => {
       input.onTransportFailure();
-      reject(new Error(m(msg("Upload failed"))));
+      reject(new Error(m(msg`Upload failed`)));
     });
     xhr.addEventListener("timeout", () => {
       input.onTransportFailure();
-      reject(new Error(m(msg("Upload timed out"))));
+      reject(new Error(m(msg`Upload timed out`)));
     });
-    xhr.addEventListener("abort", () => reject(new Error(m(msg("Upload cancelled")))));
+    xhr.addEventListener("abort", () => reject(new Error(m(msg`Upload cancelled`))));
     input.signal.addEventListener("abort", () => xhr.abort(), { once: true });
     xhr.send(input.file);
   });
@@ -185,7 +185,7 @@ function uploadBytes(input: {
 const canOperate = (environmentId: EnvironmentId) =>
   readEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
 
-const uploadFailureReason = (reasonMessage: string) => ({
+const uploadFailureReason = (reasonMessage: string | Msg) => ({
   reason: m(reasonMessage),
   reasonMessage,
 });
@@ -206,7 +206,7 @@ const failUpload = (job: UploadJob, reasonMessage: string | Msg, attachmentId?: 
 /** Uploads one composer attachment, writing the state its composer shows as it goes. */
 const uploadJob = Effect.fn("WebAttachmentUploads.upload")(function* (job: UploadJob) {
   if (!canOperate(job.environmentId)) {
-    return yield* failUpload(job, msg("This connection cannot upload attachments."));
+    return yield* failUpload(job, msg`This connection cannot upload attachments.`);
   }
   if (job.persistedAttachmentId) {
     const verification = yield* verifyPersistedAttachmentUpload({
@@ -239,7 +239,7 @@ const uploadJob = Effect.fn("WebAttachmentUploads.upload")(function* (job: Uploa
       ) {
         // The draft now shows the file as missing, so the composer has no upload to show.
         clearUploadState(job.image.id);
-        return yield* attachmentUploadError(new Error(m(msg("Uploaded file expired."))));
+        return yield* attachmentUploadError(new Error(m(msg`Uploaded file expired.`)));
       }
     }
     if (verification.status === "failed" || !job.image.file) {
@@ -247,8 +247,8 @@ const uploadJob = Effect.fn("WebAttachmentUploads.upload")(function* (job: Uploa
       return yield* failUpload(
         job,
         verification.status === "missing"
-          ? msg("Uploaded file expired. Remove it and attach it again.")
-          : msg("Uploaded file could not be verified. Retry when the server reconnects."),
+          ? msg`Uploaded file expired. Remove it and attach it again.`
+          : msg`Uploaded file could not be verified. Retry when the server reconnects.`,
       );
     }
   }
@@ -259,11 +259,11 @@ const uploadJob = Effect.fn("WebAttachmentUploads.upload")(function* (job: Uploa
       : PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES.find(
           (supportedMimeType) => supportedMimeType === job.image.mimeType.toLowerCase(),
         );
-  if (!mimeType) return yield* failUpload(job, msg("Unsupported image type"));
+  if (!mimeType) return yield* failUpload(job, msg`Unsupported image type`);
   const file = job.image.file;
-  if (!file) return yield* failUpload(job, msg("Original file is no longer available"));
+  if (!file) return yield* failUpload(job, msg`Original file is no longer available`);
   if (!canOperate(job.environmentId)) {
-    return yield* failUpload(job, msg("This connection cannot upload attachments."));
+    return yield* failUpload(job, msg`This connection cannot upload attachments.`);
   }
 
   let lastStep = -1;
@@ -287,7 +287,7 @@ const uploadJob = Effect.fn("WebAttachmentUploads.upload")(function* (job: Uploa
     transport: (url) =>
       Effect.tryPromise({
         try: (signal) =>
-          uploadBytes({
+          uploadAttachmentBytes({
             url,
             file,
             mimeType,
@@ -325,14 +325,14 @@ const uploadJob = Effect.fn("WebAttachmentUploads.upload")(function* (job: Uploa
   return yield* failUpload(
     job,
     result.step === "mint"
-      ? msg("Upload could not start")
+      ? msg`Upload could not start`
       : result.step === "resolve-url"
         ? canOperate(job.environmentId)
-          ? msg("Not connected")
-          : msg("This connection cannot upload attachments.")
+          ? msg`Not connected`
+          : msg`This connection cannot upload attachments.`
         : result.error instanceof Error
           ? msg`${{ reason: errorDisplayMessage(result.error, m) ?? result.error.message }}`
-          : msg("Upload failed"),
+          : msg`Upload failed`,
     result.attachmentId ?? undefined,
   ).pipe(
     Effect.tapError(() =>
@@ -357,7 +357,7 @@ const uploads = createAttachmentUploadRegistry<UploadJob>({
   upload: (job) =>
     uploadJob(job).pipe(
       Effect.catchDefect((defect) =>
-        failUpload(job, msg("Upload failed")).pipe(
+        failUpload(job, msg`Upload failed`).pipe(
           Effect.ensuring(Effect.logWarning("Composer attachment upload threw", defect)),
         ),
       ),
@@ -600,7 +600,7 @@ export async function refreshExpiredAttachmentUploads(input: {
             environmentId: input.environmentId,
             previous: upload,
             ...uploadFailureReason(
-              msg("Uploaded attachment could not be verified. Attach the file again."),
+              msg`Uploaded attachment could not be verified. Attach the file again.`,
             ),
           });
         }
@@ -629,8 +629,8 @@ export async function refreshExpiredAttachmentUploads(input: {
         previous: upload,
         ...uploadFailureReason(
           verification.status === "missing"
-            ? msg("Uploaded attachment expired. Remove it and attach it again.")
-            : msg("Uploaded attachment could not be verified. Retry when the server reconnects."),
+            ? msg`Uploaded attachment expired. Remove it and attach it again.`
+            : msg`Uploaded attachment could not be verified. Retry when the server reconnects.`,
         ),
       });
     }),

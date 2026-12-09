@@ -1,3 +1,8 @@
+import {
+  resolvedReviewCommentsLabel,
+  groupPendingReviewComments,
+} from "@t3tools/client-runtime/review-editing";
+import { reviewPositionAnchor } from "@t3tools/client-runtime/review-selection";
 import type { PullRequestReviewPosition, PullRequestReviewThread } from "@t3tools/contracts";
 import { msg, plural, part } from "gt-react-native";
 
@@ -34,13 +39,48 @@ export function discussionCommentCountLabel(count: number, resolve: MessageResol
 }
 export function reviewPositionLabel(
   position: PullRequestReviewPosition,
+  startPosition?: PullRequestReviewPosition,
   resolve: MessageResolver = m,
 ) {
-  const oldSide =
-    position.kind === "deleted" || (position.kind === "context" && position.side === "left");
-  const line = reviewLine(position);
-  return oldSide ? resolve(msg`Old line ${{ line }}`) : resolve(msg`Line ${{ line }}`);
+  const end = reviewPositionAnchor(position);
+  const start = startPosition ? reviewPositionAnchor(startPosition) : undefined;
+  return reviewLineRangeLabel(
+    {
+      ...end,
+      ...(start && (start.line !== end.line || start.side !== end.side)
+        ? { startLine: start.line, startSide: start.side }
+        : {}),
+    },
+    resolve,
+  );
 }
+
+function reviewLineRangeLabel(
+  input: {
+    line: number | null;
+    side: "left" | "right";
+    startLine?: number;
+    startSide?: "left" | "right";
+  },
+  resolve: MessageResolver,
+) {
+  if (input.line === null) return resolve(msg({ context: "review comment on a whole file" })`File`);
+  const line = input.line;
+  if (input.startLine === undefined)
+    return input.side === "left"
+      ? resolve(msg`Old line ${{ line }}`)
+      : resolve(msg`Line ${{ line }}`);
+  const start = input.startLine;
+  const startSide = input.startSide ?? input.side;
+  if (startSide === input.side)
+    return input.side === "left"
+      ? resolve(msg`Old lines ${{ start }}–${{ line }}`)
+      : resolve(msg`Lines ${{ start }}–${{ line }}`);
+  return startSide === "left"
+    ? resolve(msg`Old line ${{ start }} → line ${{ line }}`)
+    : resolve(msg`Line ${{ start }} → old line ${{ line }}`);
+}
+
 function reviewLine(position: PullRequestReviewPosition) {
   if (position.kind === "deleted" || (position.kind === "context" && position.side === "left"))
     return position.oldLine;
@@ -75,6 +115,7 @@ export function annotatePullRequestDiff(
     id: string,
     body: string,
     label: string,
+    state?: { commentPending?: boolean; commentResolvedSummary?: string },
   ) => {
     if (!anchor) return;
     const rows = anchors.get(anchor.id) ?? [];
@@ -85,6 +126,7 @@ export function annotatePullRequestDiff(
       filePath: anchor.filePath,
       commentText: body,
       commentRangeLabel: label,
+      ...state,
     });
     anchors.set(anchor.id, rows);
   };
@@ -98,7 +140,7 @@ export function annotatePullRequestDiff(
     attach(
       anchor,
       `discussion:${thread.id}`,
-      `${first?.author?.login ?? resolve(msg("Discussion"))}${
+      `${first?.author?.login ?? resolve(msg`Discussion`)}${
         thread.isResolved ? ` · ${resolve(msg({ context: "review thread state" })`Resolved`)}` : ""
       }\n${first?.body ?? ""}\n${resolve(
         msg`${plural(
@@ -109,10 +151,21 @@ export function annotatePullRequestDiff(
           },
         )}`,
       )}`,
-      thread.line === null ? "file" : String(thread.line),
+      reviewLineRangeLabel(thread, resolve),
+      thread.isResolved
+        ? {
+            commentResolvedSummary: resolvedReviewCommentsLabel(
+              thread.commentCount ?? thread.comments.length,
+              thread.comments.map(
+                (comment) =>
+                  comment.author?.name ?? comment.author?.login ?? resolve(msg`Unknown author`),
+              ),
+            ),
+          }
+        : undefined,
     );
   }
-  for (const draft of drafts) {
+  for (const draft of groupPendingReviewComments(threads, drafts).pendingComments) {
     if (draft.headSha !== headSha) continue;
     const side =
       draft.position.kind === "deleted"
@@ -124,8 +177,9 @@ export function annotatePullRequestDiff(
     attach(
       lines.get(JSON.stringify([draft.path, side, line])),
       `draft:${draft.id}`,
-      `${resolve(msg("Pending review · Tap to edit"))}\n${draft.body}`,
-      String(line),
+      draft.body,
+      reviewPositionLabel(draft.position, draft.startPosition, resolve),
+      { commentPending: true },
     );
   }
   return { ...data, rows: data.rows.flatMap((row) => [row, ...(anchors.get(row.id) ?? [])]) };

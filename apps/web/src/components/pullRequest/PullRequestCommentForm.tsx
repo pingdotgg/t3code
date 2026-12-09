@@ -1,4 +1,5 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { PullRequestAttachments } from "./PullRequestAttachments";
 import { useAtomCommand } from "~/state/use-atom-command";
 import type { EnvironmentId, PullRequestDetailView, PullRequestRef } from "@t3tools/contracts";
 import { SendIcon } from "lucide-react";
@@ -48,6 +49,7 @@ export function PullRequestCommentForm({
   onClose: () => void;
 }) {
   const gt = useGT();
+  const [uploading, setUploading] = useState(false);
   const reviewKey = pullRequestReviewKey(reference);
   // Kept outside the form, which unmounts when the user leaves the pull request.
   const body = usePullRequestReviewStore((store) => store.commentBodies[reviewKey] ?? "");
@@ -55,7 +57,7 @@ export function PullRequestCommentForm({
   const clearCommentBody = usePullRequestReviewStore((store) => store.clearCommentBody);
   const setBody = (next: string) => setCommentBody(reviewKey, next);
   const [submitting, setSubmitting] = useState<"comment" | "close" | "reopen" | null>(null);
-  const locked = submitting !== null || actionPending;
+  const locked = submitting !== null || actionPending || uploading;
   const speech = useTextFieldSpeech({
     environmentId,
     projectId: reference.projectId,
@@ -87,7 +89,7 @@ export function PullRequestCommentForm({
 
   const submit = async (action: "comment" | "close" | "reopen", text: string) => {
     const trimmed = text.trim();
-    if (trimmed.length === 0 || submitting !== null || actionPending) return;
+    if (trimmed.length === 0 || submitting !== null || actionPending || uploading) return;
     setSubmitting(action);
     if (action !== "comment") {
       const result = await onCommentAction(trimmed, action);
@@ -107,7 +109,7 @@ export function PullRequestCommentForm({
     });
     if (result._tag === "Failure") {
       setSubmitting(null);
-      toastManager.add({ type: "error", title: m(msg("Could not post the comment")) });
+      toastManager.add({ type: "error", title: m(msg`Could not post the comment`) });
       return;
     }
     clearCommentBody(reviewKey, text);
@@ -121,7 +123,7 @@ export function PullRequestCommentForm({
     speech.preparing || (body.trim().length === 0 && !speech.blocksSubmission) || locked;
 
   return (
-    <div className="space-y-2">
+    <div data-review-attachment-composer className="space-y-2">
       <PullRequestMarkdownTextarea
         ref={textareaRef}
         completionScope={pullRequestCompletionScope(detail, environmentId, reference)}
@@ -153,6 +155,14 @@ export function PullRequestCommentForm({
             if (!event.repeat) submitAfterDictation("comment");
           }
         }}
+      />
+      <PullRequestAttachments
+        environmentId={environmentId}
+        reference={reference}
+        disabled={submitting !== null || actionPending}
+        onBusyChange={setUploading}
+        textareaRef={textareaRef}
+        onTextChange={setBody}
       />
       <div className="flex flex-wrap items-center justify-end gap-2">
         <TextFieldSpeechControls speech={speech} disabled={locked} />

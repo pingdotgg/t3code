@@ -12181,7 +12181,6 @@
   "f3722f25e8b86480": "Eliminar comentario",
   "af7899e312a4e8a6": "Añade un comentario…",
   "2460963f1dc69e20": ["Comentar las líneas ", ["rangeLabel"]],
-  "be7ff035ead03fdb": [["shortcut"], " para enviar"],
   "e0148ba13fb4142d": "Comentar",
   "fb7f161a96a63695": "Cargando el diff…",
   "b69b7d542a6b90d3": "Reintentar la carga del diff",
@@ -13650,7 +13649,7 @@
   "24894c6827082fb9": "Eliminar rama",
   "7cbc47dbf1db8280": "Vuelve a conectar para eliminar esta rama",
   "1a573846e5637317": "Actualizar",
-  "15eb78d09462585e": "Un recorrido por el diff y lo que conviene leer con atención.",
+  "15eb78d09462585e": "A walk through the diff and what to read closely.",
   "8b4eec0d51aba17c": "Permitir ediciones de los mantenedores",
   "536e6b51857fe979": "Los mantenedores pueden hacer push a esta rama. Si tu fork tiene flujos de trabajo, esto también puede dar acceso a sus secretos.",
   "23ffc2d4097c7026": "Desactivar la fusión automática",
@@ -13833,17 +13832,6 @@
   "d01be46a5dda7091": "El host omitió parte de este diff: un archivo binario o un cambio demasiado grande para mostrarlo en línea.",
   "0af8911d9ea884e3": "Un comentario se ancla al cambio completo, así que cambia a Todos los commits para escribir uno.",
   "41997756eb5309f0": "Opciones del diff",
-  "d9bb5198dee0cfb9": "Ocultar cambios de espacios en blanco",
-  "c6f9bb1c747cc0f0": "Ajustar líneas",
-  "cc988b75573bfe24": "Apilado",
-  "1ca9279177fc7377": "Dividido",
-  "17767b6a57f72117": [
-    "Línea ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "4f6e53e33e923a3f": "Mostrar el comentario completo",
   "909ecbe2bc11a886": "No se pudo publicar el comentario",
   "236c1bc899ab6267": [
@@ -13949,7 +13937,6 @@
     ["label"],
     ": el host la fusionará por su cuenta cuando se cumplan sus requisitos"
   ],
-  "4e4c2216dece760d": "Activando...",
   "5bfd2fec5d870931": "Aprobando...",
   "b581e95321046024": "¿Confirmar la aprobación?",
   "4126e9ffcc03ecca": "Aprobar la ejecución de los flujos de trabajo",
@@ -14377,7 +14364,6 @@
   "c4974782e5c2b1d0": "Cargando revisores",
   "34ea35ca806412e8": "Cargando etiquetas",
   "f812675493d85e09": "Cargando personas",
-  "98f7a2942157b827": "Cargando la cronología",
   "e1798c659ab01581": [
     "Cargando la conversación de la ",
     [
@@ -14543,7 +14529,6 @@
   "a56008a20d8b5b26": "Cargar más comentarios",
   "6437de1d2ec3e1ec": "Responder",
   "e5cfa2ed817ba430": "Responder a esta conversación",
-  "8fa405d27bb3180a": "Pendiente. Se envía cuando envíes la revisión",
   "2bc15e77eb0c700f": "Desactualizada",
   "9dde74668b73ad29": "Responder",
   "0bfeccb3889fefd7": "Comentar",
@@ -15045,7 +15030,6 @@
     " ",
     "a un hilo"
   ],
-  "7b3d7ebcc289c3e4": "Abrir la actividad en el host",
   "14ed940d36adb12d": [
     [
       "count",
@@ -22760,46 +22744,17 @@
       }
     ]
   ],
-  "00e01016036ec853": "Notas de esta parada",
   "21f01eabc7b5096e": "Recorrido de revisión",
-  "16d94435a8c5fa70": [
-    [
-      "total",
-      "plural",
-      {
-        "one": [["reviewed"], " de ", ["total"], " leído"],
-        "other": [["reviewed"], " de ", ["total"], " leídos"]
-      }
-    ]
-  ],
-  "a4d53f024fc1fa78": ["Parada ", ["number"], ", leída"],
   "3c1b7cb5b0ae0669": "Míralo con atención",
   "b4c1ea2f33787ddd": "Una disyuntiva que valorar",
   "77e43456845c79a6": "Un contrato que comprobar",
   "3e2bfa1bf4ad5551": "Una decisión de producto",
   "639eca5ec1a73f26": "Un riesgo que evaluar",
   "391039d1a7a1a337": "Una decisión de accesibilidad",
-  "4b13408f82da728d": "Parada anterior",
-  "8c1c30d4693ca746": "Parada siguiente",
-  "e939b82d11ab1f54": "También en esta parada",
-  "9dcb18a39ba4ef62": "Archivos de esta parada",
   "82e38af285845cd4": "Cargando el diff...",
   "834913554fc51dd1": "Este archivo no está en el diff cargado.",
   "272aeef8deaa6a25": "Pregunta a un agente: ",
-  "d288c7daac339ced": [
-    "Parada ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " de ",
-    {
-      "i": 2,
-      "v": "v"
-    }
-  ],
   "8a79c29136eccfc5": "Preguntas a considerar",
-  "ece7c08d198323df": "Preguntar sobre esta parada",
   "ebca1b949acd0b6f": [
     "Siguiente: ",
     {
@@ -23175,5 +23130,353 @@
   "56a3cb02e961194c": "Aún no hay subagentes",
   "1108860eb12b1a2c": "Abrir los paneles de subagentes, pull requests y cambios de forma proactiva",
   "5343a6d5a58c9fee": "Abre primero los subagentes activos y las pull requests vinculadas. Si no hay, abre Cambios cuando se editan al menos 3 archivos o 50 líneas.",
-  "03f05e395eb0ecad": "proactivo abrir automáticamente subagentes agentes diff pull request pr panel derecho agente finalización"
+  "03f05e395eb0ecad": "proactivo abrir automáticamente subagentes agentes diff pull request pr panel derecho agente finalización",
+  "3995fe971f20af63": "Archivo",
+  "a79c4de5be78c27b": ["Línea anterior ", ["line"]],
+  "85f11a02707e14fa": ["Línea ", ["line"]],
+  "d1f0946c6e3bcdaa": ["Líneas anteriores ", ["start"], "–", ["line"]],
+  "70b409fc8a76952f": ["Líneas ", ["start"], "–", ["line"]],
+  "6e5af6a492d5dfa5": ["Línea anterior ", ["start"], " → línea ", ["line"]],
+  "84ea1138ebe5570f": ["Línea ", ["start"], " → línea anterior ", ["line"]],
+  "475f4b1dfb2c4000": [
+    "Abierto · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " comentario"],
+        "other": [["count"], " comentarios"]
+      }
+    ]
+  ],
+  "8b49a761d77ea2a9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " comentario resuelto"],
+        "other": [["count"], " comentarios resueltos"]
+      }
+    ],
+    " de ",
+    ["authors"]
+  ],
+  "d04e81dba4da8984": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " comentario resuelto"],
+        "other": [["count"], " comentarios resueltos"]
+      }
+    ]
+  ],
+  "27dea943c4bda8f4": "Revertir línea",
+  "2b1d06ae42f931f7": "Revertir líneas seleccionadas",
+  "83d60c8ab47ee740": [["modifier"], "+Enter para ", ["action"]],
+  "872aa1a58a23045e": [["modifier"], "+Shift+Enter para ", ["action"]],
+  "6422606bf9189e2c": "Vista de diff unificada",
+  "91499979e612f6d6": "Unificada",
+  "235131591616308d": "Dividido",
+  "14eb383815a64b1a": ["Se cambió el nombre de ", ["previous"], " a ", ["path"]],
+  "e8ae89a7071a2def": "Marcar como revisado",
+  "11a237e0995b5d54": "Marcar como no revisado",
+  "3e7d925ae0340538": "No se pudo generar un mensaje de commit",
+  "1d7712f55da16691": "Comprueba el modelo de escritura para el control de versiones en Ajustes y vuelve a intentarlo.",
+  "97a708c0e505f3cb": "No se pudo hacer el commit",
+  "7386bf05fdceff51": "Comprueba los cambios del índice y los ajustes de Git o del modelo de escritura para el control de versiones y vuelve a intentarlo.",
+  "2dd5d934c287c184": "Commit creado, pero falló el push",
+  "1eec8959b2f971d9": "Commit creado y push realizado",
+  "74745e5b3cd31c30": "Commit creado",
+  "f8f4b4be71ee4e5a": "Tu commit está guardado localmente. Comprueba la conexión con el remoto y vuelve a intentar el push desde el menú de Git.",
+  "eabd659ba451f63d": "No se pudieron revertir los cambios",
+  "da4a76d6715fa005": "Actualiza el diff y vuelve a intentarlo.",
+  "503e8bb1219c5c6c": "No se pudieron actualizar los cambios",
+  "499d2a2bb103a9e9": "Se deshizo la acción fallida. Se han conservado los demás cambios.",
+  "d2dc4f194f31406f": [
+    "Esto revierte solo la línea seleccionada en ",
+    ["path"],
+    ". Los cambios del índice se conservan."
+  ],
+  "3c6705b282c2ebdb": [
+    "Esto revierte solo las líneas seleccionadas en ",
+    ["path"],
+    ". Los cambios del índice se conservan."
+  ],
+  "0ceeacd9a6663379": [
+    "Esto revierte solo el bloque ",
+    ["number"],
+    " en ",
+    ["path"],
+    ". Los cambios del índice se conservan."
+  ],
+  "bd3dea9ff3032ac8": "Esto revierte todas las modificaciones sin añadir al índice. Los cambios del índice se conservan. Se eliminarán los archivos nuevos sin seguimiento seleccionados.",
+  "04e19ca7b4a19962": [
+    "Esto revierte las modificaciones sin añadir al índice en ",
+    ["path"],
+    ". Los cambios del índice se conservan. Se eliminarán los archivos nuevos sin seguimiento seleccionados."
+  ],
+  "2d884765154bf108": [
+    "Esto revierte las modificaciones sin añadir al índice en ",
+    ["count"],
+    " archivos seleccionados. Los cambios del índice se conservan. Se eliminarán los archivos nuevos sin seguimiento seleccionados."
+  ],
+  "ed226b0462374cd9": ["Añadir ", ["path"], " al índice"],
+  "023b82e641ba4951": ["Quitar ", ["path"], " del índice"],
+  "fc8e76148c65eeee": "Añadir archivo al índice",
+  "e79f39ce6508ac6c": "Quitar archivo del índice",
+  "04d2c341dbf608ed": "Navegación del espacio de trabajo",
+  "4ea45aec51d5bf3c": [["count"], " archivos modificados"],
+  "385f724c38c71305": "En el índice",
+  "0920718aa424c624": "Sin añadir al índice",
+  "82a3df936f84a7e2": "Archivos del espacio de trabajo",
+  "93cf8e327919eca0": "Cargando cambios…",
+  "9cfe03294a670a25": "No hay cambios.",
+  "782ea706b7d69e8e": ["Revertir el bloque ", ["number"], " en ", ["path"]],
+  "1134ea16d6a97a59": ["Añadir el bloque ", ["number"], " de ", ["path"], " al índice"],
+  "82f79954b628c21b": ["Quitar el bloque ", ["number"], " de ", ["path"], " del índice"],
+  "01e0d96abda2d1cc": "Añadir bloque al índice",
+  "48f544600d759ace": "Quitar bloque del índice",
+  "194bec41fc0784e9": ["Alternar ", ["path"]],
+  "7d1e246c5e8cec3b": "Panel de archivos modificados",
+  "3dd51c586f3fb786": "Campo del mensaje de commit",
+  "ee97d9388a5da031": "Mensaje de commit",
+  "0fe15ba1bd3d9853": "Mensaje (se genera uno si se deja en blanco)",
+  "ba0b8725e629a5c3": "Generar mensaje de commit",
+  "c3b369ee3f0af505": "Acciones del commit",
+  "47c9b0e8048ab70d": "Generando…",
+  "318fa6326fde2042": "Hacer commit",
+  "3d283f34ef383a25": "Opciones del commit",
+  "6ec9d8e42c6a3897": "Hacer commit (enmendar)",
+  "53c688f31e049505": "Commit y push",
+  "2338080980945038": "Revertir bloque",
+  "b431c388c1ddb203": "Cargar más archivos",
+  "871dc69aaef48661": "¿Revertir los cambios sin añadir al índice?",
+  "025a8021cccd6eb4": "Revertir cambios",
+  "5432324eaeb9b7ae": "Revertir archivos seleccionados",
+  "b1bc1b87351698b7": ["Revertir ", ["path"]],
+  "f57a16e00104a44c": "Revertir todos los cambios sin añadir al índice",
+  "675345cf9ecb8b11": "Quitar archivos seleccionados del índice",
+  "b6587ff68ed8bcaf": "Quitar todos los archivos del índice",
+  "dbe493dca917e847": "Añadir archivos seleccionados al índice",
+  "bcc52965f2d0b247": "Añadir todos los archivos al índice",
+  "64e2708ed939c24f": "Archivos de Git",
+  "109dfcc6f424f33b": "Ver todos los cambios del índice",
+  "b18b35406b584385": "Ver todos los cambios sin añadir al índice",
+  "bf07d2125e14f953": ["en el índice: ", ["path"]],
+  "3e2f2164e9fbd352": ["sin añadir al índice: ", ["path"]],
+  "aa4df34a367311d4": "Contiene cambios",
+  "058f01d097eb6c87": "Quitar cambios del índice",
+  "1648fc24293d54cc": "Añadir cambios al índice",
+  "f1e21da657f6cf68": "Selecciona un archivo para ver su contenido.",
+  "f6725a89e6496b8d": "Abrir archivo",
+  "a08dfffb58eed789": "Cargando archivo…",
+  "bba0baa597a1836a": "Se muestra el primer MB de este archivo.",
+  "b5fdd6139d7eb103": "Fusionar con permisos de administrador",
+  "eaabcdf871fdf742": "No se pudo adjuntar el archivo",
+  "0d2b7c021ceb1524": "Vuelve a intentar subirlo.",
+  "4424fe889f9179d4": "Subiendo adjunto",
+  "d333e38c26cb4a9f": "Subiendo adjunto…",
+  "b0f1e8b56f2b870c": "Subiendo…",
+  "7ebcdadae56d3dcc": "El recuento de archivos no está disponible",
+  "386665b07bfd1985": "Cargando el recuento de archivos…",
+  "0ebcd3c560c5f846": [
+    [
+      "total",
+      "plural",
+      {
+        "one": [["reviewed"], " de ", ["total"], " archivo revisado"],
+        "other": [["reviewed"], " de ", ["total"], " archivos revisados"]
+      }
+    ]
+  ],
+  "c7a5ce82a5328a00": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " commit"],
+        "other": [["count"], " commits"]
+      }
+    ]
+  ],
+  "1906e3e5b058839f": "Ocultar revisados",
+  "155e63f2ff4c42fb": "Ocultar archivos sin comentarios pendientes de resolver",
+  "a29f81315b1e9732": "Agrupar por tipo de archivo",
+  "b9f013faa0494d8b": "Expandir todo",
+  "62b21aa03339236f": "Contraer todo",
+  "8e67d61d258a8719": "Ningún archivo coincide con las opciones de visualización.",
+  "b01ab733ba5b1e8a": "Capítulos de la revisión de código",
+  "acb4efc1299f4290": [
+    [
+      "side",
+      "select",
+      {
+        "left": "Línea anterior",
+        "other": "Línea"
+      }
+    ],
+    " ",
+    ["line"]
+  ],
+  "045565247cbad41e": [
+    [
+      "side",
+      "select",
+      {
+        "left": "Líneas anteriores",
+        "other": "Líneas"
+      }
+    ],
+    " ",
+    ["start"],
+    "–",
+    ["end"]
+  ],
+  "3c87e04814ce7308": [
+    [
+      "startSide",
+      "select",
+      {
+        "left": "Línea anterior",
+        "other": "Línea"
+      }
+    ],
+    " ",
+    ["start"],
+    " → ",
+    [
+      "side",
+      "select",
+      {
+        "left": "línea anterior",
+        "other": "línea"
+      }
+    ],
+    " ",
+    ["end"]
+  ],
+  "bdb74a01c58f95b9": "Archivos de este capítulo",
+  "fa8dc96b40f23b74": "Ningún archivo coincide con las opciones de visualización.",
+  "1dc2d6ddee950a0e": "Desde la última revisión",
+  "f3ab8556044566e2": "La API del portapapeles no está disponible para copiar el comentario.",
+  "6f43e1ac232890ef": "No se pudo copiar el comentario al portapapeles.",
+  "5509c2d7d7f2a1d4": "No se pudo copiar el comentario",
+  "c8d12cc7e0c3a6f9": "Acciones del comentario",
+  "2cd5860cbfb76e1b": "Marcar hilo como no resuelto",
+  "48d4d0679ecb2f74": "Resolver hilo",
+  "1988f72fbdf252de": "Abrir en el host",
+  "a486801c4a7a2a53": "Editar comentario",
+  "a16169b3a4116bc3": "Enlace al comentario",
+  "2e7c7e15cfdd0eb1": "Añadir al cuadro de mensaje",
+  "7b97cda08d8e9275": ["Comentarios, ", ["count"], " abiertos"],
+  "4d009b78ddb1c203": "Cerrar comentarios",
+  "d91ed772eed7a7f1": "Estado de los comentarios",
+  "1aa1ce70ac0b076b": "No hay comentarios resueltos.",
+  "d5c42f5bd78afe83": "No hay comentarios sin resolver.",
+  "acb9025b73ade154": "No hay comentarios pendientes.",
+  "d31dc412ebd02566": "Comentarios",
+  "f7a5c1a2716cd9c8": "Sin resolver",
+  "453894637a81520e": "Resuelta",
+  "a9cde1fa8e1dc1f8": "General",
+  "d22f7769e3684cc7": "Cargando el diff de la pull request...",
+  "4cf0a551e41a148a": "Generando la guía…",
+  "e53054b98f9108bc": "Cargando la guía…",
+  "a0c26025143bf2e4": "Omitir las reglas y fusionar",
+  "ecc5d31ec026532a": ["Confirmar ", ["method"]],
+  "3df0b29e0cfed1a8": "Trabajando...",
+  "e640262ee611e414": "Confirmar la fusión de la pull request",
+  "e610fe89c116d39f": "Fusionar automáticamente cuando se cumplan los requisitos.",
+  "d5684cabfce30405": [
+    "Merge this pull request into",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    "."
+  ],
+  "fc20dff34cce8047": "Guardado en GitHub · privado hasta que se envíe",
+  "e81b38c8a36a42ce": "Guardando en GitHub…",
+  "3658e788ba6d63a8": "Guardado solo en T3",
+  "c530faf1c9373995": "Se envía al enviar la revisión",
+  "d28adaebdc6623b7": "Resolver conversación",
+  "37955774bf9b9e50": "Cargando conversación…",
+  "b74a331ef4434a6b": "Esta conversación aún no está disponible. Actualiza para comprobarlo de nuevo.",
+  "17b0142941b6fd5d": "Reintentar guardado",
+  "c09186daa4471cab": "Responder a la conversación",
+  "daafcd8343c662a4": "Desactualizada",
+  "f92dd5cbda81dc26": "Actualizar conversación",
+  "18bd73747fce5ed3": "Confirmar fusión",
+  "96f4d3294610fb4a": ["Fusionar #", ["number"], " en ", ["branch"], "."],
+  "3cebbc40283921f7": "Cargando permisos de fusión…",
+  "6b76aed521a09798": "Fusionar",
+  "5a6d98363eaf156f": [
+    "Pending review · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "7337bc94c6dbd66c": "Marcar capítulo como revisado",
+  "7394b2e038cbda37": [
+    "Chapter ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " of ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "3d1f43fa3cd76533": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " of ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " files reviewed"
+  ],
+  "d38f9d0a7f8abde6": "Marcar todo como visto",
+  "c9e5cff0cd10a1bd": "Marcar todo como no visto",
+  "cd0be02268ea0bee": ["Capítulo ", ["chapter"], ", revisado"],
+  "977dec98bae99fdc": ["Mostrar ", ["path"]],
+  "972d83ea36f86f72": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " of",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " chapters reviewed"
+  ],
+  "4ff0c4a1f15283ab": "discusión resuelta",
+  "f6ab92417b7a2ee1": "discusión abierta",
+  "d17c7dcb42ba87ad": "No se pudo guardar el comentario pendiente en GitHub",
+  "0c7fc4a9a147fc36": "Tu borrador se conserva en T3. Vuelve a intentar guardarlo.",
+  "2d9765122afc2f72": "No se pudo descartar el comentario pendiente",
+  "3e2a6a8c1a41bcdf": "Cambiar el tamaño del panel de capítulos",
+  "d9f8cfb680c75c37": ["Revisado ", ["path"]],
+  "63d910456a3170e5": "Añadir al cuadro de mensaje",
+  "ee18cdfae3a30ac9": "Revisado",
+  "07325da83c2bea71": "Notas sobre este capítulo",
+  "3b523db1b5c1caec": ["Contraer el diff de ", ["path"]],
+  "c6ca889c2ab16bf9": ["Expandir el diff de ", ["path"]],
+  "976ee86b34350938": "Archivos de este capítulo",
+  "19d2c04019b24807": "Visto",
+  "ab651ecc366880e6": "Preguntar sobre este capítulo"
 }

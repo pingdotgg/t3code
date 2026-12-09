@@ -12127,7 +12127,6 @@
   "f3722f25e8b86480": "Ta bort kommentar",
   "af7899e312a4e8a6": "Lägg till en kommentar…",
   "2460963f1dc69e20": ["Kommentera raderna ", ["rangeLabel"]],
-  "be7ff035ead03fdb": [["shortcut"], " för att skicka"],
   "e0148ba13fb4142d": "Kommentera",
   "fb7f161a96a63695": "Läser in diff…",
   "b69b7d542a6b90d3": "Försök läsa in diffen igen",
@@ -13586,7 +13585,7 @@
   "24894c6827082fb9": "Ta bort gren",
   "7cbc47dbf1db8280": "Återanslut för att ta bort den här grenen",
   "1a573846e5637317": "Uppdatera",
-  "15eb78d09462585e": "En genomgång av diffen och vad som är värt att läsa noga.",
+  "15eb78d09462585e": "A walk through the diff and what to read closely.",
   "8b4eec0d51aba17c": "Tillåt ändringar från underhållare",
   "536e6b51857fe979": "Underhållare kan pusha till den här grenen. Om din fork har arbetsflöden kan det också ge åtkomst till dess hemligheter.",
   "23ffc2d4097c7026": "Inaktivera automatisk merge",
@@ -13773,17 +13772,6 @@
   "d01be46a5dda7091": "Värden höll inne en del av den här diffen: en binär fil eller en ändring som är för stor för att visas direkt.",
   "0af8911d9ea884e3": "En kommentar är knuten till hela ändringen, så byt till Alla commits för att skriva en.",
   "41997756eb5309f0": "Diff-alternativ",
-  "d9bb5198dee0cfb9": "Dölj ändringar av blanksteg",
-  "c6f9bb1c747cc0f0": "Bryt rader",
-  "cc988b75573bfe24": "Staplad",
-  "1ca9279177fc7377": "Delad",
-  "17767b6a57f72117": [
-    "Rad ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "4f6e53e33e923a3f": "Visa hela kommentaren",
   "909ecbe2bc11a886": "Kunde inte publicera kommentaren",
   "236c1bc899ab6267": [
@@ -13886,7 +13874,6 @@
   "29fb3b6df867952f": "Kommentar",
   "ea920c951eb5d3d8": "Lös konflikter",
   "d5c847f276c0b2f0": [["label"], ": värden mergar den här på egen hand när kraven är uppfyllda"],
-  "4e4c2216dece760d": "Aktiverar...",
   "5bfd2fec5d870931": "Godkänner...",
   "b581e95321046024": "Bekräfta godkännande?",
   "4126e9ffcc03ecca": "Godkänn att arbetsflöden körs",
@@ -14314,7 +14301,6 @@
   "c4974782e5c2b1d0": "Granskare läses in",
   "34ea35ca806412e8": "Etiketter läses in",
   "f812675493d85e09": "Läser in personer",
-  "98f7a2942157b827": "Läser in tidslinje",
   "e1798c659ab01581": [
     "Läser in konversationen för ",
     [
@@ -14480,7 +14466,6 @@
   "a56008a20d8b5b26": "Läs in fler kommentarer",
   "6437de1d2ec3e1ec": "Svar",
   "e5cfa2ed817ba430": "Svara i den här konversationen",
-  "8fa405d27bb3180a": "Väntande. Skickas när du skickar granskningen",
   "2bc15e77eb0c700f": "Inaktuell",
   "9dde74668b73ad29": "Svara",
   "0bfeccb3889fefd7": "Kommentar",
@@ -14982,7 +14967,6 @@
     " ",
     "till en tråd"
   ],
-  "7b3d7ebcc289c3e4": "Öppna aktiviteten på värden",
   "14ed940d36adb12d": [
     [
       "count",
@@ -22609,46 +22593,17 @@
       }
     ]
   ],
-  "00e01016036ec853": "Anteckningar för det här stoppet",
   "21f01eabc7b5096e": "Granskningsrundtur",
-  "16d94435a8c5fa70": [
-    [
-      "total",
-      "plural",
-      {
-        "one": [["reviewed"], " av ", ["total"], " läst"],
-        "other": [["reviewed"], " av ", ["total"], " lästa"]
-      }
-    ]
-  ],
-  "a4d53f024fc1fa78": ["Stopp ", ["number"], ", läst"],
   "3c1b7cb5b0ae0669": "Titta noga",
   "b4c1ea2f33787ddd": "En avvägning att väga",
   "77e43456845c79a6": "Ett kontrakt att kontrollera",
   "3e2bfa1bf4ad5551": "Ett produktbeslut",
   "639eca5ec1a73f26": "En risk att bedöma",
   "391039d1a7a1a337": "Ett tillgänglighetsbeslut",
-  "4b13408f82da728d": "Föregående stopp",
-  "8c1c30d4693ca746": "Nästa stopp",
-  "e939b82d11ab1f54": "Även i det här stoppet",
-  "9dcb18a39ba4ef62": "Filer i det här stoppet",
   "82e38af285845cd4": "Läser in diffen...",
   "834913554fc51dd1": "Filen finns inte i den inlästa diffen.",
   "272aeef8deaa6a25": "Fråga en agent: ",
-  "d288c7daac339ced": [
-    "Stopp ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " av ",
-    {
-      "i": 2,
-      "v": "v"
-    }
-  ],
   "8a79c29136eccfc5": "Frågor att fundera på",
-  "ece7c08d198323df": "Fråga om det här stoppet",
   "ebca1b949acd0b6f": [
     "Nästa: ",
     {
@@ -23016,5 +22971,353 @@
   "56a3cb02e961194c": "Inga subagenter ännu",
   "1108860eb12b1a2c": "Öppna panelerna för subagenter, pull requests och ändringar proaktivt",
   "5343a6d5a58c9fee": "Öppna aktiva subagenter och länkade pull requests först. Annars öppnas Ändringar för redigeringar av minst 3 filer eller 50 rader.",
-  "03f05e395eb0ecad": "proaktiv öppna automatiskt subagenter agenter diff pull request pr högerpanel agent slutförd"
+  "03f05e395eb0ecad": "proaktiv öppna automatiskt subagenter agenter diff pull request pr högerpanel agent slutförd",
+  "3995fe971f20af63": "Fil",
+  "a79c4de5be78c27b": ["Gammal rad ", ["line"]],
+  "85f11a02707e14fa": ["Rad ", ["line"]],
+  "d1f0946c6e3bcdaa": ["Gamla rader ", ["start"], "–", ["line"]],
+  "70b409fc8a76952f": ["Rader ", ["start"], "–", ["line"]],
+  "6e5af6a492d5dfa5": ["Gammal rad ", ["start"], " → rad ", ["line"]],
+  "84ea1138ebe5570f": ["Rad ", ["start"], " → gammal rad ", ["line"]],
+  "475f4b1dfb2c4000": [
+    "Öppet · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " kommentar"],
+        "other": [["count"], " kommentarer"]
+      }
+    ]
+  ],
+  "8b49a761d77ea2a9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " löst kommentar"],
+        "other": [["count"], " lösta kommentarer"]
+      }
+    ],
+    " från ",
+    ["authors"]
+  ],
+  "d04e81dba4da8984": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " löst kommentar"],
+        "other": [["count"], " lösta kommentarer"]
+      }
+    ]
+  ],
+  "27dea943c4bda8f4": "Återställ rad",
+  "2b1d06ae42f931f7": "Återställ markerade rader",
+  "83d60c8ab47ee740": [["modifier"], "+Enter för att ", ["action"]],
+  "872aa1a58a23045e": [["modifier"], "+Shift+Enter för att ", ["action"]],
+  "6422606bf9189e2c": "Enhetlig diffvy",
+  "91499979e612f6d6": "Enhetlig",
+  "235131591616308d": "Delad",
+  "14eb383815a64b1a": ["Namn ändrat från ", ["previous"], " till ", ["path"]],
+  "e8ae89a7071a2def": "Markera som granskad",
+  "11a237e0995b5d54": "Markera som ogranskad",
+  "3e7d925ae0340538": "Kunde inte generera ett commit-meddelande",
+  "1d7712f55da16691": "Kontrollera modellen för versionshanteringstexter i Inställningar och försök igen.",
+  "97a708c0e505f3cb": "Kunde inte committa",
+  "7386bf05fdceff51": "Kontrollera dina köade ändringar och inställningarna för Git eller modellen för versionshanteringstexter och försök sedan igen.",
+  "2dd5d934c287c184": "Committat, men push misslyckades",
+  "1eec8959b2f971d9": "Committat och pushat",
+  "74745e5b3cd31c30": "Committat",
+  "f8f4b4be71ee4e5a": "Din commit är sparad lokalt. Kontrollera fjärranslutningen och försök pusha igen från Git-menyn.",
+  "eabd659ba451f63d": "Kunde inte återställa ändringarna",
+  "da4a76d6715fa005": "Uppdatera diffen och försök igen.",
+  "503e8bb1219c5c6c": "Kunde inte uppdatera ändringarna",
+  "499d2a2bb103a9e9": "Den misslyckade åtgärden ångrades. Dina övriga ändringar har behållits.",
+  "d2dc4f194f31406f": [
+    "Detta återställer bara den markerade raden i ",
+    ["path"],
+    ". Köade ändringar behålls."
+  ],
+  "3c6705b282c2ebdb": [
+    "Detta återställer bara de markerade raderna i ",
+    ["path"],
+    ". Köade ändringar behålls."
+  ],
+  "0ceeacd9a6663379": [
+    "Detta återställer bara ändringsblock ",
+    ["number"],
+    " i ",
+    ["path"],
+    ". Köade ändringar behålls."
+  ],
+  "bd3dea9ff3032ac8": "Detta återställer alla ändringar som inte är köade. Köade ändringar behålls. Markerade nya, ospårade filer kommer att tas bort.",
+  "04e19ca7b4a19962": [
+    "Detta återställer ändringar i ",
+    ["path"],
+    " som inte är köade. Köade ändringar behålls. Markerade nya, ospårade filer kommer att tas bort."
+  ],
+  "2d884765154bf108": [
+    "Detta återställer ändringar som inte är köade i ",
+    ["count"],
+    " markerade filer. Köade ändringar behålls. Markerade nya, ospårade filer kommer att tas bort."
+  ],
+  "ed226b0462374cd9": ["Köa ", ["path"]],
+  "023b82e641ba4951": ["Ta bort ", ["path"], " från kön"],
+  "fc8e76148c65eeee": "Köa fil",
+  "e79f39ce6508ac6c": "Ta bort fil från kön",
+  "04d2c341dbf608ed": "Navigering i arbetsytan",
+  "4ea45aec51d5bf3c": [["count"], " ändrade filer"],
+  "385f724c38c71305": "Köade",
+  "0920718aa424c624": "Ej köade",
+  "82a3df936f84a7e2": "Arbetsytans filer",
+  "93cf8e327919eca0": "Läser in ändringar…",
+  "9cfe03294a670a25": "Inga ändringar.",
+  "782ea706b7d69e8e": ["Återställ ändringsblock ", ["number"], " i ", ["path"]],
+  "1134ea16d6a97a59": ["Köa ändringsblock ", ["number"], " i ", ["path"]],
+  "82f79954b628c21b": ["Ta bort ändringsblock ", ["number"], " i ", ["path"], " från kön"],
+  "01e0d96abda2d1cc": "Köa ändringsblock",
+  "48f544600d759ace": "Ta bort ändringsblock från kön",
+  "194bec41fc0784e9": ["Växla ", ["path"]],
+  "7d1e246c5e8cec3b": "Panel för ändrade filer",
+  "3dd51c586f3fb786": "Fält för commit-meddelande",
+  "ee97d9388a5da031": "Commit-meddelande",
+  "0fe15ba1bd3d9853": "Meddelande (lämna tomt för att generera ett)",
+  "ba0b8725e629a5c3": "Generera commit-meddelande",
+  "c3b369ee3f0af505": "Commit-åtgärder",
+  "47c9b0e8048ab70d": "Genererar…",
+  "318fa6326fde2042": "Committa",
+  "3d283f34ef383a25": "Commit-alternativ",
+  "6ec9d8e42c6a3897": "Committa (ändra senaste commit)",
+  "53c688f31e049505": "Committa och pusha",
+  "2338080980945038": "Återställ ändringsblock",
+  "b431c388c1ddb203": "Läs in fler filer",
+  "871dc69aaef48661": "Återställa ej köade ändringar?",
+  "025a8021cccd6eb4": "Återställ ändringar",
+  "5432324eaeb9b7ae": "Återställ markerade filer",
+  "b1bc1b87351698b7": ["Återställ ", ["path"]],
+  "f57a16e00104a44c": "Återställ alla ej köade ändringar",
+  "675345cf9ecb8b11": "Ta bort markerade filer från kön",
+  "b6587ff68ed8bcaf": "Ta bort alla filer från kön",
+  "dbe493dca917e847": "Köa markerade filer",
+  "bcc52965f2d0b247": "Köa alla filer",
+  "64e2708ed939c24f": "Git-filer",
+  "109dfcc6f424f33b": "Visa alla köade ändringar",
+  "b18b35406b584385": "Visa alla ej köade ändringar",
+  "bf07d2125e14f953": ["köad: ", ["path"]],
+  "3e2f2164e9fbd352": ["ej köad: ", ["path"]],
+  "aa4df34a367311d4": "Innehåller ändringar",
+  "058f01d097eb6c87": "Ta bort ändringar från kön",
+  "1648fc24293d54cc": "Köa ändringar",
+  "f1e21da657f6cf68": "Välj en fil för att visa dess innehåll.",
+  "f6725a89e6496b8d": "Öppna fil",
+  "a08dfffb58eed789": "Läser in fil…",
+  "bba0baa597a1836a": "Visar den första 1 MB av den här filen.",
+  "b5fdd6139d7eb103": "Merga med administratörsbehörighet",
+  "eaabcdf871fdf742": "Kunde inte bifoga filen",
+  "0d2b7c021ceb1524": "Försök ladda upp igen.",
+  "4424fe889f9179d4": "Laddar upp bilaga",
+  "d333e38c26cb4a9f": "Laddar upp bilaga…",
+  "b0f1e8b56f2b870c": "Laddar upp…",
+  "7ebcdadae56d3dcc": "Filantal är inte tillgängliga",
+  "386665b07bfd1985": "Läser in filantal…",
+  "0ebcd3c560c5f846": [
+    [
+      "total",
+      "plural",
+      {
+        "one": [["reviewed"], " av ", ["total"], " filer granskade"],
+        "other": [["reviewed"], " av ", ["total"], " filer granskade"]
+      }
+    ]
+  ],
+  "c7a5ce82a5328a00": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " commit"],
+        "other": [["count"], " commits"]
+      }
+    ]
+  ],
+  "1906e3e5b058839f": "Dölj granskade",
+  "155e63f2ff4c42fb": "Dölj filer utan olösta kommentarer",
+  "a29f81315b1e9732": "Gruppera efter filtyp",
+  "b9f013faa0494d8b": "Fäll ut alla",
+  "62b21aa03339236f": "Fäll ihop alla",
+  "8e67d61d258a8719": "Inga filer matchar visningsalternativen.",
+  "b01ab733ba5b1e8a": "Kapitel för kodgranskning",
+  "acb4efc1299f4290": [
+    [
+      "side",
+      "select",
+      {
+        "left": "Gammal rad",
+        "other": "Rad"
+      }
+    ],
+    " ",
+    ["line"]
+  ],
+  "045565247cbad41e": [
+    [
+      "side",
+      "select",
+      {
+        "left": "Gamla rader",
+        "other": "Rader"
+      }
+    ],
+    " ",
+    ["start"],
+    "–",
+    ["end"]
+  ],
+  "3c87e04814ce7308": [
+    [
+      "startSide",
+      "select",
+      {
+        "left": "Gammal rad",
+        "other": "Rad"
+      }
+    ],
+    " ",
+    ["start"],
+    " → ",
+    [
+      "side",
+      "select",
+      {
+        "left": "gammal rad",
+        "other": "rad"
+      }
+    ],
+    " ",
+    ["end"]
+  ],
+  "bdb74a01c58f95b9": "Filer i det här kapitlet",
+  "fa8dc96b40f23b74": "Inga filer matchar visningsalternativen.",
+  "1dc2d6ddee950a0e": "Sedan senaste granskningen",
+  "f3ab8556044566e2": "Urklipps-API:et är inte tillgängligt när kommentaren kopieras.",
+  "6f43e1ac232890ef": "Det gick inte att kopiera kommentaren till urklipp.",
+  "5509c2d7d7f2a1d4": "Kunde inte kopiera kommentaren",
+  "c8d12cc7e0c3a6f9": "Kommentaråtgärder",
+  "2cd5860cbfb76e1b": "Markera tråden som olöst",
+  "48d4d0679ecb2f74": "Markera tråden som löst",
+  "1988f72fbdf252de": "Öppna på värden",
+  "a486801c4a7a2a53": "Redigera kommentar",
+  "a16169b3a4116bc3": "Länk till kommentar",
+  "2e7c7e15cfdd0eb1": "Lägg till i inmatningsfältet",
+  "7b97cda08d8e9275": ["Kommentarer, ", ["count"], " öppna"],
+  "4d009b78ddb1c203": "Stäng kommentarer",
+  "d91ed772eed7a7f1": "Kommentarstatus",
+  "1aa1ce70ac0b076b": "Inga lösta kommentarer.",
+  "d5c42f5bd78afe83": "Inga olösta kommentarer.",
+  "acb9025b73ade154": "Inga väntande kommentarer.",
+  "d31dc412ebd02566": "Kommentarer",
+  "f7a5c1a2716cd9c8": "Olöst",
+  "453894637a81520e": "Löst",
+  "a9cde1fa8e1dc1f8": "Översikt",
+  "d22f7769e3684cc7": "Läser in pull request-diff...",
+  "4cf0a551e41a148a": "Genererar guide…",
+  "e53054b98f9108bc": "Läser in guiden…",
+  "a0c26025143bf2e4": "Kringgå regler och merga",
+  "ecc5d31ec026532a": ["Bekräfta ", ["method"]],
+  "3df0b29e0cfed1a8": "Arbetar...",
+  "e640262ee611e414": "Bekräfta merge av pull request",
+  "e610fe89c116d39f": "Merga automatiskt när kraven är uppfyllda.",
+  "d5684cabfce30405": [
+    "Merge this pull request into",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    "."
+  ],
+  "fc20dff34cce8047": "Sparad på GitHub · privat tills den skickas",
+  "e81b38c8a36a42ce": "Sparar på GitHub…",
+  "3658e788ba6d63a8": "Bara sparad i T3",
+  "c530faf1c9373995": "Skickas när du skickar granskningen",
+  "d28adaebdc6623b7": "Markera konversationen som löst",
+  "37955774bf9b9e50": "Läser in konversation…",
+  "b74a331ef4434a6b": "Den här konversationen är inte tillgänglig än. Uppdatera för att kontrollera igen.",
+  "17b0142941b6fd5d": "Försök spara igen",
+  "c09186daa4471cab": "Svara i konversationen",
+  "daafcd8343c662a4": "Inaktuell",
+  "f92dd5cbda81dc26": "Uppdatera konversationen",
+  "18bd73747fce5ed3": "Bekräfta merge",
+  "96f4d3294610fb4a": ["Merga #", ["number"], " till ", ["branch"], "."],
+  "3cebbc40283921f7": "Läser in merge-behörigheter…",
+  "6b76aed521a09798": "Merga",
+  "5a6d98363eaf156f": [
+    "Pending review · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "7337bc94c6dbd66c": "Markera kapitlet som granskat",
+  "7394b2e038cbda37": [
+    "Chapter ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " of ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "3d1f43fa3cd76533": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " of ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " files reviewed"
+  ],
+  "d38f9d0a7f8abde6": "Markera alla som visade",
+  "c9e5cff0cd10a1bd": "Markera alla som ej visade",
+  "cd0be02268ea0bee": ["Kapitel ", ["chapter"], ", granskat"],
+  "977dec98bae99fdc": ["Visa ", ["path"]],
+  "972d83ea36f86f72": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " of",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " chapters reviewed"
+  ],
+  "4ff0c4a1f15283ab": "löst diskussion",
+  "f6ab92417b7a2ee1": "öppen diskussion",
+  "d17c7dcb42ba87ad": "Kunde inte spara den väntande kommentaren på GitHub",
+  "0c7fc4a9a147fc36": "Ditt utkast behålls i T3. Försök spara det igen.",
+  "2d9765122afc2f72": "Kunde inte kasta den väntande kommentaren",
+  "3e2a6a8c1a41bcdf": "Ändra storlek på kapitelpanelen",
+  "d9f8cfb680c75c37": ["Granskad ", ["path"]],
+  "63d910456a3170e5": "Lägg till i inmatningsfältet",
+  "ee18cdfae3a30ac9": "Granskad",
+  "07325da83c2bea71": "Anteckningar om det här kapitlet",
+  "3b523db1b5c1caec": ["Fäll ihop diff för ", ["path"]],
+  "c6ca889c2ab16bf9": ["Fäll ut diff för ", ["path"]],
+  "976ee86b34350938": "Filer i det här kapitlet",
+  "19d2c04019b24807": "Visad",
+  "ab651ecc366880e6": "Fråga om det här kapitlet"
 }

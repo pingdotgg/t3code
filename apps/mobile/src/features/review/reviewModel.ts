@@ -1,3 +1,4 @@
+import { hideWhitespaceChanges } from "@t3tools/client-runtime/review-diff-whitespace";
 import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
 import type { ChangeTypes, FileDiffMetadata } from "@pierre/diffs/types";
 import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
@@ -7,9 +8,10 @@ import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import * as Arr from "effect/Array";
 import { pipe } from "effect/Function";
 import * as Order from "effect/Order";
-import { msg, plural, part } from "gt-react-native";
+import { msg, plural, part, mFallback } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
+import type { M } from "gt-react-native";
 
 export type ReviewSectionKind = "turn" | "working-tree" | "branch-range";
 export type ReviewGitSectionKind = Exclude<ReviewSectionKind, "turn">;
@@ -21,7 +23,7 @@ const GIT_PLACEHOLDER_TITLES = {
   "working-tree": msg({ context: "diff section: working tree" })`Uncommitted`,
   "branch-range": msg({ context: "diff section: branch changes" })`Changes`,
 } as const satisfies Record<ReviewGitSectionKind, unknown>;
-const UNCOMMITTED_SUBTITLE = msg("Staged, unstaged, and untracked files");
+const UNCOMMITTED_SUBTITLE = msg`Staged, unstaged, and untracked files`;
 
 /** A folder of a turn's patch: the thread's own (`relativePath` empty) or a tracked repository. */
 export interface ReviewRepositoryGroup {
@@ -135,7 +137,7 @@ function checkpointTitle(checkpoint: ThreadCheckpointSummary, resolve: MessageRe
   return resolve(msg`Turn ${{ count: checkpoint.checkpointTurnCount }}`);
 }
 
-function checkpointSubtitle(checkpoint: ThreadCheckpointSummary, resolve: MessageResolver): string {
+function checkpointSubtitle(checkpoint: ThreadCheckpointSummary, resolve: M): string {
   if (checkpoint.status !== "ready" && !turnHasChanges(checkpoint)) {
     return resolve(msg`Diff ${{ status: checkpoint.status }}`);
   }
@@ -191,14 +193,14 @@ const readyCheckpointOrder = Order.make<ThreadCheckpointSummary>(
   compareCheckpointTurnCountDescending,
 );
 
-function gitSubtitle(section: ReviewDiffPreviewSource, resolve: MessageResolver): string | null {
+function gitSubtitle(section: ReviewDiffPreviewSource, resolve: M): string | null {
   if (section.kind === "working-tree") {
     return resolve(UNCOMMITTED_SUBTITLE);
   }
   if (section.baseRef) {
     return `${section.baseRef} ... ${section.headRef ?? "HEAD"}`;
   }
-  return resolve(msg("Base branch unavailable"));
+  return resolve(msg`Base branch unavailable`);
 }
 
 function stripTrailingNewline(value: string): string {
@@ -325,15 +327,15 @@ function countReviewRenderableCharacters(file: ReviewRenderableFile): number {
 
 export function getReviewFilePreviewState(
   file: ReviewRenderableFile,
-  resolve: MessageResolver = m,
+  resolve: M = mFallback,
 ): ReviewFilePreviewState {
   const extension = getFileExtension(file.path);
   if (extension && NON_TEXT_FILE_EXTENSIONS.has(extension)) {
     return {
       kind: "suppressed",
       reason: "non-text",
-      title: resolve(msg("Non-text file")),
-      message: resolve(msg("Diff preview is not available for this file format.")),
+      title: resolve(msg`Non-text file`),
+      message: resolve(msg`Diff preview is not available for this file format.`),
       actionLabel: null,
     };
   }
@@ -344,9 +346,9 @@ export function getReviewFilePreviewState(
     return {
       kind: "suppressed",
       reason: "large",
-      title: resolve(msg("Large diff")),
-      message: resolve(msg("Large diffs are not rendered by default.")),
-      actionLabel: resolve(msg("Load diff")),
+      title: resolve(msg`Large diff`),
+      message: resolve(msg`Large diffs are not rendered by default.`),
+      actionLabel: resolve(msg`Load diff`),
     };
   }
 
@@ -526,9 +528,9 @@ function completePatchSource(file: FileDiffMetadata, rawPatch: string | null | u
   };
 }
 
-function mapRenderableFile(
+export function mapRenderableFile(
   file: FileDiffMetadata,
-  id: string,
+  id: string = file.name,
   rawPatch?: string | null,
 ): ReviewRenderableFile {
   const path = file.name || file.prevName || "";
@@ -591,9 +593,9 @@ export function buildReviewSectionItems(input: {
   readonly gitSectionStates: Readonly<Record<ReviewGitSectionKind, "loading" | "failed" | null>>;
   /** Names the thread folder's own files beside its repositories. */
   readonly rootName?: string;
-  readonly resolve?: MessageResolver;
+  readonly resolve?: M;
 }): ReadonlyArray<ReviewSectionItem> {
-  const resolve = input.resolve ?? m;
+  const resolve = input.resolve ?? mFallback;
   const turnItems = getReadyReviewCheckpoints(input.checkpoints).map<ReviewSectionItem>(
     (checkpoint) => {
       const id = getReviewSectionIdForCheckpoint(checkpoint);
@@ -651,10 +653,17 @@ export function buildReviewSectionItems(input: {
   return [...turnItems, ...gitItems];
 }
 
+/** Opens Git on uncommitted changes, with branch and turn fallbacks for other sources. */
 export function getDefaultReviewSectionId(
   sections: ReadonlyArray<ReviewSectionItem>,
 ): string | null {
-  return (sections.find((section) => section.id === CHANGES_SECTION_ID) ?? sections[0])?.id ?? null;
+  return (
+    (
+      sections.find((section) => section.kind === "working-tree") ??
+      sections.find((section) => section.id === CHANGES_SECTION_ID) ??
+      sections[0]
+    )?.id ?? null
+  );
 }
 
 /**
@@ -674,7 +683,8 @@ export function resolveReviewSelectedSectionId(
 export function buildReviewParsedDiff(
   diff: string | null | undefined,
   cacheScope: string,
-  resolve: MessageResolver = m,
+  resolve: M = mFallback,
+  ignoreWhitespace = false,
 ): ReviewParsedDiff {
   if (!diff?.trim()) {
     return { kind: "empty" };
@@ -686,7 +696,7 @@ export function buildReviewParsedDiff(
   }
 
   const notice = truncated
-    ? resolve(msg("Diff output hit the server size cap. Showing the available excerpt."))
+    ? resolve(msg`Diff output hit the server size cap. Showing the available excerpt.`)
     : null;
 
   try {
@@ -707,7 +717,7 @@ export function buildReviewParsedDiff(
       Arr.flatMap((patch) => patch.files),
       Arr.map((file, index) =>
         mapRenderableFile(
-          file,
+          ignoreWhitespace ? hideWhitespaceChanges(file) : file,
           `${patchId}:f${index.toString(36)}`,
           rawFiles.get(
             `diff --git ${quoteGitPatchPath(`a/${file.name}`)} ${quoteGitPatchPath(`b/${file.name}`)}`,
@@ -722,11 +732,9 @@ export function buildReviewParsedDiff(
         text,
         reason: truncated
           ? resolve(
-              msg(
-                "Diff was truncated before it could be parsed completely. Showing the raw excerpt.",
-              ),
+              msg`Diff was truncated before it could be parsed completely. Showing the raw excerpt.`,
             )
-          : resolve(msg("Unsupported diff format. Showing raw patch.")),
+          : resolve(msg`Unsupported diff format. Showing raw patch.`),
         notice,
       };
     }
@@ -745,11 +753,9 @@ export function buildReviewParsedDiff(
       text,
       reason: truncated
         ? resolve(
-            msg(
-              "Diff was truncated before it could be parsed completely. Showing the raw excerpt.",
-            ),
+            msg`Diff was truncated before it could be parsed completely. Showing the raw excerpt.`,
           )
-        : resolve(msg("Failed to parse patch. Showing raw patch.")),
+        : resolve(msg`Failed to parse patch. Showing raw patch.`),
       notice,
     };
   }
@@ -758,17 +764,15 @@ export function buildReviewParsedDiff(
 export function applyReviewDiffMetadata(
   previewDiff: ReviewParsedDiff,
   selectedSection: Pick<ReviewSectionItem, "files" | "truncated"> | null,
-  resolve: MessageResolver = m,
+  resolve: M = mFallback,
 ): ReviewParsedDiff {
   if (previewDiff.kind === "empty") return previewDiff;
   const notice = selectedSection?.truncated
     ? selectedSection.files
       ? resolve(
-          msg(
-            "This preview exceeds the size limit. Changes shown are incomplete. Counts include all changes.",
-          ),
+          msg`This preview exceeds the size limit. Changes shown are incomplete. Counts include all changes.`,
         )
-      : resolve(msg("This preview exceeds the size limit. Changes shown are incomplete."))
+      : resolve(msg`This preview exceeds the size limit. Changes shown are incomplete.`)
     : previewDiff.notice;
   if (previewDiff.kind !== "files" || !selectedSection?.files) return { ...previewDiff, notice };
   const totals = selectedSection.files.reduce(

@@ -12308,7 +12308,6 @@
   "f3722f25e8b86480": "Kommentar löschen",
   "af7899e312a4e8a6": "Kommentar hinzufügen…",
   "2460963f1dc69e20": ["Zeilen ", ["rangeLabel"], " kommentieren"],
-  "be7ff035ead03fdb": [["shortcut"], " zum Senden"],
   "e0148ba13fb4142d": "Kommentieren",
   "fb7f161a96a63695": "Diff wird geladen…",
   "b69b7d542a6b90d3": "Laden des Diffs wiederholen",
@@ -13785,7 +13784,7 @@
   "24894c6827082fb9": "Branch löschen",
   "7cbc47dbf1db8280": "Verbinde dich neu, um diesen Branch zu löschen",
   "1a573846e5637317": "Aktualisieren",
-  "15eb78d09462585e": "Ein Rundgang durch den Diff und was du genau lesen solltest.",
+  "15eb78d09462585e": "A walk through the diff and what to read closely.",
   "8b4eec0d51aba17c": "Änderungen durch Maintainer erlauben",
   "536e6b51857fe979": "Maintainer können auf diesen Branch pushen. Wenn dein Fork Workflows hat, kann das auch Zugriff auf seine Geheimnisse geben.",
   "23ffc2d4097c7026": "Auto-Merge deaktivieren",
@@ -13962,17 +13961,6 @@
   "d01be46a5dda7091": "Der Host hat einen Teil dieses Diffs zurückgehalten: eine Binärdatei oder eine Änderung, die zu groß zum Einbetten ist.",
   "0af8911d9ea884e3": "Ein Kommentar ist an die gesamte Änderung gebunden, wechsle also zu „Alle Commits“, um einen zu schreiben.",
   "41997756eb5309f0": "Diff-Optionen",
-  "d9bb5198dee0cfb9": "Leerzeichenänderungen ausblenden",
-  "c6f9bb1c747cc0f0": "Zeilen umbrechen",
-  "cc988b75573bfe24": "Untereinander",
-  "1ca9279177fc7377": "Nebeneinander",
-  "17767b6a57f72117": [
-    "Zeile ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "4f6e53e33e923a3f": "Vollständigen Kommentar anzeigen",
   "909ecbe2bc11a886": "Der Kommentar konnte nicht veröffentlicht werden",
   "236c1bc899ab6267": [
@@ -14074,7 +14062,6 @@
     ["label"],
     ": Der Host mergt dies selbst, sobald die Voraussetzungen erfüllt sind"
   ],
-  "4e4c2216dece760d": "Wird aktiviert...",
   "5bfd2fec5d870931": "Wird genehmigt...",
   "b581e95321046024": "Genehmigung bestätigen?",
   "4126e9ffcc03ecca": "Ausführung der Workflows genehmigen",
@@ -14464,7 +14451,6 @@
   "c4974782e5c2b1d0": "Reviewer werden geladen",
   "34ea35ca806412e8": "Labels werden geladen",
   "f812675493d85e09": "Personen werden geladen",
-  "98f7a2942157b827": "Zeitleiste wird geladen",
   "e1798c659ab01581": [
     [
       "term",
@@ -14630,7 +14616,6 @@
   "a56008a20d8b5b26": "Weitere Kommentare laden",
   "6437de1d2ec3e1ec": "Antwort",
   "e5cfa2ed817ba430": "Auf diese Unterhaltung antworten",
-  "8fa405d27bb3180a": "Ausstehend. Wird gesendet, wenn du das Review abschickst",
   "2bc15e77eb0c700f": "Veraltet",
   "9dde74668b73ad29": "Antworten",
   "0bfeccb3889fefd7": "Kommentieren",
@@ -15119,7 +15104,6 @@
     " ",
     "mit einem Thread verknüpfen"
   ],
-  "7b3d7ebcc289c3e4": "Aktivität auf dem Host öffnen",
   "14ed940d36adb12d": [
     [
       "count",
@@ -22834,46 +22818,17 @@
       }
     ]
   ],
-  "00e01016036ec853": "Notizen zu diesem Halt",
   "21f01eabc7b5096e": "Review-Tour",
-  "16d94435a8c5fa70": [
-    [
-      "total",
-      "plural",
-      {
-        "one": [["reviewed"], " von ", ["total"], " gelesen"],
-        "other": [["reviewed"], " von ", ["total"], " gelesen"]
-      }
-    ]
-  ],
-  "a4d53f024fc1fa78": ["Halt ", ["number"], ", gelesen"],
   "3c1b7cb5b0ae0669": "Genau hinsehen",
   "b4c1ea2f33787ddd": "Ein Zielkonflikt zum Abwägen",
   "77e43456845c79a6": "Ein Vertrag zum Prüfen",
   "3e2bfa1bf4ad5551": "Eine Produktentscheidung",
   "639eca5ec1a73f26": "Ein Risiko zum Einschätzen",
   "391039d1a7a1a337": "Eine Barrierefreiheitsentscheidung",
-  "4b13408f82da728d": "Vorheriger Halt",
-  "8c1c30d4693ca746": "Nächster Halt",
-  "e939b82d11ab1f54": "Auch in diesem Halt",
-  "9dcb18a39ba4ef62": "Dateien in diesem Halt",
   "82e38af285845cd4": "Diff wird geladen...",
   "834913554fc51dd1": "Diese Datei ist nicht im geladenen Diff.",
   "272aeef8deaa6a25": "Agenten fragen: ",
-  "d288c7daac339ced": [
-    "Halt ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " von ",
-    {
-      "i": 2,
-      "v": "v"
-    }
-  ],
   "8a79c29136eccfc5": "Fragen zum Nachdenken",
-  "ece7c08d198323df": "Zu diesem Halt fragen",
   "ebca1b949acd0b6f": [
     "Weiter: ",
     {
@@ -23246,5 +23201,353 @@
   "56a3cb02e961194c": "Noch keine Subagenten",
   "1108860eb12b1a2c": "Subagenten-, Pull-Request- und Änderungs-Panels proaktiv öffnen",
   "5343a6d5a58c9fee": "Aktive Subagenten und verknüpfte Pull Requests zuerst öffnen. Andernfalls „Änderungen“ bei Bearbeitungen an mindestens 3 Dateien oder 50 Zeilen öffnen.",
-  "03f05e395eb0ecad": "proaktiv automatisch öffnen subagenten agenten diff pull request pr rechter bereich agent abschluss"
+  "03f05e395eb0ecad": "proaktiv automatisch öffnen subagenten agenten diff pull request pr rechter bereich agent abschluss",
+  "3995fe971f20af63": "Datei",
+  "a79c4de5be78c27b": ["Alte Zeile ", ["line"]],
+  "85f11a02707e14fa": ["Zeile ", ["line"]],
+  "d1f0946c6e3bcdaa": ["Alte Zeilen ", ["start"], "–", ["line"]],
+  "70b409fc8a76952f": ["Zeilen ", ["start"], "–", ["line"]],
+  "6e5af6a492d5dfa5": ["Alte Zeile ", ["start"], " → Zeile ", ["line"]],
+  "84ea1138ebe5570f": ["Zeile ", ["start"], " → alte Zeile ", ["line"]],
+  "475f4b1dfb2c4000": [
+    "Offen · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Kommentar"],
+        "other": [["count"], " Kommentare"]
+      }
+    ]
+  ],
+  "8b49a761d77ea2a9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " erledigter Kommentar"],
+        "other": [["count"], " erledigte Kommentare"]
+      }
+    ],
+    " von ",
+    ["authors"]
+  ],
+  "d04e81dba4da8984": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " erledigter Kommentar"],
+        "other": [["count"], " erledigte Kommentare"]
+      }
+    ]
+  ],
+  "27dea943c4bda8f4": "Zeile zurücksetzen",
+  "2b1d06ae42f931f7": "Ausgewählte Zeilen zurücksetzen",
+  "83d60c8ab47ee740": [["modifier"], "+Enter: ", ["action"]],
+  "872aa1a58a23045e": [["modifier"], "+Shift+Enter: ", ["action"]],
+  "6422606bf9189e2c": "Vereinheitlichte Diff-Ansicht",
+  "91499979e612f6d6": "Vereinheitlicht",
+  "235131591616308d": "Nebeneinander",
+  "14eb383815a64b1a": ["Von ", ["previous"], " in ", ["path"], " umbenannt"],
+  "e8ae89a7071a2def": "Als geprüft markieren",
+  "11a237e0995b5d54": "Als ungeprüft markieren",
+  "3e7d925ae0340538": "Commit-Nachricht konnte nicht erstellt werden",
+  "1d7712f55da16691": "Prüfe dein Modell für Versionskontrolltexte in den Einstellungen und versuche es erneut.",
+  "97a708c0e505f3cb": "Committen fehlgeschlagen",
+  "7386bf05fdceff51": "Prüfe deine Änderungen im Index und deine Git-Einstellungen oder die Einstellungen für Versionskontrolltexte und versuche es dann erneut.",
+  "2dd5d934c287c184": "Committet, aber Push fehlgeschlagen",
+  "1eec8959b2f971d9": "Committet und gepusht",
+  "74745e5b3cd31c30": "Committet",
+  "f8f4b4be71ee4e5a": "Dein Commit ist lokal gespeichert. Prüfe die Verbindung zum Remote und versuche im Git-Menü erneut zu pushen.",
+  "eabd659ba451f63d": "Änderungen konnten nicht zurückgesetzt werden",
+  "da4a76d6715fa005": "Aktualisiere den Diff und versuche es erneut.",
+  "503e8bb1219c5c6c": "Änderungen konnten nicht aktualisiert werden",
+  "499d2a2bb103a9e9": "Die fehlgeschlagene Aktion wurde rückgängig gemacht. Deine anderen Änderungen wurden beibehalten.",
+  "d2dc4f194f31406f": [
+    "Dadurch wird nur die ausgewählte Zeile in ",
+    ["path"],
+    " zurückgesetzt. Änderungen im Index bleiben erhalten."
+  ],
+  "3c6705b282c2ebdb": [
+    "Dadurch werden nur die ausgewählten Zeilen in ",
+    ["path"],
+    " zurückgesetzt. Änderungen im Index bleiben erhalten."
+  ],
+  "0ceeacd9a6663379": [
+    "Dadurch wird nur Änderungsblock ",
+    ["number"],
+    " in ",
+    ["path"],
+    " zurückgesetzt. Änderungen im Index bleiben erhalten."
+  ],
+  "bd3dea9ff3032ac8": "Dadurch werden alle Änderungen außerhalb des Index zurückgesetzt. Änderungen im Index bleiben erhalten. Ausgewählte neue, nicht versionierte Dateien werden gelöscht.",
+  "04e19ca7b4a19962": [
+    "Dadurch werden Änderungen außerhalb des Index in ",
+    ["path"],
+    " zurückgesetzt. Änderungen im Index bleiben erhalten. Ausgewählte neue, nicht versionierte Dateien werden gelöscht."
+  ],
+  "2d884765154bf108": [
+    "Dadurch werden Änderungen außerhalb des Index in ",
+    ["count"],
+    " ausgewählten Dateien zurückgesetzt. Änderungen im Index bleiben erhalten. Ausgewählte neue, nicht versionierte Dateien werden gelöscht."
+  ],
+  "ed226b0462374cd9": [["path"], " zum Index hinzufügen"],
+  "023b82e641ba4951": [["path"], " aus dem Index entfernen"],
+  "fc8e76148c65eeee": "Datei zum Index hinzufügen",
+  "e79f39ce6508ac6c": "Datei aus dem Index entfernen",
+  "04d2c341dbf608ed": "Arbeitsbereichsnavigation",
+  "4ea45aec51d5bf3c": [["count"], " geänderte Dateien"],
+  "385f724c38c71305": "Im Index",
+  "0920718aa424c624": "Nicht im Index",
+  "82a3df936f84a7e2": "Dateien im Arbeitsbereich",
+  "93cf8e327919eca0": "Änderungen werden geladen…",
+  "9cfe03294a670a25": "Keine Änderungen.",
+  "782ea706b7d69e8e": ["Änderungsblock ", ["number"], " in ", ["path"], " zurücksetzen"],
+  "1134ea16d6a97a59": ["Änderungsblock ", ["number"], " in ", ["path"], " zum Index hinzufügen"],
+  "82f79954b628c21b": ["Änderungsblock ", ["number"], " in ", ["path"], " aus dem Index entfernen"],
+  "01e0d96abda2d1cc": "Änderungsblock zum Index hinzufügen",
+  "48f544600d759ace": "Änderungsblock aus dem Index entfernen",
+  "194bec41fc0784e9": [["path"], " umschalten"],
+  "7d1e246c5e8cec3b": "Bereich für geänderte Dateien",
+  "3dd51c586f3fb786": "Feld für die Commit-Nachricht",
+  "ee97d9388a5da031": "Commit-Nachricht",
+  "0fe15ba1bd3d9853": "Nachricht (wird bei leerem Feld erstellt)",
+  "ba0b8725e629a5c3": "Commit-Nachricht erstellen",
+  "c3b369ee3f0af505": "Commit-Aktionen",
+  "47c9b0e8048ab70d": "Wird erstellt…",
+  "318fa6326fde2042": "Committen",
+  "3d283f34ef383a25": "Commit-Optionen",
+  "6ec9d8e42c6a3897": "Committen (letzten Commit ändern)",
+  "53c688f31e049505": "Committen & pushen",
+  "2338080980945038": "Änderungsblock zurücksetzen",
+  "b431c388c1ddb203": "Weitere Dateien laden",
+  "871dc69aaef48661": "Änderungen außerhalb des Index zurücksetzen?",
+  "025a8021cccd6eb4": "Änderungen zurücksetzen",
+  "5432324eaeb9b7ae": "Ausgewählte Dateien zurücksetzen",
+  "b1bc1b87351698b7": [["path"], " zurücksetzen"],
+  "f57a16e00104a44c": "Alle Änderungen außerhalb des Index zurücksetzen",
+  "675345cf9ecb8b11": "Ausgewählte Dateien aus dem Index entfernen",
+  "b6587ff68ed8bcaf": "Alle Dateien aus dem Index entfernen",
+  "dbe493dca917e847": "Ausgewählte Dateien zum Index hinzufügen",
+  "bcc52965f2d0b247": "Alle Dateien zum Index hinzufügen",
+  "64e2708ed939c24f": "Git-Dateien",
+  "109dfcc6f424f33b": "Alle Änderungen im Index anzeigen",
+  "b18b35406b584385": "Alle Änderungen außerhalb des Index anzeigen",
+  "bf07d2125e14f953": ["im Index: ", ["path"]],
+  "3e2f2164e9fbd352": ["nicht im Index: ", ["path"]],
+  "aa4df34a367311d4": "Enthält Änderungen",
+  "058f01d097eb6c87": "Änderungen aus dem Index entfernen",
+  "1648fc24293d54cc": "Änderungen zum Index hinzufügen",
+  "f1e21da657f6cf68": "Wähle eine Datei aus, um ihren Inhalt anzuzeigen.",
+  "f6725a89e6496b8d": "Datei öffnen",
+  "a08dfffb58eed789": "Datei wird geladen…",
+  "bba0baa597a1836a": "Die ersten 1 MB dieser Datei werden angezeigt.",
+  "b5fdd6139d7eb103": "Mit Administratorrechten mergen",
+  "eaabcdf871fdf742": "Datei konnte nicht angehängt werden",
+  "0d2b7c021ceb1524": "Versuche erneut, die Datei hochzuladen.",
+  "4424fe889f9179d4": "Anhang wird hochgeladen",
+  "d333e38c26cb4a9f": "Anhang wird hochgeladen…",
+  "b0f1e8b56f2b870c": "Wird hochgeladen…",
+  "7ebcdadae56d3dcc": "Dateianzahlen nicht verfügbar",
+  "386665b07bfd1985": "Dateianzahlen werden geladen…",
+  "0ebcd3c560c5f846": [
+    [
+      "total",
+      "plural",
+      {
+        "one": [["reviewed"], " von ", ["total"], " Datei geprüft"],
+        "other": [["reviewed"], " von ", ["total"], " Dateien geprüft"]
+      }
+    ]
+  ],
+  "c7a5ce82a5328a00": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Commit"],
+        "other": [["count"], " Commits"]
+      }
+    ]
+  ],
+  "1906e3e5b058839f": "Geprüfte ausblenden",
+  "155e63f2ff4c42fb": "Dateien ohne ungelöste Kommentare ausblenden",
+  "a29f81315b1e9732": "Nach Dateityp gruppieren",
+  "b9f013faa0494d8b": "Alle ausklappen",
+  "62b21aa03339236f": "Alle einklappen",
+  "8e67d61d258a8719": "Keine Dateien entsprechen den Ansichtsoptionen.",
+  "b01ab733ba5b1e8a": "Kapitel des Code-Reviews",
+  "acb4efc1299f4290": [
+    [
+      "side",
+      "select",
+      {
+        "left": "Alte Zeile",
+        "other": "Zeile"
+      }
+    ],
+    " ",
+    ["line"]
+  ],
+  "045565247cbad41e": [
+    [
+      "side",
+      "select",
+      {
+        "left": "Alte Zeilen",
+        "other": "Zeilen"
+      }
+    ],
+    " ",
+    ["start"],
+    "–",
+    ["end"]
+  ],
+  "3c87e04814ce7308": [
+    [
+      "startSide",
+      "select",
+      {
+        "left": "Alte Zeile",
+        "other": "Zeile"
+      }
+    ],
+    " ",
+    ["start"],
+    " → ",
+    [
+      "side",
+      "select",
+      {
+        "left": "alte Zeile",
+        "other": "Zeile"
+      }
+    ],
+    " ",
+    ["end"]
+  ],
+  "bdb74a01c58f95b9": "Dateien in diesem Kapitel",
+  "fa8dc96b40f23b74": "Keine Dateien entsprechen den Ansichtsoptionen.",
+  "1dc2d6ddee950a0e": "Seit der letzten Prüfung",
+  "f3ab8556044566e2": "Die Zwischenablage-API ist beim Kopieren des Kommentars nicht verfügbar.",
+  "6f43e1ac232890ef": "Der Kommentar konnte nicht in die Zwischenablage kopiert werden.",
+  "5509c2d7d7f2a1d4": "Kommentar konnte nicht kopiert werden",
+  "c8d12cc7e0c3a6f9": "Kommentaraktionen",
+  "2cd5860cbfb76e1b": "Thread wieder öffnen",
+  "48d4d0679ecb2f74": "Thread auflösen",
+  "1988f72fbdf252de": "Auf dem Host öffnen",
+  "a486801c4a7a2a53": "Kommentar bearbeiten",
+  "a16169b3a4116bc3": "Link zum Kommentar",
+  "2e7c7e15cfdd0eb1": "Zum Eingabefeld hinzufügen",
+  "7b97cda08d8e9275": ["Kommentare, ", ["count"], " offen"],
+  "4d009b78ddb1c203": "Kommentare schließen",
+  "d91ed772eed7a7f1": "Kommentarstatus",
+  "1aa1ce70ac0b076b": "Keine aufgelösten Kommentare.",
+  "d5c42f5bd78afe83": "Keine ungelösten Kommentare.",
+  "acb9025b73ade154": "Keine ausstehenden Kommentare.",
+  "d31dc412ebd02566": "Kommentare",
+  "f7a5c1a2716cd9c8": "Ungelöst",
+  "453894637a81520e": "Aufgelöst",
+  "a9cde1fa8e1dc1f8": "Übersicht",
+  "d22f7769e3684cc7": "Pull-Request-Diff wird geladen...",
+  "4cf0a551e41a148a": "Leitfaden wird erstellt…",
+  "e53054b98f9108bc": "Leitfaden wird geladen…",
+  "a0c26025143bf2e4": "Regeln umgehen und mergen",
+  "ecc5d31ec026532a": [["method"], " bestätigen"],
+  "3df0b29e0cfed1a8": "Arbeitet...",
+  "e640262ee611e414": "Mergen des Pull Requests bestätigen",
+  "e610fe89c116d39f": "Automatisch mergen, sobald die Voraussetzungen erfüllt sind.",
+  "d5684cabfce30405": [
+    "Merge this pull request into",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    "."
+  ],
+  "fc20dff34cce8047": "Auf GitHub gespeichert · bis zum Absenden privat",
+  "e81b38c8a36a42ce": "Wird auf GitHub gespeichert…",
+  "3658e788ba6d63a8": "Nur in T3 gespeichert",
+  "c530faf1c9373995": "Wird beim Absenden des Reviews gesendet",
+  "d28adaebdc6623b7": "Unterhaltung auflösen",
+  "37955774bf9b9e50": "Unterhaltung wird geladen…",
+  "b74a331ef4434a6b": "Diese Unterhaltung ist noch nicht verfügbar. Aktualisiere die Ansicht, um erneut nachzusehen.",
+  "17b0142941b6fd5d": "Erneut speichern",
+  "c09186daa4471cab": "Auf die Unterhaltung antworten",
+  "daafcd8343c662a4": "Veraltet",
+  "f92dd5cbda81dc26": "Unterhaltung aktualisieren",
+  "18bd73747fce5ed3": "Mergen bestätigen",
+  "96f4d3294610fb4a": ["#", ["number"], " in ", ["branch"], " mergen."],
+  "3cebbc40283921f7": "Merge-Berechtigungen werden geladen…",
+  "6b76aed521a09798": "Mergen",
+  "5a6d98363eaf156f": [
+    "Pending review · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "7337bc94c6dbd66c": "Kapitel als geprüft markieren",
+  "7394b2e038cbda37": [
+    "Chapter ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " of ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "3d1f43fa3cd76533": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " of ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " files reviewed"
+  ],
+  "d38f9d0a7f8abde6": "Alle als angesehen markieren",
+  "c9e5cff0cd10a1bd": "Alle als ungesehen markieren",
+  "cd0be02268ea0bee": ["Kapitel ", ["chapter"], ", geprüft"],
+  "977dec98bae99fdc": [["path"], " anzeigen"],
+  "972d83ea36f86f72": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " of",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " chapters reviewed"
+  ],
+  "4ff0c4a1f15283ab": "aufgelöste Diskussion",
+  "f6ab92417b7a2ee1": "offene Diskussion",
+  "d17c7dcb42ba87ad": "Ausstehender Kommentar konnte nicht auf GitHub gespeichert werden",
+  "0c7fc4a9a147fc36": "Dein Entwurf bleibt in T3 erhalten. Versuche erneut, ihn zu speichern.",
+  "2d9765122afc2f72": "Ausstehender Kommentar konnte nicht verworfen werden",
+  "3e2a6a8c1a41bcdf": "Größe des Kapitelbereichs ändern",
+  "d9f8cfb680c75c37": [["path"], " geprüft"],
+  "63d910456a3170e5": "Zum Eingabefeld hinzufügen",
+  "ee18cdfae3a30ac9": "Geprüft",
+  "07325da83c2bea71": "Notizen zu diesem Kapitel",
+  "3b523db1b5c1caec": ["Diff für ", ["path"], " einklappen"],
+  "c6ca889c2ab16bf9": ["Diff für ", ["path"], " ausklappen"],
+  "976ee86b34350938": "Dateien in diesem Kapitel",
+  "19d2c04019b24807": "Angesehen",
+  "ab651ecc366880e6": "Zu diesem Kapitel fragen"
 }

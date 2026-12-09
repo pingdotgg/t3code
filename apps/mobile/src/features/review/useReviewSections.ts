@@ -47,6 +47,7 @@ export function useReviewSections(input: {
   readonly environmentId?: EnvironmentId;
   readonly threadId?: ThreadId;
   readonly reviewCache: ReviewCacheForThread;
+  readonly selectedSectionId?: string | undefined;
 }) {
   const { environmentId, reviewCache, threadId } = input;
   const messages = useMessages();
@@ -137,7 +138,7 @@ export function useReviewSections(input: {
   });
   const selectedSectionId = resolveReviewSelectedSectionId(
     cachedSections,
-    reviewCache.selectedSectionId,
+    input.selectedSectionId ?? reviewCache.selectedSectionId,
   );
 
   const selectedCheckpoint =
@@ -217,13 +218,28 @@ export function useReviewSections(input: {
     }
   };
 
+  const liveGitUnavailableReason = fileAccess.isPending
+    ? null
+    : !canReadFiles
+      ? (fileAccess.error ??
+        "This connection cannot read files. Pair again with Read files access to view uncommitted and branch changes.")
+      : selectedThreadCwd === null
+        ? "This thread has no workspace to compare."
+        : (workingTreePreview.error ??
+          branchPreview.error ??
+          (workingTreePreview.data &&
+          !workingTreePreview.data.sources.some((source) => source.kind === "working-tree")
+            ? "The workspace is not available as a Git checkout. Recorded turn changes are still available."
+            : null));
+
   return {
+    liveGitUnavailableReason,
     error:
       (selectedSection?.kind === "turn"
         ? activeTurnDiff.error
         : (selectedGitPreview?.error ?? null)) ??
       (selectedSection === null && !fileAccess.isPending && !canReadFiles
-        ? (fileAccess.error ?? messages(msg("This connection cannot read local diffs.")))
+        ? (fileAccess.error ?? messages(msg`This connection cannot read local diffs.`))
         : null),
     isSelectedSectionPending:
       selectedSection?.kind === "turn"

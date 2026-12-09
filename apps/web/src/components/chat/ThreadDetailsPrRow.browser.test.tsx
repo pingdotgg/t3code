@@ -8,11 +8,14 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { DraftId } from "~/composerDraftStore";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
+import { pullRequestEnvironment } from "~/state/pullRequests";
 
 const state = vi.hoisted(() => ({
   issuesSupported: false,
+  adminMerge: false,
   isDraft: false,
   headSha: "shown-head",
   status: "success" as PullRequestCheck["status"],
@@ -71,7 +74,7 @@ const queryData = () => ({
     url: null,
   })),
   capabilities: { actions: ["merge", "ready"], mergeMethods: state.mergeMethods },
-  viewerPermissions: { actions: ["merge", "ready"] },
+  viewerPermissions: { actions: ["merge", "ready"], adminMerge: state.adminMerge },
   mergeCapabilities: {
     merge: state.mergeMethods.includes("merge"),
     squash: state.mergeMethods.includes("squash"),
@@ -174,6 +177,9 @@ const clickButton = async (scope: ParentNode, label: string) =>
   });
 
 it("merges with the last selected merge method", async () => {
+  using _permission = vi
+    .spyOn(pullRequestEnvironment.runAction, "permissionAtom")
+    .mockReturnValue(Atom.make(true));
   await using screen = await setup();
   const { container } = screen;
   state.mergeMethods = ["merge", "squash"];
@@ -202,16 +208,19 @@ it("merges with the last selected merge method", async () => {
   await clickMerge(container);
   const dialog = document.querySelector('[role="alertdialog"]')!;
   expect(dialog.textContent).toContain("using squash");
-  // A push that a background refresh picks up while the confirmation is open.
+  // A refresh that changes the head invalidates the open confirmation.
   state.headSha = "pushed-head";
   await rerender();
-  await clickMerge(dialog);
+  await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
+  expect(state.perform).not.toHaveBeenCalled();
+  await clickMerge(container);
+  await clickMerge(page.getByRole("alertdialog").element());
   expect(state.perform).toHaveBeenCalledWith(
     expect.objectContaining({
       input: expect.objectContaining({
         action: "merge",
         mergeMethod: "squash",
-        expectedHeadSha: "shown-head",
+        expectedHeadSha: "pushed-head",
       }),
     }),
   );
@@ -230,6 +239,7 @@ async function setup() {
 
   state.issuesSupported = false;
   state.headSha = "shown-head";
+  state.adminMerge = false;
   state.isDraft = false;
   state.status = "success";
   state.extraStatus = null;
@@ -253,7 +263,7 @@ it("adds the failing checks to a given composer instead of opening a new thread"
         pr={null}
         number={1}
         status={null}
-        project={repositoryProject}
+        project={null}
         label="Test PR"
         onOpen={vi.fn()}
         composerTarget={threadRef}
@@ -308,4 +318,80 @@ it.each([
   expect(document.querySelector('[role="alertdialog"]')!.textContent).toContain(
     `using ${expected}`,
   );
+});
+
+it("resets admin permission consent after cancellation or lost access", async () => {
+  using _permission = vi
+    .spyOn(pullRequestEnvironment.runAction, "permissionAtom")
+    .mockReturnValue(Atom.make(true));
+  await using screen = await setup();
+  state.adminMerge = true;
+  const row = () => (
+    <ThreadDetailsPrRow
+      environmentId={EnvironmentId.make("environment")}
+      pr={null}
+      number={1}
+      status={null}
+      project={null}
+      label="Test PR"
+      onOpen={vi.fn()}
+    />
+  );
+  await screen.rerender(row());
+  const open = () =>
+    act(() => {
+      [...screen.container.querySelectorAll("button")]
+        .find((button) => button.textContent?.trim() === "Merge")!
+        .click();
+    });
+  const toggle = () =>
+    act(() => {
+      document.querySelector<HTMLLabelElement>('label:has([role="checkbox"])')!.click();
+    });
+  const cancel = () =>
+    act(() => {
+      [...document.querySelectorAll('[role="alertdialog"] button')]
+        .find((button) => button.textContent?.trim() === "Cancel")!
+        .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+  const checkbox = () => page.getByRole("checkbox", { name: "Merge with admin permissions" });
+  await open();
+  await expect.element(checkbox()).not.toBeChecked();
+  await toggle();
+  await expect.element(checkbox()).toBeChecked();
+  await cancel();
+  await open();
+  await expect.element(checkbox()).not.toBeChecked();
+  await toggle();
+  state.adminMerge = false;
+  await screen.rerender(row());
+  await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
+  state.adminMerge = true;
+  await screen.rerender(row());
+  await open();
+  await expect.element(checkbox()).not.toBeChecked();
+});
+
+it("requires fresh confirmation when the project default merge method changes", async () => {
+  await using screen = await setup();
+  state.mergeMethods = ["merge", "squash"];
+  state.projectMergeMethods = { repository: "merge" };
+  const row = (label: string) => (
+    <ThreadDetailsPrRow
+      environmentId={EnvironmentId.make("environment")}
+      pr={null}
+      number={1}
+      status={null}
+      project={repositoryProject as never}
+      label={label}
+      onOpen={vi.fn()}
+    />
+  );
+  await screen.rerender(row("Before"));
+  await clickButton(screen.container, "Merge");
+  expect(document.querySelector('[role="alertdialog"]')!.textContent).toContain("using merge");
+  state.projectMergeMethods = { repository: "squash" };
+  await screen.rerender(row("After"));
+  await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
+  expect(state.perform).not.toHaveBeenCalled();
 });

@@ -3,7 +3,7 @@ import {
   canEditPullRequestMaintainerEdits,
   maintainerEditsChoiceInForce,
   type MaintainerEditsChoice,
-} from "@t3tools/client-runtime/pull-request-editing";
+} from "@t3tools/client-runtime/review-editing";
 import type { ChangeRequestTerminology } from "@t3tools/client-runtime/source-control-clients";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type {
@@ -204,8 +204,8 @@ export function PullRequestActionsMenu({
       setMaintainerEditsChoice(previousChoice);
       toastManager.add({
         type: "error",
-        title: m(msg("Could not save maintainer access")),
-        description: readableFailure(squashAtomCommandFailure(result), m(msg("Try again."))),
+        title: m(msg`Could not save maintainer access`),
+        description: readableFailure(squashAtomCommandFailure(result), m(msg`Try again.`)),
       });
       return;
     }
@@ -434,6 +434,9 @@ export function PullRequestActionsMenu({
             ) : null}
             {showsMergeMethods ? (
               <>
+                {/* Only below the draft control. A host with no draft of its own, or
+                    a draft whose control is already the header button, would leave
+                    this against the separator that opened the group. */}
                 {showsDraftToggle || showsMergeNow || showsAutoMerge ? <MenuSeparator /> : null}
                 <MenuRadioGroup
                   value={selectedMergeMethod}

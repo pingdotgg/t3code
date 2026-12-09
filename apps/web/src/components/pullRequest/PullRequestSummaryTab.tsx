@@ -1,3 +1,4 @@
+import { PullRequestCommentActions } from "./PullRequestCommentActions";
 import { pullRequestCommentPreview } from "./pullRequestMarkdown.logic";
 import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
 import { holdLinkedNodeInView, holdScrollTop } from "./holdLinkedNodeInView";
@@ -95,7 +96,7 @@ import {
   settleDescriptionSave,
   startDescriptionSave,
   type DescriptionDraft,
-} from "@t3tools/client-runtime/pull-request-editing";
+} from "@t3tools/client-runtime/review-editing";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
 import { PullRequestMarkdown } from "./PullRequestMarkdown";
 import { PullRequestCommentBody } from "./PullRequestCommentBody";
@@ -106,7 +107,7 @@ import {
   pullRequestCompletionScope,
 } from "./PullRequestMarkdownTextarea";
 import { PullRequestReactionBar } from "./PullRequestReactions";
-import { canReactPullRequestComment } from "@t3tools/client-runtime/pull-request-reactions";
+import { canReactPullRequestComment } from "@t3tools/client-runtime/review-reactions";
 import { PullRequestResolveThreadButton } from "./PullRequestResolveThreadButton";
 import { PullRequestConversationGhost } from "./PullRequestGhosts";
 import { sectionCollapseAnchorScrollTop } from "./pullRequestSummaryScroll.logic";
@@ -373,6 +374,7 @@ function CollapsedComment({
             </CollapsibleTrigger>
             {onAddToChat ? <AddToChatButton onClick={onAddToChat} /> : null}
             {reactionBar}
+            <PullRequestCommentActions body={comment.body} url={comment.url} />
           </div>
           <CommentLocation comment={comment} thread={thread} />
           {!open && body ? (
@@ -668,7 +670,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   const openCheck = (url: string) => {
     void openLink(url).catch((error: unknown) => {
       console.error(error);
-      toastManager.add({ type: "error", title: m(msg("Unable to open check details")) });
+      toastManager.add({ type: "error", title: m(msg`Unable to open check details`) });
     });
   };
 
@@ -791,7 +793,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     const saved = result._tag === "Success";
     setDescriptionDraft((draft) => settleDescriptionSave(draft, key, saved));
     if (!saved) {
-      toastManager.add({ type: "error", title: m(msg("Could not save the description")) });
+      toastManager.add({ type: "error", title: m(msg`Could not save the description`) });
     }
     if (descriptionSavesRunning.current === 0) onRefresh();
     return saved;
@@ -826,7 +828,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
       });
       setCommentSaving(false);
       if (result._tag === "Failure") {
-        toastManager.add({ type: "error", title: m(msg("Could not save the comment")) });
+        toastManager.add({ type: "error", title: m(msg`Could not save the comment`) });
         return;
       }
       setCommentScope(null);
@@ -913,6 +915,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
             <AddToChatButton onClick={() => onAddToChat(chat)} />
           ) : null}
           {reactionBarFor(comment)}
+          <PullRequestCommentActions body={comment.body} url={comment.url} />
         </div>
         {reply ? null : (
           <div className="px-3">

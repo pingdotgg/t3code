@@ -58,6 +58,7 @@ const state = vi.hoisted(() => ({
 vi.mock("~/state/server", () => ({
   serverEnvironment: { configValueAtom: () => state.config },
 }));
+const noReviewWrite = Atom.make(false);
 vi.mock("~/state/review", () => ({
   reviewEnvironment: {
     diffPreview: ({ input }: { input: { baseRef?: string } }) =>
@@ -65,6 +66,11 @@ vi.mock("~/state/review", () => ({
     branchCommits: () => state.commits,
     diffFilePatch: () => state.patch,
     diffFileContents: {},
+    commit: { permissionAtom: () => noReviewWrite },
+    revert: { permissionAtom: () => noReviewWrite },
+    generateCommitMessage: { permissionAtom: () => noReviewWrite },
+    setStaged: { permissionAtom: () => noReviewWrite },
+    markDiffPreviewUserRefresh: () => {},
   },
 }));
 vi.mock("~/state/vcs", () => ({
@@ -88,11 +94,14 @@ vi.mock("~/state/filesystem", () => ({
 }));
 vi.mock("~/hooks/useThreadRouteTarget", () => ({ useThreadRouteRef: () => state.threadRef }));
 vi.mock("~/hooks/useSettings", () => ({
-  useClientSettings: (select: (settings: ClientSettings) => unknown) =>
-    select({ ...DEFAULT_CLIENT_SETTINGS, diffFilesCollapsed: state.diffFilesCollapsed }),
+  useClientSettings: (select?: (settings: ClientSettings) => unknown) => {
+    const settings = { ...DEFAULT_CLIENT_SETTINGS, diffFilesCollapsed: state.diffFilesCollapsed };
+    return select ? select(settings) : settings;
+  },
   updateClientSettings: async () => {},
 }));
 vi.mock("~/hooks/useTheme", () => ({
+  useTheme: () => ({ resolvedTheme: "dark" }),
   useRenderedAppearance: () => "dark",
   getRenderedAppearance: () => "dark",
   subscribeRenderedAppearance: () => () => {},

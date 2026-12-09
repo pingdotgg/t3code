@@ -95,6 +95,10 @@ import {
   useWorkspaceTabControls,
   useWorkspaceTabsSelector,
 } from "./workspace/WorkspaceTabsContext";
+import {
+  rememberedThreadWorkspaceNavigationState,
+  useRememberThreadWorkspaceLocation,
+} from "./workspace/threadWorkspaceNavigationMemory";
 import { HomeListOptionsProvider } from "../home/home-list-options";
 import { buildHomeProjectScopes, resolveHomeProjectFilterScope } from "../home/homeThreadList";
 import {
@@ -301,6 +305,7 @@ function AdaptiveWorkspaceLayoutContent(
   const workspacePage =
     Platform.OS === "android" && (androidSettingsOpen || selectedTabUsesColumns === false);
   const navigation = useNavigation();
+  useRememberThreadWorkspaceLocation();
   const [primarySidebarPreferredVisible, setPrimarySidebarPreferredVisible] = useState(true);
   const [fileInspectorPreferredVisible, setFileInspectorPreferredVisible] = useState(true);
   const [nativeInspectorWidthFraction, setNativeInspectorWidthFraction] = useState(0.4);
@@ -611,7 +616,20 @@ function AdaptiveWorkspaceLayoutContent(
       // A chat the user selects is theirs, also when the app had reopened that same chat.
       if (detail.name === "Thread") markWorkspaceThreadReopened(undefined);
       startOpeningDetail(detail);
-      navigation.dispatch(selectWorkspaceDetail(detail, sheet));
+      const state = rootStackState(navigation);
+      const remembered =
+        detail.name === "Thread" && !sheet && detail.params?.environmentId && detail.params.threadId
+          ? rememberedThreadWorkspaceNavigationState(
+              state,
+              {
+                environmentId: detail.params.environmentId,
+                threadId: detail.params.threadId,
+              },
+              true,
+            )
+          : null;
+      if (state && remembered) dispatchRootStackReset(navigation, state, remembered);
+      else navigation.dispatch(selectWorkspaceDetail(detail, sheet));
     });
   }
   const handleSelectThreadRoute = (params: ReactNavigation.RootParamList["Thread"]) =>

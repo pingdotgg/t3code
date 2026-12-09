@@ -15,7 +15,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { PullRequestDetailTitleRow } from "./PullRequestDetailLayout";
 import { PullRequestEditButton } from "./PullRequestEditButton";
 import { readableFailure } from "./pullRequestDetail.logic";
-import { canEditPullRequestChangeRequest } from "@t3tools/client-runtime/pull-request-editing";
+import { canEditPullRequestChangeRequest } from "@t3tools/client-runtime/review-editing";
 
 import { changeRequestTermKind } from "./changeRequestTerm";
 
@@ -63,10 +63,10 @@ export function PullRequestTitleEditor({
       setTitleScope({ pullRequestKey, text: title });
       toastManager.add({
         type: "error",
-        title: m(msg("The title could not be saved")),
+        title: m(msg`The title could not be saved`),
         description: readableFailure(
           squashAtomCommandFailure(result),
-          m(msg("The host refused the new title.")),
+          m(msg`The host refused the new title.`),
         ),
       });
     }

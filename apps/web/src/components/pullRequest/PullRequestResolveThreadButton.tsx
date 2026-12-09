@@ -4,7 +4,7 @@ import type {
   PullRequestRef,
   PullRequestConversationThread,
 } from "@t3tools/contracts";
-import { canResolvePullRequestThread } from "@t3tools/client-runtime/pull-request-editing";
+import { canResolvePullRequestThread } from "@t3tools/client-runtime/review-editing";
 import { msg, useGT } from "gt-react";
 import { useState } from "react";
 
@@ -50,7 +50,7 @@ export function PullRequestResolveThreadButton({
     });
     setPending(false);
     if (result._tag === "Failure") {
-      toastManager.add({ type: "error", title: m(msg("The conversation could not be updated")) });
+      toastManager.add({ type: "error", title: m(msg`The conversation could not be updated`) });
       return;
     }
     onRefresh();

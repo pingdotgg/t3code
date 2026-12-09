@@ -85,9 +85,19 @@ export function stopFilePaths(stop: PullRequestReviewGuideStop): ReadonlyArray<s
   ];
 }
 
+/** Chapter progress uses the same file marks as the full PR diff. */
+export function reviewGuideStopProgress(
+  stop: PullRequestReviewGuideStop,
+  isViewed: (path: string) => boolean,
+) {
+  const paths = stopFilePaths(stop);
+  const reviewedCount = paths.filter(isViewed).length;
+  return { paths, reviewedCount, reviewed: paths.length > 0 && reviewedCount === paths.length };
+}
+
 export function stopSubline(stop: PullRequestReviewGuideStop, resolve: M = mFallback): string {
   const count = stopFilePaths(stop).length;
-  if (count === 0) return resolve(msg("Context, no code"));
+  if (count === 0) return resolve(msg`Context, no code`);
   return resolve(
     msg`${plural(
       { count },
