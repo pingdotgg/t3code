@@ -114,7 +114,7 @@ const isSshLaunchedServe = (pid: number) =>
   );
 
 /**
- * A server that a K3 Code app on another machine launched over SSH, recorded as `managed`
+ * A server that a K2 Code app on another machine launched over SSH, recorded as `managed`
  * under `<home>/ssh-launch/<key>/`. A newer one may have migrated the database past this app.
  */
 const isYieldingSshServer = Effect.fn("DesktopHomeOwner.isYieldingSshServer")(function* (
@@ -148,7 +148,7 @@ const isYieldingSshServer = Effect.fn("DesktopHomeOwner.isYieldingSshServer")(fu
 });
 
 /**
- * Stops a server that another machine's K3 Code app launched over SSH on this home, so this app
+ * Stops a server that another machine's K2 Code app launched over SSH on this home, so this app
  * can own it. That app restarts its server through the launch script, which waits on the launch
  * lock held here until this app's backend owns the home, and then adopts that backend instead.
  */
@@ -224,7 +224,7 @@ export const homeOwnedMessage = (owner: Option.Option<HomeOwner>): string =>
     onNone: () =>
       m(
         msg(
-          "Another K3 Code server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `t3 update`. If the older launcher cannot update, run `t3 service uninstall` and optionally reinstall with `t3 service install` from a current CLI. Use `npx t3@latest` if `t3` is missing or outdated, and pass `--base-dir` with the service's T3 home to each command. Then reopen K3 Code. You can also set a separate T3CODE_HOME and pair with the running server.",
+          "Another K2 Code server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `t3 update`. If the older launcher cannot update, run `t3 service uninstall` and optionally reinstall with `t3 service install` from a current CLI. Use `npx t3@latest` if `t3` is missing or outdated, and pass `--base-dir` with the service's T3 home to each command. Then reopen K2 Code. You can also set a separate T3CODE_HOME and pair with the running server.",
         ),
       ),
     onSome: (owner) => {
@@ -236,18 +236,18 @@ export const homeOwnedMessage = (owner: Option.Option<HomeOwner>): string =>
       if (owner.serviceManaged) {
         return owner.serverVersion
           ? m(
-              msg`The K3 Code background service is using this T3 home (PID ${{ pid: variables.pid }}, port ${{ port: variables.port }}, version ${{ version: variables.version }}). Stop it with \`t3 service uninstall\`, passing \`--base-dir\` with this T3 home, and reopen K3 Code. You can also set a separate T3CODE_HOME and pair with the running server.`,
+              msg`The K2 Code background service is using this T3 home (PID ${{ pid: variables.pid }}, port ${{ port: variables.port }}, version ${{ version: variables.version }}). Stop it with \`t3 service uninstall\`, passing \`--base-dir\` with this T3 home, and reopen K2 Code. You can also set a separate T3CODE_HOME and pair with the running server.`,
             )
           : m(
-              msg`The K3 Code background service is using this T3 home (PID ${{ pid: variables.pid }}, port ${{ port: variables.port }}). Stop it with \`t3 service uninstall\`, passing \`--base-dir\` with this T3 home, and reopen K3 Code. You can also set a separate T3CODE_HOME and pair with the running server.`,
+              msg`The K2 Code background service is using this T3 home (PID ${{ pid: variables.pid }}, port ${{ port: variables.port }}). Stop it with \`t3 service uninstall\`, passing \`--base-dir\` with this T3 home, and reopen K2 Code. You can also set a separate T3CODE_HOME and pair with the running server.`,
             );
       }
       return owner.serverVersion
         ? m(
-            msg`Another K3 Code server (for example \`t3 serve\`, or one started over SSH) is using this T3 home (PID ${{ pid: variables.pid }}, port ${{ port: variables.port }}, version ${{ version: variables.version }}). If a K3 Code app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen K3 Code. You can also set a separate T3CODE_HOME and pair with the running server.`,
+            msg`Another K2 Code server (for example \`t3 serve\`, or one started over SSH) is using this T3 home (PID ${{ pid: variables.pid }}, port ${{ port: variables.port }}, version ${{ version: variables.version }}). If a K2 Code app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen K2 Code. You can also set a separate T3CODE_HOME and pair with the running server.`,
           )
         : m(
-            msg`Another K3 Code server (for example \`t3 serve\`, or one started over SSH) is using this T3 home (PID ${{ pid: variables.pid }}, port ${{ port: variables.port }}). If a K3 Code app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen K3 Code. You can also set a separate T3CODE_HOME and pair with the running server.`,
+            msg`Another K2 Code server (for example \`t3 serve\`, or one started over SSH) is using this T3 home (PID ${{ pid: variables.pid }}, port ${{ port: variables.port }}). If a K2 Code app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen K2 Code. You can also set a separate T3CODE_HOME and pair with the running server.`,
           );
     },
   });

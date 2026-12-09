@@ -35,7 +35,7 @@ describe("createLatestReleaseLoader", () => {
       html_url: "https://github.com/pingdotgg/t3code/releases/tag/v0.1.13",
       published_at: "2026-12-01T00:00:00Z",
       assets: [
-        { name: "K3-Code-0.1.13-x64.exe", browser_download_url: "https://example.com/x64.exe" },
+        { name: "K2-Code-0.1.13-x64.exe", browser_download_url: "https://example.com/x64.exe" },
       ],
     };
     const responses = [Promise.withResolvers<Response>(), Promise.withResolvers<Response>()];

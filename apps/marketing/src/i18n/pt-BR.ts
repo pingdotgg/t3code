@@ -2,14 +2,14 @@ import type { Messages } from "./en";
 
 export const ptBR: Messages = {
   layout: {
-    defaultTitle: "K3 Code",
-    defaultDescription: "K3 Code. O painel de controle open source para agentes de programação.",
+    defaultTitle: "K2 Code",
+    defaultDescription: "K2 Code. O painel de controle open source para agentes de programação.",
     socialImageAlt:
-      "K3 Code: o painel de controle open source para agentes de programação, com Claude Code, Codex, OpenCode, Grok Build, Muse Code e Antigravity.",
-    homeLabel: "Página inicial do K3 Code",
+      "K2 Code: o painel de controle open source para agentes de programação, com Claude Code, Codex, OpenCode, Grok Build, Muse Code e Antigravity.",
+    homeLabel: "Página inicial do K2 Code",
     docs: "Docs",
     download: "Baixar",
-    starsLabel: "Dê uma estrela ao K3 Code no GitHub, {stars} estrelas",
+    starsLabel: "Dê uma estrela ao K2 Code no GitHub, {stars} estrelas",
     githubStars: "{stars} estrelas no GitHub",
     language: "Idioma",
     mitLicensed: "Licença MIT",
@@ -20,8 +20,8 @@ export const ptBR: Messages = {
     security: "Segurança",
   },
   home: {
-    title: "K3 Code | O painel de controle open source para agentes de programação",
-    description: "K3 Code. O painel de controle open source para agentes de programação.",
+    title: "K2 Code | O painel de controle open source para agentes de programação",
+    description: "K2 Code. O painel de controle open source para agentes de programação.",
     heroTitle: ["O painel de controle", "open source para", "agentes de código."],
     heroSub:
       "Orquestre Claude Code, Codex, Antigravity, OpenCode, Grok Build e Muse Code em um só lugar. Use a sua própria assinatura. Faça um fork do projeto inteiro.",
@@ -33,14 +33,14 @@ export const ptBR: Messages = {
     sourceLink: "Roube nosso código (legalmente)",
     alsoOnPhone: "Também no seu celular:",
     screenshotAlt:
-      "K3 Code executando subagentes do Claude, Codex, Muse e Gemini em uma mesma thread",
+      "K2 Code executando subagentes do Claude, Codex, Muse e Gemini em uma mesma thread",
     endorsementsTitle: "Tolerado por mais de {users} devs",
     endorsementsSub: "Alguns até tuitaram sobre isso.",
     endorsementsLabel: "Depoimentos de desenvolvedores",
     readPost: "Ler o post de {handle} no X",
     harnessTitle: "Traga sua própria assinatura",
     harnessBody:
-      "O K3 Code não revende tokens. Conecte Claude Code, Codex, Antigravity, OpenCode, Grok Build ou Muse Code com as credenciais que você já tem. Nós orquestramos, você mantém seu plano.",
+      "O K2 Code não revende tokens. Conecte Claude Code, Codex, Antigravity, OpenCode, Grok Build ou Muse Code com as credenciais que você já tem. Nós orquestramos, você mantém seu plano.",
     googleSignIn: "Login com Google",
     harnessPoints: [
       "Sem revenda de chaves. Sem limite de cota.",
@@ -48,7 +48,7 @@ export const ptBR: Messages = {
       "Novos agentes toda semana.",
     ],
     gitVisualLabel:
-      "Ilustração do fluxo de Git no K3 Code: revisar um diff, fazer commit e push das alterações e abrir um pull request.",
+      "Ilustração do fluxo de Git no K2 Code: revisar um diff, fazer commit e push das alterações e abrir um pull request.",
     prReady: "Pronto",
     prCommits: "3 commits",
     viewDiff: "Ver diff",
@@ -77,15 +77,15 @@ export const ptBR: Messages = {
     browseSource: "Ver o código",
     ctaTitle: "Seus agentes merecem mais do que um terminal.",
     ctaSub:
-      "O K3 Code é gratuito, open source e rápido. Instale, conecte o provedor que você já paga para usar e coloque seus agentes para trabalhar.",
+      "O K2 Code é gratuito, open source e rápido. Instale, conecte o provedor que você já paga para usar e coloque seus agentes para trabalhar.",
     otherPlatforms: "Outras plataformas",
   },
   download: {
-    title: "Baixe o K3 Code para macOS, Windows e Linux | K3 Code",
+    title: "Baixe o K2 Code para macOS, Windows e Linux | K2 Code",
     description:
-      "Baixe o app oficial de desktop do K3 Code para macOS, Windows ou Linux, ou os apps para iOS e Android. t3.codes é o único site oficial de download.",
+      "Baixe o app oficial de desktop do K2 Code para macOS, Windows ou Linux, ou os apps para iOS e Android. t3.codes é o único site oficial de download.",
     breadcrumb: "Baixar",
-    heading: "Baixar o K3 Code",
+    heading: "Baixar o K2 Code",
     channelLabel: "Canal de versões",
     stable: "Estável",
     nightly: "Nightly",

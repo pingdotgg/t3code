@@ -9,7 +9,7 @@ Track token usage, cache hit rates, estimated API-equivalent costs, and pooled s
 
 Usage aggregates history across Codex, Claude Code, Grok Build, OpenCode, Antigravity, Pi, and Muse Code from your selected environments. Estimates reflect API-equivalent rates (not your subscription bill); **Premium** shows Fast/Ultrafast surcharge, and **Other** shows unsplit provider-reported costs.
 
-- **Usage access**: K3 Code reads an agent's local history only for agents you have turned on and allowed. The first time you open Usage, it asks which agents to include; change your answer per agent in **Settings → Providers → Usage access** (web/desktop). Grok Build, OpenCode Go, and Antigravity limits, Claude reset credits, and matching Claude limits to your account read the agent's sign-in, so they also wait for this permission.
+- **Usage access**: K2 Code reads an agent's local history only for agents you have turned on and allowed. The first time you open Usage, it asks which agents to include; change your answer per agent in **Settings → Providers → Usage access** (web/desktop). Grok Build, OpenCode Go, and Antigravity limits, Claude reset credits, and matching Claude limits to your account read the agent's sign-in, so they also wait for this permission.
 
 **Usage by Codex account** shows token and estimated cost totals for the selected period once a turn can be linked to a Codex account. A thread can contribute to more than one account after a switch. Standalone CLI turns and older records without a matching turn appear as **Unattributed usage**.
 

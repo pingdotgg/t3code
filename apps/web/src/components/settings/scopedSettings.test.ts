@@ -228,7 +228,7 @@ describe("scoped settings writes", () => {
     const unsupported = [
       {
         label: server.label,
-        message: "This environment does not support this setting. Update K3 Code on it.",
+        message: "This environment does not support this setting. Update K2 Code on it.",
       },
     ];
 

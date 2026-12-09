@@ -347,7 +347,7 @@ private constructor(
       tag = CUSTOM_TITLE_TAG
       orientation = LinearLayout.HORIZONTAL
       gravity = Gravity.CENTER_VERTICAL
-      contentDescription = "K3 Code"
+      contentDescription = "K2 Code"
     }
     val wordmarkId = context.resources.getIdentifier("ic_t3_wordmark", "drawable", context.packageName)
     if (wordmarkId != 0) {

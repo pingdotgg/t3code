@@ -364,7 +364,7 @@ function McpGatewayRow() {
       serverScoped
       {...searchableSetting("mcp-gateway-beta")}
       settingKeys={["mcpGatewayEnabled"]}
-      description={gt`Agents reach HTTP MCP servers through K3 Code, which signs them in and keeps the sign-in out of the agent's config. Servers signed in elsewhere sign in again here. Open threads switch over when their agent restarts.`}
+      description={gt`Agents reach HTTP MCP servers through K2 Code, which signs them in and keeps the sign-in out of the agent's config. Servers signed in elsewhere sign in again here. Open threads switch over when their agent restarts.`}
       control={
         <ScopedSwitch
           settingKeys={["mcpGatewayEnabled"]}
@@ -402,7 +402,7 @@ function SimlockHostsRow() {
           <Link to="/settings/devices" className="underline underline-offset-2">
             Devices
           </Link>
-          . An alpha that may change or break. K3 Code never installs Simlock.
+          . An alpha that may change or break. K2 Code never installs Simlock.
         </T>
       }
       control={
@@ -464,10 +464,10 @@ const AGENT_FEEDBACK_MODE_LABELS: Record<AgentFeedbackMode, string> = {
 const AGENT_FEEDBACK_MODE_DESCRIPTIONS: Record<AgentFeedbackMode, string> = {
   off: msg("Agents send no feedback to the T3 team."),
   "on-request": msg(
-    "When you ask, agents show you a short report about K3 Code and send it to the T3 team if you approve.",
+    "When you ask, agents show you a short report about K2 Code and send it to the T3 team if you approve.",
   ),
   auto: msg(
-    "Agents also report K3 Code problems they hit on their own, such as a T3 tool that failed.",
+    "Agents also report K2 Code problems they hit on their own, such as a T3 tool that failed.",
   ),
 };
 

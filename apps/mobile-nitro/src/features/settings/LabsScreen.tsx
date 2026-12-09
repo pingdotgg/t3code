@@ -43,7 +43,7 @@ const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
   {
     mode: "auto",
     title: msg("Automatic"),
-    description: msg("Agents also report K3 Code problems they hit on their own."),
+    description: msg("Agents also report K2 Code problems they hit on their own."),
   },
 ];
 

@@ -710,7 +710,7 @@ async function persistScopedSettingsPlan(
       return [
         {
           ...environment,
-          message: m(msg("This environment does not support this setting. Update K3 Code on it.")),
+          message: m(msg("This environment does not support this setting. Update K2 Code on it.")),
         },
       ];
     }

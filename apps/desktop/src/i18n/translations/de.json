@@ -1,7 +1,7 @@
 {
-  "18ed58d6606ab737": "K3 Code konnte nicht gestartet werden",
+  "db03dddb62f2d1e3": "K2 Code konnte nicht gestartet werden",
   "eb7a98801da6a8d7": "Dieses T3-Home ist nicht verfügbar",
-  "b34ffa57a9b8dbf2": "Gib die Basis-URL eines laufenden K3 Code-Entwicklungsservers auf diesem Gerät, im LAN oder im Tailnet ein.",
+  "3782db586a95e16d": "Gib die Basis-URL eines laufenden K2 Code-Entwicklungsservers auf diesem Gerät, im LAN oder im Tailnet ein.",
   "be9c862bf6362cf6": "Gib den vollständigen Pfad zu einem Build-Ordner mit index.html ein.",
   "2fcf62b16083c240": "Die Frontend-Einstellung konnte nicht gespeichert werden",
   "e65bbe9fcd576a10": "OK",
@@ -12,15 +12,15 @@
     " ist verfügbar. Sie enthält möglicherweise eine Korrektur."
   ],
   "72dea87608e4858d": ["Auf ", ["version"], " aktualisieren"],
-  "812a885e5f097e12": [
+  "5b00d781a18d7c32": [
     ["version"],
-    " wird heruntergeladen. K3 Code startet neu, wenn der Download fertig ist."
+    " wird heruntergeladen. K2 Code startet neu, wenn der Download fertig ist."
   ],
-  "3ffc15c259685706": [
+  "e8c74e761fb335a5": [
     ["version"],
     " wird heruntergeladen (",
     ["percent"],
-    " %). K3 Code startet neu, wenn der Download fertig ist."
+    " %). K2 Code startet neu, wenn der Download fertig ist."
   ],
   "bf2b26aeee1552f1": [
     "Version ",
@@ -30,69 +30,69 @@
   "518893f91e445430": [["version"], " herunterladen"],
   "60372d4553a730fd": "Hol dir eine andere Version von der Release-Seite.",
   "c53bda742e62e95f": "Releases öffnen",
-  "aed5fc99d7e7eaee": "Die verwaltete Richtlinie deiner Organisation hat den Start von K3 Code verhindert. Sende die folgenden Details an deinen IT-Administrator.",
-  "ae53c573798d671a": "K3 Code konnte nicht starten",
+  "c465d6c834c76e72": "Die verwaltete Richtlinie deiner Organisation hat den Start von K2 Code verhindert. Sende die folgenden Details an deinen IT-Administrator.",
+  "ad871d97014de34c": "K2 Code konnte nicht starten",
   "2a1bb6d6e945a5e9": "Details kopieren",
   "36376190a4b2e0fa": "Beenden",
   "8ac85f6f6b935f15": "Der Server hat keine Ausgabe geschrieben.",
-  "030d3f316bdbf4b2": [
+  "60e0f89905bce717": [
     "Version ",
     ["version"],
-    ". K3 Code versucht es im Hintergrund erneut. Logs: ",
+    ". K2 Code versucht es im Hintergrund erneut. Logs: ",
     ["logDir"]
   ],
   "4f12f349194f1c68": "Das WSL-Backend ist weiterhin nicht verfügbar",
-  "f7e7482be3bd9137": "K3 Code verwendet für diesen Start das Windows-Backend und versucht es beim nächsten App-Start erneut mit WSL.",
+  "0d8fe20ef8661a6f": "K2 Code verwendet für diesen Start das Windows-Backend und versucht es beim nächsten App-Start erneut mit WSL.",
   "1d2cdba7f33a334f": "Das WSL-Backend konnte nicht starten",
-  "b7d6e89350e5e02a": "Es wird auf das Windows-Backend ausgewichen, damit K3 Code sich öffnen kann. Aktiviere das WSL-Backend unter Einstellungen > Freigabe & Zugriff wieder, sobald die WSL-Distribution repariert ist.",
-  "f58e44261c2556b9": "Ein anderer T3-Code-Server, etwa der Hintergrunddienst, verwendet dieses Datenverzeichnis, oder ein älterer Hintergrunddienst ist dafür eingerichtet. Stoppe diesen Server oder versuche `t3 update`. Wenn der ältere Launcher sich nicht aktualisieren kann, führe `t3 service uninstall` aus und installiere ihn optional mit `t3 service install` aus einer aktuellen CLI neu. Verwende `npx t3@latest`, wenn `t3` fehlt oder veraltet ist, und übergib jedem Befehl `--base-dir` mit dem T3-Home des Dienstes. Öffne K3 Code dann erneut. Du kannst auch ein separates T3CODE_HOME setzen und mit dem laufenden Server koppeln.",
-  "0a228bb48a2ef163": [
+  "92df646b6c13e407": "Es wird auf das Windows-Backend ausgewichen, damit K2 Code sich öffnen kann. Aktiviere das WSL-Backend unter Einstellungen > Freigabe & Zugriff wieder, sobald die WSL-Distribution repariert ist.",
+  "a9e327e299301b40": "Ein anderer T3-Code-Server, etwa der Hintergrunddienst, verwendet dieses Datenverzeichnis, oder ein älterer Hintergrunddienst ist dafür eingerichtet. Stoppe diesen Server oder versuche `t3 update`. Wenn der ältere Launcher sich nicht aktualisieren kann, führe `t3 service uninstall` aus und installiere ihn optional mit `t3 service install` aus einer aktuellen CLI neu. Verwende `npx t3@latest`, wenn `t3` fehlt oder veraltet ist, und übergib jedem Befehl `--base-dir` mit dem T3-Home des Dienstes. Öffne K2 Code dann erneut. Du kannst auch ein separates T3CODE_HOME setzen und mit dem laufenden Server koppeln.",
+  "84ee28c178b079bf": [
     "Der T3-Code-Hintergrunddienst verwendet dieses T3-Home (PID ",
     ["pid"],
     ", Port ",
     ["port"],
     ", Version ",
     ["version"],
-    "). Stoppe ihn mit `t3 service uninstall` und übergib dabei `--base-dir` mit diesem T3-Home, und öffne K3 Code dann erneut. Du kannst auch ein separates T3CODE_HOME setzen und mit dem laufenden Server koppeln."
+    "). Stoppe ihn mit `t3 service uninstall` und übergib dabei `--base-dir` mit diesem T3-Home, und öffne K2 Code dann erneut. Du kannst auch ein separates T3CODE_HOME setzen und mit dem laufenden Server koppeln."
   ],
-  "326cd3526c92f750": [
+  "c721122c0caa4ec1": [
     "Der T3-Code-Hintergrunddienst verwendet dieses T3-Home (PID ",
     ["pid"],
     ", Port ",
     ["port"],
-    "). Stoppe ihn mit `t3 service uninstall` und übergib dabei `--base-dir` mit diesem T3-Home, und öffne K3 Code dann erneut. Du kannst auch ein separates T3CODE_HOME setzen und mit dem laufenden Server koppeln."
+    "). Stoppe ihn mit `t3 service uninstall` und übergib dabei `--base-dir` mit diesem T3-Home, und öffne K2 Code dann erneut. Du kannst auch ein separates T3CODE_HOME setzen und mit dem laufenden Server koppeln."
   ],
-  "ce113a57c0306aad": [
+  "dc9edf2413d17290": [
     "Ein anderer T3-Code-Server (zum Beispiel `t3 serve` oder einer, der über SSH gestartet wurde) verwendet dieses T3-Home (PID ",
     ["pid"],
     ", Port ",
     ["port"],
     ", Version ",
     ["version"],
-    "). Wenn eine T3-Code-App auf einem anderen Rechner ihn über SSH gestartet hat, startet diese App ihn neu: Entferne oder trenne dort diese SSH-Umgebung oder beende diese App. Stoppe dann den Server und öffne K3 Code erneut. Du kannst auch ein separates T3CODE_HOME setzen und mit dem laufenden Server koppeln."
+    "). Wenn eine T3-Code-App auf einem anderen Rechner ihn über SSH gestartet hat, startet diese App ihn neu: Entferne oder trenne dort diese SSH-Umgebung oder beende diese App. Stoppe dann den Server und öffne K2 Code erneut. Du kannst auch ein separates T3CODE_HOME setzen und mit dem laufenden Server koppeln."
   ],
-  "52b6c94daba0270b": [
+  "ba81c9110cd9be68": [
     "Ein anderer T3-Code-Server (zum Beispiel `t3 serve` oder einer, der über SSH gestartet wurde) verwendet dieses T3-Home (PID ",
     ["pid"],
     ", Port ",
     ["port"],
-    "). Wenn eine T3-Code-App auf einem anderen Rechner ihn über SSH gestartet hat, startet diese App ihn neu: Entferne oder trenne dort diese SSH-Umgebung oder beende diese App. Stoppe dann den Server und öffne K3 Code erneut. Du kannst auch ein separates T3CODE_HOME setzen und mit dem laufenden Server koppeln."
+    "). Wenn eine T3-Code-App auf einem anderen Rechner ihn über SSH gestartet hat, startet diese App ihn neu: Entferne oder trenne dort diese SSH-Umgebung oder beende diese App. Stoppe dann den Server und öffne K2 Code erneut. Du kannst auch ein separates T3CODE_HOME setzen und mit dem laufenden Server koppeln."
   ],
   "90ccaf218f2b1927": "Bildschirmaufnahme einrichten",
   "bec9cd92b8557fb9": "Bedienungshilfen einrichten",
   "b4083a48aa3b4572": "Festplattenvollzugriff einrichten",
   "399c67c8d01fcfa7": "Berechtigungshilfe schließen",
-  "be5e2d9f109c04f5": "↑ Ziehe K3 Code in die Liste oben",
-  "27ed82ee28edd109": "Ziehe K3 Code in die Systemeinstellungen oder klicke, um es im Finder anzuzeigen",
+  "2afe035fd994c088": "↑ Ziehe K2 Code in die Liste oben",
+  "231a4c9c9f3d2bda": "Ziehe K2 Code in die Systemeinstellungen oder klicke, um es im Finder anzuzeigen",
   "8930286b4c6e67d8": "Keine vertrauenswürdige Stelle hat dieses Zertifikat ausgestellt.",
   "fafa28a9a0c86ad8": "Dieses Zertifikat gilt nicht für diese Adresse.",
   "534feb3050ddeb82": "Dieses Zertifikat ist abgelaufen oder noch nicht gültig.",
   "b5c3a0e2519a5be0": [["origin"], " möchte deine Kamera und dein Mikrofon verwenden"],
   "b1ae3d5ae4066f18": [["origin"], " möchte dein Mikrofon verwenden"],
   "fae6dfa023d0a4a4": [["origin"], " möchte deine Kamera verwenden"],
-  "debde9bc0c61a693": "macOS hat K3 Code den Zugriff auf deine Kamera und dein Mikrofon verweigert",
-  "710515bb9dbcbd5c": "macOS hat K3 Code den Zugriff auf dein Mikrofon verweigert",
-  "86a066c2ad513d48": "macOS hat K3 Code den Zugriff auf deine Kamera verweigert",
+  "18ac9d5e2f4b411b": "macOS hat K2 Code den Zugriff auf deine Kamera und dein Mikrofon verweigert",
+  "5c7139a13276717e": "macOS hat K2 Code den Zugriff auf dein Mikrofon verweigert",
+  "cf1a1ce8ffbd65ee": "macOS hat K2 Code den Zugriff auf deine Kamera verweigert",
   "c345d00924a92be1": "Öffnen",
   "744985ab3a0d1e4e": "Abbrechen",
   "7fbe6d61df6b59b8": ["Diesen ", ["protocol"], "-Link öffnen?"],
@@ -105,12 +105,12 @@
   "b6885e2f5a4dda1a": ["Fingerabdruck: ", ["fingerprint"]],
   "adb80c5e0028772a": "Vertraue ihm nur, wenn du weißt, dass dieses Zertifikat zur Website gehört. Beim Löschen der Cookies dieses Browserprofils wird es vergessen.",
   "08b5d738539b7463": ["Dem Zertifikat für ", ["host"], " konnte nicht vertraut werden"],
-  "0cf1e0c7a85a1d3f": "K3 Code konnte diese Genehmigung nicht speichern, daher bleibt die Seite blockiert. Prüfe, ob die Festplatte voll ist und ob ihr Datenordner beschreibbar ist, und versuche es dann erneut.",
+  "a6942bb766d187f7": "K2 Code konnte diese Genehmigung nicht speichern, daher bleibt die Seite blockiert. Prüfe, ob die Festplatte voll ist und ob ihr Datenordner beschreibbar ist, und versuche es dann erneut.",
   "68efd8afc5acda41": "Erlauben",
   "b99b41c2bbd45a69": "Blockieren",
   "50f30c68d9047924": [["origin"], " möchte deinen Standort erfahren"],
   "d2531b5fc19c58b3": [["origin"], " möchte in die Zwischenablage kopierte Texte und Bilder sehen"],
-  "486f621b9cf57a65": "Erlaube K3 Code unter Systemeinstellungen › Datenschutz & Sicherheit und starte K3 Code dann neu.",
+  "c926c197aef5ebfd": "Erlaube K2 Code unter Systemeinstellungen › Datenschutz & Sicherheit und starte K2 Code dann neu.",
   "3dc72d36f773ee32": "Verlassen",
   "21da1557b49dac2b": "Bleiben",
   "91e43e48467582a4": "Diese Seite verlassen?",
@@ -122,20 +122,20 @@
   "936b24e87270b744": "Nightly",
   "e0b83984bb26f730": "Stable",
   "401d077e95c45668": "Du bist auf dem neuesten Stand!",
-  "05bd0c32132aab06": ["K3 Code ", ["version"], " ist derzeit die neueste verfügbare Version."],
+  "4e6faab911522ab4": ["K2 Code ", ["version"], " ist derzeit die neueste verfügbare Version."],
   "bc180ba81f137d59": "Update verfügbar",
-  "683e5368b6b863cc": "Eine neue Version von K3 Code ist verfügbar.",
-  "3e894a385d6e6480": ["K3 Code ", ["version"], " ist verfügbar."],
-  "d5e4ea3685d032f3": ["Du verwendest K3 Code ", ["version"], "."],
+  "91f8578b7203708b": "Eine neue Version von K2 Code ist verfügbar.",
+  "28a75b770dd3faf2": ["K2 Code ", ["version"], " ist verfügbar."],
+  "d607ce8bcbdcd2f8": ["Du verwendest K2 Code ", ["version"], "."],
   "716c7a6c7bba40ad": "Herunterladen",
   "e821adbeb7085e2f": "Später",
   "6b1b0f96f8c91702": "Update wird heruntergeladen",
-  "55e01d8588306f23": "Eine neue Version von K3 Code wird bereits heruntergeladen.",
-  "7f9fd6e250ad8f9b": ["K3 Code ", ["version"], " wird bereits heruntergeladen."],
+  "f5dc20850a7d7232": "Eine neue Version von K2 Code wird bereits heruntergeladen.",
+  "35956f164384456a": ["K2 Code ", ["version"], " wird bereits heruntergeladen."],
   "e53efea34895f488": "Update bereit",
-  "e11a2d2ffaa682be": "Eine neue Version von K3 Code ist bereit zur Installation.",
-  "5f1fcf174e3922ae": ["K3 Code ", ["version"], " ist bereit zur Installation."],
-  "3ba498414652da1d": "K3 Code startet zur Installation neu. Laufende Aufgaben werden unterbrochen.",
+  "201b96e622261f0f": "Eine neue Version von K2 Code ist bereit zur Installation.",
+  "5b9037560d18e244": ["K2 Code ", ["version"], " ist bereit zur Installation."],
+  "0a1bf6c141f91b98": "K2 Code startet zur Installation neu. Laufende Aufgaben werden unterbrochen.",
   "2a756fa33474e953": "Neu starten",
   "ff98238d55935e08": "Suche nach Updates fehlgeschlagen",
   "fd5639b545281ae6": "Es konnte nicht nach Updates gesucht werden.",
@@ -196,7 +196,7 @@
   "212f81a832f97856": "Alle nach vorne bringen",
   "b6cdad5a66a21f36": "Hilfe",
   "cfbdf75fdb0c8102": "Eigenes Frontend",
-  "19febcc389d1d946": "K3 Code lädt dieses Frontend beim Start. Über „Ansicht“ kannst du jederzeit zurückwechseln.",
+  "a366f87bbff8f509": "K2 Code lädt dieses Frontend beim Start. Über „Ansicht“ kannst du jederzeit zurückwechseln.",
   "8186594f19285dea": "Entwicklungsserver-URL oder Build-Ordner",
   "d0e24bc088b596e9": "Durchsuchen…",
   "823f1de841139edb": "Verwende nur Code, dem du vertraust.",

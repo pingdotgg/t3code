@@ -13,10 +13,10 @@ const repoRoot = NodePath.resolve(desktopDir, "..", "..");
 const devBundleIdSuffix = NodePath.basename(repoRoot)
   .toLowerCase()
   .replaceAll(/[^a-z0-9]+/g, "");
-const APP_DISPLAY_NAME = isDevelopment ? "K3 Code (Dev)" : "K3 Code";
+const APP_DISPLAY_NAME = isDevelopment ? "K2 Code (Dev)" : "K2 Code";
 const APP_BUNDLE_ID = isDevelopment
-  ? `io.github.solitudum.k3code.dev.${devBundleIdSuffix || "local"}`
-  : "io.github.solitudum.k3code";
+  ? `io.github.solitudum.k2code.dev.${devBundleIdSuffix || "local"}`
+  : "io.github.solitudum.k2code";
 const APP_PROTOCOL_SCHEMES = isDevelopment ? ["t3code-dev"] : ["t3code"];
 const LAUNCHER_VERSION = 20;
 const developmentMacIconPngPath = NodePath.join(
@@ -268,8 +268,8 @@ function resolveMacBundleInfoPlistStrings(executableName) {
     CFBundleExecutable: executableName,
     CFBundleIconFile: "icon.icns",
     NSScreenCaptureUsageDescription:
-      "K3 Code captures the active window when you use the snapshot shortcut.",
-    NSDocumentsFolderUsageDescription: "K3 Code reads project files you open in the desktop app.",
+      "K2 Code captures the active window when you use the snapshot shortcut.",
+    NSDocumentsFolderUsageDescription: "K2 Code reads project files you open in the desktop app.",
   };
 }
 

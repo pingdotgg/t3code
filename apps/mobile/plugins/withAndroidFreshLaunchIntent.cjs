@@ -13,8 +13,8 @@ const LAUNCH_INTENT_METHOD = `
     super.onSaveInstanceState(outState)
     val consumed =
       launchIntentConsumed ||
-        intent?.getBooleanExtra("io.github.solitudum.k3code.LAUNCH_INTENT_CONSUMED", false) == true
-    outState.putBoolean("io.github.solitudum.k3code.STATE_LAUNCH_INTENT_CONSUMED", consumed)
+        intent?.getBooleanExtra("io.github.solitudum.k2code.LAUNCH_INTENT_CONSUMED", false) == true
+    outState.putBoolean("io.github.solitudum.k2code.STATE_LAUNCH_INTENT_CONSUMED", consumed)
   }
 
   private fun dropReplayedLaunchIntent(savedInstanceState: Bundle?) {
@@ -22,7 +22,7 @@ const LAUNCH_INTENT_METHOD = `
     val launchedFromHistory =
       (currentIntent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
     val previouslyConsumed =
-      savedInstanceState?.getBoolean("io.github.solitudum.k3code.STATE_LAUNCH_INTENT_CONSUMED", false) == true
+      savedInstanceState?.getBoolean("io.github.solitudum.k2code.STATE_LAUNCH_INTENT_CONSUMED", false) == true
     if (!launchedFromHistory && !previouslyConsumed) return
     if (currentIntent.data?.host == "expo-development-client") return
     // Expo must read share payloads before the inbox durably persists and acknowledges them.
@@ -36,7 +36,7 @@ const LAUNCH_INTENT_METHOD = `
     setIntent(
       Intent(Intent.ACTION_MAIN)
         .addCategory(Intent.CATEGORY_LAUNCHER)
-        .putExtra("io.github.solitudum.k3code.LAUNCH_INTENT_CONSUMED", true),
+        .putExtra("io.github.solitudum.k2code.LAUNCH_INTENT_CONSUMED", true),
     )
   }
 `;

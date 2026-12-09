@@ -2,9 +2,9 @@
 // binMain reads `.default` off a dynamic `import("../package.json")`, breaking the whole bundle.
 import packageJson from "../package.json" with { type: "json" };
 
-// The desktop fork installs k3 alongside the compatible standalone t3 command.
-export const cliDisplayName = /(?:^|[\\/])k3(?:\.cmd)?$/i.test(process.env.T3CODE_CLI_PATH ?? "")
-  ? "k3"
+// The desktop fork installs k2 alongside the compatible standalone t3 command.
+export const cliDisplayName = /(?:^|[\\/])k2(?:\.cmd)?$/i.test(process.env.T3CODE_CLI_PATH ?? "")
+  ? "k2"
   : "t3";
 
 /** Prints what Effect's `Command.run` prints for `--version`, without loading Effect's CLI. */

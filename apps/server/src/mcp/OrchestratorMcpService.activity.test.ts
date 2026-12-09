@@ -629,7 +629,7 @@ it("readThread returns the newest items that fit the response budget", async () 
         thread: undefined,
         client: {
           sessionId: "laptop",
-          label: "K3 Code · laptop",
+          label: "K2 Code · laptop",
           access: "auto",
           linked: true,
         },

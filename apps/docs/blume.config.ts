@@ -30,9 +30,9 @@ function sidebarFromReadme() {
 }
 
 export default defineConfig({
-  title: "K3 Code Docs",
+  title: "K2 Code Docs",
   description:
-    "How to install, use, and run K3 Code, the open-source control plane for coding agents.",
+    "How to install, use, and run K2 Code, the open-source control plane for coding agents.",
   logo: { image: "/logo.svg", text: "Code", href: "https://t3.codes" },
   github: { owner: "pingdotgg", repo: "t3code", dir: "apps/docs" },
   theme: { mode: "dark", toggle: false },

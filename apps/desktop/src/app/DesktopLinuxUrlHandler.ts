@@ -127,7 +127,7 @@ export function renderAppImageUrlHandler(input: {
 }): string {
   return [
     "#!/bin/sh",
-    "# Written by K3 Code: opens links in the AppImage without mounting it again.",
+    "# Written by K2 Code: opens links in the AppImage without mounting it again.",
     `app=${shellWord(input.appImagePath)}`,
     `exe=${shellWord(input.executablePath)}`,
     `pid=${input.pid}`,

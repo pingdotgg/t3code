@@ -1,7 +1,7 @@
 import { GITHUB_REPOSITORY_URL } from "./site";
 
 export const SITE_ORIGIN = import.meta.env.SITE || GITHUB_REPOSITORY_URL;
-export const SITE_NAME = "K3 Code";
+export const SITE_NAME = "K2 Code";
 export const SITE_TAGLINE = "The open-source control plane for coding agents";
 
 // The canonical set of official properties. Search engines and AI answer engines read `sameAs`

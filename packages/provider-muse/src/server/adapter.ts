@@ -2528,7 +2528,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
               driver: MUSE_PROVIDER,
               providerThreadId: args.providerThread.id,
               checkpointId: args.target.checkpointId,
-              cause: "Muse Code does not support conversation rollback in K3 Code.",
+              cause: "Muse Code does not support conversation rollback in K2 Code.",
             }),
           ),
         forkThread: (args) =>
@@ -2536,7 +2536,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
             new ProviderAdapter.ProviderAdapterForkThreadError({
               driver: MUSE_PROVIDER,
               providerThreadId: args.sourceProviderThread.id,
-              cause: "Muse Code does not support native forks in K3 Code.",
+              cause: "Muse Code does not support native forks in K2 Code.",
             }),
           ),
       };

@@ -115,7 +115,7 @@ function start(bus = new FakeBus(), shortcut = chord, managedByHyprland = false)
   const capture = vi.fn();
   const changed = vi.fn();
   const client = new PortalCaptureShortcut(
-    "io.github.solitudum.K3Code",
+    "io.github.solitudum.K2Code",
     shortcut,
     capture,
     changed,

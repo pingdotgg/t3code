@@ -7,7 +7,7 @@ import * as Effect from "effect/Effect";
 import { expandHomeVariable } from "./pathExpansion.ts";
 
 /**
- * Appends the vendor CLI install folders after PATH's own entries, so a CLI K3 Code just installed
+ * Appends the vendor CLI install folders after PATH's own entries, so a CLI K2 Code just installed
  * resolves by name without a restart and never shadows the user's copy. A PATH-less env stays so.
  * Only for envs that run those CLIs. `installEnv` locates the folders when `env` is an overlay.
  */

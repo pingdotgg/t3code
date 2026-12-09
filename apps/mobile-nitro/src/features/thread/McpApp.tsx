@@ -48,7 +48,7 @@ import { openThreadLink } from "./MessageMarkdown.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 const ROW_BOTTOM_MARGIN = 8;
-const PRODUCT_NAME = "K3 Code";
+const PRODUCT_NAME = "K2 Code";
 const INLINE_MAX_HEIGHT = 420;
 const MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024;
 

@@ -63,7 +63,7 @@ import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 const LINUX_ICON_SIZES = [16, 22, 24, 32, 48, 64, 128, 256, 512] as const;
-const DESKTOP_APP_ID = "io.github.solitudum.k3code";
+const DESKTOP_APP_ID = "io.github.solitudum.k2code";
 const APPLE_TEAM_ID_PATTERN = /^[A-Z0-9]{10}$/u;
 
 const BuildPlatform = Schema.Literals(["mac", "linux", "win"]);
@@ -2808,8 +2808,8 @@ export function resolvePackageManagerUserAgent(packageManager: string): string {
 
 export function resolveDesktopProductName(version: string): string {
   return resolveDesktopUpdateChannel(version) === "nightly"
-    ? "K3 Code (Nightly)"
-    : (desktopPackageJson.productName ?? "K3 Code");
+    ? "K2 Code (Nightly)"
+    : (desktopPackageJson.productName ?? "K2 Code");
 }
 
 export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
@@ -2832,7 +2832,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
     appId: DESKTOP_APP_ID,
     productName: resolveDesktopProductName(version),
-    artifactName: "K3-Code-${version}-${arch}.${ext}",
+    artifactName: "K2-Code-${version}-${arch}.${ext}",
     electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES],
     // runAsNode stays on: the app starts its server, helpers and the `t3` shim by running this
     // binary as Node, and that mode still accepts inspector flags.
@@ -2901,23 +2901,23 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         // macOS 26 offers Messages/Mail codes in every text field unless opted out.
         NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac: true,
         NSLocalNetworkUsageDescription:
-          "K3 Code connects to devices on your local network for remote environments and commands run by terminals and coding agents.",
+          "K2 Code connects to devices on your local network for remote environments and commands run by terminals and coding agents.",
         NSCalendarsUsageDescription:
-          "Commands you run in K3 Code may need access to your calendars.",
+          "Commands you run in K2 Code may need access to your calendars.",
         NSCalendarsFullAccessUsageDescription:
-          "Commands you run in K3 Code may need to read and write your calendar events.",
+          "Commands you run in K2 Code may need to read and write your calendar events.",
         NSCalendarsWriteOnlyAccessUsageDescription:
-          "Commands you run in K3 Code may need to add events to your calendars.",
+          "Commands you run in K2 Code may need to add events to your calendars.",
         NSScreenCaptureUsageDescription:
-          "K3 Code captures the active window when you use the window capture shortcut.",
+          "K2 Code captures the active window when you use the window capture shortcut.",
         NSCameraUsageDescription:
-          "K3 Code lets commands run by terminals and coding agents use the camera.",
+          "K2 Code lets commands run by terminals and coding agents use the camera.",
         NSMicrophoneUsageDescription:
-          "K3 Code lets commands run by terminals and coding agents use the microphone.",
+          "K2 Code lets commands run by terminals and coding agents use the microphone.",
         NSAppleEventsUsageDescription:
-          "K3 Code lets commands run by terminals and coding agents control other apps.",
+          "K2 Code lets commands run by terminals and coding agents control other apps.",
         NSSpeechRecognitionUsageDescription:
-          "K3 Code transcribes your dictation on this Mac when you choose Apple Speech.",
+          "K2 Code transcribes your dictation on this Mac when you choose Apple Speech.",
         // macOS lists an app under Default web browser only when it opens web
         // pages as documents as well as http and https links (see protocols).
         CFBundleDocumentTypes: [
@@ -2931,8 +2931,8 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       },
       protocols: [
         {
-          name: "K3 Code",
-          schemes: ["k3code", "k3code-dev"],
+          name: "K2 Code",
+          schemes: ["k2code", "k2code-dev"],
         },
         {
           name: "Web site URL",
@@ -2977,21 +2977,21 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     buildConfig.afterPack = path.join(repoRoot, "scripts/linux-after-pack.ts");
     buildConfig.linux = {
       target: target === "AppImage" ? [target, "deb"] : [target],
-      executableName: "k3code",
+      executableName: "k2code",
       icon: "icons",
       category: "Development",
       synopsis: "Desktop GUI for coding agents",
       maintainer: "solitudum <solitudum@users.noreply.github.com>",
       protocols: [
         {
-          name: "K3 Code",
-          schemes: ["k3code", "k3code-dev"],
+          name: "K2 Code",
+          schemes: ["k2code", "k2code-dev"],
         },
       ],
       desktop: {
         entry: {
           // Match Electron's WM_CLASS from setDesktopName so docks use this launcher.
-          StartupWMClass: "io.github.solitudum.K3Code",
+          StartupWMClass: "io.github.solitudum.K2Code",
         },
       },
     };
@@ -2999,14 +2999,14 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     if (buildConfig.publish) {
       buildConfig.appImage = {
         artifactName:
-          updateChannel === "nightly" ? "T3-Code-Nightly-${arch}.${ext}" : "K3-Code-${arch}.${ext}",
+          updateChannel === "nightly" ? "T3-Code-Nightly-${arch}.${ext}" : "K2-Code-${arch}.${ext}",
       };
     }
     buildConfig.deb = {
       // FPM runs outside the staged app directory, so source paths must be absolute.
       fpm: [
-        `${path.join(repoRoot, "apps/desktop/resources/linux/io.github.solitudum.k3code.metainfo.xml")}=/usr/share/metainfo/io.github.solitudum.k3code.metainfo.xml`,
-        `${path.join(repoRoot, "LICENSE")}=/usr/share/doc/k3code/copyright`,
+        `${path.join(repoRoot, "apps/desktop/resources/linux/io.github.solitudum.k2code.metainfo.xml")}=/usr/share/metainfo/io.github.solitudum.k2code.metainfo.xml`,
+        `${path.join(repoRoot, "LICENSE")}=/usr/share/doc/k2code/copyright`,
       ],
       // Debian 13 and Ubuntu 24.04 use 64-bit-time names; retain old-name fallbacks.
       depends: [
@@ -4095,7 +4095,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       ? path.join(stageAppDir, WINDOWS_SERVER_RESOURCE_SOURCE_DIR, WINDOWS_SERVER_ASAR_RESOURCE)
       : undefined;
   const stagePackageJson: StagePackageJson = {
-    name: "k3code",
+    name: "k2code",
     version: appVersion,
     buildVersion: appVersion,
     t3codeCommitHash: commitHash,
@@ -4104,9 +4104,9 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     private: true,
     packageManager: rootPackageJson.packageManager,
     description:
-      "K3 Code is an open-source desktop app for coding agents. Work with your existing agent subscriptions, review code changes, and run commands in your projects. Connect from desktop, web, or mobile to continue working remotely.",
+      "K2 Code is an open-source desktop app for coding agents. Work with your existing agent subscriptions, review code changes, and run commands in your projects. Connect from desktop, web, or mobile to continue working remotely.",
     license: "MIT",
-    homepage: "https://github.com/solitudum/k3code",
+    homepage: "https://github.com/solitudum/k2code",
     author: "solitudum",
     main: "apps/desktop/dist-electron/boot.cjs",
     build: yield* createBuildConfig(
@@ -4427,7 +4427,7 @@ const buildDesktopArtifactCli = Command.make("build-desktop-artifact", {
     Flag.optional,
   ),
 }).pipe(
-  Command.withDescription("Build a desktop artifact for K3 Code."),
+  Command.withDescription("Build a desktop artifact for K2 Code."),
   Command.withHandler((input) => Effect.flatMap(resolveBuildOptions(input), buildDesktopArtifact)),
 );
 

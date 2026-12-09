@@ -3,9 +3,9 @@
     "details": [
       {
         "appIDs": [
-          "ARK85ZXQ4Z.io.github.solitudum.k3code",
-          "ARK85ZXQ4Z.io.github.solitudum.k3code.preview",
-          "ARK85ZXQ4Z.io.github.solitudum.k3code.dev"
+          "ARK85ZXQ4Z.io.github.solitudum.k2code",
+          "ARK85ZXQ4Z.io.github.solitudum.k2code.preview",
+          "ARK85ZXQ4Z.io.github.solitudum.k2code.dev"
         ],
         "components": [{ "/": "/threads/*" }]
       }

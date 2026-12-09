@@ -3423,7 +3423,7 @@ it.effect.each(["steer", "queue"] as const)("follows a %s send to completion", (
       assert.equal(fresh._tag, "ThreadManagementNoSteerableRunError");
       yield* worker.drain();
       assert.deepEqual(steered, [
-        `[K3 Code: this message came through K3 Code's tools, not from the user typing in this chat.]\n\n${input.text}`,
+        `[K2 Code: this message came through K2 Code's tools, not from the user typing in this chat.]\n\n${input.text}`,
       ]);
       assert.lengthOf(started, 1);
     }).pipe(

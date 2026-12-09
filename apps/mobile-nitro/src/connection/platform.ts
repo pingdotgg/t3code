@@ -175,7 +175,7 @@ const layerCapabilities = Layer.succeedContext(
       ClientCapabilities.ClientPresentation.of({
         metadata: {
           // oxlint-disable-next-line t3code/no-untranslated-copy -- product name, stored by the server
-          label: "K3 Code Nitro",
+          label: "K2 Code Nitro",
           deviceType: "mobile",
           os: Platform.OS === "android" ? "Android" : "iOS",
           surface: "mobile",

@@ -135,15 +135,15 @@ export type PromptLinkError =
 function englishPromptLinkError(error: PromptLinkError): string {
   switch (error) {
     case "prompt-too-long":
-      return `This prompt is longer than ${PROMPT_LINK_MAX_PROMPT_LENGTH.toLocaleString("en-US")} characters, so K3 Code did not open it.`;
+      return `This prompt is longer than ${PROMPT_LINK_MAX_PROMPT_LENGTH.toLocaleString("en-US")} characters, so K2 Code did not open it.`;
     case "prompt-only-hidden":
-      return "This prompt had only hidden characters, so it may be malicious. K3 Code did not open it.";
+      return "This prompt had only hidden characters, so it may be malicious. K2 Code did not open it.";
     case "unreadable-pull-request":
-      return "This link names a pull request K3 Code cannot read.";
+      return "This link names a pull request K2 Code cannot read.";
     case "missing-prompt":
       return "This link has no prompt.";
     case "unreadable-repository":
-      return "This link names a repository K3 Code cannot read.";
+      return "This link names a repository K2 Code cannot read.";
   }
 }
 
@@ -231,7 +231,7 @@ export function buildNewThreadLink(input: {
   return url.toString();
 }
 
-const APP_SCHEME = /^[kt]3code(?:-[a-z]+)?:$/;
+const APP_SCHEME = /^(?:k[23]|t3)code(?:-[a-z]+)?:$/;
 const THREAD_PATH = /^\/([^/]+)\/([^/]+)\/?$/;
 
 export function promptLinkAppPath(
@@ -258,7 +258,7 @@ export function promptLinkAppPath(
   return thread ? `/${thread[1]}/${thread[2]}${url.search}` : null;
 }
 
-export function promptLinkDeepLink(appPath: string, scheme = "k3code"): string {
+export function promptLinkDeepLink(appPath: string, scheme = "k2code"): string {
   const url = new URL(appPath, "https://app.invalid");
   const host = url.pathname === "/new" ? "new" : `threads${url.pathname}`;
   return `${scheme}://${host}${url.search}`;

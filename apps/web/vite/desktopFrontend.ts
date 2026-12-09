@@ -69,7 +69,7 @@ export function desktopFrontendPlugin(
         res.setHeader("Cache-Control", "no-store");
         res.setHeader(DESKTOP_FRONTEND_HEADER, instance);
         if (url === DESKTOP_FRONTEND_WATCH_PATH) {
-          server.config.logger.info(`[K3 Code] Frontend fingerprint ${fingerprint}`);
+          server.config.logger.info(`[K2 Code] Frontend fingerprint ${fingerprint}`);
           res.setHeader(DESKTOP_FRONTEND_KEY, publicKey);
           res.setHeader(
             DESKTOP_FRONTEND_PROOF,

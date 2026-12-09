@@ -45,7 +45,7 @@ export function HostedEmptyState() {
               ) : cloudEnabled ? (
                 <T>Your agents run on your computer.</T>
               ) : (
-                <T>Your agents run on your computer. Start K3 Code there first.</T>
+                <T>Your agents run on your computer. Start K2 Code there first.</T>
               )}
             </EmptyDescription>
           </EmptyHeader>

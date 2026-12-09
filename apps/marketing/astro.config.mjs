@@ -9,7 +9,7 @@ import { LOCALES } from "./src/i18n/locales.ts";
 delete process.env.VP_RUN_NODE_CLIENT_PATH;
 
 export default defineConfig({
-  site: process.env.SITE_URL ?? "https://github.com/solitudum/k3code",
+  site: process.env.SITE_URL ?? "https://github.com/solitudum/k2code",
   // Vercel 308s `/path/` to `/path` (see vercel.ts), so every internal link and canonical uses one form.
   trailingSlash: "never",
   // English stays unprefixed at `/`; see src/i18n/locales.ts for each locale's URL segment.

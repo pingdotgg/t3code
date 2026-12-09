@@ -409,7 +409,7 @@ describe("instance-scoped model selection", () => {
     const driver = ProviderDriverKind.make("opencode");
     const defaultInstanceId = ProviderInstanceId.make("opencode");
     const kimiInstanceId = ProviderInstanceId.make("kimi_api");
-    const kimiModel = "kimi-code-plan-global/k3.1-pro";
+    const kimiModel = "kimi-code-plan-global/k2.1-pro";
     const providers = [
       provider({
         provider: driver,

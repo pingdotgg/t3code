@@ -209,7 +209,7 @@ function supportsEnvironmentUpdate(capabilities: {
   );
 }
 
-/** The K3 Code version on the environment, a release check and the update itself. */
+/** The K2 Code version on the environment, a release check and the update itself. */
 export function ServerUpdateSection(props: {
   readonly environmentId: EnvironmentId;
   readonly connected: boolean;
@@ -292,7 +292,7 @@ export function ServerUpdateSection(props: {
         ? m(msg("Installing update…"))
         : m(msg("Downloading update…"))
     : props.outdated && release === null
-      ? m(msg`This app needs a newer version of ${{ product: "K3 Code" }} on this machine.`)
+      ? m(msg`This app needs a newer version of ${{ product: "K2 Code" }} on this machine.`)
       : release === null
         ? null
         : release.targetVersion === null
@@ -300,7 +300,7 @@ export function ServerUpdateSection(props: {
           : m(msg`Version ${{ version: release.targetVersion }} is available.`);
 
   return (
-    <GroupedSection title="K3 Code">
+    <GroupedSection title="K2 Code">
       <TextBlock
         title={version === null ? m(msg("Update required")) : m(msg`Version ${{ version }}`)}
         lines={[

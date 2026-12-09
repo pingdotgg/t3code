@@ -180,7 +180,7 @@ export function getChangedBrowserSettingLabels(
       ? [resolve(msg("Floating preview"))]
       : []),
     ...(settings.pullRequestLinksOpenInApp !== DEFAULT_UNIFIED_SETTINGS.pullRequestLinksOpenInApp
-      ? [resolve(msg("Open pull requests in K3 Code"))]
+      ? [resolve(msg("Open pull requests in K2 Code"))]
       : []),
   ];
 }

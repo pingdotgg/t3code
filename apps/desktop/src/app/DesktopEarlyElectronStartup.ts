@@ -32,8 +32,8 @@ export interface EarlyLinuxElectronOptions {
 
 export const resolveLinuxDesktopEntryName = (isDevelopment: boolean): string =>
   isDevelopment
-    ? "io.github.solitudum.K3Code.Development.desktop"
-    : "io.github.solitudum.K3Code.desktop";
+    ? "io.github.solitudum.K2Code.Development.desktop"
+    : "io.github.solitudum.K2Code.desktop";
 
 const trimNonEmpty = (value: string | undefined): string | null => {
   const trimmed = value?.trim();

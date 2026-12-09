@@ -1,6 +1,6 @@
 # Keyboard focus
 
-Navigate K3 Code's workspace, sidebar, and settings entirely from the keyboard on web and desktop. See [Keybindings](./keybindings.md) to customize shortcuts.
+Navigate K2 Code's workspace, sidebar, and settings entirely from the keyboard on web and desktop. See [Keybindings](./keybindings.md) to customize shortcuts.
 
 ## Move between workspace areas
 

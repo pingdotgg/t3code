@@ -2,11 +2,11 @@ import type { Messages } from "./en";
 
 export const ko: Messages = {
   layout: {
-    defaultTitle: "K3 Code",
-    defaultDescription: "K3 Code. 코딩 에이전트를 위한 오픈 소스 컨트롤 플레인.",
+    defaultTitle: "K2 Code",
+    defaultDescription: "K2 Code. 코딩 에이전트를 위한 오픈 소스 컨트롤 플레인.",
     socialImageAlt:
-      "K3 Code: 코딩 에이전트를 위한 오픈 소스 컨트롤 플레인. Claude Code, Codex, OpenCode, Grok Build, Muse Code, Antigravity 지원.",
-    homeLabel: "K3 Code 홈",
+      "K2 Code: 코딩 에이전트를 위한 오픈 소스 컨트롤 플레인. Claude Code, Codex, OpenCode, Grok Build, Muse Code, Antigravity 지원.",
+    homeLabel: "K2 Code 홈",
     docs: "문서",
     download: "다운로드",
     starsLabel: "GitHub에서 T3 Code에 스타 주기, 현재 스타 {stars}",
@@ -20,8 +20,8 @@ export const ko: Messages = {
     security: "보안",
   },
   home: {
-    title: "K3 Code | 코딩 에이전트를 위한 오픈 소스 컨트롤 플레인",
-    description: "K3 Code. 코딩 에이전트를 위한 오픈 소스 컨트롤 플레인.",
+    title: "K2 Code | 코딩 에이전트를 위한 오픈 소스 컨트롤 플레인",
+    description: "K2 Code. 코딩 에이전트를 위한 오픈 소스 컨트롤 플레인.",
     heroTitle: ["코딩 에이전트를 위한", "오픈 소스", "컨트롤 플레인."],
     heroSub:
       "Claude Code, Codex, Antigravity, OpenCode, Grok Build, Muse Code를 한 화면에서 오케스트레이션하세요. 구독은 쓰던 그대로. 통째로 포크하세요.",
@@ -32,7 +32,7 @@ export const ko: Messages = {
     downloadForAndroid: "Android용 다운로드",
     sourceLink: "코드 훔쳐 가기(합법적으로)",
     alsoOnPhone: "휴대폰에서도:",
-    screenshotAlt: "하나의 스레드에서 Claude, Codex, Muse, Gemini 서브에이전트를 실행 중인 K3 Code",
+    screenshotAlt: "하나의 스레드에서 Claude, Codex, Muse, Gemini 서브에이전트를 실행 중인 K2 Code",
     endorsementsTitle: "{users}명이 넘는 개발자가 나쁘지 않다고 합니다",
     endorsementsSub: "몇몇은 트윗까지 했습니다.",
     endorsementsLabel: "개발자 추천",
@@ -47,7 +47,7 @@ export const ko: Messages = {
       "매주 새 에이전트 추가.",
     ],
     gitVisualLabel:
-      "K3 Code Git 워크플로 그림: diff를 검토하고, 변경 사항을 커밋 및 푸시하고, 풀 리퀘스트를 엽니다.",
+      "K2 Code Git 워크플로 그림: diff를 검토하고, 변경 사항을 커밋 및 푸시하고, 풀 리퀘스트를 엽니다.",
     prReady: "준비됨",
     prCommits: "커밋 3개",
     viewDiff: "diff 보기",
@@ -77,11 +77,11 @@ export const ko: Messages = {
     otherPlatforms: "다른 플랫폼",
   },
   download: {
-    title: "macOS, Windows, Linux용 K3 Code 다운로드 | K3 Code",
+    title: "macOS, Windows, Linux용 K2 Code 다운로드 | K2 Code",
     description:
-      "macOS, Windows, Linux용 공식 K3 Code 데스크톱 앱을 다운로드하거나 iOS 및 Android 앱을 받으세요. 공식 다운로드 사이트는 t3.codes뿐입니다.",
+      "macOS, Windows, Linux용 공식 K2 Code 데스크톱 앱을 다운로드하거나 iOS 및 Android 앱을 받으세요. 공식 다운로드 사이트는 t3.codes뿐입니다.",
     breadcrumb: "다운로드",
-    heading: "K3 Code 다운로드",
+    heading: "K2 Code 다운로드",
     channelLabel: "릴리스 채널",
     stable: "안정판",
     nightly: "Nightly",

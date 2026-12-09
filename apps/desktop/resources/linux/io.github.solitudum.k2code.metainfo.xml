@@ -1,16 +1,16 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>io.github.solitudum.k3code</id>
+  <id>io.github.solitudum.k2code</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
-  <name>K3 Code</name>
+  <name>K2 Code</name>
   <summary>Desktop GUI for coding agents</summary>
   <developer id="io.github.solitudum">
     <name>T3 Tools Inc.</name>
   </developer>
   <description>
     <p>
-      K3 Code is an open-source desktop app for coding agents. Work with your
+      K2 Code is an open-source desktop app for coding agents. Work with your
       existing agent subscriptions, review code changes, and run commands in
       your projects.
     </p>
@@ -18,15 +18,15 @@
       Connect from desktop, web, or mobile to continue working remotely.
     </p>
   </description>
-  <launchable type="desktop-id">k3code.desktop</launchable>
-  <icon type="stock">k3code</icon>
+  <launchable type="desktop-id">k2code.desktop</launchable>
+  <icon type="stock">k2code</icon>
   <provides>
-    <binary>k3code</binary>
+    <binary>k2code</binary>
   </provides>
   <categories>
     <category>Development</category>
   </categories>
-  <url type="homepage">https://github.com/solitudum/k3code</url>
-  <url type="bugtracker">https://github.com/solitudum/k3code/issues</url>
-  <url type="vcs-browser">https://github.com/solitudum/k3code</url>
+  <url type="homepage">https://github.com/solitudum/k2code</url>
+  <url type="bugtracker">https://github.com/solitudum/k2code/issues</url>
+  <url type="vcs-browser">https://github.com/solitudum/k2code</url>
 </component>

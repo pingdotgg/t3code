@@ -15,7 +15,7 @@ test(
 
     const openSettings = async (page: string) => {
       await device.openLink(`t3code-dev://settings/${page}`, {
-        app: "io.github.solitudum.k3code.dev",
+        app: "io.github.solitudum.k2code.dev",
       });
       await device.alert("accept").catch(() => {});
     };

@@ -62,13 +62,13 @@ test("Mobile Usage formats costs in German", IOS, async ({ t3, app, screen, devi
   await t3.open();
   await screen.getByText("demo", { exact: false }).first().waitFor({ timeout: 120_000 });
   await device.openLink("t3code-dev://settings/language", {
-    app: "io.github.solitudum.k3code.dev",
+    app: "io.github.solitudum.k2code.dev",
   });
   await device.alert("accept").catch(() => {});
   await screen.getByLabel("Deutsch", { exact: true }).tap();
   await screen.getByText("Sprache", { exact: true }).first().waitFor();
   await device.openLink("t3code-dev://settings/usage?tab=usage", {
-    app: "io.github.solitudum.k3code.dev",
+    app: "io.github.solitudum.k2code.dev",
   });
   await device.alert("accept").catch(() => {});
   const cost = screen.getByText(/^(?:\$0\.02|0,02\s?\$)\*$/);

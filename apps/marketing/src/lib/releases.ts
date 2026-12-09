@@ -1,4 +1,4 @@
-const REPO = "solitudum/k3code";
+const REPO = "solitudum/k2code";
 
 export const RELEASES_URL = `https://github.com/${REPO}/releases`;
 export const NIGHTLY_RELEASES_URL = `${RELEASES_URL}?q=nightly&expanded=true`;

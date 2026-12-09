@@ -16,10 +16,10 @@
   "ece7c59acc26a52f": "Rozwiązywanie delt",
   "72ff7998c0bc5796": "Checkout plików",
   "f999afca00c8768e": "Utknął",
-  "986acf60fa44df21": [["organization"], " zarządza aktualizacjami K3 Code."],
-  "50a06e17b3eb5cda": [
+  "97ecf58c4948bb91": [["organization"], " zarządza aktualizacjami K2 Code."],
+  "be7dbf81f1be8f71": [
     ["organization"],
-    " zarządza aktualizacjami K3 Code. Instalować można tylko wersje stabilne."
+    " zarządza aktualizacjami K2 Code. Instalować można tylko wersje stabilne."
   ],
   "78f24f0bffc911e5": [["organization"], " ogranicza wątki do trybu Nadzorowany."],
   "3d01047596ba4f86": [
@@ -61,7 +61,7 @@
   "173fdc5b4643db9d": "Nie zainstalowano na tym komputerze.",
   "844111bf06abda7b": "Potrzebuje dostępu do Pęku kluczy, aby odczytać swoje pliki cookie.",
   "5200d1e06ba2b6af": "Brak klucza szyfrowania w Twoim Pęku kluczy. Zaloguj się raz w tej przeglądarce, a następnie spróbuj ponownie.",
-  "5bdc9c930f5e031f": "Nadaj K3 Code pełny dostęp do dysku w Ustawienia systemowe → Prywatność i ochrona, a następnie spróbuj ponownie.",
+  "b12f5d17587a2900": "Nadaj K2 Code pełny dostęp do dysku w Ustawienia systemowe → Prywatność i ochrona, a następnie spróbuj ponownie.",
   "0014fd338f658c7e": "Najpierw zamknij przeglądarkę, aby można było odczytać jej bazę plików cookie.",
   "a9c9b92f663fa340": "Import z tej przeglądarki nie jest możliwy na tej platformie.",
   "d8429a8868b599d8": "Nie udało się uzyskać dostępu do systemowego pęku kluczy. Upewnij się, że pęk kluczy pulpitu działa i jest odblokowany, a następnie spróbuj ponownie.",
@@ -3356,28 +3356,28 @@
     ["host"],
     "."
   ],
-  "bb5beca126cd12cb": [
-    "Ten klient wymaga nowszego serwera. Zaktualizuj K3 Code na ",
+  "b70dd5e752533030": [
+    "Ten klient wymaga nowszego serwera. Zaktualizuj K2 Code na ",
     ["host"],
     ", aby się połączyć."
   ],
   "061db4286660c980": "To urządzenie jest offline",
   "7ada273df5553bca": "To urządzenie nadal ładuje logowanie T3 Connect",
   "bc1e9f13486ec3a5": [["host"], " czeka na zatwierdzenie tego urządzenia"],
-  "54a8c015f0153289": [["host"], " ma starszą wersję K3 Code"],
+  "a87f07b131cda8b3": [["host"], " ma starszą wersję K2 Code"],
   "1264a8595d7f54c0": "Zegar tego urządzenia jest źle ustawiony",
   "4b3c32488aeb6888": ["Sesja tego urządzenia na ", ["host"], " wygasła"],
   "4f999b756625e3c9": ["Dostęp tego urządzenia do ", ["host"], " został odwołany"],
-  "723b4b558a4fcc10": ["K3 Code na ", ["host"], " nie otrzymał logowania tego urządzenia"],
+  "e5991771213add46": ["K2 Code na ", ["host"], " nie otrzymał logowania tego urządzenia"],
   "96b19540d3b0d48b": "T3 Connect odrzuciło dowód logowania tego urządzenia",
-  "defb264a0b88bf97": ["K3 Code na ", ["host"], " odrzucił dowód logowania tego urządzenia"],
+  "2baa21fd84b6f813": ["K2 Code na ", ["host"], " odrzucił dowód logowania tego urządzenia"],
   "7f1fbbeca06af652": [["host"], " nie jest powiązany z Twoim kontem T3 Connect"],
   "a74cb03733de05dd": "T3 Connect zwróciło błąd",
   "9cb566bb725d2984": ["Tunel hosta ", ["host"], " jest jeszcze konfigurowany"],
   "57dea97fc7fb406f": ["T3 Connect nie jest włączone na ", ["host"]],
   "ec84381209552a7a": ["Tunel hosta ", ["host"], " jest offline"],
-  "cc1497ed73748128": ["Tunel działa, ale K3 Code na ", ["host"], " nie odpowiedział"],
-  "fe57b6e13c76ad64": ["K3 Code na ", ["host"], " wysłał nieoczekiwaną odpowiedź"],
+  "c9a59821964d32bd": ["Tunel działa, ale K2 Code na ", ["host"], " nie odpowiedział"],
+  "22799bae2d33f231": ["K2 Code na ", ["host"], " wysłał nieoczekiwaną odpowiedź"],
   "1eaee247ae41504e": ["Adres tunelu hosta ", ["host"], " nie mógł zostać rozpoznany"],
   "e10f24b8aaffb6cc": ["Bezpieczne połączenie z tunelem hosta ", ["host"], " nie powiodło się"],
   "89afd6fd3f7e1da0": ["Tunel hosta ", ["host"], " odmówił połączenia"],
@@ -3388,16 +3388,16 @@
   "8f820ec6dbabefd2": ["To urządzenie nie może połączyć się z tunelem hosta ", ["host"]],
   "5ec39810fe974f5c": ["T3 Connect nie mogło połączyć się z tunelem hosta ", ["host"]],
   "99764ff16fb386f2": ["To urządzenie nie ma uprawnień do dostępu do ", ["host"]],
-  "5dac8f6fceba7c51": ["K3 Code na ", ["host"], " nie zaakceptował tego urządzenia"],
-  "4bfc043e7512d17b": ["K3 Code na ", ["host"], " nie odpowiedział"],
+  "d0f1368eadd00635": ["K2 Code na ", ["host"], " nie zaakceptował tego urządzenia"],
+  "378e18dcda652436": ["K2 Code na ", ["host"], " nie odpowiedział"],
   "bb54c41bcdcd711b": [
     "Na ",
     ["host"],
     " sprawdź Ustawienia > Udostępnianie i dostęp albo uruchom `t3 connect status`."
   ],
-  "d221b03d8eaf9f85": "Połącz to urządzenie z internetem. K3 Code połączy się ponownie samodzielnie.",
-  "2c97d207b501354c": "Odczekaj chwilę. K3 Code spróbuje ponownie samodzielnie.",
-  "c219dc1dd314fd9a": "Jeśli nadal czeka, odśwież lub uruchom ponownie K3 Code na tym urządzeniu.",
+  "af5917881648891e": "Połącz to urządzenie z internetem. K2 Code połączy się ponownie samodzielnie.",
+  "0cef01e95fd1b42d": "Odczekaj chwilę. K2 Code spróbuje ponownie samodzielnie.",
+  "3b9e44ce074130c8": "Jeśli nadal czeka, odśwież lub uruchom ponownie K2 Code na tym urządzeniu.",
   "d8acbd125d2486c5": [
     "Na urządzeniu już połączonym z ",
     ["host"],
@@ -3417,7 +3417,7 @@
     ["host"],
     "."
   ],
-  "13a2c8772bcf1c89": ["Zaktualizuj K3 Code na ", ["host"], "."],
+  "37be4d2919507c1d": ["Zaktualizuj K2 Code na ", ["host"], "."],
   "1bac9f2b328d0f1a": [
     "Włącz automatyczną datę i godzinę na tym urządzeniu oraz na ",
     ["host"],
@@ -3468,18 +3468,18 @@
     ["host"],
     " otwórz Ustawienia > Udostępnianie i dostęp i włącz T3 Connect."
   ],
-  "db5b1c10818d4c89": "Odczekaj minutę. K3 Code spróbuje ponownie samodzielnie.",
-  "7c6640474f7857b0": "Odczekaj kilka minut. K3 Code spróbuje ponownie samodzielnie.",
+  "9abcbae7c1b37c18": "Odczekaj minutę. K2 Code spróbuje ponownie samodzielnie.",
+  "e3b6614190342088": "Odczekaj kilka minut. K2 Code spróbuje ponownie samodzielnie.",
   "e3f82d69d5f4af68": "Jeśli nadal się nie udaje, skopiuj diagnostykę i zgłoś to.",
-  "768119a2ce6d9455": ["Upewnij się, że ", ["host"], " nie śpi i że działa na nim K3 Code."],
+  "f625aeef8b615b56": ["Upewnij się, że ", ["host"], " nie śpi i że działa na nim K2 Code."],
   "39eb7a38b5f05efa": [
     "VPN lub węzeł wyjściowy Tailscale na ",
     ["host"],
     " może blokować tunel (port 7844). Wyłącz go lub zezwól na tunel."
   ],
-  "4cebd93aae30fc4e": ["Otwórz lub uruchom ponownie K3 Code na ", ["host"], "."],
+  "5395d23e18604a85": ["Otwórz lub uruchom ponownie K2 Code na ", ["host"], "."],
   "9bf7e48e6694d2cf": ["Upewnij się, że ", ["host"], " nie śpi i jest online."],
-  "98d71d677717bcf0": "Uruchom ponownie K3 Code na tym urządzeniu.",
+  "4e0356f50cb0c462": "Uruchom ponownie K2 Code na tym urządzeniu.",
   "a06bdd94d9a766d7": [
     "Jeśli nadal się nie udaje, usuń ",
     ["host"],
@@ -3502,8 +3502,8 @@
     ["host"],
     ", który przyznaje potrzebne uprawnienia."
   ],
-  "51ac1fe9b6140d02": [
-    "K3 Code na ",
+  "95c6c6e0abda71b9": [
+    "K2 Code na ",
     ["host"],
     " nie zaakceptował logowania tego urządzenia. Spróbuj ponownie albo wyloguj się z T3 Connect i zaloguj się ponownie."
   ],
@@ -3514,11 +3514,11 @@
     ["host"],
     "."
   ],
-  "13784fe53cd0de3d": ["Upewnij się, że na ", ["host"], " działa K3 Code."],
+  "366746ac2de2f228": ["Upewnij się, że na ", ["host"], " działa K2 Code."],
   "908211dc25baaa25": "Spróbuj ponownie. Jeśli nadal się nie udaje, skopiuj diagnostykę.",
   "d794ec1b0592d85a": "To urządzenie",
   "febd60fc49e52e52": ["Tunel ", ["host"]],
-  "589a80f535513f94": ["K3 Code na ", ["host"]],
+  "f351f091a83ed56a": ["K2 Code na ", ["host"]],
   "19525502f7f9d83d": "Przyczyna",
   "142615b813f083e3": "Status HTTP",
   "5097e97ca9105f0b": "Próby",
@@ -3532,8 +3532,8 @@
   "1a0b465bc6ae14a6": [["host"], " nie odpowiedział na żadnej zapisanej trasie."],
   "f5ab5f07f6647836": ["Profil połączenia ", ["connectionId"], " jest niedostępny."],
   "1b71a62f4551088c": ["Poświadczenie połączenia ", ["connectionId"], " jest niedostępne."],
-  "647c91f5d82031f0": [
-    "Ten adres prowadzi teraz do innej instalacji K3 Code (",
+  "b877dd7c79523d36": [
+    "Ten adres prowadzi teraz do innej instalacji K2 Code (",
     ["actual"],
     ", nie ",
     ["expected"],
@@ -3565,7 +3565,7 @@
     ],
     ")."
   ],
-  "bdfee05ad0c63894": ["K3 Code na ", ["host"], " był zbyt zajęty, by odpowiedzieć."],
+  "23c642151715eb0e": ["K2 Code na ", ["host"], " był zbyt zajęty, by odpowiedzieć."],
   "8abbb805af80b2a5": "Dane parowania są nieprawidłowe.",
   "f0d1a3ad1f6a872f": [
     "Ten adres prowadzi do ",
@@ -3575,7 +3575,7 @@
   "a00650204a67f954": "Bezpośrednio można sparować tylko adres znaleziony przez T3 Connect.",
   "3706b4712aa54731": "Połącz się z tym środowiskiem przed bezpośrednim parowaniem.",
   "4d46008614db6682": "Połącz się z tym środowiskiem przez T3 Connect przed bezpośrednim parowaniem.",
-  "39918434f8ece10e": "Zaktualizuj K3 Code w tym środowisku, aby sparować bezpośrednio.",
+  "82700a96fe4ecf82": "Zaktualizuj K2 Code w tym środowisku, aby sparować bezpośrednio.",
   "2f27f3ecb9bf8c15": ["Środowisko nie mogło wydać kodu parowania: ", ["cause"]],
   "fdf05ae83a79abfe": "To środowisko nie jest już zapisane.",
   "515cd49a93147b17": "To urządzenie nie mogło podpisać żądania parowania.",
@@ -3583,12 +3583,12 @@
   "9e0bfb0117e752dd": "Adres URL środowiska jest nieprawidłowy.",
   "78b74c9039fcde9a": "Edytować można tylko środowiska z zapisanym tokenem bearer.",
   "3aebd53b885b54da": "Zapisane poświadczenie bearer jest niedostępne.",
-  "f25ff61b31aa85a7": [
-    "Zaktualizuj K3 Code na ",
+  "a7e3c80891ad8471": [
+    "Zaktualizuj K2 Code na ",
     ["host"],
     " ręcznie; nie może zaktualizować się samodzielnie."
   ],
-  "51b8b1b99481d4cd": [["host"], " nie wrócił na zgodną wersję K3 Code."],
+  "7c52ebea5eaff208": [["host"], " nie wrócił na zgodną wersję K2 Code."],
   "967e098b5f1cd486": "Dostępne",
   "7ca97056e5a14fad": "Offline",
   "e5178e2feb17b236": "Łączenie...",
@@ -3736,7 +3736,7 @@
   "95690dfe04bff138": ["Relay napotkało błąd wewnętrzny (", ["reason"], ")."],
   "451052f59781a678": "Relay przekroczyło limit czasu, zanim zakończyło żądanie (HTTP 504). Spróbuj ponownie za kilka minut. Jeśli nadal się nie udaje, skopiuj Trace ID podczas zgłaszania.",
   "cd1b7f7fe4209f60": ["Relay zwróciło nieoczekiwany HTTP ", ["status"], "."],
-  "647331fd01c01219": "Było offline przez dłuższy czas, więc jego tunel T3 Connect został usunięty. Uruchom K3 Code na tym komputerze i zaktualizuj go do najnowszej wersji, aby połączyć się ponownie.",
+  "b19a4fe89a24f30c": "Było offline przez dłuższy czas, więc jego tunel T3 Connect został usunięty. Uruchom K2 Code na tym komputerze i zaktualizuj go do najnowszej wersji, aby połączyć się ponownie.",
   "2047a3b7ca77f365": "Nie udało się załadować klucza dowodu DPoP relay.",
   "9516251633488486": "Wymiana tokena dostępu DPoP relay przekroczyła limit czasu.",
   "1860144bdea16f13": "Wyświetlanie listy środowisk relay przekroczyło limit czasu.",
@@ -4149,14 +4149,14 @@
   "94e485621988ab44": ["Ścieżka: ", ["path"]],
   "ff56417bdb195448": ["Środowisko: ", ["environment"]],
   "d4c2ae84e841347e": ["To usuwa ", ["count"], " zgrupowanych wpisów projektów."],
-  "22bb4f2d847d88c7": "Te wątki i wszystkie zarchiwizowane wątki zostaną usunięte z K3 Code. Sesje dostawców są zachowywane.",
-  "89a65fa6f0a5e502": "Wszystkie zarchiwizowane wątki zostaną usunięte z K3 Code. Sesje dostawców są zachowywane.",
+  "86aa7ccfb34f5e01": "Te wątki i wszystkie zarchiwizowane wątki zostaną usunięte z K2 Code. Sesje dostawców są zachowywane.",
+  "0ff9dd80394c9526": "Wszystkie zarchiwizowane wątki zostaną usunięte z K2 Code. Sesje dostawców są zachowywane.",
   "bebcd316dae945d9": "To usuwa tylko wpisy projektów, nie pliki na dysku.",
   "35dbd4fa0d95b57e": "Inne wpisy w tym zgrupowanym projekcie pozostają nietknięte.",
   "0e54bead1984a4c7": "Tego działania nie można cofnąć.",
   "dfed99393c514126": "Ta sesja środowiska wygasła. Odśwież stronę lub sparuj to urządzenie ponownie.",
   "e86e515f1ecc08b7": "Ta sesja środowiska została odwołana. Sparuj to urządzenie ponownie, aby przywrócić dostęp.",
-  "505859aa49125ae2": "Ta sesja środowiska nie jest już ważna (invalid_credential). Odśwież stronę lub zamknij i otwórz ponownie K3 Code.",
+  "d8d8605e64e5a8a8": "Ta sesja środowiska nie jest już ważna (invalid_credential). Odśwież stronę lub zamknij i otwórz ponownie K2 Code.",
   "f35ed412353e4761": "Środowisko nie odpowiedziało na żądanie PR.",
   "fbd8f6c6e68baa18": "Środowisko zostało usunięte.",
   "d08ccb18ce9f350f": "Połączenie HTTP ze środowiskiem nie jest gotowe.",
@@ -4430,7 +4430,7 @@
   "86fd5e56fce46f08": "Skonfigurowany hook",
   "983f531acc51c3c2": "Dlaczego dostaję to pytanie?",
   "2f74dfe54d8347e3": "Pełny dostęp pomija zatwierdzenia, ale reguła pytania we własnych ustawieniach agenta pasuje do tej akcji, więc nadal pyta. Usuń lub zawęź tę regułę, aby te monity zniknęły.",
-  "1491186f93531791": "Pełny dostęp pomija zatwierdzenia, ale agent nadal zatrzymuje się na kilka własnych sprawdzeń bezpieczeństwa, których żadne ustawienie nie może pominąć, na przykład usunięcie, którego ścieżki nie może zweryfikować. K3 Code nie może ich wyłączyć, więc sprawdź żądanie i zatwierdź je, jeśli jest takie, jakiego się spodziewasz.",
+  "9a5939572b1eb917": "Pełny dostęp pomija zatwierdzenia, ale agent nadal zatrzymuje się na kilka własnych sprawdzeń bezpieczeństwa, których żadne ustawienie nie może pominąć, na przykład usunięcie, którego ścieżki nie może zweryfikować. K2 Code nie może ich wyłączyć, więc sprawdź żądanie i zatwierdź je, jeśli jest takie, jakiego się spodziewasz.",
   "1c7d050a23500052": [
     [
       "count",
@@ -6521,15 +6521,15 @@
   "b6696b946a92478c": [["name"], " (konfiguracja, po zakończeniu)"],
   "28876a1af0f91aaf": [["name"], " (konfiguracja)"],
   "88cabe9d3d76aa3c": [["name"], " (po zakończeniu)"],
-  "a7bc661c873c704a": [
+  "2ac3a5b44e5fde49": [
     "Ten prompt jest dłuższy niż ",
     ["maxLength"],
-    " znaków, więc K3 Code go nie otworzył."
+    " znaków, więc K2 Code go nie otworzył."
   ],
-  "2bf78f1d59306c80": "Ten prompt zawierał tylko ukryte znaki, więc może być złośliwy. K3 Code go nie otworzył.",
-  "75df8349dc1a7c29": "Ten link wskazuje pull request, którego K3 Code nie może odczytać.",
+  "02ada4a3ff010363": "Ten prompt zawierał tylko ukryte znaki, więc może być złośliwy. K2 Code go nie otworzył.",
+  "126443032e3b2419": "Ten link wskazuje pull request, którego K2 Code nie może odczytać.",
   "7e2a2a42f64ae9aa": "Ten link nie ma promptu.",
-  "f23fe0ecfb42fec1": "Ten link wskazuje repozytorium, którego K3 Code nie może odczytać.",
+  "4a92bbf3ec398b54": "Ten link wskazuje repozytorium, którego K2 Code nie może odczytać.",
   "f6dd82054d2c8b75": [
     "Po zatrzymaniu ",
     ["environment"],
@@ -7022,7 +7022,7 @@
   "6d29eb163aa86dc7": ["Wygasa za ", ["duration"]],
   "33097b99f6ffff3b": "Plik jest niedostępny na tym komputerze.",
   "5e082ee6394012c0": "Nie można przeciągnąć pliku",
-  "b3a4c4b53d65d7a6": "Niezgodność wersji. Zsynchronizuj klienta i serwer do tej samej wersji K3 Code.",
+  "8b7ef41f1e56a0c1": "Niezgodność wersji. Zsynchronizuj klienta i serwer do tej samej wersji K2 Code.",
   "5a9071da109c45cb": "Ten plik motywu nie jest prawidłowym formatem JSON.",
   "891e0ec4c7b45484": "Motyw VS Code",
   "a7bcc4ed3e4e3383": "Ten motyw VS Code nie ma koloru \"editor.background\", więc nie ma z czego zbudować palety.",
@@ -7097,8 +7097,8 @@
   "71ef516a6e88d519": "Nie udało się wczytać klucza dowodu DPoP.",
   "3f9563182b529c14": "Nie udało się podpisać dowodu DPoP.",
   "ff1dd4ea3170126c": "Nie udało się sprawdzić dostępności klienta relay.",
-  "5a86014779a4b3a1": [
-    "K3 Code nie może automatycznie zainstalować klienta relay na ",
+  "0a5858afa953f409": [
+    "K2 Code nie może automatycznie zainstalować klienta relay na ",
     ["platform"],
     "-",
     ["arch"],
@@ -7420,7 +7420,7 @@
   "a3bf0c85c10be78d": "Czaty boczne nie mogą uruchamiać czatów bocznych.",
   "809d0e3585ae77f9": "Wątki subagentów nie mogą uruchamiać czatów bocznych.",
   "2bf8fbd744403f7e": "Czaty boczne nie są jeszcze gotowe. Spróbuj ponownie za chwilę.",
-  "4bafee63a3335220": "Zaktualizuj serwer K3 Code tego środowiska, aby korzystać z czatów bocznych.",
+  "0137ea7ae114fcd2": "Zaktualizuj serwer K2 Code tego środowiska, aby korzystać z czatów bocznych.",
   "04c97ae61f290b83": "Czaty boczne uruchamiają się po pierwszej wiadomości.",
   "48b6684ebd5e0190": "Dostępne po skonfigurowaniu worktree wątku.",
   "f8abce94738017ae": "Nie udało się skompaktować kontekstu.",
@@ -7488,7 +7488,7 @@
   "7ad1ff3a368cfe88": "Nowy wątek w...",
   "571ffaa4bc0b1432": "Nowy wątek bez projektu",
   "9a9813c9ac981d18": "Klasyfikuj zgłoszenie",
-  "ae06ea2395879122": "Agent bada problem z K3 Code i pomaga utworzyć zgłoszenie",
+  "b7543d66b4a30512": "Agent bada problem z K2 Code i pomaga utworzyć zgłoszenie",
   "f6386ab1adfc0f0a": "Znajdź w bieżącym wątku",
   "0a11016604287688": "Znajdź na stronie w przeglądarce",
   "1e4799a24780496c": "Skopiuj link do promptu",
@@ -7507,7 +7507,7 @@
   "5e80a98bcdfca4b7": "Otwórz folder WSL",
   "62b66356b58cb841": "Otwórz pull requesty",
   "6e63446be265174c": "Otwórz zgłoszenia",
-  "f2ed71e94faabfac": "Użyj K3 Code w innej aplikacji (MCP)",
+  "33752d633414d304": "Użyj K2 Code w innej aplikacji (MCP)",
   "c4a57796810f295b": "Otwórz przepływy pracy",
   "cb786d50180baabf": "Otwórz użycie",
   "43bf8f748f083289": "Przejdź do następnego obszaru workspace",
@@ -7835,7 +7835,7 @@
   "2c7dd1701c1e4878": "Dostawca nagrał zawartość pliku bez diff.",
   "7af7238975f15a8f": "Wczytywanie kodu...",
   "0b9f7b7a24d4faf3": ["Komputer, ", ["label"]],
-  "9a742587dfe77458": "Środowisko K3 Code",
+  "76cbcc189ec0ca79": "Środowisko K2 Code",
   "6f06b922ea9c03e7": "Komputer nie jest w tej aplikacji",
   "ad68fc61081a248e": "VM w chmurze",
   "4d1054ac404cc03d": "Linux/WSL",
@@ -8171,9 +8171,9 @@
   "809d74fd98dd8b0f": "Checkoutnij gałąź funkcjonalności i kontynuuj",
   "cfb1a85746fe42a4": "Dodawanie gwiazdki…",
   "567b7f461cf778d0": "Dzięki za gwiazdkę!",
-  "ca6f3df2cb13cee1": "To naprawdę pomaga K3 Code rosnąć.",
+  "4b30d4542f1f4575": "To naprawdę pomaga K2 Code rosnąć.",
   "3c5be802ccc64b05": "Otwórz GitHuba",
-  "be712b8619439c90": "Podoba Ci się K3 Code?",
+  "ce6902bfab530024": "Podoba Ci się K2 Code?",
   "99020a2649fd8ba8": "Daj nam gwiazdkę na GitHubie, żebyśmy wiedzieli!",
   "0bd1b8f50cb4b363": "Daj gwiazdkę na GitHubie",
   "a9c009ddc444e832": "Zamknij",
@@ -8181,7 +8181,7 @@
   "ae659281075cedc6": "Brak podłączonego komputera",
   "3ad17519c118edf8": "Włącz go ponownie lub podłącz inny komputer.",
   "1fa714c0c7855545": "Twoi agenci działają na Twoim komputerze.",
-  "60a427aaed5e88aa": "Twoi agenci działają na Twoim komputerze. Najpierw uruchom K3 Code tam.",
+  "3a75b6e4afc63521": "Twoi agenci działają na Twoim komputerze. Najpierw uruchom K2 Code tam.",
   "0e2f68b7c6915c72": "Otwórz Środowiska",
   "6b4bbecf3df324fa": "Ponów logowanie",
   "83be7aade7ff6360": "Zalogowano",
@@ -8548,7 +8548,7 @@
   "d71dae2d1974f886": ["Naciśnij ", ["shortcut"], " ponownie, aby wyjść"],
   "95edd468c7119d8f": "Nie udało się ponownie otworzyć widoku",
   "158a785cabe10dda": "Panel obszaru roboczego",
-  "4fa1f4c44b53294e": "Przeglądarka podglądu jest dostępna tylko w aplikacji desktopowej K3 Code.",
+  "d3e3946833628359": "Przeglądarka podglądu jest dostępna tylko w aplikacji desktopowej K2 Code.",
   "0391227db64b87f9": "Terminale są dostępne tylko z wątku projektu.",
   "102c7f0fb471514a": "Pliki są dostępne tylko wtedy, gdy projekt jest otwarty.",
   "f50dec606ae09c8d": "Diff jest dostępny tylko dla wątków serwera w repozytoriach Git.",
@@ -8668,8 +8668,8 @@
   "a44c52a5872e5f6a": "Nie udało się skopiować polecenia aktualizacji do schowka.",
   "d301890d58e8e79d": "Clipboard API jest niedostępne podczas kopiowania polecenia ponownego uruchomienia.",
   "2bf4d5fc40e2f0fa": "Nie udało się skopiować polecenia ponownego uruchomienia do schowka.",
-  "24cf56ec7dc5e209": [
-    "Zaktualizować aplikacje desktopowe K3 Code na ",
+  "cc60c3e6ca43710b": [
+    "Zaktualizować aplikacje desktopowe K2 Code na ",
     ["servers"],
     "? Zostaną zamknięte i ponownie uruchomione na tych komputerach."
   ],
@@ -8691,8 +8691,8 @@
     "` używając tego samego podpolecenia i opcji. To nie aktualizuje zainstalowanego polecenia t3."
   ],
   "bb3c0629dd10fa7b": "Nie udało się skopiować polecenia aktualizacji",
-  "0f4d2e9a9eee1edb": [
-    "Zaktualizować aplikację desktopową K3 Code, która uruchamia ",
+  "255da8aa312f4b9e": [
+    "Zaktualizować aplikację desktopową K2 Code, która uruchamia ",
     ["serverLabel"],
     "? Zostanie zamknięta i ponownie uruchomiona na tym komputerze."
   ],
@@ -9504,9 +9504,9 @@
   "d8b012879dd4aea8": ["Załącznik obrazu, ", ["name"], ", ", ["size"]],
   "c8cd74c7315ff2e9": ["Niedostępny kontekst, ", ["label"]],
   "37f1cbba3275d771": "Ta instalacja używa poprawnej architektury.",
-  "c596a14737107fae": "Ten Mac ma Apple Silicon, ale K3 Code nadal uruchamia wersję Intel pod Rosettą. Pobierz dostępną aktualizację, aby przełączyć się na natywną wersję Apple Silicon.",
-  "14c086cba16c01cb": "Ten Mac ma Apple Silicon, ale K3 Code nadal uruchamia wersję Intel pod Rosettą. Uruchom ponownie, aby zainstalować pobraną wersję Apple Silicon.",
-  "da5a58ef2b86fb0c": "Ten Mac ma Apple Silicon, ale K3 Code nadal uruchamia wersję Intel pod Rosettą. Następna aktualizacja aplikacji zastąpi ją natywną wersją Apple Silicon.",
+  "2af1624c188ee619": "Ten Mac ma Apple Silicon, ale K2 Code nadal uruchamia wersję Intel pod Rosettą. Pobierz dostępną aktualizację, aby przełączyć się na natywną wersję Apple Silicon.",
+  "aac0f3216dfe777d": "Ten Mac ma Apple Silicon, ale K2 Code nadal uruchamia wersję Intel pod Rosettą. Uruchom ponownie, aby zainstalować pobraną wersję Apple Silicon.",
+  "5761c6ba267618f5": "Ten Mac ma Apple Silicon, ale K2 Code nadal uruchamia wersję Intel pod Rosettą. Następna aktualizacja aplikacji zastąpi ją natywną wersją Apple Silicon.",
   "58403ab5a809153d": [
     "Aktualizacja ",
     ["version"],
@@ -9535,12 +9535,12 @@
   "da7dbb06eb0521bc": "Aktualne",
   "1d45e88138b4a837": "Aktualizacja gotowa do pobrania",
   "f44a122983fb1952": "Aktualizacja gotowa do instalacji",
-  "a6884992f6b20d77": [
+  "bcf6ccaaea4af854": [
     "Zainstalować aktualizację ",
     ["version"],
-    " i ponownie uruchomić K3 Code?\n\nWszelkie uruchomione zadania zostaną przerwane. Upewnij się, że jesteś gotowy, zanim kontynuujesz."
+    " i ponownie uruchomić K2 Code?\n\nWszelkie uruchomione zadania zostaną przerwane. Upewnij się, że jesteś gotowy, zanim kontynuujesz."
   ],
-  "160f8f6a94200473": "Zainstalować aktualizację i ponownie uruchomić K3 Code?\n\nWszelkie uruchomione zadania zostaną przerwane. Upewnij się, że jesteś gotowy, zanim kontynuujesz.",
+  "aeec7043ce95c477": "Zainstalować aktualizację i ponownie uruchomić K2 Code?\n\nWszelkie uruchomione zadania zostaną przerwane. Upewnij się, że jesteś gotowy, zanim kontynuujesz.",
   "592fa6b64e637926": "Automatyczne aktualizacje nie są dostępne w tej wersji.",
   "21f3082feec7a4a3": "Aktualizacje niedostępne",
   "785d723afe13e35d": "Sprawdź aktualizacje",
@@ -9686,9 +9686,9 @@
     ["label"],
     ", innego komputera. Dodaj go zamiast tego jako osobne środowisko."
   ],
-  "376d7935685f08b8": [
+  "7a8942345477f680": [
     ["label"],
-    " uruchamia K3 Code ",
+    " uruchamia K2 Code ",
     ["serverVersion"],
     ", ale ten desktop to ",
     ["appVersion"],
@@ -9897,7 +9897,7 @@
     ["error"],
     " Pojawi się na pasku bocznym, gdy ten klient nadrobi opóźnienie."
   ],
-  "fa003b46b4ff7781": "K3 Code nie mógł dodać projektu.",
+  "8b8e71671c9848dd": "K2 Code nie mógł dodać projektu.",
   "fb68ae7ea4686b5e": "Połącz wybrane środowisko i spróbuj ponownie.",
   "12c17fc60b42a941": ["Połącz ", ["environment"], " i spróbuj ponownie."],
   "03a98c96b3759e56": [["title"], " na bieżącym środowisku"],
@@ -9936,7 +9936,7 @@
     ["command"],
     " w terminalu na tym komputerze."
   ],
-  "b59967ff68dd8660": "K3 Code nie mógł otworzyć nowego wątku.",
+  "106417e44e6a9f94": "K2 Code nie mógł otworzyć nowego wątku.",
   "6e01e12de3f3f856": "Ten komputer nie może rozpoczynać wątków bez projektu.",
   "2154e532c4f5d9e7": "Rozpoczynanie triażu…",
   "73a5d7d37a9886ae": "Działania na wątkach niedostępne",
@@ -10175,7 +10175,7 @@
     " aby zmienić jego ustawienia."
   ],
   "886648d451e3a22e": "Podgląd tylko na desktopie",
-  "92ebf814457230a2": "Otwórz K3 Code w aplikacji desktopowej, aby korzystać z podglądu w aplikacji.",
+  "745a35e3e5ccb08b": "Otwórz K2 Code w aplikacji desktopowej, aby korzystać z podglądu w aplikacji.",
   "ea57f4b5a0a6b25f": [
     [
       "mode",
@@ -10350,8 +10350,8 @@
   ],
   "c54cc9c75db9dc58": "Zatwierdzaj tylko logowanie, które właśnie rozpocząłeś.",
   "e9f4b93c4ec30453": "Kod logowania",
-  "a44f3f26c630db89": [
-    "Uzyskaj go w opcji Użyj K3 Code w innej aplikacji (MCP), w Ustawienia → Udostępnianie i dostęp albo po wykonaniu",
+  "6bd3a3e8d62c65e5": [
+    "Uzyskaj go w opcji Użyj K2 Code w innej aplikacji (MCP), w Ustawienia → Udostępnianie i dostęp albo po wykonaniu",
     " ",
     {
       "t": "code",
@@ -11140,7 +11140,7 @@
   "44217ed844aab32e": ["Nie pytaj ponownie o logowanie do ", ["server"]],
   "7833bb766b06f6d4": "Nie pytaj ponownie",
   "03266c0790a8be16": ["Zalogowano do ", ["server"]],
-  "e04567dcdc1abd9e": [["server"], " wymaga zalogowania w K3 Code"],
+  "f6ff6f5a7a61971c": [["server"], " wymaga zalogowania w K2 Code"],
   "40444c5493b45927": "Agent potrzebuje tego logowania, aby korzystać z serwera. Dokończysz je w przeglądarce.",
   "8aecbd38f1facf71": "Zatwierdź dostęp w przeglądarce. Następnie otworzy się strona, która może się nie wczytać: skopiuj adres tej strony i wklej go tutaj.",
   "2281dc87b05d4a4c": "Rozpoczynanie logowania…",
@@ -11256,6 +11256,7 @@
   "a6979d1580d6e58e": "Wyszukiwanie modeli projektu...",
   "1c0ea80db888744e": "Nie znaleziono modeli",
   "1b4fa45dbaca4b1d": "Ustawienia dostawcy",
+  "b7d2b3e87fd73e81": ["Zostało ", ["remaining"], "%"],
   "573648d51e8407c4": [["label"], ": Wyłączone w ustawieniach."],
   "4133fd562fbb0859": [["label"], ": Niedostępne. ", ["message"]],
   "bb351f81dd72771f": [["label"], ": Ograniczone. ", ["message"]],
@@ -11263,7 +11264,6 @@
   "cb675b95853cbb90": [["label"], ": Niedostępne."],
   "81665d075454d4f3": [["label"], ": Ograniczone."],
   "c4c0a9a5a182aa6b": [["label"], ": Nie gotowe."],
-  "b7d2b3e87fd73e81": ["Zostało ", ["remaining"], "%"],
   "c77fb2068a5a56ec": "Dostawcy",
   "df0b1926f0b24578": "Dodaj dostawcę",
   "3b205a1c17c06fbd": "Ulubione",
@@ -11445,7 +11445,7 @@
   "0a390286be34ef82": "Zapisywanie",
   "aa48b4d278b7fae5": "Edytowanie w kompozytorze",
   "49414ffb9aed57ab": "Usuń z kolejki",
-  "52764e900fecb961": "Wysłane przez K3 Code",
+  "31eaa4936e74dc45": "Wysłane przez K2 Code",
   "ded43a280aed9f20": "Otwórz wątek",
   "7635dd64bbbe10ec": "Otwórz automatyzację",
   "a5f0bcfda41e0b8c": "Wznów czytanie",
@@ -11459,9 +11459,9 @@
   "88e63f144acff25e": "Zatrzymaj czytanie",
   "912fdb97fe4427d7": "Anuluj generowanie mowy",
   "6f0e108a57a89d78": "Pull requesty niedostępne",
-  "2912016759f17f69": "Zaktualizuj serwer K3 Code tego środowiska, aby przeglądać pull requesty.",
+  "a52567fd96eda0f6": "Zaktualizuj serwer K2 Code tego środowiska, aby przeglądać pull requesty.",
   "9d4dd7d1d3c2c1bf": "Zgłoszenia niedostępne",
-  "62aca54ca279c449": "Zaktualizuj serwer K3 Code tego środowiska, aby przeglądać zgłoszenia.",
+  "64c0f202562fd84f": "Zaktualizuj serwer K2 Code tego środowiska, aby przeglądać zgłoszenia.",
   "d11234c744676a1e": ["Pokaż ", ["label"]],
   "993dcd04611f9571": "Zapisz bezpiecznie",
   "37369a29116b293b": "Wróć do subagentów",
@@ -12219,7 +12219,7 @@
   "75cdbffdefbbae3a": "Tryb ultraszybki włączony",
   "79c3a186139f8c86": "Tryb szybki włączony",
   "a772b49a38a3db40": "Co poszło nie tak?",
-  "242e0b1d451d3126": "Agent czyta tutaj logi i kod K3 Code i pyta, zanim zastosuje poprawkę albo coś opublikuje.",
+  "6f6c59840226ffa7": "Agent czyta tutaj logi i kod K2 Code i pyta, zanim zastosuje poprawkę albo coś opublikuje.",
   "b29e1856c4aab31f": "Ten komputer",
   "275a97b4af3c6482": "Skopiuj polecenie, do terminala",
   "e7588632064e0364": "Skopiowano",
@@ -12827,7 +12827,7 @@
   "491887c4084c9d9a": "Nie udało się rozłączyć serwera",
   "edf6969e56e3b571": "Nie udało się rozłączyć.",
   "bc57fdef2cf44507": ["serwer ", ["environment"]],
-  "76ca54251c927bce": "serwer",
+  "e40a6d16489f1ec7": "serwer",
   "d64269d2c1506700": "Ukryj wątki tego serwera. Włącz go ponownie w Środowiskach.",
   "b06850d51cab5711": [["environment"], " czeka na zatwierdzenie tego urządzenia"],
   "a6528cf818473317": [["environment"], " ponownie się łączy"],
@@ -12876,7 +12876,7 @@
   "5f22769ea6e0ca23": "Klienci mobilni",
   "e3fdf96d0915cc82": "Urządzenia mobilne, które otrzymują powiadomienia z Twoich środowisk.",
   "fe4e834cd36123fe": "Brak klientów mobilnych",
-  "4fd3d23e9ab7c408": "Zainstaluj K3 Code na telefonie i zaloguj się do T3 Connect, aby otrzymywać powiadomienia push i Live Activities.",
+  "e10e44ec1aadd7bf": "Zainstaluj K2 Code na telefonie i zaloguj się do T3 Connect, aby otrzymywać powiadomienia push i Live Activities.",
   "de111af2fe5653a6": "Nie udało się wczytać klientów mobilnych",
   "789f6d23627d33da": "Ustawienia T3 Connect",
   "095fd3460c161958": "Nie ma go już na Twoim koncie T3 Connect.",
@@ -13055,7 +13055,7 @@
   "8b883c038d6b98a6": "Nie udało się odrzucić komputera",
   "d87189f4efe88d9a": "Spróbuj ponownie za chwilę.",
   "cd54512f1e4f9f95": "Komputery czekające na dołączenie",
-  "ddecc47231b39c7f": [
+  "02ae5bfd955413f2": [
     "Zgłoszone: ",
     {
       "i": 1,
@@ -13066,7 +13066,7 @@
       "i": 2,
       "v": "v"
     },
-    ", K3 Code ",
+    ", K2 Code ",
     {
       "i": 3,
       "v": "v"
@@ -13099,14 +13099,14 @@
   "cc1b93a186ef9ecd": "Walidowanie pliku wykonywalnego",
   "3d8d39f959fa89d0": "Aktywowanie instalacji",
   "3b60fb128c3c1e17": "Zainstalować klienta relay?",
-  "4a48c5cfc4be88ac": "K3 Code przygotowuje to środowisko do bezpiecznego dostępu przez T3 Connect.",
-  "735d4d07b72d189e": "K3 Code potrzebuje klienta relay, aby udostępnić to środowisko przez T3 Connect.",
+  "643104146f6a1ed0": "K2 Code przygotowuje to środowisko do bezpiecznego dostępu przez T3 Connect.",
+  "efcae11ef466c1ea": "K2 Code potrzebuje klienta relay, aby udostępnić to środowisko przez T3 Connect.",
   "6ea64dac7a097177": [["step"], " z ", ["total"]],
   "8ad71d41ce8a808e": "Postęp instalacji klienta relay",
-  "e246fd83835b039a": "Trzymaj K3 Code otwarte podczas instalacji klienta relay.",
+  "cdc6b119b789254c": "Trzymaj K2 Code otwarte podczas instalacji klienta relay.",
   "0932e0330e2f409d": "Zarządzany klient relay",
-  "40308d8b4bb7b88c": [
-    "K3 Code pobierze i zainstaluje wersję",
+  "00687cb1bf4ce299": [
+    "K2 Code pobierze i zainstaluje wersję",
     " ",
     {
       "i": 1,
@@ -13158,7 +13158,7 @@
   "be40f211fbbc30c2": "Monit weryfikacji SSH nie powiódł się.",
   "525b4957642458df": "Ten monit weryfikacji SSH wygasł. Spróbuj połączyć się ponownie.",
   "f76ea65218a25f9f": "Wymagana weryfikacja SSH",
-  "09b5bf5fdf93db0a": [
+  "6ae83de5197868aa": [
     "Wpisz hasło lub kod weryfikacyjny wymagany przez",
     " ",
     {
@@ -13169,7 +13169,7 @@
         "v": "v"
       }
     },
-    ". K3 Code przekazuje Twoją odpowiedź do lokalnego procesu SSH i trzyma ją w pamięci, aby ponownie użyć dla tego hosta. K3 Code nie zapisuje jej na dysk."
+    ". K2 Code przekazuje Twoją odpowiedź do lokalnego procesu SSH i trzyma ją w pamięci, aby ponownie użyć dla tego hosta. K2 Code nie zapisuje jej na dysk."
   ],
   "1c26f62937f27d39": "Klucze SSH mogą zastąpić hasło, ale Twój serwer może nadal wymagać kodu weryfikacyjnego.",
   "542ef10ed251b050": "Polecenie składania przekroczyło czas oczekiwania.",
@@ -14138,7 +14138,7 @@
     " ten adres. Każda aplikacja nadal wymaga Twojej zgody."
   ],
   "0433d09e488ada99": ["Najpierw połącz się z ", ["environment"], "."],
-  "da752f2f957eb9ab": ["Zaktualizuj K3 Code w ", ["environment"]],
+  "b496ce969b7f5f0a": ["Zaktualizuj K2 Code w ", ["environment"]],
   "77270e69fabec88c": ["To urządzenie wymaga uprawnienia Podgląd relay w ", ["environment"], "."],
   "a9698336bd4db2c3": ["Poprawka: ", ["fix"]],
   "36416b5a3acb3ea3": ["Włącz T3 Connect dla ", ["environment"]],
@@ -14176,8 +14176,8 @@
   "9ec433045537acfc": "Sprawdź ponownie",
   "88f60e3d23ebcdd8": "Sprawdzanie T3 Connect…",
   "5492129175e04f8d": "Konto T3 Connect wykorzystało już wszystkie tunele.",
-  "ad3c00f7842fe49f": [
-    "Zrestartuj K3 Code w ",
+  "8b81e90fe4ae02f1": [
+    "Zrestartuj K2 Code w ",
     {
       "i": 1,
       "v": "v"
@@ -14271,7 +14271,7 @@
   "4c55f95d7bf70897": "Nie udało się odczytać ustawień",
   "a88b5d1676f9a308": "Nadal trwa łączenie",
   "a57764994115b134": "Nie udało się wczytać zapisanych ustawień.",
-  "c457da212ca64c58": "K3 Code nie mógł potwierdzić tego obszaru roboczego.",
+  "b311c23321285bf3": "K2 Code nie mógł potwierdzić tego obszaru roboczego.",
   "cc423ba542c74378": "Przeładuj",
   "148cf2b3cf1dc68a": "Interfejs API schowka jest niedostępny podczas kopiowania kodu logowania.",
   "462408c0af7ee994": "Nie udało się skopiować kodu logowania do schowka.",
@@ -14437,7 +14437,7 @@
   ],
   "7f07dbeb56cf7789": ["Nie udało się ponownie sprawdzić projektów. ", ["error"]],
   "37594e7aadec2c39": "Telefon",
-  "943607ab431986cf": "Aplikacja K3 Code na iPhone'a i Androida",
+  "1a969890f59d8cda": "Aplikacja K2 Code na iPhone'a i Androida",
   "d555ef79e7e50037": "Sprawdź T3 Connect",
   "13cf23e550bff7c3": "T3 Connect jest włączone, ale aplikacja nie może uzyskać dostępu do tego komputera.",
   "2a87380f9cfca8b4": "Zalogowano. Udostępnij ten komputer, aby aplikacja miała do niego dostęp.",
@@ -14511,8 +14511,8 @@
   ],
   "e91952ce5869d80c": "teraz",
   "216ab7514aea1d61": "Rozpocznij bez agenta",
-  "b2f4b34be982f554": [
-    "K3 Code zbiera pseudonimowe dane o użytkowaniu produktu, aby ulepszać aplikację. Jak z tego zrezygnować, opisuje",
+  "418fa3003c3b6a43": [
+    "K2 Code zbiera pseudonimowe dane o użytkowaniu produktu, aby ulepszać aplikację. Jak z tego zrezygnować, opisuje",
     " ",
     {
       "t": "a",
@@ -14544,8 +14544,8 @@
   "41c978af6006ea19": "Więcej agentów w rejestrze ACP",
   "2e2db5059c528f47": "Przeglądaj",
   "53d6f3510e1d2505": "Zaimportuj swoje projekty",
-  "462d540e20e17d97": [
-    "K3 Code może odczytać historię sesji ",
+  "06e3233faeb8fe89": [
+    "K2 Code może odczytać historię sesji ",
     {
       "i": 1,
       "v": "v"
@@ -14570,7 +14570,7 @@
     },
     " "
   ],
-  "3987aad526b52162": "Korzystaj z K3 Code na telefonie",
+  "51e38ebc868c78e1": "Korzystaj z K2 Code na telefonie",
   "37c66042ce1906da": "Zeskanuj telefonem, aby pobrać aplikację.",
   "1b4364ef89b07f35": "Nie udało się sprawdzić T3 Connect.",
   "7b10d40dd15938e5": "Twój telefon ma dostęp do tego komputera. Zaloguj się do aplikacji tym samym kontem.",
@@ -14674,7 +14674,7 @@
   ],
   "ea8745cfdf25286d": "Wyczyść pliki cookie",
   "2f7b5572591cd41e": "Wyczyść pamięć podręczną",
-  "7304d2149ea9b6a4": "Podgląd jest dostępny tylko w aplikacji komputerowej K3 Code.",
+  "70e6c47e60860d2d": "Podgląd jest dostępny tylko w aplikacji komputerowej K2 Code.",
   "4c3c081c81a78125": "Sparuj tego klienta ponownie z dostępem do podglądu, aby sterować podglądami przeglądarki.",
   "62b5ae473fdf126c": ["Usuń ", ["url"], " z historii"],
   "88520f583bd9918c": "Ukryj szczegóły",
@@ -14743,7 +14743,7 @@
   "b0a1af4e89b4e8f3": "Nie udało się przechwycić wybranego elementu",
   "41ac21fdaa637d6d": "Adnotacja została zachowana bez zrzutu ekranu.",
   "9549a160004549ab": "Strona się nie wczytała. Wybieranie jest niedostępne do czasu wyrenderowania strony",
-  "b259f94c34e83d19": "Ta karta jest otwarta w aplikacji komputerowej K3 Code.",
+  "fc6e8b9e0f135424": "Ta karta jest otwarta w aplikacji komputerowej K2 Code.",
   "f106196e1bc1a00a": "Nie udało się odpiąć podglądu",
   "0e3e43dd1a4b9723": "Pływający podgląd przeglądarki",
   "8e68e7854bab1b9f": "Zamknij odpięty podgląd",
@@ -14774,25 +14774,25 @@
   "38227f5b6b4c543f": "Otwórz ten prompt",
   "167cf684e9d85641": "Otwiera się jako wersja robocza. Nic nie zostanie uruchomione, dopóki nie naciśniesz Wyślij.",
   "7c0f0bd5e505a698": "Otwórz ten wątek",
-  "9f99db9d2d94d681": "Otwiera się w K3 Code, jeśli jesteś połączony z komputerem, na którym działa.",
+  "058926780693c644": "Otwiera się w K2 Code, jeśli jesteś połączony z komputerem, na którym działa.",
   "cbc73ea0c2e9b6cb": "Otwiera jeden z Twoich wątków.",
   "368639f5fb5b6e49": ["Pull request ", ["pullRequest"]],
   "b70691c3397cbb6f": ["Repozytorium ", ["repository"]],
   "cd186c9e57ca07aa": ["Model ", ["model"]],
-  "dbf5c17b2e08a57e": [
+  "605155dd775a6f5c": [
     [
       "count",
       "plural",
       {
-        "few": ["K3 Code usunęło ", ["count"], " ukryte znaki. Przeczytaj prompt przed wysłaniem."],
+        "few": ["K2 Code usunęło ", ["count"], " ukryte znaki. Przeczytaj prompt przed wysłaniem."],
         "many": [
-          "K3 Code usunęło ",
+          "K2 Code usunęło ",
           ["count"],
           " ukrytych znaków. Przeczytaj prompt przed wysłaniem."
         ],
-        "one": ["K3 Code usunęło ", ["count"], " ukryty znak. Przeczytaj prompt przed wysłaniem."],
+        "one": ["K2 Code usunęło ", ["count"], " ukryty znak. Przeczytaj prompt przed wysłaniem."],
         "other": [
-          "K3 Code usunęło ",
+          "K2 Code usunęło ",
           ["count"],
           " ukrytych znaków. Przeczytaj prompt przed wysłaniem."
         ]
@@ -14803,7 +14803,7 @@
   "60abb7032bfcfda5": "Otwórz w aplikacji komputerowej",
   "74da45ffb53c3ab1": "Ten prompt zawierał ukryte znaki, może być złośliwy",
   "2053d7c11214c657": "Kontynuuj tutaj",
-  "215b9d6d7113402e": "Pobierz K3 Code",
+  "6e664cf00a9300cf": "Pobierz K2 Code",
   "d2e48075c05360e5": "Zapamiętaj mój wybór",
   "f3498c9e655a4498": [
     "Ten link prosi o ",
@@ -14818,7 +14818,7 @@
     " tutaj nie oferuje, więc użyto jego domyślnego modelu."
   ],
   "4b20f4873b1cf837": "Żaden z Twoich komputerów nie może teraz rozpocząć wątku bez projektu.",
-  "6a49787b90760fc1": "Ten komputer nie może klonować z linku. Zaktualizuj na nim K3 Code lub sklonuj repozytorium z palety poleceń.",
+  "4cca0453b1f85fbb": "Ten komputer nie może klonować z linku. Zaktualizuj na nim K2 Code lub sklonuj repozytorium z palety poleceń.",
   "d15324f768b3e25e": "Klonowanie rozpoczęło się, ale projekt się nie pojawił.",
   "59be9c259fa76f57": ["Klonowanie ", ["repository"]],
   "1fe57bd1a1dcff23": "Otwórz ten link ponownie po zakończeniu klonowania.",
@@ -16707,7 +16707,7 @@
   "a29603c0eaad2794": "Szukaj pull requestów albo label:bug",
   "15ee8bc75c1646fe": "Najpierw wybierz pull request",
   "73b5306b70c02abc": "Wczytywanie pull requestów…",
-  "2d93c953a338514b": "Zaktualizuj swoje serwery K3 Code, aby przeglądać pull requesty.",
+  "4a293f720a8e31ac": "Zaktualizuj swoje serwery K2 Code, aby przeglądać pull requesty.",
   "afacf4f25b6a2a2a": [["error"], " Pokazuję ostatnio wczytane pull requesty."],
   "0dbb6316a2cd3f42": "Aktualizowanie pull requestów",
   "46980a32845968e2": "Wczytywanie kolejnych",
@@ -17517,8 +17517,8 @@
     ["browser"],
     " na potrzeby tego importu."
   ],
-  "ae09d0b9ced3d25e": "Dostęp jest nadal wymagany. Zamknij i otwórz ponownie K3 Code, jeśli właśnie na to zezwoliłeś, a następnie ponów import.",
-  "17298ea266aac0cd": "Jeśli dostęp nie zaktualizuje się po zezwoleniu, zamknij i otwórz ponownie K3 Code, a następnie ponów import.",
+  "30bca5a2edacbcf4": "Dostęp jest nadal wymagany. Zamknij i otwórz ponownie K2 Code, jeśli właśnie na to zezwoliłeś, a następnie ponów import.",
+  "3dace24eb182175f": "Jeśli dostęp nie zaktualizuje się po zezwoleniu, zamknij i otwórz ponownie K2 Code, a następnie ponów import.",
   "e4955b221bd7c8ed": "Osiągnięto limit profili. Wybierz istniejący profil, do którego chcesz zaimportować.",
   "85ad4f28189b521f": "Z",
   "d61bde17529b8cf1": "Do",
@@ -17617,21 +17617,21 @@
     " jest otwarta, więc jej pliki cookie nie mogą być jeszcze odczytane. Zamknij ją, a następnie kontynuuj."
   ],
   "33e46d95a6e43975": "Zamknąłem ją",
-  "648fcd78448e0c02": [
-    "Pozwól K3 Code odczytać pliki cookie ",
+  "7f9a7bc03ce8f7c9": [
+    "Pozwól K2 Code odczytać pliki cookie ",
     {
       "i": 1,
       "v": "v"
     },
     ""
   ],
-  "65d2cf31a4fb003a": [
+  "50b197a4d89eeb70": [
     "Aby zaimportować pliki cookie z ",
     {
       "i": 1,
       "v": "v"
     },
-    ", K3 Code potrzebuje pełnego dostępu do dysku. Włącz go w ustawieniach systemowych, a potem wróć, aby dokończyć import. Możesz cofnąć dostęp po zakończeniu importu."
+    ", K2 Code potrzebuje pełnego dostępu do dysku. Włącz go w ustawieniach systemowych, a potem wróć, aby dokończyć import. Możesz cofnąć dostęp po zakończeniu importu."
   ],
   "defcbc970d66a405": [
     "Importuj z ",
@@ -17682,7 +17682,7 @@
   "23c1cb8450787fa4": "Przygotowywanie zmian…",
   "e5303c69b96c06dc": "Przejrzyj zmiany",
   "c2ab637b0bf64772": "Łączenie z Twoim pulpitem…",
-  "a22511fdb79f3b43": "Uruchom ponownie K3 Code, aby dokończyć podłączanie skrótu.",
+  "c647d30fb17b1907": "Uruchom ponownie K2 Code, aby dokończyć podłączanie skrótu.",
   "85474a0da7454f91": "Użyj pliku ustawień skrótów Twojego pulpitu. Niestandardowy parametr --config albo NIRI_CONFIG może zmienić jego położenie.",
   "b62fb1454a000d47": "Użyj pliku ustawień skrótów Twojego pulpitu. W Omarchy użyj własnego pliku powiązań, nie jego domyślnych.",
   "1fea9b88e86bfcea": ["Kopia zapasowa: ", ["path"]],
@@ -17696,10 +17696,10 @@
   "256a718904049152": "Skrót",
   "8e69f303e7e62311": "Naciśnij swój skrót. Esc anuluje.",
   "8ab8ef3dc5c9ccbe": "Tylko te zmiany zostaną zapisane. Zachowamy kopię zapasową.",
-  "ad60958100d8b034": "Pozwól K3 Code odczytać ustawienia Twojego pulpitu. Przejrzysz tutaj wszystkie zmiany przed zapisaniem.",
+  "f9fb77773f7f6b47": "Pozwól K2 Code odczytać ustawienia Twojego pulpitu. Przejrzysz tutaj wszystkie zmiany przed zapisaniem.",
   "0f3ce8b38a3b806f": "Rozwiązywanie problemów",
   "b472a7b2482b54bf": "Plik ustawień",
-  "e6604721047ba93a": "K3 Code odczytuje też wszystkie pliki dołączone przez ten plik.",
+  "fbc852bf9970f29a": "K2 Code odczytuje też wszystkie pliki dołączone przez ten plik.",
   "527020f2ae8b43af": [
     "Powiązane z ",
     {
@@ -17712,8 +17712,8 @@
   "e1fcc4b74faaae02": "Usuń skrót…",
   "efa55bbb1d3aa45e": "Przejrzyj zmiany",
   "3e02b74615e20d82": "Konfiguracja ręczna",
-  "833262c9220766a6": [
-    "Wyłącz przechwytywanie w K3 Code, aby to zatrzymać. Usuń skrót z ",
+  "6f46ae4bffd2ac9c": [
+    "Wyłącz przechwytywanie w K2 Code, aby to zatrzymać. Usuń skrót z ",
     {
       "i": 1,
       "v": "v"
@@ -17729,7 +17729,7 @@
   "647aa17e2ff223b1": "Usuń połączenie",
   "182883a609f139c2": "Kontynuuj z ChatGPT",
   "6b9b6ebc5d641bc1": "Twój plan ChatGPT jest połączony",
-  "33b8041e739fc01f": "Kwalifikujące się użycie w K3 Code korzysta z Twojego planu ChatGPT. Zarządzaj współdzielnym użyciem i ustawieniami kredytów w ChatGPT.",
+  "614393ca8f7735cd": "Kwalifikujące się użycie w K2 Code korzysta z Twojego planu ChatGPT. Zarządzaj współdzielnym użyciem i ustawieniami kredytów w ChatGPT.",
   "9fab133b45263f32": [
     {
       "i": 1,
@@ -17741,15 +17741,15 @@
       "v": "v"
     }
   ],
-  "064518abf7466dc3": "Nie udało się zainstalować k3",
-  "1c1fbc4abfbf697b": "Nie udało się usunąć k3",
-  "dfa595607f941a48": "Nie udało się dodać k3 do PATH",
-  "3a7aca04d1505bda": [
-    "Inne k3 w ",
+  "e1d2f2846432dadd": "Nie udało się zainstalować k2",
+  "34914352ba3bca23": "Nie udało się usunąć k2",
+  "d1d8571b48674c80": "Nie udało się dodać k2 do PATH",
+  "485610c8ecc17c8d": [
+    "Inne k2 w ",
     ["path"],
-    " uruchamia się pierwsze w nowym terminalu. Usuń je, aby korzystać z wersji K3 Code."
+    " uruchamia się pierwsze w nowym terminalu. Usuń je, aby korzystać z wersji K2 Code."
   ],
-  "ad71f9717e2c3e9a": "Uruchamiaj CLI K3 Code jako `k3` z dowolnego terminala.",
+  "a76be5176223d733": "Uruchamiaj CLI K2 Code jako `k2` z dowolnego terminala.",
   "497204e7b2dfae2d": [
     "Zainstalowano w ",
     ["path"],
@@ -17767,13 +17767,13 @@
     ["path"],
     ", ale ten katalog nie jest jeszcze w Twoim PATH."
   ],
-  "05ccbbda4bf5ea5d": [
+  "ca9b48f801f6d87b": [
     "Zainstalowano w ",
     ["path"],
-    ", ale ten katalog nie jest jeszcze w Twoim PATH. Dodaj jego folder do PATH, aby uruchamiać `k3`."
+    ", ale ten katalog nie jest jeszcze w Twoim PATH. Dodaj jego folder do PATH, aby uruchamiać `k2`."
   ],
-  "8e1a284f5396aaa0": "Usuń",
-  "96246359cba38942": "Zainstaluj",
+  "5baee0f760870904": "Usuń",
+  "6a546563b7dfae72": "Zainstaluj",
   "73076e4b1abe7154": "Model OpenRouter",
   "3dd684fce2f7fd48": "Wyszukaj modele transkrypcji",
   "d6a83a50104ff552": "Nie udało się zapisać tej zmiany. Sprawdź połączenie i spróbuj ponownie.",
@@ -17865,10 +17865,10 @@
   "73e395d4cb08ad28": "Instalowanie Codex.",
   "2d911c334e9f2a0d": "Sprawdzanie Codex.",
   "cbbe7293960a5d6f": ["Twój zainstalowany Codex · v", ["version"], "."],
-  "05371b7cb69bf074": ["Zarządzany przez K3 Code · v", ["version"], "."],
+  "bc87c969897bf6bf": ["Zarządzany przez K2 Code · v", ["version"], "."],
   "ce84e0c74d921247": "Używa zainstalowanego przez Ciebie Codex.",
-  "4c0d906f66478c41": "Zarządzany przez K3 Code.",
-  "5bd4faded2a7136a": "K3 Code pobiera Codex i zarządza nim za Ciebie.",
+  "117f3a8172919b76": "Zarządzany przez K2 Code.",
+  "c16ee9ce076a170b": "K2 Code pobiera Codex i zarządza nim za Ciebie.",
   "66f98835467ce801": "Kończenie logowania...",
   "222f13f4adfb81ed": ["Kontynuuj jako ", ["email"], " na OpenAI."],
   "ba40572040ee5f0f": "Dokończ logowanie w przeglądarce.",
@@ -17889,7 +17889,7 @@
   "06356117a40f80ea": "Połącz konto ponownie",
   "564d9e9e3de4ea8d": "Nie udało się odczytać stanu konfiguracji Codex. Połącz ponownie i spróbuj jeszcze raz.",
   "9a12ec418f919ea5": "Ścieżka pliku binarnego",
-  "dbb78729245c8542": "Wybrany przez K3 Code.",
+  "2cfc2185a7b69b3f": "Wybrany przez K2 Code.",
   "5154ad8f04662671": "Ścieżka pliku binarnego Codex",
   "3dade534f028d632": "Nie udało się odczytać ścieżki środowiska uruchomieniowego",
   "9fe8ab688d5a67b8": "Ścieżka CODEX_HOME",
@@ -17911,7 +17911,7 @@
     },
     "."
   ],
-  "24ee10af9f0b6ca1": "Jeśli logowanie nie wraca do K3 Code, wklej adres URL z końcowej strony localhost.",
+  "549ba67f6f1700ca": "Jeśli logowanie nie wraca do K2 Code, wklej adres URL z końcowej strony localhost.",
   "90f46dbf8782cfde": "Połącz",
   "2c2103f711ffceb5": "Wypróbuj logowanie w przeglądarce",
   "f2400365e53495c3": "Inne sposoby połączenia",
@@ -18059,7 +18059,7 @@
   "4b3ae2362abf9fda": "Backend WSL",
   "40054beb65cb31c5": "(domyślnie)",
   "d239ed7c6e542da6": "Tylko WSL",
-  "fbb9d9e46c54a2e8": "Uruchamia tylko backend WSL. K3 Code uruchamia się ponownie po zmianie.",
+  "722ea0b802a0202c": "Uruchamia tylko backend WSL. K2 Code uruchamia się ponownie po zmianie.",
   "ba3bf51fa2a6ae22": "Uruchamiaj tylko WSL",
   "6a8d63ab52d247dd": "Użyj Tailscale Serve, aby udostępnić ten backend przez adres URL HTTPS MagicDNS.",
   "98d6a6eacdf5ff2b": "Włącz Tailscale HTTPS",
@@ -18088,8 +18088,8 @@
   "a353886ba6693ab7": "Autoryzowani klienci",
   "320abbac2c297ca3": "Włączyć dostęp do sieci?",
   "e3f8e8aa11137a18": "Wyłączyć dostęp do sieci?",
-  "f565268af7178195": "Pozwól swoim innym urządzeniom łączyć się z K3 Code przez sieć. Sparuj urządzenia, aby nadać im dostęp. K3 Code uruchomi się ponownie.",
-  "6c239532c7b78c1e": "Urządzenia połączone przez sieć lokalną zostaną rozłączone. Istniejące tunele, takie jak T3 Connect czy Tailscale HTTPS, będą nadal działać. K3 Code uruchomi się ponownie.",
+  "3602db009d2ccb72": "Pozwól swoim innym urządzeniom łączyć się z K2 Code przez sieć. Sparuj urządzenia, aby nadać im dostęp. K2 Code uruchomi się ponownie.",
+  "66d25385ee69b6c2": "Urządzenia połączone przez sieć lokalną zostaną rozłączone. Istniejące tunele, takie jak T3 Connect czy Tailscale HTTPS, będą nadal działać. K2 Code uruchomi się ponownie.",
   "cbe80eca0e698d0a": "Uruchom ponownie i włącz",
   "2628614d596fcd69": "Uruchom ponownie i wyłącz",
   "a2d5eb6f5a1d67ea": "Wyłączyć WSL i przełączyć z powrotem na Windows?",
@@ -18098,12 +18098,12 @@
   "25514bc3306419ab": "Uruchom backend WSL",
   "05274816cd0b8669": "Uruchamiać tylko backend WSL?",
   "c3e67c8230a47a12": "Włączyć ponownie backend Windows?",
-  "ce7c12aff7f152fe": "K3 Code uruchomi się ponownie na backendzie Windows. Wątki i projekty otwarte na WSL pozostają bezpieczne w dystrybucji i będą znów dostępne po ponownym włączeniu WSL.",
-  "ee5562400ee962c5": "Backend WSL zatrzyma się. Wątki i projekty otwarte na WSL pozostają bezpieczne w dystrybucji, ale będą niedostępne w K3 Code do czasu ponownego włączenia WSL.",
-  "b243fefb64a0c39d": "K3 Code uruchomi ponownie backend WSL na nowej dystrybucji. Sesje działające na obecnej dystrybucji zostaną przerwane.",
+  "d5f72dab26b28d36": "K2 Code uruchomi się ponownie na backendzie Windows. Wątki i projekty otwarte na WSL pozostają bezpieczne w dystrybucji i będą znów dostępne po ponownym włączeniu WSL.",
+  "72cc252053543245": "Backend WSL zatrzyma się. Wątki i projekty otwarte na WSL pozostają bezpieczne w dystrybucji, ale będą niedostępne w K2 Code do czasu ponownego włączenia WSL.",
+  "71aa96ded580e13c": "K2 Code uruchomi ponownie backend WSL na nowej dystrybucji. Sesje działające na obecnej dystrybucji zostaną przerwane.",
   "bf5ef5a44a36a059": "Uruchomić backend WSL obok Windows, czy zatrzymać backend Windows i używać tylko WSL? Możesz to później zmienić w Ustawieniach.",
-  "382e56691f7798b5": "K3 Code uruchomi się ponownie i wystartuje tylko backend WSL. Twoje projekty po stronie Windows będą niedostępne, dopóki tego nie wyłączysz.",
-  "0c01fb762498d832": "K3 Code uruchomi się ponownie i przywróci backend Windows obok WSL.",
+  "105be831d15c7b5b": "K2 Code uruchomi się ponownie i wystartuje tylko backend WSL. Twoje projekty po stronie Windows będą niedostępne, dopóki tego nie wyłączysz.",
+  "e19ca7c9defb810b": "K2 Code uruchomi się ponownie i przywróci backend Windows obok WSL.",
   "033c5775e5fb5b00": "Używaj tylko WSL",
   "c920939b5c6dd8af": "Uruchom oba backendy",
   "81c78109f4ae0e38": "Przełącz na Windows",
@@ -18133,10 +18133,10 @@
   "5efa21c55ba2ac54": "To połączenie może tworzyć linki dostępu, ale nie może wyświetlać autoryzowanych klientów.",
   "40335d08877bc746": "Zastosowywanie…",
   "84fc63fcbcce915e": "Wyłączyć Tailscale HTTPS?",
-  "605ddc5a9c71044c": "K3 Code uruchomi ponownie lokalny backend bez Tailscale Serve.",
+  "3d4bb4d004271d04": "K2 Code uruchomi ponownie lokalny backend bez Tailscale Serve.",
   "336b538d6e55ed78": "Ponowne uruchamianie…",
   "cd7ad8d91a063d09": "Skonfigurować Tailscale HTTPS?",
-  "4ca3f1ec225f91dc": "K3 Code uruchomi ponownie lokalny backend z włączonym Tailscale Serve i poprosi Tailscale o proxyfikację ruchu HTTPS do tego backendu.",
+  "a1ca99d4bb8b42af": "K2 Code uruchomi ponownie lokalny backend z włączonym Tailscale Serve i poprosi Tailscale o proxyfikację ruchu HTTPS do tego backendu.",
   "2a0148ea9068a814": "Port HTTPS",
   "7f4f2ba57d3d1c76": "Podaj port z zakresu od 1 do 65535.",
   "82af9c66caf2f40c": "Punkt końcowy HTTPS",
@@ -18170,10 +18170,10 @@
   "60edca873aeab5aa": "Te bazy danych wciąż zajmują przestrzeń zwolnioną przez czyszczenie historii. Uruchom polecenie na każdym komputerze, aby ją odzyskać. To uruchamia ponownie usługę w tle. Najpierw zamknij aplikację na komputerze, jeśli hostuje to środowisko.",
   "63e94f9165c2d8be": [["amount"], " w ", ["environment"]],
   "5e566004b35a229c": ["Odzyskiwanie ", ["amount"], " w ", ["environment"]],
-  "031a61fd3aea7372": ["K3 Code tam restartuje i wraca za około ", ["minutes"], " min."],
+  "7f2ea896d74a6f2a": ["K2 Code tam restartuje i wraca za około ", ["minutes"], " min."],
   "891e6a0042a5823d": ["Nie udało się odzyskać przestrzeni w ", ["environment"]],
-  "ca32842dc743e199": [
-    "Uruchamia K3 Code tam ponownie. Będzie offline przez około ",
+  "0a2003ada1cdad5a": [
+    "Uruchamia K2 Code tam ponownie. Będzie offline przez około ",
     ["minutes"],
     " min."
   ],
@@ -18193,8 +18193,8 @@
     },
     "?"
   ],
-  "8dd3b0a3178d2016": [
-    "K3 Code na ",
+  "2662eb64900a9d80": [
+    "K2 Code na ",
     {
       "i": 1,
       "v": "v"
@@ -18836,9 +18836,9 @@
   "82af8a0e0d14fc69": "Niestandardowy adres URL wyszukiwania",
   "31d7676b713825e4": "Użyj %s tam, gdzie mają trafić szukane hasła.",
   "a34a786b38317a5a": "Podaj adres http lub https zawierający %s. Do tego czasu wyszukiwania używają DuckDuckGo.",
-  "160ff57824955529": "Kliknięcie linku pull request otwiera go w K3 Code. Wyłącz, aby otwierać linki pull request jak każdy inny, na Twoim hoście gita.",
-  "c5cd164e50b5426a": "Resetuj otwieranie pull requestów w K3 Code do wartości domyślnej",
-  "6faef86835386848": "Otwieraj pull requesty w K3 Code",
+  "e3a21c7612b13a25": "Kliknięcie linku pull request otwiera go w K2 Code. Wyłącz, aby otwierać linki pull request jak każdy inny, na Twoim hoście gita.",
+  "7d3e0e7c1b2149ec": "Resetuj otwieranie pull requestów w K2 Code do wartości domyślnej",
+  "885fa36e559fd414": "Otwieraj pull requesty w K2 Code",
   "62017ef7b25bf4cd": "Ustawienia urządzenia niezapisane na wszystkich środowiskach",
   "1fa14cc049b3d8bc": ["Nie udało się zaktualizować ", ["environments"], "."],
   "b54d5742ca89d371": "Aktualizuj",
@@ -19060,7 +19060,7 @@
   "0d1271defa812dae": "Otwórz keybindings.json",
   "ba861fd9cbf4595e": "Połącz środowisko, aby zmieniać skróty klawiszowe.",
   "d2579ef5c9a5da83": "To połączenie może wyświetlać skróty klawiszowe, ale nie może ich zmieniać.",
-  "c01638899f679786": "K3 Code nie rozpoznaje jeszcze tego warunku. Da się go zapisać, ale może nie pasować, dopóki nie zapewni go środowisko uruchomieniowe.",
+  "562032864fbee0ce": "K2 Code nie rozpoznaje jeszcze tego warunku. Da się go zapisać, ale może nie pasować, dopóki nie zapewni go środowisko uruchomieniowe.",
   "be1f3ea0fa490562": "Gdy oba warunki mogą wystąpić, wygrywa najnowszy pasujący skrót.",
   "bc73d7a0c9ccc021": "Popraw powyższe wyrażenie, aby dalej edytować wizualnie.",
   "7189314b73d9fe61": "Nieprzypisany",
@@ -19072,8 +19072,8 @@
   "67b629d0f2dcabdb": "Kiedy o to poproszę",
   "7649181bd2173f19": "Automatyczne",
   "a0027242afc82925": "Agenci nie wysyłają zespołowi T3 żadnych informacji zwrotnych.",
-  "ded21686cfd6b1a9": "Gdy o to poprosisz, agenci pokazują Ci krótki raport o K3 Code i wysyłają go zespołowi T3, jeśli wyrazisz zgodę.",
-  "164e826d9a0e3336": "Agenci zgłaszają też samodzielnie napotkane problemy z K3 Code, na przykład narzędzie T3, które zawiodło.",
+  "f267872f679a8e75": "Gdy o to poprosisz, agenci pokazują Ci krótki raport o K2 Code i wysyłają go zespołowi T3, jeśli wyrazisz zgodę.",
+  "5f74a9277ddd1350": "Agenci zgłaszają też samodzielnie napotkane problemy z K2 Code, na przykład narzędzie T3, które zawiodło.",
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Grupuj wątki panelu bocznego w foldery projektów. Przypięte wątki zostają na górze, a Uśpione i Dokończone pod folderami.",
   "ccc1e5c173b087a2": "Nieciekawy panel boczny (grupowanie po projekcie)",
@@ -19094,7 +19094,7 @@
   "bb45f1f3e73b1a88": "Mieszane",
   "1fdf38562bbcf86e": "Pokazuj przewidywaną następną wiadomość w pustym composerze po turze Claude lub Codex. Tab ją wpisuje. Każda to dodatkowe zapisane żądanie w ramach Twojego planu. Wymaga Codex 0.165+. Wątki Claude aktualizują się po restarcie.",
   "ab8c13ed56c1c28b": "Proponuj następny prompt",
-  "733e13f218f32312": "Agenci łączą się z serwerami HTTP MCP przez K3 Code, który się na nich loguje i trzyma logowanie poza konfiguracją agenta. Serwery zalogowane gdzie indziej logują się tu ponownie. Otwarte wątki przełączają się po ponownym uruchomieniu agenta.",
+  "03f55c66b8d2f0cb": "Agenci łączą się z serwerami HTTP MCP przez K2 Code, który się na nich loguje i trzyma logowanie poza konfiguracją agenta. Serwery zalogowane gdzie indziej logują się tu ponownie. Otwarte wątki przełączają się po ponownym uruchomieniu agenta.",
   "889c35cc22f62748": "Brama MCP",
   "a9a30551ce8c448f": "Hosty urządzeń Simlock",
   "852caba091be79ab": "Na Macu nowe worktree są klonowane z checkoutu przechowywanego w folderze katalogu domowego T3, zamiast zapisywać każdy plik po kolei. Gdy nie jest to możliwe, używany jest zwykły checkout gita. Wyłączenie usuwa ten cache.",
@@ -19121,7 +19121,7 @@
     },
     ". Dopóki jest wyłączone, przez powiązanie nic nowego się nie uruchamia; działające zadania kończą się."
   ],
-  "f2badbd87c3027e1": [
+  "80a27de22930bd0a": [
     "Pozwól panelowi urządzeń dzierżawić symulatory i emulatory z Twojej własnej",
     " ",
     {
@@ -19137,7 +19137,7 @@
       "i": 2,
       "c": "Urządzenia"
     },
-    ". Wersja alfa, która może się zmienić lub zepsuć. K3 Code nigdy nie instaluje Simlock."
+    ". Wersja alfa, która może się zmienić lub zepsuć. K2 Code nigdy nie instaluje Simlock."
   ],
   "3836976622328d61": "Co agenci tutaj mogą robić tam",
   "b20c269e7ad96f42": "Agent nigdy nie uzyska tam więcej dostępu niż wynika z jego trybu tutaj. Poniżej pełnego dostępu może zmieniać tylko wątki rozpoczęte przez to powiązanie, a nie własne wątki, projekty ani ustawienia tamtego komputera.",
@@ -19235,7 +19235,7 @@
   "03860d65c4052ab5": "Sprawdzanie, które komputery są już powiązane…",
   "6ae265d3fb660da8": "Nie udało się wczytać powiązanych środowisk",
   "0b6c86f601844b68": "Brak powiązanych środowisk",
-  "b655782877db28bb": "Powiąż inny komputer z uruchomionym K3 Code, np. VPS, aby agenci tutaj mogli tam uruchamiać wątki i sterować nimi.",
+  "3190fd23d9f2e43b": "Powiąż inny komputer z uruchomionym K2 Code, np. VPS, aby agenci tutaj mogli tam uruchamiać wątki i sterować nimi.",
   "193ef0f7d070bed2": [["via"], " nie udało się pobrać kodu parowania z ", ["target"]],
   "bd3cdefd7c725f7f": "Zamiast tego podaj jego adres i kod parowania z niego.",
   "0e731b3862330fb5": "Nie udało się powiązać środowiska",
@@ -19266,8 +19266,8 @@
     " również się zakończy, jeśli odpowiada."
   ],
   "0c2beb684fd0c722": [["label"], " nie odpowiedział"],
-  "b62ec8a97274341e": [
-    "Odwołaj \"K3 Code · …\" w Udostępnianiu i dostępie ",
+  "dd98204f58ec1560": [
+    "Odwołaj \"K2 Code · …\" w Udostępnianiu i dostępie ",
     ["label"],
     "'s, aby tam też zakończyć sesję."
   ],
@@ -19287,25 +19287,25 @@
   "0437f14dc850d81d": ["Preferencje obciążenia: ", ["environment"]],
   "a49a651079f9664d": "Nowe wątki we współdzielonych projektach uruchamiają się na komputerze z największą ilością wolnego CPU i pamięci, ważonym zgodnie z preferencjami każdego komputera.",
   "eee9cceb562f819c": "Nie udało się zmienić tego ustawienia.",
-  "c9a5cf4b59fa96e9": "Uruchamiaj agentów na tym komputerze. Wyłącz, aby używać K3 Code tylko ze zdalnymi środowiskami.",
+  "07f5beed937b28d4": "Uruchamiaj agentów na tym komputerze. Wyłącz, aby używać K2 Code tylko ze zdalnymi środowiskami.",
   "6dae9abc78e31699": "Wyłączono. Agenci uruchamiają się tylko w zdalnych środowiskach.",
   "c876a52d35e9bda6": "Środowisko lokalne",
   "98f22d2462790e6b": "Wyłączyć środowisko lokalne?",
   "b0923967c1b81c03": "Włączyć środowisko lokalne?",
-  "62c2c0ac033491ef": "K3 Code uruchomi się ponownie bez serwera na tym komputerze. Wszyscy agenci i terminale działające tutaj się zatrzymają, a inne urządzenia nie będą już mogły łączyć się z tym komputerem. Twoje projekty, historia i zdalne środowiska pozostają bez zmian.",
-  "aa8b74e8b8eee2c8": "K3 Code uruchomi się ponownie i zacznie znowu prowadzić serwer na tym komputerze.",
+  "31ef47499a88012e": "K2 Code uruchomi się ponownie bez serwera na tym komputerze. Wszyscy agenci i terminale działające tutaj się zatrzymają, a inne urządzenia nie będą już mogły łączyć się z tym komputerem. Twoje projekty, historia i zdalne środowiska pozostają bez zmian.",
+  "68fcb287ee1f3242": "K2 Code uruchomi się ponownie i zacznie znowu prowadzić serwer na tym komputerze.",
   "ad4c0dc7cb149010": "Uruchom ponownie i wyłącz",
   "6cf55bab5d92fa90": "Uruchom ponownie i włącz",
   "46d479d1b152442f": ["Zapisano ", ["server"]],
   "d4a54e392cc7b9aa": ["Dodano ", ["server"]],
   "f59c4eab59b5c8dd": "Dodaj serwer MCP",
   "d3262164682ff1f5": ["Edytuj ", ["server"]],
-  "0c37e859f43365d8": ["Dodaj ", ["server"], " do K3 Code"],
-  "5b6b8e6dedbdda7c": "Jak K3 Code się z nim łączy",
+  "953a69bae23f4430": ["Dodaj ", ["server"], " do K2 Code"],
+  "5c6dfe3b40960100": "Jak K2 Code się z nim łączy",
   "b9c4c7d3dfe7987e": "Rejestracja klienta",
   "e97d4e7821636f8b": "Zapisano. Wpisz, aby zastąpić.",
   "29dd981bf838aad1": "Tylko jeśli klient go ma",
-  "6f369eafa8e3a800": ["K3 Code nie zachowuje tych ustawień: ", ["settings"], "."],
+  "2cdcf8e1fc44e9e7": ["K2 Code nie zachowuje tych ustawień: ", ["settings"], "."],
   "be21b2f58d2e4c60": "Nazwa nagłówka",
   "1894118c5ac15892": "Nazwa zmiennej",
   "3bcdb4aa83c99ebf": "Wartość",
@@ -19313,7 +19313,7 @@
   "9d81377ebcc1ad8c": ["Wartość ", ["name"]],
   "305dbd9eab931373": "Usuń nagłówek",
   "a8f1086a51ee475d": "Usuń zmienną",
-  "7449e9a1ba300e76": "Każdy agent dostaje go od K3 Code. Własna konfiguracja agenta pozostaje bez zmian.",
+  "167305c866192dba": "Każdy agent dostaje go od K2 Code. Własna konfiguracja agenta pozostaje bez zmian.",
   "c6441dec648218e1": "Każdy agent w tym środowisku go dostaje.",
   "dc634d8a4725cea7": "URL",
   "4b38d6d240fa28ea": "Argumenty, jeden na wiersz",
@@ -19333,14 +19333,14 @@
   "8bc4b2121710b2ea": "Rejestracja klienta",
   "5f35cdb6701a255d": "Automatyczna",
   "503855211a14e0ae": "Ręczna",
-  "c97c5ee324c20de7": "Użyj klienta zarejestrowanego na serwerze, dla serwerów takich jak Google, które nie pozwalają K3 Code zarejestrować własnego.",
-  "74e2a099034356af": "K3 Code sam rejestruje klienta, gdy serwer loguje przez OAuth i na to pozwala.",
+  "42ded464300efe6f": "Użyj klienta zarejestrowanego na serwerze, dla serwerów takich jak Google, które nie pozwalają K2 Code zarejestrować własnego.",
+  "e9b1eeb16e23e6ed": "K2 Code sam rejestruje klienta, gdy serwer loguje przez OAuth i na to pozwala.",
   "43c1f0f9ff920a00": "ID klienta",
   "c684ff9c409fc8c0": "Sekret klienta",
   "2645be659a9140fb": "Wystawca, jeśli inny niż serwer",
   "7cdd2d273988c65d": "Endpoint tokenów, jeśli nie pod adresem wystawcy",
   "27b44316eab62b46": "Dodaj serwer",
-  "e72f467b948a4341": "K3 Code ma już serwer o tej nazwie.",
+  "21c13b8fbd70ad81": "K2 Code ma już serwer o tej nazwie.",
   "d5ae1220fef464ca": "Użyj małych liter, cyfr, - i _, zaczynając od litery.",
   "b8f689eb90bde889": "Wpisz polecenie, które uruchamia serwer.",
   "5997d8db800cf069": "Wpisz URL serwera.",
@@ -19388,13 +19388,13 @@
   "111dbc8f88feacff": "Brak pasujących języków.",
   "003aa9115365f752": "Sortuj według",
   "736406a96ddadcd8": "Tylko pobrane",
-  "dc8286893fe05113": [
+  "58132f4f1426d67b": [
     "Nie zalecamy zarządzania wieloma kontami ",
     {
       "i": 1,
       "v": "v"
     },
-    " w aplikacji K3 Code.",
+    " w aplikacji K2 Code.",
     " ",
     {
       "t": "a",
@@ -19402,7 +19402,7 @@
       "c": "Więcej informacji"
     }
   ],
-  "b8d956a1d104d65c": "Alerty systemowe, gdy wątek się zakończy, zakończy się niepowodzeniem albo wymaga danych lub zatwierdzenia. Dotyczy tego urządzenia, gdy K3 Code jest otwarty.",
+  "11db5b562d707edb": "Alerty systemowe, gdy wątek się zakończy, zakończy się niepowodzeniem albo wymaga danych lub zatwierdzenia. Dotyczy tego urządzenia, gdy K2 Code jest otwarty.",
   "8f3543ce0f2efc8f": "Powiadomienia wymagają obsługiwanej przeglądarki przez HTTPS lub aplikacji pulpitowej. Sam dźwięk nadal jest dostępny.",
   "ef17f1556922239b": "Powiadomienia są niedostępne w tej przeglądarce. Sam dźwięk nadal jest dostępny.",
   "9ee6f063bf6f5ed6": "Zezwól na powiadomienia w ustawieniach przeglądarki lub systemu, a potem wybierz tę opcję ponownie. Sam dźwięk nadal jest dostępny.",
@@ -19866,7 +19866,7 @@
   "49c842ce00271970": "Ścieżka do pliku binarnego Kiro CLI.",
   "8c50f508a32ef536": "Ścieżka do pliku binarnego Muse Code na tym środowisku. Zaloguj się przez muse login na tym hoście.",
   "55c5e772a15a272b": "Ścieżka do pliku binarnego OpenCode.",
-  "90cccbf73e847f7d": "Zostaw puste, aby K3 Code uruchamiało serwer w razie potrzeby.",
+  "b7315c2bff53fe73": "Zostaw puste, aby K2 Code uruchamiało serwer w razie potrzeby.",
   "85ed7d87f9d82e97": "Przechowywane osobno na hoście.",
   "05100e67460b0231": "Ścieżka do pliku binarnego agenta kodującego Pi.",
   "0cd1d572e8d4d0de": "Dodatkowe argumenty CLI przekazywane do pi --mode rpc przy starcie sesji.",
@@ -19914,7 +19914,7 @@
   "e466d65f3252de93": ["Nie udało się zaktualizować ", ["provider"]],
   "f3d22b20bb1626fd": "Nie udało się uruchomić polecenia aktualizacji dostawcy.",
   "bf8dc75bfb03ff52": "Nie udało się zaktualizować instancji dostawcy",
-  "cb73146a314f927c": "To środowisko nie obsługuje tego ustawienia. Zaktualizuj na nim K3 Code.",
+  "37f256b063265e91": "To środowisko nie obsługuje tego ustawienia. Zaktualizuj na nim K2 Code.",
   "169deb753849aaea": ["Usunąć instancję dostawcy ", ["provider"], "?"],
   "c7cbf68c5346e288": "Nie udało się usunąć instancji dostawcy",
   "e2b388715f77b641": "Dostawca usunięty, ale zarządzane pliki pozostały",
@@ -20103,7 +20103,7 @@
   "a7ed9f047a895afc": "Pomijaj bloki kodu podczas czytania",
   "c4bc14284dfb850e": "Podgląd",
   "327315889483ee44": "Odtwórz krótką próbkę z użyciem wybranego dostawcy mowy.",
-  "6af4f5c684c2e7fb": "To jest K3 Code. Odpowiedź Twojego agenta jest gotowa do przeczytania na głos.",
+  "c3aad7fd6489e32d": "To jest K2 Code. Odpowiedź Twojego agenta jest gotowa do przeczytania na głos.",
   "95be9183d2878d55": "Zatrzymaj podgląd",
   "92d17671e6a4dff8": "Odtwórz podgląd",
   "41713934f94f2521": [
@@ -20149,7 +20149,7 @@
   "172bd168010e1783": "Żaden model mowy nie pasuje.",
   "15cf1e5f6faf65ee": "Żaden głos nie pasuje.",
   "add9fe899cdbb545": "Połącz się z tym środowiskiem, aby zmienić jego nazwę.",
-  "1cc1dd85d8f30f0e": "Zaktualizuj K3 Code w tym środowisku, aby zmienić jego nazwę.",
+  "3b07b7e1b4fc5b5d": "Zaktualizuj K2 Code w tym środowisku, aby zmienić jego nazwę.",
   "d9b307729a2ddeaf": "Nazwa komputera",
   "7a5b4572ef7aeae7": "Zmień nazwę środowiska",
   "5316e9d9a5da0eb9": [["value"], "s"],
@@ -20406,7 +20406,7 @@
   "62af7bbbac72b205": "T3 Connect jest włączone. Dostępność nie została jeszcze sprawdzona.",
   "fecead165d17a845": "T3 Connect jest poza synchronizacją. To środowisko jest powiązane tylko w celu publikowania aktywności agenta, więc inne urządzenia nie mogą się połączyć. Włącz T3 Connect, aby to naprawić.",
   "96c9afd98d0a44c0": "To środowisko zostało usunięte z T3 Connect. Uruchom `t3 connect link` na hoście, aby powiązać je ponownie.",
-  "3ff91a953d3836d7": "Uruchom `t3 connect link` na hoście, a następnie uruchom tam ponownie K3 Code.",
+  "50e5f82265337d4f": "Uruchom `t3 connect link` na hoście, a następnie uruchom tam ponownie K2 Code.",
   "6e2e0ba1e1976ebf": "Zaloguj się, aby wysyłać aktywność do powiadomień mobilnych i Live Activities.",
   "ca17332d83eb1bd3": "Wysyła aktywność do powiadomień mobilnych i Live Activities bez T3 Connect.",
   "d7034d415686736e": "Publikuj aktywność agenta do klientów mobilnych",
@@ -20512,7 +20512,7 @@
   "4f24fa4f183c947d": "Nieprawidłowy interwał",
   "20ff7cde5d7004c3": "Podaj interwał wynoszący co najmniej minutę.",
   "5e234c337a1af33b": "Jednorazowo nie jest tutaj dostępne",
-  "981405adf3e4a12f": "To środowisko uruchamia starszy K3 Code. Zaktualizuj go, aby zaplanować zadanie jednorazowe, lub wybierz inny harmonogram.",
+  "d484ff6e80c621aa": "To środowisko uruchamia starszy K2 Code. Zaktualizuj go, aby zaplanować zadanie jednorazowe, lub wybierz inny harmonogram.",
   "99799e968e7056d2": "Ścieżka checkoutu jest wymagana",
   "cab08d42617e77cc": "Podaj ścieżkę checkoutu, w którym uruchamiać.",
   "e9cb2528597b7ea5": "Nie udało się zapisać zaplanowanego zadania",
@@ -20658,8 +20658,8 @@
   "64f4418aeb64d5dc": "Dodaj konto 1Password, a następnie wybierz je jako źródło zmiennej dostawcy.",
   "89f807b5e63060fe": "Przełącz widoczność konta",
   "c65abbd37077ac5b": ["Nieobsługiwany dostawca (", ["kind"], ")"],
-  "c3aa982e22cb94ef": [
-    "Zaktualizuj K3 Code na ",
+  "c994541990a3bb6a": [
+    "Zaktualizuj K2 Code na ",
     {
       "i": 1,
       "v": "v"
@@ -21001,9 +21001,9 @@
   ],
   "f21837892a7c1322": "Zobacz swoje agenty, zaimportuj projekty i skonfiguruj telefon.",
   "4caaafb5bd6e5556": "Informacje prawne",
-  "084bf85bf74bbfb5": "Jak postępujemy z Twoimi danymi, w tym z pseudonimowymi danymi o użytkowaniu produktu, które zbiera K3 Code.",
+  "f4943e23fab5862e": "Jak postępujemy z Twoimi danymi, w tym z pseudonimowymi danymi o użytkowaniu produktu, które zbiera K2 Code.",
   "839480a750be0623": ["Jak przetwarzamy Twoje dane. ", ["telemetryOff"]],
-  "dbaa643ca50cb949": "Uwagi o zależnościach, zasobach i opcjonalnych narzędziach używanych przez K3 Code.",
+  "5974386de6cc9eb1": "Uwagi o zależnościach, zasobach i opcjonalnych narzędziach używanych przez K2 Code.",
   "e39a57514be028e9": "Przegląd",
   "7c0512387c3a42ea": "Stable",
   "3476687eaa175b32": "Nightly",
@@ -21367,7 +21367,7 @@
   "7c4ba57761477cff": "Nie udało się zezwolić na przechwytywanie tekstu aplikacji",
   "f39eb68f8fe1edc6": "Nie udało się sprawdzić tego skrótu.",
   "33de3826e1268c6a": "Naciśnij swój skrót. Esc anuluje.",
-  "cf08c8bdd3ac6a0f": ["K3 Code używa już tego dla \"", ["command"], "\"."],
+  "759ea5ac8098f06f": ["K2 Code używa już tego dla \"", ["command"], "\"."],
   "eb34ce091b425e55": "Sprawdzanie skrótu…",
   "8babdbdd84de9c84": "Gotowe do zapisania.",
   "3f6cbae9912730a2": "Wypróbuj skrót, np. Ctrl+Shift+2.",
@@ -21406,7 +21406,7 @@
   "2d192f49e02b8859": "Dostęp",
   "17c269657b2c23a1": "Skrót",
   "1815b62081d354ef": "Zainstaluj rozszerzenie",
-  "84f518332ef3cd3a": "Rozszerzenie GNOME K3 Code pozwala przechwytywać inne okna i przenosić je do Twojego szkicu. Wyloguj się raz po instalacji.",
+  "e48fae66bf8c62c2": "Rozszerzenie GNOME K2 Code pozwala przechwytywać inne okna i przenosić je do Twojego szkicu. Wyloguj się raz po instalacji.",
   "08a52827eb121ee5": "Rozszerzenie zainstalowane",
   "82803d4b15897dd5": "Zapisz swoją pracę, a następnie wyloguj się i zaloguj ponownie. Twoja konfiguracja poczeka tutaj.",
   "7fa9827113b721e0": "Zaktualizuj rozszerzenie",
@@ -21414,13 +21414,13 @@
   "c0b46f14d6e28750": "Zezwalaj na rozszerzenia GNOME",
   "18d968335ebca0e2": "Otwórz GNOME Extensions i włącz rozszerzenia, a następnie sprawdź ponownie.",
   "9f3f07294dea7d56": "Włącz rozszerzenie",
-  "a076d5e32b243b45": "Włącz K3 Code SnapShots, aby zacząć przechwytywać okna.",
+  "e735677b4292d4d9": "Włącz K2 Code SnapShots, aby zacząć przechwytywać okna.",
   "a89203266254bb69": "Przechwytywanie jest gotowe",
   "f9e09253d998c3a3": "Następnie wybierz swój skrót.",
   "76a265aaea458a65": "Automatyczne przechwytywanie jest niedostępne",
   "a34017c7bb90d72b": "Użyj opcji Zrób snapshot z palety poleceń, aby wybrać okno.",
   "9368ba432b822921": "Nie udało się skonfigurować rozszerzenia",
-  "c5b0d708d5d69c5b": "Sprawdź K3 Code SnapShots w GNOME Extensions, a następnie spróbuj ponownie.",
+  "a4f38876a6be7973": "Sprawdź K2 Code SnapShots w GNOME Extensions, a następnie spróbuj ponownie.",
   "b330a212b79494e3": "Spróbujmy ponownie",
   "b2ade4e31e35e148": "Nie udało się sprawdzić snapshotów. Spróbuj ponownie, aby kontynuować.",
   "40ad1b4baf743921": "Sprawdź dostęp przechwytywania",
@@ -21429,7 +21429,7 @@
   "0cc7fef8947a1735": "Spróbuj przeinstalować pomocnika przechwytywania, a następnie sprawdź ponownie.",
   "09b4a36d585552d2": "Zaktualizuj pomocnika przechwytywania",
   "b360e6afc4560223": "Zezwalaj na snapshoty",
-  "303b96656ffbab9c": "Pomocnik przechwytywania K3 Code pozwala przechwytywać inne aplikacje i wracać do Twojego szkicu. Jest dołączony do K3 Code.",
+  "4e0b0088ecd400c2": "Pomocnik przechwytywania K2 Code pozwala przechwytywać inne aplikacje i wracać do Twojego szkicu. Jest dołączony do K2 Code.",
   "1c17416799e52ded": "Wybieraj okno za każdym razem",
   "83c414f0c86928ae": "Twój pulpit nie obsługuje automatycznego przechwytywania. Zamiast tego będziesz wybierać okno do przechwycenia.",
   "f23678ed61f02362": "Twój pulpit może poprosić o uprawnienie przy pierwszym przechwyceniu.",
@@ -21460,7 +21460,7 @@
   "065d4e8c98bf7fd1": "Przeinstaluj pomocnika",
   "96f626130ea0ccc5": "Przechwytywanie wymaga uwagi. Wróć, aby sprawdzić dostęp.",
   "435b1ca4e061c17d": "Nie udało się ukończyć tego kroku. Spróbuj ponownie albo zajrzyj do sekcji Zaawansowane po pomoc.",
-  "ff0c652530ddddbf": "Dołączone do K3 Code. Bez pobierania.",
+  "235170ffba6e27c1": "Dołączone do K2 Code. Bez pobierania.",
   "e67452f247cc5272": "Wyłącz rozszerzenie",
   "199401965e68b97b": "Usuń pomocnika przechwytywania",
   "1da20f6040c60f86": [
@@ -22310,7 +22310,7 @@
   "2d5c2ae988aab0e2": "Ten plik motywu jest nieprawidłowy.",
   "e0dba26c06830eb7": "Wybierz pliki",
   "7a0519cb192a9918": "Czytanie…",
-  "71096b6d2afe95ae": "Upuść pliki .json K3 Code lub VS Code",
+  "21396dbae3fc6f95": "Upuść pliki .json K2 Code lub VS Code",
   "d9b33fc9ec6e71e5": "Dodaj motyw",
   "bd980445dcea2bc1": "albo zaimportuj plik",
   "00980f2deaad3a4c": "JSON motywu",
@@ -22463,14 +22463,14 @@
   "68175de4e6df4d1d": ["Usunąć ", ["server"], "?"],
   "ed16b7112186fcee": "Znalezione u Twoich agentów",
   "ac0e43322ffe0fa7": "Pokaż serwery z",
-  "06e3aa4c42f2ab1a": "Już w K3 Code.",
-  "d3202635ba1ebdf1": "Używa SSE, którego K3 Code nie obsługuje.",
+  "05d63da98862c2ed": "Już w K2 Code.",
+  "5e744d5214d0a98e": "Używa SSE, którego K2 Code nie obsługuje.",
   "62f675cebd956a18": "Wyłączony",
-  "36342d912035bab2": "Wyłączony w ustawieniach. K3 Code nadal przechowuje logowanie.",
+  "48e3ea40ee811d0c": "Wyłączony w ustawieniach. K2 Code nadal przechowuje logowanie.",
   "0462bb0803bc46c8": "Lokalny",
-  "87975aada54e426b": "Działa na tym komputerze. K3 Code nadal przechowuje logowanie.",
+  "01537653e661212d": "Działa na tym komputerze. K2 Code nadal przechowuje logowanie.",
   "4fb23f60717d69d3": "Zwykłe HTTP",
-  "3b448eb4a1917c40": "Nieszyfrowane HTTP do innego komputera; K3 Code nie wyśle tam logowania. K3 Code nadal przechowuje logowanie.",
+  "1c276105d84465d0": "Nieszyfrowane HTTP do innego komputera; K2 Code nie wyśle tam logowania. K2 Code nadal przechowuje logowanie.",
   "eb18941d08cbd941": "Nieosiągalny",
   "56f2dbd498ad43c7": "Nie udało się z nim połączyć, aby sprawdzić logowanie.",
   "6e26e63dc5feafca": "Używa nagłówków",
@@ -22478,7 +22478,7 @@
   "599789f783e8fee1": "Bez logowania",
   "9eac33b5dfe37339": "Nie wymaga logowania. Każdy agent go dostaje.",
   "df44fd2648fe2216": "Działa na tym komputerze; agenci uruchamiają go sami.",
-  "90662499ac321e34": "Nieszyfrowane HTTP do innego komputera; K3 Code nie wyśle tam logowania.",
+  "d8dc7a54d90b3b07": "Nieszyfrowane HTTP do innego komputera; K2 Code nie wyśle tam logowania.",
   "87f474254f5564fe": "Wyłączony w ustawieniach.",
   "d7bf7c4fdd617190": "Sprawdzanie serwerów MCP…",
   "0b5843cf39b250c2": "Nie udało się sprawdzić serwerów MCP",
@@ -22495,9 +22495,9 @@
   "09699211838572a5": "Wymagają logowania",
   "4cfc9c05b5b568d7": "Inne serwery",
   "ce3e67b64d87bb9c": "Wylogowywanie…",
-  "b8fcbf5d9abb837e": "Agenci przestają go dostawać od K3 Code, a K3 Code się z niego wylogowuje.",
-  "75eceeac2a7cafea": "Agenci przestają go dostawać od K3 Code.",
-  "d238cef408c6f336": "Serwery z własnych konfiguracji Twoich agentów. Dodanie kopiuje serwer do K3 Code bez zmieniania ich plików.",
+  "08ae20f63b81c2d6": "Agenci przestają go dostawać od K2 Code, a K2 Code się z niego wylogowuje.",
+  "0a7a40609020ef46": "Agenci przestają go dostawać od K2 Code.",
+  "4862cab9da3e979b": "Serwery z własnych konfiguracji Twoich agentów. Dodanie kopiuje serwer do K2 Code bez zmieniania ich plików.",
   "7d15dc75ec276b91": "Odczytywanie konfiguracji agentów…",
   "14f96c8b70800339": "Nie udało się odczytać konfiguracji agentów",
   "afa0931235ed3081": "Nie znaleziono serwerów MCP",
@@ -22505,9 +22505,9 @@
   "3a47c1420ef44a91": "Wszyscy agenci",
   "e9f4c03a60bb16e0": "Źródło",
   "1c5d25b5c3efcf91": "Transport SSE",
-  "a2bd6a1c03415cf5": "Dodane",
+  "ef8883bb630536e8": "Dodane",
   "3b7f35692d960ae2": "Nieobsługiwany",
-  "c5cc1e834ba44a34": "Dodaj",
+  "10ca2e342507382a": "Dodaj",
   "885c3f0f158e54e3": "Systemowy monospace",
   "fcb3d30a4941a9ff": "Zresetuj czcionkę interfejsu do domyślnej",
   "cd06083d34011f56": "Wszystko poza blokami kodu i terminalem.",
@@ -22550,7 +22550,7 @@
   ],
   "203b0c7de6b8a59b": ["Przełączyć na ", ["label"], "?"],
   "b12bea69716ccd10": "Aktualizacje tej aplikacji są tu wyłączone, więc przeinstaluj ją sam, aby przełączyć.",
-  "6154d5c04df13161": "Jeśli K3 Code nie otworzy się ponownie po restarcie, otwórz go jeszcze raz.",
+  "e80e96c4f8fbcaf0": "Jeśli K2 Code nie otworzy się ponownie po restarcie, otwórz go jeszcze raz.",
   "af1ffbe630449b72": ["Przełącz na ", ["label"]],
   "3f2a49a89d19f97d": [
     "Przełącz na ",
@@ -22766,7 +22766,7 @@
   "d0e96f3fe761fab8": "Niestandardowy punkt końcowy API",
   "8666717172688da8": "Sprawdzanie statusu dostawcy",
   "e855a298a345f695": "Oczekiwanie, aż serwer zgłosi szczegóły instalacji i uwierzytelnienia.",
-  "12ed8e000b944266": "Ten dostawca jest zainstalowany, ale wyłączony dla nowych sesji w K3 Code.",
+  "8db0d237772507af": "Ten dostawca jest zainstalowany, ale wyłączony dla nowych sesji w K2 Code.",
   "0e32cc7d63961210": "Nie znaleziono",
   "f07b905ec4f8c3cb": "Nie wykryto CLI w PATH.",
   "08edaeb8f59af541": ["Brak uwierzytelnienia · ", ["method"]],
@@ -22980,7 +22980,7 @@
   "d503b7b5c884e329": "generowane tytuły wątków prompt własny styl nazewnictwo zmień nazwę wygeneruj ponownie",
   "4a586e2689f2d497": "o programie sprawdź aktualizacje pobierz zainstaluj uaktualnij wydanie",
   "44d8a71d6a8af6ff": "kanał wydań stable najnowszy nightly przedpremierowy",
-  "672721452326b3de": "komenda k3",
+  "43081101ba053098": "komenda k2",
   "53950e7deed2d40e": "cli terminal shell ścieżka instalacja wiersz poleceń",
   "91b2507cf21becbe": "Aplikacja mobilna",
   "9fd00997254ee3c0": "telefon tablet iPhone iPad iOS Android App Store Google Play QR",
@@ -23171,7 +23171,7 @@
   "559c03ba240f117f": "Serwer tego komputera nie jest jeszcze połączony",
   "4f9941ad8ed5c541": "Spróbuj ponownie, kiedy się połączy.",
   "9a31dcf7a4717ebd": ["Nie udało się dodać „", ["name"], "”"],
-  "c4930c02c7cdc302": "K3 Code nie mógł odczytać ścieżki folderu.",
+  "253282eaf6cd8033": "K2 Code nie mógł odczytać ścieżki folderu.",
   "975137f883225ea8": "Tylko foldery można dodawać jako projekty",
   "b1334089f58d4000": "Upuść pliki na wątek, aby je załączyć.",
   "ba96aa0a018ba351": "Upuść foldery, aby dodać projekty",
@@ -23230,10 +23230,10 @@
   "20de429f218cecde": [["name"], " jest przeciążona"],
   "cc68f10e6c5a1150": "Agenci ciągle czekają, aż system zwolni pamięć, więc mogą przestać odpowiadać. Zatrzymanie największego agenta pomoże pozostałym.",
   "86bfd4007360f1b2": "Gdy dysk się zapełni, agenci przestaną działać. Usuń niepotrzebne worktree.",
-  "8d104fee56ecc064": [
+  "523b0ee0fba432b3": [
     "Zostało ",
     ["free"],
-    " tam, gdzie K3 Code trzyma dane i worktree. Gdy miejsce się skończy, agenci przestaną działać. Usuń niepotrzebne worktree."
+    " tam, gdzie K2 Code trzyma dane i worktree. Gdy miejsce się skończy, agenci przestaną działać. Usuń niepotrzebne worktree."
   ],
   "79c1175191d93fb9": "Praca przez większość czasu czeka na wolny procesor, więc agenci i kompilacje działają wolno.",
   "a6932d527b6e3772": "Praca przez większość czasu czeka na odczyty i zapisy dysku, więc agenci działają wolno.",
@@ -23575,7 +23575,7 @@
   "3d9a2f6b9c114039": "Dostawcy",
   "f4baf8deafbb227d": "Pominięte",
   "f938bb483eb3d189": "uruchamia się ponownie jako ostatni",
-  "54e757958b10c93b": "zaktualizuj K3 Code na tym komputerze",
+  "28b68ef08cb2ff74": "zaktualizuj K2 Code na tym komputerze",
   "4a537961b4c9ed6d": "niepołączony",
   "b65827a0bb2842d9": "wymaga ręcznej aktualizacji",
   "034c3b83bc55849a": ["na kanale ", ["channel"]],
@@ -23858,8 +23858,8 @@
   "ef55990f7990c126": [["machine"], ": ", ["failure"]],
   "a7be9c004ebea0fa": ["Nie wróciła po ", ["minutes"], " minutach"],
   "2d7f09fb99b5c4a9": "Aktualizacja nie została zastosowana",
-  "17bead6c24e8d51d": [
-    "K3 Code jest nadal na ",
+  "58593cbae41c4903": [
+    "K2 Code jest nadal na ",
     ["current"],
     ". Zainstaluj ",
     ["version"],
@@ -23891,13 +23891,13 @@
   "e7bc1ae8c3cc7ad1": [["step"], ", krok ", ["number"], ", ", ["summary"]],
   "714f828e9d55616b": [["step"], ", krok ", ["number"]],
   "8d802467f2a7f93b": "Pokazać użycie agentów?",
-  "7d232a4e23a83e8b": "K3 Code odczytuje te dane z każdego agenta w całym systemie. Wybierz, którym agentom na to pozwolić.",
+  "d1df567c9d12a776": "K2 Code odczytuje te dane z każdego agenta w całym systemie. Wybierz, którym agentom na to pozwolić.",
   "d0eb90f0a42166b7": "Nie zezwalaj",
   "c23c1f8ee3808edb": "Zezwól",
   "bdce0ad68690fdc1": "Odczytuje historię sesji oraz dane logowania, aby przypisać limity do Twojego konta i zapytać Anthropic o Twoje kredyty resetu.",
   "693a46777fff9c2c": "Odczytuje bazę danych użycia oraz klucz Go, aby zapytać OpenCode o Twoje limity Go.",
   "642b2fc0473884a4": "Odczytuje historię konwersacji oraz dane logowania, aby zapytać Google o Twoje limity.",
-  "1a1992350f91eb79": "Pyta Grok Build o użycie Twojego konta przy użyciu klucza API podanego w K3 Code.",
+  "3e4de6b00292cdc7": "Pyta Grok Build o użycie Twojego konta przy użyciu klucza API podanego w K2 Code.",
   "dd05e52097323d6a": "Odczytuje historię sesji.",
   "7c9ec5cf59c9dbda": "Przed tempem: zużywanie szybciej niż mija okno",
   "5c8b7faca2aff2b3": "W tempie okna",
@@ -24619,7 +24619,7 @@
   "16f1a3f1b6ae2035": "Ten wątek już tam nie ma.",
   "4963c6955bddfb92": "Wczytywanie wątku…",
   "11dd359b78813cb2": "Okruszek workflowów",
-  "f6691aedd82d1294": "Środowisko",
+  "60377af7bddd7ab1": "Środowisko",
   "1cc2901cea59419c": "Sposób wyświetlania workflowów",
   "5a91caa9e89d9378": "Definicje",
   "97c2f81dfd3f97c7": "Workflowy są wyłączone",

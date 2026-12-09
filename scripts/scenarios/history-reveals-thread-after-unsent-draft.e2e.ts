@@ -41,7 +41,7 @@ test(
 
     const threadRow = browser.locator(`[data-sidebar-row$=":${thread.threadId}"]`);
     await threadRow.waitFor({ timeout: 120_000 });
-    await screen.getByRole("link", "K3 Code home").click();
+    await screen.getByRole("link", "K2 Code home").click();
     await browser.locator("[data-draft-project-trigger]").waitFor();
 
     await screen.getByRole("combobox", "Projects", { exact: true }).click();

@@ -1,6 +1,6 @@
-# K3 Code
+# K2 Code
 
-K3 Code is an unofficial source fork of T3 Code, independent of T3 Tools, Inc.
+K2 Code is an unofficial source fork of T3 Code, independent of T3 Tools, Inc.
 
 This fork adds [usage by Codex account](./docs/user/usage.md) and account quotas in the model picker. Provider switches use [T3’s portable handoff](./docs/user/portable-handoffs.md).
 
@@ -13,13 +13,13 @@ vp run dev --home-dir "$PWD/.t3" --no-seed
 
 Open the pairing URL printed by the dev runner. See the [development guide](./docs/operations/00_development.md) for desktop and mobile setup.
 
-K3 Code runs the coding agents on your machine and gives them one fast interface. Start a thread at your desk, then approve the next step from your phone.
+K2 Code runs the coding agents on your machine and gives them one fast interface. Start a thread at your desk, then approve the next step from your phone.
 
-It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, and any [ACP](./docs/user/providers-acp.md) agent. If an agent is set up on your computer, K3 Code can control it.
+It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, and any [ACP](./docs/user/providers-acp.md) agent. If an agent is set up on your computer, K2 Code can control it.
 
 ## What you get
 
-- **Your subscriptions.** K3 Code does not resell tokens. It drives the agents you are already signed in to.
+- **Your subscriptions.** K2 Code does not resell tokens. It drives the agents you are already signed in to.
 - **Every agent in one place.** Change models in the middle of a thread. Let Claude hand a task to Codex.
 - **Desktop, web, and phone.** One server, and every client shows the same threads. There are apps for iOS and Android.
 - **Remote ready.** Run agents on any machine. Connect over your local network, Tailscale, or [T3 Connect](./docs/user/remote-access.md).
@@ -32,10 +32,10 @@ It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, M
 On an Apple Silicon Mac, run this from the repository root after installing dependencies:
 
 ```sh
-vp run dist:desktop:artifact --platform mac --target dir --arch arm64 --output-dir release/k3-builds.noindex
+vp run dist:desktop:artifact --platform mac --target dir --arch arm64 --output-dir release/k2-builds.noindex
 ```
 
-Copy the K3 Code app from `release/k3-builds.noindex/mac-arm64` to Applications. Spotlight skips the build directory. The app uses `~/.k3` for local data, and the desktop command is `k3`.
+Copy the K2 Code app from `release/k2-builds.noindex/mac-arm64` to Applications. Spotlight skips the build directory. The app uses `~/.k2` for local data, and the desktop command is `k2`.
 
 ## Official T3 Code downloads
 
@@ -75,7 +75,7 @@ Get the app from the [App Store](https://apps.apple.com/us/app/t3-code-remote-cl
 
 ### Sign in to an agent
 
-K3 Code needs one agent that is installed and signed in. For example, install [Claude Code](https://claude.com/product/claude-code) and run `claude auth login`, or install [Codex CLI](https://developers.openai.com/codex/cli) and run `codex login`.
+K2 Code needs one agent that is installed and signed in. For example, install [Claude Code](https://claude.com/product/claude-code) and run `claude auth login`, or install [Codex CLI](https://developers.openai.com/codex/cli) and run `codex login`.
 
 [Provider setup](./docs/user/install.md#providers) has the steps for each agent. [Install T3 Code](./docs/user/install.md) covers nightly builds, AppImage, WSL, and NixOS.
 

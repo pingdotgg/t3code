@@ -80,14 +80,14 @@ internal object T3ComposerClipboard {
     val filtered = filterFragment(text, fragment)
     if (filtered == null) {
       copiedContext = null
-      clipboard.setPrimaryClip(ClipData.newPlainText("K3 Code", text))
+      clipboard.setPrimaryClip(ClipData.newPlainText("K2 Code", text))
       return
     }
     val (serialized, encoded) = filtered
     copiedContext = text to serialized
     clipboard.setPrimaryClip(
       ClipData.newHtmlText(
-        "K3 Code",
+        "K2 Code",
         text,
         htmlWithFragment(null, text, encoded)
       )
@@ -105,7 +105,7 @@ internal object T3ComposerClipboard {
     copiedContext = text to serialized
     clipboard.setPrimaryClip(
       ClipData.newHtmlText(
-        "K3 Code",
+        "K2 Code",
         text,
         htmlWithFragment(item.htmlText, text, encoded)
       )

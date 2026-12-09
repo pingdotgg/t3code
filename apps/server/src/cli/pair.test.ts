@@ -386,7 +386,7 @@ describe("t3 pair", () => {
         const rendered = String(
           typeof error === "object" && error !== null && "cause" in error ? error.cause : error,
         );
-        assert.include(rendered, "No running K3 Code server found.");
+        assert.include(rendered, "No running K2 Code server found.");
         for (const subcommand of ["serve", "connect"]) {
           const { command } = yield* resolveHostCliCommand(subcommand, ["--base-dir", baseDir]);
           assert.include(rendered, `\`${command}\``);
@@ -426,7 +426,7 @@ describe("t3 pair", () => {
           ),
         );
 
-        assert.include(String(error), "No running K3 Code server found.");
+        assert.include(String(error), "No running K2 Code server found.");
         assert.notInclude(String(error), sharedHome);
         assert.deepEqual(NodeFS.readdirSync(NodePath.join(sharedHome, "userdata")), [
           "server-runtime.json",

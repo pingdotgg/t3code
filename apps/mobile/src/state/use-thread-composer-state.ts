@@ -971,7 +971,7 @@ export function useThreadComposerState(input: {
     }
     if (serverConfig.environment.capabilities.sideChats !== true) {
       return resolve(
-        msg`Update this environment's ${{ product: "K3 Code" }} server to use side chats.`,
+        msg`Update this environment's ${{ product: "K2 Code" }} server to use side chats.`,
       );
     }
     if (selectedThreadCreation !== null) {

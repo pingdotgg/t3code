@@ -85,7 +85,7 @@ export function RemoteHandoffCard(props: { machine: string; latencyMs: number })
 const PROJECT_FAVICONS = {
   t3code: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
   <rect width="128" height="128" rx="10" fill="#000"/>
-  <path d="M16 37h12v23l18-21q1.7-2 4.6-2H63L40.7 63.3 64 93H51.1q-3 0-4.8-2.4L28 67v26H16Z M70 37h18.2c13.4 0 20.3 6 20.3 15.6 0 5.7-2.8 9.5-7.2 12 5.3 2.2 8.4 6.4 8.4 12.7 0 10-7.8 15.7-20.7 15.7H65l8.5-11h14.9c6 0 9-2 9-6.1 0-4-3.1-6.1-9.2-6.1H74.5V59.5h13.1c6.2 0 9-2.1 9-6.1 0-3.7-2.8-5.6-8.7-5.6H62Z" fill="#fff"/>
+  <path d="M16 37h12v23l18-21q1.7-2 4.6-2H63L40.7 63.3 64 93H51.1q-3 0-4.8-2.4L28 67v26H16Z M68 37h19c14 0 22 6.7 22 17.2 0 8-4.8 12.7-11.9 17.5L82 82h27v11H65V82l24-16.8c5.1-3.6 7.6-6.3 7.6-10.4 0-4.3-3.2-6.8-9.7-6.8H62Z" fill="#fff"/>
 </svg>`,
   react: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
   <rect width="64" height="64" rx="15" fill="#20232a"/>
@@ -105,7 +105,7 @@ const PROJECT_FAVICONS = {
 export const SHOWCASE_PROJECTS = [
   {
     id: "t3code",
-    title: "K3 Code",
+    title: "K2 Code",
     directory: "t3code",
     repositoryUrl: "https://github.com/pingdotgg/t3code.git",
     favicon: PROJECT_FAVICONS.t3code,
@@ -152,9 +152,9 @@ export const SHOWCASE_THREADS = [
     branch: "feat/remote-command-center",
     minutesAgo: 3,
     request:
-      "Give K3 Code a remote-first command center. Make three machines feel one tap away, keep agent work in sync, and make every handoff feel instant.",
+      "Give K2 Code a remote-first command center. Make three machines feel one tap away, keep agent work in sync, and make every handoff feel instant.",
     response:
-      "K3 Code now treats every machine like it is right here in the room. ✦\n\n- Moonbase, Suspense Station, and Kernel Cabin stay live together\n- Terminal state follows you without losing a single line\n- Agent work remains perfectly in sync across devices\n- Handoffs land before your train of thought can wander\n\nI also ran the changed workspace: **612 tests passed**.",
+      "K2 Code now treats every machine like it is right here in the room. ✦\n\n- Moonbase, Suspense Station, and Kernel Cabin stay live together\n- Terminal state follows you without losing a single line\n- Agent work remains perfectly in sync across devices\n- Handoffs land before your train of thought can wander\n\nI also ran the changed workspace: **612 tests passed**.",
   },
   {
     id: "pocket-command-center",
@@ -315,7 +315,7 @@ async function seedCompanionWorkspace(input: {
   await NodeFSP.writeFile(NodePath.join(input.workspaceRoot, "favicon.svg"), input.favicon);
   await NodeFSP.writeFile(
     NodePath.join(input.workspaceRoot, "README.md"),
-    `# ${input.title}\n\nSeeded by the K3 Code mobile screenshot harness.\n`,
+    `# ${input.title}\n\nSeeded by the K2 Code mobile screenshot harness.\n`,
   );
   await initializeRepository({
     workspaceRoot: input.workspaceRoot,

@@ -25,7 +25,7 @@ export function getDesktopScheme(isDevelopment: boolean): string {
 
 // Keep the renderer origin stable for browser storage and existing remote servers.
 export function getDesktopAppLinkScheme(isDevelopment: boolean): string {
-  return isDevelopment ? "k3code-dev" : "k3code";
+  return isDevelopment ? "k2code-dev" : "k2code";
 }
 
 export function getDesktopOrigin(isDevelopment: boolean): string {

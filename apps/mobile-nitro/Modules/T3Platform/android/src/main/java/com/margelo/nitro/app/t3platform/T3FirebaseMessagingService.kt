@@ -33,7 +33,7 @@ class T3FirebaseMessagingService : FirebaseMessagingService() {
 
     val title = message.notification?.title
       ?: message.data["title"]
-      ?: "K3 Code"
+      ?: "K2 Code"
     val text = message.notification?.body
       ?: message.data["message"]
       ?: message.data["subtitle"]

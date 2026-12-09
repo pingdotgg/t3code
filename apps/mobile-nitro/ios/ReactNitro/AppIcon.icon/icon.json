@@ -34,11 +34,11 @@
       }
     },
     {
-      "name": "K3",
+      "name": "K2",
       "layers": [
         {
           "image-name": "text.svg",
-          "name": "K3",
+          "name": "K2",
           "glass": false
         }
       ],

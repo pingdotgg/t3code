@@ -10,7 +10,7 @@ function makeAggregate(
   activities: RelayAgentActivityAggregateState["activities"],
 ): RelayAgentActivityAggregateState {
   return {
-    title: "K3 Code",
+    title: "K2 Code",
     subtitle: "Agent activity",
     activeCount: activities.filter((r) => r.phase === "running" || r.phase === "starting").length,
     updatedAt: "2026-12-01T10:00:00.000Z",

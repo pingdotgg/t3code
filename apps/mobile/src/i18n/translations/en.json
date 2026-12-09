@@ -135,7 +135,7 @@
   "e5d6452f7cc33d19": "Save image",
   "206e7ded56e57bd0": "Saved to Photos",
   "5d9ec13a4496fad2": "Could not save image",
-  "a69cf00961ae1f61": "Allow K3 Code to add photos in Settings.",
+  "754536a2a109dfd1": "Allow K2 Code to add photos in Settings.",
   "2d73953823ca7484": [["position"], " of ", ["total"]],
   "222febaf80bd2401": "Out of date",
   "8f29268b15b0a3c9": "Failed",
@@ -274,12 +274,12 @@
   "82bcca755b3375da": "The preview tunnel is off there, so its local servers only open in the streamed browser.",
   "02149a5e94cf92b9": "This device can't open localhost pages",
   "01e9eeba94f16e47": [["reason"], " You can still use the streamed browser for this tab."],
-  "da752f2f957eb9ab": ["Update K3 Code on ", ["environment"]],
+  "b496ce969b7f5f0a": ["Update K2 Code on ", ["environment"]],
   "75468727bc97f171": ["Not connected to ", ["environment"]],
   "ef0966762e0bc8a2": ["Can't reach ", ["host"]],
-  "44e03039764f90d8": [
+  "72779374f1ee8366": [
     ["environment"],
-    " runs a version of K3 Code that can't open its localhost pages on this device. Update it there, then try again."
+    " runs a version of K2 Code that can't open its localhost pages on this device. Update it there, then try again."
   ],
   "e0024a2eaf9b5531": [
     "Pages on ",
@@ -336,13 +336,13 @@
       }
     ]
   ],
-  "92da72a92730a919": [
+  "4476399a522d0cb4": [
     ["device"],
     " connected through ",
     ["product"],
-    ". If this was not you, remove it in Settings → Access in K3 Code on that computer."
+    ". If this was not you, remove it in Settings → Access in K2 Code on that computer."
   ],
-  "a5959a4e89be9ef6": [
+  "127201487075727c": [
     [
       "count",
       "plural",
@@ -353,15 +353,15 @@
     ],
     " connected through ",
     ["product"],
-    ". If this was not you, remove them in Settings → Access in K3 Code on that computer."
+    ". If this was not you, remove them in Settings → Access in K2 Code on that computer."
   ],
-  "6ad794af3fa876ae": [
+  "39abf898b95d76e8": [
     ["device"],
     " connected through ",
     ["product"],
-    ". If this was not you, remove it in Settings → Access in K3 Code on each computer."
+    ". If this was not you, remove it in Settings → Access in K2 Code on each computer."
   ],
-  "25b19bdf21c3a950": [
+  "af593e6dcc309455": [
     [
       "count",
       "plural",
@@ -372,7 +372,7 @@
     ],
     " connected through ",
     ["product"],
-    ". If this was not you, remove them in Settings → Access in K3 Code on each computer."
+    ". If this was not you, remove them in Settings → Access in K2 Code on each computer."
   ],
   "1b724aa461039271": "Deny",
   "24cb27df6ff1c9fc": "Approve",
@@ -624,9 +624,9 @@
   "20de429f218cecde": [["name"], " is overloaded"],
   "cc68f10e6c5a1150": "Agents keep waiting while the system frees up memory, so they may stop responding. Stopping the largest agent helps the rest.",
   "86bfd4007360f1b2": "Agents fail once the disk is full. Remove worktrees you no longer need.",
-  "8d104fee56ecc064": [
+  "523b0ee0fba432b3": [
     ["free"],
-    " left where K3 Code keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
+    " left where K2 Code keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
   ],
   "79c1175191d93fb9": "Work waits for a free CPU most of the time, so agents and builds run slowly.",
   "a6932d527b6e3772": "Work waits on disk reads and writes most of the time, so agents run slowly.",
@@ -1070,7 +1070,7 @@
   "06f372b474ad4cc7": "Environment offline",
   "d499607681259951": "Reconnect to load issues.",
   "9d4dd7d1d3c2c1bf": "Issues unavailable",
-  "be00496091ca35cf": "Update the environment's K3 Code server to browse issues.",
+  "7dd9beba8c18d60a": "Update the environment's K2 Code server to browse issues.",
   "a20baba0c6f9c47f": "Connect an environment",
   "6302509a41c43566": "Add an environment in Settings to browse its issues.",
   "ee07a37a7d4fa36f": "The next page failed.",
@@ -2586,7 +2586,7 @@
   "67b629d0f2dcabdb": "When I ask",
   "0c642bfe7530bfda": "When you ask, you see a short report and send it if you approve.",
   "7649181bd2173f19": "Automatic",
-  "fa481c8fdfbfe2e7": "Agents also report K3 Code problems they hit on their own.",
+  "ed4536f264d5813d": "Agents also report K2 Code problems they hit on their own.",
   "6274c9c302ffafc6": "Sidebar",
   "305873990baf4738": "Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.",
   "ccc1e5c173b087a2": "Boring sidebar (group by project)",
@@ -3814,7 +3814,7 @@
   "6d49600afc9dede2": "No messages waiting in this queue.",
   "509a461bc24d0107": "Attachments",
   "7ac271fd763812bc": "Queued message",
-  "e8e25d33066b58a6": "Sent by K3 Code",
+  "ca6ae318cfe1538a": "Sent by K2 Code",
   "79dc8f0e03d92a29": "Editing",
   "a4a5a4c55a65e00d": ["Actions for queued message ", ["number"]],
   "30acc752519ca54c": "Send now",
@@ -4634,10 +4634,10 @@
   "ece7c59acc26a52f": "Resolving deltas",
   "72ff7998c0bc5796": "Checking out files",
   "f999afca00c8768e": "Stalled",
-  "986acf60fa44df21": [["organization"], " manages K3 Code updates."],
-  "50a06e17b3eb5cda": [
+  "97ecf58c4948bb91": [["organization"], " manages K2 Code updates."],
+  "be7dbf81f1be8f71": [
     ["organization"],
-    " manages K3 Code updates. Only stable releases can be installed."
+    " manages K2 Code updates. Only stable releases can be installed."
   ],
   "78f24f0bffc911e5": [["organization"], " limits threads to Supervised."],
   "3d01047596ba4f86": [["organization"], " limits threads to Auto-accept edits."],
@@ -4666,7 +4666,7 @@
   "173fdc5b4643db9d": "Not installed on this machine.",
   "844111bf06abda7b": "Needs Keychain access to read its cookies.",
   "5200d1e06ba2b6af": "No encryption key in your Keychain. Sign in to that browser once, then retry.",
-  "5bdc9c930f5e031f": "Give K3 Code Full Disk Access in System Settings → Privacy & Security, then retry.",
+  "b12f5d17587a2900": "Give K2 Code Full Disk Access in System Settings → Privacy & Security, then retry.",
   "0014fd338f658c7e": "Quit the browser first so its cookie database can be read.",
   "a9c9b92f663fa340": "Importing from this browser isn't possible on this platform.",
   "d8429a8868b599d8": "The system keyring could not be accessed. Make sure your desktop keyring is running and unlocked, then retry.",
@@ -7272,28 +7272,28 @@
     ["host"],
     "."
   ],
-  "bb5beca126cd12cb": [
-    "This client requires a newer server. Update K3 Code on ",
+  "b70dd5e752533030": [
+    "This client requires a newer server. Update K2 Code on ",
     ["host"],
     " to connect."
   ],
   "061db4286660c980": "This device is offline",
   "7ada273df5553bca": "This device is still loading its T3 Connect sign-in",
   "bc1e9f13486ec3a5": [["host"], " is waiting for someone to approve this device"],
-  "54a8c015f0153289": [["host"], " runs an older K3 Code"],
+  "a87f07b131cda8b3": [["host"], " runs an older K2 Code"],
   "1264a8595d7f54c0": "This device's clock is off",
   "4b3c32488aeb6888": ["This device's session on ", ["host"], " expired"],
   "4f999b756625e3c9": ["This device's access to ", ["host"], " was revoked"],
-  "723b4b558a4fcc10": ["K3 Code on ", ["host"], " did not receive this device's sign-in"],
+  "e5991771213add46": ["K2 Code on ", ["host"], " did not receive this device's sign-in"],
   "96b19540d3b0d48b": "T3 Connect rejected this device's sign-in proof",
-  "defb264a0b88bf97": ["K3 Code on ", ["host"], " rejected this device's sign-in proof"],
+  "2baa21fd84b6f813": ["K2 Code on ", ["host"], " rejected this device's sign-in proof"],
   "7f1fbbeca06af652": [["host"], " is not linked to your T3 Connect account"],
   "a74cb03733de05dd": "T3 Connect returned an error",
   "9cb566bb725d2984": [["host"], "'s tunnel is still being set up"],
   "57dea97fc7fb406f": ["T3 Connect is not turned on for ", ["host"]],
   "ec84381209552a7a": [["host"], "'s tunnel is offline"],
-  "cc1497ed73748128": ["Tunnel works, but K3 Code on ", ["host"], " did not answer"],
-  "fe57b6e13c76ad64": ["K3 Code on ", ["host"], " sent an unexpected answer"],
+  "c9a59821964d32bd": ["Tunnel works, but K2 Code on ", ["host"], " did not answer"],
+  "22799bae2d33f231": ["K2 Code on ", ["host"], " sent an unexpected answer"],
   "1eaee247ae41504e": [["host"], "'s tunnel address did not resolve"],
   "e10f24b8aaffb6cc": ["Secure connection to ", ["host"], "'s tunnel failed"],
   "89afd6fd3f7e1da0": [["host"], "'s tunnel refused the connection"],
@@ -7304,16 +7304,16 @@
   "8f820ec6dbabefd2": ["This device can't reach ", ["host"], "'s tunnel"],
   "5ec39810fe974f5c": ["T3 Connect could not reach ", ["host"], "'s tunnel"],
   "99764ff16fb386f2": ["This device does not have permission to access ", ["host"]],
-  "5dac8f6fceba7c51": ["K3 Code on ", ["host"], " did not accept this device"],
-  "4bfc043e7512d17b": ["K3 Code on ", ["host"], " did not answer"],
+  "d0f1368eadd00635": ["K2 Code on ", ["host"], " did not accept this device"],
+  "378e18dcda652436": ["K2 Code on ", ["host"], " did not answer"],
   "bb54c41bcdcd711b": [
     "On ",
     ["host"],
     ", check Settings > Sharing & access or run `t3 connect status`."
   ],
-  "d221b03d8eaf9f85": "Connect this device to the internet. K3 Code reconnects on its own.",
-  "2c97d207b501354c": "Wait a moment. K3 Code retries on its own.",
-  "c219dc1dd314fd9a": "If it keeps waiting, reload or restart K3 Code on this device.",
+  "af5917881648891e": "Connect this device to the internet. K2 Code reconnects on its own.",
+  "0cef01e95fd1b42d": "Wait a moment. K2 Code retries on its own.",
+  "3b9e44ce074130c8": "If it keeps waiting, reload or restart K2 Code on this device.",
   "d8acbd125d2486c5": [
     "On a device already connected to ",
     ["host"],
@@ -7327,7 +7327,7 @@
     ", open Settings > Sharing & access and approve this device."
   ],
   "f3e316ff9ac84c8f": ["Or run `t3 auth connect-device approve ", ["code"], "` on ", ["host"], "."],
-  "13a2c8772bcf1c89": ["Update K3 Code on ", ["host"], "."],
+  "37be4d2919507c1d": ["Update K2 Code on ", ["host"], "."],
   "1bac9f2b328d0f1a": [
     "Turn on automatic date and time on this device and on ",
     ["host"],
@@ -7378,18 +7378,18 @@
     ["host"],
     ", open Settings > Sharing & access and turn T3 Connect on."
   ],
-  "db5b1c10818d4c89": "Wait a minute. K3 Code retries on its own.",
-  "7c6640474f7857b0": "Wait a few minutes. K3 Code retries on its own.",
+  "9abcbae7c1b37c18": "Wait a minute. K2 Code retries on its own.",
+  "e3b6614190342088": "Wait a few minutes. K2 Code retries on its own.",
   "e3f82d69d5f4af68": "If it keeps failing, copy the diagnostics and report it.",
-  "768119a2ce6d9455": ["Make sure ", ["host"], " is awake and K3 Code is running on it."],
+  "f625aeef8b615b56": ["Make sure ", ["host"], " is awake and K2 Code is running on it."],
   "39eb7a38b5f05efa": [
     "A VPN or Tailscale exit node on ",
     ["host"],
     " can block the tunnel (port 7844). Turn it off or allow the tunnel."
   ],
-  "4cebd93aae30fc4e": ["Open or restart K3 Code on ", ["host"], "."],
+  "5395d23e18604a85": ["Open or restart K2 Code on ", ["host"], "."],
   "9bf7e48e6694d2cf": ["Make sure ", ["host"], " is awake and online."],
-  "98d71d677717bcf0": "Restart K3 Code on this device.",
+  "4e0356f50cb0c462": "Restart K2 Code on this device.",
   "a06bdd94d9a766d7": [
     "If it keeps failing, remove ",
     ["host"],
@@ -7412,8 +7412,8 @@
     ["host"],
     " that grants the needed permissions."
   ],
-  "51ac1fe9b6140d02": [
-    "K3 Code on ",
+  "95c6c6e0abda71b9": [
+    "K2 Code on ",
     ["host"],
     " did not accept this device's sign-in. Retry, or sign out of T3 Connect and sign in again."
   ],
@@ -7424,10 +7424,10 @@
     ["host"],
     "."
   ],
-  "13784fe53cd0de3d": ["Make sure K3 Code is running on ", ["host"], "."],
+  "366746ac2de2f228": ["Make sure K2 Code is running on ", ["host"], "."],
   "908211dc25baaa25": "Retry. If it keeps failing, copy the diagnostics.",
   "febd60fc49e52e52": [["host"], " tunnel"],
-  "589a80f535513f94": ["K3 Code on ", ["host"]],
+  "f351f091a83ed56a": ["K2 Code on ", ["host"]],
   "19525502f7f9d83d": "Cause",
   "142615b813f083e3": "HTTP status",
   "5097e97ca9105f0b": "Attempts",
@@ -7441,8 +7441,8 @@
   "1a0b465bc6ae14a6": [["host"], " did not answer on any saved route."],
   "f5ab5f07f6647836": ["Connection profile ", ["connectionId"], " is unavailable."],
   "1b71a62f4551088c": ["Connection credential ", ["connectionId"], " is unavailable."],
-  "647c91f5d82031f0": [
-    "This address now runs a different K3 Code install (",
+  "b877dd7c79523d36": [
+    "This address now runs a different K2 Code install (",
     ["actual"],
     ", not ",
     ["expected"],
@@ -7472,7 +7472,7 @@
     ],
     ")."
   ],
-  "bdfee05ad0c63894": ["K3 Code on ", ["host"], " was too busy to answer."],
+  "23c642151715eb0e": ["K2 Code on ", ["host"], " was too busy to answer."],
   "8abbb805af80b2a5": "The pairing details are invalid.",
   "f0d1a3ad1f6a872f": [
     "That address reaches ",
@@ -7482,7 +7482,7 @@
   "a00650204a67f954": "Only an address T3 Connect found can be paired directly.",
   "3706b4712aa54731": "Connect to this environment before pairing directly.",
   "4d46008614db6682": "Connect to this environment through T3 Connect before pairing directly.",
-  "39918434f8ece10e": "Update K3 Code on this environment to pair directly.",
+  "82700a96fe4ecf82": "Update K2 Code on this environment to pair directly.",
   "2f27f3ecb9bf8c15": ["The environment could not issue a pairing code: ", ["cause"]],
   "fdf05ae83a79abfe": "This environment is no longer saved.",
   "515cd49a93147b17": "This device could not sign the pairing request.",
@@ -7490,8 +7490,8 @@
   "9e0bfb0117e752dd": "The environment URL is invalid.",
   "78b74c9039fcde9a": "Only saved bearer environments can be edited.",
   "3aebd53b885b54da": "The saved bearer credential is unavailable.",
-  "f25ff61b31aa85a7": ["Update K3 Code on ", ["host"], " manually; it cannot update itself."],
-  "51b8b1b99481d4cd": [["host"], " did not come back on a compatible K3 Code version."],
+  "a7e3c80891ad8471": ["Update K2 Code on ", ["host"], " manually; it cannot update itself."],
+  "7c52ebea5eaff208": [["host"], " did not come back on a compatible K2 Code version."],
   "967e098b5f1cd486": "Available",
   "e5178e2feb17b236": "Connecting...",
   "fc6c336587b4276a": "Waiting for approval on the host",
@@ -7619,7 +7619,7 @@
   "95690dfe04bff138": ["Relay encountered an internal error (", ["reason"], ")."],
   "451052f59781a678": "Relay timed out before it finished the request (HTTP 504). Try again in a few minutes. If it keeps failing, copy the trace ID when you report it.",
   "cd1b7f7fe4209f60": ["Relay returned an unexpected HTTP ", ["status"], "."],
-  "647331fd01c01219": "Offline for a while, so its T3 Connect tunnel was removed. Start K3 Code on that computer and update it to the latest version to reconnect.",
+  "b19a4fe89a24f30c": "Offline for a while, so its T3 Connect tunnel was removed. Start K2 Code on that computer and update it to the latest version to reconnect.",
   "2047a3b7ca77f365": "Could not load relay DPoP proof key.",
   "9516251633488486": "Relay DPoP access token exchange timed out.",
   "1860144bdea16f13": "Relay environment listing timed out.",
@@ -8000,14 +8000,14 @@
   "94e485621988ab44": ["Path: ", ["path"]],
   "ff56417bdb195448": ["Environment: ", ["environment"]],
   "d4c2ae84e841347e": ["This removes ", ["count"], " grouped project entries."],
-  "22bb4f2d847d88c7": "Those threads and any archived threads are deleted from K3 Code. Provider sessions are kept.",
-  "89a65fa6f0a5e502": "Any archived threads are deleted from K3 Code. Provider sessions are kept.",
+  "86aa7ccfb34f5e01": "Those threads and any archived threads are deleted from K2 Code. Provider sessions are kept.",
+  "0ff9dd80394c9526": "Any archived threads are deleted from K2 Code. Provider sessions are kept.",
   "bebcd316dae945d9": "This removes only the project entries, not the files on disk.",
   "35dbd4fa0d95b57e": "Other entries in this grouped project are unaffected.",
   "0e54bead1984a4c7": "This action cannot be undone.",
   "dfed99393c514126": "This environment session has expired. Refresh the page or pair this device again.",
   "e86e515f1ecc08b7": "This environment session was revoked. Pair this device again to restore access.",
-  "505859aa49125ae2": "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen K3 Code.",
+  "d8d8605e64e5a8a8": "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen K2 Code.",
   "f35ed412353e4761": "The environment did not respond to the PR request.",
   "fbd8f6c6e68baa18": "The environment was removed.",
   "d08ccb18ce9f350f": "The environment HTTP connection is not ready.",
@@ -8239,7 +8239,7 @@
   "86fd5e56fce46f08": "Configured hook",
   "983f531acc51c3c2": "Why am I being asked this?",
   "2f74dfe54d8347e3": "Full access skips approvals, but an ask rule in the agent's own settings matches this action, so it still asks. Remove or narrow that rule to stop these prompts.",
-  "1491186f93531791": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. K3 Code can't turn these off, so check the request and approve it if it's what you expect.",
+  "9a5939572b1eb917": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. K2 Code can't turn these off, so check the request and approve it if it's what you expect.",
   "1c7d050a23500052": [
     [
       "count",
@@ -10255,15 +10255,15 @@
   "b6696b946a92478c": [["name"], " (setup, on settle)"],
   "28876a1af0f91aaf": [["name"], " (setup)"],
   "88cabe9d3d76aa3c": [["name"], " (on settle)"],
-  "a7bc661c873c704a": [
+  "2ac3a5b44e5fde49": [
     "This prompt is longer than ",
     ["maxLength"],
-    " characters, so K3 Code did not open it."
+    " characters, so K2 Code did not open it."
   ],
-  "2bf78f1d59306c80": "This prompt had only hidden characters, so it may be malicious. K3 Code did not open it.",
-  "75df8349dc1a7c29": "This link names a pull request K3 Code cannot read.",
+  "02ada4a3ff010363": "This prompt had only hidden characters, so it may be malicious. K2 Code did not open it.",
+  "126443032e3b2419": "This link names a pull request K2 Code cannot read.",
   "7e2a2a42f64ae9aa": "This link has no prompt.",
-  "f23fe0ecfb42fec1": "This link names a repository K3 Code cannot read.",
+  "4a92bbf3ec398b54": "This link names a repository K2 Code cannot read.",
   "f6dd82054d2c8b75": [
     "After you stop, ",
     ["environment"],
@@ -10513,7 +10513,7 @@
   "359a378d204fef31": "Dev",
   "5d4dcc8a1fbee6bf": "Preview",
   "72204cfcf2944f48": "Mobile control surface for your live coding environments",
-  "12d2e1c07b7be6f8": "K3 Code, Threads",
+  "0fa801a6443d81a8": "K2 Code, Threads",
   "fef8fba3d31d6e90": ["Retry uploading ", ["name"]],
   "c487d01b5d9e8bf4": ["Uploading ", ["name"], ", ", ["percent"], "%"],
   "b7fc3c8b11777d62": ["Open ", ["name"]],
@@ -11184,7 +11184,7 @@
       "t": "s"
     }
   },
-  "6b4d3666dfcc7080": "Helps the K3 Code team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About K3 Code > Diagnostics.",
+  "e2081f9dabfb8eae": "Helps the K2 Code team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About K2 Code > Diagnostics.",
   "53d86c6c1d6bd54c": "Add it only if the machine shows this code.",
   "ed5a32eddd489a9d": "Waiting for the machine to connect",
   "60886391b6fa0380": "This request's key does not match. Reject it.",
@@ -11351,14 +11351,14 @@
   "7464b878a45eda77": "Startup crash records are only kept in store and TestFlight builds.",
   "b769ecfb64585798": "Crash reports",
   "dc7bb245682702c3": "Send crash reports",
-  "0b6656072a021f41": [
+  "aabaf15eb784a4c8": [
     "When the app connects to a computer through ",
     ["product"],
-    ", it sends the K3 Code team how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code."
+    ", it sends the K2 Code team how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code."
   ],
   "93eb8ae0bf209025": "Reading crash log…",
   "4429ccae147b2b2f": "Paste the report into a GitHub issue. It contains the app version, the JavaScript error message, and the component stack. Error messages can quote values from the app, so read it over before sharing.",
-  "12eb6211b73063ad": "When the app crashes or hits an error, it sends the error message, the stack trace, the app version, and the device model and OS version to the K3 Code team. Each launch also sends startup timings. Reports carry a random ID for this install.",
+  "9d668988ffae3aba": "When the app crashes or hits an error, it sends the error message, the stack trace, the app version, and the device model and OS version to the K2 Code team. Each launch also sends startup timings. Reports carry a random ID for this install.",
   "1dd993097b000338": "Could not display diff",
   "9f5803fbf9c4c9f2": "Try loading the diff view again.",
   "6303d25312581389": "Retry diff",
@@ -12134,7 +12134,7 @@
   "06159fe223ae0433": "Skip code blocks",
   "95be9183d2878d55": "Stop preview",
   "92d17671e6a4dff8": "Play preview",
-  "6af4f5c684c2e7fb": "This is K3 Code. Your agent’s response is ready to read aloud.",
+  "c3aad7fd6489e32d": "This is K2 Code. Your agent’s response is ready to read aloud.",
   "8ed56457c94b3078": "Runs on the selected environment, so replies are read without leaving it.",
   "635dac88b4f0e978": ["Cancel ", ["name"], " download"],
   "f3df412f1662e110": [["percent"], "% downloaded"],
@@ -13353,7 +13353,7 @@
   ],
   "1f8486f9b5a75976": "Could not save usage access",
   "411d9136c9e0dae3": "Show agent usage?",
-  "11471bfb4f1a47a7": "K3 Code reads these from each agent, system-wide. Pick which agents to allow.",
+  "6c5fd4eb22d1fa9b": "K2 Code reads these from each agent, system-wide. Pick which agents to allow.",
   "16d1331d666983ae": "You can change this for each agent in web or desktop Settings → Providers.",
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "Allow",
@@ -13555,7 +13555,7 @@
   "c43ff42b3f7fabea": "Hides dictation controls",
   "6cd19936ba9f9f89": "Retry dictation",
   "136e886dfbe5951a": "The voice recorder isn’t ready. Try again.",
-  "4fce745ad4db355a": "Update K3 Code to transcribe on an environment.",
+  "cc27c6c3c88ccde9": "Update K2 Code to transcribe on an environment.",
   "60fbd9ca94b40a70": ["Reason for ", ["title"]],
   "5609160185fd6322": [
     "asked",

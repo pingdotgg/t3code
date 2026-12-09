@@ -135,7 +135,7 @@
   "e5d6452f7cc33d19": "Spara bild",
   "206e7ded56e57bd0": "Sparat i Bilder",
   "5d9ec13a4496fad2": "Kunde inte spara bilden",
-  "a69cf00961ae1f61": "Tillåt K3 Code att lägga till bilder i Inställningar.",
+  "754536a2a109dfd1": "Tillåt K2 Code att lägga till bilder i Inställningar.",
   "2d73953823ca7484": [["position"], " av ", ["total"]],
   "222febaf80bd2401": "Inaktuell",
   "8f29268b15b0a3c9": "Misslyckades",
@@ -277,12 +277,12 @@
     ["reason"],
     " Du kan fortfarande använda den strömmade webbläsaren för den här fliken."
   ],
-  "da752f2f957eb9ab": ["Uppdatera K3 Code på ", ["environment"]],
+  "b496ce969b7f5f0a": ["Uppdatera K2 Code på ", ["environment"]],
   "75468727bc97f171": ["Inte ansluten till ", ["environment"]],
   "ef0966762e0bc8a2": ["Kan inte nå ", ["host"]],
-  "44e03039764f90d8": [
+  "72779374f1ee8366": [
     ["environment"],
-    " kör en version av K3 Code som inte kan öppna sina localhost-sidor på den här enheten. Uppdatera den där och försök sedan igen."
+    " kör en version av K2 Code som inte kan öppna sina localhost-sidor på den här enheten. Uppdatera den där och försök sedan igen."
   ],
   "e0024a2eaf9b5531": [
     "Sidor på localhost i ",
@@ -339,13 +339,13 @@
       }
     ]
   ],
-  "92da72a92730a919": [
+  "4476399a522d0cb4": [
     ["device"],
     " anslöt via ",
     ["product"],
-    ". Om det inte var du, ta bort den under Inställningar → Åtkomst i K3 Code på den datorn."
+    ". Om det inte var du, ta bort den under Inställningar → Åtkomst i K2 Code på den datorn."
   ],
-  "a5959a4e89be9ef6": [
+  "127201487075727c": [
     [
       "count",
       "plural",
@@ -356,15 +356,15 @@
     ],
     " anslöt via ",
     ["product"],
-    ". Om det inte var du, ta bort dem under Inställningar → Åtkomst i K3 Code på den datorn."
+    ". Om det inte var du, ta bort dem under Inställningar → Åtkomst i K2 Code på den datorn."
   ],
-  "6ad794af3fa876ae": [
+  "39abf898b95d76e8": [
     ["device"],
     " anslöt via ",
     ["product"],
-    ". Om det inte var du, ta bort den under Inställningar → Åtkomst i K3 Code på varje dator."
+    ". Om det inte var du, ta bort den under Inställningar → Åtkomst i K2 Code på varje dator."
   ],
-  "25b19bdf21c3a950": [
+  "af593e6dcc309455": [
     [
       "count",
       "plural",
@@ -375,7 +375,7 @@
     ],
     " anslöt via ",
     ["product"],
-    ". Om det inte var du, ta bort dem under Inställningar → Åtkomst i K3 Code på varje dator."
+    ". Om det inte var du, ta bort dem under Inställningar → Åtkomst i K2 Code på varje dator."
   ],
   "1b724aa461039271": "Neka",
   "24cb27df6ff1c9fc": "Godkänn",
@@ -631,9 +631,9 @@
   "20de429f218cecde": [["name"], " är överbelastad"],
   "cc68f10e6c5a1150": "Agenterna väntar hela tiden medan systemet frigör minne och kan sluta svara. Att stoppa den största agenten hjälper resten.",
   "86bfd4007360f1b2": "Agenterna misslyckas när disken är full. Ta bort worktrees du inte längre behöver.",
-  "8d104fee56ecc064": [
+  "523b0ee0fba432b3": [
     ["free"],
-    " kvar där K3 Code sparar sina data och worktrees. Agenterna misslyckas när det är fullt. Ta bort worktrees du inte längre behöver."
+    " kvar där K2 Code sparar sina data och worktrees. Agenterna misslyckas när det är fullt. Ta bort worktrees du inte längre behöver."
   ],
   "79c1175191d93fb9": "Arbetet väntar på en ledig processor större delen av tiden, så agenter och byggen går långsamt.",
   "a6932d527b6e3772": "Arbetet väntar på läsningar och skrivningar till disken större delen av tiden, så agenterna går långsamt.",
@@ -1061,7 +1061,7 @@
   "06f372b474ad4cc7": "Miljön är offline",
   "d499607681259951": "Anslut igen för att läsa in ärenden.",
   "9d4dd7d1d3c2c1bf": "Ärenden är inte tillgängliga",
-  "be00496091ca35cf": "Uppdatera miljöns K3 Code-server för att bläddra bland ärenden.",
+  "7dd9beba8c18d60a": "Uppdatera miljöns K2 Code-server för att bläddra bland ärenden.",
   "a20baba0c6f9c47f": "Anslut en miljö",
   "6302509a41c43566": "Lägg till en miljö i Inställningar för att bläddra bland dess ärenden.",
   "ee07a37a7d4fa36f": "Nästa sida misslyckades.",
@@ -2586,7 +2586,7 @@
   "67b629d0f2dcabdb": "När jag ber om det",
   "0c642bfe7530bfda": "När du ber om det visas en kort rapport som du kan godkänna och skicka.",
   "7649181bd2173f19": "Automatisk",
-  "fa481c8fdfbfe2e7": "Agenter rapporterar även problem med K3 Code som de själva stöter på.",
+  "ed4536f264d5813d": "Agenter rapporterar även problem med K2 Code som de själva stöter på.",
   "6274c9c302ffafc6": "Sidofält",
   "305873990baf4738": "Gruppera trådar i sidofältet i projektmappar. Fästa trådar ligger överst, och Snoozade och Klara ligger under mapparna.",
   "ccc1e5c173b087a2": "Enkelt sidofält (gruppera per projekt)",
@@ -3831,7 +3831,7 @@
   "6d49600afc9dede2": "Inga meddelanden väntar i kön.",
   "509a461bc24d0107": "Bilagor",
   "7ac271fd763812bc": "Köat meddelande",
-  "e8e25d33066b58a6": "Skickat av K3 Code",
+  "ca6ae318cfe1538a": "Skickat av K2 Code",
   "79dc8f0e03d92a29": "Redigeras",
   "a4a5a4c55a65e00d": ["Åtgärder för köat meddelande ", ["number"]],
   "30acc752519ca54c": "Skicka nu",
@@ -4654,10 +4654,10 @@
   "ece7c59acc26a52f": "Löser deltan",
   "72ff7998c0bc5796": "Checkar ut filer",
   "f999afca00c8768e": "Har stannat",
-  "986acf60fa44df21": [["organization"], " hanterar uppdateringar av K3 Code."],
-  "50a06e17b3eb5cda": [
+  "97ecf58c4948bb91": [["organization"], " hanterar uppdateringar av K2 Code."],
+  "be7dbf81f1be8f71": [
     ["organization"],
-    " hanterar uppdateringar av K3 Code. Bara stabila versioner kan installeras."
+    " hanterar uppdateringar av K2 Code. Bara stabila versioner kan installeras."
   ],
   "78f24f0bffc911e5": [["organization"], " begränsar trådar till Övervakat."],
   "3d01047596ba4f86": [["organization"], " begränsar trådar till Godkänn ändringar automatiskt."],
@@ -4695,7 +4695,7 @@
   "173fdc5b4643db9d": "Inte installerad på den här datorn.",
   "844111bf06abda7b": "Behöver åtkomst till nyckelringen för att läsa sina cookies.",
   "5200d1e06ba2b6af": "Ingen krypteringsnyckel i nyckelringen. Logga in i webbläsaren en gång och försök sedan igen.",
-  "5bdc9c930f5e031f": "Ge K3 Code Full skivåtkomst i Systeminställningar → Integritet och säkerhet och försök sedan igen.",
+  "b12f5d17587a2900": "Ge K2 Code Full skivåtkomst i Systeminställningar → Integritet och säkerhet och försök sedan igen.",
   "0014fd338f658c7e": "Avsluta webbläsaren först så att dess cookie-databas kan läsas.",
   "a9c9b92f663fa340": "Import från den här webbläsaren går inte på den här plattformen.",
   "d8429a8868b599d8": "Systemets nyckelring kunde inte nås. Kontrollera att skrivbordets nyckelring körs och är upplåst och försök sedan igen.",
@@ -7329,28 +7329,28 @@
     ["host"],
     "."
   ],
-  "bb5beca126cd12cb": [
-    "Den här klienten kräver en nyare server. Uppdatera K3 Code på ",
+  "b70dd5e752533030": [
+    "Den här klienten kräver en nyare server. Uppdatera K2 Code på ",
     ["host"],
     " för att ansluta."
   ],
   "061db4286660c980": "Den här enheten är offline",
   "7ada273df5553bca": "Den här enheten läser fortfarande in sin T3 Connect-inloggning",
   "bc1e9f13486ec3a5": [["host"], " väntar på att någon ska godkänna den här enheten"],
-  "54a8c015f0153289": [["host"], " kör en äldre K3 Code"],
+  "a87f07b131cda8b3": [["host"], " kör en äldre K2 Code"],
   "1264a8595d7f54c0": "Den här enhetens klocka går fel",
   "4b3c32488aeb6888": ["Den här enhetens session på ", ["host"], " har gått ut"],
   "4f999b756625e3c9": ["Den här enhetens åtkomst till ", ["host"], " har återkallats"],
-  "723b4b558a4fcc10": ["K3 Code på ", ["host"], " tog inte emot den här enhetens inloggning"],
+  "e5991771213add46": ["K2 Code på ", ["host"], " tog inte emot den här enhetens inloggning"],
   "96b19540d3b0d48b": "T3 Connect avvisade den här enhetens inloggningsbevis",
-  "defb264a0b88bf97": ["K3 Code på ", ["host"], " avvisade den här enhetens inloggningsbevis"],
+  "2baa21fd84b6f813": ["K2 Code på ", ["host"], " avvisade den här enhetens inloggningsbevis"],
   "7f1fbbeca06af652": [["host"], " är inte länkad till ditt T3 Connect-konto"],
   "a74cb03733de05dd": "T3 Connect returnerade ett fel",
   "9cb566bb725d2984": ["Tunneln för ", ["host"], " håller fortfarande på att konfigureras"],
   "57dea97fc7fb406f": ["T3 Connect är inte aktiverat för ", ["host"]],
   "ec84381209552a7a": ["Tunneln för ", ["host"], " är offline"],
-  "cc1497ed73748128": ["Tunneln fungerar, men K3 Code på ", ["host"], " svarade inte"],
-  "fe57b6e13c76ad64": ["K3 Code på ", ["host"], " skickade ett oväntat svar"],
+  "c9a59821964d32bd": ["Tunneln fungerar, men K2 Code på ", ["host"], " svarade inte"],
+  "22799bae2d33f231": ["K2 Code på ", ["host"], " skickade ett oväntat svar"],
   "1eaee247ae41504e": ["Tunneladressen för ", ["host"], " kunde inte slås upp"],
   "e10f24b8aaffb6cc": ["Den säkra anslutningen till tunneln för ", ["host"], " misslyckades"],
   "89afd6fd3f7e1da0": ["Tunneln för ", ["host"], " nekade anslutningen"],
@@ -7361,16 +7361,16 @@
   "8f820ec6dbabefd2": ["Den här enheten når inte tunneln för ", ["host"]],
   "5ec39810fe974f5c": ["T3 Connect kunde inte nå tunneln för ", ["host"]],
   "99764ff16fb386f2": ["Den här enheten har inte behörighet att komma åt ", ["host"]],
-  "5dac8f6fceba7c51": ["K3 Code på ", ["host"], " godtog inte den här enheten"],
-  "4bfc043e7512d17b": ["K3 Code på ", ["host"], " svarade inte"],
+  "d0f1368eadd00635": ["K2 Code på ", ["host"], " godtog inte den här enheten"],
+  "378e18dcda652436": ["K2 Code på ", ["host"], " svarade inte"],
   "bb54c41bcdcd711b": [
     "Öppna Inställningar > Delning och åtkomst på ",
     ["host"],
     " eller kör `t3 connect status`."
   ],
-  "d221b03d8eaf9f85": "Anslut den här enheten till internet. K3 Code återansluter av sig själv.",
-  "2c97d207b501354c": "Vänta en stund. K3 Code försöker igen av sig själv.",
-  "c219dc1dd314fd9a": "Om den fortsätter att vänta, läs in igen eller starta om K3 Code på den här enheten.",
+  "af5917881648891e": "Anslut den här enheten till internet. K2 Code återansluter av sig själv.",
+  "0cef01e95fd1b42d": "Vänta en stund. K2 Code försöker igen av sig själv.",
+  "3b9e44ce074130c8": "Om den fortsätter att vänta, läs in igen eller starta om K2 Code på den här enheten.",
   "d8acbd125d2486c5": [
     "Öppna Inställningar > Delning och åtkomst på en enhet som redan är ansluten till ",
     ["host"],
@@ -7390,7 +7390,7 @@
     ["host"],
     "."
   ],
-  "13a2c8772bcf1c89": ["Uppdatera K3 Code på ", ["host"], "."],
+  "37be4d2919507c1d": ["Uppdatera K2 Code på ", ["host"], "."],
   "1bac9f2b328d0f1a": [
     "Aktivera automatiskt datum och tid på den här enheten och på ",
     ["host"],
@@ -7441,18 +7441,18 @@
     ["host"],
     " och aktivera T3 Connect."
   ],
-  "db5b1c10818d4c89": "Vänta en minut. K3 Code försöker igen av sig själv.",
-  "7c6640474f7857b0": "Vänta några minuter. K3 Code försöker igen av sig själv.",
+  "9abcbae7c1b37c18": "Vänta en minut. K2 Code försöker igen av sig själv.",
+  "e3b6614190342088": "Vänta några minuter. K2 Code försöker igen av sig själv.",
   "e3f82d69d5f4af68": "Om det fortsätter att misslyckas, kopiera diagnostiken och rapportera det.",
-  "768119a2ce6d9455": ["Se till att ", ["host"], " är vaken och att K3 Code körs på den."],
+  "f625aeef8b615b56": ["Se till att ", ["host"], " är vaken och att K2 Code körs på den."],
   "39eb7a38b5f05efa": [
     "Ett VPN eller en Tailscale-exitnod på ",
     ["host"],
     " kan blockera tunneln (port 7844). Stäng av det eller tillåt tunneln."
   ],
-  "4cebd93aae30fc4e": ["Öppna eller starta om K3 Code på ", ["host"], "."],
+  "5395d23e18604a85": ["Öppna eller starta om K2 Code på ", ["host"], "."],
   "9bf7e48e6694d2cf": ["Se till att ", ["host"], " är vaken och online."],
-  "98d71d677717bcf0": "Starta om K3 Code på den här enheten.",
+  "4e0356f50cb0c462": "Starta om K2 Code på den här enheten.",
   "a06bdd94d9a766d7": [
     "Om det fortsätter att misslyckas, ta bort ",
     ["host"],
@@ -7475,8 +7475,8 @@
     ["host"],
     " som ger de behörigheter som behövs."
   ],
-  "51ac1fe9b6140d02": [
-    "K3 Code på ",
+  "95c6c6e0abda71b9": [
+    "K2 Code på ",
     ["host"],
     " godtog inte den här enhetens inloggning. Försök igen, eller logga ut från T3 Connect och logga in igen."
   ],
@@ -7487,10 +7487,10 @@
     ["host"],
     "."
   ],
-  "13784fe53cd0de3d": ["Se till att K3 Code körs på ", ["host"], "."],
+  "366746ac2de2f228": ["Se till att K2 Code körs på ", ["host"], "."],
   "908211dc25baaa25": "Försök igen. Om det fortsätter att misslyckas, kopiera diagnostiken.",
   "febd60fc49e52e52": ["Tunnel för ", ["host"]],
-  "589a80f535513f94": ["K3 Code på ", ["host"]],
+  "f351f091a83ed56a": ["K2 Code på ", ["host"]],
   "19525502f7f9d83d": "Orsak",
   "142615b813f083e3": "HTTP-status",
   "5097e97ca9105f0b": "Försök",
@@ -7508,8 +7508,8 @@
     ["connectionId"],
     " är inte tillgänglig."
   ],
-  "647c91f5d82031f0": [
-    "Den här adressen kör nu en annan K3 Code-installation (",
+  "b877dd7c79523d36": [
+    "Den här adressen kör nu en annan K2 Code-installation (",
     ["actual"],
     ", inte ",
     ["expected"],
@@ -7539,7 +7539,7 @@
     ],
     ")."
   ],
-  "bdfee05ad0c63894": ["K3 Code på ", ["host"], " var för upptagen för att svara."],
+  "23c642151715eb0e": ["K2 Code på ", ["host"], " var för upptagen för att svara."],
   "8abbb805af80b2a5": "Uppgifterna för parkopplingen är ogiltiga.",
   "f0d1a3ad1f6a872f": [
     "Den adressen leder till ",
@@ -7549,7 +7549,7 @@
   "a00650204a67f954": "Bara en adress som T3 Connect hittat kan parkopplas direkt.",
   "3706b4712aa54731": "Anslut till den här miljön innan du parkopplar direkt.",
   "4d46008614db6682": "Anslut till den här miljön via T3 Connect innan du parkopplar direkt.",
-  "39918434f8ece10e": "Uppdatera K3 Code i den här miljön för att parkoppla direkt.",
+  "82700a96fe4ecf82": "Uppdatera K2 Code i den här miljön för att parkoppla direkt.",
   "2f27f3ecb9bf8c15": ["Miljön kunde inte utfärda en parkopplingskod: ", ["cause"]],
   "fdf05ae83a79abfe": "Den här miljön är inte längre sparad.",
   "515cd49a93147b17": "Den här enheten kunde inte signera parkopplingsbegäran.",
@@ -7557,12 +7557,12 @@
   "9e0bfb0117e752dd": "Miljöns URL är ogiltig.",
   "78b74c9039fcde9a": "Bara sparade bearer-miljöer kan redigeras.",
   "3aebd53b885b54da": "Den sparade bearer-uppgiften är inte tillgänglig.",
-  "f25ff61b31aa85a7": [
-    "Uppdatera K3 Code på ",
+  "a7e3c80891ad8471": [
+    "Uppdatera K2 Code på ",
     ["host"],
     " manuellt; det kan inte uppdatera sig självt."
   ],
-  "51b8b1b99481d4cd": [["host"], " kom inte tillbaka med en kompatibel version av K3 Code."],
+  "7c52ebea5eaff208": [["host"], " kom inte tillbaka med en kompatibel version av K2 Code."],
   "967e098b5f1cd486": "Tillgänglig",
   "e5178e2feb17b236": "Ansluter...",
   "fc6c336587b4276a": "Väntar på godkännande på värden",
@@ -7698,7 +7698,7 @@
   "95690dfe04bff138": ["Reläet råkade ut för ett internt fel (", ["reason"], ")."],
   "451052f59781a678": "Reläet fick timeout innan begäran var klar (HTTP 504). Försök igen om några minuter. Om det fortsätter att misslyckas, kopiera spårnings-ID:t när du rapporterar det.",
   "cd1b7f7fe4209f60": ["Reläet returnerade en oväntad HTTP ", ["status"], "."],
-  "647331fd01c01219": "Har varit offline ett tag, så dess T3 Connect-tunnel togs bort. Starta K3 Code på den datorn och uppdatera till den senaste versionen för att återansluta.",
+  "b19a4fe89a24f30c": "Har varit offline ett tag, så dess T3 Connect-tunnel togs bort. Starta K2 Code på den datorn och uppdatera till den senaste versionen för att återansluta.",
   "2047a3b7ca77f365": "Kunde inte läsa in reläets DPoP-bevisnyckel.",
   "9516251633488486": "Tidsgränsen nåddes vid utbyte av reläets DPoP-åtkomsttoken.",
   "1860144bdea16f13": "Tidsgränsen nåddes vid listning av reläets miljöer.",
@@ -8076,14 +8076,14 @@
   "94e485621988ab44": ["Sökväg: ", ["path"]],
   "ff56417bdb195448": ["Miljö: ", ["environment"]],
   "d4c2ae84e841347e": ["Det här tar bort ", ["count"], " grupperade projektposter."],
-  "22bb4f2d847d88c7": "De trådarna och eventuella arkiverade trådar tas bort från K3 Code. Leverantörssessioner behålls.",
-  "89a65fa6f0a5e502": "Eventuella arkiverade trådar tas bort från K3 Code. Leverantörssessioner behålls.",
+  "86aa7ccfb34f5e01": "De trådarna och eventuella arkiverade trådar tas bort från K2 Code. Leverantörssessioner behålls.",
+  "0ff9dd80394c9526": "Eventuella arkiverade trådar tas bort från K2 Code. Leverantörssessioner behålls.",
   "bebcd316dae945d9": "Det här tar bara bort projektposterna, inte filerna på disken.",
   "35dbd4fa0d95b57e": "Andra poster i det här grupperade projektet påverkas inte.",
   "0e54bead1984a4c7": "Den här åtgärden kan inte ångras.",
   "dfed99393c514126": "Den här miljösessionen har gått ut. Uppdatera sidan eller parkoppla den här enheten igen.",
   "e86e515f1ecc08b7": "Den här miljösessionen har återkallats. Parkoppla den här enheten igen för att återställa åtkomsten.",
-  "505859aa49125ae2": "Den här miljösessionen är inte längre giltig (invalid_credential). Uppdatera sidan eller avsluta och öppna K3 Code igen.",
+  "d8d8605e64e5a8a8": "Den här miljösessionen är inte längre giltig (invalid_credential). Uppdatera sidan eller avsluta och öppna K2 Code igen.",
   "f35ed412353e4761": "Miljön svarade inte på PR-begäran.",
   "fbd8f6c6e68baa18": "Miljön togs bort.",
   "d08ccb18ce9f350f": "Miljöns HTTP-anslutning är inte klar.",
@@ -8315,7 +8315,7 @@
   "86fd5e56fce46f08": "Konfigurerad hook",
   "983f531acc51c3c2": "Varför får jag den här frågan?",
   "2f74dfe54d8347e3": "Full åtkomst hoppar över godkännanden, men en fråga-regel i agentens egna inställningar matchar den här åtgärden, så den frågar ändå. Ta bort eller begränsa regeln för att slippa de här frågorna.",
-  "1491186f93531791": "Full åtkomst hoppar över godkännanden, men agenten stannar ändå för några egna säkerhetskontroller som ingen inställning kan hoppa över, till exempel en radering vars sökväg den inte kan verifiera. K3 Code kan inte stänga av dem, så kontrollera begäran och godkänn den om den är vad du väntar dig.",
+  "9a5939572b1eb917": "Full åtkomst hoppar över godkännanden, men agenten stannar ändå för några egna säkerhetskontroller som ingen inställning kan hoppa över, till exempel en radering vars sökväg den inte kan verifiera. K2 Code kan inte stänga av dem, så kontrollera begäran och godkänn den om den är vad du väntar dig.",
   "1c7d050a23500052": [
     [
       "count",
@@ -10345,15 +10345,15 @@
   "b6696b946a92478c": [["name"], " (installation, när klar)"],
   "28876a1af0f91aaf": [["name"], " (installation)"],
   "88cabe9d3d76aa3c": [["name"], " (när klar)"],
-  "a7bc661c873c704a": [
+  "2ac3a5b44e5fde49": [
     "Den här prompten är längre än ",
     ["maxLength"],
-    " tecken, så K3 Code öppnade den inte."
+    " tecken, så K2 Code öppnade den inte."
   ],
-  "2bf78f1d59306c80": "Den här prompten innehöll bara dolda tecken, så den kan vara skadlig. K3 Code öppnade den inte.",
-  "75df8349dc1a7c29": "Den här länken pekar på en pull request som K3 Code inte kan läsa.",
+  "02ada4a3ff010363": "Den här prompten innehöll bara dolda tecken, så den kan vara skadlig. K2 Code öppnade den inte.",
+  "126443032e3b2419": "Den här länken pekar på en pull request som K2 Code inte kan läsa.",
   "7e2a2a42f64ae9aa": "Den här länken har ingen prompt.",
-  "f23fe0ecfb42fec1": "Den här länken pekar på ett repo som K3 Code inte kan läsa.",
+  "4a92bbf3ec398b54": "Den här länken pekar på ett repo som K2 Code inte kan läsa.",
   "f6dd82054d2c8b75": [
     "När du stoppar skickar ",
     ["environment"],
@@ -10606,7 +10606,7 @@
   "359a378d204fef31": "Dev",
   "5d4dcc8a1fbee6bf": "Förhandsversion",
   "72204cfcf2944f48": "Mobil kontrollyta för dina aktiva kodmiljöer",
-  "12d2e1c07b7be6f8": "K3 Code, trådar",
+  "0fa801a6443d81a8": "K2 Code, trådar",
   "fef8fba3d31d6e90": ["Försök ladda upp ", ["name"], " igen"],
   "c487d01b5d9e8bf4": ["Laddar upp ", ["name"], ", ", ["percent"], " %"],
   "b7fc3c8b11777d62": ["Öppna ", ["name"]],
@@ -11287,7 +11287,7 @@
       "t": "s"
     }
   },
-  "6b4d3666dfcc7080": "Hjälper K3 Code-teamet att åtgärda anslutningsproblem. Spårningar innehåller tider, feltyper, ett ID för den här appsessionen och appversionen, aldrig dina trådar, prompter eller din kod. Du kan ändra det under Inställningar > Om K3 Code > Diagnostik.",
+  "e2081f9dabfb8eae": "Hjälper K2 Code-teamet att åtgärda anslutningsproblem. Spårningar innehåller tider, feltyper, ett ID för den här appsessionen och appversionen, aldrig dina trådar, prompter eller din kod. Du kan ändra det under Inställningar > Om K2 Code > Diagnostik.",
   "53d86c6c1d6bd54c": "Lägg bara till den om datorn visar den här koden.",
   "ed5a32eddd489a9d": "Väntar på att datorn ansluter",
   "60886391b6fa0380": "Nyckeln i begäran matchar inte. Avvisa den.",
@@ -11455,14 +11455,14 @@
   "7464b878a45eda77": "Poster om krascher vid start sparas bara i App Store- och TestFlight-versioner.",
   "b769ecfb64585798": "Kraschrapporter",
   "dc7bb245682702c3": "Skicka kraschrapporter",
-  "0b6656072a021f41": [
+  "aabaf15eb784a4c8": [
     "När appen ansluter till en dator via ",
     ["product"],
-    " skickar den hur lång tid varje steg tog, feltypen, ett ID för den här appsessionen och appversionen till K3 Code-teamet. Spårningar innehåller aldrig dina trådar, prompter eller din kod."
+    " skickar den hur lång tid varje steg tog, feltypen, ett ID för den här appsessionen och appversionen till K2 Code-teamet. Spårningar innehåller aldrig dina trådar, prompter eller din kod."
   ],
   "93eb8ae0bf209025": "Läser kraschloggen…",
   "4429ccae147b2b2f": "Klistra in rapporten i ett GitHub-ärende. Den innehåller appversionen, JavaScript-felmeddelandet och komponentstacken. Felmeddelanden kan citera värden från appen, så läs igenom den innan du delar den.",
-  "12eb6211b73063ad": "När appen kraschar eller stöter på ett fel skickas felmeddelandet, stackspårningen, appversionen samt enhetsmodell och OS-version till K3 Code-teamet. Varje start skickar också starttider. Rapporterna har ett slumpmässigt id för den här installationen.",
+  "9d668988ffae3aba": "När appen kraschar eller stöter på ett fel skickas felmeddelandet, stackspårningen, appversionen samt enhetsmodell och OS-version till K2 Code-teamet. Varje start skickar också starttider. Rapporterna har ett slumpmässigt id för den här installationen.",
   "1dd993097b000338": "Kunde inte visa diffen",
   "9f5803fbf9c4c9f2": "Försök läsa in diff-vyn igen.",
   "6303d25312581389": "Försök med diffen igen",
@@ -12216,7 +12216,7 @@
   "06159fe223ae0433": "Hoppa över kodblock",
   "95be9183d2878d55": "Stoppa förhandsvisningen",
   "92d17671e6a4dff8": "Spela upp förhandsvisning",
-  "6af4f5c684c2e7fb": "Det här är K3 Code. Agentens svar är redo att läsas upp.",
+  "c3aad7fd6489e32d": "Det här är K2 Code. Agentens svar är redo att läsas upp.",
   "8ed56457c94b3078": "Körs på den valda miljön, så svar läses upp utan att lämna den.",
   "635dac88b4f0e978": ["Avbryt nedladdningen av ", ["name"]],
   "f3df412f1662e110": [["percent"], " % nedladdat"],
@@ -13443,7 +13443,7 @@
   ],
   "1f8486f9b5a75976": "Kunde inte spara användningsåtkomst",
   "411d9136c9e0dae3": "Visa agenternas användning?",
-  "11471bfb4f1a47a7": "K3 Code läser det här från varje agent, i hela systemet. Välj vilka agenter du tillåter.",
+  "6c5fd4eb22d1fa9b": "K2 Code läser det här från varje agent, i hela systemet. Välj vilka agenter du tillåter.",
   "16d1331d666983ae": "Du kan ändra detta för varje agent under Inställningar → Leverantörer på webben eller i skrivbordsappen.",
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "Tillåt",
@@ -13620,7 +13620,7 @@
   "c43ff42b3f7fabea": "Döljer dikteringskontroller",
   "6cd19936ba9f9f89": "Försök diktera igen",
   "136e886dfbe5951a": "Röstinspelaren är inte redo. Försök igen.",
-  "4fce745ad4db355a": "Uppdatera K3 Code för att transkribera i en miljö.",
+  "cc27c6c3c88ccde9": "Uppdatera K2 Code för att transkribera i en miljö.",
   "60fbd9ca94b40a70": ["Skäl för ", ["title"]],
   "5609160185fd6322": [
     "frågade",

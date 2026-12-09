@@ -1,6 +1,6 @@
 export const CLIENT_NAMES = [
-  "io.github.solitudum.K3Code.SnapShot",
-  "io.github.solitudum.K3Code.Development.SnapShot",
+  "io.github.solitudum.K2Code.SnapShot",
+  "io.github.solitudum.K2Code.Development.SnapShot",
 ];
 
 export function isWaylandSession(meta) {
@@ -42,7 +42,7 @@ export class CaptureService {
           break;
         }
       }
-      if (!allowed) throw new Error("Only K3 Code may request a snapshot.");
+      if (!allowed) throw new Error("Only K2 Code may request a snapshot.");
       const pid = options ? await this._getProcessId(sender) : undefined;
       this._checkSession();
       const snapshot = await this._takeSnapshot(options?.animate ?? false);

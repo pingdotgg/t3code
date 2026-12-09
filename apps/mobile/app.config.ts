@@ -74,26 +74,26 @@ const RELEASE_ASSETS = {
 
 const VARIANT_CONFIG = {
   development: {
-    appName: "K3 Code Dev",
-    scheme: "k3code-dev",
-    iosBundleIdentifier: "io.github.solitudum.k3code.dev",
-    androidPackage: "io.github.solitudum.k3code.dev",
+    appName: "K2 Code Dev",
+    scheme: "k2code-dev",
+    iosBundleIdentifier: "io.github.solitudum.k2code.dev",
+    androidPackage: "io.github.solitudum.k2code.dev",
     relyingParty: "clerk.t3.codes",
     assets: DEVELOPMENT_ASSETS,
   },
   preview: {
-    appName: "K3 Code Preview",
-    scheme: "k3code-preview",
-    iosBundleIdentifier: "io.github.solitudum.k3code.preview",
-    androidPackage: "io.github.solitudum.k3code.preview",
+    appName: "K2 Code Preview",
+    scheme: "k2code-preview",
+    iosBundleIdentifier: "io.github.solitudum.k2code.preview",
+    androidPackage: "io.github.solitudum.k2code.preview",
     relyingParty: "clerk.t3.codes",
     assets: PREVIEW_ASSETS,
   },
   production: {
-    appName: "K3 Code",
-    scheme: "k3code",
-    iosBundleIdentifier: "io.github.solitudum.k3code",
-    androidPackage: "io.github.solitudum.k3code",
+    appName: "K2 Code",
+    scheme: "k2code",
+    iosBundleIdentifier: "io.github.solitudum.k2code",
+    androidPackage: "io.github.solitudum.k2code",
     relyingParty: "clerk.t3.codes",
     assets: RELEASE_ASSETS,
   },
@@ -143,7 +143,7 @@ const widgetsPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
       {
         name: "SubscriptionUsage",
         displayName: "Subscription usage",
-        description: "Subscription quotas from your connected K3 Code environments.",
+        description: "Subscription quotas from your connected K2 Code environments.",
         ios: {
           configuration: {
             title: "Subscription usage",
@@ -195,7 +195,7 @@ const widgetsPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
       {
         name: "AgentActivity",
         displayName: "Agent Activity",
-        description: "Shows the current state of active K3 Code agents.",
+        description: "Shows the current state of active K2 Code agents.",
         android: null,
         ios: {
           supportedFamilies: ["systemSmall", "systemMedium", "accessoryRectangular"],
@@ -236,7 +236,7 @@ const sharingPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
 
 const config: ExpoConfig = {
   name: variant.appName,
-  slug: "k3-code",
+  slug: "k2-code",
   platforms: ["ios", "android"],
   scheme: variant.scheme,
   version: repoEnv.T3CODE_MOBILE_VERSION ?? "2.5.0",
@@ -278,11 +278,11 @@ const config: ExpoConfig = {
         NSAllowsArbitraryLoads: true,
       },
       NSLocalNetworkUsageDescription:
-        "Allow K3 Code to connect to K3 Code servers on your local network or tailnet.",
+        "Allow K2 Code to connect to K2 Code servers on your local network or tailnet.",
       // Built with the iOS 27 SDK, only view controllers can hide or style the status bar.
       UIViewControllerBasedStatusBarAppearance: true,
       NSPhotoLibraryAddUsageDescription:
-        "Allow K3 Code to save images and videos to your photo library.",
+        "Allow K2 Code to save images and videos to your photo library.",
       // System picture in picture needs background audio to start and survive outside the app.
       UIBackgroundModes: ["audio"],
       ITSAppUsesNonExemptEncryption: false,
@@ -407,7 +407,7 @@ const config: ExpoConfig = {
     [
       "expo-audio",
       {
-        microphonePermission: "Allow K3 Code to use your microphone for voice input.",
+        microphonePermission: "Allow K2 Code to use your microphone for voice input.",
         recordAudioAndroid: true,
         enableBackgroundPlayback: true,
         enableBackgroundRecording: false,
@@ -417,7 +417,7 @@ const config: ExpoConfig = {
       "expo-camera",
       {
         cameraPermission:
-          "Allow K3 Code to use your camera to scan pairing QR codes and take photos to attach.",
+          "Allow K2 Code to use your camera to scan pairing QR codes and take photos to attach.",
         microphonePermission: false,
         barcodeScannerEnabled: true,
         recordAudioAndroid: false,
@@ -428,7 +428,7 @@ const config: ExpoConfig = {
       {
         photosPermission: false,
         // `false` makes this plugin add RECORD_AUDIO to blockedPermissions, breaking Android dictation.
-        microphonePermission: "Allow K3 Code to use your microphone for voice input.",
+        microphonePermission: "Allow K2 Code to use your microphone for voice input.",
       },
     ],
     [

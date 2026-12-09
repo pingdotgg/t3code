@@ -115,7 +115,7 @@ export const updateOutdatedHost = Effect.fn("clientRuntime.connection.updateOutd
       return yield* new OutdatedHostUpdateError({
         environmentId,
         ...translatableMessage(
-          msg`Update K3 Code on ${{ host: descriptor.label }} manually; it cannot update itself.`,
+          msg`Update K2 Code on ${{ host: descriptor.label }} manually; it cannot update itself.`,
         ),
       });
     }
@@ -239,7 +239,7 @@ export const updateOutdatedHost = Effect.fn("clientRuntime.connection.updateOutd
       return yield* new OutdatedHostUpdateError({
         environmentId,
         ...translatableMessage(
-          msg`${{ host: descriptor.label }} did not come back on a compatible K3 Code version.`,
+          msg`${{ host: descriptor.label }} did not come back on a compatible K2 Code version.`,
         ),
       });
     }

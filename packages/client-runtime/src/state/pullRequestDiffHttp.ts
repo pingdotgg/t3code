@@ -46,7 +46,7 @@ export class PullRequestDiffCredentialRejectedError extends Schema.TaggedError<P
     }
     return [
       msg(
-        "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen K3 Code.",
+        "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen K2 Code.",
       ),
     ];
   }

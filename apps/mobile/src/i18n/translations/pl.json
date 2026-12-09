@@ -135,7 +135,7 @@
   "e5d6452f7cc33d19": "Zapisz obraz",
   "206e7ded56e57bd0": "Zapisano w Zdjęciach",
   "5d9ec13a4496fad2": "Nie udało się zapisać obrazu",
-  "a69cf00961ae1f61": "Zezwól aplikacji K3 Code na dodawanie zdjęć w Ustawieniach.",
+  "754536a2a109dfd1": "Zezwól aplikacji K2 Code na dodawanie zdjęć w Ustawieniach.",
   "2d73953823ca7484": [["position"], " z ", ["total"]],
   "222febaf80bd2401": "Nieaktualne",
   "8f29268b15b0a3c9": "Nieudane",
@@ -286,12 +286,12 @@
   "82bcca755b3375da": "Tunel podglądu jest tam wyłączony, więc jego lokalne serwery otwierają się tylko w przesyłanej przeglądarce.",
   "02149a5e94cf92b9": "To urządzenie nie może otwierać stron localhost",
   "01e9eeba94f16e47": [["reason"], " Nadal możesz używać przesyłanej przeglądarki dla tej karty."],
-  "da752f2f957eb9ab": ["Zaktualizuj K3 Code na ", ["environment"]],
+  "b496ce969b7f5f0a": ["Zaktualizuj K2 Code na ", ["environment"]],
   "75468727bc97f171": ["Brak połączenia z ", ["environment"]],
   "ef0966762e0bc8a2": ["Nie można połączyć się z ", ["host"]],
-  "44e03039764f90d8": [
+  "72779374f1ee8366": [
     ["environment"],
-    " uruchamia wersję K3 Code, która nie może otwierać swoich stron localhost na tym urządzeniu. Zaktualizuj ją tam, a następnie spróbuj ponownie."
+    " uruchamia wersję K2 Code, która nie może otwierać swoich stron localhost na tym urządzeniu. Zaktualizuj ją tam, a następnie spróbuj ponownie."
   ],
   "e0024a2eaf9b5531": [
     "Strony na localhoście ",
@@ -350,13 +350,13 @@
       }
     ]
   ],
-  "92da72a92730a919": [
+  "4476399a522d0cb4": [
     ["device"],
     " połączyło się przez ",
     ["product"],
-    ". Jeśli to nie ty, usuń je w Ustawienia → Dostęp w K3 Code na tym komputerze."
+    ". Jeśli to nie ty, usuń je w Ustawienia → Dostęp w K2 Code na tym komputerze."
   ],
-  "a5959a4e89be9ef6": [
+  "127201487075727c": [
     [
       "count",
       "plural",
@@ -369,15 +369,15 @@
     ],
     " przez ",
     ["product"],
-    ". Jeśli to nie ty, usuń je w Ustawienia → Dostęp w K3 Code na tym komputerze."
+    ". Jeśli to nie ty, usuń je w Ustawienia → Dostęp w K2 Code na tym komputerze."
   ],
-  "6ad794af3fa876ae": [
+  "39abf898b95d76e8": [
     ["device"],
     " połączyło się przez ",
     ["product"],
-    ". Jeśli to nie ty, usuń je w Ustawienia → Dostęp w K3 Code na każdym komputerze."
+    ". Jeśli to nie ty, usuń je w Ustawienia → Dostęp w K2 Code na każdym komputerze."
   ],
-  "25b19bdf21c3a950": [
+  "af593e6dcc309455": [
     [
       "count",
       "plural",
@@ -390,7 +390,7 @@
     ],
     " przez ",
     ["product"],
-    ". Jeśli to nie ty, usuń je w Ustawienia → Dostęp w K3 Code na każdym komputerze."
+    ". Jeśli to nie ty, usuń je w Ustawienia → Dostęp w K2 Code na każdym komputerze."
   ],
   "1b724aa461039271": "Odmów",
   "24cb27df6ff1c9fc": "Zatwierdź",
@@ -696,10 +696,10 @@
   "20de429f218cecde": [["name"], " jest przeciążona"],
   "cc68f10e6c5a1150": "Agenci ciągle czekają, aż system zwolni pamięć, więc mogą przestać odpowiadać. Zatrzymanie największego agenta pomoże pozostałym.",
   "86bfd4007360f1b2": "Gdy dysk się zapełni, agenci przestaną działać. Usuń niepotrzebne worktree.",
-  "8d104fee56ecc064": [
+  "523b0ee0fba432b3": [
     "Zostało ",
     ["free"],
-    " tam, gdzie K3 Code trzyma dane i worktree. Gdy miejsce się skończy, agenci przestaną działać. Usuń niepotrzebne worktree."
+    " tam, gdzie K2 Code trzyma dane i worktree. Gdy miejsce się skończy, agenci przestaną działać. Usuń niepotrzebne worktree."
   ],
   "79c1175191d93fb9": "Praca przez większość czasu czeka na wolny procesor, więc agenci i kompilacje działają wolno.",
   "a6932d527b6e3772": "Praca przez większość czasu czeka na odczyty i zapisy dysku, więc agenci działają wolno.",
@@ -1183,7 +1183,7 @@
   "06f372b474ad4cc7": "Środowisko offline",
   "d499607681259951": "Połącz ponownie, aby wczytać zgłoszenia.",
   "9d4dd7d1d3c2c1bf": "Zgłoszenia niedostępne",
-  "be00496091ca35cf": "Zaktualizuj serwer K3 Code środowiska, aby przeglądać zgłoszenia.",
+  "7dd9beba8c18d60a": "Zaktualizuj serwer K2 Code środowiska, aby przeglądać zgłoszenia.",
   "a20baba0c6f9c47f": "Połącz środowisko",
   "6302509a41c43566": "Dodaj środowisko w Ustawieniach, aby przeglądać jego zgłoszenia.",
   "ee07a37a7d4fa36f": "Pobranie następnej strony nie powiodło się.",
@@ -2749,7 +2749,7 @@
   "67b629d0f2dcabdb": "Gdy zapytam",
   "0c642bfe7530bfda": "Gdy zapytasz, widzisz krótki raport i wysyłasz go po zatwierdzeniu.",
   "7649181bd2173f19": "Automatycznie",
-  "fa481c8fdfbfe2e7": "Agenci zgłaszają też samodzielnie problemy K3 Code, na które trafiają.",
+  "ed4536f264d5813d": "Agenci zgłaszają też samodzielnie problemy K2 Code, na które trafiają.",
   "6274c9c302ffafc6": "Pasek boczny",
   "305873990baf4738": "Grupuj wątki panelu bocznego w foldery projektów. Przypięte wątki zostają na górze, a Uśpione i Dokończone pod folderami.",
   "ccc1e5c173b087a2": "Nieciekawy panel boczny (grupowanie po projekcie)",
@@ -4012,7 +4012,7 @@
   "6d49600afc9dede2": "Brak wiadomości czekających w tej kolejce.",
   "509a461bc24d0107": "Załączniki",
   "7ac271fd763812bc": "Wiadomość w kolejce",
-  "e8e25d33066b58a6": "Wysłane przez K3 Code",
+  "ca6ae318cfe1538a": "Wysłane przez K2 Code",
   "79dc8f0e03d92a29": "Edytowanie",
   "a4a5a4c55a65e00d": ["Działania dla wiadomości w kolejce ", ["number"]],
   "30acc752519ca54c": "Wyślij teraz",
@@ -4847,10 +4847,10 @@
   "ece7c59acc26a52f": "Rozwiązywanie delt",
   "72ff7998c0bc5796": "Wykonywanie checkoutu plików",
   "f999afca00c8768e": "Zastój",
-  "986acf60fa44df21": [["organization"], " zarządza aktualizacjami K3 Code."],
-  "50a06e17b3eb5cda": [
+  "97ecf58c4948bb91": [["organization"], " zarządza aktualizacjami K2 Code."],
+  "be7dbf81f1be8f71": [
     ["organization"],
-    " zarządza aktualizacjami K3 Code. Instalować można tylko stabilne wydania."
+    " zarządza aktualizacjami K2 Code. Instalować można tylko stabilne wydania."
   ],
   "78f24f0bffc911e5": [["organization"], " ogranicza wątki do trybu Nadzorowany."],
   "3d01047596ba4f86": [
@@ -4892,7 +4892,7 @@
   "173fdc5b4643db9d": "Nie zainstalowano na tej maszynie.",
   "844111bf06abda7b": "Potrzebuje dostępu do Keychain, aby odczytać swoje pliki cookie.",
   "5200d1e06ba2b6af": "Brak klucza szyfrowania w Twoim Keychain. Zaloguj się raz w tej przeglądarce, a potem spróbuj ponownie.",
-  "5bdc9c930f5e031f": "Nadaj K3 Code pełny dostęp do dysku w Ustawieniach systemowych → Poufność i bezpieczeństwo, a potem spróbuj ponownie.",
+  "b12f5d17587a2900": "Nadaj K2 Code pełny dostęp do dysku w Ustawieniach systemowych → Poufność i bezpieczeństwo, a potem spróbuj ponownie.",
   "0014fd338f658c7e": "Najpierw zamknij przeglądarkę, aby można było odczytać jej bazę plików cookie.",
   "a9c9b92f663fa340": "Import z tej przeglądarki nie jest możliwy na tej platformie.",
   "d8429a8868b599d8": "Nie udało się uzyskać dostępu do systemowego magazynu kluczy. Upewnij się, że magazyn kluczy pulpitu działa i jest odblokowany, a potem spróbuj ponownie.",
@@ -8116,28 +8116,28 @@
     ["host"],
     "."
   ],
-  "bb5beca126cd12cb": [
-    "Ten klient wymaga nowszego serwera. Zaktualizuj K3 Code na ",
+  "b70dd5e752533030": [
+    "Ten klient wymaga nowszego serwera. Zaktualizuj K2 Code na ",
     ["host"],
     ", aby się połączyć."
   ],
   "061db4286660c980": "To urządzenie jest offline",
   "7ada273df5553bca": "To urządzenie nadal wczytuje swoje logowanie T3 Connect",
   "bc1e9f13486ec3a5": [["host"], " czeka, aż ktoś zatwierdzi to urządzenie"],
-  "54a8c015f0153289": [["host"], " uruchamia starszy K3 Code"],
+  "a87f07b131cda8b3": [["host"], " uruchamia starszy K2 Code"],
   "1264a8595d7f54c0": "Zegar tego urządzenia się rozjechał",
   "4b3c32488aeb6888": ["Sesja tego urządzenia na ", ["host"], " wygasła"],
   "4f999b756625e3c9": ["Dostęp tego urządzenia do ", ["host"], " został odwołany"],
-  "723b4b558a4fcc10": ["K3 Code na ", ["host"], " nie otrzymał logowania tego urządzenia"],
+  "e5991771213add46": ["K2 Code na ", ["host"], " nie otrzymał logowania tego urządzenia"],
   "96b19540d3b0d48b": "T3 Connect odrzuciło dowód logowania tego urządzenia",
-  "defb264a0b88bf97": ["K3 Code na ", ["host"], " odrzucił dowód logowania tego urządzenia"],
+  "2baa21fd84b6f813": ["K2 Code na ", ["host"], " odrzucił dowód logowania tego urządzenia"],
   "7f1fbbeca06af652": [["host"], " nie jest połączony z Twoim kontem T3 Connect"],
   "a74cb03733de05dd": "T3 Connect zwrócił błąd",
   "9cb566bb725d2984": ["Tunel ", ["host"], " jest nadal konfigurowany"],
   "57dea97fc7fb406f": ["T3 Connect nie jest włączony dla ", ["host"]],
   "ec84381209552a7a": ["Tunel ", ["host"], " jest offline"],
-  "cc1497ed73748128": ["Tunel działa, ale K3 Code na ", ["host"], " nie odpowiedział"],
-  "fe57b6e13c76ad64": ["K3 Code na ", ["host"], " wysłał nieoczekiwaną odpowiedź"],
+  "c9a59821964d32bd": ["Tunel działa, ale K2 Code na ", ["host"], " nie odpowiedział"],
+  "22799bae2d33f231": ["K2 Code na ", ["host"], " wysłał nieoczekiwaną odpowiedź"],
   "1eaee247ae41504e": ["Adres tunelu ", ["host"], " nie został rozstrzygnięty"],
   "e10f24b8aaffb6cc": ["Bezpieczne połączenie z tunelem ", ["host"], " nie powiodło się"],
   "89afd6fd3f7e1da0": ["Tunel ", ["host"], " odrzucił połączenie"],
@@ -8148,16 +8148,16 @@
   "8f820ec6dbabefd2": ["To urządzenie nie może się połączyć z tunelem ", ["host"]],
   "5ec39810fe974f5c": ["T3 Connect nie mógł połączyć się z tunelem ", ["host"]],
   "99764ff16fb386f2": ["To urządzenie nie ma uprawnień do dostępu do ", ["host"]],
-  "5dac8f6fceba7c51": ["K3 Code na ", ["host"], " nie zaakceptował tego urządzenia"],
-  "4bfc043e7512d17b": ["K3 Code na ", ["host"], " nie odpowiedział"],
+  "d0f1368eadd00635": ["K2 Code na ", ["host"], " nie zaakceptował tego urządzenia"],
+  "378e18dcda652436": ["K2 Code na ", ["host"], " nie odpowiedział"],
   "bb54c41bcdcd711b": [
     "Na ",
     ["host"],
     " sprawdź Ustawienia > Udostępnianie i dostęp lub uruchom `t3 connect status`."
   ],
-  "d221b03d8eaf9f85": "Połącz to urządzenie z internetem. K3 Code połączy się ponownie sam.",
-  "2c97d207b501354c": "Odczekaj chwilę. K3 Code ponowi próbę sam.",
-  "c219dc1dd314fd9a": "Jeśli będzie dalej czekać, odśwież lub zrestartuj K3 Code na tym urządzeniu.",
+  "af5917881648891e": "Połącz to urządzenie z internetem. K2 Code połączy się ponownie sam.",
+  "0cef01e95fd1b42d": "Odczekaj chwilę. K2 Code ponowi próbę sam.",
+  "3b9e44ce074130c8": "Jeśli będzie dalej czekać, odśwież lub zrestartuj K2 Code na tym urządzeniu.",
   "d8acbd125d2486c5": [
     "Na urządzeniu już połączonym z ",
     ["host"],
@@ -8177,7 +8177,7 @@
     ["host"],
     "."
   ],
-  "13a2c8772bcf1c89": ["Zaktualizuj K3 Code na ", ["host"], "."],
+  "37be4d2919507c1d": ["Zaktualizuj K2 Code na ", ["host"], "."],
   "1bac9f2b328d0f1a": [
     "Włącz automatyczną datę i godzinę na tym urządzeniu oraz na ",
     ["host"],
@@ -8228,18 +8228,18 @@
     ["host"],
     " otwórz Ustawienia > Udostępnianie i dostęp i włącz T3 Connect."
   ],
-  "db5b1c10818d4c89": "Odczekaj minutę. K3 Code ponowi próbę sam.",
-  "7c6640474f7857b0": "Odczekaj kilka minut. K3 Code ponowi próbę sam.",
+  "9abcbae7c1b37c18": "Odczekaj minutę. K2 Code ponowi próbę sam.",
+  "e3b6614190342088": "Odczekaj kilka minut. K2 Code ponowi próbę sam.",
   "e3f82d69d5f4af68": "Jeśli problem się powtarza, skopiuj diagnostykę i zgłoś to.",
-  "768119a2ce6d9455": ["Upewnij się, że ", ["host"], " nie śpi i że działa na nim K3 Code."],
+  "f625aeef8b615b56": ["Upewnij się, że ", ["host"], " nie śpi i że działa na nim K2 Code."],
   "39eb7a38b5f05efa": [
     "VPN lub węzeł wyjściowy Tailscale na ",
     ["host"],
     " może blokować tunel (port 7844). Wyłącz go albo zezwól na tunel."
   ],
-  "4cebd93aae30fc4e": ["Otwórz lub zrestartuj K3 Code na ", ["host"], "."],
+  "5395d23e18604a85": ["Otwórz lub zrestartuj K2 Code na ", ["host"], "."],
   "9bf7e48e6694d2cf": ["Upewnij się, że ", ["host"], " nie śpi i jest online."],
-  "98d71d677717bcf0": "Zrestartuj K3 Code na tym urządzeniu.",
+  "4e0356f50cb0c462": "Zrestartuj K2 Code na tym urządzeniu.",
   "a06bdd94d9a766d7": [
     "Jeśli problem się powtarza, usuń ",
     ["host"],
@@ -8262,8 +8262,8 @@
     ["host"],
     ", który przyznaje potrzebne uprawnienia."
   ],
-  "51ac1fe9b6140d02": [
-    "K3 Code na ",
+  "95c6c6e0abda71b9": [
+    "K2 Code na ",
     ["host"],
     " nie zaakceptował logowania tego urządzenia. Spróbuj ponownie albo wyloguj się z T3 Connect i zaloguj się ponownie."
   ],
@@ -8274,10 +8274,10 @@
     ["host"],
     "."
   ],
-  "13784fe53cd0de3d": ["Upewnij się, że K3 Code działa na ", ["host"], "."],
+  "366746ac2de2f228": ["Upewnij się, że K2 Code działa na ", ["host"], "."],
   "908211dc25baaa25": "Spróbuj ponownie. Jeśli problem się powtarza, skopiuj diagnostykę.",
   "febd60fc49e52e52": ["Tunel ", ["host"]],
-  "589a80f535513f94": ["K3 Code na ", ["host"]],
+  "f351f091a83ed56a": ["K2 Code na ", ["host"]],
   "19525502f7f9d83d": "Przyczyna",
   "142615b813f083e3": "Status HTTP",
   "5097e97ca9105f0b": "Próby",
@@ -8291,8 +8291,8 @@
   "1a0b465bc6ae14a6": [["host"], " nie odpowiedział na żadnej zapisanej trasie."],
   "f5ab5f07f6647836": ["Profil połączenia ", ["connectionId"], " jest niedostępny."],
   "1b71a62f4551088c": ["Poświadczenie połączenia ", ["connectionId"], " jest niedostępne."],
-  "647c91f5d82031f0": [
-    "Ten adres prowadzi teraz do innej instalacji K3 Code (",
+  "b877dd7c79523d36": [
+    "Ten adres prowadzi teraz do innej instalacji K2 Code (",
     ["actual"],
     ", nie ",
     ["expected"],
@@ -8324,7 +8324,7 @@
     ],
     ")."
   ],
-  "bdfee05ad0c63894": ["K3 Code na ", ["host"], " był zbyt zajęty, żeby odpowiedzieć."],
+  "23c642151715eb0e": ["K2 Code na ", ["host"], " był zbyt zajęty, żeby odpowiedzieć."],
   "8abbb805af80b2a5": "Dane parowania są nieprawidłowe.",
   "f0d1a3ad1f6a872f": [
     "Ten adres prowadzi do ",
@@ -8334,7 +8334,7 @@
   "a00650204a67f954": "Bezpośrednio można sparować tylko adres znaleziony przez T3 Connect.",
   "3706b4712aa54731": "Połącz się z tym środowiskiem przed bezpośrednim parowaniem.",
   "4d46008614db6682": "Połącz się z tym środowiskiem przez T3 Connect przed bezpośrednim parowaniem.",
-  "39918434f8ece10e": "Zaktualizuj K3 Code w tym środowisku, aby sparować bezpośrednio.",
+  "82700a96fe4ecf82": "Zaktualizuj K2 Code w tym środowisku, aby sparować bezpośrednio.",
   "2f27f3ecb9bf8c15": ["Środowisko nie mogło wydać kodu parowania: ", ["cause"]],
   "fdf05ae83a79abfe": "To środowisko nie jest już zapisane.",
   "515cd49a93147b17": "To urządzenie nie mogło podpisać żądania parowania.",
@@ -8342,12 +8342,12 @@
   "9e0bfb0117e752dd": "URL środowiska jest nieprawidłowy.",
   "78b74c9039fcde9a": "Edytować można tylko środowiska z zapisanym bearer.",
   "3aebd53b885b54da": "Zapisane poświadczenie bearer jest niedostępne.",
-  "f25ff61b31aa85a7": [
-    "Zaktualizuj K3 Code na ",
+  "a7e3c80891ad8471": [
+    "Zaktualizuj K2 Code na ",
     ["host"],
     " ręcznie; nie może zaktualizować się sam."
   ],
-  "51b8b1b99481d4cd": [["host"], " nie wrócił na zgodnej wersji K3 Code."],
+  "7c52ebea5eaff208": [["host"], " nie wrócił na zgodnej wersji K2 Code."],
   "967e098b5f1cd486": "Dostępny",
   "e5178e2feb17b236": "Łączenie...",
   "fc6c336587b4276a": "Oczekiwanie na zatwierdzenie na hoście",
@@ -8495,7 +8495,7 @@
   "95690dfe04bff138": ["Relay napotkał błąd wewnętrzny (", ["reason"], ")."],
   "451052f59781a678": "Relay przekroczył limit czasu przed zakończeniem żądania (HTTP 504). Spróbuj ponownie za kilka minut. Jeśli problem się powtarza, skopiuj identyfikator trace'a przy zgłaszaniu.",
   "cd1b7f7fe4209f60": ["Relay zwrócił nieoczekiwany HTTP ", ["status"], "."],
-  "647331fd01c01219": "Był offline przez jakiś czas, więc jego tunel T3 Connect został usunięty. Uruchom K3 Code na tym komputerze i zaktualizuj go do najnowszej wersji, aby połączyć ponownie.",
+  "b19a4fe89a24f30c": "Był offline przez jakiś czas, więc jego tunel T3 Connect został usunięty. Uruchom K2 Code na tym komputerze i zaktualizuj go do najnowszej wersji, aby połączyć ponownie.",
   "2047a3b7ca77f365": "Nie udało się wczytać klucza dowodu DPoP relaya.",
   "9516251633488486": "Przekroczono limit czasu wymiany tokena dostępu DPoP relaya.",
   "1860144bdea16f13": "Przekroczono limit czasu wypisywania środowisk relaya.",
@@ -8898,14 +8898,14 @@
   "94e485621988ab44": ["Ścieżka: ", ["path"]],
   "ff56417bdb195448": ["Środowisko: ", ["environment"]],
   "d4c2ae84e841347e": ["To usuwa ", ["count"], " zgrupowanych wpisów projektów."],
-  "22bb4f2d847d88c7": "Te wątki i wszystkie zarchiwizowane wątki zostają usunięte z K3 Code. Sesje dostawców są zachowane.",
-  "89a65fa6f0a5e502": "Wszystkie zarchiwizowane wątki zostają usunięte z K3 Code. Sesje dostawców są zachowane.",
+  "86aa7ccfb34f5e01": "Te wątki i wszystkie zarchiwizowane wątki zostają usunięte z K2 Code. Sesje dostawców są zachowane.",
+  "0ff9dd80394c9526": "Wszystkie zarchiwizowane wątki zostają usunięte z K2 Code. Sesje dostawców są zachowane.",
   "bebcd316dae945d9": "To usuwa tylko wpisy projektów, a nie pliki na dysku.",
   "35dbd4fa0d95b57e": "Inne wpisy w tym zgrupowanym projekcie pozostają bez zmian.",
   "0e54bead1984a4c7": "Tej akcji nie można cofnąć.",
   "dfed99393c514126": "Ta sesja środowiska wygasła. Odśwież stronę lub sparuj to urządzenie ponownie.",
   "e86e515f1ecc08b7": "Ta sesja środowiska została odwołana. Sparuj to urządzenie ponownie, aby przywrócić dostęp.",
-  "505859aa49125ae2": "Ta sesja środowiska nie jest już ważna (invalid_credential). Odśwież stronę albo wyjdź i otwórz ponownie K3 Code.",
+  "d8d8605e64e5a8a8": "Ta sesja środowiska nie jest już ważna (invalid_credential). Odśwież stronę albo wyjdź i otwórz ponownie K2 Code.",
   "f35ed412353e4761": "Środowisko nie odpowiedziało na żądanie PR.",
   "fbd8f6c6e68baa18": "Środowisko zostało usunięte.",
   "d08ccb18ce9f350f": "Połączenie HTTP środowiska nie jest gotowe.",
@@ -9159,7 +9159,7 @@
   "86fd5e56fce46f08": "Skonfigurowany hook",
   "983f531acc51c3c2": "Dlaczego pojawiło się to pytanie?",
   "2f74dfe54d8347e3": "Pełny dostęp pomija zatwierdzenia, ale reguła pytania we własnych ustawieniach agenta pasuje do tej akcji, więc nadal pyta. Usuń lub zawęź tę regułę, aby zatrzymać te monity.",
-  "1491186f93531791": "Pełny dostęp pomija zatwierdzenia, ale agent nadal zatrzymuje się na kilka własnych sprawdzeń bezpieczeństwa, których żadne ustawienie nie może pominąć, np. usunięcie, którego ścieżki nie może zweryfikować. K3 Code nie może ich wyłączyć, więc sprawdź żądanie i zatwierdź je, jeśli tego oczekujesz.",
+  "9a5939572b1eb917": "Pełny dostęp pomija zatwierdzenia, ale agent nadal zatrzymuje się na kilka własnych sprawdzeń bezpieczeństwa, których żadne ustawienie nie może pominąć, np. usunięcie, którego ścieżki nie może zweryfikować. K2 Code nie może ich wyłączyć, więc sprawdź żądanie i zatwierdź je, jeśli tego oczekujesz.",
   "1c7d050a23500052": [
     [
       "count",
@@ -11215,15 +11215,15 @@
   "b6696b946a92478c": [["name"], " (konfiguracja, przy dokończeniu)"],
   "28876a1af0f91aaf": [["name"], " (konfiguracja)"],
   "88cabe9d3d76aa3c": [["name"], " (przy dokończeniu)"],
-  "a7bc661c873c704a": [
+  "2ac3a5b44e5fde49": [
     "Ten prompt ma więcej niż ",
     ["maxLength"],
-    " znaków, więc K3 Code go nie otworzyło."
+    " znaków, więc K2 Code go nie otworzyło."
   ],
-  "2bf78f1d59306c80": "Ten prompt zawierał tylko ukryte znaki, więc może być złośliwy. K3 Code go nie otworzyło.",
-  "75df8349dc1a7c29": "Ten link wskazuje pull request, którego K3 Code nie może odczytać.",
+  "02ada4a3ff010363": "Ten prompt zawierał tylko ukryte znaki, więc może być złośliwy. K2 Code go nie otworzyło.",
+  "126443032e3b2419": "Ten link wskazuje pull request, którego K2 Code nie może odczytać.",
   "7e2a2a42f64ae9aa": "Ten link nie ma promptu.",
-  "f23fe0ecfb42fec1": "Ten link wskazuje repozytorium, którego K3 Code nie może odczytać.",
+  "4a92bbf3ec398b54": "Ten link wskazuje repozytorium, którego K2 Code nie może odczytać.",
   "f6dd82054d2c8b75": [
     "Po zatrzymaniu ",
     ["environment"],
@@ -11489,7 +11489,7 @@
   "359a378d204fef31": "Dev",
   "5d4dcc8a1fbee6bf": "Podgląd",
   "72204cfcf2944f48": "Mobilna powierzchnia sterowania dla Twoich środowisk kodowania na żywo",
-  "12d2e1c07b7be6f8": "K3 Code, Wątki",
+  "0fa801a6443d81a8": "K2 Code, Wątki",
   "fef8fba3d31d6e90": ["Ponów wysyłanie ", ["name"]],
   "c487d01b5d9e8bf4": ["Wysyłanie ", ["name"], ", ", ["percent"], "%"],
   "b7fc3c8b11777d62": ["Otwórz ", ["name"]],
@@ -12373,7 +12373,7 @@
       "t": "s"
     }
   },
-  "6b4d3666dfcc7080": "Pomaga zespołowi K3 Code naprawiać problemy z połączeniami. Ślady zawierają czasy, typy błędów, identyfikator tej sesji aplikacji i wersję aplikacji, nigdy Twoje wątki, prompty ani kod. Możesz to zmienić w Ustawienia > O K3 Code > Diagnostyka.",
+  "e2081f9dabfb8eae": "Pomaga zespołowi K2 Code naprawiać problemy z połączeniami. Ślady zawierają czasy, typy błędów, identyfikator tej sesji aplikacji i wersję aplikacji, nigdy Twoje wątki, prompty ani kod. Możesz to zmienić w Ustawienia > O K2 Code > Diagnostyka.",
   "53d86c6c1d6bd54c": "Dodaj go tylko wtedy, gdy komputer pokazuje ten kod.",
   "ed5a32eddd489a9d": "Oczekiwanie na połączenie komputera",
   "60886391b6fa0380": "Klucz tego żądania się nie zgadza. Odrzuć je.",
@@ -12544,14 +12544,14 @@
   "7464b878a45eda77": "Zapisy awarii przy uruchamianiu są przechowywane tylko w wersjach ze sklepu i TestFlight.",
   "b769ecfb64585798": "Raporty awarii",
   "dc7bb245682702c3": "Wysyłaj raporty awarii",
-  "0b6656072a021f41": [
+  "aabaf15eb784a4c8": [
     "Gdy aplikacja łączy się z komputerem przez ",
     ["product"],
-    ", wysyła zespołowi K3 Code czas trwania każdego kroku, typy błędów, identyfikator tej sesji aplikacji i wersję aplikacji. Ślady nigdy nie zawierają Twoich wątków, promptów ani kodu."
+    ", wysyła zespołowi K2 Code czas trwania każdego kroku, typy błędów, identyfikator tej sesji aplikacji i wersję aplikacji. Ślady nigdy nie zawierają Twoich wątków, promptów ani kodu."
   ],
   "93eb8ae0bf209025": "Odczytywanie dziennika awarii…",
   "4429ccae147b2b2f": "Wklej raport do zgłoszenia na GitHubie. Zawiera wersję aplikacji, komunikat błędu JavaScript i stos komponentów. Komunikaty błędów mogą cytować wartości z aplikacji, więc przeczytaj go przed udostępnieniem.",
-  "12eb6211b73063ad": "Gdy aplikacja ulega awarii albo napotyka błąd, wysyła komunikat błędu, ślad stosu, wersję aplikacji oraz model urządzenia i wersję systemu operacyjnego do zespołu K3 Code. Każde uruchomienie wysyła też czasy startu. Raporty zawierają losowy identyfikator tej instalacji.",
+  "9d668988ffae3aba": "Gdy aplikacja ulega awarii albo napotyka błąd, wysyła komunikat błędu, ślad stosu, wersję aplikacji oraz model urządzenia i wersję systemu operacyjnego do zespołu K2 Code. Każde uruchomienie wysyła też czasy startu. Raporty zawierają losowy identyfikator tej instalacji.",
   "1dd993097b000338": "Nie udało się wyświetlić diffu",
   "9f5803fbf9c4c9f2": "Spróbuj ponownie wczytać widok diffu.",
   "6303d25312581389": "Ponów diff",
@@ -13353,7 +13353,7 @@
   "06159fe223ae0433": "Pomijaj bloki kodu",
   "95be9183d2878d55": "Zatrzymaj podgląd",
   "92d17671e6a4dff8": "Odtwórz podgląd",
-  "6af4f5c684c2e7fb": "To jest K3 Code. Odpowiedź Twojego agenta jest gotowa do przeczytania na głos.",
+  "c3aad7fd6489e32d": "To jest K2 Code. Odpowiedź Twojego agenta jest gotowa do przeczytania na głos.",
   "8ed56457c94b3078": "Działa w wybranym środowisku, więc odpowiedzi są czytane bez opuszczania go.",
   "635dac88b4f0e978": ["Anuluj pobieranie ", ["name"]],
   "f3df412f1662e110": ["Pobrano ", ["percent"], "%"],
@@ -14642,7 +14642,7 @@
   ],
   "1f8486f9b5a75976": "Nie udało się zapisać dostępu do użycia",
   "411d9136c9e0dae3": "Pokazać użycie agentów?",
-  "11471bfb4f1a47a7": "K3 Code odczytuje te dane z każdego agenta w całym systemie. Wybierz, którym agentom na to pozwolić.",
+  "6c5fd4eb22d1fa9b": "K2 Code odczytuje te dane z każdego agenta w całym systemie. Wybierz, którym agentom na to pozwolić.",
   "16d1331d666983ae": "Możesz to zmienić dla każdego agenta w wersji webowej lub desktopowej: Ustawienia → Dostawcy.",
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "Zezwól",
@@ -14851,7 +14851,7 @@
   "c43ff42b3f7fabea": "Ukrywa kontrolki dyktowania",
   "6cd19936ba9f9f89": "Ponów dyktowanie",
   "136e886dfbe5951a": "Rejestrator głosu nie jest gotowy. Spróbuj ponownie.",
-  "4fce745ad4db355a": "Zaktualizuj K3 Code, aby transkrybować na środowisku.",
+  "cc27c6c3c88ccde9": "Zaktualizuj K2 Code, aby transkrybować na środowisku.",
   "60fbd9ca94b40a70": ["Powód dla ", ["title"]],
   "5609160185fd6322": [
     "zapytano",
