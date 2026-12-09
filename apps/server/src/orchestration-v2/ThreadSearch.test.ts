@@ -321,7 +321,7 @@ it.layer(layerTest)("ThreadSearch", (it) => {
             parent,
             "auth",
             "assistant",
-            "Check the authentication middleware before we touch anything else in the auth flow.",
+            "Check the authentication middleware in `apps/userauth/login.ts` before we touch anything else in the auth flow.",
           ),
           message(parent, "queue", "assistant", "prebuild queue, and then the build queue."),
           message(
@@ -356,7 +356,8 @@ it.layer(layerTest)("ThreadSearch", (it) => {
         ["…89abcdef/scheduled-task:7f3a9c1e/[withheld]"],
       );
       assert.deepEqual((yield* search.search({ query: "whk_secretvalue" })).matches, []);
-      // Find counts "auth" in "authentication" too, so the snippet's whole word is its second hit.
+      // Find counts "auth" in "authentication" too, and shows the path as "login.ts", so the
+      // snippet's whole word is its second hit.
       assert.deepEqual(
         (yield* search.search({ query: "auth" })).matches.map((match) => [
           match.snippet,

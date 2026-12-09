@@ -378,9 +378,9 @@ export function buildSearchSnippet(
 
 /**
  * Which of the message's find hits the snippet shows, counted the way find
- * counts them. Find counts the rendered message, which hides some markdown
- * (fence info, file paths shown as labels), so the index is 0 (main's start)
- * unless the raw text and the render agree on how many hits there are.
+ * counts them: in the rendered message, which hides some markdown (fence
+ * info, file paths shown as labels). So count the hits in the render of the
+ * text before the snippet's hit.
  */
 function snippetFindOccurrence(
   message: { readonly source: OrchestrationThreadSearchSource; readonly text: string },
@@ -394,21 +394,20 @@ function snippetFindOccurrence(
   const shown = snippet.slice(range.start, range.end);
   const offsets = findThreadSearchOccurrences(text, shown);
   // A hit that starts before the snippet and runs into it is cut off too.
-  const occurrence =
+  const rawIndex =
     offsets.filter((offset) => offset < snippetStart).length +
     findThreadSearchOccurrences(snippet, shown).filter((offset) => offset < range.start).length;
-  if (occurrence === 0) return 0;
-  // Find resolves relative file paths against the thread's folder; any folder gives the same labels.
-  const rendered =
-    searchableMessageSegments(
-      { role: message.source, text: message.text, streaming: false },
-      "/",
-    ) ?? [];
-  const renderedHits = rendered.reduce(
-    (sum, segment) => sum + countThreadSearchOccurrences(segment, shown),
-    0,
-  );
-  return renderedHits === offsets.length ? occurrence : 0;
+  const hitStart = offsets[rawIndex];
+  if (rawIndex === 0 || hitStart === undefined) return 0;
+  const renderedHits = (markdown: string) =>
+    // Find resolves relative file paths against the thread's folder; any folder gives the same labels.
+    (
+      searchableMessageSegments({ role: message.source, text: markdown, streaming: false }, "/") ??
+      []
+    ).reduce((sum, segment) => sum + countThreadSearchOccurrences(segment, shown), 0);
+  const occurrence = renderedHits(text.slice(0, hitStart));
+  // Past find's last hit, find would open on the next message instead.
+  return occurrence > 0 && occurrence < renderedHits(message.text) ? occurrence : 0;
 }
 
 // Filter hidden subagents and side chats before the hit limit; JS checks word starts and ranking.
