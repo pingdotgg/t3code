@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>T3 Code</title>
+    <link rel="stylesheet" href="./src/popup.css" />
+  </head>
+  <body>
+    <main>
+      <h1>T3 Code</h1>
+      <p id="connection"></p>
+      <button id="connection-action" type="button" hidden></button>
+      <section id="profile">
+        <label for="profile-label">Name this profile for agents</label>
+        <input id="profile-label" type="text" maxlength="80" autocomplete="off" />
+        <p id="profile-detail" class="muted"></p>
+      </section>
+      <section id="tab" hidden>
+        <p id="tab-status"></p>
+        <label id="tab-chat-label" for="tab-chat">Share with</label>
+        <select id="tab-chat"></select>
+        <button id="tab-action" type="button"></button>
+      </section>
+      <p id="agent-tabs" class="muted"></p>
+      <p id="error" class="error" hidden></p>
+    </main>
+    <script type="module" src="./src/popup.ts"></script>
+  </body>
+</html>

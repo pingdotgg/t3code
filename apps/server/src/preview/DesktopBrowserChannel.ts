@@ -3,6 +3,7 @@
 import * as NodeStream from "@effect/platform-node/NodeStream";
 import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer";
 import {
+  type AgentControlActivity,
   DesktopBrowserCommand,
   DesktopBrowserEvent,
   type DesktopBrowserCommand as DesktopBrowserCommandType,
@@ -62,6 +63,10 @@ export class DesktopBrowserChannel extends Context.Service<
     ) => Effect.Effect<void>;
     /** Never fails. A failed write means a broken channel; the next backend starts with no turns. */
     readonly turn: (threadId: string, active: boolean) => Effect.Effect<void>;
+    /** Shows what agents control in the desktop's menu-bar indicator. */
+    readonly agentControl: (activity: AgentControlActivity) => Effect.Effect<void>;
+    /** Each Stop the user presses in that indicator. */
+    readonly stopAgentControlRequests: Stream.Stream<void>;
   }
 >()("t3/preview/DesktopBrowserChannel") {}
 
@@ -77,6 +82,7 @@ const make = Effect.gen(function* () {
   const loadFailures = new Map<string, PreviewAutomationLoadError>();
   const inbound = new Map<string, Queue.Queue<string>>();
   const writeLock = yield* Semaphore.make(1);
+  const stopRequests = yield* PubSub.unbounded<void>();
 
   if (inputFd === undefined || controlFd === undefined) {
     return DesktopBrowserChannel.of({
@@ -106,6 +112,10 @@ const make = Effect.gen(function* () {
         return Effect.succeed(false);
       }),
       loadFailure: () => undefined,
+      agentControl: Effect.fn("DesktopBrowserChannel.agentControl")(function () {
+        return Effect.void;
+      }),
+      stopAgentControlRequests: Stream.empty,
     });
   }
 
@@ -134,6 +144,7 @@ const make = Effect.gen(function* () {
     Stream.runForEach((decoded) => {
       if (Option.isNone(decoded)) return Effect.void;
       const event = decoded.value;
+      if (event.type === "stopAgentControl") return PubSub.publish(stopRequests, undefined);
       const key = { threadId: event.threadId, tabId: event.tabId };
       const id = keyOf(key);
       switch (event.type) {
@@ -288,6 +299,10 @@ const make = Effect.gen(function* () {
     turn: Effect.fn("DesktopBrowserChannel.turn")(function (threadId, active) {
       return command({ type: "turn", threadId, active });
     }),
+    agentControl: Effect.fn("DesktopBrowserChannel.agentControl")(function (activity) {
+      return command({ type: "agentControl", activity });
+    }),
+    stopAgentControlRequests: Stream.fromPubSub(stopRequests),
     pointer: Effect.fn("DesktopBrowserChannel.pointer")(function (key, pointer) {
       return command({ type: "pointer", ...key, ...pointer });
     }),

@@ -104,5 +104,6 @@ jobs:
           path: |
             apps/server/dist
             apps/desktop/dist-electron
+            apps/chrome-extension/dist
           if-no-files-found: error
           retention-days: 1

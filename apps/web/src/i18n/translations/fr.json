@@ -23282,5 +23282,55 @@
   "56a3cb02e961194c": "Aucun sous-agent pour le moment",
   "1108860eb12b1a2c": "Ouvrir proactivement les panneaux des sous-agents, des pull requests et des modifications",
   "5343a6d5a58c9fee": "Ouvre d’abord les sous-agents actifs et les pull requests associées. Sinon, ouvre Modifications pour des changements touchant au moins 3 fichiers ou 50 lignes.",
-  "03f05e395eb0ecad": "proactif ouvrir automatiquement sous-agents agents diff pull request pr panneau de droite agent fin"
+  "03f05e395eb0ecad": "proactif ouvrir automatiquement sous-agents agents diff pull request pr panneau de droite agent fin",
+  "34714819462cd455": "Cette version ne contient pas de dossier d'extension Chrome",
+  "e795d4fe542ffb28": ["Générez-le avec ", ["command"], "."],
+  "9a3cee943866cca5": "Extension Chrome",
+  "8d251ec6c3a428ae": "Mettez à jour T3 Code sur cet ordinateur pour que les agents puissent utiliser votre Chrome.",
+  "62f94a5760e51142": ["Connectée · version ", ["version"]],
+  "dd15795345ed49e4": "Pas encore disponible sur ce système. Consultez le guide de l'extension Chrome pour les systèmes pris en charge.",
+  "2c5fa54b015319f5": "Supprimée. Chrome ne peut plus joindre T3 Code tant que vous ne la réparez pas.",
+  "89b314c002c21cbd": "Pas encore installée dans un navigateur.",
+  "2060a9109d409f37": ["Installée pour ", ["browsers"], "."],
+  "a715651c57ff3dd6": "Laissez les agents utiliser les onglets que vous partagez dans votre Chrome, avec vos connexions. Les agents ne peuvent utiliser que les onglets du groupe d'onglets T3 Code. Le navigateur intégré reste séparé.",
+  "0ad4a3543cac21ea": "Connexion Chrome",
+  "70f32737d26c9f6b": "C'est ainsi que l'extension joint T3 Code sur cet ordinateur, sans ouvrir de port réseau. L'application de bureau la configure au démarrage.",
+  "030a7ca03522c9ea": "Réparation",
+  "1fb3ec9cf3ab881d": "Réparer la connexion Chrome",
+  "bb83d16f0aa72f6c": "Suppression",
+  "704d06e05067ff21": "Supprimer",
+  "623ea7b32662a04c": "Afficher le dossier de l'extension",
+  "dd5e9b3be5c2c6b9": "Cliquez sur Afficher le dossier de l'extension.",
+  "1163443be527b132": "L'extension est fournie avec l'application de bureau T3 Code. Installez-la sur l'ordinateur où vous utilisez Chrome.",
+  "c7e6bc9677f8cc26": [
+    "Dans Chrome, ouvrez ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "chrome://extensions"
+    },
+    " et activez le Mode développeur."
+  ],
+  "f4612641fae48e14": "Cliquez sur Charger l'extension non empaquetée et choisissez le dossier de l'extension.",
+  "a119365ca911679c": "chrome extension vrai navigateur onglets connecté connexions partager native messaging réparer connexion",
+  "3af368073e89aee4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Connecté dans ", ["count"], " profil"],
+        "other": ["Connecté dans ", ["count"], " profils"]
+      }
+    ]
+  ],
+  "87f24789d04e9698": "Retirer",
+  "887910b307713a7f": "Sites toujours autorisés",
+  "c09cde7bd54e208b": "Les agents utilisent ces sites dans votre Chrome sans demander. Les autres sites demandent la première fois dans chaque session d’agent.",
+  "413d1aa1d74d1da2": "Sites bloqués",
+  "d83845fe373ecdb5": "Les agents n’utilisent jamais ces sites dans votre Chrome, même dans les onglets que vous partagez. Saisissez un site comme https://bank.example, un hôte ou *.example.com pour tous les sous-domaines.",
+  "6dffa95bc564284b": "Site à bloquer",
+  "88a8209e3ae84685": "Bloquer",
+  "93446e4b868d647f": "chrome sites autoriser approuver retirer extension agents",
+  "7a38f0435442aab4": "chrome sites bloquer refuser jamais extension agents",
+  "6458d91973a68559": "Agents arrêtés"
 }

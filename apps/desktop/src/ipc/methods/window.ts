@@ -50,6 +50,7 @@ import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as DesktopWindow from "../../window/DesktopWindow.ts";
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
+import * as DesktopChromeExtension from "../../app/DesktopChromeExtension.ts";
 import * as MacPermissions from "../../permissions/MacPermissions.ts";
 import { safariPermissionCheck } from "../../preview/BrowserImport/SafariPermission.ts";
 import { m } from "../../i18n/messages.ts";
@@ -694,6 +695,24 @@ export const checkSystemPermission = DesktopIpc.makeIpcMethod({
     if (environment.platform !== "darwin") return false;
     const check = yield* safariPermissionCheck;
     return yield* Effect.promise(check);
+  }),
+});
+
+export const revealChromeExtension = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.REVEAL_CHROME_EXTENSION_CHANNEL,
+  payload: Schema.Undefined,
+  result: Schema.NullOr(Schema.String),
+  handler: Effect.fn("desktop.ipc.window.revealChromeExtension")(function* () {
+    const folder = yield* DesktopChromeExtension.sync.pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not prepare the Chrome extension folder", { cause }).pipe(
+          Effect.as(undefined),
+        ),
+      ),
+    );
+    if (folder === undefined) return null;
+    Electron.shell.showItemInFolder(folder);
+    return folder;
   }),
 });
 

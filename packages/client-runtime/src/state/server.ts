@@ -2102,6 +2102,15 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.serverGetProviderRuntimeModeLimits,
       staleTimeMs: 5_000,
     }),
+    // Polled only while Settings shows it, so a newly loaded extension appears without a reload.
+    chromeExtensionStatus: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:chrome-extension-status",
+      tag: WS_METHODS.chromeExtensionGetStatus,
+      staleTimeMs: 3_000,
+      refreshIntervalMs: 3_000,
+      idleTtlMs: 0,
+    }),
+    // Polled only while Settings shows it, so a permission granted in System Settings shows up.
     traceDiagnostics: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:trace-diagnostics",
       tag: WS_METHODS.serverGetTraceDiagnostics,
@@ -2632,6 +2641,22 @@ export function createServerEnvironmentAtoms<R, E>(
       onStart: ({ environmentId }) => {
         forcedFreshUsageEnvironments.add(environmentId);
       },
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId }) => environmentId,
+      },
+    }),
+    setupChromeNativeHost: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:setup-chrome-native-host",
+      tag: WS_METHODS.chromeExtensionSetupNativeHost,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId }) => environmentId,
+      },
+    }),
+    stopAgents: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:stop-agents",
+      tag: WS_METHODS.agentControlStop,
       concurrency: {
         mode: "singleFlight",
         key: ({ environmentId }) => environmentId,

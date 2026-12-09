@@ -51,6 +51,8 @@ Add a second Claude instance in **Settings → Providers** (or **Add Claude acco
 
 To use the [Claude in Chrome extension](https://code.claude.com/docs/en/chrome) in T3 Code threads, add `--chrome` to **Launch arguments** in the Claude instance settings (applies to new sessions). Requires a direct Anthropic `/login` plan—not supported with API keys, `setup-token`, Bedrock/Vertex, or WSL.
 
+T3 Code also has its own [Chrome extension](./chrome-extension.md), which works with every provider and sign-in method.
+
 ## OpenRouter and local routers
 
 Create a separate Claude instance with its own config directory (e.g. `~/.claude_openrouter`, after running `/logout` if it had a cached Anthropic login) and set **Environment variables**:

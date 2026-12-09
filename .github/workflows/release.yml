@@ -631,8 +631,8 @@ jobs:
             cp "$manifest" apps/server/dist/client/vite-manifest.release.json
           fi
 
-      # Two paths under apps/ so the artifact root is apps/; consumers download
-      # into `apps` to restore both at their original locations.
+      # Three paths under apps/ so the artifact root is apps/; consumers download
+      # into `apps` to restore them at their original locations.
       - name: Upload JS bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -640,6 +640,7 @@ jobs:
           path: |
             apps/server/dist
             apps/desktop/dist-electron
+            apps/chrome-extension/dist
           if-no-files-found: error
           retention-days: 1
 

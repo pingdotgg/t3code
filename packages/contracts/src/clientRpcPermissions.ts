@@ -33,6 +33,10 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // Restarts the server, as an update does.
   [WS_METHODS.serverReclaimDatabaseSpace]: AuthEnvironmentMaintainScope,
   [WS_METHODS.serverCheckOtlpEndpoint]: AuthSettingsWriteScope,
+  // Stopping only takes control away from agents, so anyone who may run them may stop them.
+  [WS_METHODS.agentControlStop]: AuthOrchestrationOperateScope,
+  // Registers or removes this server's native host in the host user's browsers.
+  [WS_METHODS.chromeExtensionSetupNativeHost]: AuthSettingsWriteScope,
   [WS_METHODS.serverCheckSecretSource]: AuthSettingsWriteScope,
   // Listing models spends the stored API key, so only those who can choose a model may.
   [WS_METHODS.serverListTextGeneratorModels]: AuthSettingsWriteScope,

@@ -131,6 +131,14 @@ model.
   linked side enforces this itself, and the operation stays a human-triggered RPC/HTTP route rather
   than an MCP tool. The same route mints a code that links another environment at a chosen access
   level, and the linking side's RPC requires the caller to hold that level's scopes.
+- **The Chrome extension is reached only through Chrome native messaging.** Chrome starts the
+  [native host relay](../../apps/server/src/chrome-native-host.ts) only for the extension ID in the
+  host manifest's `allowed_origins`, and the relay reaches the server over a private local socket
+  with a per-install secret. There is no network listener: a remote client can see the connection
+  status but cannot become the extension. Only the packaged desktop backend registers the host.
+  Tab access (the chat's own group or shared tabs) is enforced in the extension; site approval is
+  enforced on the server before each action. The `chrome` capability goes only to a thread's own
+  credential, never to outside clients or to a thread a link started below full access.
 
 ### Desktop frontend selection
 

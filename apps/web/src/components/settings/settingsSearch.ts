@@ -1237,6 +1237,28 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("allow disable enable open drive preview tools sessions project override")],
   },
   {
+    id: "chrome-extension",
+    title: msg("Chrome extension"),
+    to: "/settings/browser",
+    searchTerms: [
+      msg(
+        "chrome extension real browser tabs signed in sign-ins share native messaging repair connection",
+      ),
+    ],
+  },
+  {
+    id: "chrome-allowed-sites",
+    title: msg("Always allowed sites"),
+    to: "/settings/browser",
+    searchTerms: [msg("chrome sites allow approve remove extension agents")],
+  },
+  {
+    id: "chrome-blocked-sites",
+    title: msg("Blocked sites"),
+    to: "/settings/browser",
+    searchTerms: [msg("chrome sites block deny never extension agents")],
+  },
+  {
     id: "device-sources",
     title: msg("Device sources"),
     to: "/settings/devices",

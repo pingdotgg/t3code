@@ -29,9 +29,25 @@ export class McpClientInput extends Context.Service<
  * "unconfirmed": the client replied that the person accepted, and T3 Code, which showed the
  * request to the person itself, has no approval from them for it.
  */
-export type Approval = "accepted" | "declined" | "unconfirmed" | "asked" | "unavailable";
+export type Approval =
+  | "accepted"
+  // Accepted with the request's `always` answer.
+  | "acceptedAlways"
+  | "declined"
+  | "unconfirmed"
+  | "asked"
+  | "unavailable";
 
 const consentForm = { type: "object", properties: {} } as const;
+// A boolean whose name says "always" is how MCP clients, and T3's own approval cards, offer a
+// persistent approval beside the one-time one.
+const alwaysForm = (label: string) =>
+  ({ type: "object", properties: { always: { type: "boolean", title: label } } }) as const;
+
+const repliedAlways = (content: unknown) =>
+  typeof content === "object" &&
+  content !== null &&
+  (content as Record<string, unknown>)["always"] === true;
 const decodeElicitRequest = Schema.decodeEffect(McpSchema.ElicitRequestFormParams);
 
 // A request left with a thread's session goes out with that record's id after its state, so the
@@ -58,18 +74,22 @@ const threadRequests = Effect.gen(function* () {
  * T3 Code's own requests, only the person's answer in the app, for this request and `state`, is
  * an approval, and a request that is gone has none. Any other client's reply is all there is.
  */
-const accepted = Effect.fnUntraced(function* (id: string | undefined, state?: string) {
+const accepted = Effect.fnUntraced(function* (
+  id: string | undefined,
+  state: string | undefined,
+  always: boolean,
+) {
+  const replied = always ? ("acceptedAlways" as const) : ("accepted" as const);
   const requests = yield* threadRequests;
-  if (requests === undefined) return "accepted" as const;
+  if (requests === undefined) return replied;
   const { sessions, thread } = requests;
   const request =
     id === undefined ? undefined : yield* sessions.takeApprovalRequest(thread.threadId, id);
-  if (!(yield* sessions.areApprovalRequestsShown(thread.providerInstanceId))) {
-    return "accepted" as const;
+  if (!(yield* sessions.areApprovalRequestsShown(thread.providerInstanceId))) return replied;
+  if (request?.approved !== true || (state !== undefined && request.state !== state)) {
+    return "unconfirmed" as const;
   }
-  return request?.approved === true && (state === undefined || request.state === state)
-    ? ("accepted" as const)
-    : ("unconfirmed" as const);
+  return request.always === true ? ("acceptedAlways" as const) : ("accepted" as const);
 });
 
 /**
@@ -83,7 +103,9 @@ export const answered = Effect.fn("McpClientInput.answered")(function* (key: str
   const answer = context?.inputResponses?.[key];
   if (answer === undefined || context?.requestState === undefined) return undefined;
   const { state, id } = sentState(context.requestState);
-  if (answer.action === "accept") return { state, answer: yield* accepted(id, state) };
+  if (answer.action === "accept") {
+    return { state, answer: yield* accepted(id, state, repliedAlways(answer.content)) };
+  }
   const requests = yield* threadRequests;
   if (requests !== undefined && id !== undefined) {
     yield* requests.sessions.forgetApprovalRequest(requests.thread.threadId, id);
@@ -101,6 +123,8 @@ export const askApproval = Effect.fn("McpClientInput.askApproval")(function* (in
   readonly state: string;
   readonly message: string;
   readonly pushHooks?: ProviderApprovalPushHooks;
+  /** Label of an answer that also approves every later request like this one. */
+  readonly always?: string | undefined;
 }): Effect.fn.Return<Approval> {
   const context = Option.getOrUndefined(yield* Effect.serviceOption(McpSchema.McpRequestContext));
   const elicitation = context?.clientCapabilities.elicitation;
@@ -112,7 +136,11 @@ export const askApproval = Effect.fn("McpClientInput.askApproval")(function* (in
   ) {
     return "unavailable";
   }
-  const params = { mode: "form", message: input.message, requestedSchema: consentForm } as const;
+  const params = {
+    mode: "form",
+    message: input.message,
+    requestedSchema: input.always === undefined ? consentForm : alwaysForm(input.always),
+  } as const;
   const pending = Option.getOrUndefined(yield* Effect.serviceOption(McpClientInput));
   const requests = yield* threadRequests;
   // A thread's client hands its adapter the message and a server name to show. The request is
@@ -125,6 +153,7 @@ export const askApproval = Effect.fn("McpClientInput.askApproval")(function* (in
           message: input.message,
           pushHooks: input.pushHooks,
           state: input.state,
+          alwaysLabel: input.always,
         });
 
   // A session: the server asks over it and waits here for the answer.
@@ -135,8 +164,10 @@ export const askApproval = Effect.fn("McpClientInput.askApproval")(function* (in
     return yield* session.getClient.pipe(
       Effect.flatMap((client) => client.elicit(request)),
       Effect.scoped,
-      Effect.flatMap(({ action }) =>
-        action === "accept" ? accepted(recorded) : Effect.succeed("declined" as const),
+      Effect.flatMap((result) =>
+        result.action === "accept"
+          ? accepted(recorded, undefined, repliedAlways(result.content))
+          : Effect.succeed("declined" as const),
       ),
       // A request that ends without an answer is not an approval.
       Effect.catchCause(() => Effect.succeed("declined" as const)),
@@ -152,7 +183,9 @@ export const askApproval = Effect.fn("McpClientInput.askApproval")(function* (in
   const answer = context.inputResponses?.[input.key];
   const sent = context.requestState === undefined ? undefined : sentState(context.requestState);
   if (answer !== undefined && sent?.state === input.state) {
-    if (answer.action === "accept") return yield* accepted(sent.id, sent.state);
+    if (answer.action === "accept") {
+      return yield* accepted(sent.id, sent.state, repliedAlways(answer.content));
+    }
     if (requests !== undefined && sent.id !== undefined) {
       yield* requests.sessions.forgetApprovalRequest(requests.thread.threadId, sent.id);
     }

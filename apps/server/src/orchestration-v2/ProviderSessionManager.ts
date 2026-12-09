@@ -20,6 +20,7 @@ import {
   type RunId,
   ThreadId,
   type OrchestrationV2TurnItem,
+  linkOriginIsFenced,
   type ProviderThreadId,
   type ProviderTurnId,
 } from "@t3tools/contracts";
@@ -567,12 +568,22 @@ export const layerWithOptions = (
           );
       const agentAccessSettings = Effect.fn("ProviderSessionManagerV2.agentAccessSettings")(
         function* (threadId: ThreadId) {
-          if (Option.isNone(serverSettings))
+          if (Option.isNone(serverSettings)) {
+            // Even without settings, work a link started below full access never gets the user's Chrome.
+            const chrome = yield* projectionStore.getThread(threadId).pipe(
+              Effect.map(
+                (thread) =>
+                  thread.linkOrigin === undefined || !linkOriginIsFenced(thread.linkOrigin),
+              ),
+              Effect.orElseSucceed(() => false),
+            );
             return {
               browser: true,
+              chrome,
               device: false,
               tools: EMPTY_MCP_PROVIDER_SESSION_TOOLS,
             };
+          }
           return yield* Effect.gen(function* () {
             const settings = yield* serverSettings.value.getSettings;
             const thread = yield* projectionStore.getThread(threadId);
@@ -583,6 +594,9 @@ export const layerWithOptions = (
             const deviceOverridden = entries.some(
               (entry) => entry.enableAgentDeviceAccess !== undefined,
             );
+            // Work a link started below full access never drives the user's Chrome.
+            const linkFenced =
+              thread.linkOrigin !== undefined && linkOriginIsFenced(thread.linkOrigin);
             if (browserOverridden || deviceOverridden) {
               const project = Option.isSome(projectService)
                 ? yield* projectService.value.getById(thread.projectId)
@@ -590,6 +604,7 @@ export const layerWithOptions = (
               if (Option.isNone(project))
                 return {
                   browser: browserOverridden ? false : settings.enableAgentBrowserAccess,
+                  chrome: !linkFenced && !browserOverridden && settings.enableAgentBrowserAccess,
                   device:
                     settings.enableDeviceSupport &&
                     !deviceOverridden &&
@@ -604,6 +619,7 @@ export const layerWithOptions = (
             const effective = resolveProjectSettings(settings, thread.projectId).settings;
             return {
               browser: effective.enableAgentBrowserAccess,
+              chrome: !linkFenced && effective.enableAgentBrowserAccess,
               device: settings.enableDeviceSupport && effective.enableAgentDeviceAccess,
               tools: yield* withEnvironmentReferences(
                 threadId,
@@ -630,6 +646,7 @@ export const layerWithOptions = (
                 );
                 return {
                   browser: false,
+                  chrome: false,
                   device: false,
                   tools: agentTools([], [...lastKnown, ...threadOff]),
                 };
@@ -763,6 +780,7 @@ export const layerWithOptions = (
                 // Live providers build MCP clients once; reuse credentials across workspace handoffs.
                 const {
                   browser: browserToolsAvailable,
+                  chrome: chromeToolsAvailable,
                   device: deviceToolsAvailable,
                   tools,
                 } = yield* agentAccessSettings(threadId);
@@ -770,6 +788,7 @@ export const layerWithOptions = (
                   import("../mcp/McpInvocationContext.ts").McpCapability
                 >(["orchestration", "worktree", "pull-requests", "issues"]);
                 if (browserToolsAvailable) capabilities.add("preview");
+                if (chromeToolsAvailable) capabilities.add("chrome");
                 if (deviceToolsAvailable) capabilities.add("device");
                 const backgroundWait = yield* registry.get(providerInstanceId).pipe(
                   Effect.flatMap((adapter) => adapter.getCapabilities()),
@@ -803,6 +822,7 @@ export const layerWithOptions = (
                     resolved.thread.threadId === threadId &&
                     resolved.thread.providerInstanceId === providerInstanceId &&
                     resolved.capabilities.has("preview") === browserToolsAvailable &&
+                    resolved.capabilities.has("chrome") === chromeToolsAvailable &&
                     resolved.capabilities.has("device") === deviceToolsAvailable &&
                     // A failed capability read cannot tell that the live credential is wrong.
                     (Option.isNone(backgroundWait) ||

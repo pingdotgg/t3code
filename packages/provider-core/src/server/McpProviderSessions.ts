@@ -49,12 +49,16 @@ export interface T3ApprovalRequest {
   readonly pushHooks?: ProviderApprovalPushHooks | undefined;
   /** What an answer is given for; an answer to another state does not count for this request. */
   readonly state?: string | undefined;
+  /** Offers a third answer, approving this and every later request like it, under this label. */
+  readonly alwaysLabel?: string | undefined;
 }
 
 /** A request T3 is waiting on, and what the person answered once an adapter has shown it. */
 export interface KeptApprovalRequest extends T3ApprovalRequest {
   readonly id: string;
   readonly approved?: boolean | undefined;
+  /** The person picked the request's always answer. */
+  readonly always?: boolean | undefined;
 }
 
 interface ToolResultState {
@@ -145,6 +149,7 @@ export class McpProviderSessions extends Context.Service<
       threadId: ThreadId,
       message: string,
       approved: boolean,
+      always?: boolean,
     ) => Effect.Effect<void>;
     // Ends the request and returns it as it was, with the person's answer if one was given.
     readonly takeApprovalRequest: (
@@ -486,7 +491,7 @@ const make = Effect.gen(function* () {
       },
     ),
     answerApprovalRequests: Effect.fn("McpProviderSessions.answerApprovalRequests")(
-      function (threadId, message, approved) {
+      function (threadId, message, approved, always) {
         return Ref.update(approvalRequests, (current) => {
           const kept = current.get(threadId);
           // A request's first answer stands.
@@ -495,7 +500,17 @@ const make = Effect.gen(function* () {
           if (kept === undefined || !kept.some(waits)) return current;
           return new Map(current).set(
             threadId,
-            kept.map((request) => (waits(request) ? { ...request, approved } : request)),
+            kept.map((request) =>
+              waits(request)
+                ? {
+                    ...request,
+                    approved,
+                    ...(approved && always === true && request.alwaysLabel !== undefined
+                      ? { always: true }
+                      : {}),
+                  }
+                : request,
+            ),
           );
         });
       },

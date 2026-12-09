@@ -515,6 +515,8 @@ import {
 } from "./sourceControl.ts";
 import { VcsError } from "./vcs.ts";
 import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
+import { ChromeExtensionSetupStatus, ChromeNativeHostSetupInput } from "./chromeExtension.ts";
+import { AgentControlActivity } from "./agentControl.ts";
 
 export const WS_METHODS = {
   projectsListEntries: "projects.listEntries",
@@ -680,6 +682,10 @@ export const WS_METHODS = {
   serverReportClientActivity: "server.reportClientActivity",
   serverGetUsageSummary: "server.getUsageSummary",
   serverRefreshUsageRates: "server.refreshUsageRates",
+  agentControlStop: "agentControl.stop",
+  agentControlSubscribeActivity: "agentControl.subscribeActivity",
+  chromeExtensionGetStatus: "chromeExtension.getStatus",
+  chromeExtensionSetupNativeHost: "chromeExtension.setupNativeHost",
 
   workflowsSubscribe: "workflows.subscribe",
   workflowsCounts: "workflows.counts",
@@ -1296,6 +1302,30 @@ const WsServerRetryResourceTelemetryRpc = Rpc.make(WS_METHODS.serverRetryResourc
 const WsServerCheckOtlpEndpointRpc = Rpc.make(WS_METHODS.serverCheckOtlpEndpoint, {
   payload: OtlpEndpointCheckInput,
   success: OtlpEndpointCheckResult,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsAgentControlStopRpc = Rpc.make(WS_METHODS.agentControlStop, {
+  payload: Schema.Struct({}),
+  error: EnvironmentAuthorizationError,
+});
+
+const WsAgentControlSubscribeActivityRpc = Rpc.make(WS_METHODS.agentControlSubscribeActivity, {
+  payload: Schema.Struct({}),
+  success: AgentControlActivity,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
+const WsChromeExtensionGetStatusRpc = Rpc.make(WS_METHODS.chromeExtensionGetStatus, {
+  payload: Schema.Struct({}),
+  success: ChromeExtensionSetupStatus,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsChromeExtensionSetupNativeHostRpc = Rpc.make(WS_METHODS.chromeExtensionSetupNativeHost, {
+  payload: ChromeNativeHostSetupInput,
+  success: ChromeExtensionSetupStatus,
   error: EnvironmentAuthorizationError,
 });
 
@@ -2784,6 +2814,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetUsageSummaryRpc,
   WsServerRefreshUsageRatesRpc,
   WsServerSignalProcessRpc,
+  WsAgentControlStopRpc,
+  WsAgentControlSubscribeActivityRpc,
+  WsChromeExtensionGetStatusRpc,
+  WsChromeExtensionSetupNativeHostRpc,
   WsWorkflowsSubscribeRpc,
   WsWorkflowsCountsRpc,
   WsWorkflowsGetRpc,

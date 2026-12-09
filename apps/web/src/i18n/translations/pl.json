@@ -24808,5 +24808,57 @@
   "56a3cb02e961194c": "Brak subagentów",
   "1108860eb12b1a2c": "Proaktywnie otwieraj panele subagentów, pull requestów i zmian",
   "5343a6d5a58c9fee": "Najpierw otwieraj aktywnych subagentów i powiązane pull requesty. Poza tym otwieraj Zmiany dla edycji w co najmniej 3 plikach lub 50 wierszach.",
-  "03f05e395eb0ecad": "proaktywnie automatycznie otwórz subagenci agenci diff pull request pr prawy panel agent zakończenie"
+  "03f05e395eb0ecad": "proaktywnie automatycznie otwórz subagenci agenci diff pull request pr prawy panel agent zakończenie",
+  "34714819462cd455": "Ta kompilacja nie zawiera folderu rozszerzenia Chrome",
+  "e795d4fe542ffb28": ["Zbuduj go poleceniem ", ["command"], "."],
+  "9a3cee943866cca5": "Rozszerzenie Chrome",
+  "8d251ec6c3a428ae": "Zaktualizuj T3 Code na tym komputerze, aby agenci mogli korzystać z Twojego Chrome.",
+  "62f94a5760e51142": ["Połączono · wersja ", ["version"]],
+  "dd15795345ed49e4": "Jeszcze niedostępne w tym systemie. Obsługiwane systemy znajdziesz w przewodniku rozszerzenia Chrome.",
+  "2c5fa54b015319f5": "Usunięto. Chrome nie połączy się z T3 Code, dopóki tego nie naprawisz.",
+  "89b314c002c21cbd": "Jeszcze nie zainstalowano w żadnej przeglądarce.",
+  "2060a9109d409f37": ["Zainstalowano dla: ", ["browsers"], "."],
+  "a715651c57ff3dd6": "Pozwól agentom korzystać z kart udostępnionych w Twoim Chrome, z Twoimi zalogowaniami. Agenci mogą używać tylko kart z grupy kart T3 Code. Wbudowana przeglądarka pozostaje osobna.",
+  "0ad4a3543cac21ea": "Połączenie z Chrome",
+  "70f32737d26c9f6b": "Sposób, w jaki rozszerzenie łączy się z T3 Code na tym komputerze bez otwierania portu sieciowego. Aplikacja desktopowa konfiguruje to przy uruchomieniu.",
+  "030a7ca03522c9ea": "Naprawianie",
+  "1fb3ec9cf3ab881d": "Napraw połączenie z Chrome",
+  "bb83d16f0aa72f6c": "Usuwanie",
+  "704d06e05067ff21": "Usuń",
+  "623ea7b32662a04c": "Pokaż folder rozszerzenia",
+  "dd5e9b3be5c2c6b9": "Kliknij Pokaż folder rozszerzenia.",
+  "1163443be527b132": "Rozszerzenie jest dołączone do aplikacji desktopowej T3 Code. Zainstaluj ją na komputerze, na którym używasz Chrome.",
+  "c7e6bc9677f8cc26": [
+    "W Chrome otwórz ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "chrome://extensions"
+    },
+    " i włącz Tryb dewelopera."
+  ],
+  "f4612641fae48e14": "Kliknij Załaduj rozpakowane i wybierz folder rozszerzenia.",
+  "a119365ca911679c": "chrome rozszerzenie prawdziwa przeglądarka karty zalogowany udostępnij native messaging napraw połączenie",
+  "3af368073e89aee4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Połączono w ", ["count"], " profilu"],
+        "few": ["Połączono w ", ["count"], " profilach"],
+        "many": ["Połączono w ", ["count"], " profilach"],
+        "other": ["Połączono w ", ["count"], " profilach"]
+      }
+    ]
+  ],
+  "87f24789d04e9698": "Usuń",
+  "887910b307713a7f": "Zawsze dozwolone witryny",
+  "c09cde7bd54e208b": "Agenci używają tych witryn w Twoim Chrome bez pytania. Inne witryny pytają za pierwszym razem w każdej sesji agenta.",
+  "413d1aa1d74d1da2": "Zablokowane witryny",
+  "d83845fe373ecdb5": "Agenci nigdy nie używają tych witryn w Twoim Chrome, nawet w udostępnionych kartach. Wpisz witrynę, np. https://bank.example, host lub *.example.com dla wszystkich subdomen.",
+  "6dffa95bc564284b": "Witryna do zablokowania",
+  "88a8209e3ae84685": "Zablokuj",
+  "93446e4b868d647f": "chrome witryny zezwól zatwierdź usuń rozszerzenie agenci",
+  "7a38f0435442aab4": "chrome witryny zablokuj odmów nigdy rozszerzenie agenci",
+  "6458d91973a68559": "Agenci zatrzymani"
 }
