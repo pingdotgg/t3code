@@ -55,7 +55,6 @@ final class InlineOutput {
                                     file: file, conversation: conversation)
         page.navigationItem.setTitle(name, machine: machine)
         navigation = UINavigationController(rootViewController: page)
-        navigation.modalPresentationStyle = .overFullScreen
         page.inlineOutput = self
     }
 
@@ -85,13 +84,18 @@ final class InlineOutput {
 
     func attach(to timeline: TimelineViewController) {
         self.timeline = timeline
-        fullscreen = false
-        navigation.setNavigationBarHidden(true, animated: false)
-        timeline.addChild(navigation)
-        navigation.view.frame = view.bounds
+        move(to: timeline, in: view)
+    }
+
+    private func move(to parent: UIViewController, in container: UIView) {
+        detach()
+        fullscreen = parent !== timeline
+        navigation.setNavigationBarHidden(!fullscreen, animated: false)
+        parent.addChild(navigation)
+        navigation.view.frame = container.bounds
         navigation.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        view.addSubview(navigation.view)
-        navigation.didMove(toParent: timeline)
+        container.addSubview(navigation.view)
+        navigation.didMove(toParent: parent)
         page.updateDisplayMode()
     }
 
@@ -102,23 +106,36 @@ final class InlineOutput {
         navigation.removeFromParent()
     }
 
+    // Move the live document to its destination before the transition. UIKit
+    // animates a picture of the old view while WebKit lays out at the new size.
+    private func snapshot() -> UIView? {
+        guard let container = navigation.view.superview,
+              let copy = navigation.view.snapshotView(afterScreenUpdates: false) else { return nil }
+        copy.frame = navigation.view.frame
+        copy.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        copy.isUserInteractionEnabled = false
+        copy.accessibilityElementsHidden = true
+        container.addSubview(copy)
+        return copy
+    }
+
     func expand() {
         guard let timeline, !fullscreen, view.window != nil, timeline.presentedViewController == nil,
               timeline.transitionCoordinator == nil, navigation.presentedViewController == nil else { return }
-        fullscreen = true
-        detach()
-        navigation.setNavigationBarHidden(false, animated: false)
-        page.updateDisplayMode()
-        timeline.present(navigation, animated: true)
+        let cover = UIViewController()
+        cover.modalPresentationStyle = .overFullScreen
+        let copy = snapshot()
+        move(to: cover, in: cover.view)
+        timeline.present(cover, animated: true) { copy?.removeFromSuperview() }
     }
 
     @discardableResult func collapse() -> Bool {
-        guard fullscreen, !navigation.isBeingDismissed, !navigation.isBeingPresented,
+        guard fullscreen, let timeline, let cover = navigation.parent,
+              !cover.isBeingDismissed, !cover.isBeingPresented,
               navigation.presentedViewController == nil else { return false }
-        navigation.dismiss(animated: true) { [weak self] in
-            guard let self, let timeline else { return }
-            attach(to: timeline)
-        }
+        let copy = snapshot()
+        move(to: timeline, in: view)
+        cover.dismiss(animated: true) { copy?.removeFromSuperview() }
         return true
     }
 
@@ -127,7 +144,7 @@ final class InlineOutput {
     func stop() {
         timeline = nil
         page.stop()
-        if fullscreen { navigation.dismiss(animated: false) }
+        if fullscreen { navigation.parent?.dismiss(animated: false) }
         detach()
         view.removeFromSuperview()
     }
@@ -154,6 +171,7 @@ private final class OutputViewController: UIViewController {
     private let file: JSON
     private let conversation: OutputConversation?
     private let resultRequest: JSON?
+    private var completedResult: JSON?
     private let modes: [Mode]
     private let picker: UISegmentedControl
     private let body = UIViewController()
@@ -210,6 +228,7 @@ private final class OutputViewController: UIViewController {
     func stop() {
         task?.cancel()
         download?.cancel()
+        completedResult = nil
         page?.stop()
         discardSuspendedPage()
         actions.cancel()
@@ -217,6 +236,7 @@ private final class OutputViewController: UIViewController {
 
     override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
+        completedResult = nil
         preparation = nil
         discardSuspendedPage()
     }
@@ -366,7 +386,7 @@ private final class OutputViewController: UIViewController {
             saved.resume(inline: inlineOutput?.fullscreen == false)
             return
         }
-        showLoading()
+        if mode != .result || completedResult == nil { showLoading() }
         task = Task { [weak self] in
             do {
                 try await self?.load(mode)
@@ -394,19 +414,28 @@ private final class OutputViewController: UIViewController {
         var host: MCPAppHost?
         var network = OutputNetwork()
         let local: LocalAsset
-        if let resultRequest, mode == .interactive || mode == .result {
-            let item = try await rpc.call("orchestration.getTurnItem", resultRequest)["item"]
-            try Task.checkCancellation()
-            if mode == .result {
+        if let resultRequest, mode == .result {
+            let result: JSON
+            if let completedResult {
+                result = completedResult
+            } else {
+                let item = try await rpc.call("orchestration.getTurnItem", resultRequest)["item"]
+                try Task.checkCancellation()
                 guard item["id"] == resultRequest["itemId"], item["threadId"] == resultRequest["threadId"] else {
                     throw CocoaError(.fileReadUnknown)
                 }
-                let value = await RichToolOutput.resultText(item["output"])
-                try Task.checkCancellation()
-                displayText(value.isEmpty ? String(localized: "This tool returned no text.") : value)
-                return
+                result = item["output"]["result"]
             }
+            let value = await RichToolOutput.resultText(["result": result])
+            try Task.checkCancellation()
+            displayText(value.isEmpty ? String(localized: "This tool returned no text.") : value)
+            return
+        }
+        if let resultRequest, mode == .interactive {
+            let item = try await rpc.call("orchestration.getTurnItem", resultRequest)["item"]
+            try Task.checkCancellation()
             guard let app = MCPApp(attachment: file, item: item) else { throw CocoaError(.fileReadUnknown) }
+            if item["status"] == "completed" { completedResult = item["output"]["result"] }
             if let blocks = app.result?["content"].array {
                 for block in blocks where block["type"] == "text" {
                     guard let text = block["text"].string, text.contains(where: { !$0.isWhitespace }) else { continue }
