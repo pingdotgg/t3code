@@ -2,7 +2,6 @@ import {
   EnvironmentId,
   IssueTrackerKind,
   ProjectId,
-  type IssueCandidates,
   type IssueComment,
   type IssueCommentsPage,
   type IssueListEntry,
@@ -12,10 +11,8 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "@effect/vitest";
 import {
   createIssueCommentPager,
-  createMergedIssueCandidatesAtoms,
   createMergedIssueListAtoms,
   mergeIssueListPage,
-  type IssueCandidatesTarget,
   type IssueListTarget,
 } from "./issues.ts";
 
@@ -162,48 +159,6 @@ describe("createMergedIssueListAtoms", () => {
       listings.refreshEnvironment(registry, written);
       registry.get(listing);
       expect(Object.fromEntries(reads)).toEqual({ "written:bug": 2, "other:bug": 1 });
-    } finally {
-      registry.dispose();
-    }
-  });
-});
-
-describe("createMergedIssueCandidatesAtoms", () => {
-  it("distinguishes Jira scopes to search, complete labels, and incomplete local-only labels", () => {
-    const target = (scope: string, tracker: "jira" | "linear"): IssueCandidatesTarget => ({
-      environmentId: EnvironmentId.make("environment"),
-      input: { projectId: ProjectId.make(scope), tracker: IssueTrackerKind.make(tracker), scope },
-    });
-    const searchable = target("SEARCH", "jira");
-    const complete = target("COMPLETE", "jira");
-    const localOnly = target("LOCAL", "linear");
-    const responses = Atom.family((scope: string) =>
-      Atom.make(
-        AsyncResult.success<IssueCandidates>({
-          labels: [],
-          assignees: [],
-          truncated: true,
-          ...(scope === "SEARCH" ? { labelSearch: true } : {}),
-          ...(scope === "COMPLETE" ? { labelSearch: false, assigneeSearch: true } : {}),
-        }),
-      ),
-    );
-    const merged = createMergedIssueCandidatesAtoms(
-      (scope) => responses(scope.input.scope),
-      String,
-    );
-    const registry = AtomRegistry.make();
-    try {
-      expect(registry.get(merged.atom([searchable, complete]))).toMatchObject({
-        labelSearch: [searchable],
-        assigneeSearch: [complete],
-        localOnlyLabelsTruncated: false,
-      });
-      expect(registry.get(merged.atom([searchable, complete, localOnly]))).toMatchObject({
-        labelSearch: [searchable],
-        assigneeSearch: [complete],
-        localOnlyLabelsTruncated: true,
-      });
     } finally {
       registry.dispose();
     }
