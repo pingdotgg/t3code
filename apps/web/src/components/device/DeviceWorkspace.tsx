@@ -107,7 +107,10 @@ export function DeviceWorkspace(props: {
                 screenshotPending={screenshotPending}
                 onScreenshot={() => void saveScreenshot()}
                 toolsOpen={toolsOpen}
-                onTools={() => setToolsOpen(!toolsOpen)}
+                onTools={() => {
+                  if (!toolsOpen) controls.reread();
+                  setToolsOpen(!toolsOpen);
+                }}
                 onFloat={props.onFloat}
                 onClose={props.onClose}
                 onPowerOff={props.onPowerOff}

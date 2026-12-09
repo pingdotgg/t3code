@@ -1,4 +1,4 @@
-import { useAtomMount, useAtomSet, useAtomValue } from "@effect/atom-react";
+import { useAtomMount, useAtomRefresh, useAtomSet, useAtomValue } from "@effect/atom-react";
 import type { DeviceHubAccess } from "@t3tools/client-runtime/state/deviceHubAccess";
 import type { DeviceActionInput, DeviceSummary, EnvironmentId } from "@t3tools/contracts";
 import { useRef, useState } from "react";
@@ -26,7 +26,9 @@ export function useDeviceControls(options: {
   const key = { environmentId, hostId, deviceId };
   const { detail, error } = useAtomValue(deviceDetailAtom(key));
   const setView = useAtomSet(deviceDetailAtom(key));
-  useAtomMount(visible ? deviceDetailReadAtom(key) : NOOP_ATOM);
+  const readAtom = visible ? deviceDetailReadAtom(key) : NOOP_ATOM;
+  useAtomMount(readAtom);
+  const reread = useAtomRefresh(readAtom);
   const foreground = useAtomValue(
     access && visible
       ? deviceForegroundAtom({ access, platform: device.platform, deviceId })
@@ -66,6 +68,8 @@ export function useDeviceControls(options: {
     pending,
     error,
     act,
+    /** Reads the device again, e.g. so Android's foreground app is current; only iOS pushes it. */
+    reread,
     disabled: pending || !detail || !visible,
     foregroundApp: foreground === undefined ? (detail?.foregroundApp ?? null) : foreground,
   };
