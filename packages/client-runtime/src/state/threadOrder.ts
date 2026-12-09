@@ -112,7 +112,7 @@ function resolveStep(
 export interface PendingThreadOrder {
   readonly section: "pinned" | "active";
   readonly orderedIds: readonly string[];
-  readonly before: ReadonlyMap<string, { readonly key: string | null; readonly anchor: string }>;
+  readonly before: ReadonlyMap<string, ReturnType<typeof savedOrder>>;
   readonly assignments: ReadonlyMap<string, string>;
   readonly confirmed: ReadonlySet<string>;
   readonly commandsComplete: boolean;
@@ -126,22 +126,24 @@ function storedKey(row: OrderRow, section: PendingThreadOrder["section"]) {
   return (section === "pinned" ? row.pinOrderKey : row.activeOrderKey) ?? null;
 }
 
-/** Each row's sort key and anchor. Active keys depend on the row's group, hence the whole list. */
-function rowOrders(
+/** What a row saves: our own writes change only `key`, so any other difference is external. */
+function savedOrder(row: OrderRow, section: PendingThreadOrder["section"]) {
+  return {
+    key: storedKey(row, section),
+    anchor: section === "pinned" ? (row.pinnedAt ?? "") : (row.unsettledAt ?? row.createdAt),
+    group: row.group?.id ?? null,
+  };
+}
+
+/** Each row's sort key. Active keys depend on the row's group, hence the whole list. */
+function sortKeys(
   rows: readonly OrderRow[],
   section: PendingThreadOrder["section"],
   context: readonly OrderRow[] = rows,
-) {
-  const keys = section === "active" ? activeSortKeys(rows, undefined, context) : null;
-  return new Map(
-    rows.map((row) => [
-      row,
-      {
-        key: keys === null ? storedKey(row, section) : keys.get(row)!,
-        anchor: section === "pinned" ? (row.pinnedAt ?? "") : (row.unsettledAt ?? row.createdAt),
-      },
-    ]),
-  );
+): ReadonlyMap<OrderRow, string | null> {
+  return section === "active"
+    ? activeSortKeys(rows, undefined, context)
+    : new Map(rows.map((row) => [row, storedKey(row, section)]));
 }
 
 export function createThreadMovePlanner(input: {
@@ -156,8 +158,8 @@ export function createThreadMovePlanner(input: {
     ...(input.allThreads ?? input.ordered).map(
       (row) => [rowId(row), storedKey(row, input.section)] as const,
     ),
-    ...[...rowOrders(input.ordered, input.section, input.allThreads)].map(
-      ([row, order]) => [rowId(row), order.key] as const,
+    ...[...sortKeys(input.ordered, input.section, input.allThreads)].map(
+      ([row, key]) => [rowId(row), key] as const,
     ),
   ]);
   const writableIds = new Set(
@@ -214,8 +216,8 @@ export function computeThreadMoveAvailability(input: {
     keysById.set(id, storedKey(row, input.section));
     if (input.reorderableEnvironmentIds.has(row.environmentId)) writableIds.add(id);
   }
-  for (const [row, order] of rowOrders(rows, input.section, input.allThreads)) {
-    keysById.set(rowId(row), order.key);
+  for (const [row, key] of sortKeys(rows, input.section, input.allThreads)) {
+    keysById.set(rowId(row), key);
   }
   const reservedKeys = new Set<string>();
   keysById.forEach((key, id) => {
@@ -321,9 +323,8 @@ export function createPendingThreadOrder(input: {
   return {
     section: input.section,
     orderedIds,
-    before: new Map(
-      [...rowOrders(input.ordered, input.section)].map(([row, order]) => [rowId(row), order]),
-    ),
+    // Grouped rows' sort keys move when another member saves, so the hold tracks saved keys.
+    before: new Map(input.ordered.map((row) => [rowId(row), savedOrder(row, input.section)])),
     assignments: new Map(input.assignments.map(({ id, orderKey }) => [id, orderKey])),
     confirmed: new Set(),
     commandsComplete: false,
@@ -338,10 +339,12 @@ export function reconcilePendingThreadOrder(
 ): PendingThreadOrder | null {
   if (ordered.length !== pending.before.size) return null;
   const confirmed = new Set(pending.confirmed);
-  for (const [row, current] of rowOrders(ordered, pending.section)) {
+  for (const row of ordered) {
     const id = rowId(row);
     const before = pending.before.get(id);
-    if (before === undefined || current.anchor !== before.anchor) return null;
+    const current = savedOrder(row, pending.section);
+    if (before === undefined || current.anchor !== before.anchor || current.group !== before.group)
+      return null;
     const assigned = pending.assignments.get(id);
     if (assigned !== undefined && current.key === assigned) confirmed.add(id);
     else if (current.key !== before.key || confirmed.has(id)) return null;
