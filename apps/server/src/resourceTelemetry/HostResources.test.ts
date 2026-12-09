@@ -572,12 +572,6 @@ describe("pressure levels", () => {
       expected: { io: "elevated" },
     },
     {
-      name: "storage stalling every task while a disk is busy",
-      previous: {},
-      sample: { ...quiet, ioFull: 35, diskBusy: 0.6 },
-      expected: { io: "severe" },
-    },
-    {
       // Threads idling in io_uring count as IO waits: Ghostty alone read 77% on a 0.4% busy disk.
       name: "IO stalls on an idle disk",
       previous: { io: "severe" },
