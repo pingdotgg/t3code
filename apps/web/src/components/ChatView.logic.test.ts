@@ -1081,7 +1081,7 @@ describe("deriveProactiveSubagentsKey", () => {
     ).toEqual({ key: "thread:grandchild-active,wf-1", activeKey: "thread:grandchild-active,wf-1" });
   });
 
-  it("keys follow-ups by their child thread so they do not look like new subagents", () => {
+  it("groups follow-ups with their child's spawn record so they do not look like new subagents", () => {
     const childThreadId = ThreadId.make("child-1");
     const remoteChild = {
       environmentId: EnvironmentId.make("env-remote"),
@@ -1122,8 +1122,11 @@ describe("deriveProactiveSubagentsKey", () => {
       ],
       childSubagentShells: [],
     });
-    expect(spawned.key).toBe("remote:env-remote:remote-thread,thread:child-1");
-    expect(followedUp).toEqual({ key: spawned.key, activeKey: "thread:child-1" });
+    expect(spawned.key).toBe("remote-1,task-1");
+    expect(followedUp).toEqual({
+      key: "remote-1|remote-2,task-1|task-2",
+      activeKey: "task-1|task-2",
+    });
   });
 });
 

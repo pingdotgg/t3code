@@ -976,12 +976,15 @@ function subagentsKeyIds(key: string | undefined): string[] {
 function subagentsKeyAlreadySeen(seenKey: string | undefined, nextKey: string): boolean {
   const nextIds = subagentsKeyIds(nextKey);
   if (nextIds.length === 0) return true;
-  const seenIds = new Set(subagentsKeyIds(seenKey));
-  return nextIds.every((id) => seenIds.has(id));
+  const seenIds = new Set(subagentsKeyIds(seenKey).flatMap((entry) => entry.split("|")));
+  // One child's records are `|`-joined; a follow-up adds a record to an entry already offered.
+  return nextIds.every((entry) => entry.split("|").some((id) => seenIds.has(id)));
 }
 
 function mergeSubagentsKeys(seenKey: string | undefined, nextKey: string): string {
-  const merged = new Set([...subagentsKeyIds(seenKey), ...subagentsKeyIds(nextKey)]);
+  const merged = new Set(
+    [...subagentsKeyIds(seenKey), ...subagentsKeyIds(nextKey)].flatMap((entry) => entry.split("|")),
+  );
   return [...merged].sort().join(",");
 }
 
