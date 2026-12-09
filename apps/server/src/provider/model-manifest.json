@@ -5,9 +5,10 @@
     {
       "driver": "githubCopilot",
       "t3CodeRange": ">=0.1.13",
-      "recommendedRange": ">=1.0.113",
+      "recommendedRange": ">=1.0.118",
       "ranges": [
-        { "range": ">=1.0.113", "status": "supported" },
+        { "range": ">=1.0.118", "status": "supported" },
+        { "range": ">=1.0.113 <1.0.118", "status": "unsupported" },
         { "range": "<1.0.106", "status": "broken" }
       ]
     },
