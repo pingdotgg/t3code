@@ -1,6 +1,10 @@
 import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { createElement, Fragment } from "react";
 
+import { render } from "../../test/render";
+import { LayoutPaneContext, type LayoutPaneState } from "../layout/layoutPaneContext";
+import { usePaneCommands } from "../layout/paneCommands";
 import {
   dispatchMenuAction,
   hasCommandForKeyDown,
@@ -162,5 +166,76 @@ describe("command dispatcher", () => {
 
     expect(newer).toHaveBeenCalledOnce();
     expect(older).toHaveBeenCalledOnce();
+  });
+});
+
+function pane(paneId: string, focus: "focused" | "related" | "none"): LayoutPaneState {
+  return {
+    tabId: paneId,
+    paneId,
+    split: true,
+    narrow: false,
+    leadingEdge: false,
+    trailingEdge: false,
+    focused: focus === "focused",
+    related: focus === "related",
+    visible: true,
+  };
+}
+
+function PaneCommands({ onNew, thread }: { onNew: () => void; thread?: boolean }) {
+  usePaneCommands(
+    { "chat.new": () => onNew() },
+    { keybindings: keybindings(), thread: thread === true },
+  );
+  return null;
+}
+
+function panes(
+  focused: "a" | "b" | null,
+  handlers: { a: () => void; b: () => void; related: () => void },
+  related = false,
+) {
+  return createElement(
+    Fragment,
+    null,
+    createElement(
+      LayoutPaneContext,
+      { value: pane("a", focused === "a" ? "focused" : "none") },
+      createElement(PaneCommands, { onNew: handlers.a }),
+    ),
+    createElement(
+      LayoutPaneContext,
+      { value: pane("b", focused === "b" ? "focused" : "none") },
+      createElement(PaneCommands, { onNew: handlers.b }),
+    ),
+    createElement(
+      LayoutPaneContext,
+      { value: pane("c", related ? "related" : "none") },
+      createElement(PaneCommands, { onNew: handlers.related, thread: true }),
+    ),
+  );
+}
+
+describe("usePaneCommands", () => {
+  it("routes a key to the focused pane alone and follows focus to another pane", async () => {
+    const handlers = { a: vi.fn(), b: vi.fn(), related: vi.fn() };
+    await using screen = await render(panes("a", handlers));
+
+    press("k");
+    expect(handlers.a).toHaveBeenCalledOnce();
+    expect(handlers.b).not.toHaveBeenCalled();
+    expect(handlers.related).not.toHaveBeenCalled();
+
+    await screen.rerender(panes("b", handlers));
+    press("k");
+    expect(handlers.a).toHaveBeenCalledOnce();
+    expect(handlers.b).toHaveBeenCalledOnce();
+
+    await screen.rerender(panes(null, handlers, true));
+    press("k");
+    expect(handlers.a).toHaveBeenCalledOnce();
+    expect(handlers.b).toHaveBeenCalledOnce();
+    expect(handlers.related).toHaveBeenCalledOnce();
   });
 });
