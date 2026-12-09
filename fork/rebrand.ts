@@ -104,6 +104,71 @@ function rebrandSource() {
       swapMark(text).replaceAll(OLD_NAME, NEW_NAME),
     );
   }
+  rebrandMobile();
+}
+
+// The production variant of apps/mobile becomes J4 Code; release builds use APP_VARIANT=production.
+function rebrandMobile() {
+  const mobileIcons: Record<string, ReadonlyArray<string>> = {
+    "ios-1024.png": ["assets/prod/black-ios-1024.png"],
+    "android-mark.png": [
+      "apps/mobile/assets/android-icon-foreground.png",
+      "apps/mobile/assets/android-icon-mark.png",
+    ],
+    "android-notification.png": ["apps/mobile/assets/android-notification-icon.png"],
+  };
+  for (const [source, targets] of Object.entries(mobileIcons)) {
+    for (const target of targets) NodeFS.copyFileSync(at(`fork/branding/${source}`), at(target));
+  }
+
+  edit("apps/mobile/app.config.ts", (text) => {
+    let next = replaceOnce(
+      text,
+      /(production: \{\s*appName: )"[^"]*"(,\s*scheme: )"[^"]*"(,\s*iosBundleIdentifier: )"[^"]*"(,\s*androidPackage: )"[^"]*"/,
+      `$1"${NEW_NAME}"$2"j4code"$3"${NEW_APP_ID}"$4"${NEW_APP_ID}"`,
+      "mobile production variant",
+    );
+    // Icon Composer projects need Xcode 26's actool and carry the T3 art; use the J4 PNG instead.
+    next = replaceOnce(
+      next,
+      /iosIcon: fromRepoRoot\(BRAND_ASSET_PATHS\.productionIconComposerProject\)/,
+      "iosIcon: fromRepoRoot(BRAND_ASSET_PATHS.productionIosIconPng)",
+      "mobile production iOS icon",
+    );
+    next = replaceOnce(
+      next,
+      /(const RELEASE_ASSETS = \{[\s\S]*?androidAdaptiveBackgroundColor: )"#000000"/,
+      '$1"#0F766E"',
+      "mobile Android icon background",
+    );
+    return next.replaceAll(OLD_NAME, NEW_NAME);
+  });
+  edit("apps/mobile/src/components/T3Wordmark.tsx", (text) =>
+    replaceOnce(
+      swapMark(text).replace('accessibilityLabel="T3"', 'accessibilityLabel="J4"'),
+      /const aspectRatio = 94\.3941 \/ 56\.96;/,
+      "const aspectRatio = 100 / 60;",
+      "mobile wordmark aspect ratio",
+    ),
+  );
+  // GT hashes each message from its English text at build time; the plugin renames the product
+  // afterwards, so translated catalogs still match.
+  edit("apps/mobile/babel.config.js", (text) =>
+    replaceOnce(
+      text,
+      /plugins: \[precomputeMessages, lowerTaggedTemplates\]/,
+      'plugins: [precomputeMessages, lowerTaggedTemplates, require.resolve("../../fork/mobile-rebrand-babel.cjs")]',
+      "mobile babel plugins",
+    ),
+  );
+  const translations = at("apps/mobile/src/i18n/translations");
+  for (const file of NodeFS.readdirSync(translations)) {
+    if (!file.endsWith(".json")) continue;
+    const relativePath = `apps/mobile/src/i18n/translations/${file}`;
+    const text = NodeFS.readFileSync(at(relativePath), "utf8");
+    if (text.includes(OLD_NAME))
+      NodeFS.writeFileSync(at(relativePath), text.replaceAll(OLD_NAME, NEW_NAME));
+  }
 }
 
 const TEXT_EXTENSIONS = new Set([

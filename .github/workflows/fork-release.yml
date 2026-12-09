@@ -257,14 +257,112 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # Mobile builds don't block the desktop release: Publish ships whatever succeeded, and a failed
+  # mobile job fails the run, so fork-release-retry.yml sends the Pushover notification.
+  mobile_android:
+    name: Android APK
+    needs: [prepare]
+    if: needs.prepare.outputs.skip == 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      # The NDK build needs more than the runner's free disk.
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/node_modules /opt/hostedtoolcache/CodeQL
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/mobile... --filter=@t3tools/scripts...
+
+      - name: Setup Java
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Build and sign
+        env:
+          J4_ANDROID_KEYSTORE: ${{ secrets.J4_ANDROID_KEYSTORE }}
+          J4_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.J4_ANDROID_KEYSTORE_PASSWORD }}
+        run: bash fork/build-android.sh "${{ needs.prepare.outputs.version }}" "${{ github.run_number }}" mobile-out
+
+      - name: Upload APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mobile-android
+          path: mobile-out/*.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  # Intel: GitHub hands this org macos-26-intel runners readily, unlike arm64 macos-26. It has the
+  # Xcode 26 the app needs.
+  mobile_ios:
+    name: iOS ipa
+    needs: [prepare]
+    if: needs.prepare.outputs.skip == 'false'
+    runs-on: macos-26-intel
+    timeout-minutes: 150
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Select the newest Xcode
+        run: |
+          xcode="$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
+          sudo xcode-select -s "$xcode/Contents/Developer"
+          xcodebuild -version
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/mobile... --filter=@t3tools/scripts...
+
+      - name: Build
+        run: bash fork/build-ios.sh "${{ needs.prepare.outputs.version }}" "${{ github.run_number }}" mobile-out
+
+      - name: Upload ipa
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mobile-ios
+          path: |
+            mobile-out/*.ipa
+            mobile-out/ios-info.json
+          if-no-files-found: error
+          retention-days: 1
+
   release:
     name: Publish GitHub Release
-    needs: [prepare, sign_mac, desktop_linux_x64, desktop_linux_arm64]
+    needs: [prepare, sign_mac, desktop_linux_x64, desktop_linux_arm64, mobile_android, mobile_ios]
+    if: >-
+      !cancelled() && needs.sign_mac.result == 'success' &&
+      needs.desktop_linux_x64.result == 'success' && needs.desktop_linux_arm64.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: write
     steps:
+      - name: Checkout fork scripts
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+          sparse-checkout: fork
+
       - name: Download Linux builds
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -277,6 +375,37 @@ jobs:
         with:
           name: desktop-mac-arm64-signed
           path: release-assets
+
+      - name: Download Android build
+        if: needs.mobile_android.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mobile-android
+          path: release-assets
+
+      - name: Download iOS build
+        if: needs.mobile_ios.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mobile-ios
+          path: mobile-ios
+
+      - name: Write the SideStore source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          ipa="$(ls mobile-ios/*.ipa 2>/dev/null | head -1 || true)"
+          if [[ -n "$ipa" ]]; then
+            mv "$ipa" release-assets/
+            node fork/sidestore-source.ts mobile-ios/ios-info.json "release-assets/$(basename "$ipa")" \
+              "$GITHUB_REPOSITORY" "$TAG" release-assets/sidestore-source.json
+          else
+            # Keep the source URL working: carry the last source, which still points at its own ipa.
+            gh release download --repo "$GITHUB_REPOSITORY" --pattern sidestore-source.json \
+              --dir release-assets 2>/dev/null || echo "No earlier SideStore source to carry over."
+          fi
 
       - name: Publish
         env:
@@ -296,12 +425,20 @@ jobs:
           ### Install
           - **macOS (Apple Silicon):** download the \`-arm64.zip\`, unzip it, and move J4 Code into Applications. The app is not notarized by Apple, so the first launch is blocked: open **System Settings → Privacy & Security** and click **Open Anyway** (or run \`xattr -dr com.apple.quarantine "/Applications/J4 Code.app"\`). This is needed only once.
           - **Linux:** download the \`.AppImage\` for your architecture, \`chmod +x\` it, and run it.
+          - **Android:** install the \`-android-arm64.apk\` (allow installs from your browser when asked). For updates, add \`https://github.com/${GITHUB_REPOSITORY}\` in [Obtainium](https://obtainium.imranr.dev).
+          - **iPhone / iPad:** install [SideStore](https://sidestore.io), then add the source \`https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/sidestore-source.json\` and install J4 Code from it. SideStore signs it with your Apple ID and renews it every 7 days.
 
-          Installed apps download and install later releases on their own.
+          Installed desktop apps download and install later releases on their own; Obtainium and SideStore update the mobile apps.
           EOF
-          gh release create "$TAG" release-assets/* \
-            --repo "$GITHUB_REPOSITORY" \
-            --verify-tag \
-            --title "J4 Code $VERSION" \
-            --notes-file notes.md \
-            --latest
+          # A re-run of failed jobs publishes into the release an earlier attempt created.
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.md --latest
+          else
+            gh release create "$TAG" release-assets/* \
+              --repo "$GITHUB_REPOSITORY" \
+              --verify-tag \
+              --title "J4 Code $VERSION" \
+              --notes-file notes.md \
+              --latest
+          fi

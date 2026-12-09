@@ -18,7 +18,10 @@ If any branch cannot be rebased or made green, the run fails, leaves `main` as i
 2. Builds the JS bundle and runs `rebrand.ts dist` on it.
 3. Packages macOS arm64 and Linux x64/arm64 with upstream's `release-desktop.yml` on GitHub-hosted runners. The org's free plan never gets a `macos-26` runner, and `macos-15` lacks the Xcode 26 the Apple Speech helper needs, so `rebrand.ts` drops that helper: J4 Code on macOS has no on-device dictation.
 4. Re-signs the macOS zip with [`sign-macos.sh`](sign-macos.sh) on Linux (`rcodesign`), because GitHub often never assigns a second macOS runner. The dmg can't be re-signed there, so it is dropped and Mac users install from the zip.
-5. Publishes the GitHub Release as latest. Installed apps update from it.
+5. Builds the mobile app (`APP_VARIANT=production`, rebranded too): an arm64 Android APK signed with the fork's key ([`build-android.sh`](build-android.sh)), and an unsigned iOS `.ipa` on `macos-26-intel` ([`build-ios.sh`](build-ios.sh)), the free Personal Team build without widgets, share extension or push.
+6. Publishes the GitHub Release as latest, with a SideStore source ([`sidestore-source.ts`](sidestore-source.ts)). Desktop apps update from it on their own; Android updates through Obtainium (this repo's releases), iOS through SideStore (`releases/latest/download/sidestore-source.json`). A failed mobile build doesn't hold back the desktop release; the run fails and notifies.
+
+The mobile app's in-app name is swapped by [`mobile-rebrand-babel.cjs`](mobile-rebrand-babel.cjs) after GT hashes each message, so translations keep working; the few messages GT hashes at runtime (`<T>` children, `msg("…")`) that name the product fall back to English.
 
 GitHub often cancels the macOS job after 15 minutes without assigning a runner. [`fork-release-retry.yml`](../.github/workflows/fork-release-retry.yml) re-runs just the failed jobs when that is the only problem (up to 5 attempts) and otherwise sends the Pushover notification.
 
@@ -26,14 +29,15 @@ GitHub often cancels the macOS job after 15 minutes without assigning a runner. 
 
 Repository secrets:
 
-| Secret                                        | For                                                                                                                                                               |
-| --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `CLAUDE_CODE_OAUTH_TOKEN`                     | `claude setup-token`; the weekly update runs on your Claude plan.                                                                                                 |
-| `FORK_PUSH_TOKEN`                             | Fine-grained PAT for this repository with Contents and Workflows read/write. Rebased branches carry upstream workflow changes, which `GITHUB_TOKEN` may not push. |
-| `J4_MACOS_CERT_P12`, `J4_MACOS_CERT_PASSWORD` | `fork/create-macos-signing-cert.sh ~/secure/j4-signing` sets both.                                                                                                |
-| `PUSHOVER_APP_TOKEN`, `PUSHOVER_USER_KEY`     | Optional failure notifications.                                                                                                                                   |
+| Secret                                                | For                                                                                                                                                                 |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CLAUDE_CODE_OAUTH_TOKEN`                             | `claude setup-token`; the weekly update runs on your Claude plan.                                                                                                   |
+| `FORK_PUSH_TOKEN`                                     | Fine-grained PAT for this repository with Contents and Workflows read/write. Rebased branches carry upstream workflow changes, which `GITHUB_TOKEN` may not push.   |
+| `J4_MACOS_CERT_P12`, `J4_MACOS_CERT_PASSWORD`         | `fork/create-macos-signing-cert.sh ~/secure/j4-signing` sets both.                                                                                                  |
+| `J4_ANDROID_KEYSTORE`, `J4_ANDROID_KEYSTORE_PASSWORD` | Base64 PKCS12 keystore with key alias `j4code`, and its password (`keytool -genkeypair -storetype PKCS12 -alias j4code -keyalg RSA -keysize 4096 -validity 36500`). |
+| `PUSHOVER_APP_TOKEN`, `PUSHOVER_USER_KEY`             | Optional failure notifications.                                                                                                                                     |
 
-macOS only installs an update signed by the same certificate as the running app. Back up the `.p12` and password the script writes. If they are lost, Mac users must reinstall by hand once from the next release.
+macOS and Android only install an update signed by the same certificate or key as the installed app. Back up the `.p12`, the Android keystore and their passwords. If they are lost, users must reinstall by hand once from the next release (Android: uninstall first).
 
 The weekly rebase finds each branch's fork point in `refs/fork-base/<branch>` on `origin`.
 
