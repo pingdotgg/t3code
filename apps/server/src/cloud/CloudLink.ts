@@ -69,12 +69,12 @@ import { makeRelayEnvironmentClient } from "../relay/relayEnvironmentClient.ts";
 import { loopbackUrlHostForAddress } from "../startupAccess.ts";
 import {
   type CliDesiredLinkMode,
-  consumeCliLinkRequest,
   dropRevokedCloudLink,
   readCliDesiredCloudLink,
   readCliDesiredLinkMode,
   readCliLinkRequest,
   setCliDesiredCloudLink,
+  spendCliLinkRequest,
 } from "./CliState.ts";
 import * as CliTokenManager from "./CliTokenManager.ts";
 import {
@@ -958,7 +958,7 @@ const make = Effect.gen(function* () {
       yield* validateLinkedCloudUser(challengeUserId).pipe(
         Effect.tapError((error) =>
           error._tag === "CloudLinkAccountMismatchError"
-            ? consumeCliLinkRequest.pipe(withSecrets)
+            ? spendCliLinkRequest(mode).pipe(withSecrets)
             : Effect.void,
         ),
       );
@@ -968,9 +968,15 @@ const make = Effect.gen(function* () {
         challenge.challenge,
         managedTunnelsEnabled,
       );
-      // Consumed before the relay may create the link: a crash or failure after this point must
-      // not let a later start enroll again (the user may have removed it meanwhile).
-      yield* consumeCliLinkRequest.pipe(withSecrets);
+      // Spent before the relay may create the link, so no attempt can resend it. A request the CLI
+      // changed or withdrew meanwhile is left for the next start. Not atomic across processes: a CLI
+      // write between this read and the spend is overwritten; one after it cannot recall the POST.
+      if (
+        !(yield* readCliDesiredCloudLink.pipe(withSecrets)) ||
+        !(yield* spendCliLinkRequest(mode).pipe(withSecrets))
+      ) {
+        return null;
+      }
       const link = yield* relayClientRequest({
         url: `${relayUrl}/v1/client/environment-links`,
         token: token.accessToken,

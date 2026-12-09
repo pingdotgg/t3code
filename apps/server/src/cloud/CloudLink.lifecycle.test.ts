@@ -1336,6 +1336,105 @@ describe("releaseManagedTunnelOnShutdown", () => {
       );
     });
 
+    const encode = (value: string) => new TextEncoder().encode(value);
+    /** What the separate CLI process writes while the server waits on the challenge. */
+    const cliWrites = {
+      publishOnly: (values: Map<string, Uint8Array>) => {
+        values.set(CLOUD_CLI_DESIRED_LINK_SECRET, encode("publish_only"));
+        values.set(CLOUD_CLI_LINK_REQUEST_SECRET, encode("publish_only"));
+      },
+      unlink: (values: Map<string, Uint8Array>) => {
+        values.set(CLOUD_CLI_LINK_REQUEST_SECRET, encode("none"));
+        values.delete(CLOUD_CLI_DESIRED_LINK_SECRET);
+      },
+    };
+    const firstLinkRequest = [
+      [CLOUD_CLI_DESIRED_LINK_SECRET, "managed"],
+      [CLOUD_CLI_LINK_REQUEST_SECRET, "managed"],
+    ] as const;
+
+    it.effect.each([
+      {
+        name: "superseded by publish-only",
+        initial: firstLinkRequest,
+        account: "user_test_a",
+        cli: "publishOnly",
+        first: null,
+        pending: "publish_only",
+        next: "enrolls",
+      },
+      {
+        name: "withdrawn by unlink",
+        initial: firstLinkRequest,
+        account: "user_test_a",
+        cli: "unlink",
+        first: null,
+        pending: null,
+        next: "nothing",
+      },
+      {
+        name: "newer request during an account mismatch",
+        initial: [...releasedManagedLink, [CLOUD_CLI_LINK_REQUEST_SECRET, "managed"]],
+        account: "user_test_b",
+        cli: "publishOnly",
+        first: "mismatch",
+        pending: "publish_only",
+        next: null,
+      },
+    ] as const)(
+      "a request the CLI changes during the challenge is not sent stale: $name",
+      (row) => {
+        const { store, values } = makeMemorySecretStore(row.initial);
+        const requests: Array<HttpClientRequest.HttpClientRequest> = [];
+        const relay = { challenge: "" };
+        let cliWritePending = true;
+        const linkPosts = () =>
+          requests.filter((request) => request.url.endsWith("/v1/client/environment-links"));
+
+        return Effect.gen(function* () {
+          const link = yield* CloudLink.CloudLink;
+          relay.challenge = yield* signChallenge(row.account);
+          const first = yield* link.reconcileDesiredLinkIfStillDesired(origin).pipe(
+            Effect.catchTags({
+              CloudLinkAccountMismatchError: () => Effect.succeed("mismatch" as const),
+            }),
+          );
+          expect(first).toBe(row.first);
+          expect(linkPosts()).toEqual([]);
+          expect(yield* readCliLinkRequest).toBe(row.pending);
+          if (row.next === null) return;
+
+          const callsBefore = requests.length;
+          yield* link.reconcileDesiredLinkIfStillDesired(origin);
+          if (row.next === "nothing") {
+            expect(requests).toHaveLength(callsBefore);
+            expect(values.has(CLOUD_LINKED_USER_ID)).toBe(false);
+            return;
+          }
+          expect(linkPosts()).toHaveLength(1);
+          const linkBody = linkPosts()[0]?.body;
+          if (linkBody?._tag !== "Uint8Array") throw new Error("Expected a JSON link request");
+          expect(JSON.parse(new TextDecoder().decode(linkBody.body))).toMatchObject({
+            managedTunnelsEnabled: false,
+          });
+        }).pipe(
+          provideReleaseHarness({
+            store,
+            applyConfigCalls: [],
+            requests,
+            onRequest: (request) =>
+              Effect.sync(() => {
+                if (cliWritePending && request.url.endsWith("/environment-link-challenges")) {
+                  cliWritePending = false;
+                  cliWrites[row.cli](values);
+                }
+              }),
+            respond: enrollingRelay(relay, false),
+          }),
+        );
+      },
+    );
+
     it.effect("retries a request before its link POST, never after it", () => {
       const { store } = makeMemorySecretStore([
         [CLOUD_CLI_DESIRED_LINK_SECRET, "managed"],
