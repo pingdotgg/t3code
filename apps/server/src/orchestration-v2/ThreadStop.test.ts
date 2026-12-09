@@ -1827,13 +1827,19 @@ it.effect.each(["Stop", "Force stop"] as const)(
 
 it.effect.each([
   { followUp: "started its turn", startedBeforeRelease: true },
-  { followUp: "was promoted", startedBeforeRelease: false },
+  { followUp: "was promoted", startedBeforeRelease: false, promotedBeforeRelease: true },
   { followUp: "switched provider instance", startedBeforeRelease: true, switchesInstance: true },
   { followUp: "has fresh context", startedBeforeRelease: true, freshContext: true },
   { followUp: "is sent over MCP after Force stop", startedBeforeRelease: false, viaMcp: true },
 ])(
   "Force stop keeps only the session of a follow-up that $followUp",
-  ({ startedBeforeRelease, switchesInstance = false, freshContext = false, viaMcp = false }) =>
+  ({
+    startedBeforeRelease,
+    promotedBeforeRelease = false,
+    switchesInstance = false,
+    freshContext = false,
+    viaMcp = false,
+  }) =>
     Effect.gen(function* () {
       const cwd = yield* checkpointWorkspace("thread-stop-force-stop-follow-up");
       const driver = adapter.driver;
@@ -1955,12 +1961,33 @@ it.effect.each([
         Effect.gen(function* () {
           const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
           const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          // Promotion is an asynchronous run-end reaction; wait for its persisted update.
+          const followUpPromoted = orchestrator.streamDomainEventsFrom(0).pipe(
+            Stream.filter(
+              (event) =>
+                event.type === "run.updated" &&
+                event.payload.userMessageId === MessageId.make("message:force-stop-follow-up") &&
+                event.payload.status === "starting",
+            ),
+            Stream.take(1),
+            Stream.runDrain,
+            Effect.orDie,
+            Effect.andThen(
+              Effect.sync(() =>
+                assert.lengthOf(started, 1, "the promoted follow-up started its turn early"),
+              ),
+            ),
+          );
           return ProviderSessionManager.ProviderSessionManagerV2.of({
             ...sessions,
             releaseUnlessBusy: (input) =>
-              (startedBeforeRelease ? worker.drain().pipe(Effect.orDie) : Effect.void).pipe(
-                Effect.andThen(sessions.releaseUnlessBusy(input)),
-              ),
+              (startedBeforeRelease
+                ? worker.drain().pipe(Effect.orDie)
+                : promotedBeforeRelease
+                  ? followUpPromoted
+                  : Effect.void
+              ).pipe(Effect.andThen(sessions.releaseUnlessBusy(input))),
           });
         }),
       );
