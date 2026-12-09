@@ -3,6 +3,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 
 import * as Workflows from "../../../workflows/Workflows.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { WORKFLOW_READ_ACTIONS, WorkflowToolkit } from "./tools.ts";
 
@@ -37,14 +38,19 @@ export const layer = McpToolAccess.toLayer(WorkflowToolkit, {
           };
         }
         if (input.action === "list") {
-          return {
-            runs: yield* workflows
-              .list({
-                ...(input.status === undefined ? {} : { status: input.status }),
-                ...(input.tag === undefined ? {} : { tag: input.tag }),
-              })
-              .pipe(Effect.mapError(refused)),
-          };
+          const paged = input.limit !== undefined || input.before !== undefined;
+          const limit = input.limit ?? 500;
+          const runs = yield* workflows
+            .list({
+              ...(input.status === undefined ? {} : { status: input.status }),
+              ...(input.tag === undefined ? {} : { tag: input.tag }),
+              ...(input.subject === undefined ? {} : { subject: input.subject }),
+              // One more than asked, to tell whether more follow.
+              ...(paged ? { limit: limit + 1 } : {}),
+              ...(input.before === undefined ? {} : { before: input.before }),
+            })
+            .pipe(Effect.mapError(refused));
+          return paged ? { runs: runs.slice(0, limit), more: runs.length > limit } : { runs };
         }
         const runId = yield* required(input.runId, "runId");
         return yield* workflows.get(runId).pipe(Effect.mapError(refused));
@@ -87,10 +93,29 @@ export const layer = McpToolAccess.toLayer(WorkflowToolkit, {
           }
           const random = yield* SecureRandom.SecureRandom;
           const id = input.signalId ?? (yield* random.uuidV4());
+          // The server refuses a thread's call to this tool, so the caller is a client. An agent
+          // answers through the CLI, a client it names after its thread.
+          const answeredBy = (yield* McpInvocationContext.McpInvocationContext).client?.label;
           const delivery = yield* workflows
-            .signal(address, value, { id })
+            .signal(address, value, { id, ...(answeredBy === undefined ? {} : { answeredBy }) })
             .pipe(Effect.mapError(refused));
-          return { delivery };
+          // Older CLIs read only `delivered` and `buffered`.
+          return delivery === "already_delivered"
+            ? { delivery: "delivered", alreadyDelivered: true }
+            : { delivery };
+        }
+        if (input.action === "withdraw") {
+          const runId = yield* required(input.runId, "runId");
+          const wait = yield* required(input.wait, "wait");
+          const scope = yield* McpInvocationContext.McpInvocationContext;
+          const by =
+            scope.thread !== undefined
+              ? `thread ${scope.thread.threadId}`
+              : (scope.client?.label ?? "a person");
+          const withdrawal = yield* workflows
+            .withdraw(runId, wait, { by, reason: input.reason })
+            .pipe(Effect.mapError(refused));
+          return { withdrawal, ...(yield* workflows.get(runId).pipe(Effect.mapError(refused))) };
         }
         if (input.action === "store_set" || input.action === "store_delete") {
           const key = yield* required(input.key, "key");

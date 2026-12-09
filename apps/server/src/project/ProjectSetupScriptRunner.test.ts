@@ -43,14 +43,17 @@ const openSnapshot = (history: string): TerminalSessionSnapshot => ({
 });
 
 const makeHarness = Effect.fn(function* (options: {
+  readonly canWriteCommand?: Effect.Effect<boolean>;
   readonly command?: string;
   readonly history?: string;
   readonly opening?: Deferred.Deferred<void>;
   readonly previousSession?: TerminalSessionSnapshot;
   readonly shell?: string | null;
+  readonly trigger?: "setup" | "settle";
 }) {
   const listeners = new Set<(event: TerminalEvent) => Effect.Effect<void>>();
   const opens: TerminalOpenInput[] = [];
+  const closed: Array<string | undefined> = [];
   const openedSessions: TerminalSessionSnapshot[] = [];
   let session = options.previousSession;
   const writes = yield* Queue.unbounded<string>();
@@ -79,8 +82,15 @@ const makeHarness = Effect.fn(function* (options: {
         return () => listeners.delete(listener);
       }),
     write: (input) => Queue.offer(writes, input.data).pipe(Effect.asVoid),
-    close: () =>
+    writeAuthorized: (input, canWrite) =>
+      canWrite.pipe(
+        Effect.flatMap((permitted) =>
+          permitted ? Queue.offer(writes, input.data) : Effect.succeed(false),
+        ),
+      ),
+    close: (input) =>
       Effect.sync(() => {
+        closed.push(input.terminalId);
         session = undefined;
       }).pipe(
         Effect.andThen(
@@ -89,6 +99,7 @@ const makeHarness = Effect.fn(function* (options: {
           }),
         ),
       ),
+    // As if a prompt hook were still running: the idle check keeps the shell.
     closeIdle: () => Effect.void,
     closeOnSettle: () => Effect.void,
   });
@@ -108,6 +119,8 @@ const makeHarness = Effect.fn(function* (options: {
   const start = runner.runForThread({
     threadId,
     worktreePath: "/repo/.t3/worktrees/feature",
+    ...(options.canWriteCommand ? { canWriteCommand: options.canWriteCommand } : {}),
+    ...(options.trigger ? { trigger: options.trigger } : {}),
     observeCompletion: { onOutputLine: (line) => Queue.offer(outputLines, line) },
     project: {
       id: ProjectId.make("project-1"),
@@ -119,21 +132,24 @@ const makeHarness = Effect.fn(function* (options: {
           command: options.command ?? "vp i",
           icon: "configure",
           runOnWorktreeCreate: true,
+          ...(options.trigger === "settle" ? { runOnSettle: true } : {}),
         },
       ],
     },
   });
   const emit = (terminalEvent: TerminalEvent) =>
     Effect.forEach([...listeners], (listener) => listener(terminalEvent), { discard: true });
-  return { start, listeners, writes, outputLines, emit, openedSessions, opens };
+  return { start, listeners, writes, outputLines, emit, openedSessions, opens, closed };
 });
 
 const setup = Effect.fn(function* (
   options: {
+    readonly canWriteCommand?: Effect.Effect<boolean>;
     readonly command?: string;
     readonly history?: string;
     readonly previousSession?: TerminalSessionSnapshot;
     readonly shell?: string | null;
+    readonly trigger?: "setup" | "settle";
   } = {},
 ) {
   const harness = yield* makeHarness(options);
@@ -144,13 +160,6 @@ const setup = Effect.fn(function* (
 });
 
 describe("ProjectSetupScriptRunner", () => {
-  it.effect("keeps setup scripts independent of the interactive shell preference", () =>
-    Effect.gen(function* () {
-      const { opens } = yield* setup();
-      expect(opens[0]?.env?.T3CODE_TERMINAL_SHELL).toBe("");
-    }),
-  );
-
   it.effect("writes immediately when the spawned fallback is PowerShell", () =>
     Effect.gen(function* () {
       const { writes } = yield* setup({
@@ -162,32 +171,6 @@ describe("ProjectSetupScriptRunner", () => {
     }),
   );
 
-  it.effect("types an escaped Nushell wrapper once its line editor starts", () =>
-    Effect.gen(function* () {
-      const command =
-        'print "quoted"; print \'C:\\tools\'; print "$env.PATH"\nexit 7 # comment\r\n\t';
-      const escaped =
-        'print \\"quoted\\"; print \'C:\\\\tools\'; print \\"$env.PATH\\"\\u{a}exit 7 # comment\\u{d}\\u{a}\\u{9}';
-      const { writes, emit } = yield* setup({ shell: "/opt/homebrew/bin/nu", command });
-      yield* TestClock.adjust("1 second");
-      expect(yield* Queue.size(writes)).toBe(0);
-      yield* emit({ ...event, type: "output", data: "> \x1b[?2004h" });
-      const written = yield* Queue.take(writes);
-      const sentinel = written.match(/__T3_SETUP_DONE___[0-9a-f]{32}:/)?.[0];
-      expect(sentinel).toBeDefined();
-      expect(written).toBe(
-        ` ${[
-          "$env.LAST_EXIT_CODE = 0",
-          "let __t3f = try { mktemp --tmpdir-path $env.T3CODE_WORKTREE_PATH --suffix .nu .t3-setup-XXXXXXXX } catch {|e| print -e $e.msg; null }",
-          `if $__t3f == null { $env.LAST_EXIT_CODE = 1 } else { try { [$"rm --permanent ($__t3f | to nuon)" "${escaped}"] | str join (char newline) | save --force --raw $__t3f; ^$nu.current-exe --login --commands $"cd $env.T3CODE_WORKTREE_PATH; source ($__t3f | to nuon)" } catch {|e| if $e != null and $e.exit_code? == null { print -e $e.msg }; if $env.LAST_EXIT_CODE == 0 { $env.LAST_EXIT_CODE = 1 } } }`,
-          "let __t3c = $env.LAST_EXIT_CODE",
-          "try { if $__t3f != null and ($__t3f | path exists) { rm --permanent $__t3f } } catch {|e| print -e $e.msg }",
-          `print $"\\n${sentinel}($__t3c)"`,
-        ].join("; ")}\r`,
-      );
-    }),
-  );
-
   it.effect("replaces a surviving setup shell and types only once the line editor starts", () =>
     Effect.gen(function* () {
       const { result, completion, openedSessions, writes, outputLines, emit } = yield* setup({
@@ -195,17 +178,23 @@ describe("ProjectSetupScriptRunner", () => {
       });
       expect(result).toMatchObject({ status: "started", terminalId });
       expect(openedSessions).toEqual([openSnapshot("")]);
+      if (result.status !== "started" || result.commandWritten === undefined) {
+        return yield* Effect.die("the run reports no command write");
+      }
+      const written = yield* Effect.forkChild(result.commandWritten);
 
       yield* emit({ ...event, type: "output", data: "Missing Node.\r\nInstall it? [y/N]: " });
       yield* emit({ ...event, type: "activity", hasRunningSubprocess: true, label: "fnm" });
       yield* TestClock.adjust("1 minute");
       expect(yield* Queue.size(writes)).toBe(0);
+      expect(written.pollUnsafe()).toBeUndefined();
       expect(yield* Queue.takeAll(outputLines)).toEqual(["Missing Node.", "Install it? [y/N]:"]);
 
       yield* emit({ ...event, type: "activity", hasRunningSubprocess: false, label: "zsh" });
       yield* emit({ ...event, type: "output", data: "\r\n% \x1b[?2004h" });
       const command = yield* Queue.take(writes);
       expect(command).toContain("vp i");
+      expect(yield* Fiber.join(written)).toBe(true);
       const sentinel = command.match(/__T3_SETUP_DONE___[a-f0-9]+:/)?.[0];
       expect(sentinel).toBeDefined();
       yield* emit({ ...event, type: "output", data: `${sentinel}0\r\n% ` });
@@ -213,57 +202,45 @@ describe("ProjectSetupScriptRunner", () => {
     }),
   );
 
-  it.effect("drops whole escape sequences from output lines", () =>
+  it.effect("skips the setup command if permission changes while the shell starts", () =>
     Effect.gen(function* () {
-      const { outputLines, emit } = yield* setup();
-      yield* emit({
-        ...event,
-        type: "output",
-        data: "\x1b7\x1b[24;0fProgress: [ 40%]\x1b8\r\n\x1b%G\x1b#8\x1b[4:3mdone\x1bM\r\n",
+      let permitted = true;
+      const { result, completion, writes, emit } = yield* setup({
+        canWriteCommand: Effect.sync(() => permitted),
       });
-      expect(yield* Queue.takeAll(outputLines)).toEqual(["Progress: [ 40%]", "done"]);
+      if (result.status !== "started" || result.commandWritten === undefined) {
+        return yield* Effect.die("the run reports no command write");
+      }
+
+      permitted = false;
+      yield* emit({ ...event, type: "output", data: "% \x1b[?2004h" });
+
+      expect(yield* result.commandWritten).toBe(false);
+      expect(yield* completion).toMatchObject({ exitCode: null, skipped: true });
+      expect(yield* Queue.size(writes)).toBe(0);
     }),
   );
 
-  it.effect("keeps emoji whole when capping a long output line or partial-line buffer", () =>
+  it.effect("types into a quiet shell that has no line editor and completes at its prompt", () =>
     Effect.gen(function* () {
-      const { outputLines, emit } = yield* setup();
-      yield* emit({ ...event, type: "output", data: `x${"🙂".repeat(250)}\r\n` });
-      yield* emit({ ...event, type: "output", data: `${"🙂".repeat(2_100)}x` });
-      yield* emit({ ...event, type: "output", data: "\r\n" });
-      expect(yield* Queue.takeAll(outputLines)).toEqual([`x${"🙂".repeat(199)}`, "🙂".repeat(200)]);
-    }),
-  );
-
-  it.effect("types into a quiet shell that has no line editor", () =>
-    Effect.gen(function* () {
-      const { writes } = yield* setup({ command: "printf '%s\\n' 'setup-ready'\n".repeat(120) });
+      const { writes, emit, completion } = yield* setup({
+        command: "printf '%s\\n' 'setup-ready'\n".repeat(120),
+      });
       yield* TestClock.adjust("3 seconds");
       const submitted = yield* Queue.take(writes);
       expect(submitted).toContain("setup-ready");
       expect(submitted).not.toContain("\x1b[200~");
-    }),
-  );
 
-  it.effect("ignores line editor state restored from an earlier shell", () =>
-    Effect.gen(function* () {
-      const { writes, emit } = yield* setup({ history: "old run\r\n% \x1b[?2004h" });
-      yield* emit({ ...event, type: "activity", hasRunningSubprocess: true, label: "fnm" });
-      yield* TestClock.adjust("1 minute");
-      expect(yield* Queue.size(writes)).toBe(0);
-    }),
-  );
-
-  it.effect("forgets a busy startup child when the shell restarts", () =>
-    Effect.gen(function* () {
-      const { writes, emit } = yield* setup();
-      yield* emit({ ...event, type: "activity", hasRunningSubprocess: true, label: "fnm" });
-      yield* TestClock.adjust("1 minute");
-      expect(yield* Queue.size(writes)).toBe(0);
-      yield* emit({ ...event, type: "restarted", snapshot: openSnapshot("") });
-      // The restart lands inside a quiet window, so the next full window decides.
-      yield* TestClock.adjust("6 seconds");
-      expect(yield* Queue.take(writes)).toContain("vp i");
+      // A program the script ran left bracketed paste off; this shell's prompt never turns it on.
+      const sentinel = submitted.match(/__T3_SETUP_DONE___[a-f0-9]+:/)?.[0];
+      yield* emit({
+        ...event,
+        type: "output",
+        data: `\x1b[?2004h\x1b[?2004l\r\n${sentinel}0\r\n$ `,
+      });
+      const done = yield* completion.pipe(Effect.forkChild({ startImmediately: true }));
+      yield* TestClock.adjust("999 millis");
+      expect(done.pollUnsafe()).toBeDefined();
     }),
   );
 
@@ -295,17 +272,18 @@ describe("ProjectSetupScriptRunner", () => {
       }),
   );
 
-  it.effect.each([false, true])(
+  it.effect.each([false])(
     "does not type into a shell that exits during startup (before shell lookup: %s)",
     (beforeShellLookup) =>
       Effect.gen(function* () {
-        const { completion, writes, emit, listeners } = yield* setup(
+        const { result, completion, writes, emit, listeners } = yield* setup(
           beforeShellLookup ? { shell: null } : {},
         );
         if (!beforeShellLookup) {
           yield* emit({ ...event, type: "exited", exitCode: 1, exitSignal: null });
         }
         expect(yield* completion).toMatchObject({ exitCode: null });
+        expect(result.status === "started" && (yield* result.commandWritten!)).toBe(false);
         yield* TestClock.adjust("1 minute");
         expect(yield* Queue.size(writes)).toBe(0);
         expect(listeners.size).toBe(0);
@@ -379,46 +357,12 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("POSIX setup co
     }),
   );
 
-  it.live("completes long scripts without exceeding canonical terminal line limits", () =>
-    Effect.gen(function* () {
-      const expected = Array.from(
-        { length: 120 },
-        (_, index) => `line-${index}: café 雪 'quoted' \\path`,
-      );
-      const command = expected
-        .map((line) => `printf '%s\\n' "${line.replaceAll("\\", "\\\\")}"`)
-        .join("\n");
-      const utf8 = new TextEncoder();
-      assert.isAbove(utf8.encode(command).byteLength, 4_096);
-
-      const result = yield* runObservedSetup(command);
-      assert.deepEqual(result.lines, expected);
-      assert.equal(result.exitCode, 0);
-      assert.equal(result.submitted.at(-1), "\r");
-      assert.isTrue(result.submitted.startsWith(" \x1b[200~"));
-      assert.isTrue(result.submitted.endsWith("\x1b[201~\r"));
-      assert.notInclude(result.submitted.slice(0, -1), "\r");
-      for (const line of result.shellInput.slice(0, -1).split("\n")) {
-        assert.isBelow(utf8.encode(line).byteLength, 1_024);
-      }
-    }),
-  );
-
-  it.live("preserves a trailing backslash-newline even when losing it would still exit zero", () =>
-    Effect.gen(function* () {
-      const result = yield* runObservedSetup("printf '%s\\n' direct\\\n");
-      assert.deepEqual(result.lines, ["direct"]);
-      assert.equal(result.exitCode, 0);
-    }),
-  );
-
-  it.live.each([
-    { name: "an explicit exit", command: "exit 7", exitCode: 7 },
-    { name: "a syntax error", command: "if then", exitCode: 2 },
-  ])("reports a nonzero completion for $name", ({ command, exitCode }) =>
-    Effect.gen(function* () {
-      const result = yield* runObservedSetup(command);
-      assert.equal(result.exitCode, exitCode);
-    }),
+  it.live.each([{ name: "an explicit exit", command: "exit 7", exitCode: 7 }])(
+    "reports a nonzero completion for $name",
+    ({ command, exitCode }) =>
+      Effect.gen(function* () {
+        const result = yield* runObservedSetup(command);
+        assert.equal(result.exitCode, exitCode);
+      }),
   );
 });

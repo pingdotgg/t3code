@@ -1,4 +1,6 @@
+import { collectComposerContextReferences } from "./composerContextReferences.ts";
 import { composerFileLinkPath } from "./composerTrigger.ts";
+import { SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
 import { fileBasename } from "./path.ts";
 
 /** The formulas a Markdown parser finds in text, as source offsets. */
@@ -36,37 +38,98 @@ export const SKILL_MENTION_PATTERN = new RegExp(`${SKILL_MENTION_SOURCE}(?=\\s|$
 const MENTION_TOKEN_REGEX = /(^|\s)@(?:"((?:\\.|[^"\\])*)"|([^\s@"]+))(?=\s)/g;
 // Bound unmatched-bracket rescans to avoid quadratic work; only basenames survive, and common filesystems cap them at 255.
 const MAX_FILE_LINK_LABEL_LENGTH = 512;
-const FILE_LINK_TOKEN_REGEX = new RegExp(
-  `(^|\\s)\\[((?:\\\\.|[^\\]\\\\]){0,${MAX_FILE_LINK_LABEL_LENGTH}})\\]\\(([^)\\s]+)\\)(?=\\s)`,
-  "g",
+// Sentence punctuation typed after a chip, as in `[a.md](a.md). Thanks`, is not part of the link, nor are bold, italic or strikethrough markers (`**[a.md](a.md)**`) or wrapping parentheses (`([a.md](a.md))`).
+// Full-width punctuation bounds the link without a space, as CJK text writes `（[a.md](a.md)）。谢谢`.
+const FILE_LINK_TRAILING_CHARS = "*~.,!?;:)";
+const FILE_LINK_OPEN_REGEX = new RegExp(
+  `((?:^|\\s|${SCRIPT_PUNCTUATION.source})[(*~]*)\\[((?:\\\\.|&#9[13];|&(?!#9[13];)|[^[\\]\\\\&]){0,${MAX_FILE_LINK_LABEL_LENGTH}})\\]\\(`,
+  "gu",
 );
+const FILE_LINK_DESTINATION_REGEX = new RegExp(
+  `([^)\\s]+)\\)(?=[${FILE_LINK_TRAILING_CHARS}]*(?:\\s|${SCRIPT_PUNCTUATION.source}))`,
+  "uy",
+);
+const FILE_LINK_DESTINATION_RUN_REGEX = /[^)\s]*/y;
+const TRAILING_TOKEN_DELIMITER_REGEX = new RegExp(`^[${FILE_LINK_TRAILING_CHARS}]*$`);
 const URI_SCHEME_REGEX = /^[A-Za-z][A-Za-z0-9+.-]*:/;
 const WINDOWS_DRIVE_PATH_REGEX = /^[A-Za-z]:[\\/]/;
 const SCOPED_PACKAGE_REFERENCE_REGEX =
   /^[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._-]*(?:\/[^\s@"]+)*$/;
 const DECORATOR_CALL_REFERENCE_REGEX = /^[\p{ID_Start}_$][\p{ID_Continue}.$\u200c\u200d]*\(/u;
 
+function stripTrailingMentionPunctuation(path: string): string {
+  let end = path.length;
+  let extraCloseParens = 0;
+  for (const char of path) {
+    if (char === ")") extraCloseParens += 1;
+    else if (char === "(") extraCloseParens -= 1;
+  }
+  while (end > 0) {
+    const char = path[end - 1] ?? "";
+    if (char === ")" && extraCloseParens > 0) extraCloseParens -= 1;
+    else if (!/[.,!?;:]/.test(char)) break;
+    end -= 1;
+  }
+  return path.slice(0, end);
+}
+
+// Full-width punctuation starts a link without a space, so unclosed links in CJK text would rescan
+// to the same `)` or whitespace from every mark. A destination that failed there fails the same
+// way for each later link whose destination starts before it, so those are skipped.
+function* fileLinkMatches(text: string) {
+  const open = new RegExp(FILE_LINK_OPEN_REGEX);
+  let failedThrough = -1;
+  for (let match = open.exec(text); match; match = open.exec(text)) {
+    const destinationStart = match.index + match[0].length;
+    FILE_LINK_DESTINATION_REGEX.lastIndex = destinationStart;
+    const destination =
+      destinationStart > failedThrough ? FILE_LINK_DESTINATION_REGEX.exec(text) : null;
+    if (!destination) {
+      if (destinationStart > failedThrough) {
+        FILE_LINK_DESTINATION_RUN_REGEX.lastIndex = destinationStart;
+        FILE_LINK_DESTINATION_RUN_REGEX.exec(text);
+        failedThrough = FILE_LINK_DESTINATION_RUN_REGEX.lastIndex;
+      }
+      open.lastIndex = match.index + 1;
+      continue;
+    }
+    open.lastIndex = FILE_LINK_DESTINATION_REGEX.lastIndex;
+    yield {
+      index: match.index,
+      prefix: match[1] ?? "",
+      label: match[2] ?? "",
+      encodedPath: destination[1] ?? "",
+      end: open.lastIndex,
+    };
+  }
+}
+
 function collectMentionTokens(text: string): ComposerInlineToken[] {
   const matches: ComposerInlineToken[] = [];
 
-  for (const match of text.matchAll(FILE_LINK_TOKEN_REGEX)) {
-    const fullMatch = match[0];
-    const prefix = match[1] ?? "";
-    const label = (match[2] ?? "").replace(/\\(.)/g, "$1");
-    const encodedPath = match[3] ?? "";
+  for (const match of fileLinkMatches(text)) {
+    const { prefix } = match;
+    const label = match.label.replace(
+      /\\(.)|&#9(1|3);/g,
+      (_match, escaped?: string, code?: string) => escaped ?? (code === "1" ? "[" : "]"),
+    );
+    const { encodedPath } = match;
+    if (encodedPath.startsWith("//")) {
+      continue;
+    }
     let path = encodedPath;
     try {
       path = decodeURIComponent(encodedPath);
     } catch {}
+    const hasExternalScheme = URI_SCHEME_REGEX.test(path) && !WINDOWS_DRIVE_PATH_REGEX.test(path);
     path = composerFileLinkPath(encodedPath, path);
     const separatorIndex = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
     const basename = separatorIndex >= 0 ? path.slice(separatorIndex + 1) : path;
-    const hasExternalScheme = URI_SCHEME_REGEX.test(path) && !WINDOWS_DRIVE_PATH_REGEX.test(path);
     if (!path || hasExternalScheme || label !== basename) {
       continue;
     }
-    const start = (match.index ?? 0) + prefix.length;
-    const end = start + fullMatch.length - prefix.length;
+    const start = match.index + prefix.length;
+    const { end } = match;
     matches.push({
       type: "mention",
       value: path,
@@ -80,7 +143,11 @@ function collectMentionTokens(text: string): ComposerInlineToken[] {
     const fullMatch = match[0];
     const prefix = match[1] ?? "";
     const quotedPath = match[2];
-    const path = quotedPath !== undefined ? quotedPath.replace(/\\(.)/g, "$1") : (match[3] ?? "");
+    const rawPath = match[3] ?? "";
+    const path =
+      quotedPath !== undefined
+        ? quotedPath.replace(/\\(["\\])/g, "$1")
+        : stripTrailingMentionPunctuation(rawPath);
     if (
       !path ||
       (quotedPath === undefined &&
@@ -89,7 +156,8 @@ function collectMentionTokens(text: string): ComposerInlineToken[] {
       continue;
     }
     const start = (match.index ?? 0) + prefix.length;
-    const end = start + fullMatch.length - prefix.length;
+    const trimmed = quotedPath === undefined ? rawPath.length - path.length : 0;
+    const end = start + fullMatch.length - prefix.length - trimmed;
     matches.push({
       type: "mention",
       value: path,
@@ -103,22 +171,23 @@ function collectMentionTokens(text: string): ComposerInlineToken[] {
 }
 
 /**
- * Formulas in composer text, ignoring `$` and `\[` inside file links such as `posts.$postId.tsx`.
- * Links are masked with letters, not spaces, so a leading link cannot become an indented code
- * block. Bare `@path` mentions stay unmasked so `@README.md$` can still close a formula.
+ * Formulas in composer text, ignoring `$` and `\[` inside file links such as `posts.$postId.tsx`
+ * and `t3-context://` references. Links are masked with letters, not spaces, so a leading link
+ * cannot become an indented code block. Bare `@path` mentions stay unmasked so `@README.md$` can
+ * still close a formula.
  */
 export function composerMathRanges(
   text: string,
   findMath: FindMathRanges,
   mentions: ReadonlyArray<ComposerInlineToken> = collectMentionTokens(text),
 ) {
+  const links = [
+    ...mentions.filter((mention) => mention.type === "mention" && mention.source.startsWith("[")),
+    ...collectComposerContextReferences(text),
+  ];
   let masked = text;
-  for (const mention of mentions) {
-    if (mention.type !== "mention" || !mention.source.startsWith("[")) continue;
-    masked =
-      masked.slice(0, mention.start) +
-      "x".repeat(mention.end - mention.start) +
-      masked.slice(mention.end);
+  for (const { start, end } of links) {
+    masked = masked.slice(0, start) + "x".repeat(end - start) + masked.slice(end);
   }
   return findMath(masked).map(({ start, end }) => ({
     start,
@@ -171,11 +240,34 @@ export function collectComposerInlineTokens(
     matches.length > 0 && options.findMath
       ? composerMathRanges(text, options.findMath, matches)
       : [];
-  return matches
+  const sorted = matches
     .filter(
       (match) => !math.some((formula) => match.start < formula.end && match.end > formula.start),
     )
-    .sort((left, right) => left.start - right.start);
+    .sort((left, right) => left.start - right.start || right.end - left.end);
+  const resolved: ComposerInlineToken[] = [];
+  let cursor = 0;
+  for (const token of sorted) {
+    if (token.start < cursor) {
+      continue;
+    }
+    resolved.push(token);
+    cursor = token.end;
+  }
+  return resolved;
+}
+
+/**
+ * Sending trims the space that confirms a trailing chip, so a sent prompt reopened for editing
+ * gets it back. `collect` is the composer's own token reader, which waits for that space.
+ */
+export function restoreTrailingTokenSpace(
+  text: string,
+  collect: (text: string) => ReadonlyArray<{ readonly end: number }>,
+): string {
+  const endsInToken = (value: string) =>
+    collect(value).some((token) => TRAILING_TOKEN_DELIMITER_REGEX.test(text.slice(token.end)));
+  return !endsInToken(text) && endsInToken(`${text} `) ? `${text} ` : text;
 }
 
 /** Shows each `@`-file link by its file name, as its composer chip does, for one-line previews. */

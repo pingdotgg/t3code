@@ -35,9 +35,11 @@ const resolveEnvironmentPortTarget = (
   const protocol = target.protocol ?? "http";
   const path = target.path?.startsWith("/") ? target.path : `/${target.path ?? ""}`;
   const normalizedEnvironmentHost = environmentUrl.hostname.replace(/^\[|\]$/g, "");
-  // localhost lets Chromium reach loopback servers bound to either IPv4 or IPv6.
+  // Keep explicit loopback hosts on web; fall back to localhost so Chromium reaches IPv4 or IPv6.
   const resolvedHost = isLocalLoopbackHost(normalizedEnvironmentHost)
-    ? "localhost"
+    ? !isElectron && sourceUrl && isLocalLoopbackHost(sourceUrl.hostname)
+      ? sourceUrl.hostname
+      : "localhost"
     : normalizedEnvironmentHost.includes(":")
       ? `[${normalizedEnvironmentHost}]`
       : normalizedEnvironmentHost;
@@ -67,29 +69,37 @@ const reachesEnvironmentLoopback = (target: ConnectionTarget): boolean =>
 export const tunnelsEnvironmentLoopback = (target: ConnectionTarget | undefined): boolean =>
   isElectron && !(target !== undefined && reachesEnvironmentLoopback(target));
 
+const resolveLoopbackUrlOrThrow = (
+  environmentId: EnvironmentId,
+  rawUrl: string,
+  tunnelled: boolean,
+): string => {
+  const normalizedUrl = normalizePreviewUrl(rawUrl);
+  const parsed = new URL(normalizedUrl);
+  if (tunnelled || !isLoopbackHost(parsed.hostname)) return normalizedUrl;
+  const target = readPreparedConnection(environmentId)?.target;
+  if (target && reachesEnvironmentLoopback(target)) return normalizedUrl;
+  return resolveEnvironmentPortTarget(
+    environmentId,
+    {
+      kind: "environment-port",
+      port: Number(parsed.port || (parsed.protocol === "https:" ? 443 : 80)),
+      protocol: parsed.protocol === "https:" ? "https" : "http",
+      path: `${parsed.pathname}${parsed.search}${parsed.hash}`,
+    },
+    readEnvironmentUrl(environmentId),
+    rawUrl,
+    parsed,
+  ).resolvedUrl;
+};
+
 const resolveLoopbackUrl = (
   environmentId: EnvironmentId,
   rawUrl: string,
   tunnelled: boolean,
 ): string => {
   try {
-    const normalizedUrl = normalizePreviewUrl(rawUrl);
-    const parsed = new URL(normalizedUrl);
-    if (tunnelled || !isLoopbackHost(parsed.hostname)) return normalizedUrl;
-    const target = readPreparedConnection(environmentId)?.target;
-    if (target && reachesEnvironmentLoopback(target)) return normalizedUrl;
-    return resolveEnvironmentPortTarget(
-      environmentId,
-      {
-        kind: "environment-port",
-        port: Number(parsed.port || (parsed.protocol === "https:" ? 443 : 80)),
-        protocol: parsed.protocol === "https:" ? "https" : "http",
-        path: `${parsed.pathname}${parsed.search}${parsed.hash}`,
-      },
-      readEnvironmentUrl(environmentId),
-      rawUrl,
-      parsed,
-    ).resolvedUrl;
+    return resolveLoopbackUrlOrThrow(environmentId, rawUrl, tunnelled);
   } catch {
     return rawUrl;
   }
@@ -102,3 +112,9 @@ export const resolveDiscoveredServerUrl = (environmentId: EnvironmentId, rawUrl:
 /** The URL for the system browser, which has no tunnel and needs an address it can reach itself. */
 export const resolveExternalServerUrl = (environmentId: EnvironmentId, rawUrl: string): string =>
   resolveLoopbackUrl(environmentId, rawUrl, false);
+
+/** Like `resolveExternalServerUrl`, but throws when this machine has no route to the environment's loopback. */
+export const resolveReachableExternalServerUrl = (
+  environmentId: EnvironmentId,
+  rawUrl: string,
+): string => resolveLoopbackUrlOrThrow(environmentId, rawUrl, false);

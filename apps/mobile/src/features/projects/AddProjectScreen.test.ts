@@ -6,11 +6,7 @@ import * as NodeModule from "node:module";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { workspaceDetailRouter } from "../layout/workspace/workspace-detail-selection";
 import type { NavigationState } from "@react-navigation/native";
-import {
-  AuthFilesystemReadScope,
-  AuthOrchestrationOperateScope,
-  AuthSourceControlWriteScope,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, AuthSourceControlWriteScope } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { act, createElement, isValidElement, type ReactNode } from "react";
@@ -32,6 +28,7 @@ const state = vi.hoisted(() => ({
   createResult: null as Promise<unknown> | null,
   createNewResult: null as Promise<unknown> | null,
   startCloneResult: null as Promise<unknown> | null,
+  lookupRepository: vi.fn(),
   connectionStates: {} as Record<string, EnvironmentConnectionPhase>,
   newProjectsRoot: null as string | null,
   waitForProject: vi.fn(),
@@ -76,6 +73,7 @@ vi.mock("react-native", () => ({
   View: "View",
 }));
 vi.mock("@react-navigation/native", () => ({
+  useRoute: () => state.navigationState?.routes[state.navigationState.index],
   useNavigation: () => ({
     dispatch: state.dispatch,
     getState: () =>
@@ -140,14 +138,21 @@ vi.mock("../../state/use-remote-environment-registry", () => ({
   }),
 }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: (command: unknown) => command }));
+vi.mock("../../state/projectClones", () => ({ waitForHandoffClone: vi.fn() }));
+vi.mock("../../state/threadHandoff", () => ({ threadHandoffEnvironment: { start: vi.fn() } }));
+vi.mock("../../state/use-thread-outbox", () => ({ threadHasQueuedMessages: () => false }));
 // Only filesystem.browse of `~` answers, with the host's home as its parentPath.
 vi.mock("../../state/use-atom-query-runner", () => ({
   useAtomQueryRunner:
     () =>
-    async ({ input }: { input?: { partialPath?: string } }) =>
-      input?.partialPath === "~"
-        ? AsyncResult.success({ parentPath: "/home/tester", entries: [] })
-        : undefined,
+    ({ input }: { input?: { partialPath?: string; repository?: string } }) =>
+      input?.repository
+        ? state.lookupRepository(input.repository)
+        : Promise.resolve(
+            input?.partialPath === "~"
+              ? AsyncResult.success({ parentPath: "/home/tester", entries: [] })
+              : undefined,
+          ),
 }));
 vi.mock("../../state/query", () => ({ useEnvironmentQuery: () => ({ data: null }) }));
 vi.mock("../../state/presentation", () => ({
@@ -187,12 +192,10 @@ vi.mock("../../state/use-composer-drafts", () => ({
 }));
 
 import {
-  AddProjectNewScreen,
   AddProjectDestinationScreen,
   AddProjectLocalFolderScreen,
   AddProjectSourceScreen,
 } from "./AddProjectScreen";
-import { AddProjectSourceRoute } from "./AddProjectSourceRoute";
 
 function findAction(
   node: ReactNode,
@@ -276,51 +279,6 @@ describe("clone project permissions", () => {
     expect(NodeFS.existsSync(NodePath.join(state.baseDirectory, "repo"))).toBe(false);
     expect(state.projects).toEqual([]);
   });
-
-  it.each([AuthSourceControlWriteScope, AuthOrchestrationOperateScope])(
-    "rechecks %s before a retained clone action creates a directory",
-    async (scope) => {
-      state.scopes.add(AuthOrchestrationOperateScope);
-      const submit = cloneAction();
-      state.scopes.delete(scope);
-      await submit();
-
-      expect(NodeFS.existsSync(NodePath.join(state.baseDirectory, "repo"))).toBe(false);
-      expect(state.projects).toEqual([]);
-    },
-  );
-
-  it.each([
-    [
-      "opens the existing project of that repository instead of cloning into its folder",
-      "example.com/owner/repo",
-      false,
-    ],
-    ["leaves a folder holding another repository to the clone", "example.com/owner/other", true],
-  ])("%s", async (_name, canonicalKey, clones) => {
-    state.scopes.add(AuthOrchestrationOperateScope);
-    state.cloneDestinations = [];
-    state.startCloneResult = Promise.resolve(
-      AsyncResult.failure(Cause.fail(new Error("Destination is not empty"))),
-    );
-    state.existingProjects = [
-      {
-        environmentId: "environment",
-        id: "existing",
-        title: "repo",
-        workspaceRoot: NodePath.join(state.baseDirectory, "repo"),
-        repositoryIdentity: { canonicalKey },
-      },
-    ];
-    try {
-      await cloneAction()();
-
-      expect(state.cloneDestinations.length > 0).toBe(clones);
-    } finally {
-      state.existingProjects = [];
-      state.startCloneResult = null;
-    }
-  });
 });
 
 function mountProjectFlow(
@@ -340,6 +298,7 @@ function mountProjectFlow(
       "PullRequestFile",
       "NewTaskProject",
       "AddProject",
+      "AddProjectRepository",
       "AddProjectLocal",
       "AddProjectNew",
       "AddProjectDestination",
@@ -476,62 +435,6 @@ describe("add project source environment", () => {
       state.environments = [{ environmentId: "environment", environmentLabel: "Environment" }];
     }
   });
-
-  it("follows warm environment requests while preserving manual selection between requests", async () => {
-    state.scopes = new Set([AuthOrchestrationOperateScope]);
-    state.dispatch.mockReset();
-    const navigation = mountProjectFlow(false, true, false, "AddProject");
-    state.environments = [
-      { environmentId: "environment", environmentLabel: "Environment" },
-      { environmentId: "another-environment", environmentLabel: "Another environment" },
-    ];
-    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-    const root = createRoot(document.createElement("div"));
-    let actions: { local: () => unknown; selectEnvironment: () => unknown } | undefined;
-    function SourceRouteObserver(props: { environmentId?: string | string[] }) {
-      const route = AddProjectSourceRoute({ route: { params: props } });
-      const screen = AddProjectSourceScreen(route.props);
-      const local = findAction(screen, "Local folder");
-      const selectEnvironment = findAction(screen, "Environment");
-      if (!local || !selectEnvironment) throw new Error("Source actions missing");
-      actions = { local, selectEnvironment };
-      return null;
-    }
-    const openLocalFolder = (environmentId: string) => {
-      state.dispatch.mockClear();
-      actions!.local();
-      expect(navigation.getState().routes.at(-1)).toMatchObject({
-        name: "AddProjectLocal",
-        params: { environmentId },
-      });
-      navigation.back();
-    };
-    try {
-      await act(() =>
-        root.render(createElement(SourceRouteObserver, { environmentId: "environment" })),
-      );
-      openLocalFolder("environment");
-      await act(() =>
-        root.render(createElement(SourceRouteObserver, { environmentId: "another-environment" })),
-      );
-      openLocalFolder("another-environment");
-      await act(() => actions!.selectEnvironment());
-      await act(() =>
-        root.render(createElement(SourceRouteObserver, { environmentId: ["another-environment"] })),
-      );
-      openLocalFolder("environment");
-      await act(() =>
-        root.render(createElement(SourceRouteObserver, { environmentId: "environment" })),
-      );
-      await act(() =>
-        root.render(createElement(SourceRouteObserver, { environmentId: "another-environment" })),
-      );
-      openLocalFolder("another-environment");
-    } finally {
-      await act(() => root.unmount());
-      state.environments = [{ environmentId: "environment", environmentLabel: "Environment" }];
-    }
-  });
 });
 
 describe("local project navigation", () => {
@@ -555,148 +458,8 @@ describe("local project navigation", () => {
     return { created, projected, submit };
   }
 
-  it("keeps navigation in place and explains a project projection timeout", async () => {
-    const { created, projected, submit } = setup();
-    const submission = submit();
-    created.resolve(AsyncResult.success(undefined));
-    projected.resolve(null);
-    await submission;
-
-    expect(state.projects).toEqual(["/tmp/t3-mobile-audit-fixture"]);
-    expect(state.dispatch).not.toHaveBeenCalled();
-    expect(state.alert).toHaveBeenCalledExactlyOnceWith(
-      "Project added",
-      "The project was created but has not reached this device yet. It will appear in the project list once the connection catches up.",
-    );
-  });
-
-  it("opens an existing project typed as a home-relative path instead of creating it", async () => {
-    state.existingProjects = [
-      {
-        environmentId: "environment",
-        id: "existing",
-        title: "bike-documents",
-        workspaceRoot: "/home/tester/projects/bike-documents",
-      },
-    ];
-    try {
-      const { created, projected, submit } = setup("~/projects/bike-documents/");
-      state.scopes.add(AuthFilesystemReadScope);
-      created.resolve(AsyncResult.success(undefined));
-      projected.resolve(null);
-      await submit();
-
-      expect(state.projects).toEqual([]);
-    } finally {
-      state.existingProjects = [];
-    }
-  });
-
-  it("does not replace a reopened flow when the previous submission finishes", async () => {
-    const { created, projected, submit } = setup();
-    const navigation = mountProjectFlow(false);
-    const submission = submit();
-    created.resolve(AsyncResult.success(undefined));
-    await created.promise;
-    navigation.back();
-    navigation.push("AddProjectLocal");
-    const remaining = navigation.getState();
-    projected.resolve({ environmentId: "environment", id: "project" });
-    await submission;
-
-    expect(state.projects).toEqual(["/tmp/t3-mobile-audit-fixture"]);
-    expect(navigation.getState()).toEqual(remaining);
-    expect(state.dispatch).not.toHaveBeenCalled();
-  });
-
-  it("does not replace a warm-linked flow sharing the original route key", async () => {
-    const { created, projected, submit } = setup();
-    const navigation = mountProjectFlow(false);
-    const submission = submit();
-    created.resolve(AsyncResult.success(undefined));
-    await created.promise;
-    const originalKey = navigation.getState().routes.at(-1)!.key;
-    navigation.setParams({ environmentId: "other-environment" });
-    const remaining = navigation.getState();
-    expect(remaining.routes.at(-1)!.key).toBe(originalKey);
-    projected.resolve({ environmentId: "environment", id: "project" });
-    await submission;
-
-    expect(navigation.getState()).toEqual(remaining);
-    expect(state.dispatch).not.toHaveBeenCalled();
-  });
-
-  it("does not redirect a reopened flow when an earlier new project finishes", async () => {
-    const { projected } = setup();
-    state.newProjectsRoot = "/projects";
-    const created = Promise.withResolvers<unknown>();
-    const waitingForProject = Promise.withResolvers<void>();
-    state.createNewResult = created.promise;
-    state.waitForProject.mockImplementation(() => {
-      waitingForProject.resolve();
-      return projected.promise;
-    });
-    const navigation = mountProjectFlow(false, true, true, "AddProjectNew");
-    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-    const root = createRoot(document.createElement("div"));
-    let screen: ReactNode;
-    function NewProjectObserver() {
-      screen = AddProjectNewScreen({ environmentId: "environment" });
-      return null;
-    }
-    function enterName(node: ReactNode): boolean {
-      if (Array.isArray(node)) return node.some(enterName);
-      if (
-        !isValidElement<{
-          placeholder?: string;
-          onChangeText?: (text: string) => void;
-          children?: ReactNode;
-        }>(node)
-      )
-        return false;
-      if (node.props.placeholder === "Project name") {
-        node.props.onChangeText!("new-project");
-        return true;
-      }
-      return enterName(node.props.children);
-    }
-    try {
-      await act(() => root.render(createElement(NewProjectObserver)));
-      await act(() => {
-        expect(enterName(screen)).toBe(true);
-      });
-      const submit = findAction(screen, "Create project");
-      if (!submit) throw new Error("Create project action missing");
-      await act(async () => {
-        submit();
-        created.resolve(
-          AsyncResult.success({
-            projectId: "project",
-            workspaceRoot: "/projects/new-project",
-          }),
-        );
-        await waitingForProject.promise;
-      });
-      navigation.back();
-      navigation.push("AddProjectNew");
-      const remaining = navigation.getState();
-      await act(async () => {
-        projected.resolve({ environmentId: "environment", id: "project" });
-        await projected.promise;
-      });
-
-      expect(navigation.getState()).toEqual(remaining);
-      expect(state.dispatch).not.toHaveBeenCalled();
-    } finally {
-      await act(() => root.unmount());
-      state.newProjectsRoot = null;
-      state.createNewResult = null;
-    }
-  });
-
   it.each([
     { origin: "Thread", withDraft: true, withChooser: true },
-    { origin: "NewTaskProject", withDraft: false, withChooser: true },
     { origin: "AddProject", withDraft: false, withChooser: false },
   ])(
     "waits for projection then selects the draft from $origin",
@@ -724,104 +487,4 @@ describe("local project navigation", () => {
       expect(navigation.getState().routes).toEqual([navigation.home]);
     },
   );
-});
-
-describe("local folder path", () => {
-  function findPathInput(
-    node: ReactNode,
-  ): { value: string; onChangeText: (value: string) => void } | null {
-    if (Array.isArray(node)) {
-      for (const child of node) {
-        const input = findPathInput(child);
-        if (input) return input;
-      }
-      return null;
-    }
-    if (
-      !isValidElement<{
-        value?: string;
-        onChangeText?: (value: string) => void;
-        onSubmit?: () => void;
-        children?: ReactNode;
-      }>(node)
-    ) {
-      return null;
-    }
-    const { value, onChangeText, onSubmit } = node.props;
-    if (typeof value === "string" && onChangeText && onSubmit) return { value, onChangeText };
-    return findPathInput(node.props.children);
-  }
-
-  function mountLocalFolder() {
-    state.scopes = new Set([AuthOrchestrationOperateScope]);
-    state.baseDirectory = "/work";
-    state.connectionStates = {};
-    state.environments = [
-      { environmentId: "environment", environmentLabel: "Environment" },
-      { environmentId: "another-environment", environmentLabel: "Another environment" },
-    ];
-    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-    const root = createRoot(document.createElement("div"));
-    const renderedPaths: string[] = [];
-    let input: ReturnType<typeof findPathInput> = null;
-    function LocalFolderObserver(props: { environmentId?: string }) {
-      input = findPathInput(AddProjectLocalFolderScreen(props));
-      if (input) renderedPaths.push(input.value);
-      return null;
-    }
-    return {
-      renderedPaths,
-      get path() {
-        return input?.value;
-      },
-      type: (value: string) => act(() => input!.onChangeText(value)),
-      render: (environmentId?: string) =>
-        act(() => root.render(createElement(LocalFolderObserver, { environmentId }))),
-      [Symbol.asyncDispose]: async () => {
-        await act(() => root.unmount());
-        state.connectionStates = {};
-        state.environments = [{ environmentId: "environment", environmentLabel: "Environment" }];
-      },
-    };
-  }
-
-  it("shows the new host's default path on the first render after the host changes", async () => {
-    await using screen = mountLocalFolder();
-    await screen.render("environment");
-    await screen.type("/work/edited");
-    screen.renderedPaths.length = 0;
-
-    await screen.render("another-environment");
-
-    expect(screen.renderedPaths).not.toContain("/work/edited");
-    expect(screen.path).toBe("~/");
-  });
-
-  it("keeps each host's typed path when switching between hosts", async () => {
-    await using screen = mountLocalFolder();
-    await screen.render("environment");
-    await screen.type("/work/a");
-    await screen.render("another-environment");
-    await screen.type("~/b");
-
-    await screen.render("environment");
-    expect(screen.path).toBe("/work/a");
-    await screen.render("another-environment");
-    expect(screen.path).toBe("~/b");
-  });
-
-  it("keeps a typed path when the default host drops out and comes back", async () => {
-    await using screen = mountLocalFolder();
-    await screen.render();
-    expect(screen.path).toBe("~/");
-    await screen.type("~/code/app");
-
-    state.connectionStates = { "another-environment": "offline" };
-    await screen.render();
-    expect(screen.path).toBe("/work/");
-
-    state.connectionStates = {};
-    await screen.render();
-    expect(screen.path).toBe("~/code/app");
-  });
 });

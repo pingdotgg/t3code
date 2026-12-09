@@ -1,12 +1,31 @@
 import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH, type AssistantCitation } from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
-import { use, useEffect, useRef, useState, type RefObject } from "react";
+import {
+  use,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type Ref,
+  type RefObject,
+} from "react";
+import { flushSync } from "react-dom";
 
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { TextFieldSpeechControls, useTextFieldSpeech } from "~/speech/useTextFieldSpeech";
 import { textDirection } from "~/textDirection";
 
 import { ComposerContextActionsContext } from "../composerContextActions";
 import { Button } from "../ui/button";
+import { assistantCitationCommentChanged } from "./assistantCitationCommentDismissal";
+
+/** Lets the popover settle the editor's draft when the popover itself is dismissed. */
+export type AssistantCitationCommentEditorHandle = {
+  /** False when nothing is being dictated; otherwise `settle` gets the comment once it is transcribed. */
+  finish: (settle: (comment: string) => void) => boolean;
+  /** True when the comment has unsaved changes, after asking whether to discard them. */
+  confirmDiscard: () => boolean;
+};
 
 export function AssistantCitationCommentEditor({
   citation,
@@ -16,6 +35,7 @@ export function AssistantCitationCommentEditor({
   onCancel,
   onDraftChange,
   onVoiceSetupOpenChange,
+  editorRef,
 }: {
   citation: AssistantCitation;
   inputRef?: RefObject<HTMLTextAreaElement | null>;
@@ -24,9 +44,13 @@ export function AssistantCitationCommentEditor({
   onCancel: () => void;
   onDraftChange?: (comment: string) => void;
   onVoiceSetupOpenChange?: (open: boolean) => void;
+  editorRef?: Ref<AssistantCitationCommentEditorHandle>;
 }) {
   const gt = useGT();
+  const locale = useFormattingLocale();
   const [comment, setComment] = useState(citation.comment ?? "");
+  const [confirmingDiscard, setConfirmingDiscard] = useState(false);
+  const keepEditingRef = useRef<HTMLButtonElement>(null);
   const localInputRef = useRef<HTMLTextAreaElement | null>(null);
   const textareaRef = inputRef ?? localInputRef;
   const { environmentId, projectId } = use(ComposerContextActionsContext);
@@ -55,6 +79,28 @@ export function AssistantCitationCommentEditor({
     onVoiceSetupOpenChange?.(setupOpen);
     return () => onVoiceSetupOpenChange?.(false);
   }, [onVoiceSetupOpenChange, setupOpen]);
+  const confirmDiscard = () => {
+    if (!assistantCitationCommentChanged(comment, citation.comment)) return false;
+    flushSync(() => setConfirmingDiscard(true));
+    keepEditingRef.current?.focus();
+    return true;
+  };
+  const cancel = () => {
+    if (!confirmDiscard()) onCancel();
+  };
+  // The textarea keeps its caret and selection while blurred, so focusing it resumes exactly there.
+  const keepEditing = () => {
+    flushSync(() => setConfirmingDiscard(false));
+    textareaRef.current?.focus();
+  };
+  useImperativeHandle(editorRef, () => ({
+    finish: (settle) => {
+      if (!speech.blocksSubmission || speech.preparing) return false;
+      speech.submitAfterDictation(settle);
+      return true;
+    },
+    confirmDiscard,
+  }));
   const commentTooLong = comment.length > ASSISTANT_CITATION_MAX_COMMENT_LENGTH;
   const submit = () => {
     speech.submitAfterDictation((text) => {
@@ -75,29 +121,38 @@ export function AssistantCitationCommentEditor({
         if (event.nativeEvent.isComposing || event.keyCode === 229) return;
         if (event.key === "Escape") {
           event.preventDefault();
-          if (speech.state.phase !== "idle") speech.cancel();
-          else onCancel();
+          if (confirmingDiscard) keepEditing();
+          else if (speech.state.phase !== "idle") speech.cancel();
+          else cancel();
         }
       }}
     >
       <textarea
         ref={textareaRef}
         readOnly={speech.freezesEditor}
-        aria-label={gt("Comment on selected text")}
-        aria-description={gt(
-          "Enter to save the citation comment; Command/Ctrl+Enter to save and send; Shift+Enter for a new line.",
-        )}
+        aria-label={gt`Comment on selected text`}
+        aria-description={gt`Enter to save the citation comment; Command/Ctrl+Enter to save and send; Shift+Enter for a new line.`}
         aria-invalid={commentTooLong || undefined}
-        placeholder={gt("Add an optional comment...")}
+        placeholder={gt`Add an optional comment...`}
         rows={2}
         dir={textDirection(comment)}
         className="field-sizing-content block max-h-40 min-h-16 w-full resize-none bg-transparent px-1 py-1.5 text-base outline-none placeholder:text-muted-foreground sm:text-sm"
         value={comment}
-        onChange={(event) => updateComment(event.currentTarget.value)}
+        // Only user input ends the question; dictation focuses the field programmatically when it lands.
+        onChange={(event) => {
+          setConfirmingDiscard(false);
+          updateComment(event.currentTarget.value);
+        }}
+        onPointerDown={() => flushSync(() => setConfirmingDiscard(false))}
+        // Late dictation refocuses the field; keep the question in control so Enter cannot save it.
+        onFocus={() => {
+          if (confirmingDiscard) keepEditingRef.current?.focus();
+        }}
         onKeyDown={(event) => {
           if (
             event.key === "Enter" &&
             !event.shiftKey &&
+            !event.altKey &&
             !event.nativeEvent.isComposing &&
             event.keyCode !== 229
           ) {
@@ -114,35 +169,51 @@ export function AssistantCitationCommentEditor({
         <p role="status" className="pt-1 text-xs text-destructive">
           <T>
             Comments can contain up to{" "}
-            <Var>{ASSISTANT_CITATION_MAX_COMMENT_LENGTH.toLocaleString()}</Var> characters.
+            <Var>{ASSISTANT_CITATION_MAX_COMMENT_LENGTH.toLocaleString(locale)}</Var> characters.
           </T>
         </p>
       ) : null}
       <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
+        {confirmingDiscard ? (
+          <p role="status" className="me-auto text-xs text-muted-foreground">
+            <T>Discard your comment?</T>
+          </p>
+        ) : null}
         <TextFieldSpeechControls speech={speech} />
         {/* Wrap as a pair so the recording pill never pushes Save alone onto a new row under Cancel. */}
-        <div className="flex gap-2">
-          <Button
-            variant="outline"
-            size="xs"
-            // Escape cancels; keep Tab from the comment on Save so Enter cannot discard a new citation.
-            tabIndex={-1}
-            onPointerDown={(event) => event.preventDefault()}
-            onClick={onCancel}
-          >
-            <T>Cancel</T>
-          </Button>
-          <Button
-            size="xs"
-            disabled={speech.preparing || (commentTooLong && !speech.blocksSubmission)}
-            onPointerDown={(event) => event.preventDefault()}
-            onClick={submit}
-          >
-            {commentTooLong
-              ? gt("Shorten comment")
-              : gt("Save", { $context: "verb, saves the comment" })}
-          </Button>
-        </div>
+        {confirmingDiscard ? (
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button variant="destructive-outline" size="xs" onClick={onCancel}>
+              <T>Discard</T>
+            </Button>
+            <Button ref={keepEditingRef} size="xs" onClick={keepEditing}>
+              <T>Keep editing</T>
+            </Button>
+          </div>
+        ) : (
+          <div className="flex gap-2">
+            <Button
+              variant="outline"
+              size="xs"
+              // Escape cancels; keep Tab from the comment on Save so Enter cannot discard a new citation.
+              tabIndex={-1}
+              onPointerDown={(event) => event.preventDefault()}
+              onClick={cancel}
+            >
+              <T>Cancel</T>
+            </Button>
+            <Button
+              size="xs"
+              disabled={speech.preparing || (commentTooLong && !speech.blocksSubmission)}
+              onPointerDown={(event) => event.preventDefault()}
+              onClick={submit}
+            >
+              {commentTooLong
+                ? gt`Shorten comment`
+                : gt({ context: "verb, saves the comment" })`Save`}
+            </Button>
+          </div>
+        )}
       </div>
     </div>
   );

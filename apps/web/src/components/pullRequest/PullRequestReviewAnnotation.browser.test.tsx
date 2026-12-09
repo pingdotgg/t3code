@@ -80,7 +80,7 @@ it("leaves IME keys in a review reply to the composition", async () => {
 
   await userEvent.keyboard("{Escape}");
   await expect.element(reply()).not.toBeInTheDocument();
-  expect(heard).toEqual([{ key: "Escape", consumed: true }]);
+  expect(heard).toEqual([]);
 
   await screen.getByRole("button", { name: "Reply", exact: true }).click();
   await reply().fill("Draft");

@@ -1,5 +1,5 @@
 import type { ProjectEntry } from "@t3tools/contracts";
-import { normalizeSearchQuery } from "@t3tools/shared/searchRanking";
+import { normalizeSearchQuery, PATH_QUERY_PREFIX_PATTERN } from "@t3tools/shared/searchRanking";
 
 export const PROJECT_FILE_PICKER_RESULT_LIMIT = 200;
 
@@ -10,16 +10,26 @@ export interface ProjectFilePickerMatch {
   readonly pathMatchIndices: ReadonlyArray<number>;
 }
 
+// Accents only: Indic and Thai vowel signs are letters and still have to match.
+const COMBINING_ACCENTS = /[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\ufe20-\ufe2f]/g;
+
+function foldCharacter(char: string) {
+  return char.normalize("NFD").replace(COMBINING_ACCENTS, "");
+}
+
 function fileName(path: string): string {
   return path.slice(path.lastIndexOf("/") + 1);
 }
 
 /** Return null for unmatched subsequences; server-matched entries still render without highlights. */
-function findMatchIndices(value: string, query: string): number[] | null {
-  if (!query) return [];
+function findMatchIndices(value: string, rawQueryChars: ReadonlyArray<string>): number[] | null {
+  // Accents and normalization form never block a highlight.
+  const queryChars = rawQueryChars.map(foldCharacter).filter((char) => char.length > 0);
+  if (queryChars.length === 0) return [];
 
+  // Whole-string lowercasing preserves context-sensitive rules like Greek final sigma (Σ → ς);
+  // lowercasing lengthens İ (to i̇) and shortens nothing, so only a length change needs mapping back.
   const normalizedValue = value.toLowerCase();
-  // Lowercasing lengthens İ (to i̇) and shortens nothing, so only a longer result needs mapping back.
   const sourceSpans: Array<readonly [number, number]> = [];
   if (normalizedValue.length !== value.length) {
     let sourceOffset = 0;
@@ -29,18 +39,44 @@ function findMatchIndices(value: string, query: string): number[] | null {
       sourceOffset = span[1];
     }
   }
+
   const indices: number[] = [];
   let queryIndex = 0;
+  let offset = 0;
+  let highlighting = false;
 
-  for (let valueIndex = 0; valueIndex < normalizedValue.length; valueIndex += 1) {
-    if (normalizedValue[valueIndex] !== query[queryIndex]) continue;
-    const [start, end] = sourceSpans[valueIndex] ?? [valueIndex, valueIndex + 1];
-    for (let i = Math.max(start, (indices.at(-1) ?? -1) + 1); i < end; i += 1) indices.push(i);
-    queryIndex += 1;
-    if (queryIndex === query.length) return indices;
+  for (const char of normalizedValue) {
+    const folded = foldCharacter(char);
+    const [start, end] = sourceSpans[offset] ?? [offset, offset + char.length];
+    offset += char.length;
+
+    // An accent has no match of its own; it joins the highlight of the letter before it.
+    if (folded.length > 0 && queryIndex === queryChars.length) break;
+    if (folded.length === 0 ? highlighting : folded === queryChars[queryIndex]) {
+      for (let i = Math.max(start, (indices.at(-1) ?? -1) + 1); i < end; i += 1) indices.push(i);
+      if (folded.length > 0) queryIndex += 1;
+      highlighting = true;
+    } else if (folded.length > 0) {
+      highlighting = false;
+    }
   }
 
-  return null;
+  return queryIndex === queryChars.length ? indices : null;
+}
+
+export function groupMatchRanges(
+  indices: ReadonlyArray<number>,
+): Array<readonly [start: number, end: number]> {
+  const ranges: Array<[number, number]> = [];
+  for (const index of indices) {
+    const previous = ranges.at(-1);
+    if (previous && previous[1] === index) {
+      previous[1] = index + 1;
+    } else {
+      ranges.push([index, index + 1]);
+    }
+  }
+  return ranges;
 }
 
 /** Preserve server ranking and query normalization while filtering files and computing highlights. */
@@ -51,17 +87,19 @@ export function getProjectFilePickerMatches(
 ): ProjectFilePickerMatch[] {
   if (limit <= 0) return [];
 
-  const query = normalizeSearchQuery(rawQuery, {
-    trimLeadingPattern: /^[@./]+/,
-  }).replaceAll(/\s/g, "");
+  const queryChars = Array.from(
+    normalizeSearchQuery(rawQuery, {
+      trimLeadingPattern: PATH_QUERY_PREFIX_PATTERN,
+    }).replaceAll(/\s/g, ""),
+  );
   const matches: ProjectFilePickerMatch[] = [];
 
   for (const entry of entries) {
     if (entry.kind !== "file") continue;
 
     const name = fileName(entry.path);
-    const nameMatchIndices = findMatchIndices(name, query);
-    const pathMatchIndices = findMatchIndices(entry.path, query);
+    const nameMatchIndices = findMatchIndices(name, queryChars);
+    const pathMatchIndices = findMatchIndices(entry.path, queryChars);
     matches.push({
       name,
       nameMatchIndices: nameMatchIndices ?? [],

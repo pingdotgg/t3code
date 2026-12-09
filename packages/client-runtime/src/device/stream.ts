@@ -12,7 +12,7 @@ import { createCanvasFrameSink, type DeviceFrameSink } from "./frame.ts";
 import { type DeviceHubAccess, withDeviceHubQuery } from "./hubAccess.ts";
 import type { DevicePlatform } from "@t3tools/contracts";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 export type DeviceStreamStatus = "connecting" | "streaming" | "error";
 
@@ -64,7 +64,7 @@ const iceServerSchema = Schema.Struct({
   credential: Schema.optionalKey(Schema.String),
 });
 const webRtcSettingsSchema = Schema.Struct({
-  transport: Schema.Literal("webrtc"),
+  transport: Schema.optionalKey(Schema.Unknown),
   iceServers: Schema.optionalKey(Schema.Array(iceServerSchema)),
   iceTransportPolicy: Schema.optionalKey(Schema.Literals(["all", "relay"])),
 });
@@ -79,8 +79,7 @@ type WebRtcSettings = typeof webRtcSettingsSchema.Type;
 const decodeLeaseEnd = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ reason: Schema.String })),
 );
-const leaseEnded = (reason: string, resolve: MFunctionType) =>
-  resolve(msg("Device lease ended: {reason}", { reason }));
+const leaseEnded = (reason: string, resolve: M) => resolve(msg`Device lease ended: ${{ reason }}`);
 const decodeTransportLocked = Schema.decodeUnknownOption(
   Schema.Struct({
     error: Schema.Literal("stream_transport_locked"),
@@ -139,6 +138,9 @@ const FIRST_FRAME_TIMEOUT_MS = 15_000;
 // recovers is left alone.
 const WEBRTC_STALL_TIMEOUT_MS = FIRST_FRAME_TIMEOUT_MS;
 const WEBRTC_STALL_CHECK_MS = 5_000;
+// An iOS viewer without WebCodecs tries WebRTC first and has MJPEG to fall
+// back on, so it waits less for a first frame than a viewer with no fallback.
+const IOS_WEBRTC_TRIAL_TIMEOUT_MS = 8_000;
 const TRANSPORT_PROBE_TIMEOUT_MS = 5_000;
 // Offers carry every candidate: serve-sim does not accept trickled ICE.
 const ICE_GATHERING_TIMEOUT_MS = 2_000;
@@ -413,7 +415,7 @@ export function createDeviceStreamClient(
   target: DeviceStreamTarget,
   output: HTMLCanvasElement | DeviceFrameSink,
   events: DeviceStreamEvents,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): DeviceStreamClient {
   const { access, platform, deviceId } = target;
   const sink = "present" in output ? output : createCanvasFrameSink(output);
@@ -444,6 +446,9 @@ export function createDeviceStreamClient(
   let firstFrame = false;
   let configuring = false;
   let mjpeg = false;
+  // Without WebCodecs an iOS feed tries WebRTC before MJPEG and drops to MJPEG once if a
+  // first-frame window passes without video. Cleared then, so MJPEG errors cannot bounce it.
+  let mjpegIfWebRtcStalls = false;
   let generation = 0;
   let decoderEpoch = 0;
   let frameTimer: ReturnType<typeof setTimeout> | null = null;
@@ -513,8 +518,11 @@ export function createDeviceStreamClient(
     firstFrame = false;
     if (frameTimer === null) {
       frameTimer = setTimeout(
-        () => fail(resolve(msg("No video received from the device. Reconnect to try again."))),
-        FIRST_FRAME_TIMEOUT_MS,
+        () =>
+          mjpegIfWebRtcStalls
+            ? webRtcToMjpeg()
+            : fail(resolve(msg("No video received from the device. Reconnect to try again."))),
+        mjpegIfWebRtcStalls ? IOS_WEBRTC_TRIAL_TIMEOUT_MS : FIRST_FRAME_TIMEOUT_MS,
       );
     }
     setStatus("connecting", detail);
@@ -650,7 +658,7 @@ export function createDeviceStreamClient(
     if (!isCurrent() || epoch !== decoderEpoch) return false;
     if (!support.supported) {
       if (platform === "android")
-        fail(resolve(msg("This browser cannot decode {codec}.", { codec: config.codec })));
+        fail(resolve(msg`This browser cannot decode ${{ codec: config.codec }}.`));
       return false;
     }
     try {
@@ -659,7 +667,7 @@ export function createDeviceStreamClient(
       return true;
     } catch (cause) {
       if (platform === "android")
-        fail(resolve(msg("Video decoder: {message}", { message: (cause as Error).message })));
+        fail(resolve(msg`Video decoder: ${{ message: (cause as Error).message }}`));
       return false;
     }
   };
@@ -813,18 +821,14 @@ export function createDeviceStreamClient(
                   setStatus(
                     "error",
                     resolve(
-                      msg("This browser cannot decode this device's {codec} stream.", {
-                        codec: avcCodecString(chunk.payload),
-                      }),
+                      msg`This browser cannot decode this device's ${{ codec: avcCodecString(chunk.payload) }} stream.`,
                     ),
                   );
                 else if (target.videoOnly)
                   setStatus(
                     "error",
                     resolve(
-                      msg("This browser cannot decode the Duo panel's {codec} stream.", {
-                        codec: avcCodecString(chunk.payload),
-                      }),
+                      msg`This browser cannot decode the Duo panel's ${{ codec: avcCodecString(chunk.payload) }} stream.`,
                     ),
                   );
                 else fallBackToMjpeg();
@@ -885,12 +889,7 @@ export function createDeviceStreamClient(
     }
   };
 
-  /**
-   * serve-sim can be locked to WebRTC (an Expo Simulator always is), and then
-   * refuses AVCC and MJPEG; serve-emu advertises WebRTC the same way. An
-   * unreadable answer keeps the default path.
-   */
-  const probeWebRtc = async (): Promise<WebRtcSettings | null> => {
+  const probeStreamSettings = async (): Promise<WebRtcSettings | null> => {
     const probe = new AbortController();
     const timeout = setTimeout(() => probe.abort(), TRANSPORT_PROBE_TIMEOUT_MS);
     try {
@@ -908,6 +907,16 @@ export function createDeviceStreamClient(
     } finally {
       clearTimeout(timeout);
     }
+  };
+
+  /**
+   * serve-sim can be locked to WebRTC (an Expo Simulator always is), and then
+   * refuses AVCC and MJPEG; serve-emu advertises WebRTC the same way. An
+   * unreadable answer keeps the default path.
+   */
+  const probeWebRtc = async () => {
+    const settings = await probeStreamSettings();
+    return settings?.transport === "webrtc" ? settings : null;
   };
 
   const webRtcUrl = (action: "offer" | "close") =>
@@ -1060,12 +1069,13 @@ export function createDeviceStreamClient(
       }
       if (response.status === 401 || response.status === 403) return handleUnauthorized();
       // 409: another viewer is still negotiating with this simulator.
-      if (!response.ok)
+      if (!response.ok) {
+        // Any other refusal means this serve-sim will not stream WebRTC.
+        if (mjpegIfWebRtcStalls && response.status !== 409) return webRtcToMjpeg();
         return retry(
-          resolve(
-            msg("Device stream offer failed ({status}). Retrying…", { status: response.status }),
-          ),
+          resolve(msg`Device stream offer failed (${{ status: response.status }}). Retrying…`),
         );
+      }
       const answer = decodeWebRtcAnswer(await response.json());
       if (!isCurrent()) return;
       if (Option.isNone(answer))
@@ -1074,6 +1084,41 @@ export function createDeviceStreamClient(
     } catch (cause) {
       retry((cause as Error).message);
     }
+  };
+
+  const webRtcToMjpeg = () => {
+    mjpegIfWebRtcStalls = false;
+    videoGeneration++;
+    closePeer();
+    clearTimeout(retryTimers.get("video"));
+    retryTimers.delete("video");
+    clearFrameTimer();
+    fallBackToMjpeg();
+  };
+
+  const startIosWithoutWebCodecs = async () => {
+    const session = generation;
+    const feedGeneration = videoGeneration;
+    if (typeof RTCPeerConnection === "undefined" || target.preferMjpeg || target.panelId)
+      return fallBackToMjpeg();
+    // serve-sim answers WebRTC offers whatever transport /api reports; a
+    // hub started without `--transport` reports "http" and may still carry
+    // ICE servers.
+    const settings = (await probeStreamSettings()) ?? {};
+    if (stopped || generation !== session || videoGeneration !== feedGeneration) return;
+    // A host that reports "webrtc" refuses MJPEG, so only the others get the fallback.
+    mjpegIfWebRtcStalls = settings.transport !== "webrtc";
+    // The probe used part of the first-frame window; the WebRTC attempt gets its own.
+    clearFrameTimer();
+    connecting();
+    // A restart can follow an MJPEG fallback that left the canvas hidden.
+    if (mjpeg) {
+      mjpeg = false;
+      releaseImage?.();
+      releaseImage = null;
+    }
+    events.onCanvasVideo?.();
+    void readWebRtc(settings);
   };
 
   /**
@@ -1123,6 +1168,7 @@ export function createDeviceStreamClient(
         {
           onStatus: (status, detail) => {
             if (status === "error") events.onDuoUnavailable?.(detail);
+            else if (status === "streaming") frameReceived();
           },
           onScreen: () => {},
           onInputConnected: () => {},
@@ -1207,7 +1253,7 @@ export function createDeviceStreamClient(
       if (event.code === 4001)
         return fail(
           leaseEnded(
-            event.reason || resolve(msg("ended", { $context: "device lease end reason" })),
+            event.reason || resolve(msg({ context: "device lease end reason" })`ended`),
             resolve,
           ),
         );
@@ -1335,7 +1381,7 @@ export function createDeviceStreamClient(
     } else if (platform === "ios") {
       if (!target.videoOnly) void connectIosInput();
       if (useWebCodecs) void readIosVideo();
-      else fallBackToMjpeg();
+      else void startIosWithoutWebCodecs();
     } else void startAndroid();
   };
 
@@ -1350,6 +1396,7 @@ export function createDeviceStreamClient(
     panelClients = [];
     panelSinks = null;
     mjpeg = false;
+    mjpegIfWebRtcStalls = false;
     clearFrameTimer();
     if (videoReadTimer !== null) clearTimeout(videoReadTimer);
     videoReadTimer = null;
@@ -1410,6 +1457,9 @@ export function createDeviceStreamClient(
       controller?.abort();
       controller = null;
       closePeer();
+      // The main feed it replaces must not time out, or fall back, under the new owner.
+      mjpegIfWebRtcStalls = false;
+      clearFrameTimer();
       closeDecoder();
       const retry = retryTimers.get("video");
       if (retry) clearTimeout(retry);
@@ -1417,7 +1467,9 @@ export function createDeviceStreamClient(
       for (const panel of panelClients) panel.stop();
       panelClients = [];
       if (!panels) {
+        connecting();
         if (useWebCodecs) void readIosVideo();
+        else void startIosWithoutWebCodecs();
         return;
       }
       startDuoVideo(panels);
