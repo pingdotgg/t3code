@@ -149,8 +149,8 @@ describe("question answer paths", () => {
   it.effect.each([
     [
       "text symbols",
-      String.raw`{\rtf1\ansi Pages 1\endash 5\emdash\lquote left\rquote\ldblquote right\rdblquote\bullet\b End\b0\unknown{\*\secret\bullet hidden}}`,
-      "Pages 1–5—‘left’“right”•End",
+      String.raw`{\rtf1\ansi Pages 1\endash 5\emdash\lquote left\rquote\ldblquote right\rdblquote\bullet\b End\b0 , two\zwbo words, kit 42-\zwnbo A\unknown{\*\secret\bullet hidden}}`,
+      "Pages 1–5—‘left’“right”•End, two\u200bwords, kit 42-\u2060A",
     ],
     ["line break paragraphs", "{\\rtf1\\ansi First\\\nSecond\\\r\nThird}", "First\nSecond\nThird"],
     [
