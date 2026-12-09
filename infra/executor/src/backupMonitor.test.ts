@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as HttpClient from "effect/http/HttpClient";
@@ -29,7 +30,9 @@ const bucketOf = (objects: ReadonlyArray<BackupObject>): BackupBucket<never> => 
   list: () => Effect.succeed({ objects }),
 });
 
-const fakeHttpClient = () => {
+const fakeHttpClient = (
+  respond: (attempt: number) => Response = () => new Response("", { status: 200 }),
+) => {
   const bodies: Array<unknown> = [];
   const layer = Layer.succeed(
     HttpClient.HttpClient,
@@ -40,7 +43,7 @@ const fakeHttpClient = () => {
             ? JSON.parse(new TextDecoder().decode(request.body.body))
             : undefined,
         );
-        return HttpClientResponse.fromWeb(request, new Response("", { status: 200 }));
+        return HttpClientResponse.fromWeb(request, respond(bodies.length));
       }),
     ),
   );
@@ -117,6 +120,61 @@ describe("checkBackups", () => {
       expect(missing.status).toBe("missing");
       expect(errored.status).toBe("error");
       expect(http.bodies).toHaveLength(2);
+    }),
+  );
+
+  it.effect("retries transient 503 and 429 webhook responses until success", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const statuses = [503, 429, 200];
+      const http = fakeHttpClient(
+        (attempt) => new Response("", { status: statuses[attempt - 1] ?? 200 }),
+      );
+
+      const fiber = yield* check(bucketOf([])).pipe(Effect.provide(http.layer), Effect.forkChild);
+      yield* TestClock.adjust("500 millis");
+      yield* TestClock.adjust("1 second");
+      const result = yield* Fiber.join(fiber);
+
+      expect(result.status).toBe("missing");
+      expect(http.bodies).toHaveLength(3);
+    }),
+  );
+
+  it.effect("does not retry non-retryable 400 webhook failures", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const http = fakeHttpClient(() => new Response("bad request", { status: 400 }));
+
+      const error = yield* check(bucketOf([])).pipe(Effect.provide(http.layer), Effect.flip);
+
+      expect(http.bodies).toHaveLength(1);
+      expect(error.reason._tag).toBe("StatusCodeError");
+      if (error.reason._tag === "StatusCodeError") {
+        expect(error.reason.response.status).toBe(400);
+      }
+    }),
+  );
+
+  it.effect("fails after exhausting retries on persistent 5xx webhook failures", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const http = fakeHttpClient(() => new Response("unavailable", { status: 503 }));
+
+      const fiber = yield* check(bucketOf([])).pipe(
+        Effect.provide(http.layer),
+        Effect.flip,
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("500 millis");
+      yield* TestClock.adjust("1 second");
+      const error = yield* Fiber.join(fiber);
+
+      expect(http.bodies).toHaveLength(3);
+      expect(error.reason._tag).toBe("StatusCodeError");
+      if (error.reason._tag === "StatusCodeError") {
+        expect(error.reason.response.status).toBe(503);
+      }
     }),
   );
 });

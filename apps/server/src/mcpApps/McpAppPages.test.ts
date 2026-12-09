@@ -32,8 +32,8 @@ const reason = <A, R>(effect: Effect.Effect<A, McpAppRequestError, R>) =>
   );
 
 describe("McpAppPages", () => {
-  it.effect("lists pages, sidebar pages and list_items rows", () => {
-    const fake = makeFakeExecutor({ apps: [inbox, items] });
+  it.effect("lists pages, sidebar pages and list_items rows from every tools/list page", () => {
+    const fake = makeFakeExecutor({ apps: [inbox, items], pageSize: 2 });
     const inboxUri = pageUri("mcp-apps-inbox", "ui://mcp-apps-inbox/inbox.html");
     const itemsUri = pageUri("items", "ui://items/list.html");
     return Effect.gen(function* () {
@@ -93,6 +93,10 @@ describe("McpAppPages", () => {
         ],
       });
       assert.deepStrictEqual(
+        fake.requests.filter((request) => request.method === "tools/list").map((r) => r.params),
+        [{}, { cursor: "2" }, { cursor: "4" }],
+      );
+      assert.deepStrictEqual(
         fake.requests.filter((request) => request.method === "tools/call").map((r) => r.params),
         [{ name: "mcp-apps-inbox.list_items", arguments: {} }],
       );
@@ -110,6 +114,23 @@ describe("McpAppPages", () => {
           ["mcp-apps-inbox.mark_read", { ui: { resourceUri: inboxUri, visibility: ["app"] } }],
         ],
       );
+    }).pipe(withToken, Effect.provide(pagesLayer(fake)));
+  });
+
+  it.effect("reads event-stream replies", () => {
+    const fake = makeFakeExecutor({ apps: [items], stream: true });
+    return Effect.gen(function* () {
+      const pages = yield* McpAppPages.McpAppPages;
+      const state = yield* pages.list;
+      assert.strictEqual(state._tag, "ready");
+      assert.deepStrictEqual(state._tag === "ready" ? state.apps.map((app) => app.id) : [], [
+        "items",
+      ]);
+      const opened = yield* pages.open({ pageTool: "items.show_items", arguments: {} });
+      assert.deepStrictEqual(plain(opened.toolCall.result), {
+        content: [{ type: "text", text: '{"items":[{"id":"1","text":"milk"}]}' }],
+        structuredContent: { items: [{ id: "1", text: "milk" }] },
+      });
     }).pipe(withToken, Effect.provide(pagesLayer(fake)));
   });
 
