@@ -446,7 +446,13 @@ describe("IssueService", () => {
       ).toEqual(["Acme/Web", "Acme/Web"]);
       expect(result.nextCursors).toEqual({ "github.com acme/web": "next" });
       expect(result.errors).toEqual([
-        { projectId: "api", projectTitle: "api", message: "The issue tracker request failed." },
+        {
+          projectId: "api",
+          projectTitle: "api",
+          message: "The issue tracker request failed.",
+          tracker: "github",
+          host: "github.com",
+        },
       ]);
       expect(result.viewers).toEqual({});
       expect(result.trackers).toEqual([
@@ -483,7 +489,13 @@ describe("IssueService", () => {
       expect(listed).toEqual(["Acme/Web"]);
       expect(failed.nextCursors).toEqual(result.nextCursors);
       expect(failed.errors).toEqual([
-        { projectId: "web", projectTitle: "web", message: "try again" },
+        {
+          projectId: "web",
+          projectTitle: "web",
+          message: "try again",
+          tracker: "github",
+          host: "github.com",
+        },
       ]);
       const next = yield* service.list({ state: "open", cursors: failed.nextCursors });
       expect(next.entries.map((entry) => [entry.projectId, entry.key])).toEqual([["web", "4"]]);

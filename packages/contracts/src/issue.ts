@@ -355,6 +355,9 @@ export const IssueListProjectError = Schema.Struct({
   projectId: ProjectId,
   projectTitle: TrimmedNonEmptyString,
   message: TrimmedNonEmptyString,
+  /** The tracker whose scope failed. Absent from servers that predate it. */
+  tracker: Schema.optional(IssueTrackerKind),
+  host: Schema.optional(TrimmedNonEmptyString),
 });
 export type IssueListProjectError = typeof IssueListProjectError.Type;
 

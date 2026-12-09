@@ -8,6 +8,7 @@ import { msg, useGT, useMessages } from "gt-react";
 import { useNavigate } from "@tanstack/react-router";
 
 import { issueTrackerPresentation } from "./issuePresentation";
+import type { IssueSource } from "./issueListPreferences";
 import { issueTrackerSettingsSearchId } from "../settings/IssueTrackerSettings";
 import { sourceControlHostSettingsSearchId } from "../settings/settingsSearch";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
@@ -67,8 +68,10 @@ function issueSourceSettingsSearchId(kind: string): string | null {
  */
 export function IssueSourceToggle(props: {
   presence: IssueSourcePresence;
+  /** False until the listings and tracker connections have answered, so absence is not read yet. */
+  readonly ready?: boolean;
   value: string | undefined;
-  onChange: (source: string | undefined) => void;
+  onChange: (source: IssueSource | undefined) => void;
 }) {
   const gt = useGT();
   const resolve = useMessages();
@@ -85,19 +88,21 @@ export function IssueSourceToggle(props: {
       props.onChange(undefined);
       return;
     }
-    // A kind the workspace has nothing of goes to its settings row instead of an empty list,
-    // when it has one; a git host without a settings panel stays an inert hint.
-    if (!props.presence.kinds.has(kind)) {
+    // A kind the workspace has nothing of goes to its settings row instead of an empty list, when
+    // it has one; a git host without a settings panel stays an inert hint.
+    if (props.ready !== false && !props.presence.kinds.has(kind)) {
       const target = issueSourceSettingsSearchId(kind);
       if (target !== null) {
         void navigate({ to: "/settings/source-control", hash: target });
         return;
       }
     }
-    props.onChange(kind);
+    props.onChange(kind as IssueSource);
   };
   // Base UI's group ignores an empty-string value, so `All` carries its own sentinel.
   const ALL = "all";
+  // Before the readings land, a kind shows live rather than absent.
+  const settled = props.ready !== false;
   return (
     <ToggleGroup
       aria-label={gt`Filter issues by source`}
@@ -108,17 +113,18 @@ export function IssueSourceToggle(props: {
       {options.map(({ kind, label }) => {
         const presentation = kind === undefined ? null : issueTrackerPresentation(kind);
         const gitHost = kind !== undefined && sourceControlClients.find(kind) !== undefined;
+        const absent = settled && kind !== undefined && !props.presence.kinds.has(kind);
         const hint =
           kind === undefined || presentation === null
             ? null
-            : gitHost && !props.presence.kinds.has(kind)
+            : gitHost && absent
               ? gt`No ${{ tracker: presentation.providerName }} repository in these projects.`
-              : !props.presence.connected.has(kind) && !props.presence.kinds.has(kind)
+              : !props.presence.connected.has(kind) && absent
                 ? gt`${{ tracker: presentation.providerName }} isn't connected. Add your API key in Settings.`
-                : props.presence.unbound.has(kind) && !props.presence.kinds.has(kind)
+                : props.presence.unbound.has(kind) && absent
                   ? gt`${{ tracker: presentation.providerName }} is connected, but no project is linked to it yet. Link one in Settings.`
                   : null;
-        const muted = kind !== undefined && !props.presence.kinds.has(kind);
+        const muted = kind !== undefined && absent;
         return (
           <SharedTooltipTrigger
             key={kind ?? ALL}

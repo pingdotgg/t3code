@@ -23049,10 +23049,12 @@
   "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"],
   "89ec5f5cd469299f": "Filter issues by source",
   "670a14351c8e387b": [["tracker"], " isn't connected. Add your API key in Settings."],
+  "89ec5f5cd469299f": "Filtrera ärenden efter källa",
+  "670a14351c8e387b": [["tracker"], " är inte ansluten. Lägg till din API-nyckel i Inställningar."],
   "e930507201e54c3f": [
     ["tracker"],
-    " is connected, but no project is linked to it yet. Link one in Settings."
+    " är ansluten, men inget projekt är kopplat till den än. Koppla ett projekt i Inställningar."
   ],
-  "d8886f4b17046528": ["Filter issues by ", ["tracker"]],
-  "17c1d0e00f4c5be4": ["No ", ["tracker"], " repository in these projects."]
+  "d8886f4b17046528": ["Filtrera ärenden efter ", ["tracker"]],
+  "17c1d0e00f4c5be4": ["Ingen ", ["tracker"], "-lagring i dessa projekt."]
 }

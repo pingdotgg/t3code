@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId, IssueTrackerKind, ProjectId } from "@t3tools/contracts";
 
 import { issueListTargets, issuesSearchFromUrl } from "./issuesSearch.logic";
+import { issueListPreferences } from "./issueListPreferences";
 import { issueSourcePresence } from "./IssueSourceToggle";
 
 describe("issueListTargets", () => {
@@ -35,11 +36,41 @@ describe("issueListTargets", () => {
 });
 
 describe("issuesSearchFromUrl", () => {
-  it("reads a well-formed tracker kind as the source and drops anything else", () => {
+  it("reads a listed tracker kind as the source and drops anything else", () => {
     expect(issuesSearchFromUrl({ source: "linear" }).source).toBe("linear");
     expect(issuesSearchFromUrl({ source: "GitHub" }).source).toBeUndefined();
     expect(issuesSearchFromUrl({ source: "not a kind!" }).source).toBeUndefined();
     expect(issuesSearchFromUrl({}).source).toBeUndefined();
+  });
+
+  it("rejects the All sentinel and kinds the source toggle does not list", () => {
+    expect(issuesSearchFromUrl({ source: "all" }).source).toBeUndefined();
+    expect(issuesSearchFromUrl({ source: "gitlab" }).source).toBeUndefined();
+    expect(issuesSearchFromUrl({ source: "jira" }).source).toBe("jira");
+  });
+});
+
+describe("issueListPreferences source validation", () => {
+  it("keeps only a kind the source toggle lists", () => {
+    expect(issueListPreferences({ who: "all", status: "open", source: "github" }).source).toBe(
+      "github",
+    );
+    expect(issueListPreferences({ who: "all", status: "open", source: "all" }).source).toBe(
+      undefined,
+    );
+    expect(issueListPreferences({ who: "all", status: "open", source: "gitlab" }).source).toBe(
+      undefined,
+    );
+    expect(issueListPreferences({ who: "all", status: "open" }).source).toBe(undefined);
+  });
+
+  it("reads stored preferences and drops a source the schema rejects", () => {
+    expect(issueListPreferences({ who: "all", status: "open", source: "linear" }).source).toBe(
+      "linear",
+    );
+    expect(
+      issueListPreferences({ who: "all", status: "open", source: "unsupported-kind" }).source,
+    ).toBe(undefined);
   });
 });
 

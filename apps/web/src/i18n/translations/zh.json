@@ -21639,5 +21639,10 @@
     " is connected, but no project is linked to it yet. Link one in Settings."
   ],
   "d8886f4b17046528": ["Filter issues by ", ["tracker"]],
-  "17c1d0e00f4c5be4": ["No ", ["tracker"], " repository in these projects."]
+  "17c1d0e00f4c5be4": ["No ", ["tracker"], " repository in these projects."],
+  "89ec5f5cd469299f": "按来源筛选 issue",
+  "670a14351c8e387b": [["tracker"], " 未连接。请在设置中添加你的 API 密钥。"],
+  "e930507201e54c3f": [["tracker"], " 已连接，但还没有关联的项目。请在设置中关联一个项目。"],
+  "d8886f4b17046528": ["按 ", ["tracker"], " 筛选 issue"],
+  "17c1d0e00f4c5be4": ["这些项目中没有 ", ["tracker"], " 仓库。"]
 }

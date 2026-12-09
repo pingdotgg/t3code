@@ -9,6 +9,7 @@ import {
 import type { IssueListTarget } from "@t3tools/client-runtime/state/issues";
 
 import { boundIssueFilterText } from "./issueListPreferences";
+import type { IssueSource } from "./issueListPreferences";
 import type { IssuesSearch } from "./IssuesPage";
 
 // The router reads a bare `key=42` as a number.
@@ -34,10 +35,11 @@ const projectPairs = (raw: unknown): IssuesSearch["hideProjects"] => {
   return pairs.length === 0 ? undefined : pairs.slice(0, ISSUE_LIST_MAX_EXCLUDED_PROJECTS);
 };
 
-// A tracker kind fits `IssueTrackerKind`'s own pattern, minus the brand the client never needs.
-const trackerKind = (raw: unknown): string | undefined => {
+// Only the kinds the source toggle lists; `all` is its own sentinel, not a source.
+const SOURCE_KINDS = new Set(["github", "linear", "jira"]);
+const issueSource = (raw: unknown): IssueSource | undefined => {
   const kind = bounded(raw);
-  return kind !== undefined && /^[a-z][a-z0-9-]*$/.test(kind) ? kind : undefined;
+  return kind !== undefined && SOURCE_KINDS.has(kind) ? (kind as IssueSource) : undefined;
 };
 
 // Every optional key is an own key, even when undefined: the router lays these over the parent
@@ -48,7 +50,7 @@ export const issuesSearchFromUrl = (raw: Record<string, unknown>): IssuesSearch 
   status: raw.status === "closed" || raw.status === "all" ? raw.status : "open",
   hideProjects: projectPairs(raw.hideProjects),
   host: bounded(raw.host),
-  source: trackerKind(raw.source),
+  source: issueSource(raw.source),
   q: bounded(raw.q),
   label: labels(raw.label),
   assignee: bounded(raw.assignee),

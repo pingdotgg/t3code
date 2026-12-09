@@ -20,8 +20,8 @@ export interface IssueListPreferences {
   /** Projects left out of the list, so a project added later shows. */
   readonly hideProjects?: ReadonlyArray<readonly [EnvironmentId, ProjectId]> | undefined;
   readonly host?: string | undefined;
-  /** A tracker kind, narrowing the list to that tracker's rows. */
-  readonly source?: string | undefined;
+  /** A tracker kind the source toggle lists, narrowing the list to that tracker's rows. */
+  readonly source?: IssueSource | undefined;
   readonly q?: string | undefined;
   /** `label`, `assignee` and `order` for the same reason: the pull-request page has `labels` and `sort`. */
   readonly label?: ReadonlyArray<string> | undefined;
@@ -39,6 +39,11 @@ const STORAGE_KEY = "t3.issues.preferences";
 const TEXT_MAX = 200;
 const LABELS_MAX = 20;
 const BoundedPreference = Schema.String.check(Schema.isMaxLength(TEXT_MAX));
+/** Only the kinds the source toggle lists; `all` is its own sentinel, not a source. */
+const ISSUE_SOURCES = ["github", "linear", "jira"] as const;
+export type IssueSource = (typeof ISSUE_SOURCES)[number];
+const IssueSource = Schema.Literals(ISSUE_SOURCES);
+const ISSUE_SOURCE_SET = new Set<string>(ISSUE_SOURCES);
 const filterTextGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 export function boundIssueFilterText(value: string): string {
@@ -60,7 +65,7 @@ export const IssueListPreferencesSchema = Schema.Struct({
     ),
   ),
   host: Schema.optional(BoundedPreference),
-  source: Schema.optional(BoundedPreference.check(Schema.isPattern(/^[a-z][a-z0-9-]*$/))),
+  source: Schema.optional(IssueSource),
   q: Schema.optional(BoundedPreference),
   label: Schema.optional(Schema.Array(BoundedPreference).check(Schema.isMaxLength(LABELS_MAX))),
   assignee: Schema.optional(BoundedPreference),
@@ -93,9 +98,10 @@ export function issueListPreferences(search: {
     .map(boundIssueFilterText)
     .filter((entry) => entry.length > 0);
   const assignee = search.assignee ? boundIssueFilterText(search.assignee) : "";
-  // Only a well-formed kind is kept, so a value the toggle cannot show is dropped.
-  const source =
-    search.source && /^[a-z][a-z0-9-]*$/.test(search.source) ? search.source : undefined;
+  // Only a kind the toggle lists is kept, so a value it cannot show is dropped.
+  const source = ISSUE_SOURCE_SET.has(search.source ?? "")
+    ? (search.source as IssueSource)
+    : undefined;
   return {
     who: search.who,
     status: search.status,

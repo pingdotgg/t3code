@@ -104,7 +104,7 @@ export function IssueTrackerSettings({ environmentId }: { readonly environmentId
         const added = accounts.filter((account) => account.tracker === tracker.tracker);
         // Another account is added from the first one's row, which stays while any is connected.
         const canAddAccount = canAddAccounts && (tracker.connected || added.length > 0);
-        return [tracker, ...added].map((account) => (
+        return [tracker, ...added].map((account, index) => (
           <TrackerRow
             // Drafts belong to one environment; switching must not carry them over.
             key={`${tracker.tracker}-${account.accountId ?? ""}-${environmentId}`}
@@ -114,6 +114,7 @@ export function IssueTrackerSettings({ environmentId }: { readonly environmentId
             refreshing={query.isPending}
             refreshFailed={query.error !== null}
             canAddAccount={canAddAccount && account.accountId === undefined}
+            primary={index === 0}
           />
         ));
       })}
@@ -128,6 +129,7 @@ function TrackerRow({
   refreshing,
   refreshFailed,
   canAddAccount,
+  primary,
 }: {
   readonly environmentId: EnvironmentId;
   readonly tracker: IssueTrackerConnection;
@@ -135,6 +137,8 @@ function TrackerRow({
   readonly refreshing: boolean;
   readonly refreshFailed: boolean;
   readonly canAddAccount: boolean;
+  /** True for the kind's first row, the only one the kind-level deep link targets. */
+  readonly primary: boolean;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -151,10 +155,13 @@ function TrackerRow({
   } | null>(null);
   const inputId = `issue-tracker-${tracker.tracker}-${tracker.accountId ?? ""}-${environmentId}`;
   const [isExpanded, setIsExpanded] = useState(false);
-  // A deep link (the Issues source toggle) opens this row straight to its credential.
+  // A deep link (the Issues source toggle) opens this row straight to its credential. Only the
+  // kind's first row owns the kind-level target, so accounts never duplicate its HTML id.
   const searchTargetId = useSettingsSearchTargetId();
   const [seenSearchTargetId, setSeenSearchTargetId] = useState<string | null>(null);
-  const targetId = issueTrackerSettingsSearchId(tracker.tracker);
+  const targetId = primary
+    ? issueTrackerSettingsSearchId(tracker.tracker)
+    : `${issueTrackerSettingsSearchId(tracker.tracker)}-${tracker.accountId}`;
   if (searchTargetId === targetId && seenSearchTargetId !== searchTargetId) {
     if (!isExpanded) setIsExpanded(true);
     // The row's credential input mounts with the expand, so focus it once it exists.

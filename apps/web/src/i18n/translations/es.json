@@ -23208,10 +23208,12 @@
   "4817dcff4ca87b3a": ["Debería haberse usado un ", ["elapsed"], "% a estas alturas"],
   "89ec5f5cd469299f": "Filter issues by source",
   "670a14351c8e387b": [["tracker"], " isn't connected. Add your API key in Settings."],
+  "89ec5f5cd469299f": "Filtrar issues por origen",
+  "670a14351c8e387b": [["tracker"], " no está conectado. Añade tu clave de API en Ajustes."],
   "e930507201e54c3f": [
     ["tracker"],
-    " is connected, but no project is linked to it yet. Link one in Settings."
+    " está conectado, pero aún no tiene ningún proyecto vinculado. Vincula uno en Ajustes."
   ],
-  "d8886f4b17046528": ["Filter issues by ", ["tracker"]],
-  "17c1d0e00f4c5be4": ["No ", ["tracker"], " repository in these projects."]
+  "d8886f4b17046528": ["Filtrar issues por ", ["tracker"]],
+  "17c1d0e00f4c5be4": ["No hay ningún repositorio de ", ["tracker"], " en estos proyectos."]
 }

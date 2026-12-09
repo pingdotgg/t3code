@@ -22014,10 +22014,15 @@
   "4817dcff4ca87b3a": ["지금까지 ", ["elapsed"], "% 사용"],
   "89ec5f5cd469299f": "Filter issues by source",
   "670a14351c8e387b": [["tracker"], " isn't connected. Add your API key in Settings."],
+  "89ec5f5cd469299f": "이슈를 소스별로 필터",
+  "670a14351c8e387b": [
+    ["tracker"],
+    " 이(가) 연결되어 있지 않습니다. 설정에서 API 키를 추가하세요."
+  ],
   "e930507201e54c3f": [
     ["tracker"],
-    " is connected, but no project is linked to it yet. Link one in Settings."
+    " 이(가) 연결되어 있지만 아직 연결된 프로젝트가 없습니다. 설정에서 프로젝트를 연결하세요."
   ],
-  "d8886f4b17046528": ["Filter issues by ", ["tracker"]],
-  "17c1d0e00f4c5be4": ["No ", ["tracker"], " repository in these projects."]
+  "d8886f4b17046528": ["이슈를 ", ["tracker"], "(으)로 필터"],
+  "17c1d0e00f4c5be4": ["이 프로젝트에는 ", ["tracker"], " 리포지토리가 없습니다."]
 }

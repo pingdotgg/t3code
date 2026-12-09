@@ -24686,10 +24686,12 @@
   "4817dcff4ca87b3a": ["К этому моменту израсходовано ", ["elapsed"], "%"],
   "89ec5f5cd469299f": "Filter issues by source",
   "670a14351c8e387b": [["tracker"], " isn't connected. Add your API key in Settings."],
+  "89ec5f5cd469299f": "Фильтр issue по источнику",
+  "670a14351c8e387b": [["tracker"], " не подключен. Добавьте API-ключ в Настройках."],
   "e930507201e54c3f": [
     ["tracker"],
-    " is connected, but no project is linked to it yet. Link one in Settings."
+    " подключен, но к нему ещё не привязан ни один проект. Привяжите проект в Настройках."
   ],
-  "d8886f4b17046528": ["Filter issues by ", ["tracker"]],
-  "17c1d0e00f4c5be4": ["No ", ["tracker"], " repository in these projects."]
+  "d8886f4b17046528": ["Фильтр issue по ", ["tracker"]],
+  "17c1d0e00f4c5be4": ["В этих проектах нет репозиториев ", ["tracker"], "."]
 }

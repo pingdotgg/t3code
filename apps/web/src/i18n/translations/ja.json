@@ -22181,10 +22181,12 @@
   "4817dcff4ca87b3a": ["現時点で ", ["elapsed"], "% 使用済み"],
   "89ec5f5cd469299f": "Filter issues by source",
   "670a14351c8e387b": [["tracker"], " isn't connected. Add your API key in Settings."],
+  "89ec5f5cd469299f": "Issue をソースで絞り込む",
+  "670a14351c8e387b": [["tracker"], " は接続されていません。設定で API キーを追加してください。"],
   "e930507201e54c3f": [
     ["tracker"],
-    " is connected, but no project is linked to it yet. Link one in Settings."
+    " は接続されていますが、まだリンクされたプロジェクトがありません。設定でリンクしてください。"
   ],
-  "d8886f4b17046528": ["Filter issues by ", ["tracker"]],
-  "17c1d0e00f4c5be4": ["No ", ["tracker"], " repository in these projects."]
+  "d8886f4b17046528": ["Issue を ", ["tracker"], " で絞り込む"],
+  "17c1d0e00f4c5be4": ["これらのプロジェクトに ", ["tracker"], " のリポジトリはありません。"]
 }

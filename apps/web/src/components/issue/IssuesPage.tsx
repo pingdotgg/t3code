@@ -336,11 +336,16 @@ export function IssuesPage() {
               ),
               errors: page.errors.filter(
                 (error) =>
+                  // An error names the tracker that failed; an older server omits it, and a missing
+                  // `scopes` says nothing either, so both keep the error rather than hide a failure.
                   (chosenSource === undefined ||
-                    page.answer.scopes?.some(
-                      (scope) =>
-                        scope.projectId === error.projectId && scope.tracker === chosenSource,
-                    )) &&
+                    error.tracker === chosenSource ||
+                    (error.tracker === undefined &&
+                      (page.answer.scopes === undefined ||
+                        page.answer.scopes.some(
+                          (scope) =>
+                            scope.projectId === error.projectId && scope.tracker === chosenSource,
+                        )))) &&
                   !hiddenProjects.has(
                     pullRequestProjectKey({ environmentId, id: error.projectId }),
                   ),
@@ -354,13 +359,14 @@ export function IssuesPage() {
                       pullRequestProjectKey({ environmentId, id: scope.projectId }),
                     ),
                 ),
-                trackers: chosenSource
-                  ? page.answer.trackers.filter((tracker) => tracker.tracker === chosenSource)
-                  : chosenHost
-                    ? page.answer.trackers.filter(
-                        (tracker) => tracker.host.toLowerCase() === chosenHost,
-                      )
-                    : page.answer.trackers,
+                trackers:
+                  chosenSource === undefined && chosenHost === undefined
+                    ? page.answer.trackers
+                    : page.answer.trackers.filter(
+                        (tracker) =>
+                          (chosenSource === undefined || tracker.tracker === chosenSource) &&
+                          (chosenHost === undefined || tracker.host.toLowerCase() === chosenHost),
+                      ),
               },
             },
           ]),
@@ -383,6 +389,10 @@ export function IssuesPage() {
   const issueTrackerConnections = useIssueTrackerConnections(
     capableEnvironments.map((e) => e.environmentId),
   );
+  // Until the listing and the tracker connections answer, an absent kind is only not-read-yet.
+  const sourcesReady =
+    !list.isPending &&
+    [...issueTrackerConnections.values()].every((connections) => connections !== null);
   const sourcePresence = issueSourcePresence(
     [...held.values()].flatMap((page) => page.answer.trackers),
     issueTrackerConnections,
@@ -799,6 +809,7 @@ export function IssuesPage() {
                 </div>
                 <IssueSourceToggle
                   presence={sourcePresence}
+                  ready={sourcesReady}
                   value={search.source}
                   onChange={(source) => updateSearch({ source })}
                 />

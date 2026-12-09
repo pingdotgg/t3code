@@ -23216,10 +23216,15 @@
   "4817dcff4ca87b3a": [["elapsed"], "% usado até agora"],
   "89ec5f5cd469299f": "Filter issues by source",
   "670a14351c8e387b": [["tracker"], " isn't connected. Add your API key in Settings."],
+  "89ec5f5cd469299f": "Filtrar issues por origem",
+  "670a14351c8e387b": [
+    ["tracker"],
+    " não está conectado. Adicione sua chave de API em Configurações."
+  ],
   "e930507201e54c3f": [
     ["tracker"],
-    " is connected, but no project is linked to it yet. Link one in Settings."
+    " está conectado, mas ainda não tem nenhum projeto vinculado a ele. Vincule um em Configurações."
   ],
-  "d8886f4b17046528": ["Filter issues by ", ["tracker"]],
-  "17c1d0e00f4c5be4": ["No ", ["tracker"], " repository in these projects."]
+  "d8886f4b17046528": ["Filtrar issues por ", ["tracker"]],
+  "17c1d0e00f4c5be4": ["Nenhum repositório do ", ["tracker"], " nestes projetos."]
 }
