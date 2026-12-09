@@ -8742,6 +8742,8 @@
   "9ade536105186bfc": "This environment's server does not support pinning yet. Update the server to use Pin.",
   "9f6d295cdaf7958b": "This environment's server does not support reordering pinned threads yet. Update the server to reorder pins.",
   "3b890173a6021412": "Update this environment's server to reorder active threads.",
+  "54604e3f4e62f601": ["Unpin group \"", ["name"], "\"?"],
+  "a7c968e6e1d16e87": "This will move the group's threads out of your pinned section.",
   "d1b05dce314d9c1e": "Unpin thread \"this thread\"?",
   "d76787f796274a3c": ["Unpin thread \"", ["title"], "\"?"],
   "6695b76e97426e7a": "This will move the thread out of your pinned section.",
@@ -9212,6 +9214,8 @@
   "392f151cfaf9c7cc": "Enter to save the citation comment; Command/Ctrl+Enter to save and send; Shift+Enter for a new line.",
   "719979312f837062": "Add an optional comment...",
   "5faaba2f94d48413": "Shorten comment",
+  "3c8a9de1773bb67a": "Discard your comment?",
+  "abac141768d80661": "Keep editing",
   "55ea4384a5bea291": "Save",
   "f4238bce6dd83f34": [
     "Comments can contain up to",
@@ -21070,6 +21074,8 @@
   "e2d530b6975f1016": "Dismiss provider update notice",
   "3cef7762c22f5fb1": "Dismiss until provider status changes",
   "0d3c18666db35887": ["Group actions for ", ["name"]],
+  "e63f39d2dec63ede": "Unpin group",
+  "9f574222c0dc9b59": "Pin group",
   "d13b02f1d40e3334": "Reopen group",
   "dd34a9899eea60c4": "Settle group",
   "1a6b9a352e22522d": "Wake group",
@@ -22786,5 +22792,13 @@
   "cae9a2562d292fb2": "Removed when you sign out of T3 Connect or switch accounts.",
   "d26940b4c84bc412": "Could not pair directly",
   "cf60d69dc03bf548": "This route changed or was removed while pairing.",
-  "7fb949a3145125c8": "Pairing…"
+  "7fb949a3145125c8": "Pairing…",
+  "d1f5354a78226035": "This thread is in its own window",
+  "8f854df0cff4fba4": "Bring back here",
+  "42b160509203f90d": "Show window",
+  "4e4aef4304d3d46b": "Return to main window",
+  "fdce7a834dd0dc4e": "Pop out into window",
+  "3c308ae0ad70a2b1": "Right-click a thread to open it in its own window.",
+  "d5955ff43dc976f4": "Thread pop-out windows",
+  "0419a86dcbff1088": "beta popout pop out detach floating standalone thread window"
 }
