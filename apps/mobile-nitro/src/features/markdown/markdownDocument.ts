@@ -195,7 +195,8 @@ export const markdownWithMultilineFileLinks = (markdown: string) =>
   multilineFileLinks(markdown).markdown;
 
 function nativeHtmlFenceSource(markdown: string): string {
-  if (!/<(?:details|summary)\b/i.test(markdown) || !/`{3}|~{3}/.test(markdown)) return markdown;
+  if (!/<(?:details|summary)(?=[\s/>])/i.test(markdown) || !/`{3}|~{3}/.test(markdown))
+    return markdown;
   let result = "";
   let cursor = 0;
   const append = (text: string) => {
@@ -213,7 +214,8 @@ function nativeHtmlFenceSource(markdown: string): string {
       rangeIndex += 1;
     }
     if (literalEnd >= tag.index + tag[0].length) continue;
-    if (isEscapedAt(markdown, tag.index) || !/^<\/?(?:details|summary)\b/i.test(tag[0])) continue;
+    if (isEscapedAt(markdown, tag.index) || !/^<\/?(?:details|summary)(?=[\s/>])/i.test(tag[0]))
+      continue;
     append(markdown.slice(cursor, tag.index));
     append(tag[0].match(/\r\n|[\r\n]/g)?.join(" ") ?? "");
     cursor = tag.index + tag[0].length;
@@ -223,13 +225,27 @@ function nativeHtmlFenceSource(markdown: string): string {
   return result;
 }
 
+function embeddedLinkPrefix(markdown: string, kind: "video" | "file"): string {
+  const used = new Set(
+    [
+      ...`${markdown}\n${decodeMarkdownDestination(markdown)}`.matchAll(
+        new RegExp(`t3-${kind}:(\\d+):`, "g"),
+      ),
+    ].map((match) => match[1]),
+  );
+  let index = 0;
+  while (used.has(String(index))) index++;
+  return `t3-${kind}:${index}:`;
+}
+
 /** Keeps native image destinations associated with their authored callback identity. */
 export const nativeMarkdownDocument = cached((markdown: string) => {
   const imageHrefByUrl = new Map<string, string>();
   const videoByAlias = new Map<string, MarkdownImage>();
-  const plainFileLinks = new Set<string>();
-  const videoLinks: Array<{ url: string; destination: string }> = [];
+  const fileHrefByAlias = new Map<string, string>();
+  const embeddedLinks: Array<{ url: string; destination: string; preserveLabel?: true }> = [];
   let videoPrefix: string | undefined;
+  let filePrefix: string | undefined;
   const imageUrlByHref = new Map<string, string>();
   const serializedHrefByUrl = new Map<string, string>();
   const rewritten = multilineFileLinks(nativeHtmlFenceSource(splitLeadingBom(markdown)[1]));
@@ -243,22 +259,19 @@ export const nativeMarkdownDocument = cached((markdown: string) => {
       if (!imageUrlByHref.has(href)) imageUrlByHref.set(href, url);
     },
     (url, image) => {
-      if (videoPrefix === undefined) {
-        const used = new Set(
-          [
-            ...`${markdown}\n${decodeMarkdownDestination(markdown)}`.matchAll(/t3-video:(\d+):/g),
-          ].map((match) => match[1]),
-        );
-        let index = 0;
-        while (used.has(String(index))) index++;
-        videoPrefix = `t3-video:${index}:`;
-      }
-      const alias = `${videoPrefix}${videoLinks.length}`;
-      videoLinks.push({ url: alias, destination: url });
+      videoPrefix ??= embeddedLinkPrefix(markdown, "video");
+      const alias = `${videoPrefix}${videoByAlias.size}`;
+      embeddedLinks.push({ url: alias, destination: url });
       videoByAlias.set(alias, { ...image, url });
       return alias;
     },
-    (href) => plainFileLinks.add(normalizeMarkdownLinkDestination(href)),
+    (href) => {
+      filePrefix ??= embeddedLinkPrefix(markdown, "file");
+      const alias = `${filePrefix}${fileHrefByAlias.size}`;
+      fileHrefByAlias.set(alias, href);
+      embeddedLinks.push({ url: alias, destination: href, preserveLabel: true });
+      return alias;
+    },
   );
   for (const [url, href] of serializedHrefByUrl)
     if (!imageHrefByUrl.has(url)) imageHrefByUrl.set(url, href);
@@ -269,8 +282,8 @@ export const nativeMarkdownDocument = cached((markdown: string) => {
     imageHrefByUrl,
     imageUrlByHref,
     videoByAlias,
-    plainFileLinks,
-    videoLinksJson: videoLinks.length === 0 ? "" : JSON.stringify(videoLinks),
+    fileHrefByAlias,
+    embeddedLinksJson: embeddedLinks.length === 0 ? "" : JSON.stringify(embeddedLinks),
   };
 });
 
@@ -295,21 +308,14 @@ function linkUrls(markdown: string): ReadonlySet<string> {
 /** The URLs of the document's markdown links and linked inline code spans. */
 export const markdownLinkUrls = cached(linkUrls);
 
-const fileLinksByColor = new Map<
-  string,
-  (markdown: string) => { entries: ReadonlyArray<MarkdownLinkEntry>; json: string }
->();
+const fileLinksByColor = new Map<string, (markdown: string) => string>();
 
 /**
  * The document's file links as pills of their file name and icon, like apps/mobile's
  * useEnrichedLinkVariants: the per-document `linksJson` of the native view. Source control host
  * links are style-wide variants (markdownStyle.ts), so they need nothing here.
  */
-export function markdownLinksJson(
-  markdown: string,
-  fileColor: string,
-  plainFileLinks?: ReadonlySet<string>,
-): string {
+export function markdownLinksJson(markdown: string, fileColor: string): string {
   let compute = fileLinksByColor.get(fileColor);
   if (compute === undefined) {
     compute = cached((text) => {
@@ -326,16 +332,11 @@ export function markdownLinksJson(
           pill: markdownLinkPill(fileLinkLabel(target, new Map())),
         });
       }
-      return { entries, json: entries.length === 0 ? "" : JSON.stringify(entries) };
+      return entries.length === 0 ? "" : JSON.stringify(entries);
     });
     fileLinksByColor.set(fileColor, compute);
   }
-  const { entries, json } = compute(markdown);
-  if (plainFileLinks === undefined || plainFileLinks.size === 0) return json;
-  const styled = entries.filter(
-    (entry) => !plainFileLinks.has(normalizeMarkdownLinkDestination(entry.url)),
-  );
-  return styled.length === 0 ? "" : JSON.stringify(styled);
+  return compute(markdown);
 }
 
 export interface MarkdownImage {
@@ -866,7 +867,7 @@ function rewriteImageUrls(
   normalizeForNative: boolean,
   onRewrittenImage?: (href: string, renderedUrl: string, markdownUrl: string) => void,
   onRewrittenVideo?: (url: string, image: MarkdownImage, markdownUrl: string) => string,
-  onRewrittenFile?: (href: string) => void,
+  onRewrittenFile?: (href: string) => string,
 ): string {
   const hasHtmlImage = /<img(?=[\s/>])/i.test(markdown);
   if (
@@ -941,8 +942,7 @@ function rewriteImageUrls(
                       parsed.image,
                       destination,
                     ) ?? destination)
-                  : destination;
-              if (fileLabel !== undefined) onRewrittenFile?.(destination);
+                  : (onRewrittenFile?.(nativeUrl) ?? destination);
               out = imageLink(out, label, target);
             }
             cursor = parsed.end;
@@ -1014,8 +1014,9 @@ function rewriteImageUrls(
                     parsed,
                     replacement,
                   ) ?? replacement)
-                : replacement;
-            if (fileLabel !== undefined) onRewrittenFile?.(replacement);
+                : fileLabel === undefined
+                  ? replacement
+                  : (onRewrittenFile?.(nativeUrl!) ?? replacement);
             out =
               marker === ""
                 ? imageLink(out, escapedAlt || "▶", target)

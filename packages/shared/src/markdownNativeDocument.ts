@@ -118,25 +118,25 @@ function htmlTags(content: string): RegExpExecArray[] {
   while ((tag = HTML_TAG_OPEN.exec(content)) !== null) {
     let end = -1;
     let restart = -1;
-    if (tag[0] === "<!--") {
-      if (isEscaped(content, tag.index)) {
-        if (htmlRanges === undefined) {
-          htmlRanges = [];
-          const [bom, source] = splitLeadingBom(content);
-          const visit = (node: MarkdownNode) => {
-            if (node.type === "html" && node.position)
-              htmlRanges!.push([
-                bom.length + node.position.start.offset!,
-                bom.length + node.position.end.offset!,
-              ]);
-            else if ("children" in node) node.children.forEach(visit);
-          };
-          visit(parse(source));
-        }
-        while (htmlRanges[htmlIndex] && htmlRanges[htmlIndex]![1] <= tag.index) htmlIndex++;
-        const range = htmlRanges[htmlIndex];
-        if (range === undefined || tag.index < range[0]) continue;
+    if (isEscaped(content, tag.index)) {
+      if (htmlRanges === undefined) {
+        htmlRanges = [];
+        const [bom, source] = splitLeadingBom(content);
+        const visit = (node: MarkdownNode) => {
+          if (node.type === "html" && node.position)
+            htmlRanges!.push([
+              bom.length + node.position.start.offset!,
+              bom.length + node.position.end.offset!,
+            ]);
+          else if ("children" in node) node.children.forEach(visit);
+        };
+        visit(parse(source));
       }
+      while (htmlRanges[htmlIndex] && htmlRanges[htmlIndex]![1] <= tag.index) htmlIndex++;
+      const range = htmlRanges[htmlIndex];
+      if (range === undefined || tag.index < range[0]) continue;
+    }
+    if (tag[0] === "<!--") {
       const close = content.indexOf("-->", HTML_TAG_OPEN.lastIndex);
       if (close < 0) continue;
       end = close + 3;
@@ -496,6 +496,14 @@ function htmlTagMarkdown(
   return "";
 }
 
+function lineEndingBefore(source: string, position: number): string {
+  return source[position - 1] === "\r"
+    ? "\r"
+    : source.slice(position - 2, position) === "\r\n"
+      ? "\r\n"
+      : "\n";
+}
+
 export function markdownWithHtml(markdown: string): string {
   if (!/<(?:!--|\/?[a-z])/i.test(markdown)) return markdown;
   const [, source] = splitLeadingBom(markdown);
@@ -548,7 +556,7 @@ export function markdownWithHtml(markdown: string): string {
         let lineStart = start;
         while (lineStart > 0 && !/[\r\n]/.test(source[lineStart - 1]!)) lineStart -= 1;
         const prefix = source.slice(lineStart, start);
-        const ending = /\r\n|[\r\n]/.exec(source)?.[0] ?? "\n";
+        const ending = lineEndingBefore(source, lineStart);
         edits.push({ start: lineStart, end: lineStart, content: `${prefix.trimEnd()}${ending}` });
       }
       edits.push({ start, end, content });
@@ -750,7 +758,7 @@ function transformNativeMarkdown(
             edits.push({
               start: lineStart,
               end: lineStart + prefix.length,
-              content: `${markers.trimEnd()}${ending}${markers}${header.includes("|") && /^(?:\d{1,9}[.)](?:[ \t]|$)|[-+*][ \t]*$)/.test(header) ? "| " : ""}`,
+              content: `${markers.trimEnd()}${lineEndingBefore(source, lineStart)}${markers}${header.includes("|") && /^(?:\d{1,9}[.)](?:[ \t]|$)|[-+*][ \t]*$)/.test(header) ? "| " : ""}`,
             });
           }
           const next = node.children[index + 1] ?? nextBlock;
@@ -765,16 +773,10 @@ function transformNativeMarkdown(
             let boundaryStart = next.position.start.offset;
             while (boundaryStart > 0 && !/[\r\n]/.test(source[boundaryStart - 1]!))
               boundaryStart -= 1;
-            const boundaryEnding =
-              source[boundaryStart - 1] === "\r"
-                ? "\r"
-                : source.slice(boundaryStart - 2, boundaryStart) === "\r\n"
-                  ? "\r\n"
-                  : "\n";
             tableEdits.push({
               start: boundaryStart,
               end: boundaryStart,
-              content: `${markers.trimEnd()}${boundaryEnding}`,
+              content: `${markers.trimEnd()}${lineEndingBefore(source, boundaryStart)}`,
             });
           }
           for (const row of child.children) {

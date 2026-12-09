@@ -527,6 +527,16 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
   NSArray<LinkVariantConfig *> *variants = T3LinkVariants(entries);
   NSArray<LinkVariantConfig *> *all = [variants arrayByAddingObjectsFromArray:_config.linkVariants ?: @[]];
   NSMutableArray<LinkVariantConfig *> *mapped = [NSMutableArray array];
+  NSMutableSet<NSString *> *plainAliases = [NSMutableSet set];
+  if ([entries isKindOfClass:[NSArray class]]) {
+    for (id entry in (NSArray *)entries) {
+      if (![entry isKindOfClass:[NSDictionary class]]) continue;
+      if ([entry[@"preserveLabel"] isKindOfClass:[NSNumber class]] && [entry[@"preserveLabel"] boolValue]) {
+        NSString *alias = T3String(entry[@"url"]);
+        if (alias.length > 0) [plainAliases addObject:alias];
+      }
+    }
+  }
   [T3LinkDestinations(entries) enumerateKeysAndObjectsUsingBlock:^(NSString *alias, NSString *destination, BOOL *stop) {
     for (LinkVariantConfig *variant in all) {
       NSRegularExpression *pattern = [NSRegularExpression regularExpressionWithPattern:variant.pattern options:0 error:nil];
@@ -536,8 +546,8 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
       copy.color = variant.color;
       copy.underline = variant.underline;
       copy.fontFamily = variant.fontFamily;
-      copy.pill = variant.pill;
-      copy.inlineIcon = variant.inlineIcon;
+      copy.pill = [plainAliases containsObject:alias] ? nil : variant.pill;
+      copy.inlineIcon = [plainAliases containsObject:alias] ? nil : variant.inlineIcon;
       [mapped addObject:copy];
       break;
     }

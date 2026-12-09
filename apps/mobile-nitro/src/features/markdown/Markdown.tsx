@@ -95,10 +95,7 @@ export function prewarmMarkdown(
       prewarmHost.prewarm(
         prepared.text,
         styleJson,
-        joinLinksJson(
-          prepared.videoLinksJson,
-          markdownLinksJson(prepared.text, fileColor, prepared.plainFileLinks),
-        ),
+        joinLinksJson(prepared.embeddedLinksJson, markdownLinksJson(prepared.text, fileColor)),
         width,
       );
     }
@@ -108,10 +105,7 @@ export function prewarmMarkdown(
   prewarmHost.prewarm(
     prepared.text,
     styleJson,
-    joinLinksJson(
-      prepared.videoLinksJson,
-      markdownLinksJson(prepared.text, fileColor, prepared.plainFileLinks),
-    ),
+    joinLinksJson(prepared.embeddedLinksJson, markdownLinksJson(prepared.text, fileColor)),
     width,
   );
 }
@@ -225,16 +219,13 @@ const MarkdownText = memo(function MarkdownText(props: {
   const {
     text: preparedText,
     imageHrefByUrl,
-    videoLinksJson,
+    embeddedLinksJson,
     videoByAlias,
-    plainFileLinks,
+    fileHrefByAlias,
   } = nativeMarkdownDocument(props.text);
   const linksJson = joinLinksJson(
-    videoLinksJson,
-    joinLinksJson(
-      props.linksJson ?? "",
-      markdownLinksJson(preparedText, fileLinkColor(theme), plainFileLinks),
-    ),
+    embeddedLinksJson,
+    joinLinksJson(props.linksJson ?? "", markdownLinksJson(preparedText, fileLinkColor(theme))),
   );
   const { onLinkPress, onLinkMenuAction, onImagePress, onTaskListItemPress, onBlockSlotsLayout } =
     props;
@@ -247,13 +238,13 @@ const MarkdownText = memo(function MarkdownText(props: {
       if (onLinkPress !== undefined) {
         view.setOnLinkPress((alias) => {
           const video = videoByAlias.get(alias);
-          onLinkPress(video?.url ?? alias, video);
+          onLinkPress(video?.url ?? fileHrefByAlias.get(alias) ?? alias, video);
         });
       }
       if (onLinkMenuAction !== undefined) {
         view.setOnLinkMenuAction((alias, id) => {
           const video = videoByAlias.get(alias);
-          onLinkMenuAction(video?.url ?? alias, id, video);
+          onLinkMenuAction(video?.url ?? fileHrefByAlias.get(alias) ?? alias, id, video);
         });
       }
       if (imagePress !== undefined) {
@@ -281,6 +272,7 @@ const MarkdownText = memo(function MarkdownText(props: {
       imagePress,
       imageHrefByUrl,
       videoByAlias,
+      fileHrefByAlias,
       onTaskListItemPress,
       onBlockSlotsLayout,
     ],

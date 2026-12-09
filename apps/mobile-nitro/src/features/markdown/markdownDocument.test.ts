@@ -15,18 +15,19 @@ describe("markdownParts", () => {
   it("normalizes retained parenthesized and protocol-relative image destinations", () => {
     {
       for (const embed of [
-        "![Source](./src/app.ts:42)",
-        '<img src="./src/app.ts:42" alt="Source">',
+        "![Source](./src/R&D.ts:42)",
+        '<img src="./src/R&D.ts:42" alt="Source">',
       ]) {
         const doc = nativeMarkdownDocument(`- Results\n  | Item |\n  | --- |\n  ${embed}`);
-        expect(doc.text).toContain("[Source](<./src/app.ts:42>)");
+        expect(doc.text).toContain("[Source](<t3-file:0:0>)");
+        expect(doc.fileHrefByAlias.get("t3-file:0:0")).toBe("./src/R&D.ts:42");
         expect(doc.text).not.toContain("![Source]");
-        expect(markdownLinksJson(doc.text, "#0096af", doc.plainFileLinks)).toBe("");
+        expect(markdownLinksJson(doc.text, "#0096af")).toBe("");
       }
       expect(nativeMarkdownDocument("![Report](./report.pdf)").text).toBe(
-        "[Report](<./report.pdf>)",
+        "[Report](<t3-file:0:0>)",
       );
-      expect(nativeMarkdownDocument("![](./report.pdf)").text).toBe("[report.pdf](<./report.pdf>)");
+      expect(nativeMarkdownDocument("![](./report.pdf)").text).toBe("[report.pdf](<t3-file:0:0>)");
       expect(nativeMarkdownDocument("![Plot](./plot.png)").text).toContain("![Plot]");
     }
     {
@@ -144,7 +145,7 @@ describe("markdownParts", () => {
         const doc = nativeMarkdownDocument(source);
         expect(doc.videoByAlias.get("t3-video:0:0")).toEqual({ url: url + prepared, alt: "Demo" });
         const android = nativeMarkdownDocument(source);
-        expect(JSON.parse(android.videoLinksJson)).toEqual([
+        expect(JSON.parse(android.embeddedLinksJson)).toEqual([
           { url: "t3-video:0:0", destination: url + prepared },
         ]);
         expect(android.text).toContain("[Demo](<t3-video:0:0>)");
@@ -157,11 +158,11 @@ describe("markdownParts", () => {
       const android = nativeMarkdownDocument(`${ordinary}\n\n![Demo](${url}&b=2)`);
       expect(android.text).toContain(ordinary);
       expect(android.text).toContain("[Demo](<t3-video:0:0>)");
-      expect(JSON.parse(android.videoLinksJson)).toEqual([
+      expect(JSON.parse(android.embeddedLinksJson)).toEqual([
         { url: "t3-video:0:0", destination: url + "&b=2" },
       ]);
       const reserved = nativeMarkdownDocument(`t3-video:0:0\n\n![Demo](${url}&b=2)`);
-      expect(JSON.parse(reserved.videoLinksJson)[0].url).toBe("t3-video:1:0");
+      expect(JSON.parse(reserved.embeddedLinksJson)[0].url).toBe("t3-video:1:0");
     }
     const source =
       "- Clips\n  Clip\n  | --- |\n  ![Walkthrough](https://example.com/demo.mp4)\n  ![Poster](https://example.com/poster.png)";
@@ -813,6 +814,13 @@ describe("inline markdown image extraction and rewriting", () => {
 
 describe("markdownLinksJson", () => {
   it("turns file links and file path code spans into pills, leaving web links alone", () => {
+    {
+      const doc = nativeMarkdownDocument("[Open](./report.pdf)\n\n![Report](./report.pdf)");
+      const links = JSON.parse(markdownLinksJson(doc.text, "#0096af"));
+      expect(links[0].pill.label).toBe("report.pdf");
+      expect(doc.text).toContain("[Report](<t3-file:0:0>)");
+      expect(doc.fileHrefByAlias.get("t3-file:0:0")).toBe("./report.pdf");
+    }
     const entries = JSON.parse(
       markdownLinksJson(
         "See [the view](apps/web/src/View.tsx:12), `packages/shared/src/path.ts` and [docs](https://example.com).",

@@ -360,6 +360,7 @@ private constructor(
       val pill = obj.optJSONObject("pill")
       return LinkVariant(
         destination = obj.optString("destination").takeIf { it.isNotEmpty() },
+        preserveLabel = obj.optBoolean("preserveLabel", false),
         color = parseCssColor(obj.optString("color")),
         icon = obj.optString("icon"),
         iconTint = parseCssColor(obj.optString("iconTint"))?.let {
@@ -1615,8 +1616,8 @@ private constructor(
       val destination = variant?.destination ?: url
       val appearance = if (destination != url) context.variantFor(destination) ?: variant else variant
       val color = appearance?.color ?: style.linkColor
-      val icon = loadIcon(appearance?.icon)
-      val pill = appearance?.pill
+      val icon = if (variant?.preserveLabel == true) null else loadIcon(appearance?.icon)
+      val pill = if (variant?.preserveLabel == true) null else appearance?.pill
       if (variant != null && pill != null) {
         val shown = pill.label.ifEmpty { label }
         sb.append(shown)
@@ -1626,7 +1627,7 @@ private constructor(
             shown,
             color,
             icon,
-            appearance.iconTint,
+            appearance?.iconTint,
             pill.padHDp * context.density,
           ),
           start,
@@ -2017,6 +2018,7 @@ internal data class LinkMenuItem(val id: String, val label: String, val disabled
 /** How a link is drawn: with a `pill` as one unbreakable box, else as its own text behind the icon. */
 internal class LinkVariant(
   val destination: String?,
+  val preserveLabel: Boolean,
   val color: Int?,
   val icon: String,
   val iconTint: ColorFilter?,
