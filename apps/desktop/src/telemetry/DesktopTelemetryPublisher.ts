@@ -1,14 +1,12 @@
 import {
   DesktopHostTelemetryMessage,
   type DesktopHostTelemetrySnapshot,
-  type DesktopQuietRestartDetachRequest,
   type DesktopQuietRestartProbeRequest,
   type DesktopQuietRestartReleaseRequest,
   type DesktopTelemetryControlMessage,
   type DesktopTelemetryCancelDesktopUpdate,
   type DesktopTelemetryCommitDesktopUpdate,
   type DesktopTelemetryIdleTransition,
-  type DesktopTelemetryQuietRestartDetachResult,
   type DesktopTelemetryQuietRestartProbeResult,
   type DesktopTelemetryRequestDesktopUpdate,
   type DesktopUpdateStatusReport,
@@ -84,15 +82,11 @@ export class DesktopTelemetryPublisher extends Context.Service<
     readonly publishQuietRestartRelease: (
       request: DesktopQuietRestartReleaseRequest,
     ) => Effect.Effect<void>;
-    readonly publishQuietRestartDetach: (
-      request: DesktopQuietRestartDetachRequest,
-    ) => Effect.Effect<void>;
     readonly updateRequests: Stream.Stream<DesktopTelemetryRequestDesktopUpdate>;
     readonly updateCommits: Stream.Stream<DesktopTelemetryCommitDesktopUpdate>;
     readonly updateCancellations: Stream.Stream<DesktopTelemetryCancelDesktopUpdate>;
     readonly quietRestartProbeResults: Stream.Stream<DesktopTelemetryQuietRestartProbeResult>;
     readonly quietRestartIdleTransitions: Stream.Stream<DesktopTelemetryIdleTransition>;
-    readonly quietRestartDetachResults: Stream.Stream<DesktopTelemetryQuietRestartDetachResult>;
   }
 >()("@t3tools/desktop/telemetry/DesktopTelemetryPublisher") {}
 
@@ -198,16 +192,12 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* () {
   const updateCommitQueue = yield* Queue.unbounded<DesktopTelemetryCommitDesktopUpdate>();
   const updateCancellationQueue = yield* Queue.unbounded<DesktopTelemetryCancelDesktopUpdate>();
   const quietRestartOutbound = yield* PubSub.unbounded<
-    | DesktopQuietRestartProbeRequest
-    | DesktopQuietRestartReleaseRequest
-    | DesktopQuietRestartDetachRequest
+    DesktopQuietRestartProbeRequest | DesktopQuietRestartReleaseRequest
   >();
   const quietRestartProbeResultsPubSub =
     yield* PubSub.unbounded<DesktopTelemetryQuietRestartProbeResult>();
   const quietRestartIdleTransitionsPubSub =
     yield* PubSub.unbounded<DesktopTelemetryIdleTransition>();
-  const quietRestartDetachResultsPubSub =
-    yield* PubSub.unbounded<DesktopTelemetryQuietRestartDetachResult>();
 
   const offer = (event: PowerEvent): void => {
     Queue.offerUnsafe(powerEvents, event);
@@ -387,8 +377,6 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* () {
         return PubSub.publish(quietRestartProbeResultsPubSub, message).pipe(Effect.asVoid);
       case "quietRestartIdleChanged":
         return PubSub.publish(quietRestartIdleTransitionsPubSub, message).pipe(Effect.asVoid);
-      case "quietRestartDetachResult":
-        return PubSub.publish(quietRestartDetachResultsPubSub, message).pipe(Effect.asVoid);
       case "revealItemInFolder":
         return shell.showItemInFolder(message.path);
       case "serverReady":
@@ -463,9 +451,6 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* () {
   const publishQuietRestartRelease: DesktopTelemetryPublisher["Service"]["publishQuietRestartRelease"] =
     (request) => PubSub.publish(quietRestartOutbound, request).pipe(Effect.asVoid);
 
-  const publishQuietRestartDetach: DesktopTelemetryPublisher["Service"]["publishQuietRestartDetach"] =
-    (request) => PubSub.publish(quietRestartOutbound, request).pipe(Effect.asVoid);
-
   return DesktopTelemetryPublisher.of({
     latest: Ref.get(latest),
     changes: Stream.fromPubSub(changes),
@@ -475,13 +460,11 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* () {
     publishUpdateReport,
     publishQuietRestartProbe,
     publishQuietRestartRelease,
-    publishQuietRestartDetach,
     updateRequests: Stream.fromQueue(updateRequestQueue),
     updateCommits: Stream.fromQueue(updateCommitQueue),
     updateCancellations: Stream.fromQueue(updateCancellationQueue),
     quietRestartProbeResults: Stream.fromPubSub(quietRestartProbeResultsPubSub),
     quietRestartIdleTransitions: Stream.fromPubSub(quietRestartIdleTransitionsPubSub),
-    quietRestartDetachResults: Stream.fromPubSub(quietRestartDetachResultsPubSub),
   });
 });
 

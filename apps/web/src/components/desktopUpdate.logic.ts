@@ -233,9 +233,6 @@ export function getDesktopQuietRelaunchSummary(
 ): string | null {
   const quiet = state.quietRelaunch;
   if (!quiet) return null;
-  if (quiet.pendingBackendRollover) {
-    return resolve(msg("UI updated. Local server will finish updating when idle."));
-  }
   if (quiet.armed && state.status === "downloaded") {
     return resolve(msg("Armed to relaunch quietly once hidden and idle."));
   }

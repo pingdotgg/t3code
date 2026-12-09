@@ -290,8 +290,7 @@ export type DesktopQuietRestartBlocker =
   | "remote_client"
   | "terminal_process"
   | "ssh_tunnel"
-  | "window_visible"
-  | "protocol_incompatible";
+  | "window_visible";
 
 export const DesktopQuietRestartBlockerSchema = Schema.Literals([
   "active_run",
@@ -299,12 +298,7 @@ export const DesktopQuietRestartBlockerSchema = Schema.Literals([
   "terminal_process",
   "ssh_tunnel",
   "window_visible",
-  "protocol_incompatible",
 ]);
-
-export type DesktopQuietRestartMode = "full" | "ui-only";
-
-export const DesktopQuietRestartModeSchema = Schema.Literals(["full", "ui-only"]);
 
 export class QuietRestartDrainingError extends Schema.TaggedError<QuietRestartDrainingError>()(
   "QuietRestartDrainingError",
@@ -320,20 +314,14 @@ export interface DesktopQuietRelaunchStatus {
   readonly armed: boolean;
   /** True while a one-time "Relaunch when idle" request covers the downloaded version. */
   readonly manual: boolean;
-  readonly mode: DesktopQuietRestartMode | null;
   readonly blockers: ReadonlyArray<DesktopQuietRestartBlocker>;
-  readonly detachedBackendVersion: string | null;
-  readonly pendingBackendRollover: boolean;
 }
 
 export const DesktopQuietRelaunchStatusSchema = Schema.Struct({
   automation: DesktopUpdateAutomationModeSchema,
   armed: Schema.Boolean,
   manual: Schema.Boolean,
-  mode: Schema.NullOr(DesktopQuietRestartModeSchema),
   blockers: Schema.Array(DesktopQuietRestartBlockerSchema),
-  detachedBackendVersion: Schema.NullOr(Schema.String),
-  pendingBackendRollover: Schema.Boolean,
 });
 
 export interface DesktopUpdateState {
@@ -358,7 +346,7 @@ export interface DesktopUpdateState {
   channelBlockedByPolicy?: true;
   /** The check failed only because this build's track differs from the saved `channel`. */
   trackMismatch?: { readonly buildChannel: DesktopUpdateChannel };
-  /** Quiet auto-relaunch policy, live multi-machine idle blockers, and detached backend rollover state. */
+  /** Quiet auto-relaunch policy and the live idle blockers that defer it. */
   quietRelaunch?: DesktopQuietRelaunchStatus;
 }
 

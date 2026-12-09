@@ -422,16 +422,16 @@ export const make = Effect.gen(function* () {
   const runPromise = Effect.runPromiseWith(context);
   const mainWindowMutex = yield* Semaphore.make(1);
   const pendingMainReveals = new WeakMap<Electron.BrowserWindow, Effect.Effect<void>>();
-  const explicitMainRevealRequests = new WeakSet<Electron.BrowserWindow>();
+  // A main window a quiet relaunch kept hidden applies its saved maximize on the first reveal.
   const pendingMainMaximizes = new WeakSet<Electron.BrowserWindow>();
   const revealMain = Effect.fn("desktop.window.revealMain")(function* (
     window: Electron.BrowserWindow,
   ) {
     const pendingReveal = pendingMainReveals.get(window);
     if (pendingReveal !== undefined) {
-      explicitMainRevealRequests.add(window);
-      yield* pendingReveal;
-      return;
+      // An explicit reveal before the first one cancels a quiet relaunch's hidden start.
+      yield* Ref.set(desktopState.suppressInitialReveal, false);
+      return yield* pendingReveal;
     }
     if (pendingMainMaximizes.delete(window) && !window.isDestroyed()) {
       window.maximize();
@@ -1132,10 +1132,9 @@ export const make = Effect.gen(function* () {
         return;
       firstRevealComplete = true;
       pendingMainReveals.delete(window);
-      const explicitRevealRequested = explicitMainRevealRequests.delete(window);
       window.webContents.setBackgroundThrottling(true);
       const suppressInitialReveal = yield* Ref.getAndSet(desktopState.suppressInitialReveal, false);
-      if (suppressInitialReveal && !explicitRevealRequested) {
+      if (suppressInitialReveal) {
         if (persistedSettings.mainWindowMaximized) {
           pendingMainMaximizes.add(window);
         }
@@ -1230,6 +1229,12 @@ export const make = Effect.gen(function* () {
     if (yield* waitingForBackend) return;
     yield* ensureMain;
   }).pipe(Effect.withSpan("desktop.window.createMainIfBackendReady"));
+
+  // Activation is an explicit reveal request, so a window it creates must not stay hidden by a
+  // quiet start. macOS also activates on launch, so this runs only when a window is created.
+  const createMainOnActivation = Ref.set(desktopState.suppressInitialReveal, false).pipe(
+    Effect.andThen(ensureMain),
+  );
 
   const showConnectingSplash = Effect.gen(function* () {
     if (yield* Ref.get(desktopState.quitting)) return;
@@ -1344,20 +1349,20 @@ export const make = Effect.gen(function* () {
         yield* revealMain(existingWindow.value);
         return;
       }
-      if (!mainClosedDuringStartup) {
-        const backendReady = yield* Ref.get(backendReadyRef);
-        if (!backendReady) {
-          const splash = yield* Ref.get(splashWindowRef);
-          if (Option.isSome(splash)) {
-            yield* electronWindow.reveal(splash.value);
-            return;
-          }
-        }
-        if (yield* waitingForBackend) return;
+      if (mainClosedDuringStartup) {
+        yield* createMainOnActivation;
+        return;
       }
-      // Activation is an explicit reveal request, so a window it creates must not stay hidden by a quiet start.
-      const window = yield* ensureMain;
-      if (Option.isSome(window)) yield* revealMain(window.value);
+      const backendReady = yield* Ref.get(backendReadyRef);
+      if (!backendReady) {
+        const splash = yield* Ref.get(splashWindowRef);
+        if (Option.isSome(splash)) {
+          yield* electronWindow.reveal(splash.value);
+          return;
+        }
+      }
+      if (yield* waitingForBackend) return;
+      yield* createMainOnActivation;
     }).pipe(Effect.withSpan("desktop.window.activate")),
     createMainIfBackendReady,
     showConnectingSplash,

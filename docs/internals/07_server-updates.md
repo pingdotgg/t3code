@@ -36,28 +36,21 @@ backend.
 
 ## Quiet desktop updates
 
-When every window is hidden, the desktop installs a downloaded update without asking. An idle local
-server gets a full quiet relaunch. A busy one can stay running while only the Electron shell is
-replaced, and it rolls over to the new build once it is idle
+The desktop app and its local server always update together. A quiet install is the normal full
+install, run without asking, and only when every window is hidden or the screen is locked and all
+work is idle. Otherwise it waits and checks again when the server reports idle
 ([QuietRelaunchObserver.ts](../../apps/desktop/src/updates/QuietRelaunchObserver.ts)).
 
-- The UI-only swap needs the same orchestration protocol version on both sides, because the new
-  shell talks to the old server. The release manifest carries that version
-  ([build-desktop-artifact.ts](../../scripts/build-desktop-artifact.ts)).
-- The server survives only after it acknowledges a detach. Otherwise
-  [launcherWatch.ts](../../apps/server/src/launcherWatch.ts) shuts it down when its launcher exits.
-  Defer the swap whenever the owning server or the detach is uncertain.
-- No UI-only swap on Windows or from an AppImage. An AppImage unmounts when the old main process
-  exits, and the kept server dies with SIGBUS. Only a packaged run showed this. The `.deb` path was
-  proven with a real `dpkg` replacement. The macOS (Squirrel) path has not run in a packaged, signed
-  build. Test any change to `allowsUiOnlyDetach` in a packaged app first.
-- The terminal manager reports a terminal as busy until two childless polls pass. That state is for
-  the restart gate only. Keep it out of client-facing terminal metadata
-  ([Manager.ts](../../apps/server/src/terminal/Manager.ts), `hasBusyTerminal`).
-- While a full restart lease is held, the server refuses new work
+- Keeping the server running while only the Electron shell is replaced was tried and removed. In a
+  packaged AppImage run, the kept server died with SIGBUS when the old image unmounted. Unit tests
+  did not show it. Test any return of that idea in packaged builds on every platform first.
+- While the restart lease is held, the server refuses new work
   ([QuietRestartAdmission.ts](../../apps/server/src/desktopUpdate/QuietRestartAdmission.ts)). The
   refusal is temporary. Code that owns pending work must keep it and try again, not drop it
   ([ProviderContinuationService.ts](../../apps/server/src/orchestration-v2/ProviderContinuationService.ts)).
+- The terminal manager reports a terminal as busy until two childless polls pass. That state is for
+  the restart gate only. Keep it out of client-facing terminal metadata
+  ([Manager.ts](../../apps/server/src/terminal/Manager.ts), `hasBusyTerminal`).
 
 ## Recovering interrupted threads
 

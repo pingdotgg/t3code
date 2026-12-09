@@ -5,7 +5,6 @@ import { assert, it } from "@effect/vitest";
 import {
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
   DEFAULT_TERMINAL_ID,
-  ORCHESTRATION_PROTOCOL_VERSION,
   TERMINAL_BRACKETED_PASTE_START,
   TERMINAL_BRACKETED_PASTE_END,
   type TerminalWriteInput,
@@ -2667,12 +2666,8 @@ it.layer(
           version: 1,
           type: "quietRestartProbe",
           requestId: "req-terminal-write",
-          targetVersion: "1.42.0",
-          targetProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
-          allowUiOnlyDetach: false,
         });
         expect(lease.admitted).toBe(true);
-        expect(lease.mode).toBe("full");
 
         const refused = yield* manager
           .write({ ...target, data: "echo blocked\r" })

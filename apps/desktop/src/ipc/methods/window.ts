@@ -16,12 +16,10 @@ import {
   type DesktopEnvironmentBootstrap,
   type PickedThemeFile,
 } from "@t3tools/contracts";
-import { currentDesktopBootstrapToken } from "@t3tools/shared/desktopBootstrapToken";
 import { PROJECT_FAVICON_EXTENSIONS } from "@t3tools/shared/projectFavicon";
 import { resolveEditorCommand } from "@t3tools/shared/editor";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isRelayTracingEnabled } from "@t3tools/shared/otelEnvironment";
-import * as Clock from "effect/Clock";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Effect from "effect/Effect";
@@ -33,7 +31,6 @@ import * as DesktopState from "../../app/DesktopState.ts";
 import * as DesktopBackendConfiguration from "../../backend/DesktopBackendConfiguration.ts";
 import * as DesktopBackendManager from "../../backend/DesktopBackendManager.ts";
 import * as DesktopBackendPool from "../../backend/DesktopBackendPool.ts";
-import * as DesktopHomeOwner from "../../backend/DesktopHomeOwner.ts";
 import * as DesktopLocalEnvironmentAuth from "../../backend/DesktopLocalEnvironmentAuth.ts";
 import * as DesktopCustomFrontend from "../../app/DesktopCustomFrontend.ts";
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
@@ -189,40 +186,12 @@ export const getLocalEnvironmentBootstraps = DesktopIpc.makeSyncIpcMethod({
   handler: Effect.fn("desktop.ipc.window.getLocalEnvironmentBootstraps")(function* () {
     const pool = yield* DesktopBackendPool.DesktopBackendPool;
     const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
-    const state = yield* DesktopState.DesktopState;
     const instances = yield* pool.list;
-    const detachedHandoff = yield* Ref.get(state.detachedBackendHandoff);
     const bootstraps: DesktopEnvironmentBootstrap[] = [];
     for (const instance of instances) {
       const isPrimary = instance.id === PRIMARY_LOCAL_ENVIRONMENT_ID;
       const config = yield* instance.currentConfig;
       const snapshot = yield* instance.snapshot;
-      if (isPrimary && (Option.isNone(config) || !snapshot.ready)) {
-        if (
-          Option.isSome(detachedHandoff) &&
-          DesktopHomeOwner.isProcessAlive(detachedHandoff.value.pid)
-        ) {
-          const handoff = detachedHandoff.value;
-          const httpBaseUrl = URL.parse(handoff.httpBaseUrl);
-          if (httpBaseUrl !== null) {
-            const bootstrapToken = handoff.desktopBootstrapSecret
-              ? yield* currentDesktopBootstrapToken(
-                  handoff.desktopBootstrapSecret,
-                  yield* Clock.currentTimeMillis,
-                )
-              : handoff.desktopBootstrapToken;
-            bootstraps.push({
-              id: PRIMARY_LOCAL_ENVIRONMENT_ID,
-              label: yield* instance.label,
-              runningDistro: null,
-              httpBaseUrl: httpBaseUrl.href,
-              wsBaseUrl: toWebSocketBaseUrl(httpBaseUrl),
-              ...(bootstrapToken ? { bootstrapToken } : {}),
-            });
-            continue;
-          }
-        }
-      }
       if (Option.isNone(config) || Option.isSome(config.value.preflightFailure)) {
         const fatalPreflight =
           Option.isSome(config) &&

@@ -25,11 +25,10 @@ In the desktop app, choose how updates install in **Settings → About → Updat
 - **Download in background**: the update downloads by itself. You choose when to restart.
 - **Install quietly when idle**: the update downloads and installs when you are not using T3 Code.
 
-T3 Code counts as idle only after every window has been hidden or minimized for a short time, or the screen is locked. It does not interrupt work. If an agent is running, a terminal command is running, a phone or another device is connected, or an SSH environment is open, it waits. On some installs it updates the app window while that work keeps running, and finishes the server update when the work is done.
+T3 Code counts as idle only after every window has been hidden or minimized for a short time, or the screen is locked. It does not interrupt work. If an agent is running, a terminal command is running, a phone or another device is connected, or an SSH environment is open, it waits.
 
 To install one downloaded update this way without changing the setting, hover the **Update** button at the bottom of the sidebar and click **Relaunch when idle**. This applies only to that version. Click **Cancel** in the same place to undo it.
 
-- On Windows and with a Linux AppImage, the update always waits until all work is done.
 - If your organization sets updates to `"off"` in a [managed policy](./managed-policy.md#updates), this setting is locked.
 
 ## Continue threads after restarts

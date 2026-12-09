@@ -6,18 +6,14 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
-import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
 import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { ChildProcessSpawner } from "effect/process";
-import { ORCHESTRATION_PROTOCOL_VERSION, PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t3tools/contracts";
 import * as NetService from "@t3tools/shared/Net";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
-import * as SubscriptionRef from "effect/SubscriptionRef";
 import { vi } from "vite-plus/test";
 
 vi.mock("electron", () => ({}));
@@ -27,10 +23,7 @@ vi.mock("../ipc/DesktopIpcHandlers.ts", () => ({
   installDesktopIpcHandlers: () => Effect.void,
 }));
 vi.mock("../updates/DesktopRemoteUpdates.ts", () => ({ listen: Effect.void }));
-const quietRelaunchObserver = vi.hoisted(() => ({ onListen: (): void => {} }));
-vi.mock("../updates/QuietRelaunchObserver.ts", () => ({
-  listen: Effect.sync(() => quietRelaunchObserver.onListen()),
-}));
+vi.mock("../updates/QuietRelaunchObserver.ts", () => ({ listen: Effect.void }));
 vi.mock("../backend/DesktopBackendRecoveryProcess.ts", () => ({
   make: () => ({ recover: async () => undefined }),
 }));
@@ -61,7 +54,6 @@ import * as DesktopShellEnvironment from "../shell/DesktopShellEnvironment.ts";
 import * as DesktopSnapShot from "../snapShot/DesktopSnapShot.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
-import { writeDetachedBackendHandoff } from "../updates/quietRelaunchMarker.ts";
 import * as DesktopApplicationMenu from "../window/DesktopApplicationMenu.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as DesktopWslBackend from "../wsl/DesktopWslBackend.ts";
@@ -99,18 +91,6 @@ interface StubbedDesktop {
   readonly registerLinuxUrlHandler: Effect.Effect<void>;
   readonly initializeSnapShot?: Effect.Effect<void>;
   readonly backends?: ReadonlyArray<{ readonly stop: () => Effect.Effect<void> }>;
-  readonly primaryBackend?: {
-    readonly id?: string;
-    readonly start: Effect.Effect<void>;
-    readonly stop?: () => Effect.Effect<void>;
-    readonly currentConfig: Effect.Effect<Option.Option<unknown>>;
-    readonly waitForReady?: () => Effect.Effect<boolean>;
-  };
-  readonly httpClient?: HttpClient.HttpClient;
-  readonly useRealLocalAuth?: boolean;
-  readonly onLocalAuthReady?: (
-    auth: DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth["Service"],
-  ) => void;
   readonly flushRendererHistory?: Effect.Effect<void>;
   readonly tokenRequested?: Deferred.Deferred<void>;
   readonly activationStarted?: Deferred.Deferred<void>;
@@ -119,45 +99,6 @@ interface StubbedDesktop {
 const runStubbedDesktop = (stub: StubbedDesktop) =>
   Effect.gen(function* () {
     const quitting = yield* Ref.make(false);
-    const desktopState = {
-      quitting,
-      suppressInitialReveal: yield* Ref.make(false),
-      detachedBackendHandoff: yield* Ref.make(Option.none()),
-      primaryBackendStartup: yield* SubscriptionRef.make({ _tag: "Starting" as const }),
-    } as unknown as DesktopState.DesktopState["Service"];
-    const primaryInstance = stub.primaryBackend ?? {
-      id: PRIMARY_LOCAL_ENVIRONMENT_ID,
-      start: stub.record("backend"),
-      stop: () => Effect.void,
-      currentConfig: Effect.succeedSome({ preflightFailure: Option.none() }),
-      waitForReady: () => Effect.succeed(true),
-    };
-    const backendPool = {
-      primary: Effect.succeed(primaryInstance),
-      list: Effect.succeed(stub.backends ?? [primaryInstance]),
-    } as unknown as DesktopBackendPool.DesktopBackendPool["Service"];
-    const httpClient =
-      stub.httpClient ?? HttpClient.make(() => Effect.die("unexpected HTTP request"));
-    const localAuth = stub.useRealLocalAuth
-      ? yield* DesktopLocalEnvironmentAuth.make.pipe(
-          Effect.provideService(DesktopBackendPool.DesktopBackendPool, backendPool),
-          Effect.provideService(DesktopState.DesktopState, desktopState),
-          Effect.provideService(HttpClient.HttpClient, httpClient),
-          Effect.provide(NodeCrypto.layerMac),
-        )
-      : ({
-          getBearerToken: stub
-            .record("token")
-            .pipe(
-              Effect.andThen(
-                stub.tokenRequested
-                  ? Deferred.succeed(stub.tokenRequested, undefined)
-                  : Effect.void,
-              ),
-              Effect.as("token"),
-            ),
-        } satisfies DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth["Service"]);
-    stub.onLocalAuthReady?.(localAuth);
     const runApp = DesktopApp.program
       .pipe(
         Effect.provide(NodeCrypto.layer),
@@ -232,7 +173,9 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
         Effect.provideService(DesktopSnapShot.DesktopSnapShot, {
           initialize: stub.initializeSnapShot ?? Effect.void,
         } as DesktopSnapShot.DesktopSnapShot["Service"]),
-        Effect.provideService(DesktopState.DesktopState, desktopState),
+        Effect.provideService(DesktopState.DesktopState, {
+          quitting,
+        } as DesktopState.DesktopState["Service"]),
         Effect.provideService(DesktopWindow.DesktopWindow, {
           ensureMain: stub
             .record("window")
@@ -240,12 +183,14 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           createMainIfBackendReady: stub
             .record("window")
             .pipe(Effect.andThen(Deferred.succeed(stub.windowStarted, undefined))),
-          handleBackendReady: () =>
-            stub
-              .record("window")
-              .pipe(Effect.andThen(Deferred.succeed(stub.windowStarted, undefined))),
         } as unknown as DesktopWindow.DesktopWindow["Service"]),
-        Effect.provideService(DesktopBackendPool.DesktopBackendPool, backendPool),
+        Effect.provideService(DesktopBackendPool.DesktopBackendPool, {
+          primary: Effect.succeed({
+            start: stub.record("backend"),
+            currentConfig: Effect.succeedSome({ preflightFailure: Option.none() }),
+          }),
+          list: Effect.succeed(stub.backends ?? []),
+        } as unknown as DesktopBackendPool.DesktopBackendPool["Service"]),
         Effect.provideService(DesktopServerExposure.DesktopServerExposure, {
           configureFromSettings: () => Effect.succeed({ mode: "local-only" }),
           backendConfig: Effect.succeed({ httpBaseUrl: new URL("http://127.0.0.1:3773") }),
@@ -276,7 +221,18 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           Layer.mock(DesktopClientSettings.DesktopClientSettings, {}),
           Layer.mock(DesktopConnectionCatalogStore.DesktopConnectionCatalogStore, {}),
           Layer.mock(DesktopIpc.DesktopIpc, {}),
-          Layer.succeed(DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth, localAuth),
+          Layer.mock(DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth, {
+            getBearerToken: stub
+              .record("token")
+              .pipe(
+                Effect.andThen(
+                  stub.tokenRequested
+                    ? Deferred.succeed(stub.tokenRequested, undefined)
+                    : Effect.void,
+                ),
+                Effect.as("token"),
+              ),
+          }),
           Layer.mock(DesktopManagedPolicy.DesktopManagedPolicy, {}),
           Layer.succeed(DesktopPrimaryPaste.DesktopPrimaryPaste, { enabled: true }),
           Layer.mock(DesktopSshEnvironment.DesktopSshEnvironment, {}),
@@ -300,7 +256,10 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           stub.fileSystem,
           Layer.mock(NetService.NetService, {}),
           Path.layer,
-          Layer.succeed(HttpClient.HttpClient, httpClient),
+          Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make(() => Effect.die("unexpected HTTP request")),
+          ),
         ),
       ),
       Effect.forkScoped,
@@ -443,163 +402,4 @@ it.effect(
         "startup left the t3 <dir> control socket closed",
       );
     }).pipe(Effect.provide(Layer.mergeAll(DesktopShutdown.layer, NodeServices.layer))),
-);
-
-it.effect(
-  "adopts a detached backend handoff without starting primary and mints a bearer token",
-  () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-desktop-adopted-" });
-      const stateDir = path.join(baseDir, "userdata");
-      yield* fs.makeDirectory(stateDir, { recursive: true });
-      yield* fs.writeFileString(
-        path.join(stateDir, "server-runtime.json"),
-        JSON.stringify({ pid: process.pid, port: 3773, serverVersion: "1.2.3" }),
-      );
-      yield* writeDetachedBackendHandoff(baseDir, {
-        pid: process.pid,
-        port: 3773,
-        httpBaseUrl: "http://127.0.0.1:3773",
-        serverVersion: "1.2.3",
-        protocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
-        targetVersion: "1.2.4",
-        desktopBootstrapSecret: "adopted-secret",
-      });
-
-      const windowStarted = yield* Deferred.make<void>();
-      const tokenRequested = yield* Deferred.make<void>();
-      const requestCount = yield* Ref.make(0);
-      const events: string[] = [];
-      let localAuth: DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth["Service"] | undefined;
-      quietRelaunchObserver.onListen = () => {
-        events.push("quietRelaunchListen");
-      };
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => {
-          quietRelaunchObserver.onListen = () => {};
-        }),
-      );
-
-      const app = yield* runStubbedDesktop({
-        localEnvironmentEnabled: true,
-        environment: {
-          path,
-          baseDir,
-          stateDir,
-        },
-        fileSystem: Layer.succeed(FileSystem.FileSystem, fs),
-        record: (event) =>
-          Effect.sync(() => {
-            events.push(event);
-          }),
-        windowStarted,
-        registerLinuxUrlHandler: Effect.void,
-        primaryBackend: {
-          id: PRIMARY_LOCAL_ENVIRONMENT_ID,
-          start: Effect.die("unexpected primaryBackend.start on adopted handoff"),
-          stop: () => Effect.void,
-          currentConfig: Effect.succeedNone,
-          waitForReady: () => Effect.succeed(false),
-        },
-        useRealLocalAuth: true,
-        onLocalAuthReady: (auth) => {
-          localAuth = auth;
-        },
-        httpClient: HttpClient.make((request) =>
-          Ref.update(requestCount, (count) => count + 1).pipe(
-            Effect.andThen(Deferred.succeed(tokenRequested, undefined)),
-            Effect.as(
-              HttpClientResponse.fromWeb(
-                request,
-                new Response(
-                  JSON.stringify({
-                    access_token: "adopted-bearer-token",
-                    issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
-                    token_type: "Bearer",
-                    expires_in: 3600,
-                    scope: "orchestration:read",
-                  }),
-                  { status: 200, headers: { "content-type": "application/json" } },
-                ),
-              ),
-            ),
-          ),
-        ),
-      });
-
-      yield* Deferred.await(windowStarted);
-      yield* Deferred.await(tokenRequested);
-      assert.isDefined(localAuth);
-      const bearerToken = yield* localAuth!.getBearerToken;
-      assert.strictEqual(bearerToken, "adopted-bearer-token");
-      assert.strictEqual(yield* Ref.get(requestCount), 1);
-      assert.notInclude(events, "backend");
-      // A rollover from the observer must not race adoption of the detached backend's endpoint.
-      assert.isAbove(events.indexOf("quietRelaunchListen"), events.indexOf("window"));
-
-      yield* (yield* DesktopShutdown.DesktopShutdown).request;
-      yield* Fiber.join(app);
-    }).pipe(Effect.provide(Layer.mergeAll(DesktopShutdown.layer, NodeServices.layer))),
-);
-
-it.effect("logs a warning instead of swallowing bearer token failures on adopted startup", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-desktop-adopted-fail-" });
-    const stateDir = path.join(baseDir, "userdata");
-    yield* fs.makeDirectory(stateDir, { recursive: true });
-    yield* fs.writeFileString(
-      path.join(stateDir, "server-runtime.json"),
-      JSON.stringify({ pid: process.pid, port: 3773, serverVersion: "1.2.3" }),
-    );
-    yield* writeDetachedBackendHandoff(baseDir, {
-      pid: process.pid,
-      port: 3773,
-      httpBaseUrl: "http://127.0.0.1:3773",
-      serverVersion: "1.2.3",
-      protocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
-      targetVersion: "1.2.4",
-    });
-
-    const windowStarted = yield* Deferred.make<void>();
-    const warningLogged = yield* Deferred.make<string>();
-    const logger = Logger.make(({ logLevel, message }) => {
-      if (logLevel !== "Warn") return;
-      const text = Array.isArray(message) ? message.map(String).join(" ") : String(message);
-      if (text.includes("failed to fetch bearer token for detached backend handoff")) {
-        Deferred.doneUnsafe(warningLogged, Exit.succeed(text));
-      }
-    });
-
-    const app = yield* runStubbedDesktop({
-      localEnvironmentEnabled: true,
-      environment: {
-        path,
-        baseDir,
-        stateDir,
-      },
-      fileSystem: Layer.succeed(FileSystem.FileSystem, fs),
-      record: () => Effect.void,
-      windowStarted,
-      registerLinuxUrlHandler: Effect.void,
-      primaryBackend: {
-        id: PRIMARY_LOCAL_ENVIRONMENT_ID,
-        start: Effect.die("unexpected primaryBackend.start on adopted handoff"),
-        stop: () => Effect.void,
-        currentConfig: Effect.succeedNone,
-        waitForReady: () => Effect.succeed(false),
-      },
-      useRealLocalAuth: true,
-    }).pipe(Effect.provide(Logger.layer([logger], { mergeWithExisting: false })));
-
-    yield* Deferred.await(windowStarted);
-    const warning = yield* Deferred.await(warningLogged);
-    assert.include(warning, "failed to fetch bearer token for detached backend handoff");
-
-    yield* (yield* DesktopShutdown.DesktopShutdown).request;
-    yield* Fiber.join(app);
-  }).pipe(Effect.provide(Layer.mergeAll(DesktopShutdown.layer, NodeServices.layer))),
 );

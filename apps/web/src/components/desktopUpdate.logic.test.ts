@@ -93,7 +93,7 @@ describe("desktop update button state", () => {
 });
 
 describe("quiet relaunch status helpers", () => {
-  it("describes armed quiet relaunch and pending detached backend rollover", () => {
+  it("describes an armed quiet relaunch", () => {
     const armedState: DesktopUpdateState = {
       ...baseState,
       status: "downloaded",
@@ -103,30 +103,10 @@ describe("quiet relaunch status helpers", () => {
         automation: "install-when-idle",
         armed: true,
         manual: false,
-        mode: null,
         blockers: ["window_visible"],
-        detachedBackendVersion: null,
-        pendingBackendRollover: false,
       },
     };
     expect(getDesktopQuietRelaunchSummary(armedState)).toContain("relaunch quietly");
     expect(getDesktopUpdateButtonTooltip(armedState)).toContain("relaunch quietly when idle");
-
-    const rolloverState: DesktopUpdateState = {
-      ...baseState,
-      status: "idle",
-      quietRelaunch: {
-        automation: "install-when-idle",
-        armed: false,
-        manual: false,
-        mode: null,
-        blockers: [],
-        detachedBackendVersion: "1.0.0",
-        pendingBackendRollover: true,
-      },
-    };
-    expect(getDesktopQuietRelaunchSummary(rolloverState)).toContain(
-      "Local server will finish updating when idle",
-    );
   });
 });

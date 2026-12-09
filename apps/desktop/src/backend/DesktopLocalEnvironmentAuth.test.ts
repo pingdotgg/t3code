@@ -6,7 +6,6 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as HttpClient from "effect/http/HttpClient";
@@ -19,7 +18,6 @@ import {
 } from "@t3tools/shared/desktopBootstrapToken";
 import * as TestClock from "effect/testing/TestClock";
 
-import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopBackendPool from "./DesktopBackendPool.ts";
 import * as DesktopLocalEnvironmentAuth from "./DesktopLocalEnvironmentAuth.ts";
 
@@ -85,9 +83,7 @@ describe("DesktopLocalEnvironmentAuth", () => {
         ]),
       } as unknown as DesktopBackendPool.DesktopBackendPool["Service"]);
       const layerTest = DesktopLocalEnvironmentAuth.layer.pipe(
-        Layer.provide(
-          Layer.mergeAll(layerPool, DesktopState.layer, layerHttpClient, NodeCrypto.layerMac),
-        ),
+        Layer.provide(Layer.mergeAll(layerPool, layerHttpClient, NodeCrypto.layerMac)),
       );
 
       const [first, second] = yield* Effect.gen(function* () {
@@ -158,9 +154,7 @@ describe("DesktopLocalEnvironmentAuth", () => {
         }).pipe(
           Effect.provide(
             DesktopLocalEnvironmentAuth.layer.pipe(
-              Layer.provide(
-                Layer.mergeAll(poolLayer, DesktopState.layer, httpClientLayer, NodeCrypto.layerMac),
-              ),
+              Layer.provide(Layer.mergeAll(poolLayer, httpClientLayer, NodeCrypto.layerMac)),
             ),
           ),
         );
@@ -217,9 +211,7 @@ describe("DesktopLocalEnvironmentAuth", () => {
       const auth = yield* DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth.pipe(
         Effect.provide(
           DesktopLocalEnvironmentAuth.layer.pipe(
-            Layer.provide(
-              Layer.mergeAll(layerPool, DesktopState.layer, layerHttpClient, NodeCrypto.layerMac),
-            ),
+            Layer.provide(Layer.mergeAll(layerPool, layerHttpClient, NodeCrypto.layerMac)),
           ),
         ),
       );
@@ -264,12 +256,7 @@ describe("DesktopLocalEnvironmentAuth", () => {
         Effect.provide(
           DesktopLocalEnvironmentAuth.layer.pipe(
             Layer.provide(
-              Layer.mergeAll(
-                layerRestartingPool,
-                DesktopState.layer,
-                layerHttpClient,
-                NodeCrypto.layerMac,
-              ),
+              Layer.mergeAll(layerRestartingPool, layerHttpClient, NodeCrypto.layerMac),
             ),
           ),
         ),
@@ -325,9 +312,7 @@ describe("DesktopLocalEnvironmentAuth", () => {
       const auth = yield* DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth.pipe(
         Effect.provide(
           DesktopLocalEnvironmentAuth.layer.pipe(
-            Layer.provide(
-              Layer.mergeAll(layerPool, DesktopState.layer, layerHttpClient, NodeCrypto.layerMac),
-            ),
+            Layer.provide(Layer.mergeAll(layerPool, layerHttpClient, NodeCrypto.layerMac)),
           ),
         ),
       );
@@ -339,140 +324,5 @@ describe("DesktopLocalEnvironmentAuth", () => {
       assert.isTrue(Result.isSuccess(result));
       assert.strictEqual(yield* Ref.get(requestCount), 4);
     }).pipe(Effect.provide(TestClock.layer())),
-  );
-
-  it.effect(
-    "mints a bearer token from an adopted detached backend handoff without primary.currentConfig",
-    () =>
-      Effect.gen(function* () {
-        const requestCount = yield* Ref.make(0);
-        const presented = yield* Ref.make<string | null>(null);
-        const requestedUrl = yield* Ref.make<string | null>(null);
-        const layerHttpClient = Layer.succeed(
-          HttpClient.HttpClient,
-          HttpClient.make((request) => {
-            const body =
-              request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "";
-            return Effect.all([
-              Ref.update(requestCount, (count) => count + 1),
-              Ref.set(presented, new URLSearchParams(body).get("subject_token")),
-              Ref.set(requestedUrl, request.url),
-            ]).pipe(Effect.as(tokenResponse(request)));
-          }),
-        );
-        const unstartedPool = Layer.succeed(DesktopBackendPool.DesktopBackendPool, {
-          list: Effect.succeed([
-            {
-              id: PRIMARY_LOCAL_ENVIRONMENT_ID,
-              label: Effect.succeed("Local environment"),
-              currentConfig: Effect.succeedNone,
-              waitForReady: () => Effect.succeed(false),
-            },
-          ]),
-        } as unknown as DesktopBackendPool.DesktopBackendPool["Service"]);
-        const stateLayer = Layer.effect(
-          DesktopState.DesktopState,
-          Effect.gen(function* () {
-            const state = yield* DesktopState.DesktopState;
-            yield* Ref.set(
-              state.detachedBackendHandoff,
-              Option.some({
-                createdAt: 1_000,
-                expiresAt: 61_000,
-                pid: process.pid,
-                port: 3773,
-                httpBaseUrl: "http://127.0.0.1:3773",
-                serverVersion: "1.2.3",
-                protocolVersion: 2,
-                targetVersion: "1.2.4",
-                desktopBootstrapSecret: "adopted-secret",
-              }),
-            );
-            return state;
-          }),
-        ).pipe(Layer.provide(DesktopState.layer));
-
-        yield* TestClock.setTime(DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS * 3 + 1);
-        const [first, second] = yield* Effect.gen(function* () {
-          const auth = yield* DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth;
-          return yield* Effect.all([auth.getBearerToken, auth.getBearerToken]);
-        }).pipe(
-          Effect.provide(
-            DesktopLocalEnvironmentAuth.layer.pipe(
-              Layer.provide(
-                Layer.mergeAll(unstartedPool, stateLayer, layerHttpClient, NodeCrypto.layerMac),
-              ),
-            ),
-          ),
-        );
-
-        assert.strictEqual(first, "desktop-bearer-token");
-        assert.strictEqual(second, "desktop-bearer-token");
-        assert.strictEqual(yield* Ref.get(requestCount), 1);
-        assert.strictEqual(yield* Ref.get(requestedUrl), "http://127.0.0.1:3773/oauth/token");
-        assert.strictEqual(
-          yield* Ref.get(presented),
-          yield* currentDesktopBootstrapToken(
-            "adopted-secret",
-            DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS * 3 + 1,
-          ).pipe(Effect.provide(NodeCrypto.layerMac)),
-        );
-      }).pipe(Effect.provide(TestClock.layer())),
-  );
-
-  it.effect(
-    "fails with DesktopLocalEnvironmentAuthBackendNotConfiguredError when an adopted handoff has no credentials",
-    () =>
-      Effect.gen(function* () {
-        const unstartedPool = Layer.succeed(DesktopBackendPool.DesktopBackendPool, {
-          list: Effect.succeed([
-            {
-              id: PRIMARY_LOCAL_ENVIRONMENT_ID,
-              label: Effect.succeed("Local environment"),
-              currentConfig: Effect.succeedNone,
-              waitForReady: () => Effect.succeed(false),
-            },
-          ]),
-        } as unknown as DesktopBackendPool.DesktopBackendPool["Service"]);
-        const stateLayer = Layer.effect(
-          DesktopState.DesktopState,
-          Effect.gen(function* () {
-            const state = yield* DesktopState.DesktopState;
-            yield* Ref.set(
-              state.detachedBackendHandoff,
-              Option.some({
-                createdAt: 1_000,
-                expiresAt: 61_000,
-                pid: process.pid,
-                port: 3773,
-                httpBaseUrl: "http://127.0.0.1:3773",
-                serverVersion: "1.2.3",
-                protocolVersion: 2,
-                targetVersion: "1.2.4",
-              }),
-            );
-            return state;
-          }),
-        ).pipe(Layer.provide(DesktopState.layer));
-        const layerHttpClient = Layer.succeed(
-          HttpClient.HttpClient,
-          HttpClient.make(() => Effect.die("unexpected HTTP request")),
-        );
-
-        const error = yield* Effect.gen(function* () {
-          const auth = yield* DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth;
-          return yield* auth.getBearerToken.pipe(Effect.flip);
-        }).pipe(
-          Effect.provide(
-            DesktopLocalEnvironmentAuth.layer.pipe(
-              Layer.provide(
-                Layer.mergeAll(unstartedPool, stateLayer, layerHttpClient, NodeCrypto.layerMac),
-              ),
-            ),
-          ),
-        );
-
-        assert.strictEqual(error._tag, "DesktopLocalEnvironmentAuthBackendNotConfiguredError");
-      }).pipe(Effect.provide(TestClock.layer())),
   );
 });

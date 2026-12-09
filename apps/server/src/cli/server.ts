@@ -8,7 +8,7 @@ import * as CliError from "effect/cli/CliError";
 
 import { awaitServiceLauncherStop } from "../cloud/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
-import * as LauncherWatch from "../launcherWatch.ts";
+import { stopOnLauncherLoss } from "../launcherWatch.ts";
 import * as DatabaseMaintenance from "../persistence/DatabaseMaintenance.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as AutomaticPort from "./automaticPort.ts";
@@ -46,11 +46,8 @@ const runServerCommand = Effect.fnUntraced(function* (
       ),
     ),
   );
-  const guarded =
-    config.mode !== "desktop" || config.desktopBootstrapToken === undefined
-      ? run
-      : LauncherWatch.stopOnLauncherLoss(run);
-  return yield* guarded.pipe(Effect.provide(LauncherWatch.layer));
+  if (config.mode !== "desktop" || config.desktopBootstrapToken === undefined) return yield* run;
+  return yield* stopOnLauncherLoss(run);
 });
 
 export const runDefaultServerCommand = Effect.fnUntraced(function* (flags: CliServerFlags) {

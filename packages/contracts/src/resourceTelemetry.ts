@@ -10,7 +10,6 @@ import {
 import { HostPowerSnapshot } from "./background.ts";
 import {
   DesktopQuietRestartBlockerSchema,
-  DesktopQuietRestartModeSchema,
   DesktopUpdateChannelSchema,
   DesktopUpdateStateSchema,
 } from "./ipc.ts";
@@ -484,9 +483,6 @@ export const DesktopQuietRestartProbeRequest = Schema.Struct({
   version: Schema.Literal(1),
   type: Schema.Literal("quietRestartProbe"),
   requestId: TrimmedNonEmptyString,
-  targetVersion: TrimmedNonEmptyString,
-  targetProtocolVersion: NonNegativeInt,
-  allowUiOnlyDetach: Schema.Boolean,
 });
 export type DesktopQuietRestartProbeRequest = typeof DesktopQuietRestartProbeRequest.Type;
 
@@ -497,14 +493,6 @@ export const DesktopQuietRestartReleaseRequest = Schema.Struct({
 });
 export type DesktopQuietRestartReleaseRequest = typeof DesktopQuietRestartReleaseRequest.Type;
 
-export const DesktopQuietRestartDetachRequest = Schema.Struct({
-  version: Schema.Literal(1),
-  type: Schema.Literal("quietRestartDetach"),
-  requestId: TrimmedNonEmptyString,
-  detached: Schema.Boolean,
-});
-export type DesktopQuietRestartDetachRequest = typeof DesktopQuietRestartDetachRequest.Type;
-
 export const DesktopHostTelemetryMessage = Schema.Union([
   DesktopHostTelemetryHello,
   DesktopShellEnvironmentSnapshot,
@@ -512,7 +500,6 @@ export const DesktopHostTelemetryMessage = Schema.Union([
   DesktopUpdateStatusReport,
   DesktopQuietRestartProbeRequest,
   DesktopQuietRestartReleaseRequest,
-  DesktopQuietRestartDetachRequest,
 ]);
 export type DesktopHostTelemetryMessage = typeof DesktopHostTelemetryMessage.Type;
 
@@ -532,9 +519,6 @@ export const DesktopTelemetrySetHostPowerIntervals = Schema.Struct({
 export type DesktopTelemetrySetHostPowerIntervals =
   typeof DesktopTelemetrySetHostPowerIntervals.Type;
 
-export const DesktopRemoteUpdateInstallPolicy = Schema.Literals(["immediate", "when-idle"]);
-export type DesktopRemoteUpdateInstallPolicy = typeof DesktopRemoteUpdateInstallPolicy.Type;
-
 /** Runs check/download/quit-and-install without local confirmation; the remote RPC click supplies consent. */
 export const DesktopTelemetryRequestDesktopUpdate = Schema.Struct({
   version: Schema.Literal(1),
@@ -543,8 +527,6 @@ export const DesktopTelemetryRequestDesktopUpdate = Schema.Struct({
   /** A track switch: move to this channel first, and install only `targetVersion`. */
   channel: Schema.optionalKey(DesktopUpdateChannelSchema),
   targetVersion: Schema.optionalKey(TrimmedNonEmptyString),
-  /** When `when-idle`, stage the download and arm quiet relaunch instead of immediate install. */
-  installPolicy: Schema.optionalKey(DesktopRemoteUpdateInstallPolicy),
 });
 export type DesktopTelemetryRequestDesktopUpdate = typeof DesktopTelemetryRequestDesktopUpdate.Type;
 
@@ -575,11 +557,7 @@ export const DesktopTelemetryQuietRestartProbeResult = Schema.Struct({
   type: Schema.Literal("quietRestartProbeResult"),
   requestId: TrimmedNonEmptyString,
   admitted: Schema.Boolean,
-  mode: Schema.NullOr(DesktopQuietRestartModeSchema),
   blockers: Schema.Array(DesktopQuietRestartBlockerSchema),
-  serverVersion: TrimmedNonEmptyString,
-  serverProtocolVersion: NonNegativeInt,
-  pendingBackendRollover: Schema.Boolean,
 });
 export type DesktopTelemetryQuietRestartProbeResult =
   typeof DesktopTelemetryQuietRestartProbeResult.Type;
@@ -591,16 +569,6 @@ export const DesktopTelemetryIdleTransition = Schema.Struct({
   idle: Schema.Boolean,
 });
 export type DesktopTelemetryIdleTransition = typeof DesktopTelemetryIdleTransition.Type;
-
-/** Server acknowledgement that its launcher-loss watchdog detachment state was applied. */
-export const DesktopTelemetryQuietRestartDetachResult = Schema.Struct({
-  version: Schema.Literal(1),
-  type: Schema.Literal("quietRestartDetachResult"),
-  requestId: TrimmedNonEmptyString,
-  detached: Schema.Boolean,
-});
-export type DesktopTelemetryQuietRestartDetachResult =
-  typeof DesktopTelemetryQuietRestartDetachResult.Type;
 
 /** Selects the file in the running Explorer; `explorer.exe /select` leaves a process behind per reveal. */
 export const DesktopTelemetryRevealItemInFolder = Schema.Struct({
@@ -619,7 +587,6 @@ export const DesktopTelemetryControlMessage = Schema.Union([
   DesktopTelemetryCancelDesktopUpdate,
   DesktopTelemetryQuietRestartProbeResult,
   DesktopTelemetryIdleTransition,
-  DesktopTelemetryQuietRestartDetachResult,
 ]);
 export type DesktopTelemetryControlMessage = typeof DesktopTelemetryControlMessage.Type;
 

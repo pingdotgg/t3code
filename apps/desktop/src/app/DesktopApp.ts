@@ -6,8 +6,6 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import * as SubscriptionRef from "effect/SubscriptionRef";
-import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
 
 import * as NetService from "@t3tools/shared/Net";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -44,10 +42,7 @@ import * as DesktopState from "./DesktopState.ts";
 import * as DesktopRemoteUpdates from "../updates/DesktopRemoteUpdates.ts";
 import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
 import * as QuietRelaunchObserver from "../updates/QuietRelaunchObserver.ts";
-import {
-  consumeDetachedBackendHandoff,
-  consumeQuietRelaunchMarker,
-} from "../updates/quietRelaunchMarker.ts";
+import { consumeQuietRelaunchMarker } from "../updates/quietRelaunchMarker.ts";
 import * as DesktopSnapShot from "../snapShot/DesktopSnapShot.ts";
 import * as DesktopWslBackend from "../wsl/DesktopWslBackend.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
@@ -243,40 +238,6 @@ const startLocalBackend = Effect.gen(function* () {
 
   if (environment.isDevelopment && Option.isNone(environment.configuredBackendPort)) {
     return yield* new DesktopDevelopmentBackendPortRequiredError();
-  }
-
-  const detachedHandoff = yield* Ref.get(state.detachedBackendHandoff);
-  if (
-    Option.isSome(detachedHandoff) &&
-    DesktopHomeOwner.isProcessAlive(detachedHandoff.value.pid)
-  ) {
-    yield* logBootstrapInfo("bootstrap adopting detached local backend from UI-only update swap", {
-      pid: detachedHandoff.value.pid,
-      port: detachedHandoff.value.port,
-      serverVersion: detachedHandoff.value.serverVersion,
-    });
-    yield* serverExposure.configureFromSettings({ port: detachedHandoff.value.port });
-    yield* desktopWindow.handleBackendReady(new URL(detachedHandoff.value.httpBaseUrl)).pipe(
-      Effect.catch((error) =>
-        logBootstrapWarning("failed to open main window for detached backend handoff", {
-          error: error.message,
-        }),
-      ),
-    );
-    yield* SubscriptionRef.set(state.primaryBackendStartup, { _tag: "Ready" });
-    yield* Effect.forkScoped(
-      (yield* DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth).getBearerToken.pipe(
-        Effect.catch((error) =>
-          logBootstrapWarning("failed to fetch bearer token for detached backend handoff", {
-            pid: detachedHandoff.value.pid,
-            port: detachedHandoff.value.port,
-            errorTag: error._tag,
-            error: error.message,
-          }),
-        ),
-      ),
-    );
-    return true;
   }
 
   yield* DesktopBackendPool.recoverLocalBackend;
@@ -491,28 +452,6 @@ const startup = Effect.gen(function* () {
       targetVersion: quietMarker.value.targetVersion,
     });
   }
-  const detachedHandoff = yield* consumeDetachedBackendHandoff(environment.baseDir).pipe(
-    Effect.catchCause(() => Effect.succeedNone),
-  );
-  if (
-    Option.isSome(detachedHandoff) &&
-    detachedHandoff.value.protocolVersion === ORCHESTRATION_PROTOCOL_VERSION &&
-    DesktopHomeOwner.isProcessAlive(detachedHandoff.value.pid)
-  ) {
-    const liveOwner = yield* DesktopHomeOwner.readLiveHomeOwner();
-    if (
-      Option.isSome(liveOwner) &&
-      liveOwner.value.pid === detachedHandoff.value.pid &&
-      liveOwner.value.port === detachedHandoff.value.port
-    ) {
-      yield* Ref.set(state.detachedBackendHandoff, detachedHandoff);
-      yield* logStartupInfo("verified detached local backend handoff", {
-        pid: detachedHandoff.value.pid,
-        port: detachedHandoff.value.port,
-        serverVersion: detachedHandoff.value.serverVersion,
-      });
-    }
-  }
   // Sets canInstallUpdates, which the backend bootstrap payload reads.
   yield* updates.configure;
   yield* DesktopRemoteUpdates.listen;
@@ -525,8 +464,6 @@ const startup = Effect.gen(function* () {
   const backendStarted = yield* startLocalBackend.pipe(
     Effect.catchCause((cause) => fatalStartupCause("bootstrap", cause)),
   );
-  // The observer can roll a detached backend over onto the primary, which needs the endpoint
-  // startLocalBackend configures and must not race its adoption of that backend.
   yield* QuietRelaunchObserver.listen;
   yield* previewPasskeys.configure;
   yield* Fiber.join(frontendStarted);

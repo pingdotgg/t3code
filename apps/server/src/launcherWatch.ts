@@ -1,9 +1,5 @@
-import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
-import * as Ref from "effect/Ref";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 const DEFAULT_POLL_INTERVAL = Duration.seconds(2);
@@ -13,31 +9,10 @@ const DEFAULT_SHUTDOWN_GRACE = Duration.seconds(5);
 // Capture before config and bootstrap reads to detect launcher loss during startup.
 const startupParentPid = process.ppid;
 
-export class LauncherWatch extends Context.Service<
-  LauncherWatch,
-  {
-    readonly isDetached: Effect.Effect<boolean>;
-    readonly setDetached: (detached: boolean) => Effect.Effect<void>;
-  }
->()("t3/launcherWatch") {}
-
-const make = Effect.gen(function* () {
-  const detached = yield* Ref.make(false);
-  return LauncherWatch.of({
-    isDetached: Ref.get(detached),
-    setDetached: Effect.fn("LauncherWatch.setDetached")(function (value) {
-      return Ref.set(detached, value);
-    }),
-  });
-});
-
-export const layer = Layer.effect(LauncherWatch, make);
-
 interface LauncherWatchOptions {
   readonly launcherPid?: number;
   readonly getParentPid?: () => number;
   readonly interval?: Duration.Input;
-  readonly isDetached?: Effect.Effect<boolean>;
 }
 
 /**
@@ -49,33 +24,18 @@ const awaitLauncherLoss = Effect.fn("launcherWatch.awaitLauncherLoss")(function*
   options?: LauncherWatchOptions,
 ): Effect.fn.Return<void> {
   const platform = yield* HostProcess.Platform;
-  const watch = yield* Effect.serviceOption(LauncherWatch);
   const launcherPid = options?.launcherPid ?? startupParentPid;
   const getParentPid = options?.getParentPid ?? (() => process.ppid);
   const interval = options?.interval ?? DEFAULT_POLL_INTERVAL;
-  const isDetached =
-    options?.isDetached ??
-    Option.match(watch, {
-      onNone: () => Effect.succeed(false),
-      onSome: (service) => service.isDetached,
-    });
   if (platform === "win32" || launcherPid <= 1) return yield* Effect.never;
   const poll: Effect.Effect<void> = Effect.suspend(() => {
     const parentPid = getParentPid();
-    if (parentPid === launcherPid) {
-      return Effect.flatMap(Effect.sleep(interval), () => poll);
-    }
-    return Effect.flatMap(isDetached, (detached) =>
-      detached
-        ? Effect.logInfo("desktop launcher exited after UI-only detach; keeping backend alive", {
-            launcherPid,
-            parentPid,
-          }).pipe(Effect.andThen(Effect.never))
-        : Effect.logWarning("desktop launcher is gone; shutting down the backend", {
-            launcherPid,
-            parentPid,
-          }),
-    );
+    return parentPid === launcherPid
+      ? Effect.flatMap(Effect.sleep(interval), () => poll)
+      : Effect.logWarning("desktop launcher is gone; shutting down the backend", {
+          launcherPid,
+          parentPid,
+        });
   });
   return yield* poll;
 });
