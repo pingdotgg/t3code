@@ -23175,5 +23175,10 @@
   "56a3cb02e961194c": "Aún no hay subagentes",
   "1108860eb12b1a2c": "Abrir los paneles de subagentes, pull requests y cambios de forma proactiva",
   "5343a6d5a58c9fee": "Abre primero los subagentes activos y las pull requests vinculadas. Si no hay, abre Cambios cuando se editan al menos 3 archivos o 50 líneas.",
-  "03f05e395eb0ecad": "proactivo abrir automáticamente subagentes agentes diff pull request pr panel derecho agente finalización"
+  "03f05e395eb0ecad": "proactivo abrir automáticamente subagentes agentes diff pull request pr panel derecho agente finalización",
+  "28a509bce2c89d11": "Muestra la tarjeta de detalles del hilo en hilos nuevos. El botón del encabezado sigue mostrándola u ocultándola en cualquier hilo.",
+  "dab9aea4c2b8b0af": "Restablecer «Mostrar detalles del hilo» al valor predeterminado",
+  "87049a246bdcea3c": "Mostrar detalles del hilo en hilos nuevos",
+  "9b6cf113432ce154": "Mostrar detalles del hilo",
+  "3235c53959bacf7d": "hilo detalles tarjeta panel ocultar oculto predeterminado nuevos hilos espacio"
 }

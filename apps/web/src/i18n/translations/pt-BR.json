@@ -23183,5 +23183,10 @@
   "56a3cb02e961194c": "Nenhum subagente ainda",
   "1108860eb12b1a2c": "Abrir os painéis de subagentes, pull requests e alterações proativamente",
   "5343a6d5a58c9fee": "Abre primeiro os subagentes ativos e os pull requests vinculados. Caso contrário, abre Alterações para edições em pelo menos 3 arquivos ou 50 linhas.",
-  "03f05e395eb0ecad": "proativo abrir automaticamente subagentes agentes diff pull request pr painel direito agente conclusão"
+  "03f05e395eb0ecad": "proativo abrir automaticamente subagentes agentes diff pull request pr painel direito agente conclusão",
+  "28a509bce2c89d11": "Mostra o cartão de detalhes da thread em novas threads. O botão do cabeçalho continua mostrando ou ocultando o cartão em qualquer thread.",
+  "dab9aea4c2b8b0af": "Redefinir exibição de detalhes da thread para o padrão",
+  "87049a246bdcea3c": "Mostrar detalhes da thread em novas threads",
+  "9b6cf113432ce154": "Mostrar detalhes da thread",
+  "3235c53959bacf7d": "thread detalhes cartão painel ocultar oculto padrão novas threads espaço"
 }

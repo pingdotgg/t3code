@@ -22881,5 +22881,10 @@
   "56a3cb02e961194c": "No subagents yet",
   "1108860eb12b1a2c": "Open subagents, pull requests, and changes panels proactively",
   "5343a6d5a58c9fee": "Open active subagents and linked pull requests first. Otherwise, open Changes for edits to at least 3 files or 50 lines.",
-  "03f05e395eb0ecad": "proactive automatically open subagents agents diff pull request pr right panel agent completion"
+  "03f05e395eb0ecad": "proactive automatically open subagents agents diff pull request pr right panel agent completion",
+  "28a509bce2c89d11": "Show the thread details card in new threads. The header button still shows or hides it in any thread.",
+  "dab9aea4c2b8b0af": "Reset show thread details to default",
+  "87049a246bdcea3c": "Show thread details in new threads",
+  "9b6cf113432ce154": "Show thread details",
+  "3235c53959bacf7d": "thread details card panel hide hidden default new threads space"
 }
