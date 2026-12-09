@@ -1,4 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import { useAuth } from "@clerk/react";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -60,7 +61,7 @@ import { RadioGroup } from "../ui/radio-group";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { WizardFooter, WizardHeader, WizardPanel, WizardPopup, WizardSteps } from "../ui/wizard";
-import { afterFailedCheck, resolveMcpGate } from "./mcpGate";
+import { afterFailedCheck, mcpGateRelay, resolveMcpGate } from "./mcpGate";
 import { MCP_APPS, type McpApp, mcpHandoffAction, OTHER_MCP_APP_STEPS } from "./mcpApps";
 import { closeUseInAnotherApp } from "./useInAnotherAppDialogStore";
 
@@ -244,6 +245,7 @@ function useGate(environment: EnvironmentPresentation) {
     environmentId === usePrimaryEnvironmentId() ||
     isDesktopLocalConnectionTarget(environment.entry.target);
   const discovery = useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
+  const accountId = useAtomValue(managedRelaySessionAtom)?.accountId ?? null;
   const refreshDiscovery = useAtomCommand(relayEnvironmentDiscovery.refresh, {
     reportFailure: false,
   });
@@ -262,7 +264,6 @@ function useGate(environment: EnvironmentPresentation) {
   const reported = linkState?.reachability;
   const serverConfig = environment.serverConfig;
   const connected = environment.connection.phase === "connected";
-  const relayEntry = discovery.environments.get(environmentId);
   const gate = resolveMcpGate(
     {
       signedIn: isSignedIn,
@@ -275,16 +276,7 @@ function useGate(environment: EnvironmentPresentation) {
       linkState,
       linkStateError: controller.linkState.error,
       thisMachine,
-      relay:
-        !discovery.refreshing && (discovery.offline || Option.isSome(discovery.error))
-          ? { status: "failed" }
-          : Option.isSome(discovery.membership)
-            ? {
-                status: "listed",
-                endpoint: relayEntry?.environment.endpoint,
-                availability: relayEntry?.availability,
-              }
-            : { status: "loading" },
+      relay: mcpGateRelay(discovery, environmentId, accountId),
       reachability:
         typeof check === "string"
           ? "checking"

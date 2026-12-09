@@ -3,6 +3,7 @@ import type {
   EnvironmentConnectReachability,
 } from "@t3tools/contracts";
 import type { Discovery } from "@t3tools/client-runtime/relay";
+import * as Option from "effect/Option";
 import type { RelayManagedEndpoint } from "@t3tools/contracts/relay";
 
 import { msg } from "gt-react";
@@ -11,6 +12,40 @@ import { isManagedTunnelActive, t3ConnectMcpUrl } from "~/cloud/t3ConnectState";
 import { m, type MessageResolver } from "~/i18n/messages";
 
 type Unreachable = Extract<EnvironmentConnectReachability, { readonly status: "unreachable" }>;
+
+export type McpGateRelay =
+  | { readonly status: "loading" | "failed" }
+  | {
+      readonly status: "listed";
+      readonly endpoint: RelayManagedEndpoint | undefined;
+      readonly availability?: Discovery.RelayEnvironmentAvailability | undefined;
+    };
+
+/**
+ * What T3 Connect's list says about one machine. Discovery keeps its last rows through a refresh,
+ * so a machine missing from them counts as absent only in a settled, fresh list for this account.
+ */
+export function mcpGateRelay(
+  discovery: Discovery.RelayEnvironmentDiscoveryState,
+  environmentId: string,
+  accountId: string | null,
+): McpGateRelay {
+  if (!discovery.refreshing && (discovery.offline || Option.isSome(discovery.error))) {
+    return { status: "failed" };
+  }
+  const membership = Option.getOrUndefined(discovery.membership);
+  if (membership === undefined || membership.accountId !== accountId) return { status: "loading" };
+  const entry = discovery.environments.get(environmentId);
+  if (entry !== undefined) {
+    return {
+      status: "listed",
+      endpoint: entry.environment.endpoint,
+      availability: entry.availability,
+    };
+  }
+  if (discovery.refreshing) return { status: "loading" };
+  return membership.fresh ? { status: "listed", endpoint: undefined } : { status: "failed" };
+}
 
 /**
  * What stands between the user and the wizard's steps. Only `open` lets them go on: cloud apps
@@ -44,13 +79,7 @@ export function resolveMcpGate(
     /** A backend this device runs; its link state names its own tunnel. */
     readonly thisMachine: boolean;
     /** The account's machines on T3 Connect, where a saved machine's address and health come from. */
-    readonly relay:
-      | { readonly status: "loading" | "failed" }
-      | {
-          readonly status: "listed";
-          readonly endpoint: RelayManagedEndpoint | undefined;
-          readonly availability?: Discovery.RelayEnvironmentAvailability | undefined;
-        };
+    readonly relay: McpGateRelay;
     /** A check run for this gate: its answer, "checking" until it has one, or null if it failed. */
     readonly reachability: EnvironmentConnectReachability | "checking" | null;
   },

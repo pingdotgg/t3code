@@ -934,7 +934,17 @@ describe("EnvironmentRegistry", () => {
               fresh,
               listedAt: 0,
             }),
-            environments: new Map(environments),
+            // A checked row answers this listing unless the fixture says which one it answers.
+            environments: new Map(
+              environments.map(([environmentId, entry]) => [
+                environmentId,
+                entry.availability === "checking" ||
+                entry.availability === "unchecked" ||
+                entry.answeredListing !== undefined
+                  ? entry
+                  : { ...entry, answeredListing: listing },
+              ]),
+            ),
           });
           const list = (...environments: ReadonlyArray<ReturnType<typeof discoveredRow>>) =>
             Effect.suspend(() => {
@@ -1013,6 +1023,20 @@ describe("EnvironmentRegistry", () => {
           );
           yield* saved(third);
 
+          // An answer kept from an earlier listing shows, but saves only once this listing's check
+          // lands.
+          const kept = EnvironmentId.make("environment-relay-5");
+          const checkedNow = EnvironmentId.make("environment-relay-6");
+          const [, keptRow] = discoveredRow(kept);
+          yield* list([kept, { ...keptRow, answeredListing: listing }], discoveredRow(checkedNow));
+          yield* saved(checkedNow);
+          expect(yield* entry(kept)).toBeUndefined();
+          yield* SubscriptionRef.set(
+            state,
+            listed([discoveredRow(kept), discoveredRow(checkedNow)]),
+          );
+          yield* saved(kept);
+
           yield* registry.remove(first);
           yield* list(discoveredRow(first), discoveredRow(second));
           yield* saved(second);
@@ -1026,6 +1050,33 @@ describe("EnvironmentRegistry", () => {
           expect(yield* entry(second)).toBeUndefined();
         }).pipe(Effect.provide(harness.layer), Effect.scoped);
       }),
+  );
+
+  it.effect("a switched-off environment with its own SSH route keeps its compatibility block", () =>
+    Effect.gen(function* () {
+      const environmentId = SSH_CONNECTION.environmentId;
+      const relay = new RelayConnectionTarget({ environmentId, label: SSH_CONNECTION.label });
+      const harness = yield* makeHarness([SSH_CONNECTION, relay], [SSH_PROFILE]);
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        const entry = () =>
+          SubscriptionRef.get(registry.entries).pipe(Effect.map((all) => all.get(environmentId)));
+        const error = new ConnectionBlockedError({
+          reason: "unsupported",
+          detail: "Use a compatible client.",
+        });
+        yield* registry.setCompatibility(environmentId, error);
+        yield* registry.setEnabled(environmentId, false);
+        expect(yield* entry()).toMatchObject({ enabled: false, unsupportedReason: error.message });
+
+        const newer = new ConnectionBlockedError({
+          reason: "unsupported",
+          detail: "Update this host.",
+        });
+        yield* registry.setCompatibility(environmentId, newer);
+        expect(yield* entry()).toMatchObject({ enabled: false, unsupportedReason: newer.message });
+      }).pipe(Effect.provide(harness.layer));
+    }),
   );
 
   it.effect("a switched-off environment keeps no compatibility verdict and stays off", () =>

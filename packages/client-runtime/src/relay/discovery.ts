@@ -39,6 +39,11 @@ export interface RelayDiscoveredEnvironment {
   readonly availability: RelayEnvironmentAvailability;
   readonly status: Option.Option<RelayEnvironmentStatusResponse>;
   readonly error: Option.Option<ConnectionAttemptError>;
+  /**
+   * The `RelayAccountMembership.listing` whose health check gave this answer. Unset for an answer
+   * kept from an earlier listing, which shows until the new check lands but decides nothing.
+   */
+  readonly answeredListing?: number;
 }
 
 /** The environments the signed-in T3 Connect account lists, apart from their health. */
@@ -279,7 +284,9 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
       const environments = new Map(current.environments);
       environments.set(
         environmentId,
-        off.has(environmentId) ? listedRow(environment, undefined, false) : answer(existing),
+        off.has(environmentId)
+          ? listedRow(environment, undefined, false)
+          : { ...answer(existing), answeredListing: listing },
       );
       return { ...current, environments };
     });
@@ -436,7 +443,14 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
       const off = yield* Ref.get(switchedOff);
       yield* SubscriptionRef.update(state, (current) => ({
         ...current,
-        membership: Option.some({ accountId, records, listing, fresh: true, listedAt }),
+        // An answer that lands after the offline notice updates the rows but cannot vouch for them.
+        membership: Option.some({
+          accountId,
+          records,
+          listing,
+          fresh: !current.offline,
+          listedAt,
+        }),
         environments: new Map(
           records.map((environment) => [
             environment.environmentId,

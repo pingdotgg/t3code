@@ -6,16 +6,21 @@ import {
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
-import { AtomRegistry } from "effect/reactivity";
+import * as Option from "effect/Option";
+import { Atom, AtomRegistry } from "effect/reactivity";
 import { afterEach, vi } from "vite-plus/test";
 
 import * as ManagedRelay from "./managedRelay.ts";
+import * as RelayEnvironmentDiscovery from "./discovery.ts";
 import {
+  createManagedRelayQueryManager,
   createManagedRelaySession,
   deregisterManagedRelayEnvironment,
   ManagedRelaySessionError,
   managedRelaySessionAtom,
+  readManagedRelaySnapshotState,
   setManagedRelaySession,
 } from "./managedRelayState.ts";
 
@@ -193,4 +198,52 @@ describe("createManagedRelayQueryManager", () => {
       expect(secondRead).toHaveBeenCalledTimes(1);
     }),
   );
+});
+
+describe("environmentsAtom", () => {
+  afterEach(resetRegistry);
+
+  it("settles offline before any listing, and shows the list once connectivity returns", () => {
+    const discoveryState = Atom.make(
+      RelayEnvironmentDiscovery.EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE,
+    );
+    const noCommand = { label: "test", run: () => Effect.void };
+    const queries = createManagedRelayQueryManager(
+      Atom.runtime(Layer.succeed(ManagedRelay.ManagedRelayClient, createClient())),
+      {
+        membership: {
+          stateValueAtom: discoveryState,
+          refreshAfterMutation: noCommand,
+          revalidate: noCommand,
+        },
+      },
+    );
+    const environments = queries.environmentsAtom("account-1");
+    registry.mount(environments);
+    const snapshot = () => readManagedRelaySnapshotState(registry.get(environments));
+    const empty = RelayEnvironmentDiscovery.EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE;
+
+    registry.set(discoveryState, { ...empty, offline: true });
+    expect(snapshot()).toMatchObject({
+      data: null,
+      error: "This device is offline",
+      isPending: false,
+    });
+
+    registry.set(discoveryState, { ...empty, refreshing: true, listing: 1 });
+    expect(snapshot()).toMatchObject({ data: null, error: null, isPending: true });
+
+    registry.set(discoveryState, {
+      ...empty,
+      listing: 1,
+      membership: Option.some({
+        accountId: "account-1",
+        records: [environment],
+        listing: 1,
+        fresh: true,
+        listedAt: 0,
+      }),
+    });
+    expect(snapshot()).toMatchObject({ data: [environment], error: null, isPending: false });
+  });
 });

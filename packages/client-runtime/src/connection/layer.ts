@@ -131,16 +131,16 @@ export const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscovered
           if (!membership?.fresh || membership.listing !== listing || generation === undefined)
             return;
           const saved = yield* SubscriptionRef.get(registry.entries);
-          for (const { environment, availability, status } of current.environments.values()) {
+          for (const { environment, answeredListing, status } of current.environments.values()) {
             const environmentId = environment.environmentId;
-            // A machine saved over another route gets no T3 Connect route. An incompatible host
-            // is saved when a later health check accepts it.
+            // A machine saved over another route gets no T3 Connect route. A host waits for a
+            // health check of this listing, and an incompatible one is saved when a later check
+            // accepts it.
             const descriptor = Option.getOrUndefined(status)?.descriptor;
             if (
               saved.has(environmentId) ||
               !RelayEnvironmentDiscovery.isRelayConnectable(environment) ||
-              availability === "checking" ||
-              availability === "unchecked" ||
+              answeredListing !== listing ||
               (descriptor !== undefined &&
                 orchestrationProtocolCompatibilityError(descriptor) !== null)
             ) {

@@ -1,7 +1,9 @@
-import type { EnvironmentCloudLinkStateResult } from "@t3tools/contracts";
+import { EnvironmentId, type EnvironmentCloudLinkStateResult } from "@t3tools/contracts";
+import { Discovery } from "@t3tools/client-runtime/relay";
+import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveMcpGate } from "./mcpGate";
+import { mcpGateRelay, resolveMcpGate } from "./mcpGate";
 
 const reachable = {
   status: "reachable",
@@ -116,5 +118,59 @@ describe("resolveMcpGate", () => {
     ],
   ] as const)("stays closed with %s", (_, input, kind) => {
     expect(resolveMcpGate(input).kind).toBe(kind);
+  });
+});
+
+describe("mcpGateRelay", () => {
+  const listedMachine = EnvironmentId.make("environment-1");
+  const addedSince = EnvironmentId.make("environment-2");
+  const record = {
+    environmentId: listedMachine,
+    label: "Listed machine",
+    endpoint: savedTunnel,
+    linkedAt: "2026-11-08T00:00:00.000Z",
+  };
+  const state = (
+    membership: { readonly accountId: string; readonly fresh: boolean },
+    overrides: Partial<Discovery.RelayEnvironmentDiscoveryState> = {},
+  ): Discovery.RelayEnvironmentDiscoveryState => ({
+    ...Discovery.EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE,
+    listing: 1,
+    membership: Option.some({ ...membership, records: [record], listing: 1, listedAt: 0 }),
+    environments: new Map([
+      [
+        listedMachine,
+        {
+          environment: record,
+          availability: "online",
+          status: Option.none(),
+          error: Option.none(),
+        },
+      ],
+    ]),
+    ...overrides,
+  });
+
+  it("takes a missing machine as absent only from a settled, fresh list for this account", () => {
+    const fresh = state({ accountId: "account-1", fresh: true });
+    const stale = state({ accountId: "account-1", fresh: false });
+    expect(mcpGateRelay(fresh, addedSince, "account-1")).toEqual({
+      status: "listed",
+      endpoint: undefined,
+    });
+    // Kept rows answer for machines they hold, even while the list is asked again.
+    expect(mcpGateRelay({ ...stale, refreshing: true }, listedMachine, "account-1")).toEqual({
+      status: "listed",
+      endpoint: savedTunnel,
+      availability: "online",
+    });
+    expect(mcpGateRelay({ ...fresh, refreshing: true }, addedSince, "account-1")).toEqual({
+      status: "loading",
+    });
+    expect(mcpGateRelay(stale, addedSince, "account-1")).toEqual({ status: "failed" });
+    expect(mcpGateRelay(fresh, listedMachine, "account-2")).toEqual({ status: "loading" });
+    expect(mcpGateRelay({ ...fresh, offline: true }, listedMachine, "account-1")).toEqual({
+      status: "failed",
+    });
   });
 });

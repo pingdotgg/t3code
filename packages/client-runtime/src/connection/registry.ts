@@ -65,10 +65,14 @@ import {
 
 const isSshConnectionProfile = Schema.is(SshConnectionProfile);
 
-// `setEnabled` will not retry such a block, so only a T3 Connect health check clears it, and that
-// check skips switched-off environments. Switched off, it keeps no block; switched on, it is checked.
+// A relay route with no independent route besides addresses learned through T3 Connect: only a
+// T3 Connect health check clears its block (`setEnabled` will not retry it), and that check skips
+// switched-off environments. Switched off, it keeps no block; switched on, it is checked again.
 const clearedOnlyByRelayCheck = (entry: ConnectionCatalogEntry) =>
-  hasRelayRoute(entry) && !hasSavedBearerRoute(entry);
+  hasRelayRoute(entry) &&
+  connectionRoutes(entry).every(
+    (route) => route.target._tag === "RelayConnectionTarget" || isRelayLearnedRoute(route),
+  );
 
 function unsupportedState(
   entry: ConnectionCatalogEntry,

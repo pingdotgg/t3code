@@ -1,5 +1,10 @@
 import { msg } from "gt-i18n";
-import { MarkedText, messageFromError, translatableMessage } from "../errors/translatable.ts";
+import {
+  MarkedText,
+  messageFromError,
+  translatableDetail,
+  translatableMessage,
+} from "../errors/translatable.ts";
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { RelayClientEnvironmentRecord, RelayHostRequest } from "@t3tools/contracts/relay";
 import { hostKeyThumbprint, hostRequestCode } from "@t3tools/shared/hostRequest";
@@ -12,7 +17,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
-import type { ConnectionAttemptError } from "../connection/model.ts";
+import { type ConnectionAttemptError, ConnectionTransientError } from "../connection/model.ts";
 import { findErrorTraceId } from "../errors/errorTrace.ts";
 import { type AtomCommand, runAtomCommand } from "../state/runtime.ts";
 import type { RelayEnvironmentDiscoveryState } from "./discovery.ts";
@@ -31,6 +36,11 @@ const CLERK_TOKEN_EXPIRY_SKEW_MS = 5_000;
 const CLERK_TOKEN_READ_TIMEOUT_MS = 4_000;
 const CLERK_TOKEN_READ_ATTEMPTS = 3;
 const isManagedRelayRequestFailedError = Schema.is(ManagedRelay.ManagedRelayRequestFailedError);
+// Offline before any listing: the account list settles on this instead of loading forever.
+const OFFLINE_BEFORE_LISTING = new ConnectionTransientError({
+  reason: "network",
+  ...translatableDetail(msg("This device is offline")),
+});
 
 export interface ManagedRelaySession {
   readonly accountId: string;
@@ -408,9 +418,10 @@ export function createManagedRelayQueryManager(
       // Pending covers the list request, not the health checks after it.
       const waiting = state.refreshing && membership?.listing !== state.listing;
       const error =
-        membership === undefined || records !== undefined
+        (membership === undefined || records !== undefined
           ? Option.getOrUndefined(state.error)
-          : undefined;
+          : undefined) ??
+        (records === undefined && state.offline && !waiting ? OFFLINE_BEFORE_LISTING : undefined);
       const previous = last;
       if (
         previous !== undefined &&
