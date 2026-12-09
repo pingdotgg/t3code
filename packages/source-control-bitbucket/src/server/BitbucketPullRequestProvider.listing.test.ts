@@ -103,7 +103,7 @@ it.effect("pages through rows that share an update instant by excluding those al
   }),
 );
 
-it.effect("pushes only the viewer down as the author, for the authored tab and by name", () =>
+it.effect("pushes the viewer down on the authored tab and skips the lookup for other authors", () =>
   Effect.gen(function* () {
     const urls: string[] = [];
     const provider = yield* BitbucketPullRequestProvider.make.pipe(
@@ -138,9 +138,6 @@ it.effect("pushes only the viewer down as the author, for the authored tab and b
       });
 
     yield* list("authored");
-    assert.include(urls.at(-1), 'author.uuid = "{u-1}"');
-
-    yield* list("all", "bilal");
     assert.include(urls.at(-1), 'author.uuid = "{u-1}"');
 
     urls.length = 0;

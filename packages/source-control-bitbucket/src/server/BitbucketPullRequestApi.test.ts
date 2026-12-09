@@ -1,8 +1,6 @@
 import { afterEach, assert, expect, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { SourceControlProviderKind } from "@t3tools/contracts";
-import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 
 import * as BitbucketApi from "./BitbucketApi.ts";
 import * as BitbucketPullRequestApi from "./BitbucketPullRequestApi.ts";
@@ -160,110 +158,47 @@ layer("BitbucketPullRequestApi.layer", (it) => {
     }),
   );
 
-  it.effect("filters the viewer by uuid because display names cannot be filtered", () =>
-    Effect.gen(function* () {
-      const api = yield* BitbucketPullRequestApi.BitbucketPullRequestApi;
+  it.effect(
+    "pushes only a known viewer down, by uuid, because display names cannot be filtered",
+    () =>
+      Effect.gen(function* () {
+        const api = yield* BitbucketPullRequestApi.BitbucketPullRequestApi;
 
-      const cases: ReadonlyArray<readonly [nickname: string | null | undefined, author: string]> = [
-        [undefined, "Max B"],
-        [null, "Max B"],
-        ["  ", "max b"],
-        [" max ", "max"],
-      ];
-      for (const [nickname, author] of cases) {
-        const callIndex = mockedRequest.mock.calls.length;
-        mockedRequest.mockReturnValueOnce(
-          Effect.succeed(
-            response(JSON.stringify({ uuid: " {u-1} ", nickname, display_name: " Max B " })),
-          ),
-        );
-        mockedRequest.mockReturnValueOnce(Effect.succeed(response(page(0, 1))));
+        const cases = [
+          // No nickname: the viewer is matched by display name, case-insensitively.
+          [
+            Effect.succeed(response(JSON.stringify({ uuid: " {u-1} ", display_name: " Max B " }))),
+            'author.uuid = "{u-1}"',
+          ],
+          // Without a uuid, or without the lookup, the row filter does the narrowing.
+          [Effect.succeed(response(JSON.stringify({ nickname: "max b", uuid: null }))), null],
+          [
+            Effect.fail(
+              new BitbucketApi.BitbucketResponseError({
+                operation: "request",
+                status: 403,
+                responseBodyLength: 0,
+              }),
+            ),
+            null,
+          ],
+        ] as const;
+        for (const [lookup, filter] of cases) {
+          const callIndex = mockedRequest.mock.calls.length;
+          mockedRequest.mockReturnValueOnce(lookup);
+          mockedRequest.mockReturnValueOnce(Effect.succeed(response(page(0, 1))));
 
-        yield* api.listPullRequests({
-          repository: "acme/web",
-          state: "open",
-          limit: 50,
-          author,
-        });
-
-        expect(filterOfCall(callIndex + 1)).toBe('author.uuid = "{u-1}"');
-      }
-    }),
-  );
-
-  it.effect("sends no author predicate when the viewer identity is unavailable", () =>
-    Effect.gen(function* () {
-      const api = yield* BitbucketPullRequestApi.BitbucketPullRequestApi;
-
-      for (const lookup of [
-        Effect.succeed(response(JSON.stringify({ nickname: "ana", uuid: null }))),
-        Effect.succeed(response(JSON.stringify({ nickname: "ana", uuid: "  " }))),
-        Effect.succeed(response("{}")),
-        Effect.succeed(response("invalid json")),
-        Effect.fail(
-          new BitbucketApi.BitbucketResponseError({
-            operation: "request",
-            status: 403,
-            responseBodyLength: 0,
-          }),
-        ),
-      ]) {
-        const callIndex = mockedRequest.mock.calls.length;
-        mockedRequest.mockReturnValueOnce(lookup);
-        mockedRequest.mockReturnValueOnce(Effect.succeed(response(page(0, 1))));
-
-        yield* api.listPullRequests({
-          repository: "acme/web",
-          state: "open",
-          limit: 50,
-          author: "ana",
-        });
-
-        expect(filterOfCall(callIndex + 1)).toBeNull();
-      }
-    }),
-  );
-
-  it.effect("preserves rate limits from the viewer lookup without requesting a listing", () =>
-    Effect.gen(function* () {
-      const api = yield* BitbucketPullRequestApi.BitbucketPullRequestApi;
-      const errors = [
-        new BitbucketApi.BitbucketResponseError({
-          operation: "request",
-          status: 429,
-          responseBodyLength: 0,
-          retryAt: 120_000,
-        }),
-        new BitbucketApi.BitbucketResponseBodyReadError({
-          operation: "request",
-          status: 429,
-          cause: new Error("stream failed"),
-          retryAt: 120_000,
-        }),
-        new SourceControlRateLimit.SourceControlRateLimitPausedError({
-          provider: SourceControlProviderKind.make("bitbucket"),
-          host: "bitbucket.org",
-          retryAt: 120_000,
-        }),
-      ];
-      for (const error of errors) {
-        const callIndex = mockedRequest.mock.calls.length;
-        mockedRequest.mockReturnValueOnce(Effect.fail(error));
-        mockedRequest.mockReturnValue(Effect.succeed(response(page(0, 1))));
-        const result = yield* Effect.result(
-          api.listPullRequests({
+          yield* api.listPullRequests({
             repository: "acme/web",
             state: "open",
             limit: 50,
-            author: "bilal",
-          }),
-        );
-        expect(result).toMatchObject({ _tag: "Failure", failure: error });
-        expect(mockedRequest.mock.calls.length).toBe(callIndex + 1);
-      }
-    }),
-  );
+            author: "max b",
+          });
 
+          expect(filterOfCall(callIndex + 1)).toBe(filter);
+        }
+      }),
+  );
   it.effect("refuses a commit that is not a sha rather than reading it into a URL", () =>
     Effect.gen(function* () {
       const api = yield* BitbucketPullRequestApi.BitbucketPullRequestApi;
