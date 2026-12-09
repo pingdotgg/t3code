@@ -707,6 +707,235 @@ it.effect("an agent's launch on the default model without options gets the defau
   }),
 );
 
+const savedOptionsProvider = (
+  instanceId: string,
+  driver: string,
+  models: ServerProvider["models"],
+): ServerProvider => ({
+  instanceId: ProviderInstanceId.make(instanceId),
+  driver: ProviderDriverKind.make(driver),
+  enabled: true,
+  installed: true,
+  status: "ready",
+  version: null,
+  auth: { status: "authenticated" },
+  checkedAt: "2026-01-01T00:00:00Z",
+  models,
+  slashCommands: [],
+  skills: [],
+});
+
+const effortModel = (slug: string, id: string, choices: ReadonlyArray<string>) => ({
+  slug,
+  name: slug,
+  isCustom: false,
+  capabilities: {
+    optionDescriptors: [
+      {
+        id,
+        label: "Effort",
+        type: "select" as const,
+        options: choices.map((choice) => ({ id: choice, label: choice })),
+      },
+    ],
+  },
+});
+
+const savedOptionsProviders = [
+  savedOptionsProvider("claudeAgent", "claudeAgent", [
+    effortModel("claude-opus-5-5", "effort", ["low", "medium", "high"]),
+  ]),
+  savedOptionsProvider("claudeWork", "claudeAgent", [
+    effortModel("claude-opus-5-5", "effort", ["low", "medium", "high"]),
+  ]),
+  savedOptionsProvider("codex", "codex", [
+    effortModel("gpt-6.1-sol", "reasoningEffort", ["low", "medium", "high"]),
+  ]),
+  savedOptionsProvider("acp-agent", "acpRegistry", [
+    {
+      slug: "default",
+      name: "Default",
+      isCustom: false,
+      capabilities: {
+        optionDescriptors: [
+          {
+            id: "_t3/session-mode",
+            label: "Mode",
+            type: "select",
+            options: [
+              { id: "default", label: "Default" },
+              { id: "yolo", label: "YOLO" },
+            ],
+          },
+          {
+            id: "effort",
+            label: "Effort",
+            type: "select",
+            options: [
+              { id: "low", label: "Low" },
+              { id: "high", label: "High" },
+            ],
+          },
+        ],
+      },
+    },
+  ]),
+];
+
+const saved = (
+  instanceId: string,
+  model: string,
+  options: NonNullable<ModelSelection["options"]>,
+): ModelSelection => ({ instanceId: ProviderInstanceId.make(instanceId), model, options });
+
+it.effect.each([
+  {
+    name: "the fallback model gets the fallback's options",
+    launch: { instanceId: "codex", model: "gpt-6.1-sol" },
+    fallback: saved("codex", "gpt-6.1-sol", [{ id: "reasoningEffort", value: "high" }]),
+    expected: [{ id: "reasoningEffort", value: "high" }],
+  },
+  {
+    name: "the default wins when the fallback is the same model",
+    launch: { instanceId: "claudeAgent", model: "claude-opus-5-5" },
+    fallback: saved("claudeAgent", "claude-opus-5-5", [{ id: "effort", value: "low" }]),
+    expected: [{ id: "effort", value: "high" }],
+  },
+  {
+    name: "the same model on another instance gets nothing",
+    launch: { instanceId: "claudeWork", model: "claude-opus-5-5" },
+    expected: undefined,
+  },
+  {
+    name: "another model of the fallback's instance gets nothing",
+    launch: { instanceId: "codex", model: "gpt-6.1-sol-mini" },
+    fallback: saved("codex", "gpt-6.1-sol", [{ id: "reasoningEffort", value: "high" }]),
+    providers: [
+      savedOptionsProvider("codex", "codex", [
+        effortModel("gpt-6.1-sol", "reasoningEffort", ["low", "high"]),
+        effortModel("gpt-6.1-sol-mini", "reasoningEffort", ["low", "high"]),
+      ]),
+    ],
+    expected: undefined,
+  },
+  {
+    name: "saved values the model no longer offers are dropped, not rejected",
+    launch: { instanceId: "codex", model: "gpt-6.1-sol" },
+    default: saved("codex", "gpt-6.1-sol", [
+      { id: "reasoningEffort", value: "ultra" },
+      { id: "notAnOptionOfThisModel", value: true },
+    ]),
+    expected: undefined,
+  },
+  {
+    name: "the offered saved values stay when others are dropped",
+    launch: { instanceId: "codex", model: "gpt-6.1-sol" },
+    default: saved("codex", "gpt-6.1-sol", [
+      { id: "reasoningEffort", value: "high" },
+      { id: "notAnOptionOfThisModel", value: true },
+    ]),
+    expected: [{ id: "reasoningEffort", value: "high" }],
+  },
+  {
+    name: "a model without descriptors gets nothing",
+    launch: { instanceId: "codex", model: "any-model" },
+    default: saved("codex", "any-model", [{ id: "reasoningEffort", value: "high" }]),
+    providers: [savedOptionsProvider("codex", "codex", [])],
+    expected: undefined,
+  },
+  {
+    name: "an option that switches the agent's catalog to the model is kept",
+    // Only an enabled instance's saved default applies; the snapshot stands in for an ACP agent.
+    launch: { instanceId: "codex", model: "pass-model" },
+    default: saved("codex", "pass-model", [{ id: "provider", value: "pass" }]),
+    providers: [
+      savedOptionsProvider("codex", "acpRegistry", [
+        {
+          slug: "free-model",
+          name: "Free",
+          isCustom: false,
+          capabilities: {
+            optionDescriptors: [
+              {
+                id: "provider",
+                label: "Provider",
+                type: "select",
+                currentValue: "free",
+                options: [
+                  { id: "free", label: "Free" },
+                  { id: "pass", label: "Pass" },
+                ],
+              },
+            ],
+          },
+        },
+      ]),
+    ],
+    expected: [{ id: "provider", value: "pass" }],
+  },
+  {
+    name: "a caller below full access does not get the saved mode pick",
+    launch: { instanceId: "acp-agent", model: "default" },
+    fallback: saved("acp-agent", "default", [
+      { id: "_t3/session-mode", value: "yolo" },
+      { id: "effort", value: "high" },
+    ]),
+    expected: [{ id: "effort", value: "high" }],
+  },
+  {
+    name: "a full-access caller gets the saved mode pick",
+    launch: { instanceId: "acp-agent", model: "default" },
+    runtimeModeCeiling: "full-access" as const,
+    fallback: saved("acp-agent", "default", [
+      { id: "_t3/session-mode", value: "yolo" },
+      { id: "effort", value: "high" },
+    ]),
+    expected: [
+      { id: "_t3/session-mode", value: "yolo" },
+      { id: "effort", value: "high" },
+    ],
+  },
+])("an options-less launch takes saved options only when they fit: $name", (row) =>
+  Effect.gen(function* () {
+    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+    const { projectId, dependencies } = clientLaunchHarness({
+      runtimeModeCeiling: row.runtimeModeCeiling ?? "approval-required",
+      launched,
+      providers: row.providers ?? savedOptionsProviders,
+      overrideModel:
+        row.default ?? saved("claudeAgent", "claude-opus-5-5", [{ id: "effort", value: "high" }]),
+      ...(row.fallback === undefined ? {} : { fallbackModel: row.fallback }),
+    });
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    const result = yield* toolkit
+      .handle("t3_thread_launch", {
+        projectId,
+        title: "Worker",
+        modelSelection: {
+          instanceId: ProviderInstanceId.make(row.launch.instanceId),
+          model: row.launch.model,
+        },
+      })
+      .pipe(
+        Stream.unwrap,
+        Stream.runCollect,
+        Effect.map((collected) => collected.at(-1)?.result),
+        Effect.provide(dependencies),
+      );
+
+    expect(launched, JSON.stringify(result)).toHaveLength(1);
+    expect(launched[0]?.modelSelection).toEqual({
+      instanceId: row.launch.instanceId,
+      model: row.launch.model,
+      ...(row.expected === undefined ? {} : { options: row.expected }),
+    });
+  }),
+);
+
 it.effect("only a full-access client may pick the agent's own mode at launch", () =>
   Effect.gen(function* () {
     const agent = ProviderInstanceId.make("acp-agent");
