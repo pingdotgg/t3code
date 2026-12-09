@@ -131,7 +131,6 @@ const SIDEBAR_OUTLINE_CONTAINER_LAYOUT = {
   ...SIDEBAR_CARD_CONTAINER_LAYOUT,
   paddingLeft: SIDEBAR_CARD_CONTAINER_LAYOUT.paddingLeft + OUTLINE_INDENT,
 };
-const OUTLINE_HEADING_LAYOUT = { marginLeft: -OUTLINE_INDENT, marginBottom: 8 } as const;
 // apps/mobile pads slim rows and shelf headers there by 0.75 rem, which is 10.5 pt.
 const SIDEBAR_SLIM_CONTAINER_LAYOUT = {
   ...SLIM_CONTAINER_LAYOUT,
@@ -1477,17 +1476,6 @@ function ThreadListRowView(props: ThreadRowData) {
   const body =
     cardLayout !== null ? (
       <>
-        {outline?.heading ? (
-          <Text
-            fontSize={14}
-            fontWeight="medium"
-            color={tone.muted}
-            numberOfLines={1}
-            layout={OUTLINE_HEADING_LAYOUT}
-          >
-            {outline.heading}
-          </Text>
-        ) : null}
         {(usesCustomLayout || outline ? threadCardLines : defaultThreadCard)(
           {
             thread,

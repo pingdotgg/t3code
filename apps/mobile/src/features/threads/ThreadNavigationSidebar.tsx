@@ -86,6 +86,7 @@ import {
   renderThreadListV2ProjectFolderRow,
   ThreadListV2PendingRow,
   ThreadListV2Row,
+  ThreadListV2ThreadGroupHeader,
   ThreadListV2SettledShelfHeader,
   ThreadListV2ShowMoreRow,
   ThreadListV2SnoozedShelfHeader,
@@ -321,6 +322,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     workingShelfExpanded,
     boringSidebarEnabled,
     collapsedProjectFolderKeys,
+    collapsedGroupIds,
+    toggleThreadGroup,
     toggleSettledShelf,
     toggleSnoozedShelf,
     toggleWorkingShelf,
@@ -384,6 +387,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     now,
     pendingOrder,
     shelfPreferencesLoaded,
+    collapsedGroupIds,
     workingShelfEnabled,
     workingShelfExpanded,
     projectFolders,
@@ -681,6 +685,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           onToggleShowAll: toggleProjectFolderShowAll,
           pane: "sidebar",
         });
+      case "v2-thread-group":
+        return (
+          <ThreadListV2ThreadGroupHeader item={item} pane="sidebar" onToggle={toggleThreadGroup} />
+        );
       case "v2-working-shelf":
         return (
           <ThreadListV2WorkingShelfHeader

@@ -183,6 +183,7 @@ export function useThreadListV2(input: {
   readonly now: string;
   readonly pendingOrder: LayoutInput["pendingOrder"];
   readonly shelfPreferencesLoaded: boolean;
+  readonly collapsedGroupIds?: ReadonlySet<string>;
   readonly workingShelfEnabled: boolean;
   readonly workingShelfExpanded: boolean;
   readonly projectFolders?: ThreadListV2ProjectFolders | null;
@@ -419,6 +420,7 @@ export function useThreadListV2(input: {
       queuedThreadKeys: input.queuedThreadKeys,
       moveAvailability,
       shelfPreferencesLoading: !input.shelfPreferencesLoaded,
+      collapsedGroupIds: input.collapsedGroupIds,
       resolve: messages,
     });
   }, [
@@ -434,6 +436,7 @@ export function useThreadListV2(input: {
     input.queuedThreadKeys,
     moveAvailability,
     input.shelfPreferencesLoaded,
+    input.collapsedGroupIds,
     messages,
   ]);
   return { layout, items, contentOnlyThreadKeys, olderSettledShelf };

@@ -38,7 +38,7 @@ import { shouldRecedeThreadListRow } from "@t3tools/client-runtime/state/thread-
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import type { MenuAction } from "@react-native-menu/menu";
 import { StackActions, useNavigation } from "@react-navigation/native";
-import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react-native";
+import { msg, T, useGT, useMessages, plural, part, type GT, type Msg } from "gt-react-native";
 import { memo, useCallback, useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import {
   Platform,
@@ -61,6 +61,7 @@ import type {
   ProjectFolderDot,
   ThreadListV2ProjectFolderListItem,
   ThreadListV2ProjectFolderMoreListItem,
+  ThreadListV2ThreadGroupListItem,
   ThreadListV2Variant,
 } from "@t3tools/client-runtime/state/thread-list";
 import type { HomeProjectScope } from "../home/homeThreadList";
@@ -528,6 +529,61 @@ const FOLDER_DOT_CLASS_NAME: Record<ProjectFolderDot, string> = {
   working: "bg-adaptive-sky-600-400",
 };
 
+function folderAccessibilityLabel(project: string, dot: ProjectFolderDot | null, gt: GT): string {
+  switch (dot) {
+    case "attention":
+      return gt`${{ project }}, needs you`;
+    case "failed":
+      return gt`${{ project }}, failed`;
+    case "unread":
+      return gt`${{ project }}, done`;
+    case "working":
+      return gt`${{ project }}, working`;
+    case null:
+      return project;
+  }
+}
+
+export function ThreadListV2ThreadGroupHeader(props: {
+  readonly item: ThreadListV2ThreadGroupListItem;
+  readonly pane?: "sidebar" | undefined;
+  readonly onToggle: (groupId: string) => void;
+}) {
+  const { item, onToggle } = props;
+  const gt = useGT();
+  const countLabel = item.hasMore ? `${item.count}+` : String(item.count);
+  const sidebar = props.pane === "sidebar";
+  const tone = sidebar ? "text-drawer-foreground-muted" : "text-foreground-muted";
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={folderAccessibilityLabel(item.name, item.dot, gt)}
+      accessibilityValue={{ text: countLabel }}
+      accessibilityState={{ expanded: !item.collapsed, disabled: item.disabled }}
+      className={cn(
+        "min-h-[44px] flex-row items-center gap-2 active:opacity-60",
+        sidebar ? "px-3" : "px-5",
+      )}
+      disabled={item.disabled}
+      onPress={() => onToggle(item.groupId)}
+    >
+      <SymbolView
+        name={item.collapsed ? "chevron.right" : "chevron.down"}
+        size={12}
+        type="monochrome"
+        tintColorClassName={sidebar ? "accent-drawer-foreground-muted" : "accent-foreground-muted"}
+      />
+      <Text className={cn("min-w-0 flex-1 font-t3-medium text-sm", tone)} numberOfLines={1}>
+        {item.name}
+      </Text>
+      {item.dot ? (
+        <View className={cn("h-1.5 w-1.5 rounded-full", FOLDER_DOT_CLASS_NAME[item.dot])} />
+      ) : null}
+      <Text className={cn("shrink-0 text-xs tabular-nums", tone)}>{countLabel}</Text>
+    </Pressable>
+  );
+}
+
 const ThreadListV2ProjectFolderHeader = memo(function ThreadListV2ProjectFolderHeader(props: {
   readonly scope: HomeProjectScope;
   readonly collapsed: boolean;
@@ -545,16 +601,7 @@ const ThreadListV2ProjectFolderHeader = memo(function ThreadListV2ProjectFolderH
   const sidebarPane = props.pane === "sidebar";
   const mutedText = sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-muted";
   const mutedTint = sidebarPane ? "accent-drawer-foreground-muted" : "accent-foreground-muted";
-  const folderLabel =
-    props.dot === "attention"
-      ? gt`${{ project: scope.title }}, needs you`
-      : props.dot === "failed"
-        ? gt`${{ project: scope.title }}, failed`
-        : props.dot === "unread"
-          ? gt`${{ project: scope.title }}, done`
-          : props.dot === "working"
-            ? gt`${{ project: scope.title }}, working`
-            : scope.title;
+  const folderLabel = folderAccessibilityLabel(scope.title, props.dot, gt);
   return (
     <View className={cn("mt-2 flex-row items-center", sidebarPane ? "pl-3 pr-1" : "pl-5 pr-3")}>
       <Pressable
@@ -1274,14 +1321,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     },
     m,
   );
-  const threadAccessibilityLabel =
+  const rowAccessibilityLabel =
     hostPressure === null
       ? baseAccessibilityLabel
       : `${baseAccessibilityLabel}, ${hostPressure.title}`;
-  // The group heading is drawn inside its first row, so that row announces it.
-  const rowAccessibilityLabel = props.outline?.heading
-    ? `${props.outline.heading}, ${threadAccessibilityLabel}`
-    : threadAccessibilityLabel;
 
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   const markThreadUnread = useAtomCommand(threadEnvironment.markUnread, { reportFailure: false });
@@ -1972,32 +2015,17 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   );
 
   const fadedCardContent = props.outline ? (
-    <View>
-      {props.outline.heading ? (
-        <Text
-          className={cn(
-            "mb-2 font-t3-medium text-sm",
-            selected
-              ? selectedThreadRowColors.foregroundClassName
-              : rowAppearance.foregroundClassName,
-          )}
-          numberOfLines={1}
-        >
-          {props.outline.heading}
-        </Text>
+    <View className="ml-1 border-l border-border-subtle pl-3">
+      {fadeCard ? (
+        <View style={{ opacity: 0.55 }}>{cardContent}</View>
+      ) : syncDimmed ? (
+        <View style={SYNC_DIMMED_STYLE}>{cardContent}</View>
+      ) : (
+        cardContent
+      )}
+      {snoozedRow && snoozeWakeLabelText ? (
+        <Text className={cn("text-xs", rowItemContent.tone.text)}>{snoozeWakeLabelText}</Text>
       ) : null}
-      <View className="ml-1 border-l border-border-subtle pl-3">
-        {fadeCard ? (
-          <View style={{ opacity: 0.55 }}>{cardContent}</View>
-        ) : syncDimmed ? (
-          <View style={SYNC_DIMMED_STYLE}>{cardContent}</View>
-        ) : (
-          cardContent
-        )}
-        {snoozedRow && snoozeWakeLabelText ? (
-          <Text className={cn("text-xs", rowItemContent.tone.text)}>{snoozeWakeLabelText}</Text>
-        ) : null}
-      </View>
     </View>
   ) : fadeCard ? (
     <View style={{ opacity: 0.55 }}>{cardContent}</View>

@@ -6,6 +6,8 @@ import type {
 import {
   buildThreadListV2Items,
   buildThreadListV2ListItems,
+  threadGroupListItemsAreEqual,
+  toggleCollapsedThreadGroup,
   getThreadListV2OrderedSection,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
@@ -98,7 +100,12 @@ import {
 } from "../../platform/startupTrace.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { beginNewChat, selectNewChatProject } from "../../state/newChat.ts";
-import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
+import {
+  preferencesAtom,
+  preferencesLoadedAtom,
+  readPreferences,
+  savePreferences,
+} from "../../state/preferences.ts";
 import {
   environmentOperateScopesAtom,
   threadShellSyncAtom,
@@ -155,6 +162,7 @@ import {
   ProjectFolderHeader,
   ProjectFolderMoreRow,
   ShelfHeader,
+  ThreadGroupHeader,
   ShowMoreRow,
 } from "./ThreadListParts.tsx";
 import {
@@ -209,6 +217,7 @@ type Rows = {
     readonly onPress: () => void;
     readonly sidebarPane: boolean;
   };
+  threadGroup: React.ComponentProps<typeof ThreadGroupHeader>;
   shelf: {
     readonly kind: ShelfKind;
     readonly count: number;
@@ -250,6 +259,7 @@ const renderers: ListRenderers<Rows> = {
     return <ProjectFolderHeader {...headerProps} />;
   },
   projectFolderMore: ({ item }) => <ProjectFolderMoreRow {...item.data} />,
+  threadGroup: ({ item }) => <ThreadGroupHeader {...item.data} />,
   shelf: ({ item }) => (
     <ShelfHeader
       kind={item.data.kind}
@@ -297,6 +307,9 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
   projectFolderMore: (left, right) =>
     left.data.hiddenCount === right.data.hiddenCount &&
     left.data.sidebarPane === right.data.sidebarPane,
+  threadGroup: (left, right) =>
+    left.data.sidebarPane === right.data.sidebarPane &&
+    threadGroupListItemsAreEqual(left.data.item, right.data.item),
   shelf: (left, right) =>
     left.data.count === right.data.count &&
     left.data.expanded === right.data.expanded &&
@@ -483,6 +496,7 @@ function ChatsContent() {
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
   const operateScopes = useAtomValue(environmentOperateScopesAtom);
   const preferences = useAtomValue(preferencesAtom);
+  const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
   const connectionStatus = useConnectionStatus();
   // The native field cannot be filled from here, so a recalled search shows as a chip instead.
   const [recalledQuery, setRecalledQuery] = useState<string | null>(null);
@@ -821,6 +835,10 @@ function ChatsContent() {
         (foldedQuery === "" || task.title.toLocaleLowerCase().includes(foldedQuery)),
     );
   }, [allPendingTasks, environmentFilter, projectRefs, searchQuery]);
+  const collapsedGroupIds = useMemo(
+    () => new Set(preferences.threadListCollapsedGroups),
+    [preferences.threadListCollapsedGroups],
+  );
   const snoozeLabelNow = `${now.slice(0, 16)}:00.000Z`;
   const items = useMemo(
     () =>
@@ -837,6 +855,8 @@ function ChatsContent() {
         settledCount: layout.settledCount,
         settledShelfExpanded,
         settledShelfHeaderIndex: layout.settledShelfHeaderIndex,
+        collapsedGroupIds,
+        shelfPreferencesLoading: !preferencesLoaded,
         snoozeLabelNow,
         snoozeEnvironmentIds,
         moveAvailability,
@@ -845,6 +865,8 @@ function ChatsContent() {
     [
       layout,
       pendingTasks,
+      collapsedGroupIds,
+      preferencesLoaded,
       workingShelfExpanded,
       snoozedShelfExpanded,
       settledShelfExpanded,
@@ -1229,6 +1251,23 @@ function ChatsContent() {
             projectIconFallbacks: projectIconFallbacksByKey.get(
               `${environmentId}:${entry.pendingTask.projectId}`,
             ),
+          },
+        });
+      } else if (entry.type === "v2-thread-group") {
+        listRows.push({
+          type: "threadGroup",
+          key: entry.key,
+          data: {
+            item: entry,
+            sidebarPane: inSidebar,
+            onToggle: () => {
+              if (entry.disabled) return;
+              const next = toggleCollapsedThreadGroup(
+                readPreferences().threadListCollapsedGroups,
+                entry.groupId,
+              );
+              void savePreferences({ threadListCollapsedGroups: next });
+            },
           },
         });
       } else if (entry.type === "v2-project-folder") {

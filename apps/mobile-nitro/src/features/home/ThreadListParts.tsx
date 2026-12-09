@@ -3,13 +3,15 @@ import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-groupi
 import {
   THREAD_LIST_SETTLED_PAGE_COUNT,
   type ProjectFolderDot,
+  type ThreadListV2ThreadGroupListItem,
 } from "@t3tools/client-runtime/state/thread-list";
 import { msg, plural, part } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 
-import { useMessages } from "../../i18n/messages.ts";
+import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Icon } from "../../ui/Icon.tsx";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
@@ -72,6 +74,66 @@ const FOLDER_DOT_COLOR: Record<ProjectFolderDot, (theme: Theme) => string> = {
   unread: (theme) => theme.done,
   working: (theme) => theme.working,
 };
+
+function threadGroupStatusLabel(project: string, dot: ProjectFolderDot | null, m: MessageResolver) {
+  switch (dot) {
+    case "attention":
+      return m(msg`${{ project }}, needs you`);
+    case "failed":
+      return m(msg`${{ project }}, failed`);
+    case "unread":
+      return m(msg`${{ project }}, done`);
+    case "working":
+      return m(msg`${{ project }}, working`);
+    case null:
+      return project;
+  }
+}
+
+export function ThreadGroupHeader(props: {
+  readonly item: ThreadListV2ThreadGroupListItem;
+  readonly sidebarPane: boolean;
+  readonly onToggle: () => void;
+}) {
+  const theme = useTheme();
+  const { item } = props;
+  const m = useMessages();
+  const color = props.sidebarPane ? theme.drawerForegroundMuted : theme.muted;
+  const inset = props.sidebarPane ? SIDEBAR_EDGE_INSET : 20;
+  const count = item.hasMore ? `${item.count}+` : String(item.count);
+  const title = threadGroupStatusLabel(item.name, item.dot, m);
+  const accessibilityTitle = item.collapsed
+    ? m(msg`${{ title }}, collapsed, ${{ count }}`)
+    : m(msg`${{ title }}, expanded, ${{ count }}`);
+  return (
+    <View
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 8,
+        minHeight: 44,
+        paddingHorizontal: inset,
+      }}
+    >
+      <Icon name={item.collapsed ? "chevron.right" : "chevron.down"} size={12} color={color} />
+      <Text fontSize={14} fontWeight="medium" color={color} numberOfLines={1} layout={{ flex: 1 }}>
+        {item.name}
+      </Text>
+      {item.dot ? (
+        <View
+          layout={{ width: 6, height: 6 }}
+          style={{ background: FOLDER_DOT_COLOR[item.dot](theme), cornerRadius: 3 }}
+        />
+      ) : null}
+      <Text fontSize={13} color={color}>
+        {count}
+      </Text>
+      {!item.disabled ? (
+        <MenuOverlay accessibilityTitle={accessibilityTitle} onPress={props.onToggle} />
+      ) : null}
+    </View>
+  );
+}
 
 export function ProjectFolderHeader(props: {
   readonly scope: HomeProjectScope;
