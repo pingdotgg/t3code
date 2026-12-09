@@ -4,10 +4,12 @@ import {
   type AssistantCitation,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
 import { QuoteIcon } from "lucide-react";
 import { use, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { shortcutLabelForCommand } from "~/keybindings";
 import {
   captureAssistantTextSelection,
   type AssistantCitationSourceAnchor,
@@ -18,6 +20,9 @@ import {
   resolveSelectionActionPosition,
   type SelectionActionPoint,
 } from "~/lib/selectionActions";
+import { registerCommands } from "~/shortcuts/dispatcher";
+import { primaryServerKeybindingsAtom } from "~/state/server";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { Button } from "../ui/button";
 import { BackgroundThreadContext } from "./backgroundThread";
 
@@ -39,6 +44,8 @@ export function AssistantSelectionToolbar({
   const actionsRef = useRef<ReturnType<typeof observeSelectionActions> | null>(null);
   const backgroundThread = use(BackgroundThreadContext);
   const gt = useGT();
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const hasSelection = selection !== null;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the toolbar DOM node and clamps its position inside the window before paint
   useLayoutEffect(() => {
@@ -179,18 +186,29 @@ export function AssistantSelectionToolbar({
     };
   }, [backgroundThread, threadRef, viewport]);
 
-  if (!selection) return null;
-  const tooLong = selection.citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH;
   const dismiss = () => {
     actionsRef.current?.cancel();
     setSelection(null);
   };
-  const cite = () => {
-    if (tooLong || !onCite(selection.citation, selection.sourceAnchor)) return false;
+  const cite = useStableCallback(() => {
+    if (!selection || selection.citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH) {
+      return false;
+    }
+    if (!onCite(selection.citation, selection.sourceAnchor)) return false;
     window.getSelection()?.removeAllRanges();
     dismiss();
     return true;
-  };
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the cite shortcut with the command registry while a selection is showing
+  useEffect(() => {
+    if (!hasSelection || backgroundThread) return;
+    return registerCommands({ "chat.citeSelection": () => cite() }, { capture: true });
+  }, [hasSelection, backgroundThread, cite]);
+
+  if (!selection) return null;
+  const tooLong = selection.citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH;
+  const shortcutLabel = tooLong ? null : shortcutLabelForCommand(keybindings, "chat.citeSelection");
   return createPortal(
     <Button
       ref={toolbarRef}
@@ -215,6 +233,7 @@ export function AssistantSelectionToolbar({
       {tooLong
         ? gt`Shorten selection`
         : gt({ context: "verb, button that quotes the selected text" })`Cite`}
+      {shortcutLabel && <span className="text-muted-foreground">{shortcutLabel}</span>}
     </Button>,
     document.body,
   );
