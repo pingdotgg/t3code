@@ -7,6 +7,7 @@ import {
   MessageId,
   NodeId,
   RunId,
+  RuntimeRequestId,
   TurnItemId,
   type OrchestrationV2Checkpoint,
   type OrchestrationV2ConversationMessage,
@@ -335,16 +336,17 @@ describe("timelineVisibleTurnItemsAtom", () => {
   });
 });
 
+let slotReads = 0;
+const countReads = <T>(items: ReadonlyArray<T>): ReadonlyArray<T> =>
+  new Proxy(items, {
+    get(target, key, receiver) {
+      if (typeof key === "string" && /^\d+$/.test(key)) slotReads++;
+      return Reflect.get(target, key, receiver);
+    },
+  });
+
 it("only compares replaced entries in a streamed reducer delta", () => {
   const size = 100;
-  let slotReads = 0;
-  const countReads = <T>(items: ReadonlyArray<T>): ReadonlyArray<T> =>
-    new Proxy(items, {
-      get(target, key, receiver) {
-        if (typeof key === "string" && /^\d+$/.test(key)) slotReads++;
-        return Reflect.get(target, key, receiver);
-      },
-    });
   const items = Array.from({ length: size }, (_, index) => ({
     ...assistant,
     id: TurnItemId.make(`item-${index}`),
@@ -374,6 +376,141 @@ it("only compares replaced entries in a streamed reducer delta", () => {
 
   expect(sameThreadStructure(before, next!)).toBe(true);
   expect(slotReads).toBeLessThanOrEqual(2);
+});
+
+it("only compares the replaced message in a streamed message update", () => {
+  const messages = Array.from({ length: 100 }, (_, index) => ({
+    ...assistantMessage,
+    id: MessageId.make(`message-${index}`),
+  }));
+  const before = { ...v2Projection, messages: countReads(messages) };
+  const next = applyOrchestrationV2ProjectionEvent(before, {
+    id: EventId.make("message-update"),
+    type: "message.updated",
+    threadId: v2ThreadId,
+    occurredAt: later,
+    payload: { ...messages.at(-1)!, text: "Hello", updatedAt: later },
+  });
+  slotReads = 0;
+
+  expect(sameThreadStructure(before, next!)).toBe(true);
+  expect(slotReads).toBeLessThanOrEqual(1);
+});
+
+it("keeps the Stop and pending requests off the turn items while text streams", () => {
+  const ref = { environmentId: EnvironmentId.make("environment-1"), threadId: v2ThreadId };
+  const requestId = RuntimeRequestId.make("request-1");
+  let itemReads = 0;
+  const watched = (item: OrchestrationV2TurnItem): OrchestrationV2TurnItem =>
+    new Proxy(item, {
+      get(target, key, receiver) {
+        itemReads++;
+        return Reflect.get(target, key, receiver);
+      },
+    });
+  const question: OrchestrationV2TurnItem = {
+    ...assistant,
+    id: TurnItemId.make("item-question"),
+    ordinal: 0,
+    type: "user_input_request",
+    requestId,
+    responseMode: "message",
+    questions: [],
+  };
+  const settled = Array.from({ length: 50 }, (_, index) => ({
+    ...assistant,
+    id: TurnItemId.make(`item-settled-${index}`),
+    ordinal: index + 1,
+    status: "completed" as const,
+    streaming: false,
+  }));
+  const live = { ...assistant, ordinal: 51 };
+  const turnItems = [...[question, ...settled].map(watched), live];
+  let projection: OrchestrationV2ThreadProjection = {
+    ...v2Projection,
+    runs: [
+      {
+        id: assistant.runId!,
+        threadId: v2ThreadId,
+        ordinal: 1,
+        providerInstanceId: v2Projection.thread.providerInstanceId,
+        modelSelection: v2Projection.thread.modelSelection,
+        providerThreadId: null,
+        userMessageId: MessageId.make("message-user"),
+        rootNodeId: null,
+        activeAttemptId: null,
+        status: "running",
+        requestedAt: v2Now,
+        startedAt: v2Now,
+        completedAt: null,
+        checkpointId: null,
+        contextHandoffId: null,
+      },
+    ],
+    runtimeRequests: [
+      {
+        id: requestId,
+        nodeId: NodeId.make("node-question"),
+        providerTurnId: null,
+        nativeRequestRef: null,
+        kind: "user_input",
+        status: "pending",
+        responseCapability: { type: "message" },
+        createdAt: v2Now,
+        resolvedAt: null,
+      },
+    ],
+    turnItems,
+    visibleTurnItems: turnItems.map((item, position) => ({
+      item,
+      position,
+      visibility: "local" as const,
+      sourceThreadId: v2ThreadId,
+      sourceItemId: item.id,
+    })),
+  };
+  const stateAtom = Atom.make(
+    AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(projection) }),
+  );
+  const details = createEnvironmentThreadDetailAtoms(() => stateAtom);
+  const stop = details.runStopAtom(ref);
+  const pending = details.pendingRequestsAtom(ref);
+  const registry = AtomRegistry.make();
+  registry.mount(stop);
+  registry.mount(pending);
+  const push = (item: OrchestrationV2TurnItem) => {
+    projection = applyOrchestrationV2ProjectionEvent(projection, {
+      id: EventId.make(`event-${item.id}`),
+      type: "turn-item.updated",
+      threadId: v2ThreadId,
+      occurredAt: later,
+      payload: item,
+    })!;
+    itemReads = 0;
+    registry.set(
+      stateAtom,
+      AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(projection) }),
+    );
+  };
+  const firstStop = registry.get(stop);
+  const firstPending = registry.get(pending);
+  expect(firstStop).toBeNull();
+  expect(firstPending?.userInputs.map((input) => input.requestId)).toEqual([requestId]);
+
+  push({ ...live, text: "Hello", updatedAt: later });
+  expect(registry.get(stop)).toBe(firstStop);
+  expect(registry.get(pending)).toBe(firstPending);
+  expect(itemReads).toBe(0);
+
+  push({
+    ...assistant,
+    id: TurnItemId.make("item-stop"),
+    ordinal: 52,
+    type: "run_interrupt_request",
+    message: "Stop",
+  });
+  expect(registry.get(stop)).toMatchObject({ state: "stopping" });
+  registry.dispose();
 });
 
 describe("derived thread state through a streamed message", () => {
