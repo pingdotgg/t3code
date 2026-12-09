@@ -3,6 +3,7 @@ import type { ServerProviderSkill } from "@t3tools/contracts";
 import {
   dedupeProviderSkillsByName,
   isProviderSkillUserInvocable,
+  providerSkillSearchText,
 } from "@t3tools/client-runtime/providerSkills";
 import {
   insertRankedSearchResult,
@@ -10,15 +11,13 @@ import {
   scoreQueryMatch,
 } from "@t3tools/shared/searchRanking";
 
-const searchText = (value: string | undefined) => value?.toLowerCase().normalize("NFC") ?? "";
-
 export function scoreProviderSkill(skill: ServerProviderSkill, rawQuery: string): number | null {
-  const query = searchText(rawQuery);
-  const normalizedName = searchText(skill.name);
-  const normalizedLabel = searchText(formatProviderSkillDisplayName(skill));
-  const normalizedShortDescription = searchText(skill.shortDescription);
-  const normalizedDescription = searchText(skill.description);
-  const normalizedScope = searchText(skill.scope);
+  const query = providerSkillSearchText(rawQuery);
+  const normalizedName = providerSkillSearchText(skill.name);
+  const normalizedLabel = providerSkillSearchText(formatProviderSkillDisplayName(skill));
+  const normalizedShortDescription = providerSkillSearchText(skill.shortDescription);
+  const normalizedDescription = providerSkillSearchText(skill.description);
+  const normalizedScope = providerSkillSearchText(skill.scope);
 
   const scores = [
     scoreQueryMatch({
