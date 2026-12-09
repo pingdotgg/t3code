@@ -26,6 +26,16 @@ const legacyPermissionEnvironmentsAtom = Atom.make((get) =>
   }),
 ).pipe(Atom.withLabel("web-legacy-permission-environments"));
 
+/** Environments not yet known to have scoped permissions; any other shown notice is withdrawn. */
+const unscopedEnvironmentIdsAtom = Atom.make((get) =>
+  get(environmentSummaries.environmentIdsAtom).filter((environmentId) => {
+    const session = get(environmentSession.sessionStateAtom(environmentId));
+    return (
+      session._tag !== "Success" || session.waiting || sessionHasLegacyPermissions(session.value)
+    );
+  }),
+).pipe(Atom.withLabel("web-unscoped-permission-environment-ids"));
+
 const dismissalKey = (environmentId: EnvironmentId) =>
   `t3code:permission-update:v1:${environmentId}`;
 
@@ -95,12 +105,7 @@ export function startPermissionUpdateNotices(router: AnyRouter): () => void {
     { immediate: true },
   );
   const stopWithdrawing = appAtomRegistry.subscribe(
-    Atom.make((get) =>
-      get(environmentSummaries.environmentIdsAtom).filter((id) => {
-        const s = get(environmentSession.sessionStateAtom(id));
-        return s._tag !== "Success" || s.waiting || sessionHasLegacyPermissions(s.value);
-      }),
-    ),
+    unscopedEnvironmentIdsAtom,
     (environmentIds) => {
       const present = new Set(environmentIds);
       for (const [environmentId, withdraw] of shown) {
