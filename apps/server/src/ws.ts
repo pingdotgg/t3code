@@ -2976,6 +2976,7 @@ export const layerWsRpc = (
                         ...(input.generateTitle === undefined
                           ? {}
                           : { generateTitle: input.generateTitle }),
+                        ...(input.titleRenamed === true ? { titleRenamed: true } : {}),
                         modelSelection: input.modelSelection,
                         runtimeMode: input.runtimeMode,
                         interactionMode: input.interactionMode,

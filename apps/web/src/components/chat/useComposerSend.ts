@@ -1668,7 +1668,7 @@ export function useComposerSend(input: ComposerSendInput) {
             }),
           },
           modelSelection: ctxSelectedModelSelection,
-          ...(cardTitle === null ? { titleSeed: title } : {}),
+          ...(cardTitle === null ? { titleSeed: title } : { title: cardTitle }),
           runtimeMode,
           interactionMode: DEFAULT_INTERACTION_MODE,
           dispatchMode: turnDispatchMode,
