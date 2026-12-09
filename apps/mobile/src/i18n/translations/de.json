@@ -14154,5 +14154,6 @@
   "e7cb1bf0f4ee01d0": "Aktualisiere T3 Code auf diesem Gerät, um dich bei dieser Umgebung anzumelden.",
   "b7ce03409962678d": "Diese Umgebung benötigt einen Kopplungscode.",
   "f9264ad6b688d0ec": "Dieses Gerät konnte die Anmeldeanfrage nicht signieren.",
-  "cba87e4248ff1bf9": "Diese Umgebung wird nicht über das Gateway einer Organisation erreicht."
+  "cba87e4248ff1bf9": "Diese Umgebung wird nicht über das Gateway einer Organisation erreicht.",
+  "6a3c7ca0d802e498": "Was dieses Gerät für diese Umgebung gespeichert hat, konnte nicht gelöscht werden. Versuche es erneut."
 }

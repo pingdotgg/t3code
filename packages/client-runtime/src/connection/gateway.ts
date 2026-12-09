@@ -187,9 +187,15 @@ const fromPlatform = <A>(step: "begin" | "present", run: () => Promise<A>) =>
     ),
   );
 
+// The platform knows a new profile before this side has its id, and a listing in that gap
+// would show a profile nothing here vouches for yet. While any is opening, nothing is swept.
+let profilesOpening = 0;
+
 export const beginGatewayProfile = (platform: GatewayPlatform, origin: string) =>
-  fromPlatform("begin", () => platform.begin(origin)).pipe(
+  Effect.sync(() => void (profilesOpening += 1)).pipe(
+    Effect.andThen(fromPlatform("begin", () => platform.begin(origin))),
     Effect.tap((profileId) => Effect.sync(() => provisionalProfileIds.add(profileId))),
+    Effect.ensuring(Effect.sync(() => void (profilesOpening -= 1))),
   );
 
 export const presentGatewaySignIn = (
@@ -205,13 +211,15 @@ export const commitGatewayProfile = (httpBaseUrl: string, profileId: string) =>
     provisionalProfileIds.delete(profileId);
   });
 
+/** Whether the platform deleted the profile. A failure is logged; a caller may try again. */
 export const discardGatewayProfile = (platform: GatewayPlatform, profileId: string) =>
   Effect.sync(() => {
     provisionalProfileIds.delete(profileId);
     unpinGatewayProfile(profileId);
   }).pipe(
     Effect.andThen(Effect.promise(() => platform.discard(profileId))),
-    Effect.catchDefect(() => platformFailure("discard")),
+    Effect.as(true),
+    Effect.catchDefect(() => Effect.as(platformFailure("discard"), false)),
   );
 
 /**
@@ -243,6 +251,7 @@ export const sweepGatewayProfiles = Effect.fn("clientRuntime.connection.gateway.
         // it was out is saved before it stops being provisional, so it is one or the other here.
         Effect.zip(SubscriptionRef.get(saved)),
         Effect.flatMap(([profileIds, entries]) => {
+          if (profilesOpening > 0) return Effect.void;
           const owned = new Set(ownedBy(entries));
           return Effect.forEach(
             profileIds.filter(

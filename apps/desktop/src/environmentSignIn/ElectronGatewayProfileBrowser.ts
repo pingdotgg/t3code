@@ -139,11 +139,17 @@ export const layer = Layer.effect(
           window.on("page-title-updated", (event) => event.preventDefault());
           contents.on("did-navigate", (_event, url, httpResponseCode) => {
             window.setTitle(URL.parse(url)?.host ?? "");
-            // Back at the address it started for, served by its own origin: the gateway let it in.
-            if (sameAddress(url, returnUrl) && httpResponseCode === 200) {
-              resume(Effect.succeed("returned"));
-              window.destroy();
-            }
+            if (!sameAddress(url, returnUrl) || httpResponseCode !== 200) return;
+            // Back at the address it started for. A gateway can also serve its login page at
+            // that very address, so only the machine's own answer, which is JSON, counts.
+            void contents
+              .executeJavaScript("document.contentType")
+              .then((contentType: unknown) => {
+                if (typeof contentType !== "string" || !contentType.includes("json")) return;
+                resume(Effect.succeed("returned"));
+                window.destroy();
+              })
+              .catch(() => undefined);
           });
           window.on("closed", () => {
             if (windows.get(profileId) === window) windows.delete(profileId);

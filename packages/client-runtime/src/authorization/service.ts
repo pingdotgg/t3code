@@ -863,20 +863,40 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       const direct = input.directConnection;
       let expiresAtEpochMs = input.expiresAtEpochMs;
       let renewAtEpochMs = expiresAtEpochMs - DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS;
-      let now = yield* Clock.currentTimeMillis;
       let retrying = false;
+      // A direct credential carries its own schedule, which a short proxy lease puts seconds
+      // away. It is read before the first wait, or that wait could outlast the lease.
+      if (direct !== undefined) {
+        const saved = yield* credentials.get(direct.connectionId).pipe(Effect.option);
+        if (Option.isSome(saved) && Option.isSome(saved.value)) {
+          const credential = saved.value.value;
+          if (credential._tag !== "BearerConnectionCredential") {
+            expiresAtEpochMs = credential.expiresAtEpochMs;
+            renewAtEpochMs = renewsAt(credential);
+          }
+        }
+      }
+      let now = yield* Clock.currentTimeMillis;
       // Past expiry the server has closed a T3 Connect socket. A direct socket stays open for
       // its session's whole renewal window, so it keeps retrying until a blocked credential.
       while (direct !== undefined || now < expiresAtEpochMs) {
         // Both token reads reuse what is saved until it is due for renewal. The floor spaces
-        // out retries and keeps a wall-clock jump from spinning. A direct credential's own
-        // schedule is held back by a second at most: a short proxy lease is due within seconds.
+        // out retries and keeps a wall-clock jump from spinning. A direct credential's renewal
+        // that is still ahead runs on time, and a failed one is retried while the lease can
+        // still be saved: within half of what is left of it.
+        const left = expiresAtEpochMs - now;
         const floor =
-          direct !== undefined && !retrying
-            ? 1_000
-            : now < expiresAtEpochMs
+          direct === undefined
+            ? left > 0
               ? 5_000
-              : DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS;
+              : DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS
+            : retrying
+              ? left > 0
+                ? Math.min(5_000, Math.max(1_000, left / 2))
+                : DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS
+              : renewAtEpochMs > now
+                ? 0
+                : 1_000;
         yield* Effect.sleep(Math.max(floor, renewAtEpochMs - now));
         const renewed = yield* (
           direct === undefined

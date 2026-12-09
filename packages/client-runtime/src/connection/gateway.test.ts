@@ -2,6 +2,7 @@ import { EnvironmentId, ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contract
 import { assert, beforeEach, describe, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -59,6 +60,7 @@ function makeGateway(options?: {
   let sessions = 0;
   const listings: Array<() => void> = [];
   let heldListing: Promise<void> | undefined;
+  let heldBegin: Promise<void> | undefined;
   let listed = 0;
   let opened = 0;
 
@@ -111,6 +113,8 @@ function makeGateway(options?: {
       opened += 1;
       const profileId = `profile-${opened}`;
       signedIn.set(profileId, false);
+      // The platform knows the profile from here; the caller only once this resolves.
+      await heldBegin;
       return profileId;
     },
     present: async (profileId) => {
@@ -159,6 +163,15 @@ function makeGateway(options?: {
     endSignIn: (profileId: string) => void signedIn.set(profileId, false),
     /** Who the gateway signs in from now on. */
     signInAs: (person: string) => void (principalId = person),
+    /** Makes the next profile take a while to come back from the platform. */
+    holdBegin: () => {
+      let release = () => {};
+      heldBegin = new Promise<void>((resolve) => (release = resolve));
+      return () => {
+        heldBegin = undefined;
+        release();
+      };
+    },
     /** Makes the next listing wait, as one that is out to the platform does. */
     holdListing: () => {
       let release = () => {};
@@ -182,6 +195,8 @@ function layerOnboarding(
   gateway: ReturnType<typeof makeGateway>,
   saved: Array<ConnectionRegistration> = [],
   cleared: Array<EnvironmentId> = [],
+  /** Whether this device can clear what it stored, as it cannot with a failing disk. */
+  canClear: () => boolean = () => true,
 ) {
   const layerCredentials = ConnectionCredentialStore.layerMemory();
   const dependencies = Layer.mergeAll(
@@ -227,7 +242,15 @@ function layerOnboarding(
     ).pipe(Layer.provide(layerCredentials)),
     layerCredentials,
     Layer.mock(Persistence.EnvironmentCacheStore)({
-      clear: (environmentId) => Effect.sync(() => void cleared.push(environmentId)),
+      clear: (environmentId) =>
+        canClear()
+          ? Effect.sync(() => void cleared.push(environmentId))
+          : Effect.fail(
+              new Persistence.ConnectionPersistenceError({
+                operation: "clear-environment",
+                message: "disk full",
+              }),
+            ),
     }),
     Layer.mock(ConnectionProfileStore.ConnectionProfileStore)({}),
     Layer.mock(ClientCapabilities.SshEnvironmentGateway)({}),
@@ -555,7 +578,10 @@ describe("signing in through a company gateway", () => {
       const signIn = Option.getOrThrow(yield* begin());
       yield* onboarding.completeGateway(signIn, { kind: "proxy" });
 
-      assert.deepStrictEqual(yield* onboarding.signOutGateway(ENVIRONMENT_ID), { revoked: true });
+      assert.deepStrictEqual(yield* onboarding.signOutGateway(ENVIRONMENT_ID), {
+        revoked: true,
+        signInRemoved: true,
+      });
       const revoke = gateway.requests.at(-1)!;
       assert.deepStrictEqual(
         [revoke.path, revoke.headers.get("authorization"), revoke.profileId],
@@ -583,8 +609,67 @@ describe("signing in through a company gateway", () => {
       yield* onboarding.completeGateway(signIn, { kind: "proxy" });
       // The gateway's sign-in is already gone, so the host never hears the request.
       gateway.endSignIn(signIn.profileId);
-      assert.deepStrictEqual(yield* onboarding.signOutGateway(ENVIRONMENT_ID), { revoked: false });
+      assert.deepStrictEqual(yield* onboarding.signOutGateway(ENVIRONMENT_ID), {
+        revoked: false,
+        signInRemoved: true,
+      });
       assert.deepStrictEqual(gateway.profiles(), []);
+      // Signed out, the route has no sign-in left to resume: the machine is added again.
+      const requests = gateway.requests.length;
+      assert.strictEqual(
+        yield* onboarding.resumeGateway({ environmentId: ENVIRONMENT_ID }),
+        "signed-out",
+      );
+      assert.strictEqual(gateway.requests.length, requests);
+    }).pipe(Effect.provide(layerOnboarding(gateway)));
+  });
+
+  it.effect("keeps the last person's data from the next one when it cannot be cleared", () => {
+    const gateway = makeGateway({ proxySignIn: { version: 1, mode: "optional" } });
+    let canClear = false;
+    return Effect.gen(function* () {
+      const onboarding = yield* Onboarding.ConnectionOnboarding;
+      const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
+      const signIn = Option.getOrThrow(yield* begin());
+      yield* onboarding.completeGateway(signIn, { kind: "proxy" });
+      const saved = credentials.get("bearer:environment-box:https://box.corp.example");
+      const before = yield* saved;
+
+      // Someone else signs in and is accepted, but the device cannot clear its cache: the
+      // session issued for them is ended and the saved one stays as it was.
+      gateway.endSignIn(signIn.profileId);
+      gateway.signInAs("principal-bob");
+      const refused = yield* onboarding
+        .resumeGateway({ environmentId: ENVIRONMENT_ID, acceptAnotherAccount: true })
+        .pipe(Effect.flip);
+      assert.strictEqual(refused._tag, "ConnectionBlockedError");
+      assert.strictEqual(gateway.requests.at(-1)?.path, "/api/auth/proxy-session/revoke");
+      assert.deepStrictEqual(yield* saved, before);
+
+      // Nor does signing out go on to remove the sign-in: it fails whole and can be retried.
+      assert.strictEqual(
+        (yield* onboarding.signOutGateway(ENVIRONMENT_ID).pipe(Effect.flip))._tag,
+        "ConnectionBlockedError",
+      );
+      assert.deepStrictEqual([yield* saved, gateway.profiles()], [before, [signIn.profileId]]);
+      canClear = true;
+      assert.isTrue((yield* onboarding.signOutGateway(ENVIRONMENT_ID)).signInRemoved);
+    }).pipe(Effect.provide(layerOnboarding(gateway, [], [], () => canClear)));
+  });
+
+  it.effect("sweeps nothing while a profile is still coming back from the platform", () => {
+    const gateway = makeGateway({ proxySignIn: { version: 1, mode: "optional" } });
+    return Effect.gen(function* () {
+      const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+      // The platform has the new profile, and this side does not know its id yet.
+      const release = gateway.holdBegin();
+      const opening = yield* begin().pipe(Effect.forkScoped({ startImmediately: true }));
+      const listed = gateway.nextListing();
+      yield* sweepGatewayProfiles(registry.entries).pipe(Effect.forkScoped);
+      yield* Effect.promise(() => listed);
+      release();
+      const signIn = Option.getOrThrow(yield* Fiber.join(opening));
+      assert.deepStrictEqual(gateway.profiles(), [signIn.profileId]);
     }).pipe(Effect.provide(layerOnboarding(gateway)));
   });
 

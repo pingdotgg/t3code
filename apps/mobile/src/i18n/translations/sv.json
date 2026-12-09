@@ -13962,5 +13962,6 @@
   "e7cb1bf0f4ee01d0": "Uppdatera T3 Code på den här enheten för att logga in i den här miljön.",
   "b7ce03409962678d": "Den här miljön behöver en parkopplingskod.",
   "f9264ad6b688d0ec": "Den här enheten kunde inte signera inloggningsbegäran.",
-  "cba87e4248ff1bf9": "Den här miljön nås inte via en organisations gateway."
+  "cba87e4248ff1bf9": "Den här miljön nås inte via en organisations gateway.",
+  "6a3c7ca0d802e498": "Det gick inte att rensa det som den här enheten lagrat för den här miljön. Försök igen."
 }

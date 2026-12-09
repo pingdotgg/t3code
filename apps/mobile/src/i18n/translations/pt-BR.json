@@ -14100,5 +14100,6 @@
   "e7cb1bf0f4ee01d0": "Atualize o T3 Code neste dispositivo para entrar neste ambiente.",
   "b7ce03409962678d": "Este ambiente precisa de um código de pareamento.",
   "f9264ad6b688d0ec": "Este dispositivo não conseguiu assinar a solicitação de login.",
-  "cba87e4248ff1bf9": "Este ambiente não é acessado pelo gateway de uma organização."
+  "cba87e4248ff1bf9": "Este ambiente não é acessado pelo gateway de uma organização.",
+  "6a3c7ca0d802e498": "Não foi possível limpar o que este dispositivo armazenou para este ambiente. Tente novamente."
 }

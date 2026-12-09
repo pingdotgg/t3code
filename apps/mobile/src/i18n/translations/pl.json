@@ -15203,5 +15203,6 @@
   "e7cb1bf0f4ee01d0": "Zaktualizuj T3 Code na tym urządzeniu, aby zalogować się do tego środowiska.",
   "b7ce03409962678d": "To środowisko wymaga kodu parowania.",
   "f9264ad6b688d0ec": "To urządzenie nie mogło podpisać żądania logowania.",
-  "cba87e4248ff1bf9": "To środowisko nie jest osiągane przez bramę organizacji."
+  "cba87e4248ff1bf9": "To środowisko nie jest osiągane przez bramę organizacji.",
+  "6a3c7ca0d802e498": "Nie udało się wyczyścić danych zapisanych przez to urządzenie dla tego środowiska. Spróbuj ponownie."
 }

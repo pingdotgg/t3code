@@ -14161,5 +14161,6 @@
   "e7cb1bf0f4ee01d0": "Mettez à jour T3 Code sur cet appareil pour vous connecter à cet environnement.",
   "b7ce03409962678d": "Cet environnement nécessite un code d’appairage.",
   "f9264ad6b688d0ec": "Cet appareil n’a pas pu signer la demande de connexion.",
-  "cba87e4248ff1bf9": "Cet environnement n’est pas accessible via la passerelle d’une organisation."
+  "cba87e4248ff1bf9": "Cet environnement n’est pas accessible via la passerelle d’une organisation.",
+  "6a3c7ca0d802e498": "Impossible d’effacer ce que cet appareil a stocké pour cet environnement. Réessayez."
 }

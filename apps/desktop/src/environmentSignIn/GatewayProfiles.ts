@@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
@@ -112,6 +113,8 @@ export const make = Effect.gen(function* () {
     ),
   );
   const presenting = new Map<string, Deferred.Deferred<"returned" | "cancelled">>();
+  // One change to the saved profiles at a time, so the file is never left a change behind.
+  const changes = yield* Semaphore.make(1);
   const inUse = new Map<string, Set<() => void>>();
 
   const save = Effect.gen(function* () {
@@ -139,8 +142,12 @@ export const make = Effect.gen(function* () {
         return yield* new GatewayProfileError({ reason: "not-an-https-origin" });
       }
       const profileId = yield* random.uuidV4().pipe(Effect.orDie);
-      origins.set(profileId, origin);
-      yield* save;
+      yield* changes.withPermits(1)(
+        Effect.suspend(() => {
+          origins.set(profileId, origin);
+          return save;
+        }),
+      );
       return profileId;
     }),
     present: Effect.fn("desktop.gatewayProfiles.present")(function* (profileId, returnUrl) {
@@ -168,12 +175,16 @@ export const make = Effect.gen(function* () {
       );
     }),
     discard: Effect.fn("desktop.gatewayProfiles.discard")(function* (profileId) {
-      if (!origins.delete(profileId)) return;
-      // What is in flight through the profile ends with it.
-      for (const cancel of inUse.get(profileId) ?? []) cancel();
-      inUse.delete(profileId);
-      yield* save;
-      yield* browser.clear(profileId);
+      const known = yield* changes.withPermits(1)(
+        Effect.suspend(() => {
+          if (!origins.delete(profileId)) return Effect.succeed(false);
+          // What is in flight through the profile ends with it.
+          for (const cancel of inUse.get(profileId) ?? []) cancel();
+          inUse.delete(profileId);
+          return Effect.as(save, true);
+        }),
+      );
+      if (known) yield* browser.clear(profileId);
     }),
     list: Effect.sync(() => [...origins.keys()]),
     use: (profileId, url) => {

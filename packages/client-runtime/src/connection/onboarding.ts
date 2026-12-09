@@ -6,6 +6,7 @@ import {
   type ExecutionEnvironmentDescriptor,
   proxySignInSupport,
 } from "@t3tools/contracts";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveRemotePairingTarget } from "@t3tools/shared/remote";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -131,8 +132,10 @@ export interface GatewayResumeInput {
 /**
  * `another-account`: the gateway signed in a different person than the saved session belongs
  * to. Nothing was saved; ask, then resume again with `acceptAnotherAccount`.
+ * `signed-out`: this device signed out of the route, which removed its sign-in. Add the
+ * machine again with `beginGateway`, naming its environment.
  */
-export type GatewayResumeOutcome = "resumed" | "cancelled" | "another-account";
+export type GatewayResumeOutcome = "resumed" | "cancelled" | "another-account" | "signed-out";
 
 export type GatewayGrant =
   | { readonly kind: "proxy" }
@@ -193,13 +196,13 @@ export class ConnectionOnboarding extends Context.Service<
     ) => Effect.Effect<GatewayResumeOutcome, ConnectionAttemptError>;
     /**
      * Switches a gateway route off and removes its sign-in, its T3 credential and what it
-     * cached. `revoked` is false when the host could not be told, so its session may live on
-     * until it lapses. The company's own sign-in in other apps is untouched.
+     * cached. `revoked`: the host was told. `signInRemoved`: the platform deleted the gateway's
+     * sign-in; signing out again retries it. Other apps' company sign-in is untouched.
      */
     readonly signOutGateway: (
       environmentId: EnvironmentId,
     ) => Effect.Effect<
-      { readonly revoked: boolean },
+      { readonly revoked: boolean; readonly signInRemoved: boolean },
       ConnectionAttemptError | Persistence.ConnectionPersistenceError
     >;
     readonly updateBearer: (
@@ -624,13 +627,19 @@ const forgetPrivateData = Effect.fn("clientRuntime.connection.onboarding.forgetP
   function* (environmentId: EnvironmentId) {
     const cache = yield* Persistence.EnvironmentCacheStore;
     const ownedData = yield* Persistence.EnvironmentOwnedDataCleanup;
-    yield* cache
-      .clear(environmentId)
-      .pipe(
-        Effect.catch((error) =>
-          Effect.logWarning("Could not clear an environment's cached data.", { error }),
-        ),
-      );
+    // Not best effort: whoever uses this machine next must not find the last person's data.
+    yield* cache.clear(environmentId).pipe(
+      Effect.mapError(
+        () =>
+          new ConnectionBlockedError({
+            reason: "configuration",
+            ...translatableDetail(
+              msg("Could not clear what this device stored for this environment. Try again."),
+            ),
+            hop: "device",
+          }),
+      ),
+    );
     yield* ownedData.clear(environmentId);
   },
 );
@@ -641,6 +650,8 @@ const resumeGatewaySignIn = Effect.fn("clientRuntime.connection.onboarding.resum
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
     const { profile, gateway } = yield* savedGatewayRoute(input.environmentId);
+    // Signing out removed the route's sign-in and its credential. There is nothing to resume.
+    if (Option.isNone(yield* credentials.get(profile.connectionId))) return "signed-out" as const;
     const outcome = yield* Effect.gen(function* () {
       let probe = yield* probeGateway(profile.httpBaseUrl);
       if (probe._tag === "SignInRequired") {
@@ -670,8 +681,13 @@ const resumeGatewaySignIn = Effect.fn("clientRuntime.connection.onboarding.resum
           yield* revokeProxyCredential(profile.httpBaseUrl, next).pipe(Effect.ignore);
           return "another-account" as const;
         }
-        // What the last person left on this device is not the next person's to see.
-        yield* forgetPrivateData(input.environmentId);
+        // What the last person left on this device is not the next person's to see. If it
+        // cannot be cleared, the session just issued for the next one is ended and none saved.
+        yield* forgetPrivateData(input.environmentId).pipe(
+          Effect.tapError(() =>
+            revokeProxyCredential(profile.httpBaseUrl, next).pipe(Effect.ignore),
+          ),
+        );
       }
       yield* credentials.put(profile.connectionId, next);
       return "resumed" as const;
@@ -691,6 +707,8 @@ const signOutGatewayRoute = Effect.fn("clientRuntime.connection.onboarding.signO
     yield* registry
       .setEnabled(environmentId, false)
       .pipe(Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void }));
+    // Before anything that cannot be repeated: if this fails, signing out can be tried again.
+    yield* forgetPrivateData(environmentId);
     const saved = Option.getOrUndefined(yield* credentials.get(profile.connectionId));
     // Only a proxy session can end itself. A paired one is revoked on the host.
     const revoked =
@@ -702,9 +720,8 @@ const signOutGatewayRoute = Effect.fn("clientRuntime.connection.onboarding.signO
           )
         : false;
     yield* credentials.remove(profile.connectionId);
-    yield* forgetPrivateData(environmentId);
-    yield* discardGatewayProfile(platform, gateway.profileId);
-    return { revoked };
+    const signInRemoved = yield* discardGatewayProfile(platform, gateway.profileId);
+    return { revoked, signInRemoved };
   },
 );
 
@@ -1014,6 +1031,7 @@ export const make = Effect.gen(function* () {
   const gateway = yield* GatewayAccess;
 
   const cache = yield* Persistence.EnvironmentCacheStore;
+  const gatewayLocks = yield* KeyedLock.make<EnvironmentId>();
   const provideGatewayServices = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(
       Effect.provideService(GatewayAccess, gateway),
@@ -1069,11 +1087,13 @@ export const make = Effect.gen(function* () {
     cancelGateway: Effect.fn("ConnectionOnboarding.cancelGateway")(function* (signIn) {
       if (Option.isSome(gateway)) yield* discardGatewayProfile(gateway.value, signIn.profileId);
     }),
+    // One at a time for a machine: a sign-in still finishing must not save a session after a
+    // sign-out for the same machine has run.
     resumeGateway: Effect.fnUntraced(function* (input) {
-      return yield* resumeGatewaySignIn(input);
+      return yield* gatewayLocks.withLock(input.environmentId, resumeGatewaySignIn(input));
     }, provideGatewayServices),
     signOutGateway: Effect.fnUntraced(function* (environmentId) {
-      return yield* signOutGatewayRoute(environmentId);
+      return yield* gatewayLocks.withLock(environmentId, signOutGatewayRoute(environmentId));
     }, provideGatewayServices),
     updateBearer: Effect.fnUntraced(
       function* (input) {

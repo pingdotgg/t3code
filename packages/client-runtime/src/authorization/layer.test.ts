@@ -1065,6 +1065,53 @@ describe("RemoteEnvironmentAuthorization", () => {
     }),
   );
 
+  it.effect("retries a short proxy lease's failed renewal while the lease can still be saved", () =>
+    Effect.gen(function* () {
+      let markRenewed = () => {};
+      const renewed = new Promise<void>((resolve) => (markRenewed = resolve));
+      const connection = { connectionId: "gateway-1", httpBaseUrl: ENDPOINT.httpBaseUrl };
+      const harness = yield* makeHarness({
+        responses: [
+          () => Promise.reject(new TypeError("network down")),
+          () => {
+            markRenewed();
+            return accessToken("renewed-proxy-token");
+          },
+        ],
+        credentials: [
+          [
+            "gateway-1",
+            RemoteEnvironmentAuthorization.proxyCredential({
+              accessToken: "proxy-token",
+              issuedAtEpochMs: 0,
+              expiresInSeconds: 10,
+              resumeUntilEpochMs: 43_200_000,
+              sessionId: "session-alice",
+              principalId: "principal-alice",
+            }),
+          ],
+        ],
+      });
+
+      yield* Effect.gen(function* () {
+        const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+        yield* remote
+          .renewDpopBeforeExpiry({
+            expectedEnvironmentId: ENVIRONMENT_ID,
+            // What the socket was opened with. The saved credential has the real schedule.
+            expiresAtEpochMs: 10_000,
+            directConnection: connection,
+          })
+          .pipe(Effect.forkScoped);
+        // The renewal at eight seconds fails. Two seconds are left, so the next try comes
+        // one second on, not five: before the host closes the socket at ten.
+        yield* TestClock.adjust(8_000);
+        yield* TestClock.adjust(1_000);
+        yield* Effect.promise(() => renewed);
+      }).pipe(Effect.scoped, Effect.provide(Layer.merge(harness.layer, TestClock.layer())));
+    }),
+  );
+
   it.effect("keeps renewing a direct socket after a failed renewal past token expiry", () =>
     Effect.gen(function* () {
       let markLoopRenewal = () => {};
