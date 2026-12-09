@@ -585,7 +585,7 @@ describe("document preview contents", () => {
       )
       .file(
         "book.css",
-        '@layer grid, base;\n@import "base.css" layer(base);\n@import "grid.css" layer supports(display: grid) screen;',
+        '@layer grid, base;\n@import "base.css" layer(base);\n@import "grid.css" layer supports(display: grid) screen;\n@import url("base.css")layer(base)screen;\n@import "base.css" layer(grid)supports(display: grid);\n@import "base.css" layer(wide)(min-width: 1px);',
       )
       .file("base.css", "p{color:navy}")
       .file("grid.css", '@layer/* ; { */cell;@import "cell.css" print;p{display:grid}')
@@ -606,6 +606,9 @@ describe("document preview contents", () => {
         css: "@supports (display: grid){@layer --t3-epub-anonymous-0{p{display:grid}}}",
         media: "screen",
       },
+      { css: "@layer base{p{color:navy}}", media: "screen" },
+      { css: "@supports (display: grid){@layer grid{p{color:navy}}}", media: "" },
+      { css: "@layer wide{p{color:navy}}", media: "(min-width: 1px)" },
     ]);
   });
 
