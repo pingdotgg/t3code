@@ -132,7 +132,7 @@ const makeAssetAccessLayer = (workspaceRoot: string) => {
     NativeAppIconResolver.layer.pipe(Layer.provide(layerConfig), Layer.provide(layerBase)),
     Layer.mock(Orchestrator.OrchestratorV2)({}),
     Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
-    Layer.succeed(BuiltInDrivers.SourceControlDrivers, []),
+    Layer.succeed(BuiltInDrivers.SourceControlDrivers, BuiltInDrivers.fromInstances([])),
   );
   return Layer.merge(layerDeps, ViewedImageSnapshot.layer.pipe(Layer.provide(layerDeps)));
 };
