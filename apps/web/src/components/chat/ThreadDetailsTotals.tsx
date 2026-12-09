@@ -485,7 +485,12 @@ function AgentBreakdown({
         />
       </button>
       {/* Rows stay mounted while collapsed: they hand their totals to the spend figure above. */}
-      <div className={cn("mt-2 flex flex-col gap-2", !expanded && "hidden")}>
+      <div
+        className={cn(
+          "mt-2 flex max-h-[13.5rem] flex-col gap-2 overflow-y-auto pr-1",
+          !expanded && "hidden",
+        )}
+      >
         <CostRow
           name={gt`This agent`}
           detail={gt`${{ count: compact.format(totals.totalTokens - totals.otherInputTokens - totals.otherOutputTokens) }} tok`}
@@ -556,7 +561,6 @@ export function ThreadDetailsTotals({
   const combined = loaded.reduce(mergeTotals, totals);
   const cost = prices ? priceThread(totals, prices) : null;
   const combinedCost = prices ? priceThread(combined, prices) : null;
-  const subagentUsd = combinedCost && cost ? combinedCost.usd - cost.usd : 0;
   const approx = combined.partial || (combinedCost?.unpriced.length ?? 0) > 0;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors the computed spend into the persisted cost store that the sidebar reads.
@@ -604,33 +608,18 @@ export function ThreadDetailsTotals({
               </>
             }
           >
-            <div className="flex items-end justify-between gap-3">
-              <div className="flex flex-col">
-                <span className="text-2xs font-medium text-muted-foreground select-none">
-                  <T>Spend</T>
-                </span>
-                <span className="text-xl leading-tight font-semibold tracking-tight text-foreground tabular-nums">
-                  {combinedCost ? formatUsd(combinedCost.usd) : "…"}
-                </span>
-                {subagents.length > 0 && cost ? (
-                  <span className="text-2xs text-muted-foreground tabular-nums">
-                    {gt`This thread ${{ own: formatUsd(cost.usd) }} · subagents ${{ others: formatUsd(subagentUsd) }}`}
-                  </span>
-                ) : null}
-              </div>
-              <div className="flex flex-col items-end text-right tabular-nums">
-                <span className="text-xs leading-tight font-medium text-foreground/85">
-                  {compact.format(combined.totalTokens)}{" "}
-                  <span className="font-normal text-muted-foreground">
-                    <T>tokens</T>
-                  </span>
-                </span>
-                <span className="text-2xs text-muted-foreground">
-                  {combined.turns === 1
-                    ? gt`${{ turns: combined.turns }} turn`
-                    : gt`${{ turns: combined.turns }} turns`}
-                </span>
-              </div>
+            <div className="flex flex-col gap-0.5">
+              <span className="text-2xs font-medium text-muted-foreground select-none">
+                <T>Spend</T>
+              </span>
+              <span className="text-xl leading-tight font-semibold tracking-tight text-foreground tabular-nums">
+                {combinedCost ? formatUsd(combinedCost.usd) : "…"}
+              </span>
+              <span className="text-2xs text-muted-foreground tabular-nums">
+                {combined.turns === 1
+                  ? gt`${{ tokens: compact.format(combined.totalTokens) }} tokens · ${{ turns: combined.turns }} turn`
+                  : gt`${{ tokens: compact.format(combined.totalTokens) }} tokens · ${{ turns: combined.turns }} turns`}
+              </span>
             </div>
           </Hint>
 
