@@ -10524,8 +10524,8 @@
   "f98692d4248cd7c5": "Could not make it a normal thread",
   "7f7d9cafe0ef59ce": "Make it a normal thread",
   "25acf871e04fd9e1": ["Moving to ", ["machine"], " when this turn ends"],
-  "baf64071cc2e04c5": "Sending a message keeps it here instead.",
   "64e89360436e3b17": "Messages you queue go with it and run there.",
+  "baf64071cc2e04c5": "Sending a message keeps it here instead.",
   "a7035bda0397843c": "Could not cancel the move",
   "7741c39a6118bd1b": "Keep it here",
   "9fc74d4e879282e0": ["Moving to ", ["machine"], "…"],
@@ -10640,12 +10640,20 @@
   "261dc1d79b08bab9": ["Could not forward port ", ["port"]],
   "b59db11faa0ed7ac": "Unable to open preview",
   "db2ab9179ba7afa9": "Could not stop server",
+  "ea7757dea8751393": "Public link copied",
+  "ffe2a1b67e10a9ea": "Could not copy the public link",
+  "dad4aa1a4acf21c0": ["Could not share localhost:", ["port"]],
+  "850ba6fd38377f70": "Could not stop sharing",
   "09592a930d28bb13": "Servers",
+  "0a06bc4362679bf2": ["Public at ", ["host"]],
   "df16ec348abc57fe": ["Forwarded to :", ["port"]],
   "7e061a21f32d4640": "Agent",
   "96dbbbeda9fe9308": "Terminal",
   "934e34d29c3f289b": ["Stop forwarding localhost:", ["port"]],
   "91c91cc1064bd723": ["Forward localhost:", ["port"], " to this machine"],
+  "dae6f31022758d0d": ["Copy the public link of localhost:", ["port"]],
+  "37081c858d970959": ["Stop sharing localhost:", ["port"]],
+  "b9ece7cadf9f0349": ["Share localhost:", ["port"], " publicly"],
   "09756246b4f00416": ["Stop localhost:", ["port"]],
   "e6724ed783ed298b": [
     "Open in the browser panel. ",
@@ -10664,6 +10672,16 @@
     " on this machine. Click to stop."
   ],
   "92347683e33e9f02": "Forward to this machine, for any app here",
+  "56165ac6a361e78b": "Copy public link",
+  "7bb29b555038c859": "Share publicly through NetBird, until the server stops",
+  "08f17fda8df39e08": [
+    "Public at ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Click to stop sharing."
+  ],
   "3c7763243445b28d": "Stop server",
   "98221e86b713e652": "Checking…",
   "82bae19370780d87": "Check again",

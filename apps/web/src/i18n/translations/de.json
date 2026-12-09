@@ -10813,8 +10813,8 @@
   "f98692d4248cd7c5": "Der Thread konnte nicht zu einem normalen Thread gemacht werden",
   "7f7d9cafe0ef59ce": "Zu normalem Thread machen",
   "25acf871e04fd9e1": ["Wird nach ", ["machine"], " verschoben, sobald diese Runde endet"],
-  "baf64071cc2e04c5": "Wenn du eine Nachricht sendest, bleibt er stattdessen hier.",
   "64e89360436e3b17": "Nachrichten, die du in die Warteschlange stellst, ziehen mit um und laufen dort.",
+  "baf64071cc2e04c5": "Wenn du eine Nachricht sendest, bleibt er stattdessen hier.",
   "a7035bda0397843c": "Das Verschieben konnte nicht abgebrochen werden",
   "7741c39a6118bd1b": "Hier behalten",
   "9fc74d4e879282e0": ["Wird nach ", ["machine"], " verschoben…"],
@@ -10933,12 +10933,20 @@
   "261dc1d79b08bab9": ["Port ", ["port"], " konnte nicht weitergeleitet werden"],
   "b59db11faa0ed7ac": "Vorschau kann nicht geöffnet werden",
   "db2ab9179ba7afa9": "Server konnte nicht gestoppt werden",
+  "ea7757dea8751393": "Öffentlicher Link kopiert",
+  "ffe2a1b67e10a9ea": "Der öffentliche Link konnte nicht kopiert werden",
+  "dad4aa1a4acf21c0": ["localhost:", ["port"], " konnte nicht geteilt werden"],
+  "850ba6fd38377f70": "Teilen konnte nicht beendet werden",
   "09592a930d28bb13": "Server",
+  "0a06bc4362679bf2": ["Öffentlich unter ", ["host"]],
   "df16ec348abc57fe": ["Weitergeleitet an :", ["port"]],
   "7e061a21f32d4640": "Agent",
   "96dbbbeda9fe9308": "Terminal",
   "934e34d29c3f289b": ["Weiterleitung von localhost:", ["port"], " beenden"],
   "91c91cc1064bd723": ["localhost:", ["port"], " an diesen Rechner weiterleiten"],
+  "dae6f31022758d0d": ["Öffentlichen Link von localhost:", ["port"], " kopieren"],
+  "37081c858d970959": ["Teilen von localhost:", ["port"], " beenden"],
+  "b9ece7cadf9f0349": ["localhost:", ["port"], " öffentlich teilen"],
   "09756246b4f00416": ["localhost:", ["port"], " stoppen"],
   "e6724ed783ed298b": [
     "Im Browser-Panel öffnen. ",
@@ -10957,6 +10965,16 @@
     " auf diesem Rechner weitergeleitet. Klicke zum Beenden."
   ],
   "92347683e33e9f02": "An diesen Rechner weiterleiten, für jede App hier",
+  "56165ac6a361e78b": "Öffentlichen Link kopieren",
+  "7bb29b555038c859": "Über NetBird öffentlich teilen, bis der Server stoppt",
+  "08f17fda8df39e08": [
+    "Öffentlich unter ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Klicke, um das Teilen zu beenden."
+  ],
   "3c7763243445b28d": "Server stoppen",
   "98221e86b713e652": "Wird geprüft…",
   "82bae19370780d87": "Erneut prüfen",
