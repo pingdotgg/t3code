@@ -97,15 +97,12 @@ const priceRatio = (long: number | undefined, base: number | undefined) =>
     ? undefined
     : Number((long / base).toFixed(1));
 
-// Copilot publishes the long tier's rates but not when they apply, hence "up to".
 const longContextCost = (prices: ModelBillingTokenPrices | undefined): string | undefined => {
   const input = priceRatio(prices?.longContext?.inputPrice, prices?.inputPrice);
   const output = priceRatio(prices?.longContext?.outputPrice, prices?.outputPrice);
   if (input === undefined || output === undefined) return undefined;
   if (input <= 1 && output <= 1) return undefined;
-  return input === output
-    ? `Up to ${input}× the price of Default.`
-    : `Up to ${input}× the input and ${output}× the output price of Default.`;
+  return input === output ? `${input}× price` : `${input}× input, ${output}× output price`;
 };
 
 /** The context windows a model can be pinned to; empty when Copilot offers only one. */

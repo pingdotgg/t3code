@@ -72,7 +72,7 @@ it("says what the long context window costs only when it costs more than Default
       outputPrice: 10,
       longContext: { inputPrice: 4, outputPrice: 20 },
     }),
-    "Up to 2× the price of Default.",
+    "2× price",
   );
   assert.strictEqual(
     longOption({
@@ -80,7 +80,7 @@ it("says what the long context window costs only when it costs more than Default
       outputPrice: 10,
       longContext: { inputPrice: 4, outputPrice: 15 },
     }),
-    "Up to 2× the input and 1.5× the output price of Default.",
+    "2× input, 1.5× output price",
   );
   assert.isUndefined(
     longOption({
