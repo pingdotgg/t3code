@@ -34,6 +34,7 @@ import { Collapsible, CollapsibleContent } from "../ui/collapsible";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Skeleton } from "../ui/skeleton";
+import { IssueAutomationSettings } from "./IssueAutomationSettings";
 import { SecretInput } from "./SecretInput";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
@@ -307,6 +308,18 @@ function TrackerRow({
               ) : null}
             </div>
           </fieldset>
+          {/* Rules read statuses as the tracker's first account. */}
+          {usable &&
+          tracker.automationContainer !== undefined &&
+          tracker.accountId === undefined ? (
+            <div className="px-3 pb-4 sm:px-4">
+              <IssueAutomationSettings
+                environmentId={environmentId}
+                tracker={tracker.tracker}
+                container={tracker.automationContainer}
+              />
+            </div>
+          ) : null}
         </CollapsibleContent>
       </Collapsible>
     </div>

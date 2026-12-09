@@ -99,6 +99,9 @@ import {
 } from "./providerRuntime.ts";
 import { ThreadTokenUsageSnapshot } from "./providerRuntime.ts";
 
+/** A wake so far out it never comes; the thread stays snoozed until woken by hand. */
+export const INDEFINITE_SNOOZE_UNTIL = "9999-12-31T23:59:59.000Z";
+
 export const OrchestrationV2Actor = Schema.Literals(["user", "agent", "system"]);
 export type OrchestrationV2Actor = typeof OrchestrationV2Actor.Type;
 
@@ -4217,6 +4220,18 @@ export type OrchestrationV2Command = typeof OrchestrationV2Command.Type;
 
 // Excluded from dispatchCommand so only the server can send these.
 const OrchestrationV2InternalCommand = Schema.Union([
+  /**
+   * A linked issue's status change, applied only if nothing organized the thread and no rule
+   * changed since the decision: `expectedRevision` and `rulesFingerprint` are what it saw.
+   */
+  Schema.Struct({
+    type: Schema.Literal("thread.issue-automation.apply"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    action: Schema.Literals(["wake", "snooze", "settle"]),
+    expectedRevision: NonNegativeInt,
+    rulesFingerprint: Schema.String,
+  }),
   // The server issues this after checking the value against the run's declared schema.
   Schema.Struct({
     type: Schema.Literal("run.output.submit"),

@@ -121,6 +121,12 @@ import {
   JAVASCRIPT_TRIM_WHITESPACE,
 } from "./deferredCommandMessage.ts";
 import { readableSearchText } from "./messageSearchIndex.ts";
+import { ISSUE_AUTOMATION_CANDIDATE_CONDITION } from "../issue/issueAutomation.ts";
+import {
+  NON_ISSUE_AUTOMATION_COMMAND_CONDITION,
+  THREAD_AUTO_SETTLE_EVENT_CONDITION,
+  THREAD_ORGANIZATION_EVENT_CONDITION,
+} from "./threadOrganizationEvent.ts";
 import {
   isFoldableTurnItemCandidate,
   isFoldableWorkItem,
@@ -812,6 +818,20 @@ export interface ProjectionStoreV2Shape {
   readonly getSettlementCandidates: (
     threadId?: ThreadId,
   ) => Effect.Effect<ReadonlyArray<ProjectionSettlementCandidate>, ProjectionStoreV2Error>;
+  /** Active threads with a linked issue, each with its issue automation revision. */
+  readonly getIssueAutomationCandidates: () => Effect.Effect<
+    ReadonlyArray<{
+      readonly thread: OrchestrationV2AppThread;
+      readonly revision: number;
+      readonly organizationRevision: number;
+      readonly autoSettleRevision: number;
+    }>,
+    ProjectionStoreV2Error
+  >;
+  /** The sequence of the thread's newest organizing event, auto-settle change, or user message. */
+  readonly getIssueAutomationRevision: (
+    threadId: ThreadId,
+  ) => Effect.Effect<number, ProjectionStoreV2Error>;
   readonly getThreadsWithPullRequests: (
     threadId?: ThreadId,
     options?: { readonly includeArchived?: boolean },
@@ -11138,6 +11158,61 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         )
         .pipe(Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })));
 
+    // Event pruning keeps this row, so a revision never goes back to one a waiting action
+    // recorded. Without the hint, SQLite walks every event of the thread.
+    const issueAutomationRevision = (
+      threadId: Statement.Fragment,
+      excludeAutomation = false,
+    ) => sql`(
+      SELECT COALESCE(MAX(sequence), 0) FROM orchestration_events
+        INDEXED BY idx_orchestration_events_thread_organization
+      WHERE stream_id = ${threadId} AND ${sql.literal(THREAD_ORGANIZATION_EVENT_CONDITION)}
+        ${excludeAutomation ? sql`AND ${sql.literal(NON_ISSUE_AUTOMATION_COMMAND_CONDITION)}` : sql``}
+    )`;
+    const autoSettleRevision = (threadId: Statement.Fragment) => sql`(
+      SELECT COALESCE(MAX(sequence), 0) FROM orchestration_events
+        INDEXED BY idx_orchestration_events_thread_auto_settle
+      WHERE stream_id = ${threadId} AND ${sql.literal(THREAD_AUTO_SETTLE_EVENT_CONDITION)}
+    )`;
+    const getIssueAutomationRevision = Effect.fn("ProjectionStore.getIssueAutomationRevision")(
+      function* (threadId: Parameters<ProjectionStoreV2Shape["getIssueAutomationRevision"]>[0]) {
+        const rows = yield* sql<{ readonly revision: number }>`
+          SELECT MAX(${issueAutomationRevision(sql`${threadId}`)}, ${autoSettleRevision(sql`${threadId}`)}) AS revision
+        `.pipe(Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })));
+        return rows[0]?.revision ?? 0;
+      },
+    );
+    const getIssueAutomationCandidates = Effect.fn("ProjectionStore.getIssueAutomationCandidates")(
+      () =>
+        sql<{
+          readonly payload_json: string;
+          readonly revision: number;
+          readonly organization_revision: number;
+          readonly auto_settle_revision: number;
+        }>`
+          SELECT t.payload_json,
+            ${issueAutomationRevision(sql.literal("t.thread_id"))} AS revision,
+            ${issueAutomationRevision(sql.literal("t.thread_id"), true)} AS organization_revision,
+            ${autoSettleRevision(sql.literal("t.thread_id"))} AS auto_settle_revision
+          FROM orchestration_v2_projection_threads t
+          WHERE ${sql.literal(ISSUE_AUTOMATION_CANDIDATE_CONDITION)}
+        `.pipe(
+          Effect.flatMap((rows) =>
+            Effect.forEach(rows, (row) =>
+              decodeThreadPayload(row.payload_json).pipe(
+                Effect.map((thread) => ({
+                  thread,
+                  revision: Math.max(row.revision, row.auto_settle_revision),
+                  organizationRevision: row.organization_revision,
+                  autoSettleRevision: row.auto_settle_revision,
+                })),
+              ),
+            ),
+          ),
+          Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+        ),
+    );
+
     const getOpenRemoteDelegatedTasks: ProjectionStoreV2Shape["getOpenRemoteDelegatedTasks"] = sql<{
       readonly thread_id: string;
       readonly subagent_id: string;
@@ -12219,6 +12294,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getThread: readOnReader(getThread),
       findThread: readOnReader(findThread),
       getSettlementCandidates: readOnReader(getSettlementCandidates),
+      getIssueAutomationCandidates: readOnReader(getIssueAutomationCandidates),
+      getIssueAutomationRevision: readOnReader(getIssueAutomationRevision),
       getThreadsWithPullRequests: readOnReader(getThreadsWithPullRequests),
       getThreadTitles: readOnReader(getThreadTitles),
       getThreadLinkMetadata: readOnReader(getThreadLinkMetadata),

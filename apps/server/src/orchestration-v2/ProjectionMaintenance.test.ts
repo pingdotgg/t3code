@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import {
+  CommandId,
   EventId,
   MessageId,
   NodeId,
@@ -23,6 +24,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 
+import { ISSUE_AUTOMATION_COMMAND_PREFIX } from "../issue/issueAutomation.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
@@ -82,6 +84,36 @@ function threadCreated(thread: OrchestrationV2AppThread, now: DateTime.Utc) {
     providerInstanceId,
     occurredAt: now,
     payload: thread,
+  } satisfies OrchestrationV2DomainEvent;
+}
+
+function threadOrganized(
+  thread: OrchestrationV2AppThread,
+  now: DateTime.Utc,
+  type: "thread.pinned" | "thread.unpinned" | "thread.snoozed",
+) {
+  return {
+    id: EventId.make(`event:prune:${type}`),
+    type,
+    threadId: thread.id,
+    providerInstanceId,
+    occurredAt: now,
+    payload: thread,
+  } satisfies OrchestrationV2DomainEvent;
+}
+
+function threadAutoSettleSet(
+  thread: OrchestrationV2AppThread,
+  now: DateTime.Utc,
+  disabled: boolean,
+) {
+  return {
+    id: EventId.make(`event:prune:thread.auto-settle-set:${disabled}`),
+    type: "thread.auto-settle-set",
+    threadId: thread.id,
+    providerInstanceId,
+    occurredAt: now,
+    payload: { ...thread, autoSettleDisabledAt: disabled ? now : null },
   } satisfies OrchestrationV2DomainEvent;
 }
 
@@ -258,7 +290,20 @@ it.effect("prunes events the projections cover once the retained day has passed"
     const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
     const now = yield* DateTime.now;
     const threadId = ThreadId.make("thread:prune");
-    yield* sink.write({ events: [threadCreated(makeThread(threadId, now), now)] });
+    const thread = makeThread(threadId, now);
+    yield* sink.write({ events: [threadCreated(thread, now)] });
+    yield* sink.write({
+      events: [
+        threadAutoSettleSet(thread, now, true),
+        threadAutoSettleSet(thread, now, false),
+        threadOrganized(thread, now, "thread.pinned"),
+        threadOrganized(thread, now, "thread.unpinned"),
+      ],
+    });
+    yield* sink.write({
+      commandId: CommandId.make(`${ISSUE_AUTOMATION_COMMAND_PREFIX}prune`),
+      events: [threadOrganized(thread, now, "thread.snoozed")],
+    });
     for (const revision of [0, 1, 2]) {
       yield* sink.write({ events: [itemEvent(threadId, now, itemSpecs[0], revision)] });
     }
@@ -275,14 +320,19 @@ it.effect("prunes events the projections cover once the retained day has passed"
     yield* sink.write({ events: [itemEvent(threadId, now, itemSpecs[0], 3)] });
     const highWater = yield* eventStore.latestSequence();
     const projection = yield* projections.getThreadProjection(threadId);
+    const revision = yield* projections.getIssueAutomationRevision(threadId);
 
     yield* TestClock.adjust("23 hours");
     assert.equal((yield* maintenance.pruneEventStore()).deletedEventCount, 0);
     yield* TestClock.adjust("1 hour");
-    assert.equal((yield* maintenance.pruneEventStore()).deletedEventCount, 4);
+    assert.equal((yield* maintenance.pruneEventStore()).deletedEventCount, 6);
 
+    // Issue automation also needs the last organizing event that it did not apply itself.
     assert.deepEqual(yield* remainingEventIds(threadId), [
       "event:turn-item-compaction:thread",
+      "event:prune:thread.auto-settle-set:false",
+      "event:prune:thread.unpinned",
+      "event:prune:thread.snoozed",
       "event:turn-item-compaction:subagent:0",
       "event:turn-item-compaction:subagent-item:0",
       "event:prune:run-running",
@@ -294,6 +344,8 @@ it.effect("prunes events the projections cover once the retained day has passed"
     assert.equal(yield* eventStore.latestSequence(), highWater);
     assert.equal(yield* eventStore.latestSequence({ threadId }), highWater);
     assert.deepEqual(yield* projections.getThreadProjection(threadId), projection);
+    assert.isAbove(revision, 0);
+    assert.equal(yield* projections.getIssueAutomationRevision(threadId), revision);
     const repeated = yield* eventStore
       .read({ threadId, eventType: "subagent.updated", afterSequence: markedThrough })
       .pipe(Stream.runCollect);
