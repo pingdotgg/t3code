@@ -2866,7 +2866,7 @@ html[data-theme-id]:not([data-theme-id=""]):not(.black-chrome) {
   --read-aloud-block: color-mix(in srgb, var(--info) 9%, transparent);
   --read-aloud-word: color-mix(in srgb, var(--info) 32%, transparent);
   --success: #3fb950;
-  --thread-group: var(--color-teal-700);
+  --thread-group: var(--sidebar-foreground);
   --success-foreground: #349842;
   --warning: #d29922;
   --warning-foreground: #b0801c;
@@ -3038,7 +3038,7 @@ html[data-theme-id]:not([data-theme-id=""]):not(.black-chrome) {
   --read-aloud-word: color-mix(in srgb, var(--info) 55%, transparent);
   --guest-foreground: var(--color-fuchsia-300);
   --success-foreground: #3fb950;
-  --thread-group: var(--color-teal-300);
+  --thread-group: var(--sidebar-foreground);
   --warning-foreground: #d29922;
   --merged-foreground: #a371f7;
   --update: #7dd3fc;
