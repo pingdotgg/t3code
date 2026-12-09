@@ -10,6 +10,7 @@ import {
   isMessageWordAt,
   messageSearchTokens,
 } from "@t3tools/shared/paletteSearch";
+import { findThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
 import { create } from "zustand";
 import type { ThemeAppearance } from "~/themePalette";
 import { rightPanelHostRef } from "../../rightPanelStore";
@@ -195,20 +196,30 @@ export function findForMessageMatch(
   match: Pick<OrchestrationThreadSearchMatch, "snippet" | "messageId">,
   query: string,
 ): PendingThreadFind {
-  const start = match.messageId ? { start: { entryId: match.messageId, occurrence: 0 } } : {};
+  const { snippet, messageId } = match;
+  // Find counts every hit, inside words too, so start at the shown one: "café" after "décafé" is the second.
+  const at = (range: { readonly start: number; readonly end: number }): PendingThreadFind => {
+    const shown = snippet.slice(range.start, range.end);
+    if (!messageId) return { query: shown };
+    const occurrence = findThreadSearchOccurrences(snippet, shown).filter(
+      (offset) => offset < range.start,
+    ).length;
+    return { query: shown, start: { entryId: messageId, occurrence } };
+  };
   if (messageSearchTokens(query).exact) {
-    const range = findSearchTokenRanges(match.snippet, query)[0];
-    if (range) return { query: match.snippet.slice(range.start, range.end), ...start };
+    const range = findSearchTokenRanges(snippet, query)[0];
+    if (range) return at(range);
   }
-  const together = findMessagePhrase(match.snippet, query);
-  if (together) return { query: match.snippet.slice(together.start, together.end), ...start };
+  const together = findMessagePhrase(snippet, query);
+  if (together) return at(together);
   const word =
     messageSearchTokens(query).long.reduce(
       (longest, token) => (token.length > longest.length ? token : longest),
       "",
     ) || query;
-  const ranges = findSearchTokenRanges(match.snippet, word);
+  const ranges = findSearchTokenRanges(snippet, word);
   // A whole word first, as search ranked it: "Café", not "Cafe" in "Cafeteria" or "decafe".
-  const shown = ranges.find((range) => isMessageWordAt(match.snippet, range)) ?? ranges[0];
-  return { query: shown ? match.snippet.slice(shown.start, shown.end) : word, ...start };
+  const shown = ranges.find((range) => isMessageWordAt(snippet, range)) ?? ranges[0];
+  if (shown) return at(shown);
+  return messageId ? { query: word, start: { entryId: messageId, occurrence: 0 } } : { query: word };
 }
