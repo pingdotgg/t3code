@@ -47,6 +47,7 @@ export interface DesktopSettings {
   readonly wslBackendEnabled: boolean;
   readonly wslDistro: string | null;
   // Requires restart because the pool chooses its primary spec at layer initialization.
+  readonly useSystemTitleBar: boolean;
   readonly wslOnly: boolean;
 }
 
@@ -88,6 +89,7 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
   updateChannelConfiguredByUser: false,
   wslBackendEnabled: false,
   wslDistro: null,
+  useSystemTitleBar: false,
   wslOnly: false,
 };
 
@@ -117,6 +119,7 @@ const DesktopSettingsDocument = Schema.Struct({
   wslBackendEnabled: optionalReadableKey(Schema.Boolean),
   wslMode: optionalReadableKey(Schema.Literals(["local", "wsl"])),
   wslDistro: optionalReadableKey(Schema.NullOr(Schema.String)),
+  useSystemTitleBar: optionalReadableKey(Schema.Boolean),
   wslOnly: optionalReadableKey(Schema.Boolean),
 });
 
@@ -188,6 +191,9 @@ export class DesktopAppSettings extends Context.Service<
     readonly setWslDistro: (
       distro: string | null,
     ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
+    readonly setUseSystemTitleBar: (
+      enabled: boolean,
+    ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
     readonly setWslOnly: (
       enabled: boolean,
     ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
@@ -252,6 +258,7 @@ function normalizeDesktopSettingsDocument(
     updateChannelConfiguredByUser,
     wslBackendEnabled,
     wslDistro: normalizeWslDistro(parsed.wslDistro),
+    useSystemTitleBar: parsed.useSystemTitleBar === true,
     wslOnly: parsed.wslOnly === true,
   };
 }
@@ -296,6 +303,9 @@ function toDesktopSettingsDocument(
   }
   if (settings.wslDistro !== defaults.wslDistro) {
     document.wslDistro = settings.wslDistro;
+  }
+  if (settings.useSystemTitleBar !== defaults.useSystemTitleBar) {
+    document.useSystemTitleBar = settings.useSystemTitleBar;
   }
   if (settings.wslOnly !== defaults.wslOnly) {
     document.wslOnly = settings.wslOnly;
@@ -379,6 +389,12 @@ function setWslDistro(settings: DesktopSettings, distro: string | null): Desktop
         ...settings,
         wslDistro: normalized,
       };
+}
+
+function setUseSystemTitleBar(settings: DesktopSettings, enabled: boolean): DesktopSettings {
+  return settings.useSystemTitleBar === enabled
+    ? settings
+    : { ...settings, useSystemTitleBar: enabled };
 }
 
 function setWslOnly(settings: DesktopSettings, enabled: boolean): DesktopSettings {
@@ -601,6 +617,9 @@ export const make = Effect.gen(function* () {
 
       return yield* persist((settings) => setWslDistro(settings, distro));
     }),
+    setUseSystemTitleBar: Effect.fn("desktop.settings.setUseSystemTitleBar")((enabled) =>
+      persist((settings) => setUseSystemTitleBar(settings, enabled)),
+    ),
     setWslOnly: Effect.fn("desktop.settings.setWslOnly")(function* (enabled) {
       yield* Effect.annotateCurrentSpan({ enabled });
 
@@ -671,6 +690,9 @@ export const layerTest = (initialSettings: DesktopSettings = DEFAULT_DESKTOP_SET
         setWslDistro: Effect.fn("DesktopAppSettings.setWslDistro")(function (distro) {
           return update((settings) => setWslDistro(settings, distro));
         }),
+        setUseSystemTitleBar: Effect.fn("DesktopAppSettings.setUseSystemTitleBar")((enabled) =>
+          update((settings) => setUseSystemTitleBar(settings, enabled)),
+        ),
         setWslOnly: Effect.fn("DesktopAppSettings.setWslOnly")(function (enabled) {
           return update((settings) => setWslOnly(settings, enabled));
         }),

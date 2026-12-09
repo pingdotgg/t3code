@@ -211,6 +211,25 @@ describe("DesktopSettings", () => {
     ),
   );
 
+  it.effect("defaults the system title bar off and restores the saved preference", () =>
+    withSettings(
+      Effect.gen(function* () {
+        const settings = yield* DesktopAppSettings.DesktopAppSettings;
+        assert.isFalse((yield* settings.load).useSystemTitleBar);
+
+        const reload = Effect.gen(function* () {
+          const freshSettings = yield* DesktopAppSettings.DesktopAppSettings;
+          return yield* freshSettings.load;
+        }).pipe(Effect.provide(DesktopAppSettings.layer));
+
+        yield* settings.setUseSystemTitleBar(true);
+        assert.isTrue((yield* reload).useSystemTitleBar);
+        yield* settings.setUseSystemTitleBar(false);
+        assert.isFalse((yield* reload).useSystemTitleBar);
+      }),
+    ),
+  );
+
   it.effect("persists sparse desktop settings documents", () =>
     withSettings(
       Effect.gen(function* () {
@@ -260,6 +279,7 @@ describe("DesktopSettings", () => {
           tailscaleServePort: 443,
           updateChannel: "nightly",
           updateChannelConfiguredByUser: false,
+          useSystemTitleBar: false,
           wslBackendEnabled: false,
           wslOnly: false,
           wslDistro: null,
@@ -290,6 +310,7 @@ describe("DesktopSettings", () => {
           tailscaleServePort: 443,
           updateChannel: "latest",
           updateChannelConfiguredByUser: true,
+          useSystemTitleBar: false,
           wslBackendEnabled: false,
           wslOnly: false,
           wslDistro: null,

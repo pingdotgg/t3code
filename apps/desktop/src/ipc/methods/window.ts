@@ -386,6 +386,30 @@ export const pickProjectFavicon = DesktopIpc.makeIpcMethod({
   }),
 });
 
+export const getUseSystemTitleBar = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.GET_SYSTEM_TITLE_BAR_CHANNEL,
+  payload: Schema.Void,
+  result: Schema.NullOr(Schema.Boolean),
+  handler: Effect.fn("desktop.ipc.window.getUseSystemTitleBar")(function* () {
+    const environment = yield* DesktopEnvironment.DesktopEnvironment;
+    if (environment.platform !== "linux") return null;
+    const settings = yield* DesktopAppSettings.DesktopAppSettings;
+    return (yield* settings.get).useSystemTitleBar;
+  }),
+});
+
+export const setUseSystemTitleBar = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.SET_SYSTEM_TITLE_BAR_CHANNEL,
+  payload: Schema.Boolean,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.window.setUseSystemTitleBar")(function* (enabled) {
+    const environment = yield* DesktopEnvironment.DesktopEnvironment;
+    if (environment.platform !== "linux") return;
+    const settings = yield* DesktopAppSettings.DesktopAppSettings;
+    yield* settings.setUseSystemTitleBar(enabled);
+  }),
+});
+
 export const setTheme = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.SET_THEME_CHANNEL,
   payload: DesktopThemeSchema,

@@ -287,6 +287,7 @@ function layerTest(input: {
     setUpdateChannel: () => Effect.die("unexpected update channel change"),
     setWslBackendEnabled: () => Effect.die("unexpected WSL backend toggle"),
     setWslDistro: () => Effect.die("unexpected WSL distro change"),
+    setUseSystemTitleBar: () => Effect.die("unexpected title bar preference change"),
     setWslOnly: () => Effect.die("unexpected WSL-only toggle"),
     setCustomFrontend: () => Effect.die("unexpected custom frontend change"),
     setLocalEnvironmentEnabled: () => Effect.die("unexpected local environment toggle"),
@@ -1009,11 +1010,13 @@ describe("DesktopWindow", () => {
   );
 
   it.effect.each([
-    { platform: "linux" as const, expectedHeight: 52 },
-    { platform: "win32" as const, expectedHeight: 40 },
+    { platform: "linux" as const, enabled: false, style: "hidden", expectedHeight: 52 },
+    { platform: "linux" as const, enabled: true, style: undefined, expectedHeight: undefined },
+    { platform: "win32" as const, enabled: true, style: "hidden", expectedHeight: 40 },
+    { platform: "darwin" as const, enabled: true, style: "hiddenInset", expectedHeight: undefined },
   ])(
-    "sets titleBarOverlay height to $expectedHeight on $platform",
-    ({ platform, expectedHeight }) =>
+    "creates the main window on $platform with system title bar preference $enabled",
+    ({ platform, enabled, style, expectedHeight }) =>
       Effect.gen(function* () {
         const fakeWindow = makeFakeBrowserWindow();
         const createdWindowOptions: Array<Electron.BrowserWindowConstructorOptions> = [];
@@ -1022,6 +1025,10 @@ describe("DesktopWindow", () => {
           createCount: yield* Ref.make(0),
           mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
           platform,
+          desktopSettings: {
+            ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+            useSystemTitleBar: enabled,
+          },
           createdWindowOptions,
         });
 
@@ -1031,10 +1038,18 @@ describe("DesktopWindow", () => {
         }).pipe(Effect.provide(layer));
 
         assert.equal(createdWindowOptions.length, 1);
-        const overlay = createdWindowOptions[0]?.titleBarOverlay;
-        assert.isObject(overlay);
-        if (typeof overlay === "object") {
-          assert.equal(overlay.height, expectedHeight);
+        const options = createdWindowOptions[0]!;
+        if (style === undefined) {
+          assert.notProperty(options, "titleBarStyle");
+        } else {
+          assert.equal(options.titleBarStyle, style);
+        }
+        if (expectedHeight === undefined) {
+          assert.notProperty(options, "titleBarOverlay");
+        } else {
+          const overlay = options.titleBarOverlay;
+          assert.isObject(overlay);
+          assert.equal(typeof overlay === "object" ? overlay.height : undefined, expectedHeight);
         }
       }),
   );

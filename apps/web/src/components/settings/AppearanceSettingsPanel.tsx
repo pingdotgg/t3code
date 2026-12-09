@@ -1,5 +1,5 @@
 import type { CSSProperties } from "react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { msg, useGT, useMessages, type Msg } from "gt-react";
 import {
   DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE,
@@ -39,6 +39,63 @@ import { PanelAnimationsPreview } from "./PanelAnimationsPreview";
 import { TypographySection } from "./TypographySettings";
 import { ThreadDetailsItemsRow } from "./ThreadDetailsItemsRow";
 import { SidebarRowLayoutRow } from "./SidebarRowLayoutRow";
+
+function SystemTitleBarSetting() {
+  const gt = useGT();
+  const getPreference = window.desktopBridge?.getUseSystemTitleBar;
+  const setPreference = window.desktopBridge?.setUseSystemTitleBar;
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void getPreference?.().then(
+      (value) => {
+        if (active) setEnabled(value);
+      },
+      () => {
+        if (active) setEnabled(null);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [getPreference]);
+
+  if (enabled === null || !setPreference) return null;
+
+  const update = async (checked: boolean) => {
+    setSaving(true);
+    setSaveFailed(false);
+    try {
+      await setPreference(checked);
+      setEnabled(checked);
+    } catch {
+      setSaveFailed(true);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <SettingsRow
+      title={gt`Use system title bar`}
+      description={gt`Restart T3 Code to apply this change.`}
+      status={
+        saveFailed ? <span role="alert">{gt`Couldn't save the title bar preference.`}</span> : null
+      }
+      control={
+        <Switch
+          aria-label={gt`Use system title bar`}
+          checked={enabled}
+          disabled={saving}
+          onCheckedChange={(checked) => void update(checked)}
+        />
+      }
+    />
+  );
+}
 
 const ENVIRONMENT_IDENTIFICATION_LABELS: Record<EnvironmentIdentificationMode, string> = {
   artwork: msg("Artwork"),
@@ -176,6 +233,7 @@ export function AppearanceSettingsPanel() {
       </SettingsSection>
 
       <SettingsSection id="appearance-interface" title={gt`Interface`}>
+        <SystemTitleBarSetting />
         <SettingsRow
           {...searchableSetting("setting-appearance-contrast")}
           description={gt`Adjust the contrast of colors and borders across the interface.`}
