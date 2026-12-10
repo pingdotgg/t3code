@@ -67,13 +67,13 @@ export function describeDynamicToolTitle(
 ): DynamicToolTitle | undefined {
   if (isJavaScriptReplTool(toolName)) {
     const title = asTrimmedString(retainedTitle);
-    const meaningfulTitle =
-      title && title.toLowerCase() !== "js" && title.toLowerCase() !== toolName?.toLowerCase()
-        ? title
-        : undefined;
+    const lowerTitle = title?.toLowerCase();
+    // Adapters persist dynamicToolTitle's English fallbacks, and wire input may be summarized.
+    const placeholders = ["js", toolName?.toLowerCase(), "computer use", "run javascript"];
+    const meaningfulTitle = placeholders.includes(lowerTitle) ? undefined : title;
     const shown = asTrimmedString(asRecord(input)?.title) ?? meaningfulTitle;
     if (shown) return { kind: "title", title: shown };
-    return dynamicToolSurface(toolName, input) === "computer"
+    return lowerTitle === "computer use" || dynamicToolSurface(toolName, input) === "computer"
       ? { kind: "computer-use" }
       : { kind: "run-javascript" };
   }

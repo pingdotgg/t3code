@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { classifyToolActivity, mergeToolActivityData } from "./toolActivity.ts";
+import {
+  classifyToolActivity,
+  describeDynamicToolTitle,
+  mergeToolActivityData,
+} from "./toolActivity.ts";
 
 describe("toolActivity", () => {
   it("classifies from kind and toolName without sniffing titles", () => {
@@ -23,5 +27,15 @@ describe("toolActivity", () => {
     expect(
       mergeToolActivityData({ rawInput: { path: "src/a.ts" } }, { rawInput: { startLine: 4 } }),
     ).toEqual({ rawInput: { startLine: 4 } });
+  });
+
+  it("maps persisted English REPL fallback titles back to translatable kinds", () => {
+    const summarizedInput = { summary: '{"code":"const app = await sky.app(', truncated: true };
+    expect(describeDynamicToolTitle("js", summarizedInput, "Computer use")).toEqual({
+      kind: "computer-use",
+    });
+    expect(describeDynamicToolTitle("node_repl.js", {}, "Run JavaScript")).toEqual({
+      kind: "run-javascript",
+    });
   });
 });
