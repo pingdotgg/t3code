@@ -1,0 +1,7 @@
+{
+  "id": "dd785-apps-server-src-mcp-mcphttpserver-ts",
+  "upstreamPath": "apps/server/src/mcp/McpHttpServer.ts",
+  "summary": "Supply the Bot guard to thread tools and keep Bot thread operations local.",
+  "reason": "Refresh Bots can delegate work to project threads and settle threads they have handled.",
+  "exitCondition": "Remove when this upstream surface supports equivalent Bot handoff, attribution, and thread access behavior."
+}

@@ -7,6 +7,35 @@ import { expect, it } from "vite-plus/test";
 
 import { mcpClient, withHost } from "../../plugins/host/host.testkit.ts";
 
+import * as NodeHttp from "node:http";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeWS from "@effect/platform-node/NodeWS";
+import {
+  CommandId,
+  IsoDateTime,
+  ORCHESTRATION_PROTOCOL_QUERY_PARAM,
+  ORCHESTRATION_PROTOCOL_VERSION,
+  ORCHESTRATION_V2_WS_METHODS,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+  WS_METHODS,
+  WsRpcGroup,
+  type OrchestrationV2ThreadDetailSnapshot,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import { it as effectIt } from "@effect/vitest";
+import * as RpcClient from "effect/rpc/RpcClient";
+import * as RpcSerialization from "effect/rpc/RpcSerialization";
+import * as Socket from "effect/socket/Socket";
+
+import * as EnvironmentAuth from "../../auth/EnvironmentAuth.ts";
+import * as ServerConfig from "../../config.ts";
+import { BotId } from "@t3tools/contracts";
+
 const botTables = [
   "bot_runs",
   "bot_schedules",
@@ -184,3 +213,350 @@ it("S13 reads activity through MCP and S17 exits 1 when a Probe Run is already a
     });
   });
 });
+
+type ReplayConnection = { readonly endpoint: string; readonly authorization: string };
+type ReplayGate = ReplayConnection & { readonly release: () => void };
+const decodeToolReply = Schema.decodeUnknownSync(
+  Schema.Union([
+    Schema.Struct({
+      result: Schema.Struct({
+        isError: Schema.Boolean,
+        content: Schema.Array(Schema.Unknown),
+        structuredContent: Schema.optionalKey(
+          Schema.Struct({
+            threadId: Schema.optionalKey(ThreadId),
+            runId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+            status: Schema.optionalKey(Schema.NullOr(Schema.String)),
+          }),
+        ),
+      }),
+    }),
+    Schema.Struct({ error: Schema.Struct({ message: Schema.String }) }),
+  ]),
+);
+
+effectIt.live("S20/S21 enforce Bot delegation through native threads, MCP and user RPCs", () =>
+  Effect.gen(function* () {
+    const gates = {
+      bot: Promise.withResolvers<ReplayGate>(),
+      worker: Promise.withResolvers<ReplayGate>(),
+      ordinary: Promise.withResolvers<ReplayGate>(),
+    };
+    const gateServer = NodeHttp.createServer(async (request, response) => {
+      const gate =
+        request.url === "/bot"
+          ? gates.bot
+          : request.url === "/worker"
+            ? gates.worker
+            : gates.ordinary;
+      let body = "";
+      for await (const chunk of request.setEncoding("utf8")) body += chunk;
+      gate.resolve({ ...(JSON.parse(body) as ReplayConnection), release: () => response.end() });
+    });
+    yield* Effect.acquireRelease(
+      Effect.promise(
+        () => new Promise<void>((resolve) => gateServer.listen(0, "127.0.0.1", resolve)),
+      ),
+      () =>
+        Effect.promise(
+          () =>
+            new Promise<void>((resolve) => {
+              gateServer.closeAllConnections();
+              gateServer.close(() => resolve());
+            }),
+        ),
+    );
+    const address = gateServer.address();
+    if (address === null || typeof address === "string") throw new Error("Missing replay gate.");
+    const gatePrompt = (key: keyof typeof gates) =>
+      `DD785_GATE http://127.0.0.1:${address.port}/${key}`;
+
+    const host = yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        const started = Promise.withResolvers<Parameters<Parameters<typeof withHost>[2]>[0]>();
+        const stop = Promise.withResolvers<void>();
+        const exited = withHost(
+          "0.1.0",
+          [],
+          (host) => {
+            started.resolve(host);
+            return stop.promise;
+          },
+          { replayAgent: new URL("../guard/replay-thread.mjs", import.meta.url) },
+        );
+        return {
+          ready: Promise.race([started.promise, exited.then(() => started.promise)]),
+          close: () => {
+            stop.resolve();
+            return exited;
+          },
+        };
+      }),
+      ({ close }) => Effect.promise(close),
+    );
+    const { stateDir, origin, home, post, get } = yield* Effect.promise(() => host.ready);
+    const projectId = ProjectId.make("dd785-project");
+    const botId = BotId.make("dd785-bot");
+    const selection = {
+      instanceId: ProviderInstanceId.make("pluginReplay"),
+      model: "plugin-turn",
+    };
+    const project = yield* Effect.promise(() =>
+      post("/api/projects/mutate", {
+        type: "project.create",
+        commandId: "dd785:create-project",
+        projectId,
+        title: "Fixture project",
+        workspaceRoot: home,
+      }),
+    );
+    expect(project.status).toBe(200);
+    const token = yield* EnvironmentAuth.EnvironmentAuth.pipe(
+      Effect.flatMap((auth) => auth.issueSession()),
+      Effect.map((session) => session.token),
+      Effect.provide(
+        EnvironmentAuth.layerRuntime.pipe(
+          Layer.provide(ServerConfig.layerTest(home, NodePath.dirname(stateDir))),
+          Layer.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+    );
+    const ws = new URL("/ws", origin);
+    ws.protocol = "ws:";
+    ws.searchParams.set(ORCHESTRATION_PROTOCOL_QUERY_PARAM, String(ORCHESTRATION_PROTOCOL_VERSION));
+    const socketLayer = Socket.layerWebSocket(ws.href, {
+      headers: { authorization: `Bearer ${token}` },
+    }).pipe(Layer.provide(NodeWS.layerWebSocketConstructor));
+    const read = async (id: ThreadId) => {
+      const response = await get(`/api/orchestration/threads/${encodeURIComponent(id)}`);
+      expect(response.status).toBe(200);
+      return ((await response.json()) as OrchestrationV2ThreadDetailSnapshot).projection;
+    };
+    const connect = async (gate: Promise<ReplayGate>) => {
+      const { endpoint, authorization } = await gate;
+      const rpc = await mcpClient(endpoint, authorization);
+      return async (name: string, args: Record<string, unknown>) => {
+        const reply = decodeToolReply(await rpc("tools/call", { name, arguments: args }));
+        if ("error" in reply) throw new Error(reply.error.message);
+        return reply.result;
+      };
+    };
+
+    yield* Effect.gen(function* () {
+      const user = yield* RpcClient.make(WsRpcGroup);
+      const launchUser = (id: string, title: string, prompt?: string) =>
+        user[ORCHESTRATION_V2_WS_METHODS.launchThread]({
+          commandId: CommandId.make(`dd785:${id}`),
+          threadId: ThreadId.make(id),
+          projectId,
+          title,
+          modelSelection: selection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          workspaceStrategy: { type: "root" },
+          ...(prompt === undefined ? {} : { initialMessage: { text: prompt, attachments: [] } }),
+        });
+
+      const { threadId: botThread } = yield* launchUser(
+        "dd785-bot-conversation",
+        "Fixture Bot",
+        gatePrompt("bot"),
+      );
+      const { threadId: personal } = yield* launchUser("dd785-personal", "Personal notes");
+      using bots = new NodeSqlite.DatabaseSync(NodePath.join(stateDir, "..", "bots.sqlite"));
+      bots
+        .prepare(`
+            INSERT INTO bots (id, name, avatar_json, home_project_id, conversation_thread_id,
+              model_selection_json, credential_refs_json, allowed_topics_json, source_json, status,
+              created_by_json)
+            VALUES (?, 'Fixture Bot', '{"shape":"blob","color":"blue","eyes":"dot"}', ?, ?, ?,
+              '[]', '[]', '{"kind":"manual"}', 'enabled', '{"kind":"user"}')
+          `)
+        .run(botId, projectId, botThread, JSON.stringify(selection));
+      bots
+        .prepare(`
+            INSERT INTO bot_thread_links (bot_id, thread_id, relation, at)
+            VALUES (?, ?, 'conversation', '2026-12-09T00:00:00.000Z')
+          `)
+        .run(botId, botThread);
+      const readLink = bots.prepare(
+        "SELECT relation FROM bot_thread_links WHERE bot_id = ? AND thread_id = ?",
+      );
+      const botMcp = yield* Effect.promise(() => connect(gates.bot.promise));
+      const call = (name: string, args: Record<string, unknown>) =>
+        Effect.promise(() => botMcp(name, args));
+      const launchParams = {
+        projectId,
+        title: "Bot's worker",
+        clientRequestId: "dd785-worker",
+      };
+      const launched = yield* call("t3_thread_launch", launchParams);
+      const worker = ThreadId.make(String(launched.structuredContent?.threadId));
+      expect(launched.isError).toBe(false);
+      expect(readLink.get(botId, worker)).toEqual({ relation: "launched" });
+      expect((yield* call("t3_thread_launch", launchParams)).structuredContent).toMatchObject({
+        threadId: worker,
+      });
+      expect(
+        bots
+          .prepare("SELECT COUNT(*) AS count FROM bot_thread_links WHERE relation = 'launched'")
+          .get(),
+      ).toEqual({ count: 1 });
+
+      for (const [name, args] of [
+        ["t3_thread_send", { threadId: personal, message: "Refuse this write." }],
+        ["t3_thread_interrupt", { threadId: personal, stop: true }],
+        ["t3_thread_organize", { threadId: personal, action: "settle" }],
+      ] as const) {
+        const denied = yield* call(name, args);
+        expect(denied.isError).toBe(true);
+        expect(JSON.stringify(denied.content)).toContain("BotThreadNotLinkedError");
+      }
+      const untouched = yield* Effect.promise(() => read(personal));
+      expect(untouched.messages).toEqual([]);
+      expect(untouched.thread.settledAt).toBeNull();
+
+      const sent = yield* call("t3_thread_send", {
+        threadId: worker,
+        message: gatePrompt("worker"),
+      });
+      expect(sent.isError).toBe(false);
+      yield* Effect.promise(() => gates.worker.promise);
+      for (const action of ["archive", "unarchive"]) {
+        expect((yield* call("t3_thread_organize", { threadId: worker, action })).isError).toBe(
+          true,
+        );
+      }
+      yield* Effect.promise(() =>
+        expect(
+          botMcp("t3_thread_organize", { threadId: worker, action: "delete" }),
+        ).rejects.toThrow("Invalid parameters"),
+      );
+      const busy = yield* call("t3_thread_organize", { threadId: worker, action: "settle" });
+      expect(JSON.stringify(busy.content)).toContain("BotThreadRunningError");
+      const running = yield* Effect.promise(() => read(worker));
+      expect(running.runs.at(-1)?.status).toBe("running");
+      expect(running.thread).toMatchObject({
+        settledAt: null,
+        archivedAt: null,
+        deletedAt: null,
+      });
+      expect(running.messages[0]).toMatchObject({
+        createdBy: "agent",
+        senderThreadId: botThread,
+        text: gatePrompt("worker"),
+      });
+
+      expect((yield* call("t3_thread_interrupt", { threadId: worker, stop: true })).isError).toBe(
+        false,
+      );
+      const stopped = yield* call("t3_thread_wait", {
+        threadId: worker,
+        runId: sent.structuredContent?.runId,
+      });
+      expect(stopped.structuredContent?.status).toBe("interrupted");
+      expect((yield* Effect.promise(() => read(worker))).thread.settledAt).toBeNull();
+
+      const completed = yield* call("t3_thread_send", {
+        threadId: worker,
+        message: "Finish the fixture work.",
+      });
+      expect(completed.isError).toBe(false);
+      expect(
+        (yield* call("t3_thread_wait", {
+          threadId: worker,
+          runId: completed.structuredContent?.runId,
+        })).structuredContent?.status,
+      ).toBe("completed");
+      expect(
+        (yield* call("t3_thread_organize", { threadId: worker, action: "settle" })).isError,
+      ).toBe(false);
+      const settled = yield* Effect.promise(() => read(worker));
+      expect(settled.thread).toMatchObject({
+        settledOverride: "settled",
+        archivedAt: null,
+        deletedAt: null,
+      });
+      const settledAt = IsoDateTime.make(String(settled.thread.settledAt));
+      expect(
+        yield* user[WS_METHODS.botThreadAttribution]({
+          kind: "settlement",
+          threadId: worker,
+          settledAt,
+        }),
+      ).toMatchObject({ name: "Fixture Bot" });
+      expect(
+        yield* user[WS_METHODS.botThreadAttribution]({ kind: "sender", threadId: botThread }),
+      ).toMatchObject({ name: "Fixture Bot" });
+      yield* user[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+        type: "thread.unsettle",
+        commandId: CommandId.make("dd785:restore-worker"),
+        threadId: worker,
+        reason: "user",
+      });
+      const restored = yield* Effect.promise(() => read(worker));
+      expect(restored.thread).toMatchObject({
+        settledOverride: "active",
+        settledAt: null,
+        deletedAt: null,
+      });
+      expect(restored.messages).toEqual(settled.messages);
+      expect(readLink.get(botId, worker)).toEqual({ relation: "launched" });
+
+      yield* launchUser("dd785-ordinary", "Ordinary caller", gatePrompt("ordinary"));
+      const ordinaryMcp = yield* Effect.promise(() => connect(gates.ordinary.promise));
+      const ordinaryCall = (name: string, args: Record<string, unknown>) =>
+        Effect.promise(() => ordinaryMcp(name, args));
+      const ordinaryLaunch = yield* ordinaryCall("t3_thread_launch", {
+        projectId,
+        title: "Ordinary thread",
+      });
+      expect(ordinaryLaunch.isError).toBe(false);
+      expect(
+        readLink.get(botId, ordinaryLaunch.structuredContent?.threadId as string),
+      ).toBeUndefined();
+      expect(
+        (yield* ordinaryCall("t3_thread_organize", { threadId: personal, action: "archive" }))
+          .isError,
+      ).toBe(false);
+      expect((yield* Effect.promise(() => read(personal))).thread.archivedAt).not.toBeNull();
+      expect(
+        (yield* ordinaryCall("t3_thread_organize", {
+          threadId: personal,
+          action: "unarchive",
+        })).isError,
+      ).toBe(false);
+      const ordinarySend = yield* ordinaryCall("t3_thread_send", {
+        threadId: personal,
+        message: "Ordinary message.",
+      });
+      expect(ordinarySend.isError).toBe(false);
+      yield* ordinaryCall("t3_thread_wait", {
+        threadId: personal,
+        runId: ordinarySend.structuredContent?.runId,
+      });
+      expect(
+        (yield* ordinaryCall("t3_thread_organize", { threadId: personal, action: "settle" }))
+          .isError,
+      ).toBe(false);
+      expect((yield* Effect.promise(() => read(personal))).thread.settledOverride).toBe("settled");
+
+      expect(yield* user[WS_METHODS.botsHandTo]({ botId, threadId: personal })).toMatchObject({
+        relation: "handed_to",
+      });
+      expect(readLink.get(botId, personal)).toEqual({ relation: "handed_to" });
+      yield* Effect.promise(async () => {
+        (await gates.bot.promise).release();
+        (await gates.ordinary.promise).release();
+      });
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        RpcClient.layerProtocolSocket().pipe(
+          Layer.provide(socketLayer),
+          Layer.provide(RpcSerialization.layerJson),
+        ),
+      ),
+    );
+  }).pipe(Effect.scoped),
+);

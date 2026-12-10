@@ -1,0 +1,7 @@
+{
+  "id": "dd785-apps-server-src-auth-rpcauthorization-ts",
+  "upstreamPath": "apps/server/src/auth/RpcAuthorization.ts",
+  "summary": "Authorize user Bot handoff and attribution requests.",
+  "reason": "Refresh Bots can delegate work to project threads and settle threads they have handled.",
+  "exitCondition": "Remove when this upstream surface supports equivalent Bot handoff, attribution, and thread access behavior."
+}

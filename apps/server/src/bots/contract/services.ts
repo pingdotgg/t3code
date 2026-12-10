@@ -9,6 +9,7 @@ import {
   type BotBusyError,
   type BotConversation,
   type BotDeletedError,
+  type BotHandoffThreadNotFoundError,
   type BotId,
   type BotNotFoundError,
   type BotPatch,
@@ -20,6 +21,8 @@ import {
   type BotRunTrigger,
   type BotStillEnabledError,
   type BotThreadAction,
+  type BotThreadAttribution,
+  type BotThreadAttributionInput,
   type BotThreadLink,
   type BotThreadNotLinkedError,
   type BotThreadRunningError,
@@ -60,6 +63,7 @@ import * as BotDatabase from "../BotDatabase.ts";
 import * as TopicBusLive from "../bus/TopicBus.ts";
 import * as Conversations from "../conversations/BotConversations.ts";
 import * as Desk from "../desk/BuiltInDesk.ts";
+import * as ThreadGuard from "../guard/BotThreadGuard.ts";
 import * as Registry from "../registry/BotRegistry.ts";
 import * as Runs from "../run/BotRunService.ts";
 import * as Templates from "../templates/TemplateLoader.ts";
@@ -67,7 +71,6 @@ import * as Templates from "../templates/TemplateLoader.ts";
 export { parseCredentialRef } from "../credentials/parseCredentialRef.ts";
 
 // Preserve the frozen business error channels while these implementations are absent.
-const notImplemented = () => Effect.die(BotNotImplementedError.stub);
 const reject = () => Promise.reject(BotNotImplementedError.stub);
 const unsupported = (): never => {
   throw BotNotImplementedError.stub;
@@ -191,9 +194,19 @@ export class BotThreadGuard extends Context.Service<
       botId: BotId,
       threadId: ThreadId,
       by: { kind: "user" },
-    ) => Effect.Effect<BotThreadLink>;
+    ) => Effect.Effect<
+      BotThreadLink,
+      BotNotFoundError | BotDeletedError | BotHandoffThreadNotFoundError
+    >;
+    readonly attribution: (
+      input: BotThreadAttributionInput,
+    ) => Effect.Effect<BotThreadAttribution | null>;
   }
 >()("t3/bots/contract/services/BotThreadGuard") {}
+
+export const botThreadGuardLayer = Layer.effect(BotThreadGuard, ThreadGuard.make).pipe(
+  Layer.provide(BotDatabase.layer),
+);
 
 export class BuiltInDesk extends Context.Service<
   BuiltInDesk,
@@ -261,11 +274,6 @@ export const layer = Layer.mergeAll(
   topicBusLayer,
   botRunLayer,
   botConversationsLayer,
-  Layer.succeed(BotThreadGuard, {
-    actingBot: notImplemented,
-    check: notImplemented,
-    recordLaunched: notImplemented,
-    handTo: notImplemented,
-  }),
+  botThreadGuardLayer,
   builtInDeskLayer,
 );

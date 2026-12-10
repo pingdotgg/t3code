@@ -23212,5 +23212,20 @@
   "57bdea7fccae55fd": "Se eliminó la conversación de origen.",
   "4c1896ca985c7cf8": "No tienes acceso a la conversación de origen.",
   "eaea728fdc959d01": "Este elemento no tiene conversación de origen.",
-  "7c8a4a6a2070fef0": "No se pudo cargar la conversación de origen."
+  "7c8a4a6a2070fef0": "No se pudo cargar la conversación de origen.",
+  "6dd39e83e49af9df": [
+    "El Bot «",
+    ["name"],
+    "» movió esta conversación a Finalizadas tras completar su tarea. Se conserva el historial."
+  ],
+  "e4304016b00bce35": "Conversación de proyecto",
+  "4fbbc2288a5548a6": "Buscar una conversación de proyecto",
+  "4fc630d6b2bf647f": "Restaurar",
+  "82d19e72f239570e": "No hay conversaciones que coincidan",
+  "4b807aaaf6b599ad": "No se pudo transferir la conversación.",
+  "6c4543f6cf21741e": "Transferir conversación",
+  "4ec6c263af389821": "Transferir una conversación al Bot",
+  "8181b60dd5f3efe8": "El Bot puede enviar mensajes, detener el trabajo y marcar como finalizada la conversación de proyecto seleccionada.",
+  "615fda306a12ac61": "Transferencia del Bot",
+  "0bec2f7fc58eee97": "No lo enviaste tú"
 }

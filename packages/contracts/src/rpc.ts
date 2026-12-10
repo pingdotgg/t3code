@@ -29,6 +29,9 @@ import {
   InboxSource,
   InboxState,
   ReasonRequiredError,
+  BotHandoffThreadNotFoundError,
+  BotThreadAttribution,
+  BotThreadAttributionInput,
 } from "./bots.ts";
 import {
   OrchestrationV2SearchThreadError,
@@ -566,6 +569,7 @@ export const BOT_WS_METHODS = {
   botsOpenConversation: "bots.openConversation",
   botsListThreads: "bots.listThreads",
   botsHandTo: "bots.handTo",
+  botThreadAttribution: "bots.threadAttribution",
   botActivityList: "botActivity.list",
   botActivityUndo: "botActivity.undo",
   botActivityGet: "botActivity.get",
@@ -2803,6 +2807,21 @@ export const BotManagementWsRpcs = [
   Rpc.make(WS_METHODS.botsListThreads, {
     payload: Schema.Struct({ botId: BotId }),
     success: Schema.Array(BotThreadLink),
+    error: EnvironmentAuthorizationError,
+  }),
+  Rpc.make(WS_METHODS.botsHandTo, {
+    payload: Schema.Struct({ botId: BotId, threadId: ThreadId }),
+    success: BotThreadLink,
+    error: Schema.Union([
+      BotNotFoundError,
+      BotDeletedError,
+      BotHandoffThreadNotFoundError,
+      EnvironmentAuthorizationError,
+    ]),
+  }),
+  Rpc.make(WS_METHODS.botThreadAttribution, {
+    payload: BotThreadAttributionInput,
+    success: Schema.NullOr(BotThreadAttribution),
     error: EnvironmentAuthorizationError,
   }),
   Rpc.make(WS_METHODS.botActivityList, {

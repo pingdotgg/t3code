@@ -5,6 +5,8 @@ import {
   BotRegistry,
   botRunLayer,
   BotRunService,
+  BotThreadGuard,
+  botThreadGuardLayer,
   builtInDeskLayer,
   BuiltInDesk,
   TemplateLoader,
@@ -1239,6 +1241,7 @@ const botWsLayer = Layer.mergeAll(
   botConversationsLayer,
   botRunLayer,
   builtInDeskLayer,
+  botThreadGuardLayer,
 );
 
 const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
@@ -1249,7 +1252,11 @@ const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
     const runs = yield* BotRunService;
     const desk = yield* BuiltInDesk;
     const canReadInboxSourceThread = yield* CanReadInboxSourceThread;
+    const threadGuard = yield* BotThreadGuard;
     return {
+      [WS_METHODS.botsHandTo]: ({ botId, threadId }) =>
+        threadGuard.handTo(botId, threadId, { kind: "user" }),
+      [WS_METHODS.botThreadAttribution]: (input) => threadGuard.attribution(input),
       [WS_METHODS.botsList]: () => bots.list(),
       [WS_METHODS.botsSubscribe]: () =>
         Stream.merge(bots.subscribe(), conversations.changes.pipe(Stream.mapEffect(bots.list))),
@@ -2088,7 +2095,7 @@ export const layerWsRpc = (
   reportProfiles: ServerBrowser.ProfileReporter,
   settingsClient: ServerSettings.SettingsClient,
   botServices?: Context.Context<
-    BotRegistry | TemplateLoader | BotConversations | BotRunService | BuiltInDesk
+    BotRegistry | TemplateLoader | BotConversations | BotRunService | BuiltInDesk | BotThreadGuard
   >,
 ) =>
   Layer.effectContext(
@@ -4832,6 +4839,7 @@ export const layer = Layer.unwrap(
       Context.add(BotConversations, yield* BotConversations),
       Context.add(BotRunService, yield* BotRunService),
       Context.add(BuiltInDesk, yield* BuiltInDesk),
+      Context.add(BotThreadGuard, yield* BotThreadGuard),
     );
     return HttpRouter.add(
       "GET",

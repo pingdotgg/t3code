@@ -16,7 +16,6 @@ import {
   type OrchestrationV2ThreadShell,
   type BotRun,
 } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -333,30 +332,44 @@ it.effect("imports a Template independently of its source and versions fresh fil
   }).pipe(withBotServices),
 );
 
-it.effect("calls the remaining frozen server stubs through the service layer", () =>
-  Effect.gen(function* () {
-    const guard = yield* Contract.BotThreadGuard;
-
-    const stubs = {
-      // DD-785
-      "BotThreadGuard.actingBot": guard.actingBot(threadId),
-      "BotThreadGuard.check": guard.check(botId, threadId, "end"),
-      "BotThreadGuard.recordLaunched": guard.recordLaunched(botId, threadId),
-      "BotThreadGuard.handTo": guard.handTo(botId, threadId, by),
-    };
-
-    type Stub = (typeof stubs)[keyof typeof stubs];
-    const calls = yield* Effect.forEach(Object.entries(stubs), ([method, call]) =>
-      Effect.exit<Effect.Success<Stub>, Effect.Error<Stub>, never>(call).pipe(
-        Effect.map((exit) => ({ method, exit })),
-      ),
-    );
-    for (const { method, exit } of calls) {
-      if (exit._tag !== "Failure") throw new Error(`${method} returned successfully`);
-      expect(exit.cause.reasons, method).toEqual(Cause.die(BotNotImplementedError.stub).reasons);
-    }
-  }).pipe(withBotServices),
-);
+it.effect("S20/S21 preserve Bot identity when linking project threads", () => {
+  const launches: ThreadLaunch.ThreadLaunchInput[] = [];
+  return withBotServices(
+    Effect.gen(function* () {
+      const registry = yield* Contract.BotRegistry;
+      const conversations = yield* Contract.BotConversations;
+      const guard = yield* Contract.BotThreadGuard;
+      const launcher = yield* ThreadLaunch.ThreadLaunchService;
+      const owner = yield* registry.create({ ...create, name: "Fixture Bot" }, by);
+      const other = yield* registry.create({ ...create, name: "Another Bot" }, by);
+      const conversation = yield* conversations.open(owner.id);
+      const conversationLaunch = launches[0]!;
+      const handedTo = ThreadId.make("handed-to");
+      yield* launcher.launch({ ...conversationLaunch, threadId: handedTo });
+      expect(yield* guard.actingBot(conversation.threadId)).toBe(owner.id);
+      expect(yield* Effect.flip(guard.check(owner.id, handedTo, "send"))).toMatchObject({
+        _tag: "BotThreadNotLinkedError",
+        threadId: handedTo,
+      });
+      const handoff = yield* guard.handTo(owner.id, handedTo, by);
+      expect(handoff).toMatchObject({ botId: owner.id, threadId: handedTo, relation: "handed_to" });
+      yield* guard.check(owner.id, handedTo, "send");
+      expect(yield* guard.actingBot(handedTo)).toBeNull();
+      expect(yield* guard.handTo(owner.id, handedTo, by)).toEqual(handoff);
+      expect(yield* Effect.flip(guard.check(other.id, handedTo, "stop"))).toMatchObject({
+        _tag: "BotThreadNotLinkedError",
+      });
+      const launched = yield* guard.recordLaunched(owner.id, threadId);
+      expect(launched.relation).toBe("launched");
+      expect(yield* guard.recordLaunched(owner.id, threadId)).toEqual(launched);
+      expect(yield* guard.actingBot(threadId)).toBeNull();
+      expect((yield* guard.handTo(owner.id, conversation.threadId, by)).relation).toBe(
+        "conversation",
+      );
+    }),
+    launches,
+  );
+});
 
 it.effect(
   "S19 keeps one native Bot conversation and retains its home and memory after deletion",

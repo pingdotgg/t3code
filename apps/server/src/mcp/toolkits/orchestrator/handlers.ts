@@ -12,6 +12,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import * as ThreadMetadataMcpService from "../../ThreadMetadataMcpService.ts";
+import { botThreadCaller, botThreadFailure } from "../thread/botGuard.ts";
 
 const handlers = {
   orchestrator_capabilities: McpToolAccess.reads((input) =>
@@ -184,6 +185,12 @@ const handlers = {
       (input) =>
         Effect.gen(function* () {
           const scope = yield* McpInvocationContext.McpInvocationContext;
+          const bot = yield* botThreadCaller(scope.thread?.threadId);
+          if (bot !== null) {
+            yield* bot.guard
+              .check(bot.botId, input.threadId, "send")
+              .pipe(Effect.mapError(botThreadFailure));
+          }
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
           return yield* service.sendToThread(scope, input);
         }),
@@ -275,6 +282,12 @@ const handlers = {
     (input) =>
       Effect.gen(function* () {
         const scope = yield* McpInvocationContext.McpInvocationContext;
+        const bot = yield* botThreadCaller(scope.thread?.threadId);
+        if (bot !== null) {
+          yield* bot.guard
+            .check(bot.botId, input.threadId, "stop")
+            .pipe(Effect.mapError(botThreadFailure));
+        }
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
         return yield* service.interruptThread(scope, input);
       }),

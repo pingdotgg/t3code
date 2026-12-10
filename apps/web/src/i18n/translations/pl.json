@@ -24853,5 +24853,20 @@
   "57bdea7fccae55fd": "Rozmowa źródłowa została usunięta.",
   "4c1896ca985c7cf8": "Nie masz dostępu do rozmowy źródłowej.",
   "eaea728fdc959d01": "Ten element nie ma rozmowy źródłowej.",
-  "7c8a4a6a2070fef0": "Nie udało się wczytać rozmowy źródłowej."
+  "7c8a4a6a2070fef0": "Nie udało się wczytać rozmowy źródłowej.",
+  "6dd39e83e49af9df": [
+    "Bot „",
+    ["name"],
+    "” przeniósł ten wątek do zakończonych po wykonaniu zadania. Historia wątku została zachowana."
+  ],
+  "e4304016b00bce35": "Wątek projektu",
+  "4fbbc2288a5548a6": "Znajdź wątek projektu",
+  "4fc630d6b2bf647f": "Przywróć",
+  "82d19e72f239570e": "Brak pasujących wątków",
+  "4b807aaaf6b599ad": "Nie udało się przekazać wątku.",
+  "6c4543f6cf21741e": "Przekaż wątek",
+  "4ec6c263af389821": "Przekaż wątek botowi",
+  "8181b60dd5f3efe8": "Bot może wysyłać wiadomości w wybranym wątku projektu, zatrzymywać pracę i przenosić wątek do zakończonych.",
+  "615fda306a12ac61": "Przekazane przez bota",
+  "0bec2f7fc58eee97": "To nie Twoja wiadomość"
 }

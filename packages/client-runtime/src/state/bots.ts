@@ -77,6 +77,14 @@ export function createBotEnvironmentAtoms<R, E>(
     tag: WS_METHODS.botActivityUndo,
   });
   return {
+    handTo: createEnvironmentRpcCommand(runtime, {
+      label: "bots:hand-to",
+      tag: WS_METHODS.botsHandTo,
+    }),
+    threadAttribution: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:bots:thread-attribution",
+      tag: WS_METHODS.botThreadAttribution,
+    }),
     list,
     templates,
     template,

@@ -23061,5 +23061,20 @@
   "57bdea7fccae55fd": "Källkonversationen har tagits bort.",
   "4c1896ca985c7cf8": "Du har inte åtkomst till källkonversationen.",
   "eaea728fdc959d01": "Den här posten har ingen källkonversation.",
-  "7c8a4a6a2070fef0": "Det gick inte att läsa in källkonversationen."
+  "7c8a4a6a2070fef0": "Det gick inte att läsa in källkonversationen.",
+  "6dd39e83e49af9df": [
+    "Botten ”",
+    ["name"],
+    "” flyttade tråden till Avslutade efter att uppgiften slutförts. Trådhistoriken finns kvar."
+  ],
+  "e4304016b00bce35": "Projekttråd",
+  "4fbbc2288a5548a6": "Hitta en projekttråd",
+  "4fc630d6b2bf647f": "Återställ",
+  "82d19e72f239570e": "Inga matchande trådar",
+  "4b807aaaf6b599ad": "Det gick inte att lämna över tråden.",
+  "6c4543f6cf21741e": "Lämna över tråd",
+  "4ec6c263af389821": "Lämna över en tråd till botten",
+  "8181b60dd5f3efe8": "Botten kan skicka meddelanden, stoppa arbetet och avsluta den valda projekttråden.",
+  "615fda306a12ac61": "Överlämnat av botten",
+  "0bec2f7fc58eee97": "Inte skickat av dig"
 }

@@ -1,0 +1,7 @@
+{
+  "id": "dd785-apps-web-src-components-chat-timelineusermessagerow-tsx",
+  "upstreamPath": "apps/web/src/components/chat/TimelineUserMessageRow.tsx",
+  "summary": "Label folded messages from a Bot with its name and avatar.",
+  "reason": "Refresh Bots can delegate work to project threads and settle threads they have handled.",
+  "exitCondition": "Remove when this upstream surface supports equivalent Bot handoff, attribution, and thread access behavior."
+}

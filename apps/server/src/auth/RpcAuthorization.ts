@@ -51,6 +51,8 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.botsRemove]: BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botsRemove],
   [WS_METHODS.botsOpenConversation]: BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botsOpenConversation],
   [WS_METHODS.botsListThreads]: AuthOrchestrationReadScope,
+  [WS_METHODS.botsHandTo]: BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botsHandTo],
+  [WS_METHODS.botThreadAttribution]: AuthOrchestrationReadScope,
   [WS_METHODS.botTemplatesImport]: BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botTemplatesImport],
   [WS_METHODS.botActivityList]: AuthOrchestrationReadScope,
   [WS_METHODS.botActivityGet]: AuthOrchestrationReadScope,

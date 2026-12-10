@@ -55,6 +55,7 @@ import { Button } from "../ui/button";
 import { BotAvatar } from "../../bots/BotAvatar";
 import { botsMessages } from "../../bots/messages";
 import { openBotDialog, useBotConversation } from "../../bots/state";
+import { BotThreadActions } from "../../bots/BotThreadActions";
 
 interface ChatHeaderProps {
   activeThreadEnvironmentId: EnvironmentId;
@@ -487,6 +488,7 @@ export const ChatHeader = memo(function ChatHeader({
           {m(botsMessages.manageBot)}
         </Button>
       )}
+      {isServerThread && <BotThreadActions threadRef={activeThreadRef} bot={bot} />}
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
     </div>
   );

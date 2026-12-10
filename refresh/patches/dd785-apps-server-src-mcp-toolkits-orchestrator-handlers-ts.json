@@ -1,0 +1,7 @@
+{
+  "id": "dd785-apps-server-src-mcp-toolkits-orchestrator-handlers-ts",
+  "upstreamPath": "apps/server/src/mcp/toolkits/orchestrator/handlers.ts",
+  "summary": "Check Bot thread links before sending or stopping.",
+  "reason": "Refresh Bots can delegate work to project threads and settle threads they have handled.",
+  "exitCondition": "Remove when this upstream surface supports equivalent Bot handoff, attribution, and thread access behavior."
+}

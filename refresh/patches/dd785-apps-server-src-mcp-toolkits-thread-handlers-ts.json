@@ -1,0 +1,7 @@
+{
+  "id": "dd785-apps-server-src-mcp-toolkits-thread-handlers-ts",
+  "upstreamPath": "apps/server/src/mcp/toolkits/thread/handlers.ts",
+  "summary": "Guard Bot settlement and attach the Bot identity to the native settle event.",
+  "reason": "Refresh Bots can delegate work to project threads and settle threads they have handled.",
+  "exitCondition": "Remove when this upstream surface supports equivalent Bot handoff, attribution, and thread access behavior."
+}

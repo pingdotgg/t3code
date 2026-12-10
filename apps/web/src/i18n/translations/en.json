@@ -22927,5 +22927,20 @@
   "57bdea7fccae55fd": "The source conversation was deleted.",
   "4c1896ca985c7cf8": "You don't have access to the source conversation.",
   "eaea728fdc959d01": "This item has no source conversation.",
-  "7c8a4a6a2070fef0": "Could not load the source conversation."
+  "7c8a4a6a2070fef0": "Could not load the source conversation.",
+  "6dd39e83e49af9df": [
+    "Bot “",
+    ["name"],
+    "” moved this thread to Settled after finishing its task. Thread history is kept."
+  ],
+  "e4304016b00bce35": "Project thread",
+  "4fbbc2288a5548a6": "Find a project thread",
+  "4fc630d6b2bf647f": "Restore",
+  "82d19e72f239570e": "No matching threads",
+  "4b807aaaf6b599ad": "Could not hand off the thread.",
+  "6c4543f6cf21741e": "Hand off thread",
+  "4ec6c263af389821": "Hand a thread to Bot",
+  "8181b60dd5f3efe8": "The Bot can send messages, stop work, and settle the selected project thread.",
+  "615fda306a12ac61": "Bot handoff",
+  "0bec2f7fc58eee97": "Not sent by you"
 }

@@ -23286,5 +23286,20 @@
   "57bdea7fccae55fd": "Die Ursprungskonversation wurde gelöscht.",
   "4c1896ca985c7cf8": "Du hast keinen Zugriff auf die Ursprungskonversation.",
   "eaea728fdc959d01": "Dieser Eintrag hat keine Ursprungskonversation.",
-  "7c8a4a6a2070fef0": "Die Ursprungskonversation konnte nicht geladen werden."
+  "7c8a4a6a2070fef0": "Die Ursprungskonversation konnte nicht geladen werden.",
+  "6dd39e83e49af9df": [
+    "Bot „",
+    ["name"],
+    "“ hat diesen Thread nach Abschluss seiner Aufgabe unter „Erledigt“ abgelegt. Der Verlauf bleibt erhalten."
+  ],
+  "e4304016b00bce35": "Projekt-Thread",
+  "4fbbc2288a5548a6": "Projekt-Thread suchen",
+  "4fc630d6b2bf647f": "Wiederherstellen",
+  "82d19e72f239570e": "Keine passenden Threads",
+  "4b807aaaf6b599ad": "Der Thread konnte nicht übergeben werden.",
+  "6c4543f6cf21741e": "Thread übergeben",
+  "4ec6c263af389821": "Thread an Bot übergeben",
+  "8181b60dd5f3efe8": "Der Bot kann im ausgewählten Projekt-Thread Nachrichten senden, die Arbeit stoppen und den Thread ablegen.",
+  "615fda306a12ac61": "Bot-Übergabe",
+  "0bec2f7fc58eee97": "Nicht von dir gesendet"
 }

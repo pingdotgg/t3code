@@ -23,4 +23,6 @@ DD-782 在 `run/BotRunService.test.ts` 验证 S3、S4、S5、S6、S11 及 S17 �
 
 DD-784 在 `run/BotRunService.test.ts` 用 TestClock 和线程测试 Layer 验证 S7、S8、S9。S18 从隔离 Web 实例的 Bots 运行页签进入现有线程页，并在现有线程详情里打开 Lineage。
 
+DD-785 在 `services.test.ts` 验证用户转交、发起重试与 Bot 身份，在 `entrypoints.test.ts` 用隔离 Replay 实例走 S20/S21。用真实 MCP 和用户 WebSocket 读回消息发送方、原生 Settled 状态、恢复后的历史与经手关系，以及越权拒绝、运行中禁止收起和普通会话回归。Web 从 Settled 打开会话并验证转交折叠行和恢复。
+
 DD-787 在 `desk/inbox.test.ts` 验证 S14 的单次裁决、理由校验、实时待决定数和完整的宿主通知，以及 S22 的来源解析、权限、已删除状态和裁决不变量。`entrypoints.test.ts` 从 `refresh_bots` 读回 Inbox 列表。

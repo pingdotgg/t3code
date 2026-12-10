@@ -494,3 +494,29 @@ export class BotThreadRunningError extends Schema.TaggedError<BotThreadRunningEr
     return "会话仍在运行";
   }
 }
+
+export const BotThreadAttribution = Schema.Struct({
+  id: BotId,
+  name: Bot.fields.name,
+  avatar: BotAvatar,
+});
+export type BotThreadAttribution = typeof BotThreadAttribution.Type;
+
+export const BotThreadAttributionInput = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("sender"), threadId: ThreadId }),
+  Schema.Struct({
+    kind: Schema.Literal("settlement"),
+    threadId: ThreadId,
+    settledAt: IsoDateTime,
+  }),
+]);
+export type BotThreadAttributionInput = typeof BotThreadAttributionInput.Type;
+
+export class BotHandoffThreadNotFoundError extends Schema.TaggedError<BotHandoffThreadNotFoundError>()(
+  "BotHandoffThreadNotFoundError",
+  { threadId: ThreadId },
+) {
+  override get message() {
+    return "The thread to hand off was not found.";
+  }
+}

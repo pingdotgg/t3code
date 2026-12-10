@@ -86,6 +86,8 @@ import { EnvironmentToolkit } from "./toolkits/environment/tools.ts";
 import * as EnvironmentHandlers from "./toolkits/environment/handlers.ts";
 import { BotsToolkit } from "./toolkits/bots/tools.ts";
 import * as BotsHandlers from "./toolkits/bots/handlers.ts";
+import { BotThreadGuard } from "../bots/contract/services.ts";
+import { botThreadCaller } from "./toolkits/thread/botGuard.ts";
 import { ThemeToolkit } from "./toolkits/theme/tools.ts";
 import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
@@ -1512,6 +1514,55 @@ const provideRegistrationServices = <Services>() =>
     ),
   );
 
+const botLocalThreadTools = new Set([
+  "t3_thread_launch",
+  "t3_thread_send",
+  "t3_thread_interrupt",
+  "t3_thread_organize",
+]);
+
+const withBotPeerBoundary = Effect.fn("McpHttpServer.withBotPeerBoundary")(function* <A, E, R>(
+  registration: Effect.Effect<A, E, R>,
+) {
+  const server = yield* McpServer.McpServer;
+  const guardedServer = McpServer.McpServer.of({
+    ...server,
+    addTool: Effect.fn("McpServer.addTool", { attributes: routineSpan })(function (options) {
+      return server.addTool(
+        botLocalThreadTools.has(options.tool.name)
+          ? {
+              ...options,
+              handle: Effect.fnUntraced(function* (payload) {
+                const scopeOption = yield* Effect.serviceOption(
+                  McpInvocationContext.McpInvocationContext,
+                );
+                const scope = Option.getOrUndefined(scopeOption);
+                if (
+                  scope?.thread !== undefined &&
+                  typeof payload === "object" &&
+                  payload !== null &&
+                  "environmentId" in payload &&
+                  typeof payload.environmentId === "string" &&
+                  payload.environmentId !== scope.environmentId &&
+                  (yield* botThreadCaller(scope.thread.threadId)) !== null
+                ) {
+                  return yield* options.handle(payload).pipe(
+                    Effect.provideService(McpInvocationContext.McpInvocationContext, {
+                      ...scope,
+                      linkedEnvironments: false,
+                    }),
+                  );
+                }
+                return yield* options.handle(payload);
+              }),
+            }
+          : options,
+      );
+    }),
+  });
+  return yield* registration.pipe(Effect.provideService(McpServer.McpServer, guardedServer));
+});
+
 /**
  * Tools declare their handler services as request-level dependencies. Those
  * built with the server are provided here; `McpInvocationContext` is left to
@@ -1526,7 +1577,12 @@ export const toolkitRegistration = <Tools extends Record<string, Tool.Any>, EX, 
       withToolResultCapture(
         withToolSpans(
           withClientInput(
-            withAdvertisedSchemas(toolkit, McpServer.registerToolkit(decodeAsAdvertised(toolkit))),
+            withBotPeerBoundary(
+              withAdvertisedSchemas(
+                toolkit,
+                McpServer.registerToolkit(decodeAsAdvertised(toolkit)),
+              ),
+            ),
           ),
         ),
       ),
@@ -2010,6 +2066,7 @@ export const layerMilestoneEvents = Layer.effectDiscard(
 
 export const layer = layerMcpTransport(
   Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents, layerPluginTools).pipe(
+    Layer.provide(provideRegistrationServices<BotThreadGuard>().layer),
     Layer.provide(ToolFailures.layer),
   ),
 );

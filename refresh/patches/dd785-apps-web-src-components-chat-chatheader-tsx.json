@@ -1,0 +1,7 @@
+{
+  "id": "dd785-apps-web-src-components-chat-chatheader-tsx",
+  "upstreamPath": "apps/web/src/components/chat/ChatHeader.tsx",
+  "summary": "Mount Bot handoff and Settled restore controls in the thread header.",
+  "reason": "Refresh Bots can delegate work to project threads and settle threads they have handled.",
+  "exitCondition": "Remove when this upstream surface supports equivalent Bot handoff, attribution, and thread access behavior."
+}

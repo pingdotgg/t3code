@@ -1,0 +1,7 @@
+{
+  "id": "dd785-apps-web-src-i18n-translations-ko-json",
+  "upstreamPath": "apps/web/src/i18n/translations/ko.json",
+  "summary": "Translate Bot thread handoff, settlement attribution, and restore.",
+  "reason": "Refresh Bots can delegate work to project threads and settle threads they have handled.",
+  "exitCondition": "Remove when upstream catalogs include the equivalent Bot handoff and Settled copy."
+}

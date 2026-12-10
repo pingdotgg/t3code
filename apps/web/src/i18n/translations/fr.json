@@ -23323,5 +23323,20 @@
   "57bdea7fccae55fd": "La conversation d’origine a été supprimée.",
   "4c1896ca985c7cf8": "Vous n’avez pas accès à la conversation d’origine.",
   "eaea728fdc959d01": "Cet élément n’a pas de conversation d’origine.",
-  "7c8a4a6a2070fef0": "Impossible de charger la conversation d’origine."
+  "7c8a4a6a2070fef0": "Impossible de charger la conversation d’origine.",
+  "6dd39e83e49af9df": [
+    "Le Bot « ",
+    ["name"],
+    " » a classé cette conversation parmi les conversations terminées après avoir fini sa tâche. L’historique est conservé."
+  ],
+  "e4304016b00bce35": "Conversation de projet",
+  "4fbbc2288a5548a6": "Rechercher une conversation de projet",
+  "4fc630d6b2bf647f": "Restaurer",
+  "82d19e72f239570e": "Aucune conversation correspondante",
+  "4b807aaaf6b599ad": "Impossible de transmettre la conversation.",
+  "6c4543f6cf21741e": "Transmettre la conversation",
+  "4ec6c263af389821": "Transmettre une conversation au Bot",
+  "8181b60dd5f3efe8": "Le Bot peut envoyer des messages, arrêter le travail et classer la conversation de projet sélectionnée parmi les conversations terminées.",
+  "615fda306a12ac61": "Transmission du Bot",
+  "0bec2f7fc58eee97": "Vous n’avez pas envoyé ce message"
 }

@@ -23230,5 +23230,20 @@
   "57bdea7fccae55fd": "A conversa de origem foi excluída.",
   "4c1896ca985c7cf8": "Você não tem acesso à conversa de origem.",
   "eaea728fdc959d01": "Este item não tem conversa de origem.",
-  "7c8a4a6a2070fef0": "Não foi possível carregar a conversa de origem."
+  "7c8a4a6a2070fef0": "Não foi possível carregar a conversa de origem.",
+  "6dd39e83e49af9df": [
+    "O Bot “",
+    ["name"],
+    "” moveu esta conversa para Concluídas ao terminar a tarefa. O histórico foi mantido."
+  ],
+  "e4304016b00bce35": "Conversa do projeto",
+  "4fbbc2288a5548a6": "Encontrar uma conversa do projeto",
+  "4fc630d6b2bf647f": "Restaurar",
+  "82d19e72f239570e": "Nenhuma conversa correspondente",
+  "4b807aaaf6b599ad": "Não foi possível transferir a conversa.",
+  "6c4543f6cf21741e": "Transferir conversa",
+  "4ec6c263af389821": "Transferir uma conversa para o Bot",
+  "8181b60dd5f3efe8": "O Bot pode enviar mensagens, interromper o trabalho e concluir a conversa do projeto selecionada.",
+  "615fda306a12ac61": "Transferência do Bot",
+  "0bec2f7fc58eee97": "Você não enviou esta mensagem"
 }

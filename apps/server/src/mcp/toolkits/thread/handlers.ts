@@ -30,6 +30,8 @@ import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts
 import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
 import { rejectionText } from "../../../orchestration-v2/runOutput.ts";
 import { ThreadToolkit } from "./tools.ts";
+import { settlementCommandId } from "../../../bots/guard/BotThreadGuard.ts";
+import { botThreadCaller, botThreadFailure } from "./botGuard.ts";
 
 function queueEntry(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
@@ -418,6 +420,25 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     Effect.gen(function* () {
       const { threads, projection, caller } = yield* readThread(input.threadId);
       const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
+      const bot = yield* botThreadCaller(caller?.id);
+      if (bot !== null) {
+        if (input.action !== "settle") {
+          return yield* new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message: "Bots can only settle threads they handled.",
+          });
+        }
+        yield* bot.guard
+          .check(bot.botId, common.threadId, "end")
+          .pipe(Effect.mapError(botThreadFailure));
+        return yield* threads
+          .settleThread({
+            ...common,
+            commandId: settlementCommandId(bot.botId, common.commandId),
+            byOwnAgent: false,
+          })
+          .pipe(Effect.mapError(dispatchFailure));
+      }
       if (input.action === "settle") {
         return yield* threads
           .settleThread({ ...common, byOwnAgent: caller?.id === projection.thread.id })

@@ -1,0 +1,7 @@
+{
+  "id": "dd785-apps-server-src-ws-ts",
+  "upstreamPath": "apps/server/src/ws.ts",
+  "summary": "Expose user Bot handoff and thread attribution over WebSocket.",
+  "reason": "Refresh Bots can delegate work to project threads and settle threads they have handled.",
+  "exitCondition": "Remove when this upstream surface supports equivalent Bot handoff, attribution, and thread access behavior."
+}

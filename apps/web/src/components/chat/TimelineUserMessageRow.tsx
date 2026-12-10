@@ -6,6 +6,7 @@ import { T, useGT, useMessages, Var } from "gt-react";
 import { findRevealRef } from "./markdownFindContext";
 import {
   type EnvironmentId,
+  isBotHomeProject,
   isThreadMoveMessage,
   type MessageId,
   type ScheduledTaskId,
@@ -18,7 +19,9 @@ import { Link } from "@tanstack/react-router";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironment, useEnvironmentMachines } from "../../state/environments";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
-import { useEnvironmentQuery } from "../../state/query";
+import { useEnvironmentQuery, useEnvironmentQueryData } from "../../state/query";
+import { BotAvatar } from "../../bots/BotAvatar";
+import { botEnvironment } from "../../bots/state";
 import { serverEnvironment } from "../../state/server";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
@@ -451,7 +454,9 @@ export function useScheduledTaskTitle(
 
 export function FoldedMessageHeader(props: {
   icon: LucideIcon;
+  leading?: ReactNode;
   label: string;
+  attribution?: ReactNode;
   /** A generic label (not a thread title) never truncates, whatever its length in the UI language. */
   fitLabel?: boolean;
   summary: string;
@@ -467,7 +472,7 @@ export function FoldedMessageHeader(props: {
       onClick={props.onToggle}
       className="flex w-full min-w-0 items-center gap-1.5 rounded-2xl px-3 py-2 text-left text-sm focus-visible:outline-2 focus-visible:outline-ring"
     >
-      <Icon className="size-4 shrink-0 stroke-2 text-muted-foreground" />
+      {props.leading ?? <Icon className="size-4 shrink-0 stroke-2 text-muted-foreground" />}
       <span
         className={cn(
           "shrink-0 text-muted-foreground",
@@ -476,6 +481,7 @@ export function FoldedMessageHeader(props: {
       >
         {props.label}
       </span>
+      {props.attribution}
       {/* Mentioned macOS paths can be NFD; compose them like the chips in the body. */}
       <span className="min-w-0 flex-1 truncate">{props.summary.normalize("NFC")}</span>
       <ChevronDownIcon
@@ -548,9 +554,18 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   const [expanded, setExpanded] = useState(false);
   const revealFoldRef = findRevealRef(() => setExpanded(true));
   const senderShell = useQuietThreadShell(folded ? senderRef : null);
+  const senderBot = useEnvironmentQueryData(
+    folded && senderRef && (senderShell === null || isBotHomeProject(senderShell.projectId))
+      ? botEnvironment.threadAttribution({
+          environmentId: senderRef.environmentId,
+          input: { kind: "sender", threadId: senderRef.threadId },
+        })
+      : null,
+  );
   const senderTitle = senderShell?.title.trim() || row.message.linkedSender?.title.trim();
   const senderLabel =
-    senderTitle || gt({ context: "sender of a message from another agent" })`Agent`;
+    senderBot?.name ??
+    (senderTitle || gt({ context: "sender of a message from another agent" })`Agent`);
   // Only an environment this client is connected to can open the sender's thread there.
   const linkedSenderEnvironment = useEnvironment(row.message.linkedSender?.environmentId ?? null);
   const canOpenSender =
@@ -1022,7 +1037,22 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
           <FoldedMessageHeader
             icon={MessagesSquareIcon}
             label={senderLabel}
-            fitLabel={!senderTitle}
+            fitLabel={!senderTitle && senderBot === null}
+            {...(senderBot === null
+              ? {}
+              : {
+                  leading: <BotAvatar avatar={senderBot.avatar} />,
+                  attribution: (
+                    <>
+                      <span className="shrink-0 text-xs text-muted-foreground">
+                        <T>Bot handoff</T>
+                      </span>
+                      <span className="sr-only shrink-0 text-xs text-muted-foreground sm:not-sr-only">
+                        <T>Not sent by you</T>
+                      </span>
+                    </>
+                  ),
+                })}
             summary={foldSummary}
             expanded={expanded}
             onToggle={() => setExpanded((value) => !value)}
