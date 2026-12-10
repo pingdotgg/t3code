@@ -23229,5 +23229,15 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% usado em ", ["accounts"], " contas"],
   "39b83a62239554fc": "Redefinir a direção das barras de limite de uso para o padrão",
   "1d28859f957f9a4b": "Usado",
-  "4817dcff4ca87b3a": [["elapsed"], "% usado até agora"]
+  "4817dcff4ca87b3a": [["elapsed"], "% usado até agora"],
+  "0a4603a2b21d2f44": "Enviar para",
+  "1bfda67456c96c4d": "Para qual remoto enviar?",
+  "938cb93ed8cc07be": "Este repositório tem vários remotos e a branch ainda não tem um escolhido. Ela rastreará o que você escolher.",
+  "e997516a93d245d7": "Enviar",
+  "d4bf7ddc2fb5c7b2": "Não foi possível alterar o remoto de push.",
+  "06af82c6e5208585": ["Remoto de push: ", ["remote"]],
+  "2a73ad1cd9c953f2": "não escolhido",
+  "67b53d61995d0585": "Escolher remoto",
+  "1aca617d7bf65114": "Remoto",
+  "f41fa9486f1c30f5": "Escolha um remoto"
 }

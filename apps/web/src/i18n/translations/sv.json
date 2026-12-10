@@ -23062,5 +23062,15 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % använt över ", ["accounts"], " konton"],
   "39b83a62239554fc": "Återställ riktning för användningsgränsstaplar till standard",
   "1d28859f957f9a4b": "Använt",
-  "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"]
+  "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"],
+  "0a4603a2b21d2f44": "Pusha till",
+  "1bfda67456c96c4d": "Till vilket fjärrarkiv vill du pusha?",
+  "938cb93ed8cc07be": "Det här arkivet har flera fjärrarkiv och grenen har inget valt ännu. Den kommer att spåra det du väljer.",
+  "e997516a93d245d7": "Pusha",
+  "d4bf7ddc2fb5c7b2": "Kunde inte ändra fjärrarkiv för push.",
+  "06af82c6e5208585": ["Fjärrarkiv för push: ", ["remote"]],
+  "2a73ad1cd9c953f2": "inte valt",
+  "67b53d61995d0585": "Välj fjärrarkiv",
+  "1aca617d7bf65114": "Fjärrarkiv",
+  "f41fa9486f1c30f5": "Välj ett fjärrarkiv"
 }

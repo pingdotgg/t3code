@@ -15187,5 +15187,10 @@
       "v": "v"
     },
     "% wykorzystano do tej pory"
-  ]
+  ],
+  "a2ae39d9e5617123": "Zmienianie remote do pushowania",
+  "ed3724ee16d8c070": "Remote do pushowania",
+  "c5a52704929406cd": "Nie wybrano",
+  "ecfe742567c6195d": "To repozytorium ma kilka remote'ów, a dla tej gałęzi nie wybrano jeszcze żadnego. Gałąź będzie śledzić ten, który wybierzesz.",
+  "65f0163041d1347c": "Do którego remote wypchnąć?"
 }

@@ -14145,5 +14145,10 @@
       "v": "v"
     },
     " % utilisé à ce stade"
-  ]
+  ],
+  "a2ae39d9e5617123": "Modification du dépôt distant de push",
+  "ed3724ee16d8c070": "Dépôt distant de push",
+  "c5a52704929406cd": "Non choisi",
+  "ecfe742567c6195d": "Ce dépôt a plusieurs dépôts distants et la branche n’en a pas encore choisi. Elle suivra celui que vous choisissez.",
+  "65f0163041d1347c": "Vers quel dépôt distant pousser ?"
 }

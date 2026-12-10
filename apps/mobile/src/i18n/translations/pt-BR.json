@@ -14084,5 +14084,10 @@
       "v": "v"
     },
     "% usado até agora"
-  ]
+  ],
+  "a2ae39d9e5617123": "Alterando remoto de push",
+  "ed3724ee16d8c070": "Remoto de push",
+  "c5a52704929406cd": "Não escolhido",
+  "ecfe742567c6195d": "Este repositório tem vários remotos e a branch ainda não tem um escolhido. Ela rastreará o que você escolher.",
+  "65f0163041d1347c": "Para qual remoto enviar?"
 }

@@ -14104,5 +14104,10 @@
       "v": "v"
     },
     "% a estas alturas"
-  ]
+  ],
+  "a2ae39d9e5617123": "Cambiando remoto de push",
+  "ed3724ee16d8c070": "Remoto de push",
+  "c5a52704929406cd": "Sin elegir",
+  "ecfe742567c6195d": "Este repositorio tiene varios remotos y la rama aún no tiene uno elegido. Seguirá al que elijas.",
+  "65f0163041d1347c": "¿A qué remoto enviar?"
 }

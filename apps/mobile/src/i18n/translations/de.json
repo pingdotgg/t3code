@@ -14138,5 +14138,10 @@
       "v": "v"
     },
     " % sollten jetzt verbraucht sein"
-  ]
+  ],
+  "a2ae39d9e5617123": "Push-Remote wird geändert",
+  "ed3724ee16d8c070": "Push-Remote",
+  "c5a52704929406cd": "Nicht ausgewählt",
+  "ecfe742567c6195d": "Dieses Repository hat mehrere Remotes und für diesen Branch wurde noch keines ausgewählt. Er wird das ausgewählte Remote verfolgen.",
+  "65f0163041d1347c": "An welches Remote pushen?"
 }
