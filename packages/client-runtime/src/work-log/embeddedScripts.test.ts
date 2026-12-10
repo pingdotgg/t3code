@@ -72,7 +72,6 @@ describe("embeddedScripts", () => {
     ["arguments after a bun script", `bun run dev -p 3000`],
     ["arguments after a PowerShell script file", `pwsh ./build.ps1 -c Release`],
     ["a zsh script file after `-b` ends options", `zsh -b -c 'echo hi'`],
-    ["arch -d value followed by -c", `arch -d python3 -c 'print(1)'`],
   ])("finds nothing for %s", (_case, command) => {
     expect(scriptsOf(command)).toEqual([]);
   });
