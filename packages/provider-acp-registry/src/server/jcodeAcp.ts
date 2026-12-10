@@ -49,7 +49,8 @@ const decodeAnnouncement = Schema.decodeUnknownOption(
 /** Older jcode builds list no extensions, so they keep plain ACP behaviour. */
 export const jcodeOffers = (
   initializeResult: AcpSchema.InitializeResponse,
-  extension: JcodeExtension,
+  // uncached_prompt_usage is announced by jcode but is a marker, not an opt-in.
+  extension: JcodeExtension | "uncached_prompt_usage",
 ) =>
   initializeResult.agentInfo?.name === "jcode" &&
   Option.exists(decodeAnnouncement(initializeResult.agentCapabilities?._meta), (meta) =>
@@ -495,9 +496,11 @@ export function makeJcodeAcpFlavor(options: {
     wakeOnDetachedRequest: true,
     // PromptResponse.usage covers this prompt's model calls; totalTokens = input + output +
     // cachedRead + cachedWrite, so inputTokens leaves the cache out (jcode src/cli/acp/turn_state.rs).
-    // Relies on jcode normalising OpenAI-family usage, whose input already counts cached tokens.
+    // Older jcode passes OpenAI-family input through with the cache already in it, so only
+    // builds that announce the uncached_prompt_usage marker get the cache added back.
     reportsPerTurnPromptUsage: true,
-    promptUsageInputExcludesCache: true,
+    promptUsageInputExcludesCache: (initializeResult: AcpSchema.InitializeResponse) =>
+      jcodeOffers(initializeResult, "uncached_prompt_usage"),
     registerExtensions,
     extractSubagentUpdate,
   } satisfies Partial<AcpAdapterV2Flavor>;

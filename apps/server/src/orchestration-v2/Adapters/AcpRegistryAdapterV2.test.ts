@@ -3510,7 +3510,10 @@ describe("AcpRegistryAdapterV2", () => {
       const heldTurn = (taskId: string) => [
         ...jcodeOpen({
           loadSession: true,
-          _meta: { jcode: { extensionVersion: 1, extensions } },
+          // The marker makes T3 add the cache counters back into input.
+          _meta: {
+            jcode: { extensionVersion: 1, extensions: [...extensions, "uncached_prompt_usage"] },
+          },
         }),
         request("session/prompt"),
         task(taskId, "running"),
@@ -3800,6 +3803,51 @@ describe("AcpRegistryAdapterV2", () => {
             "the message runs as the next turn",
           );
           // bg_8 still runs: the declined message must not queue behind it.
+          assert.equal((yield* session.terminal).status, "completed");
+        }).pipe(Effect.provide(layerTest), Effect.scoped),
+      );
+
+      it.live("ends a held turn when jcode declines a message before T3 sees the settle", () =>
+        Effect.gen(function* () {
+          const gate = makeProviderReplayGate(["settle"]);
+          const declineFrames = [
+            request("_jcode/steer"),
+            reply("_jcode/steer", {
+              error: {
+                code: -32000,
+                message: "No running turn to steer; send it with session/prompt",
+                data: { jcode: { kind: "no_active_turn" } },
+              },
+            }),
+          ];
+          const held = heldTurn("bg_9");
+          const settleAt = held.findIndex((frame) => "label" in frame && frame.label === "settle");
+          const session = yield* openClaudeReplaySession(
+            [
+              ...held.slice(0, settleAt),
+              ...declineFrames,
+              ...held.slice(settleAt),
+              claudeFrames.closeRequest,
+              claudeFrames.closed,
+            ],
+            gate,
+            true,
+            { source: "local", commandPath: "jcode" },
+          );
+          yield* session.runtime.startTurn(session.turnInput(1));
+          const working = yield* session.throughMarker("working");
+          yield* wait(session, ["bg_9"]);
+          const declined = yield* Effect.exit(steer(session, 1, runningTurnId(working), "early"));
+          assert.isTrue(
+            Exit.isFailure(declined) &&
+              Option.exists(
+                Exit.findErrorOption(declined),
+                (error) => error._tag === "ProviderAdapterSteerDeclinedError",
+              ),
+            "the message runs as the next turn",
+          );
+          gate.release("settle");
+          // bg_9 still runs: the prompt settling after the decline must not hold the turn.
           assert.equal((yield* session.terminal).status, "completed");
         }).pipe(Effect.provide(layerTest), Effect.scoped),
       );

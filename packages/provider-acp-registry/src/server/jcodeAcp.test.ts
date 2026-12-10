@@ -163,7 +163,9 @@ describe("jcode ACP extension", () => {
     assert.isFalse(capabilities.turns.supportsNativeResume);
     assert.isFalse(capabilities.checkpointing.providerCanRollbackConversation);
     assert.isTrue(flavor.reportsPerTurnPromptUsage);
-    assert.isTrue(flavor.promptUsageInputExcludesCache);
+    const excludesCache = flavor.promptUsageInputExcludesCache;
+    assert.isTrue(excludesCache(initializeResult(["usage", "uncached_prompt_usage"])));
+    assert.isFalse(excludesCache(initializeResult(["usage"])));
   });
 
   it.effect("steers through _jcode/steer and treats no_active_turn as declined", () =>

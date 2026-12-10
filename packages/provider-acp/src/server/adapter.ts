@@ -768,7 +768,7 @@ export interface AcpAdapterV2Flavor {
   /** Antigravity 1.5+ usage: inputTokens leaves out cachedReadTokens, while outputTokens already includes thoughtTokens. */
   readonly geminiPromptUsage?: boolean;
   /** inputTokens leaves out both cache counters; totalTokens is their sum with output (jcode). */
-  readonly promptUsageInputExcludesCache?: boolean;
+  readonly promptUsageInputExcludesCache?: AcpNegotiatedFlag;
   /**
    * Fails a dispatched prompt after this long with no update for its session while no
    * agent request, tool or subagent is open, and replaces the agent before the next turn.
@@ -2378,6 +2378,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         let followsAgentWorkState = false;
         let postSettleContinuationEnabled = false;
         let defersFinalizeForBackgroundWork = false;
+        let promptUsageInputExcludesCache = false;
         let agentWork: Extract<
           EffectAcpSchema.SessionUpdate,
           { sessionUpdate: "state_update" }
@@ -2458,6 +2459,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             readNegotiatedFlag(flavor.enablePostSettleContinuation, setup.initializeResult);
           defersFinalizeForBackgroundWork = readNegotiatedFlag(
             flavor.deferFinalizeForBackgroundWork,
+            setup.initializeResult,
+          );
+          promptUsageInputExcludesCache = readNegotiatedFlag(
+            flavor.promptUsageInputExcludesCache,
             setup.initializeResult,
           );
           agentWork = null;
@@ -8899,7 +8904,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   context.subagents.size > 0,
                   status,
                   flavor.geminiPromptUsage,
-                  flavor.promptUsageInputExcludesCache,
+                  promptUsageInputExcludesCache,
                 ),
               }),
         });
@@ -10813,7 +10818,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       Effect.gen(function* () {
                         // The agent is idle and the turn is held only for a wait: release it so
                         // the declined message starts now instead of queueing behind the task.
-                        if (context.promptSettled && awaitedBackgroundTaskIds.size > 0) {
+                        // No promptSettled check: the decline can beat the settle bookkeeping,
+                        // and rearmDeferredFinalize waits for the settle itself.
+                        if (awaitedBackgroundTaskIds.size > 0) {
                           awaitedBackgroundTaskIds.clear();
                           yield* rearmDeferredFinalize(context);
                         }
