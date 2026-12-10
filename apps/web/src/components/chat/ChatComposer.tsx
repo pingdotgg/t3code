@@ -2247,11 +2247,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       const snapshot = readComposerSnapshot();
       const applied = applyPromptReplacement(0, snapshot.value.length, text, {
         expectedText: snapshot.value,
+        expandedCursorAfterReplace: selection.start,
         focusEditorAfterReplace: false,
       });
       if (!applied) return;
       const cursor = collapseExpandedComposerCursor(text, selection.start, isLiteralPendingAnswer);
-      setComposerCursor(cursor);
       if (!hiddenThreadRef.current) {
         window.requestAnimationFrame(() => {
           if (!hiddenThreadRef.current) composerEditorRef.current?.focusAt(cursor);
@@ -2260,6 +2260,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     },
   });
   const { blocksSubmission: voiceInputActive, submitAfterDictation } = speechInput;
+  const composerSpeechFrozen = speechInput.freezesEditor && speechInput.state.phase !== "recording";
   // Another question in the same card may still be recording or transcribing while on the last question.
   const otherQuestionVoiceActive =
     speechInput.busyElsewhere &&
@@ -3205,7 +3206,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     !isChoiceOnlyPendingQuestion &&
     (pendingUserInputs.length === 0 || Boolean(activePendingProgress?.activeQuestion)) &&
     !projectSelectionRequired &&
-    !speechInput.freezesEditor;
+    !composerSpeechFrozen;
 
   const readLiveComposerSelection = (): { start: number; end: number } => {
     const prompt = promptRef.current;
@@ -3624,6 +3625,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     event: React.ClipboardEvent<HTMLElement>,
     readClipboard: (plainTextOnly: boolean) => PastedComposerClipboard,
   ) => {
+    if (speechInput.state.phase === "recording") {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     const { files, folders, unreadyImages } = splitTransferredFiles(event.clipboardData);
     const bypassAutoAttachment = consumePasteAsTextShortcut(pasteAsTextShortcutUntilRef);
     if (
@@ -3982,7 +3988,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         pendingDraftWork.has(attachmentTargetKey),
       insertTextAtEnd: insertComposerTextAtEndStable,
       pasteTextAtEnd: (clipboardData, options) => {
-        if (!canInsertComposerText) return false;
+        if (!canInsertComposerText || speechInput.freezesEditor) return false;
         const shortcutArmed = consumePasteAsTextShortcut(pasteAsTextShortcutUntilRef);
         const bypassAutoAttachment = options.bypassAutoAttachment || shortcutArmed;
         if (composerEditorRef.current?.pasteAtCodeBlockEnd(clipboardData)) return true;
@@ -4724,7 +4730,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       projectSelectionRequired ||
                       isChoiceOnlyPendingQuestion ||
                       activePendingIsResponding ||
-                      speechInput.freezesEditor
+                      composerSpeechFrozen
                     }
                     workspaceUnavailable={isChoiceOnlyPendingQuestion}
                   />

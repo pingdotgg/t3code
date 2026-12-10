@@ -1853,6 +1853,7 @@ function ComposerPromptEditorTiptapInner(
           return true;
         },
         handlePaste: (view, event) => {
+          if (event.defaultPrevented) return true;
           const clipboardData = event.clipboardData;
           if (!clipboardData) return false;
           const captured = capturedPastes.current.get(event);
@@ -1921,6 +1922,8 @@ function ComposerPromptEditorTiptapInner(
   );
 
   const onClipboardPasteCapture = (event: React.ClipboardEvent<HTMLElement>) => {
+    // React also delivers paste from portalled citation comments.
+    if (!event.nativeEvent.composedPath().includes(event.currentTarget)) return;
     onPaste(event, (plainTextOnly) => {
       const paste = readPastedComposerClipboard(
         event.clipboardData,

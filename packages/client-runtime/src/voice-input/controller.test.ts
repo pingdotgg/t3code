@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
+import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 
 import {
   resetVoiceInputGlobalsForTests,
@@ -232,6 +234,31 @@ describe("resolveTranscriptCommit", () => {
       "en-US",
     );
     expect(result).toMatchObject({ kind: "commit", text: expected });
+  });
+
+  it("never splits an inserted citation token when suffix matching hits its closing paren", () => {
+    const citation = serializeAssistantCitation({
+      version: 1,
+      environmentId: EnvironmentId.make("env-1"),
+      threadId: ThreadId.make("thread-1"),
+      messageId: MessageId.make("msg-1"),
+      text: "quoted text",
+      start: 0,
+      end: 11,
+      prefix: "",
+      suffix: "",
+    });
+    const captured = draft({ text: "hello (world) ", selection: { start: 12, end: 12 } });
+    const result = resolveTranscriptCommit(
+      captured,
+      draft({ text: `hello ${citation} `, selection: { start: 0, end: 0 } }),
+      "spoken",
+      "en-US",
+    );
+    expect(result).toMatchObject({
+      kind: "commit",
+      text: `hello ${citation} spoken `,
+    });
   });
 });
 

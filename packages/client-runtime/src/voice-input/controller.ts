@@ -1,5 +1,7 @@
 import { errorDisplayMessage } from "../errors/translatable.ts";
 import * as Schema from "effect/Schema";
+import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
+import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { replaceTextRange } from "@t3tools/shared/composerTrigger";
 
 import {
@@ -156,6 +158,17 @@ function mapPosition(before: string, text: string, position: number, suffixFirst
   return text.length - suffix;
 }
 
+// A suffix match on `)` or `]` can land inside an atomic citation or context token; push past it.
+function snapOutsideAtomicToken(text: string, offset: number): number {
+  for (const citation of collectAssistantCitations(text)) {
+    if (citation.start < offset && offset < citation.end) return citation.end;
+  }
+  for (const reference of collectComposerContextReferences(text)) {
+    if (reference.start < offset && offset < reference.end) return reference.end;
+  }
+  return offset;
+}
+
 export function resolveTranscriptCommit(
   captured: VoiceDraftSnapshot,
   current: VoiceDraftSnapshot | null,
@@ -172,14 +185,17 @@ export function resolveTranscriptCommit(
   }
 
   const { text } = current;
-  // An edit made while recording (a citation, a paste) is never replaced. The edit's position is
+  // An edit made while recording (a citation, typing) is never replaced. The edit's position is
   // ambiguous over repeated text, so insert after the selection under both extreme alignments.
   const unchanged = text === captured.text;
   const end = unchanged
     ? captured.selection.end
-    : Math.max(
-        mapPosition(captured.text, text, captured.selection.end, false),
-        mapPosition(captured.text, text, captured.selection.end, true),
+    : snapOutsideAtomicToken(
+        text,
+        Math.max(
+          mapPosition(captured.text, text, captured.selection.end, false),
+          mapPosition(captured.text, text, captured.selection.end, true),
+        ),
       );
   const start = unchanged ? captured.selection.start : end;
   const isEmptySelection = start === end;

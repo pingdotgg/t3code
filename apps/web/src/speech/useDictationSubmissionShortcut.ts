@@ -4,11 +4,9 @@ import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { shouldRedirectInputToComposer } from "../components/chat/composerFocusRedirect";
 
 function isFrozenComposerTarget(target: Element, form: HTMLFormElement | null) {
-  return (
-    !!form?.contains(target) &&
-    !!target.closest('[data-testid="composer-editor"]') &&
-    !target.closest("textarea, input, button")
-  );
+  if (!form?.contains(target) || target.closest("textarea, input, button")) return false;
+  const editor = target.closest('[data-testid="composer-editor"]');
+  return !!editor && editor.getAttribute("contenteditable") !== "true";
 }
 
 /** Keep submission shortcuts reachable when the frozen composer loses focus to the page. */
