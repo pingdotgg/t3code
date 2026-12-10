@@ -6,9 +6,10 @@ type HastNode = {
   children?: HastNode[];
 };
 
-// Closing curly quotes and guillemets, as German writes „…“ and »…«.
+// Closing curly quotes and guillemets, as German writes „…“ and »…«, and the Arabic-script
+// comma, semicolon, question mark and full stop.
 const LEADING_PUNCTUATION =
-  /^[.,:;!?…)\]}"'‘’“”‹›«»、。，．：；！？）］｝〕〉》」』】〙〗〛｠〞〟｡｣､]+/;
+  /^[.,:;!?…)\]}"'‘’“”‹›«»、。，．：；！？）］｝〕〉》」』】〙〗〛｠〞〟｡｣､،؛؟۔]+/;
 
 // Only an emphasis holding nothing but the chip, as in `**[a.ts](a.ts)**:`: the group is nowrap,
 // so a longer emphasised phrase would lose every wrap point inside it.
