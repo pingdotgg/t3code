@@ -2,8 +2,8 @@ export const SELECTION_MULTI_CLICK_INTERVAL_MS = 500;
 const SELECTION_SCROLL_SETTLE_MS = 150;
 const SELECTION_TOOLBAR_GAP = 6;
 const SELECTION_TOOLBAR_MARGIN = 8;
-// Lines the first action up under the cursor's tip.
-const RELEASE_INSET_X = 16;
+// Where the cursor lands inside the toolbar: on its first action, past the border and padding.
+const RELEASE_INSET = { x: 16, y: 14 };
 
 export type SelectionPoint = { x: number; y: number };
 
@@ -19,8 +19,9 @@ export function resolveSelectionToolbarMaxWidth({ bounds, viewport }: SelectionT
 }
 
 /**
- * Places a selection toolbar just below `release`, where a mouse drag let go, or above it when
- * there is no room. Without one (keyboard, touch, multi-click, scroll restore) it sits above the
+ * Places a selection toolbar with its first action under `release`, where a mouse drag let go.
+ * Near the right edge it drops just below `release` instead, so a later action is never under the
+ * cursor. Without `release` (keyboard, touch, multi-click, scroll restore) it sits above the
  * selection at `anchorLeft`, or below it. It stays inside `bounds` and the window.
  */
 export function resolveSelectionToolbarPosition(
@@ -38,9 +39,13 @@ export function resolveSelectionToolbarPosition(
   const maxTop = Math.min(bounds.bottom, viewport.height) - SELECTION_TOOLBAR_MARGIN - size.height;
   const x = Math.max(
     minLeft,
-    Math.min(release ? release.x - RELEASE_INSET_X : anchorLeft, maxLeft),
+    Math.min(release ? release.x - RELEASE_INSET.x : anchorLeft, maxLeft),
   );
   if (release) {
+    const onCursor = release.y - RELEASE_INSET.y;
+    if (release.x - RELEASE_INSET.x <= maxLeft && onCursor >= minTop && onCursor <= maxTop) {
+      return { x, y: onCursor };
+    }
     const below = release.y + SELECTION_TOOLBAR_GAP;
     const above = release.y - SELECTION_TOOLBAR_GAP - size.height;
     return { x, y: below <= maxTop ? below : Math.max(minTop, above) };
