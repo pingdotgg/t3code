@@ -194,15 +194,18 @@ export function classifyComposerAttachmentFile(
   return isWorkspaceImagePreviewPath(file.name) ? "file" : "unsupported-image";
 }
 
+function isFileUploadedTo(
+  file: Pick<ComposerFileAttachment, "uploadedAttachmentId" | "uploadEnvironmentId">,
+  environmentId: EnvironmentId,
+): boolean {
+  return file.uploadedAttachmentId !== undefined && file.uploadEnvironmentId === environmentId;
+}
+
 export function isPreviewableComposerVideo(
   file: ComposerFileAttachment,
   environmentId: EnvironmentId,
 ): boolean {
-  return (
-    isVideoAttachment(file) &&
-    (file.file !== null ||
-      (file.uploadedAttachmentId !== undefined && file.uploadEnvironmentId === environmentId))
-  );
+  return isVideoAttachment(file) && (file.file !== null || isFileUploadedTo(file, environmentId));
 }
 
 export function composerOtherFilesForPresentation(
@@ -227,7 +230,13 @@ export function fileAttachmentStagingLimit(input: FileAttachmentCapabilityState)
 
 export function fileAttachmentCapabilityBlockReason(
   input: FileAttachmentCapabilityState & {
-    readonly files: ReadonlyArray<{ readonly name: string; readonly sizeBytes: number }>;
+    readonly files: ReadonlyArray<
+      Pick<
+        ComposerFileAttachment,
+        "name" | "sizeBytes" | "uploadedAttachmentId" | "uploadEnvironmentId"
+      >
+    >;
+    readonly environmentId: EnvironmentId;
   },
   resolve: MessageResolver = m,
 ): string | null {
@@ -243,7 +252,11 @@ export function fileAttachmentCapabilityBlockReason(
       msg("This server does not accept file attachments right now. Remove the files to send."),
     );
   }
-  const oversizedFile = input.files.find((file) => file.sizeBytes > maxFileAttachmentBytes);
+  // A file the environment already stores does not upload again, so a smaller route limit skips it.
+  const oversizedFile = input.files.find(
+    (file) =>
+      file.sizeBytes > maxFileAttachmentBytes && !isFileUploadedTo(file, input.environmentId),
+  );
   if (oversizedFile) {
     return fileAttachmentTooLargeMessage(oversizedFile.name, maxFileAttachmentBytes, resolve);
   }
