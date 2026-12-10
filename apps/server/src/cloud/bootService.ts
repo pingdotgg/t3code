@@ -900,12 +900,21 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   );
   // During an update, the running CLI and a PATH inherited from the service name the runtime
   // being replaced, possibly through another spelling of a symlinked T3 home. The service and
-  // its agent shells should find the runtime it starts.
+  // its agent shells should find the runtime it starts. The npm launcher runs its default
+  // home's runtime even for a custom base directory.
   const realVersionsDir = yield* canonicalPath(versionsDir);
+  const hostDirectory = path.dirname(host.execPath);
+  const hostIsPinnedRuntime =
+    pinnedRuntimePaths(
+      path,
+      path.dirname(path.dirname(path.dirname(hostDirectory))),
+      path.basename(hostDirectory),
+      platform,
+    ).entryPath === path.resolve(host.execPath);
   const pathDirectories = yield* Effect.forEach(
     [
       ...xmlSafeInstallerDirectories,
-      path.dirname(host.execPath),
+      hostIsPinnedRuntime ? runtimePaths.versionDir : hostDirectory,
       "/opt/homebrew/bin",
       "/usr/local/bin",
       "/usr/bin",
