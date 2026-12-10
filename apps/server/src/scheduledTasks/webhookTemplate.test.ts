@@ -105,6 +105,22 @@ describe("renderWebhookPrompt", () => {
     assert.deepEqual(plain.missing, ["body.field"]);
   });
 
+  it("reads a form field whose name ends in [] as that field, as in query", () => {
+    const rendered = renderWebhookPrompt(
+      "{{query.tags[]}} | {{body.tags[]}}",
+      {
+        ...githubPullRequest,
+        query: "tags[]=urgent",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        bodyText: "tags[]=urgent&tags[]=billing",
+      },
+      "id",
+      true,
+    );
+    assert.deepEqual(rendered.missing, []);
+    assert.equal(rendered.prompt, "urgent | urgent");
+  });
+
   it("resolves a repeated query or form parameter to its first value everywhere", () => {
     const rendered = renderWebhookPrompt(
       "{{query.event}} | {{query}} | {{body.event}}",

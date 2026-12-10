@@ -94,6 +94,11 @@ export function isCurrencyAmountQuery(query: string): boolean {
   return /^\.?[0-9][0-9,._]*(?:[kKmMbBtT]|[eE][0-9]+)?[.,;:!?)]*$/.test(query);
 }
 
+/** `@table.tsx:266-271` and `@terminal-1:12` already name lines, so there is no file left to search for. */
+export function isLineReferenceQuery(query: string): boolean {
+  return /[^:]:\d+(?:-\d+)?[^\w./\\]*$/u.test(query);
+}
+
 export function detectComposerPullRequestTrigger(token: string, cursor: number) {
   if (/^[@\p{Sc}]/u.test(token)) return null;
   const match = /(?:^|\p{Ps})#([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*)?$/u.exec(token);
@@ -142,7 +147,7 @@ export function detectComposerTrigger(
       rangeEnd: cursor,
     };
   }
-  if (!token.startsWith("@")) {
+  if (!token.startsWith("@") || isLineReferenceQuery(token.slice(1))) {
     return null;
   }
 

@@ -25,8 +25,10 @@ import {
   listProjectOverrides,
   overrideChangesField,
   type ProjectOverrideEntry,
+  type ScopedSettingsTarget,
   scopedSettingsAreMixed,
   scopedSettingsSource,
+  type SettingField,
 } from "./scopedSettings";
 import { useClearProjectOverrides, useClearScopedSettings } from "./useScopedSettings";
 import {
@@ -291,7 +293,7 @@ export function SettingsUnavailableGroup({
 function projectOverrides(
   context: ReturnType<typeof useOptionalSettingsScope>,
   scopedKeys: ReadonlyArray<keyof ServerSettings>,
-  field: string | undefined,
+  field: SettingField | undefined,
 ): SettingOverridingProject[] {
   if (context === null || scopedKeys.length === 0) return [];
   return listProjectOverrides(context.connectedEnvironments, scopedKeys, field).flatMap((entry) => {
@@ -345,8 +347,8 @@ export function SettingsRow({
   settingKeys?: readonly (keyof ServerSettings)[];
   /** Dot paths inside a setting, such as `storageCleanup.logsAfterDays`, an administrator can lock. */
   managedPaths?: readonly string[];
-  /** The field of an object setting this row edits, shown in the value source popover. */
-  settingField?: string;
+  /** The fields of an object setting this row edits, shown in the value source popover. */
+  settingField?: SettingField;
   mixed?: boolean;
   /** Why an administrator's policy turns this row's control off, from the contract's denial helpers. */
   managed?: string | undefined;
@@ -399,22 +401,28 @@ export function SettingsRow({
         : [],
     ),
   );
-  const keySource =
-    context && isProjectScope ? scopedSettingsSource(context.targets, scopedKeys) : null;
+  // A project override that leaves this row's fields alone is inherited for this row.
   const source =
-    keySource === "project" &&
-    context !== null &&
-    !context.targets.some((target) =>
-      scopedKeys.some((key) =>
-        overrideChangesField(
-          target.settings[key],
-          environmentSettingsById.get(target.environmentId)?.[key],
-          settingField,
-        ),
-      ),
-    )
-      ? "environment"
-      : keySource;
+    context && isProjectScope
+      ? scopedSettingsSource(
+          context.targets.map((target) => ({
+            sources: Object.fromEntries(
+              scopedKeys.map((key) => [
+                key,
+                target.sources[key] === "project" &&
+                !overrideChangesField(
+                  target.settings[key],
+                  environmentSettingsById.get(target.environmentId)?.[key],
+                  settingField,
+                )
+                  ? "environment"
+                  : target.sources[key],
+              ]),
+            ) as ScopedSettingsTarget["sources"],
+          })),
+          scopedKeys,
+        )
+      : null;
   const unavailable =
     serverScoped &&
     (!canWriteSettings ||

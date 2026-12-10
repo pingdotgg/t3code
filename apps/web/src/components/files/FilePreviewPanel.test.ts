@@ -693,6 +693,80 @@ describe("document preview contents", () => {
     URL.revokeObjectURL(page.assets[0]!);
   });
 
+  it("keeps EPUB data URL images declared as image/jpg", async () => {
+    const jpeg = Buffer.from(
+      "ffd8ffe000104a46494600010100000100010000ffc0000b080001000101011100ffd9",
+      "hex",
+    ).toString("base64");
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>',
+      )
+      .file(
+        "one.xhtml",
+        `<html><body><img alt="Photo" src="data:image/jpg;base64,${jpeg}"/></body></html>`,
+      );
+    const page = await (await openEpub(archive)).page(0);
+    expect(page.assets).toHaveLength(1);
+    expect(page.html).toContain(`alt="Photo" src="${page.assets[0]}"`);
+    URL.revokeObjectURL(page.assets[0]!);
+  });
+
+  it("opens a spine image chapter whose manifest type is image/jpg", async () => {
+    const jpeg = Buffer.from(
+      "ffd8ffe000104a46494600010100000100010000ffc0000b080001000101011100ffd9",
+      "hex",
+    );
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        '<package><manifest><item id="page" href="page.jpg" media-type="image/jpg"/></manifest><spine><itemref idref="page"/></spine></package>',
+      )
+      .file("page.jpg", jpeg);
+    const page = await (await openEpub(archive)).page(0);
+    expect(page.imagePage).toBe(true);
+    expect(page.html).toBe(`<img src="${page.assets[0]}" alt="">`);
+    expect(page.fixed).toEqual({ width: 1, height: 1 });
+    URL.revokeObjectURL(page.assets[0]!);
+  });
+
+  it("renders image/jpg manifest resources without extensions and matching objects", async () => {
+    const jpeg = Buffer.from(
+      "ffd8ffe000104a46494600010100000100010000ffc0000b080001000101011100ffd9",
+      "hex",
+    );
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/><item id="cover" href="cover" media-type="image/jpg"/><item id="banner" href="banner.jpg" media-type="image/jpg"/></manifest><spine><itemref idref="a"/></spine></package>',
+      )
+      .file(
+        "one.xhtml",
+        '<html><body><img alt="Cover" src="cover"/><object data="banner.jpg" type="image/jpg">Fallback</object></body></html>',
+      )
+      .file("cover", jpeg)
+      .file("banner.jpg", jpeg);
+    const page = await (await openEpub(archive)).page(0);
+    expect(page.assets).toHaveLength(2);
+    expect(page.html).toContain(`alt="Cover" src="${page.assets[0]}"`);
+    expect(page.html).toContain(`alt="Fallback" src="${page.assets[1]}"`);
+    expect(page.html).not.toContain(">Fallback<");
+    for (const url of page.assets) URL.revokeObjectURL(url);
+  });
+
   it("keeps EPUB data URL fonts declared with legacy font types", async () => {
     const archive = new JSZip()
       .file(
