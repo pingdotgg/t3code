@@ -209,7 +209,8 @@ export function providerTurnCapabilities(
 /**
  * Whether a scheduled task's automatic send may join the target turn right now. It joins only a
  * turn that takes it as is: never one that waits on a request, compacts, would restart or
- * interrupt tools for it, would switch model, or runs while the user holds the queue.
+ * interrupt tools for it (attachments included), would switch model, or runs while the user
+ * holds the queue.
  */
 export function unattendedSteerAllowed(
   projection: Pick<
@@ -223,6 +224,7 @@ export function unattendedSteerAllowed(
   >,
   targetRunId: RunId,
   modelSelection: ModelSelection,
+  hasAttachments: boolean,
 ): boolean {
   const target = projection.runs.find((run) => run.id === targetRunId);
   if (target?.status !== "running") return false;
@@ -238,6 +240,7 @@ export function unattendedSteerAllowed(
     !projection.runs.some((run) => run.status === "queued" && run.queueHeld === true) &&
     turns?.supportsActiveSteering === true &&
     turns.activeSteeringInterruptsTools !== true &&
+    !(hasAttachments && turns.activeSteeringAcceptsAttachments === false) &&
     modelSelectionsEqual(target.modelSelection, modelSelection)
   );
 }
