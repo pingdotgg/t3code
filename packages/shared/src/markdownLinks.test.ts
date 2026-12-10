@@ -290,4 +290,18 @@ describe("absoluteFilePathMatches", () => {
       absoluteFilePathMatches("see /tmp/dir/file.ts… and more").map((match) => match.path),
     ).toEqual(["/tmp/dir/file.ts"]);
   });
+
+  it("ends a path at a dash that runs into the next word", () => {
+    for (const [text, path] of [
+      ["see /tmp/dir/file.ts—the handler", "/tmp/dir/file.ts"],
+      ["see /tmp/dir/file.ts:12–that one", "/tmp/dir/file.ts:12"],
+      ["see /tmp/dir/file.ts— and more", "/tmp/dir/file.ts"],
+      ["see /tmp/dir/file.ts—", "/tmp/dir/file.ts"],
+      // A name may hold a dash.
+      ["see /tmp/draft—final.md now", "/tmp/draft—final.md"],
+      ["see /tmp/a—b/file.ts now", "/tmp/a—b/file.ts"],
+    ]) {
+      expect(absoluteFilePathMatches(text!).map((match) => match.path)).toEqual([path]);
+    }
+  });
 });
