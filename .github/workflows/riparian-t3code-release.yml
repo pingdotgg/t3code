@@ -176,7 +176,8 @@ jobs:
 
   publish:
     name: Publish Riparian Stage Release
-    needs: [build_bundle, desktop_mac_arm64, desktop_linux_x64, desktop_linux_arm64, desktop_win_x64]
+    needs:
+      [build_bundle, desktop_mac_arm64, desktop_linux_x64, desktop_linux_arm64, desktop_win_x64]
     if: always() && needs.build_bundle.result == 'success' && (needs.desktop_mac_arm64.result == 'success' || needs.desktop_linux_x64.result == 'success')
     runs-on: ubuntu-latest
     permissions:
@@ -231,6 +232,6 @@ jobs:
               --repo "${{ github.repository }}" \
               --target "${{ needs.build_bundle.outputs.ref }}" \
               --prerelease \
-              --title "Riparian T3 Code ${TAG}" \
-              --notes "Stage release of T3 Code Desktop installers and self-contained \`t3\` CLI archives for Riparian Cloud (\`relay.riparianai.dev\`) and On-Prem (\`T3CODE_RELAY_URL=... T3CODE_SELF_HOSTED_RELAY=1 t3 connect\`)."
+              --title "RiparianAi Code (RA Code) ${TAG}" \
+              --notes "Stage release of RA Code (RiparianAi Code) Desktop installers and self-contained \`t3\` CLI archives for RiparianAi Cloud (\`relay.riparianai.dev\`) and On-Prem (\`T3CODE_RELAY_URL=... T3CODE_SELF_HOSTED_RELAY=1 t3 connect\`)."
           fi

@@ -1,4 +1,5 @@
 import { resolveLocaleSelection } from "@t3tools/client-runtime/locales";
+import { rebrandTranslationCatalog } from "@t3tools/shared/riparianBrand";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import { getNativeLocales, GTProvider, initializeGT, useLocale } from "gt-react-native";
@@ -28,7 +29,7 @@ const CATALOGS: Readonly<Record<string, () => unknown>> = {
 initializeGT({
   defaultLocale: DEFAULT_LOCALE,
   locales: [...SUPPORTED_LOCALES],
-  loadTranslations: async (locale: string) => CATALOGS[locale]?.() ?? {},
+  loadTranslations: async (locale: string) => rebrandTranslationCatalog(CATALOGS[locale]?.() ?? {}),
 });
 
 export function useLanguagePreference(): string {

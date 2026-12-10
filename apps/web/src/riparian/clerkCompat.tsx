@@ -218,9 +218,10 @@ export function RiparianAuthProvider({ children }: { readonly children: ReactNod
     loadFailed: boolean;
     user: RiparianUser | null;
   }>({ isLoaded: false, loadFailed: false, user: null });
-  const relayTokenCacheRef = useRef<{ readonly token: string; readonly expiresAtMs: number } | null>(
-    null,
-  );
+  const relayTokenCacheRef = useRef<{
+    readonly token: string;
+    readonly expiresAtMs: number;
+  } | null>(null);
   const relayTokenInFlightRef = useRef<Promise<string | null> | null>(null);
 
   const emitResources = useCallback(
@@ -318,7 +319,8 @@ export function RiparianAuthProvider({ children }: { readonly children: ReactNod
           return null;
         }
         const data = (await response.json()) as Record<string, unknown>;
-        const token = typeof data.token === "string" && data.token.trim() ? data.token.trim() : null;
+        const token =
+          typeof data.token === "string" && data.token.trim() ? data.token.trim() : null;
         if (!token) return null;
         const expiresAtMs = parseExpiryMs(data.expires_at ?? data.expiresAt, token);
         relayTokenCacheRef.current = { token, expiresAtMs };
@@ -359,9 +361,7 @@ export function RiparianAuthProvider({ children }: { readonly children: ReactNod
   const openUserProfile = useCallback((options?: OpenUserProfileOptions) => {
     setProfileModal({
       open: true,
-      ...(options?.__experimental_startPath
-        ? { startPath: options.__experimental_startPath }
-        : {}),
+      ...(options?.__experimental_startPath ? { startPath: options.__experimental_startPath } : {}),
       ...(options?.customPages ? { customPages: options.customPages } : {}),
     });
   }, []);
@@ -446,17 +446,7 @@ export function RiparianAuthProvider({ children }: { readonly children: ReactNod
       openUserProfile,
       clerk,
     }),
-    [
-      clerk,
-      getToken,
-      initialized,
-      isLoaded,
-      openSignIn,
-      openUserProfile,
-      signOut,
-      status,
-      user,
-    ],
+    [clerk, getToken, initialized, isLoaded, openSignIn, openUserProfile, signOut, status, user],
   );
 
   return (
@@ -571,8 +561,8 @@ function RiparianSignInModal({
           </h2>
           <p className="mt-1 text-sm text-muted-foreground">
             {initialized
-              ? "Sign in with your Riparian account to connect your environments."
-              : "Set up the initial administrator account for this Riparian instance."}
+              ? "Sign in with your RiparianAi account to connect your RA Code environments."
+              : "Set up the initial administrator account for this RiparianAi Code instance."}
           </p>
         </div>
 
@@ -852,7 +842,9 @@ function RiparianProfileModal({
   );
 }
 
-function extractDeclarativeProfilePages(children: ReactNode): ReadonlyArray<DeclarativeProfilePage> {
+function extractDeclarativeProfilePages(
+  children: ReactNode,
+): ReadonlyArray<DeclarativeProfilePage> {
   const pages: DeclarativeProfilePage[] = [];
   Children.forEach(children, (child) => {
     if (!isValidElement(child)) return;
