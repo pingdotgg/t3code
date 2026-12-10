@@ -1173,13 +1173,14 @@ export function absoluteFilePathMatches(text: string): Array<{ index: number; pa
     // A file name may hold a dash (`a.md—b.md`), so only a candidate that is not a file
     // ends where prose runs a dash into the next word (`/src/a.ts—the handler`), at the
     // last dash that leaves a file (`/tmp/draft—final.md—the latest`). Only the last few
-    // dashes are tried so a long run of dashes stays linear.
+    // dashes and the first one are tried so a long run of dashes stays linear.
     const nameStart = source.lastIndexOf("/") + 1;
     let path = bareFilePath(source);
     if (path === null) {
-      const dashes = [...source.slice(nameStart).matchAll(/[\u2013\u2014]/gu)].slice(-8);
-      for (let i = dashes.length - 1; path === null && i >= 0; i -= 1) {
-        path = bareFilePath(source.slice(0, nameStart + dashes[i]!.index));
+      const dashes = [...source.slice(nameStart).matchAll(/[\u2013\u2014]/gu)];
+      const tries = dashes.length > 8 ? [dashes[0]!, ...dashes.slice(-8)] : dashes;
+      for (let i = tries.length - 1; path === null && i >= 0; i -= 1) {
+        path = bareFilePath(source.slice(0, nameStart + tries[i]!.index));
       }
     }
     if (path) paths.push({ index: match.index + match[1]!.length, path });
