@@ -12332,6 +12332,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     payload: Omit<EffectAcpSchema.PromptRequest, "sessionId">,
                   ) {
                     yield* awaitPermissionReplies;
+                    // Stop can land during the wait; the steer then never reaches the agent.
+                    if (context.interrupted || context.finalized) {
+                      return yield* new EffectAcpErrors.AcpRequestError({
+                        code: -32800,
+                        errorMessage: "The turn stopped before the steer was sent",
+                        method: "session/prompt",
+                      });
+                    }
                     if (trackedSteer === undefined) {
                       return yield* runtime.prompt(payload, {
                         dispatched,
