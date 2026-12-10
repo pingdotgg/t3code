@@ -14138,5 +14138,25 @@
       "v": "v"
     },
     " % sollten jetzt verbraucht sein"
-  ]
+  ],
+  "ace870cb4b7a0e82": "Keine",
+  "522c822cc68c109d": "Keine Felder passen dazu.",
+  "1576ca9943828f5c": "Ja",
+  "8d237c21512045de": "Nein",
+  "fc5d65d34f6852e1": "Wert ausblenden",
+  "8bbf3a28bb574fcb": "Wert anzeigen",
+  "5c505b7d68a53725": [["field"], " loslösen"],
+  "3908c0698b8fb492": [["field"], " anheften"],
+  "0b6a46698142d8eb": "Issue-Eigenschaften durchsuchen",
+  "db7755640229e47d": "Felder nach Name oder ID durchsuchen",
+  "6066e550af466e1a": [["shown"], " von ", ["total"]],
+  "929418d385ae69e4": "Leere Felder ausblenden",
+  "63b4320578fb4006": "Leere Felder anzeigen",
+  "994feacc7a5582e9": "Eigenschaften",
+  "3ac11174aac9355c": "Angeheftete Eigenschaften",
+  "98bd746e02036a41": "Keine",
+  "b3b87fb870e58948": "Loslösen",
+  "107ff5d9c23c6c12": "Anheften",
+  "491c0c817ff59d80": "Eigenschaften",
+  "e6030e506edf8f27": "Keine Felder passen dazu."
 }

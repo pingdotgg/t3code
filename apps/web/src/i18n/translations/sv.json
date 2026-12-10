@@ -23062,5 +23062,21 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % använt över ", ["accounts"], " konton"],
   "39b83a62239554fc": "Återställ riktning för användningsgränsstaplar till standard",
   "1d28859f957f9a4b": "Använt",
-  "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"]
+  "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"],
+  "d44807aa018015f6": "Dölj tomma fält",
+  "5d9d578e05d2b87d": "Visa tomma fält",
+  "522c822cc68c109d": "Inga fält matchar.",
+  "ace870cb4b7a0e82": "Inget",
+  "e038a4649ba43844": "Visa värde",
+  "4ecc084e027a5dcf": "Flikar för ärende",
+  "5bcb0845647ace96": "Sammanfattning",
+  "994feacc7a5582e9": "Egenskaper",
+  "5c505b7d68a53725": ["Lossa ", ["field"]],
+  "f784365da907c45f": "Ärendets egenskaper",
+  "0b6a46698142d8eb": "Sök i ärendets egenskaper",
+  "db7755640229e47d": "Sök fält efter namn eller ID",
+  "6066e550af466e1a": [["shown"], " av ", ["total"]],
+  "3908c0698b8fb492": ["Fäst ", ["field"]],
+  "1576ca9943828f5c": "Ja",
+  "8d237c21512045de": "Nej"
 }

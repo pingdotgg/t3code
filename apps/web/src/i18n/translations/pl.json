@@ -24856,5 +24856,21 @@
   "ca834f7ebabb9f37": [["label"], ": wykorzystano ", ["used"], "% na ", ["accounts"], " kontach"],
   "39b83a62239554fc": "Zresetuj kierunek pasków limitów użycia do domyślnego",
   "1d28859f957f9a4b": "Wykorzystano",
-  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"]
+  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"],
+  "4ecc084e027a5dcf": "Karty zgłoszenia",
+  "5bcb0845647ace96": "Podsumowanie",
+  "994feacc7a5582e9": "Właściwości",
+  "5c505b7d68a53725": ["Odepnij ", ["field"]],
+  "f784365da907c45f": "Właściwości zgłoszenia",
+  "0b6a46698142d8eb": "Szukaj właściwości zgłoszenia",
+  "db7755640229e47d": "Szukaj pól według nazwy lub identyfikatora",
+  "6066e550af466e1a": [["shown"], " z ", ["total"]],
+  "3908c0698b8fb492": ["Przypnij ", ["field"]],
+  "d44807aa018015f6": "Ukryj puste pola",
+  "5d9d578e05d2b87d": "Pokaż puste pola",
+  "522c822cc68c109d": "Brak pasujących pól.",
+  "1576ca9943828f5c": "Tak",
+  "8d237c21512045de": "Nie",
+  "ace870cb4b7a0e82": "Brak",
+  "e038a4649ba43844": "Pokaż wartość"
 }

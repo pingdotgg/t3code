@@ -1,3 +1,11 @@
+import {
+  ISSUE_PROPERTY_PIN_LIMIT,
+  isEmptyIssuePropertyValue,
+  issuePropertyPinKey,
+  pinnedIssueProperties,
+  toggleIssuePropertyPin,
+  visibleIssueProperties,
+} from "@t3tools/client-runtime/issue-properties";
 import { useAtomValue } from "@effect/atom-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
@@ -8,6 +16,7 @@ import type {
   IssueDetail,
   IssueEvent,
   IssueEventReference,
+  IssueProperty,
   IssueReaction,
   IssueState,
 } from "@t3tools/contracts";
@@ -15,7 +24,15 @@ import { AsyncResult } from "effect/reactivity";
 import { msg, plural, part } from "gt-i18n";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { createListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
+import {
+  createListDataSource,
+  List,
+  type ListItem,
+  type ListRenderers,
+  Text,
+  TextInput,
+  View,
+} from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import {
@@ -32,6 +49,12 @@ import {
   formatQueryError,
   issues,
 } from "../../state/forge.ts";
+import {
+  preferencesAtom,
+  preferencesLoadedAtom,
+  readPreferences,
+  savePreferences,
+} from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
@@ -40,6 +63,7 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { RemoteImage } from "../../ui/RemoteImage.tsx";
+import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { copyText, shareUrl } from "../../ui/uikit.ts";
@@ -56,9 +80,12 @@ import {
   useIssueAccess,
   useIssueConnected,
 } from "./issueAccess.ts";
+import { IssuePropertyRow } from "./IssuePropertyRow.tsx";
 import { issueStatus, issueTimeline } from "./issuePresentation.ts";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
+
+type IssuePane = "summary" | "properties";
 
 type IssueAccess = NonNullable<ReturnType<typeof useIssueAccess>>;
 
@@ -68,9 +95,18 @@ type Rows = {
     readonly access: IssueAccess | null;
     readonly busy: boolean;
     readonly nowMs: number;
+    readonly pane?: IssuePane;
   };
   error: { readonly message: string };
   loading: Record<string, never>;
+  property: { readonly property: IssueProperty; readonly pins: ReadonlyArray<string> };
+  propertySearch: {
+    readonly search: string;
+    readonly showEmpty: boolean;
+    readonly emptyAvailable: boolean;
+    readonly visible: number;
+    readonly total: number;
+  };
   description: { readonly detail: IssueDetail; readonly canReact: boolean };
   linkedPullRequests: { readonly detail: IssueDetail };
   linkedThreads: { readonly detail: IssueDetail };
@@ -87,6 +123,10 @@ const IssueContext = createContext<{
   readonly params: IssueParams;
   readonly moveTo: (state: string) => void;
   readonly loadOlder: () => void;
+  readonly selectPane?: (pane: IssuePane) => void;
+  readonly selectPropertySearch?: (search: string) => void;
+  readonly toggleEmptyProperties?: () => void;
+  readonly togglePin?: (id: string) => void;
 } | null>(null);
 
 function useIssueContext() {
@@ -188,8 +228,8 @@ function Identity(props: Rows["identity"]) {
   const m = useMessages();
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const { params } = useIssueContext();
-  const { detail, access } = props;
+  const { params, selectPane } = useIssueContext();
+  const { detail, access, pane } = props;
   const { nowMs } = props;
   return (
     <View layout={{ gap: 12, paddingBottom: 20 }}>
@@ -221,51 +261,69 @@ function Identity(props: Rows["identity"]) {
             : m(msg`Opened ${{ time: relativeTime(detail.createdAt, nowMs) }} ago`)}
         </Text>
       </View>
-      {detail.labels.length > 0 || access?.labels === true ? (
-        <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-          <LabelPills labels={detail.labels} />
-          {access?.labels === true ? (
-            <SmallChip
-              label={
-                detail.labels.length
-                  ? m(msg({ context: "verb, edits labels" })`Edit`)
-                  : m(msg("Add labels"))
-              }
-              icon="tag"
-              onPress={() => navigation.push("IssueLabels", params)}
-            />
+      {pane === undefined || selectPane === undefined ? null : (
+        <SegmentedControl
+          compact
+          selected={pane}
+          onSelect={selectPane}
+          options={[
+            { value: "summary", label: m(msg("Summary")) },
+            { value: "properties", label: m(msg("Properties")) },
+          ]}
+        />
+      )}
+      {pane === "properties" ? null : (
+        <>
+          {detail.labels.length > 0 || access?.labels === true ? (
+            <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+              <LabelPills labels={detail.labels} />
+              {access?.labels === true ? (
+                <SmallChip
+                  label={
+                    detail.labels.length
+                      ? m(msg({ context: "verb, edits labels" })`Edit`)
+                      : m(msg("Add labels"))
+                  }
+                  icon="tag"
+                  onPress={() => navigation.push("IssueLabels", params)}
+                />
+              ) : null}
+            </View>
           ) : null}
-        </View>
-      ) : null}
-      <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-        <Text fontSize={12} color={theme.secondary}>
-          {m(msg("Assignees"))}
-        </Text>
-        {detail.assignees.length === 0 ? (
-          <Text fontSize={12} color={theme.secondary}>
-            {m(msg({ context: "no assignees" })`none`)}
-          </Text>
-        ) : null}
-        {detail.assignees.map((actor) => (
-          <View key={actor.login} layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-            <Avatar actor={actor} size={18} />
-            <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
-              {actor.login}
+          <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+            <Text fontSize={12} color={theme.secondary}>
+              {m(msg("Assignees"))}
             </Text>
+            {detail.assignees.length === 0 ? (
+              <Text fontSize={12} color={theme.secondary}>
+                {m(msg({ context: "no assignees" })`none`)}
+              </Text>
+            ) : null}
+            {detail.assignees.map((actor) => (
+              <View
+                key={actor.login}
+                layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}
+              >
+                <Avatar actor={actor} size={18} />
+                <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
+                  {actor.login}
+                </Text>
+              </View>
+            ))}
+            {access?.assignees === true ? (
+              <SmallChip
+                label={
+                  detail.assignees.length
+                    ? m(msg({ context: "verb, edits assignees" })`Edit`)
+                    : m(msg({ context: "verb, assigns people to an issue" })`Assign`)
+                }
+                icon="person.badge.plus"
+                onPress={() => navigation.push("IssueAssignees", params)}
+              />
+            ) : null}
           </View>
-        ))}
-        {access?.assignees === true ? (
-          <SmallChip
-            label={
-              detail.assignees.length
-                ? m(msg({ context: "verb, edits assignees" })`Edit`)
-                : m(msg({ context: "verb, assigns people to an issue" })`Assign`)
-            }
-            icon="person.badge.plus"
-            onPress={() => navigation.push("IssueAssignees", params)}
-          />
-        ) : null}
-      </View>
+        </>
+      )}
     </View>
   );
 }
@@ -668,6 +726,70 @@ function EventRow(props: Rows["event"]) {
   );
 }
 
+function PropertySearch(props: Rows["propertySearch"]) {
+  const m = useMessages();
+  const theme = useTheme();
+  const { selectPropertySearch, toggleEmptyProperties } = useIssueContext();
+  return (
+    <View layout={{ gap: 6, paddingBottom: 8 }}>
+      <View
+        layout={{ paddingLeft: 12, paddingRight: 12 }}
+        style={{ background: theme.groupedCard, cornerRadius: 12 }}
+      >
+        <TextInput
+          defaultValue={props.search}
+          placeholder={m(msg("Search fields by name or ID"))}
+          onTextChanged={(change) => selectPropertySearch?.(change.text)}
+          layout={{ height: 42 }}
+        />
+      </View>
+      <View
+        layout={{
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          minHeight: 32,
+        }}
+      >
+        <Text fontSize={12} color={theme.secondary}>
+          {m(msg`${{ shown: props.visible }} of ${{ total: props.total }}`)}
+        </Text>
+        {props.emptyAvailable && props.search.trim() === "" ? (
+          <Pressable onPress={() => toggleEmptyProperties?.()} layout={{ padding: 8 }}>
+            <Text fontSize={13} color={theme.primary}>
+              {m(props.showEmpty ? msg("Hide empty fields") : msg("Show empty fields"))}
+            </Text>
+          </Pressable>
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
+function PropertyRow({ property, pins }: Rows["property"]) {
+  const { togglePin } = useIssueContext();
+  const pinned = pins.includes(property.id);
+  return (
+    <IssuePropertyRow
+      property={property}
+      pinned={pinned}
+      disabled={togglePin === undefined || (!pinned && pins.length >= ISSUE_PROPERTY_PIN_LIMIT)}
+      onToggle={(id) => togglePin?.(id)}
+    />
+  );
+}
+
+function propertyRows(
+  properties: ReadonlyArray<IssueProperty>,
+  pins: ReadonlyArray<string>,
+): ListItem<Rows>[] {
+  return properties.map((property) => ({
+    type: "property",
+    key: property.id,
+    data: { property, pins },
+  }));
+}
+
 const renderers: ListRenderers<Rows> = {
   identity: ({ item }) => (
     <Identity
@@ -675,10 +797,13 @@ const renderers: ListRenderers<Rows> = {
       access={item.data.access}
       busy={item.data.busy}
       nowMs={item.data.nowMs}
+      pane={item.data.pane}
     />
   ),
   error: ({ item }) => <ErrorRow message={item.data.message} />,
   loading: () => <IssueSkeleton />,
+  property: ({ item }) => <PropertyRow {...item.data} />,
+  propertySearch: ({ item }) => <PropertySearch {...item.data} />,
   description: ({ item }) => (
     <Description detail={item.data.detail} canReact={item.data.canReact} />
   ),
@@ -761,6 +886,20 @@ function IssueRoute(props: { readonly params: IssueParams }) {
   const [mutationError, setMutationError] = useState<string | null>(null);
   const [olderCommentsError, setOlderCommentsError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [pane, setPane] = useState<IssuePane>("summary");
+  const [propertySearch, setPropertySearch] = useState("");
+  const [showEmptyProperties, setShowEmptyProperties] = useState(false);
+  const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
+  const pinKey = detail === null ? null : issuePropertyPinKey(detail);
+  const pins = useAtomValue(preferencesAtom, (preferences) =>
+    pinKey === null ? undefined : preferences.issuePropertyPins[pinKey],
+  );
+  const togglePin = (id: string) => {
+    if (pinKey === null || !preferencesLoaded) return;
+    void savePreferences({
+      issuePropertyPins: toggleIssuePropertyPin(readPreferences().issuePropertyPins, pinKey, id),
+    });
+  };
 
   const moveTo = (state: string) => {
     if (busy !== null) return;
@@ -818,16 +957,57 @@ function IssueRoute(props: { readonly params: IssueParams }) {
       ]);
       return;
     }
+    const properties = detail.properties ?? [];
+    const identity = {
+      type: "identity" as const,
+      key: "identity",
+      data: {
+        detail,
+        access,
+        busy: busy === "state",
+        nowMs,
+        ...(properties.length ? { pane } : {}),
+      },
+    };
+    const errorRows =
+      shownError === null
+        ? []
+        : [{ type: "error" as const, key: "error", data: { message: shownError } }];
+    if (pane === "properties" && properties.length > 0) {
+      const visible = visibleIssueProperties(properties, propertySearch, showEmptyProperties);
+      rows.replaceData([
+        identity,
+        ...errorRows,
+        {
+          type: "propertySearch",
+          key: "property-search",
+          data: {
+            search: propertySearch,
+            showEmpty: showEmptyProperties,
+            emptyAvailable: properties.some((property) =>
+              isEmptyIssuePropertyValue(property.value),
+            ),
+            visible: visible.length,
+            total: properties.length,
+          },
+        },
+        ...(visible.length === 0
+          ? [
+              {
+                type: "heading" as const,
+                key: "no-properties",
+                data: { title: m(msg("No fields match.")) },
+              },
+            ]
+          : propertyRows(visible, pins ?? [])),
+      ]);
+      return;
+    }
     const timeline = issueTimeline({ comments, events: detail.events }, m);
     rows.replaceData([
-      {
-        type: "identity",
-        key: "identity",
-        data: { detail, access, busy: busy === "state", nowMs },
-      },
-      ...(shownError === null
-        ? []
-        : [{ type: "error" as const, key: "error", data: { message: shownError } }]),
+      identity,
+      ...propertyRows(pinnedIssueProperties(properties, pins ?? []), pins ?? []),
+      ...errorRows,
       { type: "description", key: "description", data: { detail, canReact } },
       ...(detail.linkedPullRequests.length > 0
         ? [{ type: "linkedPullRequests" as const, key: "linked-prs", data: { detail } }]
@@ -882,6 +1062,10 @@ function IssueRoute(props: { readonly params: IssueParams }) {
     loadingOlder,
     m,
     nextCursor,
+    pane,
+    pins,
+    propertySearch,
+    showEmptyProperties,
     rows,
     shownError,
   ]);
@@ -992,6 +1176,7 @@ function IssueRoute(props: { readonly params: IssueParams }) {
   };
 
   const showComposer = detail?.capabilities.comment === true;
+  const isProperties = pane === "properties" && Boolean(detail?.properties?.length);
   const list = (
     <List
       dataSource={rows}
@@ -1002,14 +1187,24 @@ function IssueRoute(props: { readonly params: IssueParams }) {
         right: insets.right + 16,
         top: 8,
         // KeyboardInset covers the comment composer up to its top edge; leave apps/mobile's 16 pt gap.
-        bottom: showComposer ? 16 : 24,
+        bottom: showComposer && !isProperties ? 16 : 24,
       }}
       refreshControl={{ refreshing, onRefresh: refresh }}
       layout={{ flex: 1 }}
     />
   );
   return (
-    <IssueContext.Provider value={{ params, moveTo, loadOlder }}>
+    <IssueContext.Provider
+      value={{
+        params,
+        moveTo,
+        loadOlder,
+        selectPane: setPane,
+        selectPropertySearch: setPropertySearch,
+        toggleEmptyProperties: () => setShowEmptyProperties((shown) => !shown),
+        togglePin: preferencesLoaded ? togglePin : undefined,
+      }}
+    >
       {canUseInspector ? <SplitInspector config={inspectorConfig} /> : null}
       <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
         <NavigationBar
@@ -1033,19 +1228,24 @@ function IssueRoute(props: { readonly params: IssueParams }) {
             : {})}
           menu={{ title: m(msg("Issue actions")), items: menuItems }}
         />
-        {showComposer ? (
+        {showComposer || isProperties ? (
           // Native keyboard avoidance: the composer (last child) rides the keyboard.
           <KeyboardInset layout={{ flex: 1 }}>
             {list}
-            <CommentComposer
-              placeholder={
-                access?.comment === true
-                  ? m(msg("Leave a comment"))
-                  : (access?.blocked ?? m(msg("You cannot comment here.")))
-              }
-              bottomInset={insets.bottom}
-              onSend={sendComment}
-            />
+            {showComposer ? (
+              <CommentComposer
+                hidden={isProperties}
+                placeholder={
+                  access?.comment === true
+                    ? m(msg("Leave a comment"))
+                    : (access?.blocked ?? m(msg("You cannot comment here.")))
+                }
+                bottomInset={insets.bottom}
+                onSend={sendComment}
+              />
+            ) : (
+              <View layout={{ height: 0 }} />
+            )}
           </KeyboardInset>
         ) : (
           list

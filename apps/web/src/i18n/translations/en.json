@@ -22921,5 +22921,21 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% used across ", ["accounts"], " accounts"],
   "39b83a62239554fc": "Reset usage limit bar direction to default",
   "1d28859f957f9a4b": "Used",
-  "4817dcff4ca87b3a": [["elapsed"], "% used by now"]
+  "4817dcff4ca87b3a": [["elapsed"], "% used by now"],
+  "d44807aa018015f6": "Hide empty fields",
+  "5d9d578e05d2b87d": "Show empty fields",
+  "522c822cc68c109d": "No fields match.",
+  "ace870cb4b7a0e82": "None",
+  "e038a4649ba43844": "View value",
+  "4ecc084e027a5dcf": "Issue tabs",
+  "5bcb0845647ace96": "Summary",
+  "994feacc7a5582e9": "Properties",
+  "5c505b7d68a53725": ["Unpin ", ["field"]],
+  "f784365da907c45f": "Issue properties",
+  "0b6a46698142d8eb": "Search issue properties",
+  "db7755640229e47d": "Search fields by name or ID",
+  "6066e550af466e1a": [["shown"], " of ", ["total"]],
+  "3908c0698b8fb492": ["Pin ", ["field"]],
+  "1576ca9943828f5c": "Yes",
+  "8d237c21512045de": "No"
 }

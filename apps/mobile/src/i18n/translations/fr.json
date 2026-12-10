@@ -14145,5 +14145,25 @@
       "v": "v"
     },
     " % utilisé à ce stade"
-  ]
+  ],
+  "ace870cb4b7a0e82": "Aucun",
+  "522c822cc68c109d": "Aucun champ ne correspond.",
+  "1576ca9943828f5c": "Oui",
+  "8d237c21512045de": "Non",
+  "fc5d65d34f6852e1": "Masquer la valeur",
+  "8bbf3a28bb574fcb": "Afficher la valeur",
+  "5c505b7d68a53725": ["Désépingler ", ["field"]],
+  "3908c0698b8fb492": ["Épingler ", ["field"]],
+  "0b6a46698142d8eb": "Rechercher dans les propriétés du ticket",
+  "db7755640229e47d": "Rechercher des champs par nom ou ID",
+  "6066e550af466e1a": [["shown"], " sur ", ["total"]],
+  "929418d385ae69e4": "Masquer les champs vides",
+  "63b4320578fb4006": "Afficher les champs vides",
+  "994feacc7a5582e9": "Propriétés",
+  "3ac11174aac9355c": "Propriétés épinglées",
+  "98bd746e02036a41": "Aucun",
+  "b3b87fb870e58948": "Désépingler",
+  "107ff5d9c23c6c12": "Épingler",
+  "491c0c817ff59d80": "Propriétés",
+  "e6030e506edf8f27": "Aucun champ ne correspond."
 }

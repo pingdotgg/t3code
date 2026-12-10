@@ -213,6 +213,39 @@ export function adfToMarkdown(document: unknown): string {
   return isNode(document) ? blocks(children(document)) : "";
 }
 
+const INLINE_TEXT_NODES = new Set([
+  "text",
+  "hardBreak",
+  "mention",
+  "emoji",
+  "inlineCard",
+  "status",
+  "date",
+  "mediaInline",
+  "placeholder",
+]);
+
+/** The words of a rich-text field without markup, each block on a line, for showing as text. */
+export function adfToText(document: unknown): string {
+  const text = (node: AdfNode): string => {
+    const nodes = children(node);
+    if (node.type === "expand" || node.type === "nestedExpand") {
+      return [attr(node, "title"), ...nodes.map(text)].filter(Boolean).join("\n");
+    }
+    if (nodes.length === 0) {
+      if (node.type === "hardBreak") return "\n";
+      if (node.type === "date" || node.type === "emoji") return inline(node);
+      return node.text ?? attr(node, "text") ?? attr(node, "url") ?? "";
+    }
+    // A node holds either inline content, which runs together, or blocks, a line each.
+    const parts = nodes.map(text);
+    return nodes.every((child) => INLINE_TEXT_NODES.has(child.type))
+      ? parts.join("")
+      : parts.filter((part) => part.length > 0).join("\n");
+  };
+  return isNode(document) ? text(document).trim() : "";
+}
+
 /** What `markdownToAdf` cannot write back, so rewriting the text would drop it from Jira. */
 const UNWRITABLE = new Set([
   "media",

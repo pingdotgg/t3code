@@ -90,6 +90,7 @@ describe("decodePreferences", () => {
           assignee: null,
         },
       ],
+      issuePropertyPins: { issue: ["priority", "estimate"] },
       workingShelfEnabled: false,
       boringSidebarEnabled: true,
       useLastProjectForNewThreads: false,

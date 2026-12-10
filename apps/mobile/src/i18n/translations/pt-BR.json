@@ -14084,5 +14084,25 @@
       "v": "v"
     },
     "% usado até agora"
-  ]
+  ],
+  "ace870cb4b7a0e82": "Nenhum",
+  "522c822cc68c109d": "Nenhum campo corresponde.",
+  "1576ca9943828f5c": "Sim",
+  "8d237c21512045de": "Não",
+  "fc5d65d34f6852e1": "Ocultar valor",
+  "8bbf3a28bb574fcb": "Ver valor",
+  "5c505b7d68a53725": ["Desafixar ", ["field"]],
+  "3908c0698b8fb492": ["Fixar ", ["field"]],
+  "0b6a46698142d8eb": "Pesquisar propriedades da issue",
+  "db7755640229e47d": "Pesquisar campos por nome ou ID",
+  "6066e550af466e1a": [["shown"], " de ", ["total"]],
+  "929418d385ae69e4": "Ocultar campos vazios",
+  "63b4320578fb4006": "Mostrar campos vazios",
+  "994feacc7a5582e9": "Propriedades",
+  "3ac11174aac9355c": "Propriedades fixadas",
+  "98bd746e02036a41": "Nenhum",
+  "b3b87fb870e58948": "Desafixar",
+  "107ff5d9c23c6c12": "Fixar",
+  "491c0c817ff59d80": "Propriedades",
+  "e6030e506edf8f27": "Nenhum campo corresponde."
 }

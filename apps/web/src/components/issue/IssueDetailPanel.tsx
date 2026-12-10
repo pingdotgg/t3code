@@ -1,3 +1,5 @@
+import { IssuePinnedProperties, IssuePropertiesTab } from "./IssuePropertiesTab";
+import { Tabs } from "@base-ui/react/tabs";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { issueEventSentence, issueWriteAccess } from "@t3tools/client-runtime/issue-presentation";
 import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
@@ -57,6 +59,7 @@ import { Badge } from "../ui/badge";
 import { Button, InlineButton } from "../ui/button";
 import { Input } from "../ui/input";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { SegmentedTab, SegmentedTabList } from "../ui/segmented-tabs";
 import { cn } from "~/lib/utils";
 import { LRUCache } from "~/lib/lruCache";
 import { PullRequestMetaRow, PullRequestSection } from "../pullRequest/PullRequestSummaryTab";
@@ -474,6 +477,7 @@ export function IssueDetailPanel({
   const [titleDraft, setTitleDraft] = useState("");
   const [saving, setSaving] = useState(false);
   const [changingState, setChangingState] = useState(false);
+  const [selectedTab, setSelectedTab] = useState<"summary" | "properties">("summary");
   const listPanelRef = useContext(PullRequestMarkdownPanelContext);
   const panelRef = threadRef ?? listPanelRef;
   const scrollKey =
@@ -531,6 +535,10 @@ export function IssueDetailPanel({
   const otherStates = access.states;
   const tracker = issueTrackerPresentation(detail.tracker);
   const currentState = issueStatePresentation(detail.state);
+
+  const properties = detail.properties;
+  // A server from before properties sends none, and the panel shows only the summary.
+  const tab = properties === undefined ? "summary" : selectedTab;
 
   const host = reference.host === undefined ? {} : { host: reference.host };
   const openEventSource = (source: IssueEventReference) => {
@@ -665,26 +673,15 @@ export function IssueDetailPanel({
     );
 
   return (
-    <div className="relative flex h-full min-h-0 flex-col">
-      <div
-        ref={scrollRef}
-        onScroll={(event) => {
-          if (scrollKey !== null && !restoringScroll.current) {
-            issueScrollPositions.set(
-              scrollKey,
-              event.currentTarget.scrollTop,
-              8 + scrollKey.length * 2,
-            );
-          }
-        }}
-        className={cn(
-          "min-h-0 flex-1 overflow-y-auto",
-          // Room for the floating composer, so the last comment can scroll clear of it.
-          detail.capabilities.comment && "pb-32",
-        )}
-        data-pull-request-summary-scroll
-      >
-        <div className="px-4 pb-1">
+    <Tabs.Root
+      className="relative flex h-full min-h-0 flex-col"
+      value={tab}
+      onValueChange={(value) => {
+        if (value === "summary" || value === "properties") setSelectedTab(value);
+      }}
+    >
+      <div className="flex max-h-1/2 shrink-0 flex-col border-b border-border/60">
+        <div className="min-h-0 overflow-y-auto px-4 pb-4">
           <PullRequestDetailTitleRow className="h-7 gap-1 text-sm sm:text-xs">
             <span className="min-w-0 truncate font-medium text-muted-foreground">
               {detail.scope}
@@ -813,7 +810,48 @@ export function IssueDetailPanel({
               </span>
             )}
           </PullRequestMetaLine>
-
+        </div>
+        {properties !== undefined ? (
+          <div className="flex min-w-0 items-center border-t border-border/60 px-4 py-2">
+            <SegmentedTabList aria-label={gt`Issue tabs`}>
+              <SegmentedTab value="summary">{gt({ context: "issue tab" })`Summary`}</SegmentedTab>
+              <SegmentedTab value="properties">
+                {gt({ context: "issue tab" })`Properties`}
+              </SegmentedTab>
+            </SegmentedTabList>
+          </div>
+        ) : null}
+      </div>
+      {properties !== undefined ? (
+        <Tabs.Panel value="properties" keepMounted className="min-h-0 flex-1">
+          {tab === "properties" ? (
+            <IssuePropertiesTab issue={detail} properties={properties} />
+          ) : null}
+        </Tabs.Panel>
+      ) : null}
+      <Tabs.Panel
+        value="summary"
+        keepMounted
+        {...(properties === undefined ? { role: undefined, tabIndex: undefined } : {})}
+        ref={scrollRef}
+        onScroll={(event) => {
+          if (scrollKey !== null && !restoringScroll.current) {
+            issueScrollPositions.set(
+              scrollKey,
+              event.currentTarget.scrollTop,
+              8 + scrollKey.length * 2,
+            );
+          }
+        }}
+        className={cn(
+          "min-h-0 flex-1 overflow-y-auto",
+          tab !== "summary" && "hidden",
+          // Room for the floating composer, so the last comment can scroll clear of it.
+          detail.capabilities.comment && "pb-32",
+        )}
+        data-pull-request-summary-scroll
+      >
+        <div className="px-4 pb-1">
           <WorkflowRunsAbout
             environmentId={environmentId}
             item={{
@@ -879,6 +917,11 @@ export function IssueDetailPanel({
           </div>
         </div>
 
+        {properties === undefined ? null : (
+          <div className="px-4">
+            <IssuePinnedProperties issue={detail} properties={properties} />
+          </div>
+        )}
         <PullRequestSection
           key={`description:${detail.url}`}
           openKey={`${scrollKey}:description`}
@@ -1057,17 +1100,19 @@ export function IssueDetailPanel({
             )}
           </div>
         </PullRequestSection>
-      </div>
+      </Tabs.Panel>
 
-      {detail.capabilities.comment ? (
-        <IssueCommentComposer
-          environmentId={environmentId}
-          reference={reference}
-          issueUrl={detail.url}
-          blocked={canComment ? null : (blocked ?? gt`You cannot comment here.`)}
-          audiences={detail.commentAudiences === true}
-        />
-      ) : null}
-    </div>
+      <div className={tab === "summary" ? "contents" : "hidden"}>
+        {detail.capabilities.comment ? (
+          <IssueCommentComposer
+            environmentId={environmentId}
+            reference={reference}
+            issueUrl={detail.url}
+            blocked={canComment ? null : (blocked ?? gt`You cannot comment here.`)}
+            audiences={detail.commentAudiences === true}
+          />
+        ) : null}
+      </div>
+    </Tabs.Root>
   );
 }
