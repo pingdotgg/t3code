@@ -597,11 +597,11 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         let changed = [previous?.row, row].compactMap { $0 }.compactMap { indices[$0] }
         refresh(measured: changed)
         next.attach(to: self)
-        revealOutput(at: index)
+        revealRow(at: index)
     }
 
-    private func revealOutput(at index: Int) {
-        // Reveal the document without moving its title above the reading area.
+    private func revealRow(at index: Int) {
+        // Show the expanded content without moving its title above the reading area.
         let top = layout.frames.top(index) - list.contentInset.top
         let bottom = layout.frames.top(index) + layout.frames.height(index) - viewport.height + list.contentInset.bottom
         let target = min(top, bottom)
@@ -611,7 +611,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     func resizeOutput(_ current: InlineOutput, reveal: Bool = false) {
         guard output === current, let index = indices[current.row] else { return }
         refresh(measured: [index])
-        if reveal, !list.isTracking, !list.isDecelerating, current.view.window != nil { revealOutput(at: index) }
+        if reveal, !list.isTracking, !list.isDecelerating, current.view.window != nil { revealRow(at: index) }
     }
 
     func closeOutput(_ current: InlineOutput? = nil) {
@@ -1160,6 +1160,9 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         if !open.insert(id).inserted { open.remove(id) }
         followsEnd = false
         rebuild()
+        if item.kind == .system, disclosure == .collapsed, let index = indices[id] {
+            revealRow(at: index)
+        }
     }
 
     private func showDetails(_ item: TimelineItem) {

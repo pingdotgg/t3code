@@ -144,9 +144,9 @@ final class LinkedAgentViewController: UIViewController {
         let refresh = UIAction(title: String(localized: "Refresh"), image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in
             self?.load()
         }
-        let actions = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [messages, refresh]))
-        actions.accessibilityLabel = String(localized: "Thread actions")
-        navigationItem.rightBarButtonItem = actions
+        navigationItem.titleMenuProvider = { [weak self] _ in
+            UIMenu(title: self?.title ?? "", children: [messages, refresh])
+        }
         load()
     }
 
