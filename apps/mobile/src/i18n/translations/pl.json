@@ -2407,6 +2407,11 @@
     "."
   ],
   "a68b246164e32833": "Nazwa, np. Praca",
+  "436e4d51647959f9": [
+    "Dodaje ",
+    ["account"],
+    ". Gdy pojawi się jego wiersz, zaloguj się z niego."
+  ],
   "4453bd64f3953ed4": ["Folder konfiguracji, np. ", ["path"]],
   "200b118f02777c45": "Dodaj",
   "a7ddc2e3231f2462": "Odśwież środowiska",
@@ -2696,6 +2701,7 @@
     " zatrzymają się. Historia wątków jest zachowana."
   ],
   "505a2a9deaa8fa0e": "Wyloguj się",
+  "bdf9730580801f17": "K2 Code najpierw je wyloguje. Historia wątków zostanie zachowana.",
   "06d3ece653f15dc6": "Dokumentacja",
   "df46d80683a60ebe": ["Enter code ", ["code"], " on the sign-in page."],
   "667cfc8bcb7590ba": "Otwórz stronę logowania",
@@ -2709,6 +2715,7 @@
   "51a4f2af5676c203": ["Sign in with ", ["method"]],
   "dee7577532a78229": "Zmień konto",
   "d2c60c72dce56502": "Zaloguj się",
+  "13ff73fc5b7c3003": "Usuń konto",
   "e0aa6fd386bfdbbc": "Nowy wątek przy każdym uruchomieniu",
   "8ff45796457632f4": ["Wątek ", ["id"]],
   "5d6900d755d9f5f0": "Open a scheduled task form first.",
@@ -3372,6 +3379,8 @@
   "44efb3045fac788d": "Cancel download",
   "ebaeeffa8f5c215f": "Use this model",
   "1fb72ef67210fc7b": "Wprowadź nazwę dla tego konta.",
+  "888cd508d79b0bce": "Nie udało się dodać konta.",
+  "783bc75769839629": "Dodaj konto",
   "a51bc05af73b61af": [
     "Wprowadź folder konfiguracji ",
     ["provider"],

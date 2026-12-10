@@ -3,9 +3,13 @@ import { lazy, Suspense, useEffect } from "react";
 
 import { finishCustomSnooze, useCustomSnoozeRequest } from "./customSnoozeDialogStore";
 import { mcpAppDialogRequestAtom } from "./mcp/useInAnotherAppDialogStore";
+import { addAccountDialogRequestAtom } from "./settings/addAccountDialogStore";
 
 const LazyCustomSnoozeDialog = lazy(() =>
   import("./CustomSnoozeDialog").then((module) => ({ default: module.CustomSnoozeDialog })),
+);
+const LazyAddAccountDialog = lazy(() =>
+  import("./settings/AddAccountDialog").then((module) => ({ default: module.AddAccountDialog })),
 );
 const LazyUseInAnotherAppDialog = lazy(() =>
   import("./mcp/UseInAnotherAppDialog").then((module) => ({
@@ -32,6 +36,17 @@ export function UseInAnotherAppDialogHost() {
   return (
     <Suspense fallback={null}>
       <LazyUseInAnotherAppDialog requested={request.environmentId} />
+    </Suspense>
+  );
+}
+
+/** Hosted once at the root, so Cmd-K, Settings, and the model picker can open it from anywhere. */
+export function AddAccountDialogHost() {
+  const request = useAtomValue(addAccountDialogRequestAtom);
+  if (request === null) return null;
+  return (
+    <Suspense fallback={null}>
+      <LazyAddAccountDialog request={request} />
     </Suspense>
   );
 }

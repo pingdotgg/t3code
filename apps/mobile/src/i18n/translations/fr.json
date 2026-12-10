@@ -2315,6 +2315,11 @@
     " sur cette machine."
   ],
   "a68b246164e32833": "Nom, ex. Travail",
+  "436e4d51647959f9": [
+    "Ajoute ",
+    ["account"],
+    ". Connectez-vous depuis sa ligne dès qu’elle apparaît."
+  ],
   "4453bd64f3953ed4": ["Dossier de configuration, ex. ", ["path"]],
   "200b118f02777c45": "Ajouter",
   "a7ddc2e3231f2462": "Actualiser les environnements",
@@ -2611,6 +2616,7 @@
     " s’arrêteront. L’historique des fils est conservé."
   ],
   "505a2a9deaa8fa0e": "Se déconnecter",
+  "bdf9730580801f17": "K2 Code le déconnecte d’abord. L’historique des fils est conservé.",
   "06d3ece653f15dc6": "Documentation",
   "df46d80683a60ebe": ["Saisissez le code ", ["code"], " sur la page de connexion."],
   "667cfc8bcb7590ba": "Ouvrir la page de connexion",
@@ -2624,6 +2630,7 @@
   "51a4f2af5676c203": ["Se connecter avec ", ["method"]],
   "dee7577532a78229": "Changer de compte",
   "d2c60c72dce56502": "Se connecter",
+  "13ff73fc5b7c3003": "Supprimer le compte",
   "e0aa6fd386bfdbbc": "Nouveau fil à chaque exécution",
   "8ff45796457632f4": ["Fil ", ["id"]],
   "5d6900d755d9f5f0": "Open a scheduled task form first.",
@@ -3292,6 +3299,8 @@
   "44efb3045fac788d": "Annuler le téléchargement",
   "ebaeeffa8f5c215f": "Utiliser ce modèle",
   "1fb72ef67210fc7b": "Saisissez un nom pour ce compte.",
+  "888cd508d79b0bce": "Impossible d’ajouter le compte.",
+  "783bc75769839629": "Ajouter un compte",
   "a51bc05af73b61af": [
     "Saisissez le dossier de configuration ",
     ["provider"],

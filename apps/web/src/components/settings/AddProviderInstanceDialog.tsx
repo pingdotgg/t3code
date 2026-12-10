@@ -3,7 +3,7 @@ import { m as resolveMessage } from "~/i18n/messages";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 
 import { Radio as RadioPrimitive } from "@base-ui/react/radio";
-import { CheckIcon, ChevronDownIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, UserPlusIcon } from "lucide-react";
 import { useState } from "react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
@@ -61,7 +61,8 @@ import { AcpRegistrySearchStep, useAcpRegistrySearch } from "./AcpRegistrySearch
 import { ProviderWizardAuthenticationStep } from "./ProviderWizardAuthenticationStep";
 import { resolveOfficialAcpRegistryIconUrl } from "./AcpRegistryIcon";
 import { AddManagedCodexAccountDialog } from "./CodexSetupSection";
-import { MultipleAccountsNote } from "./MultipleAccountsNote";
+import { accountDriver, canAddAccount } from "@t3tools/client-runtime/provider-accounts";
+import { openAddAccount, useAccountServer } from "./addAccountDialogStore";
 import { ProviderEnvironmentSection } from "./ProviderInstanceCard";
 import { useSecretSources } from "./SecretSourceInput";
 
@@ -91,16 +92,18 @@ function validateInstanceId(
   return null;
 }
 
-function ProviderOptionGrid({
+export function ProviderOptionGrid({
   options,
   value,
   disabled,
   onValueChange,
+  columns = 2,
   ...labelProps
 }: {
   readonly options: ReadonlyArray<ProviderClientDefinition>;
   readonly value: ProviderDriverKind;
   readonly disabled: boolean;
+  readonly columns?: 2 | 3;
   readonly onValueChange: (value: string) => void;
   readonly "aria-label"?: string;
   readonly "aria-labelledby"?: string;
@@ -111,7 +114,7 @@ function ProviderOptionGrid({
       disabled={disabled}
       value={value}
       onValueChange={onValueChange}
-      className="grid grid-cols-1 sm:grid-cols-2"
+      className={cn("grid grid-cols-1", columns === 3 ? "sm:grid-cols-3" : "sm:grid-cols-2")}
     >
       {options.map((option) => (
         <RadioPrimitive.Root
@@ -176,6 +179,7 @@ export function AddProviderInstanceDialog({
   const [addingChatGptAccount, setAddingChatGptAccount] = useState(false);
   // Drivers the administrator's policy leaves out are not offered at all.
   const managedPolicy = useManagedPolicy(environmentId);
+  const accountServer = useAccountServer(environmentId);
   const featuredDriverOptions = FEATURED_DRIVER_OPTIONS.filter((option) =>
     isManagedDriverAllowed(managedPolicy, option.driverKind),
   );
@@ -382,6 +386,15 @@ export function AddProviderInstanceDialog({
 
   // A policy that owns this driver's launch settings also rules out ChatGPT's own runtime.
   const driverLocks = managedInstanceLocks(managedPolicy, driver, m);
+  const account = canAddAccount(accountServer, driver) ? accountDriver(driver) : undefined;
+  const addAccountInstead = () => {
+    onOpenChange(false);
+    openAddAccount({
+      environmentId,
+      driver,
+      onCreated: (instanceId) => onCreated?.(instanceId, driver),
+    });
+  };
 
   // `signIn` moves on to the new instance's sign-in instead of closing, as Sign in to Codex does.
   const handleSave = async ({ signIn = false } = {}) => {
@@ -511,7 +524,12 @@ export function AddProviderInstanceDialog({
                   onValueChange={selectDriver}
                   aria-labelledby="add-instance-driver-label"
                 />
-                <MultipleAccountsNote environmentId={environmentId} driver={driver} />
+                {account && canManageProviders && driver !== "codex" ? (
+                  <Button variant="outline" size="xs" className="w-fit" onClick={addAccountInstead}>
+                    <UserPlusIcon />
+                    {gt`Sign in with another ${{ provider: account.name }} account`}
+                  </Button>
+                ) : null}
                 {offerChatGptAccount &&
                 driver === "codex" &&
                 !driverLocks?.configKeys.has("setupMode") ? (
@@ -789,7 +807,10 @@ export function AddProviderInstanceDialog({
                   <Button
                     size="sm"
                     disabled={isSaving || !canManageProviders || instanceIdError !== null}
-                    onClick={() => void handleSave({ signIn: true })}
+                    // A second Codex sharing CODEX_HOME would sign the first one out.
+                    onClick={() =>
+                      account ? addAccountInstead() : void handleSave({ signIn: true })
+                    }
                   >
                     {isSaving ? gt`Adding...` : gt`Sign in to Codex`}
                   </Button>

@@ -11,6 +11,7 @@ import {
   makeClaudeContinuationGroupKey,
   makeClaudeEnvironment,
   mergeClaudeProcessEnvironment,
+  prepareManagedClaudeHome,
   resolveClaudeHomePath,
 } from "./ClaudeHome.ts";
 
@@ -97,6 +98,42 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
           (yield* mergeClaudeProcessEnvironment({ homePath, enabled: false }, instance, host))
             .CLAUDE_CODE_ENTRYPOINT,
         ).toBe("instance");
+      }),
+  );
+
+  it.effect(
+    "keeps an account added in the app off the host's Claude credentials and settings",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-account-" });
+        const userHome = path.join(root, "user");
+        const accountHome = path.join(root, "account");
+        yield* fileSystem.makeDirectory(path.join(userHome, "skills"), { recursive: true });
+        yield* fileSystem.writeFileString(path.join(userHome, "CLAUDE.md"), "notes");
+        yield* fileSystem.writeFileString(path.join(userHome, "settings.json"), "{}");
+        yield* fileSystem.writeFileString(path.join(userHome, ".credentials.json"), "{}");
+        const host = {
+          CLAUDE_CONFIG_DIR: userHome,
+          ANTHROPIC_API_KEY: "host-key",
+          CLAUDE_CODE_OAUTH_TOKEN: "host-token",
+          CLAUDE_SECURESTORAGE_CONFIG_DIR: userHome,
+          KEEP: "1",
+        };
+        const config = { homePath: accountHome, enabled: false, managedHome: true };
+
+        yield* prepareManagedClaudeHome(config, host);
+
+        expect((yield* fileSystem.readDirectory(accountHome)).toSorted()).toEqual([
+          "CLAUDE.md",
+          "skills",
+        ]);
+        expect(yield* mergeClaudeProcessEnvironment(config, undefined, host)).toEqual({
+          CLAUDE_CONFIG_DIR: userHome,
+          CLAUDE_CODE_ENTRYPOINT: "t3-code",
+          KEEP: "1",
+        });
       }),
   );
 });

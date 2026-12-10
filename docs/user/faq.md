@@ -51,7 +51,7 @@ No. K2 Code stays within the TOS of Claude Code, Codex, Google Antigravity, Grok
 
 ## Can I add a bunch of accounts for one provider?
 
-K2 Code intentionally does not include an automatic multi-account switcher to avoid risking provider TOS bans. Adding a separate work/personal account is supported ([Codex](./providers-codex.md#use-multiple-accounts), [Claude](./providers-claude.md#multiple-accounts-and-presets)). For larger pools managed externally (e.g. via [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI)), K2 Code can display pooled limits under Usage ([Connect a hub](./usage.md#connect-a-cliproxyapi-hub)).
+Yes, for Claude, ChatGPT (Codex), and Antigravity. Choose **Add account** in **Settings → Providers**, the command palette, or the mobile app's provider settings, name the account, and sign in. Each account keeps its own sign-in and shows up under its own name in the model picker, so you pick one per thread. K2 Code never rotates between accounts on its own, and using more than one is subject to each provider's terms. See [Codex](./providers-codex.md#use-multiple-accounts), [Claude](./providers-claude.md#multiple-accounts-and-presets), and [Antigravity](./providers-antigravity.md#multiple-accounts-and-removal). For larger pools managed externally (e.g. via [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI)), K2 Code can display pooled limits under Usage ([Connect a hub](./usage.md#connect-a-cliproxyapi-hub)).
 
 ## Can I use an API key or OpenRouter instead of a subscription?
 

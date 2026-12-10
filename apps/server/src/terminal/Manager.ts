@@ -84,7 +84,10 @@ import {
   withVendorCliInstallPath,
 } from "@t3tools/provider-core/server/instanceEnvironment";
 import { resolveCodexHomeLayout } from "../provider/Drivers/CodexHomeLayout.ts";
-import { makeClaudeEnvironment } from "../provider/Drivers/ClaudeHome.ts";
+import {
+  CLAUDE_AMBIENT_CREDENTIAL_VARIABLES,
+  makeClaudeEnvironment,
+} from "../provider/Drivers/ClaudeHome.ts";
 import type { deriveProviderInstanceConfigMap } from "../provider/ProviderInstanceRegistryHydration.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { increment, terminalSessionsTotal } from "../observability/Metrics.ts";
@@ -2075,6 +2078,7 @@ export const resolveProviderInstanceTerminalEnvironment = Effect.fn(
 
   let resolved = yield* mergeProviderInstanceEnvironment(instance.environment, input.env ?? {});
   let vendorCli = instance.driver === "antigravity";
+  let unsetAmbientCredentials = false;
   if (instance.driver === "codex") {
     const config = decodeCodexSettings(instance.config ?? {});
     if (Option.isSome(config)) {
@@ -2089,6 +2093,7 @@ export const resolveProviderInstanceTerminalEnvironment = Effect.fn(
     vendorCli = true;
     const config = decodeClaudeSettings(instance.config ?? {});
     if (Option.isSome(config)) {
+      unsetAmbientCredentials = config.value.managedHome === true;
       resolved = yield* makeClaudeEnvironment(config.value, resolved).pipe(
         Effect.provideService(Path.Path, input.path),
       );
@@ -2113,9 +2118,16 @@ export const resolveProviderInstanceTerminalEnvironment = Effect.fn(
     env: Object.fromEntries(
       Object.entries(resolved).filter((entry): entry is [string, string] => entry[1] !== undefined),
     ),
-    unset: (instance.environment ?? []).flatMap((variable) =>
-      typeof variable.value === "string" ? [] : [variable.name],
-    ),
+    unset: [
+      ...(instance.environment ?? []).flatMap((variable) =>
+        typeof variable.value === "string" ? [] : [variable.name],
+      ),
+      ...(unsetAmbientCredentials
+        ? CLAUDE_AMBIENT_CREDENTIAL_VARIABLES.filter(
+            (name) => !instance.environment?.some((variable) => variable.name === name),
+          )
+        : []),
+    ],
   } satisfies ProviderInstanceTerminalEnvironment;
 });
 

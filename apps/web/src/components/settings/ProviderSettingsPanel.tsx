@@ -40,7 +40,7 @@ import {
 import * as Arr from "effect/Array";
 import * as Duration from "effect/Duration";
 import * as Result from "effect/Result";
-import { PlusIcon } from "lucide-react";
+import { PlusIcon, UserPlusIcon, type LucideIcon } from "lucide-react";
 import { useContext, useRef, useState, type ReactNode } from "react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { m as resolveNow, type MessageResolver } from "../../i18n/messages";
@@ -100,6 +100,13 @@ import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { AddProviderInstanceDialog } from "./AddProviderInstanceDialog";
 import { useManagedPolicy } from "~/state/managedPolicy";
+import {
+  ACCOUNT_DRIVERS,
+  canAddAccount,
+  isManagedAccount,
+  mayHoldSignIn,
+} from "@t3tools/client-runtime/provider-accounts";
+import { openAddAccount, useAccountServer } from "./addAccountDialogStore";
 import { ExpandableText } from "./ExpandableText";
 import { IntervalSecondsField } from "./IntervalSecondsField";
 import { ProviderInstanceCard } from "./ProviderInstanceCard";
@@ -153,8 +160,11 @@ function providerInstanceName(instance: ProviderInstanceConfig): string {
 async function confirmProviderInstanceRemoval(
   question: string,
   consequence = "",
+  detail = resolveNow(
+    msg("Its saved settings, including any custom binary path, will be removed."),
+  ),
 ): Promise<boolean> {
-  const message = `${question}\n${resolveNow(msg("Its saved settings, including any custom binary path, will be removed."))}${consequence}`;
+  const message = `${question}\n${detail}${consequence}`;
   const confirmed = await settlePromise(() =>
     ensureLocalApi().dialogs.confirm(message, { variant: "destructive" }),
   );
@@ -584,6 +594,9 @@ export function EnvironmentProviderSettings({
   // A policy that allows no provider leaves nothing to add.
   const canAddProvider =
     !readOnly && managedPolicy?.limits?.providers?.allowedDrivers?.length !== 0;
+  const accountServer = useAccountServer(environmentId);
+  const canAddAccounts =
+    !readOnly && ACCOUNT_DRIVERS.some((account) => canAddAccount(accountServer, account.driver));
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const canRefreshProviders = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
@@ -600,6 +613,9 @@ export function EnvironmentProviderSettings({
     reportFailure: false,
   });
   const updateProvider = useAtomCommand(serverEnvironment.updateProvider, {
+    reportFailure: false,
+  });
+  const signOutAccount = useAtomCommand(serverEnvironment.logoutProviderAuth, {
     reportFailure: false,
   });
   const uninstallAcpRegistryManagedBinary = useAtomCommand(
@@ -894,10 +910,23 @@ export function EnvironmentProviderSettings({
 
   const deleteInstance = useStableCallback(
     async (instanceId: ProviderInstanceId, instance: ProviderInstanceConfig) => {
-      const confirmed = await confirmProviderInstanceRemoval(
-        gt`Remove the ${{ provider: providerInstanceName(instance) }} provider instance?`,
-      );
+      const provider = serverProviders.find((candidate) => candidate.instanceId === instanceId);
+      const managedAccount = provider !== undefined && isManagedAccount(instance, provider);
+      const confirmed = managedAccount
+        ? await confirmProviderInstanceRemoval(
+            gt`Remove the ${{ account: providerInstanceName(instance) }} account?`,
+            "",
+            gt`K2 Code signs it out first. Thread history is kept.`,
+          )
+        : await confirmProviderInstanceRemoval(
+            gt`Remove the ${{ provider: providerInstanceName(instance) }} provider instance?`,
+          );
       if (!confirmed) return;
+      // The account's folder outlives it, so its sign-in must not.
+      const signOut =
+        managedAccount && mayHoldSignIn(provider)
+          ? await signOutAccount({ environmentId, input: { instanceId } })
+          : null;
       const updateResult = await persistProviderInstance({
         operation: "remove",
         instanceId,
@@ -913,6 +942,13 @@ export function EnvironmentProviderSettings({
               : gt`The settings update failed.`,
         });
         return;
+      }
+      if (signOut?._tag === "Failure" && !isAtomCommandInterrupted(signOut)) {
+        toastManager.add({
+          type: "warning",
+          title: gt`Account removed, but not signed out`,
+          description: gt`Its sign-in is still saved on this device.`,
+        });
       }
 
       if (instance.driver !== ProviderDriverKind.make("acpRegistry")) return;
@@ -1125,15 +1161,23 @@ export function EnvironmentProviderSettings({
             >
               <div className="divide-y divide-border/50">
                 {rows.map((row) => renderProviderInstance(row, "list"))}
+                {canAddAccounts ? (
+                  <ProviderListAction
+                    icon={UserPlusIcon}
+                    onClick={() =>
+                      openAddAccount({ environmentId, onCreated: setSelectedInstanceId })
+                    }
+                  >
+                    <T>Add account</T>
+                  </ProviderListAction>
+                ) : null}
                 {canAddProvider ? (
-                  <button
-                    type="button"
-                    className="flex w-full cursor-pointer items-center gap-3 px-3 py-3 text-left text-sm text-muted-foreground transition-colors outline-none hover:bg-muted/25 hover:text-foreground focus-visible:bg-muted/25 focus-visible:text-foreground sm:px-4"
+                  <ProviderListAction
+                    icon={PlusIcon}
                     onClick={() => setIsAddInstanceDialogOpen(true)}
                   >
-                    <PlusIcon className="size-4 shrink-0" />
                     <T>Add provider</T>
-                  </button>
+                  </ProviderListAction>
                 ) : null}
               </div>
             </ScrollArea>
@@ -1258,6 +1302,27 @@ export function EnvironmentProviderSettings({
         />
       ) : null}
     </>
+  );
+}
+
+function ProviderListAction({
+  icon: Icon,
+  onClick,
+  children,
+}: {
+  readonly icon: LucideIcon;
+  readonly onClick: () => void;
+  readonly children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      className="flex w-full cursor-pointer items-center gap-3 px-3 py-3 text-left text-sm text-muted-foreground transition-colors outline-none hover:bg-muted/25 hover:text-foreground focus-visible:bg-muted/25 focus-visible:text-foreground sm:px-4"
+      onClick={onClick}
+    >
+      <Icon className="size-4 shrink-0" />
+      {children}
+    </button>
   );
 }
 

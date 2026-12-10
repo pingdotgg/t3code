@@ -2292,6 +2292,7 @@
     " först."
   ],
   "a68b246164e32833": "Namn, t.ex. Jobb",
+  "436e4d51647959f9": ["Lägger till ", ["account"], ". Logga in från dess rad när den visas."],
   "4453bd64f3953ed4": ["Konfigurationsmapp, t.ex. ", ["path"]],
   "200b118f02777c45": "Lägg till",
   "a7ddc2e3231f2462": "Uppdatera miljöer",
@@ -2576,6 +2577,7 @@
     " stoppas. Trådhistoriken behålls."
   ],
   "505a2a9deaa8fa0e": "Logga ut",
+  "bdf9730580801f17": "K2 Code loggar ut det först. Trådhistoriken behålls.",
   "06d3ece653f15dc6": "Dokumentation",
   "df46d80683a60ebe": ["Ange koden ", ["code"], " på inloggningssidan."],
   "667cfc8bcb7590ba": "Öppna inloggningssidan",
@@ -2589,6 +2591,7 @@
   "51a4f2af5676c203": ["Logga in med ", ["method"]],
   "dee7577532a78229": "Byt konto",
   "d2c60c72dce56502": "Logga in",
+  "13ff73fc5b7c3003": "Ta bort konto",
   "e0aa6fd386bfdbbc": "Ny tråd vid varje körning",
   "8ff45796457632f4": ["Tråd ", ["id"]],
   "5d6900d755d9f5f0": "Open a scheduled task form first.",
@@ -3249,6 +3252,8 @@
   "44efb3045fac788d": "Avbryt nedladdning",
   "ebaeeffa8f5c215f": "Använd den här modellen",
   "1fb72ef67210fc7b": "Ange ett namn för kontot.",
+  "888cd508d79b0bce": "Det gick inte att lägga till kontot.",
+  "783bc75769839629": "Lägg till konto",
   "a51bc05af73b61af": ["Ange ", ["provider"], "-konfigurationsmappen som kontot är inloggat med."],
   "5b811fe10c8da6b8": "Inte tillgängligt än",
   "fc230b458d2e6847": ["Ingen ", ["channel"], "-version hittades."],

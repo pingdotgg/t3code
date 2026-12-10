@@ -6726,6 +6726,7 @@
   "cb786d50180baabf": "Ouvrir l’utilisation",
   "43bf8f748f083289": "Activer la zone de travail suivante",
   "b67bb846c01caafa": "Activer la zone de travail précédente",
+  "0ed4879986a0ea7c": ["Ajouter un compte ", ["provider"]],
   "534ca1f3a56c84db": "Ouvrir les paramètres",
   "61baf378ec5ec79b": "Désépingler le projet",
   "518bcedca1107e81": "Épingler le projet",
@@ -15688,16 +15689,55 @@
   "357990deea2bcf58": "Fournisseurs d’agents",
   "615119bd425385a3": "Configurez le routage non secret. Les en-têtes sont en écriture seule.",
   "ab5a2a5731282a75": "Désactiver",
+  "98cb7e2d8ef81bd8": "Impossible d’ajouter le compte",
   "6a2ffa44596f88ca": "Personnel",
   "ec1861cb511607a6": "Ajouter un compte ChatGPT",
   "2586a4f199e1b2ab": "Chaque compte a sa propre instance Codex et sa propre connexion. Choisissez l’autre compte sur la page de connexion.",
   "0708395b968a9c69": "Runtime Codex",
   "67aa733858141cde": "Préparation de la configuration gérée.",
   "9c239cd8bbce4799": "Nom du compte",
+  "e42d5f05fc3d1eb2": ["Apparaît comme ", ["name"], " dans le sélecteur de modèle."],
   "e15b371d6fbeeadd": "Affiché dans la liste des fournisseurs et dans le sélecteur de modèle.",
   "47ccc853f0820a36": "ex. Personnel ou Travail",
   "512373bedfc9726f": "Ajout du compte…",
+  "826f0752c48fdf14": [
+    "Connectez-vous avec le compte que vous voulez utiliser comme ",
+    ["account"],
+    ". Si votre navigateur est connecté à un autre compte, changez de compte sur la page de connexion."
+  ],
   "dcd0fc3afe1b15d5": "Terminer plus tard",
+  "9fc1594ba3cee786": "Compte ajouté",
+  "6882a318f2c8ebe8": [
+    "Connecté en tant que",
+    " ",
+    {
+      "t": "RedactedSensitiveText",
+      "i": 1
+    },
+    ". Choisissez ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " dans le sélecteur de modèle pour l’utiliser."
+  ],
+  "f606dcbd8e38acab": [
+    "Connecté. Choisissez ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " dans le sélecteur de modèle pour l’utiliser."
+  ],
+  "747ed8bf9966ad16": [
+    "C’est le même compte que",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Pour en ajouter un autre, déconnectez-le dans votre navigateur, puis utilisez Changer de compte dans les Paramètres."
+  ],
   "05c20e07375e8110": "Route ajoutée",
   "ecf6d25bd856417f": "Environnement connecté",
   "3b10ff2dab001152": [["environment"], " est maintenant joignable via SSH ", ["host"], "."],
@@ -15751,8 +15791,10 @@
   "f2c54a3cbb70d886": "ACP local",
   "4d4bae0235d33bf5": "Impossible d’ajouter l’instance du fournisseur",
   "bdd4f321d5e8a584": "La mise à jour des paramètres a échoué.",
+  "783bc75769839629": "Ajouter un compte",
   "6b2748dff14da0f2": "Instance du fournisseur ajoutée",
   "2d287723ff1c491a": ["L’instance ", ["provider"], " '", ["instanceId"], "' a été ajoutée."],
+  "66b96a337614b022": ["Se connecter avec un autre compte ", ["provider"]],
   "df0b1926f0b24578": "Ajouter un fournisseur",
   "c269e209043238c5": "Afficher plus",
   "f26ff5861e819ae9": "Plus de fournisseurs",
@@ -16363,6 +16405,15 @@
   "ed66a38561f3551f": "Afficher/masquer l’adresse e-mail du compte",
   "b7dfcbdfda54b4e4": "Cliquez pour afficher l’adresse e-mail",
   "7d0ec1fcdf687fe3": "Cliquez pour masquer l’adresse e-mail",
+  "019ad85a07e9cff6": [
+    "Ajoutez un autre compte sur ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Vos autres comptes restent connectés."
+  ],
+  "42f713088c322803": "Préparation du compte…",
   "41fced39ff944767": "Connecté avec ChatGPT.",
   "fad27a16da82f2b0": "Utilisez votre abonnement ChatGPT.",
   "d5f214a66343da58": "Réessayer la connexion",
@@ -18323,8 +18374,12 @@
   "f3d22b20bb1626fd": "La commande de mise à jour du fournisseur n’a pas pu démarrer.",
   "bf8dc75bfb03ff52": "Impossible de mettre à jour l’instance du fournisseur",
   "37f256b063265e91": "Cet environnement ne prend pas en charge ce paramètre. Mettez-y K2 Code à jour.",
+  "136d2ef3b8ce4eab": ["Supprimer le compte ", ["account"], " ?"],
+  "bdf9730580801f17": "K2 Code le déconnecte d’abord. L’historique des fils est conservé.",
   "169deb753849aaea": ["Supprimer l’instance du fournisseur ", ["provider"], " ?"],
   "c7cbf68c5346e288": "Impossible de supprimer l’instance du fournisseur",
+  "aa49b86012ef115a": "Compte supprimé, mais pas déconnecté",
+  "9d409f2c95a8c845": "Sa connexion reste enregistrée sur cet appareil.",
   "e2b388715f77b641": "Fournisseur supprimé, mais des fichiers gérés restent",
   "07d441d36e89e44a": "Le nettoyage du binaire géré a échoué.",
   "589d377cc1945adc": [
@@ -20952,13 +21007,13 @@
   "111dbc8f88feacff": "Aucune langue ne correspond.",
   "003aa9115365f752": "Trier par",
   "736406a96ddadcd8": "Téléchargés uniquement",
-  "58132f4f1426d67b": [
-    "Nous déconseillons de gérer plusieurs comptes ",
+  "1f93352dd13c62d0": [
+    "L’utilisation de plusieurs comptes est soumise aux conditions de ",
     {
       "i": 1,
       "v": "v"
     },
-    " dans K2 Code.",
+    ".",
     " ",
     {
       "t": "a",

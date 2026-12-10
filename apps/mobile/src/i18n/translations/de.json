@@ -2270,6 +2270,11 @@
     " an."
   ],
   "a68b246164e32833": "Name, z. B. Arbeit",
+  "436e4d51647959f9": [
+    "Fügt ",
+    ["account"],
+    " hinzu. Melde dich in seiner Zeile an, sobald sie erscheint."
+  ],
   "4453bd64f3953ed4": ["Konfigurationsordner, z. B. ", ["path"]],
   "200b118f02777c45": "Hinzufügen",
   "a7ddc2e3231f2462": "Umgebungen aktualisieren",
@@ -2568,6 +2573,7 @@
     " werden beendet. Der Thread-Verlauf bleibt erhalten."
   ],
   "505a2a9deaa8fa0e": "Abmelden",
+  "bdf9730580801f17": "K2 Code meldet es vorher ab. Der Thread-Verlauf bleibt erhalten.",
   "06d3ece653f15dc6": "Doku",
   "df46d80683a60ebe": ["Gib auf der Anmeldeseite den Code ", ["code"], " ein."],
   "667cfc8bcb7590ba": "Anmeldeseite öffnen",
@@ -2581,6 +2587,7 @@
   "51a4f2af5676c203": ["Mit ", ["method"], " anmelden"],
   "dee7577532a78229": "Konto wechseln",
   "d2c60c72dce56502": "Anmelden",
+  "13ff73fc5b7c3003": "Konto entfernen",
   "e0aa6fd386bfdbbc": "Neuer Thread bei jeder Ausführung",
   "8ff45796457632f4": ["Thread ", ["id"]],
   "5d6900d755d9f5f0": "Open a scheduled task form first.",
@@ -3250,6 +3257,8 @@
   "44efb3045fac788d": "Download abbrechen",
   "ebaeeffa8f5c215f": "Dieses Modell verwenden",
   "1fb72ef67210fc7b": "Gib einen Namen für dieses Konto ein.",
+  "888cd508d79b0bce": "Das Konto konnte nicht hinzugefügt werden.",
+  "783bc75769839629": "Konto hinzufügen",
   "a51bc05af73b61af": [
     "Gib den ",
     ["provider"],

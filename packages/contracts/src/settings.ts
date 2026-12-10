@@ -786,6 +786,10 @@ export const CodexSettings = makeProviderSettingsSchema(
         },
       }),
     ),
+    // K2 Code fills shadowHomePath with a folder of its own for an account added in the app.
+    managedHome: Schema.optionalKey(Schema.Boolean).pipe(
+      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
+    ),
     shadowHomePath: TrimmedString.pipe(
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
@@ -850,6 +854,10 @@ export const ClaudeSettings = makeProviderSettingsSchema(
         description: "Path to the Claude binary used by this instance.",
         providerSettingsForm: { placeholder: "claude", clearWhenEmpty: "omit" },
       }),
+    ),
+    // K2 Code fills homePath with a folder of its own for an account added in the app.
+    managedHome: Schema.optionalKey(Schema.Boolean).pipe(
+      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
     homePath: TrimmedString.pipe(
       Schema.withDecodingDefault(Effect.succeed("")),

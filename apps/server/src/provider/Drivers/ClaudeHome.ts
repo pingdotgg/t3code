@@ -66,12 +66,22 @@ const CLAUDE_HOST_SESSION_VARIABLES = [
   "CLAUDE_AGENT_SDK_VERSION",
 ];
 
+// Each outranks the config folder's sign-in, so an account added in the app would silently be the
+// host's account. The instance's own environment can still set them.
+export const CLAUDE_AMBIENT_CREDENTIAL_VARIABLES = [
+  "ANTHROPIC_API_KEY",
+  "ANTHROPIC_AUTH_TOKEN",
+  "CLAUDE_CODE_OAUTH_TOKEN",
+  // Overrides the config folder Claude Code keys its keychain item by.
+  "CLAUDE_SECURESTORAGE_CONFIG_DIR",
+];
+
 /**
  * Base env for the Claude processes K2 Code runs, before `makeClaudeEnvironment`.
  * Claude Code reads its entrypoint from the process env, not its settings `env`, so K2 Code applies that override itself.
  */
 export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnvironment")(function* (
-  config: Pick<ClaudeSettings, "homePath" | "enabled">,
+  config: Pick<ClaudeSettings, "homePath" | "enabled" | "managedHome">,
   instanceEnvironment: ProviderInstanceEnvironment | undefined,
   hostEnvironment: NodeJS.ProcessEnv,
 ) {
@@ -80,6 +90,9 @@ export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnviro
     CLAUDE_CODE_ENTRYPOINT: "t3-code",
   };
   for (const name of CLAUDE_HOST_SESSION_VARIABLES) delete baseEnvironment[name];
+  if (config.managedHome) {
+    for (const name of CLAUDE_AMBIENT_CREDENTIAL_VARIABLES) delete baseEnvironment[name];
+  }
   // The desktop runs the server as Node through Electron. Commands Claude runs inherit its env, so
   // an Electron app they start (K2 Code itself, VS Code) would run as Node and exit.
   delete baseEnvironment.ELECTRON_RUN_AS_NODE;
@@ -93,6 +106,43 @@ export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnviro
   return settingsEntrypoint
     ? { ...environment, CLAUDE_CODE_ENTRYPOINT: settingsEntrypoint }
     : environment;
+});
+
+// What the user wrote for themselves, not for one account, with the Markdown files CLAUDE.md can
+// import. settings.json stays out: its env and apiKeyHelper can carry the first account's credentials.
+const SHARED_ACCOUNT_FOLDERS = ["skills", "agents", "commands", "output-styles"];
+
+/**
+ * Creates the folder of an account added in the app, linking in the user's own Claude files that
+ * are not tied to an account. Links are best effort: without them the account starts clean.
+ */
+export const prepareManagedClaudeHome = Effect.fn("prepareManagedClaudeHome")(function* (
+  config: Pick<ClaudeSettings, "homePath" | "managedHome">,
+  hostEnvironment: NodeJS.ProcessEnv,
+) {
+  if (!config.managedHome || config.homePath.trim().length === 0) return;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const accountHome = yield* resolveClaudeHomePath(config);
+  yield* fileSystem.makeDirectory(accountHome, { recursive: true });
+  // Windows needs a privilege to make symbolic links.
+  if ((yield* HostProcess.Platform) === "win32") return;
+  const userHome = yield* resolveClaudeHomePath({ homePath: "" }, hostEnvironment);
+  if (userHome === accountHome) return;
+  const notes = (yield* fileSystem
+    .readDirectory(userHome)
+    .pipe(Effect.orElseSucceed(() => []))).filter((entry) => entry.endsWith(".md"));
+  yield* Effect.forEach(
+    [...notes, ...SHARED_ACCOUNT_FOLDERS],
+    (entry) =>
+      Effect.gen(function* () {
+        const source = path.join(userHome, entry);
+        const link = path.join(accountHome, entry);
+        if (!(yield* fileSystem.exists(source)) || (yield* fileSystem.exists(link))) return;
+        yield* fileSystem.symlink(source, link);
+      }).pipe(Effect.ignore),
+    { discard: true },
+  );
 });
 
 /** managed-mcp.json excludes other MCP config and forbids --strict-mcp-config; omit the flag when present. */

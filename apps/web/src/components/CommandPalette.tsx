@@ -42,6 +42,7 @@ import {
   getFilesystemBrowsePath,
   getFilesystemBrowseTabCompletion,
 } from "@t3tools/client-runtime/state/filesystem";
+import { ACCOUNT_DRIVERS, canAddAccount } from "@t3tools/client-runtime/provider-accounts";
 import {
   isAtomCommandInterrupted,
   settlePromise,
@@ -49,6 +50,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
+  AuthProvidersManageScope,
   AuthSourceControlWriteScope,
   AuthFilesystemReadScope,
   type DesktopWslState,
@@ -288,6 +290,7 @@ import { openLinkPullRequestDialog } from "./pullRequest/LinkPullRequestDialog";
 import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
 import { openUseInAnotherApp } from "./mcp/useInAnotherAppDialogStore";
+import { openAddAccount, useAccountServer } from "./settings/addAccountDialogStore";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { resolveShortcutCommand, threadJumpIndexFromCommand } from "../keybindings";
@@ -894,6 +897,9 @@ function OpenCommandPaletteDialog(props: {
   const currentProjectEnvironmentId =
     activeThread?.environmentId ?? activeDraftThread?.environmentId ?? null;
   const currentProjectId = activeThread?.projectId ?? activeDraftThread?.projectId ?? null;
+  const accountEnvironmentId = currentProjectEnvironmentId ?? primaryEnvironmentId;
+  const accountServer = useAccountServer(accountEnvironmentId);
+  const canManageAccounts = useEnvironmentScope(accountEnvironmentId, AuthProvidersManageScope);
   const scratchTargetEnvironmentId = scratchEnvironmentId(currentProjectEnvironmentId);
   const supportsTriage = (environmentId: EnvironmentId | null) =>
     environments.find((environment) => environment.environmentId === environmentId)?.serverConfig
@@ -2001,6 +2007,22 @@ function OpenCommandPaletteDialog(props: {
         queueWorkspaceFocusFromPalette(direction);
       },
     });
+  }
+
+  if (accountEnvironmentId !== null && canManageAccounts) {
+    for (const account of ACCOUNT_DRIVERS) {
+      if (!canAddAccount(accountServer, account.driver)) continue;
+      actionItems.push({
+        kind: "action",
+        value: `action:add-account:${account.driver}`,
+        searchTerms: ["account", "add", "sign in", "login", "switch", account.name, account.driver],
+        title: gt`Add ${{ provider: account.name }} account`,
+        icon: <UserPlusIcon className={ITEM_ICON_CLASS} />,
+        run: async () => {
+          openAddAccount({ environmentId: accountEnvironmentId, driver: account.driver });
+        },
+      });
+    }
   }
 
   actionItems.push({

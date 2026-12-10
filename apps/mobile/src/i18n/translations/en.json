@@ -2284,6 +2284,7 @@
     " first."
   ],
   "a68b246164e32833": "Name, e.g. Work",
+  "436e4d51647959f9": ["Adds ", ["account"], ". Sign in to it from its row once it appears."],
   "4453bd64f3953ed4": ["Config folder, e.g. ", ["path"]],
   "200b118f02777c45": "Add",
   "a7ddc2e3231f2462": "Refresh environments",
@@ -2559,6 +2560,7 @@
     " will stop. Thread history is kept."
   ],
   "505a2a9deaa8fa0e": "Sign out",
+  "bdf9730580801f17": "K2 Code signs it out first. Thread history is kept.",
   "06d3ece653f15dc6": "Docs",
   "df46d80683a60ebe": ["Enter code ", ["code"], " on the sign-in page."],
   "667cfc8bcb7590ba": "Open sign-in page",
@@ -2572,6 +2574,7 @@
   "51a4f2af5676c203": ["Sign in with ", ["method"]],
   "dee7577532a78229": "Change account",
   "d2c60c72dce56502": "Sign in",
+  "13ff73fc5b7c3003": "Remove account",
   "e0aa6fd386bfdbbc": "New thread each run",
   "8ff45796457632f4": ["Thread ", ["id"]],
   "5d6900d755d9f5f0": "Open a scheduled task form first.",
@@ -3220,6 +3223,8 @@
   "44efb3045fac788d": "Cancel download",
   "ebaeeffa8f5c215f": "Use this model",
   "1fb72ef67210fc7b": "Enter a name for this account.",
+  "888cd508d79b0bce": "Could not add the account.",
+  "783bc75769839629": "Add account",
   "a51bc05af73b61af": [
     "Enter the ",
     ["provider"],
