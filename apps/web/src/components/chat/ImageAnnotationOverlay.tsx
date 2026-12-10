@@ -99,6 +99,16 @@ function resolveColor(color: string): string {
   );
 }
 
+function labelColors(swatch: string) {
+  return {
+    color: resolveColor(swatch),
+    outline:
+      swatch === "#000000" || swatch === PRIMARY_COLOR
+        ? "rgba(255,255,255,0.85)"
+        : "rgba(0,0,0,0.6)",
+  };
+}
+
 function annotatedFileName(name: string, mimeType: string): string {
   if (mimeType !== "image/png") return name;
   const dot = name.lastIndexOf(".");
@@ -362,21 +372,24 @@ export function ImageAnnotationOverlay({
       return;
     }
     if (event.target instanceof HTMLInputElement) return;
-    const mod = isMacPlatform(navigator.platform) ? event.metaKey : event.ctrlKey;
-    if (mod && !event.shiftKey && event.key.toLowerCase() === "z") {
+    const isMac = isMacPlatform(navigator.platform);
+    const mod = isMac ? event.metaKey : event.ctrlKey;
+    const otherMod = isMac ? event.ctrlKey : event.metaKey;
+    const key = event.key.toLowerCase();
+    if (mod && !otherMod && !event.altKey && !event.shiftKey && key === "z") {
       event.preventDefault();
       undo();
       return;
     }
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
     // Enter on a focused button presses that button instead.
-    if (event.key === "Enter" && !event.shiftKey && !(event.target instanceof HTMLButtonElement)) {
+    if (event.key === "Enter" && !(event.target instanceof HTMLButtonElement)) {
       event.preventDefault();
       void done();
       return;
     }
-    if (mod || event.altKey) return;
-    if (Object.hasOwn(TOOL_SHORTCUTS, event.key))
-      selectTool(TOOL_SHORTCUTS[event.key as keyof typeof TOOL_SHORTCUTS]);
+    if (Object.hasOwn(TOOL_SHORTCUTS, key))
+      selectTool(TOOL_SHORTCUTS[key as keyof typeof TOOL_SHORTCUTS]);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for drawing keys anywhere in the preview and moves focus to Done so Enter saves
   useEffect(() => {
@@ -429,11 +442,7 @@ export function ImageAnnotationOverlay({
       finishLabel();
       setLabelDraft({
         anchor: { x, y },
-        color: resolveColor(color),
-        outline:
-          color === "#000000" || color === PRIMARY_COLOR
-            ? "rgba(255,255,255,0.85)"
-            : "rgba(0,0,0,0.6)",
+        ...labelColors(color),
         size: LABEL_SCREEN_SIZE * scale,
         input: "",
         mark: null,
@@ -644,6 +653,15 @@ export function ImageAnnotationOverlay({
                 onClick={() => {
                   setColor(swatch);
                   if (tool === "erase") setTool("draw");
+                  setLabelDraft((current) => {
+                    if (!current) return null;
+                    const colors = labelColors(swatch);
+                    return {
+                      ...current,
+                      ...colors,
+                      mark: current.mark ? { ...current.mark, ...colors } : null,
+                    };
+                  });
                 }}
                 className={cn(
                   "flex size-7 items-center justify-center rounded-md outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
