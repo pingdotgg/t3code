@@ -210,6 +210,44 @@ it.effect("refuses a hidden page draft on rename while library-only metadata pre
   ).pipe(Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer))),
 );
 
+it.effect("journals the initial blocks of a new root page and omits the key without them", () =>
+  Effect.scoped(
+    fixture((service) =>
+      Effect.gen(function* () {
+        const h = yield* rootReorderFixture(service);
+        yield* Effect.promise(async () => {
+          const owner = h.make();
+          const first = await h.ports.getPage(h.key);
+          await owner.createRootPage(first.space, "Plain");
+          const second = await h.ports.getPage(h.key);
+          await owner.createRootPage(second.space, "Starter", [savedParagraph("starter", "Hello")]);
+          const [plain, starter] = h.libraryRequests.slice(-2);
+          if (plain?.operation !== "createPage" || starter?.operation !== "createPage")
+            throw new Error("Wrong request");
+          assert.isFalse("blocks" in plain.input);
+          assert.deepEqual(
+            starter.input.blocks?.map((block) => block.id),
+            ["starter"],
+          );
+          const created = owner.getSnapshot().libraryResult!.page!;
+          const body = await h.run(
+            service.readBlocks({
+              environmentId,
+              pageId: created.id,
+              revision: created.revision,
+              limit: 10,
+            }),
+          );
+          assert.deepEqual(
+            body.blocks.map((block) => block.id),
+            ["starter"],
+          );
+        });
+      }),
+    ),
+  ).pipe(Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer))),
+);
+
 it.effect(
   "retains a root creation conflict rather than advancing the selected root-order revision",
   () =>

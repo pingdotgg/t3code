@@ -6,10 +6,12 @@ import {
   Suspense,
   useContext,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
+  type Ref,
 } from "react";
 import { SpaceBlockId, type SpaceBlock, type SpaceDatabaseBlock } from "@t2code/contracts/spaces";
 import type { SpacePageNavigationTarget } from "@t2code/client-runtime/spaces";
@@ -42,6 +44,7 @@ import { spacesEnvironment } from "../state/spaces";
 import { randomUUID } from "../lib/utils";
 import { SpaceMentionController } from "./mentions";
 import { SpaceEditorBridge } from "./editorBridge";
+import type { SpaceSavedHistoryHandle } from "./savedHistory";
 import { spaceImages } from "./imageRuntime";
 import { SpaceMediaBlock } from "./SpaceMediaBlock";
 import { SpaceChildPageRow } from "./SpaceAtomView";
@@ -68,10 +71,12 @@ export function SpaceDocumentSurface({
   target,
   current,
   onOpenSource,
+  historyRef,
 }: {
   target: SpacePageNavigationTarget;
   current: () => boolean;
   onOpenSource: OpenSpaceSource;
+  historyRef?: Ref<SpaceSavedHistoryHandle | null>;
 }) {
   const registry = useContext(RegistryContext);
   const [attempt, setAttempt] = useState(0);
@@ -126,6 +131,7 @@ export function SpaceDocumentSurface({
       targetBlockId={target.blockId}
       current={current}
       onOpenSource={onOpenSource}
+      historyRef={historyRef}
     />
   );
 }
@@ -153,11 +159,13 @@ function DocumentContent({
   targetBlockId,
   current,
   onOpenSource,
+  historyRef,
 }: {
   controller: SpaceDocumentController;
   targetBlockId?: SpaceBlockId | undefined;
   current: () => boolean;
   onOpenSource: OpenSpaceSource;
+  historyRef: Ref<SpaceSavedHistoryHandle | null> | undefined;
 }) {
   const gt = useGT();
 
@@ -268,6 +276,17 @@ function DocumentContent({
   const run = (operation: Promise<unknown>) => {
     void operation.catch(() => {});
   };
+  const compensable = (direction: "undo" | "redo") =>
+    permission &&
+    !controller.structureBlocked() &&
+    !loading &&
+    !error &&
+    (mediaSupported || !bridge.compensationUsesMedia(direction)) &&
+    controller.session.compensationAvailability(direction) === null;
+  useImperativeHandle(historyRef, () => ({
+    availability: () => ({ undo: compensable("undo"), redo: compensable("redo") }),
+    run: (direction) => run(bridge.compensate(direction)),
+  }));
   const autosave = useRef<ReturnType<typeof createAutosave> | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- Debounced autosave subscribes to the external document session and flushes on leave.

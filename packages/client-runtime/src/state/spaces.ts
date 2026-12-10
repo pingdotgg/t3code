@@ -13,6 +13,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { createSpacesDatabaseAtoms } from "./spacesDatabases.ts";
 import { createSpacesCommentAtoms } from "./spacesComments.ts";
 import { createSpacesPageAtoms } from "./spacesPages.ts";
+import { createSpacesLibraryAtoms, searchRequest, spacesFeature } from "./spacesLibrary.ts";
 import { EnvironmentSupervisor } from "../connection/supervisor.ts";
 import { readSpacePageLocation, SpaceLocationError } from "../spaces/pageLocation.ts";
 import type { SpaceBlockId, SpacePageId, SpacePageSummary } from "@t2code/contracts/spaces";
@@ -78,6 +79,12 @@ export function createSpacesEnvironmentAtoms<R, E>(
     ...(options ? { capabilityAtom: options.capabilityAtom } : {}),
     changed,
   });
+  const library = createSpacesLibraryAtoms(runtime, {
+    ...(options ? { capabilityAtom: options.capabilityAtom } : {}),
+    changed,
+    libraryChanged,
+    libraryRefresh,
+  });
   const comments = createSpacesCommentAtoms(runtime, {
     ...(options ? { capabilityAtom: options.capabilityAtom } : {}),
     commentLive: pages.commentLive,
@@ -99,6 +106,7 @@ export function createSpacesEnvironmentAtoms<R, E>(
     treeLive: pages.treeLive,
     libraryChanged,
     databases,
+    ...library,
     /**
      * The page's current share link as last read or written here: undefined before the first
      * read, null once stopped. An expired link stays until the owner stops or replaces it.
@@ -203,8 +211,8 @@ export function createSpacesEnvironmentAtoms<R, E>(
       execute: (input, registry) =>
         Effect.suspend(() => {
           const c = options ? registry.get(options.capabilityAtom(input.environmentId)) : undefined;
-          return c?.version === 2 && c.features?.search === true
-            ? requestGuarded(WS_METHODS.spacesSearch, input)
+          return spacesFeature(c, "search")
+            ? requestGuarded(WS_METHODS.spacesSearch, searchRequest(input, c))
             : Effect.fail(new SpacesUnavailableError({ stage: "settings" }));
         }),
     }),
@@ -507,13 +515,6 @@ export function createSpacesEnvironmentAtoms<R, E>(
           );
         }),
       })(target),
-    allPages: createEnvironmentRpcQueryAtomFamily(runtime, {
-      refreshTrigger: ({ environmentId }) => libraryRefresh(environmentId),
-      label: "environment-data:spaces:allPages",
-      tag: WS_METHODS.spacesPagesListAll,
-      idleTtlMs: 0,
-      staleTimeMs: 0,
-    }),
     assets: createEnvironmentRpcQueryAtomFamily(runtime, {
       refreshTrigger: ({ environmentId }) => libraryRefresh(environmentId),
       label: "environment-data:spaces:assets",

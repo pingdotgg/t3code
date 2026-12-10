@@ -24,6 +24,13 @@ describe("reduceCommandPaletteUiState", () => {
       openIntent: { kind: "add-project" },
       session: 3,
     });
+    state = reduceCommandPaletteUiState(state, { _tag: "OpenSpacePages" });
+    expect(state).toMatchObject({
+      open: true,
+      mode: "command",
+      openIntent: { kind: "space-pages" },
+      session: 4,
+    });
   });
 });
 

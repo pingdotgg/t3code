@@ -923,8 +923,13 @@ export class SpaceRootReorder {
       };
     });
   }
-  createRootPage(space: C.SpaceSummary, title: string): Promise<void> {
+  createRootPage(
+    space: C.SpaceSummary,
+    title: string,
+    blocks?: ReadonlyArray<C.SpaceBlock>,
+  ): Promise<void> {
     const selected = copy(space);
+    const initial = blocks === undefined ? undefined : copy(blocks);
     return this.#libraryIntent(
       {
         pages: [],
@@ -949,6 +954,7 @@ export class SpaceRootReorder {
               spaceId: selected.id,
               baseRootOrderRevision: selected.rootOrderRevision,
               title,
+              ...(initial === undefined ? {} : { blocks: initial }),
             },
           },
         };
@@ -1425,7 +1431,7 @@ export class SpaceRootReorder {
         space.rootOrderRevision !== request.input.baseRootOrderRevision + 1 ||
         page.spaceId !== space.id ||
         page.title !== request.input.title ||
-        page.revision !== 0 ||
+        (page.revision !== 0 && !request.input.blocks?.length) ||
         page.trash ||
         !page.rootOrder ||
         !/^[0-9a-f]{32}$/.test(page.rootOrder) ||
