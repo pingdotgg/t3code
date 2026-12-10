@@ -1,4 +1,4 @@
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import { CodexCliError, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 import { terminalNumber } from "@t3tools/shared/terminalLabels";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -7,6 +7,8 @@ import {
   orderCodexCliProviders,
   resolveDefaultCodexCliInstanceId,
   resolveTerminalCloseStrategy,
+  shouldReportCodexCliLaunchFailure,
+  staleCodexCliTerminalIds,
   type CodexCliProviderCandidate,
 } from "./codexCli.logic";
 
@@ -116,5 +118,26 @@ describe("codexCli close routing and terminal id allocation", () => {
     const suffixed = nextCodexCliTerminalId(["codex-cli-1"], "abcd");
     expect(suffixed).toBe("codex-cli-2-abcd");
     expect(terminalNumber(suffixed)).toBeUndefined();
+  });
+});
+
+describe("codexCli session recovery", () => {
+  it("treats only Codex CLI tabs with no local or server session as dead", () => {
+    expect(
+      staleCodexCliTerminalIds(
+        ["default", "codex-cli-1", "codex-cli-2", "codex-cli-3"],
+        new Set(["codex-cli-2"]),
+        new Set(["codex-cli-3", "default"]),
+      ),
+    ).toEqual(["codex-cli-1"]);
+  });
+
+  it("reports launch failures except the stopped result of a stop the user asked for", () => {
+    const stopped = new CodexCliError({ reason: "stopped", detail: "stopped while starting" });
+    const failed = new CodexCliError({ reason: "launch_failed", detail: "boom" });
+    expect(shouldReportCodexCliLaunchFailure(stopped, true)).toBe(false);
+    expect(shouldReportCodexCliLaunchFailure(stopped, false)).toBe(true);
+    expect(shouldReportCodexCliLaunchFailure(failed, true)).toBe(true);
+    expect(shouldReportCodexCliLaunchFailure(new Error("network"), true)).toBe(true);
   });
 });
