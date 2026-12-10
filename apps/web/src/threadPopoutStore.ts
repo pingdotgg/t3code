@@ -195,8 +195,9 @@ function mirrorDocumentStyles(child: Document): () => void {
 
 /**
  * Marks the pop-out's body while macOS draws its window buttons over the page, which it does
- * except in full screen. A new pop-out is never full screen. The root's attributes are this
- * page's, which `mirrorDocumentStyles` copies over.
+ * except in full screen. A new pop-out starts windowed unless it opens from a full screen window;
+ * then the desktop app sends its state once at creation. The root's attributes are this page's,
+ * which `mirrorDocumentStyles` copies over.
  */
 function trackWindowButtons(child: Document, name: string): () => void {
   if (!isMacPlatform(navigator.platform)) return () => {};

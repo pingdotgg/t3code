@@ -901,6 +901,11 @@ export const make = Effect.gen(function* () {
       if (environment.platform === "darwin") {
         syncMacosWindowButtons(popout);
         // The page that draws the pop-out runs in this window, so it hears the pop-out's state here.
+        // A pop-out opened from a full screen window starts full screen without an enter event.
+        // The page subscribes in the same task as `window.open`, so this message cannot beat it.
+        if (popout.isFullScreen()) {
+          window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, true, frameName);
+        }
         popout.on("enter-full-screen", () => {
           if (!window.isDestroyed()) {
             window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, true, frameName);
