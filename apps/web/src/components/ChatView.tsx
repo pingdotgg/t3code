@@ -4200,9 +4200,7 @@ export default function ChatView(props: ChatViewProps) {
               data-chat-composer-overlay="true"
               className={
                 isDraftHeroState
-                  ? // A tall draft lifts the headline past the top of the pane, over the header. Clip that edge only:
-                    // a composer taller than the pane still runs past the bottom, where the column scrolls to it.
-                    "pointer-events-none absolute inset-0 z-20 flex flex-col [clip-path:inset(0_-100vmax_-100vmax)] before:basis-[max(0px,calc(50%-5rem))] *:shrink-0 [@media(max-height:34rem)]:before:basis-[max(0px,calc(100%-12rem))]"
+                  ? "pointer-events-none absolute inset-0 z-20 flex flex-col before:basis-[max(0px,calc(50%-5rem))] *:shrink-0 [@media(max-height:34rem)]:before:basis-[max(0px,calc(100%-12rem))]"
                   : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 sm:pt-2"
               }
             >
@@ -4212,7 +4210,10 @@ export default function ChatView(props: ChatViewProps) {
                   className="group/composer-stack pointer-events-auto relative z-10 mx-auto w-full max-w-(--chat-content-max-width)"
                 >
                   {isDraftHeroState ? (
-                    <div className="absolute inset-x-0 bottom-full">
+                    <div
+                      className="absolute inset-x-0 bottom-full"
+                      ref={hideDraftHeroHeadlineOutsidePane}
+                    >
                       <div
                         className="pb-4 group-has-data-[composer-shoulder-tab]/composer-stack:pb-0"
                         style={
@@ -4763,6 +4764,23 @@ export default function ChatView(props: ChatViewProps) {
 }
 
 // Chromium on Linux pastes PRIMARY into the focused editable unless the middle mouseup is cancelled.
+// A tall draft lifts the out-of-flow headline past the top of the pane, onto the header. Hide all of
+// it until it fits again rather than drawing it over the header or cutting it off at the pane edge.
+function hideDraftHeroHeadlineOutsidePane(headline: HTMLDivElement | null) {
+  const pane = headline?.closest<HTMLElement>('[data-chat-composer-overlay="true"]');
+  if (!headline || !pane) return;
+  const observer = new IntersectionObserver(
+    ([entry]) => {
+      if (!entry) return;
+      const outside = entry.boundingClientRect.top < (entry.rootBounds?.top ?? 0) - 0.5;
+      headline.style.visibility = outside ? "hidden" : "";
+    },
+    { root: pane, threshold: 1 },
+  );
+  observer.observe(headline);
+  return () => observer.disconnect();
+}
+
 function preventMiddleClickPasteOutsideEditable(event: ReactMouseEvent) {
   if (event.button !== 1 || isEditableFocused(event.target)) return;
   event.preventDefault();
