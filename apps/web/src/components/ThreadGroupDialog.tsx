@@ -113,9 +113,11 @@ function ThreadGroupDialog({ request }: { request: Request }) {
   const setGroups = useSetThreadGroups();
   const removing = request.kind === "dissolve";
   // Typing an existing name joins that group. Two groups with one name are hard to tell apart.
+  // An exact match wins over an accent-insensitive one, since "Cafe" and "Café" can both exist.
   const namedGroup =
     request.kind === "add"
-      ? groups.find((g) => foldSearchText(g.name) === foldSearchText(name.trim()))
+      ? (groups.find((g) => g.name.toLowerCase() === name.trim().toLowerCase()) ??
+        groups.find((g) => foldSearchText(g.name) === foldSearchText(name.trim())))
       : undefined;
 
   const apply = async (target: ThreadGroup | null) => {
