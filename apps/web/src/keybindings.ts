@@ -491,6 +491,14 @@ export function isTerminalNewShortcut(
   return matchesCommandShortcut(event, keybindings, "terminal.new", options);
 }
 
+export function isCodexCliOpenShortcut(
+  event: ShortcutEventLike,
+  keybindings: ResolvedKeybindingsConfig,
+  options?: ShortcutMatchOptions,
+): boolean {
+  return matchesCommandShortcut(event, keybindings, "codexCli.open", options);
+}
+
 export function isTerminalCycleShortcut(
   event: ShortcutEventLike,
   keybindings: ResolvedKeybindingsConfig,
