@@ -287,8 +287,17 @@ describe("composer file attachments", () => {
         uri.endsWith("clip.mov") ? video.fileSize : 3,
       );
 
-      const result = await pickComposerMedia({ existingCount: 0, maxVideoBytes: 50 * 1024 * 1024 });
+      const onAssetsSelected = vi.fn();
+      const result = await pickComposerMedia({
+        existingCount: 0,
+        maxVideoBytes: 50 * 1024 * 1024,
+        onAssetsSelected,
+      });
 
+      expect(onAssetsSelected).toHaveBeenCalledExactlyOnceWith(2);
+      expect(onAssetsSelected.mock.invocationCallOrder[0]).toBeLessThan(
+        mocks.copy.mock.invocationCallOrder[0]!,
+      );
       expect(mocks.pickMedia).toHaveBeenCalledWith(
         expect.objectContaining({
           mediaTypes: ["images", "videos"],
