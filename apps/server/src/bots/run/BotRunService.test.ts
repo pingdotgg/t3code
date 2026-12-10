@@ -255,7 +255,6 @@ const terminal = (runs: BotRunService["Service"], id: BotRunId) =>
 
 const dailySchedule = Effect.fnUntraced(function* () {
   const registry = yield* BotRegistry;
-  const sql = yield* BotDatabase;
   const bot = yield* registry.create(
     {
       name: "Daily schedule",
@@ -265,7 +264,7 @@ const dailySchedule = Effect.fnUntraced(function* () {
     { kind: "user" },
   );
   const schedule = bot.schedules[0]!;
-  yield* sql`UPDATE bot_schedules SET enabled = 1 WHERE id = ${schedule.id}`;
+  yield* registry.setScheduleEnabled(bot.id, schedule.id, true);
   yield* registry.setEnabled(bot.id, true);
   return { bot, schedule };
 });
@@ -365,6 +364,66 @@ it.effect("S8 catches up once after downtime, then follows the next cron occurre
             expect(launches).toHaveLength(2);
             expect(yield* runs.listForBot(bot.id, page)).toHaveLength(2);
           }).pipe(Effect.provide(restarted.context));
+        }),
+      ),
+    ),
+  ),
+);
+
+it.effect("pausing a Bot skips due times and resumes only its enabled Schedule", () =>
+  beforeDue().pipe(
+    Effect.andThen(
+      withFixture(({ opened }) =>
+        Effect.gen(function* () {
+          const registry = yield* BotRegistry;
+          const runs = yield* BotRunService;
+          const bot = yield* registry.create(
+            {
+              name: "Daily checks",
+              from: { kind: "manual", prompt: "Check status" },
+              schedules: [
+                { cron: "0 3 * * *", prompt: "Check the queue" },
+                { cron: "0 3 * * *", prompt: "Check the archive" },
+              ],
+            },
+            { kind: "user" },
+          );
+          const [active, inactive] = bot.schedules;
+          yield* registry.setScheduleEnabled(bot.id, active!.id, true);
+          yield* registry.setEnabled(bot.id, true);
+          yield* TestClock.adjust(0);
+          yield* registry.setEnabled(bot.id, false);
+          yield* TestClock.setTime(Date.parse(scheduleDay(9, 5)));
+          expect(yield* runs.listForBot(bot.id, page)).toEqual([]);
+          expect(yield* registry.list()).toMatchObject([
+            {
+              status: "disabled",
+              schedules: [
+                { id: active!.id, enabled: true, nextDueAt: null },
+                { id: inactive!.id, enabled: false, nextDueAt: null },
+              ],
+            },
+          ]);
+
+          yield* registry.setEnabled(bot.id, true);
+          yield* TestClock.adjust(0);
+          expect(yield* runs.listForBot(bot.id, page)).toEqual([]);
+          const nextDueAt = scheduleDay(10, 3);
+          expect(yield* registry.list()).toMatchObject([
+            {
+              status: "enabled",
+              schedules: [
+                { id: active!.id, enabled: true, nextDueAt },
+                { id: inactive!.id, enabled: false, nextDueAt: null },
+              ],
+            },
+          ]);
+          yield* TestClock.setTime(Date.parse(nextDueAt));
+          yield* Queue.take(opened);
+          expect(yield* runs.listForBot(bot.id, page)).toMatchObject([
+            { trigger: { kind: "schedule", scheduleId: active!.id, dueAt: nextDueAt } },
+          ]);
+          expect((yield* registry.list())[0]?.schedules[1]?.lastResult).toBeNull();
         }),
       ),
     ),

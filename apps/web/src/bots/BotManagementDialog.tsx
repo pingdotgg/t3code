@@ -1,10 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { Bot, BotId, EnvironmentId } from "@t3tools/contracts";
+import type { Bot, BotId, BotSchedule, EnvironmentId } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { AsyncResult } from "effect/reactivity";
 import { useLocale, useMessages } from "gt-react";
 import { EllipsisIcon } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 
@@ -329,29 +329,14 @@ function BotDetails({
         bot.schedules.length > 0 ? (
           <ul className="divide-y divide-border">
             {bot.schedules.map((schedule) => (
-              <li key={schedule.id} className="grid gap-1 py-2 text-sm">
-                <span>{schedule.prompt}</span>
-                <span className="font-mono text-xs text-muted-foreground">
-                  {schedule.cron} ·{" "}
-                  {m(schedule.enabled ? botsMessages.enabled : botsMessages.disabled)}
-                </span>
-                {enabled && schedule.nextDueAt && (
-                  <span className="text-xs">
-                    {m(botsMessages.nextDue)} ·{" "}
-                    <time dateTime={schedule.nextDueAt}>
-                      {formatter.format(new Date(schedule.nextDueAt))}
-                    </time>
-                  </span>
-                )}
-                <span className="text-xs">
-                  {m(botsMessages.scheduleLastResult)} ·{" "}
-                  {schedule.lastResult === null || schedule.lastResult === undefined
-                    ? m(botsMessages.none)
-                    : schedule.lastResult.status === "skipped"
-                      ? m(botsMessages.scheduleSkippedBusy)
-                      : m(runStatusMessages[schedule.lastResult.status])}
-                </span>
-              </li>
+              <ScheduleRow
+                key={schedule.id}
+                botId={bot.id}
+                botEnabled={enabled}
+                environmentId={environmentId}
+                formatter={formatter}
+                schedule={schedule}
+              />
             ))}
           </ul>
         ) : (
@@ -398,5 +383,77 @@ function BotDetails({
         </AlertDialogPopup>
       </AlertDialog>
     </section>
+  );
+}
+
+function ScheduleRow({
+  botId,
+  botEnabled,
+  environmentId,
+  formatter,
+  schedule,
+}: {
+  botId: BotId;
+  botEnabled: boolean;
+  environmentId: EnvironmentId;
+  formatter: Intl.DateTimeFormat;
+  schedule: BotSchedule;
+}) {
+  const m = useMessages();
+  const promptId = useId();
+  const canToggle = useAtomValue(botEnvironment.setScheduleEnabled.permissionAtom(environmentId));
+  const setEnabled = useAtomCommand(botEnvironment.setScheduleEnabled, { reportFailure: false });
+  const [pending, setPending] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  const toggle = async (enabled: boolean) => {
+    setPending(true);
+    setFailed(false);
+    const result = await setEnabled({
+      environmentId,
+      input: { botId, scheduleId: schedule.id, enabled },
+    });
+    setPending(false);
+    setFailed(result._tag === "Failure");
+  };
+
+  return (
+    <li className="grid gap-1 py-2 text-sm">
+      <div className="flex items-start justify-between gap-3">
+        <span id={promptId} className="min-w-0 wrap-break-word">
+          {schedule.prompt}
+        </span>
+        <Switch
+          aria-labelledby={promptId}
+          checked={schedule.enabled}
+          disabled={!canToggle || pending}
+          onCheckedChange={(enabled) => void toggle(enabled)}
+        />
+      </div>
+      <span className="font-mono text-xs text-muted-foreground">
+        {schedule.cron} · {m(schedule.enabled ? botsMessages.enabled : botsMessages.disabled)}
+      </span>
+      {botEnabled && schedule.enabled && schedule.nextDueAt && (
+        <span className="text-xs">
+          {m(botsMessages.nextDue)} ·{" "}
+          <time dateTime={schedule.nextDueAt}>
+            {formatter.format(new Date(schedule.nextDueAt))}
+          </time>
+        </span>
+      )}
+      <span className="text-xs">
+        {m(botsMessages.scheduleLastResult)} ·{" "}
+        {schedule.lastResult == null
+          ? m(botsMessages.none)
+          : schedule.lastResult.status === "skipped"
+            ? m(botsMessages.scheduleSkippedBusy)
+            : m(runStatusMessages[schedule.lastResult.status])}
+      </span>
+      {failed && (
+        <p role="alert" className="text-xs text-destructive">
+          {m(botsMessages.scheduleSaveFailed)}
+        </p>
+      )}
+    </li>
   );
 }

@@ -135,17 +135,20 @@ export const make = Effect.gen(function* () {
     const skills = yield* readSkills(dir, definitionEntries);
     const sha = builtIn
       ? null
-      : yield* processRunner
-          .run({
+      : yield* Effect.gen(function* () {
+          const result = yield* processRunner.run({
             command: "git",
             cwd: dir,
-            args: ["rev-parse", "--verify", "HEAD"],
+            args: ["rev-parse", "--show-toplevel", "HEAD"],
             timeout: "5 seconds",
-          })
-          .pipe(
-            Effect.map((result) => (result.code === 0 ? result.stdout.trim() : null)),
-            Effect.orElseSucceed(() => null),
-          );
+          });
+          if (result.code !== 0) return null;
+          const output = result.stdout.trimEnd();
+          const separator = output.lastIndexOf("\n");
+          const gitRoot = output.slice(0, separator).replace(/\r$/, "");
+          const templateDir = yield* fs.realPath(dir);
+          return path.relative(templateDir, gitRoot) === "" ? output.slice(separator + 1) : null;
+        }).pipe(Effect.orElseSucceed(() => null));
     if (sha) {
       const version: TemplateVersion = { kind: "git", sha };
       return { manifest, soul, prompt, version, dir };

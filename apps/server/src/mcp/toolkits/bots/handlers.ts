@@ -116,6 +116,26 @@ const trigger = Effect.fn("mcp.refreshBots.trigger")(function* (request: Refresh
     );
 });
 
+const setScheduleEnabled = Effect.fn("mcp.refreshBots.setScheduleEnabled")(function* (
+  request: Extract<RefreshBotsRequest, { action: "setScheduleEnabled" }>,
+) {
+  const registry = yield* BotServices.BotRegistry;
+  return yield* registry
+    .setScheduleEnabled(request.botId, request.scheduleId, request.enabled)
+    .pipe(
+      Effect.catchTags({
+        BotNotFoundError: () =>
+          new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "The Bot was not found.",
+          }),
+        BotValidationError: (error) =>
+          new OrchestratorMcpFailure({ code: "invalid_request", message: error.message }),
+      }),
+      Effect.flatMap(result),
+    );
+});
+
 export const layer = McpToolAccess.toLayer(
   BotsToolkit,
   Effect.gen(function* () {
@@ -165,26 +185,21 @@ export const layer = McpToolAccess.toLayer(
               ? dispatchWrite(request).pipe(Effect.provide(services))
               : runReceipt(request).pipe(Effect.provide(services)),
           ),
-          McpToolAccess.writesOwnerWork("operate Refresh Bots", (request) =>
-            request.action === "probe"
-              ? BotProbe.run(request.timeoutMinutes).pipe(
+          McpToolAccess.writesOwnerWork("operate Refresh Bots", (request) => {
+            switch (request.action) {
+              case "probe":
+                return BotProbe.run(request.timeoutMinutes).pipe(
                   Effect.flatMap(result),
                   Effect.provide(services),
-                )
-              : trigger(request).pipe(Effect.provide(services)),
-          ),
+                );
+              case "setScheduleEnabled":
+                return setScheduleEnabled(request).pipe(Effect.provide(services));
+              default:
+                return trigger(request).pipe(Effect.provide(services));
+            }
+          }),
         ),
       ),
     };
   }),
 );
-
-// DD-780 create and enable.
-
-// DD-783 open conversations through BotConversations; conversation RPC reserved in DD-779.
-// DD-784 extends trigger waiting and Schedule recovery through BotRunService.
-// DD-785 guards existing thread tools; no extra refresh_bots action.
-
-// DD-786 listActivity and probe.
-// DD-787 listInbox.
-// DD-788 plugin callers use ctx.bus and ctx.bots.

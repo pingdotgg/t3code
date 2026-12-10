@@ -1,0 +1,7 @@
+{
+  "id": "dd778-schedule-apps-web-src-i18n-translations-fr-json",
+  "upstreamPath": "apps/web/src/i18n/translations/fr.json",
+  "summary": "Catalog the Bot Schedule switch error message.",
+  "reason": "Refresh supports independently enabling Bot Schedules on top of the upstream host.",
+  "exitCondition": "Remove when upstream manages per-Bot Schedule switches through an equivalent surface or Refresh retires its Bot Schedules."
+}

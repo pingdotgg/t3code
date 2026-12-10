@@ -377,11 +377,20 @@ export interface PluginBots {
 }
 
 export const REFRESH_BOTS_MCP_TOOL = "refresh_bots";
+export const BotScheduleSetEnabledInput = Schema.Struct({
+  botId: BotId,
+  scheduleId: ScheduleId,
+  enabled: Schema.Boolean,
+});
 const OptionalRunId = { runId: Schema.optionalKey(BotRunId) };
 export const RefreshBotsRequest = Schema.Union([
   Schema.Struct({ action: Schema.Literal("list") }),
   Schema.Struct({ action: Schema.Literal("create"), input: CreateBotInput }),
   Schema.Struct({ action: Schema.Literal("setEnabled"), botId: BotId, enabled: Schema.Boolean }),
+  Schema.Struct({
+    action: Schema.Literal("setScheduleEnabled"),
+    ...BotScheduleSetEnabledInput.fields,
+  }),
   Schema.Struct({ action: Schema.Literal("runStart"), ...OptionalRunId }),
   Schema.Struct({ action: Schema.Literal("runFinish"), ...OptionalRunId, summary: Schema.String }),
   Schema.Struct({

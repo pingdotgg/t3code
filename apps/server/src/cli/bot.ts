@@ -38,6 +38,30 @@ const listCommand = Command.make("list", { baseDir: baseDirFlag }).pipe(
   ),
 );
 
+const scheduleToggleCommand = (action: "enable" | "disable") =>
+  Command.make(action, {
+    baseDir: baseDirFlag,
+    botId: Argument.String("botId"),
+    scheduleId: Argument.String("scheduleId"),
+  }).pipe(
+    Command.withDescription(
+      action === "enable" ? "Enable a Bot Schedule." : "Disable a Bot Schedule.",
+    ),
+    Command.withHandler(({ baseDir, botId, scheduleId }) =>
+      callBot(baseDir, {
+        action: "setScheduleEnabled",
+        botId,
+        scheduleId,
+        enabled: action === "enable",
+      }).pipe(reportThreadErrors),
+    ),
+  );
+
+const scheduleCommand = Command.make("schedule").pipe(
+  Command.withDescription("Manage Bot Schedules."),
+  Command.withSubcommands([scheduleToggleCommand("enable"), scheduleToggleCommand("disable")]),
+);
+
 const runStartCommand = Command.make("start", {
   baseDir: baseDirFlag,
   run: runFlag,
@@ -153,13 +177,12 @@ const probeCommand = Command.make("probe", {
 
 export const botCommand = Command.make("bot").pipe(
   Command.withDescription("Manage Refresh Bots."),
-  Command.withSubcommands([listCommand, runCommand, emitCommand, triggerCommand, probeCommand]),
+  Command.withSubcommands([
+    listCommand,
+    runCommand,
+    emitCommand,
+    triggerCommand,
+    probeCommand,
+    scheduleCommand,
+  ]),
 );
-
-// DD-780 uses MCP for Template and Registry actions.
-// DD-783 uses the conversation route; no extra CLI command.
-// DD-784 builds on trigger --wait.
-
-// DD-785 uses existing thread commands.
-// DD-787 uses Inbox; no extra CLI command.
-// DD-788 uses plugin context; no extra CLI command.

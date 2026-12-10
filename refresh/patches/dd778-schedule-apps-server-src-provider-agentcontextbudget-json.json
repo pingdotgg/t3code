@@ -1,0 +1,7 @@
+{
+  "id": "dd778-schedule-apps-server-src-provider-agentcontextbudget-json",
+  "upstreamPath": "apps/server/src/provider/agentContextBudget.json",
+  "summary": "Record the advertised MCP tool list size with the Bot Schedule toggle.",
+  "reason": "Refresh advertises its Bot Schedule mutation through the refresh_bots MCP tool.",
+  "exitCondition": "Remove when Refresh no longer advertises its own Bot Schedule mutation."
+}

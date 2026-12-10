@@ -12,6 +12,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import {
+  AuthOrchestrationReadScope,
   CommandId,
   IsoDateTime,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
@@ -172,6 +173,77 @@ it("provisions an independent Bot database and exposes the CLI and MCP stubs on 
     expect(inboxList.result).toMatchObject({
       structuredContent: { result: [{ message: inbox.message, decision: null }] },
     });
+  });
+});
+
+it("toggles a Schedule through WebSocket RPC and CLI with owner authorization", async () => {
+  await withHost("0.1.0", [], async ({ stateDir, origin, home, cli, outsideMcpAuthorization }) => {
+    const authLayer = EnvironmentAuth.layerRuntime.pipe(
+      Layer.provide(ServerConfig.layerTest(home, NodePath.dirname(stateDir))),
+      Layer.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
+    );
+    const protocol = (token: string) => {
+      const url = new URL("/ws", origin);
+      url.protocol = "ws:";
+      url.searchParams.set(
+        ORCHESTRATION_PROTOCOL_QUERY_PARAM,
+        String(ORCHESTRATION_PROTOCOL_VERSION),
+      );
+      return RpcClient.layerProtocolSocket().pipe(
+        Layer.provide(RpcSerialization.layerJson),
+        Layer.provide(
+          Socket.layerWebSocket(url.href, { headers: { authorization: `Bearer ${token}` } }).pipe(
+            Layer.provide(NodeWS.layerWebSocketConstructor),
+          ),
+        ),
+      );
+    };
+    await Effect.gen(function* () {
+      const auth = yield* EnvironmentAuth.EnvironmentAuth;
+      const owner = yield* auth.issueSession();
+      const reader = yield* auth.issueSession({ scopes: [AuthOrchestrationReadScope] });
+      yield* Effect.gen(function* () {
+        const rpc = yield* RpcClient.make(WsRpcGroup);
+        const bot = yield* rpc[WS_METHODS.botsCreate]({
+          from: { kind: "template", templateId: "probe" },
+        });
+        const [schedule] = bot.schedules;
+        expect(schedule!.enabled).toBe(false);
+        const input = { botId: bot.id, scheduleId: schedule!.id, enabled: true };
+        const denied = yield* Effect.gen(function* () {
+          const readOnly = yield* RpcClient.make(WsRpcGroup);
+          return yield* Effect.flip(readOnly[WS_METHODS.botSchedulesSetEnabled](input));
+        }).pipe(Effect.provide(protocol(reader.token)));
+        expect(denied).toMatchObject({ _tag: "EnvironmentAuthorizationError" });
+
+        const mcp = yield* Effect.promise(async () =>
+          mcpClient(new URL("/mcp", origin).href, await outsideMcpAuthorization()),
+        );
+        const readOnlyReply = yield* Effect.promise(() =>
+          mcp("tools/call", {
+            name: REFRESH_BOTS_MCP_TOOL,
+            arguments: { action: "setScheduleEnabled", ...input },
+          }),
+        );
+        expect(readOnlyReply.result).toMatchObject({ isError: true });
+        expect(yield* rpc[WS_METHODS.botsList]({})).toMatchObject([
+          { schedules: [{ enabled: false }] },
+        ]);
+
+        yield* rpc[WS_METHODS.botSchedulesSetEnabled](input);
+        expect(yield* rpc[WS_METHODS.botsList]({})).toMatchObject([
+          { schedules: [{ enabled: true, nextDueAt: null }] },
+        ]);
+        yield* Effect.promise(() => cli("bot", "schedule", "disable", bot.id, schedule!.id));
+        expect(yield* rpc[WS_METHODS.botsList]({})).toMatchObject([
+          { schedules: [{ enabled: false }] },
+        ]);
+        yield* Effect.promise(() => cli("bot", "schedule", "enable", bot.id, schedule!.id));
+        expect(yield* rpc[WS_METHODS.botsList]({})).toMatchObject([
+          { schedules: [{ enabled: true }] },
+        ]);
+      }).pipe(Effect.provide(protocol(owner.token)));
+    }).pipe(Effect.provide(authLayer), Effect.scoped, Effect.runPromise);
   });
 });
 

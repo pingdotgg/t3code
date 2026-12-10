@@ -5,6 +5,7 @@ import {
   BotId,
   BotNotFoundError,
   BotPatch,
+  BotScheduleSetEnabledInput,
   BotStillEnabledError,
   BotTemplateDetail,
   BotThreadLink,
@@ -2778,6 +2779,11 @@ export const BotManagementWsRpcs = [
     payload: Schema.Struct({ botId: BotId, enabled: Schema.Boolean }),
     success: Bot,
     error: Schema.Union([BotNotFoundError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.botSchedulesSetEnabled, {
+    payload: BotScheduleSetEnabledInput,
+    success: Bot,
+    error: Schema.Union([BotNotFoundError, BotValidationError, EnvironmentAuthorizationError]),
   }),
   Rpc.make(WS_METHODS.botsRemove, {
     payload: Schema.Struct({ botId: BotId }),

@@ -39,6 +39,7 @@ import * as ServerConfig from "../../config.ts";
 import * as GitWorkflow from "../../git/GitWorkflowService.ts";
 import * as ThreadLaunch from "../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
+import * as ProcessRunner from "../../processRunner.ts";
 import * as ManagedProjectFolders from "../../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
@@ -125,6 +126,7 @@ function layerForBots(baseDir: string, launches: ThreadLaunch.ThreadLaunchInput[
     Layer.provide(GitVcsDriver.layer.pipe(Layer.provide(VcsProcess.layer))),
     Layer.provide(Layer.mock(ProviderInstanceRegistry)({ getInstance: () => Effect.undefined })),
     Layer.provideMerge(ServerConfig.layerTest(baseDir, baseDir)),
+    Layer.provideMerge(ProcessRunner.layer),
   );
 }
 
@@ -165,7 +167,9 @@ it.effect(
           nextDueAt: null,
         }),
       ]);
-      expect(first.schedules[0]?.id).not.toBe(second.schedules[0]?.id);
+      const [schedule] = first.schedules;
+      const [otherSchedule] = second.schedules;
+      expect(schedule!.id).not.toBe(otherSchedule!.id);
 
       yield* registry.setEnabled(first.id, true);
       const read = () =>
@@ -174,16 +178,34 @@ it.effect(
         status: "enabled",
         schedules: [
           {
-            id: first.schedules[0]?.id,
+            id: schedule!.id,
             enabled: false,
-            nextDueAt: s1NextDue,
+            nextDueAt: null,
           },
         ],
+      });
+      expect(
+        yield* Effect.flip(registry.setScheduleEnabled(first.id, otherSchedule!.id, true)),
+      ).toMatchObject({ _tag: "BotValidationError" });
+      yield* registry.setScheduleEnabled(first.id, schedule!.id, true);
+      expect(yield* read()).toMatchObject({
+        status: "enabled",
+        schedules: [{ id: schedule!.id, enabled: true, nextDueAt: s1NextDue }],
       });
       yield* registry.setEnabled(first.id, false);
       expect(yield* read()).toMatchObject({
         status: "disabled",
-        schedules: [{ id: first.schedules[0]?.id, enabled: false, nextDueAt: null }],
+        schedules: [{ id: schedule!.id, enabled: true, nextDueAt: null }],
+      });
+      yield* registry.setEnabled(first.id, true);
+      expect(yield* read()).toMatchObject({
+        status: "enabled",
+        schedules: [{ id: schedule!.id, enabled: true, nextDueAt: s1NextDue }],
+      });
+      yield* registry.setScheduleEnabled(first.id, schedule!.id, false);
+      expect(yield* read()).toMatchObject({
+        status: "enabled",
+        schedules: [{ id: schedule!.id, enabled: false, nextDueAt: null }],
       });
     }).pipe(withBotServices),
 );
@@ -287,8 +309,25 @@ it.effect("rejects model providers outside Claude and Codex before provisioning 
         by,
       ),
     );
-    expect(bad).toMatchObject({ _tag: "BotValidationError", message: "这个模型暂不支持 Bot" });
+    expect(bad).toMatchObject({
+      _tag: "BotValidationError",
+      message: "This model is not supported for Bots.",
+    });
     expect(yield* registry.list()).toEqual([]);
+  }).pipe(withBotServices),
+);
+
+it.effect("validates a Bot's allowed topics using the TopicBus name format", () =>
+  Effect.gen(function* () {
+    const registry = yield* Contract.BotRegistry;
+    const allowedTopics = ["example_team.daily-check.v2", "refresh.activity"];
+    const bot = yield* registry.create({ ...probe, allowedTopics }, by);
+    for (const topic of ["example", "Example.topic", "example..topic", "refresh.unreserved"]) {
+      expect(yield* Effect.flip(registry.update(bot.id, { allowedTopics: [topic] }))).toMatchObject(
+        { _tag: "BotValidationError" },
+      );
+    }
+    expect(yield* registry.list()).toMatchObject([{ id: bot.id, allowedTopics }]);
   }).pipe(withBotServices),
 );
 
@@ -297,6 +336,28 @@ it.effect("imports a Template independently of its source and versions fresh fil
     const templates = yield* Contract.TemplateLoader;
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+    const processRunner = yield* ProcessRunner.ProcessRunner;
+    const { baseDir } = yield* ServerConfig.ServerConfig;
+    const git = (cwd: string, ...args: string[]) =>
+      processRunner.run({ command: "git", cwd, args });
+    const initializeRepo = Effect.fnUntraced(function* (cwd: string) {
+      expect((yield* git(cwd, "init")).code).toBe(0);
+      expect(
+        (yield* git(
+          cwd,
+          "-c",
+          "user.name=Template Fixture",
+          "-c",
+          "user.email=template@example.com",
+          "commit",
+          "--allow-empty",
+          "--no-gpg-sign",
+          "-m",
+          "Template fixture",
+        )).code,
+      ).toBe(0);
+    });
+    yield* initializeRepo(baseDir);
     const source = yield* fs.makeTempDirectoryScoped({ prefix: "dd780-template-source-" });
     const manifest = {
       id: "example",
@@ -326,6 +387,12 @@ it.effect("imports a Template independently of its source and versions fresh fil
 
     yield* fs.writeFileString(path.join(initial.dir, "skills", "SKILL.md"), "Second version");
     expect((yield* templates.load("example")).version).not.toEqual(initial.version);
+    yield* initializeRepo(initial.dir);
+    const head = yield* git(initial.dir, "rev-parse", "HEAD");
+    expect((yield* templates.load("example")).version).toEqual({
+      kind: "git",
+      sha: head.stdout.trim(),
+    });
     yield* fs.remove(path.join(initial.dir, "prompt.md"));
     expect(yield* Effect.flip(templates.load("example"))).toMatchObject({ _tag: "TemplateError" });
   }).pipe(withBotServices),

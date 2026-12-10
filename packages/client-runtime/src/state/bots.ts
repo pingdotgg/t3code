@@ -36,6 +36,10 @@ export function createBotEnvironmentAtoms<R, E>(
     label: "bots:set-enabled",
     tag: WS_METHODS.botsSetEnabled,
   });
+  const setScheduleEnabled = createEnvironmentRpcCommand(runtime, {
+    label: "bots:schedule:set-enabled",
+    tag: WS_METHODS.botSchedulesSetEnabled,
+  });
   const remove = createEnvironmentRpcCommand(runtime, {
     label: "bots:remove",
     tag: WS_METHODS.botsRemove,
@@ -91,6 +95,7 @@ export function createBotEnvironmentAtoms<R, E>(
     create,
     update,
     setEnabled,
+    setScheduleEnabled,
     remove,
     importTemplate,
     openConversation,

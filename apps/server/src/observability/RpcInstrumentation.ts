@@ -142,6 +142,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.botInboxDecide]: "bots",
   [WS_METHODS.botInboxPendingCount]: "bots",
   [WS_METHODS.botInboxSourceOf]: "bots",
+  [WS_METHODS.botSchedulesSetEnabled]: "bots",
   [WS_METHODS.botTemplatesList]: "botTemplates",
   [WS_METHODS.botTemplatesGet]: "botTemplates",
   [WS_METHODS.botTemplatesImport]: "botTemplates",

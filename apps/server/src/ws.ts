@@ -1268,6 +1268,8 @@ const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
       [WS_METHODS.botsCreate]: (input) => bots.create(input, { kind: "user" }),
       [WS_METHODS.botsUpdate]: ({ botId, patch }) => bots.update(botId, patch),
       [WS_METHODS.botsSetEnabled]: ({ botId, enabled }) => bots.setEnabled(botId, enabled),
+      [WS_METHODS.botSchedulesSetEnabled]: ({ botId, scheduleId, enabled }) =>
+        bots.setScheduleEnabled(botId, scheduleId, enabled),
       [WS_METHODS.botsRemove]: ({ botId }) => bots.remove(botId),
       [WS_METHODS.botTemplatesList]: () => templates.list(),
       [WS_METHODS.botTemplatesGet]: ({ templateId }) =>

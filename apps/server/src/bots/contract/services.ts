@@ -41,6 +41,7 @@ import {
   type PayloadInvalidError,
   type ReasonRequiredError,
   type RunStartReceipt,
+  type ScheduleId,
   type TemplateError,
   type TemplateManifest,
   type ThreadId,
@@ -81,6 +82,11 @@ export class BotRegistry extends Context.Service<
       patch: BotPatch,
     ) => Effect.Effect<Bot, BotNotFoundError | BotValidationError>;
     readonly setEnabled: (id: BotId, enabled: boolean) => Effect.Effect<Bot, BotNotFoundError>;
+    readonly setScheduleEnabled: (
+      botId: BotId,
+      scheduleId: ScheduleId,
+      enabled: boolean,
+    ) => Effect.Effect<Bot, BotNotFoundError | BotValidationError>;
     readonly remove: (id: BotId) => Effect.Effect<void, BotNotFoundError | BotStillEnabledError>;
     readonly subscribe: () => Stream.Stream<readonly Bot[]>;
   }

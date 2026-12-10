@@ -1,0 +1,7 @@
+{
+  "id": "dd778-schedule-apps-server-src-auth-rpcauthorization-ts",
+  "upstreamPath": "apps/server/src/auth/RpcAuthorization.ts",
+  "summary": "Require orchestration operate scope for the Bot Schedule mutation.",
+  "reason": "Refresh supports independently enabling Bot Schedules on top of the upstream host.",
+  "exitCondition": "Remove when upstream manages per-Bot Schedule switches through an equivalent surface or Refresh retires its Bot Schedules."
+}

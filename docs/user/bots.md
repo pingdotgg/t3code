@@ -4,6 +4,8 @@
 
 侧栏的 Bots 分组用于打开 Bot 对话。设置 › Bots 是 Template 的入口。管理 Bot 对话框提供运行、Schedule、主目录和设置页签。
 
+新建的 Schedule 默认关闭。确认 cron 和提示后，在管理对话框的 Schedule 页打开该条 Schedule。Bot 和 Schedule 都启用时才会显示下次到点并按时运行。停用 Bot 会暂停它的 Schedule，重新启用 Bot 后按各条 Schedule 保存的开关状态恢复。
+
 Bot 可以在项目里开会话并把任务转交给该会话的 Agent。要交给 Bot 一个已有的项目会话，请在 Bot 对话顶部选择「把会话交给 Bot」，选中会话并确认。目标会话的转交消息折叠标记为「Bot 转交」，点开可读消息并回到来源会话。
 
 Bot 可以把办完的会话收进 Settled。侧栏的 Settled 保留会话及其历史。打开会话后，可点顶部横幅的「恢复」将它移回活跃列表。Bot 仍可继续处理这条会话。

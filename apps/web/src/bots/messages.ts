@@ -57,6 +57,7 @@ export const botsMessages = {
   // DD-784
   runs: msg("Runs"),
   schedule: msg("Schedule"),
+  scheduleSaveFailed: msg("Could not update the Schedule."),
   runNow: msg("Run now"),
   runBusy: msg("The previous run is still running."),
   runFailed: msg("Could not start the Bot run."),

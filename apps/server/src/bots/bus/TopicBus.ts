@@ -28,6 +28,7 @@ import * as Stream from "effect/Stream";
 import { BotDatabase } from "../BotDatabase.ts";
 
 const topicName = /^[a-z0-9_-]+(?:\.[a-z0-9_-]+)+$/;
+export const isTopicName = (topic: string) => topicName.test(topic);
 const payloadLimit = 64 * 1024;
 const isJson = Schema.is(Schema.Json);
 const isActivity = Schema.is(ActivityPayload);
@@ -199,7 +200,7 @@ export const make = Effect.gen(function* () {
   const emit = Effect.fn("TopicBus.emit")(function* (source: MessageSource, input: EmitInput) {
     const { topic } = input;
     if (
-      !topicName.test(topic) ||
+      !isTopicName(topic) ||
       (source.kind !== "host" &&
         topic.startsWith("refresh.") &&
         topic !== "refresh.activity" &&

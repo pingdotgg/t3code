@@ -29,6 +29,7 @@ import * as Stream from "effect/Stream";
 import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
 import { BotDatabase, BotScheduleResults } from "../BotDatabase.ts";
+import { isTopicName } from "../bus/TopicBus.ts";
 import { parseCredentialRef } from "../credentials/parseCredentialRef.ts";
 import { nextBotDueAt, parseBotCron } from "./schedules.ts";
 
@@ -132,7 +133,8 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
         ...bot,
         schedules: bot.schedules.map((schedule) => ({
           ...schedule,
-          nextDueAt: bot.status === "enabled" ? nextBotDueAt(schedule.cron, now) : null,
+          nextDueAt:
+            bot.status === "enabled" && schedule.enabled ? nextBotDueAt(schedule.cron, now) : null,
         })),
       };
     });
@@ -150,7 +152,7 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
       const { instanceId } = patch.modelSelection;
       const driver = (yield* providers.getInstance(instanceId))?.driverKind ?? instanceId;
       if (!isBotProviderDriver(driver)) {
-        return yield* invalid("这个模型暂不支持 Bot");
+        return yield* invalid("This model is not supported for Bots.");
       }
     }
     if (patch.credentialRefs?.some((ref) => typeof parseCredentialRef(ref) !== "string")) {
@@ -159,9 +161,7 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
     if (
       patch.allowedTopics?.some(
         (topic) =>
-          !topic ||
-          /\s/.test(topic) ||
-          (topic.startsWith("refresh.") && !defaultTopics.includes(topic)),
+          !isTopicName(topic) || (topic.startsWith("refresh.") && !defaultTopics.includes(topic)),
       )
     )
       return yield* invalid("Enter valid Bot topics.");
@@ -290,7 +290,34 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
         const bot = yield* get(id);
         const status: Bot["status"] = enabled ? "enabled" : "disabled";
         yield* sql`UPDATE bots SET status = ${status} WHERE id = ${id}`.pipe(Effect.orDie);
+        if (!enabled) {
+          yield* sql`UPDATE bot_schedules SET next_due_at = NULL WHERE bot_id = ${id}`.pipe(
+            Effect.orDie,
+          );
+        }
         return { ...bot, status };
+      }),
+    );
+  });
+
+  const setScheduleEnabled = Effect.fn("BotRegistry.setScheduleEnabled")(function* (
+    botId: BotId,
+    scheduleId: ScheduleId,
+    enabled: boolean,
+  ) {
+    const enabledValue = enabled ? 1 : 0;
+    return yield* write(
+      Effect.gen(function* () {
+        const [updated] = yield* sql`
+          UPDATE bot_schedules
+          SET enabled = ${enabledValue},
+              next_due_at = CASE WHEN ${enabledValue} = 1 THEN next_due_at ELSE NULL END
+          WHERE bot_id = ${botId} AND id = ${scheduleId}
+          RETURNING id
+        `.pipe(Effect.orDie);
+        const bot = yield* get(botId);
+        if (updated === undefined) return yield* invalid("The Schedule was not found on this Bot.");
+        return bot;
       }),
     );
   });
@@ -320,7 +347,7 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
       }),
     );
 
-  return { list, create, update, setEnabled, remove, subscribe };
+  return { list, create, update, setEnabled, setScheduleEnabled, remove, subscribe };
 });
 
 function botFromRow(row: BotRow): Bot {

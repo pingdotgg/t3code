@@ -1,0 +1,7 @@
+{
+  "id": "dd778-schedule-apps-server-src-observability-rpcinstrumentation-ts",
+  "upstreamPath": "apps/server/src/observability/RpcInstrumentation.ts",
+  "summary": "Group the Bot Schedule mutation with the other Bot RPC metrics.",
+  "reason": "Refresh supports independently enabling Bot Schedules on top of the upstream host.",
+  "exitCondition": "Remove when upstream manages per-Bot Schedule switches through an equivalent surface or Refresh retires its Bot Schedules."
+}

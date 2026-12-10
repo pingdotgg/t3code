@@ -70,6 +70,8 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.botInboxDecide]: BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botInboxDecide],
   [WS_METHODS.botInboxPendingCount]: AuthOrchestrationReadScope,
   [WS_METHODS.botInboxSourceOf]: AuthOrchestrationReadScope,
+  [WS_METHODS.botSchedulesSetEnabled]:
+    BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botSchedulesSetEnabled],
   [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.getWorkflowScript]: AuthOrchestrationReadScope,
   [ORCHESTRATION_V2_WS_METHODS.getNativeChildWork]: AuthOrchestrationReadScope,

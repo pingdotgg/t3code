@@ -1,0 +1,7 @@
+{
+  "id": "dd778-schedule-packages-contracts-src-rpc-ts",
+  "upstreamPath": "packages/contracts/src/rpc.ts",
+  "summary": "Expose the Bot Schedule enable and disable RPC in the shared wire contract.",
+  "reason": "Refresh supports independently enabling Bot Schedules on top of the upstream host.",
+  "exitCondition": "Remove when upstream manages per-Bot Schedule switches through an equivalent surface or Refresh retires its Bot Schedules."
+}

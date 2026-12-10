@@ -1,0 +1,7 @@
+{
+  "id": "dd778-schedule-apps-server-src-ws-ts",
+  "upstreamPath": "apps/server/src/ws.ts",
+  "summary": "Dispatch the Bot Schedule enable and disable RPC to the Bot registry.",
+  "reason": "Refresh supports independently enabling Bot Schedules on top of the upstream host.",
+  "exitCondition": "Remove when upstream manages per-Bot Schedule switches through an equivalent surface or Refresh retires its Bot Schedules."
+}
