@@ -280,6 +280,51 @@ describe("v2 thread shell lists", () => {
     registry.dispose();
   });
 
+  it("stops ordinary questions at an active intermediate coordinator", () => {
+    const { registry, threads, snapshotAtom } = makeHarness();
+    const root = { ...v2ThreadShell, status: "completed" as const, activityRunStatus: null };
+    const coordinator = {
+      ...root,
+      id: ThreadId.make("coordinator"),
+      creationSource: "mcp" as const,
+      status: "running" as const,
+      activityRunStatus: "running" as const,
+      lineage: {
+        ...root.lineage,
+        parentThreadId: root.id,
+        relationshipToParent: "subagent" as const,
+      },
+    };
+    const child = {
+      ...coordinator,
+      id: ThreadId.make("child"),
+      lineage: { ...coordinator.lineage, parentThreadId: coordinator.id },
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make("question"),
+        kind: "user_input" as const,
+        createdAt: v2Now,
+      },
+    };
+    const parent = threads.threadShellAtom({ environmentId, threadId: root.id });
+    const dispose = registry.mount(parent);
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [root, coordinator, child],
+    });
+    expect(registry.get(parent)?.pendingSubagentRequest).toBeNull();
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [
+        root,
+        { ...coordinator, status: "completed" as const, activityRunStatus: null },
+        child,
+      ],
+    });
+    expect(registry.get(parent)?.pendingSubagentRequest).toBe("user_input");
+    dispose();
+    registry.dispose();
+  });
+
   it("flags the parent while a live subagent waits on a secret card", () => {
     const { registry, threads, snapshotAtom } = makeHarness();
     const root = v2ThreadShell;
@@ -646,6 +691,28 @@ describe("v2 thread shell lists", () => {
           ...helper,
           pendingRuntimeRequest: { ...approval, kind: "user_input" as const, userOnly: true },
         },
+      ],
+    });
+    expect(registry.get(threads.threadShellAtom(parentRef))?.pendingSubagentRequest).toBe(
+      "user_input",
+    );
+
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [{ ...parent, status: "running" as const, activityRunStatus: "running" as const }],
+    });
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [
+        {
+          ...task,
+          status: "completed" as const,
+          activityRunStatus: null,
+          pendingBackgroundTasks: [
+            { taskId: "login", kind: "command" as const, awaited: true, needsUserAction: true },
+          ],
+        },
+        { ...helper, pendingRuntimeRequest: { ...approval, kind: "user_input" as const } },
       ],
     });
     expect(registry.get(threads.threadShellAtom(parentRef))?.pendingSubagentRequest).toBe(
