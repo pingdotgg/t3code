@@ -13,10 +13,14 @@ import android.text.Editable
 import android.text.InputType
 import android.text.InputFilter
 import android.text.Layout
+import android.text.SpannableStringBuilder
 import android.text.Spanned
+import android.text.StaticLayout
+import android.text.TextPaint
 import android.text.TextUtils
 import android.text.TextWatcher
 import android.text.method.Touch
+import android.text.style.CharacterStyle
 import android.text.style.ReplacementSpan
 import android.util.TypedValue
 import android.view.DragEvent
@@ -279,6 +283,12 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
 
   fun setPlaceholder(placeholder: String) {
     editor.placeholder = placeholder
+    emitContentSizeIfNeeded()
+  }
+
+  fun setPlaceholderHint(placeholderHint: String) {
+    editor.placeholderHint = placeholderHint
+    emitContentSizeIfNeeded()
   }
 
   fun setClipboardFragment(fragment: String) {
@@ -463,7 +473,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     // JS can tell whether it fits a narrower row than the one it is laid out in; past
     // one line only the height matters. Trailing whitespace hangs past a line without
     // wrapping it, so getLineMax leaves it out.
-    val layout = editor.layout
+    val layout = editor.wrappedHintLayout() ?: editor.layout
     val contentHeight = layout?.height ?: editor.measuredHeight
     val contentWidth = singleLineContentWidth(layout)
     if (contentHeight == lastContentHeight && contentWidth == lastContentWidth) return
@@ -656,7 +666,8 @@ internal class SelectionAwareEditText(
 
   /**
    * Editable TextView hints do not ellipsize, so long placeholders wrap and grow the composer.
-   * Truncate the hint to the measured width instead.
+   * Truncate the hint to the measured width instead, unless it carries a `placeholderHint`: that
+   * placeholder is an offer the user can take, so it wraps to show whole.
    */
   var placeholder = ""
     set(value) {
@@ -664,14 +675,45 @@ internal class SelectionAwareEditText(
       applyPlaceholder()
     }
 
+  var placeholderHint = ""
+    set(value) {
+      field = value
+      applyPlaceholder()
+    }
+
   fun applyPlaceholder(availableWidth: Int = width - compoundPaddingLeft - compoundPaddingRight) {
-    val next =
-      if (availableWidth > 0) {
+    val next: CharSequence =
+      if (placeholderHint.isNotEmpty()) {
+        SpannableStringBuilder(placeholder).append("\u2002").append(
+          placeholderHint,
+          DimmedSpan,
+          Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+        )
+      } else if (availableWidth > 0) {
         TextUtils.ellipsize(placeholder, paint, availableWidth.toFloat(), TextUtils.TruncateAt.END)
       } else {
         placeholder
       }
     if (hint?.toString() != next.toString()) hint = next
+  }
+
+  /** The wrapped placeholder's layout while it shows; TextView keeps its own hint layout private. */
+  fun wrappedHintLayout(): Layout? {
+    val hint = hint
+    val availableWidth = width - compoundPaddingLeft - compoundPaddingRight
+    if (placeholderHint.isEmpty() || !text.isNullOrEmpty() || hint == null || availableWidth <= 0) {
+      return null
+    }
+    return StaticLayout.Builder.obtain(hint, 0, hint.length, paint, availableWidth)
+      .setLineSpacing(lineSpacingExtra, lineSpacingMultiplier)
+      .setIncludePad(includeFontPadding)
+      .build()
+  }
+
+  private object DimmedSpan : CharacterStyle() {
+    override fun updateDrawState(paint: TextPaint) {
+      paint.alpha = paint.alpha * 55 / 100
+    }
   }
 
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {

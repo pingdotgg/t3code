@@ -11,10 +11,13 @@ import android.net.Uri
 import android.text.Editable
 import android.text.InputType
 import android.text.SpannableStringBuilder
+import android.text.Layout
 import android.text.Spanned
+import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
 import android.text.TextWatcher
+import android.text.style.CharacterStyle
 import android.text.style.ReplacementSpan
 import android.util.TypedValue
 import android.view.Gravity
@@ -48,8 +51,44 @@ private constructor(
     set(value) {
       if (field == value) return
       field = value
-      editor.hint = value
+      applyPlaceholder()
     }
+
+  override var placeholderHint: String = ""
+    set(value) {
+      if (field == value) return
+      field = value
+      applyPlaceholder()
+    }
+
+  // A hinted placeholder is an offer the user can take: it shows whole, and an empty draft reports
+  // its size, so the composer grows to fit it.
+  private fun applyPlaceholder() {
+    editor.hint =
+      if (placeholderHint.isEmpty()) {
+        placeholder
+      } else {
+        SpannableStringBuilder(placeholder).append("\u2002").append(
+          placeholderHint,
+          DimmedSpan,
+          Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+        )
+      }
+    reportContentSize()
+  }
+
+  /** The hinted placeholder's layout while it shows; TextView keeps its own hint layout private. */
+  private fun wrappedHintLayout(): Layout? {
+    val hint = editor.hint
+    val availableWidth = editor.width - editor.compoundPaddingLeft - editor.compoundPaddingRight
+    if (placeholderHint.isEmpty() || !editor.text.isNullOrEmpty() || hint == null || availableWidth <= 0) {
+      return null
+    }
+    return StaticLayout.Builder.obtain(hint, 0, hint.length, editor.paint, availableWidth)
+      .setLineSpacing(editor.lineSpacingExtra, editor.lineSpacingMultiplier)
+      .setIncludePad(editor.includeFontPadding)
+      .build()
+  }
 
   override var textColor: String = ""
     set(value) {
@@ -216,7 +255,7 @@ private constructor(
     )
 
   private fun reportContentSize() {
-    val layout = editor.layout ?: return
+    val layout = wrappedHintLayout() ?: editor.layout ?: return
     val density = editor.resources.displayMetrics.density
     val height = layout.height / density.toDouble()
     val singleLineWidth = if (layout.lineCount <= 1) layout.getLineWidth(0) / density.toDouble() else 0.0
@@ -414,6 +453,12 @@ internal class ComposerChipSpan(
     if (detail.isNotEmpty()) {
       canvas.drawText(detail, textX + labelPaint.measureText(displayLabel), y.toFloat(), detailPaint)
     }
+  }
+}
+
+private object DimmedSpan : CharacterStyle() {
+  override fun updateDrawState(paint: TextPaint) {
+    paint.alpha = paint.alpha * 55 / 100
   }
 }
 
