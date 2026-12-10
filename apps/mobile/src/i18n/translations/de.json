@@ -10062,8 +10062,6 @@
   "1c86fec6cd534e04": [["item"], " nach hinten verschieben"],
   "7a9aecbb0df4bf6b": [["item"], " nach ", ["line"], " verschieben"],
   "2c1b72057929c0eb": [["item"], " entfernen"],
-  "1c1929d5704758d3": "Verknüpfte Umgebungen",
-  "c7bf5f50c9f01bd4": "Lass Agenten auf einem Rechner auf deinen anderen Rechnern arbeiten und deren Agenten auf ihm. Schalte es für jeden Rechner ein. Solange es aus ist, startet nichts Neues über eine Verknüpfung; laufende Aufgaben werden beendet.",
   "eaa192350a5a77de": "Schneller Worktree-Checkout",
   "852caba091be79ab": "Auf einem Mac neue Worktrees aus einem im T3-Home-Ordner zwischengespeicherten Checkout klonen, statt jede Datei zu schreiben. Verwendet den normalen Git-Checkout, wenn das nicht geht. Beim Ausschalten wird der Cache gelöscht.",
   "053874d81eaeaa89": "Nutzungslimits",

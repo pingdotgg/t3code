@@ -1,4 +1,4 @@
-import { render, type Screen } from "../../../test/render";
+import { act, render, type Screen } from "../../../test/render";
 import { RegistryProvider } from "@effect/atom-react";
 import { DEFAULT_SERVER_SETTINGS, type StorageCleanupReport } from "@t3tools/contracts";
 import { type ReactNode } from "react";
@@ -201,6 +201,42 @@ it("discards an unsaved edit to a saved retention age on Escape without closing 
 
   await userEvent.keyboard("{Escape}");
   await expect.element(settings).not.toBeInTheDocument();
+  expect(state.update).not.toHaveBeenCalled();
+});
+
+it("keeps Settings and the typed age open on an IME Escape", async () => {
+  // A preset age shows no days field in the redesign's retention select, so this saves a custom one.
+  setup();
+  withSavedAge(45);
+  await using _screen = await render(
+    <RegistryProvider>
+      <AppRouteModal label="Settings">
+        <StorageCleanupSections />
+      </AppRouteModal>
+    </RegistryProvider>,
+    { router: "/settings/storage" },
+  );
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  const input = page.getByLabelText(`${rule} in days`);
+  await userEvent.fill(input, "5");
+
+  for (const composition of [
+    { isComposing: true, keyCode: 27 },
+    { isComposing: false, keyCode: 229 },
+  ]) {
+    await act(() =>
+      input.element().dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          ...composition,
+          bubbles: true,
+          cancelable: true,
+        }),
+      ),
+    );
+    await expect.element(settings).toHaveAttribute("data-open");
+    await expect.element(input).toHaveValue(5);
+  }
   expect(state.update).not.toHaveBeenCalled();
 });
 
