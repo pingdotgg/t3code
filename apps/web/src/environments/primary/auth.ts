@@ -177,21 +177,32 @@ function getDesktopBootstrapCredential(): string | null {
     : null;
 }
 
+async function requestSessionState(): Promise<AuthSessionState> {
+  try {
+    return await runPrimaryHttp(
+      PrimaryEnvironmentHttpClient.pipe(
+        Effect.flatMap((client) => client.auth.session({ headers: {} })),
+      ),
+    );
+  } catch (error) {
+    throw PrimaryEnvironmentRequestError.fromCause({
+      operation: "fetch-session-state",
+      cause: error,
+    });
+  }
+}
+
 export async function fetchSessionState(): Promise<AuthSessionState> {
-  return retryTransientBootstrap(async () => {
-    try {
-      return await runPrimaryHttp(
-        PrimaryEnvironmentHttpClient.pipe(
-          Effect.flatMap((client) => client.auth.session({ headers: {} })),
-        ),
-      );
-    } catch (error) {
-      throw PrimaryEnvironmentRequestError.fromCause({
-        operation: "fetch-session-state",
-        cause: error,
-      });
-    }
-  });
+  return retryTransientBootstrap(requestSessionState);
+}
+
+async function cachedSessionStillAuthenticated(): Promise<boolean> {
+  try {
+    return (await requestSessionState()).authenticated;
+  } catch {
+    // An unreachable server says nothing about the session; the connection keeps retrying.
+    return true;
+  }
 }
 
 function readHttpApiStatus(error: unknown): number | null {
@@ -357,7 +368,12 @@ export async function submitServerAuthCredential(credential: string): Promise<vo
   stripPairingTokenFromUrl();
 }
 
-export async function resolveInitialServerAuthGateState(): Promise<ServerAuthGateState> {
+export async function resolveInitialServerAuthGateState(
+  options: {
+    /** The primary connection is failing, so the cached session may have been revoked. */
+    readonly revalidate?: boolean;
+  } = {},
+): Promise<ServerAuthGateState> {
   // Preserve explicit grant replacement across the auth-gate reload triggered by token removal.
   if (window.location.pathname.replace(/\/+$/, "") !== "/pair") {
     explicitPairingRequested = false;
@@ -379,7 +395,14 @@ export async function resolveInitialServerAuthGateState(): Promise<ServerAuthGat
     }
 
     if (resolvedAuthenticatedGateState?.status === "authenticated") {
-      return resolvedAuthenticatedGateState;
+      const cached = resolvedAuthenticatedGateState;
+      if (!options.revalidate || (await cachedSessionStillAuthenticated())) {
+        return cached;
+      }
+      if (resolvedAuthenticatedGateState === cached) {
+        resolvedAuthenticatedGateState = null;
+      }
+      return resolveInitialServerAuthGateState();
     }
   }
 

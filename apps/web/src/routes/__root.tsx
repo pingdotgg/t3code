@@ -63,6 +63,7 @@ import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { useAtomValue } from "@effect/atom-react";
 import { primaryServerConfigAtom, primaryServerWelcomeAtom } from "../state/server";
 import { readProject } from "../state/entities";
+import { readEnvironment, readPrimaryEnvironmentId } from "../state/environments";
 
 import { getDesktopSnapShotBridge } from "../lib/desktopSnapShot";
 import { isChunkLoadError } from "../lib/chunkReloadGuard";
@@ -96,7 +97,14 @@ export const Route = createRootRoute({
       };
     }
 
-    const authGateState = await resolveInitialServerAuthGateState();
+    const primaryEnvironmentId = readPrimaryEnvironmentId();
+    const primaryConnectionPhase =
+      primaryEnvironmentId === null
+        ? null
+        : readEnvironment(primaryEnvironmentId)?.connection.phase;
+    const authGateState = await resolveInitialServerAuthGateState({
+      revalidate: primaryConnectionPhase === "reconnecting" || primaryConnectionPhase === "error",
+    });
     if (authGateState.status === "authenticated") {
       // Idempotent, so every navigation can ask for it.
       void configureClientTracing();
