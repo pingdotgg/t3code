@@ -10408,7 +10408,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           if (line.type !== "assistant") return false;
           yield* emitSubagentThinking(target, line, at);
           const assistantText = textFromClaudeContent(line.message.content);
-          if (assistantText.length === 0) return false;
+          // A whitespace-only intermediate text block (e.g. "\n\n" between tool calls)
+          // projects no assistant message; tool calls in the same response still project.
+          if (assistantText.trim().length === 0) return false;
           yield* emitSubagentConversationMessage({
             nativeItemId: line.uuid,
             threadId: target.childThreadId,
