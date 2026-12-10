@@ -1,0 +1,7 @@
+{
+  "id": "dd780-apps-server-src-observability-RpcInstrumentation-ts",
+  "upstreamPath": "apps/server/src/observability/RpcInstrumentation.ts",
+  "summary": "Register Bot management and Template RPC observability labels.",
+  "reason": "The upstream WebSocket instrumentation exhaustively assigns aggregate names to RPC methods.",
+  "exitCondition": "Remove when upstream instruments equivalent Bot management and Template RPC methods."
+}

@@ -2,6 +2,9 @@ import {
   AuthOrchestrationOperateScope,
   AuthSettingsWriteScope,
   BotId,
+  IsoDateTime,
+  ProviderInstanceId,
+  type Project,
   clientRpcRequiredScopes,
   WS_METHODS,
   BotNotImplementedError,
@@ -10,18 +13,30 @@ import {
   ThreadId,
   type CreateBotInput,
 } from "@t3tools/contracts";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Stream from "effect/Stream";
 import { expect, it } from "@effect/vitest";
 
-import * as ServerConfig from "../../config.ts";
-import * as BotDatabase from "../BotDatabase.ts";
 import * as Contract from "./services.ts";
+import * as BotDatabase from "../BotDatabase.ts";
+import * as ServerConfig from "../../config.ts";
+import * as GitWorkflow from "../../git/GitWorkflowService.ts";
+import * as ManagedProjectFolders from "../../project/ManagedProjectFolders.ts";
+import * as ProjectService from "../../project/ProjectService.ts";
+import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
+import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
+import * as VcsProcess from "../../vcs/VcsProcess.ts";
 
 const botId = BotId.make("bot");
 const runId = BotRunId.make("run");
@@ -32,48 +47,263 @@ const by = { kind: "user" } as const;
 const page = { limit: 1 };
 const topic = "example.topic";
 
-// DD-781
-const botBusLayer = Contract.layer.pipe(
-  Layer.provide(ServerConfig.layerTest(".", { prefix: "dd781-topic-bus-" })),
-  Layer.provide(NodeServices.layer),
+const probeDay = { year: 2026, month: 7, day: 1 };
+const localTime = { timeZone: DateTime.zoneMakeLocal(), adjustForTimeZone: true };
+const s1Start = DateTime.toEpochMillis(
+  DateTime.makeZonedUnsafe({ ...probeDay, hour: 8, minute: 30 }, localTime),
 );
-const runSource = { kind: "bot_run", botId, botRunId: runId } as const;
-const seedRun = Effect.fn("TopicBusTest.seedRun")(function* (allowedTopics: readonly string[]) {
-  const sql = yield* BotDatabase.BotDatabase;
-  yield* sql`
-    INSERT INTO bots (id, name, avatar_json, home_project_id, model_selection_json,
-      credential_refs_json, allowed_topics_json, source_json, status, created_by_json)
-    VALUES (${botId}, 'Fixture', '{}', ${projectId}, '{}', '[]', ${JSON.stringify(allowedTopics)},
-      '{"kind":"manual"}', 'enabled', '{"kind":"user"}')
-  `;
-  yield* sql`
-    INSERT INTO bot_runs (id, bot_id, trigger_json, thread_id, started_at, status)
-    VALUES (${runId}, ${botId}, '{"kind":"manual","by":"user"}', ${threadId},
-      '2026-12-09T00:00:00.000Z', 'running')
-  `;
-});
+const s1NextDue = DateTime.formatIso(
+  DateTime.toUtc(DateTime.makeZonedUnsafe({ ...probeDay, hour: 9 }, localTime)),
+);
+const now = IsoDateTime.make("2026-07-01T12:00:00.000Z");
+const probe = { from: { kind: "template", templateId: "probe" } } as const;
 
-it.effect("calls every frozen server signature through the service layer", () =>
+function layerForBots(baseDir: string) {
+  const projects = new Map<string, Project>();
+  const projectsLayer = Layer.mock(ProjectService.ProjectService)({
+    getByWorkspaceRoot: (workspaceRoot) =>
+      Effect.sync(() => Option.fromNullishOr(projects.get(workspaceRoot))),
+    bootstrap: ({ projectId, title, workspaceRoot }) =>
+      Effect.sync(() => {
+        const project = {
+          id: projectId,
+          title,
+          workspaceRoot,
+          createdAt: now,
+          updatedAt: now,
+          deletedAt: null,
+          defaultModelSelection: null,
+          scripts: [],
+        };
+        projects.set(workspaceRoot, project);
+        return { project, created: true };
+      }),
+  });
+  return Contract.layer.pipe(
+    Layer.provideMerge(
+      ManagedProjectFolders.layer.pipe(
+        Layer.provide(projectsLayer),
+        Layer.provide(
+          Layer.mock(GitWorkflow.GitWorkflowService)({
+            repositoryRoot: () => Effect.succeed(null),
+          }),
+        ),
+      ),
+    ),
+    Layer.provide(GitVcsDriver.layer.pipe(Layer.provide(VcsProcess.layer))),
+    Layer.provide(Layer.mock(ProviderInstanceRegistry)({ getInstance: () => Effect.undefined })),
+    Layer.provideMerge(ServerConfig.layerTest(baseDir, baseDir)),
+  );
+}
+
+const withBotServices = <A, E, R>(body: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "dd780-bots-" });
+    return yield* body.pipe(Effect.provide(layerForBots(baseDir)));
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+
+it.effect(
+  "S1 copies the probe schedule disabled, preserves its switch and shows the next cron time",
+  () =>
+    Effect.gen(function* () {
+      const registry = yield* Contract.BotRegistry;
+      yield* TestClock.setTime(s1Start);
+      const updates = yield* registry.subscribe().pipe(
+        Stream.take(2),
+        Stream.tap((items) => (items.length === 0 ? registry.create(probe, by) : Effect.void)),
+        Stream.runCollect,
+      );
+      expect(updates[0]).toEqual([]);
+      const first = updates[1]?.[0];
+      if (!first) throw new Error("Missing probe");
+      const second = yield* registry.create(probe, by);
+      expect(first.avatar).not.toEqual(second.avatar);
+      expect(first.credentialRefs).toEqual([]);
+      expect(first.allowedTopics).toEqual(["refresh.activity", "refresh.inbox"]);
+      expect(first.status).toBe("disabled");
+      expect(first.schedules).toEqual([
+        expect.objectContaining({
+          cron: "0 9 * * *",
+          prompt: "Run the Refresh Bot probe.",
+          enabled: false,
+          nextDueAt: null,
+        }),
+      ]);
+      expect(first.schedules[0]?.id).not.toBe(second.schedules[0]?.id);
+
+      yield* registry.setEnabled(first.id, true);
+      const read = () =>
+        registry.list().pipe(Effect.map((bots) => bots.find((bot) => bot.id === first.id)));
+      expect(yield* read()).toMatchObject({
+        status: "enabled",
+        schedules: [
+          {
+            id: first.schedules[0]?.id,
+            enabled: false,
+            nextDueAt: s1NextDue,
+          },
+        ],
+      });
+      yield* registry.setEnabled(first.id, false);
+      expect(yield* read()).toMatchObject({
+        status: "disabled",
+        schedules: [{ id: first.schedules[0]?.id, enabled: false, nextDueAt: null }],
+      });
+    }).pipe(withBotServices),
+);
+
+it.effect(
+  "S2 rejects deleting an enabled Bot and retains two Runs and existing memory after removal",
+  () =>
+    Effect.gen(function* () {
+      const registry = yield* Contract.BotRegistry;
+      const sql = yield* BotDatabase.BotDatabase;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const bot = yield* registry.create(probe, by);
+      const home = yield* Contract.ensureBotHomeProject(bot.id, "Probe renamed");
+      expect(home.projectId).toBe(bot.homeProjectId);
+      const memory = path.join(home.homeDir, "MEMORY.md");
+      expect(yield* fs.exists(path.join(home.homeDir, "memory"))).toBe(true);
+      yield* fs.writeFileString(memory, "prior memory");
+      yield* sql`
+      INSERT INTO bot_runs (id, bot_id, trigger_json, started_at, status)
+      VALUES ('first', ${bot.id}, '{"kind":"manual","by":"user"}', ${now}, 'succeeded'),
+             ('second', ${bot.id}, '{"kind":"manual","by":"user"}', ${now}, 'errored')
+    `;
+      yield* registry.setEnabled(bot.id, true);
+      const blocked = yield* Effect.flip(registry.remove(bot.id));
+      expect(blocked).toMatchObject({ _tag: "BotStillEnabledError", botId: bot.id });
+      expect(yield* registry.list()).toMatchObject([{ id: bot.id, status: "enabled" }]);
+
+      yield* registry.setEnabled(bot.id, false);
+      yield* registry.remove(bot.id);
+      expect(yield* registry.list()).toEqual([]);
+      expect(
+        yield* sql`SELECT id, status FROM bot_runs WHERE bot_id = ${bot.id} ORDER BY id`,
+      ).toEqual([
+        { id: "first", status: "succeeded" },
+        { id: "second", status: "errored" },
+      ]);
+      expect(yield* fs.readFileString(memory)).toBe("prior memory");
+      expect(yield* Contract.ensureBotHomeProject(bot.id, "Probe")).toEqual(home);
+    }).pipe(withBotServices),
+);
+
+it.effect(
+  "S15 accepts GSC_TOKEN without reading its value and rejects a token without echoing it",
+  () => {
+    const messages: unknown[] = [];
+    return Effect.gen(function* () {
+      const registry = yield* Contract.BotRegistry;
+      const sql = yield* BotDatabase.BotDatabase;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { baseDir } = yield* ServerConfig.ServerConfig;
+      const token = "fixture:.actual/token=value";
+      expect(Contract.parseCredentialRef("GSC_TOKEN")).toBe("GSC_TOKEN");
+      expect(Contract.parseCredentialRef("GSC_TOKEN\n")).toMatchObject({
+        _tag: "CredentialRefInvalid",
+      });
+      const bot = yield* registry.create({ ...probe, credentialRefs: ["GSC_TOKEN"] }, by);
+      const rejected = yield* Effect.flip(
+        registry.create({ ...probe, credentialRefs: ["GSC_TOKEN", token] }, by),
+      );
+      const update = yield* Effect.flip(registry.update(bot.id, { credentialRefs: [token] }));
+      expect(rejected).toMatchObject({ _tag: "BotValidationError" });
+      expect(update).toEqual(rejected);
+      expect(String(rejected)).not.toContain(token);
+      expect(yield* registry.list()).toMatchObject([{ id: bot.id, credentialRefs: ["GSC_TOKEN"] }]);
+      expect(yield* sql`SELECT credential_refs_json FROM bots`).toEqual([
+        { credential_refs_json: '["GSC_TOKEN"]' },
+      ]);
+      const files = (yield* fs.readDirectory(baseDir)).filter((file) =>
+        file.startsWith("bots.sqlite"),
+      );
+      const storedBytes = yield* Effect.forEach(files, (file) =>
+        fs.readFile(path.join(baseDir, file)),
+      );
+      const persisted = storedBytes.map((bytes) => new TextDecoder().decode(bytes)).join("");
+      expect(persisted).not.toContain(token);
+      expect(JSON.stringify(messages)).not.toContain(token);
+    }).pipe(
+      withBotServices,
+      Effect.provide(
+        Logger.layer([
+          Logger.make(({ message }) => {
+            messages.push(message);
+          }),
+        ]),
+      ),
+    );
+  },
+);
+
+it.effect("rejects model providers outside Claude and Codex before provisioning a Bot", () =>
   Effect.gen(function* () {
     const registry = yield* Contract.BotRegistry;
+    const bad = yield* Effect.flip(
+      registry.create(
+        {
+          ...probe,
+          modelSelection: { instanceId: ProviderInstanceId.make("devReplay"), model: "showcase" },
+        },
+        by,
+      ),
+    );
+    expect(bad).toMatchObject({ _tag: "BotValidationError", message: "这个模型暂不支持 Bot" });
+    expect(yield* registry.list()).toEqual([]);
+  }).pipe(withBotServices),
+);
+
+it.effect("imports a Template independently of its source and versions fresh file contents", () =>
+  Effect.gen(function* () {
     const templates = yield* Contract.TemplateLoader;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const source = yield* fs.makeTempDirectoryScoped({ prefix: "dd780-template-source-" });
+    const manifest = {
+      id: "example",
+      displayName: "Example Bot",
+      allowedTopics: ["example.topic"],
+      defaultSchedules: [],
+      credentialRefs: ["GSC_TOKEN"],
+    };
+    yield* fs.writeFileString(path.join(source, "template.json"), JSON.stringify(manifest));
+    yield* fs.writeFileString(path.join(source, "soul.md"), "Example persona");
+    yield* fs.writeFileString(path.join(source, "prompt.md"), "Initial prompt");
+    yield* fs.makeDirectory(path.join(source, "skills"));
+    yield* fs.writeFileString(path.join(source, "skills", "SKILL.md"), "First version");
+    expect(yield* templates.importDir(source)).toEqual(manifest);
+    yield* fs.remove(source, { recursive: true });
+    expect((yield* templates.list()).map(({ id }) => id)).toEqual([
+      "probe",
+      "upstream-sync",
+      "example",
+    ]);
+    const initial = yield* templates.load("example");
+    expect(initial).toMatchObject({
+      manifest,
+      prompt: "Initial prompt",
+      version: { kind: "digest" },
+    });
+
+    yield* fs.writeFileString(path.join(initial.dir, "skills", "SKILL.md"), "Second version");
+    expect((yield* templates.load("example")).version).not.toEqual(initial.version);
+    yield* fs.remove(path.join(initial.dir, "prompt.md"));
+    expect(yield* Effect.flip(templates.load("example"))).toMatchObject({ _tag: "TemplateError" });
+  }).pipe(withBotServices),
+);
+
+it.effect("calls the remaining frozen server stubs through the service layer", () =>
+  Effect.gen(function* () {
     const runs = yield* Contract.BotRunService;
     const desk = yield* Contract.BuiltInDesk;
     const conversations = yield* Contract.BotConversations;
     const guard = yield* Contract.BotThreadGuard;
 
     const stubs = {
-      // DD-780
-      "BotRegistry.list": registry.list(),
-      "BotRegistry.create": registry.create(create, by),
-      "BotRegistry.update": registry.update(botId, { name: "Renamed" }),
-      "BotRegistry.setEnabled": registry.setEnabled(botId, true),
-      "BotRegistry.remove": registry.remove(botId),
-      "BotRegistry.subscribe": Stream.runHead(registry.subscribe()),
-      "TemplateLoader.list": templates.list(),
-      "TemplateLoader.load": templates.load("template"),
-      "TemplateLoader.importDir": templates.importDir("template"),
-      parseCredentialRef: Effect.sync(() => Contract.parseCredentialRef("FIXTURE_REF")),
       // DD-782
       "BotRunService.trigger": runs.trigger(botId, { kind: "manual", by: "user" }),
       "BotRunService.start": runs.start(runId),
@@ -81,7 +311,6 @@ it.effect("calls every frozen server signature through the service layer", () =>
       "BotRunService.get": runs.get(runId),
       botRunEnvForThread: Effect.sync(() => Contract.botRunEnvForThread(threadId)),
       // DD-783
-      ensureBotHomeProject: Contract.ensureBotHomeProject(botId, "Example"),
       isBotHomeProject: Effect.sync(() => Contract.isBotHomeProject(projectId)),
       "BotConversations.open": conversations.open(botId),
       "BotConversations.listForBot": conversations.listForBot(botId),
@@ -113,8 +342,24 @@ it.effect("calls every frozen server signature through the service layer", () =>
       if (exit._tag !== "Failure") throw new Error(`${method} returned successfully`);
       expect(exit.cause.reasons, method).toEqual(Cause.die(BotNotImplementedError.stub).reasons);
     }
-  }).pipe(Effect.provide(botBusLayer)),
+  }).pipe(withBotServices),
 );
+
+const runSource = { kind: "bot_run", botId, botRunId: runId } as const;
+const seedRun = Effect.fn("TopicBusTest.seedRun")(function* (allowedTopics: readonly string[]) {
+  const sql = yield* BotDatabase.BotDatabase;
+  yield* sql`
+    INSERT INTO bots (id, name, avatar_json, home_project_id, model_selection_json,
+      credential_refs_json, allowed_topics_json, source_json, status, created_by_json)
+    VALUES (${botId}, 'Fixture', '{}', ${projectId}, '{}', '[]', ${JSON.stringify(allowedTopics)},
+      '{"kind":"manual"}', 'enabled', '{"kind":"user"}')
+  `;
+  yield* sql`
+    INSERT INTO bot_runs (id, bot_id, trigger_json, thread_id, started_at, status)
+    VALUES (${runId}, ${botId}, '{"kind":"manual","by":"user"}', ${threadId},
+      '2026-12-09T00:00:00.000Z', 'running')
+  `;
+});
 
 // DD-781
 it.effect(
@@ -169,7 +414,7 @@ it.effect(
       expect(yield* Fiber.join(subscriber)).toEqual(Option.some(live.message));
       const otherSource = yield* bus.emit(by, { topic, payload: 5, dedupeKey: "sequential" });
       expect(otherSource.duplicate).toBe(false);
-    }).pipe(Effect.provide(botBusLayer)),
+    }).pipe(withBotServices),
 );
 
 it.effect(
@@ -214,7 +459,7 @@ it.effect(
         },
       );
       expect(yield* bus.read("refresh.activity.undone", page)).toEqual([notification.message]);
-    }).pipe(Effect.provide(botBusLayer)),
+    }).pipe(withBotServices),
 );
 
 it.effect("S17 counts a Run output once when canonical JSON is emitted again", () =>
@@ -231,7 +476,7 @@ it.effect("S17 counts a Run output once when canonical JSON is emitted again", (
     expect(yield* sql`SELECT output_count FROM bot_runs WHERE id = ${runId}`).toEqual([
       { output_count: 1 },
     ]);
-  }).pipe(Effect.provide(botBusLayer)),
+  }).pipe(withBotServices),
 );
 
 it.effect("validates the JSON byte limit and Desk payload schemas before storing messages", () =>
@@ -267,7 +512,7 @@ it.effect("validates the JSON byte limit and Desk payload schemas before storing
         },
       })).duplicate,
     ).toBe(false);
-  }).pipe(Effect.provide(botBusLayer)),
+  }).pipe(withBotServices),
 );
 
 // DD-788

@@ -420,6 +420,10 @@
       "types": "./src/state/usageProgress.ts",
       "default": "./src/state/usageProgress.ts"
     },
+    "./state/bots": {
+      "types": "./src/state/index.ts",
+      "default": "./src/state/index.ts"
+    },
     "./state/server": {
       "types": "./src/state/server.ts",
       "default": "./src/state/server.ts"

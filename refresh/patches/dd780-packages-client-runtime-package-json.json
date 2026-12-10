@@ -1,0 +1,7 @@
+{
+  "id": "dd780-packages-client-runtime-package-json",
+  "upstreamPath": "packages/client-runtime/package.json",
+  "summary": "Export the client Bot state entry point.",
+  "reason": "Web and desktop share the same environment-scoped Bot state and permission commands.",
+  "exitCondition": "Remove when upstream publishes an equivalent Bot state entry point."
+}

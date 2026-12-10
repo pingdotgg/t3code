@@ -1,0 +1,7 @@
+{
+  "id": "dd780-apps-server-src-project-ManagedProjectFolders-ts",
+  "upstreamPath": "apps/server/src/project/ManagedProjectFolders.ts",
+  "summary": "Create and reuse a managed Bot home project.",
+  "reason": "Each Bot needs a durable ordinary-folder project with its own memory files.",
+  "exitCondition": "Remove when upstream can provision equivalent managed Bot folders."
+}

@@ -1,0 +1,50 @@
+import { WS_METHODS } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import type { Atom } from "effect/reactivity";
+
+import type { EnvironmentRegistry } from "../connection/registry.ts";
+import {
+  createEnvironmentRpcCommand,
+  createEnvironmentRpcQueryAtomFamily,
+  createEnvironmentRpcSubscriptionAtomFamily,
+} from "./runtime.ts";
+
+export function createBotEnvironmentAtoms<R, E>(
+  runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
+) {
+  const list = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+    label: "environment-data:bots",
+    tag: WS_METHODS.botsSubscribe,
+  });
+  const templates = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:bots:templates",
+    tag: WS_METHODS.botTemplatesList,
+  });
+  const template = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:bots:template",
+    tag: WS_METHODS.botTemplatesGet,
+  });
+  const create = createEnvironmentRpcCommand(runtime, {
+    label: "bots:create",
+    tag: WS_METHODS.botsCreate,
+  });
+  const update = createEnvironmentRpcCommand(runtime, {
+    label: "bots:update",
+    tag: WS_METHODS.botsUpdate,
+  });
+  const setEnabled = createEnvironmentRpcCommand(runtime, {
+    label: "bots:set-enabled",
+    tag: WS_METHODS.botsSetEnabled,
+  });
+  const remove = createEnvironmentRpcCommand(runtime, {
+    label: "bots:remove",
+    tag: WS_METHODS.botsRemove,
+  });
+  const importTemplate = createEnvironmentRpcCommand(runtime, {
+    label: "bots:import-template",
+    tag: WS_METHODS.botTemplatesImport,
+    onSuccess: ({ environmentId }, registry) =>
+      Effect.sync(() => registry.refresh(templates({ environmentId, input: {} }))),
+  });
+  return { list, templates, template, create, update, setEnabled, remove, importTemplate };
+}

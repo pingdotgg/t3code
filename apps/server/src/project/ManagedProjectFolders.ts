@@ -1,4 +1,5 @@
 import {
+  type BotId,
   CommandId,
   GitCommandError,
   type GitManagerServiceError,
@@ -120,6 +121,13 @@ export class ManagedProjectFolders extends Context.Service<
       readonly threadId: ThreadId;
       readonly text: string;
     }) => Effect.Effect<Option.Option<string>, ScratchFolderError>;
+    readonly ensureBotHomeProject: (
+      botId: BotId,
+      displayName: string,
+    ) => Effect.Effect<
+      { readonly projectId: ProjectId; readonly homeDir: string },
+      ScratchUnavailableError
+    >;
     readonly namedProjectsRoot: string;
     /** Removes failed/cancelled creations' folders only while no project owns them. */
     readonly createNamedProject: (input: {
@@ -349,6 +357,57 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const ensureBotHomeProject = Effect.fn("ManagedProjectFolders.ensureBotHomeProject")(function* (
+    botId: BotId,
+    displayName: string,
+  ) {
+    const unavailable = () => new ScratchUnavailableError({ baseDir: config.baseDir });
+    if (!/^[A-Za-z0-9_-]+$/.test(botId)) return yield* unavailable();
+    const homeDir = path.join(config.baseDir, "bots", botId);
+    yield* scratchProbe.pipe(Effect.flatMap(Effect.fromResult));
+    yield* fileSystem
+      .makeDirectory(homeDir, { recursive: true })
+      .pipe(Effect.mapError(unavailable));
+    const repositoryRoot = yield* gitWorkflow.repositoryRoot(homeDir).pipe(
+      Effect.catchIf(isGitMissing, () => Effect.succeed(null)),
+      Effect.mapError(unavailable),
+    );
+    if (repositoryRoot !== null) {
+      return yield* new ScratchUnavailableError({ baseDir: config.baseDir, repositoryRoot });
+    }
+    const existing = yield* projects.getByWorkspaceRoot(homeDir).pipe(Effect.mapError(unavailable));
+    if (Option.isSome(existing)) return { projectId: existing.value.id, homeDir };
+
+    yield* fileSystem
+      .makeDirectory(path.join(homeDir, "memory"), { recursive: true })
+      .pipe(Effect.mapError(unavailable));
+    yield* fileSystem
+      .writeFileString(path.join(homeDir, "MEMORY.md"), "# Memory\n", { flag: "wx" })
+      .pipe(
+        Effect.catchIf(
+          (error) => error.reason._tag === "AlreadyExists",
+          () => Effect.void,
+        ),
+        Effect.mapError(unavailable),
+      );
+    const projectId = ProjectId.make(`bot-home:${botId}`);
+    const { project } = yield* projects
+      .bootstrap({
+        commandId: CommandId.make(`ensure-bot-home:${botId}`),
+        projectId,
+        title: displayName,
+        workspaceRoot: homeDir,
+      })
+      .pipe(
+        Effect.catchTags({
+          ProjectConflictError: (conflict) =>
+            Effect.succeed({ project: { id: conflict.conflictingProjectId }, created: false }),
+        }),
+        Effect.mapError(unavailable),
+      );
+    return { projectId: project.id, homeDir };
+  });
+
   const isScratchRoot = (projectId: ProjectId, root: string) =>
     projects.getById(projectId).pipe(
       Effect.map(
@@ -522,6 +581,7 @@ const make = Effect.gen(function* () {
   return ManagedProjectFolders.of({
     scratchRoot,
     ensureScratchProject,
+    ensureBotHomeProject,
     isScratchProject,
     folderForThread,
     namedProjectsRoot,

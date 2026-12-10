@@ -1,6 +1,8 @@
+import { useAtomValue } from "@effect/atom-react";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { useMessages } from "gt-react";
-import { InboxIcon } from "lucide-react";
+import { EllipsisIcon, InboxIcon } from "lucide-react";
 
 import { Button } from "../components/ui/button";
 import {
@@ -9,6 +11,9 @@ import {
   SidebarMenuItem,
   useSidebarMobile,
 } from "../components/ui/sidebar";
+import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
+import { BotAvatar } from "./BotAvatar";
+import { botEnvironment, openBotDialog, primaryBotsAtom } from "./state";
 import { botsMessages } from "./messages";
 
 export function SidebarBotInbox() {
@@ -35,8 +40,17 @@ export function SidebarBotInbox() {
   );
 }
 
+const canCreateBotAtom = Atom.make((get) => {
+  const environmentId = get(primaryEnvironmentIdAtom);
+  return environmentId ? get(botEnvironment.create.permissionAtom(environmentId)) : false;
+});
+
 export function SidebarBotsSection() {
   const m = useMessages();
+  const { isMobile, setOpenMobile } = useSidebarMobile();
+  const result = useAtomValue(primaryBotsAtom);
+  const canCreateBot = useAtomValue(canCreateBotAtom);
+  const bots = result ? AsyncResult.getOrElse(result, () => []) : [];
   return (
     <section
       aria-label={m(botsMessages.name)}
@@ -47,11 +61,55 @@ export function SidebarBotsSection() {
         <h3 className="text-xs font-medium text-sidebar-muted-foreground/80">
           {m(botsMessages.name)}
         </h3>
-        <Button variant="ghost" size="xs" disabled>
+        <Button
+          variant="ghost"
+          size="xs"
+          disabled={!canCreateBot}
+          onClick={() => {
+            if (isMobile) setOpenMobile(false);
+            openBotDialog("new");
+          }}
+        >
           {m(botsMessages.newBot)}
         </Button>
       </div>
-      <SidebarMenu />
+      <SidebarMenu>
+        {bots.map((bot) => (
+          <SidebarMenuItem key={bot.id} className="flex items-center">
+            <SidebarMenuButton
+              onClick={() => {
+                if (isMobile) setOpenMobile(false);
+                openBotDialog("manage", { botId: bot.id });
+              }}
+            >
+              <BotAvatar avatar={bot.avatar} />
+              <span className="truncate">{bot.name}</span>
+              <span
+                className={
+                  bot.status === "enabled"
+                    ? "ms-auto size-1.5 rounded-full bg-success"
+                    : "ms-auto size-1.5 rounded-full bg-muted-foreground/45"
+                }
+                aria-hidden="true"
+              />
+              <span className="sr-only">
+                {m(bot.status === "enabled" ? botsMessages.enabled : botsMessages.disabled)}
+              </span>
+            </SidebarMenuButton>
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label={m(botsMessages.manageBot)}
+              onClick={() => {
+                if (isMobile) setOpenMobile(false);
+                openBotDialog("manage", { botId: bot.id });
+              }}
+            >
+              <EllipsisIcon />
+            </Button>
+          </SidebarMenuItem>
+        ))}
+      </SidebarMenu>
     </section>
   );
 }

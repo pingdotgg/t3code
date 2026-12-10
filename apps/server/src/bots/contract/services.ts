@@ -23,8 +23,6 @@ import {
   type BotThreadRunningError,
   type BotValidationError,
   type CreateBotInput,
-  type CredentialRef,
-  type CredentialRefInvalid,
   type DecideInboxInput,
   type DeskFilter,
   type DeskPage,
@@ -54,9 +52,14 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
-import type { ScratchUnavailableError } from "../../project/ManagedProjectFolders.ts";
+import * as ProcessRunner from "../../processRunner.ts";
+import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import * as BotDatabase from "../BotDatabase.ts";
 import * as TopicBusLive from "../bus/TopicBus.ts";
+import * as Registry from "../registry/BotRegistry.ts";
+import * as Templates from "../templates/TemplateLoader.ts";
+
+export { parseCredentialRef } from "../credentials/parseCredentialRef.ts";
 
 // Preserve the frozen business error channels while these implementations are absent.
 const notImplemented = () => Effect.die(BotNotImplementedError.stub);
@@ -93,10 +96,6 @@ export class TemplateLoader extends Context.Service<
     readonly importDir: (sourceDir: string) => Effect.Effect<TemplateManifest, TemplateError>;
   }
 >()("t3/bots/contract/services/TemplateLoader") {}
-
-export function parseCredentialRef(_value: string): CredentialRef | CredentialRefInvalid {
-  return unsupported();
-}
 
 // DD-781
 export class TopicBus extends Context.Service<
@@ -145,12 +144,13 @@ export function botRunEnvForThread(_threadId: ThreadId): Record<string, string> 
 }
 
 // DD-783
-export function ensureBotHomeProject(
-  _botId: BotId,
-  _displayName: string,
-): Effect.Effect<{ projectId: ProjectId; homeDir: string }, ScratchUnavailableError> {
-  return notImplemented();
-}
+export const ensureBotHomeProject = Effect.fn("Bots.ensureBotHomeProject")(function* (
+  botId: BotId,
+  displayName: string,
+) {
+  const folders = yield* ManagedProjectFolders;
+  return yield* folders.ensureBotHomeProject(botId, displayName);
+});
 
 export function isBotHomeProject(_projectId: ProjectId): boolean {
   return unsupported();
@@ -223,20 +223,21 @@ export const pluginBotCapabilities = (): { bus: PluginBotBus; bots: PluginBots }
   },
 });
 
+export const templateLoaderLayer = Layer.effect(TemplateLoader, Templates.make).pipe(
+  Layer.provide(ProcessRunner.layer),
+);
+export const botRegistryLayer = Layer.effect(
+  BotRegistry,
+  Effect.flatMap(TemplateLoader, Registry.make),
+);
+
+export const botManagementLayer = botRegistryLayer.pipe(
+  Layer.provideMerge(templateLoaderLayer),
+  Layer.provide(BotDatabase.layer),
+);
+
 export const layer = Layer.mergeAll(
-  Layer.succeed(BotRegistry, {
-    list: notImplemented,
-    create: notImplemented,
-    update: notImplemented,
-    setEnabled: notImplemented,
-    remove: notImplemented,
-    subscribe: notImplementedStream,
-  }),
-  Layer.succeed(TemplateLoader, {
-    list: notImplemented,
-    load: notImplemented,
-    importDir: notImplemented,
-  }),
+  botManagementLayer,
   topicBusLayer,
   Layer.succeed(BotRunService, {
     trigger: notImplemented,

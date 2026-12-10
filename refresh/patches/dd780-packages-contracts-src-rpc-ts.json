@@ -1,0 +1,7 @@
+{
+  "id": "dd780-packages-contracts-src-rpc-ts",
+  "upstreamPath": "packages/contracts/src/rpc.ts",
+  "summary": "Publish the Bot registry and Template WebSocket methods.",
+  "reason": "All browser connection modes use the same typed Bot contract.",
+  "exitCondition": "Remove when upstream provides equivalent Bot registry and Template RPCs."
+}

@@ -1,4 +1,16 @@
 import {
+  Bot,
+  BotId,
+  BotNotFoundError,
+  BotPatch,
+  BotStillEnabledError,
+  BotTemplateDetail,
+  BotValidationError,
+  CreateBotInput,
+  TemplateError,
+  TemplateManifest,
+} from "./bots.ts";
+import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
   OrchestrationV2SearchThreadResult,
@@ -524,6 +536,7 @@ export const BOT_WS_METHODS = {
   botsSetEnabled: "bots.setEnabled",
   botsRemove: "bots.remove",
   botTemplatesList: "botTemplates.list",
+  botTemplatesGet: "botTemplates.get",
   botTemplatesImport: "botTemplates.import",
   botRunsTrigger: "botRuns.trigger",
   botRunsGet: "botRuns.get",
@@ -2713,7 +2726,57 @@ export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthori
   { error: EnvironmentAuthorizationError },
 ) {}
 
+export const BotManagementWsRpcs = [
+  Rpc.make(WS_METHODS.botsList, {
+    payload: Schema.Struct({}),
+    success: Schema.Array(Bot),
+    error: EnvironmentAuthorizationError,
+  }),
+  Rpc.make(WS_METHODS.botsSubscribe, {
+    payload: Schema.Struct({}),
+    success: Schema.Array(Bot),
+    error: EnvironmentAuthorizationError,
+    stream: true,
+  }),
+  Rpc.make(WS_METHODS.botsCreate, {
+    payload: CreateBotInput,
+    success: Bot,
+    error: Schema.Union([BotValidationError, TemplateError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.botsUpdate, {
+    payload: Schema.Struct({ botId: BotId, patch: BotPatch }),
+    success: Bot,
+    error: Schema.Union([BotValidationError, BotNotFoundError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.botsSetEnabled, {
+    payload: Schema.Struct({ botId: BotId, enabled: Schema.Boolean }),
+    success: Bot,
+    error: Schema.Union([BotNotFoundError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.botsRemove, {
+    payload: Schema.Struct({ botId: BotId }),
+    success: Schema.Void,
+    error: Schema.Union([BotNotFoundError, BotStillEnabledError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.botTemplatesList, {
+    payload: Schema.Struct({}),
+    success: Schema.Array(TemplateManifest),
+    error: Schema.Union([TemplateError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.botTemplatesGet, {
+    payload: Schema.Struct({ templateId: Schema.String }),
+    success: BotTemplateDetail,
+    error: Schema.Union([TemplateError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.botTemplatesImport, {
+    payload: Schema.Struct({ dir: Schema.String }),
+    success: TemplateManifest,
+    error: Schema.Union([TemplateError, EnvironmentAuthorizationError]),
+  }),
+] as const;
+
 export const WsRpcGroup = RpcGroup.make(
+  ...BotManagementWsRpcs,
   WsIssuesListRpc,
   WsIssuesDetailRpc,
   WsIssuesCommentsRpc,

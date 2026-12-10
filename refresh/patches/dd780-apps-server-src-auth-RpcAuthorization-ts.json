@@ -1,0 +1,7 @@
+{
+  "id": "dd780-apps-server-src-auth-RpcAuthorization-ts",
+  "upstreamPath": "apps/server/src/auth/RpcAuthorization.ts",
+  "summary": "Apply environment scopes to Bot management and Template reads and imports.",
+  "reason": "Scoped sessions must receive only the Bot operations they are allowed to perform.",
+  "exitCondition": "Remove when upstream provides equivalent Bot WebSocket authorization."
+}

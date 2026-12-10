@@ -1,4 +1,5 @@
 import {
+  BOT_CLIENT_GUARDED_RPC_SCOPES,
   CLIENT_GUARDED_RPC_SCOPES,
   type DeviceListInput,
   clientRpcRequiredScopes,
@@ -44,6 +45,15 @@ type WsRpcMethod = RpcGroup.Rpcs<typeof WsRpcGroup>["_tag"];
 
 export const RPC_REQUIRED_SCOPES = {
   ...CLIENT_GUARDED_RPC_SCOPES,
+  [WS_METHODS.botsCreate]: BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botsCreate],
+  [WS_METHODS.botsUpdate]: BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botsUpdate],
+  [WS_METHODS.botsSetEnabled]: BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botsSetEnabled],
+  [WS_METHODS.botsRemove]: BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botsRemove],
+  [WS_METHODS.botTemplatesImport]: BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botTemplatesImport],
+  [WS_METHODS.botsList]: AuthOrchestrationReadScope,
+  [WS_METHODS.botsSubscribe]: AuthOrchestrationReadScope,
+  [WS_METHODS.botTemplatesList]: AuthOrchestrationReadScope,
+  [WS_METHODS.botTemplatesGet]: AuthOrchestrationReadScope,
   [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.getWorkflowScript]: AuthOrchestrationReadScope,
   [ORCHESTRATION_V2_WS_METHODS.getNativeChildWork]: AuthOrchestrationReadScope,
@@ -334,6 +344,9 @@ const requiredScopesForRpcCall = (
   method: string,
   payload: unknown,
 ): ReadonlyArray<AuthEnvironmentScope> => {
+  if (method === WS_METHODS.botTemplatesImport) {
+    return [AuthSettingsWriteScope, AuthFilesystemReadScope];
+  }
   if (method === WS_METHODS.serverRetryResourceTelemetry) {
     return [AuthEnvironmentMaintainScope, AuthDiagnosticsReadScope];
   }

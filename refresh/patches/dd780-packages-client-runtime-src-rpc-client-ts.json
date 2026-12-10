@@ -1,0 +1,7 @@
+{
+  "id": "dd780-packages-client-runtime-src-rpc-client-ts",
+  "upstreamPath": "packages/client-runtime/src/rpc/client.ts",
+  "summary": "Register the Bot list as an environment subscription.",
+  "reason": "The client runtime must classify bots.subscribe as a stream for reconnect and typed subscriptions.",
+  "exitCondition": "Remove when upstream supports the Bot list stream or derives streaming RPC tags from the contracts."
+}

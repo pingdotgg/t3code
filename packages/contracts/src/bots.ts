@@ -10,6 +10,14 @@ import {
 } from "./baseSchemas.ts";
 import { ModelSelection } from "./modelSelection.ts";
 
+export const isBotProviderDriver = (driver: string) =>
+  driver === "claudeAgent" || driver === "codex";
+
+export const isBuiltInBotTemplateId = (id: string) => id === "probe" || id === "upstream-sync";
+
+export const isBotCredentialReferenceName = (value: string) =>
+  /^[A-Z][A-Z0-9_]{1,63}$/.test(value) && !/\s/.test(value);
+
 export const BotId = TrimmedNonEmptyString.pipe(Schema.brand("BotId"));
 export type BotId = typeof BotId.Type;
 export const ScheduleId = TrimmedNonEmptyString.pipe(Schema.brand("ScheduleId"));
@@ -62,6 +70,7 @@ export const BotSchedule = Schema.Struct({
   ...ScheduleDefinition.fields,
   id: ScheduleId,
   enabled: Schema.Boolean,
+  nextDueAt: Schema.optionalKey(Schema.NullOr(IsoDateTime)),
 });
 export type BotSchedule = typeof BotSchedule.Type;
 
@@ -122,6 +131,11 @@ export const TemplateVersion = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("digest"), sha256: Schema.String }),
 ]);
 export type TemplateVersion = typeof TemplateVersion.Type;
+export const BotTemplateDetail = Schema.Struct({
+  manifest: TemplateManifest,
+  version: TemplateVersion,
+  source: Schema.Literals(["built-in", "imported"]),
+});
 export const LoadedTemplate = Schema.Struct({
   manifest: TemplateManifest,
   soul: Schema.String,

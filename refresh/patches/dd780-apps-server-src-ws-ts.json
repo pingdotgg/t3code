@@ -1,0 +1,7 @@
+{
+  "id": "dd780-apps-server-src-ws-ts",
+  "upstreamPath": "apps/server/src/ws.ts",
+  "summary": "Route the Bot management RPCs to the server-lifetime services.",
+  "reason": "Bot state and live list updates must be shared across WebSocket sessions.",
+  "exitCondition": "Remove when upstream exposes equivalent Bot management handlers."
+}
