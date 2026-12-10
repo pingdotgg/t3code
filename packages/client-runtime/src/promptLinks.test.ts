@@ -128,6 +128,10 @@ describe("parseNewThreadLink", () => {
         },
       ],
       ["https://source.tanstack.com/@TanStack/router", tanstack],
+      [
+        "https://git.cafe/owner/repo",
+        { host: "git.cafe", path: "owner/repo", url: "https://git.cafe/owner/repo" },
+      ],
     ] as const) {
       const link = parse({ prompt: "x", repo });
       expect(link.ok && link.value.kind === "new" && link.value.repository).toEqual(repository);
@@ -183,6 +187,8 @@ describe("parseNewThreadLink", () => {
       "https://github.com/a/b/c",
       "https://bitbucket.org/ws/web/downloads",
       "https://source.tanstack.com/@TanStack/router/settings",
+      "https://git.cafe/owner/repo/settings",
+      "https://git.cafe/owner/repo/commit/0123456",
       "https://source.tanstack.com/@TanStack/router.private",
       "https://bitbucket.example.test/projects/PROJ/repos/web/browse",
       "https://bitbucket.example.test/scm/proj/web.git",
