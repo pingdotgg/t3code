@@ -87,7 +87,10 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
       // The last surface's listeners outlive it: a flush that settles after
       // the session is released still has to clear the pending marker.
       onPendingChange: (pending) => {
-        for (const listener of listeners.keys()) listener(target.relativePath, pending);
+        for (const listener of listeners.keys()) {
+          listener(target.relativePath, pending);
+          if (!pending && listeners.get(listener) === 0) listeners.delete(listener);
+        }
       },
       persist: (contents) => deps.persist(target, contents),
       // A successful write means the file saves again, so an earlier failure is outdated.
@@ -147,10 +150,12 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
       session.leases -= 1;
       if (session.leases > 0) {
         const count = (session.listeners.get(onPendingChange) ?? 1) - 1;
-        if (count > 0) session.listeners.set(onPendingChange, count);
+        if (count > 0 || session.coordinator.unconfirmedContents !== null)
+          session.listeners.set(onPendingChange, count);
         else session.listeners.delete(onPendingChange);
         return;
       }
+      session.listeners.set(onPendingChange, 0);
       session.flushingOnRelease = true;
       session.coordinator.flush();
     };

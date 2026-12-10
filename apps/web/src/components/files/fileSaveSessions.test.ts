@@ -90,7 +90,7 @@ describe("file save sessions", () => {
     expect(h.writes()).toEqual([[target, "pending draft"]]);
   });
 
-  it("writes a rejoining surface's edit last, over the released session's queued draft", async () => {
+  it("writes a rejoining surface's edit last and stops notifying the released surface", async () => {
     using h = setup();
     let finishWrite = () => {};
     h.persist.mockImplementationOnce(
@@ -99,17 +99,24 @@ describe("file save sessions", () => {
           finishWrite = () => resolve(AsyncResult.success(undefined));
         }),
     );
-    const release = h.sessions.acquire(target, h.onPendingChange);
+    const releasedListener = vi.fn();
+    const release = h.sessions.acquire(target, releasedListener);
     h.sessions.change(target, "X");
     await vi.advanceTimersByTimeAsync(500);
     h.sessions.change(target, "Y");
     release();
     h.sessions.acquire(target, h.onPendingChange);
+    h.sessions.acquire(target, releasedListener)();
     h.sessions.change(target, "Z");
     await vi.advanceTimersByTimeAsync(500);
     finishWrite();
     await vi.runAllTimersAsync();
     expect(h.writes().at(-1)).toEqual([target, "Z"]);
+    expect(releasedListener).toHaveBeenLastCalledWith("file.txt", false);
+    releasedListener.mockClear();
+    h.sessions.change(target, "later edit");
+    await vi.runAllTimersAsync();
+    expect(releasedListener).not.toHaveBeenCalled();
   });
 
   it("shows one failure at a time and reports again once it is dismissed", async () => {
