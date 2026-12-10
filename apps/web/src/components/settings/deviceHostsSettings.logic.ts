@@ -100,6 +100,10 @@ export function updateDeviceHosts(
     hosts.find((candidate) => candidate.id === original.id) ??
     findDestination(original) ??
     (remove ? undefined : findDestination(host));
+  // A host matched only by destination under another name replaced the one being edited.
+  if (existing && existing.id !== original.id && existing.label !== original.label) {
+    throw new Error(m(msg("This device host no longer exists.")));
+  }
   if (remove) return hosts.filter((candidate) => candidate.id !== existing?.id);
   return existing
     ? hosts.map((candidate) =>
