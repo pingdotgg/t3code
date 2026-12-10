@@ -2029,6 +2029,54 @@ describe("question answer paths", () => {
           ext: "pptx",
           bounded: true,
           parts: {
+            "ppt/presentation.xml":
+              '<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="a"/></p:sldIdLst></p:presentation>',
+            "ppt/_rels/presentation.xml.rels":
+              '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="a" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>',
+            "ppt/slides/slide1.xml": `<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+              <p:cSld>
+                <p:spTree>
+                  <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+                  <p:grpSpPr/>
+                  <p:sp>
+                    <p:nvSpPr><p:cNvPr id="2" name="Invoice"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+                    <p:spPr/>
+                    <p:txBody>
+                      <a:bodyPr/>
+                      <a:p><a:r><a:t>Title One</a:t></a:r></a:p>
+                      <a:p>
+                        <a:r><a:t>Invoice </a:t></a:r>
+                        <a:r><a:rPr b="1"/><a:t>INV-</a:t></a:r>
+                        <a:r><a:t>0042: $1200</a:t></a:r>
+                        <a:r><a:t> </a:t></a:r>
+                        <a:r><a:t>due.</a:t></a:r>
+                      </a:p>
+                    </p:txBody>
+                  </p:sp>
+                </p:spTree>
+              </p:cSld>
+            </p:sld>`,
+            "ppt/slides/_rels/slide1.xml.rels":
+              '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="notes" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notes1.xml"/></Relationships>',
+            "ppt/notesSlides/notes1.xml": `<p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+              <p:cSld><p:spTree><p:sp>
+                <p:nvSpPr><p:cNvPr id="2" name="Notes"/><p:cNvSpPr/><p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr>
+                <p:spPr/>
+                <p:txBody>
+                  <a:bodyPr/>
+                  <a:p><a:r><a:t>Confirm the due date.</a:t></a:r></a:p>
+                </p:txBody>
+              </p:sp></p:spTree></p:cSld>
+            </p:notes>`,
+          },
+          expected: [
+            "## Slide 1\nTitle One\nInvoice INV-0042: $1200 due.\nNotes:\nConfirm the due date.",
+          ],
+        },
+        {
+          ext: "pptx",
+          bounded: true,
+          parts: {
             "ppt/presentation.xml": `<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
               xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
               xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main">
