@@ -246,16 +246,14 @@ export function useComposerStash(input: {
     }
     // Restoring drops a thread this machine cannot read, so keep the entry for one that can.
     if (
-      menuEntry.records?.some(
-        (candidate) => {
-          const record = asKnownContextRecord(candidate);
-          return (
-            record?.kind === "thread" &&
-            record.environmentId !== environmentId &&
-            !linkedEnvironments.has(record.environmentId)
-          );
-        },
-      )
+      menuEntry.records?.some((candidate) => {
+        const record = asKnownContextRecord(candidate);
+        return (
+          record?.kind === "thread" &&
+          record.environmentId !== environmentId &&
+          !linkedEnvironments.has(record.environmentId)
+        );
+      })
     ) {
       toastManager.add({
         type: "error",
