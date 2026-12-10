@@ -2,6 +2,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
 import { AuthProvidersManageScope } from "@t3tools/contracts";
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
 import {
@@ -46,6 +47,7 @@ import {
   settleHandoffAuthorizationPage,
   settleProviderInstall,
 } from "./CodexSetupSection.logic";
+import { useDesktopProviderAuthCallback } from "./useDesktopProviderAuthCallback";
 
 const noop = () => undefined;
 
@@ -90,10 +92,28 @@ export function AddManagedCodexAccountDialog({
     | undefined;
 }) {
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const cancelAuth = useAtomCommand(serverEnvironment.cancelProviderAuth, {
+    reportFailure: false,
+    reportDefect: false,
+  });
   return (
     <AddCodexAccountDialog
       environmentId={environmentId}
       onClose={onClose}
+      onDismiss={(instanceId) => {
+        const current = AsyncResult.getOrElse(
+          appAtomRegistry.get(
+            serverEnvironment.providerAuthState({ environmentId, input: { instanceId } }),
+          ),
+          () => null,
+        );
+        if (current?.flowId && (current.phase === "starting" || current.phase === "waiting")) {
+          void cancelAuth({
+            environmentId,
+            input: { instanceId, flowId: current.flowId },
+          }).catch(() => undefined);
+        }
+      }}
       onAccountCreated={onAccountCreated}
       renderSetup={(instanceId, provider) => (
         <ManagedCodexSetup
@@ -324,25 +344,28 @@ function ManagedCodexSetup({
     return run(() => cancelAuth({ environmentId, input: { instanceId, flowId: auth!.flowId! } }));
   };
 
-  const receivingCallback = useRef<string | null>(null);
+  const desktopCallback = useDesktopProviderAuthCallback({
+    active: clientCallback && Boolean(url),
+    url: url ?? null,
+  });
   const openPage = async (
     authorizationUrl: string,
     flowId: string | null,
     viaClientCallback: boolean,
   ) => {
     try {
-      const receive = window.desktopBridge?.receiveProviderAuthCallback;
-      if (receive && viaClientCallback && flowId) {
-        if (receivingCallback.current === authorizationUrl) {
-          await ensureLocalApi().shell.openExternal(authorizationUrl);
+      if (window.desktopBridge?.receiveProviderAuthCallback && viaClientCallback && flowId) {
+        const outcome = await desktopCallback.receive(authorizationUrl);
+        if (outcome.status === "reopened" || outcome.status === "cancelled") return;
+        if (outcome.status === "failed") {
+          setError(gt`Could not finish sign-in on this computer. Try again.`);
           return;
         }
-        receivingCallback.current = authorizationUrl;
-        const callbackUrl = await receive(authorizationUrl);
-        if (receivingCallback.current !== authorizationUrl) return;
-        receivingCallback.current = null;
         await run(() =>
-          completeAuth({ environmentId, input: { instanceId, flowId, callbackUrl } }),
+          completeAuth({
+            environmentId,
+            input: { instanceId, flowId, callbackUrl: outcome.callbackUrl },
+          }),
         );
       } else {
         await ensureLocalApi().shell.openExternal(authorizationUrl);
@@ -464,15 +487,6 @@ function ManagedCodexSetup({
     // oxlint-disable-next-line react/set-state-in-effect -- Starting setup dispatches a server command, which marks itself pending before it awaits.
     if (autoStartHandled) startAutomatically();
   }, [autoStartHandled]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the desktop bridge provider auth callback when the URL changes or the card unmounts
-  useEffect(() => {
-    if (!clientCallback || !url || !window.desktopBridge) return;
-    return () => {
-      if (receivingCallback.current === url) receivingCallback.current = null;
-      void window.desktopBridge?.cancelProviderAuthCallback(url).catch(() => undefined);
-    };
-  }, [clientCallback, url]);
 
   const runtimeDescription =
     installation?.phase === "downloading"
@@ -753,6 +767,16 @@ function ManagedCodexSetup({
                 >
                   <T>Disconnect</T>
                 </Button>
+                {allowExistingCli ? (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={readOnly || busy}
+                    onClick={() => onModeChange("existing")}
+                  >
+                    <T>Use existing CLI</T>
+                  </Button>
+                ) : null}
               </>
             ) : (
               <>

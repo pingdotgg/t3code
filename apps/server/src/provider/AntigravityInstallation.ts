@@ -1240,6 +1240,11 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           ),
           Stream.run(fs.sink(archivePath, { flag: "wx", mode: 0o600 })),
         );
+        yield* SubscriptionRef.update(state, (current) => ({
+          ...current,
+          downloadedBytes,
+          ...(totalBytes === null ? { totalBytes: downloadedBytes } : {}),
+        }));
       }).pipe(
         Effect.timeout(DOWNLOAD_TIMEOUT),
         Effect.mapError((cause) =>

@@ -1,6 +1,7 @@
 import {
   ProviderDriverKind,
   ProviderSetupError,
+  type ProviderInstanceEnvironment,
   type ServerProviderModel,
 } from "@t3tools/contracts";
 import { CursorSettings } from "../settings.ts";
@@ -44,6 +45,27 @@ import * as CursorUsageAccounts from "./CursorUsageAccounts.ts";
 const decodeCursorSettings = Schema.decodeSync(CursorSettings);
 const isSdkRunnerError = Schema.is(CursorAgentSdk.CursorAgentSdkRunnerError);
 
+function readConfiguredCursorApiKey(
+  environment: ProviderInstanceEnvironment | undefined,
+): string | undefined {
+  const configured = environment?.findLast(
+    (entry) => entry.name.toUpperCase() === "CURSOR_API_KEY",
+  );
+  return typeof configured?.value === "string" ? configured.value.trim() || undefined : undefined;
+}
+
+function withConfiguredCursorApiKey(
+  environment: NodeJS.ProcessEnv,
+  apiKey: string | undefined,
+): NodeJS.ProcessEnv {
+  const next: NodeJS.ProcessEnv = { ...environment };
+  for (const key of Object.keys(next)) {
+    if (key.toUpperCase() === "CURSOR_API_KEY") delete next[key];
+  }
+  if (apiKey !== undefined) next.CURSOR_API_KEY = apiKey;
+  return next;
+}
+
 const DRIVER_KIND = ProviderDriverKind.make("cursor");
 const MAINTENANCE_CAPABILITIES = makeManualOnlyProviderMaintenanceCapabilities({
   provider: DRIVER_KIND,
@@ -75,11 +97,19 @@ export const CursorDriver: ProviderDriver<
     kind: "scan",
     provider: "cursor",
     rateModel: cursorRateModel,
-    scan: ({ instances, windowStartMs, retentionCutoffMs, awaitRefresh }) =>
+    scan: ({ instances, settings, windowStartMs, retentionCutoffMs, awaitRefresh }) =>
       CursorUsageAccounts.CursorUsageAccounts.pipe(
         Effect.flatMap((accounts) =>
           accounts.scan({
-            instances,
+            instances: instances.map((instance) => ({
+              ...instance,
+              environment: withConfiguredCursorApiKey(
+                instance.environment,
+                readConfiguredCursorApiKey(
+                  settings.providerInstances[instance.instanceId]?.environment,
+                ),
+              ),
+            })),
             windowStartMs,
             retentionCutoffMs,
             awaitRefresh,
@@ -100,7 +130,9 @@ export const CursorDriver: ProviderDriver<
     const path = yield* Path.Path;
     const httpClient = yield* HttpClient.HttpClient;
     const sdkRunner = yield* CursorAgentSdk.CursorAgentSdkRunner;
-    const processEnv = yield* mergeProviderInstanceEnvironment(environment);
+    const instanceApiKey = readConfiguredCursorApiKey(environment);
+    const mergedEnv = yield* mergeProviderInstanceEnvironment(environment);
+    const processEnv = withConfiguredCursorApiKey(mergedEnv, instanceApiKey);
     const continuationIdentity = defaultProviderContinuationIdentity({
       driverKind: DRIVER_KIND,
       instanceId,
@@ -136,7 +168,7 @@ export const CursorDriver: ProviderDriver<
       instanceId,
       displayName: displayName ?? "Grok Build",
       enabled,
-      ...(processEnv.CURSOR_API_KEY ? { apiKey: processEnv.CURSOR_API_KEY } : {}),
+      ...(instanceApiKey ? { apiKey: instanceApiKey } : {}),
       store: credentials.store,
       credentialBinding: credentials.binding,
       onChanged: (signedIn): Effect.Effect<void, ProviderSetupError> =>

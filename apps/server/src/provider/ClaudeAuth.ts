@@ -215,6 +215,7 @@ export const makeClaudeAuth = Effect.fn("ClaudeAuth.make")(function* (options: {
       Effect.mapError((cause) => failure("start", "Could not start Claude Code sign-in.", cause)),
     );
     changePending = true;
+    yield* context.markCredentialsChanged;
     const exited = yield* child.exitCode.pipe(
       Effect.map(Number),
       Effect.mapError((cause) =>

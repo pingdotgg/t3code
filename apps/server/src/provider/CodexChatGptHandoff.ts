@@ -4,8 +4,10 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { FetchHttpClient } from "effect/http";
+import * as ServerConfig from "../config.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { resolveLocalOrigin } from "../startupAccess.ts";
 import { makeCodexChatGptAuth } from "./CodexChatGptAuth.ts";
 
 export function subscribeChatGptHandoff(
@@ -38,12 +40,22 @@ export function subscribeChatGptHandoff(
           return Effect.die("Handoff uses the destination environment identity.");
         }),
       });
+      const config = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+      const trustedReturnOrigins = Option.isSome(config)
+        ? [
+            (
+              config.value.devUrl ?? resolveLocalOrigin(config.value.host, config.value.port)
+            ).toString(),
+            ...config.value.devAllowedOrigins,
+          ]
+        : undefined;
       const auth = yield* makeCodexChatGptAuth({
         ...endpoints,
         instanceId: input.instanceId,
         reconnectProfile: input.profile,
         telemetryFlow: "primary_handoff",
         defaultReturnUrl: input.returnUrl,
+        ...(trustedReturnOrigins ? { trustedReturnOrigins } : {}),
       }).pipe(
         Effect.provideService(ServerSecretStore.ServerSecretStore, store),
         Effect.provideService(

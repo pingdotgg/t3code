@@ -56,6 +56,24 @@ describe("Codex desktop handoff", () => {
     ).toBeUndefined();
     expect(
       readCodexAuthHandoff(
+        codexAuthHandoffUrl({ ...input, returnUrl: "https://other.tail1234.ts.net/welcome" }),
+        false,
+      ),
+    ).toBeUndefined();
+    expect(
+      readCodexAuthHandoff(
+        codexAuthHandoffUrl({ ...input, returnUrl: "http://192.168.1.50:3773/welcome" }),
+        false,
+      ),
+    ).toBeUndefined();
+    expect(
+      readCodexAuthHandoff(
+        codexAuthHandoffUrl({ ...input, returnUrl: "http://attacker/welcome" }),
+        false,
+      ),
+    ).toBeUndefined();
+    expect(
+      readCodexAuthHandoff(
         codexAuthHandoffUrl({
           ...input,
           authorizationUrl: input.authorizationUrl.replace("auth.openai.com", "attacker.example"),

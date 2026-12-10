@@ -14,7 +14,8 @@ import type {
   ServerProvider,
 } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { lazy, Suspense, useRef, useState } from "react";
+import * as Option from "effect/Option";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { CopyIcon } from "lucide-react";
 
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
@@ -22,6 +23,7 @@ import { isWebUrl } from "../../browser/webUrl";
 import { ensureLocalApi } from "../../localApi";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
+import { usePreparedConnection } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -29,7 +31,11 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { SettingsRow } from "./settingsLayout";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { readProviderAuthCallbackMode } from "./providerSignInRouting";
+import { isLocalConnection, readProviderAuthCallbackMode } from "./providerSignInRouting";
+import {
+  hasLoopbackOAuthRedirect,
+  useDesktopProviderAuthCallback,
+} from "./useDesktopProviderAuthCallback";
 
 const ProviderAuthTerminal = lazy(() => import("./ProviderAuthTerminal"));
 
@@ -60,6 +66,17 @@ export function ProviderAuthenticationSection({
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
+  const mountedRef = useRef(true);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- prevents opening a browser or starting a desktop callback listener after unmount
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  const localEnvironment = isLocalConnection(
+    Option.getOrNull(usePreparedConnection(environmentId)),
+  );
   const terminalQueue = useRef<ProviderAuthRespondInput[]>([]);
   const terminalSending = useRef(false);
   const auth = query.data;
@@ -112,6 +129,19 @@ export function ProviderAuthenticationSection({
     interaction?.type === "browser" || interaction?.type === "deviceCode"
       ? interaction.url
       : auth?.authorizationUrl;
+  const usesDesktopRemoteCallback =
+    !localEnvironment &&
+    window.desktopBridge?.receiveProviderAuthCallback !== undefined &&
+    auth?.phase === "waiting" &&
+    Boolean(auth?.flowId) &&
+    interaction?.type === "browser" &&
+    interaction.acceptsCallback === true &&
+    hasLoopbackOAuthRedirect(url);
+
+  const desktopCallback = useDesktopProviderAuthCallback({
+    active: usesDesktopRemoteCallback,
+    url,
+  });
 
   async function run(command: () => Promise<AtomCommandResult<unknown, unknown>>) {
     if (pendingRef.current) return false;
@@ -163,12 +193,43 @@ export function ProviderAuthenticationSection({
         pending?.close();
         return;
       }
+      if (!mountedRef.current) {
+        pending?.close();
+        return;
+      }
       if (pending) pending.location.href = url;
-      else await ensureLocalApi().shell.openExternal(url);
-      setError(null);
+      else if (
+        usesDesktopRemoteCallback &&
+        auth?.flowId &&
+        window.desktopBridge?.receiveProviderAuthCallback
+      ) {
+        const outcome = await desktopCallback.receive(url);
+        if (!mountedRef.current) return;
+        if (outcome.status === "reopened" || outcome.status === "cancelled") return;
+        if (outcome.status === "failed") {
+          setError(gt`Could not finish sign-in on this computer. Try again.`);
+          return;
+        }
+        const flowId = auth.flowId;
+        if (
+          !(await run(() =>
+            complete({
+              environmentId,
+              input: { instanceId, flowId, callbackUrl: outcome.callbackUrl },
+            }),
+          ))
+        ) {
+          return;
+        }
+      } else {
+        await ensureLocalApi().shell.openExternal(url);
+      }
+      if (mountedRef.current) setError(null);
     } catch {
       pending?.close();
-      setError(gt`Could not open the sign-in page. Copy the link and open it in your browser.`);
+      if (mountedRef.current) {
+        setError(gt`Could not open the sign-in page. Copy the link and open it in your browser.`);
+      }
     }
   }
 
@@ -464,7 +525,7 @@ export function ProviderAuthenticationSection({
                 <Input
                   size="sm"
                   id={`provider-callback-${instanceId}`}
-                  type={provider.driver === "claudeAgent" ? "password" : "url"}
+                  type="password"
                   autoComplete="off"
                   value={values.callback ?? ""}
                   disabled={disabled}

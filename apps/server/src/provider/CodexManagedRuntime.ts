@@ -48,12 +48,11 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
   const environmentIdentity = yield* ServerEnvironment.ServerEnvironmentIdentity;
   const environmentId = yield* environmentIdentity.getEnvironmentId;
   const invocation = yield* resolveSelfInvocation();
+  const defaultReturnOrigin = config.devUrl ?? resolveLocalOrigin(config.host, config.port);
   const auth = yield* makeCodexChatGptAuth({
     instanceId: options.instanceId,
-    defaultReturnUrl: new URL(
-      "/welcome",
-      config.devUrl ?? resolveLocalOrigin(config.host, config.port),
-    ).toString(),
+    defaultReturnUrl: new URL("/welcome", defaultReturnOrigin).toString(),
+    trustedReturnOrigins: [defaultReturnOrigin.toString(), ...config.devAllowedOrigins],
   });
   const homeLayout = yield* resolveManagedCodexHomeLayout(
     config.stateDir,

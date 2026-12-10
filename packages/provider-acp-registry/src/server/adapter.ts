@@ -18,7 +18,11 @@ import {
   makeCopilotSubagentRouting,
 } from "./copilotAcp.ts";
 import { prefersHttpMcpTransport } from "./mcpTransport.ts";
-import { defaultInstanceIdForDriver, ProviderDriverKind } from "@t3tools/contracts";
+import {
+  defaultInstanceIdForDriver,
+  ProviderDriverKind,
+  type ProviderSetupError,
+} from "@t3tools/contracts";
 import { readCustomModelEntries } from "@t3tools/shared/model";
 import { AcpRegistrySettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -46,6 +50,10 @@ import {
 } from "./probe.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
+import {
+  makeAcpRegistryEnvCredentialStore,
+  mergeAcpRegistryEnvVars,
+} from "./envCredentialStore.ts";
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
@@ -75,6 +83,7 @@ export interface AcpRegistryAdapterV2Options {
   readonly instanceId: Parameters<typeof makeAcpAdapterV2>[0]["instanceId"];
   readonly settings: AcpRegistrySettings;
   readonly environment: NodeJS.ProcessEnv;
+  readonly getEnvironment?: Effect.Effect<NodeJS.ProcessEnv, ProviderSetupError>;
   readonly selfInvocation: SelfInvocation;
   readonly nativeLogging?: Parameters<typeof makeAcpAdapterV2>[0]["nativeLogging"];
   readonly makeRuntime?: (
@@ -148,17 +157,26 @@ function makeAcpRegistryRuntime(
   > =>
     Effect.gen(function* () {
       const { processEnvironment, ...runtimeInput } = input;
-      const resolved = yield* catalog
-        .resolve(options.settings, input.cwd, options.environment)
-        .pipe(
-          Effect.mapError(
-            (cause) =>
-              new EffectAcpErrors.AcpSpawnError({
-                command: options.settings.agentId || ACP_REGISTRY_PROVIDER,
-                cause,
-              }),
-          ),
-        );
+      const baseEnvironment = options.getEnvironment
+        ? yield* options.getEnvironment.pipe(
+            Effect.mapError(
+              (cause) =>
+                new EffectAcpErrors.AcpSpawnError({
+                  command: options.settings.agentId || ACP_REGISTRY_PROVIDER,
+                  cause,
+                }),
+            ),
+          )
+        : options.environment;
+      const resolved = yield* catalog.resolve(options.settings, input.cwd, baseEnvironment).pipe(
+        Effect.mapError(
+          (cause) =>
+            new EffectAcpErrors.AcpSpawnError({
+              command: options.settings.agentId || ACP_REGISTRY_PROVIDER,
+              cause,
+            }),
+        ),
+      );
       const context = yield* Layer.build(
         AcpSessionRuntime.layer({
           ...runtimeInput,
@@ -244,6 +262,7 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
       /^(?:mistral-)?vibe(?:-acp)?(\.exe|\.cmd)?$/i.test(
         options.settings.commandPath.split(/[\\/]/).pop() ?? "",
       ));
+  const baseGetEnvironment = options.getEnvironment ?? Effect.succeed(options.environment);
   const runtimeOptions = isClaude
     ? {
         ...options,
@@ -252,6 +271,12 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
           CLAUDE_AGENT_ACP_EXPERIMENTAL_V2:
             options.environment.CLAUDE_AGENT_ACP_EXPERIMENTAL_V2 ?? "1",
         },
+        getEnvironment: baseGetEnvironment.pipe(
+          Effect.map((environment) => ({
+            ...environment,
+            CLAUDE_AGENT_ACP_EXPERIMENTAL_V2: environment.CLAUDE_AGENT_ACP_EXPERIMENTAL_V2 ?? "1",
+          })),
+        ),
       }
     : options;
   const watchKimiPromptOutcome = isKimi
@@ -460,6 +485,34 @@ export type AcpRegistryAdapterV2DriverEnv =
   | ProviderEventLoggers.ProviderEventLoggers
   | ProviderHost.ProviderHost;
 
+export const makeAcpRegistryDriverAdapterV2 = Effect.fn("makeAcpRegistryDriverAdapterV2")(
+  function* (input: {
+    readonly instanceId: ProviderAdapterDriverCreateInput<AcpRegistrySettings>["instanceId"];
+    readonly enabled: boolean;
+    readonly config: AcpRegistrySettings;
+    readonly environment: NodeJS.ProcessEnv;
+    readonly getEnvironment: Effect.Effect<NodeJS.ProcessEnv, ProviderSetupError>;
+  }) {
+    const selfInvocation = yield* resolveSelfInvocation();
+    const providerEventLoggers = yield* ProviderEventLoggers.ProviderEventLoggers;
+    const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
+    return yield* makeAcpRegistryAdapterV2({
+      instanceId: input.instanceId,
+      settings: { ...input.config, enabled: input.enabled },
+      environment: input.environment,
+      getEnvironment: input.getEnvironment,
+      selfInvocation,
+      continuationRequests: yield* ProviderContinuationRequests.ProviderContinuationRequests,
+      nativeLogging: (threadId) =>
+        makeNativeLogger({
+          nativeEventLogger: providerEventLoggers.native,
+          provider: ACP_REGISTRY_PROVIDER,
+          threadId,
+        }),
+    });
+  },
+);
+
 export const AcpRegistryAdapterV2Driver: ProviderAdapterDriver<
   AcpRegistrySettings,
   AcpRegistryAdapterV2DriverEnv
@@ -470,21 +523,30 @@ export const AcpRegistryAdapterV2Driver: ProviderAdapterDriver<
   create: Effect.fn("AcpRegistryAdapterV2Driver.create")(
     function* (input: ProviderAdapterDriverCreateInput<AcpRegistrySettings>) {
       const hostEnvironment = yield* HostProcess.Environment;
-      const selfInvocation = yield* resolveSelfInvocation();
-      const providerEventLoggers = yield* ProviderEventLoggers.ProviderEventLoggers;
-      const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
-      return yield* makeAcpRegistryAdapterV2({
+      const homeDirectory = yield* HostProcess.HomeDirectory;
+      const platform = yield* HostProcess.Platform;
+      const envCredentials = yield* makeAcpRegistryEnvCredentialStore(input.instanceId);
+      const readEnvironment = envCredentials.readState.pipe(
+        Effect.flatMap((saved) =>
+          mergeProviderInstanceEnvironment(
+            input.environment,
+            mergeAcpRegistryEnvVars(
+              hostEnvironment,
+              saved.vars,
+              platform === "win32",
+              saved.cleared,
+            ),
+          ),
+        ),
+        Effect.provideService(HostProcess.HomeDirectory, homeDirectory),
+        Effect.provideService(HostProcess.Platform, platform),
+      );
+      return yield* makeAcpRegistryDriverAdapterV2({
         instanceId: input.instanceId,
-        settings: { ...input.config, enabled: input.enabled },
-        environment: yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),
-        selfInvocation,
-        continuationRequests: yield* ProviderContinuationRequests.ProviderContinuationRequests,
-        nativeLogging: (threadId) =>
-          makeNativeLogger({
-            nativeEventLogger: providerEventLoggers.native,
-            provider: ACP_REGISTRY_PROVIDER,
-            threadId,
-          }),
+        enabled: input.enabled,
+        config: input.config,
+        environment: yield* readEnvironment,
+        getEnvironment: readEnvironment,
       });
     },
     (effect, input) =>

@@ -441,6 +441,25 @@ describe("watchAntigravityPromptOutcome", () => {
           [PLANNER_RESPONSE, reply],
         ]),
       );
+      // Raw JSON 401/UNAUTHENTICATED bodies without an API_ERROR/STATUS_ERROR prefix still classify as auth errors.
+      for (const payload of [
+        errorPayload('{"error":{"code":401,"message":"Invalid credentials"}}'),
+        errorPayload('{"error":{"status":"UNAUTHENTICATED","message":"Invalid credentials"}}'),
+      ]) {
+        assert.deepEqual(
+          yield* turn([
+            [USER_INPUT, input],
+            [ERROR_MESSAGE, payload],
+          ]),
+          reusable({
+            class: "permission_error",
+            message:
+              "Your Antigravity sign-in expired or could not be refreshed. Sign in again in Settings, then retry this turn.",
+            code: "UNAUTHENTICATED",
+            retryable: false,
+          }),
+        );
+      }
       // The agent maps the SDK's QUOTA_EXHAUSTED stop reason to `refusal`.
       assert.deepEqual(
         yield* turn([], { stopReason: "refusal" }),

@@ -24,7 +24,13 @@ const isAlive = (pid: number) => {
 };
 
 const makeHarness = Effect.fn("CodexCliAuth.test.makeHarness")(function* (
-  scenario: "complete" | "hang" | "deviceCodeDisabled" | "rejectApiKey",
+  scenario:
+    | "complete"
+    | "hang"
+    | "deviceCodeDisabled"
+    | "rejectApiKey"
+    | "loopbackRedirect"
+    | "externalRedirect",
   options: { readonly missingBinary?: boolean } = {},
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -205,5 +211,73 @@ it.live("reports a missing Codex binary as not installed", () =>
     yield* h.controller.start("owner");
     const failed = yield* h.phase("failed");
     assert.strictEqual(failed.message, "Codex is not installed. Install Codex, then sign in.");
+  }).pipe(Effect.scoped, provide),
+);
+
+it.live("follows a same-loopback /success redirect so Codex completes browser sign-in", () =>
+  Effect.gen(function* () {
+    const h = yield* makeHarness("loopbackRedirect");
+    const started = yield* h.controller.start(
+      "owner",
+      undefined,
+      "chatgpt-browser",
+      undefined,
+      "client",
+    );
+    const waiting = yield* h.phase("waiting");
+    assert.strictEqual(waiting.interaction?.type, "browser");
+    if (waiting.interaction?.type !== "browser") return;
+    assert.isTrue(waiting.interaction.acceptsCallback);
+    const authUrl = new URL(waiting.interaction.url);
+    const callbackUrl = new URL(authUrl.searchParams.get("redirect_uri")!);
+    callbackUrl.searchParams.set("code", "test-code");
+    callbackUrl.searchParams.set("state", authUrl.searchParams.get("state")!);
+    yield* h.controller.complete("owner", {
+      flowId: started.flowId!,
+      callbackUrl: callbackUrl.toString(),
+    });
+    const done = yield* h.phase("succeeded");
+    assert.strictEqual(done.credentialOwner, "provider");
+    assert.strictEqual(h.changed(), 1);
+  }).pipe(Effect.scoped, provide),
+);
+
+it.live("rejects a non-loopback redirect returned by the Codex callback listener", () =>
+  Effect.gen(function* () {
+    const h = yield* makeHarness("externalRedirect");
+    const started = yield* h.controller.start(
+      "owner",
+      undefined,
+      "chatgpt-browser",
+      undefined,
+      "client",
+    );
+    const waiting = yield* h.phase("waiting");
+    assert.strictEqual(waiting.interaction?.type, "browser");
+    if (waiting.interaction?.type !== "browser") return;
+    const authUrl = new URL(waiting.interaction.url);
+    const callbackUrl = new URL(authUrl.searchParams.get("redirect_uri")!);
+    callbackUrl.searchParams.set("code", "test-code");
+    callbackUrl.searchParams.set("state", authUrl.searchParams.get("state")!);
+    const result = yield* h.controller
+      .complete("owner", {
+        flowId: started.flowId!,
+        callbackUrl: callbackUrl.toString(),
+      })
+      .pipe(Effect.result);
+    assert.strictEqual(result._tag, "Failure");
+    assert.strictEqual(h.changed(), 0);
+    // A failed callback forward must not wedge the flow into an "already sent" state.
+    const retryResult = yield* h.controller
+      .complete("owner", {
+        flowId: started.flowId!,
+        callbackUrl: callbackUrl.toString(),
+      })
+      .pipe(Effect.result);
+    assert.strictEqual(retryResult._tag, "Failure");
+    if (retryResult._tag === "Failure") {
+      assert.notInclude(retryResult.failure.detail, "already sent");
+    }
+    yield* h.controller.cancel("owner", started.flowId!);
   }).pipe(Effect.scoped, provide),
 );

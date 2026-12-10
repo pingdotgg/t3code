@@ -148,8 +148,28 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
               operation: "models",
               detail: "The ChatGPT connection changed while checking Codex. Retry.",
             });
-          const models = yield* chatGptModels(credentials.accessToken, draft.models).pipe(
-            Effect.provideService(HttpClient.HttpClient, http),
+          const fetchModels = (accessToken: string) =>
+            chatGptModels(accessToken, draft.models).pipe(
+              Effect.provideService(HttpClient.HttpClient, http),
+            );
+          const models = yield* fetchModels(credentials.accessToken).pipe(
+            Effect.catchIf(
+              (error) => error._tag === "ChatGptCatalogError" && error.status === 401,
+              () =>
+                Effect.gen(function* () {
+                  const renewed = yield* runtime.auth.refresh({
+                    expectedProfileKey: effective.revision,
+                    staleAccessToken: credentials.accessToken,
+                  });
+                  if ((yield* runtime.auth.profileKey(renewed)) !== effective.revision)
+                    return yield* new ProviderSetupError({
+                      instanceId,
+                      operation: "models",
+                      detail: "The ChatGPT connection changed while checking Codex. Retry.",
+                    });
+                  return yield* fetchModels(renewed.accessToken);
+                }),
+            ),
           );
           return { ...draft, models };
         }),
@@ -207,7 +227,9 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
             ...(Option.isSome(current) && current.value.scopes.includes("chatgpt.tokens.use.direct")
               ? { usageLimits }
               : {}),
-            message: "Could not check Codex right now. Retry, or reconnect in provider settings.",
+            message: Option.isNone(current)
+              ? "Your ChatGPT connection expired. Sign in again."
+              : "Could not check Codex right now. Retry, or reconnect in provider settings.",
           })),
         ),
       ),
