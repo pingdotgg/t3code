@@ -3,6 +3,7 @@ import UIKit
 final class ThreadSearchHeader: UIView, UITextFieldDelegate {
     let field = NavigationSearchField()
     var onChange: ((_ query: String, _ typing: Bool) -> Void)?
+    var allowsEditing = true
     private let history = UIButton(type: .system)
     private let cache: WorkspaceCache
     private var lookup: Task<Void, Never>?
@@ -80,6 +81,10 @@ final class ThreadSearchHeader: UIView, UITextFieldDelegate {
     @objc private func edited() {
         guard field.markedTextRange == nil else { return }
         onChange?(ThreadSearchQuery.trim(field.text ?? ""), true)
+    }
+
+    func textFieldShouldBeginEditing(_ textField: UITextField) -> Bool {
+        allowsEditing
     }
 
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {

@@ -143,6 +143,8 @@ class ThreadListViewController: UITableViewController {
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        // Dictation can try to restore the old search field during the push into a chat.
+        (tableView.tableHeaderView as? ThreadSearchHeader)?.allowsEditing = false
         pendingReveal = nil
         highlightingRow = false
         swipingRow = false
@@ -276,6 +278,7 @@ class ThreadListViewController: UITableViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        (tableView.tableHeaderView as? ThreadSearchHeader)?.allowsEditing = true
         // Interactive Back removes the toolbar's safe area until the gesture
         // finishes. Keep enough room for the last row, even across a cancelled pop.
         let required = tableView.contentOffset.y + tableView.bounds.height - tableView.contentSize.height
