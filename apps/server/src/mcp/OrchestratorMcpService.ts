@@ -3192,7 +3192,7 @@ const make = Effect.gen(function* () {
 
     capabilities: Effect.fn("OrchestratorMcpService.capabilities")(function* (scope, input = {}) {
       const { parent, limits } = yield* loadCaller(scope, []);
-      const named = input.projectId && (yield* requireProject(input.projectId));
+      const named = input.projectId ? yield* requireProject(input.projectId) : undefined;
       const projectId = named?.id ?? parent?.thread.projectId;
       const cwd = named?.workspaceRoot ?? (parent && (yield* parentWorkspaceCwd(parent)));
       const orchestrationCapableInstanceIds = yield* loadOrchestrationCapableInstanceIds();
@@ -3256,7 +3256,9 @@ const make = Effect.gen(function* () {
           : machineProviders.filter(
               (provider) =>
                 provider.enabled &&
+                // No thread keeps a named project's snapshot current; the registry skips a fresh one.
                 (input.refresh === true ||
+                  named !== undefined ||
                   !provider.workspaceSnapshots?.some((snapshot) => snapshot.cwd === cwd)),
             );
       if (cwd !== undefined && toScan.length > 0) {
