@@ -13,14 +13,13 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import { CliError } from "effect/cli";
 import { HttpClient } from "effect/http";
-import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { vi } from "vite-plus/test";
 
 import * as ProcessRunner from "../processRunner.ts";
 import { serviceLauncherLockPath } from "../serviceLauncher.ts";
 import * as BootService from "./bootService.ts";
-import { pinnedRuntimePaths, pointServicePathAtRuntime } from "./pinnedRuntime.ts";
+import { pinnedRuntimePaths } from "./pinnedRuntime.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
 import {
   decodeServiceUnit,
@@ -28,7 +27,6 @@ import {
   parseServiceState,
   serviceTaskIsDisabled,
   SERVICE_ENV_FILE,
-  SERVICE_LAUNCHER_CONTEXT_ENV,
   SERVICE_LAUNCHER_PROTOCOL,
   SERVICE_RESTART_PENDING_FILE,
   serviceStateHasPendingUpdate,
@@ -1211,45 +1209,26 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
     }),
   );
 
-  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "runs the updated macOS service version after installing with npx and a custom base directory",
-    () =>
-      Effect.gen(function* () {
-        const { makeService, fs, home, runtime: npmRuntime } = yield* makeHarness("darwin");
-        const path = yield* Path.Path;
-        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-        const baseDir = path.join(home, "service-home");
-        const npxPath = `${home}/.npm/_npx/0123abcd/node_modules/.bin:/usr/bin:/bin`;
-        const service = yield* makeService(npxPath, "1.2.3", baseDir, false, npmRuntime.entryPath);
-        const plan = yield* service.install();
-        const plist = yield* fs.readFileString(plan.unitPath);
+  it.effect("puts the custom home's runtime on PATH when the npm launcher installs it", () =>
+    Effect.gen(function* () {
+      const { makeService, fs, home, runtime } = yield* makeHarness("darwin");
+      const path = yield* Path.Path;
+      const serviceBaseDir = path.join(home, "service-home");
+      const installed = pinnedRuntimePaths(path, serviceBaseDir, "1.2.4", "darwin").versionDir;
+      // npx runs the default home's pinned runtime, whatever base directory it installs for.
+      const updated = yield* makeService(
+        "/usr/bin:/bin",
+        "1.2.4",
+        serviceBaseDir,
+        false,
+        runtime.entryPath,
+      );
+      const plan = yield* updated.install();
 
-        yield* makeService(npxPath, "1.2.4", baseDir);
-        const installedRuntime = pinnedRuntimePaths(path, baseDir, "1.2.4", "darwin");
-        for (const [file, version] of [
-          [npmRuntime.entryPath, "1.2.3"],
-          [installedRuntime.entryPath, "1.2.4"],
-        ] as const) {
-          yield* fs.writeFileString(file, `#!/bin/sh\necho 't3 v${version}'\n`);
-          yield* fs.chmod(file, 0o755);
-        }
-        const environment = {
-          PATH: /<key>PATH<\/key>\s*<string>([^<]*)<\/string>/.exec(plist)?.[1],
-          [SERVICE_LAUNCHER_CONTEXT_ENV]: `{"protocol":${SERVICE_LAUNCHER_PROTOCOL},"childVersion":"1.2.4"}`,
-        };
-        yield* pointServicePathAtRuntime(baseDir, "1.2.4").pipe(
-          Effect.provideService(HostProcess.Platform, "darwin"),
-          Effect.provideService(HostProcess.Environment, environment),
-        );
-
-        const stdout = yield* spawner.string(
-          ChildProcess.make("/bin/sh", ["-c", "t3 --version"], {
-            env: environment,
-            extendEnv: false,
-          }),
-        );
-        expect(stdout.trim()).toBe("t3 v1.2.4");
-      }),
+      expect(yield* fs.readFileString(plan.unitPath)).toContain(
+        `    <key>PATH</key>\n    <string>/usr/bin:/bin:${installed}:/opt/homebrew/bin:/usr/local/bin:/usr/sbin:/sbin</string>`,
+      );
+    }),
   );
 
   it.effect("leaves project and package runner directories off the launch agent PATH", () =>
