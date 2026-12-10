@@ -4263,6 +4263,29 @@ describe("AntigravityAdapterV2 executed model", () => {
       );
     }).pipe(Effect.provide(layerSession)),
   );
+
+  it.effect("does not complete a turn whose only reply is whitespace", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-blank-" });
+      const { startTurn, throughTerminal } = yield* openSessionWithRunningCommand(
+        {},
+        undefined,
+        undefined,
+        {
+          profileDirectory: profile,
+          skipInitialReply: true,
+          initialToolCalls: [
+            { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "\n" } },
+          ],
+        },
+      );
+      yield* startTurn(1, false);
+      const run = yield* throughTerminal;
+      const terminal = run.at(-1);
+      assert.notEqual(terminal?.type === "turn.terminal" && terminal.status, "completed");
+    }).pipe(Effect.provide(layerSession)),
+  );
 });
 
 describe("AntigravityAdapterV2 runtime mode ceiling", () => {
