@@ -9,7 +9,7 @@ import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
-import { AuthorizedClientsHeaderAction } from "./AuthorizedClientsSettings";
+import { AuthorizedClientsHeaderAction, PairingClientsList } from "./AuthorizedClientsSettings";
 
 const localId = EnvironmentId.make("local");
 const serviceId = EnvironmentId.make("service");
@@ -100,5 +100,44 @@ describe("AuthorizedClientsHeaderAction", () => {
     expect(state.createPairingCredential).toHaveBeenCalledWith(
       expect.objectContaining({ input: expect.objectContaining({ label: "iPad" }) }),
     );
+  });
+});
+
+describe("PairingClientsList", () => {
+  it("confirms a successful Copy code inline", async () => {
+    setup([]);
+    const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    await using screen = await render(
+      <PairingClientsList
+        servedByEnvironment={false}
+        endpointUrl={null}
+        endpoints={[]}
+        defaultEndpointKey={null}
+        isLoading={false}
+        pairingLinks={[
+          {
+            id: "link-1",
+            scopes: [...AuthStandardClientScopes],
+            subject: "pairing",
+            createdAt: "2026-01-01T00:00:00.000Z",
+            expiresAt: "2099-01-01T00:00:00.000Z",
+          },
+        ]}
+        createdPairingCredentials={new Map([["link-1", "PAIRCODE1234"]])}
+        sharedPairingLinkId={null}
+        clientSessions={[]}
+        revokingPairingLinkId={null}
+        revokingClientSessionId={null}
+        onRevokePairingLink={() => {}}
+        onRevokeClientSession={() => {}}
+        canRevoke
+      />,
+    );
+
+    await screen.getByRole("button", { name: "Copy code" }).click();
+
+    expect(writeText).toHaveBeenCalledWith("PAIRCODE1234");
+    await expect.element(screen.getByRole("button", { name: "Copied" })).toBeVisible();
+    writeText.mockRestore();
   });
 });
