@@ -287,6 +287,7 @@ export const MountGhosttyTerminal = Mount.makeStream(
                   },
                   validateLink: (text) =>
                     isTerminalUrl(text) ? Promise.resolve(true) : pathExists(text),
+                  linkFolder: cwd,
                   onLinkHover: (text, fallback) => {
                     if (text !== null && !isTerminalUrl(text)) void pathExists(text);
                     if (fallback !== undefined) void pathExists(fallback);
