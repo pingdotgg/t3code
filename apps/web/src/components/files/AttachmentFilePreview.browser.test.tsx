@@ -936,119 +936,125 @@ function officeWorkerReply(
   return response;
 }
 
-it.each(["epub", "odt", "ipynb", "html", "encoded-html", "wrapped-jpeg-html", "unquoted"] as const)(
-  "bounds %s image pixels before returning browser markup",
-  async (kind) => {
-    const isJpeg = kind === "wrapped-jpeg-html";
-    const bare = kind === "unquoted";
-    const isHtml = kind.endsWith("html") || bare;
-    const canvas = new OffscreenCanvas(2, 3);
-    canvas.getContext("2d");
-    const blob = await canvas.convertToBlob({ type: isJpeg ? "image/jpeg" : "image/png" });
-    for (const width of [2, 12000]) {
-      const image = await blob.arrayBuffer();
-      const view = new DataView(image);
-      if (isJpeg) {
-        let i = 2;
-        while (view.getUint8(i + 1) !== 0xc0) i += 2 + view.getUint16(i + 2);
-        view.setUint32(i + 5, ((width === 2 ? 3 : 12000) << 16) | width);
-      } else {
-        view.setUint32(16, width);
-        view.setUint32(20, width === 2 ? 3 : 12000);
-      }
-      const archive = new JSZip();
-      archive.file("cover.png", image);
-      if (kind === "epub") {
-        archive.file(
-          "META-INF/container.xml",
-          '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
-        );
-        archive.file(
-          "book.opf",
-          '<package><manifest><item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="chapter"/></spine></package>',
-        );
-        archive.file(
-          "chapter.xhtml",
-          '<html><body><p>retained caption</p><img src="cover.png"/></body></html>',
-        );
-      } else
-        archive.file(
-          "content.xml",
-          '<office:document><office:text><text:p>retained caption</text:p><draw:image xlink:href="cover.png"/></office:text></office:document>',
-        );
-      let base64 = btoa(String.fromCharCode(...new Uint8Array(image, 0, bare ? 24 : undefined)));
-      if (isJpeg) base64 = `${base64.replace(/.{76}/g, "$&\n")}\n`;
-      const bytes =
-        kind === "ipynb" || isHtml
-          ? new TextEncoder().encode(
-              JSON.stringify({
-                nbformat: 4,
-                cells: [
-                  {
-                    cell_type: "code",
-                    source: "plot()",
-                    outputs: [
-                      {
-                        data: {
-                          ...(isHtml
-                            ? {
-                                "text/html": `<table><tr><td>retained caption</td></tr></table>${bare ? `<p>"data:image/png;base64,${base64} chart</p>` : ""}<img src=${bare ? "" : '"'}${kind === "encoded-html" ? "&#100ata" : "data"}:image/${isJpeg ? "jpeg" : "png"};base64,${base64}${bare ? ` width=300 srcset="data:image/png;base64,${base64} 1.5x"` : '"'}>`,
-                              }
-                            : { "image/png": base64 }),
-                          "text/plain": "retained caption",
-                        },
-                      },
-                    ],
-                  },
-                ],
-              }),
-            ).buffer
-          : await archive.generateAsync({ type: "arraybuffer" });
-      const worker = new Worker(new URL("./officePreview.worker.ts", import.meta.url), {
-        type: "module",
-      });
-      try {
-        const result = await officeWorkerReply(
-          worker,
-          {
-            type: "open",
-            kind: kind === "epub" || kind === "odt" ? kind : "ipynb",
-            bytes,
-          },
-          [bytes],
-        );
-        if (result.type === "notebook") {
-          const output = result.cells[0]!.outputs[0]!;
-          expect(output.kind).toBe(width === 2 ? (isHtml ? "html" : "image") : "text");
-          if (output.kind === "html") {
-            const rendered = new DOMParser().parseFromString(
-              sanitizeDocumentHtml(output.text),
-              "text/html",
-            );
-            expect(rendered.images).toHaveLength(1);
-            expect(rendered.querySelector("td")!.textContent).toBe("retained caption");
-          }
-          if (width !== 2) expect(result.cells[0]!.outputs[0]!.text).toBe("retained caption");
-        } else {
-          let html: string;
-          if (result.type === "epub") {
-            const page = await officeWorkerReply(worker, {
-              type: "epub-page",
-              index: result.first,
-            });
-            if (page.type !== "epub-page" || !("html" in page.result))
-              throw new Error("Expected EPUB chapter");
-            html = page.result.html;
-          } else {
-            if (result.type !== "document") throw new Error("Expected document");
-            html = result.pages[0]!.html;
-          }
-          expect(html.includes("<img")).toBe(width === 2);
-          expect(html).toContain("retained caption");
-        }
-      } finally {
-        worker.terminate();
-      }
+it.each([
+  "epub",
+  "odt",
+  "ipynb",
+  "html",
+  "encoded-html",
+  "wrapped-jpeg-html",
+  "wrapped-jpg-html",
+  "unquoted",
+] as const)("bounds %s image pixels before returning browser markup", async (kind) => {
+  const isJpeg = kind.startsWith("wrapped-jp");
+  const bare = kind === "unquoted";
+  const isHtml = kind.endsWith("html") || bare;
+  const canvas = new OffscreenCanvas(2, 3);
+  canvas.getContext("2d");
+  const blob = await canvas.convertToBlob({ type: isJpeg ? "image/jpeg" : "image/png" });
+  for (const width of [2, 12000]) {
+    const image = await blob.arrayBuffer();
+    const view = new DataView(image);
+    if (isJpeg) {
+      let i = 2;
+      while (view.getUint8(i + 1) !== 0xc0) i += 2 + view.getUint16(i + 2);
+      view.setUint32(i + 5, ((width === 2 ? 3 : 12000) << 16) | width);
+    } else {
+      view.setUint32(16, width);
+      view.setUint32(20, width === 2 ? 3 : 12000);
     }
-  },
-);
+    const archive = new JSZip();
+    archive.file("cover.png", image);
+    if (kind === "epub") {
+      archive.file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      );
+      archive.file(
+        "book.opf",
+        '<package><manifest><item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="chapter"/></spine></package>',
+      );
+      archive.file(
+        "chapter.xhtml",
+        '<html><body><p>retained caption</p><img src="cover.png"/></body></html>',
+      );
+    } else
+      archive.file(
+        "content.xml",
+        '<office:document><office:text><text:p>retained caption</text:p><draw:image xlink:href="cover.png"/></office:text></office:document>',
+      );
+    let base64 = btoa(String.fromCharCode(...new Uint8Array(image, 0, bare ? 24 : undefined)));
+    if (isJpeg) base64 = `${base64.replace(/.{76}/g, "$&\n")}\n`;
+    const bytes =
+      kind === "ipynb" || isHtml
+        ? new TextEncoder().encode(
+            JSON.stringify({
+              nbformat: 4,
+              cells: [
+                {
+                  cell_type: "code",
+                  source: "plot()",
+                  outputs: [
+                    {
+                      data: {
+                        ...(isHtml
+                          ? {
+                              "text/html": `<table><tr><td>retained caption</td></tr></table>${bare ? `<p>"data:image/png;base64,${base64} chart</p>` : ""}<img src=${bare ? "" : '"'}${kind === "encoded-html" ? "&#100ata" : "data"}:image/${isJpeg ? (kind === "wrapped-jpg-html" ? "jpg" : "jpeg") : "png"};base64,${base64}${bare ? ` width=300 srcset="data:image/png;base64,${base64} 1.5x"` : '"'}>`,
+                            }
+                          : { "image/png": base64 }),
+                        "text/plain": "retained caption",
+                      },
+                    },
+                  ],
+                },
+              ],
+            }),
+          ).buffer
+        : await archive.generateAsync({ type: "arraybuffer" });
+    const worker = new Worker(new URL("./officePreview.worker.ts", import.meta.url), {
+      type: "module",
+    });
+    try {
+      const result = await officeWorkerReply(
+        worker,
+        {
+          type: "open",
+          kind: kind === "epub" || kind === "odt" ? kind : "ipynb",
+          bytes,
+        },
+        [bytes],
+      );
+      if (result.type === "notebook") {
+        const output = result.cells[0]!.outputs[0]!;
+        expect(output.kind).toBe(width === 2 ? (isHtml ? "html" : "image") : "text");
+        if (output.kind === "html") {
+          const rendered = new DOMParser().parseFromString(
+            sanitizeDocumentHtml(output.text),
+            "text/html",
+          );
+          expect(rendered.images).toHaveLength(1);
+          expect(rendered.querySelector("td")!.textContent).toBe("retained caption");
+        }
+        if (width !== 2) expect(result.cells[0]!.outputs[0]!.text).toBe("retained caption");
+      } else {
+        let html: string;
+        if (result.type === "epub") {
+          const page = await officeWorkerReply(worker, {
+            type: "epub-page",
+            index: result.first,
+          });
+          if (page.type !== "epub-page" || !("html" in page.result))
+            throw new Error("Expected EPUB chapter");
+          html = page.result.html;
+        } else {
+          if (result.type !== "document") throw new Error("Expected document");
+          html = result.pages[0]!.html;
+        }
+        expect(html.includes("<img")).toBe(width === 2);
+        expect(html).toContain("retained caption");
+      }
+    } finally {
+      worker.terminate();
+    }
+  }
+});
