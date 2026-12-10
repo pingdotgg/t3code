@@ -521,7 +521,10 @@ it.effect.each(["root", "nested", "worktree"] as const)(
       for (let poll = 0; poll < 3; poll++) {
         const result = yield* driver.statusDetailsLocal(statusCwd).pipe(Effect.result);
         assert.isTrue(Result.isFailure(result));
-        if (Result.isFailure(result)) assert.include(result.failure.detail, "index is locked");
+        if (Result.isFailure(result)) {
+          assert.include(result.failure.detail, "index is locked");
+          assert.strictEqual(result.failure.reason, "index_locked");
+        }
       }
       assert.isFalse(yield* fs.exists(runsPath));
       assert.isTrue(yield* fs.exists(lockPath));

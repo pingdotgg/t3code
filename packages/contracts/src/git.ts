@@ -281,6 +281,7 @@ const VcsStatusChangeRequest = Schema.Struct({
 });
 
 const VcsStatusLocalShape = {
+  localStatusError: Schema.optional(Schema.String),
   isRepo: Schema.Boolean,
   sourceControlProvider: Schema.optional(SourceControlProviderInfo),
   hasPrimaryRemote: Schema.Boolean,
@@ -474,6 +475,7 @@ export const GitCommandFailureReason = Schema.Literals([
   "branch_checked_out_in_worktree",
   "config_locked",
   "host_key_unverified",
+  "index_locked",
   "not_a_repository",
   "path_already_exists",
   "push_hook_failed",
