@@ -23328,5 +23328,8 @@
   "ca834f7ebabb9f37": [["label"], " : ", ["used"], " % utilisé sur ", ["accounts"], " comptes"],
   "39b83a62239554fc": "Réinitialiser le sens des barres de limite d’utilisation à la valeur par défaut",
   "1d28859f957f9a4b": "Utilisé",
-  "4817dcff4ca87b3a": [["elapsed"], " % utilisé à ce stade"]
+  "4817dcff4ca87b3a": [["elapsed"], " % utilisé à ce stade"],
+  "5bd739684bfa3d07": "Impossible de passer la commande en arrière-plan",
+  "f5ca1692903d6a7f": "Passage en arrière-plan...",
+  "43ba6bdc5e055139": "Exécuter en arrière-plan"
 }

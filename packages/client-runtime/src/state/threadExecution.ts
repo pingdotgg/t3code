@@ -27,6 +27,7 @@ import {
   orchestrationV2RunWorkStartedAt,
   type RunId,
   type ThreadId,
+  type TurnItemId,
 } from "@t3tools/contracts";
 import {
   backgroundWorkHoldsCompletion,
@@ -493,6 +494,52 @@ export function canResumeThread(
 ): boolean {
   if (resumableRunId === null) return queueHeld;
   return !projection.runtimeRequests.some((request) => request.status === "pending");
+}
+
+/**
+ * Whether a running foreground command item can be moved to the background by the user.
+ * Matches ThreadManagementService.backgroundCommand so clients hide the control when it cannot act.
+ */
+/** Most commands finish within this; showing the action sooner makes it flash beside quick ones. */
+export const BACKGROUND_COMMAND_REVEAL_MS = 2_000;
+
+export function canBackgroundCommandItem(
+  projection:
+    | Pick<
+        ThreadStructure,
+        "thread" | "turnItems" | "runs" | "providerThreads" | "providerSessions"
+      >
+    | undefined,
+  itemId: TurnItemId,
+): boolean {
+  if (projection === undefined) return false;
+  const item = projection.turnItems.find((candidate) => candidate.id === itemId);
+  if (
+    item === undefined ||
+    item.threadId !== projection.thread.id ||
+    item.type !== "command_execution" ||
+    item.status !== "running" ||
+    item.monitor === true ||
+    item.runId === null
+  ) {
+    return false;
+  }
+  const nativeItemId = item.nativeItemRef?.nativeId;
+  if (nativeItemId == null || nativeItemId.length === 0) return false;
+  const providerThreadId =
+    item.providerThreadId ?? projection.runs.find((run) => run.id === item.runId)?.providerThreadId;
+  const providerThread = projection.providerThreads.find(
+    (candidate) =>
+      candidate.id === providerThreadId && candidate.appThreadId === projection.thread.id,
+  );
+  if (providerThread?.providerSessionId == null) return false;
+  const session = projection.providerSessions.find(
+    (candidate) => candidate.id === providerThread.providerSessionId,
+  );
+  if (session?.capabilities.tools.supportsBackgroundCommand !== true) return false;
+  return !providerThread.pendingBackgroundTasks?.some(
+    (task) => task.itemId === item.id || task.nativeItemId === nativeItemId,
+  );
 }
 
 export function deriveThreadRuntime(

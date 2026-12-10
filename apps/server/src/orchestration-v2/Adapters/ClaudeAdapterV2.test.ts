@@ -16911,6 +16911,98 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
   );
 
+  it.effect(
+    "backgroundCommand moves a running foreground Bash call and ignores non-eligible calls",
+    () =>
+      Effect.gen(function* () {
+        const requestedToolUseIds: Array<string> = [];
+        const harness = yield* makeWakeHarnessWithOptions({
+          backgroundTasks: (toolUseId) =>
+            Effect.sync(() => {
+              requestedToolUseIds.push(toolUseId);
+              return true;
+            }),
+        });
+        const now = yield* DateTime.now;
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now,
+            attemptId: RunAttemptId.make("attempt-claude-bg-cmd"),
+            text: "Run a long foreground command.",
+            attachments: [],
+          }),
+        );
+        yield* harness.offerAndWait({
+          type: "assistant",
+          uuid: "00000000-0000-4000-8000-000000009901",
+          session_id: "claude-wake-session",
+          parent_tool_use_id: null,
+          message: {
+            id: "msg-bg-cmd-1",
+            role: "assistant",
+            stop_reason: "tool_use",
+            content: [
+              {
+                type: "tool_use",
+                id: "toolu-fg-bash",
+                name: "Bash",
+                input: { command: "sleep 30" },
+              },
+              {
+                type: "tool_use",
+                id: "toolu-bg-bash",
+                name: "Bash",
+                input: { command: "sleep 60", run_in_background: true },
+              },
+              {
+                type: "tool_use",
+                id: "toolu-monitor",
+                name: "Monitor",
+                input: { command: "tail -f app.log", description: "app log" },
+              },
+            ],
+          },
+        } as unknown as SDKMessage);
+
+        assert.isTrue(
+          yield* harness.runtime.backgroundCommand!({
+            providerThread: harness.providerThread,
+            nativeItemId: "toolu-fg-bash",
+          }),
+        );
+        assert.isFalse(
+          yield* harness.runtime.backgroundCommand!({
+            providerThread: harness.providerThread,
+            nativeItemId: "toolu-bg-bash",
+          }),
+        );
+        assert.isFalse(
+          yield* harness.runtime.backgroundCommand!({
+            providerThread: harness.providerThread,
+            nativeItemId: "toolu-monitor",
+          }),
+        );
+        assert.isFalse(
+          yield* harness.runtime.backgroundCommand!({
+            providerThread: harness.providerThread,
+            nativeItemId: "toolu-missing",
+          }),
+        );
+        assert.deepEqual(requestedToolUseIds, ["toolu-fg-bash"]);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+
   it.effect.each([
     ["", "none"],
     [" behind another subagent's start without one", "before"],

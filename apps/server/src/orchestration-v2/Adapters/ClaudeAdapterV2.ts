@@ -754,6 +754,7 @@ export const ClaudeProviderCapabilitiesV2 = {
     supportsMcpTools: true,
     supportsDynamicToolCallbacks: true,
     supportsBackgroundWait: true,
+    supportsBackgroundCommand: true,
   },
   approvals: {
     supportsCommandApproval: true,
@@ -16837,6 +16838,52 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   }),
               ),
               Effect.onError(() => Effect.sync(() => workflowStopRequestedAt.delete(taskId))),
+            );
+          }),
+          backgroundCommand: Effect.fn("ClaudeAdapterV2.backgroundCommand")(function* ({
+            providerThread,
+            nativeItemId,
+          }) {
+            const liveQuery = yield* Ref.get(queryContext);
+            const turn = yield* Ref.get(activeTurn);
+            const requestedNativeThreadId = providerThread.nativeThreadRef?.nativeId;
+            if (requestedNativeThreadId == null) return false;
+            const nativeThreadId = resolveAdoptedNativeThreadId(requestedNativeThreadId);
+            if (
+              liveQuery === null ||
+              liveQuery.stopping ||
+              liveQuery.nativeThreadId !== nativeThreadId ||
+              turn === null ||
+              turn.nativeThreadId !== nativeThreadId
+            ) {
+              return false;
+            }
+            const toolCall = turn.toolCalls.get(nativeItemId);
+            if (
+              toolCall === undefined ||
+              toolCall.threadId !== providerThread.appThreadId ||
+              toolCall.classification.itemType !== "command_execution" ||
+              toolCall.toolName === "Monitor" ||
+              inputRecordValue(toolCall.input, "run_in_background") === true
+            ) {
+              return false;
+            }
+            const pending = rosterForNativeThread(
+              yield* Ref.get(pendingBackgroundTasksByNativeThread),
+              nativeThreadId,
+            );
+            for (const task of pending.values()) {
+              if (task.nativeItemId === nativeItemId) return false;
+            }
+            return yield* liveQuery.query.backgroundTasks(nativeItemId).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ProviderAdapter.ProviderAdapterProtocolError({
+                    driver: CLAUDE_PROVIDER,
+                    detail: "Failed to move the running command to the background",
+                    cause,
+                  }),
+              ),
             );
           }),
           awaitBackgroundTasks: Effect.fn("ClaudeAdapterV2.awaitBackgroundTasks")(

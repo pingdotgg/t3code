@@ -65,6 +65,7 @@ import {
   workEntryIconName,
 } from "./TimelineWorkEntryRow.logic";
 import { formatWorkingTimerNow } from "./TimelineWorkGroupRows.logic";
+import { BackgroundCommandButton } from "./BackgroundCommandButton";
 import { useMcpServerIcon } from "./McpServerIconsContext";
 
 export const WorkGroupSection = memo(function WorkGroupSection({
@@ -630,6 +631,110 @@ export function LiveWorkEntryTimelineRow({
       ? liveThoughtLine(sliceThoughtPreviewSource(row.thought.detail ?? ""))
       : "";
   const thoughtIsStatus = thoughtLine !== "" && row.entry === row.thought;
+  const backgroundableCommand =
+    ctx.threadRef !== null &&
+    item?.type === "command_execution" &&
+    item.status === "running" &&
+    item.monitor !== true &&
+    item.runId !== null
+      ? item
+      : null;
+  const activityRow = (
+    <LiveActivityRow
+      label={
+        thoughtIsStatus ? (
+          row.active ? (
+            gt`Thinking`
+          ) : (
+            gt`Thought`
+          )
+        ) : row.entry.itemType === "reasoning" ? (
+          <ChatMarkdown
+            inline
+            text={sliceThoughtPreviewSource(row.entry.detail ?? label)}
+            cwd={ctx.markdownCwd}
+            parseRawHtml={false}
+            extensions={
+              row.active
+                ? thoughtPreviewMarkdown(gt`Thinking`)
+                : thoughtPreviewMarkdown(gt`Thought`)
+            }
+          />
+        ) : threadLabel ? (
+          <ThreadReadLabel label={threadLabel} linked={false} />
+        ) : (
+          label
+        )
+      }
+      iconName={workEntryIconName(row.entry)}
+      toolIcon={row.entry.toolIcon ?? row.entry.toolSource?.icon ?? serverIcon}
+      failed={failed}
+      active={row.active}
+    />
+  );
+  const thoughtRow = thoughtLine ? (
+    <WorkLogRow
+      icon={
+        <span className="flex size-4 items-center justify-center text-icon-muted">
+          <ToolActivityIconView
+            icon={undefined}
+            fallbackName="brain"
+            className="block size-4 shrink-0 stroke-2"
+            muted
+          />
+        </span>
+      }
+      label={
+        <span className="line-clamp-4">
+          <ChatMarkdown
+            inline
+            text={escapeAsterisksOutsideMath(thoughtLine)}
+            cwd={ctx.markdownCwd}
+            parseRawHtml={false}
+            extensions={thoughtPreviewMarkdown(gt`Thought`)}
+          />
+        </span>
+      }
+      wrapLabel
+    />
+  ) : null;
+  const ariaLabel = failed
+    ? gt`${{ label: `${thoughtLine ? `${thoughtLine} ` : ""}${threadLabel?.text ?? label}` }}, tool call failed`
+    : undefined;
+
+  if (backgroundableCommand !== null) {
+    return (
+      <div className="flex w-full max-w-full flex-col items-start">
+        {thoughtRow ? (
+          <button
+            type="button"
+            className="group/live-work flex w-full max-w-full cursor-pointer rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+            aria-expanded={row.expanded}
+            onClick={() => ctx.onToggleWorkGroup(row.groupId, row.id)}
+          >
+            {thoughtRow}
+          </button>
+        ) : null}
+        <div className="flex min-h-6 w-full max-w-full items-center gap-1.5">
+          <button
+            type="button"
+            className="group/live-work flex min-h-6 min-w-0 cursor-pointer items-center rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+            aria-label={ariaLabel}
+            aria-expanded={row.expanded}
+            onClick={() => ctx.onToggleWorkGroup(row.groupId, row.id)}
+          >
+            {activityRow}
+          </button>
+          <BackgroundCommandButton
+            separated
+            environmentId={ctx.activeThreadEnvironmentId}
+            threadId={backgroundableCommand.threadId}
+            itemId={backgroundableCommand.id}
+          />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <button
@@ -638,71 +743,12 @@ export function LiveWorkEntryTimelineRow({
         "group/live-work flex w-full max-w-full cursor-pointer rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
         thoughtLine ? "flex-col items-start" : "min-h-6 items-center",
       )}
-      aria-label={
-        failed
-          ? gt`${{ label: `${thoughtLine ? `${thoughtLine} ` : ""}${threadLabel?.text ?? label}` }}, tool call failed`
-          : undefined
-      }
+      aria-label={ariaLabel}
       aria-expanded={row.expanded}
       onClick={() => ctx.onToggleWorkGroup(row.groupId, row.id)}
     >
-      {thoughtLine ? (
-        <WorkLogRow
-          icon={
-            <span className="flex size-4 items-center justify-center text-icon-muted">
-              <ToolActivityIconView
-                icon={undefined}
-                fallbackName="brain"
-                className="block size-4 shrink-0 stroke-2"
-                muted
-              />
-            </span>
-          }
-          label={
-            <span className="line-clamp-4">
-              <ChatMarkdown
-                inline
-                text={escapeAsterisksOutsideMath(thoughtLine)}
-                cwd={ctx.markdownCwd}
-                parseRawHtml={false}
-                extensions={thoughtPreviewMarkdown(gt`Thought`)}
-              />
-            </span>
-          }
-          wrapLabel
-        />
-      ) : null}
-      <LiveActivityRow
-        label={
-          thoughtIsStatus ? (
-            row.active ? (
-              gt`Thinking`
-            ) : (
-              gt`Thought`
-            )
-          ) : row.entry.itemType === "reasoning" ? (
-            <ChatMarkdown
-              inline
-              text={sliceThoughtPreviewSource(row.entry.detail ?? label)}
-              cwd={ctx.markdownCwd}
-              parseRawHtml={false}
-              extensions={
-                row.active
-                  ? thoughtPreviewMarkdown(gt`Thinking`)
-                  : thoughtPreviewMarkdown(gt`Thought`)
-              }
-            />
-          ) : threadLabel ? (
-            <ThreadReadLabel label={threadLabel} linked={false} />
-          ) : (
-            label
-          )
-        }
-        iconName={workEntryIconName(row.entry)}
-        toolIcon={row.entry.toolIcon ?? row.entry.toolSource?.icon ?? serverIcon}
-        failed={failed}
-        active={row.active}
-      />
+      {thoughtRow}
+      {activityRow}
     </button>
   );
 }

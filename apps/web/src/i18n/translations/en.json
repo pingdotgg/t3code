@@ -22921,5 +22921,8 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% used across ", ["accounts"], " accounts"],
   "39b83a62239554fc": "Reset usage limit bar direction to default",
   "1d28859f957f9a4b": "Used",
-  "4817dcff4ca87b3a": [["elapsed"], "% used by now"]
+  "4817dcff4ca87b3a": [["elapsed"], "% used by now"],
+  "5bd739684bfa3d07": "Could not move command to background",
+  "f5ca1692903d6a7f": "Backgrounding...",
+  "43ba6bdc5e055139": "Run in background"
 }

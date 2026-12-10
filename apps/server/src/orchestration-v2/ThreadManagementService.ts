@@ -18,6 +18,8 @@ import {
   MessageId,
   OrchestrationV2StopWorkflowError,
   type OrchestrationV2StopWorkflowInput,
+  OrchestrationV2BackgroundCommandError,
+  type OrchestrationV2BackgroundCommandInput,
   OrchestrationV2ForceStopThreadError,
   type OrchestrationV2ForceStopThreadInput,
   type OrchestrationV2ForceStopThreadResult,
@@ -552,6 +554,9 @@ export interface ThreadManagementServiceShape {
   readonly stopWorkflow: (
     input: OrchestrationV2StopWorkflowInput,
   ) => Effect.Effect<void, OrchestrationV2StopWorkflowError>;
+  readonly backgroundCommand: (
+    input: OrchestrationV2BackgroundCommandInput,
+  ) => Effect.Effect<void, OrchestrationV2BackgroundCommandError>;
   /**
    * Kills the thread's agent for a provider that no longer responds, then ends
    * its turn as interrupted. Never kills a process other working threads share.
@@ -1889,6 +1894,129 @@ const make = Effect.gen(function* () {
     (effect, input) => effect.pipe((effect) => threadDispatch.withLock(input.threadId, effect)),
   );
 
+  const backgroundCommand: ThreadManagementServiceShape["backgroundCommand"] = Effect.fn(
+    "ThreadManagementService.backgroundCommand",
+  )(
+    function* (input) {
+      const records = yield* orchestrator
+        .getThreadRecords(input.threadId, ["turnItems", "runs", "providerThreads"], {
+          turnItemTypes: ["command_execution"],
+          turnItemStatuses: ["running"],
+        })
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new OrchestrationV2BackgroundCommandError({ ...input, reason: "unavailable", cause }),
+          ),
+        );
+      if (records.thread.deletedAt !== null) {
+        return yield* new OrchestrationV2BackgroundCommandError({
+          ...input,
+          reason: "unavailable",
+        });
+      }
+      // Check mode limits under the lock so users cannot raise modes between validation and control.
+      const limit = yield* DispatchModeLimit;
+      const exceeded =
+        limit === undefined ? undefined : exceededDispatchModeLimit(limit, records.thread);
+      if (limit !== undefined && exceeded !== undefined) {
+        if (limit.refused !== undefined) {
+          yield* Ref.set(limit.refused, {
+            threadId: input.threadId,
+            runtimeMode: records.thread.runtimeMode,
+            interactionMode: records.thread.interactionMode,
+            mode: exceeded,
+          });
+        }
+        return yield* new OrchestrationV2BackgroundCommandError({
+          ...input,
+          reason: "unavailable",
+        });
+      }
+      const item = records.turnItems.find((candidate) => candidate.id === input.itemId);
+      if (
+        item === undefined ||
+        item.threadId !== input.threadId ||
+        item.type !== "command_execution" ||
+        item.status !== "running" ||
+        item.monitor === true ||
+        item.runId === null
+      ) {
+        return yield* new OrchestrationV2BackgroundCommandError({
+          ...input,
+          reason: "not-running",
+        });
+      }
+      const providerThreadId =
+        item.providerThreadId ??
+        records.runs.find((run) => run.id === item.runId)?.providerThreadId;
+      const providerThread = records.providerThreads.find(
+        (candidate) =>
+          candidate.id === providerThreadId && candidate.appThreadId === input.threadId,
+      );
+      const nativeItemId = item.nativeItemRef?.nativeId;
+      if (
+        providerThread?.providerSessionId == null ||
+        nativeItemId == null ||
+        nativeItemId.length === 0
+      ) {
+        return yield* new OrchestrationV2BackgroundCommandError({
+          ...input,
+          reason: "unavailable",
+        });
+      }
+      if (
+        providerThread.pendingBackgroundTasks?.some(
+          (task) => task.itemId === item.id || task.nativeItemId === nativeItemId,
+        )
+      ) {
+        return yield* new OrchestrationV2BackgroundCommandError({
+          ...input,
+          reason: "not-running",
+        });
+      }
+      const runtime = yield* sessions
+        .get(providerThread.providerSessionId)
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new OrchestrationV2BackgroundCommandError({ ...input, reason: "unavailable", cause }),
+          ),
+        );
+      if (Option.isNone(runtime)) {
+        return yield* new OrchestrationV2BackgroundCommandError({
+          ...input,
+          reason: "unavailable",
+        });
+      }
+      if (runtime.value.backgroundCommand === undefined) {
+        return yield* new OrchestrationV2BackgroundCommandError({
+          ...input,
+          reason: "unsupported",
+        });
+      }
+      // Bounded so a provider that never answers cannot hold the thread lock.
+      const moved = yield* runtime.value.backgroundCommand({ providerThread, nativeItemId }).pipe(
+        Effect.timeout("15 seconds"),
+        Effect.mapError(
+          (cause) =>
+            new OrchestrationV2BackgroundCommandError({
+              ...input,
+              reason: "background-failed",
+              cause,
+            }),
+        ),
+      );
+      if (!moved) {
+        return yield* new OrchestrationV2BackgroundCommandError({
+          ...input,
+          reason: "not-running",
+        });
+      }
+    },
+    (effect, input) => effect.pipe((effect) => threadDispatch.withLock(input.threadId, effect)),
+  );
+
   const awaitBackgroundTasks: ThreadManagementServiceShape["awaitBackgroundTasks"] = Effect.fn(
     "ThreadManagementService.awaitBackgroundTasks",
   )(function* (input) {
@@ -2213,6 +2341,7 @@ const make = Effect.gen(function* () {
     interruptThread,
     stopDelegatedTasks,
     stopWorkflow,
+    backgroundCommand,
     forceStopThread,
     awaitBackgroundTasks,
     getThreadEventSequence: orchestrator.getThreadEventSequence,

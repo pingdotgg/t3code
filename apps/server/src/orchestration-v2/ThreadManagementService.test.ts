@@ -18,6 +18,7 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as DateTime from "effect/DateTime";
@@ -1428,4 +1429,115 @@ it.effect("Force stop refuses once a newer run has started, before killing anyth
     expect(error.reason).toBe("superseded");
     expect(killed).toBe(false);
   }),
+);
+
+it.effect(
+  "backgroundCommand delegates to the live provider runtime and rejects non-running or unsupported items",
+  () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("thread:thread-management:background-command");
+      const runId = RunId.make("run:background-command");
+      const providerThreadId = ProviderThreadId.make("pt:background-command");
+      const providerSessionId = ProviderSessionId.make("ps:background-command");
+      const runningItemId = TurnItemId.make("item:running-cmd");
+      const alreadyBackgroundedItemId = TurnItemId.make("item:already-bg-cmd");
+      const completedItemId = TurnItemId.make("item:completed-cmd");
+      const now = yield* DateTime.now;
+      const calls: Array<string> = [];
+      let supportsBackgroundCommand = true;
+
+      const providerThread = {
+        id: providerThreadId,
+        appThreadId: threadId,
+        providerInstanceId: ProviderInstanceId.make("claudeAgent-default"),
+        driver: ProviderDriverKind.make("claudeAgent"),
+        providerSessionId,
+        nativeThreadRef: { driver: ProviderDriverKind.make("claudeAgent"), nativeId: "native-1" },
+        pendingBackgroundTasks: [
+          {
+            kind: "command" as const,
+            taskId: "task-already",
+            label: "sleep 60",
+            nativeItemId: "toolu-already",
+            itemId: alreadyBackgroundedItemId,
+          },
+        ],
+      } as unknown as OrchestrationV2ProviderThread;
+
+      const makeItem = (id: TurnItemId, nativeId: string, status: "running" | "completed") => ({
+        id,
+        threadId,
+        runId,
+        nodeId: NodeId.make("node-root"),
+        providerThreadId,
+        nativeItemRef: { driver: ProviderDriverKind.make("claudeAgent"), nativeId },
+        parentItemId: null,
+        ordinal: 1,
+        status,
+        title: "Bash",
+        startedAt: now,
+        completedAt: status === "completed" ? now : null,
+        updatedAt: now,
+        type: "command_execution" as const,
+        input: "sleep 30",
+      });
+
+      const layerTest = ThreadManagementService.layer.pipe(
+        Layer.provide(
+          Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+            get: () =>
+              Effect.succeedSome(
+                (supportsBackgroundCommand
+                  ? {
+                      backgroundCommand: ({ nativeItemId }: { readonly nativeItemId: string }) =>
+                        Effect.sync(() => {
+                          calls.push(nativeItemId);
+                          return true;
+                        }),
+                    }
+                  : {}) as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime,
+              ),
+          }),
+        ),
+        Layer.provide(
+          Layer.mock(Orchestrator.OrchestratorV2)({
+            getThreadRecords: () =>
+              Effect.succeed({
+                thread: { id: threadId, deletedAt: null },
+                runs: [{ id: runId, providerThreadId, ordinal: 1, status: "running" }],
+                providerThreads: [providerThread],
+                turnItems: [
+                  makeItem(runningItemId, "toolu-running", "running"),
+                  makeItem(alreadyBackgroundedItemId, "toolu-already", "running"),
+                  makeItem(completedItemId, "toolu-completed", "completed"),
+                ],
+              } as unknown as OrchestrationV2ThreadProjection),
+          }),
+        ),
+        Layer.provide(ServerSettings.layerTest()),
+        Layer.provide(layerReceiptsTest),
+      );
+
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadManagementService.ThreadManagementService;
+        yield* service.backgroundCommand({ threadId, itemId: runningItemId });
+        expect(calls).toEqual(["toolu-running"]);
+
+        const alreadyBg = yield* Effect.flip(
+          service.backgroundCommand({ threadId, itemId: alreadyBackgroundedItemId }),
+        );
+        expect(alreadyBg.reason).toBe("not-running");
+
+        const completed = yield* Effect.flip(
+          service.backgroundCommand({ threadId, itemId: completedItemId }),
+        );
+        expect(completed.reason).toBe("not-running");
+
+        supportsBackgroundCommand = false;
+        const unsupported = yield* Effect.flip(
+          service.backgroundCommand({ threadId, itemId: runningItemId }),
+        );
+        expect(unsupported.reason).toBe("unsupported");
+      }).pipe(Effect.provide(layerTest));
+    }),
 );
