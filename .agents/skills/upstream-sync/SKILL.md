@@ -96,8 +96,10 @@ Commit the register change. A conflict in no row stops the sync: add the row fir
 again.
 
 After the merge, run the behavior checks for each exception in the register. Once its checks
-pass, delete the exception row and set the owning adoption row's Date to today and its Upstream
-commit to the pin. Commit these register changes before the final checks. See the
+pass, delete the exception row unless its Reason says it recurs (the `Lockfile` row stays, because
+its check passes after every sync by design); for a row that stays, update only its Date to today.
+For a deleted row, set the owning adoption row's Date to today and its Upstream commit to the pin.
+Commit these register changes before the final checks. See the
 [Adoption exceptions table](../../../docs/operations/rucode-features.md#adoption-exceptions).
 
 The ledger is the record of what the range contained. The default for every PR is take. Skip a PR

@@ -60,7 +60,7 @@ A path can match several rows. A `keep ours` row wins over `adopt theirs` and `a
 
 ## Adoption exceptions
 
-A pull request that touches a path an adoption row owns must update that row or add an exception here naming a behavior check for the next sync to run, and the sync removes the exception once the check passes.
+A pull request that touches a path an adoption row owns must update that row or add an exception here naming a behavior check for the next sync to run, and the sync removes a one-off exception once the check passes and keeps a standing one such as the Lockfile entry.
 
 <!-- prettier-ignore -->
 | Row | Paths | Behavior check | Reason | Date |
