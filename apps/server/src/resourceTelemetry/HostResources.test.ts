@@ -757,6 +757,7 @@ describe("HostResources pressure on Linux", () => {
       // The data and worktree directories, once each.
       expect(host.statfsCalls).toBe(2);
     }).pipe(
+      Effect.ensuring(Effect.sync(setup)),
       Effect.provide(
         pressured({
           "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
