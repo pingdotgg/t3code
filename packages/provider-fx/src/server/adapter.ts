@@ -194,6 +194,11 @@ export interface FxAdapterV2Options {
   readonly selfInvocation: SelfInvocation;
   /** The backend and model "Default" runs in a folder, which `fx status` reports there. */
   readonly defaultChoice?: (cwd: string) => Effect.Effect<FxModelChoice | undefined>;
+  readonly acquireRuntimeConfig?: Effect.Effect<
+    { readonly binaryPath: string; readonly environment: NodeJS.ProcessEnv },
+    never,
+    Scope.Scope
+  >;
   readonly nativeLogging?: Parameters<typeof makeAcpAdapterV2>[0]["nativeLogging"];
   readonly testHooks?: Parameters<typeof makeAcpAdapterV2>[0]["testHooks"];
   /** Replaces the `fx acp` launch (replay tests). fx's session setup still applies. */
@@ -211,10 +216,20 @@ function makeFxAcpAdapterFlavor(options: FxAdapterV2Options): AcpAdapterV2Flavor
   const makeRuntime =
     options.makeRuntime ??
     (({ runtimePolicy: _runtimePolicy, processEnvironment, ...input }: AcpAdapterV2RuntimeInput) =>
-      makeFxAcpRuntime({
-        ...input,
-        fxSettings: options.settings,
-        environment: { ...options.environment, ...processEnvironment },
+      Effect.gen(function* () {
+        const acquired = options.acquireRuntimeConfig
+          ? yield* options.acquireRuntimeConfig
+          : undefined;
+        return yield* makeFxAcpRuntime({
+          ...input,
+          fxSettings: acquired
+            ? { ...options.settings, binaryPath: acquired.binaryPath }
+            : options.settings,
+          environment: {
+            ...(acquired ? acquired.environment : options.environment),
+            ...processEnvironment,
+          },
+        });
       }));
   // A runtime serves one folder; "Default" resolves there.
   const runtimeCwds = new WeakMap<AcpSessionRuntime.AcpSessionRuntime["Service"], string>();
@@ -271,6 +286,7 @@ export type FxAdapterV2DriverEnv =
 
 export const makeFxAdapterV2Driver = (
   defaultChoice: (cwd: string) => Effect.Effect<FxModelChoice | undefined>,
+  acquireRuntimeConfig?: FxAdapterV2Options["acquireRuntimeConfig"],
 ): ProviderAdapterDriver<FxSettings, FxAdapterV2DriverEnv> => ({
   driverKind: FX_DRIVER_KIND,
   configSchema: FxSettings,
@@ -287,6 +303,7 @@ export const makeFxAdapterV2Driver = (
         environment: yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),
         selfInvocation,
         defaultChoice,
+        ...(acquireRuntimeConfig === undefined ? {} : { acquireRuntimeConfig }),
         nativeLogging: (threadId) =>
           makeNativeLogger({
             nativeEventLogger: providerEventLoggers.native,

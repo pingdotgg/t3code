@@ -6,7 +6,8 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import type * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import { loadStoredKiroCredentials, makeKiroAuth } from "./auth.ts";
 import {
   defaultProviderContinuationIdentity,
   type ProviderDriver,
@@ -33,6 +34,30 @@ import {
 
 const DRIVER_KIND = ProviderDriverKind.make("kiro");
 const decodeKiroSettings = Schema.decodeSync(KiroSettings);
+const KIRO_STORE_ENV_KEYS = [
+  "HOME",
+  "USERPROFILE",
+  "XDG_DATA_HOME",
+  "XDG_CONFIG_HOME",
+  "LOCALAPPDATA",
+  "APPDATA",
+] as const;
+
+const sharedNativeStoreRefreshersByHost = new WeakMap<
+  ProviderHost.ProviderHost["Service"],
+  Map<string, Set<Effect.Effect<void>>>
+>();
+
+function readEnvValue(
+  env: NodeJS.ProcessEnv,
+  name: string,
+  platform: NodeJS.Platform,
+): string | undefined {
+  if (platform !== "win32") return env[name]?.trim() || undefined;
+  const upper = name.toUpperCase();
+  const entry = Object.entries(env).findLast(([key]) => key.toUpperCase() === upper);
+  return entry?.[1]?.trim() || undefined;
+}
 // Kiro updates itself in the background (`kiro-cli update` reports only), so
 // T3 offers no one-click update.
 const MAINTENANCE = makeManualOnlyProviderMaintenanceCapabilities({
@@ -82,25 +107,75 @@ export const KiroDriver: ProviderDriver<KiroSettings, KiroDriverEnv> = {
   }) {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const crypto = yield* SecureRandom.SecureRandom;
-    const processEnv = yield* mergeProviderInstanceEnvironment(
-      environment,
-      yield* HostProcess.Environment,
+    const host = yield* ProviderHost.ProviderHost;
+    const credentials = yield* host.credentials("kiro", instanceId);
+    let storedCredentials = yield* loadStoredKiroCredentials(credentials);
+    const platform = yield* HostProcess.Platform;
+    const homeDirectory = yield* HostProcess.HomeDirectory;
+    const readConfiguredProcessEnv: Effect.Effect<{
+      readonly platform: NodeJS.Platform;
+      readonly env: NodeJS.ProcessEnv;
+    }> = Effect.gen(function* () {
+      const currentPlatform = yield* HostProcess.Platform;
+      const hostEnv = yield* HostProcess.Environment;
+      const env = yield* mergeProviderInstanceEnvironment(environment, { ...hostEnv });
+      return { platform: currentPlatform, env };
+    });
+    const hasConfiguredApiKey: Effect.Effect<boolean> = readConfiguredProcessEnv.pipe(
+      Effect.map(({ env, platform: currentPlatform }) =>
+        Boolean(readEnvValue(env, "KIRO_API_KEY", currentPlatform)),
+      ),
     );
+    const readCurrentProcessEnv: Effect.Effect<NodeJS.ProcessEnv> = readConfiguredProcessEnv.pipe(
+      Effect.map(({ env, platform: currentPlatform }) => {
+        const next: NodeJS.ProcessEnv = { ...env };
+        if (storedCredentials?.kiroApiKey) {
+          if (currentPlatform === "win32") {
+            for (const key of Object.keys(next)) {
+              if (key.toUpperCase() === "KIRO_API_KEY") delete next[key];
+            }
+          }
+          next.KIRO_API_KEY = storedCredentials.kiroApiKey;
+        }
+        return next;
+      }),
+    );
+    const storeProcessEnv = yield* mergeProviderInstanceEnvironment(environment, {
+      ...(yield* HostProcess.Environment),
+    });
+    const credentialBinding = {
+      owner: "provider" as const,
+      key: `kiro:cli:${KIRO_STORE_ENV_KEYS.map((key) => {
+        const value = readEnvValue(storeProcessEnv, key, platform);
+        const resolved =
+          value ??
+          ((platform === "win32" && key === "USERPROFILE") ||
+          (platform !== "win32" && key === "HOME")
+            ? homeDirectory
+            : null);
+        if (resolved === null) return "-";
+        const normalized = platform === "win32" ? resolved.toLowerCase() : resolved;
+        return `=${encodeURIComponent(normalized)}`;
+      }).join("&")}`,
+    };
     const continuationIdentity = defaultProviderContinuationIdentity({
       driverKind: DRIVER_KIND,
       instanceId,
     });
-    const stampIdentity = withInstanceIdentity({
-      instanceId,
-      driverKind: DRIVER_KIND,
-      displayName,
-      accentColor,
-      continuationGroupKey: continuationIdentity.continuationKey,
+    const stampIdentity = (draft: Parameters<ReturnType<typeof withInstanceIdentity>>[0]) => ({
+      ...withInstanceIdentity({
+        instanceId,
+        driverKind: DRIVER_KIND,
+        displayName,
+        accentColor,
+        continuationGroupKey: continuationIdentity.continuationKey,
+      })(draft),
+      setup: { canAuthenticate: true, canInstall: false },
     });
     const effectiveConfig = {
       ...config,
       enabled,
-      binaryPath: expandHomePath(config.binaryPath, yield* HostProcess.HomeDirectory),
+      binaryPath: expandHomePath(config.binaryPath, homeDirectory),
     } satisfies KiroSettings;
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
     const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<KiroSettings>>({
@@ -110,7 +185,8 @@ export const KiroDriver: ProviderDriver<KiroSettings, KiroDriverEnv> = {
       haveSettingsChanged: haveProviderSnapshotSettingsChanged,
       initialSnapshot: (settings) =>
         buildInitialKiroProviderSnapshot(settings.provider).pipe(Effect.map(stampIdentity)),
-      checkProvider: checkKiroProviderStatus(effectiveConfig, processEnv).pipe(
+      checkProvider: readCurrentProcessEnv.pipe(
+        Effect.flatMap((currentEnv) => checkKiroProviderStatus(effectiveConfig, currentEnv)),
         Effect.map(stampIdentity),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(SecureRandom.SecureRandom, crypto),
@@ -131,6 +207,7 @@ export const KiroDriver: ProviderDriver<KiroSettings, KiroDriverEnv> = {
     // "Kiro default" selects the default the snapshot read from Kiro's model list.
     const orchestrationAdapter = yield* makeKiroAdapterV2Driver(
       snapshot.getSnapshot.pipe(Effect.map((current) => kiroDefaultModelId(current.models))),
+      readCurrentProcessEnv,
     )
       .create({
         instanceId,
@@ -152,6 +229,57 @@ export const KiroDriver: ProviderDriver<KiroSettings, KiroDriverEnv> = {
         ),
       );
 
+    const refreshAfterAuthChange = snapshot.refresh.pipe(Effect.ignore);
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        let byBinding = sharedNativeStoreRefreshersByHost.get(host);
+        if (byBinding === undefined) {
+          byBinding = new Map();
+          sharedNativeStoreRefreshersByHost.set(host, byBinding);
+        }
+        let set = byBinding.get(credentialBinding.key);
+        if (set === undefined) {
+          set = new Set();
+          byBinding.set(credentialBinding.key, set);
+        }
+        set.add(refreshAfterAuthChange);
+        return { byBinding, set };
+      }),
+      ({ byBinding, set }) =>
+        Effect.sync(() => {
+          set.delete(refreshAfterAuthChange);
+          if (set.size === 0) {
+            byBinding.delete(credentialBinding.key);
+          }
+        }),
+    );
+    const refreshSharedAfterNativeAuthChange = Effect.suspend(() => {
+      const peers = Array.from(
+        sharedNativeStoreRefreshersByHost.get(host)?.get(credentialBinding.key) ?? [
+          refreshAfterAuthChange,
+        ],
+      );
+      return Effect.forEach(peers, (refresh) => refresh, {
+        concurrency: "unbounded",
+        discard: true,
+      });
+    });
+    const kiroAuth = yield* makeKiroAuth({
+      instanceId,
+      binaryPath: effectiveConfig.binaryPath,
+      readProcessEnv: readCurrentProcessEnv,
+      hasConfiguredApiKey,
+      credentials,
+      credentialBinding,
+      onCredentialsChanged: (stored) =>
+        Effect.sync(() => {
+          storedCredentials = stored;
+        }),
+      onAuthenticated: refreshAfterAuthChange,
+      onNativeAuthenticated: refreshSharedAfterNativeAuthChange,
+      onSignedOut: refreshSharedAfterNativeAuthChange,
+    });
+
     return {
       instanceId,
       driverKind: DRIVER_KIND,
@@ -162,6 +290,7 @@ export const KiroDriver: ProviderDriver<KiroSettings, KiroDriverEnv> = {
       snapshot,
       orchestrationAdapter,
       textGeneration: unsupportedTextGeneration,
+      auth: kiroAuth.controller,
     } satisfies ProviderInstance;
   }),
 };

@@ -1,11 +1,14 @@
 import { TextGenerationError } from "@t3tools/contracts";
 import { FxSettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Context from "effect/Context";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
@@ -63,6 +66,25 @@ const unsupportedTextGeneration: ProviderTextGeneration = (() => {
   };
 })();
 
+export interface FxManagedExecutable {
+  readonly executablePath: string;
+  readonly fxHome: string;
+  readonly source: "managed" | "local";
+  readonly version: string;
+}
+
+export interface FxManagedInstallationService {
+  readonly fxHome: string;
+  readonly supported: boolean;
+  readonly resolve: () => Effect.Effect<Option.Option<FxManagedExecutable>>;
+  readonly acquire: () => Effect.Effect<Option.Option<FxManagedExecutable>, never, Scope.Scope>;
+}
+
+export class FxManagedInstallation extends Context.Service<
+  FxManagedInstallation,
+  FxManagedInstallationService
+>()("@t3tools/provider-fx/server/driver/FxManagedInstallation") {}
+
 export type FxDriverEnv =
   | FxAdapterV2DriverEnv
   | ChildProcessSpawner.ChildProcessSpawner
@@ -99,11 +121,12 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
       environment,
       yield* HostProcess.Environment,
     );
+    const fxInstallation = yield* Effect.serviceOption(FxManagedInstallation);
     const continuationIdentity = defaultProviderContinuationIdentity({
       driverKind: FX_DRIVER_KIND,
       instanceId,
     });
-    const stampIdentity = withInstanceIdentity({
+    const stampInstanceIdentity = withInstanceIdentity({
       instanceId,
       driverKind: FX_DRIVER_KIND,
       displayName,
@@ -115,7 +138,60 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
       enabled,
       binaryPath: expandHomePath(config.binaryPath, yield* HostProcess.HomeDirectory),
     } satisfies FxSettings;
-    const resolveMaintenance = yield* makeCachedProviderMaintenanceResolution(
+    const usesDefaultBinary = ["", "fx"].includes(config.binaryPath.trim());
+    const managedInstallation = usesDefaultBinary
+      ? Option.getOrUndefined(fxInstallation)
+      : undefined;
+    const canInstall = usesDefaultBinary && (managedInstallation?.supported ?? false);
+    const stampIdentity = (provider: Parameters<typeof stampInstanceIdentity>[0]) => ({
+      ...stampInstanceIdentity(provider),
+      setup: { canAuthenticate: false, canInstall },
+    });
+    const fxEnvForExecutable = (exec: FxManagedExecutable | undefined): NodeJS.ProcessEnv =>
+      exec?.source === "managed" && !processEnv.FX_HOME?.trim()
+        ? { ...processEnv, FX_HOME: exec.fxHome }
+        : processEnv;
+    const acquireRuntimeConfig:
+      | Effect.Effect<
+          { readonly binaryPath: string; readonly environment: NodeJS.ProcessEnv },
+          never,
+          Scope.Scope
+        >
+      | undefined = managedInstallation
+      ? managedInstallation.acquire().pipe(
+          Effect.map(
+            Option.match({
+              onNone: () => ({
+                binaryPath: effectiveConfig.binaryPath,
+                environment: processEnv,
+              }),
+              onSome: (exec) =>
+                exec.source === "managed"
+                  ? {
+                      binaryPath: exec.executablePath,
+                      environment: fxEnvForExecutable(exec),
+                    }
+                  : {
+                      binaryPath: effectiveConfig.binaryPath,
+                      environment: processEnv,
+                    },
+            }),
+          ),
+        )
+      : undefined;
+    const withResolvedRuntime = <A, E, R>(
+      run: (resolvedConfig: FxSettings, resolvedEnv: NodeJS.ProcessEnv) => Effect.Effect<A, E, R>,
+    ) =>
+      acquireRuntimeConfig === undefined
+        ? run(effectiveConfig, processEnv)
+        : Effect.scoped(
+            acquireRuntimeConfig.pipe(
+              Effect.flatMap(({ binaryPath, environment: resolvedEnv }) =>
+                run({ ...effectiveConfig, binaryPath }, resolvedEnv),
+              ),
+            ),
+          );
+    const resolvePathMaintenance = yield* makeCachedProviderMaintenanceResolution(
       resolveProviderMaintenanceCapabilitiesEffect(
         makeFxMaintenance(
           fetchLatestFxVersion().pipe(Effect.provideService(HttpClient.HttpClient, httpClient)),
@@ -131,6 +207,18 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
         Effect.provideService(Path.Path, path),
       ),
     );
+    const resolveMaintenance = managedInstallation
+      ? () =>
+          managedInstallation
+            .resolve()
+            .pipe(
+              Effect.flatMap((exec) =>
+                Option.isSome(exec) && exec.value.source === "managed"
+                  ? Effect.succeed({ provider: FX_DRIVER_KIND, packageName: null, update: null })
+                  : resolvePathMaintenance(),
+              ),
+            )
+      : resolvePathMaintenance;
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
     const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<FxSettings>>({
       resolveMaintenance,
@@ -139,7 +227,9 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
       haveSettingsChanged: haveProviderSnapshotSettingsChanged,
       initialSnapshot: (settings) =>
         buildInitialFxProviderSnapshot(settings.provider).pipe(Effect.map(stampIdentity)),
-      checkProvider: checkFxProviderStatus(effectiveConfig, processEnv).pipe(
+      checkProvider: withResolvedRuntime((resolvedConfig, resolvedEnv) =>
+        checkFxProviderStatus(resolvedConfig, resolvedEnv),
+      ).pipe(
         Effect.map(stampIdentity),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -169,10 +259,12 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
       ),
     );
 
-    const orchestrationAdapter = yield* makeFxAdapterV2Driver((cwd) =>
-      readFxDefaultChoice(effectiveConfig, processEnv, cwd).pipe(
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-      ),
+    const orchestrationAdapter = yield* makeFxAdapterV2Driver(
+      (cwd) =>
+        withResolvedRuntime((resolvedConfig, resolvedEnv) =>
+          readFxDefaultChoice(resolvedConfig, resolvedEnv, cwd),
+        ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner)),
+      acquireRuntimeConfig,
     )
       .create({
         instanceId,
@@ -207,9 +299,22 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
           ? snapshot.getSnapshot
           : Effect.all([
               snapshot.getSnapshot,
-              discoverFxSkills({ cwd, environment: processEnv }).pipe(
-                Effect.provideService(FileSystem.FileSystem, fileSystem),
-                Effect.provideService(Path.Path, path),
+              (managedInstallation
+                ? managedInstallation
+                    .resolve()
+                    .pipe(
+                      Effect.map((exec) =>
+                        Option.isSome(exec) ? fxEnvForExecutable(exec.value) : processEnv,
+                      ),
+                    )
+                : Effect.succeed(processEnv)
+              ).pipe(
+                Effect.flatMap((resolvedEnv) =>
+                  discoverFxSkills({ cwd, environment: resolvedEnv }).pipe(
+                    Effect.provideService(FileSystem.FileSystem, fileSystem),
+                    Effect.provideService(Path.Path, path),
+                  ),
+                ),
               ),
             ]).pipe(Effect.map(([machineSnapshot, skills]) => ({ ...machineSnapshot, skills }))),
       orchestrationAdapter,

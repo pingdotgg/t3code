@@ -3,5 +3,11 @@
  *
  * @module provider-fx/server
  */
-export { FxDriver, type FxDriverEnv } from "./server/driver.ts";
+export {
+  FxDriver,
+  FxManagedInstallation,
+  type FxDriverEnv,
+  type FxManagedExecutable,
+  type FxManagedInstallationService,
+} from "./server/driver.ts";
 export { type FxAdapterV2DriverEnv } from "./server/adapter.ts";

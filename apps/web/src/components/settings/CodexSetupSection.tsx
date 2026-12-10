@@ -60,6 +60,7 @@ interface CodexSetupSectionProps {
   readonly autoStart?: boolean;
   readonly onAutoStartConsumed?: () => void;
   readonly onSignInCancelled?: (() => void) | undefined;
+  readonly hideRuntimeUpdateAction?: boolean | undefined;
 }
 
 export function CodexSetupSection(props: CodexSetupSectionProps) {
@@ -126,6 +127,7 @@ function ManagedCodexSetup({
   onAutoStartConsumed,
   allowExistingCli = true,
   onSignInCancelled,
+  hideRuntimeUpdateAction = false,
 }: CodexSetupSectionProps & {
   readonly autoStart: boolean;
   readonly onAutoStartConsumed: () => void;
@@ -725,7 +727,7 @@ function ManagedCodexSetup({
               </Button>
             ) : authenticated ? (
               <>
-                {updateAvailable ? (
+                {updateAvailable && !hideRuntimeUpdateAction ? (
                   <Button
                     size="sm"
                     variant="outline"

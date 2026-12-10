@@ -175,6 +175,7 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -6558,6 +6559,8 @@ export interface ClaudeAdapterV2Options {
     ) => Effect.Effect<void>;
   };
   readonly installationGate?: ProviderInstallationGate.ProviderInstallationGate["Service"];
+  readonly resolveBinaryPath?: Effect.Effect<string | undefined> | undefined;
+  readonly acquireBinaryPath?: Effect.Effect<string | undefined, never, Scope.Scope> | undefined;
 }
 
 export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
@@ -6839,10 +6842,20 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           model: input.modelSelection.model,
           now,
         });
-        const readProgram = yield* claudeProgramReader(
+        const fallbackReadProgram = yield* claudeProgramReader(
           adapterOptions.settings.binaryPath,
           adapterOptions.environment,
         );
+        const readProgram: Effect.Effect<string | undefined> =
+          adapterOptions.resolveBinaryPath === undefined
+            ? fallbackReadProgram
+            : adapterOptions.resolveBinaryPath.pipe(
+                Effect.flatMap((resolved) =>
+                  resolved === undefined
+                    ? fallbackReadProgram
+                    : fileSystem.realPath(resolved).pipe(Effect.orElseSucceed(() => resolved)),
+                ),
+              );
         const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
         const activeTurn = yield* Ref.make<ActiveClaudeTurnContext | null>(null);
         const taskOutputTails = new Map<
@@ -15246,22 +15259,43 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             .pipe(Effect.orElseSucceed(() => turnInput.runtimePolicy.cwd));
           // After MCP setup, restore the launch or resume label until Claude's first message.
           const openPhase = shouldResume ? "resume" : "launch";
+          const leaseScope = yield* Scope.fork(sessionScope);
           // Read right before opening so an update during startup counts too.
           const openQueryRuntime = reportStartupPhase(openPhase).pipe(
-            Effect.andThen(readProgram),
-            Effect.flatMap((program) =>
-              queryRunner
-                .open({
-                  threadId: turnInput.threadId,
-                  providerSessionId: input.providerSessionId,
-                  options: queryOptions,
-                  ...(turnInput.resume ? { resume: true } : {}),
-                  onStartupPhase: (phase) => reportStartupPhase(phase ?? openPhase),
-                })
-                .pipe(
-                  Effect.map((querySession) => ({ program, querySession })),
-                  Effect.ensuring(Effect.suspend(() => reportStartupPhase(openPhase))),
-                ),
+            Effect.andThen(
+              Effect.gen(function* () {
+                const leasedBinaryPath =
+                  adapterOptions.acquireBinaryPath === undefined
+                    ? undefined
+                    : yield* adapterOptions.acquireBinaryPath.pipe(Scope.provide(leaseScope));
+                const resolvedLeasedBinaryPath =
+                  leasedBinaryPath === undefined
+                    ? undefined
+                    : yield* resolveClaudeSdkExecutablePath(
+                        leasedBinaryPath,
+                        adapterOptions.environment,
+                      );
+                const effectiveQueryOptions =
+                  resolvedLeasedBinaryPath === undefined
+                    ? queryOptions
+                    : { ...queryOptions, pathToClaudeCodeExecutable: resolvedLeasedBinaryPath };
+                const program =
+                  resolvedLeasedBinaryPath === undefined
+                    ? yield* readProgram
+                    : yield* fileSystem
+                        .realPath(resolvedLeasedBinaryPath)
+                        .pipe(Effect.orElseSucceed(() => resolvedLeasedBinaryPath));
+                const querySession = yield* queryRunner
+                  .open({
+                    threadId: turnInput.threadId,
+                    providerSessionId: input.providerSessionId,
+                    options: effectiveQueryOptions,
+                    ...(turnInput.resume ? { resume: true } : {}),
+                    onStartupPhase: (phase) => reportStartupPhase(phase ?? openPhase),
+                  })
+                  .pipe(Effect.ensuring(Effect.suspend(() => reportStartupPhase(openPhase))));
+                return { program, querySession };
+              }),
             ),
           );
           // The SDK spawns the CLI when a query opens, so only the open waits for a provider update.
@@ -15271,14 +15305,18 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               : adapterOptions.installationGate.execute(adapterOptions.instanceId, openQueryRuntime)
           ).pipe(
             Effect.onError(() =>
-              closedExistingNativeThreadId === nativeThreadId
-                ? Effect.gen(function* () {
-                    yield* clearWakeStateForNativeThread(nativeThreadId);
-                    yield* resetBackgroundTaskStateForNativeThreadProcess(nativeThreadId, {
-                      status: "idle",
-                    });
-                  })
-                : Effect.void,
+              Scope.close(leaseScope, Exit.void).pipe(
+                Effect.andThen(
+                  closedExistingNativeThreadId === nativeThreadId
+                    ? Effect.gen(function* () {
+                        yield* clearWakeStateForNativeThread(nativeThreadId);
+                        yield* resetBackgroundTaskStateForNativeThreadProcess(nativeThreadId, {
+                          status: "idle",
+                        });
+                      })
+                    : Effect.void,
+                ),
+              ),
             ),
           );
           // A new session's spawn applied this turn's title. A resume keeps the session's stored
@@ -15488,7 +15526,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 }
               }),
             ),
-            Effect.ensuring(Deferred.succeed(closed, undefined)),
+            Effect.ensuring(
+              Deferred.succeed(closed, undefined).pipe(
+                Effect.andThen(Scope.close(leaseScope, Exit.void)),
+              ),
+            ),
             Effect.forkIn(sessionScope),
           );
           return context;
@@ -17248,7 +17290,13 @@ export const createClaudeAdapterV2 = Effect.fn("ClaudeAdapterV2Driver.create")(
     input: ProviderAdapterDriverCreateInput<ClaudeSettings>,
     hooks: Pick<
       ClaudeAdapterV2Options,
-      "scopedLimitNames" | "onUsageLimits" | "onSessionInit" | "modelCatalog" | "routeModelCatalog"
+      | "scopedLimitNames"
+      | "onUsageLimits"
+      | "onSessionInit"
+      | "modelCatalog"
+      | "routeModelCatalog"
+      | "resolveBinaryPath"
+      | "acquireBinaryPath"
     > = {},
   ) {
     const { instanceId, environment, enabled, config } = input;

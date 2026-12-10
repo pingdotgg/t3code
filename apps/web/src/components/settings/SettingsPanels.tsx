@@ -10,6 +10,7 @@ import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import {
+  AuthProvidersManageScope,
   type DesktopUpdateChannel,
   IDLE_COMPACTION_MODES,
   type IdleCompactionMode,
@@ -2423,6 +2424,36 @@ export function MaintenanceSettingsPanel() {
                 updateSettings({ enableProviderUpdateChecks: Boolean(checked) })
               }
               aria-label={gt`Check provider versions`}
+            />
+          }
+        />
+        <SettingsRow
+          serverScoped
+          requiredScope={AuthProvidersManageScope}
+          settingKeys={["autoUpdateManagedHarnesses"]}
+          title={gt`Auto-update managed harnesses`}
+          description={gt`Automatically update managed CLI runtimes in the background when idle. Pinned versions stay locked.`}
+          resetAction={
+            settings.autoUpdateManagedHarnesses !==
+            DEFAULT_UNIFIED_SETTINGS.autoUpdateManagedHarnesses ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset auto-update managed harnesses to default`}
+                onClick={() =>
+                  updateSettings({
+                    autoUpdateManagedHarnesses: DEFAULT_UNIFIED_SETTINGS.autoUpdateManagedHarnesses,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <ScopedSwitch
+              settingKeys={["autoUpdateManagedHarnesses"]}
+              checked={settings.autoUpdateManagedHarnesses}
+              onCheckedChange={(checked) =>
+                updateSettings({ autoUpdateManagedHarnesses: Boolean(checked) })
+              }
+              aria-label={gt`Auto-update managed harnesses`}
             />
           }
         />

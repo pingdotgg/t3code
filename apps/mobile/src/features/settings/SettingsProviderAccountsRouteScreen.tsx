@@ -37,6 +37,7 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts";
 import { CLAUDE_DRIVER } from "./claude-accounts";
+import { isManagedHarnessDriver, ManagedHarnessInlineRow } from "./ManagedHarnessInlineRow";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 
 export function SettingsProviderAccountsRouteScreen() {
@@ -135,7 +136,9 @@ function managedProviders(
 
 function canManageProvider(provider: ServerProvider) {
   return Boolean(
-    provider.setup?.canAuthenticate || (provider.driver === "acpRegistry" && provider.installed),
+    provider.setup?.canAuthenticate ||
+    provider.setup?.canInstall ||
+    (provider.driver === "acpRegistry" && provider.installed),
   );
 }
 
@@ -152,7 +155,11 @@ function ProviderAccount({
   const environmentId = environment.environmentId;
   const instanceId = provider.instanceId;
   const target = { environmentId, input: { instanceId } };
-  const auth = useEnvironmentQuery(serverEnvironment.providerAuthState(target));
+  const hasInAppAuth =
+    provider.setup?.canAuthenticate !== false || provider.driver === "acpRegistry";
+  const auth = useEnvironmentQuery(
+    hasInAppAuth ? serverEnvironment.providerAuthState(target) : null,
+  );
   const options = { reportFailure: false, reportDefect: false };
   const start = useAtomCommand(serverEnvironment.startProviderAuth, options);
   const respond = useAtomCommand(serverEnvironment.respondProviderAuth, options);
@@ -187,7 +194,7 @@ function ProviderAccount({
   const needsExternalSetup =
     !active &&
     !signedIn &&
-    (provider.setup?.canAuthenticate === false ||
+    ((provider.setup?.canAuthenticate === false && !provider.setup?.canInstall) ||
       (provider.driver === "acpRegistry" && state?.methods?.length === 0));
   const url =
     interaction?.type === "browser" || interaction?.type === "deviceCode"
@@ -270,9 +277,11 @@ function ProviderAccount({
               ? gt`No in-app sign-in advertised. Follow the provider's docs to finish setup.`
               : !provider.installed
                 ? gt`Not installed`
-                : usesCredentials
-                  ? gt`Connect to load models`
-                  : gt`Not signed in`;
+                : !hasInAppAuth
+                  ? gt`Installed`
+                  : usesCredentials
+                    ? gt`Connect to load models`
+                    : gt`Not signed in`;
   // A provider with several sign-in methods picks one from a menu on the same control.
   const methodActions: MenuAction[] = methods.map((method) => ({
     id: `method:${method.id}`,
@@ -527,6 +536,9 @@ function ProviderAccount({
             })().catch(() => setError(gt`Could not open the sign-in page.`));
           }}
         />
+      ) : null}
+      {provider.enabled && isManagedHarnessDriver(provider.driver) ? (
+        <ManagedHarnessInlineRow environment={environment} provider={provider} />
       ) : null}
     </View>
   );

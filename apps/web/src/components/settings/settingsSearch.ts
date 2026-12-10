@@ -937,6 +937,18 @@ const SETTINGS_SEARCH_ITEMS = [
     scope: "environment-defaults",
   },
   {
+    id: "auto-update-managed-harnesses",
+    title: msg("Auto-update managed harnesses"),
+    to: "/settings/providers",
+    searchTerms: [
+      msg(
+        "managed harnesses cli runtimes auto update background idle pin version codex antigravity claude code fx latest install update",
+      ),
+    ],
+    providerSettingsOnly: true,
+    scope: "environment",
+  },
+  {
     id: "continue-threads-after-server-update",
     title: msg("Continue threads after restarts"),
     to: "/settings/maintenance",

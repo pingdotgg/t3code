@@ -1,7 +1,11 @@
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
 import { useNavigation } from "@react-navigation/native";
 import { SettingsRow } from "./components/SettingsRow";
-import { AuthSettingsWriteScope } from "@t3tools/contracts";
+import {
+  AuthProvidersManageScope,
+  AuthSettingsWriteScope,
+  requiredScopesForServerSettingsPatch,
+} from "@t3tools/contracts";
 import { readEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -192,6 +196,10 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
   const writableEnvironments = useEnvironmentsWithScope(selectedTargets, AuthSettingsWriteScope);
+  const providerManageEnvironments = useEnvironmentsWithScope(
+    selectedTargets,
+    AuthProvidersManageScope,
+  );
   const projectSelected = selectedProjectKey !== null;
   const targets = resolveMobileSettingsTargets(
     selectedTargets,
@@ -210,6 +218,9 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   const canWriteSettings =
     targets.length > 0 &&
     targets.every((target) => writableEnvironments.has(target.environment.environmentId));
+  const canManageProviders =
+    targets.length > 0 &&
+    targets.every((target) => providerManageEnvironments.has(target.environment.environmentId));
   const displayTargets = pendingWrites > 0 && pendingTargets !== null ? pendingTargets : targets;
   const hasConnectedSelection = targets.length > 0;
   const reference = displayTargets[0] ?? null;
@@ -229,10 +240,13 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
       };
       return;
     }
+    const requiredScopes = requiredScopesForServerSettingsPatch(patch);
     if (
       !hasConnectedSelection ||
       !targets.every((target) =>
-        readEnvironmentScope(target.environment.environmentId, AuthSettingsWriteScope),
+        requiredScopes.every((scope) =>
+          readEnvironmentScope(target.environment.environmentId, scope),
+        ),
       )
     )
       return;
@@ -273,7 +287,6 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
       setPendingWrites((count) => count - 1);
     });
   };
-  const disabled = !canWriteSettings || pendingWrites > 0 || !hasConnectedSelection;
   const managed = (...keys: string[]) => managedSettingReason(targets, keys, m);
   // A locked row keeps its explanation and says who manages it.
   const managedSubtitle = (key: string, subtitle: string) => {
@@ -286,7 +299,9 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     m,
   );
   const disabledFor = (key: string) =>
-    disabled ||
+    !(key === "autoUpdateManagedHarnesses" ? canManageProviders : canWriteSettings) ||
+    pendingWrites > 0 ||
+    !hasConnectedSelection ||
     managed(key) !== undefined ||
     (projectSelected &&
       !PROJECT_SCOPED_SERVER_SETTING_KEYS.includes(
@@ -556,6 +571,21 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     disabled={disabledFor("enableProviderUpdateChecks")}
                     onValueChange={(value) => write({ enableProviderUpdateChecks: value })}
                   />
+                  <View className="border-t border-border-subtle">
+                    <SettingsSwitchRow
+                      icon="arrow.down.circle"
+                      label={gt`Auto-update managed harnesses`}
+                      subtitle={managedSubtitle(
+                        "autoUpdateManagedHarnesses",
+                        projectSelected
+                          ? gt`Environment-wide setting. Select All projects to change it.`
+                          : gt`Automatically update managed CLI runtimes in the background when idle. Pinned versions stay locked.`,
+                      )}
+                      value={uniform("autoUpdateManagedHarnesses")}
+                      disabled={disabledFor("autoUpdateManagedHarnesses")}
+                      onValueChange={(value) => write({ autoUpdateManagedHarnesses: value })}
+                    />
+                  </View>
                   <View className="border-t border-border-subtle">
                     <SettingsSwitchRow
                       icon="arrow.uturn.forward"

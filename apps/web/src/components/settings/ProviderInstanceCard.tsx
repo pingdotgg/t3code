@@ -71,6 +71,7 @@ import { UsageAccessReads } from "../usage/UsageAccessReads";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
 import { AcpSessionManagementSection } from "./AcpSessionManagementSection";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
+import { isManagedHarnessDriver, ManagedHarnessRuntimeRow } from "./ManagedHarnessRuntimeRow";
 import { readCodexSetupMode } from "./CodexSetupSection.logic";
 import {
   type CustomModelSave,
@@ -777,6 +778,8 @@ interface ProviderInstanceCardProps {
   readonly headerAction?: ReactNode | undefined;
   readonly setup?: ReactNode;
   readonly runtime?: ReactNode;
+  readonly managedHarnessPinnedVersion?: string | null | undefined;
+  readonly onPinManagedHarnessVersion?: ((version: string | null) => void) | undefined;
   readonly hiddenModels: ReadonlyArray<string>;
   readonly favoriteModels: ReadonlyArray<string>;
   readonly modelOrder: ReadonlyArray<string>;
@@ -792,6 +795,7 @@ interface ProviderInstanceCardProps {
   readonly isUpdating?: boolean | undefined;
   readonly onAcceptUrlAuth?: ((action: AcpRegistryUrlAuthAction) => void) | undefined;
   readonly environmentId?: EnvironmentId | undefined;
+  readonly environmentLabel?: string | undefined;
   readonly secretSources?: ReadonlyArray<SecretSource>;
   readonly projectOverride?: ProjectOverrideControl | undefined;
   readonly acpProjects?:
@@ -851,6 +855,8 @@ export function ProviderInstanceCard({
   headerAction,
   setup,
   runtime,
+  managedHarnessPinnedVersion,
+  onPinManagedHarnessVersion,
   hiddenModels,
   favoriteModels,
   modelOrder,
@@ -863,6 +869,7 @@ export function ProviderInstanceCard({
   isUpdating = false,
   onAcceptUrlAuth,
   environmentId,
+  environmentLabel,
   acpProjects = EMPTY_ACP_PROJECTS,
   secretSources = NO_SECRET_SOURCES,
   projectOverride,
@@ -1430,6 +1437,45 @@ export function ProviderInstanceCard({
     />
   );
 
+  const hasRuntimeFields =
+    !driverOption || deriveProviderSettingsFields(driverOption, undefined, m).length > 0;
+  const configuredBinary =
+    instance.config !== null &&
+    typeof instance.config === "object" &&
+    "binaryPath" in instance.config &&
+    typeof instance.config.binaryPath === "string"
+      ? instance.config.binaryPath.trim()
+      : "";
+  const defaultBinaryForDriver =
+    driverKind === "codex"
+      ? "codex"
+      : driverKind === "claudeAgent"
+        ? "claude"
+        : driverKind === "fx"
+          ? "fx"
+          : "";
+  const usesCustomBinary =
+    configuredBinary.length > 0 && configuredBinary !== defaultBinaryForDriver;
+  const managedHarnessNode =
+    environmentId !== undefined &&
+    driverKind !== null &&
+    isManagedHarnessDriver(driverKind) &&
+    onPinManagedHarnessVersion !== undefined ? (
+      <ManagedHarnessRuntimeRow
+        environmentId={environmentId}
+        environmentLabel={environmentLabel}
+        instanceId={instanceId}
+        driver={driverKind}
+        label={driverOption?.label ?? displayName}
+        liveProvider={liveProvider}
+        pinnedVersion={managedHarnessPinnedVersion ?? null}
+        readOnly={readOnly}
+        canInstall={!usesCustomBinary && Boolean(liveProvider?.setup?.canInstall)}
+        showRemoveButton
+        onPinVersion={onPinManagedHarnessVersion}
+      />
+    ) : null;
+
   return (
     <>
       <SettingsSection title={displayName} icon={titleIconNode} headerAction={editorHeaderAction}>
@@ -1524,17 +1570,19 @@ export function ProviderInstanceCard({
             title={gt`Runtime`}
             headerPlacement="outside"
           >
+            {managedHarnessNode}
             {runtime ?? runtimeFields}
           </FoldedSettingsSection>
         </div>
-      ) : !driverOption || deriveProviderSettingsFields(driverOption, undefined, m).length > 0 ? (
+      ) : managedHarnessNode !== null || hasRuntimeFields ? (
         <SettingsSection
           title={gt`Runtime`}
           inert={readOnly}
           aria-disabled={readOnly || undefined}
           className={readOnly ? "opacity-50 select-none" : undefined}
         >
-          {runtimeFields}
+          {managedHarnessNode}
+          {hasRuntimeFields ? runtimeFields : null}
         </SettingsSection>
       ) : null}
 
