@@ -1,4 +1,4 @@
-# Handover: Copilot fork, 2026-12-09
+# Handover: Copilot fork, 2026-12-10
 
 Read [FORK.md](FORK.md) first. It explains the fork, the branches and the recurring jobs. This file
 holds only what is in flight: the state at handover, the open work, and what the owner has decided.
@@ -41,9 +41,11 @@ it and merges it; nothing else is waiting on it. Its description lists every che
 - Copilot's own `/model` is not listed, so the `/` menu has one.
 
 Tested on the owner's Windows machine, signed in, CLI 1.0.120, in a dev server from the branch:
-round 1 at `56ec625726`, round 2 at `b7c18c6535`. All items passed. The four review fixes after that
+round 1 at `56ec625726`, round 2 at `b7c18c6535`. All items passed. The review fixes after that
 (`759ea296c1` onward) were checked with unit tests, `fork-check.ts live` and list-only probes on CLI
-1.0.122; no picked skill was run through them against a real Copilot. The numbers worth keeping:
+1.0.122. On 2026-12-10 the owner ran the three checks that were still owed, at `77416ffd3d` on CLI
+1.0.120: a picked personal skill ran as the first message of a new thread, and the installed
+Windows build showed everything the `app` check lists. The numbers worth keeping:
 
 | Measure                             | Before | After |
 | ----------------------------------- | ------ | ----- |
@@ -54,16 +56,16 @@ round 1 at `56ec625726`, round 2 at `b7c18c6535`. All items passed. The four rev
 
 Before any of it the first token took 9.2s.
 
-What config discovery adds to a thread's first request has not been measured. `fork-check.ts
-live` cannot show it: its on-demand MCP check runs in a throwaway Copilot home that holds only a
-test MCP server, in a one-file repository, so discovery finds nothing there. That check gave
-16,121 tokens on the base and 16,133 on this branch (CLI 1.0.122), and 22.7k in the signed-in
-rounds on CLI 1.0.120; why those differ is not known. To measure it, compare one real turn on the
-base with one on this branch in a Copilot home that has skills.
+Config discovery added about 8.6k tokens to a thread's first request in the owner's test of
+2026-12-10: the context meter read 50,329 tokens at `1562e1cbe6` and 58,968 at `77416ffd3d`. Both
+turns were the same first message ("Reply with only: OK") in the same throwaway repository, on
+Claude Haiku 5.5 with on-demand MCP on. Input tokens went from 58,158 to 66,873 and tool tokens
+from 37,894 to 40,534. The owner has not said whether that is acceptable. `fork-check.ts live`
+cannot show this number: its on-demand MCP check runs in a throwaway Copilot home that holds only
+a test MCP server, so discovery finds nothing there (16,121 tokens on the base, 16,133 on this
+branch).
 
-The `/model` change has only a unit test; the `app` check in
-[VERIFY.md](.agents/skills/fork-update/VERIFY.md) covers it. Nothing was looked at on a phone, and
-the owner does not care about mobile for this work.
+Nothing was looked at on a phone, and the owner does not care about mobile for this work.
 
 What a newcomer would get wrong:
 
@@ -98,8 +100,13 @@ Left as they are:
   approvals behind T3 Code's access mode. It was so before this pull request. All three are in a
   session's command list on CLI 1.0.122, so they do run. Orca refuses them and VS Code maps them
   to its own mode; the owner has not decided.
-- The owner's Hindsight hook runs at chat start. In a project it is not enabled for, it cost
-  0.1s. Its cost in an enabled project was not measured.
+- The owner's Hindsight hooks run in threads. In a project Hindsight is not enabled for, the
+  chat-start hook cost 0.1s. In an enabled project, `sessionStart` and `userPromptTransformed`
+  together added about 13s before the model call (about 11s of it `userPromptTransformed`), and
+  `agentStop` about 3s after it (the owner's measurement, 2026-12-10).
+- The client showed Copilot CLI 1.0.120 with Binary path empty on 2026-12-10, while
+  `fork-check.ts live` ran on 1.0.122 the day before. Whether the app and `live` start different
+  binaries was not looked into.
 
 None of this has been offered to sensslen.
 
@@ -128,8 +135,8 @@ installed CLI 1.0.122:
   setting on, 41k with it off, and the deferred tool is still found.
 - A thread title is generated.
 
-No build of this branch has been installed. The last build the owner installed was the old
-branch with the shipped runtime.
+The owner installed a build of pull request 2 (`77416ffd3d`, version 0.1.15) on 2026-12-10. It
+was built with `T3CODE_DESKTOP_UNTRUSTED_BUNDLE=true`, which keeps the payload at 66 files.
 
 ### Read-only commands still ask for approval
 
@@ -176,26 +183,16 @@ from the old branch; `live` rechecks all rows but auto-accept edits.
 
 ## Open work
 
-### 1. The owner tests pull request 2 in the client, then it merges
+### 1. Pull request 2 waits for the owner's word to merge
 
-Three checks in [VERIFY.md](.agents/skills/fork-update/VERIFY.md) have never passed. The owner
-does them by hand in the client and pastes the results into a new session.
+Every check in [VERIFY.md](.agents/skills/fork-update/VERIFY.md) is recorded as of `77416ffd3d`,
+and the pull request's description lists them. Two costs are the owner's to judge (see "Pull
+request 2, open"): config discovery adds about 8.6k tokens to a thread's first request, and in a
+Hindsight-enabled project the hooks add about 13s before the model call and 3s after it.
 
-| Check     | Where                                                 | Gates the merge                                       |
-| --------- | ----------------------------------------------------- | ----------------------------------------------------- |
-| `skill`   | A dev server from this branch, or the installed build | Yes. No picked skill has run through the review fixes |
-| `request` | The same, once on `1562e1cbe6` and once on the branch | No. It gives two numbers and the owner judges them    |
-| `app`     | The installed Windows build only                      | No. The owner decides whether to build first          |
-
-- Do not run `fork-check.ts live` for this. It is not owed, cannot see skills and costs nine
-  Copilot turns.
-- Results to bring back: the commit tested, the date, the Copilot CLI version from Settings >
-  Providers, the skill picked and whether Copilot followed it, and the two context meter
-  readings.
-- With those: record the rows (rule 6 in VERIFY.md), then rewrite the pull request's
-  description, which predates the review fixes and the checklist.
-- Merge only when the owner says so, with a merge commit. A squash or a rebase replaces the
-  commits the rows name, and every check would read as owed.
+Merge only when the owner says so, with a merge commit. A squash or a rebase replaces the commits
+the rows name, and every check would read as owed. After the merge, move this file's pull request
+section into what is done and delete this item.
 
 ### 2. After the merge: what the audit found
 
