@@ -148,6 +148,8 @@ export interface TimelineRow {
   readonly compactionActive: boolean;
   readonly foldLoadFailed?: boolean;
   readonly worktreeSetupFold?: WorktreeSetupCardProps | null;
+  /** The cached entry can be out of date while the thread checks in. */
+  readonly dimmed?: boolean;
 }
 
 // toLocaleString builds a new ICU formatter per call, which is slow on Hermes.
@@ -527,6 +529,7 @@ const UserMessage = memo(function UserMessage(props: {
                       fontWeight="medium"
                       color={theme.userBubbleForeground}
                       numberOfLines={1}
+                      iosRenderer="label"
                     >
                       {assistantCitationLabel(match.citation)}
                     </Text>
@@ -718,6 +721,7 @@ const RunFold = memo(function RunFold(props: {
             fontWeight="medium"
             color={theme.muted}
             numberOfLines={1}
+            iosRenderer="core-text"
             layout={FLEX_SHRINK}
           >
             {label}
@@ -757,7 +761,7 @@ function ThinkingRow(props: { readonly entry: Extract<ThreadFeedEntry, { type: "
       }}
     >
       <Icon name="brain" size={14} color={theme.iconSubtle} />
-      <Text fontSize={14} color={theme.working} numberOfLines={1}>
+      <Text fontSize={14} color={theme.working} numberOfLines={1} iosRenderer="label">
         {label}
       </Text>
     </View>
@@ -798,6 +802,7 @@ const WorkToggle = memo(function WorkToggle(props: {
           fontSize={14}
           color={entry.shimmer ? theme.working : theme.secondary}
           numberOfLines={1}
+          iosRenderer="label"
           layout={FLEX_ONE}
         >
           {entry.summary}
@@ -1309,7 +1314,13 @@ function Subagents(props: {
         >
           <Icon name="person.2" size={16} color={theme.iconMuted} />
           <View layout={{ flex: 1, gap: 2 }}>
-            <Text fontSize={14} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
+            <Text
+              fontSize={14}
+              fontWeight="medium"
+              color={theme.foreground}
+              numberOfLines={1}
+              iosRenderer="label"
+            >
               {m(
                 msg`${plural({ count: agents.length }, { one: part`${{ count: agents.length }} subagent`, other: part`${{ count: agents.length }} subagents` })}`,
               )}
@@ -1322,6 +1333,7 @@ function Subagents(props: {
                   : theme.muted
               }
               numberOfLines={1}
+              iosRenderer="label"
             >
               {summary}
             </Text>
@@ -1377,6 +1389,7 @@ function Subagents(props: {
                   fontWeight="medium"
                   color={theme.foreground}
                   numberOfLines={1}
+                  iosRenderer="label"
                   layout={{ flexShrink: 1 }}
                 >
                   {formatSubagentDisplayTitle(agent.title || m(msg("Subagent")))}
@@ -1386,6 +1399,7 @@ function Subagents(props: {
                   color={live ? theme.working : theme.muted}
                   layout={{ flex: 1 }}
                   numberOfLines={1}
+                  iosRenderer="label"
                 >
                   {summarizeSubagentStatuses([agent.status], m)}
                 </Text>
@@ -1498,8 +1512,20 @@ const ActivityGroup = memo(function ActivityGroup(props: {
   );
 });
 
+const SYNC_DIMMED_STYLE = { opacity: 0.76 } as const;
+const UNDIMMED_STYLE = { opacity: 1 } as const;
+
 /** One timeline cell, as apps/mobile's renderFeedEntry draws each entry kind. */
 export const TimelineEntry = memo(function TimelineEntry(props: { readonly row: TimelineRow }) {
+  // Always wrapped, so a sync that starts or ends does not rebuild the cell.
+  return (
+    <View style={props.row.dimmed ? SYNC_DIMMED_STYLE : UNDIMMED_STYLE}>
+      <TimelineEntryContent row={props.row} />
+    </View>
+  );
+});
+
+function TimelineEntryContent(props: { readonly row: TimelineRow }) {
   const { entry } = props.row;
   switch (entry.type) {
     case "message":
@@ -1531,7 +1557,7 @@ export const TimelineEntry = memo(function TimelineEntry(props: { readonly row: 
     case "mcp-app":
       return <McpAppEntry entry={entry} />;
   }
-});
+}
 
 function SentMessageEntry(props: { readonly text: string }) {
   const { threadRef } = useActions();
