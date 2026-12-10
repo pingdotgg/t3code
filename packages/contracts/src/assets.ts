@@ -93,8 +93,9 @@ export const AssetImageDimensions = Schema.Struct({
 export type AssetImageDimensions = typeof AssetImageDimensions.Type;
 
 export const AssetCreateUrlResult = Schema.Struct({
+  // The signed token carries the workspace root and path, base64-encoded.
   relativeUrl: TrimmedNonEmptyString.check(
-    Schema.isMaxLength(4096),
+    Schema.isMaxLength(16_384),
     Schema.isPattern(/^\/api\/assets\/(?!\.{1,2}\/)[\w.-]+\/(?!(?:\.|%2[eE]){1,2}$)[^/\\?#\s]+$/u),
   ),
   expiresAt: Schema.Number,
