@@ -255,7 +255,7 @@ describe("DesktopServerExposure", () => {
     ),
   );
 
-  it.effect("advertises a br-* host bridge ahead of a Docker network bridge", () =>
+  it.effect("advertises a br-* host bridge only when no other LAN address exists", () =>
     withHarness(
       {
         "br-3f2a1b4c5d6e": [{ address: "172.18.0.1", family: "IPv4", internal: false }],
@@ -267,6 +267,22 @@ describe("DesktopServerExposure", () => {
 
         const change = yield* serverExposure.setMode("network-accessible");
         assert.equal(change.state.advertisedHost, "192.168.10.20");
+      }),
+    ),
+  );
+
+  it.effect("advertises the NIC ahead of an isolated br-* bridge listed first", () =>
+    withHarness(
+      {
+        "br-test": [{ address: "10.99.0.1", family: "IPv4", internal: false }],
+        en0: [{ address: "192.168.1.20", family: "IPv4", internal: false }],
+      },
+      Effect.gen(function* () {
+        const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+        yield* serverExposure.configureFromSettings({ port: 4173 });
+
+        const change = yield* serverExposure.setMode("network-accessible");
+        assert.equal(change.state.advertisedHost, "192.168.1.20");
       }),
     ),
   );

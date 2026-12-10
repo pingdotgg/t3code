@@ -101,8 +101,11 @@ const resolveLanAdvertisedHost = (
       )
       .map((address) => ({ name, address: address.address })),
   );
+  // An isolated `br-*` bridge can be listed before the NIC, so `br-*` is the last real choice.
   const preferred =
-    lanAddresses.find(({ name }) => !HOST_ONLY_INTERFACE.test(name)) ?? lanAddresses[0];
+    lanAddresses.find(({ name }) => !HOST_ONLY_INTERFACE.test(name) && !name.startsWith("br-")) ??
+    lanAddresses.find(({ name }) => !HOST_ONLY_INTERFACE.test(name)) ??
+    lanAddresses[0];
   return preferred?.address ?? null;
 };
 

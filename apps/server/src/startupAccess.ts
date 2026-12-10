@@ -159,9 +159,12 @@ const resolveHeadlessConnectionHost = (
     return normalizeHost(host);
   }
 
-  const interfaceEntries = Object.entries(interfaces).flatMap(([name, entries]) =>
-    privateNetworkOnly && isVirtualInterface(name, platform) ? [] : (entries ?? []),
-  );
+  // An isolated `br-*` bridge can be listed before the NIC, so `br-*` addresses are the last choice.
+  const interfaceEntries = Object.entries(interfaces)
+    .toSorted(([a], [b]) => Number(a.startsWith("br-")) - Number(b.startsWith("br-")))
+    .flatMap(([name, entries]) =>
+      privateNetworkOnly && isVirtualInterface(name, platform) ? [] : (entries ?? []),
+    );
   const externalIpv4Entries = interfaceEntries.filter(
     (entry) =>
       !entry.internal &&
