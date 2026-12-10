@@ -3,6 +3,7 @@ import JSZip from "jszip";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { importOpenVsxThemeExtension, type OpenVsxThemeExtension } from "./openVsxThemes";
+import { themeColorToHex } from "./themePalette";
 
 const ASSET_ROOT = "https://open-vsx.org/api/demo/theme/1.0.0/file";
 const EXTENSION: OpenVsxThemeExtension = {
@@ -57,30 +58,55 @@ const tmTheme = (rules: string) => `<?xml version="1.0" encoding="UTF-8"?>
   <key>settings</key><array>${rules}</array>
 </dict></plist>`;
 
-const defaults = (foreground: string) =>
-  `<dict><key>settings</key><dict><key>foreground</key><string>${foreground}</string></dict></dict>`;
+const defaults = (foreground: string, background?: string) =>
+  `<dict><key>settings</key><dict><key>foreground</key><string>${foreground}</string>${background ? `<key>background</key><string>${background}</string>` : ""}</dict></dict>`;
 
 const rule = (scope: string, foreground: string) =>
   `<dict><key>scope</key><string>${scope}</string><key>settings</key><dict><key>foreground</key><string>${foreground}</string></dict></dict>`;
 
 describe("Open VSX themes", () => {
-  it("reads token colors from a packaged TextMate theme file", async () => {
-    using _openVsx = await serveExtension({
-      "themes/demo.json": JSON.stringify({
-        colors: { "editor.background": "#151521" },
-        tokenColors: "./syntax/demo.tmTheme",
-      }),
-      "themes/syntax/demo.tmTheme": tmTheme(
-        defaults("#ddeeff") + rule("keyword", "#ff22cc") + rule("string", "#22ccff"),
-      ),
-    });
+  it("imports a contributed TextMate theme", async () => {
+    using _openVsx = await serveExtension(
+      {
+        "themes/demo.tmTheme": tmTheme(defaults("#ddeeff", "#202030") + rule("keyword", "#ff22cc")),
+      },
+      [{ label: "Demo", uiTheme: "vs-dark", path: "./themes/demo.tmTheme" }],
+    );
 
     const [theme] = await importOpenVsxThemeExtension(EXTENSION);
 
+    expect(themeColorToHex(theme!.colors.canvas)).toBe("#202030");
+    expect(themeColorToHex(theme!.colors.text)).toBe("#ddeeff");
     expect(theme?.syntax?.dark).toMatchObject({
       foreground: { color: "#ddeeff" },
       keyword: { color: "#ff22cc" },
-      string: { color: "#22ccff" },
     });
   });
+
+  it.each([
+    { background: "#202030", canvas: "#202030" },
+    { background: undefined, canvas: "#151521" },
+  ])(
+    "imports packaged TextMate token colors with canvas $canvas",
+    async ({ background, canvas }) => {
+      using _openVsx = await serveExtension({
+        "themes/demo.json": JSON.stringify({
+          colors: { "editor.background": "#151521" },
+          tokenColors: "./syntax/demo.tmTheme",
+        }),
+        "themes/syntax/demo.tmTheme": tmTheme(
+          defaults("#ddeeff", background) + rule("keyword", "#ff22cc") + rule("string", "#22ccff"),
+        ),
+      });
+
+      const [theme] = await importOpenVsxThemeExtension(EXTENSION);
+
+      expect(themeColorToHex(theme!.colors.canvas)).toBe(canvas);
+      expect(theme?.syntax?.dark).toMatchObject({
+        foreground: { color: "#ddeeff" },
+        keyword: { color: "#ff22cc" },
+        string: { color: "#22ccff" },
+      });
+    },
+  );
 });
