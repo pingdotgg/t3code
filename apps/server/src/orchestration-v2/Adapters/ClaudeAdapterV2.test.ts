@@ -16298,6 +16298,175 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
+  // Frame order recorded from a real Claude Code 2.1.337 run.
+  it.effect("reopens a finished background subagent that its own background command resumes", () =>
+    Effect.gen(function* () {
+      const TASK_ID = "task-sub-resumed";
+      const TOOL_USE_ID = "toolu-sub-resumed";
+      const BG_BASH = "toolu-sub-resumed-bash";
+      const BG_TASK_ID = "sub-resumed-shell";
+      const harness = yield* makeWakeHarness;
+      const now = yield* DateTime.now;
+      const latestPending = () =>
+        harness.events
+          .findLast((event) => event.type === "provider_thread.updated")
+          ?.providerThread.pendingBackgroundTasks?.map((task) => task.taskId) ?? [];
+      const latestSubagentStatus = () => {
+        const event = harness.events.findLast((candidate) => candidate.type === "subagent.updated");
+        return event?.type === "subagent.updated" ? event.subagent.status : undefined;
+      };
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make("attempt-claude-sub-resumed-1"),
+          text: "Wait on a timer in the background.",
+          attachments: [],
+        }),
+      );
+      for (const frame of [
+        makeSubagentTaskStartedFrame({
+          taskId: TASK_ID,
+          toolUseId: TOOL_USE_ID,
+          uuid: "00000000-0000-4000-8000-000000005131",
+        }),
+        makeResultFrame({
+          uuid: "00000000-0000-4000-8000-000000005132",
+          result: "Launched.",
+        }),
+      ]) {
+        yield* Queue.offer(harness.sdkMessages, frame);
+      }
+      yield* harness.awaitTerminal(1);
+
+      // The subagent backgrounds its own timer, then ends its turn waiting on it.
+      for (const frame of [
+        ...makeSubagentAssistantFrames({
+          parentToolUseId: TOOL_USE_ID,
+          uuid: "00000000-0000-4000-8000-000000005133",
+          bashToolUseId: BG_BASH,
+        }),
+        claudeSdkFrame({
+          type: "system",
+          subtype: "task_started",
+          task_id: BG_TASK_ID,
+          owned_by_subagent: true,
+          tool_use_id: BG_BASH,
+          description: "sleep 75; date -u",
+          is_backgrounded: true,
+          parent_task_id: TASK_ID,
+          task_type: "local_bash",
+          uuid: "00000000-0000-4000-8000-000000005134",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+        makeSubagentToolResultFrame({
+          parentToolUseId: TOOL_USE_ID,
+          uuid: "00000000-0000-4000-8000-000000005135",
+          toolUseId: BG_BASH,
+        }),
+        makeSubagentNotificationFrame({
+          taskId: TASK_ID,
+          toolUseId: TOOL_USE_ID,
+          summary: "waiting on timer",
+          uuid: "00000000-0000-4000-8000-000000005136",
+        }),
+        claudeSdkFrame({
+          type: "system",
+          subtype: "background_tasks_changed",
+          tasks: [
+            {
+              task_id: BG_TASK_ID,
+              task_type: "local_bash",
+              description: "sleep 75; date -u",
+              parent_task_id: TASK_ID,
+            },
+          ],
+          uuid: "00000000-0000-4000-8000-000000005137",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+      ]) {
+        yield* Queue.offer(harness.sdkMessages, frame);
+      }
+      yield* harness.awaitContinuation(1);
+      yield* Queue.offer(
+        harness.sdkMessages,
+        makeResultFrame({
+          uuid: "00000000-0000-4000-8000-000000005138",
+          result: "",
+        }),
+      );
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make("attempt-claude-sub-resumed-2"),
+          text: "Background task completed.",
+          attachments: [],
+          providerTurnOrdinal: 2,
+          messageCreatedBy: "agent",
+          messageCreationSource: "provider",
+        }),
+      );
+      yield* harness.awaitTerminal(2);
+      assert.equal(latestSubagentStatus(), "completed");
+
+      // The timer ends: Claude hands its notice to the subagent and resumes it under its launch call.
+      for (const frame of [
+        claudeSdkFrame({
+          type: "system",
+          subtype: "task_notification",
+          task_id: BG_TASK_ID,
+          owned_by_subagent: true,
+          tool_use_id: BG_BASH,
+          status: "completed",
+          output_file: `/tmp/${BG_TASK_ID}.output`,
+          summary: 'Background command "sleep 75; date -u" completed (exit code 0)',
+          uuid: "00000000-0000-4000-8000-000000005139",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+        claudeSdkFrame({
+          type: "system",
+          subtype: "background_tasks_changed",
+          tasks: [],
+          uuid: "00000000-0000-4000-8000-000000005140",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+        claudeSdkFrame({
+          type: "system",
+          subtype: "background_tasks_changed",
+          tasks: [{ task_id: TASK_ID, task_type: "local_agent", description: "Audit" }],
+          uuid: "00000000-0000-4000-8000-000000005141",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+        makeSubagentTaskStartedFrame({
+          taskId: TASK_ID,
+          toolUseId: TOOL_USE_ID,
+          uuid: "00000000-0000-4000-8000-000000005142",
+        }),
+      ]) {
+        yield* harness.offerAndWait(frame);
+      }
+      yield* harness.until(() => !latestPending().includes(BG_TASK_ID));
+
+      // The resumed subagent is working again, so its thread must not read as finished.
+      assert.isTrue(
+        latestSubagentStatus() === "running" || latestPending().includes(TASK_ID),
+        `subagent status ${latestSubagentStatus()}, pending [${latestPending().join(", ")}]`,
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect("keeps a background subagent's card on the turn that launched it", () =>
     Effect.gen(function* () {
       const FIRST_TASK = "task-card-turn-a";
