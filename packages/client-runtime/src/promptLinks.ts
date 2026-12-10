@@ -42,7 +42,8 @@ function repositoryUrlOf(value: string): string {
   if (commit !== null) {
     const url = new URL(value);
     const depth = commit.link.repository.split("/").length;
-    return `${url.origin}/${url.pathname.split("/").filter(Boolean).slice(0, depth).join("/")}`;
+    const repositoryUrl = `${url.origin}/${url.pathname.split("/").filter(Boolean).slice(0, depth).join("/")}`;
+    return sourceControlClients.repositoryUrlFromPage(repositoryUrl) ?? repositoryUrl;
   }
   return sourceControlClients.repositoryUrlFromPage(value) ?? value;
 }

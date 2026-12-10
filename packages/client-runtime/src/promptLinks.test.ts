@@ -93,6 +93,8 @@ describe("parseNewThreadLink", () => {
           "https://cursor.com/codebase/acme/app",
           "https://cursor.com/codebase/acme/app/tree/main",
           "https://cursor.com/codebase/acme/app/pull/42",
+          "https://cursor.com/codebase/acme/app/commit/0123456",
+          "https://cursor.com/codebase/acme/app/commit/0123456789abcdef0123456789abcdef01234567",
         ] as const
       ).map(
         (page) =>
