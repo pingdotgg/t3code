@@ -1,4 +1,4 @@
-import { Router } from "effect/ui";
+import { Component, Router } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
@@ -12,6 +12,7 @@ import * as Stream from "effect/Stream";
 import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 
 import { ArchivedSettings } from "./components/settings/ArchivedSettings.ts";
+import { LiveShells } from "./queries/LiveShells.ts";
 import { DiagnosticsSettings } from "./components/settings/DiagnosticsSettings.ts";
 import { MaintenanceSettings } from "./components/settings/MaintenanceSettings.ts";
 import { scopeProjectKey } from "./components/settings/CoreScopeSentence.ts";
@@ -60,14 +61,17 @@ const HostedArchivedSettings = Html.component({
   props: SettingsSectionProps,
   model: Schema.Null,
   message: Schema.Never,
-}).make({
-  init: () => null,
-  update: ($) => $.model,
-  view: (h) =>
-    Toast.Provider(h, {
-      children: [h.div.children(ArchivedSettings(h, { props: h.props }))],
-    }),
-});
+})
+  .make({
+    init: () => null,
+    update: ($) => $.model,
+    view: (h) =>
+      Toast.Provider(h, {
+        children: [h.div.children(ArchivedSettings(h, { props: h.props }))],
+      }),
+    // App provides the shell streams the archive reads which threads are live from.
+  })
+  .pipe(Component.provide(LiveShells.layer));
 
 const HostedScheduledTasksSettings = Html.component({
   name: "HostedScheduledTasksSettings",

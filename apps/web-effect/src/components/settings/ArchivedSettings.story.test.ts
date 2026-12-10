@@ -1,11 +1,17 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { Story } from "effect/ui/testing";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { Toast } from "../../ui/index.ts";
-import { ArchivedSettings, ArchivedSettingsMessage, FetchArchive } from "./ArchivedSettings.ts";
+import {
+  ArchivedSettings,
+  ArchivedSettingsMessage,
+  FetchArchive,
+  groupArchive,
+} from "./ArchivedSettings.ts";
 
 const props = { serverSummary: null, projects: [], environmentId: null };
 const thread = {
@@ -41,4 +47,41 @@ describe("ArchivedSettings", () => {
       assert.isNull(s.model.error);
     }),
   );
+
+  it("a thread unarchived elsewhere leaves the open archive, as apps/web (#52275)", () => {
+    const projectId = ProjectId.make("proj-1");
+    const row = (id: string, title: string) => ({
+      id: ThreadId.make(id),
+      environmentId: thread.environmentId,
+      projectId,
+      title,
+      archivedAt: "2026-11-20T10:00:00.000Z",
+      createdAt: "2026-11-01T10:00:00.000Z",
+    });
+    const archive = {
+      projects: [
+        {
+          id: projectId,
+          environmentId: thread.environmentId,
+          title: "t3code",
+          workspaceRoot: "/repo",
+          repositoryName: null,
+          faviconPath: null,
+          projectIcon: null,
+          pinned: false,
+          archived: false,
+          autoPull: false,
+          defaultThreadEnvMode: null,
+          defaultModelSelection: null,
+          scripts: [],
+          trackedFolders: [],
+        },
+      ],
+      threads: [row("thread-1", "Old spike"), row("thread-2", "Refactor auth")],
+    };
+    const titles = (live: ReadonlySet<string>) =>
+      groupArchive(archive, live).flatMap((group) => group.threads.map((t) => t.title));
+    assert.deepStrictEqual(titles(new Set()), ["Refactor auth", "Old spike"]);
+    assert.deepStrictEqual(titles(new Set([threadKey(thread)])), ["Refactor auth"]);
+  });
 });

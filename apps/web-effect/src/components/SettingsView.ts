@@ -36,6 +36,7 @@ import {
 } from "./settings/sections.ts";
 import { LiveClientSettings } from "../queries/LiveClientSettings.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
+import { LiveShells } from "../queries/LiveShells.ts";
 import { LiveTheme } from "../queries/LiveTheme.ts";
 import { LiveDevicePreferences } from "../queries/LiveDevicePreferences.ts";
 import { GetManagedTunnel } from "../queries/settings/GetManagedTunnel.ts";
@@ -1742,6 +1743,7 @@ export const SettingsView = SettingsViewDialog.pipe(
       LiveTheme.layer,
       LiveDevicePreferences.layer,
       LiveServerConfig.layer,
+      LiveShells.layer,
       GetManagedTunnel.layer,
     ),
   ),

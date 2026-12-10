@@ -4,6 +4,7 @@ import { Html } from "effect/ui/html";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { ProjectIconOverride } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
@@ -32,6 +33,7 @@ import { formatRelativeTimeLabel } from "../../lib/time.ts";
 import * as ProjectFavicons from "../../services/ProjectFavicons.ts";
 import { projectFavicon } from "./DataProjectFavicon.ts";
 import { GetArchiveSnapshot } from "../../queries/settings/GetArchiveSnapshot.ts";
+import { LiveShells } from "../../queries/LiveShells.ts";
 import {
   ArchiveSnapshotArgs,
   archiveSnapshotArgs,
@@ -176,9 +178,17 @@ interface ArchivedGroup {
   readonly threads: ReadonlyArray<SettingsDataApi.ArchivedThreadRow>;
 }
 
-function groupArchive(archive: SettingsDataApi.DataArchiveSnapshot): ReadonlyArray<ArchivedGroup> {
+/**
+ * The archive's threads by project, leaving out those a shell lists live again: unarchiving
+ * elsewhere does not refetch an open archive, as in apps/web.
+ */
+export function groupArchive(
+  archive: SettingsDataApi.DataArchiveSnapshot,
+  live: ReadonlySet<string>,
+): ReadonlyArray<ArchivedGroup> {
   const byProject = new Map<string, Array<SettingsDataApi.ArchivedThreadRow>>();
   for (const thread of archive.threads) {
+    if (live.has(threadKey(threadRefOf(thread)))) continue;
     const rows = byProject.get(thread.projectId);
     if (rows) rows.push(thread);
     else byProject.set(thread.projectId, [thread]);
@@ -245,6 +255,16 @@ export const ArchivedSettings = Html.component({
       confirming: null,
       pending: asked === null ? model.pending : model.pending.filter((key) => key !== asked),
     };
+  },
+  queries: {
+    shells: {
+      queryMany: LiveShells,
+      args: ({ model }) =>
+        [...new Set(model.archive?.threads.map((thread) => thread.environmentId))].map(
+          (environmentId) => ({ environmentId }),
+        ),
+      restore: false,
+    },
   },
 })
   .make({
@@ -378,7 +398,16 @@ export const ArchivedSettings = Html.component({
       const m = messagesFor(h.reads.i18n.locale);
       const now = Date.now();
       const archive = model.archive;
-      const groups = archive ? groupArchive(archive) : [];
+      const live = new Set(
+        h.queries.shells.flatMap(({ result }) =>
+          AsyncResult.isSuccess(result)
+            ? [...result.value.threads, ...(result.value.unlistedThreads ?? [])].map((thread) =>
+                threadKey(threadRefOf(thread)),
+              )
+            : [],
+        ),
+      );
+      const groups = archive ? groupArchive(archive, live) : [];
       const relative = (iso: string) => formatRelativeTimeLabel(iso, now, m);
 
       const row = (thread: SettingsDataApi.ArchivedThreadRow) => {
