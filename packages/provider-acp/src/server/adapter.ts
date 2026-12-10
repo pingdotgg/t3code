@@ -900,8 +900,9 @@ export type AcpSubagentSessionEvent =
       readonly type: "state";
       readonly childSessionId: string;
       readonly parentSessionId: string;
-      readonly status: "running" | "completed" | "failed" | "cancelled";
-      readonly result: string | null;
+      /** Omitted when the announcement carries no state. */
+      readonly status?: "running" | "completed" | "failed" | "cancelled";
+      readonly result?: string | null;
     }
   | {
       readonly type: "delegation";
@@ -5917,7 +5918,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             const child = nativeChild(event.childSessionId);
             child.parentSessionId = event.parentSessionId ?? child.parentSessionId;
             if (event.type === "state") {
-              yield* setNativeChildState(child, event.status, event.result);
+              if (event.status !== undefined)
+                yield* setNativeChildState(child, event.status, event.result ?? null);
             } else {
               child.delegationId = event.delegationId;
               child.prompt = event.prompt;
@@ -5942,6 +5944,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (
             notification.sessionId === root ||
             notification.sessionId === (yield* Ref.get(loadingSessionId))
+          )
+            return false;
+          // A session a tool extractor already linked to a subagent keeps that projection route.
+          if (
+            !nativeChildren.has(notification.sessionId) &&
+            context?.subagentsBySessionId.has(notification.sessionId) === true
           )
             return false;
           if (yield* Ref.get(stoppedRunQuarantine)) return true;

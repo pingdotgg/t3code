@@ -9,11 +9,15 @@ import {
 const decodeChildState = Schema.decodeUnknownOption(
   Schema.Struct({
     sessionId: Schema.String,
-    state: Schema.Struct({
-      state: Schema.String,
-      stopReason: Schema.optionalKey(Schema.NullOr(Schema.String)),
-      error: Schema.optionalKey(Schema.NullOr(Schema.Struct({ message: Schema.String }))),
-    }),
+    state: Schema.optionalKey(
+      Schema.NullOr(
+        Schema.Struct({
+          state: Schema.String,
+          stopReason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+          error: Schema.optionalKey(Schema.NullOr(Schema.Struct({ message: Schema.String }))),
+        }),
+      ),
+    ),
   }),
 );
 const decodeDelegation = Schema.decodeUnknownOption(
@@ -36,6 +40,10 @@ export function extractAcpV2SubagentSessionEvent(
     const child = decodeChildState(update.raw);
     if (Option.isNone(child)) return;
     const { sessionId, state } = child.value;
+    // An announcement without state links the child and leaves its status unchanged.
+    if (state == null) {
+      return { type: "state", childSessionId: sessionId, parentSessionId: notification.sessionId };
+    }
     const unfinishedMessage = acpUnfinishedStopMessage(state.stopReason);
     return {
       type: "state",
