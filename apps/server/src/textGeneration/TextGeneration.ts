@@ -1,14 +1,19 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import type { ModelSelection, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
+import type {
+  ModelSelection,
+  ProjectId,
+  ProviderInstanceId,
+  ServerProvider,
+} from "@t3tools/contracts";
 import {
   isProviderAvailable,
   isProviderTextGenerationCapable,
   resolveProjectProviderInstanceEnabled,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
+import { exhaustedUsageWindow, instanceHubs } from "@t3tools/shared/usageLimits";
 import { fallbackTextGenerationModelSelection } from "@t3tools/shared/serverSettings";
 import * as ServerSettings from "../serverSettings.ts";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
@@ -18,6 +23,7 @@ import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
+import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import * as ThreadTitleLinks from "./ThreadTitleLinks.ts";
 import * as TextGenerators from "./TextGenerators.ts";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
@@ -77,6 +83,7 @@ export const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
   const textGenerators = yield* TextGenerators.TextGenerators;
+  const usageLimitHubs = yield* UsageLimitSources.UsageLimitHubs;
   const generate = Effect.fn("TextGeneration.generate")(function* <A>(
     operation: TextGenerationOp,
     selection: ModelSelection,
@@ -104,6 +111,27 @@ export const make = Effect.gen(function* () {
     );
     const now = DateTime.toEpochMillis(yield* DateTime.now);
     const selected = snapshots.find((provider) => provider.instanceId === selection.instanceId);
+    let sources = yield* usageLimitHubs.current;
+    const readableHubs = (provider: ServerProvider) =>
+      instanceHubs(provider, sources).filter((hub) => hub.error === undefined);
+    const localCheckedAt = Date.parse(selected?.usageLimits?.checkedAt ?? "");
+    // A pool usually runs out between hub polls, and the instance's own reading sees it first.
+    if (
+      selected !== undefined &&
+      exhaustedUsageWindow(selected, now, selection.model) !== undefined &&
+      readableHubs(selected).some((hub) => Date.parse(hub.checkedAt) < localCheckedAt)
+    ) {
+      yield* usageLimitHubs.refresh.pipe(Effect.timeout("3 seconds"), Effect.ignore);
+      sources = yield* usageLimitHubs.current;
+    }
+    // Behind a hub, the local login is one account of a pool; only a spent pool blocks the model.
+    const exhausted = (provider: ServerProvider | undefined, model: string) => {
+      if (provider === undefined) return false;
+      const hubs = readableHubs(provider);
+      return hubs.length > 0
+        ? UsageLimitSources.hubPoolResetAt(hubs, provider.driver, model, now) !== null
+        : exhaustedUsageWindow(provider, now, model) !== undefined;
+    };
     const selectedDisabled = selected?.enabled === false;
     // Only a failed probe counts: a pending one is also not installed yet.
     const unusable =
@@ -115,7 +143,7 @@ export const make = Effect.gen(function* () {
             ?.supportsTextGeneration === false ||
           (selected.status === "error" &&
             (!selected.installed || selected.auth.status === "unauthenticated"))));
-    if (unusable || exhaustedUsageWindow(selected, now, selection.model)) {
+    if (unusable || exhausted(selected, selection.model)) {
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.mapError(
           (cause) =>
@@ -144,7 +172,7 @@ export const make = Effect.gen(function* () {
               provider.models.find((candidate) => candidate.slug === model)
                 ?.supportsTextGeneration !== false &&
               (operation !== "generateReviewGuide" || INVESTIGATING_DRIVERS.has(driver)) &&
-              !exhaustedUsageWindow(provider, now, model)
+              !exhausted(provider, model)
             );
           },
           { defaultModelSelection: settings.defaultModelSelection },

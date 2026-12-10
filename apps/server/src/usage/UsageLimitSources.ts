@@ -435,3 +435,19 @@ export const layerResetFallback = Layer.effect(
     };
   }),
 );
+
+/** The last hub snapshots; a server without `layerHubs` has none. */
+export class UsageLimitHubs extends Context.Reference<{
+  readonly current: Effect.Effect<ReadonlyArray<UsageLimitSourceSnapshot>>;
+  readonly refresh: Effect.Effect<void>;
+}>("t3/usage/UsageLimitHubs", {
+  defaultValue: () => ({ current: Effect.succeed([]), refresh: Effect.void }),
+}) {}
+
+export const layerHubs = Layer.effect(
+  UsageLimitHubs,
+  Effect.gen(function* () {
+    const sources = yield* UsageLimitSources;
+    return { current: sources.current, refresh: sources.refresh };
+  }),
+);
