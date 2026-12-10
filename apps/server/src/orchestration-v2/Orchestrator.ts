@@ -453,6 +453,11 @@ export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
 type RunInterruptCommand = Extract<OrchestrationV2Command, { readonly type: "run.interrupt" }> & {
   readonly allowAlreadySettled?: true;
 };
+const interruptRequestedRunId = (events: ReadonlyArray<OrchestrationV2DomainEvent>) =>
+  events.find(
+    (event) => event.type === "turn-item.updated" && event.payload.type === "run_interrupt_request",
+  )?.runId;
+
 type DispatchCommand =
   | Exclude<OrchestrationV2ServerCommand, { readonly type: "run.interrupt" }>
   | RunInterruptCommand;
@@ -5071,9 +5076,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         request.kind !== "user_input" || request.responseCapability.type !== "message";
       // Settling says the user is done with the thread. A question or approval still open ends
       // with it, the way Stop ends it, instead of holding the thread open until it is answered.
-      // A settle guarded on the latest run is the agent's own and never interrupts a turn.
+      // A settle guarded on the latest run is the agent's own and never interrupts a turn, and
+      // a queued message refuses settlement, so the turn is not stopped for a settle that fails.
       if (
         command.expectedLatestRunId === undefined &&
+        !queuedMessageExists &&
         runningRunExists &&
         pendingRequests.some(blocksSettle)
       ) {
@@ -5111,11 +5118,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 : [],
             ),
           );
+          const stopping = projection.runs.some(
+            (run) => isActiveRun(run) && !endedRunIds.has(run.id),
+          );
           // A live turn ends when its provider confirms the interrupt. This commits the Stop, and
           // settleAfterStop settles the thread once the turn has ended.
-          if (projection.runs.some((run) => isActiveRun(run) && !endedRunIds.has(run.id))) return;
-          runningRunExists = false;
-          pendingRequests = pendingRequests.filter((request) => !closedRequestIds.has(request.id));
+          if (stopping && interruptRequestedRunId(written) !== undefined) return;
+          if (!stopping) {
+            runningRunExists = false;
+            pendingRequests = pendingRequests.filter(
+              (request) => !closedRequestIds.has(request.id),
+            );
+          }
         } else {
           yield* Effect.logWarning("thread.settle could not stop the turn waiting on the user", {
             threadId: command.threadId,
@@ -18541,23 +18555,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   const settlesAfterStop = yield* FiberSet.make();
   // A settle that stopped a live turn committed only the Stop; it settles once that turn ends.
+  // The stream replays from the commit, so a run that ended before it opened still counts.
   const settleAfterStop = Effect.fn("Orchestrator.settleAfterStop")(function* (
     command: Extract<DispatchCommand, { readonly type: "thread.settle" }>,
-    afterSequence: number,
+    result: OrchestratorV2DispatchResult,
   ) {
-    if (command.expectedLatestRunId !== undefined) return;
-    const { thread, runs } = yield* projectionStore
-      .getThreadRecords(command.threadId, ["runs"])
-      .pipe(mapDispatchError(command));
-    const stopping = runs.findLast(isActiveRun);
-    if (thread.settledOverride === "settled" || stopping === undefined) return;
+    const committed = result.storedEvents.map((stored) => stored.event);
+    const stoppingRunId = interruptRequestedRunId(committed);
+    if (stoppingRunId === undefined || committed.some((event) => event.type === "thread.settled")) {
+      return;
+    }
     yield* eventSink
-      .stream({ threadId: command.threadId, afterSequence, eventType: "run.updated" })
+      .stream({
+        threadId: command.threadId,
+        afterSequence: result.sequence,
+        eventType: "run.updated",
+      })
       .pipe(
         Stream.filter(
           (stored) =>
             stored.event.type === "run.updated" &&
-            stored.event.payload.id === stopping.id &&
+            stored.event.payload.id === stoppingRunId &&
             !isActiveRun(stored.event.payload),
         ),
         Stream.runHead,
@@ -18566,7 +18584,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             type: "thread.settle",
             commandId: CommandId.make(`${command.commandId}:after-stop`),
             threadId: command.threadId,
-            expectedLatestRunId: stopping.id,
+            expectedLatestRunId: stoppingRunId,
           }),
         ),
         Effect.catchCause((cause) =>
@@ -18664,7 +18682,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     if (command.type === "thread.settle") {
       const result = yield* dispatch;
-      if (result.replayed !== true) yield* settleAfterStop(command, result.sequence);
+      if (result.replayed !== true) yield* settleAfterStop(command, result);
       return result;
     }
     // Answering a message-mode question can also start a follow-up.
