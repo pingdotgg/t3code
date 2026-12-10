@@ -241,6 +241,34 @@ describe("acpPerTurnPromptUsage", () => {
     );
   });
 
+  it("adds both cache counters to input for an agent whose input leaves them out", () => {
+    // jcode src/cli/acp/tests.rs: totalTokens is input + output + cachedRead + cachedWrite.
+    assert.deepEqual(
+      acpPerTurnPromptUsage(
+        {
+          inputTokens: 30,
+          outputTokens: 5,
+          totalTokens: 57,
+          cachedReadTokens: 10,
+          cachedWriteTokens: 12,
+        },
+        false,
+        "completed",
+        false,
+        true,
+      ),
+      {
+        usageScope: "main_agent",
+        usageStatus: "complete",
+        hasSubagents: false,
+        inputTokens: 52,
+        outputTokens: 5,
+        cachedInputTokens: 10,
+        cacheCreationTokens: 12,
+      },
+    );
+  });
+
   it("clamps subsets that exceed their parents and drops unset counters", () => {
     assert.deepEqual(
       acpPerTurnPromptUsage(
