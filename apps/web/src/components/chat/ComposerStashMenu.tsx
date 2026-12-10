@@ -50,8 +50,12 @@ function stashEntrySnippet(entry: PromptStashEntry, resolve: MessageResolver = m
     .replace(/\s+/g, " ");
   if (trimmed.length > 0) {
     if (trimmed.length <= SNIPPET_MAX_CHARS) return trimmed;
-    const end =
-      snippetGraphemes.segment(trimmed).containing(SNIPPET_MAX_CHARS)?.index ?? SNIPPET_MAX_CHARS;
+    const graphemes = snippetGraphemes.segment(trimmed);
+    let end = graphemes.containing(SNIPPET_MAX_CHARS)?.index ?? SNIPPET_MAX_CHARS;
+    // Segmenter splits some dependent vowel signs (Myanmar ါ) off their letter; drop the letter too.
+    while (end > 0 && /^\p{M}/u.test(trimmed.slice(end, end + 2))) {
+      end = graphemes.containing(end - 1)?.index ?? 0;
+    }
     return `${trimmed.slice(0, end).trimEnd()}…`;
   }
   const imageCount =
