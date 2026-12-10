@@ -348,8 +348,9 @@ function themeInspectorCandidates(): ReadonlyArray<Element> {
   );
 }
 
-// One dark:, light: or data-[name=value]: variant; the data-* value is optional.
-const THEME_VARIANT_UTILITY = /^(dark|light|data-\[([\w-]+)(?:=([\w-]+))?\]):([^:]+)$/;
+// One dark:, light:, focus-visible: or data-[name=value]: variant; the data-* value is optional.
+const THEME_VARIANT_UTILITY =
+  /^(dark|light|focus-visible|data-\[([\w-]+)(?:=([\w-]+))?\]):([^:]+)$/;
 // Ring and outline colors paint nothing without a non-zero width utility beside them.
 const THEME_PAINT_WIDTH_UTILITY = /^(ring|outline)(?:-[1-9]\d*|-\[\d[^\]]*\])?$/;
 // Palette, keyword and arbitrary colors; widths, sides and clips (ring-2, border-l, bg-clip-*) are not.
@@ -373,6 +374,7 @@ function activeVariantUtilities(element: Element): ReadonlyArray<string> {
     if (variant === "dark" || variant === "light") {
       return (variant === "dark") === isDark ? [utility] : [];
     }
+    if (variant === "focus-visible") return element.matches(":focus-visible") ? [utility] : [];
     const attributeValue = element.getAttribute(`data-${attribute}`);
     if (attributeValue === null) return [];
     return value === undefined || attributeValue === value ? [utility] : [];
