@@ -53,11 +53,14 @@ function option(environmentId: EnvironmentId, reason: string | null = null): Thr
 function sample(
   cpuCount: number,
   cpuUtilization: number,
+  alwaysOn?: boolean,
 ): {
   resources: HostResourcesSnapshot;
   receivedAt: number;
+  alwaysOn?: boolean;
 } {
   return {
+    ...(alwaysOn === undefined ? {} : { alwaysOn }),
     resources: {
       sampledAt: NOW,
       cpuUtilization,
@@ -323,6 +326,21 @@ describe("provider eligibility", () => {
 });
 
 describe("saturated machines", () => {
+  it("prefers an always-on machine over a bigger one that sleeps, as Auto does", () => {
+    const target = pickMigrationTarget([option(BIG), option(SMALL)], {
+      sourceEnvironmentId: SOURCE,
+      weights: {},
+      isConnected: connected,
+      canRunThread: canRunAnywhere,
+      resources: new Map([
+        [BIG, sample(64, 0, false)],
+        [SMALL, sample(2, 0.5)],
+      ]),
+      now: NOW,
+    });
+    expect(target?.environmentId).toBe(SMALL);
+  });
+
   it("prefers a machine whose load is unknown over one a fresh sample shows saturated", () => {
     const target = pickMigrationTarget([option(BIG), option(SMALL)], {
       sourceEnvironmentId: SOURCE,

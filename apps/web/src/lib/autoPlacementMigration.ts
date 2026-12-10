@@ -7,7 +7,6 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   EnvironmentId,
-  type HostResourcesSnapshot,
   resolveProjectProviderInstanceEnabled,
   ScopedThreadRef,
   ThreadHandoffError,
@@ -24,13 +23,13 @@ import {
   subscribeClientSettingsHydration,
   updateClientSettings,
 } from "../hooks/useSettings";
+import { sampleHostForAuto } from "../hooks/useLoadBalancedEnvironment";
 import { readLocalStorageValue, writeLocalStorageValue } from "../hooks/useLocalStorage";
 import { m } from "../i18n/messages";
 import { appAtomRegistry, subscribeAtomChanges } from "../rpc/atomRegistry";
 import { readThreadShell, readThreadShells } from "../state/entities";
 import { readEnvironment, readEnvironmentProviders } from "../state/environments";
 import { environmentPresentations } from "../state/presentation";
-import { serverEnvironment } from "../state/server";
 import { threadHandoffEnvironment } from "../state/threadHandoff";
 import { environmentThreadShells } from "../state/threads";
 import { machineCanRunThread } from "./autoPlacementMigration.logic";
@@ -62,26 +61,11 @@ const failureMessage = (error: unknown) => (error instanceof Error ? error.messa
 const isThreadHandoffError = Schema.is(ThreadHandoffError);
 const startRefusal = (error: unknown) => (isThreadHandoffError(error) ? error.refusal : undefined);
 
-async function readHostResources(
-  environmentIds: ReadonlyArray<EnvironmentId>,
-): Promise<Map<EnvironmentId, { resources: HostResourcesSnapshot | null; receivedAt: number }>> {
+async function readHostResources(environmentIds: ReadonlyArray<EnvironmentId>) {
   const samples = await Promise.all(
-    environmentIds.map(async (environmentId) => {
-      const result = await executeAtomQuery(
-        appAtomRegistry,
-        serverEnvironment.hostResources({ environmentId, input: {} }),
-        { refresh: true, reportFailure: false, signal: AbortSignal.timeout(5_000) },
-      );
-      return [
-        environmentId,
-        {
-          resources: result._tag === "Success" ? result.value : null,
-          receivedAt: Date.now(),
-        },
-      ] as const;
-    }),
+    environmentIds.map((environmentId) => sampleHostForAuto(appAtomRegistry, environmentId)),
   );
-  return new Map(samples);
+  return new Map(samples.map((sample) => [sample.environmentId, sample] as const));
 }
 
 /** Saves one machine's weight; a failed save puts the switch back, so it moves nothing later. */

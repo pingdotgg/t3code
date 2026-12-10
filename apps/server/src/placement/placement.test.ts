@@ -870,7 +870,7 @@ describe("delegate auto-restart", () => {
     () =>
       Effect.gen(function* () {
         let now = failedAt + 30_000;
-        const { worker, dispatched, parentNotices, book } = yield* harness({
+        const { worker, dispatched, parentNotices } = yield* harness({
           thread: delegate({ lastErrorClass: "usage_limit", lastError: null }),
           settings: codingSettings(),
           nowMs: () => now,
@@ -890,7 +890,6 @@ describe("delegate auto-restart", () => {
         expect(String(dispatched[0]?.text)).toContain("finish the delegated task");
         expect(parentNotices).toHaveLength(1);
         expect(parentNotices[0]).toMatchObject({ threadId: parentId });
-        expect(book.moves[0]).toMatchObject({ threadId: "thr-del", from: david, to: one });
         now += 60_000;
         yield* worker.sweep();
         expect(dispatched).toHaveLength(1);

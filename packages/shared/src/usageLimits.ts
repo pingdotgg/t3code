@@ -1157,18 +1157,24 @@ export function antigravityWindowLimitsModel(
 }
 
 /** The hub accounts that serve a model: those that list it, else every account of the driver. */
+/** The model id a hub lists for `model`. */
+export function hubModelSlug(sources: UsageLimitSourceSnapshots, model: string): string {
+  // Claude Code's 1M-context suffix is not part of the model id a hub routes.
+  const full = model.replace(/\[1m\]$/i, "");
+  // The hub routes a thinking suffix such as "gpt-5.2(high)" by its base model when one lists it.
+  const base = full.replace(/\([^)]*\)$/, "");
+  const lists = sources.some((source) =>
+    source.accounts.some((account) => account.models?.includes(base)),
+  );
+  return lists ? base : full;
+}
+
 export function hubRoutes(
   sources: UsageLimitSourceSnapshots,
   driver: ServerProvider["driver"],
   model: string | null,
 ): (account: UsageLimitSourceAccount) => boolean {
-  // Claude Code's 1M-context suffix is not part of the model id a hub routes.
-  const full = model?.replace(/\[1m\]$/i, "");
-  // The hub routes a thinking suffix such as "gpt-5.2(high)" by its base model when one lists it.
-  const base = full?.replace(/\([^)]*\)$/, "");
-  const lists = (id: string | undefined) =>
-    sources.some((source) => source.accounts.some((account) => account.models?.includes(id ?? "")));
-  const slug = lists(base) ? base : full;
+  const slug = model === null ? undefined : hubModelSlug(sources, model);
   const listed = (account: UsageLimitSourceAccount) =>
     slug !== undefined && account.models?.includes(slug) === true;
   const serving = new Set(

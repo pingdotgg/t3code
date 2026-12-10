@@ -151,69 +151,6 @@ export const PlacementProfilesUpdate = PlacementProfiles.check(
   }),
 );
 
-export const PlacementEntryState = Schema.Literals([
-  "ok",
-  "promoted",
-  "full",
-  "over_threshold",
-  "exhausted",
-  "disabled",
-  "unavailable",
-]);
-export type PlacementEntryState = typeof PlacementEntryState.Type;
-
-export const PlacementWindowReading = Schema.Struct({
-  usedPercent: Schema.Number,
-  resetsAt: Schema.optional(Schema.String),
-});
-
-/** One entry of a profile as the scheduler sees it now. */
-export const PlacementEntryDecision = Schema.Struct({
-  selection: ModelSelection,
-  state: PlacementEntryState,
-  reason: Schema.String,
-  session: Schema.optional(PlacementWindowReading),
-  weekly: Schema.optional(PlacementWindowReading),
-  /** Session windows to spare before the weekly reset; absent without `sessionShareOfWeekly`. */
-  weeklySlackSessions: Schema.optional(Schema.Number),
-  runningThreads: Schema.Number,
-  /** A live run may stay on an entry that has too little headroom for a new run. */
-  acceptsNewWork: Schema.optional(Schema.Boolean),
-  /** Local ranking may compact in place before an intentional limit. */
-  compactBeforeLimit: Schema.optional(Schema.String),
-  /** Session percent this account is expected to reach by its reset with one more thread. */
-  predictedSessionPercent: Schema.optional(Schema.Number),
-});
-export type PlacementEntryDecision = typeof PlacementEntryDecision.Type;
-
-export const PlacementProfileDecision = Schema.Struct({
-  id: PlacementProfileId,
-  label: Schema.String,
-  /** What a new thread in this profile starts on; null when no entry can run. */
-  next: Schema.NullOr(ModelSelection),
-  /** Entries in the order the scheduler tries them. */
-  ranked: Schema.Array(PlacementEntryDecision),
-});
-export type PlacementProfileDecision = typeof PlacementProfileDecision.Type;
-
-export const PlacementMove = Schema.Struct({
-  threadId: Schema.String,
-  from: ModelSelection,
-  to: ModelSelection,
-  reason: Schema.String,
-  at: Schema.String,
-  state: Schema.Literals(["interrupting", "continued", "failed"]),
-});
-export type PlacementMove = typeof PlacementMove.Type;
-
-export const PlacementSnapshot = Schema.Struct({
-  checkedAt: Schema.String,
-  profiles: Schema.Array(PlacementProfileDecision),
-  /** The latest moves, newest first. */
-  moves: Schema.Array(PlacementMove),
-});
-export type PlacementSnapshot = typeof PlacementSnapshot.Type;
-
 /**
  * An account that cannot take work until `until`: a provider refused a run on it, or its usage
  * readings show it spent. Linked environments share these so none of them starts work there.
