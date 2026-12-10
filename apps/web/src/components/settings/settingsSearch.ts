@@ -373,7 +373,7 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "theme",
     title: msg("Themes"),
     to: "/settings/appearance",
-    searchTerms: [msg("appearance colors palette custom import")],
+    searchTerms: [msg("appearance colors palette custom import venator")],
     targetId: "appearance",
   },
   {
@@ -389,6 +389,26 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Glass opacity"),
     to: "/settings/appearance",
     searchTerms: [msg("transparent transparency solid menus dialogs composer")],
+  },
+  {
+    id: "chat-background-image",
+    title: msg("Background image"),
+    to: "/settings/appearance",
+    searchTerms: [msg("background wallpaper image photo picture custom chat")],
+  },
+  {
+    // Prefixed because the slider control already owns the `chat-background-opacity` id.
+    id: "setting-chat-background-opacity",
+    title: msg("Background opacity"),
+    to: "/settings/appearance",
+    searchTerms: [msg("background wallpaper image transparency opacity chat")],
+  },
+  {
+    // Prefixed because the slider control already owns the `chat-background-overlay` id.
+    id: "setting-chat-background-overlay",
+    title: msg("Background overlay"),
+    to: "/settings/appearance",
+    searchTerms: [msg("background wallpaper image overlay tint darken readability chat")],
   },
   {
     id: "diff-color-scheme",
