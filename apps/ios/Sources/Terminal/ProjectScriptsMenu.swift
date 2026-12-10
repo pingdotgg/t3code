@@ -35,6 +35,20 @@ struct TerminalScriptRun {
         return isRepo && ref.string?.utf8.elementsEqual(branch.utf8) == true
     }
 
+    func checkoutWarning(_ status: JSON?) -> String {
+        let required = branch.map { String(localized: "Requires branch \(visibleApprovalText($0))") }
+            ?? String(localized: "No saved branch")
+        let current: String
+        if let name = status?["refName"].string {
+            current = String(localized: "Current branch \(visibleApprovalText(name))")
+        } else if let isRepo = status?["isRepo"].bool, status?.object?["refName"] == .null {
+            current = isRepo ? String(localized: "Detached HEAD") : String(localized: "No repository")
+        } else {
+            current = String(localized: "Couldn’t load changes")
+        }
+        return [visibleApprovalText(script.label), required, current].joined(separator: "\n")
+    }
+
     fileprivate func start(from sender: UIViewController, reviewLines: Bool = true) {
         guard let chat = source, sender.viewIfLoaded?.window != nil,
               sender === chat ? chat.isChatVisible : chat.threadTools?.topViewController === sender else { return }

@@ -24,6 +24,17 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
         stack(.output).first as? TimelineToolController
     }
 
+    var allowsLocalPreview: Bool {
+        guard let chat = activeSource, let workspace = chat.workspace else { return false }
+        return workspace.catalogReady && workspace.catalog?.previewTunnelEnabled == true &&
+            chat.environment.permissions.contains("terminal:operate") &&
+            context == Context(target: .init(chat), directory: chat.cwd)
+    }
+
+    var localPreview: LocalPreviewViewController? {
+        stack(.browser).last as? LocalPreviewViewController
+    }
+
     var isReviewingCommand: Bool {
         (stack(.terminal).first as? TerminalViewController)?.isReviewingCommand == true
     }
@@ -113,7 +124,7 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
         }
         selected = action
         source?.viewIfLoaded?.setNeedsLayout()
-        if let root = next.first { configureNavigation(root) }
+        if let root = next.first { configureNavigation(root, root: true) }
         setViewControllers(next, animated: false)
         updateButtons()
     }
@@ -330,7 +341,7 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
         }
     }
 
-    private func configureNavigation(_ page: UIViewController) {
+    private func configureNavigation(_ page: UIViewController, root: Bool) {
         let item = page.navigationItem
         // A floating search field can intercept taps on the tool switcher.
         item.preferredSearchBarPlacement = .stacked
@@ -341,8 +352,8 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
         }
         #endif
         item.backButtonDisplayMode = .minimal
-        // Back returns to Browser. A second button hides the preview's machine and port on Duo.
-        if page is LocalPreviewViewController { return }
+        // A pushed preview or picker already has Back. A link opened directly from chat needs Close.
+        if !root, page is LocalPreviewViewController || page is GitRepositoryPicker { return }
         guard item.leftBarButtonItem?.accessibilityIdentifier != "tools.close" else { return }
         let action = UIAction(title: String(localized: "Close"), image: UIImage(systemName: "xmark")) {
             [weak page] _ in (page?.navigationController as? ThreadTools)?.close()
@@ -355,10 +366,11 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
     }
 
     func navigationController(_ navigationController: UINavigationController, willShow viewController: UIViewController, animated: Bool) {
-        configureNavigation(viewController)
+        configureNavigation(viewController, root: viewControllers.first === viewController)
     }
 
     func navigationController(_ navigationController: UINavigationController, didShow viewController: UIViewController, animated: Bool) {
+        if activeSource != nil { workspace?.rememberTool() }
         NotificationCenter.default.post(name: FileRecoveryButton.editorChanged, object: self)
     }
 

@@ -103,6 +103,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneDidEnterBackground(_ scene: UIScene) {
+        workspace?.visibleWorkspace.rememberTool()
         sessions.sceneActive = false
         workspace?.setForeground(false)
         let open = sessions.machines

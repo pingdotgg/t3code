@@ -54,6 +54,25 @@ struct TerminalScript {
     }
 }
 
+// A terminal ID can be reused. The host rotates the generation on restart or clear.
+struct TerminalRestoration: Codable, Equatable {
+    let id: String
+    let generation: String
+
+    init?(_ snapshot: JSON) {
+        guard snapshot["status"] == "running", let id = snapshot["terminalId"].string, !id.isEmpty,
+              let generation = snapshot["sessionGeneration"].string, !generation.isEmpty else { return nil }
+        self.id = id
+        self.generation = generation
+    }
+
+    func matches(_ tab: TerminalTab, cwd: String, worktreePath: String?) -> Bool {
+        guard tab.running, tab.id == id, tab.cwd.utf8.elementsEqual(cwd.utf8) else { return false }
+        if let worktreePath { return tab.worktreePath?.utf8.elementsEqual(worktreePath.utf8) == true }
+        return tab.worktreePath == nil
+    }
+}
+
 struct TerminalTab: Equatable {
     let id: String
     let label: String

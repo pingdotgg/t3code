@@ -440,12 +440,15 @@ final class ComposerTests: XCTestCase {
         let run: JSON = ["id": "queued"]
         var item: JSON = ["id": "m", "runId": "queued", "updatedAt": "2026-12-01T14:00:00.000Z",
                           "text": "Review", "attachments": [["id": "old", "name": "old.txt"]]]
-        let edit = try XCTUnwrap(QueuedEdit(run: run, item: item, selection: nil))
+        let initial = ChatSelection(instanceId: "work", model: "review", runtimeMode: "full-access")
+        let edit = try XCTUnwrap(QueuedEdit(run: run, item: item, selection: initial))
+        var choice = initial
+        choice.options["effort"] = "high"
         let local = try ComposerAttachment.paste("Local change", name: "new.txt")
         ComposerDrafts.save(ComposerDraft(text: "Unsent"), for: key)
         let ref = ComposerReference(range: NSRange(location: 7, length: 6),
                                     record: ComposerReference.machine("host", name: "Build"))
-        let localEdit = ComposerDraft(text: "Review @Build", references: [ref], attachments: [local], edit: edit)
+        let localEdit = ComposerDraft(text: "Review @Build", references: [ref], attachments: [local], choice: choice, edit: edit)
         ComposerDrafts.save(localEdit, for: key + "/edit")
         ComposerDrafts.persist()
 
@@ -465,14 +468,18 @@ final class ComposerTests: XCTestCase {
         XCTAssertEqual(recovered.message.text, "Unsent")
         XCTAssertTrue(recovered.message.attachments.isEmpty)
         XCTAssertEqual(SavedDraft.read(key, environmentID: environment)?.messages, [recovered.message, saved.message])
-        let replacement = try saved.replacing(XCTUnwrap(QueuedEdit(run: run, item: item, selection: nil)))
+        let current = ChatSelection(instanceId: "work", model: "review")
+        let replacement = try saved.replacing(XCTUnwrap(QueuedEdit(run: run, item: item, selection: current)))
+        XCTAssertEqual(replacement.choice?.runtimeMode, current.runtimeMode)
         let revised = try XCTUnwrap(replacement.edit)
         let upload: JSON = ["id": "local", "name": "new.txt"]
-        let command = try revised.command(threadID: "example", text: replacement.message.wire.text, choice: nil,
+        let command = try revised.command(threadID: "example", text: replacement.message.wire.text, choice: replacement.choice,
                                           uploads: [upload], references: replacement.message.context)
         XCTAssertEqual(command["expectedMessage"]["updatedAt"], item["updatedAt"])
         XCTAssertEqual(command["attachments"], [item["attachments"][0], upload])
-        XCTAssertTrue(recovered.takeSavedMessage(saved, discard: false))
+        XCTAssertEqual(command["modelSelection"], choice.modelSelection)
+        XCTAssertTrue(recovered.takeSavedMessage(saved, discard: false, current: current))
+        XCTAssertEqual(recovered.choice, replacement.choice)
         XCTAssertEqual(recovered.message, localEdit.message)
         recovered.acknowledge(saved.message)
         XCTAssertEqual(recovered.savedMessages?.first?.message.text, "Unsent")

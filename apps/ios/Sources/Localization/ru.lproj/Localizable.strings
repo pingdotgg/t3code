@@ -114,7 +114,6 @@
 "Actions (%lld)" = "Действия (%lld)";
 "Activity" = "Активность";
 "Activity included in the report" = "Действия в отчёте";
-"Add a worktree on this thread’s branch" = "Добавить рабочее дерево для ветки этого треда";
 "Add repository" = "Добавить репозиторий";
 "Add route" = "Добавить маршрут";
 "Add" = "Добавить";
@@ -788,6 +787,7 @@
 "Keep server awake while agents work" = "Не давать уснуть, пока работают агенты";
 "Keep the current draft?" = "Сохранить текущий черновик?";
 "Keep the original" = "Сохранить оригинал без изменений";
+"Keep the same server and port." = "Используйте тот же сервер и порт.";
 "Keep threads with open pull requests" = "Сохранять треды с открытыми пул-реквестами";
 "Kept out of chat. This agent’s commands can read the private files for 24 hours." = "Данные не попадают в чат. Команды этого агента могут читать закрытые файлы в течение 24 часов.";
 "Labels" = "Метки";
@@ -1378,7 +1378,7 @@
 "Schedule" = "Расписание";
 "Scheduled task" = "Запланированная задача";
 "Scheduled tasks" = "Запланированные задачи";
-"Script not sent. Check the branch in Changes." = "Скрипт не отправлен. Проверьте ветку в разделе «Изменения».";
+"Script not sent" = "Скрипт не отправлен";
 "Script not sent. Check the terminal and choose the script again." = "Скрипт не отправлен. Проверьте терминал и выберите скрипт снова.";
 "Search" = "Поиск";
 "Search issues" = "Поиск issue";
@@ -1617,6 +1617,7 @@
 "The guest loses access and the link stops working." = "Гость потеряет доступ, а ссылка перестанет работать.";
 "The guest loses access. Waiting messages and their attachments will be removed." = "Гость потеряет доступ. Ожидающие сообщения и вложения будут удалены.";
 "The host no longer has progress for this clone. Check the project folder." = "На хосте больше нет данных о ходе клонирования. Проверьте папку проекта.";
+"The local server refused the connection. Start it on this machine and reload." = "Локальный сервер отклонил подключение. Запустите его на этой машине и перезагрузите страницу.";
 "The model or its settings changed. Check the model before sending." = "Модель или её настройки изменились. Проверьте модель перед отправкой.";
 "The original and your draft stay unchanged." = "Оригинал и ваш черновик останутся без изменений.";
 "The original destination is unavailable. Copy the message or open an attachment to save it." = "Исходное место назначения недоступно. Скопируйте сообщение или откройте вложение, чтобы сохранить его.";
@@ -1624,6 +1625,7 @@
 "The page closed its file picker. Choose the files again." = "Страница закрыла окно выбора файлов. Выберите файлы снова.";
 "The preview closed." = "Предпросмотр закрыт.";
 "The previous message was sent. Check the new workspace before sending again." = "Предыдущее сообщение отправлено. Перед следующей отправкой проверьте новую рабочую область.";
+"The previous terminal is no longer available." = "Предыдущий сеанс терминала больше недоступен.";
 "The prompt contains only hidden characters." = "Запрос содержит только скрытые символы.";
 "The provider did not report a reset time. Retry when your limit resets." = "Достигнут лимит использования. Провайдер не сообщил время сброса. Повторите вручную, когда лимит станет доступен.";
 "The provider has no child work to show." = "У провайдера нет подзадач для показа.";
@@ -1709,6 +1711,7 @@
 "This link has no prompt." = "В этой ссылке нет промпта.";
 "This link will stop working." = "Эта ссылка перестанет работать.";
 "This machine cannot accept one of the files. Deselect it or choose another machine." = "Этот компьютер не может принять один из файлов. Снимите с него отметку или выберите другой компьютер.";
+"This machine has turned off local previews." = "На этой машине отключён локальный предпросмотр.";
 "This machine is already saved. In Settings, hold its name and choose Add route." = "Эта машина уже сохранена. В настройках нажмите и удерживайте её название, затем выберите «Добавить маршрут».";
 "This message is no longer available." = "Это сообщение больше недоступно.";
 "This page tried to leave the selected server." = "Страница попыталась перейти за пределы выбранного сервера.";
@@ -1828,6 +1831,7 @@
 "Update Draft" = "Обновить черновик";
 "Update queued message" = "Обновить сообщение в очереди";
 "Update saved view" = "Обновить сохранённое представление";
+"Update T3 Code on this machine to preview local servers." = "Обновите T3 Code на этой машине, чтобы просматривать страницы локальных серверов.";
 "Update the host to add a worktree." = "Обновите сервер, чтобы добавить рабочее дерево.";
 "Update the host to change queued messages." = "Обновите сервер, чтобы менять сообщения в очереди.";
 "Update the host to resume this thread safely." = "Обновите сервер, чтобы безопасно возобновить этот тред.";

@@ -114,7 +114,6 @@
 "Actions (%lld)" = "操作（%lld）";
 "Activity" = "活动";
 "Activity included in the report" = "报告中包含的活动";
-"Add a worktree on this thread’s branch" = "在此会话的分支上添加工作树";
 "Add repository" = "添加仓库";
 "Add route" = "添加线路";
 "Add" = "添加";
@@ -788,6 +787,7 @@
 "Keep server awake while agents work" = "智能体工作时保持唤醒";
 "Keep the current draft?" = "保留当前草稿？";
 "Keep the original" = "保留原文件";
+"Keep the same server and port." = "请使用相同的服务器和端口。";
 "Keep threads with open pull requests" = "保留有未关闭拉取请求的会话";
 "Kept out of chat. This agent’s commands can read the private files for 24 hours." = "这些信息不会出现在聊天中。此智能体执行的命令可在 24 小时内读取这些私有文件。";
 "Labels" = "标签";
@@ -1378,7 +1378,7 @@
 "Schedule" = "定时规则";
 "Scheduled task" = "定时任务";
 "Scheduled tasks" = "定时任务";
-"Script not sent. Check the branch in Changes." = "未发送脚本。请在“改动”中检查分支。";
+"Script not sent" = "未发送脚本";
 "Script not sent. Check the terminal and choose the script again." = "未发送脚本。请检查终端并重新选择脚本。";
 "Search" = "搜索";
 "Search issues" = "搜索 issue";
@@ -1617,6 +1617,7 @@
 "The guest loses access and the link stops working." = "访客将失去访问权限，链接将失效。";
 "The guest loses access. Waiting messages and their attachments will be removed." = "访客将失去访问权限。待处理的消息及其附件将被移除。";
 "The host no longer has progress for this clone. Check the project folder." = "主机已没有此次克隆的进度信息。请检查项目文件夹。";
+"The local server refused the connection. Start it on this machine and reload." = "本地服务器拒绝了连接。请在这台机器上启动服务器，然后重新加载页面。";
 "The model or its settings changed. Check the model before sending." = "模型或其设置已更改。请在发送前检查模型。";
 "The original and your draft stay unchanged." = "原文件和你的草稿将保持不变。";
 "The original destination is unavailable. Copy the message or open an attachment to save it." = "原发送目标不可用。你可以复制消息，或打开附件进行保存。";
@@ -1624,6 +1625,7 @@
 "The page closed its file picker. Choose the files again." = "页面已关闭文件选择器。请重新选择文件。";
 "The preview closed." = "预览已关闭。";
 "The previous message was sent. Check the new workspace before sending again." = "上一条消息已发送。再次发送前，请检查新工作区。";
+"The previous terminal is no longer available." = "之前的终端会话已不可用。";
 "The prompt contains only hidden characters." = "提示词只包含隐藏字符。";
 "The provider did not report a reset time. Retry when your limit resets." = "已达到用量限制。提供方未报告重置时间。请在额度可用时手动重试。";
 "The provider has no child work to show." = "提供商没有可显示的子任务。";
@@ -1709,6 +1711,7 @@
 "This link has no prompt." = "此链接不包含提示词。";
 "This link will stop working." = "此链接将失效。";
 "This machine cannot accept one of the files. Deselect it or choose another machine." = "这台机器无法接收其中一个文件。请取消选择该文件或选择其他机器。";
+"This machine has turned off local previews." = "这台机器已关闭本地预览。";
 "This machine is already saved. In Settings, hold its name and choose Add route." = "此机器已保存。在设置中长按机器名称，然后选择“添加线路”。";
 "This message is no longer available." = "这条消息已不可用。";
 "This page tried to leave the selected server." = "此页面尝试跳转到所选服务器之外的地址。";
@@ -1828,6 +1831,7 @@
 "Update Draft" = "更新草稿";
 "Update queued message" = "更新排队消息";
 "Update saved view" = "更新已保存视图";
+"Update T3 Code on this machine to preview local servers." = "请在这台机器上更新 T3 Code，以预览本地服务器。";
 "Update the host to add a worktree." = "请更新主机以添加工作树。";
 "Update the host to change queued messages." = "请更新主机以更改队列中的消息。";
 "Update the host to resume this thread safely." = "请更新主机，以安全恢复此会话。";

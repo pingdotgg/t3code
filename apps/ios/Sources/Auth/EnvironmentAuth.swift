@@ -311,6 +311,7 @@ actor EnvironmentAuth {
         await ReadAloudPreferences.removeHost(for: id)
         await HomeShortcuts.update(removing: id)
         UserDefaults.standard.removeObject(forKey: "openThread/" + id)
+        UserDefaults.standard.removeObject(forKey: "openTool/" + id)
         try await FileEdits.shared.remove(environment: id)
         try await purge
     }

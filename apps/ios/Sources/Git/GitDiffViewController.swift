@@ -12,7 +12,22 @@ final class GitDiffViewController: UITableViewController {
     private(set) var task: Task<Void, Never>?
     private var highlights: Task<Void, Never>?
     private var files: [GitPatch] = []
+    private var revision = 0
     private lazy var fonts = lineFonts()
+    private var selectionPrompt: String?
+    private var selectingLines: Bool { selectionPrompt != nil }
+    private var rangeStart: IndexPath?
+    private lazy var options: UIBarButtonItem = {
+        let menu = UIMenu(children: [
+            UIDeferredMenuElement.uncached { [weak self] finish in finish(self?.menuActions() ?? []) }
+        ])
+        let item = UIBarButtonItem(image: UIImage(systemName: "list.bullet"), menu: menu)
+        item.accessibilityLabel = String(localized: "Diff options")
+        return item
+    }()
+    private lazy var cancelRange = UIBarButtonItem(title: String(localized: "Cancel"), primaryAction: UIAction {
+        [weak self] _ in self?.endSelection()
+    })
 
     convenience init(title: String, load: @escaping @Sendable () async throws -> [GitPatch]) {
         self.init(title: title, fetch: { _ in try await load() })
@@ -96,6 +111,8 @@ final class GitDiffViewController: UITableViewController {
     }
 
     @objc func fetch() {
+        revision &+= 1
+        endSelection()
         if files.isEmpty { contentUnavailableConfiguration = UIContentUnavailableConfiguration.loading() }
         tableView.isUserInteractionEnabled = false
         navigationItem.rightBarButtonItem?.isEnabled = false
@@ -129,13 +146,8 @@ final class GitDiffViewController: UITableViewController {
                 } else {
                     contentUnavailableConfiguration = nil
                 }
-                navigationItem.rightBarButtonItem = UIBarButtonItem(
-                    image: UIImage(systemName: "list.bullet"),
-                    menu: UIMenu(children: [
-                        UIDeferredMenuElement.uncached { [weak self] finish in finish(self?.menuActions() ?? []) }
-                    ])
-                )
-                navigationItem.rightBarButtonItem?.accessibilityLabel = String(localized: "Diff options")
+                options.isEnabled = true
+                navigationItem.rightBarButtonItem = options
             } catch {
                 guard let self, !Task.isCancelled else { return }
                 task = nil
@@ -157,6 +169,9 @@ final class GitDiffViewController: UITableViewController {
 
     private func menuActions() -> [UIMenuElement] {
         var actions: [UIMenuElement] = []
+        if onQuote != nil, onComment == nil, files.contains(where: { $0.lines.contains { $0.number != nil } }) {
+            actions.append(selectLines())
+        }
         if canIgnoreWhitespace {
             actions.append(
                 UIAction(title: String(localized: "Ignore whitespace"), state: ignoreWhitespace ? .on : .off) {
@@ -197,12 +212,16 @@ final class GitDiffViewController: UITableViewController {
 
     override func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
         let header = tableView.dequeueReusableHeaderFooterView(withIdentifier: "file") as! GitFileHeader
+        configure(header, section: section)
+        return header
+    }
+
+    private func configure(_ header: GitFileHeader, section: Int) {
         let file = files[section]
-        header.display(file, canOpen: canOpen(file)) { [weak self] in
+        header.display(file, canOpen: !selectingLines && canOpen(file), instruction: selectionPrompt) { [weak self] in
             guard let self, files.indices.contains(section) else { return }
             open(files[section], line: visibleLine(in: section))
         }
-        return header
     }
 
     private func canOpen(_ file: GitPatch) -> Bool {
@@ -239,11 +258,17 @@ final class GitDiffViewController: UITableViewController {
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: "line", for: indexPath) as! GitLineCell
         cell.display(files[indexPath.section].lines[indexPath.row], fonts: fonts)
-        let canComment = canComment(at: indexPath)
-        cell.selectionStyle = canComment ? .default : .none
-        cell.accessibilityTraits = canComment ? .button : .staticText
-        cell.accessibilityHint = canComment ? String(localized: "Add review comment") : nil
+        configureSelection(cell, at: indexPath)
         return cell
+    }
+
+    private func configureSelection(_ cell: UITableViewCell, at indexPath: IndexPath) {
+        let canComment = canComment(at: indexPath)
+        let anchor = rangeStart == indexPath
+        cell.selectionStyle = canComment ? .default : .none
+        cell.contentView.backgroundColor = anchor ? view.tintColor.withAlphaComponent(0.28) : nil
+        cell.accessibilityTraits = anchor ? [.selected, .button] : canComment ? .button : .staticText
+        cell.accessibilityHint = canComment ? selectionPrompt ?? String(localized: "Add review comment") : nil
     }
 
     // Keep syntax work off the scrolling path. The plain and highlighted lines use the same font.
@@ -288,7 +313,67 @@ final class GitDiffViewController: UITableViewController {
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        if canComment(at: indexPath) { comment(files[indexPath.section], row: indexPath.row) }
+        guard canComment(at: indexPath) else { return }
+        let file = files[indexPath.section]
+        if !selectingLines { comment(file, row: indexPath.row); return }
+        guard let rangeStart else { beginSelection(at: indexPath); return }
+        guard rangeStart.section == indexPath.section else {
+            prompt(String(localized: "Choose a line in the same block of changes."))
+            return
+        }
+        if rangeStart == indexPath {
+            endSelection()
+            comment(file, row: indexPath.row)
+            return
+        }
+        guard let excerpt = file.excerpt(from: rangeStart.row, through: indexPath.row) else {
+            prompt(String(localized: "Select fewer lines to fit the context limit."))
+            return
+        }
+        endSelection()
+        let longest = excerpt.diff.matches(of: #/`+/#).map { $0.output.count }.max() ?? 0
+        let fence = String(repeating: "`", count: max(3, longest + 1))
+        addToMessage(title: excerpt.location, preview: excerpt.diff,
+                     quote: "\(excerpt.location)\n\(fence)diff\n\(excerpt.diff)\n\(fence)\n\n")
+    }
+
+    private func selectLines(start: IndexPath? = nil) -> UIAction {
+        UIAction(title: String(localized: "Select lines"), image: UIImage(systemName: "text.line.first.and.arrowtriangle.forward")) {
+            [weak self, revision] _ in
+            guard let self, self.revision == revision else { return }
+            beginSelection(at: start)
+        }
+    }
+
+    private func beginSelection(at index: IndexPath?) {
+        guard task == nil, onComment == nil, onQuote != nil else { return }
+        rangeStart = index
+        navigationItem.rightBarButtonItem = cancelRange
+        if let index, let number = files[index.section].lines[index.row].number {
+            prompt(String(localized: "First line \(number). Tap the last line."))
+        } else { prompt(String(localized: "Tap the first line.")) }
+    }
+
+    private func endSelection() {
+        guard selectingLines else { return }
+        rangeStart = nil
+        navigationItem.rightBarButtonItem = options
+        prompt(nil)
+    }
+
+    private func prompt(_ message: String?) {
+        selectionPrompt = message
+        let rows = tableView.indexPathsForVisibleRows ?? []
+        for section in Set(rows.map(\.section)) {
+            if let header = tableView.headerView(forSection: section) as? GitFileHeader {
+                configure(header, section: section)
+            }
+        }
+        for row in rows {
+            if let cell = tableView.cellForRow(at: row) { configureSelection(cell, at: row) }
+        }
+        tableView.performBatchUpdates(nil)
+        if let message { UIAccessibility.post(notification: .announcement, argument: message) }
     }
 
     private func comment(_ file: GitPatch, row: Int) {
@@ -296,16 +381,21 @@ final class GitDiffViewController: UITableViewController {
             onComment(file, row)
             return
         }
-        guard let onQuote else { return }
         let line = file.lines[row]
-        let alert = UIAlertController(
-            title: file.location(for: line), message: String(line.text.prefix(220)), preferredStyle: .alert)
+        addToMessage(title: file.location(for: line), preview: String(line.text), quote: file.quote(line))
+    }
+
+    private func addToMessage(title: String, preview: String, quote: String) {
+        guard let onQuote else { return }
+        let message = preview.prefix(441).count > 440
+            ? String(preview.prefix(215)) + "\n…\n" + preview.suffix(215) : preview
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
         alert.addTextField { $0.placeholder = String(localized: "Comment") }
         alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
         alert.addAction(
             UIAlertAction(title: String(localized: "Add to message"), style: .default) { [weak alert] _ in
                 let note = alert?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                onQuote(file.quote(line) + (note.isEmpty ? "" : note + "\n\n"))
+                onQuote(quote + (note.isEmpty ? "" : note + "\n\n"))
             })
         present(alert, animated: true)
     }
@@ -317,6 +407,8 @@ final class GitDiffViewController: UITableViewController {
         let file = files[indexPath.section]
         let line = file.lines[indexPath.row]
         let allowComment = canComment(at: indexPath)
+        if selectingLines { return nil }
+        let select = allowComment && onComment == nil ? selectLines(start: indexPath) : nil
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             var actions = [
                 UIAction(title: String(localized: "Copy line"), image: UIImage(systemName: "doc.on.doc")) { _ in
@@ -330,6 +422,7 @@ final class GitDiffViewController: UITableViewController {
                         self?.comment(file, row: indexPath.row)
                     }, at: 0)
             }
+            if let select { actions.insert(select, at: 1) }
             if self?.canOpen(file) == true, line.kind != .deletion {
                 actions.append(
                     UIAction(title: String(localized: "Open file"), image: UIImage(systemName: "doc")) { [weak self] _ in
@@ -374,21 +467,23 @@ private final class GitFileHeader: UITableViewHeaderFooterView {
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
-    func display(_ file: GitPatch, canOpen: Bool, open: @escaping () -> Void) {
+    func display(_ file: GitPatch, canOpen: Bool, instruction: String?, open: @escaping () -> Void) {
         self.open = canOpen ? open : nil
         let previous = file.previousPath.map { $0 + " → " } ?? ""
         var config = UIButton.Configuration.plain()
         config.buttonSize = .small
-        config.title = "\(previous)\(file.path)   +\(file.additions)  −\(file.deletions)"
-        config.titleLineBreakMode = .byTruncatingMiddle
+        config.title = instruction ?? "\(previous)\(file.path)   +\(file.additions)  −\(file.deletions)"
+        config.subtitle = instruction == nil ? nil : file.path
+        config.subtitleLineBreakMode = .byTruncatingMiddle
+        config.titleLineBreakMode = instruction == nil ? .byTruncatingMiddle : .byWordWrapping
         config.image = canOpen ? UIImage(systemName: "arrow.up.forward.square") : nil
         config.imagePadding = 6
-        config.baseForegroundColor = canOpen ? .tintColor : .secondaryLabel
+        config.baseForegroundColor = canOpen ? .tintColor : instruction == nil ? .secondaryLabel : .label
         button.configuration = config
         button.isUserInteractionEnabled = canOpen
         button.accessibilityIdentifier = canOpen ? "diff.openFile" : nil
         button.accessibilityLabel = canOpen ? String(localized: "Open file") + ", " + file.path : config.title
-        button.accessibilityValue = canOpen ? "+\(file.additions)  −\(file.deletions)" : nil
+        button.accessibilityValue = canOpen ? "+\(file.additions)  −\(file.deletions)" : config.subtitle
         button.accessibilityTraits = canOpen ? [.header, .button] : [.header, .staticText]
     }
 }

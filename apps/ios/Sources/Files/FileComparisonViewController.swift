@@ -510,7 +510,8 @@ final class FileComparisonViewController: UIViewController, UITableViewDataSourc
                 if side == .draft { kind = .addition }
                 if side == .server { kind = .deletion }
             }
-            cell.display(.init(kind: kind, number: number + offset + 1, text: text[...]),
+            let position = number + offset + 1
+            cell.display(.init(kind: kind, text: text[...], oldPosition: position, newPosition: position),
                          fonts: (codeFont, codeFont.withSize(codeFont.pointSize * 11 / 13)))
             if side != nil && selected == side { cell.backgroundColor = UIColor.systemBlue.withAlphaComponent(0.16) }
             cell.selectionStyle = .none

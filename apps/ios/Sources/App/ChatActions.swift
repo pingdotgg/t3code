@@ -21,11 +21,11 @@ extension ChatController {
         return items + reviewActions()
     }
 
-    func terminal() {
+    func terminal(restoring terminal: TerminalRestoration? = nil) {
         guard let threadID else { return }
         workspace?.showTool(.terminal, from: self) {
             TerminalViewController(rpc: rpc, environment: environment, cwd: cwd,
-                                   threadID: threadID, worktreePath: thread?.worktreePath)
+                                   threadID: threadID, worktreePath: thread?.worktreePath, restoringTerminal: terminal)
         }
     }
 
@@ -154,15 +154,39 @@ extension ChatController {
         guard let threadID else { return }
         workspace?.showTool(.browser, from: self, replacing: url != nil) {
             let browser = BrowserViewController(rpc: rpc, environment: environment, threadID: threadID, initialURL: url)
-            browser.previewEnabled = { [weak self] in self?.workspace?.catalog?.previewTunnelEnabled == true }
+            browser.previewEnabled = { [weak tools = threadTools] in tools?.allowsLocalPreview == true }
             if canCompose {
                 browser.onAttach = { [weak tools = threadTools] text, file in
                     guard let chat = tools?.activeSource, chat.canCompose else { throw WorkspaceError.unavailable }
                     try chat.composer.appendContext(text, attachments: [file])
-                    chat.workspace?.closeTool(from: chat) { [weak chat] in chat?.composer.focus() }
+                    if chat.isChatVisible { chat.focusComposerIfVisible() }
+                    else { chat.workspace?.closeTool(from: chat) { [weak chat] in chat?.composer.focus() } }
                 }
             }
             return browser
+        }
+    }
+
+    private func openLoopback(_ url: URL) {
+        guard let workspace, workspace.chat === self, threadID != nil,
+              workspace.availableActions(for: self).contains(.browser) else { return }
+        guard let target = LocalPreviewTarget(url.absoluteString), workspace.catalogReady,
+              workspace.catalog?.previewTunnelEnabled == true, environment.permissions.contains("terminal:operate") else {
+            if environment.permissions.contains("preview:operate") { browser(url) }
+            else { reportFailure(WorkspaceError.unavailable) }
+            return
+        }
+        workspace.showTool(.browser, from: self, replacing: true) {
+            let reader = LocalPreviewViewController(target, environment: environment, rpc: rpc)
+            reader.previewEnabled = { [weak tools = threadTools] in tools?.allowsLocalPreview == true }
+            if environment.permissions.contains("preview:operate") {
+                reader.openOnHost = { [weak tools = threadTools, weak reader] address in
+                    guard let tools, tools.topViewController === reader, let chat = tools.activeSource,
+                          chat.environment.permissions.contains("preview:operate") else { return }
+                    chat.browser(address)
+                }
+            }
+            return reader
         }
     }
 
@@ -212,9 +236,7 @@ extension ChatController {
         switch url.scheme?.lowercased() {
         case "https", "http":
             if BrowserAddress.isLoopback(url) {
-                if environment.permissions.contains("preview:operate") {
-                    browser(url)
-                }
+                openLoopback(url)
             } else if url.host != nil {
                 present(SFSafariViewController(url: url), animated: true)
             }
@@ -243,7 +265,8 @@ extension ChatController {
             if canCompose {
                 controller.onQuote = { [weak tools = threadTools] text in
                     guard let chat = tools?.activeSource, chat.canCompose else { return }
-                    chat.workspace?.closeTool(from: chat) { chat.insert(text) }
+                    if chat.isChatVisible { chat.insert(text) }
+                    else { chat.workspace?.closeTool(from: chat) { chat.insert(text) } }
                 }
             }
             git = controller
@@ -550,7 +573,8 @@ extension ChatController {
                 actions.append(UIAction(title: String(localized: "Send now"), image: UIImage(systemName: "arrow.up.circle")) { [weak self] _ in
                     self?.startQueue(commands, threadID: id, sequence: displayedSequence, checkout: checkout, run: run, item: item)
                 })
-            } else if !editing, !workspaceMissing, let active = detail.thread.activeRunId, detail.canPromote(run) {
+            } else if !editing, !workspaceMissing, let active = detail.thread.activeRunId, detail.canPromote(run),
+                      detail.activeCompactionCommand || run["guardQueuedStart"] != true || workspace?.catalog?.supportsGuardedSteer == true {
                 let skips = detail.activeCompactionCommand
                 let title = skips ? String(localized: "Skip compaction and send") : String(localized: "Steer now")
                 actions.append(UIAction(title: title, image: UIImage(systemName: "arrow.turn.left.up")) { [weak self] _ in
@@ -560,7 +584,13 @@ extension ChatController {
                               fresh.activeCompactionCommand == skips, chat.composer.editingQueuedRunID != runID else {
                             throw RPCError(String(localized: "The chat changed. Select the message again."))
                         }
-                        try await commands.steerQueued(threadID: id, runID: runID, targetRunID: active, revision: revision)
+                        guard skips || run["guardQueuedStart"] != true || chat.workspace?.catalog?.supportsGuardedSteer == true,
+                              let subscription = commands.subscription else { throw RPCSubscription.changed }
+                        do {
+                            try await commands.steerQueued(threadID: id, runID: runID, targetRunID: active, revision: revision)
+                        } catch let error as RPCError where error.detail["rejected"] == true && error.detail["reason"] == "checkout" {
+                            chat.showCheckoutChange(fresh, run: run, directory: chat.cwd, on: subscription, queue: true)
+                        }
                     }
                 })
             }

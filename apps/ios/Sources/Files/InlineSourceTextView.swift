@@ -535,6 +535,8 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
         lineStarts.isEmpty ? nil : firstLine(after: selectedRange.location)
     }
 
+    var readingLine: Int? { lineStarts.isEmpty ? nil : visibleLines.lowerBound + 1 }
+
     private func firstLine(after offset: Int) -> Int {
         var index = 0, end = lineStarts.count
         while index < end {
@@ -583,7 +585,12 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
 
     override func layoutSubviews() {
         if textContainerInset.left != gutterWidth { textContainerInset.left = gutterWidth }
+        // TextKit can call the viewport delegate inside this layout pass.
+        // Position the gutter once, with the final fragments and bounds.
+        let nested = positioning
+        positioning = true
         super.layoutSubviews()
+        positioning = nested
         positionLines()
     }
 
@@ -609,14 +616,21 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
             let rect = caretRect(for: start).union(caretRect(for: end))
             highlight.view.frame = CGRect(x: 0, y: rect.minY, width: bounds.width, height: rect.height)
         }
-        var used = 0
-        defer { for label in labels.dropFirst(used) { label.isHidden = true } }
+        // Keep the same label on each line as the page scrolls. Only new lines
+        // need fresh glyphs. Freeze the pool size while adding rows on a resize.
+        let reusable = labels.count
+        var first = 0, used = 0
+        func slot(_ row: Int) -> Int { row < reusable ? (first + row) % reusable : row }
+        defer {
+            for row in used..<labels.count { labels[slot(row)].isHidden = true }
+        }
         guard !lineStarts.isEmpty, bounds.height > 0, bounds.width > 0 else { return }
         // Only number the first fragment of a wrapped line.
         for i in visibleLines {
             guard let rect = lineNumberRect(at: lineStarts[i]) else { break }
             guard rect.height > 0, rect.minY <= bounds.maxY else { break }
             guard rect.maxY >= bounds.minY else { continue }
+            if used == 0, reusable > 0 { first = i % reusable }
             if used == labels.count {
                 let label = UILabel()
                 label.isAccessibilityElement = false
@@ -626,13 +640,16 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
                 labels.append(label)
                 addSubview(label)
             }
-            let label = labels[used]
-            label.isHidden = false
+            let label = labels[slot(used)]
+            if label.isHidden { label.isHidden = false }
             if label.font != numberFont { label.font = numberFont }
-            let value = String(i + 1)
-            if label.text != value { label.text = value }
-            label.frame = CGRect(x: 0, y: rect.midY - numberFont.lineHeight / 2,
-                                 width: textContainerInset.left - 6, height: numberFont.lineHeight)
+            if label.tag != i + 1 {
+                label.tag = i + 1
+                label.text = String(i + 1)
+            }
+            let frame = CGRect(x: 0, y: rect.midY - numberFont.lineHeight / 2,
+                               width: textContainerInset.left - 6, height: numberFont.lineHeight)
+            if label.frame != frame { label.frame = frame }
             used += 1
         }
     }

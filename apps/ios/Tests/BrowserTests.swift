@@ -14,6 +14,24 @@ final class BrowserTests: XCTestCase {
         XCTAssertNil(BrowserAddress.normalize("javascript:alert(1)"))
     }
 
+    func testPreviewRedirectsStayOnTheSelectedPortAndLeaveTheBodyIntact() throws {
+        let target = try XCTUnwrap(LocalPreviewTarget("localhost:5173"))
+        let start = "HTTP/1.1 302 Found\r\nLocation: http://"
+        let end = ":5173/login\r\n\r\n"
+        let body = Data([0, 255]) + Data("http://localhost:5173/login".utf8)
+        var response = LocalPreviewResponse(port: target.port)
+        XCTAssertTrue(try response.receive(Data((start + "local").utf8)).isEmpty)
+        let reply = try response.receive(Data(("host" + end).utf8) + body)
+        XCTAssertEqual(reply, Data((start + LocalPreviewTarget.host + end).utf8) + body)
+
+        let otherPort = "http://localhost:9000/login"
+        let blocked = Data(("HTTP/1.1 302 Found\r\nLocation: " + otherPort + "\r\n\r\n").utf8)
+        var next = LocalPreviewResponse(port: target.port)
+        XCTAssertEqual(try next.receive(blocked), blocked)
+        XCTAssertFalse(target.allows(URL(string: otherPort)))
+        XCTAssertNil(target.navigationURL(otherPort))
+    }
+
     func testLetterboxedPageMapsTapsToCSSPixels() throws {
         let bounds = CGRect(x: 0, y: 0, width: 400, height: 700)
         let page = try XCTUnwrap(BrowserPage(viewport: CGSize(width: 800, height: 600), bounds: bounds))

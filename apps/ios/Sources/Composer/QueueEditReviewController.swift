@@ -3,14 +3,16 @@ import UIKit
 final class QueueEditReviewController: UIViewController {
     private let saved: ComposerDraft.SavedMessage
     private let queued: QueuedEdit?
+    private let catalog: ProviderCatalog?
     private let replace: (() -> Void)?
     private let separate: () -> Void
     private let discard: () -> Void
 
-    init(saved: ComposerDraft.SavedMessage, queued: QueuedEdit?, replace: (() -> Void)?,
+    init(saved: ComposerDraft.SavedMessage, queued: QueuedEdit?, catalog: ProviderCatalog?, replace: (() -> Void)?,
          separate: @escaping () -> Void, discard: @escaping () -> Void) {
         self.saved = saved
         self.queued = queued
+        self.catalog = catalog
         self.replace = replace
         self.separate = separate
         self.discard = discard
@@ -19,6 +21,19 @@ final class QueueEditReviewController: UIViewController {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    private func modelLabel(_ choice: ChatSelection) -> String {
+        let provider = catalog?.providers.first { $0.id == choice.instanceId }
+        let model = provider?.models.first { $0.id == choice.model }
+        var parts = [model?.name ?? choice.model, provider?.name ?? choice.instanceId]
+        for (id, value) in choice.options.sorted(by: { $0.key < $1.key }) {
+            let option = model?.options.first { $0.id == id }
+            let setting = option?.choices.first { $0.value == value }?.name ?? value.string ??
+                (value.bool == true ? String(localized: "On") : String(localized: "Off"))
+            parts.append("\(option?.name ?? id) \(setting)")
+        }
+        return visibleApprovalText(parts.joined(separator: " · "))
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -48,19 +63,33 @@ final class QueueEditReviewController: UIViewController {
                 .font: UIFont.preferredFont(forTextStyle: style), .foregroundColor: color
             ]))
         }
-        func version(_ title: String, text: String, files: [String]) {
+        func version(_ title: String, model: ChatSelection?, text: String, files: [String]) {
             append(title, style: .headline)
+            if let model { append("\n" + modelLabel(model), style: .subheadline, color: .secondaryLabel) }
             if !text.isEmpty { append("\n" + text, style: .body) }
             for file in files { append("\n" + visibleApprovalText(file), style: .subheadline, color: .secondaryLabel) }
         }
-        version(String(localized: "Your edit"), text: saved.message.text,
+        version(String(localized: "Your edit"), model: saved.choice, text: saved.message.text,
                 files: (saved.queuedFileNames ?? []) + saved.message.attachments.map(\.name))
         if let queued {
-            version("\n\n" + String(localized: "In queue"),
+            let removed = queued.files.filter { file in
+                guard let id = file["id"].string else { return false }
+                return saved.removedQueuedFileIDs?.contains(id) == true
+            }
+            for file in removed {
+                let name = visibleApprovalText(file["name"].string ?? String(localized: "Attachment"))
+                append("\n" + String(localized: "Removed") + " · " + name, style: .subheadline, color: .systemOrange)
+            }
+            version("\n\n" + String(localized: "In queue"), model: queued.originalSelection,
                     text: ComposerReference.display(queued.originalText, context: queued.context),
                     files: queued.files.compactMap { $0["name"].string })
-            append("\n\n" + String(localized: "Review the replacement before saving. It keeps the current queued files."),
-                   style: .footnote, color: .secondaryLabel)
+            let review = removed.isEmpty ? String(localized: "Review the replacement before saving. It keeps the current queued files.")
+                : String(localized: "Review the draft before sending.")
+            append("\n\n" + review, style: .footnote, color: .secondaryLabel)
+            if saved.choice?.modelSelection != queued.originalSelection?.modelSelection,
+               let choice = saved.queuedModelChanged == true ? saved.choice : queued.originalSelection {
+                append("\n" + String(localized: "This draft will use \(modelLabel(choice))."), style: .footnote)
+            }
         }
         if saved.queuedFileNames?.isEmpty == false {
             append("\n\n" + String(localized: "A separate draft includes only files from this device."),

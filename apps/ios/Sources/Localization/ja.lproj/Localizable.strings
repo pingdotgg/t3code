@@ -114,7 +114,6 @@
 "Actions (%lld)" = "操作（%lld 件）";
 "Activity" = "アクティビティ";
 "Activity included in the report" = "レポートに含まれるアクティビティ";
-"Add a worktree on this thread’s branch" = "このスレッドのブランチにワークツリーを追加";
 "Add repository" = "リポジトリを追加";
 "Add route" = "ルートを追加";
 "Add" = "追加";
@@ -788,6 +787,7 @@
 "Keep server awake while agents work" = "エージェントの作業中はスリープしない";
 "Keep the current draft?" = "現在の下書きを残しますか？";
 "Keep the original" = "元のファイルを残す";
+"Keep the same server and port." = "同じサーバーとポートを使用してください。";
 "Keep threads with open pull requests" = "未処理のプルリクエストがあるスレッドを保持";
 "Kept out of chat. This agent’s commands can read the private files for 24 hours." = "内容はチャットに表示されません。このエージェントが実行するコマンドは、24 時間にわたって非公開ファイルを読み取れます。";
 "Labels" = "ラベル";
@@ -1378,7 +1378,7 @@
 "Schedule" = "スケジュール";
 "Scheduled task" = "スケジュールタスク";
 "Scheduled tasks" = "スケジュールタスク";
-"Script not sent. Check the branch in Changes." = "スクリプトを送信できませんでした。「変更」でブランチを確認してください。";
+"Script not sent" = "スクリプトは送信されませんでした";
 "Script not sent. Check the terminal and choose the script again." = "スクリプトは送信されませんでした。ターミナルを確認し、スクリプトを選び直してください。";
 "Search" = "検索";
 "Search issues" = "Issue を検索";
@@ -1617,6 +1617,7 @@
 "The guest loses access and the link stops working." = "ゲストはアクセスできなくなり、リンクは使えなくなります。";
 "The guest loses access. Waiting messages and their attachments will be removed." = "ゲストのアクセスを取り消します。保留中のメッセージと添付ファイルは削除されます。";
 "The host no longer has progress for this clone. Check the project folder." = "ホストにこのクローンの進捗情報がありません。プロジェクトフォルダを確認してください。";
+"The local server refused the connection. Start it on this machine and reload." = "ローカルサーバーが接続を拒否しました。このマシンでサーバーを起動し、ページを再読み込みしてください。";
 "The model or its settings changed. Check the model before sending." = "モデルまたはその設定が変更されました。送信前にモデルを確認してください。";
 "The original and your draft stay unchanged." = "元のファイルと下書きは変更されません。";
 "The original destination is unavailable. Copy the message or open an attachment to save it." = "元の送信先は利用できません。メッセージをコピーするか、添付ファイルを開いて保存してください。";
@@ -1624,6 +1625,7 @@
 "The page closed its file picker. Choose the files again." = "ページがファイル選択を閉じました。もう一度選択してください。";
 "The preview closed." = "プレビューが閉じました。";
 "The previous message was sent. Check the new workspace before sending again." = "前のメッセージは送信済みです。再度送信する前に、新しいワークスペースを確認してください。";
+"The previous terminal is no longer available." = "前のターミナルセッションは利用できなくなりました。";
 "The prompt contains only hidden characters." = "プロンプトに非表示の文字しかありません。";
 "The provider did not report a reset time. Retry when your limit resets." = "使用量の上限に達しました。プロバイダーからリセット時刻が報告されていません。上限が回復したら手動で再試行してください。";
 "The provider has no child work to show." = "プロバイダーに表示可能なサブタスクはありません。";
@@ -1709,6 +1711,7 @@
 "This link has no prompt." = "このリンクにはプロンプトがありません。";
 "This link will stop working." = "このリンクは使えなくなります。";
 "This machine cannot accept one of the files. Deselect it or choose another machine." = "このマシンで受け取れないファイルがあります。そのファイルの選択を解除するか、別のマシンを選んでください。";
+"This machine has turned off local previews." = "このマシンではローカルプレビューが無効になっています。";
 "This machine is already saved. In Settings, hold its name and choose Add route." = "このマシンはすでに保存されています。設定でマシン名を長押しし、「ルートを追加」を選んでください。";
 "This message is no longer available." = "このメッセージは利用できなくなりました。";
 "This page tried to leave the selected server." = "このページは選択したサーバーの外に移動しようとしました。";
@@ -1828,6 +1831,7 @@
 "Update Draft" = "下書きを更新";
 "Update queued message" = "キュー内のメッセージを更新";
 "Update saved view" = "保存済みビューを更新";
+"Update T3 Code on this machine to preview local servers." = "ローカルサーバーをプレビューするには、このマシンの T3 Code を更新してください。";
 "Update the host to add a worktree." = "ワークツリーを追加するには、ホストを更新してください。";
 "Update the host to change queued messages." = "送信待ちのメッセージを変更するには、ホストを更新してください。";
 "Update the host to resume this thread safely." = "このスレッドを安全に再開するには、ホストを更新してください。";

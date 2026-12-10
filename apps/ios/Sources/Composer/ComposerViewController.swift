@@ -377,9 +377,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
               ComposerDrafts.readIfValid(key) == draft, draft.restoreOffline(send) else { return }
         let workspace = (parent as? ChatController)?.workspace
         if first { workspace?.offlineSends.removeValue(forKey: key)?.cancel() }
-        error(nil)
-        editor.undoManager?.removeAllActions(withTarget: editor)
-        showDraft()
+        showSwitchedDraft()
         if threadID == nil { (parent as? ChatController)?.updateWorkspaceTitle() }
         persist()
         workspace?.deliverOfflineSends()
@@ -809,6 +807,16 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         renderControls()
         if focusEditor { focus() }
         suggest(force: true)
+    }
+
+    // A remote queue edit can switch drafts while a picker or its options menu is open.
+    private func showSwitchedDraft(focusEditor: Bool = true) {
+        draftIdentity = UUID()
+        bindPicker()
+        modelPicker?.navigationController?.dismiss(animated: true)
+        editor.undoManager?.removeAllActions(withTarget: editor)
+        error(nil)
+        showDraft(focusEditor: focusEditor)
     }
 
     func validateRestore(_ attachments: [ComposerAttachment]) throws {
@@ -1418,14 +1426,18 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
 
     private func modelItems() -> [UIMenuElement] {
         let select = UIAction(title: String(localized: "Select model"), subtitle: displayedModel.name,
-                              image: provider?.mark) { [weak self] _ in self?.showModels() }
+                              image: provider?.mark) { [weak self, draftIdentity] _ in
+            if self?.draftIdentity == draftIdentity { self?.showModels() }
+        }
         var sections: [UIMenuElement] = [select]
         let settings = model?.options ?? []
         for option in settings {
             let value = selection?.options[option.id] ?? option.defaultValue
             let items = option.choices.map { item in
-                UIAction(title: item.name, state: item.value == value ? .on : .off) { [weak self] _ in
-                    self?.choose { $0.options[option.id] = item.value }
+                UIAction(title: item.name, state: item.value == value ? .on : .off) { [weak self, draftIdentity] _ in
+                    guard let self, self.draftIdentity == draftIdentity, !savingEdit,
+                          model?.supports(option.id, value: item.value) == true else { return }
+                    choose { $0.options[option.id] = item.value }
                 }
             }
             sections.append(UIMenu(title: option.name, options: settings.count == 1 ? .displayInline : [], children: items))
@@ -2074,9 +2086,7 @@ extension ComposerViewController {
         save()
         let original = ComposerReference.decode(edit.originalText, context: edit.context)
         draft = ComposerDraft(text: original.text, references: original.references, choice: choice, edit: edit)
-        editor.undoManager?.removeAllActions(withTarget: editor)
-        error(nil)
-        showDraft()
+        showSwitchedDraft()
     }
 
     func updateQueuedRuns(_ runs: [JSON], items: [JSON]) {
@@ -2170,14 +2180,12 @@ extension ComposerViewController {
                     guard draft.takeSavedMessage(saved, discard: true) else { return }
                     save()
                     draft = replacement
-                    error(nil)
-                    editor.undoManager?.removeAllActions(withTarget: editor)
-                    showDraft()
+                    showSwitchedDraft()
                     persist()
                 } catch { self.error(error.localizedDescription) }
             }
         }
-        let review = QueueEditReviewController(saved: saved, queued: queued, replace: replace, separate: { [weak self] in
+        let review = QueueEditReviewController(saved: saved, queued: queued, catalog: catalog, replace: replace, separate: { [weak self] in
             self?.takeSavedDraft(saved, key: key, discard: false)
         }, discard: { [weak self] in
             self?.takeSavedDraft(saved, key: key, discard: true)
@@ -2188,7 +2196,7 @@ extension ComposerViewController {
     private func takeSavedDraft(_ item: ComposerDraft.SavedMessage, key: String, discard: Bool) {
         guard draftKey == key else { return }
         guard !sendBusy, editor.markedTextRange == nil, ComposerDrafts.readIfValid(key) == draft,
-              draft.takeSavedMessage(item, discard: discard) else {
+              draft.takeSavedMessage(item, discard: discard, current: current) else {
             error(String(localized: "The chat changed. Select the message again."))
             return
         }
@@ -2198,9 +2206,7 @@ extension ComposerViewController {
             persist()
             ComposerDrafts.removeUnused(item.message.attachments)
         } else {
-            error(nil)
-            editor.undoManager?.removeAllActions(withTarget: editor)
-            showDraft()
+            showSwitchedDraft()
             persist()
         }
     }
@@ -2219,17 +2225,14 @@ extension ComposerViewController {
     private func finishEdit(keepChanges: Bool = false, focusEditor: Bool = true) {
         guard let target, draft.edit != nil, var original = ComposerDrafts.readIfValid(target.id) else { return }
         let editedFiles = draft.attachments
-        let recovered = keepChanges && (!draft.text.isEmpty || !editedFiles.isEmpty)
-        if recovered {
+        if keepChanges {
             original.savedMessages = [.init(draft)] + (original.savedMessages ?? [])
         }
         ComposerDrafts.save(.init(), for: target.id + "/edit")
         draft = original
-        editor.undoManager?.removeAllActions(withTarget: editor)
-        error(nil)
-        showDraft(focusEditor: focusEditor)
+        showSwitchedDraft(focusEditor: focusEditor)
         persist()
-        if recovered { UIAccessibility.post(notification: .announcement, argument: savedDraft.configuration?.title) }
+        if keepChanges { UIAccessibility.post(notification: .announcement, argument: savedDraft.configuration?.title) }
         else { ComposerDrafts.removeUnused(editedFiles) }
     }
 

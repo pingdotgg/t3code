@@ -335,6 +335,10 @@ final class ChatController: UIViewController {
 
     private func updateBarButtons() {
         guard !coveredByTool else { return }
+        // On Duo, UIKit repeatedly registers for trait changes when reconfiguring standard bar icons.
+        if workspace?.hasHinge == true, showList.customView == nil {
+            for item in [showList, previousThread, actionButton, filesButton] { item.installChatButton() }
+        }
         // The cover's clock shares this bar. Two trailing buttons displace
         // both the thread title and the machine name.
         let cover = workspace?.hasHinge == true && (view.window?.bounds.width ?? view.bounds.width) < 600
@@ -363,9 +367,13 @@ final class ChatController: UIViewController {
         if filesButton.accessibilityLabel != tool.label.title {
             filesButton.image = .workspaceIcon(tool.label.symbol)
             filesButton.accessibilityLabel = tool.label.title
+            filesButton.updateChatButton()
         }
         let open = active != nil
-        if filesButton.isSelected != open { filesButton.isSelected = open }
+        if filesButton.isSelected != open {
+            filesButton.isSelected = open
+            filesButton.updateChatButton()
+        }
         let closeVisit = workspace?.isMainRoot(self) == true ? visitReturnButton : nil
         var leading = [closeVisit ?? (workspace?.hasInspector == true ? showList : nil)].compactMap { $0 }
         // On the cover, Recents is the first item in the title menu.
@@ -880,6 +888,7 @@ final class ChatController: UIViewController {
         prompts.display(next)
         if old?.items.isEmpty != next.items.isEmpty { updateEmptyState() }
         displayTimeline()
+        if subscriptionChanged { workspace?.restoreToolIfReady() }
         if let old, subscriptionChanged || old.nonForkableProviderThreadIDs != next.nonForkableProviderThreadIDs {
             timeline.refreshReplyActions()
         }
@@ -933,6 +942,7 @@ final class ChatController: UIViewController {
         guard isViewLoaded, warning != workspace?.sidebar.warning else { return }
         warning = workspace?.sidebar.warning
         actionButton.accessibilityValue = warning?.title
+        actionButton.updateChatButton()
         if #available(iOS 26.0, *) {
             var badge: UIBarButtonItem.Badge? = warning == nil ? nil : .indicator()
             badge?.backgroundColor = .systemOrange
@@ -1173,5 +1183,39 @@ final class ChatController: UIViewController {
             selectedWorkspace = $0
         }
         present(UINavigationController(rootViewController: picker), animated: true)
+    }
+}
+
+private extension UIBarButtonItem {
+    func installChatButton() {
+        var style = UIButton.Configuration.plain()
+        style.contentInsets = .zero
+        style.cornerStyle = .capsule
+        let button = UIButton(configuration: style)
+        if let primaryAction { button.addAction(primaryAction, for: .primaryActionTriggered) }
+        button.menu = menu
+        button.showsMenuAsPrimaryAction = primaryAction == nil
+        button.accessibilityIdentifier = accessibilityIdentifier
+        button.frame.size = CGSize(width: 44, height: 44)
+        for dimension in [button.widthAnchor, button.heightAnchor] {
+            let minimum = dimension.constraint(greaterThanOrEqualToConstant: 44)
+            minimum.priority = .init(999)
+            minimum.isActive = true
+        }
+        customView = button
+        updateChatButton()
+    }
+
+    func updateChatButton() {
+        guard let button = customView as? UIButton else { return }
+        var style = button.configuration
+        style?.image = image ?? primaryAction?.image
+        style?.baseForegroundColor = isSelected ? .black : accessibilityValue == nil ? .label : .systemOrange
+        style?.background.backgroundColor = isSelected ? .tintColor : .clear
+        button.configuration = style
+        button.accessibilityLabel = accessibilityLabel ?? primaryAction?.title ?? title
+        button.accessibilityValue = accessibilityValue
+        button.isSelected = isSelected
+        button.isEnabled = isEnabled
     }
 }

@@ -68,6 +68,8 @@ struct ComposerDraft: Codable, Equatable {
         let queuedRunID: String?
         let queuedMessageID: String?
         let queuedFileNames: [String]?
+        let queuedModelChanged: Bool?
+        let removedQueuedFileIDs: Set<String>?
 
         init(_ draft: ComposerDraft) {
             message = draft.message
@@ -77,21 +79,40 @@ struct ComposerDraft: Codable, Equatable {
             queuedRunID = draft.edit?.runID
             queuedMessageID = draft.edit?.revision?.id
             queuedFileNames = draft.edit?.files.compactMap { $0["name"].string }
+            queuedModelChanged = draft.edit.map { draft.choice?.modelSelection != $0.originalSelection?.modelSelection }
+            removedQueuedFileIDs = draft.edit.flatMap { edit in
+                let removed = Set(edit.originalFiles.compactMap { $0["id"].string })
+                    .subtracting(edit.files.compactMap { $0["id"].string })
+                return removed.isEmpty ? nil : removed
+            }
         }
 
         var preview: String {
             let text = message.text.prefix(85).split(whereSeparator: \.isWhitespace).joined(separator: " ")
-            return ([text] + message.attachments.prefix(2).map(\.name)).filter { !$0.isEmpty }.joined(separator: " · ")
+            let parts = ([text] + message.attachments.prefix(2).map(\.name)).filter { !$0.isEmpty }
+            return parts.isEmpty ? queuedFileNames?.first ?? choice?.model ?? "" : parts.joined(separator: " · ")
+        }
+
+        // An edit only chooses a model. The permission and Plan settings in the saved snapshot can be stale.
+        func modelWithCurrentModes(_ current: ChatSelection?) -> ChatSelection? {
+            guard fromQueue, let choice else { return choice }
+            return ChatSelection(instanceId: choice.instanceId, model: choice.model,
+                                 runtimeMode: current?.runtimeMode ?? "approval-required",
+                                 interactionMode: current?.interactionMode ?? "default", options: choice.options)
         }
 
         func replacing(_ edit: QueuedEdit) throws -> ComposerDraft {
             guard let queuedMessageID, edit.runID == queuedRunID, edit.revision?.id == queuedMessageID else {
                 throw ComposerProblem("The chat changed. Select the message again.")
             }
+            var edit = edit
+            if let removedQueuedFileIDs {
+                edit.files.removeAll { file in file["id"].string.map(removedQueuedFileIDs.contains) == true }
+            }
             try ComposerAttachment.validate(message.attachments, existing: edit.files)
-            // Start from the version on screen, including files added since the conflict.
+            let model = queuedModelChanged == true ? modelWithCurrentModes(edit.originalSelection) : edit.originalSelection
             return ComposerDraft(text: message.text, references: message.references, attachments: message.attachments,
-                                 choice: edit.originalSelection, edit: edit)
+                                 choice: model, edit: edit)
         }
     }
 
@@ -106,13 +127,13 @@ struct ComposerDraft: Codable, Equatable {
         return attachments + saved + (pendingSend?.message.attachments ?? []) + queue.flatMap { $0.attempt.message.attachments }
     }
 
-    mutating func takeSavedMessage(_ saved: SavedMessage, discard: Bool) -> Bool {
+    mutating func takeSavedMessage(_ saved: SavedMessage, discard: Bool, current: ChatSelection? = nil) -> Bool {
         guard edit == nil, pendingSend == nil, var messages = savedMessages,
               let index = messages.firstIndex(of: saved) else { return false }
         messages.remove(at: index)
         savedMessages = messages.isEmpty ? nil : messages
         if !discard {
-            switchMessage(to: saved.message, choice: saved.choice, hint: saved.modelHint, savingAt: index)
+            switchMessage(to: saved.message, choice: saved.modelWithCurrentModes(current), hint: saved.modelHint, savingAt: index)
         }
         return true
     }

@@ -6,6 +6,7 @@ final class TerminalContextViewController: UITableViewController {
     private let terminalID: String
     private let label: String
     private let lines: [String]
+    private let instruction = UITableViewHeaderFooterView()
     private var range: ClosedRange<Int>
     private var anchor: Int?
     private var selection: String { lines[range].joined(separator: "\n") }
@@ -37,8 +38,11 @@ final class TerminalContextViewController: UITableViewController {
         super.viewDidLoad()
         tableView.backgroundColor = .black
         tableView.separatorStyle = .none
+        tableView.sectionHeaderHeight = UITableView.automaticDimension
+        tableView.estimatedSectionHeaderHeight = 48
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "line")
-        navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak self] _ in
+        navigationItem.largeTitleDisplayMode = .never
+        navigationItem.leftBarButtonItem = UIBarButtonItem(title: String(localized: "Cancel"), primaryAction: UIAction { [weak self] _ in
             self?.dismiss(animated: true)
         })
         navigationItem.rightBarButtonItem = UIBarButtonItem(
@@ -50,9 +54,18 @@ final class TerminalContextViewController: UITableViewController {
         let text = selection
         let tooLong = text.utf16.count > 64_000
         navigationItem.rightBarButtonItem?.isEnabled = !tooLong && text.contains(where: { !$0.isWhitespace })
-        navigationItem.prompt = tooLong ? String(localized: "Select fewer lines to fit the context limit.")
+        let message = tooLong ? String(localized: "Select fewer lines to fit the context limit.")
             : String(localized: "Tap the first and last line to select a range.")
+        guard (instruction.contentConfiguration as? UIListContentConfiguration)?.text != message else { return }
+        var config = UIListContentConfiguration.header()
+        config.text = message
+        config.textProperties.numberOfLines = 0
+        config.textProperties.color = tooLong ? .systemOrange : .secondaryLabel
+        instruction.contentConfiguration = config
+        if instruction.window != nil { tableView.performBatchUpdates(nil) }
     }
+
+    override func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? { instruction }
 
     @objc private func attach() {
         guard navigationItem.rightBarButtonItem?.isEnabled == true else { return }

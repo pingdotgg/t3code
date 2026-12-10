@@ -114,7 +114,6 @@
 "Actions (%lld)" = "Åtgärder (%lld)";
 "Activity" = "Aktivitet";
 "Activity included in the report" = "Aktivitet i rapporten";
-"Add a worktree on this thread’s branch" = "Lägg till en worktree på trådens gren";
 "Add repository" = "Lägg till repo";
 "Add route" = "Lägg till rutt";
 "Add" = "Lägg till";
@@ -788,6 +787,7 @@
 "Keep server awake while agents work" = "Håll vaken medan agenter arbetar";
 "Keep the current draft?" = "Behåll det aktuella utkastet?";
 "Keep the original" = "Behåll originalet";
+"Keep the same server and port." = "Använd samma server och port.";
 "Keep threads with open pull requests" = "Behåll trådar med öppna pull requests";
 "Kept out of chat. This agent’s commands can read the private files for 24 hours." = "Uppgifterna visas inte i chatten. Agentens kommandon kan läsa de privata filerna i 24 timmar.";
 "Labels" = "Etiketter";
@@ -1378,7 +1378,7 @@
 "Schedule" = "Schema";
 "Scheduled task" = "Schemalagd uppgift";
 "Scheduled tasks" = "Schemalagda uppgifter";
-"Script not sent. Check the branch in Changes." = "Skriptet skickades inte. Kontrollera grenen under Ändringar.";
+"Script not sent" = "Skriptet skickades inte";
 "Script not sent. Check the terminal and choose the script again." = "Skriptet skickades inte. Kontrollera terminalen och välj skriptet igen.";
 "Search" = "Sök";
 "Search issues" = "Sök ärenden";
@@ -1617,6 +1617,7 @@
 "The guest loses access and the link stops working." = "Gästen förlorar åtkomsten och länken slutar fungera.";
 "The guest loses access. Waiting messages and their attachments will be removed." = "Gästen förlorar åtkomsten. Väntande meddelanden och bilagor tas bort.";
 "The host no longer has progress for this clone. Check the project folder." = "Värddatorn har inte längre status för kloningen. Kontrollera projektmappen.";
+"The local server refused the connection. Start it on this machine and reload." = "Den lokala servern nekade anslutningen. Starta servern på den här datorn och läs in sidan igen.";
 "The model or its settings changed. Check the model before sending." = "Modellen eller dess inställningar har ändrats. Kontrollera modellen innan du skickar.";
 "The original and your draft stay unchanged." = "Originalet och ditt utkast ändras inte.";
 "The original destination is unavailable. Copy the message or open an attachment to save it." = "Det ursprungliga målet är inte tillgängligt. Kopiera meddelandet eller öppna en bilaga för att spara den.";
@@ -1624,6 +1625,7 @@
 "The page closed its file picker. Choose the files again." = "Sidan stängde filväljaren. Välj filerna igen.";
 "The preview closed." = "Förhandsvisningen stängdes.";
 "The previous message was sent. Check the new workspace before sending again." = "Det förra meddelandet skickades. Kontrollera den nya arbetsytan innan du skickar igen.";
+"The previous terminal is no longer available." = "Den tidigare terminalsessionen är inte längre tillgänglig.";
 "The prompt contains only hidden characters." = "Instruktionen innehåller bara dolda tecken.";
 "The provider did not report a reset time. Retry when your limit resets." = "Användningsgränsen har nåtts. Leverantören rapporterade ingen återställningstid. Försök igen manuellt när din gräns är tillgänglig.";
 "The provider has no child work to show." = "Leverantören har inga underuppgifter att visa.";
@@ -1709,6 +1711,7 @@
 "This link has no prompt." = "Den här länken har ingen prompt.";
 "This link will stop working." = "Länken slutar fungera.";
 "This machine cannot accept one of the files. Deselect it or choose another machine." = "Den här datorn kan inte ta emot en av filerna. Avmarkera filen eller välj en annan dator.";
+"This machine has turned off local previews." = "Lokala förhandsvisningar är avstängda på den här datorn.";
 "This machine is already saved. In Settings, hold its name and choose Add route." = "Den här datorn är redan sparad. Håll ned namnet i Inställningar och välj Lägg till rutt.";
 "This message is no longer available." = "Det här meddelandet är inte längre tillgängligt.";
 "This page tried to leave the selected server." = "Sidan försökte lämna den valda servern.";
@@ -1828,6 +1831,7 @@
 "Update Draft" = "Uppdatera utkast";
 "Update queued message" = "Uppdatera köat meddelande";
 "Update saved view" = "Uppdatera sparad vy";
+"Update T3 Code on this machine to preview local servers." = "Uppdatera T3 Code på den här datorn för att förhandsvisa lokala servrar.";
 "Update the host to add a worktree." = "Uppdatera värden för att lägga till en worktree.";
 "Update the host to change queued messages." = "Uppdatera värden för att ändra meddelanden i kön.";
 "Update the host to resume this thread safely." = "Uppdatera värden för att återuppta tråden på ett säkert sätt.";

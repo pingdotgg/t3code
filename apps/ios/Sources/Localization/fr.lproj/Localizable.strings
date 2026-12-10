@@ -114,7 +114,6 @@
 "Actions (%lld)" = "Actions (%lld)";
 "Activity" = "Activité";
 "Activity included in the report" = "Activité incluse dans le rapport";
-"Add a worktree on this thread’s branch" = "Ajouter un worktree sur la branche de ce fil";
 "Add repository" = "Ajouter un dépôt";
 "Add route" = "Ajouter une route";
 "Add" = "Ajouter";
@@ -788,6 +787,7 @@
 "Keep server awake while agents work" = "Empêcher la mise en veille pendant que les agents travaillent";
 "Keep the current draft?" = "Conserver le brouillon actuel ?";
 "Keep the original" = "Conserver l’original";
+"Keep the same server and port." = "Utilisez le même serveur et le même port.";
 "Keep threads with open pull requests" = "Conserver les fils avec des pull requests ouvertes";
 "Kept out of chat. This agent’s commands can read the private files for 24 hours." = "Ces données restent hors du chat. Les commandes de cet agent peuvent lire les fichiers privés pendant 24 heures.";
 "Labels" = "Libellés";
@@ -1378,7 +1378,7 @@
 "Schedule" = "Planification";
 "Scheduled task" = "Tâche planifiée";
 "Scheduled tasks" = "Tâches planifiées";
-"Script not sent. Check the branch in Changes." = "Le script n’a pas été envoyé. Vérifiez la branche dans Modifications.";
+"Script not sent" = "Script non envoyé";
 "Script not sent. Check the terminal and choose the script again." = "Script non envoyé. Vérifiez le terminal et choisissez à nouveau le script.";
 "Search" = "Rechercher";
 "Search issues" = "Rechercher des tickets";
@@ -1617,6 +1617,7 @@
 "The guest loses access and the link stops working." = "L’invité perd l’accès et le lien cesse de fonctionner.";
 "The guest loses access. Waiting messages and their attachments will be removed." = "L’invité perdra l’accès. Les messages en attente et leurs pièces jointes seront supprimés.";
 "The host no longer has progress for this clone. Check the project folder." = "L’hôte n’indique plus la progression de ce clonage. Vérifiez le dossier du projet.";
+"The local server refused the connection. Start it on this machine and reload." = "Le serveur local a refusé la connexion. Démarrez-le sur cette machine et rechargez la page.";
 "The model or its settings changed. Check the model before sending." = "Le modèle ou ses paramètres ont changé. Vérifiez le modèle avant l’envoi.";
 "The original and your draft stay unchanged." = "L’original et votre brouillon restent inchangés.";
 "The original destination is unavailable. Copy the message or open an attachment to save it." = "La destination d’origine est indisponible. Copiez le message ou ouvrez une pièce jointe pour l’enregistrer.";
@@ -1624,6 +1625,7 @@
 "The page closed its file picker. Choose the files again." = "La page a fermé le sélecteur. Choisissez à nouveau les fichiers.";
 "The preview closed." = "L’aperçu a été fermé.";
 "The previous message was sent. Check the new workspace before sending again." = "Le message précédent a été envoyé. Vérifiez le nouvel espace de travail avant tout nouvel envoi.";
+"The previous terminal is no longer available." = "La session de terminal précédente n’est plus disponible.";
 "The prompt contains only hidden characters." = "La demande ne contient que des caractères masqués.";
 "The provider did not report a reset time. Retry when your limit resets." = "Limite d’utilisation atteinte. Le fournisseur n’a pas indiqué d’heure de réinitialisation. Réessayez manuellement quand votre limite sera disponible.";
 "The provider has no child work to show." = "Le fournisseur n’a aucune sous-tâche à afficher.";
@@ -1709,6 +1711,7 @@
 "This link has no prompt." = "Ce lien ne contient aucun prompt.";
 "This link will stop working." = "Ce lien cessera de fonctionner.";
 "This machine cannot accept one of the files. Deselect it or choose another machine." = "Cette machine ne peut pas accepter l’un des fichiers. Désélectionnez-le ou choisissez une autre machine.";
+"This machine has turned off local previews." = "Les aperçus locaux sont désactivés sur cette machine.";
 "This machine is already saved. In Settings, hold its name and choose Add route." = "Cette machine est déjà enregistrée. Dans Réglages, maintenez son nom appuyé et choisissez Ajouter une route.";
 "This message is no longer available." = "Ce message n’est plus disponible.";
 "This page tried to leave the selected server." = "Cette page a tenté de quitter le serveur sélectionné.";
@@ -1828,6 +1831,7 @@
 "Update Draft" = "Mettre à jour le brouillon";
 "Update queued message" = "Mettre à jour le message en file d’attente";
 "Update saved view" = "Mettre à jour la vue enregistrée";
+"Update T3 Code on this machine to preview local servers." = "Mettez à jour T3 Code sur cette machine pour afficher un aperçu des serveurs locaux.";
 "Update the host to add a worktree." = "Mettez à jour l’hôte pour ajouter un worktree.";
 "Update the host to change queued messages." = "Mettez à jour l’hôte pour modifier les messages en attente.";
 "Update the host to resume this thread safely." = "Mettez à jour l’hôte pour reprendre ce fil en toute sécurité.";

@@ -114,7 +114,6 @@
 "Actions (%lld)" = "Działania (%lld)";
 "Activity" = "Aktywność";
 "Activity included in the report" = "Aktywność w raporcie";
-"Add a worktree on this thread’s branch" = "Dodaj worktree na gałęzi tego wątku";
 "Add repository" = "Dodaj repozytorium";
 "Add route" = "Dodaj trasę";
 "Add" = "Dodaj";
@@ -788,6 +787,7 @@
 "Keep server awake while agents work" = "Nie usypiaj, gdy pracują agenci";
 "Keep the current draft?" = "Zachować bieżącą wersję roboczą?";
 "Keep the original" = "Zachowaj oryginał";
+"Keep the same server and port." = "Użyj tego samego serwera i portu.";
 "Keep threads with open pull requests" = "Zachowaj wątki z otwartymi pull requestami";
 "Kept out of chat. This agent’s commands can read the private files for 24 hours." = "Dane nie trafią do czatu. Polecenia tego agenta mogą odczytywać prywatne pliki przez 24 godziny.";
 "Labels" = "Etykiety";
@@ -1378,7 +1378,7 @@
 "Schedule" = "Harmonogram";
 "Scheduled task" = "Zaplanowane zadanie";
 "Scheduled tasks" = "Zaplanowane zadania";
-"Script not sent. Check the branch in Changes." = "Skrypt nie został wysłany. Sprawdź gałąź w sekcji Zmiany.";
+"Script not sent" = "Nie wysłano skryptu";
 "Script not sent. Check the terminal and choose the script again." = "Nie wysłano skryptu. Sprawdź terminal i ponownie wybierz skrypt.";
 "Search" = "Szukaj";
 "Search issues" = "Szukaj zgłoszeń";
@@ -1617,6 +1617,7 @@
 "The guest loses access and the link stops working." = "Gość straci dostęp, a link przestanie działać.";
 "The guest loses access. Waiting messages and their attachments will be removed." = "Gość straci dostęp. Oczekujące wiadomości i załączniki zostaną usunięte.";
 "The host no longer has progress for this clone. Check the project folder." = "Host nie ma już danych o postępie klonowania. Sprawdź folder projektu.";
+"The local server refused the connection. Start it on this machine and reload." = "Serwer lokalny odrzucił połączenie. Uruchom go na tej maszynie i odśwież stronę.";
 "The model or its settings changed. Check the model before sending." = "Model lub jego ustawienia uległy zmianie. Sprawdź model przed wysłaniem.";
 "The original and your draft stay unchanged." = "Oryginał i szkic pozostaną bez zmian.";
 "The original destination is unavailable. Copy the message or open an attachment to save it." = "Pierwotne miejsce docelowe jest niedostępne. Skopiuj wiadomość lub otwórz załącznik, aby go zapisać.";
@@ -1624,6 +1625,7 @@
 "The page closed its file picker. Choose the files again." = "Strona zamknęła okno wyboru plików. Wybierz je ponownie.";
 "The preview closed." = "Podgląd został zamknięty.";
 "The previous message was sent. Check the new workspace before sending again." = "Poprzednia wiadomość została wysłana. Przed kolejną wysyłką sprawdź nowy obszar roboczy.";
+"The previous terminal is no longer available." = "Poprzednia sesja terminala nie jest już dostępna.";
 "The prompt contains only hidden characters." = "Polecenie zawiera tylko ukryte znaki.";
 "The provider did not report a reset time. Retry when your limit resets." = "Osiągnięto limit użycia. Dostawca nie zgłosił czasu resetu. Ponów ręcznie, gdy limit będzie dostępny.";
 "The provider has no child work to show." = "Dostawca nie ma podzadań do wyświetlenia.";
@@ -1709,6 +1711,7 @@
 "This link has no prompt." = "Ten link nie ma promptu.";
 "This link will stop working." = "Ten link przestanie działać.";
 "This machine cannot accept one of the files. Deselect it or choose another machine." = "Ten komputer nie może przyjąć jednego z plików. Usuń zaznaczenie tego pliku lub wybierz inny komputer.";
+"This machine has turned off local previews." = "Na tej maszynie podgląd lokalny jest wyłączony.";
 "This machine is already saved. In Settings, hold its name and choose Add route." = "Ta maszyna jest już zapisana. W Ustawieniach przytrzymaj jej nazwę i wybierz Dodaj trasę.";
 "This message is no longer available." = "Ta wiadomość nie jest już dostępna.";
 "This page tried to leave the selected server." = "Ta strona próbowała opuścić wybrany serwer.";
@@ -1828,6 +1831,7 @@
 "Update Draft" = "Aktualizuj szkic";
 "Update queued message" = "Zaktualizuj wiadomość w kolejce";
 "Update saved view" = "Zaktualizuj zapisany widok";
+"Update T3 Code on this machine to preview local servers." = "Aby korzystać z podglądu serwerów lokalnych, zaktualizuj T3 Code na tej maszynie.";
 "Update the host to add a worktree." = "Zaktualizuj hosta, aby dodać worktree.";
 "Update the host to change queued messages." = "Zaktualizuj hosta, aby zmieniać wiadomości w kolejce.";
 "Update the host to resume this thread safely." = "Zaktualizuj hosta, aby bezpiecznie wznowić ten wątek.";

@@ -114,7 +114,6 @@
 "Actions (%lld)" = "작업(%lld개)";
 "Activity" = "활동";
 "Activity included in the report" = "보고서에 포함된 활동";
-"Add a worktree on this thread’s branch" = "이 스레드의 브랜치에 워크트리 추가";
 "Add repository" = "저장소 추가";
 "Add route" = "경로 추가";
 "Add" = "추가";
@@ -788,6 +787,7 @@
 "Keep server awake while agents work" = "에이전트 작업 중 절전 방지";
 "Keep the current draft?" = "현재 초안을 유지할까요?";
 "Keep the original" = "원본 유지";
+"Keep the same server and port." = "같은 서버와 포트를 사용하세요.";
 "Keep threads with open pull requests" = "열린 풀 리퀘스트가 있는 스레드 유지";
 "Kept out of chat. This agent’s commands can read the private files for 24 hours." = "채팅에는 표시되지 않습니다. 이 에이전트가 실행하는 명령은 24시간 동안 비공개 파일을 읽을 수 있습니다.";
 "Labels" = "레이블";
@@ -1378,7 +1378,7 @@
 "Schedule" = "일정";
 "Scheduled task" = "예약된 작업";
 "Scheduled tasks" = "예약된 작업";
-"Script not sent. Check the branch in Changes." = "스크립트를 보내지 않았습니다. 변경 사항에서 브랜치를 확인하세요.";
+"Script not sent" = "스크립트를 보내지 않았습니다";
 "Script not sent. Check the terminal and choose the script again." = "스크립트를 보내지 못했습니다. 터미널을 확인한 후 스크립트를 다시 선택하세요.";
 "Search" = "검색";
 "Search issues" = "이슈 검색";
@@ -1617,6 +1617,7 @@
 "The guest loses access and the link stops working." = "게스트가 액세스 권한을 잃고 링크가 더 이상 작동하지 않습니다.";
 "The guest loses access. Waiting messages and their attachments will be removed." = "게스트의 접근 권한이 사라집니다. 대기 중인 메시지와 첨부 파일이 삭제됩니다.";
 "The host no longer has progress for this clone. Check the project folder." = "호스트에 이 복제의 진행 정보가 없습니다. 프로젝트 폴더를 확인하세요.";
+"The local server refused the connection. Start it on this machine and reload." = "로컬 서버에서 연결을 거부했습니다. 이 머신에서 서버를 시작한 후 페이지를 새로 고치세요.";
 "The model or its settings changed. Check the model before sending." = "모델이나 모델 설정이 변경되었습니다. 보내기 전에 모델을 확인하세요.";
 "The original and your draft stay unchanged." = "원본과 초안은 그대로 유지됩니다.";
 "The original destination is unavailable. Copy the message or open an attachment to save it." = "원래 전송 대상을 사용할 수 없습니다. 메시지를 복사하거나 첨부 파일을 열어 저장하세요.";
@@ -1624,6 +1625,7 @@
 "The page closed its file picker. Choose the files again." = "페이지에서 파일 선택 창을 닫았습니다. 파일을 다시 선택하세요.";
 "The preview closed." = "미리 보기가 닫혔습니다.";
 "The previous message was sent. Check the new workspace before sending again." = "이전 메시지가 전송되었습니다. 다시 보내기 전에 새 작업 영역을 확인하세요.";
+"The previous terminal is no longer available." = "이전 터미널 세션을 더 이상 사용할 수 없습니다.";
 "The prompt contains only hidden characters." = "프롬프트에 숨겨진 문자만 있습니다.";
 "The provider did not report a reset time. Retry when your limit resets." = "사용량 한도에 도달했습니다. 제공자가 초기화 시간을 보고하지 않았습니다. 한도를 다시 사용할 수 있게 되면 직접 다시 시도하세요.";
 "The provider has no child work to show." = "공급자에 표시할 하위 작업이 없습니다.";
@@ -1709,6 +1711,7 @@
 "This link has no prompt." = "이 링크에는 프롬프트가 없습니다.";
 "This link will stop working." = "이 링크는 더 이상 작동하지 않습니다.";
 "This machine cannot accept one of the files. Deselect it or choose another machine." = "이 기기에서 받을 수 없는 파일이 있습니다. 해당 파일의 선택을 해제하거나 다른 기기를 선택하세요.";
+"This machine has turned off local previews." = "이 머신에서는 로컬 미리보기가 꺼져 있습니다.";
 "This machine is already saved. In Settings, hold its name and choose Add route." = "이미 저장된 머신입니다. 설정에서 머신 이름을 길게 누르고 경로 추가를 선택하세요.";
 "This message is no longer available." = "이 메시지는 더 이상 볼 수 없습니다.";
 "This page tried to leave the selected server." = "이 페이지에서 선택한 서버 밖으로 이동하려고 했습니다.";
@@ -1828,6 +1831,7 @@
 "Update Draft" = "초안 업데이트";
 "Update queued message" = "대기열 메시지 업데이트";
 "Update saved view" = "저장된 보기 업데이트";
+"Update T3 Code on this machine to preview local servers." = "로컬 서버를 미리 보려면 이 머신에서 T3 Code를 업데이트하세요.";
 "Update the host to add a worktree." = "워크트리를 추가하려면 호스트를 업데이트하세요.";
 "Update the host to change queued messages." = "대기 중인 메시지를 변경하려면 호스트를 업데이트하세요.";
 "Update the host to resume this thread safely." = "이 스레드를 안전하게 재개하려면 호스트를 업데이트하세요.";

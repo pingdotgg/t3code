@@ -459,10 +459,11 @@ final class BrowserViewController: UIViewController, UITextFieldDelegate {
     private func preview(_ target: LocalPreviewTarget) {
         guard canPreview, watching, navigationController?.topViewController === self else { return }
         let reader = LocalPreviewViewController(target, environment: environment, rpc: rpc)
+        reader.previewEnabled = previewEnabled
         if canOperate {
-            reader.openOnHost = { [weak self, weak reader] in
+            reader.openOnHost = { [weak self, weak reader] url in
                 guard let self, let reader, navigationController?.topViewController === reader, canOperate else { return }
-                initialURL = target.original
+                initialURL = url
                 navigationController?.popViewController(animated: true)
             }
         }

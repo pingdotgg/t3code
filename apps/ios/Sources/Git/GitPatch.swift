@@ -4,10 +4,14 @@ struct GitPatch: Sendable {
     struct Line: Sendable {
         enum Kind { case header, context, addition, deletion, note }
         let kind: Kind
-        let number: Int?
         let text: Substring
-        var oldNumber: Int?
+        // A partial hunk needs both cursors, even on a row that consumes only one side.
+        var oldPosition = 0
+        var newPosition = 0
         var comparisonRow: Int?
+
+        var oldNumber: Int? { kind == .deletion || kind == .context ? oldPosition : nil }
+        var number: Int? { kind == .addition || kind == .context ? newPosition : oldNumber }
     }
 
     struct WordComparison: Sendable {
@@ -73,6 +77,47 @@ struct GitPatch: Sendable {
         "\(location(for: line))\n> \(line.text)\n\n"
     }
 
+    func excerpt(from anchor: Int, through end: Int) -> (location: String, diff: String)? {
+        guard lines.indices.contains(anchor), lines.indices.contains(end) else { return nil }
+        let rows = lines[min(anchor, end)...max(anchor, end)]
+        guard rows.first?.number != nil, rows.last?.number != nil else { return nil }
+        var diff = ""
+        var remaining = 64_000
+        // A selection can cross collapsed context. Start a new hunk instead of
+        // implying the hidden lines are adjacent to the rows on either side.
+        for hunk in rows.split(whereSeparator: { $0.kind == .header }) {
+            guard let first = hunk.first(where: { $0.number != nil }) else { continue }
+            guard first.oldPosition > 0, first.newPosition > 0 else { return nil }
+            var body = ""
+            var oldCount = 0, newCount = 0
+            for line in hunk where line.number != nil {
+                remaining -= line.text.utf16.count + 2
+                guard remaining >= 0 else { return nil }
+                if line.kind != .addition { oldCount += 1 }
+                if line.kind != .deletion { newCount += 1 }
+                body += line.kind == .addition ? "\n+" : line.kind == .deletion ? "\n-" : "\n "
+                body += line.text
+            }
+            let old = first.oldPosition - (oldCount == 0 ? 1 : 0)
+            let new = first.newPosition - (newCount == 0 ? 1 : 0)
+            let header = "@@ -\(old),\(oldCount) +\(new),\(newCount) @@"
+            remaining -= header.utf16.count + 1
+            guard remaining >= 0 else { return nil }
+            if !diff.isEmpty { diff += "\n" }
+            diff += header + body
+        }
+        func span(_ numbers: [Int]) -> String {
+            guard let first = numbers.first, let last = numbers.last else { return "" }
+            return first == last ? "\(first)" : "\(first)–\(last)"
+        }
+        let before = span(rows.compactMap(\.oldNumber))
+        let after = span(rows.compactMap { $0.kind == .deletion ? nil : $0.number })
+        let old = "\(previousPath ?? path):\(before)"
+        let new = "\(path):\(after)"
+        if after.isEmpty { return (old + " (removed)", diff) }
+        return (rows.contains { $0.kind == .deletion } ? "\(old) → \(new)" : new, diff)
+    }
+
     // Additions and deletions can share a line number. Follow the text if
     // another edit moved it, then fall back to the same side and line number.
     func row(matching line: Line, near row: Int) -> Int? {
@@ -119,17 +164,18 @@ struct GitPatch: Sendable {
             if line.hasPrefix("@@ ") {
                 let fields = line.split(separator: " ", maxSplits: 3)
                 func start(_ range: Substring) -> Int {
-                    Int(range.dropFirst().prefix { $0.isNumber }) ?? 0
+                    let number = Int(range.dropFirst().prefix { $0.isNumber }) ?? 0
+                    return range.hasSuffix(",0") ? number &+ 1 : number
                 }
                 guard fields.count >= 3 else { continue }
                 old = start(fields[1])
                 new = start(fields[2])
                 inHunk = true
                 nextDeletion = nil
-                file.lines.append(.init(kind: .header, number: nil, text: line))
+                file.lines.append(.init(kind: .header, text: line))
             } else if inHunk && line.first == "+" {
                 let row = file.lines.count
-                file.lines.append(.init(kind: .addition, number: new, text: line.dropFirst(), comparisonRow: nextDeletion))
+                file.lines.append(.init(kind: .addition, text: line.dropFirst(), oldPosition: old, newPosition: new, comparisonRow: nextDeletion))
                 if let removed = nextDeletion {
                     file.lines[removed].comparisonRow = row
                     nextDeletion = file.lines[removed + 1].kind == .deletion ? removed + 1 : nil
@@ -138,12 +184,12 @@ struct GitPatch: Sendable {
                 new &+= 1
             } else if inHunk && line.first == "-" {
                 if file.lines.last?.kind != .deletion { nextDeletion = file.lines.count }
-                file.lines.append(.init(kind: .deletion, number: old, text: line.dropFirst(), oldNumber: old))
+                file.lines.append(.init(kind: .deletion, text: line.dropFirst(), oldPosition: old, newPosition: new))
                 file.deletions += 1
                 old &+= 1
             } else if inHunk && line.first == " " {
                 nextDeletion = nil
-                file.lines.append(.init(kind: .context, number: new, text: line.dropFirst(), oldNumber: old))
+                file.lines.append(.init(kind: .context, text: line.dropFirst(), oldPosition: old, newPosition: new))
                 old &+= 1
                 new &+= 1
             } else if !inHunk && (line.hasPrefix("--- ") || line.hasPrefix("+++ ")) {
@@ -158,7 +204,7 @@ struct GitPatch: Sendable {
                 if !inHunk && line.hasPrefix("deleted file mode ") { file.isDeleted = true }
                 if line.hasPrefix("rename from ") { file.previousPath = unquote(line.dropFirst(12)) }
                 if line.hasPrefix("rename to ") { file.path = unquote(line.dropFirst(10)) }
-                file.lines.append(.init(kind: .note, number: nil, text: line))
+                file.lines.append(.init(kind: .note, text: line))
             }
         }
         finish()

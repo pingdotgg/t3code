@@ -177,7 +177,7 @@ final class GitViewController: UITableViewController {
                 let folder = response["taskFolder"]
                 taskFolder = folder["projectId"].string == project.id &&
                     folder["projectPath"].string?.utf8.elementsEqual(cwd.utf8) == true ? folder : .null
-                supportsGuardedAdd = response["supportsGuardedAdd"] == true
+                supportsGuardedAdd = response["supportsBranchGuardedAdd"] == true
                 render()
             } catch {
                 guard let self, !Task.isCancelled else { return }
@@ -305,19 +305,31 @@ final class GitViewController: UITableViewController {
     }
 
     private func chooseRepository() {
-        guard let project, let threadID, let socket = repositorySocket else {
+        guard let project, let threadID, let target = repositoryTarget else {
             reportFailure(RPCSubscription.changed)
             return
         }
-        let picker = GitRepositoryPicker(rpc: rpc, socket: socket, projectID: project.id,
-                                         cwd: cwd) { [weak self, cwd] repository in
+        guard let branch = target.branch, !branch.isEmpty else {
+            reportFailure(RPCError(String(localized: "No saved branch")))
+            return
+        }
+        let picker = GitRepositoryPicker(rpc: rpc, socket: target.socket, projectID: project.id,
+                                         cwd: cwd, branch: branch) { [weak self, cwd] repository in
             guard let self, self.cwd.utf8.elementsEqual(cwd.utf8), self.threadID == threadID,
-                  repositorySocket == socket else { throw RPCSubscription.changed }
+                  let current = repositoryTarget, current.socket == target.socket else { throw RPCSubscription.changed }
+            guard current.branch?.utf8.elementsEqual(branch.utf8) == true else {
+                let required = String(localized: "Requires branch \(visibleApprovalText(branch))")
+                let actual = current.branch.map { String(localized: "Current branch \(visibleApprovalText($0))") }
+                    ?? String(localized: "No saved branch")
+                let restore = String(localized: "Restore the original checkout, then try again.")
+                throw RPCError([required, actual, restore].joined(separator: "\n"))
+            }
             let input: JSON = [
                 "threadId": .string(threadID), "repositoryPath": .string(repository.path),
-                "expectedProjectId": .string(project.id), "expectedWorktreePath": .string(cwd)
+                "expectedProjectId": .string(project.id), "expectedWorktreePath": .string(cwd),
+                "expectedBranch": .string(branch)
             ]
-            let updated = try await rpc.call("workspace.addTaskFolderRepository", input, on: socket)
+            let updated = try await rpc.call("workspace.addTaskFolderRepository", input, on: target.socket)
             guard self.cwd.utf8.elementsEqual(cwd.utf8), self.threadID == threadID else { return }
             folderRequest?.cancel()
             taskFolder = updated
@@ -326,13 +338,14 @@ final class GitViewController: UITableViewController {
         navigationController?.pushViewController(picker, animated: true)
     }
 
-    private var repositorySocket: Int? {
+    private var repositoryTarget: (socket: Int, branch: String?)? {
         guard canWrite, permissions.contains("filesystem:read"), supportsGuardedAdd, activity == nil,
               let chat = (navigationController as? ThreadTools)?.activeSource,
               chat.rpc === rpc, chat.threadID == threadID, chat.thread?.projectId == project?.id,
               chat.thread?.worktreePath?.utf8.elementsEqual(cwd.utf8) == true,
-              chat.workspace?.changingWorkspace != threadID else { return nil }
-        return chat.checkoutSocket
+              chat.workspace?.changingWorkspace != threadID, let socket = chat.checkoutSocket,
+              let row = chat.workspace?.snapshot.threads.first(where: { $0.id == threadID }) else { return nil }
+        return (socket, row.branch)
     }
 
     private func addWorkingTree() {

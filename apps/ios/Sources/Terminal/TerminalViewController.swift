@@ -13,7 +13,18 @@ final class TerminalViewController: UIViewController {
     private var writer: TerminalWriter? {
         didSet { if oldValue != nil { command?.invalidate() } }
     }
-    private var attached: (tab: TerminalTab, subscription: RPCSubscription)?
+    private var attached: (tab: TerminalTab, subscription: RPCSubscription, restoration: TerminalRestoration?)?
+    private var restoringTerminal: TerminalRestoration?
+
+    var restorableTerminal: TerminalRestoration? {
+        guard canRead, hasSessionList, !stopped, !isReviewingCommand, terminalChat != nil,
+              let attached, let terminal = attached.restoration,
+              terminal.matches(attached.tab, cwd: cwd, worktreePath: worktreePath),
+              sessions.tabs.contains(where: { terminal.matches($0, cwd: cwd, worktreePath: worktreePath) })
+        else { return nil }
+        return terminal
+    }
+
     private var command: TerminalCommandReview?
     private var pendingScript: TerminalScriptRun?
     private var hasSessionList = false
@@ -37,13 +48,16 @@ final class TerminalViewController: UIViewController {
     private lazy var stack = UIStackView(arrangedSubviews: [notice, surface, surface.keys])
     private lazy var bottomLimit = stack.bottomAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.bottomAnchor)
 
-    init(rpc: RPCClient, environment: SavedEnvironment, cwd: String, threadID: String, worktreePath: String? = nil) {
+    init(rpc: RPCClient, environment: SavedEnvironment, cwd: String, threadID: String, worktreePath: String? = nil,
+         restoringTerminal: TerminalRestoration? = nil) {
         self.rpc = rpc
         self.cwd = cwd
         self.worktreePath = worktreePath
         canRead = environment.permissions.contains("terminal:read")
         canOperate = environment.permissions.contains("terminal:operate")
         sessions = TerminalTabs(threadID: threadID)
+        self.restoringTerminal = restoringTerminal
+        selection = restoringTerminal?.id
         super.init(nibName: nil, bundle: nil)
         title = String(localized: "Terminal")
     }
@@ -136,7 +150,7 @@ final class TerminalViewController: UIViewController {
 
     private func connect() {
         disconnect()
-        guard canRead || canOperate else {
+        guard canRead || (canOperate && restoringTerminal == nil) else {
             show(String(localized: "You do not have terminal access."))
             return
         }
@@ -163,7 +177,7 @@ final class TerminalViewController: UIViewController {
             } catch {
                 if !Task.isCancelled {
                     if self?.hasSessionList == false { self?.pendingScript = nil }
-                    self?.show(error.localizedDescription, action: String(localized: "Retry"))
+                    self?.show(error.localizedDescription, action: .retry)
                 }
             }
         }
@@ -197,7 +211,15 @@ final class TerminalViewController: UIViewController {
                 return
             }
         }
-        if event["type"] == "remove", event["terminalId"].string == selection {
+        if let terminal = restoringTerminal {
+            guard selection == terminal.id,
+                  sessions.tabs.contains(where: { terminal.matches($0, cwd: cwd, worktreePath: worktreePath) }) else {
+                restorationUnavailable()
+                return
+            }
+            if attachment == nil { attach(terminal.id) }
+            else { updateControls() }
+        } else if event["type"] == "remove", event["terminalId"].string == selection {
             closed()
         } else if attachment == nil {
             if let selection, sessions.tabs.contains(where: { $0.id == selection }) {
@@ -209,11 +231,18 @@ final class TerminalViewController: UIViewController {
             } else {
                 selection = nil
                 surface.alpha = 0
-                show(String(localized: "No open terminals."), action: canOperate ? String(localized: "New Terminal") : nil)
+                show(String(localized: "No open terminals."), action: canOperate ? .create : nil)
             }
         } else {
             updateControls()
         }
+    }
+
+    private func restorationUnavailable() {
+        detach()
+        selection = nil
+        surface.alpha = 0
+        show(String(localized: "The previous terminal is no longer available."), action: canOperate ? .create : nil)
     }
 
     private func target(_ id: String) -> JSON {
@@ -226,13 +255,17 @@ final class TerminalViewController: UIViewController {
         let socket = origin?.terminalSocket
         if let selection, selection != id { command?.invalidate() }
         detach()
+        if start { restoringTerminal = nil }
         pendingScript = run
         opened = true
         selection = id
         surface.alpha = 0
         show(String(localized: "Connecting…"))
         var parameters = target(id)
-        if canOperate {
+        parameters["maxHistoryBytes"] = 524288
+        // Supplying cwd can create a missing shell even with restartIfNotRunning set to false.
+        // Wait for the restored session's identity before resizing the shared terminal.
+        if canOperate, restoringTerminal == nil {
             if let tab = sessions.tabs.first(where: { $0.id == id }) {
                 parameters["cwd"] = .string(tab.cwd)
                 parameters["worktreePath"] = tab.worktreePath.map(JSON.string) ?? .null
@@ -242,7 +275,6 @@ final class TerminalViewController: UIViewController {
                 run?.script.configure(&parameters, worktreePath: worktreePath)
             }
             parameters["restartIfNotRunning"] = .bool(start)
-            parameters["maxHistoryBytes"] = 524288
             if let grid = surface.grid { parameters = grid.applying(to: parameters) }
         }
         let method = canOperate ? "terminal.attach" : "terminal.observe"
@@ -268,7 +300,7 @@ final class TerminalViewController: UIViewController {
                 if !Task.isCancelled {
                     self?.pendingScript = nil
                     self?.writer = nil
-                    self?.show(error.localizedDescription, action: String(localized: "Retry"))
+                    self?.show(error.localizedDescription, action: .retry)
                 }
             }
         }
@@ -278,6 +310,15 @@ final class TerminalViewController: UIViewController {
         switch event["type"] {
         case "snapshot", "restarted":
             let snapshot = event["snapshot"]
+            let tab = TerminalTab(snapshot, threadID: sessions.threadID)
+            let terminal = TerminalRestoration(snapshot)
+            if let restoringTerminal {
+                guard let tab, terminal == restoringTerminal,
+                      restoringTerminal.matches(tab, cwd: cwd, worktreePath: worktreePath) else {
+                    restorationUnavailable()
+                    return
+                }
+            }
             writer = nil
             attached = nil
             sentGrid = nil
@@ -285,23 +326,23 @@ final class TerminalViewController: UIViewController {
             resizing = nil
             view.layoutIfNeeded()
             guard surface.reset(history: snapshot["history"].string ?? "", size: snapshot) else {
-                show(String(localized: "Could not start the terminal display."), action: String(localized: "Retry"))
+                show(String(localized: "Could not start the terminal display."), action: .retry)
                 return
             }
             surface.alpha = 1
-            if let tab = TerminalTab(snapshot, threadID: sessions.threadID) { attached = (tab, subscription) }
+            if let tab { attached = (tab, subscription, terminal) }
             stopped = snapshot["status"] == "exited" || snapshot["status"] == "error"
             if stopped {
                 show(
                     snapshot["error"].string ?? String(localized: "The shell exited."),
-                    action: canOperate ? String(localized: "Restart") : nil)
+                    action: canOperate ? .restart : nil)
             } else if canOperate {
                 var destination = target(id)
                 if snapshot["supportsConditionalWrites"].bool == true, snapshot["pid"].int != nil {
                     destination["expectedPid"] = snapshot["pid"]
                 }
                 writer = TerminalWriter(rpc: rpc, target: destination, subscription: subscription) { [weak self] error in
-                    self?.show(error.localizedDescription, action: String(localized: "Retry"))
+                    self?.show(error.localizedDescription, action: .retry)
                 }
                 if command != nil { surface.showPrompt() }
                 command?.hasOutput = surface.hasOutput
@@ -316,6 +357,8 @@ final class TerminalViewController: UIViewController {
         case "activity":
             surface.updateSharedGrid(event)
         case "cleared":
+            attached?.restoration = nil
+            activeChat?.workspace?.rememberTool()
             _ = surface.reset(history: event["pendingControlSequence"].string ?? "")
             command?.hasOutput = surface.hasOutput
         case "closed":
@@ -326,13 +369,17 @@ final class TerminalViewController: UIViewController {
             let exit = event["exitCode"].int.map { String(localized: "The shell exited with code \($0).") }
             show(
                 event["message"].string ?? exit ?? String(localized: "The shell exited."),
-                action: canOperate ? String(localized: "Restart") : nil)
+                action: canOperate ? .restart : nil)
         default:
             break
         }
     }
 
     private func closed() {
+        if restoringTerminal != nil {
+            restorationUnavailable()
+            return
+        }
         let previous = selection
         command?.invalidate()
         pendingScript = nil
@@ -342,18 +389,31 @@ final class TerminalViewController: UIViewController {
         if let next = sessions.tabs.first(where: { $0.id != previous }) {
             attach(next.id)
         } else {
-            show(String(localized: "Terminal closed."), action: canOperate ? String(localized: "New Terminal") : nil)
+            show(String(localized: "Terminal closed."), action: canOperate ? .create : nil)
         }
     }
 
+    private enum NoticeAction {
+        case retry, create, restart
+
+        var title: String {
+            switch self {
+            case .retry: String(localized: "Retry")
+            case .create: String(localized: "New Terminal")
+            case .restart: String(localized: "Restart")
+            }
+        }
+    }
+
+    private var noticeAction: NoticeAction?
+
     private func retryConnection() {
         pendingScript = nil
-        if stopped, canOperate, let selection {
-            attach(selection, start: true)
-        } else if selection == nil, opened, canOperate {
-            startNewTerminal()
-        } else {
-            connect()
+        switch noticeAction {
+        case .retry: connect()
+        case .create: if canOperate { startNewTerminal() }
+        case .restart: if canOperate, stopped, let selection { attach(selection, start: true) }
+        case nil: break
         }
     }
 
@@ -399,7 +459,7 @@ final class TerminalViewController: UIViewController {
                                          whileActive: writer.subscription)
         guard !Task.isCancelled, self.writer === writer else { return }
         guard let status, run.matchesCheckout(status) else {
-            show(String(localized: "Script not sent. Check the branch in Changes."))
+            showCheckoutWarning(run, status: status)
             return
         }
         guard view.window != nil, selection == id, run.isCurrent(in: activeChat) else {
@@ -407,6 +467,25 @@ final class TerminalViewController: UIViewController {
             return
         }
         writer.write(input, as: .script)
+    }
+
+    private func showCheckoutWarning(_ run: TerminalScriptRun, status: JSON?) {
+        let title = String(localized: "Script not sent")
+        let message = run.checkoutWarning(status)
+        guard let chat = activeChat, view.window != nil, presentedViewController == nil else {
+            show(title + "\n" + message)
+            return
+        }
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        let canOpen = chat.workspace?.availableActions(for: chat).contains(.changes) == true
+        if canOpen {
+            alert.addAction(UIAlertAction(title: String(localized: "Open Changes"), style: .default) { [weak self, weak chat] _ in
+                guard let self, let chat, activeChat === chat, chat.checkoutSocket == run.socket else { return }
+                chat.workspace?.runTool(.changes, from: chat)
+            })
+        }
+        alert.addAction(UIAlertAction(title: canOpen ? String(localized: "Cancel") : String(localized: "OK"), style: .cancel))
+        present(alert, animated: true)
     }
 
     private func sendSizeIfNeeded() {
@@ -417,7 +496,7 @@ final class TerminalViewController: UIViewController {
             do {
                 _ = try await rpc.call("terminal.resize", payload)
             } catch {
-                if !Task.isCancelled { self?.show(error.localizedDescription, action: String(localized: "Retry")) }
+                if !Task.isCancelled { self?.show(error.localizedDescription, action: .retry) }
             }
             guard !Task.isCancelled else { return }
             self?.resizing = nil
@@ -425,11 +504,12 @@ final class TerminalViewController: UIViewController {
         }
     }
 
-    private func show(_ message: String?, action: String? = nil) {
+    private func show(_ message: String?, action: NoticeAction? = nil) {
+        noticeAction = action
         status.text = message
         notice.isHidden = message == nil && action == nil
         status.isHidden = message == nil
-        retry.configuration?.title = action
+        retry.configuration?.title = action?.title
         retry.isHidden = action == nil
         updateControls()
     }
@@ -453,7 +533,9 @@ final class TerminalViewController: UIViewController {
                 title: tab.label, subtitle: tab.running ? tab.cwd : String(localized: "Exited"),
                 state: tab.id == selection ? .on : .off
             ) { [weak self] _ in
-                if self?.selection != tab.id { self?.attach(tab.id) }
+                guard let self, selection != tab.id, sessions.tabs.contains(tab) else { return }
+                restoringTerminal = nil
+                attach(tab.id)
             }
         }
         if canOperate {
@@ -542,13 +624,15 @@ final class TerminalViewController: UIViewController {
         }
         more.menu = UIMenu(children: actions)
         more.isEnabled = selection != nil && surface.alpha > 0
+        // The session list, first snapshot and end of script review can arrive in any order.
+        activeChat?.workspace?.rememberTool()
     }
 
     private func mutate(_ method: String, id: String) {
         let payload = target(id)
         Task { [weak self, rpc] in
             do { _ = try await rpc.call(method, payload) } catch {
-                self?.show(error.localizedDescription, action: String(localized: "Retry"))
+                self?.show(error.localizedDescription, action: .retry)
             }
         }
     }
@@ -622,7 +706,7 @@ final class TerminalViewController: UIViewController {
                     chat.focusComposerIfVisible()
                 }
             }
-            let nav = UINavigationController(rootViewController: picker)
+            let nav = HorizontalNavigation(rootViewController: picker)
             (navigationController as? ThreadTools)?.placeSheet(nav)
             present(nav, animated: true)
         }

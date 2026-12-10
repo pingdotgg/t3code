@@ -244,6 +244,8 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     var editingFilePath: String? { edit == nil ? nil : path }
     var isTyping: Bool { text.isEditable && text.isFirstResponder }
     var recentFilePath: String { displayPath }
+    var restorationPath: String? { editKey.path(in: files.environment.id, cwd: files.cwd) }
+    var readingLine: Int? { text.isEditable ? text.selectedLine : text.readingLine }
     var hasFileDraft: Bool { needsRecovery }
     var draftFileKey: FileEdits.Key? { needsRecovery ? editKey : nil }
     var editingFileID: String? { edit == nil ? nil : editKey.identity }
@@ -828,6 +830,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     }
 
     private func notifyEditorChanged() {
+        (navigationController as? ThreadTools)?.activeSource?.workspace?.rememberTool()
         NotificationCenter.default.post(name: FileRecoveryButton.editorChanged, object: self)
     }
 
@@ -1296,6 +1299,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
 
     private func finishedReadingScroll() {
         text.rememberReadingPosition()
+        (navigationController as? ThreadTools)?.activeSource?.workspace?.rememberTool()
         if needsRecovery { persist() }
     }
 

@@ -114,7 +114,6 @@
 "Actions (%lld)" = "Acciones (%lld)";
 "Activity" = "Actividad";
 "Activity included in the report" = "Actividad incluida en el informe";
-"Add a worktree on this thread’s branch" = "Añadir un worktree en la rama de este hilo";
 "Add repository" = "Añadir repositorio";
 "Add route" = "Añadir ruta";
 "Add" = "Añadir";
@@ -788,6 +787,7 @@
 "Keep server awake while agents work" = "Mantener activo mientras trabajan los agentes";
 "Keep the current draft?" = "¿Conservar el borrador actual?";
 "Keep the original" = "Conservar el original";
+"Keep the same server and port." = "Usa el mismo servidor y el mismo puerto.";
 "Keep threads with open pull requests" = "Conservar hilos con pull requests abiertas";
 "Kept out of chat. This agent’s commands can read the private files for 24 hours." = "Los datos no aparecen en el chat. Los comandos de este agente pueden leer los archivos privados durante 24 horas.";
 "Labels" = "Etiquetas";
@@ -1378,7 +1378,7 @@
 "Schedule" = "Programación";
 "Scheduled task" = "Tarea programada";
 "Scheduled tasks" = "Tareas programadas";
-"Script not sent. Check the branch in Changes." = "No se envió el script. Comprueba la rama en Cambios.";
+"Script not sent" = "No se envió el script";
 "Script not sent. Check the terminal and choose the script again." = "No se envió el script. Comprueba la terminal y vuelve a elegir el script.";
 "Search" = "Buscar";
 "Search issues" = "Buscar issues";
@@ -1617,6 +1617,7 @@
 "The guest loses access and the link stops working." = "El invitado pierde el acceso y el enlace deja de funcionar.";
 "The guest loses access. Waiting messages and their attachments will be removed." = "El invitado perderá el acceso. Se eliminarán los mensajes pendientes y sus adjuntos.";
 "The host no longer has progress for this clone. Check the project folder." = "El host ya no tiene datos de progreso de esta clonación. Comprueba la carpeta del proyecto.";
+"The local server refused the connection. Start it on this machine and reload." = "El servidor local rechazó la conexión. Inícialo en este equipo y vuelve a cargar la página.";
 "The model or its settings changed. Check the model before sending." = "El modelo o su configuración han cambiado. Revisa el modelo antes de enviar.";
 "The original and your draft stay unchanged." = "El original y tu borrador no cambiarán.";
 "The original destination is unavailable. Copy the message or open an attachment to save it." = "El destino original no está disponible. Copia el mensaje o abre un adjunto para guardarlo.";
@@ -1624,6 +1625,7 @@
 "The page closed its file picker. Choose the files again." = "La página cerró el selector. Vuelve a elegir los archivos.";
 "The preview closed." = "Se cerró la vista previa.";
 "The previous message was sent. Check the new workspace before sending again." = "Se envió el mensaje anterior. Revisa el nuevo espacio de trabajo antes de volver a enviar.";
+"The previous terminal is no longer available." = "La sesión de terminal anterior ya no está disponible.";
 "The prompt contains only hidden characters." = "El prompt solo contiene caracteres ocultos.";
 "The provider did not report a reset time. Retry when your limit resets." = "Se alcanzó el límite de uso. El proveedor no indicó cuándo se restablece. Vuelve a intentarlo manualmente cuando tu límite esté disponible.";
 "The provider has no child work to show." = "El proveedor no tiene subtareas que mostrar.";
@@ -1709,6 +1711,7 @@
 "This link has no prompt." = "Este enlace no tiene prompt.";
 "This link will stop working." = "Este enlace dejará de funcionar.";
 "This machine cannot accept one of the files. Deselect it or choose another machine." = "Este equipo no admite uno de los archivos. Desmárcalo o elige otro equipo.";
+"This machine has turned off local previews." = "Las vistas previas locales están desactivadas en este equipo.";
 "This machine is already saved. In Settings, hold its name and choose Add route." = "Este equipo ya está guardado. En Ajustes, mantén pulsado su nombre y elige Añadir ruta.";
 "This message is no longer available." = "Este mensaje ya no está disponible.";
 "This page tried to leave the selected server." = "Esta página intentó salir del servidor seleccionado.";
@@ -1828,6 +1831,7 @@
 "Update Draft" = "Actualizar borrador";
 "Update queued message" = "Actualizar mensaje en cola";
 "Update saved view" = "Actualizar vista guardada";
+"Update T3 Code on this machine to preview local servers." = "Actualiza T3 Code en este equipo para ver una vista previa de los servidores locales.";
 "Update the host to add a worktree." = "Actualiza el servidor para añadir un worktree.";
 "Update the host to change queued messages." = "Actualiza el servidor para modificar los mensajes en cola.";
 "Update the host to resume this thread safely." = "Actualiza el servidor para reanudar este hilo de forma segura.";

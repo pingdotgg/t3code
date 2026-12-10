@@ -16,6 +16,7 @@ struct LocalPreviewTarget: Sendable {
               var parts = URLComponents(url: address, resolvingAgainstBaseURL: false) else { return nil }
         original = address
         self.port = port
+        parts.scheme = "http"
         parts.host = Self.host
         if parts.path.isEmpty { parts.path = "/" }
         guard let url = parts.url else { return nil }
@@ -26,6 +27,93 @@ struct LocalPreviewTarget: Sendable {
         guard let url, url.scheme == "http", url.host == Self.host, url.user == nil, url.password == nil else { return false }
         return (url.port ?? 80) == Int(port)
     }
+
+    func displayURL(_ url: URL) -> URL {
+        guard allows(url), var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return original }
+        parts.host = original.host
+        parts.port = Int(port)
+        return parts.url ?? original
+    }
+
+    func navigationURL(_ text: String) -> URL? {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.hasPrefix("/"), !value.hasPrefix("//"), let address = URL(string: value, relativeTo: url)?.absoluteURL {
+            return allows(address) ? address : nil
+        }
+        guard let next = LocalPreviewTarget(value), next.port == port else { return nil }
+        return next.url
+    }
+}
+
+enum LocalPreviewFailure: Error {
+    case disabled, refused, outdated, unavailable
+
+    init(_ response: HTTPURLResponse?) {
+        if response?.value(forHTTPHeaderField: "x-t3-tunnel-disabled") == "1" { self = .disabled }
+        else if response?.value(forHTTPHeaderField: "x-t3-tunnel-port-refused") == "1" { self = .refused }
+        else if let status = response?.statusCode, status == 404 || (200..<300).contains(status) { self = .outdated }
+        else { self = .unavailable }
+    }
+}
+
+// A tunnel message can split a header or also contain the start of a binary body.
+// Inspect only HTTP headers, through the first final response or WebSocket upgrade.
+struct LocalPreviewResponse {
+    private static let separator = Data("\r\n\r\n".utf8)
+    private let port: UInt16
+    private var pending = Data()
+    private var complete = false
+
+    init(port: UInt16) { self.port = port }
+
+    mutating func receive(_ bytes: Data) throws -> Data {
+        guard !complete else { return bytes }
+        var result = Data()
+        var remaining = bytes[...]
+        while !remaining.isEmpty {
+            let previous = pending.count
+            pending.append(remaining.prefix(64 * 1024 - previous))
+            let scan = max(0, previous - 3)..<pending.count
+            guard let end = pending.range(of: Self.separator, in: scan) else {
+                guard pending.count < 64 * 1024 else { throw URLError(.badServerResponse) }
+                break
+            }
+            remaining = remaining.dropFirst(end.upperBound - previous)
+            guard let header = String(data: pending[..<end.lowerBound], encoding: .isoLatin1) else {
+                throw URLError(.badServerResponse)
+            }
+            var lines = header.components(separatedBy: "\r\n")
+            guard let code = lines.first?.split(separator: " ").dropFirst().first.flatMap({ Int($0) }) else {
+                throw URLError(.badServerResponse)
+            }
+            if (300..<400).contains(code),
+               let i = lines.firstIndex(where: { $0.lowercased().hasPrefix("location:") }),
+               let location = redirect(String(lines[i].dropFirst("location:".count))) {
+                lines[i] = "Location: " + location
+                guard let rewritten = lines.joined(separator: "\r\n").data(using: .isoLatin1) else {
+                    throw URLError(.badServerResponse)
+                }
+                result.append(rewritten)
+                result.append(Self.separator)
+            } else { result.append(pending[..<end.upperBound]) }
+            pending.removeAll()
+            if code == 101 || !(100..<200).contains(code) {
+                complete = true
+                result.append(remaining)
+                break
+            }
+        }
+        return result
+    }
+
+    private func redirect(_ value: String) -> String? {
+        let location = value.trimmingCharacters(in: .whitespaces)
+        guard var parts = URLComponents(string: location), parts.scheme?.lowercased() == "http" || location.hasPrefix("//"),
+              parts.user == nil, parts.password == nil, (parts.port ?? 80) == Int(port),
+              let url = parts.url, BrowserAddress.isLoopback(url) else { return nil }
+        parts.host = LocalPreviewTarget.host
+        return parts.string
+    }
 }
 
 @MainActor
@@ -34,6 +122,8 @@ final class LocalPreviewTunnel {
     private let session: URLSession
     private var jobs: [ObjectIdentifier: Task<Void, Never>] = [:]
     private let password = UUID().uuidString
+    private var onFailure: ((LocalPreviewFailure) -> Void)?
+    var lastFailure: LocalPreviewFailure?
 
     init(target: LocalPreviewTarget, environment: SavedEnvironment, rpc: RPCClient, socketID: Int) throws {
         let parameters = NWParameters.tcp
@@ -53,26 +143,38 @@ final class LocalPreviewTunnel {
                 let bridge = PreviewConnection(connection: connection, access: access, port: target.port, password: password)
                 connection.start(queue: .global(qos: .userInitiated))
                 jobs[key] = Task { [weak self] in
-                    defer { self?.jobs[key] = nil }
-                    await withTaskCancellationHandler {
-                        try? await bridge.run(session: session)
-                    } onCancel: { connection.cancel() }
+                    defer {
+                        connection.cancel()
+                        self?.jobs[key] = nil
+                    }
+                    do {
+                        try await withTaskCancellationHandler {
+                            try await bridge.run(session: session)
+                        } onCancel: { connection.cancel() }
+                    } catch let failure as LocalPreviewFailure {
+                        guard !Task.isCancelled else { return }
+                        // WebKit can report a failed navigation as soon as the reply is written.
+                        self?.lastFailure = failure
+                        try? await bridge.refuse(failure)
+                        if !Task.isCancelled { self?.onFailure?(failure) }
+                    } catch { /* WebKit handles individual socket closures. */ }
                 }
             }
         }
     }
 
-    func start(ready: @escaping (ProxyConfiguration) -> Void, failed: @escaping () -> Void) {
+    func start(ready: @escaping (ProxyConfiguration) -> Void, failed: @escaping (LocalPreviewFailure) -> Void) {
+        onFailure = failed
         listener.stateUpdateHandler = { [weak self] state in
             guard let self else { return }
             switch state {
             case .ready:
-                guard let port = listener.port else { failed(); return }
+                guard let port = listener.port else { failed(.unavailable); return }
                 var proxy = ProxyConfiguration(socksv5Proxy: .hostPort(host: "127.0.0.1", port: port))
                 proxy.applyCredential(username: "preview", password: password)
                 proxy.allowFailover = false
                 ready(proxy)
-            case .failed: failed()
+            case .failed: failed(.unavailable)
             default: break
             }
         }
@@ -105,7 +207,10 @@ private actor TunnelAccess {
 
     func endpoint() async throws -> URL {
         guard await rpc.connectedSocketID == socketID else { throw RPCSubscription.changed }
-        if let ticket, let (url, expires) = try? await ticket.value, expires.timeIntervalSinceNow > 15 { return url }
+        if let ticket, let (url, expires) = try? await ticket.value, expires.timeIntervalSinceNow > 15 {
+            guard await rpc.connectedSocketID == socketID else { throw RPCSubscription.changed }
+            return url
+        }
         let next = Task { [environment, session, port] in
             var request = try await EnvironmentAuth.shared.request(
                 for: environment.id, path: "/api/auth/websocket-ticket/media", method: "POST")
@@ -137,40 +242,61 @@ private struct PreviewConnection: Sendable {
     let port: UInt16
     let password: String
 
+    // Closing without a SOCKS reply leaves WebKit waiting for its own timeout.
+    func refuse(_ reason: LocalPreviewFailure) async throws {
+        let code: UInt8 = reason == .refused ? 5 : reason == .disabled ? 2 : 1
+        try await write(Data([5, code, 0, 1, 0, 0, 0, 0, 0, 0]), final: true)
+    }
+
     func run(session: URLSession) async throws {
-        defer { connection.cancel() }
         let timeout = DispatchWorkItem { connection.cancel() }
         DispatchQueue.global().asyncAfter(deadline: .now() + 15, execute: timeout)
         defer { timeout.cancel() }
         try await authenticate()
-        let url = try await access.endpoint()
+        guard let url = try? await access.endpoint() else { throw LocalPreviewFailure.unavailable }
         try Task.checkCancellation()
         let socket = session.webSocketTask(with: URLRequest(url: url, timeoutInterval: 15))
         socket.maximumMessageSize = 16 * 1024 * 1024
         socket.resume()
         defer { socket.cancel(with: .goingAway, reason: nil) }
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            socket.sendPing { error in
-                if let error { continuation.resume(throwing: error) }
-                else { continuation.resume() }
+        do {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                socket.sendPing { error in
+                    if let error { continuation.resume(throwing: error) }
+                    else { continuation.resume() }
+                }
             }
-        }
+        } catch { throw LocalPreviewFailure(socket.response as? HTTPURLResponse) }
         try await write(Data([5, 0, 0, 1, 0, 0, 0, 0, 0, 0]))
         timeout.cancel()
-        try await withThrowingTaskGroup(of: Void.self) { group in
+        try await withThrowingTaskGroup(of: Bool.self) { group in
             defer {
                 connection.cancel()
                 socket.cancel()
                 group.cancelAll()
             }
             group.addTask {
-                try await socket.send(.data(requestHeaders()))
+                let request = try await requestHeaders()
+                try await socket.send(.data(request.bytes))
                 while let bytes = try await read() { try await socket.send(.data(bytes)) }
+                return request.upgrade
             }
             group.addTask {
-                while case let .data(bytes) = try await socket.receive() { try await write(bytes) }
+                var response = LocalPreviewResponse(port: port)
+                while case let .data(bytes) = try await socket.receive() {
+                    let output = try response.receive(bytes)
+                    if !output.isEmpty { try await write(output) }
+                }
+                return true
             }
-            _ = try await group.next()
+            // The HTTP client can finish writing before its response arrives.
+            // Bound the drain in case a cancelled request left an idle stream.
+            if try await group.next() == false {
+                let deadline = DispatchWorkItem { socket.cancel() }
+                DispatchQueue.global().asyncAfter(deadline: .now() + 30, execute: deadline)
+                defer { deadline.cancel() }
+                _ = try await group.next()
+            }
         }
     }
 
@@ -194,7 +320,7 @@ private struct PreviewConnection: Sendable {
 
     // Send localhost to dev servers that restrict Host. A fresh connection per
     // HTTP request leaves the body, downloads and upgraded WebSocket frames intact.
-    private func requestHeaders() async throws -> Data {
+    private func requestHeaders() async throws -> (bytes: Data, upgrade: Bool) {
         var bytes = Data()
         let separator = Data("\r\n\r\n".utf8)
         while bytes.count < 64 * 1024, let chunk = try await read() {
@@ -215,7 +341,7 @@ private struct PreviewConnection: Sendable {
             }
             guard var result = lines.joined(separator: "\r\n").data(using: .isoLatin1) else { break }
             result.append(bytes[end.lowerBound...])
-            return result
+            return (result, upgrade)
         }
         throw URLError(.badServerResponse)
     }
@@ -235,9 +361,9 @@ private struct PreviewConnection: Sendable {
         }
     }
 
-    private func write(_ data: Data) async throws {
+    private func write(_ data: Data, final: Bool = false) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            connection.send(content: data, completion: .contentProcessed { error in
+            connection.send(content: data, contentContext: final ? .finalMessage : .defaultMessage, completion: .contentProcessed { error in
                 if let error { continuation.resume(throwing: error) }
                 else { continuation.resume() }
             })
