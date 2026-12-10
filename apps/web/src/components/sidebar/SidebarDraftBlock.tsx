@@ -355,16 +355,18 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
   const draftsByThreadKey = useComposerDraftStore(
     useShallow((store) =>
       Object.fromEntries(
-        props.draftIds.map((draftId) => [draftId, store.draftsByThreadKey[draftId]] as const),
+        props.draftIds
+          .filter((draftId) => draftId !== props.routeDraftId)
+          .map((draftId) => [draftId, store.draftsByThreadKey[draftId]] as const),
       ),
     ),
   );
   const drafts = props.draftIds.flatMap((draftId) => {
     const session = draftThreadsByThreadKey[draftId];
     const composer =
-      (draftId === props.routeDraftId ? props.routeDraftComposer : null) ??
-      draftsByThreadKey[draftId] ??
-      null;
+      draftId === props.routeDraftId
+        ? props.routeDraftComposer
+        : (draftsByThreadKey[draftId] ?? null);
     return session ? [{ draftId, session, composer }] : [];
   });
   if (drafts.length === 0) {

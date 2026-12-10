@@ -101,3 +101,38 @@ it("keeps draft previews current through edits, promotion and removal", async ()
   await act(() => initial.clearDraftThread(nextDraftId));
   await expect.element(row).not.toBeInTheDocument();
 });
+
+it("keeps the open draft's row as it arrived while typing", async () => {
+  const initial = useComposerDraftStore.getState();
+  using _store = {
+    [Symbol.dispose]: () => useComposerDraftStore.setState(initial, true),
+  };
+  useComposerDraftStore.setState({
+    draftsByThreadKey: {},
+    draftThreadsByThreadKey: {},
+    logicalProjectDraftThreadKeyByLogicalProjectKey: {},
+  });
+  const environmentId = EnvironmentId.make("open-draft-environment");
+  const draftId = DraftId.make("open-draft");
+  initial.setProjectDraftThreadId(
+    scopeProjectRef(environmentId, ProjectId.make("open-draft-project")),
+    draftId,
+    { threadId: ThreadId.make("open-draft-thread") },
+  );
+  const terminalLabels = new Map([[`${environmentId}:open-draft-thread`, "dev"]]);
+  const onRender = vi.fn();
+  await using screen = await render(
+    <Profiler id="draft-block" onRender={onRender}>
+      <ul>
+        <DraftBlock routeDraftId={draftId} terminalLabels={terminalLabels} />
+      </ul>
+    </Profiler>,
+  );
+  const row = screen.getByTestId("sidebar-draft-row");
+  await expect.element(row).toHaveAccessibleName("dev, Unsent draft");
+
+  const rendersBeforeTyping = onRender.mock.calls.length;
+  await act(() => initial.setPrompt(draftId, "Typed while open"));
+  await expect.element(row).toHaveAccessibleName("dev, Unsent draft");
+  expect(onRender).toHaveBeenCalledTimes(rendersBeforeTyping);
+});
