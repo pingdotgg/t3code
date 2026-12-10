@@ -1150,85 +1150,55 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     return !contentIndexPending;
   });
 
+  // Best effort: a listing that fails or is cut short only leaves those files unexcluded, so
+  // large repositories keep the git fallback instead of waiting on the index.
   const listOversizedGitGrepPaths = Effect.fn("WorkspaceSearchIndex.listOversizedGitGrepPaths")(
     function* () {
-      const oversized = new Set<string>();
-      const [tracked, working] = yield* Effect.all(
+      const listRecords = (args: ReadonlyArray<string>) =>
+        vcsProcess
+          .run({
+            operation: "WorkspaceSearchIndex.gitGrepSizeCheck",
+            command: "git",
+            args: ["-c", "core.quotePath=false", "-c", "core.fsmonitor=false", ...args, "--", "."],
+            cwd,
+            allowNonZeroExit: true,
+            timeoutMs: 10_000,
+            maxOutputBytes: 16 * 1024 * 1024,
+            outputMode: "truncate",
+          })
+          .pipe(
+            Effect.map((output) => {
+              if (output.exitCode !== 0) return [];
+              const records = output.stdout.split("\0");
+              // The last record of a truncated listing may be cut mid-path.
+              if (output.stdoutTruncated) records.pop();
+              return records.filter((record) => record.length > 0);
+            }),
+            Effect.orElseSucceed((): Array<string> => []),
+          );
+      // Git grep reads tracked files from the working tree, so HEAD sizes cover only unchanged
+      // files; staged, modified and untracked ones are measured on disk.
+      const [tracked, staged, working] = yield* Effect.all(
         [
-          vcsProcess
-            .run({
-              operation: "WorkspaceSearchIndex.gitGrepSizeCheck",
-              command: "git",
-              args: [
-                "-c",
-                "core.quotePath=false",
-                "-c",
-                "core.fsmonitor=false",
-                "ls-tree",
-                "-r",
-                "-l",
-                "-z",
-                "HEAD",
-                "--",
-                ".",
-              ],
-              cwd,
-              allowNonZeroExit: true,
-              timeoutMs: 10_000,
-              maxOutputBytes: 16 * 1024 * 1024,
-              outputMode: "truncate",
-            })
-            .pipe(Effect.option),
-          vcsProcess
-            .run({
-              operation: "WorkspaceSearchIndex.gitGrepSizeCheck",
-              command: "git",
-              args: [
-                "-c",
-                "core.quotePath=false",
-                "-c",
-                "core.fsmonitor=false",
-                "ls-files",
-                "--others",
-                "--modified",
-                "--exclude-standard",
-                "-z",
-                "--",
-                ".",
-              ],
-              cwd,
-              allowNonZeroExit: true,
-              timeoutMs: 10_000,
-              maxOutputBytes: 16 * 1024 * 1024,
-              outputMode: "truncate",
-            })
-            .pipe(Effect.option),
+          listRecords(["ls-tree", "-r", "-l", "-z", "HEAD"]),
+          listRecords(["diff", "--cached", "--name-only", "--relative", "--no-renames", "-z"]),
+          listRecords(["ls-files", "--others", "--modified", "--exclude-standard", "-z"]),
         ],
-        { concurrency: 2 },
+        { concurrency: "unbounded" },
       );
 
-      if (Option.isNone(tracked) || Option.isNone(working) || working.value.exitCode !== 0) {
-        return Option.none<ReadonlySet<string>>();
-      }
-
-      if (tracked.value.exitCode === 0) {
-        if (tracked.value.stdoutTruncated) return Option.none<ReadonlySet<string>>();
-        for (const entry of tracked.value.stdout.split("\0")) {
-          if (!entry) continue;
-          const tab = entry.indexOf("\t");
-          if (tab === -1) continue;
-          const [, type, , size] = entry.slice(0, tab).split(/ +/);
-          if (type === "blob" && Number(size) > GIT_GREP_MAX_FILE_BYTES) {
-            oversized.add(entry.slice(tab + 1));
-          }
+      const oversized = new Set<string>();
+      for (const entry of tracked) {
+        const tab = entry.indexOf("\t");
+        if (tab === -1) continue;
+        const [, type, , size] = entry.slice(0, tab).split(/ +/);
+        if (type === "blob" && Number(size) > GIT_GREP_MAX_FILE_BYTES) {
+          oversized.add(entry.slice(tab + 1));
         }
       }
 
-      if (working.value.stdoutTruncated) return Option.none<ReadonlySet<string>>();
       // Git's standard excludes leave out the paths a `.ignore` re-includes; those are grepped too.
-      const candidatePaths = [...working.value.stdout.split("\0"), ...reincludedPaths].filter(
-        (relativePath) => relativePath.length > 0 && !oversized.has(relativePath),
-      );
+      const candidatePaths = new Set([...staged, ...working, ...reincludedPaths]);
       yield* Effect.forEach(
         candidatePaths,
         (relativePath) =>
@@ -1237,6 +1207,8 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
               Effect.sync(() => {
                 if (info.type === "File" && Number(info.size) > GIT_GREP_MAX_FILE_BYTES) {
                   oversized.add(relativePath);
+                } else {
+                  oversized.delete(relativePath);
                 }
               }),
             ),
@@ -1244,11 +1216,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
           ),
         { concurrency: GIT_GREP_STAT_CONCURRENCY, discard: true },
       );
-
-      if (oversized.size > GIT_GREP_MAX_EXCLUDED_OVERSIZED_PATHS) {
-        return Option.none<ReadonlySet<string>>();
-      }
-      return Option.some<ReadonlySet<string>>(oversized);
+      return new Set([...oversized].slice(0, GIT_GREP_MAX_EXCLUDED_OVERSIZED_PATHS));
     },
   );
 
@@ -1357,7 +1325,6 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     // The index may have finished while this search waited for the permit.
     if (yield* isContentIndexReady()) return Option.none();
     const oversizedPaths = yield* listOversizedGitGrepPaths();
-    if (Option.isNone(oversizedPaths)) return Option.none();
     const options = {
       ignoreCase: !input.caseSensitive,
       maxMatchesPerFile: CONTENT_SEARCH_MAX_MATCHES_PER_FILE + 1,
@@ -1369,13 +1336,13 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     };
     let regexMode = input.useRegex;
     let regexFallbackError: string | undefined;
-    let result = yield* runGitGrep(input.query, { ...options, regexMode }, oversizedPaths.value);
+    let result = yield* runGitGrep(input.query, { ...options, regexMode }, oversizedPaths);
     if (regexMode && Option.isSome(result) && result.value.exitCode === 128) {
       if (/USE_LIBPCRE|Perl-compatible/i.test(result.value.stderr)) return Option.none();
       // fff searches an invalid pattern as a literal and reports why.
       regexFallbackError = result.value.stderr.trim().split("\n")[0] || "Invalid regex";
       regexMode = false;
-      result = yield* runGitGrep(input.query, { ...options, regexMode }, oversizedPaths.value);
+      result = yield* runGitGrep(input.query, { ...options, regexMode }, oversizedPaths);
     }
     if (Option.isNone(result) || result.value.exitCode > 1) return Option.none();
 
@@ -1387,7 +1354,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       const ranges = yield* runGitGrep(
         input.query,
         { ...options, regexMode, onlyMatching: true },
-        oversizedPaths.value,
+        oversizedPaths,
       );
       // Without ranges, whole-word filtering would drop every hit and report no matches.
       if (Option.isNone(ranges) || ranges.value.exitCode > 1) return Option.none();

@@ -56,6 +56,14 @@ it.live("answers content searches with git grep while a slow content index build
     const oversized = Buffer.alloc(10 * 1024 * 1024 + 64, " ");
     oversized.write("needle\n", 0, "utf8");
     yield* fileSystem.writeFile(path.join(cwd, "oversized.txt"), oversized);
+    // Staged files are neither in HEAD nor modified or untracked, but git grep still reads them.
+    yield* fileSystem.writeFile(path.join(cwd, "staged.txt"), oversized);
+    yield* vcsProcess.run({
+      operation: "test.gitAdd",
+      command: "git",
+      args: ["add", "staged.txt"],
+      cwd,
+    });
 
     let isWarmupComplete = false;
     const grep = vi.fn(async () => ({
