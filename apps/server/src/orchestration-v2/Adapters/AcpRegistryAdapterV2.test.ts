@@ -2428,7 +2428,7 @@ describe("AcpRegistryAdapterV2", () => {
           update(CLAUDE_ROOT_SESSION, {
             sessionUpdate: "session_message_chunk",
             messageId: "reply",
-            content: { type: "text", text: "reply" },
+            content: { type: "text", text: "Additional reply content sent only to the parent" },
           }),
           update(CLAUDE_ROOT_SESSION, { sessionUpdate: "future_test_update" }),
           claudeFrames.childState(CLAUDE_ROOT_SESSION, "child-1", "idle"),
@@ -2462,7 +2462,10 @@ describe("AcpRegistryAdapterV2", () => {
       });
       assert.deepEqual(
         [...new Set(unsupportedUpdates)],
-        ["Unsupported ACP update: future_test_update"],
+        [
+          "Unsupported ACP update: session_message_chunk",
+          "Unsupported ACP update: future_test_update",
+        ],
       );
       assert.isFalse(yield* session.runtime.hasPendingBackgroundWork!);
     }).pipe(Effect.provide(layerTest)),
