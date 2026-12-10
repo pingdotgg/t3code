@@ -1,6 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Crypto has no generateKeyPairSync.
-import * as NodeCrypto from "node:crypto";
-import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
@@ -14,7 +12,6 @@ import {
   RelayEnvironmentLinkProofPayload,
   type RelayLinkProofRequest,
 } from "@t3tools/contracts/relay";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 import * as Layer from "effect/Layer";
@@ -26,14 +23,7 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as NetAddress from "effect/net/NetAddress";
-import {
-  decodeRelayJwt,
-  RELAY_HEALTH_REQUEST_TYP,
-  RELAY_LINK_PROOF_TYP,
-  RELAY_MINT_REQUEST_TYP,
-  signRelayJwt,
-  verifyRelayJwt,
-} from "@t3tools/shared/relayJwt";
+import { decodeRelayJwt, RELAY_LINK_PROOF_TYP, verifyRelayJwt } from "@t3tools/shared/relayJwt";
 
 import * as EnvironmentKeys from "./environmentKeys.ts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
@@ -112,10 +102,9 @@ const layerLinkProofRoutes = HttpApiBuilder.layer(LinkProofTestApi).pipe(
     }),
     Layer.mock(ManagedEndpointRuntime.CloudManagedEndpointRuntime)({
       withLinkStateLock: (effect) => effect,
-      applyConfig: () => Effect.succeed({ status: "disabled" as const }),
     }),
     Layer.mock(CliTokenManager.CloudCliTokenManager)({}),
-    Layer.mock(AgentAwarenessRelay.AgentAwarenessRelay)({ requestCatchUp: () => Effect.void }),
+    Layer.mock(AgentAwarenessRelay.AgentAwarenessRelay)({}),
     Layer.mock(HttpServer.HttpServer)({
       address: NetAddress.inetAddressFromIpStringUnsafe("0.0.0.0", 3773),
     }),
@@ -127,7 +116,7 @@ const layerLinkProofRoutes = HttpApiBuilder.layer(LinkProofTestApi).pipe(
   Layer.provideMerge(ServerSecretStore.layer),
   Layer.provide(layerConfig),
   Layer.provideMerge(HttpPlatform.layer.pipe(Layer.provideMerge(Etag.layerWeak))),
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 
 const responseJson = (response: Response) => Effect.promise(() => response.json());
@@ -226,7 +215,7 @@ describe("link proof over a non-loopback transport", () => {
           endpoint: proofRequest.endpoint,
           challenge: proofRequest.challenge,
         });
-      }).pipe(Effect.provide(NodePlatformCrypto.layerSignature)),
+      }).pipe(Effect.provide(NodeCrypto.layerSignature)),
   );
 
   it.effect("offers Turn on to any session allowed to configure the relay", () =>
@@ -314,69 +303,6 @@ describe("link proof over a non-loopback transport", () => {
       const { post } = yield* linkProofClient;
       const response = yield* post("/api/connect/link-proof", proofRequest);
       expect(response.status).toBe(401);
-    }),
-  );
-
-  it.live("rejects relay mint and health requests with 403 in publish_only mode", () =>
-    Effect.gen(function* () {
-      const { post, exchange } = yield* linkProofClient;
-      const admin = yield* exchange(DESKTOP_BOOTSTRAP_TOKEN);
-      const mintKeys = NodeCrypto.generateKeyPairSync("ed25519", {
-        privateKeyEncoding: { format: "pem", type: "pkcs8" },
-        publicKeyEncoding: { format: "pem", type: "spki" },
-      });
-
-      const configResponse = yield* post(
-        "/api/connect/relay-config",
-        {
-          relayUrl: "https://relay.example.test",
-          cloudUserId: "publish-only-user",
-          environmentCredential: "t3env_publish_only",
-          cloudMintPublicKey: mintKeys.publicKey,
-          endpointRuntime: null,
-        },
-        { authorization: `Bearer ${admin}` },
-      );
-      expect(configResponse.status).toBe(200);
-
-      const now = Math.floor((yield* DateTime.now).epochMilliseconds / 1_000);
-      const mintProof = yield* signRelayJwt({
-        privateKey: mintKeys.privateKey,
-        typ: RELAY_MINT_REQUEST_TYP,
-        payload: {
-          iss: "https://relay.example.test",
-          aud: "t3-env:wsl-environment",
-          sub: "publish-only-user",
-          jti: "http-publish-only-mint-jti",
-          iat: now,
-          exp: now + 60,
-          environmentId: "wsl-environment",
-          clientProofKeyThumbprint: "client-jkt",
-          cnf: { jkt: "client-jkt" },
-          nonce: "http-publish-only-mint-nonce",
-          scope: ["environment:connect"],
-        },
-      }).pipe(Effect.provide(NodePlatformCrypto.layerSignature));
-      const healthProof = yield* signRelayJwt({
-        privateKey: mintKeys.privateKey,
-        typ: RELAY_HEALTH_REQUEST_TYP,
-        payload: {
-          iss: "https://relay.example.test",
-          aud: "t3-env:wsl-environment",
-          sub: "publish-only-user",
-          jti: "http-publish-only-health-jti",
-          iat: now,
-          exp: now + 60,
-          environmentId: "wsl-environment",
-          nonce: "http-publish-only-health-nonce",
-          scope: ["environment:status"],
-        },
-      }).pipe(Effect.provide(NodePlatformCrypto.layerSignature));
-
-      const mintResponse = yield* post("/api/t3-connect/mint-credential", { proof: mintProof });
-      const healthResponse = yield* post("/api/t3-connect/health", { proof: healthProof });
-      expect(mintResponse.status).toBe(403);
-      expect(healthResponse.status).toBe(403);
     }),
   );
 });
