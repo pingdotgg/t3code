@@ -6,7 +6,9 @@ import {
 } from "@t3tools/client-runtime/link-batch";
 import {
   ANOTHER_ADDRESS,
+  type LinkPairingInput,
   linkPairing,
+  staleLinkChoices,
   linkRequestFailureMessage,
 } from "@t3tools/client-runtime/link-request";
 import {
@@ -353,7 +355,7 @@ export function LinkEnvironmentDialog({
   const targetKey = `${selected ?? ""}\n${needsAddress ? address.trim() : ""}`;
   const pairingCode = pasted.key === targetKey ? pasted.code : "";
   const failedHere = targetId !== null && mintFailed.has(targetId);
-  const pairing = linkPairing({
+  const pairingInput = {
     machine: machine ?? undefined,
     needsAddress,
     prepared: Option.isSome(prepared),
@@ -361,11 +363,14 @@ export function LinkEnvironmentDialog({
     mintFailed: failedHere,
     pasted: pairingCode.trim().length > 0,
     pasteChosen: manualFor === targetKey,
-  });
-  // Dropped during render: a machine that went away while creating a code tries again once back.
-  if (failedHere && pairing.kind === "unavailable") {
+  } satisfies LinkPairingInput;
+  const pairing = linkPairing(pairingInput);
+  // Dropped during render, keyed off the machine's own state rather than the form shown.
+  const stale = staleLinkChoices(pairingInput);
+  if (stale.mintFailed) {
     setMintFailed((failed) => new Set([...failed].filter((id) => id !== targetId)));
   }
+  if (stale.pasteChosen) setManualFor(null);
   const canMint = pairing.kind === "mint";
   // Minting with this client's own session there comes first: it needs no third machine.
   const throughCandidate =

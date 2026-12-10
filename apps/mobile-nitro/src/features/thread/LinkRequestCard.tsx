@@ -4,7 +4,9 @@ import {
   type LinkableMachine,
   linkDestination,
   type LinkPairing,
+  type LinkPairingInput,
   linkPairing,
+  staleLinkChoices,
   linkPairingNotice,
   linkRequestAnswerInput,
   linkRequestDefaultAccess,
@@ -326,7 +328,7 @@ function LinkRequestSheet(props: {
   if (codedFor !== null && codedFor !== targetKey) setCodedFor(null);
   const hasCode = codedFor === targetKey;
   const failedHere = targetId !== null && mintFailed.has(targetId);
-  const pairing = linkPairing({
+  const pairingInput = {
     machine,
     needsAddress,
     prepared: Option.isSome(prepared),
@@ -334,12 +336,15 @@ function LinkRequestSheet(props: {
     mintFailed: failedHere,
     pasted: hasCode,
     pasteChosen: manualFor === targetKey,
-  });
-  // Dropped during render: a machine that went away while creating a code tries again once back.
-  if (failedHere && pairing.kind === "unavailable") {
+  } satisfies LinkPairingInput;
+  const pairing = linkPairing(pairingInput);
+  // Dropped during render, keyed off the machine's own state rather than the form shown.
+  const stale = staleLinkChoices(pairingInput);
+  if (stale.mintFailed) {
     setMintFailed((failed) => new Set([...failed].filter((id) => id !== targetId)));
     setError(null);
   }
+  if (stale.pasteChosen) setManualFor(null);
   const canMint = pairing.kind === "mint";
   const waiting = pairing.kind === "checking" || pairing.kind === "unavailable" ? pairing : null;
   const useExisting = target.kind === "machine" && target.linked;

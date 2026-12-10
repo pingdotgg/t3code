@@ -304,12 +304,8 @@ export type LinkPairing =
     }
   | { readonly kind: "manual"; readonly denied: boolean };
 
-/**
- * Codes are created only on a saved machine at this client's own addresses: anything can
- * answer as that machine at an address typed in, so that one gets a code the user fetched.
- * A code typed for the target is always used; asking to paste one counts only until minting can.
- */
-export function linkPairing(input: {
+/** What decides how a link gets its pairing code. */
+export interface LinkPairingInput {
   /** The picked machine, or undefined for an address or a machine not in the list. */
   readonly machine: Pick<LinkableMachine, "saved"> | undefined;
   readonly needsAddress: boolean;
@@ -321,7 +317,14 @@ export function linkPairing(input: {
   readonly pasted: boolean;
   /** The user asked to paste a code for this target. */
   readonly pasteChosen: boolean;
-}): LinkPairing {
+}
+
+/**
+ * Codes are created only on a saved machine at this client's own addresses: anything can
+ * answer as that machine at an address typed in, so that one gets a code the user fetched.
+ * A code typed for the target is always used; asking to paste one counts only until minting can.
+ */
+export function linkPairing(input: LinkPairingInput): LinkPairing {
   const pairing = automaticPairing(input);
   return pairing.kind !== "manual" &&
     (input.pasted || (input.pasteChosen && pairing.kind !== "mint"))
@@ -329,9 +332,27 @@ export function linkPairing(input: {
     : pairing;
 }
 
-const automaticPairing = (input: Parameters<typeof linkPairing>[0]): LinkPairing => {
+/**
+ * The choices a link dialog drops as its saved machine comes and goes: a failed code once the
+ * machine is unavailable, so it tries again once back, and a choice to paste once codes can be
+ * created again, so a later outage offers Reconnect.
+ */
+export function staleLinkChoices(input: LinkPairingInput): {
+  readonly mintFailed: boolean;
+  readonly pasteChosen: boolean;
+} {
+  const pairing = automaticPairing(input);
+  return {
+    mintFailed: input.mintFailed && pairing.kind === "unavailable",
+    pasteChosen: input.pasteChosen && pairing.kind === "mint",
+  };
+}
+
+// A saved machine's outage shows even without an address for it; once connected, a typed
+// address still gets a pasted code.
+const automaticPairing = (input: LinkPairingInput): LinkPairing => {
   const saved = input.machine?.saved ?? null;
-  if (saved === null || input.needsAddress) return { kind: "manual", denied: false };
+  if (saved === null) return { kind: "manual", denied: false };
   if (!saved.enabled) return { kind: "unavailable", reason: "disabled" };
   const { connection } = saved;
   if (connection.phase !== "connected") {
@@ -346,7 +367,7 @@ const automaticPairing = (input: Parameters<typeof linkPairing>[0]): LinkPairing
             : "offline",
     };
   }
-  if (input.mintFailed) return { kind: "manual", denied: false };
+  if (input.needsAddress || input.mintFailed) return { kind: "manual", denied: false };
   if (!input.prepared || input.access === "pending") return { kind: "checking" };
   return input.access === "granted" ? { kind: "mint" } : { kind: "manual", denied: true };
 };

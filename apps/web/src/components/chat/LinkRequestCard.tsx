@@ -9,7 +9,9 @@ import {
   linkRequestFailureMessage,
   linkRequestInitialMachine,
   type LinkRequestItem,
+  type LinkPairingInput,
   linkPairing,
+  staleLinkChoices,
   linkRequestTarget,
   linkRequestTargetName,
   rankMachinesByHint,
@@ -238,7 +240,7 @@ function LinkRequestDialog(props: {
   const targetKey = `${targetId ?? target.kind}\n${needsAddress ? address.trim() : ""}`;
   const pairingCode = pasted.key === targetKey ? pasted.code : "";
   const failedHere = targetId !== null && mintFailed.has(targetId);
-  const pairing = linkPairing({
+  const pairingInput = {
     machine,
     needsAddress,
     prepared: Option.isSome(prepared),
@@ -246,12 +248,15 @@ function LinkRequestDialog(props: {
     mintFailed: failedHere,
     pasted: pairingCode.trim().length > 0,
     pasteChosen: manualFor === targetKey,
-  });
-  // Dropped during render: a machine that went away while creating a code tries again once back.
-  if (failedHere && pairing.kind === "unavailable") {
+  } satisfies LinkPairingInput;
+  const pairing = linkPairing(pairingInput);
+  // Dropped during render, keyed off the machine's own state rather than the form shown.
+  const stale = staleLinkChoices(pairingInput);
+  if (stale.mintFailed) {
     setMintFailed((failed) => new Set([...failed].filter((id) => id !== targetId)));
     setError(null);
   }
+  if (stale.pasteChosen) setManualFor(null);
   const canMint = pairing.kind === "mint";
   const waiting = pairing.kind === "checking" || pairing.kind === "unavailable" ? pairing : null;
   // An address the agent gave is already filled in; only one the user must type is asked for.
@@ -420,6 +425,10 @@ function LinkRequestDialog(props: {
                       </span>
                     ) : null}
                   </label>
+                ) : null}
+                {/* Reconnecting may find an address, so it is offered before one is asked for. */}
+                {asksAddress && !machineReady && waiting !== null && machine !== undefined ? (
+                  <LinkPairingWait machine={machine} pairing={waiting} disabled={busy} />
                 ) : null}
               </>
             ) : (

@@ -15,6 +15,7 @@ import {
   linkRequestFailureMessage,
   linkRequestTarget,
   linkRequestTargetName,
+  staleLinkChoices,
 } from "./linkRequest.ts";
 
 const item = {
@@ -315,6 +316,10 @@ describe("linkPairing", () => {
     expect(
       linkPairing({ ...ready, machine: saved({ phase: "reconnecting" }), mintFailed: true }),
     ).toMatchObject({ kind: "unavailable" });
+    // A saved machine with no address yet still says it is away, so Reconnect can find one.
+    expect(
+      linkPairing({ ...ready, machine: saved({ phase: "reconnecting" }), needsAddress: true }),
+    ).toMatchObject({ kind: "unavailable", reason: "offline" });
   });
 
   it("uses a typed code across connection changes, and asking to paste only while it must", () => {
@@ -327,6 +332,12 @@ describe("linkPairing", () => {
     });
     expect(linkPairing({ ...offline, pasteChosen: true }).kind).toBe("manual");
     expect(linkPairing({ ...ready, pasteChosen: true })).toEqual({ kind: "mint" });
+    // Once codes can be created again the choice is dropped, so a later outage offers Reconnect.
+    expect(staleLinkChoices({ ...ready, pasteChosen: true }).pasteChosen).toBe(true);
+    expect(staleLinkChoices({ ...offline, pasteChosen: true }).pasteChosen).toBe(false);
+    // A failed code is dropped while the machine is away, even with a code typed meanwhile.
+    expect(staleLinkChoices({ ...offline, mintFailed: true, pasted: true }).mintFailed).toBe(true);
+    expect(staleLinkChoices({ ...ready, mintFailed: true }).mintFailed).toBe(false);
   });
 });
 

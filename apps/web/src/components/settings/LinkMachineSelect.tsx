@@ -53,7 +53,8 @@ export function LinkPairingWait({
   readonly machine: LinkableMachine;
   readonly pairing: Extract<LinkPairing, { kind: "checking" | "unavailable" }>;
   readonly disabled: boolean;
-  readonly onUseCode: () => void;
+  /** Left out where a code could not be used yet, such as before an address is known. */
+  readonly onUseCode?: () => void;
 }) {
   const messages = useMessages();
   const retryNow = useAtomCommand(environmentCatalog.retryNow);
@@ -85,9 +86,17 @@ export function LinkPairingWait({
           </AlertAction>
         ) : null}
       </Alert>
-      <Button type="button" size="xs" variant="ghost-muted" disabled={disabled} onClick={onUseCode}>
-        <T>Use a pairing code instead</T>
-      </Button>
+      {onUseCode === undefined ? null : (
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost-muted"
+          disabled={disabled}
+          onClick={onUseCode}
+        >
+          <T>Use a pairing code instead</T>
+        </Button>
+      )}
     </div>
   );
 }
