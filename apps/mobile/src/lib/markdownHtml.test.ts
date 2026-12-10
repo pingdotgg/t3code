@@ -24,6 +24,14 @@ describe("HTML in native Markdown", () => {
     [":codex-followup[---]", ["---"]],
     [":codex-followup[***]", ["***"]],
     [":codex-followup[ _ _ _]", ["_ _ _"]],
+    [":codex-followup[- Deploy]", ["- Deploy"]],
+    [":codex-followup[1. Deploy]", ["1. Deploy"]],
+    [":codex-followup[2)]", ["2)"]],
+    [":codex-followup[   >Deploy]", [">Deploy"]],
+    [":codex-followup[```]", ["```"]],
+    [":codex-followup[~~~ x]", ["~~~ x"]],
+    ["Intro\n:codex-followup[=]", ["Intro", "="]],
+    ["Intro\n:codex-followup[--]", ["Intro", "--"]],
   ])("keeps a Codex follow-up label literal in %j", async (directive, expectedText) => {
     const source = `${directive}{prompt="Draft it"}`;
     const markdown = renderCodexInlineDirectivesAsMarkdown(source);
