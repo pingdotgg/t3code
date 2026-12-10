@@ -23,6 +23,8 @@ const POLICY_WORKER_OBSERVABILITY = {
   logs: { enabled: true, invocationLogs: false },
 } as const;
 
+const DEFAULT_EXECUTOR_MCP_URL = "https://executor-next.planasolutions.ai/mcp";
+
 export class PolicyApi extends Cloudflare.Worker<PolicyApi, {}>()("PlanaPolicyApi") {}
 
 const nonEmptyStringConfig = (name: string) =>
@@ -117,16 +119,13 @@ export const layer = PolicyApi.make(
     const signingKeyFallback = yield* nonEmptyRedactedConfig("PLANA_POLICY_SIGNING_KEY");
     const internalToken = Option.orElse(primaryInternalToken, () => signingKeyFallback);
     const executorMcpToken = yield* nonEmptyRedactedConfig("T3CODE_WORKSPACE_MCP_TOKEN");
-    const executorMcpUrl = yield* nonEmptyStringConfig("PLANA_EXECUTOR_MCP_URL");
-    if (Option.isSome(executorMcpToken) && Option.isNone(executorMcpUrl)) {
-      return yield* Effect.die(
-        "T3CODE_WORKSPACE_MCP_TOKEN is set, so PLANA_EXECUTOR_MCP_URL must also be set",
-      );
-    }
-    const executorOverlay =
-      Option.isSome(executorMcpToken) && Option.isSome(executorMcpUrl)
-        ? { url: executorMcpUrl.value.trim(), token: Redacted.value(executorMcpToken.value).trim() }
-        : undefined;
+    const executorMcpUrl = Option.getOrElse(
+      yield* nonEmptyStringConfig("PLANA_EXECUTOR_MCP_URL"),
+      () => DEFAULT_EXECUTOR_MCP_URL,
+    );
+    const executorOverlay = Option.isSome(executorMcpToken)
+      ? { url: executorMcpUrl.trim(), token: Redacted.value(executorMcpToken.value).trim() }
+      : undefined;
 
     const runtimeContext: Alchemy.BaseRuntimeContext = yield* Cloudflare.Worker;
     const backupTokenKey = yield* nonEmptyRedactedConfig("PLANA_SANDBOX_BACKUP_KEY");

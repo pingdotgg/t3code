@@ -1298,13 +1298,24 @@ describe("host request creation rate limiting", () => {
 });
 
 describe("link with a grant", () => {
-  const linkWithGrant = (linked: Array<string>, validGrant: boolean) => {
+  const linkWithGrant = (
+    linked: Array<string>,
+    validGrant: boolean,
+    options: { readonly allowRateLimit?: boolean; readonly clientIp?: string } = {},
+  ) => {
+    const seenKeys: Array<string> = [];
     const layerHandlers = RelayHttpApi.layerHostEnrollmentApi.pipe(
       Layer.provide(
         Layer.mergeAll(
           Layer.succeed(RelayConfiguration.RelayConfiguration, relaySettings),
           Layer.mock(HostRequests.HostRequests, {}),
-          Layer.mock(HostRequests.HostRequestRateLimiter, {}),
+          Layer.succeed(HostRequests.HostRequestRateLimiter, {
+            allowCreate: (key) =>
+              Effect.sync(() => {
+                seenKeys.push(key);
+                return options.allowRateLimit ?? true;
+              }),
+          }),
           Layer.mock(EnvironmentLinker.EnvironmentLinker, {
             linkWithGrant: () =>
               validGrant
@@ -1351,7 +1362,10 @@ describe("link with a grant", () => {
           const response = await app.handler(
             new Request("https://relay.example.test/v1/host/environment-links", {
               method: "POST",
-              headers: { "content-type": "application/json" },
+              headers: {
+                "content-type": "application/json",
+                ...(options.clientIp ? { "cf-connecting-ip": options.clientIp } : {}),
+              },
               body: JSON.stringify({
                 proof: "signed-grant-proof",
                 notificationsEnabled: true,
@@ -1362,13 +1376,32 @@ describe("link with a grant", () => {
           );
           return {
             status: response.status,
+            retryAfter: response.headers.get("retry-after"),
             body: await response.json(),
+            seenKeys,
           };
         }),
       ),
       Effect.scoped,
     );
   };
+
+  it.effect("rejects rate-limited client IPs before invoking environment linking", () =>
+    Effect.gen(function* () {
+      const linked: Array<string> = [];
+      const result = yield* linkWithGrant(linked, true, {
+        allowRateLimit: false,
+        clientIp: "198.51.100.7",
+      });
+      expect(result.status).toBe(429);
+      expect(result.retryAfter).toBe(
+        String(HostRequests.HOST_REQUEST_CREATE_RATE_LIMIT.periodSeconds),
+      );
+      expect(result.body).toMatchObject({ code: "host_request_rate_limited" });
+      expect(result.seenKeys).toEqual(["198.51.100.7"]);
+      expect(linked).toEqual([]);
+    }),
+  );
 
   it.effect("links the account the grant names, with no bearer", () =>
     Effect.gen(function* () {

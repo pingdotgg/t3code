@@ -1046,6 +1046,22 @@ export const layerHostEnrollmentApi = HttpApiBuilder.group(
         Effect.fn("relay.api.host.linkEnvironmentWithGrant")(
           function* ({ payload }) {
             yield* appendRelayCredentialResponseHeaders;
+            const request = yield* HttpServerRequest.HttpServerRequest;
+            const clientIp = request.headers["cf-connecting-ip"] ?? "unknown";
+            if (!(yield* rateLimiter.allowCreate(clientIp))) {
+              const traceId = yield* currentTraceId;
+              return HttpServerResponse.jsonUnsafe(
+                { code: "host_request_rate_limited", traceId },
+                {
+                  status: 429,
+                  headers: {
+                    "retry-after": String(
+                      HostRequests.HOST_REQUEST_CREATE_RATE_LIMIT.periodSeconds,
+                    ),
+                  },
+                },
+              );
+            }
             const result = yield* linker.linkWithGrant({ request: payload });
             return {
               ok: true,
