@@ -778,6 +778,8 @@ export const ThreadMeta = Schema.Struct({
   /** Claude's resume compaction question was answered "never" in this thread. */
   resumeCompactionDismissed: Schema.optional(Schema.Boolean),
   rollbackFailure: Schema.NullOr(Schema.String),
+  /** The file edits of rewound turns, whose diffs the panel stops showing. */
+  rewoundEdits: Schema.optional(Schema.Array(Schema.String)),
   parentThreadId: Schema.NullOr(ThreadId),
   /** The thread's own checkout; its git state is what the details card shows. */
   worktreePath: Schema.NullOr(Schema.String),
@@ -3542,6 +3544,7 @@ export function projectThreadSnapshot(
       queued: queuedMessages(projection),
       guestShare: projection.thread.guestShare ?? null,
       queueHeld,
+      rewoundEdits: rewoundEditsOf(projection),
       contextUsage: context
         ? {
             usedTokens: context.usedTokens,
@@ -3775,6 +3778,21 @@ function providerSubagentOf(
 }
 
 /** Rows for a detail that came without its projection (memory server, App cache). */
+const NO_REWOUND_EDITS: ReadonlyArray<string> = [];
+
+/** The file edits of rewound runs, as apps/web's DiffPanel finds a discarded tool call. */
+function rewoundEditsOf(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">,
+): ReadonlyArray<string> {
+  const rewound = new Set(
+    projection.runs.filter((run) => run.status === "rolled_back").map((run) => run.id),
+  );
+  if (rewound.size === 0) return NO_REWOUND_EDITS;
+  return projection.turnItems.flatMap((item) =>
+    item.type === "file_change" && item.runId !== null && rewound.has(item.runId) ? [item.id] : [],
+  );
+}
+
 export function snapshotFromDetail(
   detail: ThreadDetail,
   visibility: ToolCallVisibility = "showAll",

@@ -4204,6 +4204,9 @@ const ThreadViewBase = Html.component({
                   ...(h.props.diffPanelOpen ? {} : { open: false }),
                   cwd: workspaceCwd,
                   files: derived.diffFiles,
+                  ...(snapshot?.meta.rewoundEdits === undefined
+                    ? {}
+                    : { rewoundEdits: snapshot.meta.rewoundEdits }),
                   theme: h.props.theme,
                   threadId: h.props.threadId,
                   turnCount: derived.turnCount,

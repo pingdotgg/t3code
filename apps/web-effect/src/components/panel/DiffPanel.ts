@@ -161,6 +161,8 @@ export const DiffPanelProps = Schema.Struct({
   /** The thread's environment: its reads, and its thread state listing every checkpointed turn. */
   environmentId: EnvironmentId,
   timelineFiles: Schema.Array(TimelineDiffFile),
+  /** The file edits of rewound turns: a diff open on one goes back to the branch, as apps/web. */
+  rewoundEdits: Schema.optional(Schema.Array(Schema.String)),
   theme: Schema.Literals(["dark", "light"]),
   revealRequest: Schema.optional(Schema.NullOr(DiffRevealRequest)),
   /** The project's remote, which links a commit's SHA to its code host. */
@@ -1805,7 +1807,13 @@ export const DiffPanelNoDeps = Html.component({
       );
     },
   },
-  subscriptions: ({ props }) => [
+  subscriptions: ({ props, model }) => [
+    isToolCallScope(model.scope) &&
+      (props.rewoundEdits ?? []).some((id) => `tool-call:${id}` === model.scope) &&
+      Subscription.make(
+        "rewound-edit",
+        Stream.succeed(DiffPanelMessage.PickedScope({ scope: "branch" })),
+      ),
     Subscription.make("workspace-revision", [props.workspaceRevision ?? null], ([revision]) =>
       Stream.succeed(DiffPanelMessage.ChangedWorkspaceRevision({ revision })),
     ),

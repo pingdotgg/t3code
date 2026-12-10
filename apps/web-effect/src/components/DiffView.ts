@@ -176,6 +176,8 @@ export const DiffViewProps = Schema.Struct({
   open: Schema.optional(Schema.Boolean),
   cwd: Schema.String,
   files: Schema.Array(DiffFileEntry),
+  /** The file edits of rewound turns: a diff open on one goes back to the branch. */
+  rewoundEdits: Schema.optional(Schema.Array(Schema.String)),
   theme: Schema.Literals(["dark", "light"]),
   /** Enables checkpoint turn diffs, review comments, browser previews and the device surface. */
   threadId: ThreadId,
@@ -2634,6 +2636,7 @@ export const DiffViewNoDeps = Html.component({
               turnCount: props.turnCount ?? 0,
               environmentId: props.environmentId,
               timelineFiles: props.files,
+              ...(props.rewoundEdits === undefined ? {} : { rewoundEdits: props.rewoundEdits }),
               theme: props.theme,
               revealRequest: model.diffReveal,
               workspaceRevision: props.workspaceRevision ?? null,

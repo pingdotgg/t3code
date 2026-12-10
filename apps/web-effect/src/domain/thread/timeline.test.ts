@@ -1082,3 +1082,20 @@ it("a rewound turn's context usage no longer fills the context meter (#50794)", 
   assert.strictEqual(usage("completed"), 120_000);
   assert.isNull(usage("rolled_back"));
 });
+
+it("lists a rewound turn's file edits, whose diff the panel closes (#51487)", () => {
+  const edit = item(1, {
+    id: "edit-1",
+    type: "file_change",
+    fileName: "src/math.ts",
+    diffStr: "@@ -1 +1,2 @@\n a\n+b\n",
+  }).item;
+  const rewound = (status: "completed" | "rolled_back") =>
+    projectThreadSnapshot({
+      ...projection,
+      runs: [run("run-1", 1, status, "msg-user")],
+      turnItems: [edit],
+    }).meta.rewoundEdits;
+  assert.deepStrictEqual(rewound("completed"), []);
+  assert.deepStrictEqual(rewound("rolled_back"), ["edit-1"]);
+});

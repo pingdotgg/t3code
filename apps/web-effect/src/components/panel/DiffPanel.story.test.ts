@@ -229,6 +229,15 @@ it("a tool call's diff shows the timeline's edit, opened, without a read", () =>
   // The edit is local, so its file is found and scrolled to at once.
   assert.strictEqual(s.model.revealPending, false);
   assert.strictEqual(s.model.jump?.key, "tool-call:item-1:src/a.ts");
+
+  // Rewinding the turn discards the edit, so the panel goes back to the branch, as apps/web.
+  assert.notInclude(s.current.subscriptions(), "rewound-edit");
+  for (const pending of s.current.pending) s.keepPending(pending.command);
+  s.props((current) => ({ ...current, rewoundEdits: ["item-1"] }));
+  assert.include(s.current.subscriptions(), "rewound-edit");
+  s.subscription("rewound-edit", DiffPanelMessage.PickedScope({ scope: "branch" }));
+  assert.strictEqual(s.model.scope, "branch");
+  assert.notInclude(s.current.subscriptions(), "rewound-edit");
 });
 
 const status = (isRepo: boolean): VcsStatusResult => ({
