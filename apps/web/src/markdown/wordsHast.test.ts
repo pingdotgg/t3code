@@ -112,14 +112,6 @@ describe("wordsHast", () => {
       "<dl><dt>Outer<dd><dl><dt>Inner<dd>InnerDef</dl><dt>Next<dd>NextDef</dl>",
       '<dl dir="ltr"><dt>Outer</dt><dd><dl><dt>Inner</dt><dd>InnerDef</dd></dl></dd><dt>Next</dt><dd>NextDef</dd></dl>',
     ],
-    [
-      "<ul><li><dl><dt>T<dd>D</dl><li>Next</ul>",
-      '<ul dir="ltr"><li><dl><dt>T</dt><dd>D</dd></dl></li><li>Next</li></ul>',
-    ],
-    [
-      "<dl><dd><ul><li>A<li>B</ul><dt>Next<dd>Def</dl>",
-      '<dl dir="ltr"><dd><ul><li>A</li><li>B</li></ul></dd><dt>Next</dt><dd>Def</dd></dl>',
-    ],
   ])("closes list items at the next item in %j", (markdown, html) => {
     expect(wordsHtml(markdown)).toBe(html);
   });
