@@ -168,7 +168,12 @@ export function splitForMiddleTruncate(
   // Printable ASCII has no multi-character clusters, so skip the segmenter for it.
   if (/[^\x20-\x7E]/.test(value)) {
     graphemes ??= new Intl.Segmenter(undefined, { granularity: "grapheme" });
-    boundary = graphemes.segment(value).containing(boundary)!.index;
+    const segments = graphemes.segment(value);
+    boundary = segments.containing(boundary)!.index;
+    // Segmenter splits some dependent vowel signs (Myanmar ာ) off their letter; move before the letter.
+    while (boundary > 0 && /^\p{M}/u.test(value.slice(boundary, boundary + 2))) {
+      boundary = segments.containing(boundary - 1)!.index;
+    }
     if (boundary === 0) return null;
   }
   return { head: value.slice(0, boundary), tail: value.slice(boundary) };
