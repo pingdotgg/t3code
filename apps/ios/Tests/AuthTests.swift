@@ -93,6 +93,31 @@ final class AuthTests: XCTestCase {
         XCTAssertEqual(routes, [direct.environment])
     }
 
+    func testFallbackChecksTheMachineAndUsesOnlyItsOwnMatchingGrant() async throws {
+        let store = Store()
+        defer { store.clear() }
+        func route(_ host: String, _ permissions: Set<String> = ["orchestration:read"]) -> EnvironmentAuth.Session {
+            let env = SavedEnvironment(id: "studio", name: "Studio", baseURL: URL(string: "https://\(host).invalid/")!,
+                                       isCloud: false, permissions: permissions)
+            return .init(environment: env, token: host, expires: .distantFuture)
+        }
+        let saved = [route("offline"), route("admin", ["orchestration:read", "orchestration:operate"]),
+                     route("reassigned"), route("alternate")]
+        store.write(try JSONEncoder().encode(saved), store.key)
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ClaimedMachine.self]
+        let auth = EnvironmentAuth(storageKey: store.key, http: URLSession(configuration: config),
+                                   read: store.read, write: store.write)
+        let (request, active, _) = try await auth.webSocketRequest(for: "studio", preferred: saved[0].environment)
+        XCTAssertEqual(request.url?.host, "alternate.invalid")
+        let http = try await auth.request(for: "studio", path: "/test")
+        XCTAssertEqual(http.url?.host, "alternate.invalid")
+        XCTAssertEqual(http.value(forHTTPHeaderField: "Authorization"), "DPoP alternate")
+        XCTAssertEqual(active.environment, saved[3].environment)
+        let routes = try await auth.routes(for: "studio")
+        XCTAssertEqual(routes, saved.map(\.environment))
+    }
+
     @MainActor
     func testDifferentAccountCannotUseOrRemoveCloudRoutesUntilConfirmed() async throws {
         let store = Store()
@@ -273,11 +298,20 @@ private final class ClaimedMachine: URLProtocol {
         guard let url = request.url else { return }
         let response: String
         if url.path == "/.well-known/t3/environment", request.httpMethod == "GET" {
-            response = #"{"environmentId":"studio","label":"Mac","orchestrationProtocolVersion":2}"#
+            XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+            if url.host == "offline.invalid" {
+                client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
+                return
+            }
+            let id = url.host == "reassigned.invalid" ? "someone-else" : "studio"
+            response = #"{"environmentId":"\#(id)","label":"Mac","orchestrationProtocolVersion":2}"#
+        } else if url.host == "alternate.invalid", url.path == "/api/auth/websocket-ticket/rpc" {
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "DPoP alternate")
+            response = #"{"ticket":"fixture"}"#
         } else if url.host == "lan.invalid", url.path == "/oauth/token", request.httpMethod == "POST" {
             response = #"{"access_token":"paired","token_type":"DPoP","expires_in":3600,"scope":"orchestration:read"}"#
         } else {
-            XCTFail("The other server must not receive the pairing code")
+            XCTFail("An unverified or broader route must not receive credentials")
             client?.urlProtocol(self, didFailWithError: URLError(.badURL))
             return
         }

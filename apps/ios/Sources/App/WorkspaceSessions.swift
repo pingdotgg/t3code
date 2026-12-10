@@ -137,7 +137,7 @@ final class WorkspaceSessions {
         for old in machines {
             let id = old.environment.id
             let replacement = saved.first { $0.id == id }
-            if isEnabled(id), replacement == old.environment, reconnect != id {
+            if isEnabled(id), replacement == old.preferredEnvironment, reconnect != id {
                 retained[id] = old
                 continue
             }

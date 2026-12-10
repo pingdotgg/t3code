@@ -17,6 +17,15 @@ actor RPCClient {
     }
 
     private let environmentID: String
+    private let preferred: SavedEnvironment?
+    private var route: EnvironmentAuth.SocketRoute?
+    private var nextRoute: URL?
+    private var attempt = 0
+    var connection: (socketID: Int, environment: SavedEnvironment)? {
+        guard let connectedSocketID, let route else { return nil }
+        return (connectedSocketID, route.environment)
+    }
+
     private let session = URLSession(configuration: .ephemeral, delegate: RejectRedirects(), delegateQueue: nil)
     private let network = NWPathMonitor()
     private var socket: URLSessionWebSocketTask?
@@ -42,8 +51,9 @@ actor RPCClient {
         }
     }
 
-    init(environmentID: String) {
+    init(environmentID: String, preferred: SavedEnvironment? = nil) {
         self.environmentID = environmentID
+        self.preferred = preferred
         network.pathUpdateHandler = { [weak self] path in
             if path.status == .satisfied { Task { await self?.networkChanged() } }
         }
@@ -209,18 +219,31 @@ actor RPCClient {
         observers.removeAll()
     }
 
-    private func connectIfNeeded(after delay: Double = 0) {
+    private func connectIfNeeded(after delay: Double = 0, startingAt: URL? = nil) {
         guard socket == nil, connectionAttempt == nil, status != .closed else { return }
         if case .disconnected = status, delay == 0 { return }
-        connectionAttempt = Task { [weak self, environmentID] in
+        attempt += 1
+        connectionAttempt = Task { [weak self, environmentID, preferred, attempt] in
             do {
                 if delay > 0 { try await Task.sleep(for: .seconds(delay)) }
-                let (request, origin) = try await EnvironmentAuth.shared.webSocketRequest(for: environmentID)
-                await self?.open(request, origin: origin)
+                let (request, route, next) = try await EnvironmentAuth.shared.webSocketRequest(
+                    for: environmentID, preferred: preferred, startingAt: startingAt
+                ) { [weak self] in
+                    Task { await self?.routeRemoved(attempt) }
+                }
+                await self?.open(request, route: route, next: next)
             } catch {
                 await self?.connectionFailed(error)
             }
         }
+    }
+
+    private func routeRemoved(_ retired: Int) {
+        guard status != .closed, retired == attempt else { return }
+        connectionAttempt?.cancel()
+        connectionAttempt = nil
+        stopSocket()
+        disconnected(URLError(.networkConnectionLost))
     }
 
     private func connectionFailed(_ error: Error) {
@@ -229,9 +252,13 @@ actor RPCClient {
         disconnected(error)
     }
 
-    private func open(_ request: URLRequest, origin: URL) {
-        guard !Task.isCancelled else { return }
+    private func open(_ request: URLRequest, route: EnvironmentAuth.SocketRoute, next: URL?) {
+        guard !Task.isCancelled, status != .closed else { return }
         connectionAttempt = nil
+        self.route = route
+        nextRoute = next
+        let environment = route.environment
+        let origin = environment.baseURL
         var request = request
         request.url?.append(queryItems: [URLQueryItem(name: "frameParts", value: "1")])
         let socket = session.webSocketTask(with: request)
@@ -269,11 +296,11 @@ actor RPCClient {
                     await self?.heartbeat(socket)
                 }
             },
-            Task { [environmentID] in
+            Task { [environment] in
                 while !Task.isCancelled {
                     let delay: TimeInterval
                     do {
-                        guard let next = try await EnvironmentAuth.shared.renewSession(for: environmentID) else { return }
+                        guard let next = try await EnvironmentAuth.shared.renewSession(for: environment) else { return }
                         delay = max(1, next.timeIntervalSinceNow)
                     } catch {
                         // A failed HTTP refresh does not invalidate a working socket.
@@ -324,7 +351,8 @@ actor RPCClient {
     private func heartbeat(_ source: URLSessionWebSocketTask) {
         guard socket === source else { return }
         let idle = lastFrame.duration(to: .now)
-        if idle >= .seconds(15) {
+        let timeout = status == .connecting && nextRoute != nil ? 5 : 15
+        if idle >= .seconds(timeout) {
             failed(source, URLError(.timedOut))
         } else if idle >= .seconds(5) {
             outbox?.yield(["_tag": "Ping"])
@@ -338,8 +366,13 @@ actor RPCClient {
             backoff = 0.5
             retryQuicklyUntil = .now + .seconds(15)
         }
+        // A proxy can serve the descriptor and ticket but drop the WebSocket upgrade.
+        let statusCode = (source.response as? HTTPURLResponse)?.statusCode
+        let unavailable = statusCode.map { [502, 503, 504].contains($0) } == true ||
+            ((statusCode == nil || statusCode == 101) && EnvironmentAuth.unreachable(error))
+        let next = status == .connecting && unavailable ? nextRoute : nil
         stopSocket()
-        disconnected(error)
+        disconnected(error, startingAt: next)
     }
 
     private func stopSocket() {
@@ -347,13 +380,15 @@ actor RPCClient {
         probe = nil
         socket?.cancel(with: .goingAway, reason: nil)
         socket = nil
+        route = nil
+        nextRoute = nil
         outbox?.finish()
         outbox = nil
         for worker in workers { worker.cancel() }
         workers.removeAll()
     }
 
-    private func disconnected(_ error: Error) {
+    private func disconnected(_ error: Error, startingAt: URL? = nil) {
         // Never surface a URLSession error's userInfo. The failed URL can contain a socket ticket.
         let message: String
         var reason = DisconnectReason.error
@@ -395,7 +430,7 @@ actor RPCClient {
         case .visible: min(backoff, 5)
         case .queued: min(backoff, 2)
         }
-        connectIfNeeded(after: .random(in: (limit / 2)...limit))
+        connectIfNeeded(after: .random(in: (limit / 2)...limit), startingAt: startingAt)
         backoff = min(.now < retryQuicklyUntil ? 2 : 30, backoff * 2)
     }
 }

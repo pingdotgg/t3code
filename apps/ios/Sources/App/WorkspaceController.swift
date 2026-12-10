@@ -9,7 +9,8 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     override var childForPreferredVerticalBarBehavior: UIViewController? { nil }
     #endif
 
-    let environment: SavedEnvironment
+    let preferredEnvironment: SavedEnvironment
+    private(set) var environment: SavedEnvironment
     let rpc: RPCClient
     let data: WorkspaceData
     let commands: ChatCommands
@@ -244,9 +245,10 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     var connected: Bool { socketID != nil }
 
     init(environment: SavedEnvironment, preparingLaunch: Bool = false) {
+        preferredEnvironment = environment
         self.environment = environment
         bookmarks = ReadingPositions(environmentID: environment.id)
-        let rpc = RPCClient(environmentID: environment.id)
+        let rpc = RPCClient(environmentID: environment.id, preferred: environment)
         self.rpc = rpc
         let data = WorkspaceData(rpc: rpc, environmentID: environment.id)
         self.data = data
@@ -943,12 +945,14 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
                     disconnectReason = nil
                     switch status {
                     case .connected:
-                        let current = await rpc.connectedSocketID
+                        let current = await rpc.connection
                         guard !Task.isCancelled else { return }
-                        socketID = current
+                        environment = current?.environment ?? preferredEnvironment
+                        socketID = current?.socketID
                         transportError = nil
                     case .connecting: socketID = nil; transportError = String(localized: "Connecting…")
                     case .disconnected(let message, let reason):
+                        environment = preferredEnvironment
                         socketID = nil
                         disconnectReason = reason
                         lastReview = nil

@@ -76,7 +76,7 @@ final class LocalWorkViewController: SettingsList {
             return draft.hasUnsentWork ? (key, draft) : nil
         }
         var destinations: [String: String] = [:]
-        if let workspace = sessions?.machine(target.id), workspace.environment == target, workspace.sidebar.canDraft {
+        if let workspace = sessions?.machine(target.id), workspace.preferredEnvironment == target, workspace.sidebar.canDraft {
             let sidebar = workspace.sidebar
             let previews = drafts.compactMap { SavedDraft.read($0.0, environmentID: target.id, value: $0.1)?.preview }
             for (preview, route) in SidebarDraft.routes(previews, shell: sidebar.displayedShell, tags: sidebar.tagVisibility) {

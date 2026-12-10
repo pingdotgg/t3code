@@ -285,7 +285,8 @@ extension PromptSheet {
                 let result = try await workspace.rpc.call(method)
                 guard let links = result["links"].array else { throw EnvironmentAuthError.invalidResponse }
                 guard let self else { return }
-                let targets = LinkDestination.machines(workspace.sessions?.saved ?? [], discovered: ConnectClient.shared.listedMachines,
+                let saved = workspace.sessions?.saved.map { workspace.sessions?.machine($0.id)?.environment ?? $0 } ?? []
+                let targets = LinkDestination.machines(saved, discovered: ConnectClient.shared.listedMachines,
                                                        links: links,
                                                        excluding: workspace.environment.id, hint: prompt.item["hint"].string)
                 status.removeFromSuperview()

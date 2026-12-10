@@ -69,13 +69,13 @@ final class ScheduledTasksViewController: SettingsList {
             do {
                 let updates = try await rpc.stream("scheduledTasks.subscribe", [:]) { ($0, $1) }
                 for try await (snapshot, subscription) in updates {
-                    guard await rpc.connectedSocketID == subscription.socketID else { continue }
+                    guard let active = await rpc.connection, active.socketID == subscription.socketID else { continue }
                     guard let self, !Task.isCancelled else { return }
                     unavailable = false
                     var addresses: [String: WebhookAddress] = [:]
                     let tasks: [JSON] = (snapshot["tasks"].array ?? []).compactMap { raw in
                         guard var fields = raw.object else { return nil }
-                        if let hook = WebhookAddress(task: raw, environment: self.environment, subscription: subscription) {
+                        if let hook = WebhookAddress(task: raw, environment: active.environment, subscription: subscription) {
                             addresses[hook.taskID] = hook
                         }
                         fields["webhook"] = nil
@@ -158,7 +158,8 @@ final class ScheduledTasksViewController: SettingsList {
         do {
             let input: JSON = ["id": .string(hook.taskID), "expectedRevision": .string(revision)]
             let result = try await rpc.call("scheduledTasks.rotateWebhookToken", input, whileActive: hook.subscription)
-            guard let next = WebhookAddress(task: result["task"], environment: environment, subscription: hook.subscription),
+            guard let active = await rpc.connection, active.socketID == hook.subscription.socketID else { throw RPCSubscription.changed }
+            guard let next = WebhookAddress(task: result["task"], environment: active.environment, subscription: hook.subscription),
                   next.taskID == hook.taskID, next.createdAt == hook.createdAt,
                   let nextRevision = next.revision, nextRevision != revision,
                   next.url.lastPathComponent != hook.url.lastPathComponent else { throw EnvironmentAuthError.invalidResponse }

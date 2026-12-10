@@ -69,6 +69,7 @@ actor EnvironmentAuth {
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil
         config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
         config.timeoutIntervalForRequest = 30
         return URLSession(configuration: config, delegate: RejectRedirects(), delegateQueue: nil)
     }()
@@ -79,7 +80,9 @@ actor EnvironmentAuth {
     private let discard: @Sendable (String) async throws -> Void
     private var cached: [Session]?
     private var deviceKey: ProofKey?
-    private var renewals: [String: Task<Session, Error>] = [:]
+    private var renewals: [SavedEnvironment: Task<Session, Error>] = [:]
+    private struct ActiveRoute { weak var socket: SocketRoute? }
+    private var fallbacks: [String: ActiveRoute] = [:]
     private var verified: [URL: String] = [:]
     private var cloudGeneration = 0
     private var removingCloud = false
@@ -131,7 +134,7 @@ actor EnvironmentAuth {
         var entries = try cached ?? read(storageKey).map { try JSONDecoder().decode([Session].self, from: $0) } ?? []
         if let pending = pendingCloudRemoval, entries.contains(where: { $0.environment.isCloud }) {
             let cloud = Set(entries.filter { $0.environment.isCloud }.map(\.environment.id))
-            for id in cloud { renewals.removeValue(forKey: id)?.cancel() }
+            for route in renewals.keys where route.isCloud { renewals.removeValue(forKey: route)?.cancel() }
             entries.removeAll { $0.environment.isCloud }
             pendingCloudRemoval = Array(cloud.union(pending).subtracting(entries.map(\.environment.id)))
         }
@@ -144,11 +147,20 @@ actor EnvironmentAuth {
         cached = entries
     }
 
-    private func session(_ id: String) throws -> Session {
-        guard !removing.contains(id), let entry = try sessions().first(where: { $0.environment.id == id }) else {
+    private func session(_ id: String, route: SavedEnvironment? = nil) throws -> Session {
+        guard !removing.contains(id), let entry = try sessions().first(where: {
+            $0.environment.id == id && (route == nil || $0.environment == route)
+        }) else {
             throw EnvironmentAuthError.notPaired
         }
         return entry
+    }
+
+    private func resetRoutes(_ id: String, keepingCloudRenewal: Bool = false) {
+        for route in renewals.keys where route.id == id && !(keepingCloudRenewal && route.isCloud) {
+            renewals.removeValue(forKey: route)?.cancel()
+        }
+        fallbacks.removeValue(forKey: id)?.socket?.retire()
     }
 
     func saved() async throws -> [SavedEnvironment] {
@@ -160,7 +172,7 @@ actor EnvironmentAuth {
         return try (selectedRoutes(), hasCloudRoutes())
     }
 
-    // Each machine has one active route, including after Connect sign-out.
+    // The first saved route is the user’s preference. A temporary fallback never changes that order.
     private func selectedRoutes() throws -> [SavedEnvironment] {
         var seen = Set<String>()
         return try sessions().map(\.environment).filter { seen.insert($0.id).inserted }
@@ -184,7 +196,7 @@ actor EnvironmentAuth {
         // A retired LAN address may now belong to a different machine. Only ask for
         // its public descriptor. Connect can resolve a moved tunnel during renewal.
         if !route.isCloud {
-            _ = try await descriptor(at: route.baseURL, expectedID: route.id, checkingRoute: true)
+            _ = try await descriptor(at: route.baseURL, expectedID: route.id, timeout: 4)
         }
         try Task.checkCancellation()
         guard routeVersions[route.id] == version, try session(route.id).environment == previous else {
@@ -198,13 +210,17 @@ actor EnvironmentAuth {
         try save([selected] + entries)
         verified[route.baseURL] = route.isCloud ? nil : route.id
         routeVersions[route.id, default: 0] += 1
-        renewals.removeValue(forKey: route.id)?.cancel()
+        resetRoutes(route.id)
     }
 
     func removeInactiveRoute(_ route: SavedEnvironment) throws {
         guard try session(route.id).environment != route else { throw EnvironmentAuthError.notPaired }
         try save(sessions().filter { $0.environment != route })
         routeVersions[route.id, default: 0] += 1
+        renewals.removeValue(forKey: route)?.cancel()
+        if fallbacks[route.id]?.socket?.environment == route {
+            fallbacks.removeValue(forKey: route.id)?.socket?.retire()
+        }
     }
 
     func remove(_ id: String) async throws {
@@ -213,7 +229,7 @@ actor EnvironmentAuth {
             removing.remove(id)
             routeVersions[id, default: 0] += 1
         }
-        renewals.removeValue(forKey: id)?.cancel()
+        resetRoutes(id)
         try await discard(id)
         try save(sessions().filter { $0.environment.id != id })
     }
@@ -404,8 +420,9 @@ actor EnvironmentAuth {
                 (entry.environment.isCloud || $0.environment.baseURL == baseURL)
         }
         try save([entry] + entries)
+        verified[baseURL] = id
         routeVersions[id, default: 0] += 1
-        if !entry.environment.isCloud { renewals.removeValue(forKey: id)?.cancel() }
+        resetRoutes(id, keepingCloudRenewal: entry.environment.isCloud)
         return entry.environment
     }
 
@@ -415,16 +432,16 @@ actor EnvironmentAuth {
         let orchestrationProtocolVersion: Int?
     }
 
-    private func descriptor(at origin: URL, expectedID: String?, checkingRoute: Bool = false) async throws -> Descriptor {
-        let request = URLRequest(url: origin.appending(path: ".well-known/t3/environment"), timeoutInterval: checkingRoute ? 4 : 10)
+    private func descriptor(at origin: URL, expectedID: String?, timeout: TimeInterval = 10) async throws -> Descriptor {
+        let request = URLRequest(url: origin.appending(path: ".well-known/t3/environment"),
+                                 cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         let result: Descriptor = try await receive(request)
         guard !result.environmentId.isEmpty else { throw EnvironmentAuthError.invalidResponse }
-        if !checkingRoute { verified[origin] = nil }
         guard expectedID == nil || expectedID == result.environmentId else {
+            verified[origin] = nil
             throw EnvironmentAuthError.differentEnvironment
         }
         guard result.orchestrationProtocolVersion == 2 else { throw EnvironmentAuthError.incompatibleServer }
-        if !checkingRoute { verified[origin] = result.environmentId }
         return result
     }
 
@@ -458,6 +475,7 @@ actor EnvironmentAuth {
         request.httpBody = form.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B").data(using: .utf8)
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         request.setValue(try proof(method: "POST", url: url), forHTTPHeaderField: "DPoP")
+        try Task.checkCancellation()
         let token: Exchange = try await receive(request)
         guard token.token_type == "DPoP", !token.access_token.isEmpty, token.expires_in > 0 else {
             throw EnvironmentAuthError.invalidResponse
@@ -469,54 +487,76 @@ actor EnvironmentAuth {
         return Session(environment: env, token: token.access_token, expires: Date().addingTimeInterval(token.expires_in))
     }
 
-    private func fresh(_ id: String, rejected: String? = nil) async throws -> Session {
-        if let task = renewals[id] { return try await task.value }
-        let entry = try session(id)
+    private func fresh(_ entry: Session, rejected: String? = nil, recheckWithin timeout: TimeInterval? = nil) async throws -> Session {
         let env = entry.environment
+        if let task = renewals[env] { return try await task.value }
         let usable = entry.refreshAt > Date() && entry.token != rejected
-        if usable && verified[env.baseURL] == id { return entry }
+        if usable && timeout == nil && verified[env.baseURL] == env.id { return entry }
         let task = Task {
-            // Check a restored address before sending a credential. Connect can resolve a moved tunnel.
-            if usable {
+            // A direct address can move to another machine. Check it before either using
+            // or renewing a grant. Connect handles a moved tunnel by obtaining a new grant.
+            if usable || !env.isCloud {
+                verified[env.baseURL] = nil
                 do {
-                    _ = try await descriptor(at: env.baseURL, expectedID: id)
+                    _ = try await descriptor(at: env.baseURL, expectedID: env.id, timeout: timeout ?? 10)
                     try Task.checkCancellation()
-                    return try session(id)
+                    let current = try session(env.id, route: env)
+                    verified[env.baseURL] = env.id
+                    if usable { return current }
                 } catch where env.isCloud && !Task.isCancelled {
                     return try await renew(entry)
                 }
             }
             return try await renew(entry)
         }
-        renewals[id] = task
-        defer { if !task.isCancelled { renewals[id] = nil } }
+        renewals[env] = task
+        defer { if !task.isCancelled { renewals[env] = nil } }
         return try await task.value
     }
 
     private func renew(_ previous: Session) async throws -> Session {
         let env = previous.environment
         if env.isCloud {
-            _ = try await ConnectClient.shared.connect(environmentID: env.id)
+            let renewed = try await ConnectClient.shared.connect(environmentID: env.id)
+            try Task.checkCancellation()
+            guard try session(env.id).environment == renewed else { throw CancellationError() }
             return try session(env.id)
         }
-        _ = try await descriptor(at: env.baseURL, expectedID: env.id)
         let updated = try await exchange(
             baseURL: env.baseURL, id: env.id, name: env.name, isCloud: false,
             credential: previous.token, renewing: true
         )
         try Task.checkCancellation()
-        let current = try session(env.id)
-        guard current.environment == env, current.token == previous.token else { return current }
+        let current = try session(env.id, route: env)
+        guard current.token == previous.token else { throw CancellationError() }
+        guard updated.environment.permissions == env.permissions else { throw EnvironmentAuthError.unauthorized }
         try save(sessions().map { $0.environment == env ? updated : $0 })
         return updated
     }
 
-    func renewSession(for id: String) async throws -> Date? {
-        try await fresh(id).refreshAt
+    func renewSession(for route: SavedEnvironment) async throws -> Date? {
+        try Task.checkCancellation()
+        let current = try session(route.id, route: fallbacks[route.id]?.socket?.environment)
+        guard current.environment == route ||
+                (route.isCloud && current.environment.isCloud && current.environment.permissions == route.permissions)
+        else { return nil }
+        return try await fresh(current).refreshAt
+    }
+
+    private func httpSession(_ id: String, rejected: Session? = nil) async throws -> Session {
+        let current = try session(id, route: fallbacks[id]?.socket?.environment)
+        if let rejected, current.environment != rejected.environment { throw CancellationError() }
+        // A plain HTTP address may now name another machine, even while the socket is reconnecting.
+        let entry = try await fresh(current, rejected: rejected?.token,
+                                    recheckWithin: current.environment.baseURL.scheme == "http" ? 10 : nil)
+        try Task.checkCancellation()
+        let active = try session(id, route: fallbacks[id]?.socket?.environment)
+        guard active.environment == entry.environment, active.token == entry.token else { throw CancellationError() }
+        return entry
     }
 
     func request(for id: String, path: String, method: String = "GET") async throws -> URLRequest {
-        try authorized(await fresh(id), path: path, method: method)
+        try authorized(await httpSession(id), path: path, method: method)
     }
 
     private func authorized(_ entry: Session, path: String, method: String) throws -> URLRequest {
@@ -536,7 +576,7 @@ actor EnvironmentAuth {
         for id: String, path: String, method: String = "GET", body: Data? = nil,
         contentType: String = "application/json"
     ) async throws -> Data {
-        let entry = try await fresh(id)
+        let entry = try await httpSession(id)
         var request = try authorized(entry, path: path, method: method)
         if let body {
             request.httpBody = body
@@ -545,32 +585,104 @@ actor EnvironmentAuth {
         do {
             return try await send(request)
         } catch EnvironmentAuthError.unauthorized where method == "GET" && body == nil {
-            let renewed = try await fresh(id, rejected: entry.token)
+            let renewed = try await httpSession(id, rejected: entry)
             return try await send(authorized(renewed, path: path, method: "GET"))
         }
     }
 
-    func webSocketRequest(for id: String) async throws -> (request: URLRequest, origin: URL) {
-        let entry = try await fresh(id)
-        do {
-            return try await socket(entry)
-        } catch EnvironmentAuthError.unauthorized {
-            return try await socket(fresh(id, rejected: entry.token))
-        } catch {
-            verified[entry.environment.baseURL] = nil
-            throw error
+    // Only a workspace socket owns the HTTP route. A linked attachment can open a second RPC client.
+    final class SocketRoute: Sendable {
+        let environment: SavedEnvironment
+        fileprivate let retire: @Sendable () -> Void
+
+        fileprivate init(_ environment: SavedEnvironment, retire: @escaping @Sendable () -> Void) {
+            self.environment = environment
+            self.retire = retire
         }
     }
 
-    private func socket(_ entry: Session) async throws -> (request: URLRequest, origin: URL) {
+    static func unreachable(_ error: Error) -> Bool {
+        switch error {
+        case let error as URLError:
+            return [.cannotFindHost, .cannotConnectToHost, .dnsLookupFailed, .networkConnectionLost,
+                    .notConnectedToInternet, .timedOut].contains(error.code)
+        case EnvironmentAuthError.http(502), EnvironmentAuthError.http(503), EnvironmentAuthError.http(504): return true
+        default: return false
+        }
+    }
+
+    func webSocketRequest(for id: String, preferred: SavedEnvironment? = nil, startingAt: URL? = nil,
+                          retire: @escaping @Sendable () -> Void = {}) async throws
+        -> (request: URLRequest, route: SocketRoute, next: URL?) {
+        let selected = try session(id).environment
+        if let preferred, preferred != selected {
+            guard preferred.id == id, preferred.isCloud && selected.isCloud,
+                  preferred.permissions == selected.permissions else { throw EnvironmentAuthError.notPaired }
+        }
+        let version = routeVersions[id]
+        let routes = try routes(for: id).filter { route in
+            if route == selected { return true }
+            return !selected.isCloud && !route.isCloud && route.permissions == selected.permissions &&
+                (selected.baseURL.scheme != "https" || route.baseURL.scheme == "https") &&
+                (!BrowserAddress.isLoopback(route.baseURL) || BrowserAddress.isLoopback(selected.baseURL))
+        }
+        let start = routes.firstIndex { $0.baseURL == startingAt } ?? 0
+        let timeout: TimeInterval? = selected.isCloud ? nil : (routes.count > 1 ? 2.5 : 10)
+        var firstFailure: Error?
+        for index in start..<routes.count {
+            let route = routes[index]
+            do {
+                var entry = try await fresh(session(id, route: route), recheckWithin: timeout)
+                func check() throws {
+                    try Task.checkCancellation()
+                    let active = try session(id).environment
+                    guard (route.isCloud ? active == entry.environment : (version == routeVersions[id] && active == selected)),
+                          entry.environment.permissions == selected.permissions,
+                          try session(id, route: entry.environment).token == entry.token else { throw CancellationError() }
+                }
+                let request: URLRequest
+                do {
+                    request = try await socket(entry, bounded: routes.count > 1, validate: check)
+                } catch EnvironmentAuthError.unauthorized {
+                    try check()
+                    entry = try await fresh(entry, rejected: entry.token, recheckWithin: timeout)
+                    request = try await socket(entry, bounded: routes.count > 1, validate: check)
+                }
+                try check()
+                let socket = SocketRoute(entry.environment, retire: retire)
+                if preferred != nil {
+                    fallbacks[id] = index == 0 ? nil : ActiveRoute(socket: socket)
+                }
+                return (request, socket, routes.dropFirst(index + 1).first?.baseURL)
+            } catch {
+                try Task.checkCancellation()
+                verified[route.baseURL] = nil
+                guard version == routeVersions[id] || route.isCloud else { throw CancellationError() }
+                // A bad secondary credential must not send the chosen address to the sign-in screen.
+                if index > 0, let failure = error as? EnvironmentAuthError,
+                   [.differentEnvironment, .unauthorized, .http(403)].contains(failure) {
+                    firstFailure = firstFailure ?? URLError(.networkConnectionLost)
+                    continue
+                }
+                guard Self.unreachable(error) else { throw error }
+                firstFailure = firstFailure ?? error
+            }
+        }
+        throw firstFailure ?? EnvironmentAuthError.notPaired
+    }
+
+    private func socket(_ entry: Session, bounded: Bool, validate: () throws -> Void) async throws -> URLRequest {
         struct Ticket: Decodable { let ticket: String }
         let path = "/api/auth/websocket-ticket"
-        let result: Ticket
-        do {
-            result = try await receive(authorized(entry, path: path + "/rpc", method: "POST"))
-        } catch EnvironmentAuthError.http(404) {
-            result = try await receive(authorized(entry, path: path, method: "POST"))
+        func ticket(_ path: String) async throws -> Ticket {
+            try validate()
+            var request = try authorized(entry, path: path, method: "POST")
+            if bounded { request.timeoutInterval = 4 }
+            return try await receive(request)
         }
+        let result: Ticket
+        do { result = try await ticket(path + "/rpc") }
+        catch EnvironmentAuthError.http(404) { result = try await ticket(path) }
         let url = entry.environment.baseURL.appending(path: "ws")
         var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
         parts?.scheme = url.scheme == "https" ? "wss" : "ws"
@@ -584,10 +696,10 @@ actor EnvironmentAuth {
             .init(name: "clientOs", value: "iOS"),
             .init(name: "connectionMethod", value: entry.environment.isCloud ? "relay" : "direct"),
         ]
-        guard let socketURL = parts?.url else { throw EnvironmentAuthError.invalidLink }
+        guard !result.ticket.isEmpty, let socketURL = parts?.url else { throw EnvironmentAuthError.invalidResponse }
         var request = URLRequest(url: socketURL)
         request.setValue(try proof(method: "GET", url: url, accessToken: result.ticket), forHTTPHeaderField: "DPoP")
-        return (request, entry.environment.baseURL)
+        return request
     }
 
     private func receive<T: Decodable>(_ request: URLRequest) async throws -> T {

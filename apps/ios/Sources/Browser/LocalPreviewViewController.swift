@@ -142,19 +142,19 @@ final class LocalPreviewViewController: UIViewController, WKNavigationDelegate, 
         navigationItem.rightBarButtonItems = [cancel, previous]
         notice.text = String(localized: "Connecting…")
         connection = Task { [weak self, rpc] in
-            let id = await rpc.connectedSocketID
+            let active = await rpc.connection
             for await state in await rpc.statusUpdates(connect: false) {
                 guard !Task.isCancelled else { return }
-                guard let id, state == .connected, await rpc.connectedSocketID == id else {
+                guard let active, state == .connected, await rpc.connectedSocketID == active.socketID else {
                     if !Task.isCancelled { self?.fail() }
                     return
                 }
-                if !Task.isCancelled, self?.tunnel == nil { self?.listen(on: id) }
+                if !Task.isCancelled, self?.tunnel == nil { self?.listen(on: active.socketID, environment: active.environment) }
             }
         }
     }
 
-    private func listen(on id: Int) {
+    private func listen(on id: Int, environment: SavedEnvironment) {
         do {
             let bridge = try LocalPreviewTunnel(target: target, environment: environment, rpc: rpc, socketID: id)
             tunnel = bridge
