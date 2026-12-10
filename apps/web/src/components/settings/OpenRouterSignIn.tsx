@@ -99,6 +99,8 @@ export function OpenRouterSignIn({
           ? cause.message
           : gt`OpenRouter didn’t accept this code. Sign in again.`,
       );
+      setCode("");
+      setPhase({ kind: "idle" });
     }
   };
 
