@@ -13,7 +13,10 @@ import {
   useSyncExternalStore,
   type Ref,
 } from "react";
+import { useNavigate } from "@tanstack/react-router";
+import type { ScopedThreadRef } from "@t2code/contracts";
 import { SpaceBlockId, type SpaceBlock, type SpaceDatabaseBlock } from "@t2code/contracts/spaces";
+import { buildThreadRouteParams } from "../threadRoutes";
 import type { SpacePageNavigationTarget } from "@t2code/client-runtime/spaces";
 import { isKnownSpaceBlock, isSpaceDatabaseBlock } from "@t2code/client-runtime/spaces";
 import {
@@ -26,9 +29,7 @@ import { databasePorts } from "./databases/data/ports";
 import { Latest } from "./databases/data/latest";
 import { useSpaceReferenceController } from "./useSpaceReferences";
 import { SpaceSourceOpen } from "./SpaceSourceOpen";
-import { Redo2Icon, Undo2Icon } from "lucide-react";
 import { Button } from "../components/ui/button";
-import { MenuItem } from "../components/ui/menu";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -251,6 +252,11 @@ function DocumentContent({
       />
     );
   };
+  const navigate = useNavigate();
+  const openThread = (thread: ScopedThreadRef) => {
+    if (current())
+      void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(thread) });
+  };
   const createPage = async (blockId: SpaceBlockId | null) => {
     try {
       const created = await createChildAfter(
@@ -395,31 +401,10 @@ function DocumentContent({
         >
           <SyncedHostContext.Provider value={syncedEnabled ? synced.host : null}>
             <SpaceEditor
-              savedHistory={(["undo", "redo"] as const).map((direction) => (
-                <MenuItem
-                  key={direction}
-                  disabled={
-                    !permission ||
-                    controller.structureBlocked() ||
-                    loading ||
-                    !!error ||
-                    (!mediaSupported && bridge.compensationUsesMedia(direction)) ||
-                    controller.session.compensationAvailability(direction) !== null
-                  }
-                  title={
-                    !mediaSupported && bridge.compensationUsesMedia(direction)
-                      ? gt`This saved change requires asset support`
-                      : (controller.session.compensationAvailability(direction) ?? undefined)
-                  }
-                  onClick={() => run(bridge.compensate(direction))}
-                >
-                  {direction === "undo" ? <Undo2Icon /> : <Redo2Icon />}
-                  {direction === "undo" ? gt`Undo saved change` : gt`Redo saved change`}
-                </MenuItem>
-              ))}
               mentions={mentions}
               comments={comments.enabled ? comments.controller : undefined}
               onOpenSource={onOpenSource}
+              onOpenThread={openThread}
               mediaEditable={mediaSupported}
               adapter={bridge.adapter}
               bridge={bridge}

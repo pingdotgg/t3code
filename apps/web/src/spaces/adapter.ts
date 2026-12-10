@@ -45,6 +45,7 @@ import {
   spaceEditorRuns,
   spaceMentionSpans,
   spaceMentionRangeSafe,
+  SPACE_MENTION_MARK_NAMES,
   type SpaceEditorWindow,
 } from "./document";
 import { allowSpaceTransaction } from "./adapterFilter";
@@ -375,10 +376,23 @@ export class SpaceEditorAdapter {
     });
   }
 
+  /** The root siblings around the new media block: after the anchor when it is a root block, else at the end. */
+  #mediaGap(doc: ProseMirrorNode, anchorBlockId: SpaceBlockId | undefined) {
+    const roots = entries(doc).filter((entry) => entry.block.parentId === null);
+    const index = anchorBlockId ? roots.findIndex((entry) => entry.block.id === anchorBlockId) : -1;
+    const anchor = index < 0 ? undefined : roots[index];
+    return {
+      previous: anchor ? anchor.block : roots.at(-1)?.block,
+      next: anchor ? roots[index + 1]?.block : undefined,
+      at: anchor ? anchor.pos + anchor.node.nodeSize : doc.content.size,
+    };
+  }
+
   planImage(
     state: EditorState,
     assetId: SpaceAssetId,
     kind: "image" | "pdf" | "video" = "image",
+    anchorBlockId?: SpaceBlockId,
   ): SpaceBlock {
     if (
       this.#options.canChangeStructure?.() === false ||
@@ -386,17 +400,17 @@ export class SpaceEditorAdapter {
       entries(state.doc).length >= this.#options.maxBlocks
     )
       throw new Error("Image insertion requires a current complete root window with capacity");
-    const previous = spaceDocumentBlocks(state.doc).findLast((block) => block.parentId === null);
+    const { previous, next } = this.#mediaGap(state.doc, anchorBlockId);
     return {
       id: this.#options.allocateId(),
       parentId: null,
-      order: this.#rank(null, previous, undefined),
+      order: this.#rank(null, previous, next),
       type: kind,
       version: 1,
       content: { assetId },
     };
   }
-  insertImage(block: SpaceBlock): Command {
+  insertImage(block: SpaceBlock, anchorBlockId?: SpaceBlockId): Command {
     return (state, dispatch) => {
       if (
         this.#options.canChangeStructure?.() === false ||
@@ -408,14 +422,13 @@ export class SpaceEditorAdapter {
         entries(state.doc).some((e) => e.block.id === block.id)
       )
         return false;
-      const previous = spaceDocumentBlocks(state.doc).findLast((b) => b.parentId === null);
+      const { previous, next, at } = this.#mediaGap(state.doc, anchorBlockId);
       try {
-        if (block.order !== this.#rank(null, previous, undefined)) return false;
+        if (block.order !== this.#rank(null, previous, next)) return false;
       } catch {
         return false;
       }
       if (!dispatch) return this.#options.canEdit?.() !== false;
-      const at = state.doc.content.size;
       const tr = closeHistory(state.tr).insert(at, spaceBlockNode(block, [], false, state.schema));
       tr.setSelection(NodeSelection.create(tr.doc, at));
       return this.#dispatch(tr, dispatch, { media: { before: null, after: block } });
@@ -809,7 +822,6 @@ export class SpaceEditorAdapter {
       if (
         !range ||
         decoded._tag !== "Some" ||
-        !["page_mention", "block_mention"].includes(mark.type) ||
         mark.target.environmentId !== this.target.environmentId ||
         !label ||
         label.length > 512 ||
@@ -817,7 +829,7 @@ export class SpaceEditorAdapter {
       )
         return false;
       const marks = (state.storedMarks ?? state.selection.$from.marks()).filter(
-        (m) => !["space_page_mention", "space_block_mention"].includes(m.type.name),
+        (m) => !SPACE_MENTION_MARK_NAMES.includes(m.type.name),
       );
       const node = state.schema.text(label, [
         ...marks,

@@ -237,6 +237,7 @@ export class SpaceEditorBridge {
     state: () => EditorState,
     dispatch: (transaction: Transaction) => void,
     current: () => boolean = () => true,
+    anchorBlockId?: SpaceBlockId,
   ): SpaceImageInsertion {
     return {
       key: this.controller.session.key,
@@ -248,7 +249,7 @@ export class SpaceEditorBridge {
           throw new Error("Resolve the current document before inserting an image");
         const snapshot = this.controller.session.getSnapshot();
         return {
-          block: this.adapter.planImage(state(), assetId, kind),
+          block: this.adapter.planImage(state(), assetId, kind, anchorBlockId),
           revision: snapshot.baseRevision!,
           generation: snapshot.generation,
           windowIds: snapshot.blocks.map((b) => b.id),
@@ -334,7 +335,7 @@ export class SpaceEditorBridge {
             snapshot.blocks.map((b) => b.id),
             placement.windowIds,
           ) ||
-          !this.adapter.insertImage(placement.block)(state(), dispatch) ||
+          !this.adapter.insertImage(placement.block, anchorBlockId)(state(), dispatch) ||
           !this.controller.session
             .getSnapshot()
             .blocks.some((b) => sameSpaceValue(b, placement.block))

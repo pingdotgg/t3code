@@ -21,13 +21,38 @@
   position: absolute;
 }
 [data-space-editor] input[data-space-todo] {
+  appearance: none;
   position: absolute;
   inset-block-start: 0.45em;
   width: 1rem;
   height: 1rem;
   margin: 0;
   cursor: pointer;
-  accent-color: var(--primary);
+  border: 1px solid var(--input);
+  border-radius: 0.25rem;
+  background: var(--background);
+}
+[data-space-editor] input[data-space-todo]:hover {
+  border-color: var(--muted-foreground);
+}
+[data-space-editor] input[data-space-todo]:checked {
+  border-color: var(--primary);
+  background: var(--primary);
+  /* The check is cut out of the fill, so it reads in both themes. */
+  -webkit-mask:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+      center / 100% no-repeat,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+      center / 100% no-repeat,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+[data-space-editor] input[data-space-todo]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
 }
 [data-space-editor] [data-space-checked="true"] > [data-space-list-content] {
   color: var(--muted-foreground);
@@ -88,12 +113,44 @@
   color: var(--muted-foreground);
 }
 [data-space-editor] [data-space-type="paragraph"].is-empty::before {
-  content: attr(data-placeholder);
+  content: var(--space-placeholder);
   float: left;
   height: 0;
   color: var(--muted-foreground);
   opacity: 0.6;
   pointer-events: none;
+}
+[data-space-editor] [data-space-upload-placeholder] {
+  margin-block: 0.4rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px dashed var(--input);
+  border-radius: 0.5rem;
+  font-size: 0.875rem;
+  line-height: 1.4;
+  color: var(--muted-foreground);
+}
+[data-space-editor] [data-space-upload-placeholder] > div:first-child {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+[data-space-editor] [data-space-upload-placeholder] [role="progressbar"] {
+  margin-block-start: 0.375rem;
+  height: 0.25rem;
+  overflow: hidden;
+  border-radius: 9999px;
+  background: var(--muted);
+}
+[data-space-editor] [data-space-upload-placeholder] [role="progressbar"] > div {
+  height: 100%;
+  background: var(--primary);
+}
+[data-space-editor] [data-space-empty-hints] kbd {
+  padding: 0.05em 0.35em;
+  border: 1px solid var(--input);
+  border-radius: 0.25rem;
+  font-family: var(--font-mono);
+  font-size: 0.8em;
 }
 [data-space-editor] button[data-space-toggle-button] {
   position: absolute;

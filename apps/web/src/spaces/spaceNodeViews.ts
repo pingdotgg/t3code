@@ -9,7 +9,7 @@ import { createContext } from "react";
 import { spaceAtomNodeView } from "./databases/blocks/nodeView";
 import type { SpaceEditorAdapter } from "./adapter";
 import { SpaceMediaView } from "./SpaceAtomView";
-import { SpaceMentionView } from "./SpaceMentionControls";
+import { SpaceMentionView, SpaceThreadMentionView } from "./SpaceMentionControls";
 import { SpaceCalloutView } from "./SpaceCalloutView";
 import { SpaceCodeBlockView } from "./SpaceCodeBlockView";
 import { SpaceTabsView } from "./tabs/SpaceTabsView";
@@ -28,10 +28,13 @@ const insideTarget =
 export function withSpaceNodeViews(extensions: Extensions): Extensions {
   return extensions.map((extension) => {
     if (!(extension instanceof TiptapNode) && !(extension instanceof TiptapMark)) return extension;
-    if (extension instanceof TiptapMark)
-      return ["space_page_mention", "space_block_mention"].includes(extension.name)
-        ? extension.extend({ addMarkView: () => ReactMarkViewRenderer(SpaceMentionView) })
+    if (extension instanceof TiptapMark) {
+      if (["space_page_mention", "space_block_mention"].includes(extension.name))
+        return extension.extend({ addMarkView: () => ReactMarkViewRenderer(SpaceMentionView) });
+      return extension.name === "space_thread_mention"
+        ? extension.extend({ addMarkView: () => ReactMarkViewRenderer(SpaceThreadMentionView) })
         : extension;
+    }
     switch (extension.name) {
       case "spaceAtom":
         return extension.extend({ addNodeView: () => spaceAtomNodeView() });

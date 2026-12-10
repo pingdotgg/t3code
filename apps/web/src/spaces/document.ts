@@ -50,6 +50,15 @@ export function sameSpaceValue(a: unknown, b: unknown): boolean {
   return false;
 }
 
+const MENTION_MARKS: ReadonlySet<string> = new Set([
+  "page_mention",
+  "block_mention",
+  "thread_mention",
+]);
+export const SPACE_MENTION_MARK_NAMES: readonly string[] = [...MENTION_MARKS].map(
+  (type) => `space_${type}`,
+);
+
 export function spaceEditorRuns(block: SpaceBlock): SpaceRichText | null {
   if (
     isKnownSpaceBlock(block) &&
@@ -65,10 +74,8 @@ export function canEditSpaceEditorBlock(block: SpaceBlock) {
     (!runs ||
       runs.every(
         (run) =>
-          run.marks.every((mark) => mark.type !== "thread_mention") &&
           new Set(run.marks.map((mark) => mark.type)).size === run.marks.length &&
-          run.marks.filter((m) => m.type === "page_mention" || m.type === "block_mention").length <=
-            1,
+          run.marks.filter((m) => MENTION_MARKS.has(m.type)).length <= 1,
       ))
   );
 }
@@ -77,9 +84,8 @@ export function spaceMentionSpans(doc: ProseMirrorNode) {
   const spans: { from: number; to: number; mark: SpaceMark }[] = [];
   doc.descendants((node, from) => {
     if (!node.isText) return;
-    const mark = node.marks.find(
-      (m) => m.type.name === "space_page_mention" || m.type.name === "space_block_mention",
-    )?.attrs.value as SpaceMark | undefined;
+    const mark = node.marks.find((m) => SPACE_MENTION_MARK_NAMES.includes(m.type.name))?.attrs
+      .value as SpaceMark | undefined;
     if (!mark) return;
     const previous = spans.at(-1),
       to = from + node.nodeSize;

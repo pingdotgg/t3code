@@ -1,46 +1,46 @@
 import { useGT, T } from "gt-react";
 import { EditorContent, useEditor, useEditorState } from "@tiptap/react";
 import { Extension } from "@tiptap/core";
-import { useEffect, useLayoutEffect, type ReactNode } from "react";
-import { EllipsisIcon, Trash2Icon } from "lucide-react";
-import { Plugin, type Command } from "@tiptap/pm/state";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
+import { Plugin } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
-import { isKnownSpaceBlock } from "@t2code/client-runtime/spaces";
+import type { ScopedThreadRef } from "@t2code/contracts";
 import { SpaceAtomContext, SpaceMediaWritableContext } from "./SpaceAtomView";
 import { type SpaceBlock, type SpaceBlockId } from "@t2code/contracts/spaces";
 import { Button } from "~/components/ui/button";
-import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "~/components/ui/menu";
 import { SpaceEditorAdapter, type SpaceEditorBatch } from "./adapter";
-import { canEditSpaceEditorBlock } from "./document";
-import { SpaceImageControls } from "./SpaceImageControls";
 import type { SpaceImageUploads } from "@t2code/client-runtime/spaces";
 import type { SpaceEditorBridge } from "./editorBridge";
-import { SpaceMentionContext, SpaceMentionControls } from "./SpaceMentionControls";
+import { SpaceMentionContext } from "./SpaceMentionControls";
 import type { SpaceMentionController } from "./mentions";
 import { SpaceDocumentSkeleton } from "./SpaceSkeletons";
-import { SpacePageToolbar } from "./SpacePageToolbarSlot";
-import { MEDIA_TYPES, EditorSurface, EmbeddedSurface } from "./SpaceEditorSurface";
+import { EditorSurface, EmbeddedSurface } from "./SpaceEditorSurface";
 import { syncedPasteExtension } from "./synced/syncedPaste";
 import { SpaceEditorAdapterContext, withSpaceNodeViews } from "./spaceNodeViews";
 import { spaceCodeHighlight } from "./spaceCodeHighlight";
-import {
-  selectedBlock,
-  editorCapabilities,
-  runCommand,
-  type SpaceEditorParts,
-} from "./spaceEditorSupport";
+import { editorCapabilities, type SpaceEditorParts } from "./spaceEditorSupport";
 import {
   BubbleLayer,
   SlashLayer,
   type SlashDatabaseCreate,
   type SpaceBlockFeatures,
 } from "./SpaceEditorLayers";
+import { SpaceMentionLayer } from "./SpaceMentionLayer";
+import { SpaceMediaIntake } from "./spaceMediaIntake";
+import { spaceMediaDropExtension } from "./spaceMediaDrop";
+import { SpaceUploadStatus } from "./SpaceUploadStatus";
+import { Latest } from "./databases/data/latest";
 import { spaceCommentsPlugin } from "./comments/commentsPlugin";
 import type { SpaceCommentsController } from "./comments/commentsController";
 import { SpaceCommentsLayer } from "./comments/SpaceCommentsLayer";
 import "./editor.css";
-
-const placeholder = "Write, or press '/' for commands…";
 
 const spacePlaceholder = Extension.create({
   name: "spacePlaceholder",
@@ -55,10 +55,7 @@ const spacePlaceholder = Extension.create({
             const node = $from.parent;
             if (node.type.name !== "paragraph" || node.content.size > 0) return null;
             return DecorationSet.create(state.doc, [
-              Decoration.node($from.before(), $from.after(), {
-                class: "is-empty",
-                "data-placeholder": placeholder,
-              }),
+              Decoration.node($from.before(), $from.after(), { class: "is-empty" }),
             ]);
           },
         },
@@ -124,7 +121,6 @@ function createSpaceSessionDispatch(
 }
 
 export function SpaceEditor({
-  savedHistory,
   adapter,
   bridge,
   editable = true,
@@ -138,6 +134,7 @@ export function SpaceEditor({
   renderChild,
   mentions,
   onOpenSource,
+  onOpenThread,
   onCreatePage,
   onCreateDatabase,
   blockFeatures,
@@ -151,11 +148,12 @@ export function SpaceEditor({
   readonly blockFeatures?: SpaceBlockFeatures | undefined;
   /** Per-viewer comment highlights and popovers; absent where comments are unavailable (shared pages). */
   readonly comments?: SpaceCommentsController | undefined;
-  readonly savedHistory?: ReactNode;
   readonly mentions?: SpaceMentionController | null;
   readonly onOpenSource?: (
     target: import("@t2code/client-runtime/spaces").SpacePageNavigationTarget,
   ) => void;
+  /** Opens the session a mention chip names. */
+  readonly onOpenThread?: ((thread: ScopedThreadRef) => void) | undefined;
   readonly images?: SpaceImageUploads;
   readonly targetBlockId?: SpaceBlockId | undefined;
   readonly current?: (() => boolean) | undefined;
@@ -169,10 +167,56 @@ export function SpaceEditor({
   readonly onBatch?: (batch: SpaceEditorBatch) => void;
 }) {
   const gt = useGT();
+  const hint = gt`Type / for blocks, @ to mention a page or session.`;
+  const [latest] = useState(() => new Latest({ current, sourceOwner }));
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- Point the stable media intake at the latest source ownership callbacks.
+  useLayoutEffect(() => {
+    latest.set({ current, sourceOwner });
+  });
+  // oxlint-disable-next-line t2code/no-manual-memo -- the intake owns the upload queue and must keep one identity per bridge.
+  const intake = useMemo(
+    () =>
+      images && bridge && !embedded
+        ? new SpaceMediaIntake({
+            owner: images,
+            key: bridge.controller.session.key,
+            insertion: (view, anchorId) =>
+              bridge.imageInsertion(
+                () => view.state,
+                view.dispatch,
+                () => {
+                  const { current: isCurrent, sourceOwner: owner } = latest.get();
+                  return !view.isDestroyed && owner?.current() === true && isCurrent?.() === true;
+                },
+                anchorId,
+              ),
+            writable: () => bridge.canEditMedia(),
+            available: () => bridge.canEditMedia() && bridge.canStructure(),
+            structure: () =>
+              bridge.canStructure() ? "ready" : bridge.canEdit() ? "saving" : "blocked",
+            onStructureChange: bridge.controller.subscribe,
+            save: () => bridge.controller.save(),
+            dropEmptyParagraph: (view, blockId) => {
+              let empty = false;
+              view.state.doc.forEach((node) => {
+                if (
+                  node.attrs.block?.id === blockId &&
+                  node.type.name === "paragraph" &&
+                  node.content.size === 0
+                )
+                  empty = true;
+              });
+              if (empty) adapter.remove(blockId)(view.state, view.dispatch);
+            },
+          })
+        : null,
+    [images, bridge, adapter, embedded, latest],
+  );
 
   const editor = useEditor(
     {
       extensions: [
+        ...(intake ? [spaceMediaDropExtension(intake)] : []),
         ...(!embedded && blockFeatures?.synced ? [syncedPasteExtension(adapter)] : []),
         ...withSpaceNodeViews(adapter.extensions()),
         spacePlaceholder,
@@ -194,7 +238,7 @@ export function SpaceEditor({
         attributes: { role: "textbox", "aria-label": gt`Page editor`, "aria-multiline": "true" },
       },
     },
-    [adapter, bridge],
+    [adapter, bridge, intake],
   );
   // Layout phase so permission lands before the first paint that reads canEdit().
   // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- Push destination edit permission into the external bridge before the editor view reads it.
@@ -233,29 +277,15 @@ export function SpaceEditor({
       if (!editor || editor.isDestroyed) return null;
       const state = editor.state;
       const caps = editorCapabilities(bridge, editable, !!onMoveBlocks);
-      const selected = selectedBlock(state);
-      const known =
-        selected && isKnownSpaceBlock(selected) && canEditSpaceEditorBlock(selected)
-          ? selected
-          : null;
-      const can = (command: Command) => caps.writable && command(state);
-      const selectedId = selected?.id ?? null;
-      const media = !!selectedId && !!known && MEDIA_TYPES.includes(known.type);
+      const first = state.doc.firstChild;
       return {
         ...caps,
         empty: state.doc.childCount === 0,
-        selectedId,
-        knownId: known?.id ?? null,
-        media,
-        canSplit: caps.structure && can(adapter.split()),
-        canJoin: caps.structure && can(adapter.joinBackward()),
-        canRemove:
-          !!selectedId &&
-          caps.structure &&
-          (media
-            ? mediaEditable && can(adapter.removeMedia(selectedId))
-            : can(adapter.remove(selectedId))),
-        mentionAvailable: caps.writable && !!adapter.mentionRange(state),
+        blank:
+          state.doc.childCount === 0 ||
+          (state.doc.childCount === 1 &&
+            first?.type.name === "paragraph" &&
+            first.content.size === 0),
         reveal:
           bridge && targetBlockId
             ? bridge.revealBlock(
@@ -285,13 +315,13 @@ export function SpaceEditor({
   }, [adapter, bridge, current, editor, reveal, sourceOwner, targetBlockId]);
   if (!editor || !shell) return <SpaceDocumentSkeleton />;
   const parts: SpaceEditorParts = { editor, adapter, bridge, editable };
-  const run = (command: Command) => runCommand(editor, editable, command);
+  const canReadSource = () => sourceOwner?.current() === true && current?.() === true;
   const revealTarget = (focus = false) => {
     if (!bridge || !targetBlockId || editor.isDestroyed) return;
     const result = bridge.revealBlock(
       editor.state,
       { ...adapter.target, blockId: targetBlockId },
-      () => sourceOwner?.current() === true && current?.() === true,
+      canReadSource,
     );
     if (result.status === "loaded") {
       if (result.transaction && sourceOwner?.current() && current?.())
@@ -299,11 +329,11 @@ export function SpaceEditor({
       if (focus && sourceOwner?.current() && current?.()) editor.view.focus();
     }
   };
-  const showToolbar = !embedded;
+  const media = intake && mediaEditable ? intake : undefined;
   const content = (
     <>
       {shell.empty && shell.writable ? (
-        <p className="pointer-events-none absolute text-muted-foreground/60">{placeholder}</p>
+        <p className="pointer-events-none absolute text-muted-foreground/60">{hint}</p>
       ) : null}
       {comments ? <SpaceCommentsLayer controller={comments} /> : null}
       <BubbleLayer {...parts} comments={comments}>
@@ -312,98 +342,62 @@ export function SpaceEditor({
           onCreatePage={onCreatePage}
           onCreateDatabase={onCreateDatabase}
           blockFeatures={blockFeatures}
+          media={media}
         >
-          <EditorContent
-            editor={editor}
-            className={`whitespace-pre-wrap break-words [&_.tiptap]:outline-none ${embedded ? "[&_.tiptap]:min-h-6" : "min-h-40 [&_.tiptap]:min-h-40"}`}
-          />
+          <SpaceMentionLayer {...parts} mentions={mentions} current={canReadSource}>
+            <EditorContent
+              editor={editor}
+              className={`whitespace-pre-wrap break-words [&_.tiptap]:outline-none ${embedded ? "[&_.tiptap]:min-h-6" : "min-h-40 [&_.tiptap]:min-h-40"}`}
+            />
+          </SpaceMentionLayer>
         </SlashLayer>
       </BubbleLayer>
+      {!embedded && shell.blank && shell.writable ? (
+        <ul className="mt-6 space-y-1 text-sm text-muted-foreground" data-space-empty-hints="">
+          <li>
+            <T>
+              Type <kbd>/</kbd> to add a heading, list, image or other block.
+            </T>
+          </li>
+          <li>
+            <T>
+              Type <kbd>@</kbd> to mention a page, a block or a session.
+            </T>
+          </li>
+          <li>
+            <T>Ask an agent from a comment on any block.</T>
+          </li>
+        </ul>
+      ) : null}
     </>
   );
-  const moreItems = shell.canSplit || shell.canJoin || shell.canMove || shell.canRemove;
-  const { selectedId, media } = shell;
+  const mentionContext =
+    (mentions && onOpenSource) || onOpenThread
+      ? {
+          owner: mentions ?? null,
+          current: canReadSource,
+          onOpen: onOpenSource ?? (() => {}),
+          onOpenThread,
+        }
+      : null;
   return (
     <section
       aria-label={embedded ? gt`Synced block contents` : gt`Page contents`}
       className="space-y-2"
       data-space-editor=""
+      style={{ "--space-placeholder": JSON.stringify(hint) } as CSSProperties}
       {...(embedded ? { "data-space-nested-editor": "" } : {})}
     >
-      {showToolbar ? (
-        <SpacePageToolbar>
-          {images && bridge ? (
-            <SpaceImageControls
-              owner={images}
-              insertion={bridge.imageInsertion(
-                () => editor.state,
-                editor.view.dispatch,
-                () =>
-                  !editor.isDestroyed && sourceOwner?.current() === true && current?.() === true,
-              )}
-              current={() => sourceOwner?.current() === true && current?.() === true}
-              replacementTarget={media ? shell.knownId : null}
-            />
-          ) : null}
-          {bridge && mentions ? (
-            <SpaceMentionControls
-              owner={mentions}
-              available={shell.mentionAvailable}
-              capture={() =>
-                bridge.mentionInsertion(
-                  () => editor.state,
-                  editor.view.dispatch,
-                  () =>
-                    !editor.isDestroyed && sourceOwner?.current() === true && current?.() === true,
-                )
-              }
-              onInserted={() => {
-                if (!editor.isDestroyed) editor.view.focus();
-              }}
-            />
-          ) : null}
-          {moreItems || savedHistory ? (
-            <Menu>
-              <MenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={gt`More`} />}>
-                <EllipsisIcon />
-              </MenuTrigger>
-              <MenuPopup align="end">
-                {shell.canSplit ? (
-                  <MenuItem onClick={() => run(adapter.split())}>
-                    <T>Split</T>
-                  </MenuItem>
-                ) : null}
-                {shell.canJoin ? (
-                  <MenuItem onClick={() => run(adapter.joinBackward())}>
-                    <T>Join previous</T>
-                  </MenuItem>
-                ) : null}
-                {shell.canMove ? (
-                  <MenuItem onClick={() => onMoveBlocks?.(editor.state)}>
-                    <T>Move selected blocks…</T>
-                  </MenuItem>
-                ) : null}
-                {shell.canRemove && selectedId ? (
-                  <MenuItem
-                    variant="destructive"
-                    onClick={() =>
-                      run(media ? adapter.removeMedia(selectedId) : adapter.remove(selectedId))
-                    }
-                  >
-                    <Trash2Icon />
-                    {media ? gt`Remove media block` : gt`Delete block`}
-                  </MenuItem>
-                ) : null}
-                {savedHistory ? (
-                  <>
-                    {moreItems ? <MenuSeparator /> : null}
-                    {savedHistory}
-                  </>
-                ) : null}
-              </MenuPopup>
-            </Menu>
-          ) : null}
-        </SpacePageToolbar>
+      {intake && images && bridge ? (
+        <SpaceUploadStatus
+          owner={images}
+          intake={intake}
+          pageKey={bridge.controller.session.key}
+          insertion={() =>
+            bridge.imageInsertion(() => editor.state, editor.view.dispatch, canReadSource)
+          }
+          writable={shell.writable && mediaEditable}
+        />
       ) : null}
       {targetBlockId && reveal === "loaded" ? (
         <Button
@@ -427,17 +421,7 @@ export function SpaceEditor({
       ) : null}
       <SpaceEditorAdapterContext.Provider value={adapter}>
         <SpaceAtomContext.Provider value={renderChild}>
-          <SpaceMentionContext.Provider
-            value={
-              mentions && onOpenSource
-                ? {
-                    owner: mentions,
-                    current: () => sourceOwner?.current() === true && current?.() === true,
-                    onOpen: onOpenSource,
-                  }
-                : null
-            }
-          >
+          <SpaceMentionContext.Provider value={mentionContext}>
             <SpaceMediaWritableContext.Provider value={mediaEditable && shell.writable}>
               {embedded ? (
                 <EmbeddedSurface>{content}</EmbeddedSurface>
@@ -446,6 +430,7 @@ export function SpaceEditor({
                   {...parts}
                   structure={shell.structure}
                   mediaEditable={mediaEditable}
+                  media={media}
                   onMoveBlocks={onMoveBlocks}
                   comments={comments}
                 >

@@ -1,12 +1,22 @@
 import { msg } from "gt-react";
 
 import { m } from "~/i18n/messages";
-import type { EnvironmentId } from "@t2code/contracts";
-import { SpaceKnownMark, type SpaceReferenceResolveInput } from "@t2code/contracts/spaces";
+import type { EnvironmentId, ThreadId } from "@t2code/contracts";
+import {
+  SpaceKnownMark,
+  type SpaceBlockId,
+  type SpacePageSummary,
+  type SpaceReferenceResolveInput,
+} from "@t2code/contracts/spaces";
 import { Schema } from "effect";
-import type { SpaceReferenceController, SpaceSearchWindow } from "@t2code/client-runtime/spaces";
+import type { SpaceReferenceController } from "@t2code/client-runtime/spaces";
 
-export type SpaceMentionMark = Extract<SpaceKnownMark, { type: "page_mention" | "block_mention" }>;
+export type SpaceMentionMark = Extract<
+  SpaceKnownMark,
+  { type: "page_mention" | "block_mention" | "thread_mention" }
+>;
+export type SpacePageMentionMark = Exclude<SpaceMentionMark, { type: "thread_mention" }>;
+export type SpaceThreadMentionMark = Extract<SpaceMentionMark, { type: "thread_mention" }>;
 export interface SpaceMentionSelection {
   readonly current: () => boolean;
   readonly insert: (mark: SpaceMentionMark, label: string) => boolean;
@@ -47,8 +57,8 @@ export class SpaceMentionController {
   };
   #target(mark: SpaceMentionMark): SpaceReferenceResolveInput["target"] | null {
     if (
+      mark.type === "thread_mention" ||
       decode(mark)._tag !== "Some" ||
-      !["page_mention", "block_mention"].includes(mark.type) ||
       mark.target.environmentId !== this.#environmentId
     )
       return null;
@@ -58,10 +68,13 @@ export class SpaceMentionController {
         ? { kind: "block", blockId: mark.target.blockId }
         : null;
   }
-  canActivate(mark: SpaceMentionMark) {
+  get environmentId() {
+    return this.#environmentId;
+  }
+  canActivate(mark: SpacePageMentionMark) {
     return this.current() && this.#source.canResolve() && !!this.#target(mark);
   }
-  presentation(mark: SpaceMentionMark): Presentation {
+  presentation(mark: SpacePageMentionMark): Presentation {
     const target = this.#target(mark);
     return this.canActivate(mark) && target
       ? (this.#titles.get(JSON.stringify(target)) ?? { status: "idle" })
@@ -89,44 +102,41 @@ export class SpaceMentionController {
     for (const listener of this.#listeners) listener();
     return valid ? result : null;
   }
-  async activate(mark: SpaceMentionMark) {
+  async activate(mark: SpacePageMentionMark) {
     const target = this.#target(mark);
     return target ? ((await this.#resolve(target))?.current() ?? null) : null;
   }
-  search(query: string): Promise<SpaceSearchWindow> {
-    return this.supported()
-      ? this.#source.search(query)
-      : Promise.resolve({ status: "unsupported" });
-  }
-  async choose(window: SpaceSearchWindow, index: number, selection: SpaceMentionSelection) {
-    if (!this.supported() || !selection.current() || window.status !== "ready" || !window.current())
-      return false;
-    const target = window.target(index),
-      hit = window.result.items[index];
-    if (!target || !hit) return false;
-    const result = await this.#resolve(target);
-    if (!result?.current() || !this.supported() || !window.current() || !selection.current())
-      return false;
-    const mark: SpaceMentionMark =
-      target.kind === "page"
-        ? {
-            type: "page_mention",
-            version: 1,
-            target: { environmentId: this.#environmentId, pageId: target.pageId },
-          }
-        : {
-            type: "block_mention",
-            version: 1,
-            target: {
-              environmentId: this.#environmentId,
-              pageId: result.page.id,
-              blockId: target.blockId,
-            },
-          };
-    const label =
-      target.kind === "block"
-        ? hit.snippet || result.page.title || "Block"
-        : result.page.title || m(msg("Untitled page"));
+  /** Mentions a search hit already read from this environment; the label is the page title or block text. */
+  insertHit(
+    hit: {
+      readonly page: SpacePageSummary;
+      readonly blockId?: SpaceBlockId | undefined;
+      readonly snippet: string;
+    },
+    selection: SpaceMentionSelection,
+  ) {
+    if (!this.current() || !selection.current()) return false;
+    const target = { environmentId: this.#environmentId, pageId: hit.page.id };
+    const mark: SpaceMentionMark = hit.blockId
+      ? { type: "block_mention", version: 1, target: { ...target, blockId: hit.blockId } }
+      : { type: "page_mention", version: 1, target };
+    const label = hit.blockId
+      ? hit.snippet || hit.page.title || m(msg("Block"))
+      : hit.page.title || m(msg("Untitled page"));
     return selection.insert(mark, label);
+  }
+  insertThread(
+    thread: { readonly threadId: ThreadId; readonly title: string },
+    selection: SpaceMentionSelection,
+  ) {
+    if (!selection.current()) return false;
+    return selection.insert(
+      {
+        type: "thread_mention",
+        version: 1,
+        target: { environmentId: this.#environmentId, threadId: thread.threadId },
+      },
+      thread.title || m(msg("Untitled session")),
+    );
   }
 }

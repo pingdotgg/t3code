@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { Fragment } from "@tiptap/pm/model";
 import { NodeSelection, TextSelection } from "@tiptap/pm/state";
-import { SpacePageId, type SpaceBlock } from "@t2code/contracts/spaces";
+import { SpaceAssetId, SpacePageId, type SpaceBlock } from "@t2code/contracts/spaces";
 
 import type { SpaceEditorAdapter } from "./adapter";
 import {
@@ -865,5 +865,40 @@ describe("Spaces ProseMirror adapter database blocks", () => {
     expect(fixture.blocks()[0]).toEqual(root);
     expect(fixture.run(fixture.adapter.append())).toBe(false);
     expect(fixture.state.doc.childCount).toBe(before.childCount);
+  });
+  it("plans and inserts a media block after its anchor root block, and at the end without one", () => {
+    const editor = setup(
+      [paragraph("a", "one", { order: "a" }), paragraph("b", "two", { order: "b" })],
+      { allocateOrder: ({ before, after }) => `${before ?? ""}|${after ?? ""}` },
+    );
+    const asset = SpaceAssetId.make("asset-1");
+    const anchored = editor.adapter.planImage(editor.state, asset, "image", id("a"));
+    expect(anchored.parentId).toBeNull();
+    expect(editor.run(editor.adapter.insertImage(anchored, id("a")))).toBe(true);
+    expect(editor.blocks().map((block) => block.id)).toEqual([id("a"), anchored.id, id("b")]);
+    const tail = editor.adapter.planImage(editor.state, SpaceAssetId.make("asset-2"), "pdf");
+    expect(editor.run(editor.adapter.insertImage(tail))).toBe(true);
+    expect(editor.blocks().map((block) => block.id)).toEqual([
+      id("a"),
+      anchored.id,
+      id("b"),
+      tail.id,
+    ]);
+    expect(editor.blocks().at(-1)?.type).toBe("pdf");
+  });
+
+  it("rejects a media block whose order does not match the anchored gap", () => {
+    const editor = setup(
+      [paragraph("a", "one", { order: "a" }), paragraph("b", "two", { order: "b" })],
+      { allocateOrder: ({ before, after }) => `${before ?? ""}|${after ?? ""}` },
+    );
+    const planned = editor.adapter.planImage(
+      editor.state,
+      SpaceAssetId.make("asset-1"),
+      "image",
+      id("a"),
+    );
+    expect(editor.run(editor.adapter.insertImage(planned, id("b")))).toBe(false);
+    expect(editor.blocks()).toHaveLength(2);
   });
 });

@@ -14,7 +14,9 @@ import {
   Heading1Icon,
   Heading2Icon,
   Heading3Icon,
+  FileIcon,
   FileTextIcon,
+  ImageIcon,
   ItalicIcon,
   LinkIcon,
   ListIcon,
@@ -33,6 +35,7 @@ import {
   StrikethroughIcon,
   TableIcon,
   UnderlineIcon,
+  VideoIcon,
 } from "lucide-react";
 import { NodeSelection, type Command } from "@tiptap/pm/state";
 import {
@@ -71,6 +74,8 @@ import type { SpaceCommentsController } from "./comments/commentsController";
 import { spaceCommentBlockElement, spaceCommentTarget } from "./comments/commentsPlugin";
 import { insertTabs } from "./tabs/tabsCommands";
 import { insertSynced } from "./synced/syncedCommands";
+import { rootBlockIdAt } from "./spaceMediaDrop";
+import type { SpaceMediaChoice, SpaceMediaIntake } from "./spaceMediaIntake";
 
 /** Block kinds the connected environment can store; the slash menu offers only these. */
 export interface SpaceBlockFeatures {
@@ -305,11 +310,14 @@ export function SlashLayer({
   onCreatePage,
   onCreateDatabase,
   blockFeatures,
+  media,
   children,
 }: SpaceEditorParts & {
   readonly onCreatePage: ((blockId: SpaceBlockId | null) => void) | undefined;
   readonly onCreateDatabase?: SlashDatabaseCreate | undefined;
   readonly blockFeatures?: SpaceBlockFeatures | undefined;
+  /** Offers Image, PDF and Video where the page can take uploads. */
+  readonly media?: SpaceMediaIntake | undefined;
   readonly children: ReactNode;
 }) {
   const gt = useGT();
@@ -340,6 +348,21 @@ export function SlashLayer({
   const headingTo = (level: 1 | 2 | 3) => (id: SpaceBlockId | null) => {
     const entry = TURN_INTO.find((item) => item.level === level);
     if (id && entry) runTurnInto(editor, editable, adapter, id, entry);
+  };
+  const pickMedia = (choice: SpaceMediaChoice) => (id: SpaceBlockId | null) => {
+    const { selection, doc } = editor.state;
+    const anchorId = rootBlockIdAt(doc, selection.from);
+    const holder = selectedBlock(editor.state);
+    media?.pick(choice, {
+      anchorId,
+      emptyId:
+        holder?.type === "paragraph" &&
+        holder.id === id &&
+        holder.id === anchorId &&
+        selection.$from.parent.content.size === 0
+          ? holder.id
+          : null,
+    });
   };
   const allSlashItems: readonly SlashItem[] = [
     {
@@ -394,6 +417,28 @@ export function SlashLayer({
       keywords: "separator hr line",
       apply: () => run(adapter.placeBlock("divider")),
     },
+    ...(media
+      ? [
+          {
+            label: gt`Image`,
+            icon: ImageIcon,
+            keywords: "picture photo screenshot",
+            apply: pickMedia("image"),
+          },
+          {
+            label: gt`PDF`,
+            icon: FileIcon,
+            keywords: "pdf document",
+            apply: pickMedia("pdf"),
+          },
+          {
+            label: gt`Video`,
+            icon: VideoIcon,
+            keywords: "video movie clip",
+            apply: pickMedia("video"),
+          },
+        ]
+      : []),
     ...(blockFeatures?.tabs
       ? [
           {

@@ -262,6 +262,21 @@ describe("SpaceEditor", () => {
     expect(screen.getByText("Hello page").elements()).toHaveLength(1);
   });
 
+  it("splits a block at the caret and joins it back from the handle menu", async () => {
+    await using screen = await render(<SpaceEditor adapter={adapter()} />, { router: false });
+    await userEvent.click(screen.getByText("Hello page"));
+    await userEvent.keyboard("{Home}{ArrowRight}{ArrowRight}{ArrowRight}{ArrowRight}{ArrowRight}");
+    await userEvent.hover(screen.getByText("Hello page"));
+    await userEvent.click(screen.getByRole("button", { name: "Block menu" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "Split block" }));
+    await expect.element(screen.getByText("Hello", { exact: true })).toBeVisible();
+    await expect.element(screen.getByText("page", { exact: true })).toBeVisible();
+    await userEvent.hover(screen.getByText("page", { exact: true }));
+    await userEvent.click(screen.getByRole("button", { name: "Block menu" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "Join with previous" }));
+    await expect.element(screen.getByText("Hello page")).toBeVisible();
+  });
+
   it("shows no block handle on a read-only editor", async () => {
     await using screen = await render(<SpaceEditor adapter={adapter()} editable={false} />, {
       router: false,
@@ -276,7 +291,7 @@ describe("SpaceEditor", () => {
     await using screen = await render(<SpaceEditor adapter={adapter()} />, { router: false });
     await userEvent.dblClick(screen.getByText("Hello page"));
     await expect.element(screen.getByRole("button", { name: "Bold" })).toBeVisible();
-    await userEvent.click(screen.getByRole("button", { name: "More" }));
+    await userEvent.click(document.body);
     await expect.element(screen.getByRole("button", { name: "Bold" })).not.toBeInTheDocument();
   });
 

@@ -31,6 +31,9 @@ export function SpaceBlockHandleItems({
   canMove,
   onMoveTo,
   onComment,
+  caretInBlock,
+  onMoveSelected,
+  onReplaceMedia,
 }: {
   readonly editor: Editor;
   readonly adapter: SpaceEditorAdapter;
@@ -45,6 +48,12 @@ export function SpaceBlockHandleItems({
   readonly canMove: boolean;
   readonly onMoveTo: () => void;
   readonly onComment: (() => void) | null;
+  /** Split and join act on the caret, so they are offered on the block that holds it. */
+  readonly caretInBlock: boolean;
+  /** Set while several blocks are selected. */
+  readonly onMoveSelected: (() => void) | null;
+  /** Set on a media block the viewer may swap the file of. */
+  readonly onReplaceMedia: (() => void) | null;
 }) {
   const gt = useGT();
   const resolve = useMessages();
@@ -101,6 +110,29 @@ export function SpaceBlockHandleItems({
         <MenuItem onClick={onMoveTo}>
           <T>Move to…</T>
         </MenuItem>
+      ) : null}
+      {onMoveSelected ? (
+        <MenuItem onClick={onMoveSelected}>
+          <T>Move selected blocks…</T>
+        </MenuItem>
+      ) : null}
+      {onReplaceMedia ? (
+        <MenuItem onClick={onReplaceMedia}>
+          <T>Replace media…</T>
+        </MenuItem>
+      ) : null}
+      {caretInBlock ? (
+        <>
+          <MenuItem disabled={!can(adapter.split())} onClick={() => run(adapter.split())}>
+            <T>Split block</T>
+          </MenuItem>
+          <MenuItem
+            disabled={!can(adapter.joinBackward())}
+            onClick={() => run(adapter.joinBackward())}
+          >
+            <T>Join with previous</T>
+          </MenuItem>
+        </>
       ) : null}
       <MenuSeparator />
       <MenuItem

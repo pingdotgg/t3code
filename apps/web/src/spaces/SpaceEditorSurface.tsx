@@ -12,6 +12,8 @@ import type { SpaceBlock, SpaceBlockId } from "@t2code/contracts/spaces";
 import { DatabaseHandleItems } from "./databases/blocks/LazyDatabaseHandleItems";
 import { DatabaseDeleteHost } from "./databases/blocks/DeleteDatabaseDialog";
 import { spaceDocumentBlocks } from "./document";
+import { rootBlockIdAt } from "./spaceMediaDrop";
+import type { SpaceMediaIntake } from "./spaceMediaIntake";
 import {
   SPACE_BLOCK_HANDLE_COMMENT_WIDTH,
   SPACE_BLOCK_HANDLE_WIDTH,
@@ -25,10 +27,11 @@ import {
   editorCapabilities,
   fromNestedEditor,
   runCommand,
+  selectedBlock,
   type SpaceEditorParts,
 } from "./spaceEditorSupport";
 
-export const MEDIA_TYPES: readonly string[] = ["image", "pdf", "video"];
+const MEDIA_TYPES: readonly string[] = ["image", "pdf", "video"];
 
 function findBlock(doc: EditorState["doc"], id: SpaceBlockId): SpaceBlock | null {
   let found: SpaceBlock | null = null;
@@ -66,6 +69,7 @@ export function EditorSurface({
   editable,
   structure,
   mediaEditable,
+  media,
   onMoveBlocks,
   comments,
   children,
@@ -73,6 +77,7 @@ export function EditorSurface({
   readonly comments?: SpaceCommentsController | undefined;
   readonly structure: boolean;
   readonly mediaEditable: boolean;
+  readonly media: SpaceMediaIntake | undefined;
   readonly onMoveBlocks: ((state: EditorState) => void) | undefined;
   readonly children: ReactNode;
 }) {
@@ -101,8 +106,14 @@ export function EditorSurface({
       const doc = editor.state.doc;
       const handle =
         hoverId && (caps.structure || comments?.enabled()) ? findBlock(doc, hoverId) : null;
+      const { selection } = editor.state;
       return {
         canMove: caps.canMove,
+        caretInHandle: !!handle && selectedBlock(editor.state)?.id === handle.id,
+        multiSelect:
+          caps.canMove &&
+          !selection.empty &&
+          rootBlockIdAt(doc, selection.from) !== rootBlockIdAt(doc, selection.to),
         structure: caps.structure,
         commentable: comments?.enabled() === true,
         handleId: handle?.id ?? null,
@@ -306,6 +317,15 @@ export function EditorSurface({
                     selectBlock(handleId);
                     onMoveBlocks?.(editor.state);
                   }}
+                  caretInBlock={info.caretInHandle}
+                  onMoveSelected={
+                    info.multiSelect && onMoveBlocks ? () => onMoveBlocks(editor.state) : null
+                  }
+                  onReplaceMedia={
+                    info.handleMedia && mediaEditable && media
+                      ? () => media.pickReplacement(handleId)
+                      : null
+                  }
                 />
               </>
             )}

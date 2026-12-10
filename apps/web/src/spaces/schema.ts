@@ -188,6 +188,7 @@ export const spaceSchemaExtensions: Extensions = [
       "link",
       "page_mention",
       "block_mention",
+      "thread_mention",
     ] as const
   ).map((name) =>
     Mark.create({
