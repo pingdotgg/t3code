@@ -2425,6 +2425,7 @@ describe("AcpRegistryAdapterV2", () => {
           }),
           message("child-1", "reply", "child-1", CLAUDE_ROOT_SESSION),
           message(CLAUDE_ROOT_SESSION, "reply", "child-1", CLAUDE_ROOT_SESSION),
+          update(CLAUDE_ROOT_SESSION, { sessionUpdate: "future_test_update" }),
           claudeFrames.childState(CLAUDE_ROOT_SESSION, "child-1", "idle"),
           update("child-1", {
             sessionUpdate: "state_update",
@@ -2449,6 +2450,15 @@ describe("AcpRegistryAdapterV2", () => {
       const cards = events.flatMap((event) => (event.type === "subagent.updated" ? [event] : []));
       assert.deepEqual([...new Set(cards.map((event) => event.subagent.id))].length, 1);
       assert.equal(cards.at(-1)?.subagent.status, "completed");
+      const unsupportedUpdates = events.flatMap((event) => {
+        if (event.type !== "turn_item.updated") return [];
+        const title = event.turnItem.title;
+        return title?.startsWith("Unsupported ACP update: ") ? [title] : [];
+      });
+      assert.deepEqual(
+        [...new Set(unsupportedUpdates)],
+        ["Unsupported ACP update: future_test_update"],
+      );
       assert.isFalse(yield* session.runtime.hasPendingBackgroundWork!);
     }).pipe(Effect.provide(layerTest)),
   );

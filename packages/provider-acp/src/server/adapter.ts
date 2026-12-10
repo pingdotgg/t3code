@@ -8248,6 +8248,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 } else if (event._tag === "NoticeReceived") {
                   yield* emitNotice(context, event);
                 } else if (event._tag === "UnknownUpdate") {
+                  // The subagent handler has already processed inbound delegations. Other
+                  // copies of these ACP v2 messages do not need an unsupported-update row.
+                  if (
+                    event.updateType === "session_message" &&
+                    followsAgentWorkState &&
+                    flavor.extractSubagentSessionEvent !== undefined
+                  )
+                    continue;
                   yield* emitTool(context, {
                     toolCallId: `${context.nativeTurnId}:unsupported:${event.updateType}`,
                     kind: "other",
