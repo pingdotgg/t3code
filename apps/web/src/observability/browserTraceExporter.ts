@@ -87,9 +87,10 @@ export const makeBrowserTraceExporter = Effect.fnUntraced(function* (options: {
     url: options.url,
     resource: options.resource,
     exportInterval: Duration.infinity,
-    concurrency: 1,
+    // Only the pagehide drain runs batches in parallel; the worker awaits each flush.
+    concurrency: MAX_PENDING / BATCH_SIZE,
     maxBatchSize: BATCH_SIZE,
-    maxQueueSize: BATCH_SIZE,
+    maxQueueSize: MAX_PENDING,
     // The wrapper owns the shutdown deadline for both queued and in-flight spans.
     shutdownTimeout: Duration.zero,
   }).pipe(Effect.provideService(HttpClient.HttpClient, client));
@@ -99,15 +100,17 @@ export const makeBrowserTraceExporter = Effect.fnUntraced(function* (options: {
   const routine: Array<PendingSpan> = [];
   let closed = false;
 
-  const drainBatch = Effect.gen(function* () {
-    const current = yield* whenReady;
+  const endPending = (current: UploadPolicy, limit: number) => {
     if (current.sampleRoutineSpans) routine.length = 0;
-    for (let i = 0; i < BATCH_SIZE; i++) {
+    for (let i = 0; i < limit; i++) {
       const next = important.shift() ?? routine.shift();
       if (!next) break;
       next.span.end(next.endTime, next.exit);
     }
     if (important.length + routine.length === 0) pending.closeUnsafe();
+  };
+  const drainBatch = Effect.gen(function* () {
+    endPending(yield* whenReady, BATCH_SIZE);
     yield* flusher.flush;
   });
   // Finalizers run in reverse order. Stop the worker first and keep the policy subscription
@@ -122,7 +125,9 @@ export const makeBrowserTraceExporter = Effect.fnUntraced(function* (options: {
   const runFork = Effect.runForkWith(yield* Effect.context());
   const unsubscribePageHidden = options.subscribePageHidden((hidden) => {
     pageHidden = hidden;
-    if (hidden && policy !== null && !closed) runFork(drainBatch);
+    if (!hidden || policy === null || closed) return;
+    endPending(policy, MAX_PENDING);
+    runFork(flusher.flush);
   });
   yield* Effect.addFinalizer(() => Effect.sync(unsubscribePageHidden));
   yield* Effect.forkScoped(
