@@ -951,6 +951,26 @@ describe("pooled account columns", () => {
     },
   );
 
+  // regression: #52514 draining accounts in reset order at the sustainable rate is on pace
+  it.each([
+    [0, 7, 0, 3.5],
+    [0, 5.25, 50, 1.75],
+    [0, 3.6, 100, 0.1],
+  ] as const)(
+    "pooled weekly with A at %i percent used resetting in %f days and B at %i percent used resetting in %f days is on pace",
+    (aUsed, aDays, bUsed, bDays) => {
+      const resetIn = (days: number) => new Date(now + days * 24 * 60 * 60_000).toISOString();
+      const [pool] = collectLimitPools(
+        [
+          account("a", [{ ...weekly, usedPercent: aUsed, resetsAt: resetIn(aDays) }]),
+          account("b", [{ ...weekly, usedPercent: bUsed, resetsAt: resetIn(bDays) }]),
+        ],
+        now,
+      );
+      expect(pool?.windows[0]?.pace).toBe("on");
+    },
+  );
+
   it("excludes weekly-blocked sessions from the pool without changing snapshots or model allowances", () => {
     const blocked = account("blocked", [
       window,
