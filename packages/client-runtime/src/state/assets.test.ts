@@ -24,10 +24,12 @@ import {
 } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import { recordServerClock, toServerClock } from "../clock.ts";
 import { resolveMediaSource } from "../mediaSource.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import {
   ASSET_URL_MAX_IN_FLIGHT,
+  assetUrlStateFromResult,
   createAssetEnvironmentAtoms,
   makeRevisionedAssetUrlFamily,
 } from "./assets.ts";
@@ -191,8 +193,9 @@ describe("desktop-local media fallback", () => {
   const threadId = ThreadId.make("remote-thread");
 
   // The remote is missing every file; the desktop has one at every absolute path.
-  const makeFallback = Effect.fn("TestAssetUrl.makeFallback")(function* () {
+  const makeFallback = Effect.fn("TestAssetUrl.makeFallback")(function* (expiresAt: number) {
     const calls: Array<EnvironmentId> = [];
+    let localMints = 0;
     const supervisor = (environmentId: EnvironmentId) =>
       Effect.gen(function* () {
         const session = {
@@ -202,7 +205,13 @@ describe("desktop-local media fallback", () => {
                 calls.push(environmentId);
                 return environmentId === remote
                   ? Effect.fail(new AssetWorkspaceAssetNotFoundError({ resource }))
-                  : Effect.succeed({ relativeUrl: "/api/assets/t/local.png", expiresAt: 4e12 });
+                  : Effect.succeed({
+                      relativeUrl:
+                        "/api/assets/t/local.png" +
+                        (localMints++ === 0 ? "" : `?mint=${localMints}`),
+                      expiresAt,
+                      fileRevision: "local-file",
+                    });
               }),
           },
         } as unknown as RpcSession.RpcSession;
@@ -255,16 +264,28 @@ describe("desktop-local media fallback", () => {
       Atom.runtime(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry)),
       Atom.make({ environmentId: local, httpBaseUrl: "https://media-local.test" }),
     );
-    const load = (source: string) => {
+    const load = (source: string, refresh = false) => {
       const media = resolveMediaSource(source, { threadId, workspaceRoot: "/tmp/repo" });
       if (media?.access !== "environment") throw new Error(`${source} is not host media`);
       calls.length = 0;
-      return AtomRegistry.getResult(
-        registry,
-        atoms.createUrl({ environmentId: remote, input: { resource: media.resource } }),
-      ).pipe(
+      const query = atoms.createUrl({ environmentId: remote, input: { resource: media.resource } });
+      if (refresh) registry.refresh(query);
+      return AtomRegistry.getResult(registry, query, { suspendOnWaiting: true }).pipe(
         Effect.result,
-        Effect.map((result) => ({ loaded: result._tag === "Success", calls: [...calls] })),
+        Effect.map((result) => ({
+          loaded: result._tag === "Success",
+          calls: [...calls],
+          ...(result._tag === "Success"
+            ? {
+                asset: result.success,
+                expiresAt: result.success.expiresAt,
+                state: assetUrlStateFromResult(
+                  AsyncResult.success(result.success),
+                  "https://media-remote.test",
+                ),
+              }
+            : {}),
+        })),
       );
     };
     return { load };
@@ -272,13 +293,78 @@ describe("desktop-local media fallback", () => {
 
   it.effect("keeps a relative Markdown image on the thread's environment", () =>
     Effect.gen(function* () {
-      const { load } = yield* makeFallback();
+      const clientNow = 100_000_000;
+      const { load } = yield* makeFallback(clientNow);
       expect(yield* load("docs/report.png")).toEqual({ loaded: false, calls: [remote] });
       // The same resolved path written absolute still falls back, and shares no cached result.
-      expect(yield* load("/tmp/repo/docs/report.png")).toEqual({
-        loaded: true,
-        calls: [remote, local],
-      });
+      recordServerClock(remote, { serverTimeMs: 7_200_000, requestedAtMs: 0, receivedAtMs: 0 });
+      recordServerClock(local, { serverTimeMs: -3_600_000, requestedAtMs: 0, receivedAtMs: 0 });
+      try {
+        let fallback = yield* load("/tmp/repo/docs/report.png");
+        expect(fallback).toMatchObject({
+          loaded: true,
+          calls: [remote, local],
+          expiresAt: clientNow + 10_800_000,
+          state: {
+            _tag: "Success",
+            url: "https://media-local.test/api/assets/t/local.png",
+            expiresAt: clientNow + 10_800_000,
+          },
+        });
+        expect((fallback.asset?.expiresAt ?? 0) - toServerClock(remote, clientNow)).toBe(3_600_000);
+        const refreshedFallback = yield* load("/tmp/repo/docs/report.png", true);
+        expect(refreshedFallback.asset?.relativeUrl).not.toBe(fallback.asset?.relativeUrl);
+        expect(refreshedFallback.calls).toEqual([remote, local]);
+        fallback = refreshedFallback;
+        recordServerClock(remote, { serverTimeMs: 0, requestedAtMs: 0, receivedAtMs: 0 });
+        expect((fallback.asset?.expiresAt ?? 0) - toServerClock(remote, clientNow)).toBe(3_600_000);
+        expect(fallback.state?._tag === "Success" ? fallback.state.expiresAt : null).toBe(
+          clientNow + 3_600_000,
+        );
+        if (!fallback.asset) throw new Error("Missing fallback asset");
+        const retentionRegistry = AtomRegistry.make();
+        try {
+          const query = Atom.make(AsyncResult.success(fallback.asset));
+          const family = makeRevisionedAssetUrlFamily(
+            () => query,
+            () => clientNow + 65 * 60_000,
+          );
+          const node = family({
+            environmentId: remote,
+            input: { resource: revisionedResource },
+            revision: "corrected-clock",
+          });
+          const release = retentionRegistry.mount(node);
+          retentionRegistry.get(node);
+          retentionRegistry.set(
+            query,
+            AsyncResult.success({
+              ...fallback.asset,
+              relativeUrl: "https://media-local.test/fresh.png",
+              expiresAt: clientNow + 125 * 60_000,
+            }),
+          );
+          const retained = retentionRegistry.get(node);
+          expect(retained._tag === "Success" ? retained.value.relativeUrl : null).toBe(
+            "https://media-local.test/fresh.png",
+          );
+          release();
+        } finally {
+          retentionRegistry.dispose();
+        }
+        recordServerClock(local, { serverTimeMs: 0, requestedAtMs: 0, receivedAtMs: 0 });
+        expect(fallback.asset?.expiresAt).toBe(clientNow);
+        expect(fallback.state?._tag === "Success" ? fallback.state.expiresAt : null).toBe(
+          clientNow,
+        );
+      } finally {
+        for (const environmentId of [remote, local])
+          recordServerClock(environmentId, {
+            serverTimeMs: undefined,
+            requestedAtMs: 0,
+            receivedAtMs: 0,
+          });
+      }
     }),
   );
 });
@@ -296,16 +382,16 @@ type MintResult = AsyncResult.AsyncResult<{
   fileRevision?: string;
 }>;
 
-const minted = (n: number, fileRevision?: string): MintResult =>
+const minted = (n: number, fileRevision?: string, expiresAt = 60 * 60_000): MintResult =>
   AsyncResult.success({
     relativeUrl: `/a/${n}`,
-    expiresAt: 60 * 60_000,
+    expiresAt,
     ...(fileRevision === undefined ? {} : { fileRevision }),
   });
 
 // A stand-in for the asset URL query: a refresh starts a mint (counted, shown as
 // waiting) and `settle` completes the latest one.
-function setup(initial: MintResult) {
+function setup(initial: MintResult, now: () => number = () => 0) {
   let mints = 0;
   // Node removal runs on the registry's scheduler; `unmount` flushes it so the
   // next mount of the same revision builds a fresh node.
@@ -324,10 +410,7 @@ function setup(initial: MintResult) {
       registry.set(server, AsyncResult.waiting(registry.get(server)));
     },
   ).pipe(Atom.keepAlive);
-  const revisioned = makeRevisionedAssetUrlFamily(
-    () => query,
-    () => 0,
-  );
+  const revisioned = makeRevisionedAssetUrlFamily(() => query, now);
   const atom = (revision: string | null) =>
     revisioned({
       environmentId: revisionedEnvironmentId,
@@ -341,7 +424,8 @@ function setup(initial: MintResult) {
       for (const task of scheduled.splice(0)) task();
     };
   };
-  const settle = (fileRevision?: string) => registry.set(server, minted(mints + 1, fileRevision));
+  const settle = (fileRevision?: string, expiresAt?: number) =>
+    registry.set(server, minted(mints + 1, fileRevision, expiresAt));
   const url = (revision: string | null) => {
     const result = registry.get(atom(revision));
     return result._tag === "Success" ? result.value.relativeUrl : null;
@@ -387,6 +471,30 @@ describe("makeRevisionedAssetUrlFamily", () => {
     settle("file-b");
     expect(url("mutation-4")).toBe("/a/5");
     edited();
+
+    recordServerClock(revisionedEnvironmentId, {
+      serverTimeMs: 120 * 60_000,
+      requestedAtMs: 0,
+      receivedAtMs: 0,
+    });
+    try {
+      let clientNow = 0;
+      const skewed = setup(minted(0, "same-file", 180 * 60_000), () => clientNow);
+      const initial = skewed.mount("first");
+      skewed.settle("same-file", 180 * 60_000);
+      initial();
+      clientNow = 65 * 60_000;
+      const refresh = skewed.mount("next");
+      skewed.settle("same-file", 245 * 60_000);
+      expect(skewed.url("next")).not.toBe("/a/0");
+      refresh();
+    } finally {
+      recordServerClock(revisionedEnvironmentId, {
+        serverTimeMs: undefined,
+        requestedAtMs: 0,
+        receivedAtMs: 0,
+      });
+    }
   });
 
   it("hands a path the contract would reject to the server instead of throwing", () => {

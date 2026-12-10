@@ -6,7 +6,6 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
-import android.util.Base64
 import android.util.LruCache
 import android.view.GestureDetector
 import android.view.MotionEvent
@@ -238,14 +237,14 @@ private class ZoomableImageView(context: Context) : ImageView(context) {
     load(urlString)
   }
 
-  private fun decodeBytes(bytes: ByteArray, urlString: String): Bitmap? {
+  private fun decodeBytes(bytes: ByteArray, urlString: String, responseIsSvg: Boolean): Bitmap? {
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { return it }
     val isSvg =
-      urlString.startsWith("data:image/svg+xml", ignoreCase = true) ||
+      responseIsSvg || urlString.startsWith("data:image/svg+xml", ignoreCase = true) ||
         urlString.contains(".svg", ignoreCase = true) ||
         String(bytes, 0, min(bytes.size, 256), Charsets.UTF_8).contains("<svg")
     if (isSvg) {
-      val png = runCatching { SvgRasterizer.rasterizeToPng(String(bytes, Charsets.UTF_8), 1600) }.getOrNull()
+      val png = runCatching { SvgRasterizer.rasterizeToPng(bytes, 1600) }.getOrNull()
       if (png != null) return BitmapFactory.decodeByteArray(png, 0, png.size)
     }
     return null
@@ -263,29 +262,24 @@ private class ZoomableImageView(context: Context) : ImageView(context) {
     }
     ioExecutor.execute {
       val bitmap = runCatching {
+        var responseIsSvg = false
         val bytes = when {
           urlString.startsWith("data:", ignoreCase = true) -> {
-            val comma = urlString.indexOf(',')
-            if (comma > 0) {
-              val meta = urlString.substring(5, comma)
-              val payload = urlString.substring(comma + 1).substringBefore('#')
-              if (meta.contains(";base64", ignoreCase = true)) {
-                Base64.decode(Uri.decode(payload), Base64.DEFAULT)
-              } else {
-                Uri.decode(payload).toByteArray(Charsets.UTF_8)
-              }
-            } else {
-              null
-            }
+            decodeDataImage(urlString)
           }
           urlString.startsWith("file://") -> {
             File(Uri.parse(urlString).path ?: "").takeIf { it.isFile }?.readBytes()
           }
           else -> {
-            URL(urlString).openStream().use { it.readBytes() }
+            val connection = URL(urlString).openConnection()
+            connection.getInputStream().use {
+              responseIsSvg = connection.contentType?.substringBefore(';')?.trim()
+                ?.equals("image/svg+xml", ignoreCase = true) == true
+              it.readBytes()
+            }
           }
         }
-        bytes?.let { decodeBytes(it, urlString) }
+        bytes?.let { decodeBytes(it, urlString, responseIsSvg) }
       }.getOrNull()
       if (bitmap != null) {
         bitmapCache.put(urlString, bitmap)

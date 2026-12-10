@@ -6,6 +6,7 @@ import { LocalPreviewScreen } from "../features/browser/LocalPreviewScreen.tsx";
 import { DevicePreviewScreen } from "../features/devices/DevicePreviewScreen.tsx";
 import { ThreadArrangementSheet } from "../features/home/ThreadArrangementSheet.tsx";
 import { ThreadAttachmentScreen } from "../features/files/AttachmentScreen.tsx";
+import { VideoPreviewScreen } from "../features/files/VideoPreviewScreen.tsx";
 import { ImagePreviewScreen } from "../features/files/FilePreviews.tsx";
 import { ThreadFileScreen } from "../features/files/FileScreen.tsx";
 import { ThreadFilesScreen } from "../features/files/FilesScreen.tsx";
@@ -230,6 +231,11 @@ export function detailScreens(m: MessageResolver) {
         name="ThreadAttachment"
         component={ThreadAttachmentScreen}
         options={({ route }) => ({ title: route.params.attachment.name })}
+      />
+      <DetailStack.Screen
+        name="VideoPreview"
+        component={VideoPreviewScreen}
+        options={({ route }) => ({ title: route.params.title })}
       />
       <DetailStack.Screen
         name="ImagePreview"

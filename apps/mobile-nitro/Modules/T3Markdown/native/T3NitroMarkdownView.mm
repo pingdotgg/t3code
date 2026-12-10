@@ -9,6 +9,7 @@
 #import "ENRMImageAttachment.h"
 #import "ENRMLinkContextMenus.h"
 #import "ENRMLinkRegexConfig.h"
+#import "ENRMListContainerView.h"
 #import "ENRMMarkdownParser.h"
 #import "ENRMMarkdownTextView.h"
 #import "ENRMSpoilerTapUtils.h"
@@ -22,6 +23,7 @@
 #import "LinkTapUtils.h"
 #import "MarkdownASTNode.h"
 #import "MarkdownExtractor.h"
+#import "MarkdownASTSerializer.h"
 #import "ParagraphStyleUtils.h"
 #import "RenderedMarkdownSegment.h"
 #import "SegmentReconciler.h"
@@ -41,6 +43,36 @@
 #import <React/RCTUtils.h>
 #import <os/signpost.h>
 #include <vector>
+
+// The pinned containers copy these caches; their rendered AST must retain document-local aliases.
+@protocol T3MarkdownBlockCopyCache <NSObject>
+@property (nonatomic, copy) NSString *cachedMarkdown;
+@property (nonatomic, copy) NSString *cachedLinkedPlainText;
+@end
+@interface ENRMListContainerView (T3MarkdownBlockCopyCache) <T3MarkdownBlockCopyCache>
+@end
+@interface ENRMBlockquoteContainerView (T3MarkdownBlockCopyCache) <T3MarkdownBlockCopyCache>
+@end
+
+static MarkdownASTNode *T3CopyWithDestinations(MarkdownASTNode *node,
+                                              NSDictionary<NSString *, NSString *> *destinations,
+                                              BOOL *changed)
+{
+  MarkdownASTNode *copy = [[MarkdownASTNode alloc] initWithType:node.type];
+  copy.content = node.content;
+  copy.attributes = [node.attributes mutableCopy];
+  if (node.type == MarkdownNodeTypeLink) {
+    NSString *destination = destinations[node.attributes[@"url"]];
+    if (destination != nil) {
+      copy.attributes[@"url"] = destination;
+      *changed = YES;
+    }
+  }
+  for (MarkdownASTNode *child in node.children) {
+    [copy addChild:T3CopyWithDestinations(child, destinations, changed)];
+  }
+  return copy;
+}
 
 static os_log_t T3MarkdownPerformanceLog()
 {
@@ -117,6 +149,9 @@ static LinkVariantConfig *_Nullable T3LinkVariant(id value)
     return nil;
   }
   NSDictionary *entry = value;
+  if (T3String(entry[@"destination"]).length > 0) {
+    return nil;
+  }
   NSString *pattern = T3String(entry[@"pattern"]);
   if (pattern.length == 0) {
     NSString *url = T3String(entry[@"url"]);
@@ -168,6 +203,46 @@ static NSArray<LinkVariantConfig *> *T3LinkVariants(id value)
   return variants;
 }
 
+static NSDictionary<NSString *, NSString *> *T3LinkDestinations(id value)
+{
+  NSMutableDictionary *targets = [NSMutableDictionary dictionary];
+  if ([value isKindOfClass:[NSArray class]]) {
+    for (id entry in (NSArray *)value) {
+      if (![entry isKindOfClass:[NSDictionary class]]) continue;
+      NSString *alias = T3String(entry[@"url"]);
+      NSString *destination = T3String(entry[@"destination"]);
+      if (alias.length > 0 && destination.length > 0) targets[alias] = destination;
+    }
+  }
+  return targets;
+}
+
+static BOOL T3NodeContainsListImage(MarkdownASTNode *node, BOOL withinList)
+{
+  withinList = withinList || node.type == MarkdownNodeTypeOrderedList || node.type == MarkdownNodeTypeUnorderedList;
+  if (withinList && node.type == MarkdownNodeTypeImage) {
+    return YES;
+  }
+  for (MarkdownASTNode *child in node.children) {
+    if (T3NodeContainsListImage(child, withinList)) {
+      return YES;
+    }
+  }
+  return NO;
+}
+
+static BOOL T3SegmentsContainListImages(NSArray<ENRMRenderedSegment *> *segments)
+{
+  for (ENRMRenderedSegment *segment in segments) {
+    MarkdownASTNode *node = segment.kind == ENRMSegmentKindList ? segment.listSegment.node
+                            : segment.kind == ENRMSegmentKindBlockquote ? segment.blockquoteSegment.blockquoteNode : nil;
+    if (node != nil && T3NodeContainsListImage(node, NO)) {
+      return YES;
+    }
+  }
+  return NO;
+}
+
 /** Detached, already-laid-out segment views for a non-streaming markdown document. */
 @interface T3MarkdownWarmEntry : NSObject {
 @public
@@ -180,6 +255,7 @@ static NSArray<LinkVariantConfig *> *T3LinkVariants(id value)
 @property (nonatomic, assign) CGFloat layoutWidth;
 @property (nonatomic, assign) CGFloat layoutHeight;
 @property (nonatomic, copy, nullable) UIContentSizeCategory layoutContentSize;
+@property (nonatomic, assign) BOOL containsListImages;
 @end
 
 @implementation T3MarkdownWarmEntry
@@ -205,13 +281,14 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
 @property (nonatomic, strong) NSMutableArray<ENRMCodeBlockContainerView *> *codeBlockPool;
 @property (nonatomic, strong) NSMutableArray<TableContainerView *> *tablePool;
 @property (nonatomic, strong) NSMutableArray<ENRMBlockquoteContainerView *> *blockquotePool;
+@property (nonatomic, strong) NSMutableArray<ENRMListContainerView *> *listPool;
 #if ENRICHED_MARKDOWN_MATH
 @property (nonatomic, strong) NSMutableArray<ENRMMathContainerView *> *mathPool;
 #endif
 - (BOOL)hasWarmEntryForKey:(NSString *)docKey;
 - (nullable T3MarkdownWarmEntry *)takeWarmEntryForKey:(NSString *)docKey;
 - (void)storeWarmEntry:(T3MarkdownWarmEntry *)entry;
-- (BOOL)poolsCanSupplySegments:(NSArray<ENRMRenderedSegment *> *)segments;
+- (BOOL)poolsCanSupplySegments:(NSArray<ENRMRenderedSegment *> *)segments config:(StyleConfig *)config;
 - (void)recycleSegmentView:(UIView *)view;
 - (void)purgePools;
 @end
@@ -228,6 +305,7 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
     _codeBlockPool = [NSMutableArray arrayWithCapacity:kT3BlockViewPoolLimit];
     _tablePool = [NSMutableArray arrayWithCapacity:kT3BlockViewPoolLimit];
     _blockquotePool = [NSMutableArray arrayWithCapacity:kT3BlockViewPoolLimit];
+    _listPool = [NSMutableArray arrayWithCapacity:kT3BlockViewPoolLimit];
 #if ENRICHED_MARKDOWN_MATH
     _mathPool = [NSMutableArray arrayWithCapacity:kT3BlockViewPoolLimit];
 #endif
@@ -251,6 +329,7 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
   [_codeBlockPool removeAllObjects];
   [_tablePool removeAllObjects];
   [_blockquotePool removeAllObjects];
+  [_listPool removeAllObjects];
 #if ENRICHED_MARKDOWN_MATH
   [_mathPool removeAllObjects];
 #endif
@@ -278,15 +357,18 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
   return nil;
 }
 
-- (BOOL)poolsCanSupplySegments:(NSArray<ENRMRenderedSegment *> *)segments
+- (BOOL)poolsCanSupplySegments:(NSArray<ENRMRenderedSegment *> *)segments config:(StyleConfig *)config
 {
-  NSUInteger needText = 0, needCode = 0, needTable = 0, needQuote = 0, needMath = 0;
+  NSUInteger needText = 0, needCode = 0, needTable = 0, needQuote = 0, needList = 0, needMath = 0;
   for (ENRMRenderedSegment *segment in segments) {
     switch (segment.kind) {
       case ENRMSegmentKindText: needText++; break;
       case ENRMSegmentKindCodeBlock: needCode++; break;
       case ENRMSegmentKindTable: needTable++; break;
       case ENRMSegmentKindBlockquote: needQuote++; break;
+      case ENRMSegmentKindList:
+        needList++;
+        break;
 #if ENRICHED_MARKDOWN_MATH
       case ENRMSegmentKindMath: needMath++; break;
 #endif
@@ -305,8 +387,21 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
 #else
   (void)needMath;
 #endif
-  return _textViewPool.count >= needText && _codeBlockPool.count >= needCode &&
-         _tablePool.count >= needTable && _blockquotePool.count >= needQuote;
+  if (_textViewPool.count < needText || _codeBlockPool.count < needCode || _tablePool.count < needTable ||
+      _blockquotePool.count < needQuote || _listPool.count < needList) {
+    return NO;
+  }
+  for (ENRMBlockquoteContainerView *view in _blockquotePool) {
+    if (needQuote > 0 && view.config == config) {
+      needQuote--;
+    }
+  }
+  for (ENRMListContainerView *view in _listPool) {
+    if (needList > 0 && view.config == config) {
+      needList--;
+    }
+  }
+  return needQuote == 0 && needList == 0;
 }
 
 - (void)storeWarmEntry:(T3MarkdownWarmEntry *)entry
@@ -343,6 +438,10 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
   } else if ([view isKindOfClass:[TableContainerView class]]) {
     if (_tablePool.count < kT3BlockViewPoolLimit) {
       [_tablePool addObject:(TableContainerView *)view];
+    }
+  } else if ([view isKindOfClass:[ENRMListContainerView class]]) {
+    if (_listPool.count < kT3BlockViewPoolLimit) {
+      [_listPool addObject:(ENRMListContainerView *)view];
     }
   } else if ([view isKindOfClass:[ENRMBlockquoteContainerView class]]) {
     if (_blockquotePool.count < kT3BlockViewPoolLimit) {
@@ -455,11 +554,40 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
   if (cached != nil) {
     return cached;
   }
-  NSArray<LinkVariantConfig *> *variants = T3LinkVariants(T3ParseJSON(linksJSON));
+  id entries = T3ParseJSON(linksJSON);
+  NSArray<LinkVariantConfig *> *variants = T3LinkVariants(entries);
+  NSArray<LinkVariantConfig *> *all = [variants arrayByAddingObjectsFromArray:_config.linkVariants ?: @[]];
+  NSMutableArray<LinkVariantConfig *> *mapped = [NSMutableArray array];
+  NSMutableSet<NSString *> *plainAliases = [NSMutableSet set];
+  if ([entries isKindOfClass:[NSArray class]]) {
+    for (id entry in (NSArray *)entries) {
+      if (![entry isKindOfClass:[NSDictionary class]]) continue;
+      if ([entry[@"preserveLabel"] isKindOfClass:[NSNumber class]] && [entry[@"preserveLabel"] boolValue]) {
+        NSString *alias = T3String(entry[@"url"]);
+        if (alias.length > 0) [plainAliases addObject:alias];
+      }
+    }
+  }
+  NSDictionary<NSString *, NSString *> *destinations = T3LinkDestinations(entries);
+  [destinations enumerateKeysAndObjectsUsingBlock:^(NSString *alias, NSString *destination, BOOL *stop) {
+    for (LinkVariantConfig *variant in all) {
+      NSRegularExpression *pattern = [NSRegularExpression regularExpressionWithPattern:variant.pattern options:0 error:nil];
+      if ([pattern firstMatchInString:destination options:0 range:NSMakeRange(0, destination.length)] == nil) continue;
+      LinkVariantConfig *copy = [[LinkVariantConfig alloc] init];
+      copy.pattern = [NSString stringWithFormat:@"^%@$", [NSRegularExpression escapedPatternForString:alias]];
+      copy.color = variant.color;
+      copy.underline = variant.underline;
+      copy.fontFamily = variant.fontFamily;
+      copy.pill = [plainAliases containsObject:alias] ? nil : variant.pill;
+      copy.inlineIcon = [plainAliases containsObject:alias] ? nil : variant.inlineIcon;
+      [mapped addObject:copy];
+      break;
+    }
+  }];
   StyleConfig *config = _config;
-  if (variants.count > 0) {
+  if (variants.count > 0 || mapped.count > 0 || destinations.count > 0) {
     config = [_config copy];
-    [config setLinkVariants:[variants arrayByAddingObjectsFromArray:_config.linkVariants]];
+    [config setLinkVariants:[mapped arrayByAddingObjectsFromArray:all]];
   }
   [_linkConfigs setObject:config forKey:linksJSON];
   return config;
@@ -490,6 +618,56 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
 
 @end
 
+static ENRMListContainerView *T3ListViewForSegment(ENRMRenderedSegment *segment, T3MarkdownStyle *style,
+                                                   StyleConfig *config, CGFloat width,
+                                                   NSWritingDirection layoutDirection)
+{
+  ENRMListContainerView *view = nil;
+  for (NSUInteger index = style.listPool.count; index > 0; index--) {
+    ENRMListContainerView *candidate = style.listPool[index - 1];
+    if (candidate.config == config) {
+      view = candidate;
+      [style.listPool removeObjectAtIndex:index - 1];
+      break;
+    }
+  }
+  // Descendant registries retain the config used to create the list.
+  if (view == nil) {
+    view = [[ENRMListContainerView alloc] initWithConfig:config];
+  }
+  ENRMSetWritingDirection(view, ENRMWritingDirectionModeFirstStrong, layoutDirection);
+  view.allowFontScaling = YES;
+  view.lineBreakStrategy = NSLineBreakStrategyNone;
+  view.preparedOuterWidth = width;
+  [view applyListSegment:segment.listSegment];
+  return view;
+}
+
+static ENRMBlockquoteContainerView *T3BlockquoteViewForSegment(ENRMRenderedSegment *segment, T3MarkdownStyle *style,
+                                                              StyleConfig *config, CGFloat width,
+                                                              NSWritingDirection layoutDirection)
+{
+  ENRMBlockquoteContainerView *view = nil;
+  for (NSUInteger index = style.blockquotePool.count; index > 0; index--) {
+    ENRMBlockquoteContainerView *candidate = style.blockquotePool[index - 1];
+    if (candidate.config == config) {
+      view = candidate;
+      [style.blockquotePool removeObjectAtIndex:index - 1];
+      break;
+    }
+  }
+  if (view == nil) {
+    view = [[ENRMBlockquoteContainerView alloc] initWithConfig:config];
+  }
+  ENRMSetWritingDirection(view, ENRMWritingDirectionModeFirstStrong, layoutDirection);
+  view.allowFontScaling = YES;
+  view.lineBreakStrategy = NSLineBreakStrategyNone;
+  view.preparedOuterWidth = width;
+  [view applyBlockquoteNode:segment.blockquoteSegment.blockquoteNode
+            taskIndexOffset:segment.blockquoteSegment.taskIndexOffset];
+  return view;
+}
+
 @interface T3NitroMarkdownView () <ENRMImageLayoutObserver, UITextViewDelegate, ENRMLinkContextMenuSource>
 + (nullable T3MarkdownWarmEntry *)buildWarmEntryForSegments:(NSArray<ENRMRenderedSegment *> *)segments
                                                      docKey:(NSString *)docKey
@@ -505,6 +683,7 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
   NSString *_styleJSON;
   T3MarkdownStyle *_style;
   NSString *_linksJSON;
+  NSDictionary<NSString *, NSString *> *_linkDestinations;
   NSString *_linkMenusJSON;
   // By pattern, then by item title: the id JS gave each item of a link's own menu.
   NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *_linkMenuItemIds;
@@ -532,6 +711,7 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
   NSString *_renderedDocKey;
   BOOL _renderedWasStreaming;
   CGFloat _segmentLayoutWidth;
+  BOOL _renderedContainsListImages;
   CGFloat _segmentLayoutHeight;
   UIContentSizeCategory _segmentLayoutContentSize;
   std::vector<CGRect> _segmentFrames;
@@ -638,7 +818,7 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
     T3SyncCodeBlockViewport((ENRMCodeBlockContainerView *)view, area, forceLayout);
     return;
   }
-  if (forceLayout && [view isKindOfClass:[ENRMBlockquoteContainerView class]]) {
+  if (forceLayout && [view isKindOfClass:[ENRMContainerNodeView class]]) {
     [view setNeedsLayout];
     [view layoutIfNeeded];
   }
@@ -786,6 +966,79 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
   }
 }
 
+- (BOOL)toggleTaskAtIndex:(NSInteger)index checked:(BOOL)checked text:(NSString *)text
+{
+  if (_streaming || _pacedMarkdown != nil || _needsRender) {
+    return NO;
+  }
+  NSString *updated = toggleTaskListItemAtIndexWithFlags(_markdown, index, checked, _flags, YES);
+  if ([updated isEqualToString:_markdown]) {
+    return NO;
+  }
+  _markdown = updated;
+  // The target changes state after this callback; its old document must not keep that view.
+  _renderedDocKey = nil;
+  [self setNeedsRender];
+  [self renderIfNeeded];
+  [self emitTaskListItemPress:index checked:checked text:text];
+  if (self.onContentSizeInvalidated) {
+    self.onContentSizeInvalidated();
+  }
+  return YES;
+}
+
+- (void)resolveBlockCopyDestinations:(id<T3MarkdownBlockCopyCache>)container
+{
+  NSString *markdown = container.cachedMarkdown;
+  if (_linkDestinations.count == 0 ||
+      (![markdown containsString:@"t3-video:"] && ![markdown containsString:@"t3-file:"])) return;
+  ENRMMd4cFlags *copyFlags = [_flags copy];
+  // The serializer already escaped literal path backslashes for CommonMark.
+  copyFlags.preserveWindowsPaths = NO;
+  MarkdownASTNode *parsed = [_parser parseMarkdown:markdown flags:copyFlags isGFM:YES];
+  BOOL changed = NO;
+  MarkdownASTNode *copy = T3CopyWithDestinations(parsed, _linkDestinations, &changed);
+  if (changed) {
+    container.cachedMarkdown = markdownFromASTNode(copy);
+    container.cachedLinkedPlainText = plainTextWithMarkdownLinksFromASTNode(copy);
+  }
+}
+
+- (void)configureNestedContainer:(ENRMContainerNodeView *)container
+{
+  __weak T3NitroMarkdownView *weakSelf = self;
+  for (UIView *view in ENRMDescendantSegmentViews(@[ container ])) {
+    if ([view isKindOfClass:ENRMListContainerView.class] || [view isKindOfClass:ENRMBlockquoteContainerView.class]) {
+      [self resolveBlockCopyDestinations:(id<T3MarkdownBlockCopyCache>)view];
+    }
+    if ([view conformsToProtocol:@protocol(ENRMNestedSegmentHost)]) {
+      id<ENRMNestedSegmentHost> host = (id<ENRMNestedSegmentHost>)view;
+      host.dynamicProps = _dynamicBlockProps;
+      host.selectionMenuDelegate = self;
+      host.onLinkPress = ^(NSString *url) { [weakSelf emitLinkPress:url]; };
+      host.onImagePress = ^(NSString *url, NSString *altText) { [weakSelf emitImagePress:url]; };
+      host.onCopyPress = ^(NSString *code, NSString *language) { UIPasteboard.generalPasteboard.string = code; };
+      host.onTaskListItemPress = ^BOOL(NSInteger index, BOOL checked, NSString *text) {
+        return [weakSelf toggleTaskAtIndex:index checked:checked text:text];
+      };
+    } else if ([view isKindOfClass:[TableContainerView class]]) {
+      ((TableContainerView *)view).dynamicProps = _dynamicBlockProps;
+    } else if ([view isKindOfClass:[ENRMCodeBlockContainerView class]]) {
+      ((ENRMCodeBlockContainerView *)view).dynamicProps = _dynamicBlockProps;
+    }
+#if ENRICHED_MARKDOWN_MATH
+    else if ([view isKindOfClass:[ENRMMathContainerView class]]) {
+      ((ENRMMathContainerView *)view).dynamicProps = _dynamicBlockProps;
+    }
+#endif
+#if ENRICHED_MARKDOWN_VIDEO
+    else if ([view isKindOfClass:[ENRMVideoContainerView class]]) {
+      ((ENRMVideoContainerView *)view).dynamicProps = _dynamicBlockProps;
+    }
+#endif
+  }
+}
+
 - (void)attachSegmentView:(UIView *)view
 {
   __weak T3NitroMarkdownView *weakSelf = self;
@@ -816,17 +1069,12 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
       UIPasteboard.generalPasteboard.string = code;
     };
     [codeBlock updateViewportInVisibleArea:_visibleArea];
-  } else if ([view isKindOfClass:[ENRMBlockquoteContainerView class]]) {
-    ENRMBlockquoteContainerView *quote = (ENRMBlockquoteContainerView *)view;
-    if (quote.config != _config) {
-      quote.config = _config;
+  } else if ([view isKindOfClass:[ENRMContainerNodeView class]]) {
+    ENRMContainerNodeView *container = (ENRMContainerNodeView *)view;
+    if (container.config != _config) {
+      container.config = _config;
     }
-    quote.dynamicProps = _dynamicBlockProps;
-    quote.onLinkPress = ^(NSString *url) { [weakSelf emitLinkPress:url]; };
-    quote.onImagePress = ^(NSString *url, NSString *altText) { [weakSelf emitImagePress:url]; };
-    quote.onCopyPress = ^(NSString *code, NSString *language) {
-      UIPasteboard.generalPasteboard.string = code;
-    };
+    [self configureNestedContainer:container];
   }
 #if ENRICHED_MARKDOWN_MATH
   else if ([view isKindOfClass:[ENRMMathContainerView class]]) {
@@ -866,11 +1114,17 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
   } else if ([view isKindOfClass:[ENRMCodeBlockContainerView class]]) {
     ENRMCodeBlockContainerView *codeBlock = (ENRMCodeBlockContainerView *)view;
     codeBlock.onCopyPress = nil;
-  } else if ([view isKindOfClass:[ENRMBlockquoteContainerView class]]) {
-    ENRMBlockquoteContainerView *quote = (ENRMBlockquoteContainerView *)view;
-    quote.onLinkPress = nil;
-    quote.onImagePress = nil;
-    quote.onCopyPress = nil;
+  } else if ([view isKindOfClass:[ENRMContainerNodeView class]]) {
+    for (UIView *child in ENRMDescendantSegmentViews(@[ view ])) {
+      if ([child conformsToProtocol:@protocol(ENRMNestedSegmentHost)]) {
+        id<ENRMNestedSegmentHost> host = (id<ENRMNestedSegmentHost>)child;
+        host.selectionMenuDelegate = nil;
+        host.onLinkPress = nil;
+        host.onImagePress = nil;
+        host.onCopyPress = nil;
+        host.onTaskListItemPress = nil;
+      }
+    }
   }
 #if ENRICHED_MARKDOWN_MATH
   else if ([view isKindOfClass:[ENRMMathContainerView class]]) {
@@ -902,6 +1156,7 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
   entry.signatures = _segmentSignatures;
   entry.config = _config;
   entry.layoutWidth = _segmentLayoutWidth;
+  entry.containsListImages = _renderedContainsListImages;
   entry.layoutHeight = _segmentLayoutHeight;
   entry.layoutContentSize = _segmentLayoutContentSize;
   entry->segmentFrames = _segmentFrames;
@@ -1053,42 +1308,49 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
                             [codeBlock applyCodeBlockNode:segment.codeBlockSegment.codeBlockNode];
                           }]];
 
-  [handlers addObject:[ENRMSegmentViewHandler handlerWithKind:ENRMSegmentKindBlockquote
+  [handlers addObject:[ENRMSegmentViewHandler handlerWithKind:ENRMSegmentKindList
                           matchesView:^BOOL(UIView *view, ENRMRenderedSegment *segment) {
-                            return [view isKindOfClass:[ENRMBlockquoteContainerView class]];
+                            T3NitroMarkdownView *host = weakSelf;
+                            return [view isKindOfClass:[ENRMListContainerView class]] &&
+                                   ((ENRMListContainerView *)view).config == host->_config;
                           }
                           createView:^UIView *(ENRMRenderedSegment *segment) {
-                            T3NitroMarkdownView *strongSelf = weakSelf;
-                            ENRMBlockquoteContainerView *view = nil;
-                            if (strongSelf->_style.blockquotePool.count > 0) {
-                              view = strongSelf->_style.blockquotePool.lastObject;
-                              [strongSelf->_style.blockquotePool removeLastObject];
-                            } else {
-                              view = [[ENRMBlockquoteContainerView alloc] initWithConfig:strongSelf->_config];
-                              ENRMSetWritingDirection(view, ENRMWritingDirectionModeFirstStrong,
-                                                      strongSelf->_layoutDirection);
-                              view.allowFontScaling = YES;
-                              view.lineBreakStrategy = NSLineBreakStrategyNone;
-                            }
-                            [strongSelf attachSegmentView:view];
-                            CGFloat preparedWidth =
-                                strongSelf.bounds.size.width > 0 ? strongSelf.bounds.size.width : sLastMeasuredWidth;
-                            if (preparedWidth > 0) {
-                              view.preparedOuterWidth = preparedWidth;
-                            }
-                            [view applyBlockquoteNode:segment.blockquoteSegment.blockquoteNode
-                                      taskIndexOffset:segment.blockquoteSegment.taskIndexOffset];
-                            [strongSelf animateBlockViewIfNeeded:view];
+                            T3NitroMarkdownView *host = weakSelf;
+                            CGFloat width = host.bounds.size.width > 0 ? host.bounds.size.width : sLastMeasuredWidth;
+                            ENRMListContainerView *view = T3ListViewForSegment(segment, host->_style, host->_config,
+                                                                               width, host->_layoutDirection);
+                            [host attachSegmentView:view];
+                            [host animateBlockViewIfNeeded:view];
                             return view;
                           }
                           updateView:^(UIView *view, ENRMRenderedSegment *segment) {
-                            T3NitroMarkdownView *strongSelf = weakSelf;
+                            T3NitroMarkdownView *host = weakSelf;
+                            ENRMListContainerView *list = (ENRMListContainerView *)view;
+                            [list applyListSegment:segment.listSegment];
+                            [host configureNestedContainer:list];
+                          }]];
+
+  [handlers addObject:[ENRMSegmentViewHandler handlerWithKind:ENRMSegmentKindBlockquote
+                          matchesView:^BOOL(UIView *view, ENRMRenderedSegment *segment) {
+                            T3NitroMarkdownView *host = weakSelf;
+                            return [view isKindOfClass:[ENRMBlockquoteContainerView class]] &&
+                                   ((ENRMBlockquoteContainerView *)view).config == host->_config;
+                          }
+                          createView:^UIView *(ENRMRenderedSegment *segment) {
+                            T3NitroMarkdownView *host = weakSelf;
+                            CGFloat width = host.bounds.size.width > 0 ? host.bounds.size.width : sLastMeasuredWidth;
+                            ENRMBlockquoteContainerView *view = T3BlockquoteViewForSegment(
+                                segment, host->_style, host->_config, width, host->_layoutDirection);
+                            [host attachSegmentView:view];
+                            [host animateBlockViewIfNeeded:view];
+                            return view;
+                          }
+                          updateView:^(UIView *view, ENRMRenderedSegment *segment) {
+                            T3NitroMarkdownView *host = weakSelf;
                             ENRMBlockquoteContainerView *quote = (ENRMBlockquoteContainerView *)view;
-                            if (strongSelf != nil) {
-                              quote.config = strongSelf->_config;
-                            }
                             [quote applyBlockquoteNode:segment.blockquoteSegment.blockquoteNode
                                        taskIndexOffset:segment.blockquoteSegment.taskIndexOffset];
+                            [host configureNestedContainer:quote];
                           }]];
 
   [handlers addObject:[ENRMSegmentViewHandler handlerWithKind:ENRMSegmentKindBlockSlot
@@ -1158,6 +1420,11 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
 
 #pragma mark - Presses
 
+- (NSString *)linkDestination:(NSString *)url
+{
+  return _linkDestinations[url] ?: url;
+}
+
 - (void)emitLinkPress:(NSString *)url
 {
   if (url.length == 0) {
@@ -1167,7 +1434,7 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
     _onLinkPress(url);
     return;
   }
-  NSURL *target = [NSURL URLWithString:url];
+  NSURL *target = [NSURL URLWithString:[self linkDestination:url]];
   NSString *scheme = target.scheme.lowercaseString;
   if ([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"] || [scheme isEqualToString:@"mailto"] ||
       [scheme isEqualToString:@"tel"]) {
@@ -1193,8 +1460,8 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
 {
   UITextView *textView = (UITextView *)recognizer.view;
   if (!_streaming &&
-      handleTaskListTapWithSharedLogic(
-          textView, recognizer, &self->_markdown, self->_config,
+      handleTaskListTapWithSharedLogicWithFlags(
+          textView, recognizer, &self->_markdown, self->_config, self->_flags, YES,
           ^(NSInteger index, BOOL checked, NSString *itemText) {
             [self emitTaskListItemPress:index checked:checked text:itemText];
           },
@@ -1241,7 +1508,7 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
   if ([itemText isEqualToString:[_style label:@"openLink" fallback:@"Open link"]]) {
     [self emitLinkPress:url];
   } else if ([itemText isEqualToString:[_style label:@"copyLink" fallback:@"Copy link"]]) {
-    UIPasteboard.generalPasteboard.string = url;
+    UIPasteboard.generalPasteboard.string = [self linkDestination:url];
   } else {
     [self shareURL:url];
   }
@@ -1249,6 +1516,7 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
 
 - (void)shareURL:(NSString *)url
 {
+  url = [self linkDestination:url];
   UIViewController *presenter = self.window.rootViewController;
   while (presenter.presentedViewController != nil) {
     presenter = presenter.presentedViewController;
@@ -1310,11 +1578,17 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
       if (items.count == 0) {
         continue;
       }
-      ENRMLinkContextMenuEntry *entry = [[ENRMLinkContextMenuEntry alloc] init];
-      entry.pattern = [NSString stringWithFormat:@"^%@$", [NSRegularExpression escapedPatternForString:url]];
-      entry.items = items;
-      [entries addObject:entry];
-      itemIds[entry.pattern] = ids;
+      NSMutableArray<NSString *> *urls = [NSMutableArray arrayWithObject:url];
+      [_linkDestinations enumerateKeysAndObjectsUsingBlock:^(NSString *alias, NSString *destination, BOOL *stop) {
+        if ([destination isEqualToString:url]) [urls addObject:alias];
+      }];
+      for (NSString *menuURL in urls) {
+        ENRMLinkContextMenuEntry *entry = [[ENRMLinkContextMenuEntry alloc] init];
+        entry.pattern = [NSString stringWithFormat:@"^%@$", [NSRegularExpression escapedPatternForString:menuURL]];
+        entry.items = items;
+        [entries addObject:entry];
+        itemIds[entry.pattern] = ids;
+      }
     }
   }
   ENRMLinkContextMenuEntry *entry = [[ENRMLinkContextMenuEntry alloc] init];
@@ -1373,8 +1647,20 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
       .copyImageUrlsLabel = copyImageUrlsLabel,
       .copyImageUrlPluralTemplates = nil,
   };
-  NSString *markdown = extractMarkdownFromAttributedString(textView.attributedText, range);
-  return buildEditMenuForSelection(textView.attributedText, range, markdown, _config, suggestedActions, nil,
+  NSAttributedString *selection = textView.attributedText;
+  if (_linkDestinations.count > 0) {
+    NSMutableAttributedString *canonical = [selection mutableCopy];
+    [selection enumerateAttribute:NSLinkAttributeName inRange:range options:0 usingBlock:^(id value, NSRange linkRange, BOOL *stop) {
+      NSString *alias = [value isKindOfClass:[NSURL class]] ? [value absoluteString] : T3String(value);
+      NSString *destination = alias.length > 0 ? self->_linkDestinations[alias] : nil;
+      if (destination != nil) {
+        [canonical addAttribute:NSLinkAttributeName value:destination range:linkRange];
+      }
+    }];
+    selection = canonical;
+  }
+  NSString *markdown = extractMarkdownFromAttributedString(selection, range);
+  return buildEditMenuForSelection(selection, range, markdown, _config, suggestedActions, nil,
                                    menuConfig, nil);
 }
 
@@ -1553,6 +1839,8 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
     _recreateSegments = YES;
   }
   _style = style;
+  _dynamicBlockProps.copyLabel = [_style label:@"copy" fallback:@"Copy"];
+  _dynamicBlockProps.copyAsMarkdownLabel = [_style label:@"copyAsMarkdown" fallback:@"Copy as Markdown"];
   [self updateLinkMenus];
   [self updateConfig];
 }
@@ -1563,6 +1851,8 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
     return;
   }
   _linksJSON = [json copy];
+  _linkDestinations = T3LinkDestinations(T3ParseJSON(json));
+  [self updateLinkMenus];
   [self updateConfig];
 }
 
@@ -1573,6 +1863,7 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
     return;
   }
   _config = config;
+  if (_segmentViews.count > 0) _recreateSegments = YES;
   [self setNeedsRender];
 }
 
@@ -1597,6 +1888,7 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
 
 - (void)render
 {
+  _dynamicBlockProps.enableTaskListItemToggle = !_streaming && _pacedMarkdown == nil;
   if (_config == nil) {
     return;
   }
@@ -1641,7 +1933,9 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
       _segmentViews = warm.views;
       _segmentSignatures = warm.signatures;
       _segmentFrames = warm->segmentFrames;
-      _segmentLayoutWidth = warm.layoutWidth;
+      // Detached list images can resolve without reaching this host's layout observer.
+      _segmentLayoutWidth = warm.containsListImages ? 0 : warm.layoutWidth;
+      _renderedContainsListImages = warm.containsListImages;
       _segmentLayoutHeight = warm.layoutHeight;
       _segmentLayoutContentSize = warm.layoutContentSize;
       _pendingCodeBlockSegment = nil;
@@ -1705,16 +1999,18 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
   // without allocating brand new UITextViews; otherwise reuse the attached views in place.
   if (!_recreateSegments && !_renderedWasStreaming && _renderedDocKey.length > 0 &&
       (docKey == nil || ![_renderedDocKey isEqualToString:docKey]) && _segmentLayoutWidth > 0 &&
-      [_style poolsCanSupplySegments:segments]) {
+      [_style poolsCanSupplySegments:segments config:_config]) {
     [self stashCurrentSegmentsInWarmCache];
   }
 
   _segmentLayoutWidth = 0;
+  _renderedContainsListImages = T3SegmentsContainListImages(segments);
 
   ENRMRenderedSegment *last = segments.lastObject;
-  _pendingCodeBlockSegment = _streaming && endsInsideOpenCodeFence && last.kind == ENRMSegmentKindCodeBlock
-                                 ? last.codeBlockSegment
-                                 : nil;
+  _pendingCodeBlockSegment =
+      (_streaming || _pacedMarkdown != nil) && endsInsideOpenCodeFence && last.kind == ENRMSegmentKindCodeBlock
+          ? last.codeBlockSegment
+          : nil;
 
   const BOOL reset = _recreateSegments;
   os_signpost_interval_begin(log, signpost, "Markdown reconcile views");
@@ -1750,12 +2046,14 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
   }
 
   // A just-closed block keeps its view without an update; its pending state still changes.
-  [_segmentViews enumerateObjectsUsingBlock:^(UIView *segment, NSUInteger index, BOOL *stop) {
+  NSArray<UIView *> *descendants = ENRMDescendantSegmentViews(_segmentViews);
+  UIView *pending =
+      (_streaming || _pacedMarkdown != nil) && endsInsideOpenCodeFence ? descendants.lastObject : nil;
+  for (UIView *segment in descendants) {
     if ([segment isKindOfClass:[ENRMCodeBlockContainerView class]]) {
-      ((ENRMCodeBlockContainerView *)segment).pending =
-          self->_pendingCodeBlockSegment != nil && index == self->_segmentViews.count - 1;
+      ((ENRMCodeBlockContainerView *)segment).pending = segment == pending;
     }
-  }];
+  }
   os_signpost_interval_end(log, signpost, "Markdown reconcile views");
   _needsSegmentViewportSync = YES;
   [self setNeedsLayout];
@@ -1806,6 +2104,9 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
     else if ([segment isKindOfClass:[ENRMCodeBlockContainerView class]]) {
       y += _config.codeBlockMarginTop;
       height = [(ENRMCodeBlockContainerView *)segment measureHeight:width];
+    } else if ([segment isKindOfClass:[ENRMListContainerView class]]) {
+      y += _config.listStyleMarginTop;
+      height = [(ENRMListContainerView *)segment measureHeight:width];
     } else if ([segment isKindOfClass:[ENRMBlockquoteContainerView class]]) {
       y += _config.blockquoteMarginTop;
       height = [(ENRMBlockquoteContainerView *)segment measureHeight:width];
@@ -1839,6 +2140,8 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
 #endif
     else if ([segment isKindOfClass:[ENRMCodeBlockContainerView class]]) {
       y += _config.codeBlockMarginBottom;
+    } else if ([segment isKindOfClass:[ENRMListContainerView class]]) {
+      y += _config.listStyleMarginBottom;
     } else if ([segment isKindOfClass:[ENRMBlockquoteContainerView class]]) {
       y += _config.blockquoteMarginBottom;
     } else if ([segment isKindOfClass:[ENRMBlockSlotSegmentView class]]) {
@@ -2343,22 +2646,10 @@ static void T3RunIdleWarmStep(void)
       codeView.pending = NO;
       [codeView applyCodeBlockNode:segment.codeBlockSegment.codeBlockNode];
       view = codeView;
+    } else if (segment.kind == ENRMSegmentKindList && segment.listSegment != nil) {
+      view = T3ListViewForSegment(segment, style, config, width, layoutDirection);
     } else if (segment.kind == ENRMSegmentKindBlockquote && segment.blockquoteSegment != nil) {
-      ENRMBlockquoteContainerView *quoteView = nil;
-      if (style.blockquotePool.count > 0) {
-        quoteView = style.blockquotePool.lastObject;
-        [style.blockquotePool removeLastObject];
-        quoteView.config = config;
-      } else {
-        quoteView = [[ENRMBlockquoteContainerView alloc] initWithConfig:config];
-        ENRMSetWritingDirection(quoteView, ENRMWritingDirectionModeFirstStrong, layoutDirection);
-        quoteView.allowFontScaling = YES;
-        quoteView.lineBreakStrategy = NSLineBreakStrategyNone;
-      }
-      quoteView.preparedOuterWidth = width;
-      [quoteView applyBlockquoteNode:segment.blockquoteSegment.blockquoteNode
-                     taskIndexOffset:segment.blockquoteSegment.taskIndexOffset];
-      view = quoteView;
+      view = T3BlockquoteViewForSegment(segment, style, config, width, layoutDirection);
     }
 #if ENRICHED_MARKDOWN_MATH
     else if (segment.kind == ENRMSegmentKindMath && segment.mathSegment != nil) {
@@ -2391,11 +2682,18 @@ static void T3RunIdleWarmStep(void)
     return nil;
   }
 
+  for (UIView *view in ENRMDescendantSegmentViews(views)) {
+    if ([view isKindOfClass:[ENRMCodeBlockContainerView class]]) {
+      ((ENRMCodeBlockContainerView *)view).pending = NO;
+    }
+  }
+
   T3MarkdownWarmEntry *entry = [[T3MarkdownWarmEntry alloc] init];
   entry.docKey = docKey;
   entry.views = views;
   entry.signatures = signatures;
   entry.config = config;
+  entry.containsListImages = T3SegmentsContainListImages(segments);
   entry->segmentFrames.resize(views.count);
 
   CGFloat y = 0;
@@ -2426,6 +2724,9 @@ static void T3RunIdleWarmStep(void)
     else if ([segment isKindOfClass:[ENRMCodeBlockContainerView class]]) {
       y += config.codeBlockMarginTop;
       height = [(ENRMCodeBlockContainerView *)segment measureHeight:width];
+    } else if ([segment isKindOfClass:[ENRMListContainerView class]]) {
+      y += config.listStyleMarginTop;
+      height = [(ENRMListContainerView *)segment measureHeight:width];
     } else if ([segment isKindOfClass:[ENRMBlockquoteContainerView class]]) {
       y += config.blockquoteMarginTop;
       height = [(ENRMBlockquoteContainerView *)segment measureHeight:width];
@@ -2447,6 +2748,8 @@ static void T3RunIdleWarmStep(void)
 #endif
     else if ([segment isKindOfClass:[ENRMCodeBlockContainerView class]]) {
       y += config.codeBlockMarginBottom;
+    } else if ([segment isKindOfClass:[ENRMListContainerView class]]) {
+      y += config.listStyleMarginBottom;
     } else if ([segment isKindOfClass:[ENRMBlockquoteContainerView class]]) {
       y += config.blockquoteMarginBottom;
     }

@@ -280,6 +280,7 @@ export function VideoFilePreview(props: {
   readonly inline?: boolean;
   readonly autoplay?: boolean;
   readonly media?: UrlMediaInfo;
+  readonly onRetry?: () => Promise<boolean>;
   /** The inline frame's corners; apps/mobile rounds a sent video like its other media. */
   readonly cornerRadius?: number;
 }) {
@@ -291,6 +292,11 @@ export function VideoFilePreview(props: {
   const [aspect, setAspect] = useState<number>(16 / 9);
   const [playing, setPlaying] = useState(props.autoplay ?? false);
   const radius = props.cornerRadius ?? 12;
+  const retry = async () => {
+    if (props.onRetry !== undefined && !(await props.onRetry())) return;
+    setError(null);
+    setAttempt((value) => value + 1);
+  };
 
   if (props.url === null) {
     return (
@@ -331,10 +337,7 @@ export function VideoFilePreview(props: {
                 label={m(msg("Try again"))}
                 tone="secondary"
                 compact
-                onPress={() => {
-                  setError(null);
-                  setAttempt((value) => value + 1);
-                }}
+                onPress={() => void retry()}
               />
             </View>
           ) : (
@@ -387,14 +390,7 @@ export function VideoFilePreview(props: {
           <Text fontSize={14} color={theme.muted} textAlign="center" numberOfLines={0}>
             {error}
           </Text>
-          <Button
-            label={m(msg("Try again"))}
-            tone="secondary"
-            onPress={() => {
-              setError(null);
-              setAttempt((value) => value + 1);
-            }}
-          />
+          <Button label={m(msg("Try again"))} tone="secondary" onPress={() => void retry()} />
         </View>
       ) : (
         <VideoPlayerView

@@ -74,6 +74,12 @@ export function reuseUnchanged<T>(previous: unknown, next: T): T {
   let same = keys.length === Object.keys(before).length;
   const merged: Record<string, unknown> = {};
   for (const key of keys) {
+    // Query sharing reaches table-cell media's live fallback expiry getter.
+    // Evaluating it here would freeze its requester-clock deadline after a remint.
+    const beforeProperty = Object.getOwnPropertyDescriptor(before, key);
+    const afterProperty = Object.getOwnPropertyDescriptor(after, key);
+    if (beforeProperty?.get || beforeProperty?.set || afterProperty?.get || afterProperty?.set)
+      return next;
     const reused = reuseUnchanged(before[key], after[key]);
     if (reused !== before[key] || !(key in before)) same = false;
     merged[key] = reused;

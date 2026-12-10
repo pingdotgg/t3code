@@ -17,7 +17,7 @@ import {
   type MarkdownImage,
   markdownLinksJson,
   markdownParts,
-  markdownWithMultilineFileLinks,
+  nativeMarkdownDocument,
 } from "./markdownDocument.ts";
 import { fileLinkColor, markdownStyleJson, type MarkdownStyleVariant } from "./markdownStyle.ts";
 
@@ -88,14 +88,26 @@ export function prewarmMarkdown(
   if (options?.splitImages) {
     const parts = markdownParts(text);
     for (const part of parts) {
-      if (part.kind !== "markdown" || part.text.trim().length === 0) continue;
-      const prepared = markdownWithMultilineFileLinks(part.text);
-      prewarmHost.prewarm(prepared, styleJson, markdownLinksJson(prepared, fileColor), width);
+      if (part.kind !== "markdown") continue;
+      const source = parts.length === 1 ? text : part.text;
+      if (source.trim().length === 0) continue;
+      const prepared = nativeMarkdownDocument(source);
+      prewarmHost.prewarm(
+        prepared.text,
+        styleJson,
+        joinLinksJson(prepared.embeddedLinksJson, markdownLinksJson(prepared.text, fileColor)),
+        width,
+      );
     }
     return;
   }
-  const prepared = markdownWithMultilineFileLinks(text);
-  prewarmHost.prewarm(prepared, styleJson, markdownLinksJson(prepared, fileColor), width);
+  const prepared = nativeMarkdownDocument(text);
+  prewarmHost.prewarm(
+    prepared.text,
+    styleJson,
+    joinLinksJson(prepared.embeddedLinksJson, markdownLinksJson(prepared.text, fileColor)),
+    width,
+  );
 }
 
 export type { MarkdownImage };
@@ -103,15 +115,15 @@ export type { MarkdownImage };
 export interface MarkdownProps {
   readonly text: string;
   readonly streaming?: boolean;
-  /** A link tapped, or opened from the default menu; without it, web links open in Safari. */
-  readonly onLinkPress?: (url: string) => void;
+  /** A canonical link destination, with media only for a generated video link. Defaults to the browser. */
+  readonly onLinkPress?: (url: string, video?: MarkdownImage) => void;
   /**
    * Long-press menus of the links that have their own, as the native view's `linkMenusJson`. Any
    * other link gets Open, Copy and (on iOS) Share.
    */
   readonly linkMenusJson?: string;
-  /** An item of a link's own menu chosen, by its id. */
-  readonly onLinkMenuAction?: (url: string, id: string) => void;
+  /** An item's id and canonical destination; generated videos also retain their media identity. */
+  readonly onLinkMenuAction?: (url: string, id: string, video?: MarkdownImage) => void;
   /** More `linksJson` entries for this document (thread and mention chips), ahead of its file links. */
   readonly linksJson?: string;
   /** Where the text is drawn, when not on the thread's canvas. */
@@ -165,6 +177,7 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
           <MarkdownText
             key={`md:${part.line}`}
             text={part.text}
+            authoredImageHrefByUrl={part.imageHrefByUrl}
             streaming={props.streaming === true && index === parts.length - 1}
             onLinkPress={props.onLinkPress}
             linkMenusJson={props.linkMenusJson}
@@ -184,10 +197,13 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
 
 const MarkdownText = memo(function MarkdownText(props: {
   readonly text: string;
+  readonly authoredImageHrefByUrl?: ReadonlyMap<string, string> | undefined;
   readonly streaming?: boolean | undefined;
-  readonly onLinkPress?: ((url: string) => void) | undefined;
+  readonly onLinkPress?: ((url: string, video?: MarkdownImage) => void) | undefined;
   readonly linkMenusJson?: string | undefined;
-  readonly onLinkMenuAction?: ((url: string, id: string) => void) | undefined;
+  readonly onLinkMenuAction?:
+    | ((url: string, id: string, video?: MarkdownImage) => void)
+    | undefined;
   readonly linksJson?: string | undefined;
   readonly variant?: MarkdownStyleVariant | undefined;
   readonly onImagePress?: ((url: string) => void) | undefined;
@@ -202,13 +218,25 @@ const MarkdownText = memo(function MarkdownText(props: {
   const requestLayout = useContext(RootLayoutContext);
   const m = useMessages();
   const styleJson = markdownStyleJson(theme, m, typography, props.variant);
-  const preparedText = markdownWithMultilineFileLinks(props.text);
+  const {
+    text: preparedText,
+    canonicalImageHrefByUrl,
+    embeddedLinksJson,
+    videoByAlias,
+    fileHrefByAlias,
+  } = nativeMarkdownDocument(props.text);
   const linksJson = joinLinksJson(
-    props.linksJson ?? "",
-    markdownLinksJson(preparedText, fileLinkColor(theme)),
+    embeddedLinksJson,
+    joinLinksJson(props.linksJson ?? "", markdownLinksJson(preparedText, fileLinkColor(theme))),
   );
-  const { onLinkPress, onLinkMenuAction, onImagePress, onTaskListItemPress, onBlockSlotsLayout } =
-    props;
+  const {
+    onLinkPress,
+    onLinkMenuAction,
+    onImagePress,
+    onTaskListItemPress,
+    onBlockSlotsLayout,
+    authoredImageHrefByUrl,
+  } = props;
   const imagePress = onImagePress ?? onLinkPress;
   const bind = useCallback(
     (view: T3MarkdownView | null) => {
@@ -216,13 +244,21 @@ const MarkdownText = memo(function MarkdownText(props: {
       // An image loading changes the height outside a commit, so the view asks for a layout pass.
       if (requestLayout !== undefined) view.setOnLayoutInvalidated(requestLayout);
       if (onLinkPress !== undefined) {
-        view.setOnLinkPress(onLinkPress);
+        view.setOnLinkPress((alias) => {
+          const video = videoByAlias.get(alias);
+          onLinkPress(video?.url ?? fileHrefByAlias.get(alias) ?? alias, video);
+        });
       }
       if (onLinkMenuAction !== undefined) {
-        view.setOnLinkMenuAction(onLinkMenuAction);
+        view.setOnLinkMenuAction((alias, id) => {
+          const video = videoByAlias.get(alias);
+          onLinkMenuAction(video?.url ?? fileHrefByAlias.get(alias) ?? alias, id, video);
+        });
       }
       if (imagePress !== undefined) {
-        view.setOnImagePress(imagePress);
+        view.setOnImagePress((url) => {
+          imagePress(authoredImageHrefByUrl?.get(url) ?? canonicalImageHrefByUrl.get(url) ?? url);
+        });
       }
       if (onTaskListItemPress !== undefined) {
         view.setOnTaskListItemPress(onTaskListItemPress);
@@ -244,6 +280,10 @@ const MarkdownText = memo(function MarkdownText(props: {
       onLinkPress,
       onLinkMenuAction,
       imagePress,
+      canonicalImageHrefByUrl,
+      authoredImageHrefByUrl,
+      videoByAlias,
+      fileHrefByAlias,
       onTaskListItemPress,
       onBlockSlotsLayout,
     ],

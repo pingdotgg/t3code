@@ -612,6 +612,10 @@
       "types": "./src/proposedPlanText.ts",
       "import": "./src/proposedPlanText.ts"
     },
+    "./markdownNativeDocument": {
+      "types": "./src/markdownNativeDocument.ts",
+      "import": "./src/markdownNativeDocument.ts"
+    },
     "./markdownWindowsPaths": {
       "types": "./src/markdownWindowsPaths.ts",
       "import": "./src/markdownWindowsPaths.ts"
