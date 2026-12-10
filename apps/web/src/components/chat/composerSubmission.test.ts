@@ -1,7 +1,11 @@
 import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { isComposerSubmissionBlocked, submitComposerDraft } from "./composerSubmission";
+import {
+  getComposerPromptLengthValidationMessage,
+  isComposerSubmissionBlocked,
+  submitComposerDraft,
+} from "./composerSubmission";
 
 describe("submitComposerDraft", () => {
   it("keeps an oversized draft editable and sends a corrected follow-up", () => {
@@ -50,6 +54,19 @@ describe("submitComposerDraft", () => {
 
     expect(result).toEqual({ validationMessage: null, didDispatch: false });
     expect(preventDefault).toHaveBeenCalledOnce();
+  });
+});
+
+describe("getComposerPromptLengthValidationMessage", () => {
+  it("states the prompt's length, not only the excess, so it cannot read as under the limit", () => {
+    const message = getComposerPromptLengthValidationMessage(
+      "x".repeat(238_809),
+      undefined,
+      "en-US",
+    );
+
+    expect(message).toContain("238,809");
+    expect(message).toContain("118,809");
   });
 });
 
