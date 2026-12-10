@@ -49,7 +49,8 @@ rl.on("line", (line) => {
       return;
     }
     rawWrite("non-json noise that must be ignored\\n");
-    send({ type: "response", id: req.id, ok: true, result: { agentId: "agent-worker-1" } });
+    const agentId = mode === "env-probe" ? "agent-" + (process.env.T3_ENV_PROBE || "none") : "agent-worker-1";
+    send({ type: "response", id: req.id, ok: true, result: { agentId } });
     return;
   }
   if (req.type === "send") {
@@ -476,6 +477,36 @@ describe("CursorAgentSdkProcessRunner", () => {
         assert.equal(textResult.status, "error");
         assert.isTrue(CursorAgentSdk.isCursorUsageLimitError(textResult.error));
         assert.isTrue(textGenUnregistered);
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("spawns each session's worker with that session's environment", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const scriptPath = yield* writeFakeWorker;
+        const executable = yield* HostProcess.ExecutablePath;
+        const registeredPids: Array<number> = [];
+        const runner = yield* CursorAgentSdkProcessRunner.makeCursorAgentSdkProcessRunner({
+          resolveLaunch: Effect.succeed({
+            command: executable,
+            args: [scriptPath],
+            env: { FAKE_WORKER_MODE: "env-probe" },
+            registerProcess: (pid) => {
+              registeredPids.push(pid);
+              return () => undefined;
+            },
+          }),
+          protocolLoggerFor: () => undefined,
+        });
+        const hello = yield* runner.open({ ...openInput, env: { T3_ENV_PROBE: "hello" } });
+        const helloAgain = yield* runner.open({ ...openInput, env: { T3_ENV_PROBE: "hello" } });
+        const other = yield* runner.open({ ...openInput, env: { T3_ENV_PROBE: "other" } });
+        assert.equal(hello.agentId, "agent-hello");
+        assert.equal(helloAgain.agentId, "agent-hello");
+        assert.equal(other.agentId, "agent-other");
+        assert.lengthOf(registeredPids, 2);
+        yield* Effect.all([hello.close, helloAgain.close, other.close], { discard: true });
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
   );

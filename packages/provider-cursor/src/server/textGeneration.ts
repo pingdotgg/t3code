@@ -261,6 +261,7 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
               model: resolvedModel,
               cwd,
               stateRoot,
+              ...(environment === undefined ? {} : { env: environment }),
             }).pipe(
               Effect.mapError((error) => sdkFailure(workerTextGenerationDetail(error))(error)),
             )
