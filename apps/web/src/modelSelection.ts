@@ -262,7 +262,10 @@ export function resolveAppModelSelectionForInstance(
   settings: UnifiedSettings,
   providers: ReadonlyArray<ServerProvider>,
   selectedModel: string | null | undefined,
-  resolutionOptions?: { readonly preserveUnavailableSelection?: boolean },
+  resolutionOptions?: {
+    readonly preserveUnavailableSelection?: boolean;
+    readonly preserveHiddenSelection?: boolean;
+  },
 ): string | null {
   const entry = deriveProviderInstanceEntries(providers).find(
     (candidate) => candidate.instanceId === instanceId,
@@ -276,6 +279,12 @@ export function resolveAppModelSelectionForInstance(
   const resolvedSelection = resolveSelectableModel(entry.driverKind, selectedModel, options);
   if (resolvedSelection) {
     return resolvedSelection;
+  }
+  const hiddenSelection = resolutionOptions?.preserveHiddenSelection
+    ? resolveSelectableModel(entry.driverKind, selectedModel, entry.models)
+    : null;
+  if (hiddenSelection) {
+    return hiddenSelection;
   }
   if (resolutionOptions?.preserveUnavailableSelection && hasRuntimeModelCatalog(entry.driverKind)) {
     const unavailableSelection = normalizeCustomModelSlug(selectedModel);

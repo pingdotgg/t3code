@@ -277,6 +277,7 @@ describe("instance-scoped model selection", () => {
     });
 
     expect(state.selectedModel).toBe("gpt-6.1-sol");
+    expect(state.modelOptions?.[instanceId]).toEqual(stored.options);
   });
 
   it("preserves an explicit draft OpenCode selection while the catalog is empty", () => {
