@@ -103,8 +103,7 @@ const TRAILING_SENTENCE_PUNCTUATION = `${ASCII_SENTENCE_PUNCTUATION}…`;
 const PROSE_TRAILING_PUNCTUATION = `${TRAILING_SENTENCE_PUNCTUATION}’`;
 const LINK_START_BOUNDARY_CHARS = `${START_BOUNDARY_CHARS}\\u200E\\u200F`;
 const LINK_STOP_CHARS = `\\s,"'${SLUG_STOP_QUOTES}${SCRIPT_CLAUSE_PUNCTUATION}${NON_ASCII_CLOSING_BRACKETS}`;
-// Bounds lookahead past a prose stop when matching custom model IDs so spaceless CJK text stays O(n).
-const MAX_KNOWN_MODEL_LOOKAHEAD = 256;
+// Caps intermediate prefixes tried per mention; the full ASCII token is always tried, as on main.
 const MAX_KNOWN_MODEL_CANDIDATES = 16;
 
 export interface CollectComposerModelMentionsOptions {
@@ -201,18 +200,14 @@ function scanModelSlug(
         }
       }
       addCandidate(index);
-      if (candidates.length >= MAX_KNOWN_MODEL_CANDIDATES) {
-        rawEnd = index;
-        break;
-      }
     }
 
+    // Stopping at the next mention keeps spaceless prose with many mentions linear.
     if (
       proseStop !== undefined &&
-      (index - proseStop >= MAX_KNOWN_MODEL_LOOKAHEAD ||
-        (index > proseStop &&
-          text.startsWith("model:", index) &&
-          isComposerModelMentionStartBoundary(text[index - 1] ?? "")))
+      index > proseStop &&
+      text.startsWith("model:", index) &&
+      isComposerModelMentionStartBoundary(text[index - 1] ?? "")
     ) {
       rawEnd = index;
       break;

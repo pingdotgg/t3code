@@ -166,5 +166,15 @@ describe("collectComposerModelMentions", () => {
     expect(collectComposerModelMentionCandidates("model:codex/team：preview……")).toContain(
       "model:codex/team：preview…",
     );
+
+    for (const slug of ["team：" + "preview".repeat(40), "a：".repeat(20) + "b"]) {
+      const text = `model:codex/${slug} `;
+      expect(
+        collectComposerModelMentions(text, {
+          isKnownModel: (instanceId, model) => instanceId === "codex" && model === slug,
+        }).map(({ model }) => model),
+      ).toEqual([slug]);
+      expect(collectComposerModelMentionCandidates(text)).toContain(`model:codex/${slug}`);
+    }
   });
 });
