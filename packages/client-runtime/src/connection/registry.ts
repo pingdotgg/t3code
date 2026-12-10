@@ -173,14 +173,15 @@ export class EnvironmentRegistry extends Context.Service<
       environmentId: EnvironmentId,
     ) => Effect.Effect<void, Persistence.ConnectionPersistenceError | ConnectionAttemptError>;
     /**
-     * Has every follower let go of an environment's service, ends it, waits for all of them to
-     * finish writing, runs `whileStopped`, and starts a new service whether or not that worked.
-     * What `whileStopped` clears stays cleared: nothing is left to write it back from memory.
+     * Has every follower let go of an environment's service, ends it, runs `whileStopped`, and
+     * starts a new service whether or not that worked. What `whileStopped` clears stays
+     * cleared: nothing is left to write it back. Fails, without running it, if a follower
+     * has not ended in time.
      */
     readonly restart: <E, R>(
       environmentId: EnvironmentId,
       whileStopped: Effect.Effect<void, E, R>,
-    ) => Effect.Effect<void, E, R>;
+    ) => Effect.Effect<void, E | ConnectionBlockedError, R>;
     /** Applies the name a connected server reports for itself, without reconnecting. */
     readonly followServerLabel: (
       environmentId: EnvironmentId,
@@ -530,20 +531,28 @@ export const make = Effect.gen(function* () {
       Stream.switchMap(
         Option.match({
           onNone: () => Stream.empty,
-          onSome: (supervisor) =>
-            Stream.unwrap(
-              Effect.as(
-                // Released after everything the stream scoped, so zero means it has all ended.
-                Effect.acquireRelease(countFollower(environmentId, 1), () =>
-                  countFollower(environmentId, -1),
+          onSome: (supervisor) => {
+            let counted = false;
+            return Stream.unwrap(
+              Effect.sync(() => void (counted = true)).pipe(
+                Effect.andThen(countFollower(environmentId, 1)),
+                Effect.as(
+                  Stream.provideService(
+                    stream,
+                    EnvironmentSupervisor.EnvironmentSupervisor,
+                    supervisor,
+                  ),
                 ),
-                Stream.provideService(
-                  stream,
-                  EnvironmentSupervisor.EnvironmentSupervisor,
-                  supervisor,
-                ),
+                Effect.uninterruptible,
               ),
-            ),
+            ).pipe(
+              // Outermost, so it runs after every finalizer of the stream: zero means all
+              // that followed the supervisor has ended.
+              Stream.ensuring(
+                Effect.suspend(() => (counted ? countFollower(environmentId, -1) : Effect.void)),
+              ),
+            );
+          },
         }),
       ),
     );
@@ -1196,12 +1205,28 @@ export const make = Effect.gen(function* () {
           Stream.filter((current) => (current.get(environmentId) ?? 0) === 0),
           Stream.runHead,
           Effect.timeoutOption(FOLLOWERS_LET_GO_WITHIN),
-          Effect.tap((letGo) =>
+          // One that has not ended could still write what the work is about to clear, so the
+          // work does not run. The caller can try again.
+          Effect.flatMap((letGo) =>
             Option.isSome(letGo)
               ? Effect.void
               : Effect.logWarning("Followers of an environment did not end before its restart.", {
                   environmentId,
-                }),
+                }).pipe(
+                  Effect.andThen(
+                    Effect.fail(
+                      new ConnectionBlockedError({
+                        reason: "configuration",
+                        ...translatableDetail(
+                          msg(
+                            "Could not clear what this device stored for this environment. Try again.",
+                          ),
+                        ),
+                        hop: "device",
+                      }),
+                    ),
+                  ),
+                ),
           ),
           Effect.andThen(
             withLeaseLock(

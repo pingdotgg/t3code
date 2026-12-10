@@ -1190,6 +1190,30 @@ describe("EnvironmentRegistry", () => {
         ).toBe("not cleared");
         yield* connected;
         expect(yield* Ref.get(harness.releasedSessions)).toBe(2);
+
+        // A follower that will not end could still write what the work clears, so the work
+        // is not run at all.
+        const stuck = yield* Deferred.make<void>();
+        const following = yield* Deferred.make<void>();
+        yield* registry
+          .followStream(
+            RELAY_TARGET.environmentId,
+            Stream.fromEffect(Deferred.succeed(following, undefined)).pipe(
+              Stream.concat(Stream.never),
+              Stream.ensuring(Deferred.await(stuck)),
+            ),
+          )
+          .pipe(Stream.runDrain, Effect.forkScoped);
+        yield* Deferred.await(following);
+        const ran = yield* Ref.make(false);
+        yield* Effect.gen(function* () {
+          const refused = yield* registry
+            .restart(RELAY_TARGET.environmentId, Ref.set(ran, true))
+            .pipe(Effect.flip, Effect.forkScoped({ startImmediately: true }));
+          yield* TestClock.adjust("10 seconds");
+          expect((yield* Fiber.join(refused))._tag).toBe("ConnectionBlockedError");
+          expect(yield* Ref.get(ran)).toBe(false);
+        }).pipe(Effect.ensuring(Deferred.succeed(stuck, undefined)));
       }).pipe(Effect.provide(harness.layer));
     }),
   );
