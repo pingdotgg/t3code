@@ -11,6 +11,7 @@ import {
   itRunsReplayFixtures,
   runReplayFixture,
 } from "./ProviderReplayFixtures.ts";
+import { projectionFor } from "./fixtures/shared.ts";
 
 /** A transcript borrowed from another scenario names the thread after that scenario's title. */
 const renameRecordedThread =
@@ -49,6 +50,48 @@ describe("Codex replay fixtures", () => {
               input.fixtureName,
             ),
           }),
+    }),
+  );
+
+  it.effect("projects the model from a native Codex child start", () =>
+    Effect.gen(function* () {
+      const fixture = findReplayFixture("subagent_v2")!;
+      const driver = fixture.providers.find((provider) => provider.driver === "codex")!;
+      const model = "gpt-6.2-astra";
+      const result = yield* runReplayFixture({
+        fixtureName: fixture.name,
+        buildInput: fixture.buildInput,
+        driver,
+        harness: CodexOrchestratorReplayHarness,
+        materializeWorkspace: (transcript, workspace) =>
+          Effect.succeed(materializeReplayTranscriptWorkspace(transcript, workspace)),
+        // This older recording omits the launch model. Add it on the completed start item.
+        transformTranscript: (transcript) => ({
+          ...transcript,
+          entries: transcript.entries.map((entry) => {
+            if (entry.type !== "emit_inbound" || !Predicate.isObject(entry.frame)) return entry;
+            const { method, params } = entry.frame;
+            if (method !== "item/completed" || !Predicate.isObject(params)) return entry;
+            const { item } = params;
+            if (
+              !Predicate.isObject(item) ||
+              item.type !== "subAgentActivity" ||
+              item.kind !== "started"
+            )
+              return entry;
+            return {
+              ...entry,
+              frame: { ...entry.frame, params: { ...params, item: { ...item, model } } },
+            };
+          }),
+        }),
+      });
+      const subagent = projectionFor(result, fixture.name).subagents[0]!;
+      const child = result.shellSnapshot.threads.find(
+        (thread) => thread.id === subagent.childThreadId,
+      );
+      assert.equal(subagent.model, model);
+      assert.equal(child?.modelSelection.model, model);
     }),
   );
 

@@ -10453,23 +10453,10 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ],
   });
 
-  it.effect.each([
-    {
-      name: "keeps the launch model when metadata reads fail and accepts a later reroute",
-      model: "gpt-6.2-astra",
-      metadata: "fail",
-      reroutedModel: "gpt-6.1-sol",
-      expectedModels: ["gpt-6.2-astra", "gpt-6.1-sol"],
-    },
-    {
-      name: "recovers an omitted launch model from thread metadata",
-      model: undefined,
-      metadata: "read",
-      reroutedModel: undefined,
-      expectedModels: [null, "gpt-6-luna"],
-    },
-  ] as const)("$name", (testCase) =>
+  it.effect("keeps the launch model when metadata reads fail and accepts a later reroute", () =>
     Effect.gen(function* () {
+      const launchModel = "gpt-6.2-astra";
+      const reroutedModel = "gpt-6.1-sol";
       const completedChildTurn = yield* Deferred.make<OrchestrationV2ProviderTurn>();
       const transcript = makeCodexReplayTranscript({
         scenario: "codex-subagent-start-model",
@@ -10479,27 +10466,23 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             nativeTurnId: RESUME_NATIVE_TURN,
             prompt: RESUME_PROMPT,
           }),
-          nativeChildStarted(testCase.model),
-          ...(testCase.reroutedModel === undefined
-            ? []
-            : [
-                childTurnStarted(RESUME_CHILD_TURN_1),
-                childTurnCompleted(RESUME_CHILD_TURN_1),
-                {
-                  type: "emit_inbound" as const,
-                  label: "model/rerouted/child",
-                  frame: {
-                    method: "model/rerouted",
-                    params: {
-                      threadId: RESUME_CHILD_THREAD,
-                      turnId: RESUME_CHILD_TURN_2,
-                      fromModel: testCase.model!,
-                      toModel: testCase.reroutedModel,
-                      reason: "highRiskCyberActivity",
-                    },
-                  },
-                },
-              ]),
+          nativeChildStarted(launchModel),
+          childTurnStarted(RESUME_CHILD_TURN_1),
+          childTurnCompleted(RESUME_CHILD_TURN_1),
+          {
+            type: "emit_inbound",
+            label: "model/rerouted/child",
+            frame: {
+              method: "model/rerouted",
+              params: {
+                threadId: RESUME_CHILD_THREAD,
+                turnId: RESUME_CHILD_TURN_2,
+                fromModel: launchModel,
+                toModel: reroutedModel,
+                reason: "highRiskCyberActivity",
+              },
+            },
+          },
         ],
       });
       const harness = yield* makeCodexReplayHarness(
@@ -10511,10 +10494,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             ? Deferred.succeed(completedChildTurn, event.providerTurn)
             : Effect.void,
         () => Effect.void,
-        (threadId) =>
-          testCase.metadata === "fail"
-            ? Effect.fail(CodexError.CodexAppServerRequestError.internalError("Failed metadata"))
-            : Effect.succeed({ thread: { id: threadId, model: "gpt-6-luna" } }),
+        () => Effect.fail(CodexError.CodexAppServerRequestError.internalError("Failed metadata")),
         (entry) =>
           entry.label === "model/rerouted/child"
             ? Deferred.await(completedChildTurn).pipe(Effect.asVoid)
@@ -10531,14 +10511,12 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         }),
       );
       yield* harness.until(
-        () => harness.subagentUpdates().at(-1)?.subagent.model === testCase.expectedModels[1],
+        () => harness.subagentUpdates().at(-1)?.subagent.model === reroutedModel,
       );
 
-      assert.equal(harness.subagentUpdates()[0]?.subagent.model, testCase.expectedModels[0]);
-      if (testCase.reroutedModel !== undefined) {
-        const turn = yield* Deferred.await(completedChildTurn);
-        assert.isUndefined(turn.model);
-      }
+      assert.equal(harness.subagentUpdates()[0]?.subagent.model, launchModel);
+      const turn = yield* Deferred.await(completedChildTurn);
+      assert.isUndefined(turn.model);
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
