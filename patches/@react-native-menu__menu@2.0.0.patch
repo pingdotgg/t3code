@@ -10,7 +10,7 @@ index 3d149b3e7426b8f7c999603ddf1e15e12331c33a..73b9e8bbe30e6647b03cc1890806e8d4
  
  #ifdef RCT_NEW_ARCH_ENABLED
  // NEW ARCH
-@@ -65,6 +65,10 @@ RCT_EXPORT_VIEW_PROPERTY(onCloseMenu, RCTDirectEventBlock);
+@@ -65,6 +65,10 @@ - (UIView *)view
   * onOpenMenu: callback to be called when the menu is opened
   */
  RCT_EXPORT_VIEW_PROPERTY(onOpenMenu, RCTDirectEventBlock);
@@ -70,7 +70,7 @@ diff --git a/ios/NewArch/MenuView.mm b/ios/NewArch/MenuView.mm
 index a54e619eb39e3402fa63f2ee4f734063d4f8fc58..773f6f1f5d4e0663fd3211fe51085a7f3935e445 100644
 --- a/ios/NewArch/MenuView.mm
 +++ b/ios/NewArch/MenuView.mm
-@@ -46,6 +46,10 @@ using namespace facebook::react;
+@@ -46,6 +46,10 @@ - (instancetype)initWithFrame:(CGRect)frame
              [self onOpenMenu];
          };
  
@@ -81,7 +81,7 @@ index a54e619eb39e3402fa63f2ee4f734063d4f8fc58..773f6f1f5d4e0663fd3211fe51085a7f
          _view.onCloseMenu = ^{
              [self onCloseMenu];
          };
-@@ -92,6 +96,14 @@ using namespace facebook::react;
+@@ -92,6 +96,14 @@ - (void)onOpenMenu {
      }
  }
  
@@ -96,7 +96,7 @@ index a54e619eb39e3402fa63f2ee4f734063d4f8fc58..773f6f1f5d4e0663fd3211fe51085a7f
  /**
   Responsible for iterating through the C++ vector<struct> and convert each struct element to NSDictionary, then return it all in an NSArray
   */
-@@ -105,6 +117,27 @@ using namespace facebook::react;
+@@ -105,6 +117,27 @@ - (void)onOpenMenu {
          NSMutableArray<NSDictionary *> *subactionsArray = [NSMutableArray arrayWithCapacity:actions.size()];
          if (action.subactions.size() > 0) {
              for (const MenuViewActionsSubactionsStruct &subaction : action.subactions) {
@@ -124,7 +124,7 @@ index a54e619eb39e3402fa63f2ee4f734063d4f8fc58..773f6f1f5d4e0663fd3211fe51085a7f
                  NSDictionary *subactionDict = @{
                      @"id": [NSString stringWithUTF8String:subaction.id.c_str()],
                      @"title": [NSString stringWithUTF8String:subaction.title.c_str()],
-@@ -118,7 +151,9 @@ using namespace facebook::react;
+@@ -118,7 +151,9 @@ - (void)onOpenMenu {
                          @"destructive": @(subaction.attributes.destructive),
                          @"disabled": @(subaction.attributes.disabled),
                          @"hidden": @(subaction.attributes.hidden),
@@ -134,7 +134,7 @@ index a54e619eb39e3402fa63f2ee4f734063d4f8fc58..773f6f1f5d4e0663fd3211fe51085a7f
                  };
                  [subactionsArray addObject:subactionDict];
              }
-@@ -138,6 +173,7 @@ using namespace facebook::react;
+@@ -138,6 +173,7 @@ - (void)onOpenMenu {
                  @"destructive": @(action.attributes.destructive),
                  @"disabled": @(action.attributes.disabled),
                  @"hidden": @(action.attributes.hidden),
@@ -181,7 +181,7 @@ diff --git a/ios/Shared/MenuViewImplementation.swift b/ios/Shared/MenuViewImplem
 index 5c4e0da4292b15d3a27b5ea1555f11452a470815..8f6669e16193b30a0cbfaa46e48abef73047f11a 100644
 --- a/ios/Shared/MenuViewImplementation.swift
 +++ b/ios/Shared/MenuViewImplementation.swift
-@@ -60,17 +60,139 @@ public class MenuViewImplementation: UIButton {
+@@ -60,17 +60,140 @@ public class MenuViewImplementation: UIButton {
      }
     
      public override func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
@@ -194,6 +194,7 @@ index 5c4e0da4292b15d3a27b5ea1555f11452a470815..8f6669e16193b30a0cbfaa46e48abef7
 +            isMenuPresented = false
 +            self.setup()
 +        }
++        pendingHideContent = nil
 +        restoreHiddenPreviewContent()
 +        isMenuPresented = true
 +        usedDetachedPreview = false
@@ -323,7 +324,7 @@ index 5c4e0da4292b15d3a27b5ea1555f11452a470815..8f6669e16193b30a0cbfaa46e48abef7
      func setup () {
          let menu = UIMenu(title: _title,
              identifier: nil,
-@@ -86,8 +208,106 @@ public class MenuViewImplementation: UIButton {
+@@ -86,8 +209,102 @@ public class MenuViewImplementation: UIButton {
              }
          }
  
@@ -399,10 +400,6 @@ index 5c4e0da4292b15d3a27b5ea1555f11452a470815..8f6669e16193b30a0cbfaa46e48abef7
 +
 +    public override func didMoveToSuperview() {
 +        super.didMoveToSuperview()
-+        if superview == nil {
-+            pendingHideContent = nil
-+            restoreHiddenPreviewContent()
-+        }
 +        self.updateLongPressInteraction()
 +    }
 +
@@ -430,7 +427,7 @@ index 5c4e0da4292b15d3a27b5ea1555f11452a470815..8f6669e16193b30a0cbfaa46e48abef7
      }
  
      public override func reactSetFrame(_ frame: CGRect) {
-@@ -124,4 +344,8 @@ public class MenuViewImplementation: UIButton {
+@@ -124,4 +341,8 @@ public class MenuViewImplementation: UIButton {
      @objc func sendMenuOpen() {
          // NO-OP (should be overriden by parent)
      }
