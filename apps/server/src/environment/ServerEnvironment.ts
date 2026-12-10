@@ -1,6 +1,7 @@
 import {
   EnvironmentId,
   ORCHESTRATION_PROTOCOL_VERSION,
+  PROJECT_SETTINGS_PRECONDITION_KEYS,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   type ExecutionEnvironmentDescriptor,
 } from "@t3tools/contracts";
@@ -260,6 +261,7 @@ export const make = Effect.gen(function* () {
       threadRestartContinuation: true,
       projectSettingsOverrides: true,
       projectSettingsPrecondition: true,
+      projectSettingsPreconditionKeys: PROJECT_SETTINGS_PRECONDITION_KEYS,
       projectProviderInstanceOverrides: true,
       threadSnooze: true,
       threadTriagePrecondition: true,

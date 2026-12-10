@@ -2371,20 +2371,30 @@ export const ServerSettingsPatch = Schema.Struct({
 });
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
 
+// Advertise exactly what the decoder retains. An older host drops unknown inherited values.
+export const PROJECT_SETTINGS_PRECONDITION_KEYS = [
+  "defaultRuntimeMode",
+  "defaultThreadEnvMode",
+  "responseStreamingMode",
+  "newWorktreesStartFromOrigin",
+  "worktreeSubmodules",
+  "defaultAutoPull",
+  "enableAgentBrowserAccess",
+  "sidebarAutoSettleAfterDays",
+  "sidebarAutoSettleOnMerge",
+  "sidebarAutoSettleKeepPullRequests",
+  "continueThreadsAfterServerUpdate",
+  "removeAgentCreditsOnMerge",
+  "branchNamingMode",
+  "branchNamePrefix",
+  "branchNameInstructions",
+] as const satisfies ReadonlyArray<ProjectScopedServerSettingKey>;
+
 /** The last visible project entry (null if absent) and only the machine defaults the edit depends on. */
 export const ExpectedProjectSettings = Schema.Struct({
   projectId: ProjectId,
   overrides: Schema.NullOr(keepUnknownOverrideKeys(ProjectSettingsOverrides)),
-  inherited: ServerSettingsPatch.mapFields(
-    Struct.pick([
-      "defaultRuntimeMode",
-      "defaultThreadEnvMode",
-      "responseStreamingMode",
-      "newWorktreesStartFromOrigin",
-      "worktreeSubmodules",
-      "defaultAutoPull",
-    ]),
-  ),
+  inherited: ServerSettingsPatch.mapFields(Struct.pick(PROJECT_SETTINGS_PRECONDITION_KEYS)),
 });
 export type ExpectedProjectSettings = typeof ExpectedProjectSettings.Type;
 
