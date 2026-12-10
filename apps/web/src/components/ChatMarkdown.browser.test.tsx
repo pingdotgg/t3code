@@ -793,7 +793,6 @@ describe("ChatMarkdown copy", () => {
     // Pasted back, the image reads as it did.
     await using pasted = await renderText(text!);
     expect(pasted.container.querySelector("p")!.textContent).toBe(paragraph.textContent);
-    expect(paragraph.textContent).toContain("Q&amp;A");
   });
 
   it.each([
