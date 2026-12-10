@@ -67,18 +67,6 @@ function Highlight({ highlight }: { highlight: WhatsNewHighlight }) {
   const { media } = highlight;
   return (
     <li className="space-y-2">
-      {media?.kind === "video" ? <WhatsNewVideo media={media} /> : null}
-      {media?.kind === "image" ? (
-        <img
-          src={media.src}
-          alt={media.alt}
-          width={media.width}
-          height={media.height}
-          loading="lazy"
-          decoding="async"
-          className="h-auto w-full rounded-lg border bg-muted"
-        />
-      ) : null}
       <div>
         <p className="font-medium text-sm">
           {highlight.link ? (
@@ -96,6 +84,18 @@ function Highlight({ highlight }: { highlight: WhatsNewHighlight }) {
         </p>
         <p className="text-muted-foreground text-sm">{highlight.body}</p>
       </div>
+      {media?.kind === "video" ? <WhatsNewVideo media={media} /> : null}
+      {media?.kind === "image" ? (
+        <img
+          src={media.src}
+          alt={media.alt}
+          width={media.width}
+          height={media.height}
+          loading="lazy"
+          decoding="async"
+          className="h-auto w-full rounded-lg border bg-muted"
+        />
+      ) : null}
     </li>
   );
 }
@@ -124,6 +124,9 @@ export function WhatsNewDialog({ request }: { request: WhatsNewDialogRequest }) 
     >
       <DialogPopup className="max-w-xl">
         <DialogHeader>
+          <DialogTitle>{gt`What's new in ${{ version: latest.version }}`}</DialogTitle>
+        </DialogHeader>
+        <DialogPanel>
           {latest.banner ? (
             <img
               src={latest.banner.src}
@@ -131,16 +134,13 @@ export function WhatsNewDialog({ request }: { request: WhatsNewDialogRequest }) 
               width={latest.banner.width}
               height={latest.banner.height}
               decoding="async"
-              className="mb-2 h-auto w-full rounded-lg border bg-muted"
+              className="h-auto w-full rounded-lg border bg-muted"
             />
           ) : null}
-          <p className="font-medium text-muted-foreground text-xs">
-            {gt`What's new in ${{ version: latest.version }}`}
-          </p>
-          <DialogTitle>{latest.headline}</DialogTitle>
-          <DialogDescription>{latest.note}</DialogDescription>
-        </DialogHeader>
-        <DialogPanel>
+          <div className="space-y-1">
+            <p className="font-semibold text-base">{latest.headline}</p>
+            <DialogDescription>{latest.note}</DialogDescription>
+          </div>
           <Highlights entry={latest} />
           {older.map((entry) => (
             <section key={entry.version} className="space-y-3 border-t pt-4">
