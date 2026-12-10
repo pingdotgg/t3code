@@ -1,4 +1,8 @@
 import { getProviderClient } from "@t3tools/client-runtime/provider-clients";
+import {
+  providerInstanceGlyphs,
+  providerInstanceInitials,
+} from "@t3tools/client-runtime/state/provider-instance-display";
 import type { Html } from "effect/ui/html";
 
 import antigravityLogo from "./antigravity.png";
@@ -44,13 +48,8 @@ const BRAND: Record<
   openrouter: { mark: OPENROUTER, className: "fill-black dark:fill-white" },
 };
 
-const initialsOf = (name: string) =>
-  name
-    .split(/\s+/)
-    .filter((word) => word.length > 0)
-    .slice(0, 2)
-    .map((word) => word[0]?.toUpperCase() ?? "")
-    .join("");
+// apps/web's tile keeps one letter and drops the protocol mark below about 18px.
+const CUSTOM_ENDPOINT_FULL_PX = 18;
 
 /** The provider's mark at `size` px, as apps/web's ProviderInstanceIcon draws it. */
 export const ProviderIcon = <M>(
@@ -62,6 +61,39 @@ export const ProviderIcon = <M>(
     .attr("data-provider-icon", options.driver)
     .class("relative isolate inline-flex shrink-0 items-center justify-center overflow-visible")
     .attr("style", `width:${options.size}px;height:${options.size}px`);
+  // A custom OpenAI-compatible endpoint has no brand: its name, marked with the protocol.
+  if (options.driver === "openaiCompatible") {
+    const [first, ...rest] = providerInstanceGlyphs(providerInstanceInitials(options.displayName));
+    const full = options.size >= CUSTOM_ENDPOINT_FULL_PX;
+    return box.children(
+      h.span
+        .class(
+          "relative flex size-full shrink-0 items-center justify-center rounded-md border bg-card text-4xs font-semibold leading-none text-foreground",
+        )
+        .children(
+          first ?? "",
+          full && rest.join(""),
+          full &&
+            h.span
+              .class(
+                "pointer-events-none absolute right-[-0.3125rem] bottom-[-0.3125rem] z-10 flex size-3 items-center justify-center rounded-full border border-card bg-card text-foreground shadow-sm",
+              )
+              .children(
+                h
+                  .el("svg")
+                  .attrs({ viewBox: OPENAI.viewBox, width: "8", height: "8" })
+                  .attr("class", "fill-current")
+                  .children(
+                    h.el("path").attrs({
+                      d: OPENAI.d,
+                      "fill-rule": "evenodd",
+                      "clip-rule": "evenodd",
+                    }),
+                  ),
+              ),
+        ),
+    );
+  }
   const packageIcon = getProviderClient(options.driver)?.icon;
   if (packageIcon) {
     return box.children(
@@ -118,7 +150,7 @@ export const ProviderIcon = <M>(
   return box.children(
     h.span
       .class("text-[9px] font-semibold leading-none text-muted-foreground")
-      .children(initialsOf(options.displayName)),
+      .children(providerInstanceInitials(options.displayName)),
   );
 };
 
