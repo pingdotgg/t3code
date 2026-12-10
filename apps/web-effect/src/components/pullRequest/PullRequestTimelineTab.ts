@@ -378,6 +378,7 @@ function CommitRow(h: DetailH, commit: PullRequestCommit, m: M) {
           commit.additions !== undefined && commit.deletions !== undefined
             ? DiffStat(
                 h,
+                m,
                 { additions: commit.additions, deletions: commit.deletions },
                 "ml-auto shrink-0 font-mono text-3xs",
               )

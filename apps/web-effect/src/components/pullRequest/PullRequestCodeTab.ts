@@ -1600,7 +1600,7 @@ export const PullRequestCodeTab = Html.component({
                   : null,
               ),
               h.span.class("flex shrink-0 items-center gap-3").children(
-                DiffStat(h, file, "font-mono text-2xs"),
+                DiffStat(h, m, file, "font-mono text-2xs"),
                 h.props.canMarkViewed
                   ? h.label
                       .attr("data-viewed-toggle", "")

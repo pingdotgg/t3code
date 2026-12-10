@@ -5,6 +5,7 @@ import { msg } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
+import { diffCountsLabel } from "../../lib/diffStats.ts";
 import { Button, Checkbox, Dialog, PlainButton, Spinner, Textarea } from "../../ui/index.ts";
 
 /** A changed file in the working tree, as git status lists it. */
@@ -135,13 +136,17 @@ export const CommitDialog = CommitDialogDef.make({
     const additions = selected.reduce((sum, file) => sum + file.insertions, 0);
     const deletions = selected.reduce((sum, file) => sum + file.deletions, 0);
     const counts = (insertions: number, removed: number) =>
-      h.span
-        .class("shrink-0 font-mono")
-        .children(
-          h.span.class("text-diff-addition").children(`+${formatCount(insertions)}`),
-          h.span.class("text-muted-foreground").children(" / "),
-          h.span.class("text-diff-deletion").children(`-${formatCount(removed)}`),
-        );
+      h.span.class("shrink-0 font-mono").children(
+        h.span
+          .attr("aria-hidden", "true")
+          .class("text-diff-addition")
+          .children(`+${formatCount(insertions)}`),
+        h.span.attr("aria-hidden", "true").class("text-muted-foreground").children(" / "),
+        h.span
+          .attr("aria-hidden", "true")
+          .class("text-diff-deletion")
+          .children(`-${formatCount(removed)}`),
+      );
     const fileRow = (file: CommitDialogFile) => {
       const isExcluded = model.excluded.includes(file.path);
       return h.div
@@ -290,6 +295,8 @@ export const CommitDialog = CommitDialogDef.make({
                                     h.div.class("space-y-1 p-1").children(files.map(fileRow)),
                                   ),
                                 h.div
+                                  .attr("role", "group")
+                                  .attr("aria-label", diffCountsLabel(m, { additions, deletions }))
                                   .class("flex justify-end")
                                   .children(counts(additions, deletions)),
                               ),

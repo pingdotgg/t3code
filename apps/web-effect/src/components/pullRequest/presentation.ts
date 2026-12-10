@@ -50,6 +50,7 @@ import {
   type LucideIconNode,
 } from "../../ui/index.ts";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
+import { diffCountsLabel } from "../../lib/diffStats.ts";
 
 export const MUTED = "text-muted-foreground";
 
@@ -319,15 +320,24 @@ export function formatShortDate(iso: string): string {
 /** apps/web's PullRequestDiffStat: nothing when no line changed. */
 export function DiffStat<M>(
   h: Html.H<M>,
+  m: Messages,
   input: { readonly additions: number; readonly deletions: number },
   className = "font-mono",
 ) {
   if (input.additions === 0 && input.deletions === 0) return null;
   return h.span
+    .attr("role", "group")
+    .attr("aria-label", diffCountsLabel(m, input))
     .class("inline-flex items-baseline gap-1 tabular-nums", className)
     .children(
-      h.span.class("text-success-foreground").children(`+${formatDiffCount(input.additions)}`),
-      h.span.class("text-destructive").children(`-${formatDiffCount(input.deletions)}`),
+      h.span
+        .attr("aria-hidden", "true")
+        .class("text-success-foreground")
+        .children(`+${formatDiffCount(input.additions)}`),
+      h.span
+        .attr("aria-hidden", "true")
+        .class("text-destructive")
+        .children(`-${formatDiffCount(input.deletions)}`),
     );
 }
 

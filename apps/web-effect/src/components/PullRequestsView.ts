@@ -1945,7 +1945,7 @@ export const PullRequestsView = Html.component({
                                 `${entry.stack.position}/${entry.stack.size}`,
                               )
                           : null,
-                        DiffStat(h, entry, "shrink-0 font-mono"),
+                        DiffStat(h, m, entry, "shrink-0 font-mono"),
                       ),
                   ),
                   h.span

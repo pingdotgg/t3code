@@ -1429,7 +1429,7 @@ export function PullRequestDetailHeader(
                       msg`${plural({ count: detail.changedFiles }, { one: part`${{ formatted: detail.changedFiles.toLocaleString() }} file`, other: part`${{ formatted: detail.changedFiles.toLocaleString() }} files` })}`,
                     ),
                   ),
-                DiffStat(h, detail, "shrink-0 font-mono text-2xs"),
+                DiffStat(h, m, detail, "shrink-0 font-mono text-2xs"),
               ),
           ),
       ),

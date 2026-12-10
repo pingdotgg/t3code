@@ -189,7 +189,7 @@ export function PullRequestDetailGhost<M>(
                       .children(LucideIcon(h, FileDiff, { size: 14 }), bar(h, "h-3 w-10")),
                     seed === null
                       ? bar(h, "h-3 w-20")
-                      : DiffStat(h, seed, "shrink-0 font-mono text-2xs"),
+                      : DiffStat(h, m, seed, "shrink-0 font-mono text-2xs"),
                   ),
               ),
           ),

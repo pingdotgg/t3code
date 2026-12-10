@@ -1,3 +1,5 @@
+import { msg, type M } from "gt-i18n";
+
 /** Added and removed line counts of one file's change, without loading the diff renderer. */
 export interface DiffLineCounts {
   readonly additions: number;
@@ -78,3 +80,9 @@ export function countDiffLines(input: {
   if (input.oldStr.length === 0 && input.newStr.length === 0) return NONE;
   return countLineChanges(input.oldStr, input.newStr);
 }
+
+/** What a screen reader hears for a `+N -N` pair, as apps/web. */
+export const diffCountsLabel = (m: M, counts: DiffLineCounts) =>
+  m(
+    msg`${{ additions: counts.additions }} additions, ${{ deletions: counts.deletions }} deletions`,
+  );

@@ -738,7 +738,7 @@ function GuideStop(
                                   )
                                   .children(entry.note)
                               : null,
-                            file !== undefined ? DiffStat(h, file, "shrink-0 font-mono") : null,
+                            file !== undefined ? DiffStat(h, m, file, "shrink-0 font-mono") : null,
                           ),
                         open
                           ? file !== undefined

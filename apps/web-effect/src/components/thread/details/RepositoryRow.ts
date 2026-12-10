@@ -1,3 +1,4 @@
+import { diffCountsLabel } from "../../../lib/diffStats.ts";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
@@ -334,33 +335,40 @@ export const RepositoryRow = Html.component({
             .class(ROW)
             .children(
               icon(h, expanded ? ChevronDown : ChevronRight, expandable ? "" : "invisible"),
-              h.span
-                .class("flex min-w-0 flex-1 items-baseline gap-1.5")
-                .children(
-                  h.span.class("max-w-2/3 shrink-0 truncate", LABEL).children(props.name),
+              h.span.class("flex min-w-0 flex-1 items-baseline gap-1.5").children(
+                h.span.class("max-w-2/3 shrink-0 truncate", LABEL).children(props.name),
+                h.span.class("min-w-0 truncate font-normal text-muted-foreground").children(detail),
+                summary?.isRepository === true &&
                   h.span
-                    .class("min-w-0 truncate font-normal text-muted-foreground")
-                    .children(detail),
-                  summary?.isRepository === true &&
-                    h.span
-                      .class(
-                        "ml-auto flex shrink-0 items-baseline gap-2 ps-2 font-mono tabular-nums",
-                      )
-                      .children(
-                        summary.pullRequest !== null &&
-                          h.span
-                            .class("font-sans font-normal text-muted-foreground")
-                            .children(`#${summary.pullRequest.number}`),
-                        summary.changedFiles > 0 && [
-                          h.span
-                            .class("text-diff-addition-foreground")
-                            .children(`+${formatDiffCount(summary.insertions)}`),
-                          h.span
-                            .class("text-diff-deletion-foreground")
-                            .children(`-${formatDiffCount(summary.deletions)}`),
-                        ],
-                      ),
-                ),
+                    .class("ml-auto flex shrink-0 items-baseline gap-2 ps-2 font-mono tabular-nums")
+                    .children(
+                      summary.pullRequest !== null &&
+                        h.span
+                          .class("font-sans font-normal text-muted-foreground")
+                          .children(`#${summary.pullRequest.number}`),
+                      summary.changedFiles > 0 &&
+                        h.span
+                          .attr("role", "group")
+                          .attr(
+                            "aria-label",
+                            diffCountsLabel(m, {
+                              additions: summary.insertions,
+                              deletions: summary.deletions,
+                            }),
+                          )
+                          .class("flex items-baseline gap-2")
+                          .children(
+                            h.span
+                              .attr("aria-hidden", "true")
+                              .class("text-diff-addition-foreground")
+                              .children(`+${formatDiffCount(summary.insertions)}`),
+                            h.span
+                              .attr("aria-hidden", "true")
+                              .class("text-diff-deletion-foreground")
+                              .children(`-${formatDiffCount(summary.deletions)}`),
+                          ),
+                    ),
+              ),
             ),
           expanded &&
             h.div

@@ -82,6 +82,7 @@ import {
   threadDetailsExpandedKey,
 } from "./threadDetailsExpanded.ts";
 import { messagesFor } from "../../i18n/messages.ts";
+import { diffCountsLabel } from "../../lib/diffStats.ts";
 import { ProjectScriptItem } from "../../model.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import * as DiffQueries from "../panel/diffQueries.ts";
@@ -2423,12 +2424,19 @@ function changesRow(h: H, m: M, changes: VcsChanges) {
           .class("min-w-0 truncate font-normal text-muted-foreground")
           .children(base),
         h.span
+          .attr("role", "group")
+          .attr(
+            "aria-label",
+            diffCountsLabel(m, { additions: changes.insertions, deletions: changes.deletions }),
+          )
           .class("ml-auto flex shrink-0 items-baseline gap-2 ps-2 font-mono tabular-nums")
           .children(
             h.span
+              .attr("aria-hidden", "true")
               .class(changes.insertions ? "text-diff-addition-foreground" : "text-muted-foreground")
               .children(`+${formatDiffCount(changes.insertions)}`),
             h.span
+              .attr("aria-hidden", "true")
               .class(changes.deletions ? "text-diff-deletion-foreground" : "text-muted-foreground")
               .children(`-${formatDiffCount(changes.deletions)}`),
           ),

@@ -42,6 +42,21 @@ it.effect("the dialog shows its branch while the files load, then offers Retry i
   }),
 );
 
+it.effect("screen readers hear the selected files' counts as additions and deletions", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(CommitDialog, {
+      ...props,
+      files: [
+        { path: "src/index.ts", insertions: 3, deletions: 1 },
+        { path: "src/util.ts", insertions: 2, deletions: 4 },
+      ],
+    });
+    s.shared(I18n, { locale: "en" })
+      .expect(HtmlLocator.role("group", { name: "5 additions, 5 deletions" }))
+      .toExist();
+  }),
+);
+
 const status = (refName: string, filesOmitted: boolean) => ({
   isRepo: true,
   hasPrimaryRemote: true,
