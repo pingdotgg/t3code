@@ -4,6 +4,7 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 
 import { maskMarkdownFrontmatter } from "./markdownFrontmatter.ts";
+import { markdownLinkDestinationScanner } from "./markdownLinks.ts";
 import { parseMarkdownWithMath } from "./markdownMath.ts";
 
 // About one screen of rendered Markdown; parsing costs up to ~40 ms per KB with tables and math.
@@ -121,7 +122,8 @@ function classifyFlowLines(source: string) {
         kinds.set(line, "inline-code");
       }
     } else if (node.type === "code" && position && i < topLevelCount) {
-      const first = source[(position.start.offset ?? 0) + bomOffset];
+      // From the line start, so a fence indented one to three spaces counts too.
+      const first = source[(position.start.offset ?? 0) - position.start.column + 1 + bomOffset];
       if (first !== " " && first !== "\t") continue;
       for (let line = position.start.line; line <= position.end.line; line++) {
         kinds.set(line, "indented-code");
@@ -396,27 +398,6 @@ function interruptsFootnoteDefinition(
 function opensFootnoteParagraph(content: string, math: boolean): boolean {
   const block = content.trimStart();
   return block !== "" && !interruptsFootnoteDefinition(block, math, true);
-}
-
-/** End of a link destination's `)` from `start`, or -1 for titles and nested parentheses. */
-function linkDestinationEnd(text: string, start: number): number {
-  // Every scan stops at the next `(`, so the scans of one paragraph do not overlap.
-  let j = start;
-  if (text[j] === "<") {
-    for (j++; j < text.length && text[j] !== ">"; j++) {
-      if (text[j] === "<" || text[j] === "\n") return -1;
-      if (text[j] === "\\") j++;
-    }
-    return text[j + 1] === ")" ? j + 1 : -1;
-  }
-  for (; j < text.length; j++) {
-    const c = text[j]!;
-    if (c === ")") return j;
-    // Parsing turns NUL into U+FFFD, which a destination may contain.
-    if (c === "(" || /[\x01-\x20\x7f]/.test(c)) return -1;
-    if (c === "\\") j++;
-  }
-  return -1;
 }
 
 // Mirrors micromark's normalizeIdentifier so chunks match footnotes exactly as one render would.
@@ -866,6 +847,7 @@ function extractFootnoteRefs(
   let lastCloseAngle: number | undefined;
   // Unmatched `[`; a `](` without one is literal text, not the start of a destination.
   let openBrackets = 0;
+  let scanLink: ReturnType<typeof markdownLinkDestinationScanner> | undefined;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     if (ch === "\\") {
@@ -948,9 +930,9 @@ function extractFootnoteRefs(
     if (ch === "[" && text[i + 1] !== "^") openBrackets++;
     if (ch === "]" && openBrackets > 0) {
       openBrackets--;
-      const end = text[i + 1] === "(" ? linkDestinationEnd(text, i + 2) : -1;
-      if (end !== -1) {
-        i = end;
+      const dst = text[i + 1] === "(" && (scanLink ??= markdownLinkDestinationScanner(text))(i + 1);
+      if (dst && (text[dst.hrefStart] !== "<" || text.slice(dst.hrefStart, dst.hrefEnd) === "<>")) {
+        i = dst.end - 1;
         continue;
       }
     }
