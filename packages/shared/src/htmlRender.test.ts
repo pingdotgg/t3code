@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  HTML_RENDER_NATIVE_THREAD_LINK_SCRIPT,
   htmlRenderFrameHeight,
   injectHtmlRenderBootstrap,
   readHtmlRenderImageRequest,
@@ -170,5 +171,32 @@ describe("htmlRenderFromToolItem", () => {
     ] as const) {
       expect(htmlRenderFromToolItem({ toolName, output })).toEqual(reference);
     }
+  });
+});
+
+describe("HTML_RENDER_NATIVE_THREAD_LINK_SCRIPT", () => {
+  it("posts a clicked thread link to the native host instead of navigating", () => {
+    let onClick: (event: unknown) => void = () => undefined;
+    const posted: Array<string> = [];
+    new Function("document", "window", HTML_RENDER_NATIVE_THREAD_LINK_SCRIPT)(
+      { addEventListener: (_type: string, listener: typeof onClick) => (onClick = listener) },
+      { ReactNativeWebView: { postMessage: (message: string) => posted.push(message) } },
+    );
+    const click = (href: string) => {
+      let prevented = false;
+      const anchor = { matches: () => true, getAttribute: () => href };
+      onClick({
+        isTrusted: true,
+        composedPath: () => [anchor],
+        preventDefault: () => (prevented = true),
+      });
+      return prevented;
+    };
+
+    expect(click("t3-thread://v2/env-1/thread-1")).toBe(true);
+    expect(click("https://example.com")).toBe(false);
+    expect(posted.map((message) => readHtmlRenderLinkRequest(JSON.parse(message))?.url)).toEqual([
+      "t3-thread://v2/env-1/thread-1",
+    ]);
   });
 });

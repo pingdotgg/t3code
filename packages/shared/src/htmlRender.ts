@@ -497,6 +497,12 @@ const BOOTSTRAP_SCRIPT = `(function(){var s=document.getElementById("t3-theme"),
  */
 export const HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT = `(function(){${openImageListener((message) => `window.ReactNativeWebView.postMessage(JSON.stringify(${message}))`)}})();true;`;
 
+/**
+ * The top-page counterpart of the bootstrap's link bridge for thread links, which a native
+ * WebView cannot open as a window. Read its messages with `readHtmlRenderLinkRequest`.
+ */
+export const HTML_RENDER_NATIVE_THREAD_LINK_SCRIPT = `(function(){document.addEventListener("click",function(e){var l=e.isTrusted?e.composedPath().find(function(t){return t&&t.matches&&t.matches("a[href]");}):null,h=l&&l.getAttribute("href");if(!h||!/^t3-thread:\\/\\/v[12]\\//i.test(h))return;e.preventDefault();window.ReactNativeWebView.postMessage(JSON.stringify({jsonrpc:"2.0",id:"t3-thread-link",method:${JSON.stringify(OPEN_LINK_METHOD)},params:{url:h}}));},true);})();true;`;
+
 // The tag patterns below stop at the next `<` outside a quoted value, so matching stays linear in
 // the length of the document.
 function hasViewportMeta(markup: string): boolean {
