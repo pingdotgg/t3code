@@ -1,3 +1,5 @@
+export type SelectionReleasePoint = { x: number; y: number };
+
 export const SELECTION_MULTI_CLICK_INTERVAL_MS = 500;
 const SELECTION_SCROLL_SETTLE_MS = 150;
 const SELECTION_TOOLBAR_GAP = 6;
@@ -15,8 +17,7 @@ export function resolveSelectionToolbarMaxWidth({ bounds, viewport }: SelectionT
 }
 
 /**
- * Places a selection toolbar above the selection at `anchorLeft`, an edge that stays put
- * whichever way the selection was dragged and wherever its lines end. The toolbar goes below
+ * Places a selection toolbar above the supplied anchor. The toolbar goes below
  * the selection when there is no room above, and stays inside `bounds` and the window.
  */
 export function resolveSelectionToolbarPosition(
@@ -33,10 +34,10 @@ export function resolveSelectionToolbarPosition(
   const maxTop = Math.min(bounds.bottom, viewport.height) - SELECTION_TOOLBAR_MARGIN - size.height;
   const above = Math.max(selection.top, bounds.top) - SELECTION_TOOLBAR_GAP - size.height;
   const below = Math.min(selection.bottom, bounds.bottom) + SELECTION_TOOLBAR_GAP;
+  const y = above >= minTop ? above : below <= maxTop ? below : minTop;
   return {
     x: Math.max(minLeft, Math.min(anchorLeft, maxLeft)),
-    // A selection that fills the viewport leaves room on neither side, so the toolbar pins to its top.
-    y: above >= minTop ? above : below <= maxTop ? below : minTop,
+    y: Math.max(minTop, Math.min(y, maxTop)),
   };
 }
 
@@ -73,7 +74,7 @@ export function observeSelectionActions({
    * interval. The action must then sit clear of the spot where a following click lands.
    */
   immediateMultiClick?: boolean;
-  onSelection: () => void;
+  onSelection: (release?: SelectionReleasePoint) => void;
   onDismiss: (reason: "interaction" | "cancel") => void;
 }) {
   const document = element.ownerDocument;
@@ -107,14 +108,14 @@ export function observeSelectionActions({
     cancel();
     onDismiss("interaction");
   };
-  const schedule = (delay: number) => {
+  const schedule = (delay: number, release?: SelectionReleasePoint) => {
     restorable = true;
     cancelPending();
     timer = view.setTimeout(() => {
       timer = null;
       frame = view.requestAnimationFrame(() => {
         frame = null;
-        onSelection();
+        onSelection(release);
       });
     }, delay);
   };
@@ -149,7 +150,10 @@ export function observeSelectionActions({
     pointerDown = false;
     if (!gestureActive) return;
     gestureActive = false;
-    schedule(event.detail >= 2 && !immediateMultiClick ? SELECTION_MULTI_CLICK_INTERVAL_MS : 0);
+    schedule(event.detail >= 2 && !immediateMultiClick ? SELECTION_MULTI_CLICK_INTERVAL_MS : 0, {
+      x: event.clientX,
+      y: event.clientY,
+    });
   };
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.currentTarget === document && event.composedPath().includes(element)) return;

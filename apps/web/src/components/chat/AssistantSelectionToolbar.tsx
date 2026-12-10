@@ -21,6 +21,7 @@ import {
 } from "~/lib/assistantTextSelection";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import {
+  type SelectionReleasePoint,
   isSelectionRectVisible,
   observeSelectionActions,
   resolveSelectionToolbarMaxWidth,
@@ -136,7 +137,7 @@ export function AssistantSelectionToolbar({
       setSaveEditorOpen(false);
       setSelection(null);
     };
-    const update = () => {
+    const update = (release?: SelectionReleasePoint) => {
       if (saveEditorOpenRef.current) return;
       const nativeSelection = view.getSelection();
       const captured = captureAssistantTextSelection(viewport, nativeSelection);
@@ -209,9 +210,8 @@ export function AssistantSelectionToolbar({
         },
         placement: {
           bounds: viewportRect,
-          selection: rect,
-          // The message's own edge, so every selection in it shows the actions in one column.
-          anchorLeft: captured.source.getBoundingClientRect().left,
+          selection: release ? { top: release.y, bottom: release.y } : rect,
+          anchorLeft: release?.x ?? captured.source.getBoundingClientRect().left,
         },
       });
     };
