@@ -31,6 +31,7 @@ it.effect("preserves installed status after probes and cleans failed agent activ
     let forwards = 0;
     let failForward = true;
     let rejectConfig = true;
+    let rejectAgentStartup = false;
     const releases: Array<string | undefined> = [];
     const spawner = ChildProcessSpawner.make((command) =>
       Effect.gen(function* () {
@@ -88,6 +89,10 @@ it.effect("preserves installed status after probes and cleans failed agent activ
           });
           if (mode === "") {
             output = `${"verbose-prefix ".repeat(400)}PANIC: emulator SDK is broken\n`;
+            exitCode = 1;
+          }
+          if (mode === "agent-start" && rejectAgentStartup) {
+            output = "agent-device daemon did not become ready";
             exitCode = 1;
           }
         }
@@ -201,6 +206,12 @@ it.effect("preserves installed status after probes and cleans failed agent activ
     for (const args of commandArgs) {
       for (const option of multiplexingOff) expect(args).not.toContain(option);
     }
+    rejectAgentStartup = true;
+    expect((yield* host.ensureAgentReady(() => Effect.void).pipe(Effect.result))._tag).toBe(
+      "Failure",
+    );
+    const refreshed = yield* host.ensureReady(() => Effect.void).pipe(Effect.result);
+    expect(refreshed._tag).toBe("Success");
     yield* host.stop;
     expect(forwards).toBe(0);
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
