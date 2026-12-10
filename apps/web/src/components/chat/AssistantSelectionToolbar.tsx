@@ -17,6 +17,7 @@ import {
   observeSelectionActions,
   resolveSelectionToolbarMaxWidth,
   resolveSelectionToolbarPosition,
+  type SelectionPoint,
 } from "~/lib/selectionActions";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { Button } from "../ui/button";
@@ -45,7 +46,7 @@ export function AssistantSelectionToolbar({
     citation: AssistantCitation;
     placement: Pick<
       Parameters<typeof resolveSelectionToolbarPosition>[0],
-      "bounds" | "selection" | "anchorLeft"
+      "bounds" | "selection" | "anchorLeft" | "release"
     >;
     sourceAnchor: AssistantCitationSourceAnchor;
   } | null>(null);
@@ -78,7 +79,7 @@ export function AssistantSelectionToolbar({
   useEffect(() => {
     if (!viewport) return;
     const clear = () => setSelection(null);
-    const update = () => {
+    const update = (release: SelectionPoint | null) => {
       const nativeSelection = view.getSelection();
       const captured = captureAssistantTextSelection(viewport, nativeSelection);
       const messageId = captured?.source.dataset.assistantCitationSource;
@@ -151,6 +152,7 @@ export function AssistantSelectionToolbar({
           selection: rect,
           // The message's own edge, so every selection in it shows the actions in one column.
           anchorLeft: captured.source.getBoundingClientRect().left,
+          release,
         },
       });
     };
@@ -202,7 +204,19 @@ export function AssistantSelectionToolbar({
     setSelection(null);
   };
   const cite = () => {
-    if (tooLong || !onCite?.(selection.citation, selection.sourceAnchor)) return false;
+    const toolbar = toolbarRef.current?.getBoundingClientRect();
+    const source = selection.sourceAnchor.source.getBoundingClientRect();
+    const sourceAnchor = toolbar
+      ? {
+          ...selection.sourceAnchor,
+          action: {
+            x: toolbar.left - source.left,
+            y: toolbar.top - source.top,
+            width: toolbar.width,
+          },
+        }
+      : selection.sourceAnchor;
+    if (tooLong || !onCite?.(selection.citation, sourceAnchor)) return false;
     view.getSelection()?.removeAllRanges();
     dismiss();
     return true;

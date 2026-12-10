@@ -18,6 +18,8 @@ export type AssistantCitationSourceAnchor = {
   source: HTMLElement;
   range: Range;
   viewport: HTMLElement;
+  /** The selection toolbar's rect relative to `source`, where Cite was clicked. */
+  action?: { x: number; y: number; width: number };
 };
 
 export function findAssistantCitationSourceAnchor(

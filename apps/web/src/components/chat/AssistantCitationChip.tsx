@@ -272,6 +272,12 @@ export function AssistantCitationChip({
     ? {
         contextElement: activeSourceAnchor.source,
         getBoundingClientRect: () => {
+          const { action } = activeSourceAnchor;
+          // Opens over the selection toolbar, so the editor lands where Cite was clicked.
+          if (action) {
+            const source = activeSourceAnchor.source.getBoundingClientRect();
+            return new DOMRect(source.left + action.x, source.top + action.y, action.width, 0);
+          }
           const rects = activeSourceAnchor.range.getClientRects();
           const rect =
             rects.item(rects.length - 1) ?? activeSourceAnchor.range.getBoundingClientRect();
@@ -330,7 +336,7 @@ export function AssistantCitationChip({
               keepMounted
               {...composerFloatingLayerProps}
               side={activeSourceAnchor ? "bottom" : "top"}
-              align="end"
+              align={activeSourceAnchor?.action ? "start" : "end"}
               anchor={popupAnchor}
               initialFocus={() => {
                 const input = commentInputRef.current;
