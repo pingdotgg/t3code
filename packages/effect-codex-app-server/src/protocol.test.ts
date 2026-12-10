@@ -509,6 +509,23 @@ it.layer(NodeServices.layer)("effect-codex-app-server protocol", (it) => {
     }),
   );
 
+  it.effect.each([
+    "warning: codex shim update available",
+    encodeUnknownJsonString({ unexpected: true }),
+  ])("keeps a pending request alive after a stray stdout line: %s", (strayLine) =>
+    Effect.gen(function* () {
+      const { stdio, input, output } = yield* makeInMemoryStdio();
+      const transport = yield* CodexProtocol.makeCodexAppServerPatchedProtocol({ stdio });
+
+      const response = yield* transport.request("thread/start", {}).pipe(Effect.forkScoped);
+      yield* Queue.take(output);
+      yield* Queue.offer(input, encoder.encode(`${strayLine}\n`));
+      yield* Queue.offer(input, encodeJsonl({ id: 1, result: { ok: true } }));
+
+      assert.deepEqual(yield* Fiber.join(response), { ok: true });
+    }),
+  );
+
   it.effect("fails pending requests when input ends while the process is still running", () =>
     Effect.gen(function* () {
       const { stdio, input, output } = yield* makeInMemoryStdio();
