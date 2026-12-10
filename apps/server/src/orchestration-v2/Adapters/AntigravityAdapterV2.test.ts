@@ -2956,6 +2956,61 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  // agy rejects a prompt that arrives while it waits on a permission answer.
+  it.effect("holds a steer until an auto-approved permission answer reaches the transport", () =>
+    Effect.gen(function* () {
+      const opened = yield* openSessionWithRunningCommand(
+        {},
+        undefined,
+        { agentVersion: "1.5.28", holdsFirstPrompt: true },
+        { onSteerPrompt: () => Effect.succeed({ stopReason: "end_turn" as const }) },
+      );
+      const { session, providerThread, command, startTurn, until, requestPermission } = opened;
+      yield* startTurn(1, false);
+      const started = yield* until(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.nativeItemRef?.nativeId === command.toolCallId,
+      );
+      const providerTurnId = started.flatMap((event) =>
+        event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+      )[0]!;
+      // Called directly, the answer never reaches a transport, so it is never acknowledged.
+      const permission = yield* requestPermission(
+        {
+          sessionId: "mock-session-1",
+          toolCall: { toolCallId: "call_subagent_read", kind: "read", status: "pending" },
+          options: [
+            { optionId: "allow", name: "Allow", kind: "allow_once" },
+            { optionId: "deny", name: "Deny", kind: "reject_once" },
+          ],
+        },
+        { requestId: "permission-steer-race", method: "session/request_permission" },
+      );
+      assert.deepEqual(permission, { outcome: { outcome: "selected", optionId: "allow" } });
+      const steer = yield* session
+        .steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread,
+          providerTurnId,
+          message: {
+            messageId: MessageId.make("message-antigravity-held-steer"),
+            text: "Also mention the file sizes",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        })
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* TestClock.adjust("1 second");
+      assert.lengthOf(opened.prompts, 1, "the steer must wait for the permission answer");
+      yield* TestClock.adjust("1 second");
+      yield* Fiber.join(steer);
+      assert.lengthOf(opened.prompts, 2);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   // A wake run has no prompt of its own, yet agy can keep working in it for minutes.
   it.effect("steers a continuation run that keeps working after its wake", () =>
     Effect.gen(function* () {
