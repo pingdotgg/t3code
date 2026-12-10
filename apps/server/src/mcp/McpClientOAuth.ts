@@ -375,7 +375,11 @@ const make = Effect.gen(function* () {
       // OpenID Connect Discovery appends to an issuer's path instead.
       (issuerPath === ""
         ? undefined
-        : yield* metadata(`${issuer.origin}${issuerPath}/.well-known/openid-configuration`));
+        : ((yield* metadata(`${issuer.origin}${issuerPath}/.well-known/openid-configuration`)) ??
+          // Some gateways serve RFC 8414 metadata only at the same appended location.
+          (yield* metadata(
+            `${issuer.origin}${issuerPath}/.well-known/oauth-authorization-server`,
+          ))));
     const value = discoveryFrom(issuer.toString(), protectedResource, authServer);
     discovered.set(url, { at: now, value });
     return value;
