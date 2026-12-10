@@ -4965,6 +4965,18 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           );
           assert.equal(parentPermission.first.type, "request");
           if (parentPermission.first.type !== "request") return;
+          yield* turn.offerAndWait(
+            claudeSdkFrame({
+              type: "system",
+              subtype: "task_started",
+              task_id: "child-worker",
+              tool_use_id: "toolu-child-worker",
+              description: "Clean the build",
+              task_type: "local_agent",
+              uuid: "00000000-0000-4000-8000-000000019900",
+              session_id: WAKE_NATIVE_SESSION,
+            }),
+          );
           const permission = yield* requestWrite(
             turn,
             "Bash",
@@ -5010,6 +5022,378 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             ),
           ),
         ),
+    );
+  });
+
+  describe("subagent tool approval", () => {
+    const CHILD_TASK_ID = "task-approval-child";
+    const adapterLayer = Layer.mergeAll(
+      IdAllocator.layer,
+      McpProviderSessions.layer,
+      NodeServices.layer,
+      NodeCrypto.layer,
+    );
+    type Harness = Effect.Success<typeof makeWakeHarness>;
+    const askPolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      cwd: "/workspace",
+    });
+    const startTurn = Effect.fnUntraced(function* (
+      harness: Harness,
+      ordinal: number,
+      runtimePolicy = askPolicy,
+    ) {
+      const input = makeClaudeTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now: yield* DateTime.now,
+        attemptId: RunAttemptId.make(`attempt-child-approval-${ordinal}`),
+        text: "Start a background agent.",
+        attachments: [],
+        runtimePolicy,
+        providerTurnOrdinal: ordinal,
+      });
+      yield* harness.runtime.startTurn(input);
+      return input;
+    });
+    const taskFrame = (
+      subtype: "task_started" | "task_notification" | "task_progress",
+      uuid: number,
+      fields: Record<string, unknown> = {},
+    ) =>
+      claudeSdkFrame({
+        type: "system",
+        subtype,
+        task_id: CHILD_TASK_ID,
+        tool_use_id: "toolu-approval-agent",
+        description: "Write the file",
+        task_type: "local_agent",
+        uuid: `00000000-0000-4000-8000-0000000199${uuid}`,
+        session_id: WAKE_NATIVE_SESSION,
+        ...fields,
+      });
+    const childStarted = taskFrame("task_started", 10, { is_backgrounded: true });
+    const endLaunchTurn = Effect.fnUntraced(function* (harness: Harness) {
+      yield* harness.offerAndWait(turnOneResult);
+      yield* harness.awaitTerminal(1);
+    });
+    // Resolves to the pending request, or to the answer when the adapter gave one without asking.
+    const ask = Effect.fnUntraced(function* (
+      harness: Harness,
+      canUseTool: NonNullable<ReturnType<Harness["getOpenedOptions"]>>["canUseTool"],
+      options: { agentID?: string; toolUseID?: string; question?: true },
+    ) {
+      const answer = yield* Effect.promise(() =>
+        canUseTool!(
+          options.question ? "AskUserQuestion" : "Write",
+          options.question
+            ? { questions: [{ question: "Which file?", header: "File", options: [] }] }
+            : { file_path: "/workspace/out.txt", content: "text" },
+          {
+            signal: new AbortController().signal,
+            toolUseID: options.toolUseID ?? "toolu-child-write",
+            requestId: "request-child-write",
+            ...(options.agentID === undefined ? {} : { agentID: options.agentID }),
+          },
+        ),
+      ).pipe(Effect.forkScoped);
+      const pending = yield* Effect.raceFirst(
+        Queue.take(harness.runtimeRequestReceipts),
+        Fiber.join(answer).pipe(Effect.as(undefined)),
+      );
+      return { answer, pending };
+    });
+    const artifactsOf = (harness: Harness, requestId: string) => ({
+      node: harness.events.flatMap((event) =>
+        event.type === "node.updated" && event.node.runtimeRequestId === requestId
+          ? [event.node]
+          : [],
+      )[0],
+      item: harness.events.flatMap((event) =>
+        event.type === "turn_item.updated" &&
+        event.turnItem.type === "approval_request" &&
+        event.turnItem.requestId === requestId
+          ? [event.turnItem]
+          : [],
+      )[0],
+    });
+    const denied = Effect.fnUntraced(function* (
+      harness: Harness,
+      canUseTool: Parameters<typeof ask>[1],
+      options: Parameters<typeof ask>[2],
+    ) {
+      const { answer, pending } = yield* ask(harness, canUseTool, options);
+      assert.isUndefined(pending, "a request nobody owns reached the user");
+      assert.equal((yield* Fiber.join(answer))?.behavior, "deny");
+    });
+
+    it.effect.each([
+      { when: "while its turn runs", launchTurnEnds: false, laterTurn: false },
+      { when: "after its turn ends", launchTurnEnds: true, laterTurn: false },
+      { when: "during a later turn", launchTurnEnds: true, laterTurn: true },
+    ])("asks under the subagent that sent the request $when", ({ launchTurnEnds, laterTurn }) =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarness;
+        const launch = yield* startTurn(harness, 1);
+        yield* harness.offerAndWait(childStarted);
+        if (launchTurnEnds) yield* endLaunchTurn(harness);
+        if (laterTurn) yield* startTurn(harness, 2);
+
+        const { answer, pending } = yield* ask(harness, harness.getOpenedOptions()!.canUseTool, {
+          agentID: CHILD_TASK_ID,
+        });
+        assert.isDefined(pending, "the subagent's write was answered without asking");
+        if (pending === undefined) return;
+        // While the turn runs, the frame that starts the subagent can still be held for the echo.
+        const subagent = harness.events.findLast((event) => event.type === "subagent.updated");
+        assert.equal(subagent?.subagent.status, "running");
+        const request = pending.runtimeRequest;
+        const { node, item } = artifactsOf(harness, request.id);
+        assert.equal(request.status, "pending");
+        assert.equal(node?.threadId, harness.threadId);
+        assert.equal(node?.parentNodeId, subagent?.subagent.id);
+        // A settled turn's run stays closed, and a later turn never adopts the request.
+        assert.equal(node?.runId, launchTurnEnds ? null : launch.runId);
+        assert.equal(item?.runId, node?.runId);
+        assert.equal(request.providerTurnId === null, launchTurnEnds);
+        assert.equal(pending.threadId, launchTurnEnds ? harness.threadId : undefined);
+        assert.isFalse(
+          harness.events.some(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type !== "approval_request" &&
+              event.turnItem.nativeItemRef?.nativeId === "toolu-child-write",
+          ),
+          "the subagent's tool call became a tool call of the parent",
+        );
+
+        yield* harness.runtime.respondToRuntimeRequest({
+          requestId: request.id,
+          decision: "accept",
+        });
+        assert.equal((yield* Fiber.join(answer))?.behavior, "allow");
+        assert.equal(harness.terminalEvents().length, launchTurnEnds ? 1 : 0);
+        assert.lengthOf(harness.continuationRequests, 0);
+      }).pipe(Effect.scoped, Effect.provide(adapterLayer)),
+    );
+
+    it.effect("denies a request it cannot tie to one running subagent of the live query", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarnessWithOptions({
+          close: Queue.shutdown,
+          freshQueueOnReopen: true,
+        });
+        yield* startTurn(harness, 1);
+        const firstQuery = harness.getOpenedOptions()!.canUseTool;
+        // Not on the turn that happens to be running.
+        yield* denied(harness, firstQuery, { agentID: "task-nobody-started" });
+
+        yield* harness.offerAndWait(childStarted);
+        // The subagent can ask before the frame that shows its tool call arrives.
+        const early = yield* ask(harness, firstQuery, {
+          agentID: CHILD_TASK_ID,
+          toolUseID: "toolu-child-early",
+        });
+        assert.isDefined(early.pending);
+        yield* denied(harness, firstQuery, { toolUseID: "toolu-child-early" });
+        yield* harness.runtime.respondToRuntimeRequest({
+          requestId: early.pending!.runtimeRequest.id,
+          decision: "cancel",
+        });
+        // Only a person's Cancel stops Claude; a request that closes by itself does not.
+        assert.include(yield* Fiber.join(early.answer), { behavior: "deny", interrupt: true });
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            type: "assistant",
+            message: {
+              model: "claude-sonnet-4-6",
+              id: "msg_child_write",
+              type: "message",
+              role: "assistant",
+              content: [{ type: "tool_use", id: "toolu-child-write", name: "Write", input: {} }],
+              stop_reason: null,
+              stop_sequence: null,
+              usage: { input_tokens: 1, output_tokens: 1 },
+            },
+            parent_tool_use_id: "toolu-approval-agent",
+            uuid: "00000000-0000-4000-8000-000000019913",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+        const first = yield* ask(harness, firstQuery, { agentID: CHILD_TASK_ID });
+        assert.isDefined(first.pending);
+        // The subagent made this tool call, so a callback that names nobody is not the root's.
+        yield* denied(harness, firstQuery, {});
+        yield* denied(harness, firstQuery, { agentID: CHILD_TASK_ID });
+        yield* harness.runtime.respondToRuntimeRequest({
+          requestId: first.pending!.runtimeRequest.id,
+          decision: "decline",
+        });
+        assert.equal((yield* Fiber.join(first.answer))?.behavior, "deny");
+
+        yield* endLaunchTurn(harness);
+        yield* harness.offerAndWait(
+          taskFrame("task_notification", 11, { status: "completed", summary: "Done" }),
+        );
+        yield* denied(harness, firstQuery, { agentID: CHILD_TASK_ID });
+
+        // Full access opens a new query; the replaced one must not ask through it.
+        yield* startTurn(
+          harness,
+          2,
+          ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            cwd: "/workspace",
+          }),
+        );
+        assert.notStrictEqual(harness.getOpenedOptions()!.canUseTool, firstQuery);
+        yield* denied(harness, firstQuery, { toolUseID: "toolu-root-write" });
+        assert.lengthOf(
+          harness.events.filter((event) => event.type === "runtime_request.updated"),
+          2,
+        );
+      }).pipe(Effect.scoped, Effect.provide(adapterLayer)),
+    );
+
+    it.effect("keeps the launching turn's approval policy after that turn ends", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarness;
+        yield* startTurn(
+          harness,
+          1,
+          ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            runtimeMode: "full-access",
+            interactionMode: "plan",
+            approvalPolicy: "never",
+            cwd: "/workspace",
+          }),
+        );
+        yield* harness.offerAndWait(childStarted);
+        yield* endLaunchTurn(harness);
+        const { answer, pending } = yield* ask(harness, harness.getOpenedOptions()!.canUseTool, {
+          agentID: CHILD_TASK_ID,
+        });
+        assert.isUndefined(pending, "Never raised an approval request");
+        assert.equal((yield* Fiber.join(answer))?.behavior, "deny");
+      }).pipe(Effect.scoped, Effect.provide(adapterLayer)),
+    );
+
+    it.effect.each(["the subagent ends", "its query exits"] as const)(
+      "closes a pending approval when %s",
+      (ending) =>
+        Effect.gen(function* () {
+          const harness = yield* makeWakeHarness;
+          yield* startTurn(harness, 1);
+          yield* harness.offerAndWait(childStarted);
+          // A question asked during the turn stays open past it, so it belongs to no turn.
+          const question = yield* ask(harness, harness.getOpenedOptions()!.canUseTool, {
+            agentID: CHILD_TASK_ID,
+            toolUseID: "toolu-child-question",
+            question: true,
+          });
+          assert.deepEqual(
+            [question.pending?.runtimeRequest.providerTurnId, question.pending?.threadId],
+            [null, harness.threadId],
+          );
+          yield* endLaunchTurn(harness);
+          const { answer, pending } = yield* ask(harness, harness.getOpenedOptions()!.canUseTool, {
+            agentID: CHILD_TASK_ID,
+          });
+          assert.isDefined(pending);
+          if (pending === undefined) return;
+
+          if (ending === "the subagent ends") {
+            yield* harness.offerAndWait(
+              taskFrame("task_notification", 12, { status: "stopped", summary: "Stopped" }),
+            );
+          } else {
+            yield* Queue.shutdown(harness.sdkMessages);
+          }
+          // Nobody cancelled: other agents keep running, so Claude is not told to stop.
+          const denial = yield* Fiber.join(answer);
+          assert.equal(denial?.behavior, "deny");
+          assert.notProperty(denial, "interrupt");
+          assert.equal((yield* Fiber.join(question.answer))?.behavior, "deny");
+          const closed = yield* Queue.takeN(harness.runtimeRequestReceipts, 2);
+          assert.sameMembers(
+            closed.map((event) => event.runtimeRequest.id),
+            [pending.runtimeRequest.id, question.pending!.runtimeRequest.id],
+          );
+          // Without the thread the session cannot store a request that has no provider turn.
+          for (const event of closed) {
+            assert.deepEqual(
+              [event.runtimeRequest.status, event.threadId],
+              ["cancelled", harness.threadId],
+            );
+          }
+          const late = yield* Effect.exit(
+            harness.runtime.respondToRuntimeRequest({
+              requestId: pending.runtimeRequest.id,
+              decision: "accept",
+            }),
+          );
+          assert.isTrue(Exit.isFailure(late), "a closed request still took an answer");
+        }).pipe(Effect.scoped, Effect.provide(adapterLayer)),
+    );
+
+    it.effect("ties each workflow request to the member that progress reports running", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarness;
+        yield* startTurn(harness, 1);
+        const canUseTool = harness.getOpenedOptions()!.canUseTool;
+        const workflowTask = {
+          task_id: "task-approval-workflow",
+          tool_use_id: "toolu-approval-workflow",
+          task_type: "local_workflow",
+        };
+        const progress = (uuid: number, members: ReadonlyArray<Record<string, unknown>>) =>
+          taskFrame("task_progress", uuid, {
+            ...workflowTask,
+            workflow_progress: [
+              { type: "workflow_phase", index: 1, title: "Look" },
+              ...members.map((member, index) => ({
+                type: "workflow_agent",
+                index: index + 1,
+                state: "start",
+                phaseIndex: 1,
+                ...member,
+              })),
+            ],
+          });
+        const memberA = { label: "A", agentId: "member-a", startedAt: 1 };
+        const memberB = { label: "B", agentId: "member-b", startedAt: 2 };
+        yield* harness.offerAndWait(
+          taskFrame("task_started", 20, { ...workflowTask, workflow_name: "review" }),
+        );
+        // Claude names a member only once it runs; C is still waiting for a slot.
+        yield* harness.offerAndWait(progress(21, [memberA, memberB, { label: "C" }]));
+        yield* endLaunchTurn(harness);
+
+        // Members reuse tool use ids, so both ask with the same one.
+        const a = yield* ask(harness, canUseTool, { agentID: "member-a" });
+        const b = yield* ask(harness, canUseTool, { agentID: "member-b" });
+        assert.isDefined(a.pending);
+        assert.isDefined(b.pending);
+        if (a.pending === undefined || b.pending === undefined) return;
+        const requestA = a.pending.runtimeRequest.id;
+        const requestB = b.pending.runtimeRequest.id;
+        assert.notEqual(requestA, requestB);
+        assert.equal(artifactsOf(harness, requestA).item?.appName, "A");
+        assert.equal(artifactsOf(harness, requestB).item?.appName, "B");
+        // Nobody takes C's open slot, and the coordinator itself runs no tools.
+        yield* denied(harness, canUseTool, { agentID: "member-c" });
+        yield* denied(harness, canUseTool, { agentID: workflowTask.task_id });
+
+        // With no turn running, A finishes: only A's request closes.
+        yield* harness.offerAndWait(progress(22, [{ ...memberA, state: "done" }, memberB]));
+        assert.equal((yield* Fiber.join(a.answer))?.behavior, "deny");
+        const closed = (yield* Queue.take(harness.runtimeRequestReceipts)).runtimeRequest;
+        assert.deepEqual([closed.id, closed.status], [requestA, "cancelled"]);
+        yield* harness.runtime.respondToRuntimeRequest({ requestId: requestB, decision: "accept" });
+        assert.equal((yield* Fiber.join(b.answer))?.behavior, "allow");
+      }).pipe(Effect.scoped, Effect.provide(adapterLayer)),
     );
   });
 
