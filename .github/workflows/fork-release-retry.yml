@@ -22,7 +22,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       RUN_ID: ${{ github.event.workflow_run.id }}
       ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
-      MAX_ATTEMPTS: 5
+      MAX_ATTEMPTS: 12
     steps:
       - name: Re-run jobs that never got a runner
         id: retry

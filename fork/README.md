@@ -23,7 +23,7 @@ If any branch cannot be rebased or made green, the run fails, leaves `main` as i
 
 The mobile app's in-app name is swapped by [`mobile-rebrand-babel.cjs`](mobile-rebrand-babel.cjs) after GT hashes each message, so translations keep working; the few messages GT hashes at runtime (`<T>` children, `msg("…")`) that name the product fall back to English.
 
-GitHub often cancels the macOS job after 15 minutes without assigning a runner. [`fork-release-retry.yml`](../.github/workflows/fork-release-retry.yml) re-runs just the failed jobs when that is the only problem (up to 5 attempts) and otherwise sends the Pushover notification.
+GitHub often cancels the macOS job after 15 minutes without assigning a runner. [`fork-release-retry.yml`](../.github/workflows/fork-release-retry.yml) re-runs just the failed jobs when that is the only problem (up to 12 attempts, about 3 hours) and otherwise sends the Pushover notification.
 
 ## One-time setup
 
