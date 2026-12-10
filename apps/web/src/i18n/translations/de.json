@@ -8610,6 +8610,18 @@
   ],
   "07c842b71b071d03": [["tooltipLead"], ": ", ["title"]],
   "81a0a9e28d128393": "Terminal-Prozess läuft",
+  "231c9f85d96ddef0": ["Issue ", ["key"], ": ", ["title"], ", ", ["state"]],
+  "35e3215e8ad8e268": ["Issue ", ["key"], ": ", ["title"]],
+  "aa39617918698ec0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " verknüpftes Issue"],
+        "other": [["count"], " verknüpfte Issues"]
+      }
+    ]
+  ],
   "156e2b42b0b5133e": [
     [
       "count",
@@ -8836,6 +8848,7 @@
   "6fe02f72ebeedc56": "Konfigurieren",
   "1a1f6c37865a03ce": "Build",
   "b4126ac8b7bff51c": "Debuggen",
+  "a58c31c2faf929f3": "Skript nicht gefunden.",
   "d24bd290598ff8dc": "Diese Verbindung kann keine Projektaktionen ändern.",
   "63e94a56d1d6fda2": "Diese Verbindung kann keine Tastenkürzel ändern.",
   "23aec268bfdb8bfa": "Name ist erforderlich.",
@@ -10354,7 +10367,6 @@
   "1b701d046029f013": "Datei kann nicht im Browser geöffnet werden",
   "e302f2ff8b95e12b": "Relativer Pfad konnte nicht kopiert werden",
   "62464c2e857ca14f": "Vollständiger Pfad konnte nicht kopiert werden",
-  "b0f0eb1ac68d5dc8": "Zwischenablage-API nicht verfügbar.",
   "c0da2587fc795ced": "Medienvorschau",
   "ca22903258f8a238": "Im integrierten Browser öffnen",
   "46377bad527326ed": "Herunterladen",
@@ -10918,7 +10930,6 @@
     },
     " weitere anzeigen"
   ],
-  "35e3215e8ad8e268": ["Issue ", ["key"], ": ", ["title"]],
   "0d98ad687ea383e8": [
     [
       "count",
@@ -11145,6 +11156,13 @@
   ],
   "159ddd0d146a0f22": "Beobachtet: Der Agent wird geweckt, wenn Checks fertig sind, jemand kommentiert oder der Branch Konflikte hat. Klicke zum Beenden.",
   "1cbc8b5db51b4c77": "Mergen",
+  "e81a9e7c9a56bbe2": "Schläft · Wacht auf, wenn du eine Nachricht sendest",
+  "794ddf72dc410cfd": "Wird schlafen gelegt…",
+  "87e5512b3887b811": "Gelöscht · Dieser Chat ist schreibgeschützt",
+  "27ed05ddadedf638": [["sandbox"], " aufwecken"],
+  "5c3e33c17a1c7cf2": "Aufwecken",
+  "91f71a156afddd9d": "Schlafen legen",
+  "9f90d63bcad3e2a7": "Verwalten",
   "9f6da3c4955bdd3a": "Nicht begonnen",
   "8e87a705b94895b2": "Läuft",
   "923f23c203c37117": "Aufgaben",
@@ -11958,6 +11976,8 @@
   "5608ecc50b01947d": "Abgelegte Rechner können nicht in eine Antwort",
   "ef4cb923bcc27e45": "Abgelegte Dateien gehören zu einer anderen Umgebung",
   "accf62d0df299c53": "Stelle diesen Prompt in der Umgebung wieder her, die seine Dateien erhalten hat.",
+  "3a642798c6a63f6d": "Abgelegte Thread-Erwähnungen gehören zu einer anderen Umgebung",
+  "766a05f89d701f65": "Stelle diesen Prompt in einer Umgebung wieder her, die diese Threads lesen kann.",
   "0fd73b26bb7d56d5": "Stelle diesen Prompt wieder her, sobald seine Bilder gespeichert sind.",
   "ba7c2c6a906261d5": "Wiederhergestellter Prompt erscheint möglicherweise wieder in der Ablage",
   "8cab6f88570418eb": "Der Browserspeicher hat die Aktualisierung abgelehnt, daher könnte dieser Eintrag nach dem Neuladen noch da sein.",
@@ -12067,7 +12087,6 @@
   "403ea72058c9e917": "Wiederholen",
   "0b4734029bbd1829": "Das Skript wurde gelöscht, aber sein Tastenkürzel konnte nicht entfernt werden, weil sich die Berechtigung geändert hat.",
   "547d15c444d601ac": "Das Skript wurde gespeichert, aber diese Verbindung kann keine Tastenkürzel mehr ändern.",
-  "a58c31c2faf929f3": "Skript nicht gefunden.",
   "ba23dd67ab86b83e": ["Aktion „", ["name"], "“ gelöscht"],
   "a2a2f8a1295648e2": "Unbekannt",
   "5fb57d41f6b19fc6": "Aktion konnte nicht gelöscht werden",
@@ -14011,6 +14030,7 @@
   "fd70fd2901ce4695": "An Chat anhängen",
   "f5c8b08a9b00899b": "Screenshot-Pfad kann nicht kopiert werden",
   "a46a40ee11ab130e": "Aufnahmepfad kann nicht kopiert werden",
+  "b0f0eb1ac68d5dc8": "Zwischenablage-API nicht verfügbar.",
   "409b7b3fddc75973": "Aufnahme kann nicht gestoppt werden",
   "cb25da6e6a0ee47f": "Aufnahme kann nicht gestartet werden",
   "51c6114e19228270": "Screenshot kann nicht erstellt werden",
@@ -15076,6 +15096,7 @@
   "4a0fe16bbac8d9cf": "Reaktion hinzufügen",
   "0a1e46afca4b6be6": "Wieder öffnen",
   "fa70d2a49fb3a393": "Auflösen",
+  "80b5e637e4e2b99b": "Kommentare müssen an einer Zeile innerhalb des Diffs verankert sein.",
   "704006c1c712ddb9": "Diesen Kommentar verwerfen",
   "7df673527a70fc21": [
     [
@@ -17290,6 +17311,7 @@
   "3c19380bfa6b6f38": "Verbindung testen",
   "0b94a344e96fcd76": "Lokal bereits verfügbar",
   "d0ff3301635f91ab": "Fehler anzeigen",
+  "2a2a42b92a143046": "Dieser Geräte-Host existiert nicht mehr.",
   "22ae7f418a124cfb": "Host speichern",
   "95ba87d3f22e9cdd": "Geräteliste ist möglicherweise unvollständig",
   "265a9156386708bf": "iOS-Liste ist möglicherweise unvollständig",
@@ -21230,6 +21252,7 @@
   ],
   "2e487089c231536b": "Dienst",
   "c732b08a5fa8c3d7": "Basis-URL",
+  "ab87d14b862648c5": "Dieser Textgenerator existiert nicht mehr.",
   "9d9bb2b3999c408b": [
     {
       "i": 1,
@@ -22326,17 +22349,6 @@
   "615d2fdc0a93bb24": "Aufgeweckt",
   "3289313a9cc92802": "Fertig",
   "915c92ecde05b381": "Ausstehend",
-  "231c9f85d96ddef0": ["Issue ", ["key"], ": ", ["title"], ", ", ["state"]],
-  "aa39617918698ec0": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " verknüpftes Issue"],
-        "other": [["count"], " verknüpfte Issues"]
-      }
-    ]
-  ],
   "5d951bbad16901a1": "Angeheftet",
   "c44f94c59e5d5430": [
     [
@@ -22365,7 +22377,6 @@
   "fcd14f3717170dae": "Loslösen",
   "8e800a9dfe7f9487": "Erledigen",
   "dd46b84dfd8849bd": "Erledigt aufheben",
-  "5c3e33c17a1c7cf2": "Aufwecken",
   "f8fec76a8dea38d4": "Nicht gesendeter Entwurf",
   "b0b811c800c8af57": "Thread loslösen",
   "4851fe12e61ec84b": "Aufgeweckt-Hinweis schließen",
@@ -23770,10 +23781,5 @@
   "8a7fde7c3ead39fc": "Review-Leitfaden bereit",
   "6d7f7e9d1c304fbf": "Review-Leitfaden fehlgeschlagen",
   "3c0251c48f1b09b1": "Leitfaden öffnen",
-  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden",
-  "80b5e637e4e2b99b": "Kommentare müssen an einer Zeile innerhalb des Diffs verankert sein.",
-  "3a642798c6a63f6d": "Abgelegte Thread-Erwähnungen gehören zu einer anderen Umgebung",
-  "766a05f89d701f65": "Stelle diesen Prompt in einer Umgebung wieder her, die diese Threads lesen kann.",
-  "2a2a42b92a143046": "Dieser Geräte-Host existiert nicht mehr.",
-  "ab87d14b862648c5": "Dieser Textgenerator existiert nicht mehr."
+  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden"
 }

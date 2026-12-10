@@ -4961,6 +4961,18 @@ export default function ChatView(props: ChatViewProps) {
                   availableEnvironments={logicalProjectEnvironments}
                   isSandboxEnvironment={isActiveSandboxEnvironment}
                   sandboxSleepState={activeSandboxSleepState}
+                  sandbox={
+                    isActiveSandboxEnvironment &&
+                    activeSandboxName !== null &&
+                    resolvedSandboxHostEnvironmentId !== null
+                      ? {
+                          hostEnvironmentId: resolvedSandboxHostEnvironmentId,
+                          sandboxName: activeSandboxName,
+                          onWake: canWakeActiveSandbox ? handleWakeActiveSandbox : undefined,
+                          busy: sandboxDispatch.busy,
+                        }
+                      : null
+                  }
                   autoEnvironmentLabel={autoEnvironmentLabel}
                   onAutoEnvironment={
                     draftId &&

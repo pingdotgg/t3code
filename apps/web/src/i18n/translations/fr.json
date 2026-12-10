@@ -8612,6 +8612,18 @@
   ],
   "07c842b71b071d03": [["tooltipLead"], " : ", ["title"]],
   "81a0a9e28d128393": "Processus du terminal en cours",
+  "231c9f85d96ddef0": ["Ticket ", ["key"], " : ", ["title"], ", ", ["state"]],
+  "35e3215e8ad8e268": ["Ticket ", ["key"], " : ", ["title"]],
+  "aa39617918698ec0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ticket lié"],
+        "other": [["count"], " tickets liés"]
+      }
+    ]
+  ],
   "156e2b42b0b5133e": [
     [
       "count",
@@ -8827,6 +8839,7 @@
   "6fe02f72ebeedc56": "Configurer",
   "1a1f6c37865a03ce": "Compiler",
   "b4126ac8b7bff51c": "Déboguer",
+  "a58c31c2faf929f3": "Script introuvable.",
   "d24bd290598ff8dc": "Cette connexion ne peut pas modifier les actions du projet.",
   "63e94a56d1d6fda2": "Cette connexion ne peut pas modifier les raccourcis clavier.",
   "23aec268bfdb8bfa": "Le nom est obligatoire.",
@@ -10328,7 +10341,6 @@
   "1b701d046029f013": "Impossible d’ouvrir le fichier dans le navigateur",
   "e302f2ff8b95e12b": "Échec de la copie du chemin relatif",
   "62464c2e857ca14f": "Échec de la copie du chemin complet",
-  "b0f0eb1ac68d5dc8": "API Presse-papiers indisponible.",
   "c0da2587fc795ced": "Aperçu du média",
   "ca22903258f8a238": "Ouvrir dans le navigateur intégré",
   "46377bad527326ed": "Télécharger",
@@ -10883,7 +10895,6 @@
     },
     " de plus"
   ],
-  "35e3215e8ad8e268": ["Ticket ", ["key"], " : ", ["title"]],
   "0d98ad687ea383e8": [
     [
       "count",
@@ -11086,6 +11097,13 @@
   ],
   "159ddd0d146a0f22": "Surveillance : l’agent se réveille quand les checks se terminent, que quelqu’un commente ou que la branche entre en conflit. Cliquez pour arrêter.",
   "1cbc8b5db51b4c77": "Fusionner",
+  "e81a9e7c9a56bbe2": "En veille · Se réveille quand vous envoyez un message",
+  "794ddf72dc410cfd": "Mise en veille…",
+  "87e5512b3887b811": "Supprimée · Cette conversation est en lecture seule",
+  "27ed05ddadedf638": ["Réveiller ", ["sandbox"]],
+  "5c3e33c17a1c7cf2": "Réveiller",
+  "91f71a156afddd9d": "Mettre en veille",
+  "9f90d63bcad3e2a7": "Gérer",
   "9f6da3c4955bdd3a": "Non commencé",
   "8e87a705b94895b2": "En cours",
   "923f23c203c37117": "Tâches",
@@ -11904,6 +11922,8 @@
   "5608ecc50b01947d": "Les machines mises de côté ne peuvent pas aller dans une réponse",
   "ef4cb923bcc27e45": "Les fichiers mis de côté appartiennent à un autre environnement",
   "accf62d0df299c53": "Restaurez ce prompt dans l’environnement qui a reçu ses fichiers.",
+  "3a642798c6a63f6d": "Les mentions de threads mises de côté appartiennent à un autre environnement",
+  "766a05f89d701f65": "Restaurez ce prompt dans un environnement qui peut lire ces threads.",
   "0fd73b26bb7d56d5": "Restaurez ce prompt une fois ses images enregistrées.",
   "ba7c2c6a906261d5": "Le prompt restauré peut réapparaître dans la réserve",
   "8cab6f88570418eb": "Le stockage du navigateur a refusé la mise à jour ; cette entrée pourrait donc encore être là après un rechargement.",
@@ -12009,7 +12029,6 @@
   "403ea72058c9e917": "Réessayer",
   "0b4734029bbd1829": "Le script a été supprimé, mais son raccourci clavier n’a pas pu être retiré car les autorisations ont changé.",
   "547d15c444d601ac": "Le script a été enregistré, mais cette connexion ne peut plus modifier les raccourcis clavier.",
-  "a58c31c2faf929f3": "Script introuvable.",
   "ba23dd67ab86b83e": ["Action « ", ["name"], " » supprimée"],
   "a2a2f8a1295648e2": "Inconnue",
   "5fb57d41f6b19fc6": "Impossible de supprimer l’action",
@@ -13941,6 +13960,7 @@
   "fd70fd2901ce4695": "Joindre au chat",
   "f5c8b08a9b00899b": "Impossible de copier le chemin de la capture d’écran",
   "a46a40ee11ab130e": "Impossible de copier le chemin de l’enregistrement",
+  "b0f0eb1ac68d5dc8": "API Presse-papiers indisponible.",
   "409b7b3fddc75973": "Impossible d’arrêter l’enregistrement",
   "cb25da6e6a0ee47f": "Impossible de démarrer l’enregistrement",
   "51c6114e19228270": "Impossible de prendre la capture d’écran",
@@ -15062,6 +15082,7 @@
   "4a0fe16bbac8d9cf": "Ajouter une réaction",
   "0a1e46afca4b6be6": "Rouvrir",
   "fa70d2a49fb3a393": "Résoudre",
+  "80b5e637e4e2b99b": "Les commentaires doivent être rattachés à une ligne du diff.",
   "704006c1c712ddb9": "Abandonner ce commentaire",
   "7df673527a70fc21": [
     [
@@ -17289,6 +17310,7 @@
   "3c19380bfa6b6f38": "Tester la connexion",
   "0b94a344e96fcd76": "Déjà disponible localement",
   "d0ff3301635f91ab": "Afficher l’erreur",
+  "2a2a42b92a143046": "Cet hôte d’appareils n’existe plus.",
   "22ae7f418a124cfb": "Enregistrer l’hôte",
   "95ba87d3f22e9cdd": "La liste des appareils est peut-être incomplète",
   "265a9156386708bf": "La liste iOS est peut-être incomplète",
@@ -21253,6 +21275,7 @@
   ],
   "2e487089c231536b": "Service",
   "c732b08a5fa8c3d7": "URL de base",
+  "ab87d14b862648c5": "Ce générateur de texte n’existe plus.",
   "9d9bb2b3999c408b": [
     {
       "i": 1,
@@ -22350,17 +22373,6 @@
   "615d2fdc0a93bb24": "Réveillé",
   "3289313a9cc92802": "Terminé",
   "915c92ecde05b381": "En attente",
-  "231c9f85d96ddef0": ["Ticket ", ["key"], " : ", ["title"], ", ", ["state"]],
-  "aa39617918698ec0": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " ticket lié"],
-        "other": [["count"], " tickets liés"]
-      }
-    ]
-  ],
   "5d951bbad16901a1": "Épinglés",
   "c44f94c59e5d5430": [
     [
@@ -22389,7 +22401,6 @@
   "fcd14f3717170dae": "Désépingler",
   "8e800a9dfe7f9487": "Clore",
   "dd46b84dfd8849bd": "Rouvrir",
-  "5c3e33c17a1c7cf2": "Réveiller",
   "f8fec76a8dea38d4": "Brouillon non envoyé",
   "b0b811c800c8af57": "Désépingler le fil",
   "4851fe12e61ec84b": "Ignorer la notification Réveillé",
@@ -23799,10 +23810,5 @@
   "8a7fde7c3ead39fc": "Guide de revue prêt",
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
-  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
-  "80b5e637e4e2b99b": "Les commentaires doivent être rattachés à une ligne du diff.",
-  "3a642798c6a63f6d": "Les mentions de threads mises de côté appartiennent à un autre environnement",
-  "766a05f89d701f65": "Restaurez ce prompt dans un environnement qui peut lire ces threads.",
-  "2a2a42b92a143046": "Cet hôte d’appareils n’existe plus.",
-  "ab87d14b862648c5": "Ce générateur de texte n’existe plus."
+  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue"
 }

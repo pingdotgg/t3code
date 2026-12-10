@@ -8417,6 +8417,18 @@
   ],
   "07c842b71b071d03": [["tooltipLead"], ": ", ["title"]],
   "81a0a9e28d128393": "Terminal process running",
+  "231c9f85d96ddef0": ["Issue ", ["key"], ": ", ["title"], ", ", ["state"]],
+  "35e3215e8ad8e268": ["Issue ", ["key"], ": ", ["title"]],
+  "aa39617918698ec0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " linked issue"],
+        "other": [["count"], " linked issues"]
+      }
+    ]
+  ],
   "156e2b42b0b5133e": [
     [
       "count",
@@ -8621,6 +8633,7 @@
   "6fe02f72ebeedc56": "Configure",
   "1a1f6c37865a03ce": "Build",
   "b4126ac8b7bff51c": "Debug",
+  "a58c31c2faf929f3": "Script not found.",
   "d24bd290598ff8dc": "This connection cannot change project actions.",
   "63e94a56d1d6fda2": "This connection cannot change keyboard shortcuts.",
   "23aec268bfdb8bfa": "Name is required.",
@@ -10094,7 +10107,6 @@
   "1b701d046029f013": "Unable to open file in browser",
   "e302f2ff8b95e12b": "Failed to copy relative path",
   "62464c2e857ca14f": "Failed to copy full path",
-  "b0f0eb1ac68d5dc8": "Clipboard API unavailable.",
   "c0da2587fc795ced": "Preview media",
   "ca22903258f8a238": "Open in integrated browser",
   "46377bad527326ed": "Download",
@@ -10640,7 +10652,6 @@
     },
     " more"
   ],
-  "35e3215e8ad8e268": ["Issue ", ["key"], ": ", ["title"]],
   "0d98ad687ea383e8": [
     [
       "count",
@@ -10843,6 +10854,13 @@
   ],
   "159ddd0d146a0f22": "Watching: the agent wakes when checks finish, someone comments, or the branch conflicts. Click to stop.",
   "1cbc8b5db51b4c77": "Merge",
+  "e81a9e7c9a56bbe2": "Asleep · Wakes when you send a message",
+  "794ddf72dc410cfd": "Going to sleep…",
+  "87e5512b3887b811": "Deleted · This chat is read-only",
+  "27ed05ddadedf638": ["Wake ", ["sandbox"]],
+  "5c3e33c17a1c7cf2": "Wake",
+  "91f71a156afddd9d": "Sleep",
+  "9f90d63bcad3e2a7": "Manage",
   "9f6da3c4955bdd3a": "Pending",
   "8e87a705b94895b2": "Running",
   "923f23c203c37117": "Tasks",
@@ -11648,6 +11666,8 @@
   "5608ecc50b01947d": "Stashed machines can't go in an answer",
   "ef4cb923bcc27e45": "Stashed files belong to another environment",
   "accf62d0df299c53": "Restore this prompt in the environment that received its files.",
+  "3a642798c6a63f6d": "Stashed thread mentions belong to another environment",
+  "766a05f89d701f65": "Restore this prompt in an environment that can read those threads.",
   "0fd73b26bb7d56d5": "Restore this prompt once its images are saved.",
   "ba7c2c6a906261d5": "Restored prompt may reappear in the stash",
   "8cab6f88570418eb": "Browser storage rejected the update, so this entry could still be there after a reload.",
@@ -11746,7 +11766,6 @@
   "403ea72058c9e917": "Retry",
   "0b4734029bbd1829": "The script was deleted, but its keyboard shortcut could not be removed because permission changed.",
   "547d15c444d601ac": "The script was saved, but this connection can no longer change keyboard shortcuts.",
-  "a58c31c2faf929f3": "Script not found.",
   "ba23dd67ab86b83e": ["Deleted action \"", ["name"], "\""],
   "a2a2f8a1295648e2": "Unknown",
   "5fb57d41f6b19fc6": "Could not delete action",
@@ -13646,6 +13665,7 @@
   "fd70fd2901ce4695": "Attach to chat",
   "f5c8b08a9b00899b": "Unable to copy screenshot path",
   "a46a40ee11ab130e": "Unable to copy recording path",
+  "b0f0eb1ac68d5dc8": "Clipboard API unavailable.",
   "409b7b3fddc75973": "Unable to stop recording",
   "cb25da6e6a0ee47f": "Unable to start recording",
   "51c6114e19228270": "Unable to capture screenshot",
@@ -14792,6 +14812,7 @@
   "4a0fe16bbac8d9cf": "Add a reaction",
   "0a1e46afca4b6be6": "Unresolve",
   "fa70d2a49fb3a393": "Resolve",
+  "80b5e637e4e2b99b": "Comments must be anchored to a line within the diff.",
   "704006c1c712ddb9": "Discard this comment",
   "7df673527a70fc21": [
     [
@@ -17002,6 +17023,7 @@
   "3c19380bfa6b6f38": "Test connection",
   "0b94a344e96fcd76": "Already available locally",
   "d0ff3301635f91ab": "Show error",
+  "2a2a42b92a143046": "This device host no longer exists.",
   "22ae7f418a124cfb": "Save host",
   "95ba87d3f22e9cdd": "Device list may be incomplete",
   "265a9156386708bf": "iOS list may be incomplete",
@@ -20914,6 +20936,7 @@
   ],
   "2e487089c231536b": "Service",
   "c732b08a5fa8c3d7": "Base URL",
+  "ab87d14b862648c5": "This text generator no longer exists.",
   "9d9bb2b3999c408b": [
     {
       "i": 1,
@@ -21967,17 +21990,6 @@
   "615d2fdc0a93bb24": "Woke",
   "3289313a9cc92802": "Done",
   "915c92ecde05b381": "Pending",
-  "231c9f85d96ddef0": ["Issue ", ["key"], ": ", ["title"], ", ", ["state"]],
-  "aa39617918698ec0": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " linked issue"],
-        "other": [["count"], " linked issues"]
-      }
-    ]
-  ],
   "5d951bbad16901a1": "Pinned",
   "c44f94c59e5d5430": [
     [
@@ -22006,7 +22018,6 @@
   "fcd14f3717170dae": "Unpin",
   "8e800a9dfe7f9487": "Settle",
   "dd46b84dfd8849bd": "Un-settle",
-  "5c3e33c17a1c7cf2": "Wake",
   "f8fec76a8dea38d4": "Unsent draft",
   "b0b811c800c8af57": "Unpin thread",
   "4851fe12e61ec84b": "Dismiss Woke notification",
@@ -23387,10 +23398,5 @@
   "8a7fde7c3ead39fc": "Review guide ready",
   "6d7f7e9d1c304fbf": "Review guide failed",
   "3c0251c48f1b09b1": "Open guide",
-  "f105ebba00bd4f07": "Could not start a review guide",
-  "80b5e637e4e2b99b": "Comments must be anchored to a line within the diff.",
-  "3a642798c6a63f6d": "Stashed thread mentions belong to another environment",
-  "766a05f89d701f65": "Restore this prompt in an environment that can read those threads.",
-  "2a2a42b92a143046": "This device host no longer exists.",
-  "ab87d14b862648c5": "This text generator no longer exists."
+  "f105ebba00bd4f07": "Could not start a review guide"
 }

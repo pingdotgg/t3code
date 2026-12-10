@@ -21,6 +21,7 @@ import { useState, type ComponentProps, type ReactNode } from "react";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
 import { OpenInPicker } from "./OpenInPicker";
 import { ThreadDetailsMachineLoad } from "./ThreadDetailsMachineLoad";
+import { ThreadDetailsSandbox } from "./ThreadDetailsSandbox";
 import { ThreadAutomationsPanel } from "./ThreadAutomationsPanel";
 import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
 import { ThreadRepositorySections } from "./ThreadRepositorySections";
@@ -84,6 +85,8 @@ interface ThreadDetailsPanelProps extends Pick<
   availableEnvironments: readonly EnvironmentOption[];
   isSandboxEnvironment?: boolean | undefined;
   sandboxSleepState?: SandboxSleepState | null | undefined;
+  /** The thread's own sandbox, when it runs in one. */
+  sandbox?: Omit<ComponentProps<typeof ThreadDetailsSandbox>, "sleepState"> | null | undefined;
   autoEnvironmentLabel?: string | undefined;
   onAutoEnvironment?: (() => void) | undefined;
   onEnvironmentChange?: (environmentId: EnvironmentId) => void;
@@ -225,6 +228,13 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
               showGitControls={props.offersWorkspaceModes}
             />
           ) : null,
+          sandbox:
+            visible.sandbox && props.sandbox ? (
+              <ThreadDetailsSandbox
+                {...props.sandbox}
+                sleepState={props.sandboxSleepState ?? null}
+              />
+            ) : null,
           openIn: show.openIn ? (
             <OpenInPicker
               keybindings={props.keybindings}
