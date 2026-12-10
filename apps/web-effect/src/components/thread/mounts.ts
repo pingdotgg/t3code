@@ -477,7 +477,7 @@ class ReadFromSelection extends Command.Service<ReadFromSelection>()(
           yield* Effect.promise(() =>
             from === null
               ? controller.start(id, markdown, settings)
-              : controller.start(id, markdown, settings, from),
+              : controller.start(id, markdown, settings, from, true),
           );
           const state = controller.getSnapshot();
           return CiteSelectionMessage.FinishedReadFromHere({
