@@ -72,7 +72,8 @@ export function GuestHtmlRender({
       ) {
         return;
       }
-      window.open(link.url, "_blank", "noopener,noreferrer");
+      // A guest has no threads to open, so thread links stay inert here.
+      if (/^https?:/i.test(link.url)) window.open(link.url, "_blank", "noopener,noreferrer");
       frame.contentWindow?.postMessage(htmlRenderResult(link.id), "*");
     };
     window.addEventListener("message", onMessage);
