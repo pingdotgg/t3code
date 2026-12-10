@@ -4,20 +4,36 @@ import {
   type ThreadTraceSummary,
 } from "@t3tools/client-runtime/state/thread-trace";
 import { formatTokens } from "@t3tools/shared/usageFormat";
-import { part, plural, T, useGT, Var } from "gt-react";
+import { part, plural, T, useGT } from "gt-react";
+import { AlertCircleIcon } from "lucide-react";
 
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { cn } from "~/lib/utils";
+
+export type TraceTelemetryTarget = "timeline" | "dag" | "files" | "tools";
 
 function sharePercent(partMs: number, totalMs: number): number {
   if (totalMs <= 0 || partMs <= 0) return 0;
   return Math.round((partMs / totalMs) * 100);
 }
 
-export function TraceHeaderTiles({ summary }: { readonly summary: ThreadTraceSummary }) {
+export function TraceHeaderTiles(props: {
+  readonly summary: ThreadTraceSummary;
+  readonly activeTab?: TraceTelemetryTarget;
+  readonly onNavigateTab?: (tab: TraceTelemetryTarget) => void;
+  readonly onInspectFailures?: () => void;
+}) {
+  const { summary, activeTab, onNavigateTab, onInspectFailures } = props;
   const gt = useGT();
-  const { timeBreakdown, counts, tokens, allAgentCount, activeAgentCount, failedAgentCount } =
-    summary;
+  const {
+    timeBreakdown,
+    counts,
+    tokens,
+    allAgentCount,
+    activeAgentCount,
+    failedAgentCount,
+    files,
+  } = summary;
   const totalWall = timeBreakdown.activeWallMs;
 
   const segments = [
@@ -42,8 +58,8 @@ export function TraceHeaderTiles({ summary }: { readonly summary: ThreadTraceSum
       label: gt({ context: "trace wall-time bucket" })`Delegated`,
       ms: timeBreakdown.delegatedMs,
       pct: sharePercent(timeBreakdown.delegatedMs, totalWall),
-      barClass: "bg-trace-mcp/85",
-      dotClass: "bg-trace-mcp",
+      barClass: "bg-trace-subagent/85",
+      dotClass: "bg-trace-subagent",
     },
     {
       key: "waiting",
@@ -63,31 +79,46 @@ export function TraceHeaderTiles({ summary }: { readonly summary: ThreadTraceSum
       ? Math.min(100, Math.round((tokens.peakContextTokens / tokens.maxContextTokens) * 100))
       : null;
 
+  const totalAdditions = files.reduce((sum, file) => sum + file.additions, 0);
+  const totalDeletions = files.reduce((sum, file) => sum + file.deletions, 0);
+  const editedFilesCount = files.filter((file) => file.writes > 0).length;
+
   return (
-    <div className="flex shrink-0 flex-col gap-2 border-b border-border/60 px-3 py-2.5">
-      {/* Wall-time breakdown bar */}
-      <div className="flex flex-col gap-1.5">
-        <div className="flex items-baseline justify-between gap-2 text-xs">
+    <div className="flex shrink-0 flex-col border-b border-border/60 bg-background">
+      {/* Primary wall-time rail */}
+      <div className="flex flex-col gap-1.5 px-3 py-2">
+        <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-baseline gap-1.5">
-            <span className="font-semibold text-foreground tabular-nums">
+            <span className="text-sm font-semibold tracking-tight text-foreground tabular-nums">
               {formatCompactDuration(totalWall)}
             </span>
             <span className="text-2xs text-muted-foreground">
-              <T>active wall time</T>
+              <T>active wall</T>
             </span>
             {timeBreakdown.idleGapMs > 0 ? (
-              <span className="truncate text-3xs text-muted-foreground/80 tabular-nums">
-                <T>
-                  +<Var>{formatCompactGap(timeBreakdown.idleGapMs)}</Var> idle
-                </T>
+              <span className="truncate rounded-sm bg-muted px-1 py-px font-mono text-3xs text-muted-foreground tabular-nums">
+                +{formatCompactGap(timeBreakdown.idleGapMs)} <T>idle</T>
               </span>
             ) : null}
           </div>
+
           <div className="flex shrink-0 items-center gap-1.5">
+            {counts.failures > 0 ? (
+              <button
+                type="button"
+                onClick={onInspectFailures}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-sm bg-destructive/12 px-1.5 py-0.5 text-3xs font-medium text-destructive tabular-nums transition-colors hover:bg-destructive/18 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+              >
+                <AlertCircleIcon aria-hidden className="size-3 shrink-0" />
+                <span>
+                  {gt`${plural({ count: counts.failures }, { one: part`${{ count: counts.failures }} failure`, other: part`${{ count: counts.failures }} failures` })}`}
+                </span>
+              </button>
+            ) : null}
             {timeBreakdown.parallelismRatio >= 1.2 ? (
               <SharedTooltipTrigger
                 render={
-                  <span className="rounded-sm bg-trace-mcp/12 px-1.5 py-0.5 font-mono text-3xs font-medium text-trace-mcp-foreground tabular-nums">
+                  <span className="rounded-sm bg-trace-subagent/12 px-1.5 py-0.5 font-mono text-3xs font-medium text-trace-subagent-foreground tabular-nums">
                     {timeBreakdown.parallelismRatio.toFixed(1)}×
                   </span>
                 }
@@ -96,15 +127,15 @@ export function TraceHeaderTiles({ summary }: { readonly summary: ThreadTraceSum
             ) : null}
             <span
               className={cn(
-                "inline-flex items-center gap-1 text-3xs font-medium",
-                summary.isActive ? "text-info" : "text-muted-foreground",
+                "inline-flex items-center gap-1.5 rounded-full px-1.5 py-0.5 text-3xs font-medium",
+                summary.isActive ? "bg-info/12 text-info-foreground" : "text-muted-foreground",
               )}
             >
               <span
                 aria-hidden
                 className={cn(
                   "size-1.5 rounded-full",
-                  summary.isActive ? "bg-info" : "bg-muted-foreground/40",
+                  summary.isActive ? "bg-info motion-safe:animate-pulse" : "bg-muted-foreground/45",
                 )}
               />
               {summary.isActive ? <T>Live</T> : <T>Settled</T>}
@@ -112,9 +143,10 @@ export function TraceHeaderTiles({ summary }: { readonly summary: ThreadTraceSum
           </div>
         </div>
 
+        {/* Segmented proportion track */}
         <div
           aria-label={gt`Wall time breakdown`}
-          className="flex h-2 w-full overflow-hidden rounded-full bg-muted/80"
+          className="flex h-1.5 w-full overflow-hidden rounded-full bg-muted/80"
           role="img"
         >
           {totalWall > 0 && visibleSegments.length > 0 ? (
@@ -124,9 +156,9 @@ export function TraceHeaderTiles({ summary }: { readonly summary: ThreadTraceSum
                 render={
                   <span
                     className={cn(
-                      "h-full",
+                      "h-full transition-[width] duration-200",
                       segment.barClass,
-                      index > 0 && "border-l border-background/80",
+                      index > 0 && "border-l border-background",
                     )}
                     style={{
                       width: `${Math.max(1.5, (segment.ms / totalWall) * 100)}%`,
@@ -141,8 +173,9 @@ export function TraceHeaderTiles({ summary }: { readonly summary: ThreadTraceSum
           )}
         </div>
 
+        {/* Compact inline bucket readout (shows active buckets to stay crisp on one line) */}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-3xs text-muted-foreground tabular-nums">
-          {segments.map((segment) => (
+          {(visibleSegments.length > 0 ? visibleSegments : segments).map((segment) => (
             <span
               key={segment.key}
               className={cn("inline-flex items-center gap-1", segment.ms === 0 && "opacity-45")}
@@ -163,74 +196,123 @@ export function TraceHeaderTiles({ summary }: { readonly summary: ThreadTraceSum
         </div>
       </div>
 
-      {/* Compact metric tiles */}
-      <div className="grid grid-cols-2 gap-1.5 @[380px]:grid-cols-4">
-        <div className="flex flex-col rounded-md border border-border/60 bg-muted/25 px-2 py-1.5">
+      {/* Hairline-divided precision telemetry strip (interactive cross-navigation) */}
+      <div className="grid grid-cols-2 divide-x divide-y divide-border/50 border-t border-border/50 bg-muted/15 @[460px]:grid-cols-4 @[460px]:divide-y-0">
+        <button
+          type="button"
+          onClick={() => onNavigateTab?.("tools")}
+          className={cn(
+            "flex cursor-pointer flex-col gap-0.5 px-2.5 py-1.5 text-left transition-colors hover:bg-accent/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+            activeTab === "tools" && "bg-accent/35",
+          )}
+        >
           <span className="text-3xs text-muted-foreground">
             <T>Tool calls</T>
           </span>
-          <span className="text-sm font-semibold text-foreground tabular-nums">
-            {counts.totalTools}
+          <span className="flex items-baseline gap-1.5">
+            <span className="text-xs font-semibold text-foreground tabular-nums">
+              {counts.totalTools}
+            </span>
+            <span className="truncate text-3xs text-muted-foreground tabular-nums">
+              {gt`${{ reads: counts.reads }}R · ${{ edits: counts.edits }}E · ${{ commands: counts.commands }}C`}
+            </span>
           </span>
-          <span className="truncate text-3xs text-muted-foreground tabular-nums">
-            {gt`${{ reads: counts.reads }}R · ${{ edits: counts.edits }}E · ${{ commands: counts.commands }}C · ${{ searches: counts.searches }}S`}
-          </span>
-        </div>
+        </button>
 
-        <div className="flex flex-col rounded-md border border-border/60 bg-muted/25 px-2 py-1.5">
+        <button
+          type="button"
+          onClick={() => onNavigateTab?.("dag")}
+          className={cn(
+            "flex cursor-pointer flex-col gap-0.5 px-2.5 py-1.5 text-left transition-colors hover:bg-accent/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+            activeTab === "dag" && "bg-accent/35",
+          )}
+        >
           <span className="text-3xs text-muted-foreground">
             <T>Agents</T>
           </span>
-          <span className="text-sm font-semibold text-foreground tabular-nums">
-            {allAgentCount}
+          <span className="flex items-baseline gap-1.5">
+            <span className="text-xs font-semibold text-foreground tabular-nums">
+              {allAgentCount}
+            </span>
+            <span
+              className={cn(
+                "truncate text-3xs tabular-nums",
+                activeAgentCount > 0
+                  ? "text-info-foreground"
+                  : failedAgentCount > 0
+                    ? "text-destructive"
+                    : "text-muted-foreground",
+              )}
+            >
+              {activeAgentCount > 0
+                ? gt`${plural({ count: activeAgentCount }, { one: part`${{ count: activeAgentCount }} active`, other: part`${{ count: activeAgentCount }} active` })}`
+                : failedAgentCount > 0
+                  ? gt`${plural({ count: failedAgentCount }, { one: part`${{ count: failedAgentCount }} failed`, other: part`${{ count: failedAgentCount }} failed` })}`
+                  : counts.subagents > 0
+                    ? gt`${plural({ count: counts.subagents }, { one: part`${{ count: counts.subagents }} subagent`, other: part`${{ count: counts.subagents }} subagents` })}`
+                    : gt`Main only`}
+            </span>
           </span>
-          <span className="truncate text-3xs text-muted-foreground tabular-nums">
-            {activeAgentCount > 0
-              ? gt`${plural({ count: activeAgentCount }, { one: part`${{ count: activeAgentCount }} active`, other: part`${{ count: activeAgentCount }} active` })}`
-              : failedAgentCount > 0
-                ? gt`${plural({ count: failedAgentCount }, { one: part`${{ count: failedAgentCount }} failed`, other: part`${{ count: failedAgentCount }} failed` })}`
-                : counts.subagents > 0
-                  ? gt`${plural({ count: counts.subagents }, { one: part`${{ count: counts.subagents }} subagent`, other: part`${{ count: counts.subagents }} subagents` })}`
-                  : gt`Main only`}
-          </span>
-        </div>
+        </button>
 
-        <div className="flex flex-col rounded-md border border-border/60 bg-muted/25 px-2 py-1.5">
+        <button
+          type="button"
+          onClick={() => onNavigateTab?.("files")}
+          className={cn(
+            "flex cursor-pointer flex-col gap-0.5 px-2.5 py-1.5 text-left transition-colors hover:bg-accent/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+            activeTab === "files" && "bg-accent/35",
+          )}
+        >
           <span className="text-3xs text-muted-foreground">
-            <T>Tokens</T>
+            <T>Files</T>
           </span>
-          <span className="text-sm font-semibold text-foreground tabular-nums">
-            {tokens.totalTokens > 0 ? formatTokens(tokens.totalTokens) : "0"}
+          <span className="flex items-baseline gap-1.5">
+            <span className="text-xs font-semibold text-foreground tabular-nums">
+              {files.length}
+            </span>
+            <span className="flex min-w-0 items-center gap-1 truncate font-mono text-3xs text-muted-foreground tabular-nums">
+              {totalAdditions > 0 || totalDeletions > 0 ? (
+                <>
+                  {totalAdditions > 0 ? (
+                    <span className="text-diff-addition-foreground">+{totalAdditions}</span>
+                  ) : null}
+                  {totalDeletions > 0 ? (
+                    <span className="text-diff-deletion-foreground">-{totalDeletions}</span>
+                  ) : null}
+                </>
+              ) : editedFilesCount > 0 ? (
+                <span className="font-sans">
+                  {gt`${plural({ count: editedFilesCount }, { one: part`${{ count: editedFilesCount }} edited`, other: part`${{ count: editedFilesCount }} edited` })}`}
+                </span>
+              ) : (
+                <span className="font-sans">
+                  <T>Read only</T>
+                </span>
+              )}
+            </span>
           </span>
-          <span className="truncate text-3xs text-muted-foreground tabular-nums">
-            {tokens.inputTokens > 0 || tokens.outputTokens > 0
-              ? gt`${{ input: formatTokens(tokens.inputTokens) }} in · ${{ output: formatTokens(tokens.outputTokens) }} out`
-              : contextPercent !== null
-                ? gt`${{ pct: contextPercent }}% context`
-                : gt`Not reported`}
-          </span>
-        </div>
+        </button>
 
-        <div className="flex flex-col rounded-md border border-border/60 bg-muted/25 px-2 py-1.5">
-          <span className="text-3xs text-muted-foreground">
-            <T>Failures</T>
+        <div className="flex flex-col gap-0.5 px-2.5 py-1.5">
+          <span className="flex items-center justify-between gap-1 text-3xs text-muted-foreground">
+            <span>
+              <T>Tokens</T>
+            </span>
+            {contextPercent !== null ? (
+              <span className="font-mono text-4xs tabular-nums">{contextPercent}%</span>
+            ) : null}
           </span>
-          <span
-            className={cn(
-              "text-sm font-semibold tabular-nums",
-              counts.failures > 0 ? "text-destructive" : "text-foreground",
-            )}
-          >
-            {counts.failures}
-          </span>
-          <span className="truncate text-3xs text-muted-foreground tabular-nums">
-            {counts.searchNoMatches > 0
-              ? gt`${plural({ count: counts.searchNoMatches }, { one: part`${{ count: counts.searchNoMatches }} no-match`, other: part`${{ count: counts.searchNoMatches }} no-matches` })}`
-              : counts.compactions > 0
-                ? gt`${plural({ count: counts.compactions }, { one: part`${{ count: counts.compactions }} compaction`, other: part`${{ count: counts.compactions }} compactions` })}`
-                : counts.skills > 0
-                  ? gt`${plural({ count: counts.skills }, { one: part`${{ count: counts.skills }} skill`, other: part`${{ count: counts.skills }} skills` })}`
-                  : gt`Clean run`}
+          <span className="flex items-baseline gap-1.5">
+            <span className="text-xs font-semibold text-foreground tabular-nums">
+              {tokens.totalTokens > 0 ? formatTokens(tokens.totalTokens) : "0"}
+            </span>
+            <span className="truncate text-3xs text-muted-foreground tabular-nums">
+              {tokens.inputTokens > 0 || tokens.outputTokens > 0
+                ? gt`${{ input: formatTokens(tokens.inputTokens) }} in · ${{ output: formatTokens(tokens.outputTokens) }} out`
+                : contextPercent !== null
+                  ? gt`${{ pct: contextPercent }}% context`
+                  : gt`Not reported`}
+            </span>
           </span>
         </div>
       </div>

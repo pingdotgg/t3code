@@ -5289,6 +5289,7 @@ export const OrchestrationV2TraceSubagent = Schema.Struct({
   model: Schema.NullOr(Schema.String),
   executedModel: Schema.optional(Schema.String),
   status: OrchestrationV2Subagent.fields.status,
+  progress: Schema.optional(Schema.String),
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
   completedAt: Schema.NullOr(Schema.DateTimeUtc),
   updatedAt: Schema.DateTimeUtc,

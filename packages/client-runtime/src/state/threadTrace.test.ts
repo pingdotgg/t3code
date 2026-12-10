@@ -20,6 +20,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   TRACE_IDLE_GAP_THRESHOLD_MS,
   aggregateThreadTrace,
+  computeTraceDagLayout,
   formatCompactGap,
   isSearchNoMatchExit,
   isTraceItemFailure,
@@ -702,5 +703,372 @@ describe("aggregateThreadTrace", () => {
     expect(summary.counts.reads).toBe(1);
     expect(summary.counts.commands).toBe(1);
     expect(summary.agents[0]!.marks[1]!.isActive).toBe(true);
+  });
+
+  it("nests same-thread nested subagents, deduplicates follow-ups, clamps terminal stale items, and builds DAG with critical path & file handoffs", () => {
+    const rootThread = makeThread({
+      threadId: ThreadId.make("thread-root"),
+      runs: [
+        {
+          id: RunId.make("run-1"),
+          threadId: ThreadId.make("thread-root"),
+          ordinal: 1,
+          status: "completed",
+          startedAt: dt(0),
+          completedAt: dt(30_000),
+          createdAt: dt(0),
+        },
+      ],
+      nodes: [
+        {
+          id: NodeId.make("node-root"),
+          threadId: ThreadId.make("thread-root"),
+          runId: RunId.make("run-1"),
+          parentNodeId: null,
+          rootNodeId: NodeId.make("node-root"),
+          kind: "root_turn",
+          status: "completed",
+          startedAt: dt(0),
+          completedAt: dt(30_000),
+        },
+        {
+          id: NodeId.make("sub-outer"),
+          threadId: ThreadId.make("thread-root"),
+          runId: RunId.make("run-1"),
+          parentNodeId: NodeId.make("node-root"),
+          rootNodeId: NodeId.make("node-root"),
+          kind: "subagent",
+          status: "completed",
+          startedAt: dt(2_000),
+          completedAt: dt(22_000),
+        },
+        {
+          id: NodeId.make("sub-nested"),
+          threadId: ThreadId.make("thread-root"),
+          runId: RunId.make("run-1"),
+          parentNodeId: NodeId.make("sub-outer"),
+          rootNodeId: NodeId.make("node-root"),
+          kind: "subagent",
+          status: "completed",
+          startedAt: dt(5_000),
+          completedAt: dt(18_000),
+        },
+      ],
+      subagents: [
+        {
+          id: NodeId.make("sub-outer"),
+          threadId: ThreadId.make("thread-root"),
+          runId: RunId.make("run-1"),
+          parentNodeId: NodeId.make("node-root"),
+          origin: "provider_native",
+          driver: ProviderDriverKind.make("claudeAgent"),
+          providerInstanceId: ProviderInstanceId.make("claude"),
+          childThreadId: ThreadId.make("thread-outer"),
+          title: "Implementer",
+          model: "claude-sonnet-4-6",
+          status: "completed",
+          progress: "Finished editing core.ts",
+          startedAt: dt(2_000),
+          completedAt: dt(22_000),
+          updatedAt: dt(22_000),
+        },
+        // Follow-up reusing thread-outer must merge instead of spawning a ghost empty row
+        {
+          id: NodeId.make("sub-outer-followup"),
+          threadId: ThreadId.make("thread-root"),
+          runId: RunId.make("run-1"),
+          parentNodeId: NodeId.make("node-root"),
+          origin: "provider_native",
+          driver: ProviderDriverKind.make("claudeAgent"),
+          providerInstanceId: ProviderInstanceId.make("claude"),
+          childThreadId: ThreadId.make("thread-outer"),
+          title: "Implementer",
+          model: "claude-sonnet-4-6",
+          status: "completed",
+          startedAt: dt(22_000),
+          completedAt: dt(25_000),
+          updatedAt: dt(25_000),
+        },
+        // Nested subagent stored on rootThread.subagents with parentNodeId === sub-outer
+        {
+          id: NodeId.make("sub-nested"),
+          threadId: ThreadId.make("thread-root"),
+          runId: RunId.make("run-1"),
+          parentNodeId: NodeId.make("sub-outer"),
+          origin: "provider_native",
+          driver: ProviderDriverKind.make("claudeAgent"),
+          providerInstanceId: ProviderInstanceId.make("claude"),
+          childThreadId: ThreadId.make("thread-nested"),
+          title: "Verifier",
+          model: "claude-haiku-4-5",
+          status: "completed",
+          startedAt: dt(5_000),
+          completedAt: dt(18_000),
+          updatedAt: dt(18_000),
+        },
+      ],
+      items: [],
+    });
+
+    const outerThread = makeThread({
+      threadId: ThreadId.make("thread-outer"),
+      parentThreadId: ThreadId.make("thread-root"),
+      parentSubagentId: NodeId.make("sub-outer"),
+      depth: 1,
+      title: "Implementer",
+      items: [
+        makeItem(1, {
+          id: TurnItemId.make("outer-edit"),
+          threadId: ThreadId.make("thread-outer"),
+          type: "file_change",
+          action: "edit",
+          filePaths: ["src/core.ts"],
+          startOffsetMs: 3_000,
+          endOffsetMs: 4_500,
+        }),
+        // Stale "running" item inside an already-completed subagent must be clamped, not stretch axis to nowMs
+        makeItem(2, {
+          id: TurnItemId.make("outer-stale"),
+          threadId: ThreadId.make("thread-outer"),
+          action: "read",
+          status: "running",
+          filePaths: ["src/other.ts"],
+          startOffsetMs: 24_000,
+          endOffsetMs: 24_000,
+        }),
+      ],
+    });
+
+    const nestedThread = makeThread({
+      threadId: ThreadId.make("thread-nested"),
+      parentThreadId: ThreadId.make("thread-root"),
+      parentSubagentId: NodeId.make("sub-nested"),
+      depth: 1,
+      title: "Verifier",
+      items: [
+        makeItem(1, {
+          id: TurnItemId.make("nested-read"),
+          threadId: ThreadId.make("thread-nested"),
+          action: "read",
+          filePaths: ["src/core.ts"],
+          startOffsetMs: 6_000,
+          endOffsetMs: 7_000,
+        }),
+      ],
+    });
+
+    // Lineage-only pure-reply child thread (no tool calls, only reasoning + assistant reply)
+    const lineageThread = makeThread({
+      threadId: ThreadId.make("thread-lineage"),
+      parentThreadId: ThreadId.make("thread-root"),
+      parentSubagentId: null,
+      depth: 1,
+      title: "Reviewer",
+      items: [
+        makeItem(1, {
+          id: TurnItemId.make("rev-think"),
+          threadId: ThreadId.make("thread-lineage"),
+          type: "reasoning",
+          action: "reasoning",
+          title: "Evaluating architecture",
+          startOffsetMs: 10_000,
+          endOffsetMs: 12_000,
+        }),
+        makeItem(2, {
+          id: TurnItemId.make("rev-reply"),
+          threadId: ThreadId.make("thread-lineage"),
+          type: "assistant_message",
+          action: "assistant",
+          title: "Assistant response",
+          startOffsetMs: 12_000,
+          endOffsetMs: 13_000,
+        }),
+      ],
+    });
+
+    const trace: OrchestrationV2ThreadTrace = {
+      rootThreadId: ThreadId.make("thread-root"),
+      generatedAt: dt(30_000),
+      maxDepth: 3,
+      threads: [rootThread, outerThread, nestedThread, lineageThread],
+      truncated: false,
+    };
+
+    // Simulate viewing 2 hours later: settled trace must remain settled and NOT stretch to +2h!
+    const summary = aggregateThreadTrace(trace, {
+      nowMs: BASE_MS + 2 * 60 * 60 * 1000,
+    });
+
+    expect(summary.isActive).toBe(false);
+    expect(summary.axis.gaps).toHaveLength(0);
+    // Deduplicated outer + nested under outer + lineage-only child = 4 agents total (no ghost duplicate!)
+    expect(summary.allAgents.map((a) => [a.title, a.depth])).toEqual([
+      ["Main agent", 0],
+      ["Implementer", 1],
+      ["Verifier", 2],
+      ["Reviewer", 1],
+    ]);
+
+    const outer = summary.allAgents.find((a) => a.title === "Implementer")!;
+    const nested = summary.allAgents.find((a) => a.title === "Verifier")!;
+    const reviewer = summary.allAgents.find((a) => a.title === "Reviewer")!;
+
+    expect(outer.liveness).toBe("completed");
+    expect(outer.progress).toBe("Finished editing core.ts");
+    expect(outer.counts.totalTools).toBe(2);
+    expect(outer.localMarks).toHaveLength(2);
+    expect(nested.parentId).toBe(outer.id);
+
+    // Pure-reply subagent still exposes its reasoning + reply in allTaskEntries and localMarks!
+    expect(reviewer.counts.totalTools).toBe(0);
+    expect(reviewer.allTaskEntries).toHaveLength(2);
+    expect(reviewer.localMarks).toHaveLength(2);
+
+    // DAG includes spawn edges, critical path (Main -> Implementer -> Verifier), and causal file handoff edge!
+    expect(summary.dag.nodes).toHaveLength(4);
+    expect(summary.dag.criticalPathNodeIds).toEqual([
+      summary.allAgents[0]!.id,
+      outer.id,
+      nested.id,
+    ]);
+    const fileHandoff = summary.dag.edges.find((e) => e.kind === "file_handoff");
+    expect(fileHandoff).toBeDefined();
+    expect(fileHandoff!.sourceId).toBe(outer.id);
+    expect(fileHandoff!.targetId).toBe(nested.id);
+    expect(fileHandoff!.files).toEqual(["src/core.ts"]);
+
+    // Pure DAG layout works cleanly in both TB and LR orientations
+    const tbLayout = computeTraceDagLayout(summary.dag, {
+      direction: "TB",
+      showFileHandoffs: true,
+    });
+    expect(tbLayout.nodes).toHaveLength(4);
+    expect(tbLayout.width).toBeGreaterThan(200);
+    expect(tbLayout.height).toBeGreaterThan(200);
+    expect(tbLayout.edges.some((e) => e.edge.kind === "file_handoff")).toBe(true);
+
+    const lrLayout = computeTraceDagLayout(summary.dag, {
+      direction: "LR",
+      showFileHandoffs: false,
+    });
+    expect(lrLayout.nodes).toHaveLength(4);
+    expect(lrLayout.edges.some((e) => e.edge.kind === "file_handoff")).toBe(false);
+    const lrRoot = lrLayout.nodes.find((n) => n.node.kind === "root")!;
+    const lrOuter = lrLayout.nodes.find((n) => n.node.id === outer.id)!;
+    const lrNested = lrLayout.nodes.find((n) => n.node.id === nested.id)!;
+    expect(lrOuter.x).toBeGreaterThan(lrRoot.x);
+    expect(lrNested.x).toBeGreaterThan(lrOuter.x);
+  });
+
+  it("overlays live child thread projections into trace immediately and supports multi-phase workflow DAG edges", () => {
+    const baseTrace: OrchestrationV2ThreadTrace = {
+      rootThreadId: ThreadId.make("thread-root"),
+      generatedAt: dt(10_000),
+      maxDepth: 3,
+      threads: [
+        makeThread({
+          threadId: ThreadId.make("thread-root"),
+          subagents: [
+            {
+              id: NodeId.make("sub-wf"),
+              threadId: ThreadId.make("thread-root"),
+              runId: RunId.make("run-1"),
+              parentNodeId: NodeId.make("node-root"),
+              origin: "provider_native",
+              driver: ProviderDriverKind.make("claudeAgent"),
+              providerInstanceId: ProviderInstanceId.make("claude"),
+              childThreadId: null,
+              title: "Release Pipeline",
+              model: "claude-sonnet-4-6",
+              status: "completed",
+              startedAt: dt(0),
+              completedAt: dt(20_000),
+              updatedAt: dt(20_000),
+              workflowName: "Release Pipeline",
+              workflowAgents: [
+                {
+                  index: 0,
+                  label: "Scout",
+                  state: "completed",
+                  phaseIndex: 0,
+                  phaseTitle: "Plan",
+                  toolCalls: 7,
+                  startedAt: BASE_MS + 1_000,
+                  completedAt: BASE_MS + 8_000,
+                },
+                {
+                  index: 1,
+                  label: "Builder",
+                  state: "completed",
+                  phaseIndex: 1,
+                  phaseTitle: "Build",
+                  childThreadId: ThreadId.make("thread-builder"),
+                  startedAt: BASE_MS + 8_500,
+                  completedAt: BASE_MS + 19_000,
+                },
+              ],
+            },
+          ],
+        }),
+      ],
+      truncated: false,
+    };
+
+    const liveChildSlice = {
+      thread: {
+        id: ThreadId.make("thread-builder"),
+        title: "Builder",
+        providerInstanceId: ProviderInstanceId.make("claude"),
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("claude"),
+          model: "claude-sonnet-4-6",
+        },
+        activeProviderThreadId: null,
+        createdAt: dt(8_500),
+        updatedAt: dt(19_000),
+      },
+      runs: [],
+      nodes: [],
+      subagents: [],
+      providerThreads: [],
+      providerTurns: [],
+      runtimeRequests: [],
+      turnItems: [
+        {
+          id: TurnItemId.make("builder-cmd"),
+          threadId: ThreadId.make("thread-builder"),
+          runId: null,
+          nodeId: NodeId.make("node-b"),
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          type: "command_execution",
+          status: "completed",
+          title: null,
+          input: "pnpm build",
+          exitCode: 0,
+          startedAt: dt(9_000),
+          completedAt: dt(15_000),
+          updatedAt: dt(15_000),
+        },
+      ],
+    } as unknown as LiveTraceProjectionSlice;
+
+    const merged = mergeLiveProjectionIntoTrace(
+      baseTrace,
+      null,
+      BASE_MS + 20_000,
+      new Map([[ThreadId.make("thread-builder"), liveChildSlice]]),
+    )!;
+    const summary = aggregateThreadTrace(merged, { nowMs: BASE_MS + 20_000 });
+
+    // Opaque Phase 0 workflow agent exposes its reported toolCalls (7); Phase 1 has live child command (1) -> total 8!
+    expect(summary.counts.totalTools).toBe(8);
+    const phaseEdge = summary.dag.edges.find((e) => e.kind === "phase");
+    expect(phaseEdge).toBeDefined();
+    expect(phaseEdge!.isOnCriticalPath).toBe(true);
+    expect(phaseEdge!.label).toBe("Build");
   });
 });

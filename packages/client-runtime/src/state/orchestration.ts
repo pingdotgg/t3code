@@ -1,15 +1,34 @@
 import { msg } from "gt-i18n";
 import { translatableMessage } from "../errors/translatable.ts";
 import {
+  EnvironmentAuthorizationError,
   ORCHESTRATION_V2_WS_METHODS,
   type EnvironmentId,
-  type ThreadId,
+  type NodeId,
+  type OrchestrationV2GetThreadTraceInput,
   type OrchestrationV2ThreadLinkMetadata,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2TraceThread,
+  type ThreadId,
   type OrchestrationGetTurnDiffResult,
   type OrchestrationV2GetTurnItemInput,
 } from "@t3tools/contracts";
+import {
+  TRACE_DEFAULT_MAX_DEPTH,
+  TRACE_MAX_DEPTH,
+  TRACE_MAX_ITEMS_PER_THREAD,
+  TRACE_MAX_THREADS,
+  TRACE_MAX_TOTAL_ITEMS,
+  allocateThreadItemBudgets,
+  isTraceBookkeepingItem,
+  projectThreadRecordsToTraceThread,
+} from "@t3tools/shared/threadTraceProjection";
+import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import type { HttpClient } from "effect/http";
@@ -36,6 +55,231 @@ import * as ManagedRelayDpopSigner from "../relay/managedRelay.ts";
 import { EnvironmentRpcUnavailableError, request } from "../rpc/client.ts";
 import type { EnvironmentShellState } from "./shell.ts";
 import { fetchEnvironmentThreadTranscript } from "./threadTranscriptHttp.ts";
+
+interface FallbackTraceQueueEntry {
+  readonly threadId: ThreadId;
+  readonly parentThreadId: ThreadId | null;
+  readonly parentSubagentId: NodeId | null;
+  readonly depth: number;
+}
+
+function mergeProjectionSubagents(
+  base: OrchestrationV2ThreadProjection["subagents"],
+  extra: OrchestrationV2ThreadProjection["subagents"],
+): OrchestrationV2ThreadProjection["subagents"] {
+  if (extra.length === 0) return base;
+  const byId = new Map(base.map((sub) => [sub.id, sub] as const));
+  for (const sub of extra) {
+    if (!byId.has(sub.id)) byId.set(sub.id, sub);
+  }
+  return [...byId.values()];
+}
+
+const isEnvironmentAuthorizationError = Schema.is(EnvironmentAuthorizationError);
+const isEnvironmentRpcUnavailableError = Schema.is(EnvironmentRpcUnavailableError);
+
+/**
+ * Fallback trace builder for servers that do not yet implement `orchestration.getThreadTrace`.
+ * Reads root + child subagent projections using standard `getThreadProjection` / `getThreadFamily`
+ * RPCs and projects them locally into the exact same metadata-only `OrchestrationV2ThreadTrace`.
+ */
+const fetchThreadTraceViaProjections = Effect.fn("orchestration.threadTrace.fallback")(function* (
+  input: OrchestrationV2GetThreadTraceInput,
+) {
+  const maxDepth = Math.min(
+    TRACE_MAX_DEPTH,
+    Math.max(0, input.maxDepth ?? TRACE_DEFAULT_MAX_DEPTH),
+  );
+  const generatedAt = yield* DateTime.now;
+
+  // Best-effort family lookup to include lineage-linked subagent threads.
+  const familyChildrenByParent = new Map<ThreadId, ThreadId[]>();
+  const familyResult = yield* request(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, {
+    threadId: input.threadId,
+    compactShell: true,
+    compactIds: true,
+  }).pipe(Effect.orElseSucceed(() => null));
+  if (familyResult !== null) {
+    for (const shell of familyResult.threads) {
+      if (
+        shell.lineage.relationshipToParent !== "subagent" ||
+        shell.lineage.sideChat === true ||
+        shell.lineage.parentThreadId === null ||
+        shell.lineage.parentThreadId === shell.id
+      ) {
+        continue;
+      }
+      const list = familyChildrenByParent.get(shell.lineage.parentThreadId);
+      if (list) list.push(shell.id);
+      else familyChildrenByParent.set(shell.lineage.parentThreadId, [shell.id]);
+    }
+  }
+
+  const visited = new Set<ThreadId>([input.threadId]);
+  let currentLevel: FallbackTraceQueueEntry[] = [
+    {
+      threadId: input.threadId,
+      parentThreadId: null,
+      parentSubagentId: null,
+      depth: 0,
+    },
+  ];
+  const loaded: Array<{
+    readonly entry: FallbackTraceQueueEntry;
+    readonly projection: OrchestrationV2ThreadProjection;
+    readonly eligibleItemCount: number;
+  }> = [];
+  let truncated = false;
+
+  while (currentLevel.length > 0) {
+    const fetchedLevel = yield* Effect.forEach(
+      currentLevel,
+      (entry) => {
+        const isRoot = entry.depth === 0;
+        const loadProjection = request(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, {
+          threadId: entry.threadId,
+          omitCheckpointFiles: true,
+        });
+        if (!isRoot) {
+          return loadProjection.pipe(
+            Effect.map((projection) => ({ entry, projection })),
+            Effect.orElseSucceed(() => null),
+          );
+        }
+        return Effect.all(
+          {
+            projection: loadProjection,
+            allSubagents: request(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, {
+              threadId: entry.threadId,
+              fields: ["subagents"],
+            }).pipe(Effect.orElseSucceed(() => null)),
+          },
+          { concurrency: 2 },
+        ).pipe(
+          Effect.map(({ projection, allSubagents }) => ({
+            entry,
+            projection:
+              allSubagents === null
+                ? projection
+                : {
+                    ...projection,
+                    subagents: mergeProjectionSubagents(
+                      projection.subagents,
+                      allSubagents.subagents,
+                    ),
+                  },
+          })),
+        );
+      },
+      { concurrency: 6 },
+    );
+
+    const nextLevel: FallbackTraceQueueEntry[] = [];
+    for (const item of fetchedLevel) {
+      if (item === null) continue;
+      const { entry, projection } = item;
+      const rolledBackRunIds = new Set(
+        projection.runs.filter((run) => run.status === "rolled_back").map((run) => run.id),
+      );
+      const eligibleItemCount = projection.turnItems.filter(
+        (turnItem) =>
+          !isTraceBookkeepingItem(turnItem) &&
+          (turnItem.runId === null || !rolledBackRunIds.has(turnItem.runId)),
+      ).length;
+      loaded.push({ entry, projection, eligibleItemCount });
+
+      const rolledBackChildThreadIds = new Set<ThreadId>();
+      const keptChildThreadIds = new Set<ThreadId>();
+      const childTargets: Array<{
+        readonly threadId: ThreadId;
+        readonly subagentId: NodeId | null;
+      }> = [];
+
+      for (const subagent of projection.subagents) {
+        const isRolledBack = subagent.runId !== null && rolledBackRunIds.has(subagent.runId);
+        if (subagent.childThreadId !== null) {
+          if (isRolledBack) rolledBackChildThreadIds.add(subagent.childThreadId);
+          else {
+            keptChildThreadIds.add(subagent.childThreadId);
+            childTargets.push({ threadId: subagent.childThreadId, subagentId: subagent.id });
+          }
+        }
+        for (const wfAgent of subagent.workflow?.agents ?? []) {
+          if (wfAgent.childThreadId !== undefined) {
+            if (isRolledBack) rolledBackChildThreadIds.add(wfAgent.childThreadId);
+            else {
+              keptChildThreadIds.add(wfAgent.childThreadId);
+              childTargets.push({ threadId: wfAgent.childThreadId, subagentId: subagent.id });
+            }
+          }
+        }
+      }
+      for (const turnItem of projection.turnItems) {
+        if (turnItem.type !== "subagent" || turnItem.childThreadId === null) continue;
+        if (turnItem.runId !== null && rolledBackRunIds.has(turnItem.runId)) {
+          rolledBackChildThreadIds.add(turnItem.childThreadId);
+          continue;
+        }
+        keptChildThreadIds.add(turnItem.childThreadId);
+        childTargets.push({ threadId: turnItem.childThreadId, subagentId: turnItem.subagentId });
+      }
+      for (const familyChildId of familyChildrenByParent.get(entry.threadId) ?? []) {
+        if (keptChildThreadIds.has(familyChildId) || rolledBackChildThreadIds.has(familyChildId)) {
+          continue;
+        }
+        childTargets.push({ threadId: familyChildId, subagentId: null });
+      }
+
+      for (const target of childTargets) {
+        if (visited.has(target.threadId)) continue;
+        if (entry.depth >= maxDepth || visited.size >= TRACE_MAX_THREADS) {
+          truncated = true;
+          continue;
+        }
+        visited.add(target.threadId);
+        nextLevel.push({
+          threadId: target.threadId,
+          parentThreadId: entry.threadId,
+          parentSubagentId: target.subagentId,
+          depth: entry.depth + 1,
+        });
+      }
+    }
+    currentLevel = nextLevel;
+  }
+
+  const budgets = allocateThreadItemBudgets(
+    loaded.map((entry) => entry.eligibleItemCount),
+    TRACE_MAX_TOTAL_ITEMS,
+    TRACE_MAX_ITEMS_PER_THREAD,
+  );
+  const traceThreads: OrchestrationV2TraceThread[] = loaded.map(({ entry, projection }, index) => {
+    const projected = projectThreadRecordsToTraceThread({
+      thread: projection.thread,
+      parentThreadId: entry.parentThreadId,
+      parentSubagentId: entry.parentSubagentId,
+      depth: entry.depth,
+      runs: projection.runs,
+      nodes: projection.nodes,
+      subagents: projection.subagents,
+      providerThreads: projection.providerThreads,
+      providerTurns: projection.providerTurns,
+      runtimeRequests: projection.runtimeRequests,
+      turnItems: projection.turnItems,
+      itemBudget: budgets[index] ?? 0,
+    });
+    if (projected.itemsTruncated) truncated = true;
+    return projected;
+  });
+
+  return {
+    rootThreadId: input.threadId,
+    generatedAt,
+    maxDepth,
+    threads: traceThreads,
+    truncated,
+  };
+});
 
 export function createOrchestrationEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | HttpClient.HttpClient | R, E>,
@@ -200,12 +444,26 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       staleTimeMs: 0,
       idleTtlMs: 0,
     }),
-    // On-demand metadata-only execution trace for the Trace panel; live updates overlay from the thread stream.
-    threadTrace: createEnvironmentRpcQueryAtomFamily(runtime, {
+    // On-demand metadata-only execution trace for the Trace panel; falls back to client-side
+    // projection assembly on older servers that do not yet expose `orchestration.getThreadTrace`.
+    threadTrace: createEnvironmentQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:thread-trace",
-      tag: ORCHESTRATION_V2_WS_METHODS.getThreadTrace,
-      staleTimeMs: 15_000,
+      staleTimeMs: 3_000,
       idleTtlMs: 60_000,
+      execute: Effect.fn("orchestration.threadTrace")(function* (
+        input: OrchestrationV2GetThreadTraceInput,
+      ) {
+        const direct = yield* Effect.exit(
+          request(ORCHESTRATION_V2_WS_METHODS.getThreadTrace, input),
+        );
+        if (Exit.isSuccess(direct)) return direct.value;
+        if (Cause.hasInterruptsOnly(direct.cause)) return yield* Effect.failCause(direct.cause);
+        const failure = Option.getOrUndefined(Cause.findErrorOption(direct.cause));
+        if (isEnvironmentAuthorizationError(failure) || isEnvironmentRpcUnavailableError(failure)) {
+          return yield* Effect.failCause(direct.cause);
+        }
+        return yield* fetchThreadTraceViaProjections(input);
+      }),
     }),
     stopWorkflow: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:orchestration:stop-workflow",

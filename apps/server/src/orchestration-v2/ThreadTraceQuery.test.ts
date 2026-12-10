@@ -227,3 +227,115 @@ it.layer(
     }),
   );
 });
+
+it.layer(
+  ThreadTraceQuery.layer.pipe(
+    Layer.provide(
+      Layer.mock(ThreadManagement.ThreadManagementService)({
+        readShellSnapshot: (() =>
+          Effect.succeed(
+            Effect.succeed({
+              schemaVersion: 1,
+              snapshotSequence: 1,
+              threads: [
+                makeThread("thread-root", "Root"),
+                makeThread("thread-lineage-only", "Lineage subagent"),
+              ],
+              archivedThreads: [],
+            }),
+          )) as unknown as ThreadManagement.ThreadManagementService["Service"]["readShellSnapshot"],
+        getThreadRecords: ((threadId: ThreadId) => {
+          const map = new Map<string, Record<string, unknown>>([
+            [
+              "thread-root",
+              {
+                thread: makeThread("thread-root", "Root"),
+                runs: [],
+                nodes: [],
+                subagents: [
+                  makeSubagent("sub-big-1", "thread-root", "thread-big-1", "Big worker 1"),
+                  makeSubagent("sub-big-2", "thread-root", "thread-big-2", "Big worker 2"),
+                ],
+                providerThreads: [],
+                providerTurns: [],
+                runtimeRequests: [],
+                turnItems: Array.from({ length: 1500 }, (_, i) =>
+                  makeCommandItem(`root-item-${i}`, "thread-root", i + 1),
+                ),
+              },
+            ],
+            [
+              "thread-big-1",
+              {
+                thread: makeThread("thread-big-1", "Big worker 1"),
+                runs: [],
+                nodes: [],
+                subagents: [],
+                providerThreads: [],
+                providerTurns: [],
+                runtimeRequests: [],
+                turnItems: Array.from({ length: 1500 }, (_, i) =>
+                  makeCommandItem(`big1-item-${i}`, "thread-big-1", i + 1),
+                ),
+              },
+            ],
+            [
+              "thread-big-2",
+              {
+                thread: makeThread("thread-big-2", "Big worker 2"),
+                runs: [],
+                nodes: [],
+                subagents: [],
+                providerThreads: [],
+                providerTurns: [],
+                runtimeRequests: [],
+                turnItems: Array.from({ length: 1500 }, (_, i) =>
+                  makeCommandItem(`big2-item-${i}`, "thread-big-2", i + 1),
+                ),
+              },
+            ],
+            [
+              "thread-lineage-only",
+              {
+                thread: makeThread("thread-lineage-only", "Lineage subagent"),
+                runs: [],
+                nodes: [],
+                subagents: [],
+                providerThreads: [],
+                providerTurns: [],
+                runtimeRequests: [],
+                turnItems: [makeCommandItem("lineage-item-1", "thread-lineage-only", 1)],
+              },
+            ],
+          ]);
+          const entry = map.get(threadId);
+          return entry
+            ? Effect.succeed(entry)
+            : Effect.fail(new ProjectionStore.ProjectionStoreThreadNotFoundError({ threadId }));
+        }) as unknown as ThreadManagement.ThreadManagementService["Service"]["getThreadRecords"],
+      }),
+    ),
+  ),
+)("ThreadTraceQuery subagent discovery and fair budgeting", (it) => {
+  it.effect(
+    "discovers lineage-linked subagent threads and never starves subagent items under total budget pressure",
+    () =>
+      Effect.gen(function* () {
+        const query = yield* ThreadTraceQuery.ThreadTraceQuery;
+        const trace = yield* query.getThreadTrace({ threadId: ThreadId.make("thread-root") });
+
+        expect(trace.threads.map((t) => t.threadId)).toEqual([
+          "thread-root",
+          "thread-big-1",
+          "thread-big-2",
+          "thread-lineage-only",
+        ]);
+        // Every subagent received items despite root + big-1 + big-2 totaling 4500+ items.
+        const lineageThread = trace.threads.find((t) => t.threadId === "thread-lineage-only")!;
+        expect(lineageThread.items).toHaveLength(1);
+        const big2Thread = trace.threads.find((t) => t.threadId === "thread-big-2")!;
+        expect(big2Thread.items.length).toBeGreaterThan(1000);
+        expect(trace.truncated).toBe(true);
+      }),
+  );
+});

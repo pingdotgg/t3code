@@ -15,9 +15,11 @@ import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  allocateThreadItemBudgets,
   classifyTraceItemAction,
   extractTraceCommandProgram,
   isTraceBookkeepingItem,
+  projectThreadRecordsToTraceThread,
   projectTurnItemToTraceItem,
 } from "./threadTraceProjection.ts";
 
@@ -210,5 +212,144 @@ describe("projectTurnItemToTraceItem", () => {
     expect(projectedCompaction.beforeTokenCount).toBe(180_000);
     expect(projectedCompaction.afterTokenCount).toBe(42_000);
     expect("summary" in projectedCompaction).toBe(false);
+  });
+
+  it("classifies cross-provider dynamic tools, extracts PascalCase paths, and excludes TodoWrite from tool calls", () => {
+    const editTool: OrchestrationV2TurnItem = {
+      ...baseFields(10),
+      type: "dynamic_tool",
+      toolName: "StrReplace",
+      input: { TargetFile: "apps/web/src/App.tsx" },
+    };
+    const projectedEdit = projectTurnItemToTraceItem(editTool);
+    expect(projectedEdit.action).toBe("edit");
+    expect(projectedEdit.filePaths).toEqual(["apps/web/src/App.tsx"]);
+
+    const viewTool: OrchestrationV2TurnItem = {
+      ...baseFields(11),
+      type: "dynamic_tool",
+      toolName: "view_file",
+      input: { AbsolutePath: "/repo/packages/shared/src/index.ts" },
+    };
+    const projectedView = projectTurnItemToTraceItem(viewTool);
+    expect(projectedView.action).toBe("read");
+    expect(projectedView.filePaths).toEqual(["/repo/packages/shared/src/index.ts"]);
+
+    const grepTool: OrchestrationV2TurnItem = {
+      ...baseFields(12),
+      type: "dynamic_tool",
+      toolName: "grep_search",
+      input: { Query: "subagent" },
+    };
+    expect(classifyTraceItemAction(grepTool)).toBe("search");
+
+    const runTool: OrchestrationV2TurnItem = {
+      ...baseFields(13),
+      type: "dynamic_tool",
+      toolName: "run_command",
+      input: { CommandLine: "pnpm test" },
+    };
+    expect(classifyTraceItemAction(runTool)).toBe("command");
+
+    const todoTool: OrchestrationV2TurnItem = {
+      ...baseFields(14),
+      type: "dynamic_tool",
+      toolName: "TodoWrite",
+      input: { todos: [] },
+    };
+    expect(classifyTraceItemAction(todoTool)).toBe("assistant");
+  });
+
+  it("allocates item budgets fairly across threads and prioritizes tool items under truncation", () => {
+    // Huge root + 4 subagents: water-filling gives every subagent its full demand instead of starving them.
+    const budgets = allocateThreadItemBudgets([1500, 1500, 1500, 200, 200], 4000, 1500);
+    expect(budgets.reduce((sum, n) => sum + n, 0)).toBe(4000);
+    expect(budgets[3]).toBe(200);
+    expect(budgets[4]).toBe(200);
+    expect(budgets[0]).toBe(1200);
+    expect(budgets[1]).toBe(1200);
+    expect(budgets[2]).toBe(1200);
+
+    // Under tight itemBudget, tool items survive ahead of verbose reasoning items.
+    const thread = projectThreadRecordsToTraceThread({
+      thread: {
+        id: ThreadId.make("thread-1"),
+        title: "Worker",
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("claude"),
+          model: "claude-sonnet-4-6",
+        },
+        providerInstanceId: ProviderInstanceId.make("claude"),
+        activeProviderThreadId: null,
+        createdAt: T0,
+        updatedAt: T1,
+      },
+      parentThreadId: null,
+      parentSubagentId: null,
+      depth: 1,
+      runs: [],
+      nodes: [],
+      subagents: [],
+      providerTurns: [],
+      runtimeRequests: [],
+      turnItems: [
+        {
+          ...baseFields(1),
+          type: "dynamic_tool",
+          toolName: "Read",
+          input: { file_path: "a.ts" },
+        },
+        {
+          ...baseFields(2),
+          type: "reasoning",
+          text: "long thought 1",
+          streaming: false,
+        },
+        {
+          ...baseFields(3),
+          type: "reasoning",
+          text: "long thought 2",
+          streaming: false,
+        },
+      ],
+      itemBudget: 2,
+    });
+    expect(thread.itemsTruncated).toBe(true);
+    expect(thread.items.map((item) => item.action)).toEqual(["read", "reasoning"]);
+
+    // itemBudget === 0 produces an empty array (never JS slice(-0) bug).
+    const zero = projectThreadRecordsToTraceThread({
+      thread: {
+        id: ThreadId.make("thread-1"),
+        title: "Worker",
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("claude"),
+          model: "claude-sonnet-4-6",
+        },
+        providerInstanceId: ProviderInstanceId.make("claude"),
+        activeProviderThreadId: null,
+        createdAt: T0,
+        updatedAt: T1,
+      },
+      parentThreadId: null,
+      parentSubagentId: null,
+      depth: 1,
+      runs: [],
+      nodes: [],
+      subagents: [],
+      providerTurns: [],
+      runtimeRequests: [],
+      turnItems: [
+        {
+          ...baseFields(1),
+          type: "dynamic_tool",
+          toolName: "Read",
+          input: { file_path: "a.ts" },
+        },
+      ],
+      itemBudget: 0,
+    });
+    expect(zero.items).toEqual([]);
+    expect(zero.itemsTruncated).toBe(true);
   });
 });

@@ -75,7 +75,131 @@ const WEB_TOOL_NAMES = new Set([
   "fetchurl",
   "searchweb",
   "internetsearch",
+  "readurlcontent",
+  "weblookup",
 ]);
+
+const READ_TOOL_NAMES = new Set([
+  "read",
+  "readfile",
+  "viewfile",
+  "viewfileoutline",
+  "viewcodeitem",
+  "openfile",
+  "getfile",
+  "readfilecontents",
+  "cat",
+]);
+
+const EDIT_TOOL_NAMES = new Set([
+  "edit",
+  "editfile",
+  "write",
+  "writefile",
+  "writetofile",
+  "strreplace",
+  "applypatch",
+  "multiedit",
+  "notebookedit",
+  "replacefilecontent",
+  "multireplacefilecontent",
+  "createfile",
+  "deletefile",
+  "movefile",
+  "patch",
+]);
+
+const SEARCH_TOOL_NAMES = new Set([
+  "grep",
+  "glob",
+  "find",
+  "rg",
+  "ripgrep",
+  "ls",
+  "listdir",
+  "listfiles",
+  "listdirectory",
+  "findbyname",
+  "grepsearch",
+  "filesearch",
+  "codebasesearch",
+  "semsearch",
+  "semanticsearch",
+  "readlints",
+  "toolsearch",
+]);
+
+const COMMAND_TOOL_NAMES = new Set([
+  "bash",
+  "shell",
+  "terminal",
+  "runcommand",
+  "execcommand",
+  "executecommand",
+  "runterminalcmd",
+  "shellcommand",
+  "powershell",
+  "cmd",
+]);
+
+const SUBAGENT_TOOL_NAMES = new Set([
+  "agent",
+  "task",
+  "subagent",
+  "delegatetask",
+  "spawnagent",
+  "invokesubagent",
+  "subagentspawn",
+]);
+
+const NON_TOOL_BOOKKEEPING_DYNAMIC_NAMES = new Set([
+  "todowrite",
+  "taskcreate",
+  "taskupdate",
+  "tasklist",
+  "taskget",
+  "subagenthandback",
+]);
+
+const EXTRA_PATH_KEYS = [
+  "Path",
+  "AbsolutePath",
+  "TargetFile",
+  "File",
+  "DirectoryPath",
+  "FilePath",
+  "target_file",
+  "targetFile",
+  "absolute_path",
+] as const;
+
+function collectExtraCasePaths(value: unknown, out: string[], seen: Set<string>, depth = 0): void {
+  if (depth > 4 || out.length >= MAX_PATHS_PER_ITEM) return;
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      collectExtraCasePaths(entry, out, seen, depth + 1);
+      if (out.length >= MAX_PATHS_PER_ITEM) return;
+    }
+    return;
+  }
+  if (value === null || typeof value !== "object") return;
+  const record = value as Record<string, unknown>;
+  for (const key of EXTRA_PATH_KEYS) {
+    const candidate = record[key];
+    if (typeof candidate !== "string") continue;
+    const trimmed = candidate.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+    if (out.length >= MAX_PATHS_PER_ITEM) return;
+  }
+  for (const nestedKey of ["locations", "item", "input", "rawInput", "data", "changes"]) {
+    if (nestedKey in record) {
+      collectExtraCasePaths(record[nestedKey], out, seen, depth + 1);
+      if (out.length >= MAX_PATHS_PER_ITEM) return;
+    }
+  }
+}
 
 const SHELL_WRAPPERS = new Set(["sh", "bash", "zsh", "dash", "ash", "ksh", "fish"]);
 const WINDOWS_SHELLS = new Set([
@@ -413,8 +537,28 @@ export function classifyTraceItemAction(
         return "read";
       }
       const token = normalizedToolToken(item.toolName);
-      if (token !== undefined && WEB_TOOL_NAMES.has(token)) {
-        return "web";
+      if (token !== undefined) {
+        if (NON_TOOL_BOOKKEEPING_DYNAMIC_NAMES.has(token)) {
+          return "assistant";
+        }
+        if (WEB_TOOL_NAMES.has(token)) {
+          return "web";
+        }
+        if (SUBAGENT_TOOL_NAMES.has(token)) {
+          return "subagent";
+        }
+        if (READ_TOOL_NAMES.has(token)) {
+          return "read";
+        }
+        if (EDIT_TOOL_NAMES.has(token)) {
+          return "edit";
+        }
+        if (SEARCH_TOOL_NAMES.has(token)) {
+          return "search";
+        }
+        if (COMMAND_TOOL_NAMES.has(token)) {
+          return "command";
+        }
       }
       const classified = classifyToolActivity({
         itemType: "dynamic_tool_call",
@@ -570,9 +714,12 @@ export function projectTurnItemToTraceItem(
       const skill = claudeSkillInvocation(item.toolName, item.input);
       skillName = skill?.name;
       if (action === "read" || action === "edit" || item.viewedImagePath !== undefined) {
+        const extraPaths: string[] = [];
+        collectExtraCasePaths(item.input, extraPaths, new Set<string>());
         const rawPaths = [
           ...(item.viewedImagePath ? [item.viewedImagePath] : []),
           ...collectToolFilePaths(item.input),
+          ...extraPaths,
         ];
         filePaths = collectBoundedPaths(rawPaths);
       }
@@ -668,6 +815,8 @@ function projectSubagentToTraceSubagent(
       ...(agent.completedAt !== undefined ? { completedAt: agent.completedAt } : {}),
     }));
 
+  const progress = truncateSingleLine(subagent.progress, 160);
+
   return {
     id: subagent.id,
     threadId: subagent.threadId,
@@ -688,6 +837,7 @@ function projectSubagentToTraceSubagent(
     model: subagent.model,
     ...(subagent.executedModel !== undefined ? { executedModel: subagent.executedModel } : {}),
     status: subagent.status,
+    ...(progress !== null ? { progress } : {}),
     startedAt: subagent.startedAt,
     completedAt: subagent.completedAt,
     updatedAt: subagent.updatedAt,
@@ -762,6 +912,89 @@ export interface TraceThreadMetadataInput {
   readonly updatedAt: OrchestrationV2AppThread["updatedAt"];
 }
 
+const LOW_PRIORITY_TRUNCATION_ACTIONS: ReadonlySet<OrchestrationV2TraceItemAction> = new Set([
+  "user",
+  "assistant",
+  "reasoning",
+]);
+
+function selectBoundedTraceItems(
+  eligibleItems: ReadonlyArray<OrchestrationV2TurnItem>,
+  maxItems: number,
+): ReadonlyArray<OrchestrationV2TurnItem> {
+  if (maxItems <= 0) return [];
+  if (eligibleItems.length <= maxItems) return eligibleItems;
+  // Prefer keeping tool, subagent, failure, approval, and compaction items over verbose text/reasoning chatter.
+  const priorityIndices: number[] = [];
+  const secondaryIndices: number[] = [];
+  for (let i = 0; i < eligibleItems.length; i += 1) {
+    const action = classifyTraceItemAction(eligibleItems[i]!);
+    if (LOW_PRIORITY_TRUNCATION_ACTIONS.has(action)) {
+      secondaryIndices.push(i);
+    } else {
+      priorityIndices.push(i);
+    }
+  }
+  const keptIndices = new Set<number>();
+  const keptPriority =
+    priorityIndices.length > maxItems ? priorityIndices.slice(-maxItems) : priorityIndices;
+  for (const idx of keptPriority) keptIndices.add(idx);
+  const remaining = maxItems - keptIndices.size;
+  if (remaining > 0 && secondaryIndices.length > 0) {
+    for (const idx of secondaryIndices.slice(-remaining)) keptIndices.add(idx);
+  }
+  return eligibleItems.filter((_, idx) => keptIndices.has(idx));
+}
+
+/**
+ * Distributes `totalBudget` across threads via max-min fair water-filling so no subagent
+ * thread is starved to 0 items by an earlier large thread.
+ */
+export function allocateThreadItemBudgets(
+  itemCounts: ReadonlyArray<number>,
+  totalBudget = TRACE_MAX_TOTAL_ITEMS,
+  perThreadCap = TRACE_MAX_ITEMS_PER_THREAD,
+): ReadonlyArray<number> {
+  const n = itemCounts.length;
+  if (n === 0 || totalBudget <= 0) return itemCounts.map(() => 0);
+  const demands = itemCounts.map((count) => Math.max(0, Math.min(perThreadCap, count)));
+  const totalDemand = demands.reduce((sum, d) => sum + d, 0);
+  if (totalDemand <= totalBudget) return demands;
+
+  const allocations = new Array<number>(n).fill(0);
+  let remainingBudget = totalBudget;
+  let active = demands.map((_, index) => index).filter((index) => demands[index]! > 0);
+
+  while (remainingBudget > 0 && active.length > 0) {
+    const share = Math.floor(remainingBudget / active.length);
+    if (share === 0) {
+      for (const index of active) {
+        if (remainingBudget <= 0) break;
+        if (allocations[index]! < demands[index]!) {
+          allocations[index]! += 1;
+          remainingBudget -= 1;
+        }
+      }
+      break;
+    }
+    const nextActive: number[] = [];
+    let distributed = 0;
+    for (const index of active) {
+      const need = demands[index]! - allocations[index]!;
+      const give = Math.min(need, share);
+      allocations[index]! += give;
+      distributed += give;
+      if (allocations[index]! < demands[index]!) {
+        nextActive.push(index);
+      }
+    }
+    remainingBudget -= distributed;
+    if (distributed === 0) break;
+    active = nextActive;
+  }
+  return allocations;
+}
+
 export function projectThreadRecordsToTraceThread(input: {
   readonly thread: TraceThreadMetadataInput;
   readonly parentThreadId: ThreadId | null;
@@ -788,7 +1021,7 @@ export function projectThreadRecordsToTraceThread(input: {
   const totalItemCount = eligibleItems.length;
   const maxItems = Math.max(0, Math.min(TRACE_MAX_ITEMS_PER_THREAD, input.itemBudget));
   const itemsTruncated = totalItemCount > maxItems;
-  const selectedItems = itemsTruncated ? eligibleItems.slice(-maxItems) : eligibleItems;
+  const selectedItems = selectBoundedTraceItems(eligibleItems, maxItems);
 
   const activeNodes = input.nodes.filter((node) => node.status !== "rolled_back");
   const boundedNodes =

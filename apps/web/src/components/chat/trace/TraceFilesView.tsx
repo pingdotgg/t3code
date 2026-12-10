@@ -8,6 +8,7 @@ import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { useTheme } from "~/hooks/useTheme";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
@@ -16,7 +17,7 @@ import { computeVirtualWindow } from "./tracePresentation";
 type FileSortMode = "touches" | "writes" | "recent" | "path";
 type FileFilterMode = "all" | "edited" | "read";
 
-const FILE_ROW_HEIGHT = 48;
+const FILE_ROW_HEIGHT = 50;
 
 function splitPathParts(filePath: string): { readonly dir: string; readonly name: string } {
   const slashIndex = filePath.lastIndexOf("/");
@@ -40,13 +41,13 @@ export function TraceFilesView(props: {
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(400);
 
-  const viewportRef = (node: HTMLDivElement | null) => {
+  const viewportRef = useStableCallback((node: HTMLDivElement | null) => {
     if (!node) return;
     setViewportHeight(node.clientHeight);
     return observeResize(node, ([entry]) => {
       if (entry) setViewportHeight(entry.contentRect.height);
     });
-  };
+  });
 
   const normalizedQuery = query.trim().toLowerCase();
   const filtered = props.files
@@ -164,11 +165,11 @@ export function TraceFilesView(props: {
         </ToggleGroup>
       </div>
 
-      {/* Virtualized file attention heatmap list */}
+      {/* Virtualized file attention list */}
       <div
         ref={viewportRef}
         onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
-        className="min-h-0 flex-1 overflow-y-auto px-2 py-1.5"
+        className="min-h-0 flex-1 overflow-y-auto px-2 py-1"
       >
         {filtered.length === 0 ? (
           <div className="flex h-32 items-center justify-center text-xs text-muted-foreground">
@@ -181,14 +182,14 @@ export function TraceFilesView(props: {
             ) : null}
             {visibleRows.map((file) => {
               const { dir, name } = splitPathParts(file.path);
-              const heatWidth = Math.max(6, Math.round(file.heat * 100));
+              const heatWidth = Math.max(8, Math.round(file.heat * 100));
               const edited = file.writes > 0;
               return (
                 <div
                   key={file.path}
                   role="listitem"
                   style={{ height: FILE_ROW_HEIGHT }}
-                  className="group/file-row relative flex items-center py-0.5"
+                  className="group/file-row relative flex items-center gap-1 py-0.5"
                 >
                   <button
                     type="button"
@@ -196,22 +197,22 @@ export function TraceFilesView(props: {
                     aria-label={gt`Open diff for ${{ path: file.path }}`}
                     className="relative flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 overflow-hidden rounded-md px-2 text-left transition-colors hover:bg-accent/55 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
                   >
-                    {/* Attention heatmap fill */}
+                    {/* Crisp bottom-edge attention heat bar (high legibility across themes) */}
                     <span
                       aria-hidden
                       className={cn(
-                        "pointer-events-none absolute inset-y-0.5 left-0 rounded-md",
-                        edited ? "bg-warning/10" : "bg-info/8",
+                        "pointer-events-none absolute bottom-0 left-2 h-0.5 rounded-full",
+                        edited ? "bg-warning/75" : "bg-info/60",
                       )}
-                      style={{ width: `${heatWidth}%` }}
+                      style={{ width: `calc(${heatWidth}% - 1rem)` }}
                     />
                     <PierreEntryIcon
                       pathValue={file.path}
                       kind="file"
                       theme={resolvedTheme}
-                      className="relative size-3.5 shrink-0"
+                      className="size-3.5 shrink-0"
                     />
-                    <span className="relative flex min-w-0 flex-1 flex-col">
+                    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                       <span className="flex min-w-0 items-baseline gap-1.5">
                         <span className="shrink-0 text-xs font-medium text-foreground">{name}</span>
                         {dir ? (
@@ -220,29 +221,31 @@ export function TraceFilesView(props: {
                           </span>
                         ) : null}
                       </span>
-                      <span className="flex min-w-0 items-center gap-1.5 truncate text-3xs text-muted-foreground">
-                        {file.agents.slice(0, 3).map((agent) => (
+                      <span className="flex min-w-0 items-center gap-1 overflow-hidden text-3xs text-muted-foreground">
+                        {file.agents.slice(0, 2).map((agent) => (
                           <span
                             key={agent.agentId}
-                            className="inline-flex shrink-0 items-center gap-0.5 truncate"
+                            className="inline-flex min-w-0 shrink items-center gap-0.5 rounded-xs bg-muted/60 px-1 py-px"
                           >
-                            <span className="max-w-28 truncate">{agent.agentTitle}</span>
-                            <span className="tabular-nums opacity-75">
-                              ({agent.reads > 0 ? `${agent.reads}R` : ""}
+                            <span className="max-w-24 truncate text-foreground/80">
+                              {agent.agentTitle}
+                            </span>
+                            <span className="shrink-0 font-mono text-4xs tabular-nums opacity-75">
+                              {agent.reads > 0 ? `${agent.reads}R` : ""}
                               {agent.reads > 0 && agent.writes > 0 ? "·" : ""}
-                              {agent.writes > 0 ? `${agent.writes}E` : ""})
+                              {agent.writes > 0 ? `${agent.writes}E` : ""}
                             </span>
                           </span>
                         ))}
-                        {file.agents.length > 3 ? (
-                          <span className="shrink-0 tabular-nums opacity-75">
-                            +{file.agents.length - 3}
+                        {file.agents.length > 2 ? (
+                          <span className="shrink-0 font-mono text-4xs tabular-nums opacity-75">
+                            +{file.agents.length - 2}
                           </span>
                         ) : null}
                       </span>
                     </span>
 
-                    <span className="relative flex shrink-0 items-center gap-1.5 text-3xs tabular-nums transition-opacity group-hover/file-row:opacity-0 group-focus-within/file-row:opacity-0 pointer-coarse:pr-6 pointer-coarse:opacity-100">
+                    <span className="flex shrink-0 items-center gap-1.5 text-3xs tabular-nums">
                       {file.additions > 0 || file.deletions > 0 ? (
                         <span className="flex items-center gap-1 font-mono">
                           {file.additions > 0 ? (
@@ -254,19 +257,19 @@ export function TraceFilesView(props: {
                         </span>
                       ) : null}
                       {file.reads > 0 ? (
-                        <span className="rounded-sm bg-info/12 px-1 py-0.5 font-medium text-info-foreground">
+                        <span className="rounded-sm bg-info/12 px-1 py-0.5 font-mono text-4xs font-medium text-info-foreground">
                           {file.reads}R
                         </span>
                       ) : null}
                       {file.writes > 0 ? (
-                        <span className="rounded-sm bg-warning/14 px-1 py-0.5 font-medium text-warning-foreground">
+                        <span className="rounded-sm bg-warning/14 px-1 py-0.5 font-mono text-4xs font-medium text-warning-foreground">
                           {file.writes}E
                         </span>
                       ) : null}
                     </span>
                   </button>
 
-                  <span className="absolute right-1.5 opacity-0 transition-opacity group-hover/file-row:opacity-100 group-focus-within/file-row:opacity-100 pointer-coarse:opacity-100">
+                  <span className="shrink-0 opacity-50 transition-opacity group-hover/file-row:opacity-100 group-focus-within/file-row:opacity-100 pointer-coarse:opacity-100">
                     <SharedTooltipTrigger
                       render={
                         <Button

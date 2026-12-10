@@ -9,8 +9,11 @@ import {
 import {
   TRACE_DEFAULT_MAX_DEPTH,
   TRACE_MAX_DEPTH,
+  TRACE_MAX_ITEMS_PER_THREAD,
   TRACE_MAX_THREADS,
   TRACE_MAX_TOTAL_ITEMS,
+  allocateThreadItemBudgets,
+  isTraceBookkeepingItem,
   projectThreadRecordsToTraceThread,
 } from "@t3tools/shared/threadTraceProjection";
 import * as Context from "effect/Context";
@@ -59,6 +62,31 @@ const make = Effect.gen(function* () {
       );
       const generatedAt = yield* DateTime.now;
 
+      // Best-effort family lookup discovers lineage-linked subagent child threads that may not be
+      // present on a parent's subagents[] table (e.g., workflow-spawned or inherited subagents).
+      const familyChildrenByParent = new Map<ThreadId, ThreadId[]>();
+      const readFamilySnapshot = yield* Effect.suspend(() =>
+        threads.readShellSnapshot({ familyOf: input.threadId }),
+      ).pipe(
+        Effect.flatten,
+        Effect.catchCause(() => Effect.succeed(null)),
+      );
+      if (readFamilySnapshot !== null) {
+        for (const shell of readFamilySnapshot.threads) {
+          if (
+            shell.lineage.relationshipToParent !== "subagent" ||
+            shell.lineage.sideChat === true ||
+            shell.lineage.parentThreadId === null ||
+            shell.lineage.parentThreadId === shell.id
+          ) {
+            continue;
+          }
+          const list = familyChildrenByParent.get(shell.lineage.parentThreadId);
+          if (list) list.push(shell.id);
+          else familyChildrenByParent.set(shell.lineage.parentThreadId, [shell.id]);
+        }
+      }
+
       const visited = new Set<ThreadId>([input.threadId]);
       const queue: TraceQueueEntry[] = [
         {
@@ -68,9 +96,16 @@ const make = Effect.gen(function* () {
           depth: 0,
         },
       ];
-      const traceThreads: OrchestrationV2TraceThread[] = [];
-      let remainingItemBudget = TRACE_MAX_TOTAL_ITEMS;
       let truncated = false;
+
+      type LoadedRecords = Effect.Success<
+        ReturnType<typeof threads.getThreadRecords<(typeof TRACE_RECORD_FIELDS)[number]>>
+      >;
+      const loaded: Array<{
+        readonly entry: TraceQueueEntry;
+        readonly records: LoadedRecords;
+        readonly eligibleItemCount: number;
+      }> = [];
 
       while (queue.length > 0) {
         const entry = queue.shift()!;
@@ -85,40 +120,62 @@ const make = Effect.gen(function* () {
           continue;
         }
 
-        const projected = projectThreadRecordsToTraceThread({
-          thread: records.thread,
-          parentThreadId: entry.parentThreadId,
-          parentSubagentId: entry.parentSubagentId,
-          depth: entry.depth,
-          runs: records.runs,
-          nodes: records.nodes,
-          subagents: records.subagents,
-          providerThreads: records.providerThreads,
-          providerTurns: records.providerTurns,
-          runtimeRequests: records.runtimeRequests,
-          turnItems: records.turnItems,
-          itemBudget: remainingItemBudget,
-        });
+        const rolledBackRunIds = new Set(
+          records.runs.filter((run) => run.status === "rolled_back").map((run) => run.id),
+        );
+        const eligibleItemCount = records.turnItems.filter(
+          (item) =>
+            !isTraceBookkeepingItem(item) &&
+            (item.runId === null || !rolledBackRunIds.has(item.runId)),
+        ).length;
 
-        traceThreads.push(projected);
-        remainingItemBudget = Math.max(0, remainingItemBudget - projected.items.length);
-        if (projected.itemsTruncated) {
-          truncated = true;
-        }
+        loaded.push({ entry, records, eligibleItemCount });
 
+        const rolledBackChildThreadIds = new Set<ThreadId>();
+        const keptChildThreadIds = new Set<ThreadId>();
         const childTargets: Array<{
           readonly threadId: ThreadId;
-          readonly subagentId: NodeId;
+          readonly subagentId: NodeId | null;
         }> = [];
+
         for (const subagent of records.subagents) {
+          const isRolledBack = subagent.runId !== null && rolledBackRunIds.has(subagent.runId);
           if (subagent.childThreadId !== null) {
-            childTargets.push({ threadId: subagent.childThreadId, subagentId: subagent.id });
+            if (isRolledBack) {
+              rolledBackChildThreadIds.add(subagent.childThreadId);
+            } else {
+              keptChildThreadIds.add(subagent.childThreadId);
+              childTargets.push({ threadId: subagent.childThreadId, subagentId: subagent.id });
+            }
           }
           for (const agent of subagent.workflow?.agents ?? []) {
             if (agent.childThreadId !== undefined) {
-              childTargets.push({ threadId: agent.childThreadId, subagentId: subagent.id });
+              if (isRolledBack) {
+                rolledBackChildThreadIds.add(agent.childThreadId);
+              } else {
+                keptChildThreadIds.add(agent.childThreadId);
+                childTargets.push({ threadId: agent.childThreadId, subagentId: subagent.id });
+              }
             }
           }
+        }
+
+        // Also follow subagent turn items in case a child thread link is present there first.
+        for (const item of records.turnItems) {
+          if (item.type !== "subagent" || item.childThreadId === null) continue;
+          if (item.runId !== null && rolledBackRunIds.has(item.runId)) {
+            rolledBackChildThreadIds.add(item.childThreadId);
+            continue;
+          }
+          keptChildThreadIds.add(item.childThreadId);
+          childTargets.push({ threadId: item.childThreadId, subagentId: item.subagentId });
+        }
+
+        // Also follow lineage-linked subagent child threads that weren't listed in subagents[].
+        for (const familyChildId of familyChildrenByParent.get(entry.threadId) ?? []) {
+          if (keptChildThreadIds.has(familyChildId)) continue;
+          if (rolledBackChildThreadIds.has(familyChildId)) continue;
+          childTargets.push({ threadId: familyChildId, subagentId: null });
         }
 
         for (const target of childTargets) {
@@ -136,6 +193,35 @@ const make = Effect.gen(function* () {
           });
         }
       }
+
+      // Distribute the total item budget fairly across all loaded threads so large parent
+      // threads never starve subagent child threads to 0 items.
+      const budgets = allocateThreadItemBudgets(
+        loaded.map((item) => item.eligibleItemCount),
+        TRACE_MAX_TOTAL_ITEMS,
+        TRACE_MAX_ITEMS_PER_THREAD,
+      );
+
+      const traceThreads: OrchestrationV2TraceThread[] = loaded.map(({ entry, records }, index) => {
+        const projected = projectThreadRecordsToTraceThread({
+          thread: records.thread,
+          parentThreadId: entry.parentThreadId,
+          parentSubagentId: entry.parentSubagentId,
+          depth: entry.depth,
+          runs: records.runs,
+          nodes: records.nodes,
+          subagents: records.subagents,
+          providerThreads: records.providerThreads,
+          providerTurns: records.providerTurns,
+          runtimeRequests: records.runtimeRequests,
+          turnItems: records.turnItems,
+          itemBudget: budgets[index] ?? 0,
+        });
+        if (projected.itemsTruncated) {
+          truncated = true;
+        }
+        return projected;
+      });
 
       return {
         rootThreadId: input.threadId,

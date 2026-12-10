@@ -269,6 +269,13 @@ export interface TraceFileActivity {
   readonly lastTouchedMs: number;
 }
 
+export interface TraceAgentActionShare {
+  readonly action: OrchestrationV2TraceItemAction;
+  readonly count: number;
+  readonly durationMs: number;
+  readonly failures: number;
+}
+
 export interface TraceAgentRow {
   readonly id: string;
   readonly parentId: string | null;
@@ -280,8 +287,15 @@ export interface TraceAgentRow {
   readonly threadId: ThreadId | null;
   readonly subagentId: NodeId | null;
   readonly remoteLabel: string | undefined;
+  readonly progress: string | null;
+  readonly latestActivityTitle: string | null;
+  readonly phaseIndex: number | null;
+  readonly phaseTitle: string | null;
   readonly liveness: TraceAgentLiveness;
   readonly isActive: boolean;
+  readonly isOnCriticalPath: boolean;
+  readonly dataPending: boolean;
+  readonly reportedToolCalls: number;
   readonly startMs: number | null;
   readonly endMs: number | null;
   readonly durationMs: number;
@@ -294,8 +308,94 @@ export interface TraceAgentRow {
   readonly collapsed: boolean;
   readonly counts: TraceCounts;
   readonly tokens: TraceTokenTotals;
+  readonly actionBreakdown: ReadonlyArray<TraceAgentActionShare>;
+  readonly topFiles: ReadonlyArray<string>;
+  readonly filesTouchedCount: number;
   readonly marks: ReadonlyArray<TraceLaneMark>;
+  readonly localMarks: ReadonlyArray<TraceLaneMark>;
   readonly taskEntries: ReadonlyArray<TraceTaskEntry>;
+  readonly allTaskEntries: ReadonlyArray<TraceTaskEntry>;
+}
+
+export interface TraceDagNode {
+  readonly id: string;
+  readonly agentId: string;
+  readonly parentId: string | null;
+  readonly kind: TraceAgentRow["kind"];
+  readonly depth: number;
+  readonly title: string;
+  readonly model: string | null;
+  readonly driver: ProviderDriverKind | null;
+  readonly threadId: ThreadId | null;
+  readonly remoteLabel: string | undefined;
+  readonly progress: string | null;
+  readonly latestActivityTitle: string | null;
+  readonly phaseIndex: number | null;
+  readonly phaseTitle: string | null;
+  readonly liveness: TraceAgentLiveness;
+  readonly isActive: boolean;
+  readonly isOnCriticalPath: boolean;
+  readonly dataPending: boolean;
+  readonly reportedToolCalls: number;
+  readonly startMs: number | null;
+  readonly endMs: number | null;
+  readonly durationMs: number;
+  readonly shareOfWall: number;
+  readonly counts: TraceCounts;
+  readonly tokens: TraceTokenTotals;
+  readonly actionBreakdown: ReadonlyArray<TraceAgentActionShare>;
+  readonly topFiles: ReadonlyArray<string>;
+  readonly filesTouchedCount: number;
+}
+
+export type TraceDagEdgeKind = "spawn" | "phase" | "file_handoff";
+
+export interface TraceDagEdge {
+  readonly id: string;
+  readonly sourceId: string;
+  readonly targetId: string;
+  readonly kind: TraceDagEdgeKind;
+  readonly isOnCriticalPath: boolean;
+  readonly isActive: boolean;
+  readonly spawnOffsetMs: number | null;
+  readonly label: string | null;
+  readonly files: ReadonlyArray<string>;
+}
+
+export interface TraceDagGraph {
+  readonly nodes: ReadonlyArray<TraceDagNode>;
+  readonly edges: ReadonlyArray<TraceDagEdge>;
+  readonly criticalPathNodeIds: ReadonlyArray<string>;
+  readonly criticalPathEdgeIds: ReadonlyArray<string>;
+  readonly criticalPathMs: number;
+  readonly fileHandoffCount: number;
+  readonly maxDepth: number;
+}
+
+export type TraceDagDirection = "TB" | "LR";
+
+export interface TraceDagLayoutNode {
+  readonly node: TraceDagNode;
+  readonly rank: number;
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface TraceDagLayoutEdge {
+  readonly edge: TraceDagEdge;
+  readonly pathD: string;
+  readonly labelX: number;
+  readonly labelY: number;
+}
+
+export interface TraceDagLayout {
+  readonly direction: TraceDagDirection;
+  readonly width: number;
+  readonly height: number;
+  readonly nodes: ReadonlyArray<TraceDagLayoutNode>;
+  readonly edges: ReadonlyArray<TraceDagLayoutEdge>;
 }
 
 export interface TraceFailedItemEntry extends TraceTaskItem {
@@ -313,6 +413,8 @@ export interface ThreadTraceSummary {
   readonly counts: TraceCounts;
   readonly tokens: TraceTokenTotals;
   readonly agents: ReadonlyArray<TraceAgentRow>;
+  readonly allAgents: ReadonlyArray<TraceAgentRow>;
+  readonly dag: TraceDagGraph;
   readonly allAgentCount: number;
   readonly activeAgentCount: number;
   readonly failedAgentCount: number;
@@ -331,6 +433,7 @@ export interface AggregateThreadTraceOptions {
   readonly workspaceRoot?: string | null | undefined;
   readonly collapsedAgentIds?: ReadonlySet<string> | undefined;
   readonly actionFilter?: OrchestrationV2TraceItemAction | "failure" | null | undefined;
+  readonly isTraceLoading?: boolean | undefined;
   readonly resolve?: M | undefined;
 }
 
@@ -560,25 +663,24 @@ function materializeStructureTurnItem(
   return item as OrchestrationV2TurnItem;
 }
 
-/**
- * Overlays already-received live client projection data onto an on-demand server trace
- * (or builds a root-only trace while the server RPC is in flight), avoiding polling.
- */
-export function mergeLiveProjectionIntoTrace(
-  trace: OrchestrationV2ThreadTrace | null,
-  liveProjection: LiveTraceProjectionSlice | null | undefined,
-  nowMs: number,
-): OrchestrationV2ThreadTrace | null {
-  if (liveProjection == null) return trace;
-  const fallbackNow = DateTime.makeUnsafe(nowMs);
-  const projectedRoot = projectThreadRecordsToTraceThread({
+function mergeLiveSliceIntoTraceThread(
+  existing: OrchestrationV2TraceThread | undefined,
+  liveProjection: LiveTraceProjectionSlice,
+  meta: {
+    readonly parentThreadId: ThreadId | null;
+    readonly parentSubagentId: NodeId | null;
+    readonly depth: number;
+  },
+  fallbackNow: DateTime.Utc,
+): OrchestrationV2TraceThread {
+  const projected = projectThreadRecordsToTraceThread({
     thread: {
       ...liveProjection.thread,
       updatedAt: liveProjection.thread.updatedAt ?? fallbackNow,
     },
-    parentThreadId: null,
-    parentSubagentId: null,
-    depth: 0,
+    parentThreadId: existing?.parentThreadId ?? meta.parentThreadId,
+    parentSubagentId: existing?.parentSubagentId ?? meta.parentSubagentId,
+    depth: existing?.depth ?? meta.depth,
     runs: liveProjection.runs,
     nodes: liveProjection.nodes,
     subagents: liveProjection.subagents,
@@ -591,61 +693,151 @@ export function mergeLiveProjectionIntoTrace(
     itemBudget: TRACE_MAX_ITEMS_PER_THREAD,
   });
 
-  if (trace === null) {
-    return {
-      rootThreadId: projectedRoot.threadId,
-      generatedAt: DateTime.makeUnsafe(nowMs),
-      maxDepth: 0,
-      threads: [projectedRoot],
-      truncated: projectedRoot.itemsTruncated,
-    };
-  }
-
-  if (trace.rootThreadId !== projectedRoot.threadId) return trace;
-  const existingRoot = trace.threads.find((thread) => thread.threadId === trace.rootThreadId);
-  if (existingRoot === undefined) {
-    return {
-      ...trace,
-      threads: [projectedRoot, ...trace.threads],
-    };
-  }
+  if (existing === undefined) return projected;
 
   const rolledBackRunIds = new Set(
     liveProjection.runs.filter((run) => run.status === "rolled_back").map((run) => run.id),
   );
-  const existingLiveItems = existingRoot.items.filter(
+  const existingLiveItems = existing.items.filter(
     (item) => item.runId === null || !rolledBackRunIds.has(item.runId),
   );
-  const existingLiveRuns = existingRoot.runs.filter((run) => !rolledBackRunIds.has(run.id));
+  const existingLiveRuns = existing.runs.filter((run) => !rolledBackRunIds.has(run.id));
   const mergedItems = mergeById(
     existingLiveItems,
-    projectedRoot.items,
+    projected.items,
     (left, right) => left.ordinal - right.ordinal,
   );
-  const mergedRoot: OrchestrationV2TraceThread = {
-    ...existingRoot,
-    title: projectedRoot.title,
-    model: projectedRoot.model,
-    driver: projectedRoot.driver ?? existingRoot.driver,
-    updatedAt: projectedRoot.updatedAt,
-    runs: mergeById(existingLiveRuns, projectedRoot.runs, (a, b) => a.ordinal - b.ordinal),
-    nodes: mergeById(existingRoot.nodes, projectedRoot.nodes),
-    subagents: mergeById(existingRoot.subagents, projectedRoot.subagents),
+  return {
+    ...existing,
+    title: projected.title,
+    model: projected.model,
+    driver: projected.driver ?? existing.driver,
+    updatedAt: projected.updatedAt,
+    runs: mergeById(existingLiveRuns, projected.runs, (a, b) => a.ordinal - b.ordinal),
+    nodes: mergeById(existing.nodes, projected.nodes),
+    subagents: mergeById(existing.subagents, projected.subagents),
     providerTurns: mergeById(
-      existingRoot.providerTurns,
-      projectedRoot.providerTurns,
+      existing.providerTurns,
+      projected.providerTurns,
       (a, b) => a.ordinal - b.ordinal,
     ),
-    runtimeRequests: mergeById(existingRoot.runtimeRequests, projectedRoot.runtimeRequests),
+    runtimeRequests: mergeById(existing.runtimeRequests, projected.runtimeRequests),
     items: mergedItems,
-    totalItemCount: Math.max(existingRoot.totalItemCount, mergedItems.length),
+    totalItemCount: Math.max(existing.totalItemCount, mergedItems.length),
   };
+}
+
+/**
+ * Overlays already-received live client projection data (root and any subscribed child threads)
+ * onto an on-demand server trace (or builds a live trace while the server RPC is in flight).
+ */
+export function mergeLiveProjectionIntoTrace(
+  trace: OrchestrationV2ThreadTrace | null,
+  liveProjection: LiveTraceProjectionSlice | null | undefined,
+  nowMs: number,
+  liveChildProjections?: ReadonlyMap<ThreadId, LiveTraceProjectionSlice> | null | undefined,
+): OrchestrationV2ThreadTrace | null {
+  if (liveProjection == null && (liveChildProjections == null || liveChildProjections.size === 0)) {
+    return trace;
+  }
+  const fallbackNow = DateTime.makeUnsafe(nowMs);
+
+  let result: OrchestrationV2ThreadTrace | null = trace;
+  if (liveProjection != null) {
+    if (result === null) {
+      const projectedRoot = mergeLiveSliceIntoTraceThread(
+        undefined,
+        liveProjection,
+        { parentThreadId: null, parentSubagentId: null, depth: 0 },
+        fallbackNow,
+      );
+      result = {
+        rootThreadId: projectedRoot.threadId,
+        generatedAt: fallbackNow,
+        maxDepth: 0,
+        threads: [projectedRoot],
+        truncated: projectedRoot.itemsTruncated,
+      };
+    } else if (result.rootThreadId === liveProjection.thread.id) {
+      const existingRoot = result.threads.find(
+        (thread) => thread.threadId === result!.rootThreadId,
+      );
+      const mergedRoot = mergeLiveSliceIntoTraceThread(
+        existingRoot,
+        liveProjection,
+        { parentThreadId: null, parentSubagentId: null, depth: 0 },
+        fallbackNow,
+      );
+      result = {
+        ...result,
+        threads:
+          existingRoot === undefined
+            ? [mergedRoot, ...result.threads]
+            : result.threads.map((thread) =>
+                thread.threadId === result!.rootThreadId ? mergedRoot : thread,
+              ),
+      };
+    }
+  }
+
+  if (result === null || liveChildProjections == null || liveChildProjections.size === 0) {
+    return result;
+  }
+
+  const nextThreads = [...result.threads];
+  const indexById = new Map<ThreadId, number>();
+  for (let i = 0; i < nextThreads.length; i += 1) {
+    indexById.set(nextThreads[i]!.threadId, i);
+  }
+  // Discover parent/depth hints from already-known threads' subagents.
+  const childHints = new Map<
+    ThreadId,
+    { readonly parentThreadId: ThreadId; readonly parentSubagentId: NodeId; readonly depth: number }
+  >();
+  for (const thread of nextThreads) {
+    for (const sub of thread.subagents) {
+      if (sub.childThreadId !== null && !childHints.has(sub.childThreadId)) {
+        childHints.set(sub.childThreadId, {
+          parentThreadId: thread.threadId,
+          parentSubagentId: sub.id,
+          depth: thread.depth + 1,
+        });
+      }
+      for (const wfAgent of sub.workflowAgents ?? []) {
+        if (wfAgent.childThreadId !== undefined && !childHints.has(wfAgent.childThreadId)) {
+          childHints.set(wfAgent.childThreadId, {
+            parentThreadId: thread.threadId,
+            parentSubagentId: sub.id,
+            depth: thread.depth + 1,
+          });
+        }
+      }
+    }
+  }
+
+  for (const [childId, slice] of liveChildProjections.entries()) {
+    if (childId === result.rootThreadId) continue;
+    const existingIdx = indexById.get(childId);
+    const existing = existingIdx !== undefined ? nextThreads[existingIdx] : undefined;
+    const hint = childHints.get(childId);
+    if (existing === undefined && hint === undefined) continue;
+    const mergedChild = mergeLiveSliceIntoTraceThread(
+      existing,
+      slice,
+      hint ?? { parentThreadId: result.rootThreadId, parentSubagentId: null, depth: 1 },
+      fallbackNow,
+    );
+    if (existingIdx !== undefined) {
+      nextThreads[existingIdx] = mergedChild;
+    } else {
+      indexById.set(childId, nextThreads.length);
+      nextThreads.push(mergedChild);
+    }
+  }
 
   return {
-    ...trace,
-    threads: trace.threads.map((thread) =>
-      thread.threadId === trace.rootThreadId ? mergedRoot : thread,
-    ),
+    ...result,
+    threads: nextThreads,
   };
 }
 
@@ -791,7 +983,116 @@ function buildTaskItem(
   };
 }
 
-function countTaskItems(items: ReadonlyArray<TraceTaskItem>, subagentCount: number): TraceCounts {
+function computeOtherUsageTokens(
+  providerTurns: ReadonlyArray<OrchestrationV2TraceProviderTurn>,
+): TraceTokenTotals {
+  let inputTokens = 0;
+  let outputTokens = 0;
+  for (const turn of providerTurns) {
+    const other = turn.turnTokenUsage?.otherUsage;
+    if (other !== undefined) {
+      inputTokens += other.inputTokens;
+      outputTokens += other.outputTokens;
+    }
+  }
+  return {
+    totalTokens: inputTokens + outputTokens,
+    inputTokens,
+    cachedInputTokens: 0,
+    outputTokens,
+    reasoningTokens: 0,
+    peakContextTokens: null,
+    maxContextTokens: null,
+  };
+}
+
+function isTerminalAgentStatus(status: string): boolean {
+  return (
+    status === "completed" ||
+    status === "failed" ||
+    status === "cancelled" ||
+    status === "interrupted"
+  );
+}
+
+function clampItemsToTerminalEnd(
+  items: ReadonlyArray<TraceTaskItem>,
+  terminalEndMs: number | null,
+): ReadonlyArray<TraceTaskItem> {
+  if (!items.some((item) => item.isActive)) return items;
+  return items.map((item) => {
+    if (!item.isActive) return item;
+    const clampedEnd =
+      terminalEndMs !== null
+        ? Math.max(item.startMs, Math.min(item.endMs, terminalEndMs))
+        : item.startMs;
+    return {
+      ...item,
+      endMs: clampedEnd,
+      durationMs: Math.max(0, clampedEnd - item.startMs),
+      isActive: false,
+    };
+  });
+}
+
+function computeActionBreakdown(items: ReadonlyArray<TraceTaskItem>): TraceAgentActionShare[] {
+  const byAction = new Map<
+    OrchestrationV2TraceItemAction,
+    { count: number; durationMs: number; failures: number }
+  >();
+  for (const item of items) {
+    if (!isToolTraceAction(item.action)) continue;
+    const entry = byAction.get(item.action) ?? { count: 0, durationMs: 0, failures: 0 };
+    entry.count += 1;
+    entry.durationMs += item.durationMs;
+    if (item.isFailure) entry.failures += 1;
+    byAction.set(item.action, entry);
+  }
+  return [...byAction.entries()]
+    .map(([action, entry]) => ({ action, ...entry }))
+    .sort((left, right) => right.count - left.count || right.durationMs - left.durationMs);
+}
+
+function deriveLatestActivityTitle(
+  items: ReadonlyArray<TraceTaskItem>,
+  progress: string | null,
+): string | null {
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    const item = items[i]!;
+    if (isToolTraceAction(item.action) && item.title.trim().length > 0) {
+      return item.title;
+    }
+  }
+  if (progress !== null && progress.trim().length > 0) return progress;
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    const item = items[i]!;
+    if (item.action !== "user" && item.title.trim().length > 0) {
+      return item.title;
+    }
+  }
+  return null;
+}
+
+function buildLocalAxis(startMs: number | null, endMs: number | null): TraceTimeAxis {
+  const minMs = startMs ?? 0;
+  const maxMs = endMs !== null && endMs > minMs ? endMs : minMs + 1_000;
+  const span = Math.max(1, maxMs - minMs);
+  return {
+    minMs,
+    maxMs,
+    activeDurationMs: span,
+    segments: [{ startMs: minMs, endMs: maxMs, startRatio: 0, endRatio: 1 }],
+    gaps: [],
+    ticks: [],
+    mapTimeToRatio: (timeMs: number) => Math.max(0, Math.min(1, (timeMs - minMs) / span)),
+  };
+}
+
+function countTaskItems(
+  items: ReadonlyArray<TraceTaskItem>,
+  subagentCount: number,
+  reportedToolCalls = 0,
+): TraceCounts {
   let reads = 0;
   let edits = 0;
   let commands = 0;
@@ -855,6 +1156,8 @@ function countTaskItems(items: ReadonlyArray<TraceTaskItem>, subagentCount: numb
     }
   }
 
+  const effectiveTotalTools = totalTools > 0 ? totalTools : Math.max(0, reportedToolCalls);
+
   return {
     reads,
     edits,
@@ -869,7 +1172,7 @@ function countTaskItems(items: ReadonlyArray<TraceTaskItem>, subagentCount: numb
     userInputs,
     failures,
     searchNoMatches,
-    totalTools,
+    totalTools: effectiveTotalTools,
     totalItems: items.length,
   };
 }
@@ -1220,6 +1523,11 @@ interface DraftAgentNode {
   readonly threadId: ThreadId | null;
   readonly subagentId: NodeId | null;
   readonly remoteLabel: string | undefined;
+  readonly progress: string | null;
+  readonly phaseIndex: number | null;
+  readonly phaseTitle: string | null;
+  readonly dataPending: boolean;
+  readonly reportedToolCalls: number;
   readonly status: string;
   readonly hasWaitingRequest: boolean;
   readonly startMs: number | null;
@@ -1229,6 +1537,99 @@ interface DraftAgentNode {
   readonly tokens: TraceTokenTotals;
   readonly directSubagentCount: number;
   readonly children: DraftAgentNode[];
+}
+
+function deduplicateThreadSubagents(
+  subagents: ReadonlyArray<OrchestrationV2TraceSubagent>,
+): OrchestrationV2TraceSubagent[] {
+  const sorted = [...subagents].sort((left, right) => {
+    const leftMs = toEpochMs(left.startedAt) ?? toEpochMs(left.updatedAt) ?? 0;
+    const rightMs = toEpochMs(right.startedAt) ?? toEpochMs(right.updatedAt) ?? 0;
+    return leftMs - rightMs || left.id.localeCompare(right.id);
+  });
+
+  const merged: OrchestrationV2TraceSubagent[] = [];
+  const indexByChildThreadId = new Map<ThreadId, number>();
+
+  for (const subagent of sorted) {
+    const hasWorkflow = subagent.workflowAgents !== undefined && subagent.workflowAgents.length > 0;
+    if (subagent.childThreadId === null || hasWorkflow) {
+      merged.push(subagent);
+      continue;
+    }
+    const existingIndex = indexByChildThreadId.get(subagent.childThreadId);
+    if (existingIndex === undefined) {
+      indexByChildThreadId.set(subagent.childThreadId, merged.length);
+      merged.push(subagent);
+      continue;
+    }
+    const prev = merged[existingIndex]!;
+    const prevStart = toEpochMs(prev.startedAt);
+    const nextStart = toEpochMs(subagent.startedAt);
+    const prevEnd = toEpochMs(prev.completedAt);
+    const nextEnd = toEpochMs(subagent.completedAt);
+    const prevUpdated = toEpochMs(prev.updatedAt) ?? 0;
+    const nextUpdated = toEpochMs(subagent.updatedAt) ?? 0;
+    const nextIsActive =
+      subagent.status === "running" ||
+      subagent.status === "pending" ||
+      subagent.status === "waiting";
+    const prevIsActive =
+      prev.status === "running" || prev.status === "pending" || prev.status === "waiting";
+    const combinedStatus = nextIsActive
+      ? subagent.status
+      : prevIsActive && prevUpdated > nextUpdated
+        ? prev.status
+        : subagent.status;
+    merged[existingIndex] = {
+      ...prev,
+      title: subagent.title ?? prev.title,
+      model: subagent.model ?? prev.model,
+      ...(subagent.executedModel !== undefined
+        ? { executedModel: subagent.executedModel }
+        : prev.executedModel !== undefined
+          ? { executedModel: prev.executedModel }
+          : {}),
+      ...(subagent.progress !== undefined
+        ? { progress: subagent.progress }
+        : prev.progress !== undefined
+          ? { progress: prev.progress }
+          : {}),
+      status: combinedStatus,
+      startedAt:
+        prevStart !== null && nextStart !== null
+          ? prevStart <= nextStart
+            ? prev.startedAt
+            : subagent.startedAt
+          : (prev.startedAt ?? subagent.startedAt),
+      completedAt:
+        nextIsActive || prevIsActive
+          ? null
+          : prevEnd !== null && nextEnd !== null
+            ? nextEnd >= prevEnd
+              ? subagent.completedAt
+              : prev.completedAt
+            : (subagent.completedAt ?? prev.completedAt),
+      updatedAt: nextUpdated >= prevUpdated ? subagent.updatedAt : prev.updatedAt,
+    };
+  }
+
+  return merged;
+}
+
+function resolveOwnerSubagentId(
+  subagent: OrchestrationV2TraceSubagent,
+  subagentIds: ReadonlySet<NodeId>,
+  nodeById: ReadonlyMap<NodeId, OrchestrationV2TraceNode>,
+): NodeId | null {
+  let cursor: NodeId | null = subagent.parentNodeId;
+  const visited = new Set<NodeId>([subagent.id]);
+  while (cursor !== null && !visited.has(cursor)) {
+    if (subagentIds.has(cursor)) return cursor;
+    visited.add(cursor);
+    cursor = nodeById.get(cursor)?.parentNodeId ?? null;
+  }
+  return null;
 }
 
 function resolveThreadStatus(
@@ -1407,7 +1808,8 @@ function collectDelegatedIntervals(thread: OrchestrationV2TraceThread, nowMs: nu
 
 /**
  * Pure aggregation over an OrchestrationV2ThreadTrace: builds agent tree, compressed time axis,
- * per-agent lanes with burst folding, wall-time breakdown, tool & command insights, and file heatmap.
+ * per-agent lanes with burst folding, wall-time breakdown, tool & command insights, file heatmap,
+ * and execution DAG with critical path and causal file-handoff edges.
  */
 export function aggregateThreadTrace(
   trace: OrchestrationV2ThreadTrace,
@@ -1419,7 +1821,18 @@ export function aggregateThreadTrace(
   const workspaceRoot = options.workspaceRoot ?? null;
   const collapsedAgentIds = options.collapsedAgentIds ?? new Set<string>();
   const actionFilter = options.actionFilter ?? null;
+  const isTraceLoading = options.isTraceLoading ?? true;
   const resolve = options.resolve ?? mFallback;
+
+  const emptyDag: TraceDagGraph = {
+    nodes: [],
+    edges: [],
+    criticalPathNodeIds: [],
+    criticalPathEdgeIds: [],
+    criticalPathMs: 0,
+    fileHandoffCount: 0,
+    maxDepth: 0,
+  };
 
   const threadById = new Map<ThreadId, OrchestrationV2TraceThread>();
   for (const thread of trace.threads) {
@@ -1448,6 +1861,8 @@ export function aggregateThreadTrace(
       counts: emptyCounts(),
       tokens: emptyTokens(),
       agents: [],
+      allAgents: [],
+      dag: emptyDag,
       allAgentCount: 0,
       activeAgentCount: 0,
       failedAgentCount: 0,
@@ -1469,6 +1884,15 @@ export function aggregateThreadTrace(
     );
   }
 
+  // Index lineage-linked child threads by parentThreadId so orphaned/lineage-only subagent threads are included.
+  const childThreadsByParentId = new Map<ThreadId, OrchestrationV2TraceThread[]>();
+  for (const thread of trace.threads) {
+    if (thread.parentThreadId === null || thread.parentThreadId === thread.threadId) continue;
+    const list = childThreadsByParentId.get(thread.parentThreadId);
+    if (list) list.push(thread);
+    else childThreadsByParentId.set(thread.parentThreadId, [thread]);
+  }
+
   const visitedThreadIds = new Set<ThreadId>();
 
   const buildWorkflowAgentNode = (
@@ -1481,6 +1905,7 @@ export function aggregateThreadTrace(
       agent.childThreadId !== undefined && !visitedThreadIds.has(agent.childThreadId)
         ? threadById.get(agent.childThreadId)
         : undefined;
+    const labelWithPhase = agent.phaseTitle ? `${agent.label} · ${agent.phaseTitle}` : agent.label;
     if (childThread !== undefined) {
       return buildThreadAgentNode({
         thread: childThread,
@@ -1492,6 +1917,9 @@ export function aggregateThreadTrace(
         overrideModel: agent.model ?? childThread.model,
         subagentId: subagent.id,
         fallbackTokens: agent.totalTokens,
+        reportedToolCalls: agent.toolCalls ?? 0,
+        phaseIndex: agent.phaseIndex ?? null,
+        phaseTitle: agent.phaseTitle ?? null,
         explicitStartMs: agent.startedAt ?? agent.queuedAt ?? null,
         explicitEndMs: agent.completedAt ?? null,
         explicitStatus: agent.state,
@@ -1511,12 +1939,18 @@ export function aggregateThreadTrace(
       parentId,
       kind: "workflow_agent",
       depth,
-      title: agent.phaseTitle ? `${agent.label} · ${agent.phaseTitle}` : agent.label,
+      title: labelWithPhase,
       model: agent.model ?? subagent.executedModel ?? subagent.model,
       driver: subagent.driver,
       threadId: agent.childThreadId ?? null,
       subagentId: subagent.id,
       remoteLabel: undefined,
+      progress: null,
+      phaseIndex: agent.phaseIndex ?? null,
+      phaseTitle: agent.phaseTitle ?? null,
+      dataPending:
+        isTraceLoading && agent.childThreadId !== undefined && !threadById.has(agent.childThreadId),
+      reportedToolCalls: agent.toolCalls ?? 0,
       status: agent.state,
       hasWaitingRequest: false,
       startMs,
@@ -1541,27 +1975,45 @@ export function aggregateThreadTrace(
     readonly overrideTitle?: string | null | undefined;
     readonly overrideModel?: string | null | undefined;
     readonly subagentId: NodeId | null;
+    readonly progress?: string | null | undefined;
+    readonly phaseIndex?: number | null | undefined;
+    readonly phaseTitle?: string | null | undefined;
+    readonly reportedToolCalls?: number | undefined;
     readonly fallbackTokens?: number | undefined;
     readonly explicitStartMs?: number | null | undefined;
     readonly explicitEndMs?: number | null | undefined;
     readonly explicitStatus?: string | undefined;
+    readonly nestedSubagents?: ReadonlyArray<OrchestrationV2TraceSubagent> | undefined;
+    readonly buildNestedChild?:
+      | ((
+          sub: OrchestrationV2TraceSubagent,
+          parentAgentId: string,
+          childDepth: number,
+        ) => DraftAgentNode)
+      | undefined;
   }): DraftAgentNode => {
     const { thread } = params;
     visitedThreadIds.add(thread.threadId);
-    const allThreadItems = taskItemsByThreadId.get(thread.threadId) ?? [];
+    const rawThreadItems = taskItemsByThreadId.get(thread.threadId) ?? [];
 
-    // Identify items owned by inline provider-native subagents (those without a child thread).
+    const dedupedSubagents = deduplicateThreadSubagents(thread.subagents);
+    const nodeById = new Map<NodeId, OrchestrationV2TraceNode>();
+    for (const node of thread.nodes) {
+      nodeById.set(node.id, node);
+    }
+
+    // Identify items owned by inline provider-native subagents (those without a loaded child thread).
     const nodeIdByItemId = new Map<TurnItemId, NodeId | null>();
     for (const raw of thread.items) {
       nodeIdByItemId.set(raw.id, raw.nodeId);
     }
     const nativeSubagentItemIds = new Set<TurnItemId>();
     const nativeItemsBySubagentId = new Map<NodeId, TraceTaskItem[]>();
-    for (const subagent of thread.subagents) {
-      if (subagent.childThreadId !== null) continue;
+    for (const subagent of dedupedSubagents) {
+      if (subagent.childThreadId !== null && threadById.has(subagent.childThreadId)) continue;
       if (subagent.workflowAgents && subagent.workflowAgents.length > 0) continue;
       const descendantNodes = buildDescendantNodeSet(subagent.id, thread.nodes);
-      const owned = allThreadItems.filter((item) => {
+      const owned = rawThreadItems.filter((item) => {
         if (item.type === "subagent" || item.id === (subagent.id as string)) return false;
         const itemNodeId = nodeIdByItemId.get(item.id);
         return itemNodeId !== null && itemNodeId !== undefined && descendantNodes.has(itemNodeId);
@@ -1572,12 +2024,22 @@ export function aggregateThreadTrace(
       }
     }
 
-    const ownItems = allThreadItems.filter((item) => !nativeSubagentItemIds.has(item.id));
+    const unfilteredOwnItems = rawThreadItems.filter((item) => !nativeSubagentItemIds.has(item.id));
+    const explicitTerminal =
+      params.explicitStatus !== undefined && isTerminalAgentStatus(params.explicitStatus);
+    const terminalClampMs = explicitTerminal
+      ? (params.explicitEndMs ?? toEpochMs(thread.updatedAt))
+      : null;
+    const ownItems = explicitTerminal
+      ? clampItemsToTerminalEnd(unfilteredOwnItems, terminalClampMs)
+      : unfilteredOwnItems;
+
     const resolvedState = resolveThreadStatus(thread, ownItems);
-    const status =
-      resolvedState.hasWaitingRequest ||
-      resolvedState.status === "running" ||
-      params.explicitStatus === undefined
+    const status = explicitTerminal
+      ? params.explicitStatus!
+      : resolvedState.hasWaitingRequest ||
+          resolvedState.status === "running" ||
+          params.explicitStatus === undefined
         ? resolvedState.status
         : params.explicitStatus;
     const isActive =
@@ -1603,23 +2065,62 @@ export function aggregateThreadTrace(
         ? { ...computedTokens, totalTokens: params.fallbackTokens }
         : computedTokens;
 
-    const children: DraftAgentNode[] = [];
-    const sortedSubagents = [...thread.subagents].sort((left, right) => {
-      const leftMs = toEpochMs(left.startedAt) ?? toEpochMs(left.updatedAt) ?? 0;
-      const rightMs = toEpochMs(right.startedAt) ?? toEpochMs(right.updatedAt) ?? 0;
-      return leftMs - rightMs || left.id.localeCompare(right.id);
-    });
+    // Group subagents in this thread by whether they hang off another subagent in the same thread
+    // (e.g., Claude nested subagents where nested.parentNodeId === outer.id).
+    const subagentIdsInThread = new Set<NodeId>(dedupedSubagents.map((s) => s.id));
+    const nestedByOwnerId = new Map<NodeId, OrchestrationV2TraceSubagent[]>();
+    const topLevelSubagents: OrchestrationV2TraceSubagent[] = [];
+    for (const subagent of dedupedSubagents) {
+      const ownerId = resolveOwnerSubagentId(subagent, subagentIdsInThread, nodeById);
+      if (ownerId !== null) {
+        const list = nestedByOwnerId.get(ownerId);
+        if (list) list.push(subagent);
+        else nestedByOwnerId.set(ownerId, [subagent]);
+      } else {
+        topLevelSubagents.push(subagent);
+      }
+    }
 
-    for (const subagent of sortedSubagents) {
+    const builtSubagentIds = new Set<NodeId>();
+    const buildSubagentChild = (
+      subagent: OrchestrationV2TraceSubagent,
+      parentAgentId: string,
+      childDepth: number,
+    ): DraftAgentNode => {
+      builtSubagentIds.add(subagent.id);
       const subStart = toEpochMs(subagent.startedAt);
       const subEnd = toEpochMs(subagent.completedAt);
       const subUpdated = toEpochMs(subagent.updatedAt);
+      const subNested = (nestedByOwnerId.get(subagent.id) ?? []).filter(
+        (child) => !builtSubagentIds.has(child.id),
+      );
 
       if (subagent.workflowAgents && subagent.workflowAgents.length > 0) {
         const wfId = `subagent:${subagent.id}`;
         const wfChildren = subagent.workflowAgents.map((agent) =>
-          buildWorkflowAgentNode(wfId, params.depth + 2, subagent, agent),
+          buildWorkflowAgentNode(wfId, childDepth + 1, subagent, agent),
         );
+        for (const nested of subNested) {
+          if (!builtSubagentIds.has(nested.id)) {
+            wfChildren.push(buildSubagentChild(nested, wfId, childDepth + 1));
+          }
+        }
+        // Preserve coordinator's own items when its childThread is loaded.
+        let coordinatorItems: ReadonlyArray<TraceTaskItem> = [];
+        let coordinatorTokens = emptyTokens();
+        if (subagent.childThreadId !== null && !visitedThreadIds.has(subagent.childThreadId)) {
+          const coordThread = threadById.get(subagent.childThreadId);
+          if (coordThread !== undefined) {
+            visitedThreadIds.add(coordThread.threadId);
+            const rawCoordItems = (taskItemsByThreadId.get(coordThread.threadId) ?? []).filter(
+              (item) => item.type !== "subagent",
+            );
+            coordinatorItems = isTerminalAgentStatus(subagent.status)
+              ? clampItemsToTerminalEnd(rawCoordItems, subEnd ?? subUpdated)
+              : rawCoordItems;
+            coordinatorTokens = computeThreadTokens(coordThread.providerTurns);
+          }
+        }
         const wfActive =
           subagent.status === "running" ||
           subagent.status === "pending" ||
@@ -1634,17 +2135,27 @@ export function aggregateThreadTrace(
           (max, c) => (c.endMs === null ? max : max === null ? c.endMs : Math.max(max, c.endMs)),
           subEnd,
         );
-        children.push({
+        const childrenHaveTokens = wfChildren.some((c) => c.tokens.totalTokens > 0);
+        return {
           id: wfId,
-          parentId: params.agentId,
+          parentId: parentAgentId,
           kind: "workflow",
-          depth: params.depth + 1,
+          depth: childDepth,
           title: subagent.workflowName ?? subagent.title ?? resolve(msg("Workflow")),
           model: subagent.executedModel ?? subagent.model,
           driver: subagent.driver,
           threadId: subagent.childThreadId,
           subagentId: subagent.id,
           remoteLabel: subagent.remoteChildLabel,
+          progress: subagent.progress ?? null,
+          phaseIndex: null,
+          phaseTitle: null,
+          dataPending: false,
+          reportedToolCalls:
+            coordinatorItems.length === 0 &&
+            !wfChildren.some((c) => c.items.length > 0 || c.reportedToolCalls > 0)
+              ? (subagent.workflowToolCalls ?? 0)
+              : 0,
           status: subagent.status,
           hasWaitingRequest: subagent.status === "waiting",
           startMs: childStart,
@@ -1653,43 +2164,47 @@ export function aggregateThreadTrace(
               ? Math.max(childEnd ?? childStart, nowMs)
               : (childEnd ?? subUpdated),
           lastActivityMs: subUpdated ?? childEnd ?? childStart,
-          items: [],
-          tokens: {
-            ...emptyTokens(),
-            // Avoid double-counting when workflow children already carry token totals.
-            totalTokens: wfChildren.some((c) => c.tokens.totalTokens > 0)
-              ? 0
-              : (subagent.workflowTotalTokens ?? 0),
-          },
+          items: coordinatorItems,
+          tokens: childrenHaveTokens
+            ? emptyTokens()
+            : coordinatorTokens.totalTokens > 0
+              ? coordinatorTokens
+              : {
+                  ...emptyTokens(),
+                  totalTokens: subagent.workflowTotalTokens ?? 0,
+                },
           directSubagentCount: wfChildren.length,
           children: wfChildren,
-        });
-        continue;
+        };
       }
 
       if (subagent.childThreadId !== null && !visitedThreadIds.has(subagent.childThreadId)) {
         const childThread = threadById.get(subagent.childThreadId);
         if (childThread !== undefined) {
-          children.push(
-            buildThreadAgentNode({
-              thread: childThread,
-              agentId: `subagent:${subagent.id}:${childThread.threadId}`,
-              parentId: params.agentId,
-              kind: "subagent",
-              depth: params.depth + 1,
-              overrideTitle: subagent.title ?? childThread.title,
-              overrideModel: subagent.executedModel ?? subagent.model ?? childThread.model,
-              subagentId: subagent.id,
-              explicitStartMs: subStart,
-              explicitEndMs: subEnd,
-              explicitStatus: subagent.status,
-            }),
-          );
-          continue;
+          return buildThreadAgentNode({
+            thread: childThread,
+            agentId: `subagent:${subagent.id}:${childThread.threadId}`,
+            parentId: parentAgentId,
+            kind: "subagent",
+            depth: childDepth,
+            overrideTitle: subagent.title ?? childThread.title,
+            overrideModel: subagent.executedModel ?? subagent.model ?? childThread.model,
+            subagentId: subagent.id,
+            progress: subagent.progress ?? null,
+            explicitStartMs: subStart,
+            explicitEndMs: subEnd,
+            explicitStatus: subagent.status,
+            nestedSubagents: subNested,
+            buildNestedChild: buildSubagentChild,
+          });
         }
       }
 
-      const ownedItems = nativeItemsBySubagentId.get(subagent.id) ?? [];
+      const rawOwnedItems = nativeItemsBySubagentId.get(subagent.id) ?? [];
+      const subTerminal = isTerminalAgentStatus(subagent.status);
+      const ownedItems = subTerminal
+        ? clampItemsToTerminalEnd(rawOwnedItems, subEnd ?? subUpdated)
+        : rawOwnedItems;
       const subActive =
         subagent.status === "running" ||
         subagent.status === "pending" ||
@@ -1703,11 +2218,16 @@ export function aggregateThreadTrace(
         nowMs,
       });
 
-      children.push({
-        id: `subagent:${subagent.id}`,
-        parentId: params.agentId,
+      const nodeAgentId = `subagent:${subagent.id}`;
+      const nestedChildren = subNested
+        .filter((nested) => !builtSubagentIds.has(nested.id))
+        .map((nested) => buildSubagentChild(nested, nodeAgentId, childDepth + 1));
+
+      return {
+        id: nodeAgentId,
+        parentId: parentAgentId,
         kind: subagent.remoteChildLabel !== undefined ? "remote" : "subagent",
-        depth: params.depth + 1,
+        depth: childDepth,
         title:
           subagent.title ??
           (subagent.remoteChildLabel
@@ -1718,6 +2238,15 @@ export function aggregateThreadTrace(
         threadId: subagent.childThreadId ?? subagent.remoteChildThreadId ?? null,
         subagentId: subagent.id,
         remoteLabel: subagent.remoteChildLabel,
+        progress: subagent.progress ?? null,
+        phaseIndex: null,
+        phaseTitle: null,
+        dataPending:
+          isTraceLoading &&
+          subagent.childThreadId !== null &&
+          !threadById.has(subagent.childThreadId) &&
+          subagent.remoteChildLabel === undefined,
+        reportedToolCalls: 0,
         status: subagent.status,
         hasWaitingRequest: subagent.status === "waiting",
         startMs: subSpan.startMs,
@@ -1725,9 +2254,37 @@ export function aggregateThreadTrace(
         lastActivityMs: subSpan.lastActivityMs ?? subUpdated,
         items: ownedItems,
         tokens: emptyTokens(),
-        directSubagentCount: 0,
-        children: [],
-      });
+        directSubagentCount: nestedChildren.length,
+        children: nestedChildren,
+      };
+    };
+
+    const children: DraftAgentNode[] = [];
+    for (const subagent of topLevelSubagents) {
+      if (builtSubagentIds.has(subagent.id)) continue;
+      children.push(buildSubagentChild(subagent, params.agentId, params.depth + 1));
+    }
+
+    // Attach any nested subagents hanging off this agent inside its parent thread (e.g., Claude nested subagents).
+    if (params.nestedSubagents && params.buildNestedChild) {
+      for (const nested of params.nestedSubagents) {
+        children.push(params.buildNestedChild(nested, params.agentId, params.depth + 1));
+      }
+    }
+
+    // Attach any lineage-linked child threads that weren't referenced by subagents[].
+    for (const lineageChild of childThreadsByParentId.get(thread.threadId) ?? []) {
+      if (visitedThreadIds.has(lineageChild.threadId)) continue;
+      children.push(
+        buildThreadAgentNode({
+          thread: lineageChild,
+          agentId: `thread:${lineageChild.threadId}`,
+          parentId: params.agentId,
+          kind: "subagent",
+          depth: params.depth + 1,
+          subagentId: lineageChild.parentSubagentId,
+        }),
+      );
     }
 
     return {
@@ -1741,6 +2298,11 @@ export function aggregateThreadTrace(
       threadId: thread.threadId,
       subagentId: params.subagentId,
       remoteLabel: undefined,
+      progress: params.progress ?? null,
+      phaseIndex: params.phaseIndex ?? null,
+      phaseTitle: params.phaseTitle ?? null,
+      dataPending: false,
+      reportedToolCalls: params.reportedToolCalls ?? 0,
       status,
       hasWaitingRequest: resolvedState.hasWaitingRequest,
       startMs: span.startMs,
@@ -1762,6 +2324,83 @@ export function aggregateThreadTrace(
     subagentId: null,
   });
 
+  // Compute critical path through the execution tree/workflow phases.
+  const criticalPathNodeIdSet = new Set<string>();
+  const criticalPathEdgeIdSet = new Set<string>();
+  const nodeDurationOf = (node: DraftAgentNode) =>
+    node.startMs !== null && node.endMs !== null ? Math.max(0, node.endMs - node.startMs) : 0;
+
+  const computeSubtreeWeight = (node: DraftAgentNode): number => {
+    const selfDur = nodeDurationOf(node);
+    if (node.children.length === 0) return selfDur;
+    if (node.kind === "workflow") {
+      const byPhase = new Map<number, DraftAgentNode[]>();
+      const unphased: DraftAgentNode[] = [];
+      for (const child of node.children) {
+        if (child.phaseIndex !== null) {
+          const list = byPhase.get(child.phaseIndex);
+          if (list) list.push(child);
+          else byPhase.set(child.phaseIndex, [child]);
+        } else {
+          unphased.push(child);
+        }
+      }
+      if (byPhase.size > 1) {
+        let phaseSum = 0;
+        for (const group of byPhase.values()) {
+          phaseSum += Math.max(...group.map(computeSubtreeWeight));
+        }
+        return Math.max(selfDur, phaseSum);
+      }
+    }
+    const maxChild = Math.max(...node.children.map(computeSubtreeWeight));
+    return Math.max(selfDur, maxChild);
+  };
+
+  const markCriticalPath = (node: DraftAgentNode) => {
+    criticalPathNodeIdSet.add(node.id);
+    if (node.children.length === 0) return;
+
+    if (node.kind === "workflow") {
+      const byPhase = new Map<number, DraftAgentNode[]>();
+      for (const child of node.children) {
+        if (child.phaseIndex !== null) {
+          const list = byPhase.get(child.phaseIndex);
+          if (list) list.push(child);
+          else byPhase.set(child.phaseIndex, [child]);
+        }
+      }
+      if (byPhase.size > 1) {
+        const sortedPhases = [...byPhase.entries()].sort((a, b) => a[0] - b[0]);
+        let prevWinner: DraftAgentNode | null = null;
+        for (const [, group] of sortedPhases) {
+          const winner = group.reduce((best, candidate) =>
+            computeSubtreeWeight(candidate) > computeSubtreeWeight(best) ? candidate : best,
+          );
+          if (prevWinner === null) {
+            criticalPathEdgeIdSet.add(`spawn:${node.id}->${winner.id}`);
+          } else {
+            criticalPathEdgeIdSet.add(`phase:${prevWinner.id}->${winner.id}`);
+          }
+          markCriticalPath(winner);
+          prevWinner = winner;
+        }
+        return;
+      }
+    }
+
+    const winner = node.children.reduce((best, candidate) => {
+      const candW = computeSubtreeWeight(candidate);
+      const bestW = computeSubtreeWeight(best);
+      if (candW !== bestW) return candW > bestW ? candidate : best;
+      return (candidate.endMs ?? 0) > (best.endMs ?? 0) ? candidate : best;
+    });
+    criticalPathEdgeIdSet.add(`spawn:${node.id}->${winner.id}`);
+    markCriticalPath(winner);
+  };
+  markCriticalPath(rootDraft);
+  const criticalPathMs = computeSubtreeWeight(rootDraft);
+
   // Collect all active intervals across the entire tree for the shared compressed time axis.
   const allActiveIntervals: Interval[] = [];
   const allDraftNodes: DraftAgentNode[] = [];
@@ -1780,9 +2419,15 @@ export function aggregateThreadTrace(
   };
   walkAll(rootDraft);
 
-  for (const thread of trace.threads) {
-    const items = taskItemsByThreadId.get(thread.threadId) ?? [];
-    for (const interval of collectRunIntervals(thread, items, nowMs)) {
+  const rootItemsForIntervals = taskItemsByThreadId.get(rootThread.threadId) ?? [];
+  for (const interval of collectRunIntervals(rootThread, rootItemsForIntervals, nowMs)) {
+    allActiveIntervals.push(interval);
+  }
+  for (const node of allDraftNodes) {
+    if (node.kind === "root" || node.threadId === null) continue;
+    const childThread = threadById.get(node.threadId);
+    if (!childThread) continue;
+    for (const interval of collectRunIntervals(childThread, node.items, nowMs)) {
       allActiveIntervals.push(interval);
     }
   }
@@ -1798,7 +2443,7 @@ export function aggregateThreadTrace(
   const axis = buildTimeAxis(allActiveIntervals, fallbackMinMs, fallbackMaxMs);
 
   // Wall-time breakdown on the root thread using exact non-overlapping interval algebra.
-  const rootItems = taskItemsByThreadId.get(rootThread.threadId) ?? [];
+  const rootItems = rootItemsForIntervals;
   const rawRootRunIntervals = collectRunIntervals(rootThread, rootItems, nowMs);
   const activeRunIntervals = bridgeIntervals(rawRootRunIntervals, 0);
   const activeWallMs = sumIntervalsMs(activeRunIntervals);
@@ -1840,10 +2485,13 @@ export function aggregateThreadTrace(
 
   // Flatten agent tree respecting collapsedAgentIds, while aggregating global metrics across ALL agents.
   const visibleAgents: TraceAgentRow[] = [];
+  const allAgents: TraceAgentRow[] = [];
   let globalCounts = emptyCounts();
   let globalTokens = emptyTokens();
+  let childThreadsReportedTokens = false;
   let activeAgentCount = 0;
   let failedAgentCount = 0;
+  let maxAgentDepth = 0;
 
   const actionInsightMap = new Map<
     OrchestrationV2TraceItemAction,
@@ -1870,7 +2518,17 @@ export function aggregateThreadTrace(
       writes: number;
       additions: number;
       deletions: number;
-      agents: Map<string, { agentTitle: string; depth: number; reads: number; writes: number }>;
+      agents: Map<
+        string,
+        {
+          agentTitle: string;
+          depth: number;
+          reads: number;
+          writes: number;
+          firstWriteMs: number | null;
+          lastTouchMs: number;
+        }
+      >;
       latestRunId: RunId | null;
       latestWriteItemId: TurnItemId | null;
       latestWriteThreadId: ThreadId | null;
@@ -1881,6 +2539,7 @@ export function aggregateThreadTrace(
   >();
 
   const visitDraft = (node: DraftAgentNode, parentVisible: boolean) => {
+    if (node.depth > maxAgentDepth) maxAgentDepth = node.depth;
     const { liveness, quietDurationMs } = resolveAgentLiveness({
       status: node.status,
       hasWaitingRequest: node.hasWaitingRequest,
@@ -1894,8 +2553,11 @@ export function aggregateThreadTrace(
       liveness === "stalled";
     if (isActive) activeAgentCount += 1;
     if (liveness === "failed") failedAgentCount += 1;
+    if (node.kind !== "root" && node.tokens.totalTokens > 0) {
+      childThreadsReportedTokens = true;
+    }
 
-    const counts = countTaskItems(node.items, node.directSubagentCount);
+    const counts = countTaskItems(node.items, node.directSubagentCount, node.reportedToolCalls);
     globalCounts = {
       reads: globalCounts.reads + counts.reads,
       edits: globalCounts.edits + counts.edits,
@@ -1914,6 +2576,8 @@ export function aggregateThreadTrace(
       totalItems: globalCounts.totalItems + counts.totalItems,
     };
     globalTokens = addTokens(globalTokens, node.tokens);
+
+    const agentFiles = new Map<string, number>();
 
     for (const item of node.items) {
       if (isToolTraceAction(item.action)) {
@@ -1983,6 +2647,7 @@ export function aggregateThreadTrace(
       if ((item.action === "read" || item.action === "edit") && item.filePaths.length > 0) {
         const isWrite = item.action === "edit";
         for (const filePath of item.filePaths) {
+          agentFiles.set(filePath, (agentFiles.get(filePath) ?? 0) + (isWrite ? 2 : 1));
           let record = fileMap.get(filePath);
           if (record === undefined) {
             record = {
@@ -2024,57 +2689,106 @@ export function aggregateThreadTrace(
             depth: node.depth,
             reads: 0,
             writes: 0,
+            firstWriteMs: null,
+            lastTouchMs: item.endMs,
           };
-          if (isWrite) agentTouch.writes += 1;
-          else agentTouch.reads += 1;
+          if (isWrite) {
+            agentTouch.writes += 1;
+            agentTouch.firstWriteMs =
+              agentTouch.firstWriteMs === null
+                ? item.startMs
+                : Math.min(agentTouch.firstWriteMs, item.startMs);
+          } else {
+            agentTouch.reads += 1;
+          }
+          agentTouch.lastTouchMs = Math.max(agentTouch.lastTouchMs, item.endMs);
           record.agents.set(node.id, agentTouch);
         }
       }
     }
 
     const collapsed = collapsedAgentIds.has(node.id);
+    const { marks, taskEntries } = buildTaskEntriesAndMarks({
+      agentId: node.id,
+      agentTitle: node.title,
+      items: node.items,
+      foldBursts,
+      includeNonToolItems,
+      actionFilter,
+      axis,
+    });
+    const { taskEntries: allTaskEntries } = buildTaskEntriesAndMarks({
+      agentId: node.id,
+      agentTitle: node.title,
+      items: node.items,
+      foldBursts,
+      includeNonToolItems: true,
+      actionFilter: null,
+      axis,
+    });
+    const localAxis = buildLocalAxis(node.startMs, node.endMs);
+    const { marks: localMarks } = buildTaskEntriesAndMarks({
+      agentId: node.id,
+      agentTitle: node.title,
+      items: node.items,
+      foldBursts: false,
+      includeNonToolItems: counts.totalTools === 0,
+      actionFilter: null,
+      axis: localAxis,
+    });
+
+    const durationMs =
+      node.startMs !== null && node.endMs !== null ? Math.max(0, node.endMs - node.startMs) : 0;
+    const actionBreakdown = computeActionBreakdown(node.items);
+    const topFiles = [...agentFiles.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, 4)
+      .map(([path]) => path);
+
+    const row: TraceAgentRow = {
+      id: node.id,
+      parentId: node.parentId,
+      kind: node.kind,
+      depth: node.depth,
+      title: node.title,
+      model: node.model,
+      driver: node.driver,
+      threadId: node.threadId,
+      subagentId: node.subagentId,
+      remoteLabel: node.remoteLabel,
+      progress: node.progress,
+      latestActivityTitle: deriveLatestActivityTitle(node.items, node.progress),
+      phaseIndex: node.phaseIndex,
+      phaseTitle: node.phaseTitle,
+      liveness,
+      isActive,
+      isOnCriticalPath: criticalPathNodeIdSet.has(node.id),
+      dataPending: node.dataPending,
+      reportedToolCalls: node.reportedToolCalls,
+      startMs: node.startMs,
+      endMs: node.endMs,
+      durationMs,
+      startRatio: node.startMs !== null ? axis.mapTimeToRatio(node.startMs) : null,
+      endRatio: node.endMs !== null ? axis.mapTimeToRatio(node.endMs) : null,
+      lastActivityMs: node.lastActivityMs,
+      quietDurationMs,
+      hasChildren: node.children.length > 0,
+      childCount: node.children.length,
+      collapsed,
+      counts,
+      tokens: node.tokens,
+      actionBreakdown,
+      topFiles,
+      filesTouchedCount: agentFiles.size,
+      marks,
+      localMarks,
+      taskEntries,
+      allTaskEntries,
+    };
+
+    allAgents.push(row);
     if (parentVisible) {
-      const { marks, taskEntries } = buildTaskEntriesAndMarks({
-        agentId: node.id,
-        agentTitle: node.title,
-        items: node.items,
-        foldBursts,
-        includeNonToolItems,
-        actionFilter,
-        axis,
-      });
-
-      const durationMs =
-        node.startMs !== null && node.endMs !== null ? Math.max(0, node.endMs - node.startMs) : 0;
-
-      visibleAgents.push({
-        id: node.id,
-        parentId: node.parentId,
-        kind: node.kind,
-        depth: node.depth,
-        title: node.title,
-        model: node.model,
-        driver: node.driver,
-        threadId: node.threadId,
-        subagentId: node.subagentId,
-        remoteLabel: node.remoteLabel,
-        liveness,
-        isActive,
-        startMs: node.startMs,
-        endMs: node.endMs,
-        durationMs,
-        startRatio: node.startMs !== null ? axis.mapTimeToRatio(node.startMs) : null,
-        endRatio: node.endMs !== null ? axis.mapTimeToRatio(node.endMs) : null,
-        lastActivityMs: node.lastActivityMs,
-        quietDurationMs,
-        hasChildren: node.children.length > 0,
-        childCount: node.children.length,
-        collapsed,
-        counts,
-        tokens: node.tokens,
-        marks,
-        taskEntries,
-      });
+      visibleAgents.push(row);
     }
 
     const childrenVisible = parentVisible && !collapsed;
@@ -2084,6 +2798,195 @@ export function aggregateThreadTrace(
   };
 
   visitDraft(rootDraft, true);
+
+  // If no child thread reported providerTurn tokens, include root's otherUsage ledger (e.g. Claude native subagents).
+  if (!childThreadsReportedTokens && allDraftNodes.length > 1) {
+    const otherTokens = computeOtherUsageTokens(rootThread.providerTurns);
+    if (otherTokens.totalTokens > 0) {
+      globalTokens = addTokens(globalTokens, otherTokens);
+    }
+  }
+
+  // Build Execution DAG (spawn edges, sequential workflow phase edges, and causal file-handoff edges).
+  const dagNodes: TraceDagNode[] = allAgents.map((agent) => ({
+    id: agent.id,
+    agentId: agent.id,
+    parentId: agent.parentId,
+    kind: agent.kind,
+    depth: agent.depth,
+    title: agent.title,
+    model: agent.model,
+    driver: agent.driver,
+    threadId: agent.threadId,
+    remoteLabel: agent.remoteLabel,
+    progress: agent.progress,
+    latestActivityTitle: agent.latestActivityTitle,
+    phaseIndex: agent.phaseIndex,
+    phaseTitle: agent.phaseTitle,
+    liveness: agent.liveness,
+    isActive: agent.isActive,
+    isOnCriticalPath: agent.isOnCriticalPath,
+    dataPending: agent.dataPending,
+    reportedToolCalls: agent.reportedToolCalls,
+    startMs: agent.startMs,
+    endMs: agent.endMs,
+    durationMs: agent.durationMs,
+    shareOfWall: activeWallMs > 0 ? Math.min(1, agent.durationMs / activeWallMs) : 0,
+    counts: agent.counts,
+    tokens: agent.tokens,
+    actionBreakdown: agent.actionBreakdown,
+    topFiles: agent.topFiles,
+    filesTouchedCount: agent.filesTouchedCount,
+  }));
+
+  const dagEdges: TraceDagEdge[] = [];
+  const agentRowById = new Map<string, TraceAgentRow>(allAgents.map((a) => [a.id, a]));
+
+  // 1) Spawn & workflow-phase edges from DraftAgentNode hierarchy.
+  const emitTreeEdges = (node: DraftAgentNode) => {
+    if (node.kind === "workflow") {
+      const byPhase = new Map<number, DraftAgentNode[]>();
+      const unphased: DraftAgentNode[] = [];
+      for (const child of node.children) {
+        if (child.phaseIndex !== null) {
+          const list = byPhase.get(child.phaseIndex);
+          if (list) list.push(child);
+          else byPhase.set(child.phaseIndex, [child]);
+        } else {
+          unphased.push(child);
+        }
+      }
+      if (byPhase.size > 1) {
+        const sortedPhases = [...byPhase.entries()].sort((a, b) => a[0] - b[0]);
+        const firstPhase = sortedPhases[0]![1];
+        for (const child of [...firstPhase, ...unphased]) {
+          const childRow = agentRowById.get(child.id);
+          const offsetMs = child.startMs !== null ? Math.max(0, child.startMs - axis.minMs) : null;
+          const edgeId = `spawn:${node.id}->${child.id}`;
+          dagEdges.push({
+            id: edgeId,
+            sourceId: node.id,
+            targetId: child.id,
+            kind: "spawn",
+            isOnCriticalPath: criticalPathEdgeIdSet.has(edgeId),
+            isActive: childRow?.isActive === true,
+            spawnOffsetMs: offsetMs,
+            label:
+              offsetMs !== null && offsetMs >= 500 ? `+${formatCompactDuration(offsetMs)}` : null,
+            files: [],
+          });
+        }
+        for (let p = 0; p < sortedPhases.length - 1; p += 1) {
+          const prevGroup = sortedPhases[p]![1];
+          const nextGroup = sortedPhases[p + 1]![1];
+          const nextPhaseTitle = nextGroup[0]?.phaseTitle ?? null;
+          // Connect phase groups directly when dense product is small, otherwise fan from slowest prev agent.
+          const sources =
+            prevGroup.length * nextGroup.length <= 24
+              ? prevGroup
+              : [
+                  prevGroup.reduce((best, cur) =>
+                    (cur.endMs ?? 0) > (best.endMs ?? 0) ? cur : best,
+                  ),
+                ];
+          for (const src of sources) {
+            for (const dst of nextGroup) {
+              const dstRow = agentRowById.get(dst.id);
+              const edgeId = `phase:${src.id}->${dst.id}`;
+              dagEdges.push({
+                id: edgeId,
+                sourceId: src.id,
+                targetId: dst.id,
+                kind: "phase",
+                isOnCriticalPath: criticalPathEdgeIdSet.has(edgeId),
+                isActive: dstRow?.isActive === true,
+                spawnOffsetMs: null,
+                label: nextPhaseTitle,
+                files: [],
+              });
+            }
+          }
+        }
+        for (const child of node.children) emitTreeEdges(child);
+        return;
+      }
+    }
+
+    for (const child of node.children) {
+      const childRow = agentRowById.get(child.id);
+      const offsetMs = child.startMs !== null ? Math.max(0, child.startMs - axis.minMs) : null;
+      const edgeId = `spawn:${node.id}->${child.id}`;
+      dagEdges.push({
+        id: edgeId,
+        sourceId: node.id,
+        targetId: child.id,
+        kind: "spawn",
+        isOnCriticalPath: criticalPathEdgeIdSet.has(edgeId),
+        isActive: childRow?.isActive === true,
+        spawnOffsetMs: offsetMs,
+        label: offsetMs !== null && offsetMs >= 500 ? `+${formatCompactDuration(offsetMs)}` : null,
+        files: [],
+      });
+      emitTreeEdges(child);
+    }
+  };
+  emitTreeEdges(rootDraft);
+
+  // 2) Causal file-handoff edges: Agent A edits file F before Agent B reads or edits F.
+  const handoffPairs = new Map<
+    string,
+    { sourceId: string; targetId: string; files: Set<string> }
+  >();
+  for (const [filePath, record] of fileMap.entries()) {
+    if (record.agents.size < 2) continue;
+    const entries = [...record.agents.entries()];
+    for (const [writerId, writer] of entries) {
+      if (writer.writes === 0 || writer.firstWriteMs === null) continue;
+      for (const [consumerId, consumer] of entries) {
+        if (consumerId === writerId) continue;
+        if (consumer.lastTouchMs < writer.firstWriteMs) continue;
+        const pairKey = `${writerId}->${consumerId}`;
+        const existing = handoffPairs.get(pairKey) ?? {
+          sourceId: writerId,
+          targetId: consumerId,
+          files: new Set<string>(),
+        };
+        existing.files.add(filePath);
+        handoffPairs.set(pairKey, existing);
+      }
+    }
+  }
+  const fileHandoffEdges: TraceDagEdge[] = [...handoffPairs.values()]
+    .sort((a, b) => b.files.size - a.files.size)
+    .slice(0, 32)
+    .map((pair) => {
+      const fileList = [...pair.files].sort();
+      const shortName = fileList[0]!.split("/").at(-1) ?? fileList[0]!;
+      return {
+        id: `file:${pair.sourceId}->${pair.targetId}`,
+        sourceId: pair.sourceId,
+        targetId: pair.targetId,
+        kind: "file_handoff",
+        isOnCriticalPath: false,
+        isActive: false,
+        spawnOffsetMs: null,
+        label: fileList.length === 1 ? shortName : `${shortName} +${fileList.length - 1}`,
+        files: fileList,
+      };
+    });
+  for (const edge of fileHandoffEdges) {
+    dagEdges.push(edge);
+  }
+
+  const dag: TraceDagGraph = {
+    nodes: dagNodes,
+    edges: dagEdges,
+    criticalPathNodeIds: [...criticalPathNodeIdSet],
+    criticalPathEdgeIds: [...criticalPathEdgeIdSet],
+    criticalPathMs,
+    fileHandoffCount: fileHandoffEdges.length,
+    maxDepth: maxAgentDepth,
+  };
 
   let maxTouches = 0;
   for (const record of fileMap.values()) {
@@ -2162,6 +3065,8 @@ export function aggregateThreadTrace(
     counts: globalCounts,
     tokens: globalTokens,
     agents: visibleAgents,
+    allAgents,
+    dag,
     allAgentCount: allDraftNodes.length,
     activeAgentCount,
     failedAgentCount,
@@ -2171,5 +3076,262 @@ export function aggregateThreadTrace(
     mcpInsights,
     skillInsights,
     failedItems: [...failedItems].sort((left, right) => right.startMs - left.startMs),
+  };
+}
+
+const DAG_NODE_WIDTH = 244;
+const DAG_NODE_HEIGHT = 112;
+const DAG_GAP_X = 36;
+const DAG_GAP_Y = 56;
+const DAG_LR_GAP_X = 76;
+const DAG_LR_GAP_Y = 24;
+const DAG_PADDING = 28;
+
+/**
+ * Pure layered layout for the execution DAG (supporting Top-Down and Left-Right orientations).
+ * Assigns ranks from structural spawn + workflow-phase edges, orders siblings by parent barycenter
+ * to keep crossings minimal, and computes smooth cubic Bézier SVG paths for all edges.
+ */
+export function computeTraceDagLayout(
+  dag: TraceDagGraph,
+  options?: {
+    readonly direction?: TraceDagDirection | undefined;
+    readonly showFileHandoffs?: boolean | undefined;
+  },
+): TraceDagLayout {
+  const direction = options?.direction ?? "TB";
+  const showFileHandoffs = options?.showFileHandoffs ?? false;
+
+  if (dag.nodes.length === 0) {
+    return { direction, width: 0, height: 0, nodes: [], edges: [] };
+  }
+
+  // Compute topological rank from structural edges (spawn + phase) via longest-path relaxation.
+  const structuralEdges = dag.edges.filter((edge) => edge.kind !== "file_handoff");
+  const rankById = new Map<string, number>();
+  for (const node of dag.nodes) {
+    rankById.set(node.id, node.depth);
+  }
+  const outgoing = new Map<string, string[]>();
+  const incomingParents = new Map<string, string[]>();
+  for (const edge of structuralEdges) {
+    const out = outgoing.get(edge.sourceId);
+    if (out) out.push(edge.targetId);
+    else outgoing.set(edge.sourceId, [edge.targetId]);
+    const inc = incomingParents.get(edge.targetId);
+    if (inc) inc.push(edge.sourceId);
+    else incomingParents.set(edge.targetId, [edge.sourceId]);
+  }
+  // Bellman-Ford-style longest-path relaxation bounded to N iterations (safe against any malformed cycle).
+  const maxIter = Math.min(dag.nodes.length, 32);
+  for (let iter = 0; iter < maxIter; iter += 1) {
+    let changed = false;
+    for (const edge of structuralEdges) {
+      const srcRank = rankById.get(edge.sourceId) ?? 0;
+      const dstRank = rankById.get(edge.targetId) ?? 0;
+      if (dstRank < srcRank + 1) {
+        rankById.set(edge.targetId, srcRank + 1);
+        changed = true;
+      }
+    }
+    if (!changed) break;
+  }
+
+  // Bucket nodes by rank and sort within each rank by parent barycenter, then start time.
+  const ranks = new Map<number, TraceDagNode[]>();
+  for (const node of dag.nodes) {
+    const rank = rankById.get(node.id) ?? 0;
+    const bucket = ranks.get(rank);
+    if (bucket) bucket.push(node);
+    else ranks.set(rank, [node]);
+  }
+  const sortedRankNums = [...ranks.keys()].sort((a, b) => a - b);
+  const orderInRank = new Map<string, number>();
+
+  for (const rankNum of sortedRankNums) {
+    const bucket = ranks.get(rankNum)!;
+    bucket.sort((left, right) => {
+      const leftParents = incomingParents.get(left.id) ?? (left.parentId ? [left.parentId] : []);
+      const rightParents =
+        incomingParents.get(right.id) ?? (right.parentId ? [right.parentId] : []);
+      const bary = (parents: ReadonlyArray<string>) => {
+        if (parents.length === 0) return 0;
+        let sum = 0;
+        let count = 0;
+        for (const p of parents) {
+          const idx = orderInRank.get(p);
+          if (idx !== undefined) {
+            sum += idx;
+            count += 1;
+          }
+        }
+        return count > 0 ? sum / count : 0;
+      };
+      const diff = bary(leftParents) - bary(rightParents);
+      if (Math.abs(diff) > 0.001) return diff;
+      return (left.startMs ?? 0) - (right.startMs ?? 0) || left.title.localeCompare(right.title);
+    });
+    bucket.forEach((node, index) => orderInRank.set(node.id, index));
+  }
+
+  const maxRankSize = Math.max(1, ...sortedRankNums.map((r) => ranks.get(r)!.length));
+  const positionedNodes: TraceDagLayoutNode[] = [];
+  const rectById = new Map<string, TraceDagLayoutNode>();
+
+  if (direction === "TB") {
+    const maxRowWidth = maxRankSize * DAG_NODE_WIDTH + Math.max(0, maxRankSize - 1) * DAG_GAP_X;
+    for (let rIdx = 0; rIdx < sortedRankNums.length; rIdx += 1) {
+      const rankNum = sortedRankNums[rIdx]!;
+      const bucket = ranks.get(rankNum)!;
+      const rowWidth = bucket.length * DAG_NODE_WIDTH + Math.max(0, bucket.length - 1) * DAG_GAP_X;
+      const startX = DAG_PADDING + (maxRowWidth - rowWidth) / 2;
+      const y = DAG_PADDING + rIdx * (DAG_NODE_HEIGHT + DAG_GAP_Y);
+      for (let i = 0; i < bucket.length; i += 1) {
+        const node = bucket[i]!;
+        const x = startX + i * (DAG_NODE_WIDTH + DAG_GAP_X);
+        const placed: TraceDagLayoutNode = {
+          node,
+          rank: rankNum,
+          x,
+          y,
+          width: DAG_NODE_WIDTH,
+          height: DAG_NODE_HEIGHT,
+        };
+        positionedNodes.push(placed);
+        rectById.set(node.id, placed);
+      }
+    }
+  } else {
+    const maxColHeight =
+      maxRankSize * DAG_NODE_HEIGHT + Math.max(0, maxRankSize - 1) * DAG_LR_GAP_Y;
+    for (let rIdx = 0; rIdx < sortedRankNums.length; rIdx += 1) {
+      const rankNum = sortedRankNums[rIdx]!;
+      const bucket = ranks.get(rankNum)!;
+      const colHeight =
+        bucket.length * DAG_NODE_HEIGHT + Math.max(0, bucket.length - 1) * DAG_LR_GAP_Y;
+      const startY = DAG_PADDING + (maxColHeight - colHeight) / 2;
+      const x = DAG_PADDING + rIdx * (DAG_NODE_WIDTH + DAG_LR_GAP_X);
+      for (let i = 0; i < bucket.length; i += 1) {
+        const node = bucket[i]!;
+        const y = startY + i * (DAG_NODE_HEIGHT + DAG_LR_GAP_Y);
+        const placed: TraceDagLayoutNode = {
+          node,
+          rank: rankNum,
+          x,
+          y,
+          width: DAG_NODE_WIDTH,
+          height: DAG_NODE_HEIGHT,
+        };
+        positionedNodes.push(placed);
+        rectById.set(node.id, placed);
+      }
+    }
+  }
+
+  const visibleEdges = showFileHandoffs
+    ? dag.edges
+    : dag.edges.filter((edge) => edge.kind !== "file_handoff");
+
+  const positionedEdges: TraceDagLayoutEdge[] = [];
+  for (const edge of visibleEdges) {
+    const src = rectById.get(edge.sourceId);
+    const dst = rectById.get(edge.targetId);
+    if (!src || !dst) continue;
+
+    if (edge.kind === "file_handoff") {
+      // Gentle arched connector between node sides so file-flow arrows stay distinct from structural edges.
+      const sx = src.x + src.width / 2;
+      const sy = src.y + src.height / 2;
+      const tx = dst.x + dst.width / 2;
+      const ty = dst.y + dst.height / 2;
+      const sameRank = src.rank === dst.rank;
+      if (direction === "TB") {
+        if (sameRank) {
+          const fromRight = tx >= sx;
+          const x1 = fromRight ? src.x + src.width : src.x;
+          const y1 = src.y + src.height * 0.45;
+          const x2 = fromRight ? dst.x : dst.x + dst.width;
+          const y2 = dst.y + dst.height * 0.45;
+          const arch = Math.min(34, Math.max(18, Math.abs(x2 - x1) * 0.25));
+          const midX = (x1 + x2) / 2;
+          const midY = y1 - arch;
+          positionedEdges.push({
+            edge,
+            pathD: `M ${x1} ${y1} Q ${midX} ${midY - arch * 0.4}, ${x2} ${y2}`,
+            labelX: midX,
+            labelY: midY - 6,
+          });
+        } else {
+          const goingDown = ty >= sy;
+          const x1 = src.x + src.width * 0.78;
+          const y1 = goingDown ? src.y + src.height : src.y;
+          const x2 = dst.x + dst.width * 0.78;
+          const y2 = goingDown ? dst.y : dst.y + dst.height;
+          const dy = Math.max(28, Math.abs(y2 - y1) * 0.48);
+          const c1y = goingDown ? y1 + dy : y1 - dy;
+          const c2y = goingDown ? y2 - dy : y2 + dy;
+          const bulge = 42;
+          positionedEdges.push({
+            edge,
+            pathD: `M ${x1} ${y1} C ${x1 + bulge} ${c1y}, ${x2 + bulge} ${c2y}, ${x2} ${y2}`,
+            labelX: (x1 + x2) / 2 + bulge * 0.85,
+            labelY: (y1 + y2) / 2,
+          });
+        }
+      } else {
+        const goingRight = tx >= sx;
+        const x1 = goingRight ? src.x + src.width : src.x;
+        const y1 = src.y + src.height * 0.78;
+        const x2 = goingRight ? dst.x : dst.x + dst.width;
+        const y2 = dst.y + dst.height * 0.78;
+        const dx = Math.max(28, Math.abs(x2 - x1) * 0.48);
+        const c1x = goingRight ? x1 + dx : x1 - dx;
+        const c2x = goingRight ? x2 - dx : x2 + dx;
+        positionedEdges.push({
+          edge,
+          pathD: `M ${x1} ${y1} C ${c1x} ${y1 + 14}, ${c2x} ${y2 + 14}, ${x2} ${y2}`,
+          labelX: (x1 + x2) / 2,
+          labelY: (y1 + y2) / 2 + 14,
+        });
+      }
+      continue;
+    }
+
+    if (direction === "TB") {
+      const x1 = src.x + src.width / 2;
+      const y1 = src.y + src.height;
+      const x2 = dst.x + dst.width / 2;
+      const y2 = dst.y;
+      const midY = (y1 + y2) / 2;
+      positionedEdges.push({
+        edge,
+        pathD: `M ${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}`,
+        labelX: (x1 + x2) / 2,
+        labelY: midY,
+      });
+    } else {
+      const x1 = src.x + src.width;
+      const y1 = src.y + src.height / 2;
+      const x2 = dst.x;
+      const y2 = dst.y + dst.height / 2;
+      const midX = (x1 + x2) / 2;
+      positionedEdges.push({
+        edge,
+        pathD: `M ${x1} ${y1} C ${midX} ${y1}, ${midX} ${y2}, ${x2} ${y2}`,
+        labelX: midX,
+        labelY: (y1 + y2) / 2,
+      });
+    }
+  }
+
+  const maxX = Math.max(...positionedNodes.map((n) => n.x + n.width));
+  const maxY = Math.max(...positionedNodes.map((n) => n.y + n.height));
+
+  return {
+    direction,
+    width: Math.ceil(maxX + DAG_PADDING),
+    height: Math.ceil(maxY + DAG_PADDING),
+    nodes: positionedNodes,
+    edges: positionedEdges,
   };
 }
