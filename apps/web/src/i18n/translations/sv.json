@@ -23092,5 +23092,24 @@
     "-körmiljön från ",
     ["environment"],
     "? Sparade inloggningsuppgifter och trådhistoriken behålls."
-  ]
+  ],
+  "b66f40b0f59d1813": "Apples utvecklarverktyg innehåller Git, som projekt behöver. Installationen öppnar Apples installationsprogram.",
+  "4af0770bff7da5ea": "Projekt behöver Git. Trådar utan projekt fungerar utan det.",
+  "6bd89ba2a36b04bc": "Claude Code på Windows kör sina kommandon i Git Bash, som följer med Git for Windows.",
+  "364a797525655f6e": "Agenternas installationsprogram laddar ner med curl.",
+  "fdb4ccfec70596aa": "Verktyg",
+  "a5ab7fa07af13cb3": "Följ anvisningarna i den här terminalen.",
+  "359626e3a07f1220": [
+    "Innan du börjar, installera ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "17416feb90e202a5": "Hoppa över",
+  "3d98d82fbcefb098": "Ingen prenumeration? Börja gratis",
+  "c8c2075c3857e8da": "OpenCode har inga gratismodeller just nu. Logga in på en agent nedan i stället.",
+  "a7c4dc2239de4b25": "Installerar OpenCode och öppnar en tråd med dess gratismodeller, som OpenCode tillhandahåller med begränsningar. Inget konto behövs. Eller logga in på en agent nedan.",
+  "bba1e3a22505b87f": "Startar…",
+  "02f395a69ee5e5ab": "Börja gratis"
 }

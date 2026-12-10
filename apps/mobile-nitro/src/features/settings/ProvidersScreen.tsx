@@ -1,6 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
+  freeModelsUnavailable,
+  freeStartProvider,
+  HOST_PREREQUISITE_NAMES,
+  isProviderReadyForPrompt,
+} from "@t3tools/client-runtime/state/first-agent";
+import {
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
@@ -124,6 +130,7 @@ function EnvironmentProviders(props: {
   }
   return (
     <GroupedSection title={props.target.label}>
+      <FirstAgentNotice target={props.target} providers={props.providers} />
       {accounts.map((provider) => (
         <ProviderAccount key={provider.instanceId} environment={props.target} provider={provider} />
       ))}
@@ -137,6 +144,132 @@ function EnvironmentProviders(props: {
       ))}
       {canAddClaude ? <AddClaudeAccount key="add-claude" environment={props.target} /> : null}
     </GroupedSection>
+  );
+}
+
+/**
+ * While no agent on the computer is ready: start free on OpenCode or sign in below, and which
+ * tools the computer is missing. Tools are installed on the computer, not from here.
+ */
+function FirstAgentNotice(props: {
+  readonly target: SettingsTarget;
+  readonly providers: ReadonlyArray<ServerProvider>;
+}) {
+  const m = useMessages();
+  const { target, providers } = props;
+  const environmentId = target.environmentId;
+  const prerequisites = useAtomValue(
+    serverEnvironment.hostPrerequisites({ environmentId, input: {} }),
+  );
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const noAgentReady = !providers.some(isProviderReadyForPrompt);
+  const free = noAgentReady ? freeStartProvider(providers) : null;
+  const missing = AsyncResult.getOrElse(prerequisites, () => null)?.missing ?? [];
+  if (!noAgentReady && missing.length === 0) return null;
+
+  // Turns OpenCode on and installs it with the same calls as its row; its free models need no sign-in.
+  const startFree = async (provider: ServerProvider) => {
+    const commandOptions = { reportFailure: false, reportDefect: false };
+    const instanceId = provider.instanceId;
+    setPending(true);
+    setError(null);
+    const results: AtomCommandResult<unknown, unknown>[] = [];
+    if (!provider.enabled) {
+      results.push(
+        await runAtomCommand(
+          appAtomRegistry,
+          serverEnvironment.mutateProviderInstance,
+          {
+            environmentId,
+            input: {
+              patch: {},
+              providerInstanceMutation: {
+                operation: "upsert",
+                instanceId,
+                instance: enabledProviderInstance(
+                  provider,
+                  target.serverConfig.settings.providerInstances[instanceId],
+                ),
+              },
+            },
+          },
+          commandOptions,
+        ),
+      );
+    }
+    if (!provider.installed && !results.some((result) => result._tag === "Failure")) {
+      results.push(
+        await runAtomCommand(
+          appAtomRegistry,
+          serverEnvironment.startProviderInstall,
+          { environmentId, input: { instanceId } },
+          commandOptions,
+        ),
+      );
+    }
+    setPending(false);
+    const failed = results.find((result) => result._tag === "Failure");
+    if (failed && !isAtomCommandInterrupted(failed)) {
+      const failure = squashAtomCommandFailure(failed);
+      setError(
+        failure instanceof Error
+          ? (errorDisplayMessage(failure, m) ?? failure.message)
+          : m(msg("Could not start OpenCode.")),
+      );
+      return;
+    }
+    void runAtomCommand(
+      appAtomRegistry,
+      serverEnvironment.refreshProviders,
+      { environmentId, input: { instanceId } },
+      commandOptions,
+    );
+  };
+
+  const offerFree = free !== null && !freeModelsUnavailable(free);
+  return (
+    <>
+      {noAgentReady ? (
+        <TextBlock
+          title={m(msg("No agent is ready yet"))}
+          lines={[
+            free === null
+              ? m(msg("Sign in to an agent below."))
+              : offerFree
+                ? m(
+                    msg(
+                      "Start free on OpenCode's free models, which OpenCode provides with rate limits. No account needed. Or sign in to an agent below.",
+                    ),
+                  )
+                : m(
+                    msg(
+                      "OpenCode has no free models right now. Sign in to an agent below instead.",
+                    ),
+                  ),
+          ]}
+        />
+      ) : null}
+      {offerFree ? (
+        <ActionRow
+          icon="sparkles"
+          title={m(msg("Start free"))}
+          busyTitle={m(msg("Starting…"))}
+          busy={pending}
+          onPress={() => void startFree(free)}
+        />
+      ) : null}
+      {missing.length > 0 ? (
+        <TextBlock
+          lines={[
+            m(
+              msg`${{ computer: target.label }} needs ${{ tools: missing.map((item) => HOST_PREREQUISITE_NAMES[item.kind]).join(", ") }}. Install it from the Welcome page on that computer.`,
+            ),
+          ]}
+        />
+      ) : null}
+      {error === null ? null : <TextBlock tone="danger" lines={[error]} />}
+    </>
   );
 }
 

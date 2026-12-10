@@ -14168,5 +14168,21 @@
       "v": "v"
     }
   ],
-  "a636e521150b3c51": "Andere Anmeldemethoden"
+  "a636e521150b3c51": "Andere Anmeldemethoden",
+  "749f81b1d89cd097": "OpenCode konnte nicht gestartet werden.",
+  "e625a094867f5c98": "Noch kein Agent bereit",
+  "a75c4649c3509cfe": "Melde dich unten bei einem Agenten an.",
+  "d70dbbcd1f84f563": "Starte kostenlos mit den kostenlosen Modellen von OpenCode, die OpenCode mit Ratenlimits bereitstellt. Kein Konto nötig. Oder melde dich unten bei einem Agenten an.",
+  "6ef0c995425afc44": "OpenCode bietet gerade keine kostenlosen Modelle an. Melde dich stattdessen unten bei einem Agenten an.",
+  "33b83a2e3d8fa8c1": "Kostenlos starten",
+  "387b7f47456b4440": [
+    ["computer"],
+    " braucht ",
+    ["tools"],
+    ". Installiere es über die Willkommensseite auf diesem Computer."
+  ],
+  "a9d523f85c7f9a14": "Noch kein Agent bereit",
+  "76ace80721e7e2e8": "Melde dich unten bei einem Agenten an.",
+  "c8c2075c3857e8da": "OpenCode bietet gerade keine kostenlosen Modelle an. Melde dich stattdessen unten bei einem Agenten an.",
+  "56c38ab93ae99142": "Starte kostenlos mit den kostenlosen Modellen von OpenCode, die OpenCode mit Ratenlimits bereitstellt. Kein Konto nötig. Oder melde dich unten bei einem Agenten an."
 }

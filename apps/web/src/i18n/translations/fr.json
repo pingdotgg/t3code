@@ -23358,5 +23358,24 @@
     " téléchargé de ",
     ["environment"],
     " ? Les identifiants enregistrés et l’historique des fils sont conservés."
-  ]
+  ],
+  "b66f40b0f59d1813": "Les outils de développement d'Apple incluent Git, dont les projets ont besoin. L'installation ouvre le programme d'installation d'Apple.",
+  "4af0770bff7da5ea": "Les projets ont besoin de Git. Les fils sans projet fonctionnent sans.",
+  "6bd89ba2a36b04bc": "Sous Windows, Claude Code exécute ses commandes dans Git Bash, fourni avec Git for Windows.",
+  "364a797525655f6e": "Les programmes d'installation des agents téléchargent avec curl.",
+  "fdb4ccfec70596aa": "Outils",
+  "a5ab7fa07af13cb3": "Suivez les instructions dans ce terminal.",
+  "359626e3a07f1220": [
+    "Avant de commencer, installez ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "17416feb90e202a5": "Ignorer",
+  "3d98d82fbcefb098": "Pas d'abonnement ? Commencez gratuitement",
+  "c8c2075c3857e8da": "OpenCode n'a pas de modèles gratuits pour le moment. Connectez-vous plutôt à un agent ci-dessous.",
+  "a7c4dc2239de4b25": "Installe OpenCode et ouvre un fil avec ses modèles gratuits, fournis par OpenCode avec des limites d'utilisation. Aucun compte requis. Ou connectez-vous à un agent ci-dessous.",
+  "bba1e3a22505b87f": "Démarrage…",
+  "02f395a69ee5e5ab": "Commencer gratuitement"
 }

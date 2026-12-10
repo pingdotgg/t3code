@@ -6,6 +6,7 @@ import * as Option from "effect/Option";
 
 import { NoProjectsHero } from "../components/NoProjectsHero";
 import { WelcomePage } from "../components/onboarding/WelcomePage";
+import { useComposerDraftStore } from "../composerDraftStore";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
 
@@ -63,12 +64,17 @@ function WelcomeRouteView() {
       environmentId={environmentId}
       reviewProjects={reviewProjects}
       setupInstanceId={setupForEnvironment}
-      onDone={async (projectRef) => {
+      onDone={async (projectRef, modelSelection) => {
         setDismissed(true);
         if (projectRef !== undefined) {
-          await openNewThread(projectRef, { replace: true }).catch(() =>
-            navigate({ to: "/", replace: true }),
+          const opened = await openNewThread(projectRef, { replace: true }).catch(() =>
+            navigate({ to: "/", replace: true }).then(() => null),
           );
+          if (opened && modelSelection !== undefined) {
+            useComposerDraftStore
+              .getState()
+              .setModelSelection(opened.draftId, modelSelection, { replaceOptions: true });
+          }
           return;
         }
         await navigate({ to: "/", replace: true });

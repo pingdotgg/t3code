@@ -1,4 +1,10 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  freeModelsUnavailable,
+  freeStartProvider,
+  HOST_PREREQUISITE_NAMES,
+  isProviderReadyForPrompt,
+} from "@t3tools/client-runtime/state/first-agent";
 import { T, useGT, Var } from "gt-react-native";
 import * as Clipboard from "expo-clipboard";
 import * as Dialog from "../../components/ui/Dialog";
@@ -108,6 +114,7 @@ function EnvironmentProviders({
   );
   return (
     <>
+      <FirstAgentNotice environment={environment} providers={providers} />
       {accounts.map((provider, index) => (
         <ProviderAccount
           key={provider.instanceId}
@@ -126,6 +133,119 @@ function EnvironmentProviders({
       ))}
       {canAddClaude ? <AddClaudeAccount environment={environment} /> : null}
     </>
+  );
+}
+
+/**
+ * While no agent on the computer is ready: start free on OpenCode or sign in below, and which
+ * tools the computer is missing. Tools are installed on the computer, not from here.
+ */
+function FirstAgentNotice({
+  environment,
+  providers,
+}: {
+  readonly environment: SettingsTarget;
+  readonly providers: ReadonlyArray<ServerProvider>;
+}) {
+  const gt = useGT();
+  const environmentId = environment.environmentId;
+  const options = { reportFailure: false, reportDefect: false };
+  const mutateProviderInstance = useAtomCommand(serverEnvironment.mutateProviderInstance, options);
+  const startInstall = useAtomCommand(serverEnvironment.startProviderInstall, options);
+  const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, options);
+  const prerequisites = useEnvironmentQuery(
+    serverEnvironment.hostPrerequisites({ environmentId, input: {} }),
+  );
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const noAgentReady = !providers.some(isProviderReadyForPrompt);
+  const free = noAgentReady ? freeStartProvider(providers) : null;
+  const missing = prerequisites.data?.missing ?? [];
+  if (!noAgentReady && missing.length === 0) return null;
+
+  // Turns OpenCode on and installs it with the same calls as its row; its free models need no sign-in.
+  async function startFree(provider: ServerProvider) {
+    setPending(true);
+    setError(null);
+    const instanceId = provider.instanceId;
+    const results: AtomCommandResult<unknown, unknown>[] = [];
+    if (!provider.enabled) {
+      results.push(
+        await mutateProviderInstance({
+          environmentId,
+          input: {
+            patch: {},
+            providerInstanceMutation: {
+              operation: "upsert",
+              instanceId,
+              instance: enabledProviderInstance(
+                provider,
+                environment.serverConfig.settings.providerInstances[instanceId],
+              ),
+            },
+          },
+        }),
+      );
+    }
+    if (!provider.installed && !results.some((result) => result._tag === "Failure")) {
+      results.push(await startInstall({ environmentId, input: { instanceId } }));
+    }
+    setPending(false);
+    const failed = results.find((result) => result._tag === "Failure");
+    if (failed && !isAtomCommandInterrupted(failed)) {
+      const failure = squashAtomCommandFailure(failed);
+      setError(
+        failure instanceof Error
+          ? (errorDisplayMessage(failure, m) ?? failure.message)
+          : gt`Could not start OpenCode.`,
+      );
+      return;
+    }
+    void refreshProviders({ environmentId, input: { instanceId } });
+  }
+
+  return (
+    <View className="gap-3 border-b border-border-subtle p-4">
+      {noAgentReady ? (
+        <View className="gap-1">
+          <Text className="text-base text-foreground">
+            <T>No agent is ready yet</T>
+          </Text>
+          <Text className="text-sm text-foreground-muted">
+            {free === null ? (
+              <T>Sign in to an agent below.</T>
+            ) : freeModelsUnavailable(free) ? (
+              <T>OpenCode has no free models right now. Sign in to an agent below instead.</T>
+            ) : (
+              <T>
+                Start free on OpenCode's free models, which OpenCode provides with rate limits. No
+                account needed. Or sign in to an agent below.
+              </T>
+            )}
+          </Text>
+        </View>
+      ) : null}
+      {free !== null && !freeModelsUnavailable(free) ? (
+        <View className="flex-row">
+          <ControlPill
+            variant="primary"
+            label={pending ? gt`Starting…` : gt`Start free`}
+            disabled={pending}
+            onPress={() => void startFree(free)}
+          />
+        </View>
+      ) : null}
+      {missing.length > 0 ? (
+        <Text className="text-sm text-foreground-muted">
+          {gt`${{ computer: environment.label }} needs ${{ tools: missing.map((item) => HOST_PREREQUISITE_NAMES[item.kind]).join(", ") }}. Install it from the Welcome page on that computer.`}
+        </Text>
+      ) : null}
+      {error ? (
+        <Text accessibilityRole="alert" className="text-sm text-danger-foreground">
+          {error}
+        </Text>
+      ) : null}
+    </View>
   );
 }
 

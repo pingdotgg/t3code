@@ -3,6 +3,8 @@ import { useAtomValue } from "@effect/atom-react";
 import type {
   AgentSessionProjectCandidate,
   EnvironmentId,
+  HostPrerequisite,
+  ModelSelection,
   ProjectId,
   ProviderInstanceId,
   ScopedProjectRef,
@@ -11,6 +13,12 @@ import type {
 } from "@t3tools/contracts";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { resolveProviderInstanceDisplayName as agentName } from "@t3tools/client-runtime/state/provider-instance-display";
+import {
+  freeModelsUnavailable,
+  freeStartProvider,
+  HOST_PREREQUISITE_NAMES,
+  isProviderReadyForPrompt,
+} from "@t3tools/client-runtime/state/first-agent";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -33,11 +41,13 @@ import * as Schema from "effect/Schema";
 import {
   CheckIcon,
   ChevronDownIcon,
+  CopyIcon,
   ChevronRightIcon,
   FolderSearchIcon,
   PlusIcon,
   SmartphoneIcon,
   TerminalIcon,
+  WrenchIcon,
 } from "lucide-react";
 import { msg, T, useGT, useLocale, useMessages, Var, plural, part } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
@@ -45,6 +55,7 @@ import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "rea
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { MOBILE_APP_URL } from "../../branding";
 import { isElectron } from "../../env";
+import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { usePersistEnvironmentProviderInstanceMutation } from "../../hooks/useSettings";
 import { useCloudLinkState } from "../../cloud/cloudLinkState";
@@ -97,6 +108,9 @@ import {
 } from "../../state/managedPolicy";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useProjectScans } from "../../onboarding/useProjectScans";
+import { useEnvironmentQuery } from "../../state/query";
+import { useScratchProject } from "../../hooks/useScratchProject";
+import { getDefaultProviderInstanceModel } from "../../providerInstances";
 import { projectEnvironment } from "../../state/projects";
 import { serverEnvironment } from "../../state/server";
 import {
@@ -148,7 +162,11 @@ export function WelcomePage({
   setupInstanceId,
 }: {
   readonly environmentId: EnvironmentId;
-  readonly onDone: (projectRef?: ScopedProjectRef) => void | Promise<void>;
+  readonly onDone: (
+    projectRef?: ScopedProjectRef,
+    // The agent and model the first thread opens on, as Start free picks.
+    modelSelection?: ModelSelection,
+  ) => void | Promise<void>;
   readonly reviewProjects?: boolean;
   // An agent to start setting up on arrival, such as from a chat banner's Set up button.
   readonly setupInstanceId?: ProviderInstanceId | undefined;
@@ -215,6 +233,7 @@ export function WelcomePage({
     projectRef?: ScopedProjectRef,
     importWarning?: string,
     importedThreadCount = 0,
+    modelSelection?: ModelSelection,
   ) => {
     if (finishingPromiseRef.current !== null) return finishingPromiseRef.current;
     if (completionErrorToastIdRef.current !== null) {
@@ -231,7 +250,7 @@ export function WelcomePage({
         }
         // Release before onDone so its own navigation is not blocked.
         holdPageRef.current = false;
-        await onDone(projectRef);
+        await onDone(projectRef, modelSelection);
         if (!keepChoicesRef.current) setImportSelection(null);
         if (importWarning) {
           toastManager.add({
@@ -288,6 +307,22 @@ export function WelcomePage({
   // Without import permission, or while the projects are hidden, starting skips them.
   const selected = projectImport.canWrite && projectsOpen ? projectImport.selected : [];
   const newCount = selected.filter(projectImport.isNew).length;
+  const { scratchEnvironmentId, openScratchProject } = useScratchProject();
+  // Start free lands in a thread without a project on this computer, on OpenCode's default model.
+  const startFree = async (provider: ServerProvider) => {
+    const project =
+      scratchEnvironmentId(environmentId) === environmentId
+        ? await openScratchProject(environmentId)
+        : null;
+    const providers = appAtomRegistry.get(serverEnvironment.providersValueAtom(environmentId));
+    const model = getDefaultProviderInstanceModel(providers ?? [], provider.instanceId);
+    await finish(
+      project === null ? undefined : scopeProjectRef(project.environmentId, project.id),
+      undefined,
+      0,
+      model === undefined ? undefined : { instanceId: provider.instanceId, model },
+    );
+  };
   const start = () => {
     keepChoicesRef.current =
       scans.some((scan) => scan.data === null) ||
@@ -318,6 +353,7 @@ export function WelcomePage({
               isPrimary={isPrimary}
               setupInstanceId={setupInstanceId}
               onImportSourceEnabled={() => scans[0]?.refresh()}
+              onStartFree={startFree}
             />
             {projectsOpen ? (
               <div id={`projects:${environmentId}`}>
@@ -478,6 +514,157 @@ function WelcomeSection({
   );
 }
 
+const SkippedPrerequisites = Schema.Array(Schema.String);
+
+/**
+ * Tools the computer is missing, each with a fix that runs here when it needs no administrator
+ * password. Checks again when a fix's command ends and when the window regains focus, since the
+ * macOS and Windows installers finish in their own windows. Every row can be skipped.
+ */
+function PrerequisitesSection({ environmentId }: { readonly environmentId: EnvironmentId }) {
+  const gt = useGT();
+  const prerequisites = useEnvironmentQuery(
+    serverEnvironment.hostPrerequisites({ environmentId, input: {} }),
+  );
+  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
+  const [skipped, setSkipped] = useLocalStorage(
+    `t3code:welcome-skipped-prerequisites:${environmentId}`,
+    [],
+    SkippedPrerequisites,
+  );
+  const [fixing, setFixing] = useState<HostPrerequisite | null>(null);
+  const recheck = useEffectEvent(prerequisites.refresh);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an installer that runs in its own window ends unseen, so returning to this window checks again
+  useEffect(() => {
+    const onFocus = () => recheck();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, []);
+  const missing = (prerequisites.data?.missing ?? []).filter(
+    (item) => !skipped.includes(item.kind),
+  );
+  if (missing.length === 0 && fixing === null) return null;
+  const reason = (kind: HostPrerequisite["kind"]) => {
+    switch (kind) {
+      case "developerTools":
+        return gt`Apple's developer tools include Git, which projects need. Installing opens Apple's installer.`;
+      case "git":
+        return gt`Projects need Git. Threads without a project work without it.`;
+      case "gitBash":
+        return gt`Claude Code on Windows runs its commands in Git Bash, which comes with Git for Windows.`;
+      case "curl":
+        return gt`Agent installers download with curl.`;
+    }
+  };
+  return (
+    <WelcomeSection
+      title={gt({ context: "section heading, tools to install before setup" })`Tools`}
+    >
+      {missing.map((item) => (
+        <PrerequisiteRow
+          key={item.kind}
+          name={HOST_PREREQUISITE_NAMES[item.kind]}
+          detail={reason(item.kind)}
+          fix={item.fix}
+          canRun={canOperateTerminal && serverConfig !== null}
+          running={fixing?.kind === item.kind}
+          onRun={() => setFixing(item)}
+          onSkip={() => setSkipped([...skipped, item.kind])}
+        />
+      ))}
+      {fixing !== null && fixing.fix.type === "command" && serverConfig !== null ? (
+        <AgentInstallTerminal
+          key={fixing.kind}
+          session={{
+            environmentId,
+            agent: HOST_PREREQUISITE_NAMES[fixing.kind],
+            cwd: serverConfig.cwd,
+            command: fixing.fix.command,
+            keybindings: serverConfig.keybindings,
+            run: true,
+          }}
+          onCommandFinished={() => recheck()}
+          onClose={() => {
+            setFixing(null);
+            recheck();
+          }}
+        />
+      ) : null}
+    </WelcomeSection>
+  );
+}
+
+function PrerequisiteRow({
+  name,
+  detail,
+  fix,
+  canRun,
+  running,
+  onRun,
+  onSkip,
+}: {
+  readonly name: string;
+  readonly detail: string;
+  readonly fix: HostPrerequisite["fix"];
+  // Whether this connection can run the fix in a terminal on the computer.
+  readonly canRun: boolean;
+  readonly running: boolean;
+  readonly onRun: () => void;
+  readonly onSkip: () => void;
+}) {
+  const gt = useGT();
+  const { copyToClipboard, isCopied } = useCopyToClipboard({ timeout: 1500 });
+  const runnable = fix.type === "command" && !fix.needsAdmin && canRun;
+  return (
+    <div className="flex min-h-10 flex-wrap items-center gap-x-3 gap-y-2 py-1">
+      <RowIcon>
+        <WrenchIcon className="size-4" />
+      </RowIcon>
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm font-medium text-foreground">
+          <T>
+            Before you start, install <Var>{name}</Var>
+          </T>
+        </span>
+        <span className="block text-xs text-muted-foreground">{detail}</span>
+        {fix.type === "command" && !runnable ? (
+          <code className="mt-1 block font-mono text-xs text-foreground select-all">
+            {fix.command}
+          </code>
+        ) : null}
+      </span>
+      <div className="flex items-center gap-1">
+        <Button size="xs" variant="ghost-muted" onClick={onSkip}>
+          <T context="verb, skips installing a tool">Skip</T>
+        </Button>
+        {fix.type === "download" ? (
+          <Button
+            size="xs"
+            variant="outline"
+            render={<a href={fix.url} target="_blank" rel="noreferrer noopener" />}
+          >
+            <T>Download</T>
+          </Button>
+        ) : runnable ? (
+          <Button size="xs" variant="outline" disabled={running} onClick={onRun}>
+            {running ? gt`Installing…` : gt`Install`}
+          </Button>
+        ) : (
+          <Button
+            size="xs"
+            variant="outline"
+            onClick={() => copyToClipboard(fix.command, undefined)}
+          >
+            {isCopied ? <CheckIcon /> : <CopyIcon />}
+            <T>Copy command</T>
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 interface AgentTerminalSession {
   readonly environmentId: EnvironmentId;
   readonly providerInstanceId: ServerProvider["instanceId"];
@@ -517,6 +704,7 @@ function useWelcomeAgents(environmentId: EnvironmentId) {
 const isImportSource = Schema.is(AgentSessionSource);
 
 const ACP_REGISTRY_DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
+const OPENCODE_DRIVER_KIND = ProviderDriverKind.make("opencode");
 
 /** The headline, with Set up all, and the agents: one first-class agent open at a time. */
 function AgentsSection({
@@ -525,6 +713,7 @@ function AgentsSection({
   isPrimary,
   setupInstanceId,
   onImportSourceEnabled,
+  onStartFree,
 }: {
   readonly environmentId: EnvironmentId;
   readonly label: string;
@@ -532,6 +721,8 @@ function AgentsSection({
   readonly setupInstanceId: ProviderInstanceId | undefined;
   // The project scan only reads agents that are on, so turning one on can find more history.
   readonly onImportSourceEnabled: () => void;
+  // Opens the first thread once Start free's agent is ready.
+  readonly onStartFree: (provider: ServerProvider) => Promise<void>;
 }) {
   const { serverConfig, checking, readyCount, firstClass, found, available } =
     useWelcomeAgents(environmentId);
@@ -550,6 +741,9 @@ function AgentsSection({
   const [optionalSignInIds, setOptionalSignInIds] = useState<ReadonlySet<ProviderInstanceId>>(
     () => new Set(),
   );
+  // The OpenCode instance Start free is setting up; the page lands once it is ready.
+  const [freeStartId, setFreeStartId] = useState<ProviderInstanceId | null>(null);
+  const freeLandingRef = useRef(false);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the environment to refresh its provider list when the environment changes
   useEffect(() => {
@@ -678,6 +872,7 @@ function AgentsSection({
         (provider) => provider.instanceId === instanceId && phaseOf(provider) === "done",
       ),
     onCancel: (instanceId) => {
+      if (freeStartId === instanceId) setFreeStartId(null);
       if (optionalSignInIds.has(instanceId)) {
         setOptionalSignInIds((current) => {
           const next = new Set(current);
@@ -702,6 +897,27 @@ function AgentsSection({
       return next;
     });
     setup.start([instanceId]);
+  };
+
+  // Offered while no agent is ready; sign-in stays below it as the other way in.
+  const freeProvider =
+    readyCount === 0 || freeStartId !== null ? freeStartProvider(firstClass) : null;
+  const freeStarting = freeProvider !== null && freeStartId === freeProvider.instanceId;
+  const freeReady =
+    freeStarting && isProviderReadyForPrompt(freeProvider) && !freeModelsUnavailable(freeProvider);
+  // OpenCode installed but offering no free models: the normal setup stays, with a note.
+  const freeEmpty = freeStarting && freeModelsUnavailable(freeProvider);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lands in the first thread once the server reports Start free's agent ready, which can be minutes after the click
+  useEffect(() => {
+    if (!freeReady || freeProvider === null || freeLandingRef.current) return;
+    freeLandingRef.current = true;
+    void onStartFree(freeProvider).finally(() => {
+      freeLandingRef.current = false;
+    });
+  }, [freeProvider, freeReady, onStartFree]);
+  const startFree = (provider: ServerProvider) => {
+    setFreeStartId(provider.instanceId);
+    setup.start([provider.instanceId]);
   };
 
   // A chat banner's Set up opens this page to set up its agent; that waits for the agent's status.
@@ -808,7 +1024,16 @@ function AgentsSection({
         }
       />
       <div className="mt-10 border-t border-border/60">
+        <PrerequisitesSection environmentId={environmentId} />
         <WelcomeSection title={gt`Agents`}>
+          {freeProvider !== null ? (
+            <StartFreeRow
+              starting={freeStarting && (setup.preparing.has(freeProvider.instanceId) || freeReady)}
+              empty={freeEmpty}
+              disabled={!canSetUp}
+              onStart={() => startFree(freeProvider)}
+            />
+          ) : null}
           {firstClass.map((provider) => (
             <SetupAgentRow
               key={provider.instanceId}
@@ -822,7 +1047,7 @@ function AgentsSection({
                 setup.queue.includes(provider.instanceId) &&
                 needsWork(provider.instanceId)
               }
-              primary={toSetUp[0] === provider && openId === null}
+              primary={freeProvider === null && toSetUp[0] === provider && openId === null}
               canSetUp={canSetUp}
               terminalAvailable={
                 canOperateTerminal && terminalCommandFor(provider, serverConfig) !== null
@@ -938,6 +1163,50 @@ function AgentsSection({
         </WelcomeSection>
       </div>
     </>
+  );
+}
+
+/** The no-account way in: OpenCode's free models, with signing in to an agent below as the other way. */
+function StartFreeRow({
+  starting,
+  empty,
+  disabled,
+  onStart,
+}: {
+  readonly starting: boolean;
+  // OpenCode is ready but its server lists no free models right now.
+  readonly empty: boolean;
+  readonly disabled: boolean;
+  readonly onStart: () => void;
+}) {
+  return (
+    <div className="flex min-h-10 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border/60 pt-1 pb-3">
+      <RowIcon>
+        <ProviderInstanceIcon
+          driverKind={OPENCODE_DRIVER_KIND}
+          displayName="OpenCode"
+          iconClassName="size-[18px]"
+        />
+      </RowIcon>
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm font-medium text-foreground">
+          <T>No subscription? Start free</T>
+        </span>
+        <span className="block text-xs text-muted-foreground">
+          {empty ? (
+            <T>OpenCode has no free models right now. Sign in to an agent below instead.</T>
+          ) : (
+            <T>
+              Installs OpenCode and opens a thread on its free models, which OpenCode provides with
+              rate limits. No account needed. Or sign in to an agent below.
+            </T>
+          )}
+        </span>
+      </span>
+      <Button size="sm" disabled={disabled || starting || empty} onClick={onStart}>
+        {starting ? <T>Starting…</T> : <T>Start free</T>}
+      </Button>
+    </div>
   );
 }
 
@@ -1463,11 +1732,15 @@ function AgentInstallTerminal({
   onCommandFinished,
   onClose,
 }: {
-  readonly session: AgentTerminalSession;
+  // A missing tool's fix has no agent, and runs once opened instead of waiting for Enter.
+  readonly session: Omit<AgentTerminalSession, "providerInstanceId"> & {
+    readonly providerInstanceId?: ProviderInstanceId | undefined;
+    readonly run?: boolean;
+  };
   readonly onCommandFinished: () => void;
   readonly onClose: () => void;
 }) {
-  const { agent, command, cwd, environmentId, keybindings, providerInstanceId } = session;
+  const { agent, command, cwd, environmentId, keybindings, providerInstanceId, run } = session;
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const gt = useGT();
   const [advancedTypography] = useLocalStorage(
@@ -1481,7 +1754,9 @@ function AgentInstallTerminal({
   const setupQueueRef = useRef(Promise.resolve());
   const setupGenerationRef = useRef(0);
   const activeSetupGenerationRef = useRef<number | null>(null);
-  const [terminalId] = useState(() => `onboarding-${providerInstanceId}-${randomUUID()}`);
+  const [terminalId] = useState(
+    () => `onboarding-${providerInstanceId ?? "prerequisite"}-${randomUUID()}`,
+  );
   const threadRef = scopeThreadRef(environmentId, AGENT_ONBOARDING_THREAD_ID);
   const [setupAttempt, setSetupAttempt] = useState(0);
   const [setupState, setSetupState] = useState<
@@ -1527,7 +1802,7 @@ function AgentInstallTerminal({
           threadId: AGENT_ONBOARDING_THREAD_ID,
           terminalId,
           cwd,
-          providerInstanceId,
+          ...(providerInstanceId ? { providerInstanceId } : {}),
         },
       });
       if (opened._tag !== "Success") {
@@ -1543,7 +1818,11 @@ function AgentInstallTerminal({
 
       const wrote = await writeTerminal({
         environmentId,
-        input: { threadId: AGENT_ONBOARDING_THREAD_ID, terminalId, data: command },
+        input: {
+          threadId: AGENT_ONBOARDING_THREAD_ID,
+          terminalId,
+          data: run ? `${command}\r` : command,
+        },
       });
       if (activeSetupGenerationRef.current !== generation) return;
       setSetupState(wrote._tag === "Success" ? "ready" : "writeFailed");
@@ -1569,6 +1848,7 @@ function AgentInstallTerminal({
     environmentId,
     openTerminal,
     providerInstanceId,
+    run,
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Retry bumps setupAttempt to open the terminal again.
     setupAttempt,
     terminalId,
@@ -1593,7 +1873,11 @@ function AgentInstallTerminal({
               in this terminal.
             </T>
           ) : setupState === "ready" ? (
-            gt`Review the command, then press Enter to run it.`
+            run ? (
+              gt`Follow any prompts in this terminal.`
+            ) : (
+              gt`Review the command, then press Enter to run it.`
+            )
           ) : setupState === "openFailed" ? (
             gt`Could not open the setup terminal.`
           ) : (
@@ -1628,7 +1912,7 @@ function AgentInstallTerminal({
             terminalId={terminalId}
             terminalLabel={gt`Set up ${{ agent }}`}
             cwd={cwd}
-            providerInstanceId={providerInstanceId}
+            {...(providerInstanceId ? { providerInstanceId } : {})}
             advancedTypography={advancedTypography}
             onSessionExited={onClose}
             autoFocus

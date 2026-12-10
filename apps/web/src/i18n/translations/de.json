@@ -23322,5 +23322,24 @@
     "-Laufzeit von ",
     ["environment"],
     " entfernen? Gespeicherte Zugangsdaten und Thread-Verlauf bleiben erhalten."
-  ]
+  ],
+  "b66f40b0f59d1813": "Die Entwicklerwerkzeuge von Apple enthalten Git, das Projekte brauchen. Die Installation öffnet das Installationsprogramm von Apple.",
+  "4af0770bff7da5ea": "Projekte brauchen Git. Threads ohne Projekt funktionieren auch ohne.",
+  "6bd89ba2a36b04bc": "Claude Code führt seine Befehle unter Windows in Git Bash aus, das mit Git for Windows geliefert wird.",
+  "364a797525655f6e": "Die Installationsprogramme der Agenten laden mit curl herunter.",
+  "fdb4ccfec70596aa": "Werkzeuge",
+  "a5ab7fa07af13cb3": "Folge den Anweisungen in diesem Terminal.",
+  "359626e3a07f1220": [
+    "Bevor du loslegst, installiere ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "17416feb90e202a5": "Überspringen",
+  "3d98d82fbcefb098": "Kein Abo? Kostenlos starten",
+  "c8c2075c3857e8da": "OpenCode bietet gerade keine kostenlosen Modelle an. Melde dich stattdessen unten bei einem Agenten an.",
+  "a7c4dc2239de4b25": "Installiert OpenCode und öffnet einen Thread mit seinen kostenlosen Modellen, die OpenCode mit Ratenlimits bereitstellt. Kein Konto nötig. Oder melde dich unten bei einem Agenten an.",
+  "bba1e3a22505b87f": "Wird gestartet…",
+  "02f395a69ee5e5ab": "Kostenlos starten"
 }

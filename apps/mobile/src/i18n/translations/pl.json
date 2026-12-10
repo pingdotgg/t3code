@@ -15219,5 +15219,21 @@
       "v": "v"
     }
   ],
-  "a636e521150b3c51": "Inne metody logowania"
+  "a636e521150b3c51": "Inne metody logowania",
+  "749f81b1d89cd097": "Nie udało się uruchomić OpenCode.",
+  "e625a094867f5c98": "Żaden agent nie jest jeszcze gotowy",
+  "a75c4649c3509cfe": "Zaloguj się do agenta poniżej.",
+  "d70dbbcd1f84f563": "Zacznij za darmo z darmowymi modelami OpenCode, które OpenCode udostępnia z limitami. Konto nie jest potrzebne. Możesz też zalogować się do agenta poniżej.",
+  "6ef0c995425afc44": "OpenCode nie ma teraz darmowych modeli. Zamiast tego zaloguj się do agenta poniżej.",
+  "33b83a2e3d8fa8c1": "Zacznij za darmo",
+  "387b7f47456b4440": [
+    ["computer"],
+    " potrzebuje: ",
+    ["tools"],
+    ". Zainstaluj to na stronie powitalnej na tamtym komputerze."
+  ],
+  "a9d523f85c7f9a14": "Żaden agent nie jest jeszcze gotowy",
+  "76ace80721e7e2e8": "Zaloguj się do agenta poniżej.",
+  "c8c2075c3857e8da": "OpenCode nie ma teraz darmowych modeli. Zamiast tego zaloguj się do agenta poniżej.",
+  "56c38ab93ae99142": "Zacznij za darmo z darmowymi modelami OpenCode, które OpenCode udostępnia z limitami. Konto nie jest potrzebne. Możesz też zalogować się do agenta poniżej."
 }

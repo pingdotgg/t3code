@@ -24886,5 +24886,24 @@
     " z ",
     ["environment"],
     "? Zapisane dane logowania i historia wątków zostaną zachowane."
-  ]
+  ],
+  "b66f40b0f59d1813": "Narzędzia deweloperskie Apple zawierają Git, którego potrzebują projekty. Instalacja otwiera instalator Apple.",
+  "4af0770bff7da5ea": "Projekty potrzebują Git. Wątki bez projektu działają bez niego.",
+  "6bd89ba2a36b04bc": "Claude Code w systemie Windows uruchamia polecenia w Git Bash, dołączonym do Git for Windows.",
+  "364a797525655f6e": "Instalatory agentów pobierają pliki za pomocą curl.",
+  "fdb4ccfec70596aa": "Narzędzia",
+  "a5ab7fa07af13cb3": "Postępuj zgodnie z poleceniami w tym terminalu.",
+  "359626e3a07f1220": [
+    "Zanim zaczniesz, zainstaluj ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "17416feb90e202a5": "Pomiń",
+  "3d98d82fbcefb098": "Brak subskrypcji? Zacznij za darmo",
+  "c8c2075c3857e8da": "OpenCode nie ma teraz darmowych modeli. Zamiast tego zaloguj się do agenta poniżej.",
+  "a7c4dc2239de4b25": "Instaluje OpenCode i otwiera wątek z darmowymi modelami, które OpenCode udostępnia z limitami. Konto nie jest potrzebne. Możesz też zalogować się do agenta poniżej.",
+  "bba1e3a22505b87f": "Uruchamianie…",
+  "02f395a69ee5e5ab": "Zacznij za darmo"
 }

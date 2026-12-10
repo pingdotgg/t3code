@@ -13976,5 +13976,21 @@
       "v": "v"
     }
   ],
-  "a636e521150b3c51": "Andra inloggningsmetoder"
+  "a636e521150b3c51": "Andra inloggningsmetoder",
+  "749f81b1d89cd097": "Det gick inte att starta OpenCode.",
+  "e625a094867f5c98": "Ingen agent är redo än",
+  "a75c4649c3509cfe": "Logga in på en agent nedan.",
+  "d70dbbcd1f84f563": "Börja gratis med OpenCodes gratismodeller, som OpenCode tillhandahåller med begränsningar. Inget konto behövs. Eller logga in på en agent nedan.",
+  "6ef0c995425afc44": "OpenCode har inga gratismodeller just nu. Logga in på en agent nedan i stället.",
+  "33b83a2e3d8fa8c1": "Börja gratis",
+  "387b7f47456b4440": [
+    ["computer"],
+    " behöver ",
+    ["tools"],
+    ". Installera det från välkomstsidan på den datorn."
+  ],
+  "a9d523f85c7f9a14": "Ingen agent är redo än",
+  "76ace80721e7e2e8": "Logga in på en agent nedan.",
+  "c8c2075c3857e8da": "OpenCode har inga gratismodeller just nu. Logga in på en agent nedan i stället.",
+  "56c38ab93ae99142": "Börja gratis med OpenCodes gratismodeller, som OpenCode tillhandahåller med begränsningar. Inget konto behövs. Eller logga in på en agent nedan."
 }
