@@ -1641,13 +1641,20 @@ const make = Effect.gen(function* () {
             : Option.getOrUndefined(DateTime.make(handoff.acceptedAt))) ??
           records.runs.at(-1)?.requestedAt;
         // The work a move waits out wakes the agent when it ends; that is no new instruction.
-        const wakes = new Set(
+        // A wake the queue holds after a provider failure does not run here, so it counts as
+        // any other queued message.
+        const wakeIds = new Set(
           records.messages
             .filter(
               (message) =>
                 message.notification !== undefined || message.delegatedCompletion !== undefined,
             )
             .map((message) => message.id),
+        );
+        const wakes = new Set(
+          records.runs
+            .filter((run) => run.queueHeld !== true && wakeIds.has(run.userMessageId))
+            .map((run) => run.userMessageId),
         );
         const writtenSince = records.messages.some(
           (message) =>
@@ -1712,9 +1719,13 @@ const make = Effect.gen(function* () {
           Stream.map((event) => event.threadId),
           Stream.merge(
             Stream.tick("30 seconds").pipe(
-              Stream.flatMap(() =>
-                Stream.fromIterable(new Set([...recovering.keys(), ...heldByWork.keys()])),
-              ),
+              Stream.flatMap(() => Stream.fromIterable([...recovering.keys()])),
+            ),
+          ),
+          // Work ending moves no run, so moves waiting on it check again soon.
+          Stream.merge(
+            Stream.tick("5 seconds").pipe(
+              Stream.flatMap(() => Stream.fromIterable([...heldByWork.keys()])),
             ),
           ),
           // Each thread settles on its own fiber: one stalled move must not hold up the others.
