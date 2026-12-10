@@ -14,6 +14,7 @@ import {
   isCurrencyAmountQuery,
   isPathWord,
 } from "@t3tools/shared/composerTrigger";
+import { SCRIPT_PUNCTUATION } from "@t3tools/shared/markdownLinks";
 import {
   splitPromptIntoComposerSegments,
   type ComposerPromptSegment,
@@ -281,6 +282,12 @@ export function collapseExpandedComposerCursor(
   return collapsedCursor;
 }
 
+// Sent skill mentions may start right after full-width punctuation, so the menu opens there too.
+const SKILL_AFTER_SCRIPT_PUNCTUATION = new RegExp(
+  String.raw`(?<=${SCRIPT_PUNCTUATION.source})\p{Sc}(?=(?:(?!${SCRIPT_PUNCTUATION.source})\S)*$)`,
+  "u",
+);
+
 export function detectComposerTrigger(text: string, cursorInput: number): ComposerTrigger | null {
   const cursor = clampCursor(text, cursorInput);
   const tokenStart = tokenStartForCursor(text, cursor);
@@ -296,13 +303,14 @@ export function detectComposerTrigger(text: string, cursorInput: number): Compos
   }
   const pullRequestTrigger = detectComposerPullRequestTrigger(token, cursor);
   if (pullRequestTrigger) return pullRequestTrigger;
-  const skillPrefix = /^\p{Sc}/u.exec(token);
+  const skillPrefix = SKILL_AFTER_SCRIPT_PUNCTUATION.exec(token) ?? /^\p{Sc}/u.exec(token);
   if (skillPrefix) {
-    if (isCurrencyAmountQuery(token.slice(skillPrefix[0].length))) return null;
+    const query = token.slice(skillPrefix.index + skillPrefix[0].length);
+    if (isCurrencyAmountQuery(query)) return null;
     return {
       kind: "skill",
-      query: token.slice(skillPrefix[0].length),
-      rangeStart: tokenStart,
+      query,
+      rangeStart: tokenStart + skillPrefix.index,
       rangeEnd: cursor,
     };
   }

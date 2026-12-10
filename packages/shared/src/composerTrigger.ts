@@ -1,4 +1,4 @@
-import { parseMarkdownFileLink } from "./markdownLinks.ts";
+import { parseMarkdownFileLink, SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
 import { trimMessageText } from "./model.ts";
 
 export type ComposerTriggerKind = "path" | "pull-request" | "slash-command" | "skill";
@@ -107,6 +107,12 @@ export function detectComposerPullRequestTrigger(token: string, cursor: number) 
   };
 }
 
+// Sent skill mentions may start right after full-width punctuation, so the menu opens there too.
+const SKILL_AFTER_SCRIPT_PUNCTUATION = new RegExp(
+  String.raw`(?<=${SCRIPT_PUNCTUATION.source})\p{Sc}(?=(?:(?!${SCRIPT_PUNCTUATION.source})\S)*$)`,
+  "u",
+);
+
 export function detectComposerTrigger(
   text: string,
   cursorInput: number,
@@ -132,13 +138,14 @@ export function detectComposerTrigger(
   }
   const pullRequestTrigger = detectComposerPullRequestTrigger(token, cursor);
   if (pullRequestTrigger) return pullRequestTrigger;
-  const skillPrefix = /^\p{Sc}/u.exec(token);
+  const skillPrefix = SKILL_AFTER_SCRIPT_PUNCTUATION.exec(token) ?? /^\p{Sc}/u.exec(token);
   if (skillPrefix) {
-    if (isCurrencyAmountQuery(token.slice(skillPrefix[0].length))) return null;
+    const query = token.slice(skillPrefix.index + skillPrefix[0].length);
+    if (isCurrencyAmountQuery(query)) return null;
     return {
       kind: "skill",
-      query: token.slice(skillPrefix[0].length),
-      rangeStart: tokenStart,
+      query,
+      rangeStart: tokenStart + skillPrefix.index,
       rangeEnd: cursor,
     };
   }
