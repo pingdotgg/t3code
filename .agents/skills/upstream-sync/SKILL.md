@@ -57,6 +57,16 @@ Exit 3 lists the paths in no row and the paths whose rows disagree with none kee
 first to the row it belongs to, or to a new row; put the second under a `keep ours` row or make
 its rows agree. Then run `check` again. Do not go on until it exits 0. Commit the register change before step 3.
 
+Run the adoption gate against the base branch.
+
+```sh
+node .agents/skills/upstream-sync/scripts/adoptionGate.ts --upstream <pin> --base <base> --json
+```
+
+Exit 3 means at least one checklist item failed. Resolve the reported failures and rerun the gate.
+Confirm the starting commit meets the [Ready to sync](../../../docs/operations/upstream-sync.md#ready-to-sync)
+checks before continuing.
+
 ## 2. Draft the ledger
 
 ```sh
@@ -84,6 +94,13 @@ Walk the rows with the person. For each row, confirm its decision or change it t
 three the register defines, then set the row's Date to today and its Upstream commit to the pin.
 Commit the register change. A conflict in no row stops the sync: add the row first, then triage
 again.
+
+After the merge, run the behavior checks for each exception in the register. Once its checks
+pass, delete the exception row unless its Reason says it recurs (the `Lockfile` row stays, because
+its check passes after every sync by design); for a row that stays, update only its Date to today.
+For a deleted row, set the owning adoption row's Date to today and its Upstream commit to the pin.
+Commit these register changes before the final checks. See the
+[Adoption exceptions table](../../../docs/operations/rucode-features.md#adoption-exceptions).
 
 The ledger is the record of what the range contained. The default for every PR is take. Skip a PR
 only when it directly breaks a fork feature, and write the reason in its Reason cell; `revert`
@@ -134,6 +151,7 @@ node scripts/rucode-rebrand.ts --check                                # must exi
 ```sh
 vp i
 node .agents/skills/upstream-sync/scripts/register.ts check --upstream <pin>   # must exit 0
+node .agents/skills/upstream-sync/scripts/adoptionGate.ts --upstream <pin> --base <base> --json   # must exit 0
 vp run check:changed <base>
 ```
 
