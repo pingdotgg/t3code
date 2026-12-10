@@ -178,7 +178,15 @@ export function SnoozePresetsRow() {
     const reconciled = reconcileSnoozeDraft(written, saved);
     if (reconciled.adopt) {
       setWritten([]);
-      setRows(sortSnoozeRows(saved, freshKeys(saved.length), now));
+      // Options the change left alone keep their row keys, so a half-typed field keeps its draft.
+      const unclaimed = presets.map((preset, index) => ({ preset, key: keys[index]! }));
+      const kept = saved.map((preset) => {
+        const match = unclaimed.findIndex((row) => Equal.equals(row.preset, preset));
+        return match === -1 ? null : unclaimed.splice(match, 1)[0]!.key;
+      });
+      const fresh = freshKeys(kept.filter((key) => key === null).length);
+      const nextKeys = kept.map((key) => key ?? fresh.shift()!);
+      setRows(sortSnoozeRows(saved, nextKeys, now));
     } else {
       setWritten(reconciled.pending);
     }
