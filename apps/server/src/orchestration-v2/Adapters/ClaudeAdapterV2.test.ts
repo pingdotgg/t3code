@@ -9334,6 +9334,7 @@ describe("ClaudeAdapterV2 subagents, workflows & native goals", () => {
     readonly model?: string;
     readonly attempt?: number;
     readonly omitResult?: boolean;
+    readonly cached?: boolean;
   }) =>
     F.taskProgress({
       taskId: WORKFLOW_TASK_ID,
@@ -9357,6 +9358,7 @@ describe("ClaudeAdapterV2 subagents, workflows & native goals", () => {
           ...(input.lastProgressAt === undefined ? {} : { lastProgressAt: input.lastProgressAt }),
           ...(input.durationMs === undefined ? {} : { durationMs: input.durationMs }),
           ...(input.attempt === undefined ? {} : { attempt: input.attempt }),
+          ...(input.cached === true ? { cached: true } : {}),
           ...(input.state === "done" && input.omitResult !== true
             ? { resultPreview: "A1 excerpt" }
             : {}),
@@ -9473,9 +9475,16 @@ describe("ClaudeAdapterV2 subagents, workflows & native goals", () => {
     ]),
   ].join("");
 
-  it.effect("stops only a live workflow task and waits for its stopped notification", () =>
+  it.effect.each([
+    ["stopped", "cancelled"],
+    ["failed", "failed"],
+  ] as const)("stops only a live workflow task, whose members end %s", ([notice, status]) =>
     Effect.gen(function* () {
-      const h = yield* makeWorkflowHarness();
+      let whilePending: Effect.Effect<void, ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError> =
+        Effect.void;
+      const h = yield* makeWorkflowHarness({
+        query: { onStopTask: () => Effect.suspend(() => whilePending) },
+      });
       yield* h.startTurn("Run the workflow.");
       yield* launchWorkflow(h);
 
@@ -9500,21 +9509,41 @@ describe("ClaudeAdapterV2 subagents, workflows & native goals", () => {
       );
       assert.deepEqual(h.claude.stoppedTaskIds(), []);
 
-      yield* stopTask({ providerThread: h.providerThread, taskId: WORKFLOW_TASK_ID });
+      // Claude versions that send no stop reason report members as plain failures, here before the
+      // Stop is answered. They are the Stop's only if Claude takes it.
+      whilePending = h.claude
+        .emitAndWait(workflowSnapshot({ state: "error" }))
+        .pipe(
+          Effect.andThen(
+            notice === "stopped"
+              ? Effect.void
+              : Effect.fail(claudeRunnerError("stopTask", "rejected stop")),
+          ),
+        );
+      const stop = yield* stopTask({
+        providerThread: h.providerThread,
+        taskId: WORKFLOW_TASK_ID,
+      }).pipe(Effect.exit);
+      assert.equal(Exit.isSuccess(stop), notice === "stopped");
       assert.deepEqual(h.claude.stoppedTaskIds(), [WORKFLOW_TASK_ID]);
       assert.equal(h.claude.interrupts(), 0);
       assert.equal(h.claude.closeCount(), 0);
       assert.equal(wfCoordinatorEvents(h).at(-1)?.subagent.status, "running");
 
-      yield* h.claude.emitAndWait(workflowNotification("stopped"));
-      yield* h.harness.awaitEventOf(
-        "subagent.updated",
-        (e) =>
-          e.subagent.nativeTaskRef?.nativeId?.endsWith(":agent:2") === true &&
-          e.subagent.status === "cancelled",
+      yield* h.claude.emitAndWait(workflowNotification(notice));
+      yield* h.harness.awaitMatchingEvent(
+        () =>
+          wfCoordinatorEvents(h).at(-1)?.subagent.status === status &&
+          wfMemberEvents(h, 2).at(-1)?.subagent.status === status,
       );
-      assert.equal(wfCoordinatorEvents(h).at(-1)?.subagent.status, "cancelled");
-      assert.equal(wfMemberEvents(h, 1).at(-1)?.subagent.status, "cancelled");
+      assert.equal(wfMemberEvents(h, 1).at(-1)?.subagent.status, status);
+      // Clients read the members from the coordinator, not from the member records.
+      assert.deepEqual(
+        wfCoordinatorEvents(h)
+          .at(-1)
+          ?.subagent.workflow?.agents.map((agent) => agent.stopped),
+        notice === "stopped" ? [true, true] : [undefined, undefined],
+      );
       assert.isTrue(
         Exit.isFailure(
           yield* stopTask({ providerThread: h.providerThread, taskId: WORKFLOW_TASK_ID }).pipe(
@@ -9685,6 +9714,21 @@ describe("ClaudeAdapterV2 subagents, workflows & native goals", () => {
         ];
 
         yield* h.finishTurn("Launched the workflow.");
+        // Between turns Claude still sends tool counts, without a snapshot.
+        yield* h.claude.emitAndWait(
+          F.taskProgress({
+            taskId: WORKFLOW_TASK_ID,
+            toolUseId: WORKFLOW_TOOL_USE_ID,
+            description: "Alpha: alpha:one",
+            workflowAgentToolCalls: [{ index: 1, toolCalls: 3 }],
+          }),
+        );
+        assert.deepEqual(
+          wfCoordinatorEvents(h)
+            .at(-1)
+            ?.subagent.workflow?.agents.map((agent) => agent.toolCalls),
+          [3, undefined],
+        );
         // Unrelated failing turn does not stop the running workflow.
         yield* h.startTurn("Do another task.", { providerTurnOrdinal: 2 });
         yield* h.claude.emit(
@@ -9855,6 +9899,7 @@ describe("ClaudeAdapterV2 subagents, workflows & native goals", () => {
                 workflowAgentToolCalls: [{ index: 1, toolCalls: 2 }],
               }),
             );
+            assert.equal(wfCoordinatorEvents(h).at(-1)?.subagent.workflow?.agents[0]?.toolCalls, 2);
             yield* TestClock.adjust("10 seconds");
             yield* h.harness.awaitMatchingEvent(
               () => wfMemberItems(h, threadId).length >= itemsBefore + 2,
@@ -9892,6 +9937,53 @@ describe("ClaudeAdapterV2 subagents, workflows & native goals", () => {
           ),
         );
       }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("gives a resumed run's reused answer its own message, without the earlier work", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const h = yield* makeWorkflowHarness();
+      yield* fileSystem.writeFileString(
+        NodePath.join(h.transcriptDir, "agent-a1.jsonl"),
+        memberTranscript,
+      );
+      yield* h.startTurn("Run the alpha workflow, then resume it.");
+      const launch = (cached: boolean) => [
+        workflowToolUse,
+        workflowTaskStarted,
+        workflowLaunchAck(h.transcriptDir),
+        workflowSnapshot({ state: "done", secondState: "start", cached }),
+      ];
+      for (const frame of launch(false)) yield* h.claude.emitAndWait(frame);
+      // A resumed run is a new task that reports the earlier run's agent id and transcript.
+      for (const frame of launch(true)) {
+        yield* h.claude.emitAndWait(
+          F.raw(
+            JSON.parse(
+              JSON.stringify(frame)
+                .replaceAll(WORKFLOW_TASK_ID, "task-workflow-resumed")
+                .replaceAll(WORKFLOW_TOOL_USE_ID, "toolu-workflow-resumed")
+                .replaceAll("-8000-0000", "-8000-0001"),
+            ),
+          ),
+        );
+      }
+      const memberThreads = () => [
+        ...new Set(wfMemberEvents(h, 1).map((e) => e.subagent.childThreadId)),
+      ];
+      const replies = () =>
+        memberThreads().map((threadId) => wfThreadMessages(h, threadId).at(-1)?.message);
+      yield* h.harness.awaitMatchingEvent(() => replies()[1]?.role === "assistant");
+      assert.deepEqual(
+        replies().map((reply) => reply?.text),
+        ["A1 found README.md", "A1 found README.md"],
+      );
+      assert.notEqual(replies()[0]?.id, replies()[1]?.id);
+      assert.deepEqual(latestWfMemberItems(h, memberThreads()[1]).map(describeWfItem), [
+        "user_message",
+        "assistant_message",
+      ]);
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect(
