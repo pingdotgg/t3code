@@ -78,8 +78,16 @@ extension TimelineItem {
             title = text.isEmpty ? title ?? String(localized: "Interrupted") : nil
         case "error":
             kind = .system
-            title = title ?? String(localized: "Error")
-            text = row["failure"]["message"].string ?? ""
+            let failure = row["failure"]
+            // The host records a stopped checkout as a retryable setup failure.
+            if failure["code"] == "workspace_preparation_failed",
+               failure["message"] == "Workspace preparation failed: Worktree setup cancelled." {
+                title = nil
+                text = String(localized: "Worktree setup stopped")
+            } else {
+                title = title ?? String(localized: "Error")
+                text = failure["message"].string ?? ""
+            }
         default:
             kind = .system
             text = ["message", "summary", "prompt", "reason", "label", "text"]

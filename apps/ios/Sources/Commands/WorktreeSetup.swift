@@ -286,6 +286,10 @@ final class WorktreeSetupButton: UIButton {
                     if let page { self?.confirm(target, from: page) }
                 })
             }
+        } else if !setup.running, let retry = chat?.setupRetryAction() {
+            rows.append(.init(retry.title, symbol: "arrow.clockwise", color: .tintColor) { [weak page] in
+                page?.dismiss(animated: true) { retry.performWithSender(nil, target: nil) }
+            })
         } else if setup.canStop, chat?.canCompose == true, chat?.workspace?.catalog?.supportsWorktreeSetupCancel != true {
             rows.append(.init(String(localized: "Update the host to stop worktree setup."), color: .secondaryLabel))
         }
@@ -296,7 +300,7 @@ final class WorktreeSetupButton: UIButton {
             case "failed": (String(localized: "Failed"), "xmark.circle")
             case "warning": (String(localized: "Warning"), "exclamationmark.triangle")
             case "running": (String(localized: "Running"), "clock")
-            default: (String(localized: "Waiting"), "circle")
+            default: setup.running ? (String(localized: "Waiting"), "circle") : (String(localized: "Skipped"), "minus.circle")
             }
             let detail = [status, stage["id"] == "setup-script" ? setup.script : nil, stage["detail"].string]
                 .compactMap { $0 }.map(visibleApprovalText).joined(separator: " · ")

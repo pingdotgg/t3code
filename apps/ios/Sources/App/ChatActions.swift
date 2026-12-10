@@ -382,7 +382,7 @@ extension ChatController {
         }
     }
 
-    private func setupRetryAction(for runID: String? = nil) -> UIAction? {
+    func setupRetryAction(for runID: String? = nil) -> UIAction? {
         guard canCompose, !composer.isRewinding, let commands = liveCommands, let detail,
               let target = detail.retryableSetup(for: runID) else { return nil }
         let id = detail.thread.id
@@ -783,11 +783,6 @@ struct ThreadResume: Equatable {
         runtime = detail.thread.runtimeMode
         interaction = detail.thread.interactionMode
     }
-}
-
-private extension TimelineItem {
-    var isPreparationStep: Bool { raw["type"] == "command_execution" && raw["input"] == "Preparing workspace" }
-    var isPreparationFailure: Bool { raw["type"] == "error" && raw["failure"]["code"] == "workspace_preparation_failed" }
 }
 
 extension ThreadDetail {

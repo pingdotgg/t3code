@@ -36,9 +36,17 @@ enum ToolVisibility: String, CaseIterable {
 extension TimelineItem {
     enum DisplayKind { case ordinary, successfulTool, otherTool, progress, reply, finalAnswer }
 
-    // The request can already say “Stopped by user” while the run is still active.
-    // Keep it for steering and history. Only the result belongs in chat and Find.
-    var isInterruptRequest: Bool { kind == .system && raw["type"] == "run_interrupt_request" }
+    var isPreparationStep: Bool { raw["type"] == "command_execution" && raw["input"] == "Preparing workspace" }
+    var isPreparationFailure: Bool { raw["type"] == "error" && raw["failure"]["code"] == "workspace_preparation_failed" }
+
+    // Setup and Stop need these records for retry and steering. Only the current
+    // result belongs in chat and Find, even after a retry reuses the same run.
+    var isControlItem: Bool {
+        if kind == .tool { return isPreparationStep }
+        guard kind == .system else { return false }
+        if raw["type"] == "run_interrupt_request" { return true }
+        return status == "cancelled" && (isPreparationFailure || raw["type"] == "run_interrupt_result")
+    }
 
     var displayKind: DisplayKind {
         if kind == .reasoning || raw["type"] == "todo_list" || raw["type"] == "checkpoint" { return .progress }
@@ -115,7 +123,7 @@ struct TimelineFilter {
     }
 
     func includes(_ item: TimelineItem) -> Bool {
-        if item.isInterruptRequest { return false }
+        if item.isControlItem { return false }
         if mode == .showAll || item.id == revealed { return true }
         switch item.displayKind {
         case .ordinary, .finalAnswer: return true

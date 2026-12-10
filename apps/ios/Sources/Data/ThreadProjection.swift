@@ -611,6 +611,7 @@ final class ThreadProjection {
            detail.items[index].runId == item.runId {
             let previous = detail.items[index]
             if previous.kind != item.kind || previous.sender != item.sender ||
+                (previous.status != item.status && previous.isControlItem != item.isControlItem) ||
                 previous.raw["deferredWork"] != item.raw["deferredWork"] {
                 detail.timelineOrder = UUID()
             }

@@ -61,7 +61,7 @@ private actor TimelineSearchIndex {
         var insertion = 0
         for item in items {
             guard !Task.isCancelled else { return ([], nil) }
-            if item.isInterruptRequest { continue }
+            if item.isControlItem { continue }
             if let entryID, target == nil, item.id == entryID || item.raw["messageId"].string == entryID {
                 target = item.id
                 insertion = results.count
