@@ -7000,7 +7000,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         );
         const mcpElicitationSessionGrants = yield* Ref.make(new Set<string>());
         // Claude ranks a permissions.ask rule above the session allow rule a session approval
-        // returns, so T3 remembers whole-tool session grants for those calls itself.
+        // returns, so T3 remembers whole-tool session grants per matched ask rule itself.
         const askRuleSessionGrants = yield* Ref.make(new Set<string>());
         // Background local_bash tasks can trigger wake turns on the query stream with no active provider turn.
         const lastTurnRouteByNativeThread = yield* Ref.make(
@@ -14311,10 +14311,20 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             } satisfies PermissionResult;
           }
 
+          const askRuleGrantKey =
+            callbackOptions.matchedAskRule === undefined ||
+            callbackOptions.suppressAlwaysAllowRule === true
+              ? undefined
+              : [
+                  toolName,
+                  callbackOptions.matchedAskRule.source,
+                  callbackOptions.matchedAskRule.toolName,
+                  callbackOptions.matchedAskRule.ruleContent ?? "",
+                ].join("\u0000");
           if (
             !requiresClaudeApproval(context) ||
-            (callbackOptions.matchedAskRule !== undefined &&
-              (yield* Ref.get(askRuleSessionGrants)).has(toolName))
+            (askRuleGrantKey !== undefined &&
+              (yield* Ref.get(askRuleSessionGrants)).has(askRuleGrantKey))
           ) {
             return {
               behavior: "allow",
@@ -14422,7 +14432,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               : { suggestions: callbackOptions.suggestions }),
           });
           if (
-            callbackOptions.matchedAskRule !== undefined &&
+            askRuleGrantKey !== undefined &&
             result.behavior === "allow" &&
             result.updatedPermissions?.some(
               (update) =>
@@ -14433,7 +14443,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 ),
             ) === true
           ) {
-            yield* Ref.update(askRuleSessionGrants, (current) => new Set(current).add(toolName));
+            yield* Ref.update(askRuleSessionGrants, (current) =>
+              new Set(current).add(askRuleGrantKey),
+            );
           }
           return result;
         });

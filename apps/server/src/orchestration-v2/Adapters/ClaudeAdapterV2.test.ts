@@ -4892,6 +4892,104 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
+  it.effect(
+    "still asks for a session-granted tool when the CLI forbids a standing grant or another ask rule matches",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarness;
+        const input = makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-claude-ask-rule-scope"),
+          text: "Run some commands.",
+          attachments: [],
+          runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            cwd: "/workspace",
+          }),
+        });
+        yield* harness.runtime.startTurn(input);
+        const canUseTool = harness.getOpenedOptions()?.canUseTool;
+        assert.isFunction(canUseTool);
+        const askForBash = (
+          toolUseID: string,
+          command: string,
+          extra: { readonly suppressAlwaysAllowRule?: boolean; readonly ruleContent?: string },
+        ) =>
+          Effect.gen(function* () {
+            const decision = yield* Effect.promise(() =>
+              canUseTool!(
+                "Bash",
+                { command },
+                {
+                  signal: new AbortController().signal,
+                  toolUseID,
+                  requestId: `request-${toolUseID}`,
+                  matchedAskRule: {
+                    source: "userSettings" as const,
+                    toolName: "Bash",
+                    ...(extra.ruleContent === undefined ? {} : { ruleContent: extra.ruleContent }),
+                  },
+                  ...(extra.suppressAlwaysAllowRule === undefined
+                    ? {}
+                    : { suppressAlwaysAllowRule: extra.suppressAlwaysAllowRule }),
+                },
+              ),
+            ).pipe(Effect.forkScoped);
+            const first = yield* Effect.raceFirst(
+              Queue.take(harness.runtimeRequestReceipts).pipe(
+                Effect.map((event) => ({ type: "request", event }) as const),
+              ),
+              Fiber.join(decision).pipe(
+                Effect.map((result) => ({ type: "decision", result }) as const),
+              ),
+            );
+            return { first, decision };
+          });
+
+        const granted = yield* askForBash("bash-1", "ls", {});
+        assert.equal(granted.first.type, "request");
+        if (granted.first.type !== "request") return;
+        yield* harness.runtime.respondToRuntimeRequest({
+          requestId: granted.first.event.runtimeRequest.id,
+          decision: "acceptForSession",
+        });
+        yield* Fiber.join(granted.decision);
+
+        const suppressed = yield* askForBash("bash-2", "rm -rf /", {
+          suppressAlwaysAllowRule: true,
+        });
+        assert.equal(suppressed.first.type, "request", "a suppressed ask was auto-allowed");
+        if (suppressed.first.type !== "request") return;
+        yield* harness.runtime.respondToRuntimeRequest({
+          requestId: suppressed.first.event.runtimeRequest.id,
+          decision: "decline",
+        });
+        yield* Fiber.join(suppressed.decision);
+
+        const otherRule = yield* askForBash("bash-3", "git push", { ruleContent: "git push:*" });
+        assert.equal(otherRule.first.type, "request", "a different ask rule was auto-allowed");
+        if (otherRule.first.type !== "request") return;
+        yield* harness.runtime.respondToRuntimeRequest({
+          requestId: otherRule.first.event.runtimeRequest.id,
+          decision: "decline",
+        });
+        yield* Fiber.join(otherRule.decision);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+
   describe("Plan-mode tool approval", () => {
     const openPlanTurn = Effect.fn("openPlanTurn")(function* (
       runtimeMode: "auto" | "full-access",
