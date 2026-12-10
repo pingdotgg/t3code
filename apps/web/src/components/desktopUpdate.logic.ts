@@ -286,6 +286,15 @@ export function getDesktopUpdateIdleTooltip(
   if (disabledReason) {
     return { title: resolve(msg("Updates unavailable")), detail: disabledReason };
   }
+  // The relaunch forgets the download, so a failing recheck would otherwise hide the failed install.
+  if (state?.notAppliedVersion !== undefined) {
+    return {
+      title: resolve(
+        msg`Update ${{ version: state.notAppliedVersion }} did not apply. Click to retry.`,
+      ),
+      detail: state.status === "error" ? getDesktopUpdateButtonTooltip(state, resolve) : null,
+    };
+  }
   return {
     title: resolve(msg("Check for updates")),
     // A failed check leaves no offer to show, so the idle button says why.

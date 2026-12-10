@@ -86,14 +86,17 @@ function resolveSidebarUpdatePresentation({
   run,
   isDownloading,
   showCheckIcon,
+  hasNotAppliedUpdate,
 }: {
   readonly action: ReturnType<typeof resolveDesktopUpdateButtonAction>;
   readonly showsEverything: boolean;
   readonly run: UpdateEverythingRun | null;
   readonly isDownloading: boolean;
   readonly showCheckIcon: boolean;
+  readonly hasNotAppliedUpdate: boolean;
 }) {
   const showUpdateDetails = action !== "none" || showsEverything || run !== null || isDownloading;
+  const flagsNotAppliedUpdate = hasNotAppliedUpdate && !showUpdateDetails;
   const iconStatus: DesktopUpdateStatusIconState = showCheckIcon
     ? "checking"
     : isDownloading
@@ -106,14 +109,14 @@ function resolveSidebarUpdatePresentation({
           ? "everything"
           : action === "install"
             ? "downloaded"
-            : action === "download"
+            : action === "download" || flagsNotAppliedUpdate
               ? "available"
               : "idle";
 
   return {
     iconStatus,
     showUpdateDetails,
-    showUpdateIconState: showUpdateDetails && !showCheckIcon,
+    showUpdateIconState: (showUpdateDetails || flagsNotAppliedUpdate) && !showCheckIcon,
   } as const;
 }
 
@@ -261,6 +264,7 @@ function SidebarUpdateControl() {
     run,
     isDownloading,
     showCheckIcon,
+    hasNotAppliedUpdate: state?.notAppliedVersion !== undefined && canCheckForUpdate(state),
   });
   const idleTooltip =
     !showUpdateDetails && !showCheckIcon
