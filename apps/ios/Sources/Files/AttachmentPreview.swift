@@ -126,7 +126,7 @@ enum AttachmentPreview {
         let viewer = AssetViewer(name: name) {
             try await download(resource, name: name, mime: mime, rpc: rpc)
         }
-        viewer.open(from: source, machine: machine)
+        viewer.open(from: source, machine: machine, rpc: rpc)
     }
 
     static func download(_ resource: JSON, name: String, mime: String?, rpc: RPCClient) async throws -> LocalAsset {
@@ -143,11 +143,22 @@ final class LocalAsset: Sendable {
     let type: UTType?
     private let directory: URL
 
-    private init(filename: String, source: URL) throws {
+    private init(name: String, mime: String?, prepare: (URL) throws -> Void) throws {
+        let filename = Self.filename(name, mime: mime)
         directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         self.url = directory.appendingPathComponent(filename, isDirectory: false)
-        type = try Self.isTypeScript(filename, at: source) ? .plainText : UTType(filenameExtension: url.pathExtension)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        do {
+            try prepare(url)
+            if mime == "application/zip" || mime == "application/x-zip-compressed" {
+                type = .zip
+            } else {
+                type = try Self.isTypeScript(filename, at: url) ? .plainText : UTType(filenameExtension: url.pathExtension)
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: directory)
+            throw error
+        }
     }
 
     deinit { try? FileManager.default.removeItem(at: directory) }
@@ -190,9 +201,13 @@ final class LocalAsset: Sendable {
     }
 
     static func copy(_ file: ComposerAttachment) throws -> LocalAsset {
-        let copy = try LocalAsset(filename: filename(file.name, mime: file.mimeType), source: file.fileURL)
-        try FileManager.default.copyItem(at: file.fileURL, to: copy.url)
-        return copy
+        try LocalAsset(name: file.name, mime: file.mimeType) { try FileManager.default.copyItem(at: file.fileURL, to: $0) }
+    }
+
+    @concurrent static func extract(_ entry: ArchiveEntry) async throws -> LocalAsset {
+        let data = try entry.contents()
+        try Task.checkCancellation()
+        return try LocalAsset(name: entry.name, mime: nil) { try data.write(to: $0, options: .withoutOverwriting) }
     }
 
     @MainActor func share(from source: UIViewController, anchor: UIBarButtonItem?) {
@@ -228,9 +243,7 @@ final class LocalAsset: Sendable {
             throw URLError(.badServerResponse)
         }
         try Task.checkCancellation()
-        let copy = try LocalAsset(filename: filename(name, mime: mime ?? response.mimeType), source: temporary)
-        try FileManager.default.moveItem(at: temporary, to: copy.url)
-        return copy
+        return try LocalAsset(name: name, mime: mime ?? response.mimeType) { try FileManager.default.moveItem(at: temporary, to: $0) }
     }
 
     @concurrent func readText() async -> String? {
@@ -250,6 +263,8 @@ final class AssetViewer: UIViewController, QLPreviewControllerDataSource {
     private var asset: LocalAsset?
     private var machine: String?
     private var request: Task<Void, Never>?
+    private var isArchiveEntry = false
+    private var insert: ((ComposerAttachment) throws -> ChatController)?
 
     init(name: String, download: @escaping @Sendable () async throws -> LocalAsset) {
         self.download = download
@@ -262,8 +277,10 @@ final class AssetViewer: UIViewController, QLPreviewControllerDataSource {
 
     deinit { request?.cancel() }
 
-    func open(from source: UIViewController, machine: String?) {
+    func open(from source: UIViewController, machine: String?, rpc: RPCClient? = nil) {
         self.machine = machine
+        let chat = source as? ChatController ?? (source.navigationController as? ThreadTools)?.activeSource
+        if let chat, rpc == nil || rpc === chat.rpc { insert = chat.composer.archiveInsertion() }
         if let machine, let title { navigationItem.setTitle(title, machine: machine) }
         navigationItem.leftBarButtonItem = UIBarButtonItem(
             systemItem: .close,
@@ -284,9 +301,10 @@ final class AssetViewer: UIViewController, QLPreviewControllerDataSource {
     private func load() {
         request?.cancel()
         contentUnavailableConfiguration = UIContentUnavailableConfiguration.loading()
-        request = Task { [weak self, download] in
+        request = Task { [weak self, download, isArchiveEntry] in
             do {
                 let file = try await download()
+                let entries = !isArchiveEntry && file.type == .zip ? try? await ArchiveEntry.read(from: file.url) : nil
                 guard let self, !Task.isCancelled else { return }
                 asset = file
                 contentUnavailableConfiguration = nil
@@ -295,19 +313,31 @@ final class AssetViewer: UIViewController, QLPreviewControllerDataSource {
                     primaryAction: UIAction { [weak self] _ in
                         self?.share()
                     })
-                if file.type?.conforms(to: .audiovisualContent) == true {
+                if let entries {
+                    navigationItem.backButtonDisplayMode = .minimal
+                    embed(ArchiveViewController(entries: entries, machine: machine) { [weak self] in self?.show($0) })
+                    return
+                }
+                if isArchiveEntry, let insert {
+                    navigationItem.rightBarButtonItems?.append(attachButton(file, insert: insert))
+                }
+                // Files from a ZIP have no trusted base URL for linked resources.
+                let sourceOnly = isArchiveEntry && (file.type?.conforms(to: .html) == true ||
+                    ["xhtml", "svg", "m3u", "m3u8"].contains(file.url.pathExtension.lowercased()))
+                if !sourceOnly, file.type?.conforms(to: .audiovisualContent) == true {
                     let player = AVPlayerViewController()
                     player.player = AVPlayer(url: file.url)
                     embed(player)
                     return
                 }
                 // Quick Look compares the entire document for each accessible paragraph in a text file.
-                let canPreview = QLPreviewController.canPreview(file.url as NSURL)
-                if canPreview && !file.prefersText {
+                let canPreview = !sourceOnly && QLPreviewController.canPreview(file.url as NSURL)
+                // Let the user choose whether to hand an unverified or nested ZIP to Quick Look.
+                if canPreview && !file.prefersText && file.type != .zip {
                     let preview = QLPreviewController()
                     preview.dataSource = self
                     embed(preview)
-                } else if let contents = await file.readText() {
+                } else if file.type != .zip, let contents = await file.readText() {
                     let reader = OutputReaderController()
                     embed(reader)
                     reader.display(contents)
@@ -342,6 +372,43 @@ final class AssetViewer: UIViewController, QLPreviewControllerDataSource {
                 contentUnavailableConfiguration = state
             }
         }
+    }
+
+    private func show(_ entry: ArchiveEntry) {
+        let viewer = AssetViewer(name: entry.name) { try await LocalAsset.extract(entry) }
+        viewer.machine = machine
+        viewer.isArchiveEntry = true
+        viewer.insert = insert
+        if let machine { viewer.navigationItem.setTitle(entry.name, machine: machine) }
+        navigationController?.pushViewController(viewer, animated: true)
+    }
+
+    private func attachButton(_ file: LocalAsset, insert: @escaping (ComposerAttachment) throws -> ChatController) -> UIBarButtonItem {
+        let button = UIBarButtonItem(image: UIImage(systemName: "paperclip"))
+        button.accessibilityLabel = String(localized: "Add to draft")
+        button.primaryAction = UIAction { [weak self, weak button] _ in
+            button?.isEnabled = false
+            self?.performAction { [weak self] in
+                defer { button?.isEnabled = true }
+                let copy = try await Task.detached(priority: .userInitiated) { try ComposerAttachment.copy(from: file.url) }.value
+                do {
+                    guard let self, let navigation = navigationController, navigation.topViewController === self,
+                          !navigation.isBeingDismissed, !isMovingFromParent, viewIfLoaded?.window != nil else {
+                        throw CancellationError()
+                    }
+                    let chat = try insert(copy)
+                    navigation.dismiss(animated: true) { [weak chat] in
+                        guard let chat, let workspace = chat.workspace, workspace.chat === chat else { return }
+                        if !chat.isChatVisible { workspace.revealConversation() }
+                        chat.focusComposerIfVisible()
+                    }
+                } catch {
+                    copy.remove()
+                    throw error
+                }
+            }
+        }
+        return button
     }
 
     private func embed(_ child: UIViewController) {

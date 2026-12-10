@@ -27,7 +27,7 @@ extension ComposerViewController: QLPreviewControllerDelegate {
         let file = preview.files[preview.index]
         let chat = parent as? ChatController
         let machine = chat?.machineName ?? destination
-        if file.prefersText {
+        if file.prefersText || file.type == .zip {
             let viewer = AssetViewer(name: file.url.lastPathComponent) { file }
             viewer.open(from: chat ?? self, machine: machine)
         } else if QLPreviewController.canPreview(file.url as NSURL) {

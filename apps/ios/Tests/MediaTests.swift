@@ -6,6 +6,28 @@ import XCTest
 @testable import T3Code
 
 final class MediaTests: XCTestCase {
+    func testZIPRejectsExtraDeflatedBytesEvenWhenThePrefixMatchesItsChecksum() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        var zip = try XCTUnwrap(Data(base64Encoded:
+            "UEsDBBQAAAAIAAAAIQCMphsBBwAAAAUAAAAFAAAAYS50eHTLyy9JLQYAUEsBAhQDFAAAAAgAAAAhAIym" +
+            "GwEHAAAABQAAAAUAAAAAAAAAAAAAAIABAAAAAGEudHh0UEsFBgAAAAABAAEAMwAAACoAAAAAAA=="))
+        try zip.write(to: url)
+        let original = try await ArchiveEntry.read(from: url)
+        XCTAssertEqual(try original.first?.contents(), Data("notes".utf8))
+
+        // Claim both the length and CRC of "note" in the local and central headers.
+        let directory = 42
+        for crc in [14, directory + 16] {
+            zip.replaceSubrange(crc..<crc + 4, with: [0x14, 0xfa, 0xbd, 0xcf])
+            zip[crc + 8] = 4
+        }
+        try zip.write(to: url)
+        let entries = try await ArchiveEntry.read(from: url)
+        let file = try XCTUnwrap(entries.first)
+        XCTAssertThrowsError(try file.contents())
+    }
+
     func testGalleryPreservesMessageOrderAndSelectsByResource() throws {
         let first: JSON = ["id": "a", "name": "first.PNG", "mimeType": "application/octet-stream"]
         let tapped: JSON = ["attachmentId": "b", "fileName": "second", "mimeType": "IMAGE/JPEG; charset=binary"]

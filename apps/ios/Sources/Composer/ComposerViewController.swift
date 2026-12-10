@@ -625,6 +625,27 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         }
     }
 
+    func archiveInsertion() -> ((ComposerAttachment) throws -> ChatController)? {
+        guard let chat = parent as? ChatController, chat.canCompose, chat.thread?.archivedAt == nil,
+              catalog?.maxFileUploadBytes != nil, let key = draftKey else { return nil }
+        return { [weak self, weak chat, draftIdentity] file in
+            guard let self, let chat, parent === chat, chat.canCompose, chat.thread?.archivedAt == nil,
+                  let workspace = chat.workspace, workspace.chat === chat, !workspace.requiresSignIn,
+                  workspace.sessions == nil || workspace.sessions?.active?.visibleWorkspace === workspace,
+                  target?.id == chat.draftID, self.draftIdentity == draftIdentity, draftKey == key,
+                  !sendBusy, draft.pendingSend == nil, editor.isEditable, editor.markedTextRange == nil,
+                  ComposerDrafts.readIfValid(key) == draft else { throw ComposerProblem("Open a writable draft first.") }
+            guard file.isImage || file.sizeBytes <= (catalog?.maxFileUploadBytes ?? 0) else {
+                throw ComposerProblem("This machine cannot accept one of the files. Deselect it or choose another machine.")
+            }
+            let caret = NSRange(location: NSMaxRange(editor.selectedRange), length: 0)
+            var next = draft
+            let selection = try next.attach([file], at: .init(text: draft.text, selection: caret), selection: caret)
+            applyReferenceEdit(next, selection: selection)
+            return chat
+        }
+    }
+
     private func importsChanged() {
         recoverFinishedEdit()
         updateSend()
