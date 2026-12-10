@@ -2980,6 +2980,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       readonly attemptStatus?: string | null;
       readonly persistentOutput?: boolean;
       readonly deferredWork?: OrchestrationV2TurnItem["deferredWork"];
+      readonly notificationSourceKind?: string;
     };
     type TimelineIndexRow = {
       readonly sourceThreadId: ThreadId;
@@ -4587,6 +4588,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               readonly assistant_has_attachments: number;
               readonly is_workflow_subagent: number;
               readonly has_question_answer: number;
+              readonly notification_source_kind: string | null;
             }>`
               SELECT
                 base.turn_item_id, base.run_id, base.parent_item_id, base.type, base.status,
@@ -4595,7 +4597,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${boundAssistantFoldTextSql(sql`base.assistant_raw_text`)} AS assistant_text,
                 base.assistant_phase, base.assistant_delivery, base.assistant_streaming,
                 base.assistant_has_attachments, base.is_workflow_subagent,
-                base.has_question_answer
+                base.has_question_answer, base.notification_source_kind
               FROM (
                 SELECT item.turn_item_id, item.run_id, item.parent_item_id, item.type, item.status,
                   item.ordinal, item.inline_work_output AS persistent_output,
@@ -4609,7 +4611,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   ${isWorkflowSubagentSql(sql`item`)} AS is_workflow_subagent,
                   -- Work rows come from the fold index alone, so their tool output stays on disk.
                   -- Planning reads tool details only for the few rows it asks for below.
-                  CASE WHEN item.type = 'user_input_request' AND json_type(item.payload_json, '$.questionAnswer') IS NOT NULL THEN 1 ELSE 0 END AS has_question_answer
+                  CASE WHEN item.type = 'user_input_request' AND json_type(item.payload_json, '$.questionAnswer') IS NOT NULL THEN 1 ELSE 0 END AS has_question_answer,
+                  CASE WHEN item.type = 'notification' AND json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.source.kind') END AS notification_source_kind
                 FROM json_each(${encodeIdList(completedRunIds)}) AS wanted
                 CROSS JOIN orchestration_v2_projection_turn_items AS item
                   INDEXED BY orchestration_v2_projection_turn_items_fold_run_idx
@@ -4695,6 +4698,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   ...(row.is_workflow_subagent === 1 ? { isWorkflowSubagent: true } : {}),
                   ...(row.has_question_answer === 1 ? { hasQuestionAnswer: true } : {}),
                   ...workDetails(row),
+                  ...(row.notification_source_kind === null
+                    ? {}
+                    : { notificationSourceKind: row.notification_source_kind }),
                 },
               };
             });
@@ -9383,7 +9389,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     };
 
     /**
-     * Enriches covering-index timeline rows with message/error fields, run status, and latest
+     * Enriches covering-index timeline rows with message/notification/error fields, run status, and latest
      * attempt metadata without touching turn-item, run, node, or attempt payloads for work rows.
      * Call inside a read transaction so rowid lookups observe one snapshot; `parentItemId` is only
      * populated for failed error rows (the only reader is `threadHistoryPaging.ts`).
@@ -9410,6 +9416,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         if (
           row.type === "user_message" ||
           row.type === "assistant_message" ||
+          row.type === "notification" ||
           (row.type === "error" && row.status === "failed")
         ) {
           metaRowIds.push(row.rowid);
@@ -9425,6 +9432,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 readonly input_intent: NonNullable<TimelineIndexItem["inputIntent"]> | null;
                 readonly created_by: "user" | "agent" | "system" | null;
                 readonly message_id: string | null;
+                readonly notification_source_kind: string | null;
               }>,
             )
           : sql<{
@@ -9433,13 +9441,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               readonly input_intent: NonNullable<TimelineIndexItem["inputIntent"]> | null;
               readonly created_by: "user" | "agent" | "system" | null;
               readonly message_id: string | null;
+              readonly notification_source_kind: string | null;
             }>`
               SELECT
                 item.rowid AS rowid,
                 CASE WHEN item.type = 'error' AND item.status = 'failed' THEN item.parent_item_id END AS parent_item_id,
                 CASE WHEN item.type = 'user_message' THEN json_extract(item.payload_json, '$.inputIntent') END AS input_intent,
                 CASE WHEN item.type = 'user_message' THEN json_extract(item.payload_json, '$.createdBy') END AS created_by,
-                CASE WHEN item.type IN ('user_message', 'assistant_message') THEN json_extract(item.payload_json, '$.messageId') END AS message_id
+                CASE WHEN item.type IN ('user_message', 'assistant_message') THEN json_extract(item.payload_json, '$.messageId') END AS message_id,
+                CASE WHEN item.type = 'notification' THEN json_extract(item.payload_json, '$.source.kind') END AS notification_source_kind
               FROM json_each(${encodeRowIdList(metaRowIds)}) AS wanted
               CROSS JOIN orchestration_v2_projection_turn_items AS item
                 ON item.rowid = wanted.value`,
@@ -9589,6 +9599,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ...(meta?.input_intent == null ? {} : { inputIntent: meta.input_intent }),
           ...(meta?.created_by == null ? {} : { createdBy: meta.created_by }),
           ...(meta?.message_id == null ? {} : { messageId: MessageId.make(meta.message_id) }),
+          ...(meta?.notification_source_kind == null
+            ? {}
+            : { notificationSourceKind: meta.notification_source_kind }),
         };
       });
     });

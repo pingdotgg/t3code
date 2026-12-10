@@ -1496,10 +1496,7 @@ export function messageFoldRunId(
         ? segmentKey
         : runId;
     }
-    if (
-      entry.type === "activity-group" &&
-      entry.activities.some((activity) => activity.projectedItem.item.type === "notification")
-    ) {
+    if (feedEntryIsContinuationNotification(entry)) {
       const runId = feedEntryFoldRunId(entry, runlessKey);
       if (runId !== null) {
         lastSegmentByRunId.set(foldKey(runId), { kind: "notification", id: entry.id });
@@ -1584,6 +1581,16 @@ interface FeedRunGroup {
   }>;
   /** Each subagent wake run folded into this run starts at this index into `entries`. */
   wakeSegments: Array<{ startIndex: number; runId: RunId }>;
+}
+
+function feedEntryIsContinuationNotification(entry: ThreadFeedEntry): boolean {
+  return (
+    entry.type === "activity-group" &&
+    entry.activities.some((activity) => {
+      const item = activity.projectedItem.item;
+      return item.type === "notification" && item.source.kind === "system";
+    })
+  );
 }
 
 /** Wakes that keep their own fold: the run still answering, and a latest run that did not complete. */
@@ -1679,8 +1686,7 @@ function groupFeedEntriesByRun(
     if (
       group !== undefined &&
       group.entries.length > 0 &&
-      entry.type === "activity-group" &&
-      entry.activities.some((activity) => activity.projectedItem.item.type === "notification")
+      feedEntryIsContinuationNotification(entry)
     ) {
       // Back-to-back notifications split once, after the last of them.
       const previous = group.continuationSegments.at(-1);
