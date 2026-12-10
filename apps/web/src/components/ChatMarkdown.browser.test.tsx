@@ -1184,3 +1184,35 @@ it("reads a list item's word from its text, not from a formula's TeX beside it",
     markdown.lastIndexOf("x"),
   );
 });
+
+describe("ChatMarkdown chip punctuation in emphasis", () => {
+  it.each([
+    ["a plain", "Changed [App.tsx](/tmp/project/src/App.tsx): it now renders"],
+    ["a bold", "Changed **[App.tsx](/tmp/project/src/App.tsx)**: it now renders"],
+    ["an italic", "Changed *[App.tsx](/tmp/project/src/App.tsx)*, it now renders"],
+  ])("keeps punctuation after %s file chip on the chip's line", async (_kind, text) => {
+    setup();
+    await using screen = await renderText(text);
+    const host = screen.container.firstElementChild as HTMLElement;
+    const chip = screen.container.querySelector<HTMLElement>("[data-slot=context-chip-label]")!;
+    expect(chip).not.toBeNull();
+    const walker = document.createTreeWalker(screen.container, NodeFilter.SHOW_TEXT);
+    let punct: Text | null = null;
+    while (walker.nextNode()) {
+      const node = walker.currentNode as Text;
+      if (/^[:,]/.test(node.data)) punct = node;
+    }
+    const range = document.createRange();
+    range.setStart(punct!, 0);
+    range.setEnd(punct!, 1);
+    const wrapped: number[] = [];
+    for (let width = 60; width <= 320; width += 2) {
+      (screen.container as HTMLElement).style.width = `${width}px`;
+      host.style.width = `${width}px`;
+      const chipBox = chip.getBoundingClientRect();
+      const punctBox = range.getBoundingClientRect();
+      if (punctBox.top >= chipBox.bottom - 1) wrapped.push(width);
+    }
+    expect(wrapped).toEqual([]);
+  });
+});
