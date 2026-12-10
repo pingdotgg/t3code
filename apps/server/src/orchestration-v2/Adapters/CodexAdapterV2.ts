@@ -8719,8 +8719,16 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             while (true) {
               const orphan = orphanTurns.get(threadId);
               if (orphan !== undefined) {
-                // A turn that never ends fails this start: its prompt would join that turn.
-                yield* Deferred.await(orphan.ended).pipe(withAppServerDeadline("turn/interrupt"));
+                // A turn that never ends fails this start: its prompt would join that turn. Only
+                // this start fails, since the app-server still serves its other threads.
+                const ended = yield* Deferred.await(orphan.ended).pipe(
+                  Effect.timeoutOption(CODEX_APP_SERVER_REQUEST_DEADLINE),
+                );
+                if (Option.isNone(ended)) {
+                  return yield* toProtocolError(
+                    `Codex did not report the end of the turn it started on load within ${CODEX_APP_SERVER_REQUEST_DEADLINE}; the new turn was not started.`,
+                  );
+                }
                 continue;
               }
               const goal = continuesRestartGoal ? goalsByNativeThread.get(threadId) : undefined;
@@ -8933,7 +8941,16 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             (load?.ended === true && load.loaded) ||
             (turnInput.restartContinuationOfRunId === undefined && load?.runId !== turnInput.runId)
           ) {
-            if (load !== undefined) yield* endRestartLoad(threadId, load, false);
+            if (load !== undefined) {
+              yield* endRestartLoad(threadId, load, false);
+              // Only a failed pause of a stopped goal leaves the load in place. The goal can
+              // still be active, so this turn does not start, and the next one pauses again.
+              if (restartLoads.get(threadId) === load) {
+                return yield* toProtocolError(
+                  "Codex did not pause the stopped goal; the new turn was not started.",
+                );
+              }
+            }
             return false;
           }
           // A turn Codex started on load must stop before this one.
