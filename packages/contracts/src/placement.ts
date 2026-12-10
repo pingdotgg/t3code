@@ -36,8 +36,8 @@ export const PlacementEntry = Schema.Struct({
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /**
    * The share of the weekly window, in percent, that one fully used session (5-hour) window
-   * costs on this account. Turns on the weekly rule for it; without it only the order and the
-   * session window decide.
+   * costs on this account. Without it the weekly rule assumes 100, so it prefers the account
+   * only in its last few sessions before the weekly reset.
    */
   sessionShareOfWeekly: Schema.optional(
     Schema.Number.check(Schema.isBetween({ minimum: 0.1, maximum: 100 })),
