@@ -24012,5 +24012,13 @@
     ]
   ],
   "945d51eefb352167": "Un invité a envoyé un message à ce fil. Consultez-le avant de reporter le fil.",
-  "1e7db752035af50b": "Ce fil est encore en train de démarrer un tour. Réessayez une fois qu’il est en cours."
+  "1e7db752035af50b": "Ce fil est encore en train de démarrer un tour. Réessayez une fois qu’il est en cours.",
+  "688fefe633059e3b": "Approbations",
+  "1bdc3bbdc8c4156a": "Examiner les approbations de commandes et d'outils en attente pour ce fil.",
+  "3522482a4c0254c3": "Aucune approbation en attente pour ce fil.",
+  "882dd1aee28939f2": "Ouvrir le panneau Approbations",
+  "acfc90c26bddb665": "Afficher les approbations dans le panneau de droite",
+  "b267a237fd59811f": "Ouvre un onglet Approbations dédié dans le panneau de droite lorsqu'une commande ou un outil requiert votre approbation, plutôt que d'afficher les contrôles directement dans le fil.",
+  "6e891178988c6dbd": "Réinitialiser l'affichage des approbations dans le panneau de droite",
+  "7898d627cbee5c5a": "approbations panneau droite barre latérale commande approbation permissions ouverture automatique"
 }

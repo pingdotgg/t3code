@@ -25609,5 +25609,13 @@
     ]
   ],
   "945d51eefb352167": "Gość wysłał wiadomość do tego wątku. Przejrzyj ją, zanim uśpisz wątek.",
-  "1e7db752035af50b": "Ten wątek wciąż rozpoczyna turę. Spróbuj ponownie, gdy będzie działał."
+  "1e7db752035af50b": "Ten wątek wciąż rozpoczyna turę. Spróbuj ponownie, gdy będzie działał.",
+  "688fefe633059e3b": "Zatwierdzenia",
+  "1bdc3bbdc8c4156a": "Przejrzyj oczekujące zatwierdzenia poleceń i narzędzi dla tego wątku.",
+  "3522482a4c0254c3": "Brak oczekujących zatwierdzeń dla tego wątku.",
+  "882dd1aee28939f2": "Otwórz panel Zatwierdzenia",
+  "acfc90c26bddb665": "Pokaż zatwierdzenia w prawym panelu",
+  "b267a237fd59811f": "Otwiera dedykowaną kartę Zatwierdzenia w prawym panelu, gdy polecenie lub narzędzie wymaga zatwierdzenia, zamiast rozwijać przyciski bezpośrednio na osi czasu.",
+  "6e891178988c6dbd": "Przywróć domyślne ustawienie zatwierdzeń w prawym panelu",
+  "7898d627cbee5c5a": "zatwierdzenia prawy panel pasek boczny polecenie uprawnienia automatyczne otwieranie"
 }

@@ -23737,5 +23737,13 @@
     ]
   ],
   "945d51eefb352167": "En gäst har skickat ett meddelande till tråden. Läs det innan du snoozar tråden.",
-  "1e7db752035af50b": "Tråden håller fortfarande på att starta en omgång. Försök igen när den körs."
+  "1e7db752035af50b": "Tråden håller fortfarande på att starta en omgång. Försök igen när den körs.",
+  "688fefe633059e3b": "Godkännanden",
+  "1bdc3bbdc8c4156a": "Granska väntande kommando- och verktygsgodkännanden för den här tråden.",
+  "3522482a4c0254c3": "Inga väntande godkännanden för den här tråden.",
+  "882dd1aee28939f2": "Öppna panelen Godkännanden",
+  "acfc90c26bddb665": "Visa godkännanden i högerpanelen",
+  "b267a237fd59811f": "Öppnar en dedikerad flik för Godkännanden i högerpanelen när ett kommando eller verktyg kräver ditt godkännande, i stället för att visa kontrollerna direkt i tidslinjen.",
+  "6e891178988c6dbd": "Återställ godkännanden i högerpanelen till standard",
+  "7898d627cbee5c5a": "godkännanden högerpanel sidopanel kommando behörigheter öppna automatiskt"
 }
