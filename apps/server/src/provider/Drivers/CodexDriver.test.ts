@@ -521,12 +521,26 @@ it.layer(layerTest)("CodexDriver", (it) => {
       const launches: Array<
         Parameters<CodexAdapterV2.CodexAppServerClientFactoryShape["open"]>[0]
       > = [];
-      const instance = yield* CodexDriver.create({
-        instanceId: ProviderInstanceId.make("codex_no_symlinks"),
-        displayName: "Codex",
-        enabled: false,
-        environment: [],
-        config: { ...CodexDriver.defaultConfig(), setupMode: "existing" },
+      const createAndLaunch = Effect.gen(function* () {
+        const instance = yield* CodexDriver.create({
+          instanceId: ProviderInstanceId.make("codex_no_symlinks"),
+          displayName: "Codex",
+          enabled: false,
+          environment: [],
+          config: { ...CodexDriver.defaultConfig(), setupMode: "existing" },
+        });
+        yield* instance.orchestrationAdapter
+          .openSession({
+            threadId: ThreadId.make("no-symlinks-thread"),
+            providerSessionId: ProviderSessionId.make("no-symlinks-session"),
+            modelSelection: { instanceId: instance.instanceId, model: "gpt-5.4" },
+            runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              cwd: tempDir,
+            }),
+          })
+          .pipe(Effect.scoped, Effect.exit);
       }).pipe(
         Effect.provideService(
           FileSystem.FileSystem,
@@ -555,22 +569,18 @@ it.layer(layerTest)("CodexDriver", (it) => {
           }),
         ),
       );
-      yield* instance.orchestrationAdapter
-        .openSession({
-          threadId: ThreadId.make("no-symlinks-thread"),
-          providerSessionId: ProviderSessionId.make("no-symlinks-session"),
-          modelSelection: { instanceId: instance.instanceId, model: "gpt-5.4" },
-          runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            cwd: tempDir,
-          }),
-        })
-        .pipe(Effect.scoped, Effect.exit);
 
+      yield* createAndLaunch;
       expect(launches).toHaveLength(1);
-      expect(launches[0]!.settings.homePath).not.toBe("");
-      expect(launches[0]!.settings.homePath).not.toBe(sharedHome);
+      const privateHome = launches[0]!.settings.homePath;
+      expect(privateHome).not.toBe("");
+      expect(privateHome).not.toBe(sharedHome);
+
+      // Codex records conversations in the private home; a restart must keep using it.
+      yield* fs.makeDirectory(NodePath.join(privateHome, "sessions"), { recursive: true });
+      yield* createAndLaunch;
+      expect(launches).toHaveLength(2);
+      expect(launches[1]!.settings.homePath).toBe(privateHome);
     }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn), Effect.scoped),
   );
 

@@ -224,25 +224,27 @@ export const CodexDriver: ProviderDriver<
             inheritedHomeConfig,
           );
     const shadowLayout = yield* resolveCodexHomeLayout(instanceShadowConfig ?? inheritedHomeConfig);
+    const usePrivateHome = <E extends { readonly message: string }>(cause: E) =>
+      instanceShadowConfig !== undefined && shadowLayout.effectiveHomePath !== undefined
+        ? Effect.logWarning("Codex shared state is not linked; using a private Codex home.", {
+            instanceId,
+            cause: cause.message,
+          }).pipe(
+            Effect.as({
+              ...inheritedHomeConfig,
+              homePath: shadowLayout.effectiveHomePath,
+              shadowHomePath: "",
+            }),
+          )
+        : Effect.fail(cause);
     const homeConfig = yield* materializeCodexShadowHome(shadowLayout).pipe(
       Effect.as(instanceShadowConfig ?? inheritedHomeConfig),
       Effect.catchTags({
+        // Windows denies symlinks without Developer Mode; the private folder alone still keeps the sign-in apart.
         CodexShadowHomeFileSystemError: (cause) =>
-          // Windows denies symlinks without Developer Mode; the private folder alone still keeps the sign-in apart.
-          instanceShadowConfig !== undefined &&
-          cause.operation === "symlink" &&
-          shadowLayout.effectiveHomePath !== undefined
-            ? Effect.logWarning("Codex shared state is not linked; using a private Codex home.", {
-                instanceId,
-                cause: cause.message,
-              }).pipe(
-                Effect.as({
-                  ...inheritedHomeConfig,
-                  homePath: shadowLayout.effectiveHomePath,
-                  shadowHomePath: "",
-                }),
-              )
-            : Effect.fail(cause),
+          cause.operation === "symlink" ? usePrivateHome(cause) : Effect.fail(cause),
+        // A private home used that way holds real entries (sessions) the overlay cannot replace.
+        CodexShadowHomeEntryConflictError: usePrivateHome,
       }),
       Effect.mapError(
         (cause) =>
