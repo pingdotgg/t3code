@@ -46,7 +46,7 @@ import {
 import { isElectron } from "../../env";
 import { useOpenInPreferredEditor } from "../../editorPreferences";
 import { formatShortcutKeyParts, formatShortcutLabel } from "../../keybindings";
-import { cn } from "../../lib/utils";
+import { cn, isMacPlatform } from "../../lib/utils";
 import { serverEnvironment } from "../../state/server";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { useClientSettings } from "../../hooks/useSettings";
@@ -89,6 +89,7 @@ import {
   isKnownWhenVariable,
   keybindingConflictLabels,
   keybindingFromKeyboardEvent,
+  keybindingInputLabel,
   parseWhenExpressionDraft,
   groupKeybindingRows,
   type KeybindingCommandOption,
@@ -841,7 +842,6 @@ function useKeybindingRowEditor({
     isDirty,
     conflictLabels,
     setDraft,
-    setKeyDraft,
     save,
     captureKeybinding,
     pillRef,
@@ -865,6 +865,11 @@ type KeybindingRowProps = KeybindingRowActions & {
   anchorId?: string | undefined;
 };
 
+// Monospace fonts draw the macOS modifier symbols small and cramped.
+function keybindingInputFont() {
+  return isMacPlatform(navigator.platform) ? "default" : "mono";
+}
+
 function KeybindingKeyControl({
   row,
   editor,
@@ -882,7 +887,6 @@ function KeybindingKeyControl({
     isDirty,
     isWhenDraftValid,
     setDraft,
-    setKeyDraft,
     save,
     captureKeybinding,
     pillRef,
@@ -930,14 +934,14 @@ function KeybindingKeyControl({
           data-keybinding-capture=""
           autoFocus={isRecording}
           aria-label={gt`Keybinding for ${{ command: commandLabel(row.command, m) }}`}
-          value={isRecording ? "" : keyDraft}
+          value={isRecording ? "" : keybindingInputLabel(keyDraft)}
           placeholder={isRecording ? gt`Press shortcut` : gt`Unassigned`}
           size="sm"
-          font="mono"
+          font={keybindingInputFont()}
           className="w-44"
           onFocus={() => setDraft({ isRecording: true })}
           onBlur={() => setDraft({ isRecording: false })}
-          onChange={(event) => setKeyDraft(event.currentTarget.value)}
+          readOnly
           onKeyDown={captureKeybinding}
         />
       )}
@@ -1328,14 +1332,14 @@ function NewKeybindingKeyInput({
           ? gt`Keybinding for new keybinding`
           : gt`Keybinding for ${{ command: draft.commandLabelText }}`
       }
-      value={draft.isRecording ? "" : draft.keyDraft}
+      value={draft.isRecording ? "" : keybindingInputLabel(draft.keyDraft)}
       placeholder={draft.isRecording ? gt`Press shortcut` : gt`Unassigned`}
       size="sm"
-      font="mono"
+      font={keybindingInputFont()}
       className={className}
       onFocus={() => draft.setDraft({ isRecording: true })}
       onBlur={() => draft.setDraft({ isRecording: false })}
-      onChange={(event) => draft.setDraft({ keyDraft: event.currentTarget.value })}
+      readOnly
       onKeyDown={draft.captureKeybinding}
     />
   );

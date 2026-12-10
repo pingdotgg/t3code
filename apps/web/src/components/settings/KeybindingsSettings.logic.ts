@@ -107,6 +107,11 @@ export function shortcutToKeybindingInput(shortcut: KeybindingShortcut): string 
   return shortcutToKeybindingParts(shortcut).join("+");
 }
 
+export function keybindingInputLabel(input: string, platform = navigator.platform): string {
+  const shortcut = parseKeybindingShortcut(input);
+  return shortcut ? formatShortcutLabel(shortcut, platform) : input;
+}
+
 export function whenAstToExpression(node: KeybindingWhenNode | undefined): string {
   if (!node) return "";
   switch (node.type) {
