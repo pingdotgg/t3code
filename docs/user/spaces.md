@@ -8,7 +8,7 @@ The sidebar starts with **Create**, **Search**, **All pages** and **Media**. Bel
 
 **Favorites** holds the pages you starred; it stays visible with a hint when empty. **Recents** lists up to five recently opened pages and can be collapsed; the collapsed state is remembered on this device.
 
-Choose **Create** to add an untitled page with its title selected, or its **From template…** entry to start from a template (see [Duplicate pages and templates](#duplicate-pages-and-templates)). Use the **+** beside **Spaces** to create a space. A space's **…** menu renames it or makes it the default space.
+Choose **Create** to add an untitled page with its title selected. Its menu also has **From template…** to start from a template (see [Duplicate pages and templates](#duplicate-pages-and-templates)) and **Draft with agent…** to have an agent write the page (see [Work with agents](#work-with-agents)). Use the **+** beside **Spaces** to create a space. A space's **…** menu renames it or makes it the default space.
 
 **All pages** lists every page in the environment, and a space's library lists every page in that space, including sub-pages. Both use the same list:
 
@@ -27,12 +27,14 @@ Click the title at the top of a page to rename it. Hover above the title and cho
 
 An open page updates when it is changed on another device or by an agent. If you have unsaved edits, they stay and the page shows the conflict when it saves.
 
-- Type **/** for a command menu: headings, lists, to-do, toggle list, quote, callout, code, divider, **Image**, **PDF**, **Video**, **Tabs**, **Synced block**, **Database**, **Linked view of database** and **Page**, which creates a sub-page below the block and opens it with its title selected. Markdown shortcuts also work, such as `# `, `- `, `1. `, `[] `, `> ` and three backticks. Type `>> ` for a toggle list: Enter at the end of an open toggle's first line starts its first nested block, and the arrow collapses or expands it for you only. Toggles open as expanded and are read-only on mobile. Press Enter on an empty block to leave a list or quote. An empty page shows a hint with things to try, such as **/** for blocks and **@** to mention. To-do checkboxes have a visible border in both themes.
+- Type **/** for a command menu: headings, lists, to-do, toggle list, quote, callout, code, divider, **Image**, **PDF**, **Video**, **Tabs**, **Synced block**, **Database**, **Linked view of database** and **Page**, which creates a sub-page below the block and opens it with its title selected. Markdown shortcuts also work, such as `# `, `- `, `1. `, `[] `, `> ` and three backticks. Type `>> ` for a toggle list: Enter at the end of an open toggle's first line starts its first nested block, and the arrow collapses or expands it for you only. Toggles open as expanded and are read-only on mobile. Press Enter on an empty block to leave a list or quote. An empty page shows a hint with things to try, such as **/** for blocks, **@** to mention and **Ask agent**. To-do checkboxes have a visible border in both themes.
 - **Tabs** groups content into named tabs. Double-click a tab to rename it, drag tabs to reorder them, and use **+** to add one. The tab you have open is remembered only on your screen.
 - **Synced block** keeps the same content on several pages; see [Synced blocks](#synced-blocks).
 - Select text for a toolbar with bold, italic, strikethrough, inline code, links and **Turn into**. Press Cmd/Ctrl+Z to undo and Cmd/Ctrl+Shift+Z to redo.
 - Change a heading's level from **Turn into**. Click a callout's icon to pick another emoji. Code blocks have a language menu, **Copy code** and a line-wrap button; code is not run.
-- Hover a block to show **+** (add a block below) and a handle. Drag the handle to reorder blocks, or click it for **Turn into**, duplicate, delete, move, **Split block** and **Join with previous**. With several blocks selected, the handle also offers **Move selected blocks…**. On a media block it offers **Replace media…**.
+- Hover a block to show **+** (add a block below) and a handle. Drag the handle to reorder blocks, or click it for **Turn into**, duplicate, delete, move, **Split block**, **Join with previous**, **Copy as Markdown** and **Ask agent…**. With several blocks selected, the handle also offers **Move selected blocks…**. On a media block it offers **Replace media…**.
+- Paste Markdown, for example a chat answer, to turn it into blocks: headings, lists, to-dos, quotes, code blocks and dividers keep their structure, and bold, italic, strikethrough, inline code and links keep their formatting. A paste converts when it has more than one line and clear Markdown syntax, such as a heading, a list or a fenced code block; anything else pastes as plain text. Pasting inside a code block always stays plain. One paste adds up to 100 blocks, and a toast tells you when the rest was left out. Tables arrive as a code block holding the table's text. Undo reverts the whole paste in one step.
+- Copy blocks to the clipboard and paste them elsewhere as Markdown text; pasting them back into a page keeps them as blocks. **Copy as Markdown** in a block's handle menu copies that block or the blocks you selected, and the page's **…** menu has **Copy as Markdown** and **Export as Markdown** for the whole page. Export downloads a `.md` file named after the page. Images, PDFs, videos, databases and sub-pages appear as short labeled placeholders, since only text is exported. Copying or exporting the whole page uses its saved content.
 - Type **@** to mention a page, a block or a session. The picker searches as you type and shows recent pages when empty. A page or block mention links to it. A session mention is a chip that opens that session; it needs a server that supports session mentions, and older apps show it as plain text.
 
 ## Synced blocks
@@ -59,9 +61,48 @@ To have an agent act on a comment, choose **Send to session** in the comment box
 session or start a new one in a project, and choose **Ask to edit** (the agent changes the page) or
 **Just message**. The comment shows the session's status and links to it. The agent can reply in the
 comment thread; only you can resolve it. Each comment can be sent once; to send again, reply and
-send the reply.
+send the reply. To ask an agent without writing a comment first, use **Ask agent** (see
+[Work with agents](#work-with-agents)).
 
 Shared page links never show comments.
+
+## Work with agents
+
+Agents change pages through the same Spaces access you have. These features show you what they did and make it quick to ask for more. They appear only on servers that support them, so on an older server some of them are missing until it is updated.
+
+### Ask agent
+
+Ask an agent to work on part of a page without leaving a comment behind. Open **Ask agent** from:
+
+- the toolbar that appears when you select text, to work on that selection,
+- a block's handle menu, to work on that block,
+- the hint on an empty page, the page's **…** menu, or **Ask agent about this page** in the command palette, to work on the whole page.
+
+In the dialog, pick a quick action (**Improve**, **Shorten**, **Fix grammar**, **Summarize** or **Translate…**, which asks for a language), or type a request, or both. Choose **Edit the page** to let the agent change the page, or **Just ask** to get an answer in the chat without touching the page. Press Enter to send.
+
+The dialog shows the session it will use. Choose **Change** to pick another session or start a new one in a project. T2 Code remembers your choice for each environment on this device. Only sessions in the page's environment are offered. A toast links to the session once the request is sent.
+
+Asking does not create a comment. Turn on **Keep as comment** to also leave the request as a comment on the block, which you can resolve like any other thread.
+
+### Edited by and agent changes
+
+The page header says who saved the latest change, for example "Edited by you" or "Edited by Claude", with the time. For an agent, choose its name to open the session that edited. Edits made by an outside client show that client's name; edits with no known author just show the time. Authors are kept only for recent saved changes (about the last week and the last 20 saves of a page), so older changes show just the time.
+
+Blocks an agent changed since you last looked at the page get a soft highlight, and the header shows how many blocks changed. What "last looked" means is kept on this device, so a page you open for the first time is never highlighted. Choose **Clear** to remove the highlights; later agent edits highlight again. Highlights are not shown on shared page links. If you do not like a change, **Undo saved change** in the page menu reverts it; the revert is recorded as your edit.
+
+### Sessions on this page
+
+The sessions button in the page header lists the sessions that used the page: sessions where you referenced it in chat, asked about it, sent one of its comments, or where an agent edited it. Each row shows the session's title, its status (queued, running, needs input, done, failed or stopped), why it is listed and when. The button shows how many are still working. Choose a row to open the session. The list holds the most recent 50 sessions and is empty until a session has used the page.
+
+In chat, a page reference whose page the session edited says **Edited in this session**.
+
+### Save to page from chat
+
+Choose **Save to page…** on an assistant message to keep its answer in Spaces with its formatting. Pick **Add to a page** and search for the page, to add the answer after its last block, or **New page**, to choose a space and a title (the first heading by default). A toast links to the saved page. A single save holds up to 1,000 blocks, and longer answers are cut. If a long save fails part-way, the message says how many blocks were saved. Saved blocks are ordinary blocks: delete them, or use **Undo saved change**.
+
+### Draft with an agent
+
+Choose **Create → Draft with agent…**, describe what the page is for, pick a project and choose **Draft**. T2 Code creates the page, opens it, and starts a session that writes its content. Follow the work in the page's sessions button and the highlights. If starting the session fails, the empty page stays and you can try again.
 
 ## Media
 
@@ -135,7 +176,7 @@ Start a new page from a template with **Create → From template…**. **Starter
 
 ## Pages: move, trash and restore
 
-The page header shows the breadcrumb, who last edited, the comment count, **Share**, a star and one **…** menu. The menu holds **Duplicate**, **Duplicate without sub-pages**, **Move to…**, **Add sub-page**, **Copy link**, **Share…**, **Mark as template**, **Full width**, **Undo saved change** and **Redo saved change** for the last saved edit, **Open beside chat**, **Move to trash** and **View trash**. Block actions live in each block's handle menu.
+The page header shows the breadcrumb, who last edited (see [Work with agents](#work-with-agents)), the sessions button, the comment count, **Share**, a star and one **…** menu. The menu holds **Duplicate**, **Duplicate without sub-pages**, **Move to…**, **Add sub-page**, **Copy link**, **Share…**, **Mark as template**, **Ask agent…**, **Copy as Markdown**, **Export as Markdown**, **Full width**, **Undo saved change** and **Redo saved change** for the last saved edit, **Open beside chat**, **Move to trash** and **View trash**. Block actions live in each block's handle menu.
 
 Star a page to add it to **Favorites** in the sidebar. Favorites and recents are shared by devices connected to the same environment. **Full width** removes the page's side margins, which helps with wide code or tables; it applies to that page on this device only.
 
@@ -222,6 +263,8 @@ Tabs show as a switcher at the top of each tab group, and synced blocks show the
 Databases open on mobile in every view type, drawn as lists and cards suited to a phone. Calendars and timelines show as a month agenda, and **Open database** on a page's database shows the full list. Charts and feeds are read-only on mobile. Forms can be filled in and submitted. Views apply as saved on desktop; change filters, sorting, layout, properties, formulas, relations and templates there. Open a row to read it and edit its title, text, number, checkbox, select, multi-select, status, date, URL, email and phone values, add options to a select, multi-select or status there, and use **New row** to add one. A database title you hid on desktop stays hidden. Cell changes save right away and are not kept as a draft; if one cannot be sent, retry or discard it. Dates are entered as YYYY-MM-DD; dates with a time and formatted text are edited on desktop. Long views stop at 500 rows, or 200 per group, and point you to desktop for the rest.
 
 Choose **Duplicate page** on an open page to copy it with or without its sub-pages, and **From template** when creating a page to start from a starter or one of your templates. Session mentions in text show as chips that open the session.
+
+Work with agents from a mobile page too. **Ask agent** asks about the block you are editing, or the whole page, with the same quick actions and remembered session as on desktop; it has no **Keep as comment**, because comments cannot be started on mobile. The page shows who last edited and how many blocks agents changed, tinted in the page with **Clear** to dismiss, and a sessions button lists the sessions that used the page. **Copy as Markdown** and **Share as Markdown** send the page's text out, and **Paste as blocks** adds the Markdown on your clipboard to the end of a page. Choose **Save to page** on an assistant message to keep an answer in a page or a new page, and **Draft with agent** next to the template entry to have an agent write a new page. These need a server that supports them and, for changes, permission to operate.
 
 Read comments, reply, resolve or reopen them, and send a comment to a session. Highlights for commented text are not shown on mobile; the quoted text appears in the comment.
 

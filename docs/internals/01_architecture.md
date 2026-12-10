@@ -88,5 +88,8 @@ Spaces is a separate durable authority, not an orchestration projection. Its
 from chat persistence; a chat receipt cannot certify a Spaces write. Asset publication also spans
 SQLite and the filesystem without a shared commit. Preserve the
 [service's](../../apps/server/src/spaces/SpacesService.ts) durable upload and generation checks
-during recovery rather than treating file presence as proof of readiness. Public page links that
+during recovery rather than treating file presence as proof of readiness. The actor recorded on each
+page revision is set by the transport, never read from a payload: RPC callers are the user, Spaces MCP
+tools are an agent, and background work and anonymous form submissions record none. A new agent entry
+point that skips the MCP invoke wrapper would be recorded as the user. Public page links that
 show databases follow [their own boundary rules](./spaces-public-databases.md).
