@@ -418,6 +418,8 @@ type RulesPolicy = Pick<
   "runtimeMode" | "interactionMode" | "workspace"
 >;
 type NativeForm = EventOf<"form.created">["data"]["form"];
+// OpenCode files MCP elicitations under this owner instead of the session whose tool call asked.
+const GLOBAL_FORM_SESSION = "global";
 
 interface PendingRequest {
   readonly request: OrchestrationV2RuntimeRequest;
@@ -435,7 +437,13 @@ interface PendingRequest {
         readonly resources: ReadonlyArray<string>;
         readonly save: ReadonlyArray<string>;
       }
-    | { readonly type: "form"; readonly id: string; readonly form: NativeForm };
+    | {
+        readonly type: "form";
+        readonly id: string;
+        readonly form: NativeForm;
+        /** Where OpenCode keeps a global form; it answers for one only there. */
+        readonly directory?: string;
+      };
 }
 
 const rule = (action: string, effect: Rule["effect"]): Rule => ({ action, resource: "*", effect });
@@ -2874,12 +2882,81 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       });
     });
 
+    // A turn's background child outlives it, so a request either could have asked stays the child's.
+    const runningTurns = () => {
+      const sessions = new Map<ActiveTurn, string>();
+      for (const sessionId of threads.keys()) {
+        const turn = requestTurn(sessionId)?.turn;
+        if (turn === undefined || turn.awaitingStart) continue;
+        if (!sessions.has(turn) || callsAbove(sessionId).some((call) => call.background)) {
+          sessions.set(turn, sessionId);
+        }
+      }
+      return [...sessions.values()];
+    };
+
+    // A global form names no session, but only a running tool call asks one. A server T3 spawned
+    // has no other client; on any other, the form is T3's only while every running session is.
+    // Then a sole running turn asked it, and any other form has nobody to answer it.
+    const formsIn = (directory: string | undefined) =>
+      directory === undefined
+        ? Effect.succeed(client.session.form)
+        : connection.inDirectory(directory).pipe(Effect.map((located) => located.session.form));
+
+    const onGlobalForm = Effect.fnUntraced(function* (
+      form: NativeForm,
+      location: string | undefined,
+    ) {
+      if (connection.external) {
+        const active = yield* client.session
+          .active()
+          .pipe(Effect.retry({ times: 2 }), Effect.timeout(ACTIVE_CHECK_TIMEOUT), Effect.option);
+        const running = active._tag === "None" ? [] : Object.keys(active.value);
+        const ours = running.every(
+          (sessionId) => ownerOf(sessionId) !== undefined || strays.has(sessionId),
+        );
+        if (running.length === 0 || !ours) return;
+      }
+      const [sessionId, ...others] = runningTurns();
+      const mapped = formQuestions(form);
+      const sole = others.length === 0 ? sessionId : undefined;
+      const directory =
+        location ??
+        (sole === undefined ? undefined : (threads.get(sole) ?? ownerOf(sole))?.directory);
+      if (sole !== undefined && "questions" in mapped) {
+        return yield* showRequest(
+          sole,
+          { type: "form", id: form.id, form, ...(directory === undefined ? {} : { directory }) },
+          { type: "user_input_request", questions: mapped.questions },
+        );
+      }
+      yield* Effect.logWarning("Declined an OpenCode form T3 Code cannot show.", {
+        reason:
+          "unsupported" in mapped
+            ? mapped.unsupported
+            : sessionId === undefined
+              ? "no running turn"
+              : "several running turns",
+      });
+      yield* formsIn(directory).pipe(
+        Effect.flatMap((forms) =>
+          forms.cancel({ sessionID: GLOBAL_FORM_SESSION, formID: form.id }),
+        ),
+        Effect.catchTags(formGone),
+        Effect.timeout(REQUEST_REPLY_TIMEOUT),
+        Effect.ignore({ log: true }),
+      );
+    });
+
     const onAsked = Effect.fnUntraced(function* (
       asked:
         | { readonly type: "permission"; readonly request: Permission.Request }
-        | { readonly type: "form"; readonly form: NativeForm },
+        | { readonly type: "form"; readonly form: NativeForm; readonly directory?: string },
     ) {
       const asking = asked.type === "permission" ? asked.request.sessionID : asked.form.sessionID;
+      if (asked.type === "form" && asking === GLOBAL_FORM_SESSION) {
+        return yield* onGlobalForm(asked.form, asked.directory);
+      }
       if (strays.has(asking)) {
         return yield* stopStaleRequest(
           asking,
@@ -3591,8 +3668,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (event.type === "permission.asked") {
         return yield* onAsked({ type: "permission", request: event.data });
       }
-      if (event.type === "form.created")
-        return yield* onAsked({ type: "form", form: event.data.form });
+      if (event.type === "form.created") {
+        const directory = event.location?.directory;
+        return yield* onAsked({
+          type: "form",
+          form: event.data.form,
+          ...(directory === undefined ? {} : { directory }),
+        });
+      }
       if (
         event.type === "permission.replied" ||
         event.type === "form.replied" ||
@@ -3979,10 +4062,55 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           }),
         );
       }
+      const globalShown = () =>
+        [...pending.values()].flatMap((entry) =>
+          entry.native.type === "form" && entry.native.form.sessionID === GLOBAL_FORM_SESSION
+            ? [entry.native]
+            : [],
+        );
+      // OpenCode lists global forms per location: read where T3's sessions run and where one is shown.
+      const directories = new Set([
+        ...Object.keys(active).flatMap((sessionId) => {
+          const directory = (threads.get(sessionId) ?? ownerOf(sessionId))?.directory;
+          return directory === undefined ? [] : [directory];
+        }),
+        ...globalShown().flatMap((native) =>
+          native.directory === undefined ? [] : [native.directory],
+        ),
+      ]);
+      if (directories.size > 0) {
+        const known = new Set(globalShown().map((native) => native.id));
+        // Not a session read: a server that refuses it must not fail the reconnect.
+        const found = yield* Effect.forEach(directories, (directory) =>
+          formsIn(directory).pipe(
+            Effect.flatMap((forms) => forms.list({ sessionID: GLOBAL_FORM_SESSION })),
+            Effect.map((forms) => forms.map((form) => ({ form, directory }))),
+          ),
+        ).pipe(
+          Effect.map((lists) => lists.flat()),
+          Effect.orElseSucceed(() => undefined),
+        );
+        if (found === undefined) {
+          yield* Effect.logWarning("Could not list OpenCode's global forms.");
+        }
+        yield* lock.withPermit(
+          Effect.gen(function* () {
+            const shown = new Set(globalShown().map((native) => native.id));
+            listed.set(GLOBAL_FORM_SESSION, new Set(found?.map(({ form }) => form.id) ?? shown));
+            if (found === undefined) return;
+            for (const { form, directory } of found) {
+              if (!shown.has(form.id) && !known.has(form.id))
+                yield* onAsked({ type: "form", form, directory });
+            }
+          }),
+        );
+      }
       yield* lock.withPermit(
         Effect.gen(function* () {
           for (const entry of Array.from(pending.values())) {
-            if (listed.get(entry.sessionId)?.has(entry.native.id) !== true) {
+            const asking =
+              entry.native.type === "form" ? entry.native.form.sessionID : entry.sessionId;
+            if (listed.get(asking)?.has(entry.native.id) !== true) {
               yield* settleRequest(entry, "cancelled");
             }
           }
@@ -5765,6 +5893,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               })
               .pipe(Effect.timeout(REQUEST_REPLY_TIMEOUT), Effect.ignore({ log: true }));
           }
+          const forms = yield* formsIn(native.type === "form" ? native.directory : undefined);
           const delivered = yield* native.type === "permission"
             ? deliver(
                 client.permission
@@ -5778,14 +5907,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               )
             : deliver(
                 (answers === undefined || decision === "decline" || decision === "cancel"
-                  ? client.session.form.cancel({
-                      sessionID: entry.sessionId,
+                  ? forms.cancel({
+                      sessionID: native.form.sessionID,
                       formID: Form.ID.make(native.id),
                       // Without a message OpenCode aborts the step, and a background subagent never reports.
                       ...(asker.subagent === undefined ? {} : { message: DISMISSED }),
                     })
-                  : client.session.form.reply({
-                      sessionID: entry.sessionId,
+                  : forms.reply({
+                      sessionID: native.form.sessionID,
                       formID: Form.ID.make(native.id),
                       answer: formAnswer(native.form, answers),
                     })

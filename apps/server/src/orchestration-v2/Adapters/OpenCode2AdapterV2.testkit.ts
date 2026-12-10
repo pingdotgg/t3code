@@ -170,7 +170,11 @@ const replayHttpClient = (
           request.body._tag === "Uint8Array"
             ? new TextDecoder().decode(request.body.body)
             : undefined;
-        const query = UrlParams.toRecord(UrlParams.fromInput(url.searchParams));
+        const located = request.headers["x-opencode-directory"];
+        const query = {
+          ...UrlParams.toRecord(UrlParams.fromInput(url.searchParams)),
+          ...(located === undefined ? {} : { directory: decodeURIComponent(located) }),
+        };
         const operation = operationOf(
           request.method,
           url.pathname,
