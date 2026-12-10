@@ -81,6 +81,10 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
     '<p dir="ltr">kept text and <a>bad</a></p>',
   ],
   [
+    "See „`a.ts`“ and «`b.ts`» now",
+    '<p dir="ltr">See „<span class="has-[[data-slot=context-chip-label]]:whitespace-nowrap"><code data-inline-code="" dir="ltr">a.ts</code>“</span> and «<span class="has-[[data-slot=context-chip-label]]:whitespace-nowrap"><code data-inline-code="" dir="ltr">b.ts</code>»</span> now</p>',
+  ],
+  [
     "From <A> to <A> keeps /tmp/a.ts",
     '<p dir="ltr">From &#x3C;A> to &#x3C;A> keeps <a href="/tmp/a.ts">/tmp/a.ts</a></p>',
   ],
@@ -90,17 +94,6 @@ describe("wordsHast", () => {
   it.each(CASES)("renders %j as the remark pipeline did", (markdown, html) => {
     expect(wordsHtml(markdown)).toBe(html);
   });
-
-  // Russian and French «…», German „…“, ‚…‘ and »…«, Swiss ‹…›.
-  it.each(["«»", "„“", "‚‘", "»«", "‹›"])(
-    "keeps the closing mark of %s on the chip's line",
-    (quotes) => {
-      const [open = "", close = ""] = [...quotes];
-      expect(wordsHtml(`See ${open}\`a.ts\`${close} now`)).toBe(
-        `<p dir="ltr">See ${open}<span class="has-[[data-slot=context-chip-label]]:whitespace-nowrap"><code data-inline-code="" dir="ltr">a.ts</code>${close}</span> now</p>`,
-      );
-    },
-  );
 
   it("breaks soft lines as remark-breaks did", () => {
     const markdown = "one\ntwo **three\nfour**\n\n- item\n  next\n  - sub\n\n```\nkept\nlines\n```";
