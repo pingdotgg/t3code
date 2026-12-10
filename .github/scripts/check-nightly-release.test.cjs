@@ -178,6 +178,18 @@ test("an older run cannot replace a shipped nightly, even on a different day", a
     /A newer nightly already shipped/,
   );
   await assertNightlyOrder({ ...options, tag: NEWEST });
+
+  const inverted = fixture({
+    releases: [
+      nightly(2, { tagName: NEWEST }),
+      nightly(1, { tagName: "v1.0.1-nightly.20260906.100" }),
+    ],
+  });
+  await assert.rejects(
+    assertNightlyOrder({ ...inverted.options, tag: "v1.0.1-nightly.20260907.110" }),
+    new RegExp(`A newer nightly already shipped: ${NEWEST}`),
+  );
+  await assertNightlyOrder({ ...inverted.options, tag: "v1.0.1-nightly.20260907.124" });
 });
 
 function updateFeedFixture({ feed, pointer }) {

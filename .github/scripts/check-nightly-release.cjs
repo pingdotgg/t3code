@@ -67,6 +67,7 @@ const RELEASES_QUERY = `
 // Only the six-hour cooldown can be decided from a single publication timestamp.
 async function findLatestNightly({ github, context, isInGap }) {
   let latest;
+  let latestRun;
   let cursor = null;
   do {
     const { repository } = await github.graphql(RELEASES_QUERY, { ...context.repo, cursor });
@@ -79,10 +80,13 @@ async function findLatestNightly({ github, context, isInGap }) {
       if (!latest || compareNightlies(version, latest.version) > 0) {
         latest = { ...release, version };
       }
+      if (!latestRun || version.at(-1) > latestRun.version.at(-1)) {
+        latestRun = { ...release, version };
+      }
     }
     cursor = pageInfo.hasNextPage ? pageInfo.endCursor : null;
   } while (cursor);
-  return latest;
+  return latest && { ...latest, latestRun };
 }
 
 async function assertNightlyOrder({ github, context, tag }) {
@@ -92,9 +96,14 @@ async function assertNightlyOrder({ github, context, tag }) {
   if (!latest) return;
 
   // A full rerun can regenerate the date after midnight, but keeps its original run number.
-  if (compareNightlies(candidate, latest.version) < 0 || candidate.at(-1) < latest.version.at(-1)) {
+  if (compareNightlies(candidate, latest.version) < 0) {
     throw new Error(
       `Refusing to publish ${tag}. A newer nightly already shipped: ${latest.tagName}.`,
+    );
+  }
+  if (candidate.at(-1) < latest.latestRun.version.at(-1)) {
+    throw new Error(
+      `Refusing to publish ${tag}. A newer nightly already shipped: ${latest.latestRun.tagName}.`,
     );
   }
 }
