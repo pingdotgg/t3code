@@ -1,28 +1,36 @@
 import UIKit
 
 private final class ThreadTableView: UITableView {
-    var anchor: (path: IndexPath, y: CGFloat, height: CGFloat, viewport: CGSize)?
+    var anchor: (path: IndexPath, y: CGFloat, height: CGFloat, viewport: CGSize, atEnd: Bool)?
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        guard let list = delegate as? ThreadListViewController, list.canAnchorRows, !hasUncommittedUpdates else {
+        guard let list = delegate as? ThreadListViewController else { return }
+        // The hidden sidebar changes width before it leaves the window.
+        if let workspace = list.splitViewController as? WorkspaceController, !workspace.isCollapsed,
+           workspace.hasInspector, workspace.displayMode == .secondaryOnly { return }
+        guard list.canAnchorRows, !hasUncommittedUpdates else {
             anchor = nil
             return
         }
         let viewport = bounds.inset(by: adjustedContentInset)
         // Accessibility can measure offscreen rows long after the last snapshot.
         // UIKit may then animate a second correction past the row being read.
-        if let previous = anchor, previous.viewport == viewport.size, previous.height != contentSize.height {
+        if let previous = anchor, previous.viewport.width == viewport.width,
+           previous.height != contentSize.height || (previous.atEnd && previous.viewport.height != viewport.height),
+           previous.path.section < numberOfSections, previous.path.row < numberOfRows(inSection: previous.path.section) {
             anchor = nil
             let bottom = contentSize.height - bounds.height + adjustedContentInset.bottom
-            let target = max(-adjustedContentInset.top, min(bottom, rectForRow(at: previous.path).minY - previous.y))
+            // The toolbar reappears after the sidebar. Keep the last row above it.
+            let position = previous.atEnd ? bottom : rectForRow(at: previous.path).minY - previous.y
+            let target = max(-adjustedContentInset.top, min(bottom, position))
             stopScrollingAndZooming()
             if abs(contentOffset.y - target) > 0.5 { contentOffset.y = target }
         }
         let area = bounds.inset(by: adjustedContentInset)
         if !isScrollAnimating, let cell = visibleCells.first(where: { $0 is SidebarCell && area.contains($0.frame) }),
            let path = indexPath(for: cell) {
-            anchor = (path, cell.frame.minY - contentOffset.y, contentSize.height, area.size)
+            anchor = (path, cell.frame.minY - contentOffset.y, contentSize.height, area.size, abs(area.maxY - contentSize.height) < 0.5)
         } else {
             anchor = nil
         }
@@ -332,6 +340,7 @@ class ThreadListViewController: UITableViewController {
         super.viewWillAppear(animated)
         // Interactive Back removes the toolbar's safe area until the gesture
         // finishes. Keep enough room for the last row, even across a cancelled pop.
+        guard splitViewController?.isCollapsed == true else { return }
         let required = tableView.contentOffset.y + tableView.bounds.height - tableView.contentSize.height
         let extra = min(required, tableView.adjustedContentInset.bottom) - tableView.contentInset.bottom
         guard tableView.contentSize.height > 0, extra > 0 else { return }
@@ -341,6 +350,10 @@ class ThreadListViewController: UITableViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        if returnInset > 0 {
+            tableView.contentInset.bottom -= returnInset
+            returnInset = 0
+        }
         revealSelectionIfReady()
         // Do this after the first inbox layout and outside gesture tracking.
         RunLoop.main.perform(inModes: [.default]) { [weak self] in
@@ -354,8 +367,5 @@ class ThreadListViewController: UITableViewController {
                 _ = workspace.view.keyboardLayoutGuide
             }
         }
-        guard returnInset > 0 else { return }
-        tableView.contentInset.bottom -= returnInset
-        returnInset = 0
     }
 }
