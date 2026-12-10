@@ -1,7 +1,7 @@
 import type { McpServerConfig } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { configOf, draftOf, draftProblem } from "./mcpServerForm.logic";
+import { configOf, draftOf, draftProblem, keepsSavedValue } from "./mcpServerForm.logic";
 
 const saved: McpServerConfig = {
   enabled: false,
@@ -14,7 +14,7 @@ const saved: McpServerConfig = {
 };
 
 describe("MCP server form", () => {
-  it("keeps a saved secret, moves it on a rename, and keeps what the form doesn't edit", () => {
+  it("keeps a saved secret, moves it on a rename, drops it once unchecked, and keeps what the form doesn't edit", () => {
     const draft = draftOf("tracker", saved.transport);
     expect(configOf(draft, saved)).toEqual(saved);
 
@@ -31,6 +31,15 @@ describe("MCP server form", () => {
         },
       ],
     });
+
+    const unchecked = {
+      ...draft,
+      variables: draft.variables.map((variable) => ({ ...variable, sensitive: false })),
+    };
+    expect(keepsSavedValue(unchecked.variables[0]!)).toBe(false);
+    expect(configOf(unchecked, saved).transport).toHaveProperty("headers", [
+      { name: "Authorization", value: "", sensitive: false },
+    ]);
   });
 
   it("keeps arguments exactly unless they're edited", () => {

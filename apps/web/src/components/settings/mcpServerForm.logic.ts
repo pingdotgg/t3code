@@ -88,7 +88,7 @@ function oauthDraftOf(
 
 /** A saved secret the user hasn't replaced: the server keeps it when it comes back empty. */
 export const keepsSavedValue = (variable: McpVariableDraft) =>
-  variable.savedAs !== undefined && variable.value.length === 0;
+  variable.savedAs !== undefined && variable.sensitive && variable.value.length === 0;
 
 export type McpServerDraftProblem =
   | { readonly field: "name"; readonly reason: "invalid" | "taken" }
@@ -164,7 +164,7 @@ export function draftProblem(
 function variableOf(serverName: string, variable: McpVariableDraft): McpServerVariable {
   const name = variable.name.trim();
   const { savedAs } = variable;
-  if (savedAs === undefined || variable.value.length > 0) {
+  if (savedAs === undefined || !variable.sensitive || variable.value.length > 0) {
     return { name, value: variable.value, sensitive: variable.sensitive };
   }
   return {
