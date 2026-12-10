@@ -31,7 +31,7 @@ const driver = ProviderDriverKind.make("codex");
 
 const layerProjections = ProjectionStore.layer.pipe(
   Layer.provide(NodeCrypto.layerDigest),
-  Layer.provide(SqlitePersistence.layerMemory),
+  Layer.provideMerge(SqlitePersistence.layerMemory),
 );
 
 const addThread = Effect.fnUntraced(function* (
@@ -395,6 +395,7 @@ it.effect("still counts running parts when the threads cannot be read", () =>
           Effect.fail(new ProjectionStore.ProjectionStoreSetupError({ cause: "unreadable" })),
       }),
     ),
+    Effect.provide(SqlitePersistence.layerMemory),
   ),
 );
 
