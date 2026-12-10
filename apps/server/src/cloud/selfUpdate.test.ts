@@ -159,6 +159,16 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
       ? (effect) => effect
       : Effect.provideService(RestartGuard.RestartGuard, {
           workInProgress: Effect.succeed(work),
+          protectedWork: Effect.succeed({
+            workingThreads: 0,
+            runningParts: 0,
+            queuedRuns: 0,
+            owedWakes: 0,
+            scheduledTasksDue: 0,
+            pullRequestWatches: 0,
+            heldRuns: 0,
+            unreadable: false,
+          }),
         }),
     Effect.provideService(ProcessRunner.ProcessRunner, runner),
     Effect.provideService(ServiceLauncherClient.ServiceLauncherClient, launcher),

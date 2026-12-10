@@ -190,6 +190,8 @@ export default defineConfig({
   },
   fmt: {
     ignorePatterns: [
+      // Deliberately malformed fence records: the reader's unreadable-record tests need them as written.
+      "apps/server/src/launchFence/testdata/**",
       ".repos/**",
       "infra/task-cache/vendor/**",
       // Macroscope requires one glob per line; Markdown formatting corrupts it.
