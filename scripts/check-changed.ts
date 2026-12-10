@@ -435,8 +435,9 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       install: yield* hashFiles(["node_modules/.modules.yaml", "node_modules/.pnpm/lock.yaml"]),
     };
     const keyHash = NodeCrypto.createHash("sha256");
-    // CI changes test behavior (vite.config.ts rejects .only under CI).
-    keyHash.update(`${process.version}\0${base}\0${ci}\0`);
+    // CI changes test behavior (vite.config.ts rejects .only under CI). A --skip-tests pass
+    // proves nothing about the tests, so it must not answer a run that would execute them.
+    keyHash.update(`${process.version}\0${base}\0${ci}\0${input.skipTests}\0`);
     for (const category of Object.keys(INPUT_CATEGORY_LABELS) as ReadonlyArray<InputCategory>) {
       keyHash.update(`${category}:${categories[category]}\0`);
     }
