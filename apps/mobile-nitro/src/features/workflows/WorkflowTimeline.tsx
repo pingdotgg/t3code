@@ -347,7 +347,9 @@ export function WorkflowTimeline(props: {
         return child === undefined ? null : workflowRunNow(child, m);
       }
       case "step": {
-        if (beat.said !== null) return workflowOneLine(beat.said);
+        // Words that are only a code block leave no line of their own.
+        const line = workflowOneLine(beat.said ?? "");
+        if (line !== "") return line;
         const first = workflowResultLines(beat.result)[0];
         return first === undefined
           ? null
