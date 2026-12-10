@@ -44,8 +44,8 @@ export interface ScopeEnvironment {
 }
 
 /**
- * apps/web's settingsScopeEnvironmentLabels: a repeated name adds the host, or the full address
- * when another environment with that name shares the host too.
+ * apps/web's settingsScopeEnvironmentLabels: a repeated name adds the host, the full address when
+ * another environment with that name shares the host, or the id when it shares the address too.
  */
 export function scopeEnvironmentLabels(
   environment: Pick<ScopeEnvironment, "environmentId" | "label" | "address" | "displayUrl">,
@@ -57,9 +57,16 @@ export function scopeEnvironmentLabels(
     (other) =>
       other.environmentId !== environment.environmentId && other.label === environment.label,
   );
-  const secondary = duplicates.some((other) => other.address === environment.address)
-    ? environment.displayUrl || environment.environmentId
-    : environment.address;
+  const displayUrl = environment.displayUrl ?? "";
+  const secondary = duplicates.some(
+    (other) =>
+      (other.displayUrl ?? "") === displayUrl &&
+      (displayUrl !== "" || other.address === environment.address),
+  )
+    ? environment.environmentId
+    : duplicates.some((other) => other.address === environment.address)
+      ? environment.displayUrl || environment.environmentId
+      : environment.address;
   return { primary: environment.label, secondary: duplicates.length > 0 ? secondary : "" };
 }
 
