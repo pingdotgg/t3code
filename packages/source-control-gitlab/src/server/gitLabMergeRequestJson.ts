@@ -333,6 +333,17 @@ function toPipelineStatus(value: string | null | undefined): PullRequestCheckSta
   }
 }
 
+// GitLab passes a pipeline "with warnings" when an allowed-to-fail job failed or was cancelled,
+// so both read like `manual`.
+function withAllowedFailure(
+  status: PullRequestCheckStatus,
+  allowFailure: boolean | null | undefined,
+): PullRequestCheckStatus {
+  return allowFailure === true && (status === "failure" || status === "cancelled")
+    ? "neutral"
+    : status;
+}
+
 function toChecks(
   raw: Schema.Schema.Type<typeof RawMergeRequestSchema>,
 ): ReadonlyArray<PullRequestCheck> {
@@ -361,7 +372,7 @@ export const PIPELINE_STAGES_GRAPHQL_QUERY = `query($fullPath: ID!, $iid: String
             detailedStatus { label detailsPath }
             jobs(first: 100) {
               nodes {
-                id name status allowFailure retried webPath detailedStatus { label }
+                id name status allowFailure retried webPath detailedStatus { label detailsPath }
                 downstreamPipeline { status path }
               }
               pageInfo { hasNextPage }
@@ -383,7 +394,9 @@ const RawStageJobSchema = Schema.Struct({
   allowFailure: Schema.optional(Schema.NullOr(Schema.Boolean)),
   retried: Schema.optional(Schema.NullOr(Schema.Boolean)),
   webPath: OptionalString,
-  detailedStatus: Schema.optional(Schema.NullOr(Schema.Struct({ label: OptionalString }))),
+  detailedStatus: Schema.optional(
+    Schema.NullOr(Schema.Struct({ label: OptionalString, detailsPath: OptionalString })),
+  ),
   downstreamPipeline: Schema.optional(
     Schema.NullOr(Schema.Struct({ status: OptionalString, path: OptionalString })),
   ),
@@ -471,7 +484,13 @@ export function decodePipelineStageChecksJson(
   ) {
     return Result.succeed(null);
   }
-  const link = (path: string | null) => (path?.startsWith("/") ? `${origin}${path}` : null);
+  // GitLab job pages are relative (`/group/project/-/jobs/1`). External commit statuses
+  // put the other system's URL on detailedStatus.detailsPath as an absolute http(s) link.
+  const link = (path: string | null) => {
+    if (path === null) return null;
+    if (path.startsWith("https://") || path.startsWith("http://")) return path;
+    return path.startsWith("/") ? `${origin}${path}` : null;
+  };
   const projectId = /^gid:\/\/gitlab\/Project\/([1-9]\d*)$/.exec(pipeline?.project?.id ?? "")?.[1];
   const checks: Array<ProviderCheck> = [];
   for (const stage of pipeline?.stages?.nodes ?? []) {
@@ -501,10 +520,13 @@ export function decodePipelineStageChecksJson(
       const jobId = /^gid:\/\/gitlab\/Ci::Build\/([1-9]\d*)$/.exec(job.id ?? "")?.[1];
       checks.push({
         name: `${name} / ${trimmed(job.name)}`,
-        // The same reading as `manual`: GitLab was told this failure does not fail the pipeline.
-        status: status === "failure" && job.allowFailure === true ? "neutral" : status,
+        status: withAllowedFailure(status, job.allowFailure),
         description: downstream ? "Downstream pipeline" : trimmed(job.detailedStatus?.label),
-        url: link(trimmed(downstream ? downstream.path : job.webPath)),
+        url: link(
+          downstream
+            ? trimmed(downstream.path)
+            : (trimmed(job.detailedStatus?.detailsPath) ?? trimmed(job.webPath)),
+        ),
         ...(downstream || projectId === undefined || jobId === undefined
           ? {}
           : { nativeId: `${projectId}/${jobId}` }),
@@ -686,8 +708,7 @@ export function decodeTriggerJobChecksJson(
     const status = toPipelineStatus(downstream.status);
     checks.push({
       name,
-      // The same reading as `manual`: GitLab was told this failure does not fail the pipeline.
-      status: status === "failure" && job.value.allow_failure === true ? "neutral" : status,
+      status: withAllowedFailure(status, job.value.allow_failure),
       description: "Downstream pipeline",
       url: trimmed(downstream.web_url),
     });
@@ -886,11 +907,11 @@ export function decodeDiscussionsJson(
     let line: number | null | undefined;
     if (position.position_type === "text") {
       side = position.new_line === null || position.new_line === undefined ? "left" : "right";
-      path = trimmed(side === "left" ? position.old_path : position.new_path);
+      path = (side === "left" ? position.old_path : position.new_path) || null;
       line = side === "left" ? position.old_line : position.new_line;
     } else if (position.position_type === "file" || position.position_type === "image") {
       side = "right";
-      path = trimmed(position.new_path) ?? trimmed(position.old_path);
+      path = position.new_path || position.old_path || null;
       line = null;
     } else {
       continue;
@@ -978,7 +999,7 @@ export function decodeNotesJson(
       body,
       createdAt: value.created_at,
       url: null,
-      path: trimmed(value.position?.new_path) ?? trimmed(value.position?.old_path),
+      path: value.position?.new_path || value.position?.old_path || null,
       reviewState: null,
     });
   }
@@ -1096,6 +1117,13 @@ function mergeRequestPatch(entries: ReadonlyArray<unknown>): GitLabMergeRequestP
       `diff --git ${quoteGitPatchPath(`a/${value.old_path}`)} ${quoteGitPatchPath(`b/${value.new_path}`)}`,
       ...(value.new_file === true ? [`new file mode ${value.b_mode ?? "100644"}`] : []),
       ...(value.deleted_file === true ? [`deleted file mode ${value.a_mode ?? "100644"}`] : []),
+      ...(value.new_file !== true &&
+      value.deleted_file !== true &&
+      value.a_mode &&
+      value.b_mode &&
+      value.a_mode !== value.b_mode
+        ? [`old mode ${value.a_mode}`, `new mode ${value.b_mode}`]
+        : []),
       ...(value.renamed_file === true
         ? [
             // GitLab has no similarity score; Pierre needs this header to keep the rename.

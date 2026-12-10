@@ -64,8 +64,8 @@ export function DeviceAndroidFoldControls(props: {
         setAngle(foldAngle(fold));
         setError(
           controller.signal.aborted
-            ? gt("Fold command timed out.")
-            : (thrownErrorMessage(cause, m) ?? gt("Could not change fold posture.")),
+            ? gt`Fold command timed out.`
+            : (thrownErrorMessage(cause, m) ?? gt`Could not change fold posture.`),
         );
       })
       .finally(() => {
@@ -76,14 +76,14 @@ export function DeviceAndroidFoldControls(props: {
   };
 
   return (
-    <div aria-label={gt("Android fold controls")} className="flex flex-col items-center gap-2">
+    <div aria-label={gt`Android fold controls`} className="flex flex-col items-center gap-2">
       <div className="pointer-events-auto flex shrink-0 flex-col items-center gap-1 rounded-full border border-border/50 bg-background/80 p-1 shadow-sm">
         <SharedTooltipTrigger
           render={
             <Button
               size="icon"
               variant={fold.posture === "closed" ? "secondary" : "ghost"}
-              aria-label={gt("Fold device")}
+              aria-label={gt`Fold device`}
               aria-pressed={fold.posture === "closed"}
               disabled={pending || !props.enabled}
               onClick={() => change("closed")}
@@ -103,7 +103,7 @@ export function DeviceAndroidFoldControls(props: {
             <Button
               size="icon"
               variant={fold.posture === "opened" ? "secondary" : "ghost"}
-              aria-label={gt("Unfold device")}
+              aria-label={gt`Unfold device`}
               aria-pressed={fold.posture === "opened"}
               disabled={pending || !props.enabled}
               onClick={() => change("opened")}

@@ -108,10 +108,10 @@ function resolveSecondaryAction(input: {
   if (input.secondaryAction === null) return null;
   if (input.secondaryAction === undefined) {
     return {
-      accessibilityLabel: input.resolve(msg("Delete {title}", { title: input.threadTitle })),
+      accessibilityLabel: input.resolve(msg`Delete ${{ title: input.threadTitle }}`),
       tone: "danger",
       icon: "trash",
-      label: input.resolve(msg("Delete", { $context: "verb, swipe action that deletes a thread" })),
+      label: input.resolve(msg({ context: "verb, swipe action that deletes a thread" })`Delete`),
       onPress: () => {
         input.close();
         input.onDelete();

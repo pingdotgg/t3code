@@ -28,6 +28,7 @@ import {
   relayDeliveryAttempts,
   relayEnvironmentCredentials,
   relayEnvironmentLinks,
+  relayHostRequests,
   relayLiveActivities,
   relayManagedEndpointAllocations,
   relayManagedTunnelLimits,
@@ -116,6 +117,11 @@ const make = Effect.gen(function* () {
     const fail = (stage: AccountDeletionFailed["stage"]) => (cause: unknown) =>
       new AccountDeletionFailed({ userId, stage, cause });
 
+    // First, so no approval this account gave can hand a host a new link challenge.
+    yield* db
+      .delete(relayHostRequests)
+      .where(eq(relayHostRequests.approverUserId, userId))
+      .pipe(Effect.mapError(fail("list-environments")));
     const [links, allocations] = yield* Effect.all([
       db
         .select({
@@ -432,12 +438,16 @@ const ClerkEvent = Schema.fromJsonString(
   Schema.Struct({ type: Schema.String, data: Schema.Unknown }),
 );
 const decodeClerkEvent = Schema.decodeUnknownEffect(ClerkEvent);
-// Clerk added the full user to `user.deleted` in November 2026; older deliveries carry only the id.
+// Clerk added the full user under `data.user` in November 2026; older deliveries carry only the id.
 const ClerkDeletedUser = Schema.Struct({
   id: Schema.String.check(Schema.isNonEmpty()),
-  primary_email_address_id: Schema.optional(Schema.NullOr(Schema.String)),
-  email_addresses: Schema.optional(
-    Schema.Array(Schema.Struct({ id: Schema.String, email_address: Schema.String })),
+  user: Schema.optional(
+    Schema.Struct({
+      primary_email_address_id: Schema.optional(Schema.NullOr(Schema.String)),
+      email_addresses: Schema.optional(
+        Schema.Array(Schema.Struct({ id: Schema.String, email_address: Schema.String })),
+      ),
+    }),
   ),
 });
 const decodeClerkDeletedUser = Schema.decodeUnknownEffect(ClerkDeletedUser);
@@ -470,9 +480,9 @@ export const handleClerkWebhook = Effect.fn("relay.account_deletion.clerk_webhoo
   if (user._tag === "None") {
     return HttpServerResponse.empty({ status: 400 });
   }
-  const { id, primary_email_address_id, email_addresses } = user.value;
-  const notifyEmail = email_addresses?.find(
-    (address) => address.id === primary_email_address_id,
+  const { id, user: deletedUser } = user.value;
+  const notifyEmail = deletedUser?.email_addresses?.find(
+    (address) => address.id === deletedUser.primary_email_address_id,
   )?.email_address;
   const accounts = yield* AccountDeletion;
   // Once recorded, the deletion is ours to retry. Clerk retries only if recording fails.

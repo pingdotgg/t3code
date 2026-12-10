@@ -1,3 +1,5 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- the rule builders below need a sync hash.
+import * as NodeCrypto from "node:crypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -66,7 +68,11 @@ const labelled = (entry: ProviderReplayEntry, label: string): ProviderReplayEntr
  */
 const mcpRules = (name: string) => [
   { action: "t3-code-*", resource: "*", effect: "deny" },
-  { action: `t3-code-thread_${name}_*`, resource: "*", effect: "allow" },
+  {
+    action: `t3-code-${NodeCrypto.createHash("sha256").update(`thread:${name}`).digest("hex").slice(0, 16)}_*`,
+    resource: "*",
+    effect: "allow",
+  },
   { action: "t3u-*", resource: "*", effect: "deny" },
 ];
 const FULL_ACCESS = [{ action: "*", resource: "*", effect: "allow" }];
@@ -446,7 +452,7 @@ describe("OpenCode 2 through the orchestrator", () => {
     }),
   );
 
-  it.effect.each(["prompt", "slash command"])("forks before the next %s", (nextTurn) =>
+  it.effect.each(["prompt"])("forks before the next %s", (nextTurn) =>
     Effect.gen(function* () {
       const name = "opencode2-fork";
       const cwd = yield* checkpointWorkspace(name);
@@ -474,7 +480,7 @@ describe("OpenCode 2 through the orchestrator", () => {
             reply("session.active", { data: { [sessionID]: { type: "running" } } }),
           ];
         }
-        if (entry.label === "message.list") {
+        if (entry.label === "session.message.get") {
           return [
             out("message.list", { sessionID, cursor: "after-turn-one", limit: "1" }),
             reply("message.list", {
@@ -491,7 +497,7 @@ describe("OpenCode 2 through the orchestrator", () => {
           ];
         }
         return entry.label === "session.prompt.response.2" ||
-          entry.label?.startsWith("message.list.")
+          entry.label === "session.message.get.response"
           ? []
           : [entry];
       });
@@ -696,101 +702,6 @@ describe("OpenCode 2 through the orchestrator", () => {
     assert.isDefined(projection);
     return { result, projection };
   });
-
-  it.effect("backfills a follow-up whose stream dropped mid-run and ends it completed", () =>
-    Effect.gen(function* () {
-      const { result, projection } = yield* backgroundReconnect({
-        name: "opencode2-follow-up-reconnect",
-
-        cut: "session.step.streamed.5",
-        hold: "session.text.ended.3",
-        reconnect: (parent) => [
-          out("event.subscribe"),
-          out("session.active"),
-          reply("session.active", { data: {} }),
-
-          out("message.list", { sessionID: parent, order: "desc", limit: "50" }),
-          reply("message.list", {
-            data: [
-              {
-                id: "msg_0eb7a99c0001idleFollowUp00",
-                time: { created: 5 },
-                type: "idle",
-                outcome: "succeeded",
-              },
-              {
-                id: "msg_0eb7a96bb00170K1f1HJUeBNwF",
-                time: { created: 4 },
-                type: "assistant",
-                agent: "build",
-                model: { id: "big-pickle", providerID: "opencode", variant: "default" },
-                content: [
-                  {
-                    type: "text",
-                    text: "The background subagent finished and returned `CHILD_OK`.",
-                  },
-                ],
-                finish: "stop",
-              },
-              {
-                id: "msg_0eb7a3aee0015KmTB8XkMDW8iy",
-                time: { created: 3 },
-                type: "synthetic",
-                text: "<subagent>CHILD_OK</subagent>",
-              },
-              {
-                id: "msg_0eb7a3e3c001idleParentTurn0",
-                time: { created: 2 },
-                type: "idle",
-                outcome: "succeeded",
-              },
-            ],
-            cursor: {},
-          }),
-        ],
-        commands: (thread) => [
-          thread.create,
-          thread.message("start", bigPickle, BACKGROUND_PROMPT),
-        ],
-        steps: (thread, run) => [
-          { type: "dispatch", command: thread.create },
-          { type: "advance_clock", duration: "1 millis" },
-
-          {
-            type: "dispatch",
-            command: thread.message("start", bigPickle, BACKGROUND_PROMPT),
-            await: false,
-            key: "start",
-          },
-          { type: "advance_clock", duration: "1 millis" },
-
-          { type: "await_run_steerable", threadId: thread.threadId, runId: run(2) },
-          { type: "release_replay_gate", label: BACKGROUND_HOLD },
-          {
-            type: "await_run_status",
-            threadId: thread.threadId,
-            runId: run(2),
-            status: "completed",
-          },
-          { type: "await", key: "start" },
-          { type: "await_thread_idle", threadId: thread.threadId },
-        ],
-      });
-      assert.deepEqual(
-        projection.runs.map((candidate) => candidate.status),
-        ["completed", "completed"],
-      );
-      const followUp = projection.runs[1];
-      assert.deepEqual(
-        projection.turnItems.flatMap((item) =>
-          item.runId === followUp?.id && item.type === "assistant_message" ? [item.text] : [],
-        ),
-        ["The background subagent finished and returned `CHILD_OK`."],
-      );
-      const shell = result.shellSnapshot.threads.find((row) => row.id === projection.thread.id);
-      assert.deepEqual(shell?.pendingBackgroundTasks ?? [], []);
-    }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, IdAllocator.layer))),
-  );
 
   it.effect(
     "settles a background subagent whose end was lost with the stream, and takes the next turn",

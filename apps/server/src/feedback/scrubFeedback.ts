@@ -9,9 +9,10 @@ const TOKEN_PREFIX =
 const JWT = /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/gu;
 const CREDENTIAL_URL = /\b[a-z][a-z0-9+.-]*:\/\/[^\s/@]+@\S+/giu;
 const EMAIL = /[A-Za-z0-9.!#$%&'*+=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/gu;
-// Where an absolute path starts: `/a/`, `~/`, `file://`, a drive, UNC, or a redacted known prefix.
+// Where an absolute path starts: `/a/`, `~/` or `~\`, `file://`, a drive, UNC, or a redacted known
+// prefix.
 const pathStart = (outside: string) =>
-  String.raw`(?:/[^${outside}/]*/|~/|file://|[A-Za-z]:[\\/]|\\\\|\[redacted\][\\/])`;
+  String.raw`(?:/[^${outside}/]*/|~[\\/]|file://|[A-Za-z]:[\\/]|\\\\|\[redacted\][\\/])`;
 // A path inside quotes, spaces included, up to the quote that opened it.
 const QUOTED_PATH = new RegExp(
   ['"', "'", "\\x60"]
@@ -19,13 +20,13 @@ const QUOTED_PATH = new RegExp(
     .join("|"),
   "gu",
 );
-// Where an unquoted path starts: `/a/b`, `~/`, `file://`, a drive, `\\host\`, or a redacted known
-// prefix followed by a separator. URLs, `3/10`, `and/or` and one-segment `/compact` do not start one.
-// The first segment cannot hold a space, or `/mcp /compact` would read as a path.
+// Where an unquoted path starts: `/a/b`, `~/` or `~\`, `file://`, a drive, `\\host\`, or a
+// redacted known prefix followed by a separator. URLs, `3/10`, `and/or` and one-segment `/compact`
+// do not start one. The first segment cannot hold a space, or `/mcp /compact` would read as a path.
 const PATH_START = [
   String.raw`\[redacted\](?=://|[\\/])(?:://)?`,
   String.raw`(?<![\w.:/~-])/[^\s/\\"'\x60<>(){},;:|]+/(?=\S)`,
-  String.raw`(?<![\w~-])~/`,
+  String.raw`(?<![\w~-])~[\\/]`,
   String.raw`\bfile://`,
   String.raw`\b[A-Za-z]:[\\/]`,
   String.raw`(?<![\w\\])\\\\[^\s\\/]+\\`,

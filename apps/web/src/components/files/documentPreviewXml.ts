@@ -1,7 +1,4 @@
-import {
-  IMAGE_DIMENSIONS_HEADER_BYTES,
-  readImageDimensions,
-} from "@t3tools/shared/imageDimensions";
+import { readImageDimensions } from "@t3tools/shared/imageDimensions";
 import { XMLParser, XMLValidator } from "fast-xml-parser";
 import { decodeHTMLStrict as decodeEntities } from "entities";
 import { PreviewError } from "./previewFailure";
@@ -27,6 +24,7 @@ const namespacePrefixes: Record<string, string> = {
   "urn:oasis:names:tc:opendocument:xmlns:table:1.0": "table",
   "urn:oasis:names:tc:opendocument:xmlns:text:1.0": "text",
   "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0": "draw",
+  "urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0": "fo",
   "urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0": "svg",
   "urn:oasis:names:tc:opendocument:xmlns:presentation:1.0": "presentation",
   "http://openoffice.org/2010/draw": "drawooo",
@@ -69,9 +67,8 @@ export function parseXml(source: string): XmlNode {
   try {
     ordered = parser.parse(source) as OrderedXml[];
   } catch (cause) {
-    if (cause instanceof Error && cause.message === "Maximum nested tags exceeded")
-      throw new PreviewError({ code: "xml-too-deep" });
-    throw cause;
+    const deep = cause instanceof Error && cause.message === "Maximum nested tags exceeded";
+    throw new PreviewError({ code: deep ? "xml-too-deep" : "xml-invalid" });
   }
   let count = 0;
   function convert(
@@ -174,7 +171,7 @@ export function previewImageSize(bytes: Uint8Array) {
 }
 
 export function imageFits(bytes: Uint8Array) {
-  return previewImageSize(bytes.subarray(0, IMAGE_DIMENSIONS_HEADER_BYTES)) !== null;
+  return previewImageSize(bytes) !== null;
 }
 
 export function repeat(value: string | undefined, max: number) {

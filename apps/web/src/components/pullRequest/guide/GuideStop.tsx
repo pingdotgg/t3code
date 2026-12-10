@@ -23,6 +23,7 @@ import { DiffWorkerPoolProvider } from "../../DiffWorkerPoolProvider";
 import { Alert, AlertDescription, AlertTitle } from "../../ui/alert";
 import { Button } from "../../ui/button";
 import { Kbd } from "../../ui/kbd";
+import { TooltipPath } from "../../ui/tooltip";
 import { PullRequestDiffStat } from "../pullRequestPresentation";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../../ui/collapsible";
 import { GuideExcerpt, type ExcerptCommenting } from "./GuideExcerpt";
@@ -108,7 +109,7 @@ export function GuideStop({
               <Button
                 size="icon-xs"
                 variant="outline"
-                aria-label={gt("Previous stop")}
+                aria-label={gt`Previous stop`}
                 disabled={index === 0}
                 onClick={() => onStep(-1)}
               >
@@ -117,7 +118,7 @@ export function GuideStop({
               <Button
                 size="icon-xs"
                 variant="outline"
-                aria-label={gt("Next stop")}
+                aria-label={gt`Next stop`}
                 disabled={index === stopCount - 1}
                 onClick={() => onStep(1)}
               >
@@ -181,7 +182,7 @@ export function GuideStop({
         {otherFiles.length > 0 ? (
           <section className="flex flex-col gap-1.5">
             <h3 className="text-xs font-medium text-muted-foreground">
-              {stop.excerpts.length > 0 ? gt("Also in this stop") : gt("Files in this stop")}
+              {stop.excerpts.length > 0 ? gt`Also in this stop` : gt`Files in this stop`}
             </h3>
             <DiffWorkerPoolProvider>
               <ul className="flex flex-col overflow-hidden rounded-lg border border-border/60">
@@ -191,7 +192,7 @@ export function GuideStop({
                   return (
                     <li key={file.path} className="border-border/60 not-first:border-t">
                       <Collapsible>
-                        <CollapsibleTrigger className="group flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left text-xs outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
+                        <CollapsibleTrigger className="group flex w-full min-w-0 items-center gap-2 data-panel-open:flex-wrap px-3 py-2 text-left text-xs outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
                           <ChevronRightIcon
                             aria-hidden
                             className="size-3.5 shrink-0 text-muted-foreground group-data-panel-open:rotate-90"
@@ -200,11 +201,17 @@ export function GuideStop({
                             aria-hidden
                             className="size-3.5 shrink-0 text-muted-foreground"
                           />
-                          <span className="min-w-0 truncate font-mono text-foreground">
+                          <span className="min-w-0 truncate font-mono text-foreground group-data-panel-open:sr-only">
                             {file.path}
                           </span>
+                          <span
+                            aria-hidden
+                            className="hidden min-w-0 flex-1 font-mono text-foreground group-data-panel-open:block"
+                          >
+                            <TooltipPath>{file.path}</TooltipPath>
+                          </span>
                           {file.note !== undefined && file.note.trim() !== "" ? (
-                            <span className="ml-auto min-w-0 truncate text-muted-foreground @max-[30rem]/guide:hidden">
+                            <span className="ml-auto min-w-0 truncate text-muted-foreground group-data-panel-open:order-last group-data-panel-open:basis-full group-data-panel-open:pl-11 group-data-panel-open:whitespace-normal group-data-panel-open:wrap-anywhere @max-[30rem]/guide:not-group-data-panel-open:hidden">
                               <GuideProse text={file.note} plain />
                             </span>
                           ) : null}
@@ -227,8 +234,8 @@ export function GuideStop({
                           ) : (
                             <p className="px-3 py-2 text-xs text-muted-foreground">
                               {diffLoading
-                                ? gt("Loading the diff...")
-                                : gt("This file is not in the loaded diff.")}
+                                ? gt`Loading the diff...`
+                                : gt`This file is not in the loaded diff.`}
                             </p>
                           )}
                         </CollapsiblePanel>
@@ -265,7 +272,7 @@ export function GuideStop({
                       aria-hidden
                       className="size-3.5 h-lh shrink-0 text-muted-foreground"
                     />
-                    <span className="sr-only">{gt("Ask an agent: ")}</span>
+                    <span className="sr-only">{gt`Ask an agent: `}</span>
                     <span>
                       <GuideProse text={question} plain />
                     </span>
