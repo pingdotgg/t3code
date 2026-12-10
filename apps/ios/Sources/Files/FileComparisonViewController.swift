@@ -298,7 +298,7 @@ final class FileComparisonViewController: UIViewController, UITableViewDataSourc
     }
 
     @concurrent private static func review(server: String, draft: String, canResolve: Bool) async -> (FileComparison, [[Row]]) {
-        let diff = FileComparison(server: server, draft: draft)
+        let diff = FileComparison(server: server, draft: draft, choosingLines: canResolve)
         var sections: [[Row]] = []
         for index in diff.changes.indices {
             sections.append(await rows(in: diff, index: index, canResolve: canResolve, combined: false))
@@ -338,7 +338,10 @@ final class FileComparisonViewController: UIViewController, UITableViewDataSourc
             for line in change.server { appendLine(line, .server, diff.server[line]) }
             if canResolve, change.canKeepBoth { rows.append(.choice(.both)) }
         }
-        if end < diff.draft.count { appendLine(start + (result?.count ?? change.draft.count), nil, diff.draft[end]) }
+        let next = index + 1
+        if end < diff.draft.count, next == diff.changes.count || end < diff.changes[next].draft.lowerBound {
+            appendLine(start + (result?.count ?? change.draft.count), nil, diff.draft[end])
+        }
         return rows
     }
 

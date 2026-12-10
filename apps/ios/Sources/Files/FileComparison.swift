@@ -21,10 +21,19 @@ struct FileComparison: Sendable {
     let server: [Line]
     let changes: [Change]
 
-    init(server: String, draft: String) {
+    init(server: String, draft: String, choosingLines: Bool = false) {
         self.server = Self.lines(server)
         self.draft = Self.lines(draft)
-        changes = Self.compare(self.server, self.draft)
+        let blocks = Self.compare(self.server, self.draft)
+        changes = choosingLines ? blocks.flatMap { change -> [Change] in
+            // Let nearby settings be picked independently without turning a large
+            // replacement into hundreds of required decisions.
+            guard (2...4).contains(change.draft.count), change.draft.count == change.server.count,
+                  !change.hasSharedLines else { return [change] }
+            return zip(change.draft, change.server).map { local, remote in
+                Change(draft: local..<(local + 1), server: remote..<(remote + 1))
+            }
+        } : blocks
     }
 
     private static func lines(_ text: String) -> [Line] {

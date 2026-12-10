@@ -192,13 +192,22 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     private var width: CGFloat = 0
     private var request: Task<Void, Never>? {
         didSet {
-            refresh?.cancel()
+            cancelRefresh()
             if request == nil { refreshChangedFile() }
         }
     }
     private var connection: Task<Void, Never>?
     private var fileWatch: Task<Void, Never>?
     private var fileChanged = false
+    private var watchStopped = false {
+        didSet { if oldValue != watchStopped { updateFileStatus() } }
+    }
+    private var checkingForEdit = false {
+        didSet { if oldValue != checkingForEdit { updateFileStatus() } }
+    }
+    private var updated: Task<Void, Never>? {
+        didSet { if (updated == nil) != (oldValue == nil) { updateFileStatus() } }
+    }
     private var refresh: Task<Void, Never>?
     private var refreshNotice = false
     private var offlineNotice = false
@@ -354,6 +363,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         request?.cancel()
         connection?.cancel()
         fileWatch?.cancel()
+        updated?.cancel()
         refresh?.cancel()
         render?.cancel()
     }
@@ -473,8 +483,8 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         super.viewDidDisappear(animated)
         connection?.cancel()
         connection = nil
+        cancelRefresh()
         stopWatching()
-        refresh?.cancel()
         if edit != nil {
             persist(immediate: true)
             notifyEditorChanged()
@@ -523,21 +533,24 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     }
 
     @objc private func watchIfVisible() {
-        guard !serverCopy, connection != nil, fileWatch == nil, document?.watchVersion != nil,
+        guard !serverCopy, connection != nil, fileWatch == nil, let document,
               viewIfLoaded?.window != nil, UIApplication.shared.applicationState != .background else { return }
+        guard document.watchVersion != nil else { watchStopped = true; return }
         fileWatch = Task { [weak self, files, path] in
-            defer { if !Task.isCancelled { self?.fileWatch = nil } }
             let input: JSON = ["cwd": .string(files.cwd), "relativePath": .string(path)]
             do {
                 for try await version in try await files.rpc.stream("subscribeProjectFile", input) {
                     guard let self, !Task.isCancelled else { return }
-                    if let current = document?.watchVersion, version.string == current { continue }
-                    fileChanged = true
-                    refreshChangedFile()
+                    watchStopped = false
+                    if refresh == nil, let current = self.document?.watchVersion, version.string == current { continue }
+                    checkForChanges()
                 }
             } catch {
-                // A host without a working file watch still rechecks on return, Edit and Save.
+                // A failed stream and a clean server close both need a manual reload.
             }
+            guard !Task.isCancelled, let self else { return }
+            fileWatch = nil
+            watchStopped = true
         }
     }
 
@@ -547,24 +560,36 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         fileChanged = false
     }
 
-    private func refreshChangedFile() {
-        guard fileChanged, !saving, request == nil, !openingEditor, !text.isDragging, !text.isDecelerating else { return }
-        fileChanged = false
-        checkForChanges()
-    }
-
     private var openingEditor: Bool { edit == nil && Self.editors.contains(self) }
 
-    // A retained pane can outlive its connection. Refresh readers in place.
-    // In an editor only the server baseline may change. Keep the text and Undo.
+    private func cancelRefresh() {
+        if refresh != nil { fileChanged = true }
+        refresh?.cancel()
+        refresh = nil
+    }
+
     @objc private func checkForChanges() {
-        guard viewIfLoaded?.window != nil, request == nil, !saving, !openingEditor else { return }
+        guard viewIfLoaded?.window != nil else { return }
+        fileChanged = true
+        refreshChangedFile()
+    }
+
+    // Coalesce changes that arrive during a read. A fast writer must not starve a slow connection.
+    private func refreshChangedFile(accepting checkout: FileCheckout? = nil) {
+        guard fileChanged, refresh == nil, !saving, request == nil, !openingEditor,
+              viewIfLoaded?.window != nil, !text.isDragging, !text.isDecelerating else { return }
+        fileChanged = false
         if edit == nil, document == nil {
             read(keepingPosition: true)
             return
         }
-        refresh?.cancel()
         refresh = Task { [weak self, files, path, serverCopy, pending = edit] in
+            defer {
+                if !Task.isCancelled {
+                    self?.refresh = nil
+                    self?.refreshChangedFile()
+                }
+            }
             do {
                 let latest = try await files.read(path, forDraft: pending != nil, watching: !serverCopy)
                 guard let self, !Task.isCancelled, !saving else { return }
@@ -572,18 +597,16 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                     fileChanged = true
                     return
                 }
-                if refreshNotice { hideNotice() }
                 if edit != nil {
+                    if refreshNotice { hideNotice() }
                     refreshEditor(latest, pending: pending)
-                } else if let previous = document {
+                } else if let previous = document, canRefreshReader(with: latest, accepting: checkout) {
                     let changed = !previous.text.utf8.elementsEqual(latest.text.utf8)
-                    document = latest
                     if changed || previous.truncated != latest.truncated || previous.editable != latest.editable {
-                        display()
-                        if changed, notice.isHidden {
-                            showNotice(String(localized: "Updated from the server."), recovery: true)
-                            refreshNotice = true
-                        }
+                        await formatSource(replacing: latest)
+                    } else {
+                        if refreshNotice { hideNotice() }
+                        document = latest
                     }
                 }
             } catch {
@@ -606,6 +629,33 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                 refreshNotice = true
             }
         }
+    }
+
+    // Switching branches can leave the bytes and the watch version unchanged.
+    // A reader can move to a new checkout only after the user sees that change.
+    private func canRefreshReader(with next: WorkspaceDocument, accepting accepted: FileCheckout? = nil) -> Bool {
+        let original = document?.writes.checkout
+        let current = next.writes.checkout
+        if current == original && current != .unavailable { return true }
+        if let current, current != .unavailable {
+            if accepted == current { return true }
+            let previous = original?.name ?? String(localized: "Unknown")
+            let message = previous.utf8.elementsEqual(current.name.utf8)
+                ? String(localized: "This file moved to a different checkout.")
+                : String(localized: "You opened this file on \(previous). The server is now on \(current.name).")
+            let open = UIAction(title: String(localized: "Open New Checkout"), image: UIImage(systemName: "arrow.clockwise")) {
+                [weak self] _ in
+                guard let self, edit == nil, document?.writes.checkout == original, !openingEditor else { return }
+                cancelRefresh()
+                fileChanged = true
+                refreshChangedFile(accepting: current)
+            }
+            showNotice(message, action: open)
+        } else {
+            showNotice(String(localized: "Couldn’t verify the checkout. Try again or save a copy."), action: reloadAction)
+        }
+        refreshNotice = true
+        return false
     }
 
     private func refreshEditor(_ latest: WorkspaceDocument, pending: FileEdits.Draft?) {
@@ -648,6 +698,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                 let result = try await files.read(path, watching: !serverCopy)
                 guard let self, !Task.isCancelled else { return }
                 contentUnavailableConfiguration = nil
+                watchStopped = !serverCopy && result.watchVersion == nil
                 document = result
                 display()
             } catch {
@@ -702,8 +753,42 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         files.cwd.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? files.cwd
     }
 
-    var folderName: String {
-        displayPath.split(whereSeparator: { $0 == "/" || $0 == "\\" }).dropLast().last.map(String.init) ?? checkoutName
+    private var fileStatus: String? {
+        if checkingForEdit { return String(localized: "Checking…") }
+        if watchStopped { return String(localized: "Not live") }
+        return updated == nil ? nil : String(localized: "Updated")
+    }
+
+    var fileSubtitle: String {
+        if let fileStatus { return fileStatus }
+        return displayPath.split(whereSeparator: { $0 == "/" || $0 == "\\" }).dropLast().last.map(String.init) ?? checkoutName
+    }
+
+    private func updateFileStatus() {
+        if #available(iOS 26, *), let tools = navigationController as? ThreadTools {
+            tools.updateMachineSubtitle(self)
+        } else if fileStatus != nil {
+            readingStatus.text = fileStatus
+            return
+        }
+        if edit != nil { readingStatus.text = nil }
+        else if document?.truncated == true { readingStatus.text = String(localized: "Partial file. Open the full file from the menu.") }
+        else { readingStatus.text = editable == nil && copyLanguage == nil ? String(localized: "Read only") : nil }
+    }
+
+    private func showFileUpdate() {
+        updated?.cancel()
+        updated = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            self?.updated = nil
+        }
+        UIAccessibility.post(notification: .announcement, argument: String(localized: "Updated from the server."))
+    }
+
+    private var reloadAction: UIAction {
+        UIAction(title: String(localized: "Reload"), image: UIImage(systemName: "arrow.clockwise")) {
+            [weak self] _ in self?.checkForChanges()
+        }
     }
 
     private var folderTitle: String {
@@ -824,7 +909,10 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                 [weak self] _ in self?.done()
             }, at: 0)
         }
-        return UIMenu(title: "\(machine) · \(checkoutName)", children: items)
+        let branch: String
+        if case .git = document?.writes.checkout { branch = document?.writes.checkout.map { " · " + $0.name } ?? "" }
+        else { branch = "" }
+        return UIMenu(title: "\(machine) · \(checkoutName)\(branch)", children: items)
     }
 
     func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction) -> UIAction? {
@@ -841,17 +929,18 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     }
 
     private func display() {
+        configureReader()
+        updateFormatting()
+    }
+
+    private func configureReader() {
         guard let document else { return }
         let open = UIAction(
             title: String(localized: "Open or Share File"), image: UIImage(systemName: "square.and.arrow.up")
         ) { [weak self] _ in
             self?.preview()
         }
-        let refresh = UIAction(title: String(localized: "Reload"), image: UIImage(systemName: "arrow.clockwise")) {
-            [weak self] _ in
-            self?.read()
-        }
-        var actions = [findAction, open, refresh]
+        var actions = [findAction, open, reloadAction]
         if !document.truncated { actions.insert(copyAll, at: 1) }
         if isMarkdown, document.canFormat {
             let toggle = UIAction(
@@ -866,46 +955,61 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         navigationItem.titleMenuProvider = { [weak self] _ in self?.fileMenu(actions) }
         (navigationController as? ThreadTools)?.updateCloseButton()
         setFileAction(editButton)
-        readingStatus.text = document.truncated ? String(localized: "Partial file. Open the full file from the menu.")
-            : editable == nil && copyLanguage == nil ? String(localized: "Read only") : nil
-        updateFormatting()
+        updateFileStatus()
     }
 
     @objc private func updateFormatting() { format(delayed: false) }
 
     private func format(delayed: Bool) {
-        guard let source = edit?.text ?? document?.text else { return }
         render?.cancel()
-        let category = traitCollection.preferredContentSizeCategory
-        let sizes = ReadingSizes.current
-        let font = sizes.codeFont(for: category, base: 14)
-        let markdown = edit == nil && renderedMarkdown && document?.canFormat == true
-        let indexed = edit != nil && text.hasLineNumbers
-        let available = max(1, width)
-        let language = copyLanguage ?? ext
-        let target = line.flatMap { document?.range(ofLine: $0) }
         render = Task { [weak self] in
             if delayed { try? await Task.sleep(for: .milliseconds(150)) }
             guard !Task.isCancelled else { return }
-            let (styled, starts) = await WorkspaceDocument.format(
-                source, markdown: markdown, indexed: indexed, language: language, font: font,
-                sizes: sizes, category: category, width: available)
-            guard let self, !Task.isCancelled, text.markedTextRange == nil else { return }
-            let replacing = edit == nil && !markdown && !text.text.utf8.elementsEqual(source.utf8)
-            text.preservingReadingPosition(replacingWith: replacing ? source : nil) {
-                if self.edit != nil || (!self.search.isHidden && self.text.text.utf8.elementsEqual(styled.string.utf8)) {
-                    self.text.applyCodeStyle(styled)
-                } else {
-                    self.text.attributedText = styled
-                }
-                if styled.length == 0 { self.text.font = font }
-                self.text.showLines(starts, font: font)
-            }
-            if let target {
-                line = nil
-                text.revealLine(target, column: column, countsBytes: ext != "rs")
-            }
+            await self?.formatSource()
         }
+    }
+
+    private func formatSource(replacing next: WorkspaceDocument? = nil) async {
+        let file = next ?? document
+        guard let source = edit?.text ?? file?.text else { return }
+        let category = traitCollection.preferredContentSizeCategory
+        let sizes = ReadingSizes.current
+        let font = sizes.codeFont(for: category, base: 14)
+        let markdown = edit == nil && renderedMarkdown && file?.canFormat == true
+        let indexed = edit != nil && text.hasLineNumbers
+        let available = max(1, width)
+        let language = copyLanguage ?? ext
+        let (styled, starts) = await WorkspaceDocument.format(
+            source, markdown: markdown, indexed: indexed, language: language, font: font,
+            sizes: sizes, category: category, width: available)
+        guard !Task.isCancelled, text.markedTextRange == nil else { return }
+        if let next {
+            guard edit == nil, !saving, !openingEditor else { return }
+            // A fling, fold or change of font can start while syntax highlighting runs.
+            guard !text.isDragging, !text.isDecelerating, sizes == ReadingSizes.current,
+                  category == traitCollection.preferredContentSizeCategory,
+                  markdown == (renderedMarkdown && next.canFormat), !markdown || available == max(1, width)
+            else { fileChanged = true; return }
+            render?.cancel()
+            if refreshNotice { hideNotice() }
+            document = next
+            configureReader()
+        }
+        let replacing = edit == nil && !markdown && !text.text.utf8.elementsEqual(source.utf8)
+        text.preservingReadingPosition(replacingWith: replacing ? source : nil) {
+            if self.edit != nil || (!self.search.isHidden && self.text.text.utf8.elementsEqual(styled.string.utf8)) {
+                self.text.applyCodeStyle(styled)
+            } else {
+                self.text.attributedText = styled
+            }
+            if styled.length == 0 { self.text.font = font }
+            self.text.showLines(starts, font: font)
+        }
+        if let target = line.flatMap({ file?.range(ofLine: $0) }) {
+            line = nil
+            text.revealLine(target, column: column, countsBytes: ext != "rs")
+        }
+        if next != nil { showFileUpdate() }
     }
 
     private func notifyEditorChanged() {
@@ -951,8 +1055,16 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             }
             // Reserve the file before reading so two panes cannot claim one draft.
             Self.editors.add(self)
-            refresh?.cancel()
+            cancelRefresh()
+            updated?.cancel()
+            updated = nil
+            let progress = Task { [weak self] in
+                do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
+                self?.checkingForEdit = true
+            }
             defer {
+                progress.cancel()
+                checkingForEdit = false
                 if edit == nil {
                     Self.editors.remove(self)
                     if document == nil && request == nil { read() }
@@ -985,6 +1097,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                     do {
                         let latest = try await files.read(path, watching: true)
                         guard viewIfLoaded?.window != nil, presentedViewController == nil, request == nil else { return }
+                        guard canRefreshReader(with: latest) else { return }
                         document = latest
                         guard editable != nil else { display(); return }
                         offline = false
@@ -1117,6 +1230,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             actions.append(text.showKeyboard)
         }
         if !text.isEditable { actions.append(findAction) }
+        if watchStopped { actions.append(reloadAction) }
         if canEditDraft || hasSavedCopies { actions.append(copyAll) }
         if edit.backup != nil {
             actions.append(UIAction(title: String(localized: "Save all copies to Files"),
@@ -1428,6 +1542,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     }
 
     @objc private func flushEdits() {
+        cancelRefresh()
         stopWatching()
         persist(immediate: true)
         guard let writing else { return }
@@ -1564,6 +1679,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     }
 
     private func leaveEditor() {
+        let clean = !needsRecovery && document != nil
         request?.cancel()
         request = nil
         text.resignFirstResponder()
@@ -1578,7 +1694,13 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         operation = .idle
         localFailure = nil
         notifyEditorChanged()
-        read(keepingPosition: true)
+        if clean {
+            hasRecovery = false
+            display()
+            checkForChanges()
+        } else {
+            read(keepingPosition: true)
+        }
     }
 
     private func discard() {

@@ -338,7 +338,7 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
     func updateMachineSubtitle(_ page: UIViewController) {
         if #available(iOS 26, *), let workspace {
             let machine = machineName(for: workspace.environment)
-            let detail = (page as? SourceFileViewController)?.folderName ?? (page as? TimelineToolController)?.statusText
+            let detail = (page as? SourceFileViewController)?.fileSubtitle ?? (page as? TimelineToolController)?.statusText
             page.navigationItem.setMachineSubtitle(machine, in: detail.map { "\(machine) · \($0)" } ?? machine)
         }
     }
