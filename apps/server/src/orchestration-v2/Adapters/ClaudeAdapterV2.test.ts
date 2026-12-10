@@ -4819,6 +4819,79 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     );
   });
 
+  // regression: #52213 an ask rule outranks the session allow rule T3 returns for "Always allow this session"
+  it.effect("does not ask again for a tool approved for the session when an ask rule matches", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: "/workspace",
+      });
+      const input = makeClaudeTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now: yield* DateTime.now,
+        attemptId: RunAttemptId.make("attempt-claude-ask-rule"),
+        text: "Create three items.",
+        attachments: [],
+        runtimePolicy,
+      });
+      yield* harness.runtime.startTurn(input);
+      const canUseTool = harness.getOpenedOptions()?.canUseTool;
+      assert.isFunction(canUseTool);
+      const toolName = "mcp__example__create_item";
+      const askForItem = (toolUseID: string) =>
+        Effect.gen(function* () {
+          const decision = yield* Effect.promise(() =>
+            canUseTool!(
+              toolName,
+              { name: toolUseID },
+              {
+                signal: new AbortController().signal,
+                toolUseID,
+                requestId: `request-${toolUseID}`,
+                matchedAskRule: { source: "userSettings" as const, toolName },
+              },
+            ),
+          ).pipe(Effect.forkScoped);
+          const first = yield* Effect.raceFirst(
+            Queue.take(harness.runtimeRequestReceipts).pipe(
+              Effect.map((event) => ({ type: "request", event }) as const),
+            ),
+            Fiber.join(decision).pipe(
+              Effect.map((result) => ({ type: "decision", result }) as const),
+            ),
+          );
+          return { first, decision };
+        });
+
+      const first = yield* askForItem("create-item-1");
+      assert.equal(first.first.type, "request");
+      if (first.first.type !== "request") return;
+      yield* harness.runtime.respondToRuntimeRequest({
+        requestId: first.first.event.runtimeRequest.id,
+        decision: "acceptForSession",
+      });
+      assert.equal((yield* Fiber.join(first.decision))?.behavior, "allow");
+
+      const second = yield* askForItem("create-item-2");
+      assert.equal(second.first.type, "decision", "the session approval asked again");
+      if (second.first.type !== "decision") return;
+      assert.equal(second.first.result?.behavior, "allow");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   describe("Plan-mode tool approval", () => {
     const openPlanTurn = Effect.fn("openPlanTurn")(function* (
       runtimeMode: "auto" | "full-access",
