@@ -2854,6 +2854,7 @@
   "52b4d993806cfd39": ["This browser cannot decode ", ["codec"], "."],
   "76db937530aeb1a3": ["Video decoder: ", ["message"]],
   "9689a1f05388dacc": "This browser cannot play this device's WebRTC stream.",
+  "fb333d76045b519b": "This device is no longer available. Open it again to continue.",
   "a39d28427152ff07": "This Device Hub does not provide fixed Duo display feeds.",
   "f87190afbed03e8a": "Device stream stopped receiving video. Reconnecting…",
   "734a300760368b8c": ["This browser cannot decode this device's ", ["codec"], " stream."],
@@ -9871,6 +9872,8 @@
     " app"
   ],
   "247271111f0b1553": ["Sign in to ", ["server"]],
+  "44217ed844aab32e": ["Don't ask to sign in to ", ["server"], " again"],
+  "7833bb766b06f6d4": "Don't ask again",
   "03266c0790a8be16": ["Signed in to ", ["server"]],
   "f52e87345a345e4a": [["server"], " needs a sign-in in T3 Code"],
   "40444c5493b45927": "The agent needs this sign-in to use the server. You'll finish it in your browser.",
@@ -11301,6 +11304,8 @@
   "5608ecc50b01947d": "Stashed machines can't go in an answer",
   "ef4cb923bcc27e45": "Stashed files belong to another environment",
   "accf62d0df299c53": "Restore this prompt in the environment that received its files.",
+  "3a642798c6a63f6d": "Stashed thread mentions belong to another environment",
+  "766a05f89d701f65": "Restore this prompt in an environment that can read those threads.",
   "0fd73b26bb7d56d5": "Restore this prompt once its images are saved.",
   "ba7c2c6a906261d5": "Restored prompt may reappear in the stash",
   "8cab6f88570418eb": "Browser storage rejected the update, so this entry could still be there after a reload.",
@@ -15601,16 +15606,17 @@
   "e15dec65e9af7991": "No archived threads",
   "d0091af66f464127": "Checking connected environments.",
   "733f2678bd120c7e": "Archived threads will appear here.",
-  "d0f1c09ce8cffc05": [
-    "Archived ",
+  "5792186af998d39a": [
+    "Archived",
+    " ",
     {
       "i": 1,
-      "v": "rt"
+      "v": "v"
     },
     " · Created ",
     {
       "i": 2,
-      "v": "rt"
+      "v": "v"
     }
   ],
   "71b051cc106b540c": [
@@ -17474,6 +17480,7 @@
   "c684ff9c409fc8c0": "Client secret",
   "2645be659a9140fb": "Issuer, if not the server's own",
   "7cdd2d273988c65d": "Token endpoint, if not on the issuer's address",
+  "ef9d2fa913e924e7": "This MCP server no longer exists.",
   "27b44316eab62b46": "Add server",
   "47ad995f980033f7": "T3 Code already has a server with this name.",
   "d5ae1220fef464ca": "Use lowercase letters, digits, - and _, starting with a letter.",
@@ -18557,6 +18564,7 @@
   "a844a27ea5562bea": "Coalescing runs the latest payload once when the window from the first delivery closes. Empty keys run normally.",
   "3251afd79525a3fd": "Require signature",
   "c44384bc2871dca0": "Reject requests without a valid HMAC-SHA256 signature of the body.",
+  "b2c855fe7aff25cf": "Run on",
   "aceef99b454c3fd2": "Run at",
   "06c1387ed52a09c7": "on",
   "c252355a8f2e8f2d": "Run every",
@@ -18775,7 +18783,6 @@
   "5b0e2687bc15a535": "Sidebar thread rows",
   "7ab7e47220db2448": "Default diff file state",
   "705185649eb930eb": "Diff whitespace changes",
-  "462923364881e9ec": "Open pull requests and changes panels proactively",
   "086390aaf8ac8864": "Show skills in slash menu",
   "a8b9148b7c375981": "Rich text composer",
   "707775b217e0ff0b": "Send shortcut",
@@ -18887,7 +18894,6 @@
   "ff16061e72d7207b": "Reset default diff file state to default",
   "2af9803f8d97f2e2": "Collapsed",
   "0f2f621b14cb9594": "Expanded",
-  "ac6e0ccffc526b89": "Open linked pull requests first. Otherwise, open Changes for edits to at least 3 files or 50 lines.",
   "04f0afcb696860e0": "Reset proactive panels to default",
   "d0f59e3bd18a620a": "When to compact an idle Claude thread over 200,000 tokens: after you return, just before its prompt cache expires, or never. Each Claude provider can override this.",
   "c4187917b1a58a7f": "Reset compact idle threads to default",
@@ -19404,6 +19410,16 @@
     ]
   ],
   "10a85bb6ce4c7947": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "day",
+        "other": "days"
+      }
+    ]
+  ],
+  "4982cc81f15d2b83": [
     [
       "count",
       "plural",
@@ -20032,6 +20048,7 @@
   "2e487089c231536b": "Service",
   "c732b08a5fa8c3d7": "Base URL",
   "3953d1cccd71ab7e": "Name (optional)",
+  "ab87d14b862648c5": "This text generator no longer exists.",
   "9d9bb2b3999c408b": [
     {
       "i": 1,
@@ -20837,7 +20854,6 @@
   "70b8c36ffa9244b8": "diff ignore spaces edits default",
   "3d6868c98d7d9bc1": "collapsed expanded collapse expand files pull request pr code tab",
   "569646fa8c570d95": "stacked split side by side unified inline view",
-  "3e887183b5762f70": "proactive automatically open diff pull request pr right panel agent completion",
   "4a474a930795b92a": "command menu dollar $ slash /",
   "6f260bda07e34519": "composer rich text tiptap bold italic markdown styled wysiwyg",
   "6aa85bf2d9d5f5e1": "enter return command ctrl multiline prompt new line composer",
@@ -21707,7 +21723,7 @@
     }
   ],
   "8bd6f07136317c8f": "No provider on the selected environments reports subscription limits.",
-  "87f5d0c61b335f38": "View usage in ChatGPT with your connected account.",
+  "2bebb2c9c65ced7b": "T3 Code cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex CLI subscription login to see limits here.",
   "d57eef71f53204b9": "Cost",
   "794c799ae95f95cd": "Unpriced",
   "f22f04439026c7a9": "Tokens",
@@ -22597,6 +22613,73 @@
   "f505b62311ba6476": "Other environments",
   "36fe056f9e13d36f": ["Unpin ", ["label"]],
   "b71568956ab7ff02": ["Pin ", ["label"]],
+  "4b3c32488aeb6888": ["This device's session on ", ["host"], " expired"],
+  "4f999b756625e3c9": ["This device's access to ", ["host"], " was revoked"],
+  "2c0262f6931c8c4d": ["T3 Code on ", ["host"], " did not receive this device's sign-in"],
+  "96b19540d3b0d48b": "T3 Connect rejected this device's sign-in proof",
+  "133b5b6c6db541b9": ["T3 Code on ", ["host"], " rejected this device's sign-in proof"],
+  "99764ff16fb386f2": ["This device does not have permission to access ", ["host"]],
+  "f121312ffb55e385": [
+    "This device's session on ",
+    ["host"],
+    " expired. Retry, or sign out of T3 Connect and sign in again."
+  ],
+  "296de0abdaad2844": [
+    "This device's session on ",
+    ["host"],
+    " expired. Pair it again with a new pairing link from ",
+    ["host"],
+    "."
+  ],
+  "055014fc8f5555d6": [
+    "This device's access to ",
+    ["host"],
+    " was revoked. Retry, or approve this device again on ",
+    ["host"],
+    "."
+  ],
+  "f74bda2f439dc17e": [
+    "This device's access to ",
+    ["host"],
+    " was revoked. Pair it again with a new pairing link from ",
+    ["host"],
+    "."
+  ],
+  "16c7db717f07a9cc": [
+    "Check whether a reverse proxy in front of ",
+    ["host"],
+    " is stripping the Authorization header, or pair this device again with a new pairing link from ",
+    ["host"],
+    "."
+  ],
+  "2e7dc4607c528a79": "Retry. If it keeps failing, sign out of T3 Connect and sign in again.",
+  "f6b8265f592c9ff9": [
+    "Retry. If it keeps failing, check any proxy between this device and ",
+    ["host"],
+    ", or pair this device again."
+  ],
+  "cfce15ec99663778": [
+    "This device's sign-in to ",
+    ["host"],
+    " does not grant the required access. Retry, or sign out of T3 Connect and sign in again."
+  ],
+  "be9c037310085460": [
+    "This device's sign-in to ",
+    ["host"],
+    " does not grant the required access. Pair it again with a pairing link from ",
+    ["host"],
+    " that grants the needed permissions."
+  ],
+  "a424fe10a4cfed9d": [
+    "T3 Code on ",
+    ["host"],
+    " did not accept this device's sign-in. Retry, or sign out of T3 Connect and sign in again."
+  ],
+  "57b997ea239b01eb": "The environment did not receive credentials for this request.",
+  "4e35f20768655e8d": "The environment session has expired.",
+  "3db2fe8775c0c11c": "The environment session was revoked.",
+  "dfed99393c514126": "This environment session has expired. Refresh the page or pair this device again.",
+  "e86e515f1ecc08b7": "This environment session was revoked. Pair this device again to restore access.",
   "34bb5bc6948a02bf": [
     "Could not load ",
     [
@@ -22800,5 +22883,42 @@
   "fdce7a834dd0dc4e": "Pop out into window",
   "3c308ae0ad70a2b1": "Right-click a thread to open it in its own window.",
   "d5955ff43dc976f4": "Thread pop-out windows",
-  "0419a86dcbff1088": "beta popout pop out detach floating standalone thread window"
+  "0419a86dcbff1088": "beta popout pop out detach floating standalone thread window",
+  "1157f537c401b4c1": "Show subagents",
+  "812a2837be6f89a7": "This thread has no subagents yet.",
+  "af78759c2937cec5": "No subagents in this thread yet.",
+  "9a471246c0b75e69": "Subagents",
+  "87c43dba480dd8e0": "Watch and open subagents running for this thread.",
+  "37369a29116b293b": "Back to subagents",
+  "8d085c9ed0273724": "Stop entire workflow",
+  "e7f34f4a3a1ad8ad": "Stop subagent",
+  "06dea1c0b1c820eb": "Open subagents in panel",
+  "ab3eb29c2afd79f9": "Needs input",
+  "bb587c71ad619254": "Could not load subagents",
+  "56a3cb02e961194c": "No subagents yet",
+  "1108860eb12b1a2c": "Open subagents, pull requests, and changes panels proactively",
+  "5343a6d5a58c9fee": "Open active subagents and linked pull requests first. Otherwise, open Changes for edits to at least 3 files or 50 lines.",
+  "03f05e395eb0ecad": "proactive automatically open subagents agents diff pull request pr right panel agent completion",
+  "c3a48b9bbe9004ae": "Show usage consumed",
+  "3c6389b97a0c96f7": "Fill usage limit bars from 0% to 100% used instead of draining the remaining allowance.",
+  "c63e9a5eafa16acb": "usage limits bars direction used remaining quota percent",
+  "8df7cab528d61531": "used",
+  "e0baa87d79ec7ed5": [["label"], ": ", ["used"], "% used, ", ["resetsIn"]],
+  "ce5c14971ba74aae": [["label"], ": ", ["used"], "% used"],
+  "cdf3d054142d3cdc": [
+    ["label"],
+    ": ",
+    ["used"],
+    "% used, ",
+    ["timeLeft"],
+    "% of the window left, ",
+    ["resetsIn"]
+  ],
+  "10751469b037b920": [["label"], ": ", ["used"], "% used, ", ["timeLeft"], "% of the window left"],
+  "1ce8ed8a85af072d": [["used"], "% used · ", ["timeLeft"], "% of the window left"],
+  "aaece382549a115a": [["name"], ": ", ["used"], "% used"],
+  "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% used across ", ["accounts"], " accounts"],
+  "39b83a62239554fc": "Reset usage limit bar direction to default",
+  "1d28859f957f9a4b": "Used",
+  "4817dcff4ca87b3a": [["elapsed"], "% used by now"]
 }
