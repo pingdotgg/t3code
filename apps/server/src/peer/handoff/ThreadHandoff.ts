@@ -9,9 +9,12 @@ import {
   type OrchestratorMcpFailure,
   ThreadHandoffError,
   type OrchestrationV2AppThread,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2Run,
   type OrchestrationV2ThreadHandoff,
   type OrchestrationV2ThreadHandoffScratchFolder,
   type OrchestratorMcpImportedMessage,
+  type OrchestratorMcpThreadImportInput,
   type ProjectId,
   repositoryGroupingKeyOf,
   type RepositoryIdentity,
@@ -20,6 +23,7 @@ import {
   type ThreadHandoffOption,
   type ThreadHandoffProjectChoice,
   type ThreadId,
+  type ThreadPullRequestLink,
   TurnItemId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -56,7 +60,12 @@ import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import { projectFolders } from "../../workspace/WorkspaceFolders.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
+import { threadPullRequestsOf } from "../../sourceControl/threadPullRequests.ts";
 import * as HandoffGit from "./HandoffGit.ts";
+import {
+  backgroundWorkHoldsCompletion,
+  isPullRequestWatchTask,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 
 /** What the thread there starts with, unless the move names its own. */
 const DEFAULT_CONTINUATION =
@@ -133,8 +142,53 @@ export class ThreadHandoff extends Context.Service<
 const STILL_FENCED =
   "This thread arrived over a limited link. Its user here makes it a normal thread before it can move on.";
 
-const SUBAGENTS_STILL_WORK =
-  "Background subagents are still working in this thread. Move it once they finish, or stop them and move it: it brings their reports and, where it can, the files they changed so far.";
+type ImportedPullRequest = NonNullable<OrchestratorMcpThreadImportInput["pullRequests"]>[number];
+
+const importedPullRequest = (link: ThreadPullRequestLink): ImportedPullRequest => ({
+  host: link.host,
+  repository: link.repository,
+  number: link.number,
+  url: link.url,
+  source: link.source,
+  ...(link.repositoryWebUrl === undefined ? {} : { repositoryWebUrl: link.repositoryWebUrl }),
+});
+
+const watchedPullRequests = (thread: OrchestrationV2AppThread) =>
+  threadPullRequestsOf(thread).filter(
+    (link) => link.watch !== undefined && link.source !== "stack-dismissed",
+  );
+
+/** Asks the agent there to watch again what this thread watched here; empty when it watched none. */
+const rewatchPrompt = (watched: ReadonlyArray<ThreadPullRequestLink>) =>
+  watched.length === 0
+    ? ""
+    : [
+        "This thread watched these pull requests on the machine it moved from. Watches do not move with a thread, so call watch_pull_request for each of them again:",
+        ...watched.map(
+          (link) => `- ${link.url}${link.watch?.until === "merged" ? ' (until: "merged")' : ""}`,
+        ),
+      ].join("\n");
+
+const WAKE_GRACE_MS = 10_000;
+
+const HELD_WAKE =
+  "The agent's provider failed before it read the result of its background work. Resume the thread here, then move it.";
+
+/** A wake the queue holds after a provider failure runs neither here nor on the other machine. */
+const holdsWake = (records: {
+  readonly runs: ReadonlyArray<OrchestrationV2Run>;
+  readonly messages: ReadonlyArray<OrchestrationV2ConversationMessage>;
+}) =>
+  records.runs.some(
+    (run) =>
+      run.status === "queued" &&
+      run.queueHeld === true &&
+      records.messages.some(
+        (message) =>
+          message.id === run.userMessageId &&
+          (message.notification !== undefined || message.delegatedCompletion !== undefined),
+      ),
+  );
 
 const MAX_SUBAGENTS_CARRIED = 500;
 const MAX_SUBAGENT_REPORT_CHARS = 8_000;
@@ -582,6 +636,39 @@ const make = Effect.gen(function* () {
     return reportMessages(summary, [...sections, ...missing, ...inventory]);
   };
 
+  /**
+   * The replies that ended a turn: each run's last one, and those a move here marked so. The thread
+   * there has no runs, so this is what keeps the other replies folded under them.
+   */
+  const finalAnswers = Effect.fn("ThreadHandoff.finalAnswers")(function* (
+    threadId: ThreadId,
+    messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
+  ) {
+    const finals = new Map<string, MessageId>();
+    for (const message of messages) {
+      if (
+        message.role === "assistant" &&
+        message.runId !== null &&
+        !message.streaming &&
+        message.text.trim() !== ""
+      ) {
+        finals.set(message.runId, message.id);
+      }
+    }
+    const ids = new Set<MessageId>(finals.values());
+    if (messages.some((message) => message.role === "assistant" && message.runId === null)) {
+      const imported = yield* threads.getThreadRecords(threadId, ["turnItems"], {
+        turnItemRunIds: [null],
+      });
+      for (const item of imported.turnItems) {
+        if (item.type === "assistant_message" && item.phase === "final_answer") {
+          ids.add(item.messageId);
+        }
+      }
+    }
+    return ids;
+  });
+
   /** The conversation as the thread there will see it, without the messages still queued. */
   const conversation = (
     threadId: ThreadId,
@@ -595,8 +682,8 @@ const make = Effect.gen(function* () {
       })
       .pipe(
         Effect.flatMap((records) =>
-          DateTime.now.pipe(
-            Effect.map((now) => {
+          Effect.all([DateTime.now, finalAnswers(threadId, records.messages)]).pipe(
+            Effect.map(([now, finals]) => {
               const messages: Array<OrchestratorMcpImportedMessage> = reports.map((text) => ({
                 role: "assistant",
                 text,
@@ -620,6 +707,7 @@ const make = Effect.gen(function* () {
                   role: message.role === "user" ? ("user" as const) : ("assistant" as const),
                   text: message.text.slice(0, 200_000),
                   createdAt: DateTime.formatIso(message.createdAt),
+                  ...(finals.has(message.id) ? { phase: "final_answer" as const } : {}),
                 };
                 bytes += Buffer.byteLength(JSON.stringify(imported)) + 1;
                 if (bytes > 4 * 1024 * 1024) break;
@@ -929,6 +1017,8 @@ const make = Effect.gen(function* () {
         (bundle === undefined && folder === undefined
           ? "This thread was moved here with its conversation. Continue where it left off."
           : DEFAULT_CONTINUATION);
+      const watched = watchedPullRequests(thread);
+      const rewatch = rewatchPrompt(watched);
       const lfsNotice =
         packed?.lfs || sentScratch?.lfs
           ? ` Git LFS files in this checkout arrived as pointers. ${LFS_DOWNLOAD_GUIDANCE}`
@@ -955,30 +1045,61 @@ const make = Effect.gen(function* () {
         ]),
         ...(queuedMessages.length === 0 ? {} : { queuedMessages }),
         ...(queuedMessages.length > 0 && queue.held ? { queuedMessagesHeld: true as const } : {}),
-        // Only an agent's own request carries on there; a move of an idle thread stays idle.
+        // Only an agent's own request carries on there; a move of an idle thread stays idle,
+        // unless it watched pull requests: watches stay here, so its agent starts them again.
         ...(handoff.idle === true
-          ? {}
-          : { continuationPrompt: continuation.slice(0, 120_000 - lfsNotice.length) + lfsNotice }),
+          ? rewatch === ""
+            ? {}
+            : { continuationPrompt: rewatch }
+          : {
+              continuationPrompt:
+                continuation.slice(0, 120_000 - lfsNotice.length - rewatch.length - 1) +
+                lfsNotice +
+                (rewatch === "" ? "" : `\n${rewatch}`),
+            }),
         // Auto moves it, so turning Auto off for the next machine moves it again. A user's
         // move pins it where it lands.
         ...(handoff.autoPlaced === true ? { autoPlaced: true as const } : {}),
         ...(subagentBranches.length === 0 ? {} : { subagentBranches }),
         ...(bundle === undefined ? {} : { bundle }),
       };
-      const importWith = (args: typeof importArgs & { readonly group?: ThreadGroup }) =>
+      const importWith = (
+        args: typeof importArgs & {
+          readonly group?: ThreadGroup;
+          readonly pullRequests?: ReadonlyArray<ImportedPullRequest>;
+        },
+      ) =>
         forwarding.call(scope, ProjectToolkit.tools.t3_thread_import, handoff.environmentId, args);
       const group = thread.group;
-      const importThere = group
-        ? importWith({ ...importArgs, group }).pipe(
-            Effect.catchIf(
-              (error) =>
-                refusesArgument(error, "group") &&
-                !refusesArgument(error, "subagentBranches") &&
-                !refusesArgument(error, "scratch"),
-              () => importWith(importArgs),
-            ),
-          )
-        : importWith(importArgs);
+      // The import takes at most 200; the newest links matter most.
+      const pullRequests = threadPullRequestsOf(thread).slice(-200).map(importedPullRequest);
+      // An older machine there refuses arguments it does not know; the thread still moves without them.
+      const optional = {
+        ...(group ? { group } : {}),
+        ...(pullRequests.length === 0 ? {} : { pullRequests }),
+      };
+      const importOmitting = (
+        omitted: ReadonlyArray<keyof typeof optional>,
+      ): ReturnType<typeof importWith> => {
+        const kept = Object.fromEntries(
+          Object.entries(optional).filter(
+            ([key]) => !omitted.includes(key as keyof typeof optional),
+          ),
+        ) as Partial<typeof optional>;
+        return importWith({ ...importArgs, ...kept }).pipe(
+          Effect.catch((error) => {
+            const refused = (Object.keys(kept) as Array<keyof typeof optional>).filter((key) =>
+              refusesArgument(error, key),
+            );
+            return refused.length === 0 ||
+              refusesArgument(error, "subagentBranches") ||
+              refusesArgument(error, "scratch")
+              ? Effect.fail(error)
+              : importOmitting([...omitted, ...refused]);
+          }),
+        );
+      };
+      const importThere = importOmitting([]);
       // Persist the fence before sending an import whose reply may be lost.
       if (handoff.confirmingImport !== true) {
         yield* setHandoff(
@@ -1033,6 +1154,25 @@ const make = Effect.gen(function* () {
           .pipe(Effect.ignoreCause({ log: true })),
       { discard: true },
     );
+    // Its agent there watches them now; a watch here would wake a copy that only reads.
+    yield* Effect.forEach(
+      watchedPullRequests(thread),
+      (link) =>
+        threads
+          .dispatch({
+            type: "thread.pull-request.watch",
+            commandId: CommandId.make(
+              `command:handoff:${threadId}:${handoff.handoffId}:unwatch:${link.host}/${link.repository}#${link.number}`,
+            ),
+            threadId,
+            host: link.host,
+            repository: link.repository,
+            number: link.number,
+            watching: false,
+          })
+          .pipe(Effect.ignoreCause({ log: true })),
+      { discard: true },
+    );
     const departed: OrchestrationV2ThreadHandoff = {
       state: "departed",
       handoffId: handoff.handoffId,
@@ -1069,14 +1209,39 @@ const make = Effect.gen(function* () {
     );
   });
 
-  /** Background subagents outlive their turn and still change the checkout a move would pack. */
-  const subagentsStillWork = (threadId: ThreadId) =>
+  /**
+   * Work its turn waits on, such as a background subagent or a command the agent awaits, still
+   * changes the checkout and wakes the agent, so a move waits it out as it waits out the turn.
+   * A pull request watch moves with the thread instead.
+   */
+  const workHoldsMove = (threadId: ThreadId) =>
     threads.getThreadShell(threadId).pipe(
-      Effect.map(
-        (shell) => shell?.pendingBackgroundTasks?.some((task) => task.kind === "subagent") ?? false,
+      Effect.map((shell) =>
+        backgroundWorkHoldsCompletion(
+          (shell?.pendingBackgroundTasks ?? []).filter((task) => !isPullRequestWatchTask(task)),
+        ),
       ),
       Effect.orElseSucceed(() => false),
     );
+
+  // Moves held by such work: null while it runs, then when a check first found it ended. The
+  // turn that work wakes can start a little after it ends, so the move waits a while longer.
+  const heldByWork = new Map<ThreadId, number | null>();
+  const waitsOnWork = Effect.fn("ThreadHandoff.waitsOnWork")(function* (threadId: ThreadId) {
+    if (yield* workHoldsMove(threadId)) {
+      heldByWork.set(threadId, null);
+      return true;
+    }
+    if (!heldByWork.has(threadId)) return false;
+    const now = DateTime.toEpochMillis(yield* DateTime.now);
+    const endedAt = heldByWork.get(threadId) ?? now;
+    if (now - endedAt < WAKE_GRACE_MS) {
+      heldByWork.set(threadId, endedAt);
+      return true;
+    }
+    heldByWork.delete(threadId);
+    return false;
+  });
 
   const options: ThreadHandoff["Service"]["options"] = Effect.fn("ThreadHandoff.options")(
     function* (threadId) {
@@ -1294,9 +1459,12 @@ const make = Effect.gen(function* () {
   const start: ThreadHandoff["Service"]["start"] = Effect.fn("ThreadHandoff.start")(
     function* (input) {
       const records = yield* threads
-        .getThreadRecords(input.threadId, ["runs"])
+        .getThreadRecords(input.threadId, ["runs", "messages"], { messageRoles: ["user"] })
         .pipe(Effect.mapError(notFound));
       const thread = records.thread;
+      if (holdsWake(records)) {
+        return yield* new ThreadHandoffError({ reason: "refused", message: HELD_WAKE });
+      }
       if (thread.archivedAt !== null) {
         return yield* new ThreadHandoffError({
           reason: "refused",
@@ -1351,10 +1519,11 @@ const make = Effect.gen(function* () {
             );
       const handoffId = (yield* random.uuidV4()).replaceAll("-", "");
       // The user's own move takes queued messages along; an agent's request waits them out.
-      const busy = records.runs.some(
-        (run) =>
-          ThreadManagement.isActiveRun(run) || (request !== undefined && run.status === "queued"),
-      );
+      const busy =
+        records.runs.some(
+          (run) =>
+            ThreadManagement.isActiveRun(run) || (request !== undefined && run.status === "queued"),
+        ) || (yield* waitsOnWork(input.threadId));
       const autoPlaced =
         input.autoPlaced === true && thread.autoPlaced === true
           ? { autoPlaced: true as const }
@@ -1392,13 +1561,6 @@ const make = Effect.gen(function* () {
             });
           }
           return settled.thread.handoff;
-        }
-        if (yield* subagentsStillWork(input.threadId)) {
-          return yield* new ThreadHandoffError({
-            reason: "refused",
-            message: SUBAGENTS_STILL_WORK,
-            refusal: "busy",
-          });
         }
         const moving: OrchestrationV2ThreadHandoff = {
           state: "departing",
@@ -1484,6 +1646,7 @@ const make = Effect.gen(function* () {
     function* (threadId: ThreadId) {
       // Every ended turn settles its thread; read history only when a move is pending.
       const shell = yield* threads.getThreadRecords(threadId, []);
+      if (shell.thread.handoff?.state !== "pending") heldByWork.delete(threadId);
       if (shell.thread.handoff === undefined) return;
       if (shell.thread.handoff.state === "pending") {
         const records = yield* threads.getThreadRecords(threadId, ["runs", "messages"], {
@@ -1500,33 +1663,46 @@ const make = Effect.gen(function* () {
             ? undefined
             : Option.getOrUndefined(DateTime.make(handoff.acceptedAt))) ??
           records.runs.at(-1)?.requestedAt;
+        // The work a move waits out wakes the agent when it ends; that is no new instruction.
+        const wakes = new Set(
+          records.messages
+            .filter(
+              (message) =>
+                message.notification !== undefined || message.delegatedCompletion !== undefined,
+            )
+            .map((message) => message.id),
+        );
+        if (holdsWake(records)) {
+          yield* failMove(threadId, "pending", {
+            state: "failed",
+            handoffId: handoff.handoffId,
+            environmentId: handoff.environmentId,
+            label: handoff.label,
+            lastError: HELD_WAKE,
+          });
+          return;
+        }
         const writtenSince = records.messages.some(
-          (message) => asked !== undefined && DateTime.isGreaterThan(message.createdAt, asked),
+          (message) =>
+            !wakes.has(message.id) &&
+            asked !== undefined &&
+            DateTime.isGreaterThan(message.createdAt, asked),
         );
         if (
           handoff.idle !== true &&
-          (writtenSince || records.runs.some((run) => run.status === "queued"))
+          (writtenSince ||
+            records.runs.some((run) => run.status === "queued" && !wakes.has(run.userMessageId)))
         ) {
           yield* setHandoff(threadId, "pending", null, "cancel-by-user", handoff.handoffId);
           return;
         }
-        if (yield* subagentsStillWork(threadId)) {
-          const {
-            acceptedAt: _a,
-            projectId: _p,
-            continuationPrompt: _c,
-            autoPlaced: _auto,
-            idle: _idle,
-            ...failed
-          } = handoff;
-          yield* failMove(threadId, "pending", {
-            ...failed,
-            state: "failed",
-            lastError: SUBAGENTS_STILL_WORK,
-          });
-          yield* resumeQueue(threadId, handoff.handoffId);
+        // A wake queued for the work it waited out runs here first; see startNextQueuedRun. The
+        // queue may hold it only after this read, so the move checks again.
+        if (records.runs.some((run) => run.status === "queued" && wakes.has(run.userMessageId))) {
+          heldByWork.set(threadId, null);
           return;
         }
+        if (yield* waitsOnWork(threadId)) return;
         const { acceptedAt: _accepted, ...moving } = handoff;
         yield* setHandoff(threadId, "pending", { ...moving, state: "departing" }, "departing");
       }
@@ -1572,6 +1748,12 @@ const make = Effect.gen(function* () {
           Stream.merge(
             Stream.tick("30 seconds").pipe(
               Stream.flatMap(() => Stream.fromIterable([...recovering.keys()])),
+            ),
+          ),
+          // Work ending moves no run, so moves waiting on it check again soon.
+          Stream.merge(
+            Stream.tick("5 seconds").pipe(
+              Stream.flatMap(() => Stream.fromIterable([...heldByWork.keys()])),
             ),
           ),
           // Each thread settles on its own fiber: one stalled move must not hold up the others.
