@@ -11,6 +11,11 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
     weak var searchBar: ToolFindBar?
     private var lineStarts: [Int] = []
     var hasLineNumbers: Bool { !lineStarts.isEmpty }
+    // Short source lines can fill several screens below the default character limit.
+    override var usesReadingWindow: Bool {
+        super.usesReadingWindow || (!isEditable && lineStarts.count > 64)
+    }
+
     private var labels: [UILabel] = []
     private var numberFont = UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
     private var gutterWidth: CGFloat = 12

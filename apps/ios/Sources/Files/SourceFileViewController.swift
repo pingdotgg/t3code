@@ -1688,6 +1688,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         text.resignFirstResponder()
         search.close()
         text.isEditable = false
+        text.updateKeyboard()
         Self.editors.remove(self)
         edit = nil
         writeConflict = false
