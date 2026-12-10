@@ -157,6 +157,18 @@ it("saves a newly enabled retention rule only once its age is committed", async 
   await expect.element(ruleSwitch(screen)).toBeChecked();
 });
 
+it("saves the shown age when focus leaves a newly enabled rule untouched", async () => {
+  setup();
+  await using screen = await render(panel());
+  await userEvent.click(ruleSwitch(screen));
+  await expect.element(daysInput(screen)).toHaveValue("8");
+  expect(state.update).not.toHaveBeenCalled();
+
+  await userEvent.click(screen.getByRole("heading", { name: rule }));
+  expect(saves()).toEqual([{ browserArtifactsAfterDays: 8 }]);
+  await expect.element(ruleSwitch(screen)).toBeChecked();
+});
+
 it("discards an unsaved edit to a saved retention age on Escape without closing Settings", async () => {
   setup();
   withSavedAge(30);

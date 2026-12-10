@@ -129,8 +129,8 @@ function RetentionControl({
   const gt = useGT();
   const [draft, setDraft] = useState(value);
   const [savedValue, setSavedValue] = useState(value);
-  // Saving an age can start a cleanup sweep, so turning a rule on only opens a draft.
-  // While its first save is in flight this holds that submission.
+  // Saving an age can start a cleanup sweep, so turning a rule on only opens a draft, saved by
+  // Enter or by focus leaving the row. While its first save is in flight this holds that submission.
   const [enabling, setEnabling] = useState<"draft" | "edited" | { days: number } | null>(null);
   // Holds an age until Enter or focus leaves the row: one edited before focus moved to the
   // switch, so switching off never saves it first, or one stepped toward a rule's first age,
@@ -183,7 +183,11 @@ function RetentionControl({
       className="flex items-center gap-3"
       onBlur={(event) => {
         if (event.currentTarget.contains(event.relatedTarget)) return;
-        if (held && draft !== null) commit(draft);
+        // An untouched draft is saved at the age it shows, so the switch never reads On unsaved.
+        const input = row.current?.querySelector("input");
+        const untouched =
+          enabling === "draft" && input?.value === new Intl.NumberFormat().format(draft ?? 0);
+        if ((held || untouched) && draft !== null) commit(draft);
         else setEnabling((current) => (typeof current === "string" ? null : current));
       }}
       onKeyDown={(event) => {
@@ -260,15 +264,9 @@ function RetentionControl({
               onBlur={() => setEdited(false)}
               onKeyDown={(event) => {
                 if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-                if (event.key === "Enter") {
-                  // Blurring lets NumberField parse the visible text and commit it once. It
-                  // skips an unedited value, so an untouched draft is committed here.
-                  const input = event.currentTarget;
-                  const shown =
-                    draft !== null && input.value === new Intl.NumberFormat().format(draft);
-                  if (enabling === "draft" && shown) commit(draft);
-                  commitNumberFieldOnEnter(event);
-                }
+                // Blurring lets NumberField parse the visible text and commit it once. It skips an
+                // unedited value, so the row's blur saves an untouched draft.
+                if (event.key === "Enter") commitNumberFieldOnEnter(event);
               }}
             />
             <span aria-hidden="true" className="self-center pr-2 text-xs">
