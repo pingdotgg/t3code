@@ -9,15 +9,19 @@ import {
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import { McpSchema, McpServer } from "effect/ai";
 
 import * as ServerConfig from "../config.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
@@ -430,6 +434,49 @@ describe("device targeting across hosts", () => {
   const localOpen = { hostId: device.hostId, deviceId: device.id };
   const macOpen = { hostId: macIphone.hostId, deviceId: macIphone.id };
 
+  it.live.skipIf(HostProcess.Platform.defaultValue() !== "win32")(
+    "runs the device_open snapshot example in PowerShell",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const runner = yield* ProcessRunner.ProcessRunner;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3 device command " });
+        const launcher = path.join(dir, "agent-device.cmd");
+        yield* fs.writeFileString(launcher, "@echo %*\r\n");
+        yield* run(
+          [],
+          ({ call }) =>
+            Effect.gen(function* () {
+              const opened = yield* call("device_open", { platform: "android", hostId: "local" });
+              expect(opened.isError).toBe(false);
+              const output = opened.structuredContent;
+              if (
+                !output ||
+                typeof output !== "object" ||
+                !("quickStart" in output) ||
+                typeof output.quickStart !== "string"
+              )
+                return yield* Effect.die("device_open did not return a quick start");
+              const example = output.quickStart
+                .split("\n")
+                .find((line) => line.includes("snapshot -i"));
+              if (!example)
+                return yield* Effect.die("device_open did not return a snapshot example");
+              const result = yield* runner.run({
+                command: "powershell.exe",
+                args: ["-NoProfile", "-NonInteractive", "-Command", example.trim()],
+              });
+              expect(result.stdout.trim()).toBe("snapshot -i");
+            }),
+          { agentLauncher: () => Effect.succeedSome(launcher) },
+        );
+      }).pipe(
+        Effect.provide(ProcessRunner.layer.pipe(Layer.provideMerge(NodeServices.layer))),
+        Effect.scoped,
+      ),
+  );
+
   it.effect.each([{ selection: "without a host filter", args: {}, open: [localOpen, macOpen] }])(
     "lists open devices for the current thread $selection",
     ({ args, open }) =>
@@ -528,6 +575,23 @@ describe("device targeting across hosts", () => {
                 : { ...McpToolAccessTestkit.liveThreadShell(id), title: "Fix login" },
       );
     },
+  );
+
+  it.effect("writes a Windows launcher path as a PowerShell command", () =>
+    run(
+      [],
+      ({ call }) =>
+        Effect.gen(function* () {
+          const result = yield* call("device_open", { platform: "android", hostId: "local" });
+          const { quickStart } = result.structuredContent as { quickStart: string };
+          expect(quickStart).toContain(
+            "  & 'C:\\Users\\O''Neil\\T3 Code\\agent-device.cmd' snapshot -i  #",
+          );
+        }),
+      {
+        agentLauncher: () => Effect.succeedSome("C:\\Users\\O'Neil\\T3 Code\\agent-device.cmd"),
+      },
+    ).pipe(Effect.provideService(HostProcess.Platform, "win32")),
   );
 
   it.effect("binds the launcher to the id the device booted with", () => {
