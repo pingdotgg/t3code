@@ -83,12 +83,13 @@ describe("decodePullRequestJson", () => {
 
 describe("decodeThreadsJson", () => {
   it("takes every real comment of every thread, oldest first", () => {
-    const { comments } = expectSuccess(
+    const { comments, overviewThreads } = expectSuccess(
       decodeThreadsJson(
         asJson({
           value: [
             {
               id: 2,
+              status: "active",
               comments: [
                 {
                   id: 1,
@@ -120,6 +121,8 @@ describe("decodeThreadsJson", () => {
       kind: "issue-comment",
       author: { login: "bilal@acme.dev" },
     });
+    // Only a thread with a status can be resolved, so only that one is a thread to reply to.
+    expect(overviewThreads.map((thread) => [thread.id, thread.isResolved])).toEqual([["2", false]]);
   });
 
   it("reads a thread pinned to a file as a review comment on the path its diff uses", () => {

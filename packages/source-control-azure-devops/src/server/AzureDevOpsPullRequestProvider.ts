@@ -40,6 +40,7 @@ import type {
   AzureDevOpsIteration,
   AzureDevOpsPullRequest,
   AzureDevOpsRepositoryLocation,
+  AzureDevOpsThreads,
 } from "./azureDevOpsPullRequestJson.ts";
 import { definition } from "../shared/definition.ts";
 
@@ -221,6 +222,7 @@ export const make = Effect.gen(function* () {
       });
 
   const EMPTY_DIFF_SLICE: ProviderDiffSlice = { patch: "", truncated: false, nextCursor: null };
+  const NO_THREADS: AzureDevOpsThreads = { comments: [], reviewThreads: [], overviewThreads: [] };
 
   // PR locations are immutable; every pull request read records one so later reads can skip it.
   const locations = new Map<string, AzureDevOpsRepositoryLocation>();
@@ -556,7 +558,7 @@ export const make = Effect.gen(function* () {
         Effect.mapError(fail("getChangeRequestActivity")),
         Effect.flatMap((location) =>
           (location === null
-            ? Effect.succeed({ comments: [], reviewThreads: [], truncated: true })
+            ? Effect.succeed({ ...NO_THREADS, truncated: true })
             : cli
                 .listIterations({
                   cwd: input.cwd,
@@ -575,18 +577,16 @@ export const make = Effect.gen(function* () {
                     }),
                   ),
                   Effect.map((threads) => ({ ...threads, truncated: false })),
-                  Effect.orElseSucceed(() => ({
-                    comments: [],
-                    reviewThreads: [],
-                    truncated: true,
-                  })),
+                  Effect.orElseSucceed(() => ({ ...NO_THREADS, truncated: true })),
                 )
           ).pipe(
             Effect.map((conversation): ProviderChangeRequestActivity => ({
               comments: conversation.comments,
               commentCount: conversation.comments.length,
               commentsTruncated: conversation.truncated,
+              reviewThreadsTruncated: conversation.truncated,
               reviewThreads: conversation.reviewThreads,
+              overviewThreads: conversation.overviewThreads,
               commits: [],
             })),
           ),
@@ -832,14 +832,15 @@ export const make = Effect.gen(function* () {
         })
         .pipe(Effect.mapError(fail("setReviewerRequest"))),
 
-    comment: (input) =>
-      write("comment", input, (location) =>
+    comment: Effect.fn("AzureDevOpsPullRequestProvider.comment")(function (input) {
+      return write("comment", input, (location) =>
         cli.createThread({ cwd: input.cwd, location, number: input.number, body: input.body }),
-      ),
+      );
+    }),
 
     // Azure has no pending review, so drafts post one by one; a failure keeps what was posted.
-    submitReview: (input) =>
-      write("submitReview", input, (location) =>
+    submitReview: Effect.fn("AzureDevOpsPullRequestProvider.submitReview")(function (input) {
+      return write("submitReview", input, (location) =>
         Effect.gen(function* () {
           yield* Effect.forEach(
             input.comments,
@@ -862,10 +863,11 @@ export const make = Effect.gen(function* () {
             });
           }
         }),
-      ),
+      );
+    }),
 
-    replyToThread: (input) =>
-      write("replyToThread", input, (location) =>
+    replyToThread: Effect.fn("AzureDevOpsPullRequestProvider.replyToThread")(function (input) {
+      return write("replyToThread", input, (location) =>
         cli.replyToThread({
           cwd: input.cwd,
           location,
@@ -873,18 +875,22 @@ export const make = Effect.gen(function* () {
           threadId: input.threadId,
           body: input.body,
         }),
-      ),
+      );
+    }),
 
-    setThreadResolution: (input) =>
-      write("setThreadResolution", input, (location) =>
-        cli.setThreadResolution({
-          cwd: input.cwd,
-          location,
-          number: input.number,
-          threadId: input.threadId,
-          resolved: input.resolved,
-        }),
-      ),
+    setThreadResolution: Effect.fn("AzureDevOpsPullRequestProvider.setThreadResolution")(
+      function (input) {
+        return write("setThreadResolution", input, (location) =>
+          cli.setThreadResolution({
+            cwd: input.cwd,
+            location,
+            number: input.number,
+            threadId: input.threadId,
+            resolved: input.resolved,
+          }),
+        );
+      },
+    ),
 
     // Never called: `capabilities.reactions` is false, and the service refuses one without it.
     setReaction: () =>

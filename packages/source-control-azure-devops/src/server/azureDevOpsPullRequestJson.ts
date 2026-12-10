@@ -14,6 +14,7 @@ import type {
   PullRequestLabel,
   PullRequestMergeMethod,
   PullRequestMergeability,
+  PullRequestOverviewThread,
   PullRequestReviewThread,
   PullRequestState,
   PullRequestThreadComment,
@@ -399,15 +400,18 @@ export function decodeLabelsJson(
 
 /** The statuses Azure closes a thread with. `active` and `pending` leave it open. */
 const RESOLVED_THREAD_STATUSES = new Set(["fixed", "wontfix", "closed", "bydesign"]);
+/** A thread without one of these (`unknown` or none) has no status to resolve. */
+const THREAD_STATUSES = new Set(["active", "pending", ...RESOLVED_THREAD_STATUSES]);
 
 export interface AzureDevOpsThreads {
   readonly comments: ReadonlyArray<PullRequestComment>;
   readonly reviewThreads: ReadonlyArray<PullRequestReviewThread>;
+  readonly overviewThreads: ReadonlyArray<PullRequestOverviewThread>;
 }
 
 /** A thread with neither end on a line is pinned to the file as a whole. */
 function toThreadAnchor(
-  context: Schema.Schema.Type<typeof RawThreadSchema>["threadContext"],
+  context: (typeof RawThreadSchema.Type)["threadContext"],
 ): Pick<PullRequestReviewThread, "line" | "side"> {
   const right = context?.rightFileStart?.line ?? 0;
   if (right > 0) return { line: right, side: "right" };
@@ -431,6 +435,7 @@ export function decodeThreadsJson(
   }
   const comments: PullRequestComment[] = [];
   const reviewThreads: PullRequestReviewThread[] = [];
+  const overviewThreads: PullRequestOverviewThread[] = [];
   for (const entry of decoded.success.value) {
     const decodedThread = decodeThreadEntry(entry);
     if (Exit.isFailure(decodedThread)) continue;
@@ -463,14 +468,29 @@ export function decodeThreadsJson(
         reviewState: null,
       });
     }
-    if (path === null || threadComments.length === 0) continue;
+    if (threadComments.length === 0) continue;
+    const status = thread.status?.trim().toLowerCase() ?? "";
+    const isResolved = RESOLVED_THREAD_STATUSES.has(status);
+    if (path === null) {
+      if (!THREAD_STATUSES.has(status)) continue;
+      overviewThreads.push({
+        id: String(thread.id),
+        path: null,
+        line: null,
+        side: "right",
+        isResolved,
+        isOutdated: false,
+        comments: threadComments,
+      });
+      continue;
+    }
     reviewThreads.push({
       id: String(thread.id),
       path,
       ...(trackedTo !== undefined
         ? toThreadAnchor(thread.threadContext)
         : { line: null, side: "right" as const }),
-      isResolved: RESOLVED_THREAD_STATUSES.has(thread.status?.trim().toLowerCase() ?? ""),
+      isResolved,
       // Azure states no such thing about a thread, so each is shown against the line it names.
       isOutdated: false,
       comments: threadComments,
@@ -479,6 +499,7 @@ export function decodeThreadsJson(
   return Result.succeed({
     comments: comments.toSorted((left, right) => left.createdAt.localeCompare(right.createdAt)),
     reviewThreads,
+    overviewThreads,
   });
 }
 
