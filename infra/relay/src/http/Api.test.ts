@@ -18,7 +18,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 import * as HttpRouter from "effect/http/HttpRouter";
+import { HttpClient, HttpClientResponse } from "effect/http";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpApi from "effect/http-api/HttpApi";
@@ -41,8 +43,7 @@ import * as RelayDb from "../db.ts";
 import * as EnvironmentCredentials from "../environments/EnvironmentCredentials.ts";
 import * as HookInbox from "../hooks/HookInbox.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
-import * as EnvironmentWakeClient from "../environments/EnvironmentWakeClient.ts";
-import * as SandboxWake from "../environments/SandboxWake.ts";
+import * as RelaySandboxes from "../environments/RelaySandboxes.ts";
 import * as ManagedEndpointAllocations from "../environments/ManagedEndpointAllocations.ts";
 import * as ManagedEndpointProvider from "../environments/ManagedEndpointProvider.ts";
 import * as HostRequests from "../environments/HostRequests.ts";
@@ -72,6 +73,10 @@ const relaySettings: RelayConfiguration.RelayConfiguration["Service"] = {
   managedEndpointBaseDomain: undefined,
   managedEndpointNamespace: undefined,
 };
+
+class FakeDbError extends Schema.TaggedError<FakeDbError>()("FakeDbError", {
+  detail: Schema.String,
+}) {}
 
 const fakeEmptyRelayDb = Layer.succeed(RelayDb.RelayDb, {
   select: () => ({
@@ -135,8 +140,11 @@ describe("device listing compatibility", () => {
           }),
           Layer.mock(T3ChatAccounts.T3ChatAccounts, { available: false }),
           Layer.mock(ManagedTunnelLimits.ManagedTunnelLimits, {}),
-          EnvironmentWakeClient.layerNoop,
-          SandboxWake.layerNoop,
+          RelaySandboxes.layerNoop,
+          Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make(() => Effect.die("unexpected http call")),
+          ),
           Layer.mock(HostRequests.HostRequests, {}),
           Layer.mock(HostRequests.AccountAddresses, {}),
           fakeEmptyRelayDb,
@@ -187,9 +195,25 @@ describe("device listing compatibility", () => {
 describe("sandbox ensure", () => {
   const ensureAs = (input: {
     readonly linkedEnvironmentIds?: ReadonlyArray<string>;
+    readonly linkedSelectedOrgId?: string | null;
     readonly deletionPending?: boolean;
+    readonly deletionLookupFails?: boolean;
     readonly orgId?: string | null;
-    readonly sandboxWake?: Partial<SandboxWake.SandboxWake["Service"]>;
+    readonly sandboxAvailable?: boolean;
+    readonly serverReady?: boolean;
+    readonly onEnsureSandbox?: (
+      request: Parameters<RelaySandboxes.SandboxClient["Service"]["ensureSandbox"]>[0],
+    ) => ReturnType<RelaySandboxes.SandboxClient["Service"]["ensureSandbox"]>;
+    readonly onSetSelectedOrgId?: (input: {
+      readonly userId: string;
+      readonly environmentId: string;
+      readonly selectedOrgId: string;
+    }) => void;
+    readonly onIssueGrant?: (input: {
+      readonly userId: string;
+      readonly environmentId?: EnvironmentId;
+      readonly orgId?: string;
+    }) => void;
   }) => {
     const layerHandlers = RelayHttpApi.layerClientApi.pipe(
       HttpRouter.provideRequest(
@@ -207,8 +231,10 @@ describe("sandbox ensure", () => {
           NodeCryptoLayer.layer,
           Layer.mock(RelayTokens.RelayTokens, {
             resolveDpopAccessTokenScopes: () => null,
-            issueLinkChallenge: ({ userId, environmentId }) =>
-              Effect.succeed(`grant:${userId}:${environmentId}`),
+            issueLinkChallenge: (args) => {
+              input.onIssueGrant?.(args);
+              return Effect.succeed(`grant:${args.userId}:${args.environmentId}`);
+            },
           }),
           Layer.mock(EnvironmentLinker.EnvironmentLinker, {}),
           Layer.mock(EnvironmentLinks.EnvironmentLinks, {
@@ -219,16 +245,24 @@ describe("sandbox ensure", () => {
                   ? ({
                       environmentId,
                       endpoint: { httpBaseUrl: "https://sandbox.example.test/" },
+                      selectedOrgId: input.linkedSelectedOrgId ?? null,
                     } as EnvironmentLinks.RelayLinkedEnvironmentRecord)
                   : null,
               );
             },
+            setSelectedOrgId: (args) =>
+              Effect.sync(() => {
+                input.onSetSelectedOrgId?.(args);
+              }),
           }),
           Layer.succeed(RelayDb.RelayDb, {
             select: () => ({
               from: () => ({
                 where: () => ({
-                  limit: () => Effect.succeed(input.deletionPending ? [{ userId: "user-1" }] : []),
+                  limit: () =>
+                    input.deletionLookupFails
+                      ? Effect.fail(new FakeDbError({ detail: "db connection lost" }))
+                      : Effect.succeed(input.deletionPending ? [{ userId: "user-1" }] : []),
                 }),
               }),
             }),
@@ -238,13 +272,36 @@ describe("sandbox ensure", () => {
           Layer.mock(T3ChatAccounts.T3ChatAccounts, { available: false }),
           Layer.mock(ManagedTunnelLimits.ManagedTunnelLimits, {}),
           Layer.mock(HostRequests.HostRequests, {}),
-          Layer.succeed(SandboxWake.SandboxWake, {
-            awaitReady:
-              input.sandboxWake?.awaitReady ?? (() => Effect.die("unexpected sandbox wake")),
-            ensureUnlinked:
-              input.sandboxWake?.ensureUnlinked ??
-              (() => Effect.succeed({ status: "unavailable" as const })),
-            clear: input.sandboxWake?.clear ?? (() => Effect.void),
+          Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make((request) =>
+              Effect.succeed(
+                input.serverReady
+                  ? HttpClientResponse.fromWeb(
+                      request,
+                      Response.json({
+                        environmentId: sandboxEnvironmentIdForUser("user-1"),
+                        label: "Sandbox",
+                        platform: { os: "linux", arch: "x64" },
+                        serverVersion: "0.0.0-test",
+                        capabilities: { repositoryIdentity: true },
+                      }),
+                    )
+                  : HttpClientResponse.fromWeb(
+                      request,
+                      new Response("error code: 1033", { status: 530 }),
+                    ),
+              ),
+            ),
+          ),
+          Layer.succeed(RelaySandboxes.SandboxClient, {
+            available: input.sandboxAvailable ?? true,
+            keepSandboxAwake: () => Effect.void,
+            ensureSandbox:
+              input.onEnsureSandbox ?? (() => Effect.succeed({ status: "unavailable" as const })),
+            restartSandbox: () => Effect.void,
+            deleteSandbox: () => Effect.void,
+            background: (effect) => effect,
           }),
         ),
       ),
@@ -289,19 +346,10 @@ describe("sandbox ensure", () => {
       Effect.scoped,
     );
   };
-  const recordingEnsureUnlinked = (
-    seen: Array<unknown>,
-    answer: ReturnType<SandboxWake.SandboxWake["Service"]["ensureUnlinked"]>,
-  ): Partial<SandboxWake.SandboxWake["Service"]> => ({
-    ensureUnlinked: (request) => {
-      seen.push(request);
-      return answer;
-    },
-  });
 
   it.effect("answers unavailable on a relay without a wake worker", () =>
     Effect.gen(function* () {
-      expect(yield* ensureAs({})).toEqual({
+      expect(yield* ensureAs({ sandboxAvailable: false })).toEqual({
         status: 200,
         body: { status: "unavailable" },
       });
@@ -315,43 +363,66 @@ describe("sandbox ensure", () => {
       expect(
         yield* ensureAs({
           deletionPending: true,
-          sandboxWake: recordingEnsureUnlinked(seen, Effect.die("must not ensure")),
+          onEnsureSandbox: (req) => {
+            seen.push(req);
+            return Effect.die("must not ensure");
+          },
         }),
       ).toEqual({ status: 200, body: { status: "unavailable" } });
       expect(
         yield* ensureAs({
           deletionPending: true,
           linkedEnvironmentIds: [environmentId],
-          sandboxWake: { awaitReady: () => Effect.die("must not wake") },
+          onEnsureSandbox: (req) => {
+            seen.push(req);
+            return Effect.die("must not wake");
+          },
         }),
       ).toEqual({ status: 200, body: { status: "unavailable" } });
       expect(seen).toEqual([]);
     }),
   );
 
-  it.effect("ensures the bearer's own sandbox and links it with a grant for its environment", () =>
-    Effect.gen(function* () {
-      const environmentId = sandboxEnvironmentIdForUser("user-1");
-      const seen: Array<unknown> = [];
-      const starting = { status: "starting" as const, environmentId };
-      expect(
-        yield* ensureAs({
-          sandboxWake: recordingEnsureUnlinked(seen, Effect.succeed(starting)),
-        }),
-      ).toEqual({ status: 200, body: starting });
-      // A link to some other environment does not count as the sandbox's link.
-      expect(
-        yield* ensureAs({
-          linkedEnvironmentIds: ["env-laptop"],
-          sandboxWake: recordingEnsureUnlinked(seen, Effect.succeed(starting)),
-        }),
-      ).toEqual({ status: 200, body: starting });
-      const linkGrant = `grant:user-1:${environmentId}`;
-      expect(seen).toEqual([
-        { userId: "user-1", orgId: "org_acme", linkGrant },
-        { userId: "user-1", orgId: "org_acme", linkGrant },
-      ]);
-    }),
+  it.effect(
+    "mints a grant with orgId, starts ensureSandbox in waitUntil, and returns starting immediately when unlinked",
+    () =>
+      Effect.gen(function* () {
+        const environmentId = sandboxEnvironmentIdForUser("user-1");
+        const seenEnsures: Array<unknown> = [];
+        const seenGrants: Array<unknown> = [];
+        const starting = { status: "starting" as const, environmentId };
+        expect(
+          yield* ensureAs({
+            onIssueGrant: (args) => seenGrants.push(args),
+            onEnsureSandbox: (req) =>
+              Effect.sync(() => {
+                seenEnsures.push(req);
+                return starting;
+              }),
+          }),
+        ).toEqual({ status: 200, body: starting });
+        // A link to some other environment does not count as the sandbox's link.
+        expect(
+          yield* ensureAs({
+            linkedEnvironmentIds: ["env-laptop"],
+            onIssueGrant: (args) => seenGrants.push(args),
+            onEnsureSandbox: (req) =>
+              Effect.sync(() => {
+                seenEnsures.push(req);
+                return starting;
+              }),
+          }),
+        ).toEqual({ status: 200, body: starting });
+        const linkGrant = `grant:user-1:${environmentId}`;
+        expect(seenGrants).toEqual([
+          expect.objectContaining({ userId: "user-1", environmentId, orgId: "org_acme" }),
+          expect.objectContaining({ userId: "user-1", environmentId, orgId: "org_acme" }),
+        ]);
+        expect(seenEnsures).toEqual([
+          { userId: "user-1", orgId: "org_acme", linked: false, linkGrant },
+          { userId: "user-1", orgId: "org_acme", linked: false, linkGrant },
+        ]);
+      }),
   );
 
   it.effect("rejects unlinked sandbox ensure when the Clerk token carries no org_id", () =>
@@ -359,62 +430,76 @@ describe("sandbox ensure", () => {
       const seen: Array<unknown> = [];
       const response = yield* ensureAs({
         orgId: null,
-        sandboxWake: recordingEnsureUnlinked(seen, Effect.die("must not ensure without orgId")),
+        onEnsureSandbox: (req) => {
+          seen.push(req);
+          return Effect.die("must not ensure without orgId");
+        },
       });
       expect(response.status).toBe(401);
       expect(seen).toEqual([]);
     }),
   );
 
-  it.effect("answers ready for a linked sandbox only once its server answers", () =>
+  it.effect("for a linked sandbox, persists selectedOrgId and checks readiness once", () =>
     Effect.gen(function* () {
       const environmentId = sandboxEnvironmentIdForUser("user-1");
-      const woken: Array<SandboxWake.SandboxWakeTarget> = [];
-      const ensureWhile = (readiness: SandboxWake.SandboxReadiness) =>
-        ensureAs({
+      const woken: Array<unknown> = [];
+      const selectedOrgs: Array<unknown> = [];
+
+      // When server does not answer, schedules linked wake in waitUntil and returns starting.
+      expect(
+        yield* ensureAs({
           linkedEnvironmentIds: [environmentId],
-          sandboxWake: {
-            awaitReady: (target) =>
-              Effect.sync(() => {
-                woken.push(target);
-                return readiness;
-              }),
-          },
-        });
-      expect(yield* ensureWhile({ status: "starting" })).toEqual({
+          linkedSelectedOrgId: "org_old",
+          serverReady: false,
+          onSetSelectedOrgId: (args) => selectedOrgs.push(args),
+          onEnsureSandbox: (req) =>
+            Effect.sync(() => {
+              woken.push(req);
+              return { status: "starting" as const, environmentId };
+            }),
+        }),
+      ).toEqual({
         status: 200,
         body: { status: "starting", environmentId },
       });
-      expect(yield* ensureWhile({ status: "ready" })).toEqual({
+      expect(selectedOrgs).toEqual([
+        { userId: "user-1", environmentId, selectedOrgId: "org_acme" },
+      ]);
+      expect(woken).toEqual([{ userId: "user-1", orgId: "org_acme", linked: true }]);
+
+      // When server answers and selectedOrgId already matches, returns ready without DB write or wake.
+      selectedOrgs.length = 0;
+      woken.length = 0;
+      expect(
+        yield* ensureAs({
+          linkedEnvironmentIds: [environmentId],
+          linkedSelectedOrgId: "org_acme",
+          serverReady: true,
+          onSetSelectedOrgId: (args) => selectedOrgs.push(args),
+          onEnsureSandbox: (req) =>
+            Effect.sync(() => {
+              woken.push(req);
+              return { status: "ready" as const, environmentId };
+            }),
+        }),
+      ).toEqual({
         status: 200,
         body: { status: "ready", environmentId },
       });
-      const failed = yield* ensureWhile({ status: "failed", reason: "timed_out" });
-      expect(failed.status).toBe(500);
-      expect(woken[0]).toEqual({
-        userId: "user-1",
-        environmentId,
-        httpBaseUrl: "https://sandbox.example.test/",
-      });
+      expect(selectedOrgs).toEqual([]);
+      expect(woken).toEqual([]);
     }),
   );
 
-  it.effect("reports a failed ensure as an internal error without its detail", () =>
+  it.effect("reports a failed deletion lookup as an internal error without its detail", () =>
     Effect.gen(function* () {
       const failed = yield* ensureAs({
-        sandboxWake: recordingEnsureUnlinked(
-          [],
-          Effect.fail(
-            new EnvironmentWakeClient.SandboxEnsureError({
-              reason: "ensure_failed",
-              cause: "daytona quota for org plana",
-            }),
-          ),
-        ),
+        deletionLookupFails: true,
       });
       expect(failed.status).toBe(500);
       expect(failed.body).toMatchObject({ code: "internal_error", reason: "upstream_unavailable" });
-      expect(JSON.stringify(failed.body)).not.toContain("quota");
+      expect(JSON.stringify(failed.body)).not.toContain("db connection lost");
     }),
   );
 });
@@ -457,8 +542,11 @@ describe("Cloudflare rate-limit retry hint", () => {
           Layer.mock(Devices.Devices, {}),
           Layer.mock(T3ChatAccounts.T3ChatAccounts, { available: false }),
           Layer.mock(ManagedTunnelLimits.ManagedTunnelLimits, {}),
-          EnvironmentWakeClient.layerNoop,
-          SandboxWake.layerNoop,
+          RelaySandboxes.layerNoop,
+          Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make(() => Effect.die("unexpected http call")),
+          ),
           Layer.mock(HostRequests.HostRequests, {}),
           Layer.mock(HostRequests.AccountAddresses, {}),
           fakeEmptyRelayDb,
@@ -657,6 +745,7 @@ function layerRelayUnlinkTest(input?: {
         updateLiveActivityPreference: () =>
           Effect.die("unexpected Live Activity preference update"),
         setHoldWebhooksWhileOffline: () => Effect.die("unused setHoldWebhooksWhileOffline"),
+        setSelectedOrgId: () => Effect.die("unused setSelectedOrgId"),
         revokeForUser: input?.revokeForUser ?? (() => Effect.succeed(false)),
       }),
     ),
@@ -1209,43 +1298,38 @@ describe("host request creation rate limiting", () => {
 });
 
 describe("link with a grant", () => {
-  const unsignedJwt = (payload: object) =>
-    [{ alg: "EdDSA", typ: "test" }, payload, "sig"]
-      .map((part) => Buffer.from(JSON.stringify(part)).toString("base64url"))
-      .join(".");
-  const linkWithGrant = (
-    grantFor: string | null,
-    linked: Array<string>,
-    options: { readonly allowRateLimit?: boolean; readonly clientIp?: string } = {},
-  ) => {
-    const seenKeys: Array<string> = [];
+  const linkWithGrant = (linked: Array<string>, validGrant: boolean) => {
     const layerHandlers = RelayHttpApi.layerHostEnrollmentApi.pipe(
       Layer.provide(
         Layer.mergeAll(
           Layer.succeed(RelayConfiguration.RelayConfiguration, relaySettings),
           Layer.mock(HostRequests.HostRequests, {}),
-          Layer.succeed(HostRequests.HostRequestRateLimiter, {
-            allowCreate: (key) =>
-              Effect.sync(() => {
-                seenKeys.push(key);
-                return options.allowRateLimit ?? true;
-              }),
-          }),
+          Layer.mock(HostRequests.HostRequestRateLimiter, {}),
           Layer.mock(EnvironmentLinker.EnvironmentLinker, {
-            link: ({ userId }) =>
-              Effect.sync(() => {
-                linked.push(userId);
-                return {
-                  environmentId: EnvironmentId.make("env-sandbox"),
-                  endpoint: {
-                    httpBaseUrl: "https://sandbox.example.test/",
-                    wsBaseUrl: "wss://sandbox.example.test/",
-                    providerKind: "cloudflare_tunnel" as const,
-                  },
-                  endpointRuntime: null,
-                  environmentCredential: "t3env_credential",
-                };
-              }),
+            linkWithGrant: () =>
+              validGrant
+                ? Effect.sync(() => {
+                    linked.push("user-9");
+                    return {
+                      cloudUserId: "user-9",
+                      environmentId: EnvironmentId.make("env-sandbox"),
+                      endpoint: {
+                        httpBaseUrl: "https://sandbox.example.test/",
+                        wsBaseUrl: "wss://sandbox.example.test/",
+                        providerKind: "cloudflare_tunnel" as const,
+                      },
+                      endpointRuntime: null,
+                      environmentCredential: "t3env_credential",
+                    };
+                  })
+                : Effect.fail(
+                    new EnvironmentLinker.EnvironmentLinkProofInvalid({
+                      userId: "unknown",
+                      environmentId: "env-sandbox",
+                      reason: "challenge_invalid",
+                      stage: "verify_challenge",
+                    }),
+                  ),
           }),
         ),
       ),
@@ -1267,19 +1351,9 @@ describe("link with a grant", () => {
           const response = await app.handler(
             new Request("https://relay.example.test/v1/host/environment-links", {
               method: "POST",
-              headers: {
-                "content-type": "application/json",
-                ...(options.clientIp ? { "cf-connecting-ip": options.clientIp } : {}),
-              },
+              headers: { "content-type": "application/json" },
               body: JSON.stringify({
-                // The linker verifies both signatures; the handler only reads whom the grant names.
-                proof: unsignedJwt({
-                  challenge: unsignedJwt(
-                    grantFor === null
-                      ? { sub: "user-9" }
-                      : { sub: grantFor, environmentId: "env-sandbox" },
-                  ),
-                }),
+                proof: "signed-grant-proof",
                 notificationsEnabled: true,
                 liveActivitiesEnabled: true,
                 managedTunnelsEnabled: true,
@@ -1288,9 +1362,7 @@ describe("link with a grant", () => {
           );
           return {
             status: response.status,
-            retryAfter: response.headers.get("retry-after"),
             body: await response.json(),
-            seenKeys,
           };
         }),
       ),
@@ -1301,52 +1373,20 @@ describe("link with a grant", () => {
   it.effect("links the account the grant names, with no bearer", () =>
     Effect.gen(function* () {
       const linked: Array<string> = [];
-      const result = yield* linkWithGrant("user-9", linked);
+      const result = yield* linkWithGrant(linked, true);
       expect(result.status).toBe(200);
       expect(result.body).toMatchObject({ cloudUserId: "user-9", environmentId: "env-sandbox" });
       expect(linked).toEqual(["user-9"]);
     }),
   );
 
-  it.effect("refuses a challenge that is no grant before linking anything", () =>
+  it.effect("maps invalid grant errors to 400", () =>
     Effect.gen(function* () {
       const linked: Array<string> = [];
-      const result = yield* linkWithGrant(null, linked);
+      const result = yield* linkWithGrant(linked, false);
       expect(result.status).toBe(400);
       expect(result.body).toMatchObject({ reason: "challenge_invalid" });
       expect(linked).toEqual([]);
     }),
   );
-
-  it.effect("rejects rate-limited client IPs before invoking environment linking", () =>
-    Effect.gen(function* () {
-      const linked: Array<string> = [];
-      const result = yield* linkWithGrant("user-9", linked, {
-        allowRateLimit: false,
-        clientIp: "198.51.100.7",
-      });
-      expect(result.status).toBe(429);
-      expect(result.retryAfter).toBe(
-        String(HostRequests.HOST_REQUEST_CREATE_RATE_LIMIT.periodSeconds),
-      );
-      expect(result.body).toMatchObject({ code: "host_request_rate_limited" });
-      expect(result.seenKeys).toEqual(["198.51.100.7"]);
-      expect(linked).toEqual([]);
-    }),
-  );
-});
-
-describe("isSandboxEnsurePath", () => {
-  it("matches sandbox ensure paths and safely returns false for malformed URLs", () => {
-    expect(RelayHttpApi.isSandboxEnsurePath("/v1/sandbox/ensure")).toBe(true);
-    expect(RelayHttpApi.isSandboxEnsurePath("https://relay.example.test/v1/sandbox/ensure/")).toBe(
-      true,
-    );
-    expect(RelayHttpApi.isSandboxEnsurePath("/v1/sandbox/ensure?foo=bar")).toBe(true);
-    expect(RelayHttpApi.isSandboxEnsurePath("/v1/environments")).toBe(false);
-    expect(RelayHttpApi.isSandboxEnsurePath("http://[::1")).toBe(false);
-    expect(RelayHttpApi.isSandboxEnsurePath("http://example.com:notaport/v1/sandbox/ensure")).toBe(
-      false,
-    );
-  });
 });

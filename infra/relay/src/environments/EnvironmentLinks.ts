@@ -16,6 +16,7 @@ import { relayEnvironmentLinks } from "../persistence/schema.ts";
 
 export interface RelayLinkedEnvironmentRecord extends RelayClientEnvironmentRecord {
   readonly environmentPublicKey: string;
+  readonly selectedOrgId?: string | null;
 }
 
 export interface AgentAwarenessDeliveryUserRecord {
@@ -108,6 +109,7 @@ export class EnvironmentLinks extends Context.Service<
       readonly request: RelayEnvironmentLinkRequest;
       readonly proof: RelayEnvironmentLinkProofPayload;
       readonly endpoint: RelayManagedEndpoint;
+      readonly selectedOrgId?: string | null | undefined;
     }) => Effect.Effect<void, EnvironmentLinkUpsertPersistenceError>;
     readonly listDeliveryUsersForEnvironment: (input: {
       readonly environmentId: string;
@@ -144,6 +146,11 @@ export class EnvironmentLinks extends Context.Service<
       readonly environmentId: string;
       readonly environmentPublicKey: string;
       readonly holdWebhooksWhileOffline: boolean;
+    }) => Effect.Effect<void, EnvironmentLinkEnvironmentLookupPersistenceError>;
+    readonly setSelectedOrgId: (input: {
+      readonly userId: string;
+      readonly environmentId: string;
+      readonly selectedOrgId: string;
     }) => Effect.Effect<void, EnvironmentLinkEnvironmentLookupPersistenceError>;
     readonly updateLiveActivityPreference: (input: {
       readonly userId: string;
@@ -214,6 +221,9 @@ const make = Effect.gen(function* () {
                 notificationsEnabled: request.notificationsEnabled,
                 liveActivitiesEnabled: request.liveActivitiesEnabled,
                 managedTunnelsEnabled: request.managedTunnelsEnabled,
+                ...(input.selectedOrgId !== undefined
+                  ? { selectedOrgId: input.selectedOrgId }
+                  : {}),
                 createdByDeviceId: request.deviceId ?? null,
                 revokedAt: null,
                 createdAt: now,
@@ -230,6 +240,9 @@ const make = Effect.gen(function* () {
                   notificationsEnabled: request.notificationsEnabled,
                   liveActivitiesEnabled: request.liveActivitiesEnabled,
                   managedTunnelsEnabled: request.managedTunnelsEnabled,
+                  ...(input.selectedOrgId !== undefined
+                    ? { selectedOrgId: input.selectedOrgId }
+                    : {}),
                   createdByDeviceId: request.deviceId ?? null,
                   revokedAt: null,
                   updatedAt: now,
@@ -346,6 +359,7 @@ const make = Effect.gen(function* () {
           endpointHttpBaseUrl: relayEnvironmentLinks.endpointHttpBaseUrl,
           endpointWsBaseUrl: relayEnvironmentLinks.endpointWsBaseUrl,
           endpointProviderKind: relayEnvironmentLinks.endpointProviderKind,
+          selectedOrgId: relayEnvironmentLinks.selectedOrgId,
           createdAt: relayEnvironmentLinks.createdAt,
         })
         .from(relayEnvironmentLinks)
@@ -374,6 +388,7 @@ const make = Effect.gen(function* () {
                       row.endpointProviderKind as RelayClientEnvironmentRecord["endpoint"]["providerKind"],
                   },
                   environmentPublicKey: row.environmentPublicKey,
+                  selectedOrgId: row.selectedOrgId,
                   linkedAt: row.createdAt,
                 }
               : null;
@@ -402,6 +417,7 @@ const make = Effect.gen(function* () {
           endpointHttpBaseUrl: relayEnvironmentLinks.endpointHttpBaseUrl,
           endpointWsBaseUrl: relayEnvironmentLinks.endpointWsBaseUrl,
           endpointProviderKind: relayEnvironmentLinks.endpointProviderKind,
+          selectedOrgId: relayEnvironmentLinks.selectedOrgId,
           createdAt: relayEnvironmentLinks.createdAt,
           holdWebhooksWhileOffline: relayEnvironmentLinks.holdWebhooksWhileOffline,
         })
@@ -432,6 +448,7 @@ const make = Effect.gen(function* () {
                   row.endpointProviderKind as RelayClientEnvironmentRecord["endpoint"]["providerKind"],
               },
               environmentPublicKey: row.environmentPublicKey,
+              selectedOrgId: row.selectedOrgId,
               linkedAt: row.createdAt,
               holdWebhooksWhileOffline: row.holdWebhooksWhileOffline,
             })),
@@ -457,6 +474,32 @@ const make = Effect.gen(function* () {
           and(
             eq(relayEnvironmentLinks.environmentId, input.environmentId),
             eq(relayEnvironmentLinks.environmentPublicKey, input.environmentPublicKey),
+            isNull(relayEnvironmentLinks.revokedAt),
+          ),
+        )
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new EnvironmentLinkEnvironmentLookupPersistenceError({
+                environmentId: input.environmentId,
+                cause,
+              }),
+          ),
+        );
+    }),
+
+    setSelectedOrgId: Effect.fn("relay.environment_links.set_selected_org_id")(function* (input) {
+      yield* Effect.annotateCurrentSpan({ "relay.environment_id": input.environmentId });
+      yield* db
+        .update(relayEnvironmentLinks)
+        .set({
+          selectedOrgId: input.selectedOrgId,
+          updatedAt: DateTime.formatIso(yield* DateTime.now),
+        })
+        .where(
+          and(
+            eq(relayEnvironmentLinks.userId, input.userId),
+            eq(relayEnvironmentLinks.environmentId, input.environmentId),
             isNull(relayEnvironmentLinks.revokedAt),
           ),
         )

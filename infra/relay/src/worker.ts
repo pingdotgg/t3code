@@ -245,7 +245,7 @@ export const layer = Api.make(
     );
 
     const alchemyRuntimeContext: Alchemy.BaseRuntimeContext = yield* Cloudflare.Worker;
-    const sandboxes = yield* RelaySandboxes.make(alchemyRuntimeContext);
+    const layerSandboxes = yield* RelaySandboxes.make(alchemyRuntimeContext);
 
     // Every stage sends from the production subdomain; only production owns it.
     const accountEmailSender = AccountEmails.accountEmailSender(relayApiZoneName);
@@ -389,7 +389,7 @@ export const layer = Api.make(
         Layer.mergeAll(
           CloudflareApiPause.layer,
           EnvironmentLinks.layer,
-          sandboxes.layer,
+          layerSandboxes,
           ManagedEndpointAllocations.layer,
           ManagedTunnelLimits.layer,
         ),
@@ -547,8 +547,6 @@ export const layer = Api.make(
           Effect.provide(layerRuntime),
         ),
     );
-
-    yield* sandboxes.consumeEnsureQueue(layerRuntime);
 
     yield* Cloudflare.Workers.cron("*/5 * * * *", () =>
       Effect.all(

@@ -37,6 +37,8 @@ const LinkChallengeClaims = Schema.Struct({
   managedTunnelsEnabled: Schema.Boolean,
   /** Set on a link grant: only this environment may link with it, and without a bearer. */
   environmentId: Schema.optionalKey(EnvironmentId),
+  /** Selected Clerk organization when a sandbox link grant is issued. */
+  orgId: Schema.optionalKey(Schema.String),
 });
 export type LinkChallengeClaims = typeof LinkChallengeClaims.Type;
 
@@ -88,6 +90,7 @@ export class RelayTokens extends Context.Service<
       readonly issuedAtEpochSeconds: number;
       readonly expiresAtEpochSeconds: number;
       readonly environmentId?: EnvironmentId;
+      readonly orgId?: string;
     }) => Effect.Effect<string, RelayJwtError>;
     readonly verifyLinkChallenge: (input: {
       readonly token: string;
@@ -129,6 +132,7 @@ const make = Effect.gen(function* () {
         exp: input.expiresAtEpochSeconds,
         ...input.request,
         ...(input.environmentId === undefined ? {} : { environmentId: input.environmentId }),
+        ...(input.orgId === undefined ? {} : { orgId: input.orgId }),
       },
     });
   });

@@ -213,6 +213,7 @@ function makeHarness() {
               environmentCredential: "t3env_secret",
             };
           }),
+        linkWithGrant: () => Effect.die("unused"),
       });
     }),
   );
