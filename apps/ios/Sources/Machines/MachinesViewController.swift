@@ -622,19 +622,16 @@ final class MachinesViewController: ThreadListViewController {
         }
 
         // Anchor a quiet row when a reply moves another machine's conversation to the top.
-        let top = -tableView.adjustedContentInset.top
-        let offset = tableView.contentOffset.y
-        let viewport = tableView.bounds.inset(by: tableView.adjustedContentInset)
-        let selected = revealedRow
-        let anchors = tableView.indexPathsForVisibleRows?.compactMap { path -> (row: Row, delta: CGFloat, stable: Bool, current: Bool)? in
-            guard let row = source.itemIdentifier(for: path), case .thread(let id) = row,
-                  let entry = fresh.entries[id] else { return nil }
-            let old = display.entries[id]
-            let frame = tableView.rectForRow(at: path)
-            let current = path == selected && id.machine == active?.environment.id && id.thread == active?.chat?.threadID &&
-                frame.minY >= viewport.minY && frame.maxY <= viewport.maxY
-            return (row, frame.minY - offset, entry.section == old?.section && entry.updated == old?.updated, current)
-        } ?? []
+        let thread = positionForUpdate(reset: restoreTop, selected: revealedRow, offline: fresh.offlineMachines.contains) { path in
+            guard case .thread(let id) = source.itemIdentifier(for: path), let old = display.entries[id] else { return nil }
+            return (id, old.updated)
+        } placement: { row in
+            guard let entry = fresh.entries[row.id] else { return .removed }
+            if let old = display.entries[row.id], old.section != entry.section { return .moved }
+            return entry.updated == row.updated ? .unchanged : .moved
+        }
+        let anchor = thread.map { (row: Row.thread($0.id), delta: $0.delta) }
+            ?? (restoreTop ? nil : firstSurvivingRow(in: source, next: next))
         let selection = selecting ? selectedRows(in: source) : []
         notices = status
         loadingOlder = loading
@@ -643,7 +640,7 @@ final class MachinesViewController: ThreadListViewController {
         resetLayoutAnchor()
         if restoreTop {
             // A diff can re-anchor an old result after the offset was reset.
-            tableView.contentOffset.y = top
+            tableView.contentOffset.y = -tableView.adjustedContentInset.top
             source.applySnapshotUsingReloadData(next)
         } else {
             next.reconfigureItems(updates.filter { next.indexOfItem($0) != nil && source.indexPath(for: $0) != nil })
@@ -666,15 +663,8 @@ final class MachinesViewController: ThreadListViewController {
             label.numberOfLines = 0
             tableView.backgroundView = label
         } else { tableView.backgroundView = nil }
-        // Keep the visible conversation at the same height when a neighboring machine fills in.
-        let selectedAnchor = anchors.first { $0.current && $0.stable }
-        if !restoreTop, offset > top + 1 || selectedAnchor != nil,
-           let anchor = selectedAnchor ?? anchors.first(where: \.stable) ?? anchors.first,
-           let path = source.indexPath(for: anchor.row) {
-            tableView.layoutIfNeeded()
-            let bottom = tableView.contentSize.height + tableView.adjustedContentInset.bottom - tableView.bounds.height
-            let target = max(top, min(bottom, tableView.rectForRow(at: path).minY - anchor.delta))
-            if abs(target - tableView.contentOffset.y) > 0.5 { tableView.contentOffset.y = target }
+        if let anchor, let path = source.indexPath(for: anchor.row) {
+            restorePosition(path, delta: anchor.delta)
         }
         restoreTop = false
     }

@@ -49,7 +49,12 @@ class ThreadListViewController: UITableViewController {
     private var swipingRow = false
     var deferredRefresh = false
     // A drag, search or new selection also cancels the old row's anchor.
-    var pendingReveal: RecentChatID? { didSet { revealedSelection = nil } }
+    var pendingReveal: RecentChatID? {
+        didSet {
+            revealedSelection = nil
+            beforeDisconnect = nil
+        }
+    }
     private(set) var revealedSelection: RecentChatID?
     private(set) var selecting = false
     private var selectionCount: Int?
@@ -202,13 +207,88 @@ class ThreadListViewController: UITableViewController {
 
     fileprivate var canAnchorRows: Bool {
         guard !tableView.isTracking, !interactingWithRows, !selecting, allowsSelectionReveal,
-              let workspace = splitViewController as? WorkspaceController, !workspace.isCollapsed else { return false }
+              let workspace = splitViewController as? WorkspaceController else { return false }
+        if workspace.isCollapsed { return navigationController?.topViewController === self && transitionCoordinator == nil }
         return workspace.displayMode == .oneBesideSecondary || workspace.displayMode == .oneOverSecondary
     }
 
     // A snapshot owns its own position restoration. Its rows can reuse old index paths.
     func resetLayoutAnchor() {
         (tableView as? ThreadTableView)?.anchor = nil
+    }
+
+    enum ThreadPlacement { case unchanged, moved, removed }
+    typealias ReadingPosition = (id: MachineInbox.ID, updated: Date?, delta: CGFloat)
+    private var beforeDisconnect: ReadingPosition?
+
+    // A short outage can hide every visible thread. Keep one position until the
+    // live list returns, unless the user has already moved on.
+    func positionForUpdate(
+        reset: Bool, selected: IndexPath? = nil, offline: (String) -> Bool,
+        threadAt: (IndexPath) -> (MachineInbox.ID, Date?)?,
+        placement: (ReadingPosition) -> ThreadPlacement
+    ) -> ReadingPosition? {
+        guard !reset else { beforeDisconnect = nil; return nil }
+        if let saved = beforeDisconnect, !offline(saved.id.machine) {
+            beforeDisconnect = nil
+            if placement(saved) == .unchanged { return saved }
+        }
+        let offset = tableView.contentOffset.y
+        let atTop = offset <= 1 - tableView.adjustedContentInset.top
+        guard !atTop || selected != nil else { return nil }
+        let viewport = tableView.bounds.inset(by: tableView.adjustedContentInset)
+        var quiet, moved: ReadingPosition?
+        for path in tableView.indexPathsForVisibleRows ?? [] {
+            let frame = tableView.rectForRow(at: path)
+            guard frame.minY >= viewport.minY, frame.minY < viewport.maxY,
+                  let (id, updated) = threadAt(path) else { continue }
+            let row: ReadingPosition = (id, updated, frame.minY - offset)
+            if beforeDisconnect == nil, !atTop, !selecting, pendingReveal == nil, offline(id.machine) {
+                beforeDisconnect = row
+            }
+            switch placement(row) {
+            case .unchanged:
+                if path == selected, frame.maxY <= viewport.maxY { return row }
+                if quiet == nil { quiet = row }
+            case .moved:
+                if moved == nil { moved = row }
+            case .removed: break
+            }
+        }
+        guard !atTop else { return nil }
+        return quiet ?? moved
+    }
+
+    // Offline lists can contain only project headings and local drafts.
+    func firstSurvivingRow<Section, Row>(
+        in source: UITableViewDiffableDataSource<Section, Row>, next: NSDiffableDataSourceSnapshot<Section, Row>
+    ) -> (row: Row, delta: CGFloat)? {
+        let area = tableView.bounds.inset(by: tableView.adjustedContentInset)
+        guard area.minY > 1 else { return nil }
+        for path in tableView.indexPathsForVisibleRows ?? [] {
+            let frame = tableView.rectForRow(at: path)
+            guard frame.minY >= area.minY, frame.minY < area.maxY,
+                  let row = source.itemIdentifier(for: path), next.indexOfItem(row) != nil else { continue }
+            return (row, frame.minY - tableView.contentOffset.y)
+        }
+        return nil
+    }
+
+    func restorePosition(_ path: IndexPath, delta: CGFloat) {
+        tableView.layoutIfNeeded()
+        let bottom = tableView.contentSize.height + tableView.adjustedContentInset.bottom - tableView.bounds.height
+        let y = tableView.rectForRow(at: path).minY
+        let target = max(-tableView.adjustedContentInset.top, min(bottom, y - delta))
+        if abs(target - tableView.contentOffset.y) > 0.5 {
+            // layoutIfNeeded measured UIKit's provisional offset. Follow the
+            // restored row if sizing the newly visible cells changes it again.
+            resetLayoutAnchor()
+            if canAnchorRows, let list = tableView as? ThreadTableView {
+                let viewport = list.bounds.inset(by: list.adjustedContentInset)
+                list.anchor = (path, y - target, list.contentSize.height, viewport.size, abs(target - bottom) < 0.5)
+            }
+            tableView.contentOffset.y = target
+        }
     }
 
     var revealedRow: IndexPath? {

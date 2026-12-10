@@ -72,6 +72,7 @@ struct MachineInbox: Sendable {
     var projects: [(Section, Heading)] = []
     var drafts: [Draft] = []
     var entries: [Entry] = []
+    var offlineMachine: String?
     var olderMachine: String?
     var nextWake: Date?
 
@@ -106,7 +107,7 @@ struct MachineInbox: Sendable {
                                            now: now, tags: tags, drafts: writable ? drafts : [], scratchRoot: scratchRoot,
                                            environmentLabel: name)
         let projects = Dictionary(shell.projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var result = Self(nextWake: list.nextWake)
+        var result = Self(offlineMachine: shell.isCached ? machine.id : nil, nextWake: list.nextWake)
         let source = shell.isCached ? name + " · " + String(localized: "Offline") : name
         func scoped(_ label: SidebarList.Label, in section: Section) -> SidebarList.Label {
             if case .project = section { return label }
@@ -180,6 +181,7 @@ struct MachineInbox: Sendable {
         var projects: [Section: Heading] = [:]
         var drafts: [String: Draft] = [:]
         var draftIDs: [Section: [String]] = [:]
+        var offlineMachines: Set<String> = []
         var olderMachines: [String] = []
 
         @concurrent func replacing(with inboxes: [MachineInbox]) async -> (next: Self, moved: Bool, changed: [ID]) {
@@ -195,6 +197,7 @@ struct MachineInbox: Sendable {
             }
             var pinned: [Section] = [], projects: [Section] = []
             for inbox in inboxes {
+                if let id = inbox.offlineMachine { next.offlineMachines.insert(id) }
                 if let id = inbox.olderMachine { next.olderMachines.append(id) }
                 for (section, heading) in inbox.projects {
                     next.projects[section] = heading
@@ -211,7 +214,8 @@ struct MachineInbox: Sendable {
             if !next.olderMachines.isEmpty, next.sections[.settled] == nil { next.sections[.settled] = [] }
             next.order = [.drafts, .attention, .pinned, .working] + pinned + projects + [.recent, .snoozed, .settled]
             let moved = next.sections != sections || next.order != order || next.projects != self.projects ||
-                next.drafts != drafts || next.draftIDs != draftIDs || next.olderMachines != olderMachines
+                next.drafts != drafts || next.draftIDs != draftIDs || next.olderMachines != olderMachines ||
+                next.offlineMachines != offlineMachines
             return (next, moved, changed)
         }
     }

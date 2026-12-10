@@ -661,13 +661,13 @@ final class SidebarViewController: ThreadListViewController {
             if interactingWithRows {
                 deferredRefresh = true
             } else {
-                apply(result, changed: changed)
+                apply(result, changed: changed, offline: snapshot.isCached)
                 if newerShell { refresh() }
             }
         }
     }
 
-    private func apply(_ result: SidebarList, changed: [SidebarList.Row]) {
+    private func apply(_ result: SidebarList, changed: [SidebarList.Row], offline: Bool) {
         defer { revealSelectionIfReady() }
         if list.nextWake != result.nextWake {
             wake?.invalidate()
@@ -693,19 +693,21 @@ final class SidebarViewController: ThreadListViewController {
         guard old.rows != next.rows || !changed.isEmpty || restoreTop else { return }
 
         // Anchor a quiet row. Following a row that just received a message can jump back to the top.
-        let offset = tableView.contentOffset.y
-        let candidates = tableView.indexPathsForVisibleRows?.compactMap { path -> (row: SidebarList.Row, delta: CGFloat, stable: Bool)? in
-            guard let row = source.itemIdentifier(for: path), case .thread(let id) = row,
-                  next.threads[id] != nil else { return nil }
-            return (row, tableView.rectForRow(at: path).minY - offset,
-                    old.threads[id]?.updatedAt == next.threads[id]?.updatedAt)
-        } ?? []
-        let anchor = candidates.first(where: \.stable) ?? candidates.first
+        let thread = positionForUpdate(reset: restoreTop, offline: { _ in offline }) { path in
+            guard case .thread(let id) = source.itemIdentifier(for: path), let thread = old.threads[id] else { return nil }
+            return (.init(machine: environmentID, thread: id), thread.updatedAt)
+        } placement: { row in
+            guard row.id.machine == environmentID else { return .removed }
+            guard let thread = next.threads[row.id.thread] else { return .removed }
+            return thread.updatedAt == row.updated ? .unchanged : .moved
+        }
 
         let selection = selecting ? selectedRows(in: source) : []
         var snapshot = NSDiffableDataSourceSnapshot<Int, SidebarList.Row>()
         snapshot.appendSections([0])
         snapshot.appendItems(next.rows)
+        let anchor = thread.map { (row: SidebarList.Row.thread($0.id.thread), delta: $0.delta) }
+            ?? (restoreTop ? nil : firstSurvivingRow(in: source, next: snapshot))
         let top = -tableView.adjustedContentInset.top
         resetLayoutAnchor()
         if restoreTop {
@@ -716,10 +718,8 @@ final class SidebarViewController: ThreadListViewController {
             source.apply(snapshot, animatingDifferences: false)
         }
         restoreSelection(selection, in: source)
-        if !restoreTop, offset > top + 1, let anchor, let path = source.indexPath(for: anchor.row) {
-            tableView.layoutIfNeeded()
-            let bottom = tableView.contentSize.height + tableView.adjustedContentInset.bottom - tableView.bounds.height
-            tableView.contentOffset.y = max(top, min(bottom, tableView.rectForRow(at: path).minY - anchor.delta))
+        if let anchor, let path = source.indexPath(for: anchor.row) {
+            restorePosition(path, delta: anchor.delta)
         }
         restoreTop = false
     }
