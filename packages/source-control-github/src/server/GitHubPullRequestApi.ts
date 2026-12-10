@@ -1080,6 +1080,7 @@ const PullRequestGraphQLGroup = GraphQLGroup.merge(
 ).middleware(GitHubGraphQlClient.GitHubGraphQlAuth);
 
 interface RestReadInput<A> {
+  readonly allowReserve?: boolean | undefined;
   readonly cwd: string;
   readonly host: string;
   readonly operation: string;
@@ -1386,7 +1387,12 @@ export const make = Effect.gen(function* () {
   /** A REST read whose JSON answer is decoded the same way. */
   const restRead = <A>(input: RestReadInput<A>): Effect.Effect<A, GitHubPullRequestApiError> =>
     api
-      .rest({ host: input.host, operation: input.operation, path: input.path })
+      .rest({
+        host: input.host,
+        operation: input.operation,
+        path: input.path,
+        allowReserve: input.allowReserve,
+      })
       .pipe(
         Effect.flatMap((response) =>
           decodeWith(input.cwd, input.operation, input.decode, response.body),
@@ -2011,6 +2017,7 @@ export const make = Effect.gen(function* () {
     readonly host: string;
     readonly number: number;
     readonly operation: string;
+    readonly allowReserve?: boolean | undefined;
   }) => {
     const { owner, name } = parseRepositorySelector(input.repository);
     return restRead({
@@ -2024,6 +2031,7 @@ export const make = Effect.gen(function* () {
     readonly repository: string;
     readonly host: string;
     readonly number: number;
+    readonly allowReserve?: boolean | undefined;
   }) =>
     Effect.all([
       readRestPullRequest({ ...input, operation: "getViewerAccess" }),

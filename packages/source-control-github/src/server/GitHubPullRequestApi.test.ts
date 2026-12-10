@@ -3080,7 +3080,28 @@ layer("GitHubPullRequestApi.layer", (it) => {
                 ),
         ),
       );
-      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const rest = yield* GitHubRest.make.pipe(
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            mockedExecute({
+              kind: "rest",
+              host: "github.com",
+              operation: "getViewerAccess",
+              path: new URL(request.url).pathname.slice(1),
+            }).pipe(
+              Effect.orDie,
+              Effect.map((answer) =>
+                HttpClientResponse.fromWeb(request, new Response(answer.body)),
+              ),
+            ),
+          ),
+        ),
+      );
+      const cli = yield* GitHubPullRequestApi.make.pipe(
+        Effect.provideService(GitHubRest.GitHubRest, rest),
+        Effect.provide(Layer.mergeAll(TestSourceControlHost.layer(), NodeServices.layer)),
+      );
       const input = {
         cwd: "/w",
         repository: "acme/web",
@@ -3093,6 +3114,16 @@ layer("GitHubPullRequestApi.layer", (it) => {
 
       expect(fromRest).toMatchObject({ canWrite: false, didAuthor: true, canUpdate: true });
       expect(mockedExecute.mock.calls.filter(([call]) => call.kind === "graphql")).toHaveLength(1);
+      const quota = yield* GitHubQuota.GitHubQuota;
+      yield* Effect.all([
+        quota.observe(input.host, graphqlQuota(0)),
+        quota.observe(input.host, { ...graphqlQuota(499), "x-ratelimit-resource": "core" }),
+      ]).pipe(Effect.provideService(SourceControlRateLimit.CredentialScope, "github.com:token"));
+      expect(yield* Effect.flip(cli.getViewerAccess(input))).toMatchObject({
+        _tag: "SourceControlRateLimitPausedError",
+        resource: "core",
+      });
+      expect(yield* cli.getViewerAccess({ ...input, allowReserve: true })).toEqual(fromRest);
       yield* TestClock.setTime(Date.parse("2100-01-01T00:00:00Z"));
     }),
   );
