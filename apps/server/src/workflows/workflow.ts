@@ -371,6 +371,11 @@ export const sleep = Effect.fn("workflow.sleep")(function* (
   duration: Duration.Input,
 ): Effect.fn.Return<void, never, InRun> {
   const length = durationOf(`sleep("${name}")`, duration);
+  if (!Duration.isFinite(length)) {
+    throw new Error(
+      `sleep("${name}") needs a finite duration. Use wait(...) to wait without a timeout.`,
+    );
+  }
   const run = yield* claim(name);
   // Listed like any step, with when it wakes, so a run that sleeps for days says so.
   yield* Activity.make({
@@ -1028,6 +1033,15 @@ export const workflow = <P, PI, A = void, AI = void, EndError = never>(
     "concurrency",
     "onEnd",
   ]);
+  // Checked here, as a codec that is missing fails the whole engine, not just this file.
+  if (!Schema.isSchema(options.payload)) {
+    throw new Error(
+      `workflow("${name}") needs a \`payload\` schema, as in { payload: Schema.Struct({}) }.`,
+    );
+  }
+  if (options.returns !== undefined && !Schema.isSchema(options.returns)) {
+    throw new Error(`workflow("${name}")'s \`returns\` must be a schema.`);
+  }
   if (options.concurrency !== undefined) {
     checkLimit(`workflow("${name}")'s concurrency`, options.concurrency);
   }

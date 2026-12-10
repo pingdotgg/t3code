@@ -1,5 +1,8 @@
+import { idleCompactionModeLabel } from "@t3tools/client-runtime/contract-labels";
 import {
   DEFAULT_SERVER_SETTINGS,
+  globalIdleCompaction,
+  IdleCompactionMode,
   PROJECT_FILE_BACKED_SETTINGS,
   type ProjectFileBackedSettingKey,
   resolveEnvironmentMachineKind,
@@ -37,6 +40,13 @@ const WRITING_STYLE_LABELS: Record<string, string> = {
   repo_conventions: msg("Repository conventions"),
   conventional_commits: msg("Conventional Commits"),
   custom: msg("Custom instructions"),
+};
+
+// Matches the agent feedback picker in LabsSettingsPanel.
+const AGENT_FEEDBACK_MODE_LABELS: Record<string, string> = {
+  off: msg("Off"),
+  "on-request": msg("When I ask"),
+  auto: msg("Automatic"),
 };
 
 const BACKGROUND_ACTIVITY_PROFILE_LABELS: Record<string, string | Msg> = {
@@ -96,6 +106,10 @@ function formatValue(
         PULL_REQUEST_MERGE_METHOD_LABELS[value as keyof typeof PULL_REQUEST_MERGE_METHOD_LABELS],
       );
     }
+    if (key === "idleCompaction" || key === "compactIdleThreads") {
+      const mode = IdleCompactionMode.literals.find((candidate) => candidate === value);
+      if (mode) return idleCompactionModeLabel(mode, resolve);
+    }
     return value === "" ? resolve(msg("Empty")) : value;
   }
   if (Array.isArray(value)) {
@@ -121,6 +135,10 @@ function formatValue(
           ? resolve(msg({ context: "setting value" })`Off`)
           : resolve(msg({ context: "setting value" })`Custom`);
       }
+      if (key === "agentFeedback") {
+        const label = AGENT_FEEDBACK_MODE_LABELS[value.mode];
+        return label ? resolve(label) : value.mode;
+      }
       return key === "sourceControlWritingStyle"
         ? (() => {
             const label = WRITING_STYLE_LABELS[value.mode];
@@ -132,16 +150,43 @@ function formatValue(
   return resolve(msg({ context: "setting value" })`Custom`);
 }
 
+function settingValueForLayer(settings: ServerSettings, key: keyof ServerSettings): unknown {
+  return key === "idleCompaction" || key === "compactIdleThreads"
+    ? globalIdleCompaction(settings)
+    : settings[key];
+}
+
+/** A row that edits one field of an object setting shows that field, not the whole object. */
+function pickSettingField(value: unknown, field: string | undefined): unknown {
+  return field !== undefined && typeof value === "object" && value !== null
+    ? (value as Record<string, unknown>)[field]
+    : value;
+}
+
+export function isEnvironmentSettingCustomized(
+  settings: ServerSettings,
+  key: keyof ServerSettings,
+  field?: string,
+): boolean {
+  return !Equal.equals(
+    pickSettingField(settingValueForLayer(settings, key), field),
+    pickSettingField(settingValueForLayer(DEFAULT_SERVER_SETTINGS, key), field),
+  );
+}
+
 /** Matches resolveProjectSettings order. */
 export function settingInheritanceLayers(
   target: ScopedSettingsTarget,
   environmentSettings: ServerSettings,
   key: keyof ServerSettings,
   resolve: MessageResolver = m,
+  field?: string,
 ): readonly InheritanceLayer[] {
-  const environmentValue = environmentSettings[key];
+  const pick = (value: unknown): unknown => pickSettingField(value, field);
+  const environmentValue = pick(settingValueForLayer(environmentSettings, key));
+  const defaultValue = pick(settingValueForLayer(DEFAULT_SERVER_SETTINGS, key));
   const source = isProjectScopedSettingKey(key) ? target.sources[key] : "environment";
-  const environmentSet = !Equal.equals(environmentValue, DEFAULT_SERVER_SETTINGS[key]);
+  const environmentSet = !Equal.equals(environmentValue, defaultValue);
   const fileBacked = isProjectFileBackedSettingKey(key);
   const layers: InheritanceLayer[] = [];
   if (target.projectId !== null && isProjectScopedSettingKey(key)) {
@@ -150,7 +195,7 @@ export function settingInheritanceLayers(
       label: resolve(msg("Project")),
       value:
         source === "project"
-          ? formatValue(key, target.settings[key], resolve)
+          ? formatValue(key, pick(target.settings[key]), resolve)
           : resolve(msg("Inherits")),
       effective: source === "project",
       set: source === "project",
@@ -169,16 +214,14 @@ export function settingInheritanceLayers(
       label: "t3.json",
       value:
         source === "t3.json"
-          ? formatValue(key, target.settings[key], resolve)
+          ? formatValue(key, pick(target.settings[key]), resolve)
           : resolve(msg("Inherits")),
       effective: source === "t3.json",
       set: source === "t3.json",
     });
   }
   // File-backed defaults come from the resolver, not the schema's decoded null.
-  const builtIn = fileBacked
-    ? PROJECT_FILE_BACKED_SETTINGS[key].builtIn
-    : DEFAULT_SERVER_SETTINGS[key];
+  const builtIn = fileBacked ? pick(PROJECT_FILE_BACKED_SETTINGS[key].builtIn) : defaultValue;
   layers.push({
     key: "built-in",
     label: resolve(msg({ context: "built-in default value" })`Default`),
@@ -213,6 +256,7 @@ export function SettingInheritance({
   targets,
   environments,
   keys,
+  field,
   overridingProjects = [],
   onClearOverrides,
 }: {
@@ -224,6 +268,7 @@ export function SettingInheritance({
     "environmentId" | "label" | "displayUrl" | "serverConfig"
   >[];
   keys: readonly (keyof ServerSettings)[];
+  field?: string | undefined;
   overridingProjects?: readonly SettingOverridingProject[];
   onClearOverrides?: (entries: readonly ProjectOverrideEntry[]) => void;
 }) {
@@ -260,6 +305,7 @@ export function SettingInheritance({
       environment.serverConfig.settings,
       key,
       messages,
+      field,
     );
     const winningLayer = layers.find((layer) => layer.effective);
     return [
@@ -275,7 +321,7 @@ export function SettingInheritance({
         resolution: {
           winner: winningLayer?.key,
           layers: layers.map(({ key, value }) => [key, value]),
-          settings: keys.map((settingKey) => target.settings[settingKey]),
+          settings: keys.map((settingKey) => settingValueForLayer(target.settings, settingKey)),
         },
       },
     ];
@@ -491,10 +537,13 @@ export function SettingInheritance({
                             {isProjectScopedSettingKey(key)
                               ? formatValue(
                                   key,
-                                  members.find(
-                                    (member) =>
-                                      member.target.environmentId === project.environmentId,
-                                  )?.overrides[project.projectId]?.[key],
+                                  pickSettingField(
+                                    members.find(
+                                      (member) =>
+                                        member.target.environmentId === project.environmentId,
+                                    )?.overrides[project.projectId]?.[key],
+                                    field,
+                                  ),
                                   messages,
                                 )
                               : null}

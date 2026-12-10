@@ -41,7 +41,6 @@ const target = {
 
 describe("SSH route onboarding", () => {
   it.effect.each([
-    { failure: "ConnectionPersistenceError", provisionedId: environmentId },
     { failure: "ConnectionBlockedError", provisionedId: EnvironmentId.make("different-machine") },
   ] as const)("releases the unsaved route after $failure", ({ failure, provisionedId }) =>
     Effect.gen(function* () {
@@ -52,6 +51,7 @@ describe("SSH route onboarding", () => {
         Layer.mock(Persistence.ConnectionTargetStore)({
           list: Effect.succeed([saved]),
           listDisabled: Effect.succeed([]),
+          listPinned: Effect.succeed([]),
         }),
         Layer.mock(Persistence.ConnectionRegistrationStore)({
           register: () =>

@@ -1,0 +1,704 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 110;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		B8A55E013070000000000002 /* NitroUIFramework.c in Sources */ = {isa = PBXBuildFile; fileRef = B8A55E023070000000000002 /* NitroUIFramework.c */; settings = {COMPILER_FLAGS = "-w -fno-modules -DSTATIC_HERMES -DNDEBUG -fno-strict-aliasing -fno-strict-overflow -I\"$(NITRO_PROJECT_ROOT)/.nitro/native/nitro-hermes/Generated/include\" -I\"$(NITRO_PROJECT_ROOT)/.nitro/native/nitro-hermes/hermes/include\" -I\"$(NITRO_PROJECT_ROOT)/.nitro/native/nitro-ui-runtime/Sources/NitroUIRuntimeCxx/include\""; }; };
+		B8A55E013070000000000001 /* NitroUIImages.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B8A55E023070000000000001 /* NitroUIImages.xcassets */; };
+		B85AAA02305B23CA002C8DF6 /* NitroUIApp in Frameworks */ = {isa = PBXBuildFile; productRef = B85AAA01305B23CA002C8DF6 /* NitroUIApp */; };
+		D10000013080000000000001 /* ReactNitroWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = D10000023080000000000001 /* ReactNitroWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		D20000013080000000000001 /* ReactNitroShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = D20000023080000000000001 /* ReactNitroShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		D10000033080000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = B85AA9E0305B1D50002C8DF6 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = D10000103080000000000001;
+			remoteInfo = ReactNitroWidgets;
+		};
+		D20000033080000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = B85AA9E0305B1D50002C8DF6 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = D20000103080000000000001;
+			remoteInfo = ReactNitroShare;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		D00000013080000000000001 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				D10000013080000000000001 /* ReactNitroWidgets.appex in Embed Foundation Extensions */,
+				D20000013080000000000001 /* ReactNitroShare.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		B8A55E023070000000000002 /* NitroUIFramework.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = NitroUIFramework.c; sourceTree = DERIVED_FILE_DIR; };
+		B8A55E023070000000000001 /* NitroUIImages.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = NitroUIImages.xcassets; sourceTree = DERIVED_FILE_DIR; };
+		AABBCCDD0000000000000001 = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "../.nitro/NitroUI.xcconfig"; sourceTree = "<group>"; };
+		B85AA9E8305B1D50002C8DF6 /* ReactNitro.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "ReactNitro.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		D10000023080000000000001 /* ReactNitroWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = "ReactNitroWidgets.appex"; sourceTree = BUILT_PRODUCTS_DIR; };
+		D20000023080000000000001 /* ReactNitroShare.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = "ReactNitroShare.appex"; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		B85AA9FA305B1D52002C8DF6 /* Exceptions for "ReactNitro" folder in "ReactNitro" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = B85AA9E7305B1D50002C8DF6 /* ReactNitro */;
+		};
+		D10000053080000000000001 /* Exceptions for "ReactNitroWidgets" folder in "ReactNitroWidgets" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+				ReactNitroWidgets.entitlements,
+			);
+			target = D10000103080000000000001 /* ReactNitroWidgets */;
+		};
+		D20000053080000000000001 /* Exceptions for "ReactNitroShare" folder in "ReactNitroShare" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+				ReactNitroShare.entitlements,
+			);
+			target = D20000103080000000000001 /* ReactNitroShare */;
+		};
+/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		B85AA9EA305B1D50002C8DF6 /* ReactNitro */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				B85AA9FA305B1D52002C8DF6 /* Exceptions for "ReactNitro" folder in "ReactNitro" target */,
+			);
+			path = "ReactNitro";
+			sourceTree = "<group>";
+		};
+		D10000063080000000000001 /* ReactNitroWidgets */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				D10000053080000000000001 /* Exceptions for "ReactNitroWidgets" folder in "ReactNitroWidgets" target */,
+			);
+			path = "ReactNitroWidgets";
+			sourceTree = "<group>";
+		};
+		D20000063080000000000001 /* ReactNitroShare */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				D20000053080000000000001 /* Exceptions for "ReactNitroShare" folder in "ReactNitroShare" target */,
+			);
+			path = "ReactNitroShare";
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		B85AA9E5305B1D50002C8DF6 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			files = (
+				B85AAA02305B23CA002C8DF6 /* NitroUIApp in Frameworks */,
+			);
+		};
+		D10000123080000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			files = (
+			);
+		};
+		D20000123080000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			files = (
+			);
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		B85AA9DF305B1D50002C8DF6 = {
+			isa = PBXGroup;
+			children = (
+				B8A55E023070000000000002 /* NitroUIFramework.c */,
+				B8A55E023070000000000001 /* NitroUIImages.xcassets */,
+				B85AA9EA305B1D50002C8DF6 /* ReactNitro */,
+				D10000063080000000000001 /* ReactNitroWidgets */,
+				D20000063080000000000001 /* ReactNitroShare */,
+				B85AA9E9305B1D50002C8DF6 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		B85AA9E9305B1D50002C8DF6 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				B85AA9E8305B1D50002C8DF6 /* ReactNitro.app */,
+				D10000023080000000000001 /* ReactNitroWidgets.appex */,
+				D20000023080000000000001 /* ReactNitroShare.appex */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		B85AA9E7305B1D50002C8DF6 /* ReactNitro */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B85AA9FB305B1D52002C8DF6 /* Build configuration list for PBXNativeTarget "ReactNitro" */;
+			buildPhases = (
+				B8F1E2D3307A1B2C00C4D5E6 /* Bundle JavaScript */,
+				B85AA9E4305B1D50002C8DF6 /* Sources */,
+				B85AA9E5305B1D50002C8DF6 /* Frameworks */,
+				B85AA9E6305B1D50002C8DF6 /* Resources */,
+				D00000013080000000000001 /* Embed Foundation Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				D10000043080000000000001 /* PBXTargetDependency */,
+				D20000043080000000000001 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				B85AA9EA305B1D50002C8DF6 /* ReactNitro */,
+			);
+			name = "ReactNitro";
+			packageProductDependencies = (
+				B85AAA01305B23CA002C8DF6 /* NitroUIApp */,
+			);
+			productName = "ReactNitro";
+			productReference = B85AA9E8305B1D50002C8DF6 /* ReactNitro.app */;
+			productType = "com.apple.product-type.application";
+		};
+		D10000103080000000000001 /* ReactNitroWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D10000203080000000000001 /* Build configuration list for PBXNativeTarget "ReactNitroWidgets" */;
+			buildPhases = (
+				D10000113080000000000001 /* Sources */,
+				D10000123080000000000001 /* Frameworks */,
+				D10000133080000000000001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				D10000063080000000000001 /* ReactNitroWidgets */,
+			);
+			name = "ReactNitroWidgets";
+			productName = "ReactNitroWidgets";
+			productReference = D10000023080000000000001 /* ReactNitroWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		D20000103080000000000001 /* ReactNitroShare */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D20000203080000000000001 /* Build configuration list for PBXNativeTarget "ReactNitroShare" */;
+			buildPhases = (
+				D20000113080000000000001 /* Sources */,
+				D20000123080000000000001 /* Frameworks */,
+				D20000133080000000000001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				D20000063080000000000001 /* ReactNitroShare */,
+			);
+			name = "ReactNitroShare";
+			productName = "ReactNitroShare";
+			productReference = D20000023080000000000001 /* ReactNitroShare.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		B85AA9E0305B1D50002C8DF6 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2700;
+				LastUpgradeCheck = 2700;
+				TargetAttributes = {
+					B85AA9E7305B1D50002C8DF6 = {
+						CreatedOnToolsVersion = 27.0;
+					};
+					D10000103080000000000001 = {
+						CreatedOnToolsVersion = 27.0;
+					};
+					D20000103080000000000001 = {
+						CreatedOnToolsVersion = 27.0;
+					};
+				};
+			};
+			buildConfigurationList = B85AA9E3305B1D50002C8DF6 /* Build configuration list for PBXProject "ReactNitro" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = B85AA9DF305B1D50002C8DF6;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				B85AAA00305B23CA002C8DF6 /* XCLocalSwiftPackageReference "../.nitro/app" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = B85AA9E9305B1D50002C8DF6 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				B85AA9E7305B1D50002C8DF6 /* ReactNitro */,
+				D10000103080000000000001 /* ReactNitroWidgets */,
+				D20000103080000000000001 /* ReactNitroShare */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		B85AA9E6305B1D50002C8DF6 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			files = (
+				B8A55E013070000000000001 /* NitroUIImages.xcassets in Resources */,
+			);
+		};
+		D10000133080000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			files = (
+			);
+		};
+		D20000133080000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			files = (
+			);
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		B8F1E2D3307A1B2C00C4D5E6 /* Bundle JavaScript */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Bundle JavaScript";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(DERIVED_FILE_DIR)/NitroUIFramework.c",
+				"$(DERIVED_FILE_DIR)/NitroUIImages.xcassets",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"$NITRO_BUN_BINARY\" \"$NITRO_CLI_PATH\" bundle --root \"$NITRO_PROJECT_ROOT\" --xcode\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		B85AA9E4305B1D50002C8DF6 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			files = (
+				B8A55E013070000000000002 /* NitroUIFramework.c in Sources */,
+			);
+		};
+		D10000113080000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			files = (
+			);
+		};
+		D20000113080000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			files = (
+			);
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		D10000043080000000000001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = D10000103080000000000001 /* ReactNitroWidgets */;
+			targetProxy = D10000033080000000000001 /* PBXContainerItemProxy */;
+		};
+		D20000043080000000000001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = D20000103080000000000001 /* ReactNitroShare */;
+			targetProxy = D20000033080000000000001 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		B85AA9FC305B1D52002C8DF6 /* Debug configuration for PBXNativeTarget "ReactNitro" */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = AABBCCDD0000000000000001;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = ReactNitro/ReactNitro.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = ARK85ZXQ4Z;
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				APP_DISPLAY_NAME = "T3Nitro Dev";
+				APP_URL_SCHEME = "t3nitro-dev";
+				PRODUCT_BUNDLE_IDENTIFIER = com.t3tools.nitrotrial.dev;
+				MARKETING_VERSION = 1.0.0;
+				CURRENT_PROJECT_VERSION = 47;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "ReactNitro/Info.plist";
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				OTHER_SWIFT_FLAGS = "$(inherited) -Xfrontend -clang-header-expose-decls=has-expose-attr-or-stdlib";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OBJC_INTEROP_MODE = objcxx;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		B85AA9FD305B1D52002C8DF6 /* Release configuration for PBXNativeTarget "ReactNitro" */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = AABBCCDD0000000000000001;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = ReactNitro/ReactNitro.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = ARK85ZXQ4Z;
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				APP_DISPLAY_NAME = T3Nitro;
+				APP_URL_SCHEME = t3nitro;
+				PRODUCT_BUNDLE_IDENTIFIER = com.t3tools.nitrotrial;
+				MARKETING_VERSION = 1.0.0;
+				CURRENT_PROJECT_VERSION = 47;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "ReactNitro/Info.plist";
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				OTHER_SWIFT_FLAGS = "$(inherited) -Xfrontend -clang-header-expose-decls=has-expose-attr-or-stdlib";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OBJC_INTEROP_MODE = objcxx;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		D10000213080000000000001 /* Debug configuration for PBXNativeTarget "ReactNitroWidgets" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				APP_DISPLAY_NAME = "T3Nitro Dev Widgets";
+				APP_URL_SCHEME = "t3nitro-dev";
+				CODE_SIGN_ENTITLEMENTS = ReactNitroWidgets/ReactNitroWidgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 47;
+				DEVELOPMENT_TEAM = ARK85ZXQ4Z;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = ReactNitroWidgets/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.t3tools.nitrotrial.dev.widget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		D10000223080000000000001 /* Release configuration for PBXNativeTarget "ReactNitroWidgets" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				APP_DISPLAY_NAME = "T3Nitro Widgets";
+				APP_URL_SCHEME = t3nitro;
+				CODE_SIGN_ENTITLEMENTS = ReactNitroWidgets/ReactNitroWidgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 47;
+				DEVELOPMENT_TEAM = ARK85ZXQ4Z;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = ReactNitroWidgets/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.t3tools.nitrotrial.widget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		D20000213080000000000001 /* Debug configuration for PBXNativeTarget "ReactNitroShare" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				APP_DISPLAY_NAME = "T3Nitro Dev";
+				APP_URL_SCHEME = "t3nitro-dev";
+				CODE_SIGN_ENTITLEMENTS = ReactNitroShare/ReactNitroShare.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 47;
+				DEVELOPMENT_TEAM = ARK85ZXQ4Z;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = ReactNitroShare/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.t3tools.nitrotrial.dev.share;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		D20000223080000000000001 /* Release configuration for PBXNativeTarget "ReactNitroShare" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				APP_DISPLAY_NAME = T3Nitro;
+				APP_URL_SCHEME = t3nitro;
+				CODE_SIGN_ENTITLEMENTS = ReactNitroShare/ReactNitroShare.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 47;
+				DEVELOPMENT_TEAM = ARK85ZXQ4Z;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = ReactNitroShare/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.t3tools.nitrotrial.share;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		B85AA9FE305B1D52002C8DF6 /* Debug configuration for PBXProject "ReactNitro" */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = AABBCCDD0000000000000001;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		B85AA9FF305B1D52002C8DF6 /* Release configuration for PBXProject "ReactNitro" */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = AABBCCDD0000000000000001;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		B85AA9E3305B1D50002C8DF6 /* Build configuration list for PBXProject "ReactNitro" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B85AA9FE305B1D52002C8DF6 /* Debug configuration for PBXProject "ReactNitro" */,
+				B85AA9FF305B1D52002C8DF6 /* Release configuration for PBXProject "ReactNitro" */,
+			);
+			defaultConfigurationName = Release;
+		};
+		B85AA9FB305B1D52002C8DF6 /* Build configuration list for PBXNativeTarget "ReactNitro" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B85AA9FC305B1D52002C8DF6 /* Debug configuration for PBXNativeTarget "ReactNitro" */,
+				B85AA9FD305B1D52002C8DF6 /* Release configuration for PBXNativeTarget "ReactNitro" */,
+			);
+			defaultConfigurationName = Release;
+		};
+		D10000203080000000000001 /* Build configuration list for PBXNativeTarget "ReactNitroWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D10000213080000000000001 /* Debug configuration for PBXNativeTarget "ReactNitroWidgets" */,
+				D10000223080000000000001 /* Release configuration for PBXNativeTarget "ReactNitroWidgets" */,
+			);
+			defaultConfigurationName = Release;
+		};
+		D20000203080000000000001 /* Build configuration list for PBXNativeTarget "ReactNitroShare" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D20000213080000000000001 /* Debug configuration for PBXNativeTarget "ReactNitroShare" */,
+				D20000223080000000000001 /* Release configuration for PBXNativeTarget "ReactNitroShare" */,
+			);
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		B85AAA00305B23CA002C8DF6 /* XCLocalSwiftPackageReference "../.nitro/app" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = "../.nitro/app";
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		B85AAA01305B23CA002C8DF6 /* NitroUIApp */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = NitroUIApp;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = B85AA9E0305B1D50002C8DF6 /* Project object */;
+	validationLevel = 1;
+}
