@@ -4722,7 +4722,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             config: new Mcp.RemoteConfig({
               type: "remote",
               url: mcpSession!.endpoint,
-              headers: { Authorization: wanted.credential },
+              headers: {
+                Authorization: wanted.credential,
+                // OpenCode lists tools again on tools/list_changed, so rare T3 tools load through tool_search.
+                [McpProviderSession.MCP_TOOL_EXPOSURE_HEADER]: "deferred",
+              },
               oauth: false,
             }),
           })
