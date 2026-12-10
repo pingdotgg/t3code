@@ -12,6 +12,7 @@ import {
   IssueDetailPanelEvents,
   IssueDetailPanelMessage,
   IssueWrite,
+  matchingAssignees,
   ReadIssueCommentDraft,
   ReloadIssue,
   SaveIssueCommentDraft,
@@ -96,3 +97,22 @@ it.effect(
       assert.strictEqual(s.model.commentDraft, "");
     }).pipe(Effect.provide(SourceControlApiFixtures.layerMemory)),
 );
+
+it("the assignee picker finds people typed without their accents, by login or name, as apps/web (#51688)", () => {
+  const person = (login: string, name: string | null) => ({
+    id: `U_${login}`,
+    login,
+    name,
+    avatarUrl: null,
+  });
+  const people = [person("jalvarez", "José Álvarez"), person("theo", "Theo"), person("zoë", null)];
+  assert.deepStrictEqual(
+    matchingAssignees(people, " jose alvarez ").map((p) => p.login),
+    ["jalvarez"],
+  );
+  assert.deepStrictEqual(
+    matchingAssignees(people, "ZOE").map((p) => p.login),
+    ["zoë"],
+  );
+  assert.strictEqual(matchingAssignees(people, "").length, 3);
+});

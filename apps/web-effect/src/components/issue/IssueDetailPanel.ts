@@ -1,6 +1,7 @@
 import { Command, Component, Mount, Query, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 import { issueEventSentence, issueWriteAccess } from "@t3tools/client-runtime/issue-presentation";
+import { foldSearchText } from "@t3tools/shared/path";
 import {
   IssueCandidates,
   IssueComment,
@@ -519,6 +520,17 @@ export class WriteIssue extends Command.Service<WriteIssue>()("issues/WriteIssue
   );
 }
 
+/** The assignee picker's people a query names by login or name, accents ignored, as apps/web. */
+export const matchingAssignees = (
+  assignees: IssueCandidates["assignees"],
+  query: string,
+): IssueCandidates["assignees"] => {
+  const needle = foldSearchText(query.trim());
+  return assignees.filter((person) =>
+    foldSearchText(`${person.login} ${person.name ?? ""}`).includes(needle),
+  );
+};
+
 class LoadIssueCandidates extends Command.Service<LoadIssueCandidates>()(
   "issues/LoadIssueCandidates",
   {
@@ -974,25 +986,21 @@ export const IssueDetailPanel = Html.component({
                         LabelChip(h, label),
                       );
                   })
-              : candidates.assignees
-                  .filter(
-                    (person) => query.length === 0 || person.login.toLowerCase().includes(query),
-                  )
-                  .map((person) => {
-                    const assigned = detail.assignees.some((a) => a.login === person.login);
-                    return Button(h, {
-                      variant: "picker-row",
-                      size: "compact",
-                      onPress: Msg.PressedToggleAssignee({ id: person.id, login: person.login }),
-                    })
-                      .key(person.id)
-                      .attr("role", "menuitemcheckbox")
-                      .attr("aria-checked", assigned ? "true" : "false")
-                      .children(
-                        h.span.class("w-3 shrink-0").children(assigned ? Icons.check(h, 11) : null),
-                        ActorLabel(h, person),
-                      );
-                  });
+              : matchingAssignees(candidates.assignees, model.pickerQuery).map((person) => {
+                  const assigned = detail.assignees.some((a) => a.login === person.login);
+                  return Button(h, {
+                    variant: "picker-row",
+                    size: "compact",
+                    onPress: Msg.PressedToggleAssignee({ id: person.id, login: person.login }),
+                  })
+                    .key(person.id)
+                    .attr("role", "menuitemcheckbox")
+                    .attr("aria-checked", assigned ? "true" : "false")
+                    .children(
+                      h.span.class("w-3 shrink-0").children(assigned ? Icons.check(h, 11) : null),
+                      ActorLabel(h, person),
+                    );
+                });
         return h.div.class("flex max-h-72 flex-col gap-1 overflow-y-auto p-2").children(
           Input(h, {
             size: "sm",
