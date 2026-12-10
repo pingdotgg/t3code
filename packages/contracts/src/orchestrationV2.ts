@@ -178,13 +178,44 @@ export const OrchestrationV2WorkflowOrigin = Schema.Struct({
 });
 export type OrchestrationV2WorkflowOrigin = typeof OrchestrationV2WorkflowOrigin.Type;
 
-/** The git work a move sent with its import, so a retry confirms that import as sent. */
-const OrchestrationV2ThreadHandoffBundle = Schema.Struct({
+/** A checkout's git work a move sends: a bundle of its branch and its working tree on top. */
+export const OrchestrationV2ThreadHandoffBundle = Schema.Struct({
   attachmentId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
   branch: Schema.NullOr(GitRefName),
   tip: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
   snapshot: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
 });
+
+export const MAX_HANDOFF_SCRATCH_CHECKOUTS = 50;
+
+/**
+ * A No project thread's own folder as a move sends it, recreated under the No project folder
+ * there. Its uploads are pending attachments there.
+ */
+export const OrchestrationV2ThreadHandoffScratchFolder = Schema.Struct({
+  /** The folder's name, one path segment. */
+  name: TrimmedNonEmptyString.check(Schema.isMaxLength(255)),
+  /** Where in the folder the thread works, relative to it; omitted for the folder itself. */
+  cwd: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(1024))),
+  /** Its files outside any checkout: a bundle of one commit holding them. */
+  files: Schema.optional(
+    Schema.Struct({
+      attachmentId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
+      commit: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+    }),
+  ),
+  /** Its git checkouts, each at its relative path ("." for the folder itself). */
+  checkouts: Schema.Array(
+    Schema.Struct({
+      path: TrimmedNonEmptyString.check(Schema.isMaxLength(1024)),
+      bundle: OrchestrationV2ThreadHandoffBundle,
+      /** The remote the bundle builds on, fetched there and kept as its `origin`. */
+      remoteUrl: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(2048))),
+    }),
+  ).check(Schema.isMaxLength(MAX_HANDOFF_SCRATCH_CHECKOUTS)),
+});
+export type OrchestrationV2ThreadHandoffScratchFolder =
+  typeof OrchestrationV2ThreadHandoffScratchFolder.Type;
 
 /**
  * A thread moving to a linked environment. `pending` waits for the thread's turn to end;
@@ -220,6 +251,8 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
     /** Nobody asked the agent to go on: the thread lands without starting a turn. */
     idle: Schema.optionalKey(Schema.Literal(true)),
     sentBundle: Schema.optionalKey(OrchestrationV2ThreadHandoffBundle),
+    /** A No project thread's folder as sent, so a retry confirms that import as sent. */
+    sentScratch: Schema.optionalKey(OrchestrationV2ThreadHandoffScratchFolder),
   }),
   Schema.Struct({
     state: Schema.Literal("departed"),
