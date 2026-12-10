@@ -49,9 +49,11 @@ private suspend fun decodeRecording(context: Context, uri: Uri, output: File) {
     extractor.selectTrack(track)
     val format = extractor.getTrackFormat(track)
     // Decoding runs far faster than real time, so a long recording earns its own length on top.
-    val durationMillis =
-      if (format.containsKey(MediaFormat.KEY_DURATION)) format.getLong(MediaFormat.KEY_DURATION) / 1000
-      else 0L
+    val durationMillis = if (format.containsKey(MediaFormat.KEY_DURATION)) {
+      format.getLong(MediaFormat.KEY_DURATION) / 1000
+    } else {
+      0L
+    }
     withTimeout(30000 + durationMillis) { decodeTrack(extractor, format, output) }
   }
 }
