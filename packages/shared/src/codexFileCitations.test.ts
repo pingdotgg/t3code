@@ -43,7 +43,7 @@ describe("resolveCodexFileCitationLink", () => {
       }),
     ).toEqual({
       path: "reports/100% #1? draft.md",
-      href: "./reports/100%25 %231%3F draft.md#L7",
+      href: "reports/100%25 %231%3F draft.md#L7",
       label: "100% #1? draft.md",
       lineRangeStart: 7,
     });
