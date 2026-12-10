@@ -2756,8 +2756,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
-        // A thread waiting to move, moving or moved starts nothing more here.
-        (projection.thread.handoff !== undefined && projection.thread.handoff.state !== "failed") ||
+        // A thread moving or moved starts nothing more here. One waiting to move still runs the
+        // wakes of the work it waits out; the move goes once they end.
+        (projection.thread.handoff !== undefined &&
+          projection.thread.handoff.state !== "failed" &&
+          projection.thread.handoff.state !== "pending") ||
         projection.runs.some(isActiveRun)
       ) {
         return;
@@ -2803,6 +2806,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const runId = storedQueuedRun.id;
         projection = yield* readCommandProjection(threadId, recentRuns);
         storedQueuedRun = projection.runs.find((run) => run.id === runId);
+      }
+      if (projection.thread.handoff?.state === "pending") {
+        const isWake = (run: OrchestrationV2Run) => {
+          const message = projection.messages.find(
+            (candidate) => candidate.id === run.userMessageId,
+          );
+          return message?.notification !== undefined || message?.delegatedCompletion !== undefined;
+        };
+        storedQueuedRun =
+          storedQueuedRun !== undefined && isWake(storedQueuedRun)
+            ? storedQueuedRun
+            : queuedRunsInDeliveryOrder(projection).find(
+                (run) => run.queueHeld !== true && isWake(run),
+              );
       }
       if (storedQueuedRun === undefined) {
         return;

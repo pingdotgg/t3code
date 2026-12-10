@@ -59,6 +59,7 @@ import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import { projectFolders } from "../../workspace/WorkspaceFolders.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
+import { threadPullRequestsOf } from "../../sourceControl/threadPullRequests.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 import {
   backgroundWorkHoldsCompletion,
@@ -152,7 +153,7 @@ const importedPullRequest = (link: ThreadPullRequestLink): ImportedPullRequest =
 });
 
 const watchedPullRequests = (thread: OrchestrationV2AppThread) =>
-  (thread.pullRequests ?? []).filter(
+  threadPullRequestsOf(thread).filter(
     (link) => link.watch !== undefined && link.source !== "stack-dismissed",
   );
 
@@ -166,6 +167,8 @@ const rewatchPrompt = (watched: ReadonlyArray<ThreadPullRequestLink>) =>
           (link) => `- ${link.url}${link.watch?.until === "merged" ? ' (until: "merged")' : ""}`,
         ),
       ].join("\n");
+
+const WAKE_GRACE_MS = 10_000;
 
 const MAX_SUBAGENTS_CARRIED = 500;
 const MAX_SUBAGENT_REPORT_CHARS = 8_000;
@@ -623,7 +626,12 @@ const make = Effect.gen(function* () {
   ) {
     const finals = new Map<string, MessageId>();
     for (const message of messages) {
-      if (message.role === "assistant" && message.runId !== null && message.text.trim() !== "") {
+      if (
+        message.role === "assistant" &&
+        message.runId !== null &&
+        !message.streaming &&
+        message.text.trim() !== ""
+      ) {
         finals.set(message.runId, message.id);
       }
     }
@@ -1043,24 +1051,35 @@ const make = Effect.gen(function* () {
       ) =>
         forwarding.call(scope, ProjectToolkit.tools.t3_thread_import, handoff.environmentId, args);
       const group = thread.group;
-      const pullRequests = (thread.pullRequests ?? []).map(importedPullRequest);
+      // The import takes at most 200; the newest links matter most.
+      const pullRequests = threadPullRequestsOf(thread).slice(-200).map(importedPullRequest);
       // An older machine there refuses arguments it does not know; the thread still moves without them.
       const optional = {
         ...(group ? { group } : {}),
         ...(pullRequests.length === 0 ? {} : { pullRequests }),
       };
-      const importThere =
-        Object.keys(optional).length > 0
-          ? importWith({ ...importArgs, ...optional }).pipe(
-              Effect.catchIf(
-                (error) =>
-                  (refusesArgument(error, "group") || refusesArgument(error, "pullRequests")) &&
-                  !refusesArgument(error, "subagentBranches") &&
-                  !refusesArgument(error, "scratch"),
-                () => importWith(importArgs),
-              ),
-            )
-          : importWith(importArgs);
+      const importOmitting = (
+        omitted: ReadonlyArray<keyof typeof optional>,
+      ): ReturnType<typeof importWith> => {
+        const kept = Object.fromEntries(
+          Object.entries(optional).filter(
+            ([key]) => !omitted.includes(key as keyof typeof optional),
+          ),
+        ) as Partial<typeof optional>;
+        return importWith({ ...importArgs, ...kept }).pipe(
+          Effect.catch((error) => {
+            const refused = (Object.keys(kept) as Array<keyof typeof optional>).filter((key) =>
+              refusesArgument(error, key),
+            );
+            return refused.length === 0 ||
+              refusesArgument(error, "subagentBranches") ||
+              refusesArgument(error, "scratch")
+              ? Effect.fail(error)
+              : importOmitting([...omitted, ...refused]);
+          }),
+        );
+      };
+      const importThere = importOmitting([]);
       // Persist the fence before sending an import whose reply may be lost.
       if (handoff.confirmingImport !== true) {
         yield* setHandoff(
@@ -1185,16 +1204,19 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => false),
     );
 
-  // Moves held by such work: false until a check finds it ended, then true for one more check,
-  // since the turn that work wakes may start only after it ends.
-  const heldByWork = new Map<ThreadId, boolean>();
+  // Moves held by such work: null while it runs, then when a check first found it ended. The
+  // turn that work wakes can start a little after it ends, so the move waits a while longer.
+  const heldByWork = new Map<ThreadId, number | null>();
   const waitsOnWork = Effect.fn("ThreadHandoff.waitsOnWork")(function* (threadId: ThreadId) {
     if (yield* workHoldsMove(threadId)) {
-      heldByWork.set(threadId, false);
+      heldByWork.set(threadId, null);
       return true;
     }
-    if (heldByWork.get(threadId) === false) {
-      heldByWork.set(threadId, true);
+    if (!heldByWork.has(threadId)) return false;
+    const now = DateTime.toEpochMillis(yield* DateTime.now);
+    const endedAt = heldByWork.get(threadId) ?? now;
+    if (now - endedAt < WAKE_GRACE_MS) {
+      heldByWork.set(threadId, endedAt);
       return true;
     }
     heldByWork.delete(threadId);
@@ -1636,13 +1658,13 @@ const make = Effect.gen(function* () {
         if (
           handoff.idle !== true &&
           (writtenSince ||
-            records.runs.some(
-              (run) =>
-                run.status === "queued" &&
-                (run.userMessageId === null || !wakes.has(run.userMessageId)),
-            ))
+            records.runs.some((run) => run.status === "queued" && !wakes.has(run.userMessageId)))
         ) {
           yield* setHandoff(threadId, "pending", null, "cancel-by-user", handoff.handoffId);
+          return;
+        }
+        // A wake queued for the work it waited out runs here first; see startNextQueuedRun.
+        if (records.runs.some((run) => run.status === "queued" && wakes.has(run.userMessageId))) {
           return;
         }
         if (yield* waitsOnWork(threadId)) return;

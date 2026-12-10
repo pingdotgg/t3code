@@ -21,6 +21,7 @@ import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Queue from "effect/Queue";
 import * as Effect from "effect/Effect";
@@ -528,6 +529,27 @@ const until = (
     Effect.orDie,
   );
 
+/** Settles a move as it would once the wait after its work ended has run out. */
+const settleAfterGrace = (handoff: ThreadHandoff.ThreadHandoff["Service"], id: ThreadId) =>
+  Effect.gen(function* () {
+    const clock = yield* Clock.Clock;
+    const later = 11_000;
+    yield* handoff.settle(id).pipe(
+      Effect.provideService(Clock.Clock, {
+        currentTimeMillisUnsafe: () => clock.currentTimeMillisUnsafe() + later,
+        currentTimeMillis: Effect.map(clock.currentTimeMillis, (millis) => millis + later),
+        currentTimeNanosUnsafe: () => clock.currentTimeNanosUnsafe() + BigInt(later) * 1_000_000n,
+        currentTimeNanos: Effect.map(
+          clock.currentTimeNanos,
+          (nanos) => nanos + BigInt(later) * 1_000_000n,
+        ),
+        monotonicTimeNanosUnsafe: () => clock.monotonicTimeNanosUnsafe(),
+        monotonicTimeNanos: clock.monotonicTimeNanos,
+        sleep: (duration) => clock.sleep(duration),
+      }),
+    );
+  });
+
 const idle = (orchestrator: Orchestrator.OrchestratorV2["Service"], id: ThreadId) =>
   until(
     orchestrator,
@@ -839,9 +861,12 @@ it.live("a thread waits for its subagents, then moves with their task and their 
         parentThreadId: threadId,
         taskId: stopped!.id,
       });
-      // The work's end may still wake a turn, so the move goes on the check after.
+      // The work's end may still wake a turn, so the move waits a little longer.
       yield* a.handoff.settle(threadId);
-      yield* a.handoff.settle(threadId);
+      expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff?.state).toBe(
+        "pending",
+      );
+      yield* settleAfterGrace(a.handoff, threadId);
       const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
       if (moved?.state !== "departed") return yield* Effect.die("the thread did not move");
       // The user's own move lands idle; the agent there starts on the next message.
@@ -876,6 +901,94 @@ it.live("a thread waits for its subagents, then moves with their task and their 
       expect(reports?.text).toContain(`here as the branch ${branch}, whose last commit holds`);
       expect((yield* git(boxRepo, ["show", `${branch}:bisect.md`])).trim()).toBe(
         "# first bad commit",
+      );
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a move waits for its subagent's result to wake the agent here, then goes", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const releases = yield* Queue.unbounded<void>();
+      const a = yield* makeLaptop(laptopRepo, turns, Queue.take(releases));
+      yield* linkTo(a.links, b, "full-access");
+      const seeding = yield* seedThread(a, laptopRepo).pipe(Effect.forkScoped);
+      const asked = (yield* until(a.orchestrator, threadId, (projection) =>
+        projection.runs.some((run) => run.status === "running"),
+      )).runs.at(-1)!;
+      yield* a.orchestrator.dispatch({
+        type: "delegated_task.request",
+        commandId: CommandId.make("command:delegate:laptop-wake"),
+        parentThreadId: threadId,
+        parentRunId: asked.id,
+        parentNodeId: asked.rootNodeId!,
+        task: "SUBAGENT_TASK: bisect the flake",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        completionWake: "always",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      yield* Queue.offer(releases, undefined);
+      yield* Fiber.join(seeding);
+      expect((yield* a.handoff.start({ threadId, environmentId: box.environmentId })).state).toBe(
+        "pending",
+      );
+
+      // The subagent finishes; its result wakes the agent here before the thread moves. This
+      // harness has no continuation service, so the test queues the wake the way it does.
+      yield* Queue.offer(releases, undefined);
+      const finished = yield* until(a.orchestrator, threadId, (projection) =>
+        projection.runs.some((run) => (run.delegatedCompletion?.delivery?.taskIds.length ?? 0) > 0),
+      );
+      const parentRun = finished.runs.find((run) => run.delegatedCompletion?.delivery != null)!;
+      const delivery = parentRun.delegatedCompletion!.delivery!;
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("command:delegate:laptop-wake:deliver"),
+        threadId,
+        messageId: delivery.messageId,
+        text: "SUBAGENT_RESULT",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+        delegatedCompletion: {
+          parentRunId: parentRun.id,
+          generation: delivery.generation,
+          taskIds: delivery.taskIds,
+        },
+      });
+      yield* Queue.offer(releases, undefined);
+      const woke = yield* until(a.orchestrator, threadId, (projection) =>
+        projection.runs.some(
+          (run) =>
+            run.status === "completed" &&
+            projection.messages.some(
+              (message) =>
+                message.id === run.userMessageId && message.delegatedCompletion !== undefined,
+            ),
+        ),
+      );
+      expect(woke.thread.handoff?.state).toBe("pending");
+      // The finished subagent leaves the thread's background work just after its wake.
+      yield* a.orchestrator.streamStoredEvents.pipe(
+        Stream.mapEffect(() => a.orchestrator.getThreadShell(threadId)),
+        Stream.filter((shell) => (shell?.pendingBackgroundTasks ?? []).length === 0),
+        Stream.runHead,
+      );
+      yield* a.handoff.settle(threadId);
+      expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff?.state).toBe(
+        "pending",
+      );
+      yield* settleAfterGrace(a.handoff, threadId);
+      expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff?.state).toBe(
+        "departed",
       );
     }),
   ).pipe(Effect.provide(layerTestHost)),
