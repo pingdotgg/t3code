@@ -42,16 +42,27 @@ function* planHeadings(lines: readonly string[]) {
   }
 }
 
-export function proposedPlanTitle(planMarkdown: string): string | null {
+function firstPlanHeading(planMarkdown: string) {
   const source = planMarkdown.replace(/^\uFEFF/, "").replace(/\r\n?|\n/g, "\n");
   const [title] = planHeadings(source.split("\n"));
+  return title && { ...title, source };
+}
+
+/** Plain-text title with Markdown escapes and character references decoded. */
+export function proposedPlanTitle(planMarkdown: string): string | null {
+  const title = firstPlanHeading(planMarkdown);
   return (
     title?.node.children
-      .map((node) => decodedHeading(node, source))
+      .map((node) => decodedHeading(node, title.source))
       .join("")
       .replace(/\s*\n\s*/g, " ")
-      .trim() ?? null
+      .trim() || null
   );
+}
+
+/** The title as authored, for rendering as Markdown. */
+export function proposedPlanTitleMarkdown(planMarkdown: string): string | null {
+  return firstPlanHeading(planMarkdown)?.text ?? null;
 }
 
 /** The separator line is a zero-based index into the returned Markdown. */
