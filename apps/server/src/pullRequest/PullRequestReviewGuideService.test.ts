@@ -20,7 +20,11 @@ import type {
   ProviderChangeRequestDetail,
   ProviderChangeRequestStack,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
-import { fakePullRequestProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
+import {
+  fakeDiscovery,
+  fakePullRequestProvider,
+  fakeSourceControlProvider,
+} from "@t3tools/source-control-testing/fakeSourceControlDriver";
 
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -185,6 +189,8 @@ const makeService = (input: {
   readonly locator?: RepositoryIdentity["locator"];
   readonly worktreesDirectory?: string;
   readonly gitDriver?: GitVcsDriver.GitVcsDriver["Service"];
+  /** The web host GitHub names for the checkout's remote, as its `insteadOf` rewrite has it. */
+  readonly gitHubWebHost?: string;
 }) =>
   Effect.gen(function* () {
     const prHarness = yield* makePullRequestServiceHarness({
@@ -210,6 +216,19 @@ const makeService = (input: {
           getChangeRequestStack: () => Effect.succeed(stack(input)),
         }),
       ],
+      ...(input.gitHubWebHost === undefined
+        ? {}
+        : {
+            sourceControlRegistrations: [
+              {
+                kind: SourceControlProviderKind.make("github"),
+                provider: fakeSourceControlProvider("github", {
+                  resolveRemoteWebHost: () => Effect.succeed(input.gitHubWebHost ?? null),
+                }),
+                discovery: fakeDiscovery("github"),
+              },
+            ],
+          }),
     });
     const textGeneration = TextGeneration.TextGeneration.of({
       generateTranscriptionPostProcessing: () => Effect.die("unused"),
@@ -425,6 +444,52 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
         `checkout ${cwd} is outside ${worktreesDirectory}`,
       );
       assert.deepStrictEqual(yield* fs.readDirectory(worktreesDirectory), []);
+    }),
+  );
+
+  it.effect("writes a guide for a pull request on the proxy host its remote is rewritten to", () =>
+    Effect.gen(function* () {
+      const repositories = yield* makeRepositories;
+      const proxyUrl = "https://github.proxy.test/acme/app.git";
+      yield* git(repositories.workspace, [
+        "remote",
+        "set-url",
+        "origin",
+        ACME_APP.locator.remoteUrl,
+      ]);
+      yield* git(repositories.workspace, [
+        "config",
+        `url.${proxyUrl}.insteadOf`,
+        ACME_APP.locator.remoteUrl,
+      ]);
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const stored = yield* Deferred.make<void>();
+      const service = yield* makeService({
+        ...repositories,
+        stored,
+        locator: ACME_APP.locator,
+        gitHubWebHost: "github.proxy.test",
+        generate: () => Effect.succeed({ stops: [] }),
+        // The proxy is not reachable from a test; its fetches read the local remote instead.
+        gitDriver: {
+          ...driver,
+          execute: (call) =>
+            driver.execute(
+              call.args[0] === "fetch"
+                ? {
+                    ...call,
+                    args: call.args.map((arg) => (arg === "origin" ? repositories.remote : arg)),
+                  }
+                : call,
+            ),
+        },
+      });
+      const proxied = { ...reference, host: "github.proxy.test" };
+      const runs = yield* watchRuns;
+      yield* runs.generate(service, proxied);
+      const result = yield* runs.settled(service, proxied);
+      assert.notStrictEqual(result.run?._tag, "Failed", JSON.stringify(result.run));
+      assert.strictEqual(result.guide?.headSha, repositories.headSha);
     }),
   );
 
