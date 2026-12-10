@@ -17512,6 +17512,7 @@
   "7654e172ff3b2511": "Impossible de supprimer le raccourci clavier",
   "f8c163a469780599": "Le raccourci clavier n’a pas été supprimé.",
   "0d1271defa812dae": "Ouvrir keybindings.json",
+  "b03694474588a37c": "Chargement des raccourcis clavier…",
   "ba861fd9cbf4595e": "Connectez un environnement pour modifier les raccourcis clavier.",
   "d2579ef5c9a5da83": "Cette connexion peut afficher les raccourcis clavier mais pas les modifier.",
   "64b7e0256ef5677d": "T3 Code ne reconnaît pas encore cette condition. Vous pouvez l’enregistrer, mais elle ne correspondra peut-être pas, sauf si l’environnement d’exécution la fournit.",

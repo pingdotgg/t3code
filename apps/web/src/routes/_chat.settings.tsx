@@ -81,6 +81,7 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
       : null);
   if (
     scope.kind !== "unavailable" &&
+    !configPending &&
     searchTarget &&
     targetAvailability &&
     !targetAvailability.isTargetAvailable

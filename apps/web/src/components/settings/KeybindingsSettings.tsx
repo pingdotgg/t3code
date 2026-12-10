@@ -1738,7 +1738,11 @@ export function KeybindingsSettingsPanel() {
         </div>
       </SettingsSection>
 
-      {!canWriteSettings && !configPending ? (
+      {configPending ? (
+        <p role="status" className="sr-only">
+          <T>Loading keybindings…</T>
+        </p>
+      ) : !canWriteSettings ? (
         <p className="text-xs text-muted-foreground">
           {connectedEnvironments.length === 0
             ? gt`Connect an environment to change keybindings.`
