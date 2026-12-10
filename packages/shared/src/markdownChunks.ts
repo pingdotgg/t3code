@@ -992,7 +992,7 @@ export function splitMarkdown(
   text: string,
   targetChars = CHUNK_TARGET_CHARS,
   // Match the renderer: with math off, `$…$` and `\(…\)` are text and their footnotes render.
-  // Web opts in to parsing HTML flow with math; mobile keeps its existing chunk boundaries.
+  // Web renders with remark-math, so it parses HTML flow with math too; mobile's md4c renderer does not.
   {
     math = true,
     mathHtmlBlocks = false,
