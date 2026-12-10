@@ -44,7 +44,11 @@ export function AudioPreview(props: AudioPreviewProps) {
 function StandardAudioPreview(props: AudioPreviewProps) {
   const onUnmount = useContext(AudioPreviewUnmountContext);
   const audioRef = useStableCallback((audio: HTMLAudioElement | null) => {
-    if (audio) return () => onUnmount?.(audio);
+    if (audio)
+      return () => {
+        audio.pause();
+        onUnmount?.(audio);
+      };
   });
   const [loadedSource, setLoadedSource] = useState<{ src: string; revision: string } | null>(null);
   const [playing, setPlaying] = useState(false);

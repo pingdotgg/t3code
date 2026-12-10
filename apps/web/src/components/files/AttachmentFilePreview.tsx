@@ -79,6 +79,13 @@ const SourcePreview = lazy(() => import("./ReadOnlySourcePreview"));
 
 const STALE_URL_MS = 5 * 60_000;
 
+function pauseMediaOnCleanup(element: HTMLMediaElement | null) {
+  if (!element) return;
+  return () => {
+    element.pause();
+  };
+}
+
 const blobKeys = new WeakMap<Blob, string>();
 let nextBlobKey = 0;
 
@@ -460,6 +467,7 @@ export function AttachmentFilePreview(props: {
   ) : kind === "video" ? (
     <div className="flex min-h-0 flex-1 items-center justify-center bg-black">
       <video
+        ref={pauseMediaOnCleanup}
         controls
         playsInline
         src={url}

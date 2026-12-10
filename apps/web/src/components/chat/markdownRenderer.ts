@@ -69,6 +69,18 @@ export function createMarkdownRenderer({
     }
   };
 
+  const preparedTrees = new WeakMap<Root, Rendered>();
+
+  const prepareTree = (tree: Root): Rendered => {
+    const existing = preparedTrees.get(tree);
+    if (existing !== undefined) return existing;
+    addSpeechOffsets(tree);
+    prepare(tree);
+    const entry: Rendered = { tree };
+    preparedTrees.set(tree, entry);
+    return entry;
+  };
+
   const parse = (text: string): Rendered => {
     const key = keyPrefix + text;
     const cached = rendered.get(key);
@@ -87,6 +99,8 @@ export function createMarkdownRenderer({
   return {
     /** A cached entry, or a fresh one that `remember` can keep. Cached trees are shared, so callers must not change them. */
     parse,
+    hasCached: (text: string): boolean => rendered.has(keyPrefix + text),
+    prepareTree,
     element: (entry: Rendered): ReactElement =>
       (entry.element ??= toJsxRuntime(entry.tree, {
         Fragment,

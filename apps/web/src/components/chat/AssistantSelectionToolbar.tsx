@@ -21,7 +21,7 @@ import {
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { Button } from "../ui/button";
 import { usePortalContainer } from "../ui/portal-container";
-import { BackgroundThreadContext } from "./backgroundThread";
+import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
 
 export function AssistantSelectionToolbar({
   viewport,
@@ -52,9 +52,13 @@ export function AssistantSelectionToolbar({
   const toolbarRef = useRef<HTMLDivElement>(null);
   const actionsRef = useRef<ReturnType<typeof observeSelectionActions> | null>(null);
   const backgroundThread = use(BackgroundThreadContext);
+  const hiddenThread = use(HiddenThreadContext);
   const gt = useGT();
   const view = useOwnerWindow();
   const portalContainer = usePortalContainer();
+  if (hiddenThread && selection !== null) {
+    setSelection(null);
+  }
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the toolbar DOM node and places it beside the selection before paint; its size follows the actions shown
   useLayoutEffect(() => {
@@ -192,10 +196,11 @@ export function AssistantSelectionToolbar({
       view.document.removeEventListener("selectionchange", actions.selectionChanged);
       actions.dispose();
       actionsRef.current = null;
+      clear();
     };
   }, [backgroundThread, threadRef, view, viewport]);
 
-  if (!selection) return null;
+  if (hiddenThread || !selection) return null;
   const tooLong = selection.citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH;
   const dismiss = () => {
     actionsRef.current?.cancel();

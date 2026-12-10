@@ -8,7 +8,7 @@ import {
   normalizeMarkdownLinkDestination,
   parseMarkdownSandboxFileLink,
 } from "./markdownLinks.ts";
-import { THREAD_LINK_PROTOCOL } from "./threadLinks.ts";
+import { THREAD_LINK_PROTOCOL } from "./threadLinkProtocol.ts";
 
 type MarkdownImageHastNode = {
   type?: string;

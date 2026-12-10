@@ -14,7 +14,7 @@ import { BackgroundThreadContext, HiddenThreadContext } from "./chat/backgroundT
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { SidebarInset } from "./ui/sidebar";
-import { useComposerDraftStore } from "../composerDraftStore";
+import { useComposerDraftStore, type DraftId } from "../composerDraftStore";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { useThreadPopout } from "../threadPopoutStore";
 import { useAnyEnvironmentHiding, useQuietThreadShell } from "../state/entities";
@@ -80,10 +80,15 @@ export function useThreadLoadFailure(
 export function ThreadRouteView({
   target,
   background = false,
+  isActive = true,
+  promotedDraftId = null,
 }: {
   target: ThreadRouteTarget;
   background?: boolean;
+  isActive?: boolean;
+  promotedDraftId?: DraftId | null | undefined;
 }) {
+  const effectiveBackground = background || !isActive;
   const navigate = useNavigate();
   // Matches still name the thread being left while a navigation away from it loads.
   const navigating = useRouterState({ select: (state) => state.isLoading });
@@ -113,6 +118,7 @@ export function ThreadRouteView({
   // The ChatView that carried a draft keeps its key through the redirect to its thread, and only
   // until the route leaves that thread, so later visits reuse the shared unkeyed ChatView.
   const [handoffKey, setHandoffKey] = useState<{ threadKey: string; key: string } | null>(null);
+  const effectiveServerDraftId = promotedDraftId ?? serverThreadDraftId;
   const nextHandoffKey =
     draftId !== null && draftSession === null && draftRedirect
       ? handoffKey?.key === draftId
@@ -120,8 +126,8 @@ export function ThreadRouteView({
         : { threadKey: scopedThreadKey(draftRedirect), key: draftId }
       : serverThreadRef && handoffKey?.threadKey === scopedThreadKey(serverThreadRef)
         ? handoffKey
-        : serverThreadRef && serverThreadDraftId
-          ? { threadKey: scopedThreadKey(serverThreadRef), key: serverThreadDraftId }
+        : serverThreadRef && effectiveServerDraftId
+          ? { threadKey: scopedThreadKey(serverThreadRef), key: effectiveServerDraftId }
           : null;
   if (nextHandoffKey !== handoffKey) {
     setHandoffKey(nextHandoffKey);
@@ -183,11 +189,11 @@ export function ThreadRouteView({
       const { clearPendingFileDropsForThread } = useSidebarPendingFileDropStore.getState();
       clearPendingFileDropsForThread(target.threadRef);
       // A navigation under way, such as archive opening the project's draft, is not replaced.
-      if (!background && !navigating) {
+      if (!effectiveBackground && !navigating) {
         void navigate({ to: "/", replace: true });
       }
     }
-  }, [background, bootstrapComplete, navigate, navigating, renderState, target]);
+  }, [bootstrapComplete, effectiveBackground, navigate, navigating, renderState, target]);
 
   let view: React.ReactNode = null;
   let redirect: React.ReactNode = null;
@@ -268,12 +274,12 @@ export function ThreadRouteView({
   return (
     <SidebarInset
       className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh"
-      inert={background}
+      inert={effectiveBackground}
     >
-      <BackgroundThreadContext value={background}>
-        <HiddenThreadContext value={background}>{view}</HiddenThreadContext>
+      <BackgroundThreadContext value={effectiveBackground}>
+        <HiddenThreadContext value={effectiveBackground}>{view}</HiddenThreadContext>
       </BackgroundThreadContext>
-      {background ? null : redirect}
+      {effectiveBackground ? null : redirect}
     </SidebarInset>
   );
 }

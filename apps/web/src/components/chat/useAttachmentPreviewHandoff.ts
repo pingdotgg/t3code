@@ -1,6 +1,6 @@
 import { type EnvironmentId, type MessageId, type ThreadId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { type Dispatch, type SetStateAction, useEffect } from "react";
+import { createContext, type Dispatch, type SetStateAction, useEffect } from "react";
 import { selectHandoffImageResources } from "../../session-logic";
 import type { useQuietThreadVisibleTurnItems } from "../../state/entities";
 import { useAssetUrls } from "../../assets/assetUrls";
@@ -11,6 +11,12 @@ import {
   type OptimisticUserMessages,
 } from "./optimisticUserMessages";
 
+/**
+ * When provided outside Activity boundaries, the layout host owns per-thread blob revocation on
+ * cache eviction so Activity hide cleanups do not revoke URLs still referenced by retained state.
+ */
+export const OptimisticBlobPreviewsContext = createContext<OptimisticBlobPreviews | null>(null);
+
 interface AttachmentPreviewHandoffInput {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -18,6 +24,7 @@ interface AttachmentPreviewHandoffInput {
   /** Blob preview slots of acknowledged messages, by message id; they stand in for the server's copy. */
   readonly handoff: OptimisticUserMessages["handoff"];
   readonly blobPreviews: OptimisticBlobPreviews;
+  readonly revokeOnCleanup?: boolean;
   readonly setOptimisticUserMessages: Dispatch<SetStateAction<OptimisticUserMessages>>;
 }
 
@@ -32,13 +39,18 @@ export function useAttachmentPreviewHandoff(input: AttachmentPreviewHandoffInput
     threadId,
     serverVisibleTurnItems,
     blobPreviews,
+    revokeOnCleanup = true,
     setOptimisticUserMessages,
   } = input;
   const handoffByMessageId = input.handoff;
 
-  // Blob URLs are a browser resource owned per thread; leaving the thread or the view ends them.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- revokes the thread's blob preview URLs when the thread changes or the view unmounts
-  useEffect(() => () => blobPreviews.revokeThread(threadId), [blobPreviews, threadId]);
+  // Blob URLs are a browser resource owned per thread; leaving the thread or the view ends them
+  // unless an outer warm-cache host owns revocation on actual eviction.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- revokes the thread's blob preview URLs when leaving the thread or unmounting outside the warm cache host
+  useEffect(() => {
+    if (!revokeOnCleanup) return;
+    return () => blobPreviews.revokeThread(threadId);
+  }, [blobPreviews, revokeOnCleanup, threadId]);
 
   const serverAttachmentResources = selectHandoffImageResources(
     Object.keys(handoffByMessageId).length === 0

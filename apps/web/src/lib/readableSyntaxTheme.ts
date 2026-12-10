@@ -1,7 +1,51 @@
-import { getResolvedOrResolveTheme, registerCustomTheme, type DiffsTheme } from "@pierre/diffs";
+import {
+  getResolvedOrResolveTheme,
+  registerCustomTheme,
+  type DiffsTheme,
+  type HighlighterTypes,
+} from "@pierre/diffs";
+import type { ThemeSyntax } from "@t3tools/shared/themePalettes";
 
 /** pierre-light with every syntax color darkened until it reads on every light code surface. */
-export const READABLE_LIGHT_THEME_NAME = "t3-light";
+const READABLE_LIGHT_THEME_NAME = "t3-light";
+
+/**
+ * Highlights' hand-written WASM lexers tokenize large files 10-40x faster than
+ * Shiki and never backtrack like Shiki's JS regex engine. Only one highlighter
+ * type can be active per thread, so every creation site must pass this value.
+ */
+export const PREFERRED_HIGHLIGHTER: HighlighterTypes = "highlights";
+
+// Light mode uses a darker pierre-light so syntax stays readable on every code surface.
+export const DIFF_THEME_NAMES = {
+  light: READABLE_LIGHT_THEME_NAME,
+  dark: "pierre-dark",
+} as const;
+
+export function registerSyntaxZedTheme(input: {
+  readonly name: string;
+  readonly baseTheme: string;
+  readonly syntax: ThemeSyntax;
+}): void {
+  registerCustomTheme(
+    input.name,
+    async () => {
+      const base = await getResolvedOrResolveTheme(input.baseTheme, PREFERRED_HIGHLIGHTER);
+      if (!base.zed) throw new Error(`${input.baseTheme} has no Highlights palette`);
+      const foreground = input.syntax.foreground?.color;
+      return {
+        ...base.zed,
+        name: input.name,
+        style: {
+          ...base.zed.style,
+          ...(foreground ? { "editor.foreground": foreground } : {}),
+          syntax: input.syntax,
+        },
+      };
+    },
+    "zed",
+  );
+}
 
 const MIN_CONTRAST = 4.5;
 // The darkest light code surface is a changed word on a deleted line (#f8d3d4, luminance
@@ -68,7 +112,7 @@ function withReadableSyntax(theme: ZedTheme): ZedTheme {
 registerCustomTheme(
   READABLE_LIGHT_THEME_NAME,
   async () => {
-    const base = await getResolvedOrResolveTheme("pierre-light", "highlights");
+    const base = await getResolvedOrResolveTheme("pierre-light", PREFERRED_HIGHLIGHTER);
     if (!base.zed) throw new Error("pierre-light has no Highlights palette");
     return withReadableSyntax(base.zed);
   },

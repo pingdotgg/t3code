@@ -1,14 +1,23 @@
 import { useGT } from "gt-react";
 import { PlayIcon, WrapTextIcon, CheckIcon, CopyIcon } from "lucide-react";
 import { toHtml } from "hast-util-to-html";
-import React, { use, useEffect, useState, type ReactNode } from "react";
+import React, {
+  Suspense,
+  use,
+  useEffect,
+  useId,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useClientSettings } from "../../hooks/useSettings";
-import type { DiffThemeName } from "../../lib/diffRendering";
+import { resolveWorkerSyntaxTheme, type DiffThemeName } from "../../lib/diffRendering";
 import {
   createIncrementalHighlightedDocument,
   highlightCodeToHast,
+  type HighlightedRoot,
 } from "../../lib/incrementalHighlighting";
 import { LRUCache } from "../../lib/lruCache";
 import { getSyntaxHighlighterPromise } from "../../lib/syntaxHighlighting";
@@ -27,6 +36,13 @@ import {
   highlighterLanguageOf,
 } from "./MarkdownCodeBlock.logic";
 import { reportMarkdownActionFailure } from "./markdownActionFailure";
+import {
+  disposeHighlightInWorker,
+  highlightCodeInWorker,
+  isMarkdownWorkerAvailable,
+  type WorkerHighlightResult,
+  type WorkerOutcome,
+} from "./markdownWorkerClient";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 
 const MAX_HIGHLIGHT_CACHE_ENTRIES = 500;
@@ -285,6 +301,9 @@ export function SuspenseShikiCodeBlock({
 }: SuspenseShikiCodeBlockProps) {
   const [hasStreamed, setHasStreamed] = useState(isStreaming);
   if (isStreaming && !hasStreamed) setHasStreamed(true);
+  // Pin worker mode per mount so a late worker failure never swaps committed DOM
+  // for a bare suspending child under the outer Suspense boundary.
+  const [useWorker] = useState(isMarkdownWorkerAvailable);
   const language = highlighterLanguageOf(extractFenceLanguage(className));
   const cacheKey = createHighlightCacheKey(code, language, themeName);
   // Once lines are mounted individually, keep that renderer when streaming
@@ -297,6 +316,19 @@ export function SuspenseShikiCodeBlock({
       <div
         className="chat-markdown-shiki"
         dangerouslySetInnerHTML={{ __html: cachedHighlightedHtml }}
+      />
+    );
+  }
+
+  if (useWorker) {
+    return (
+      <WorkerShikiCodeBlock
+        code={code}
+        language={language}
+        themeName={themeName}
+        cacheKey={cacheKey}
+        isStreaming={isStreaming}
+        preserveLines={isStreaming || hasStreamed}
       />
     );
   }
@@ -320,6 +352,371 @@ interface UncachedShikiCodeBlockProps {
   cacheKey: string;
   isStreaming: boolean;
   preserveLines: boolean;
+}
+
+type WorkerCodeHighlightSnapshot =
+  | { readonly phase: "pending" }
+  | {
+      readonly phase: "ready";
+      readonly configKey: string;
+      readonly code: string;
+      readonly result: WorkerHighlightResult;
+    }
+  | { readonly phase: "fallback" };
+
+const PENDING_HIGHLIGHT_SNAPSHOT: WorkerCodeHighlightSnapshot = { phase: "pending" };
+const FALLBACK_HIGHLIGHT_SNAPSHOT: WorkerCodeHighlightSnapshot = { phase: "fallback" };
+
+type WorkerCodeHighlightMachineState =
+  | {
+      readonly phase: "idle";
+      readonly nextAttemptId: number;
+      readonly snapshot: WorkerCodeHighlightSnapshot;
+    }
+  | {
+      readonly phase: "active";
+      readonly nextAttemptId: number;
+      readonly configKey: string;
+      readonly activeAttemptId: number;
+      readonly appliedAttemptId: number;
+      readonly isStreaming: boolean;
+      readonly snapshot: WorkerCodeHighlightSnapshot;
+    }
+  | {
+      readonly phase: "fallback";
+      readonly snapshot: WorkerCodeHighlightSnapshot;
+    };
+
+type WorkerCodeHighlightEvent =
+  | {
+      readonly type: "sync";
+      readonly configKey: string;
+      readonly code: string;
+      readonly cacheKey: string;
+      readonly isStreaming: boolean;
+    }
+  | {
+      readonly type: "outcome";
+      readonly attemptId: number;
+      readonly configKey: string;
+      readonly code: string;
+      readonly cacheKey: string;
+      readonly outcome: WorkerOutcome<WorkerHighlightResult>;
+    }
+  | { readonly type: "dispose" };
+
+type WorkerCodeHighlightEffect =
+  | { readonly type: "request"; readonly attemptId: number }
+  | {
+      readonly type: "cache_html";
+      readonly cacheKey: string;
+      readonly result: WorkerHighlightResult;
+    }
+  | { readonly type: "dispose_worker" };
+
+function transitionWorkerCodeHighlight(
+  state: WorkerCodeHighlightMachineState,
+  event: WorkerCodeHighlightEvent,
+): {
+  readonly state: WorkerCodeHighlightMachineState;
+  readonly effects: ReadonlyArray<WorkerCodeHighlightEffect>;
+} {
+  if (state.phase === "fallback") {
+    return { state, effects: [] };
+  }
+  switch (event.type) {
+    case "sync": {
+      if (
+        !event.isStreaming &&
+        state.snapshot.phase === "ready" &&
+        state.snapshot.configKey === event.configKey &&
+        state.snapshot.code === event.code &&
+        (state.phase === "idle" || state.activeAttemptId === state.appliedAttemptId)
+      ) {
+        return state.phase === "active"
+          ? {
+              state: {
+                phase: "idle",
+                nextAttemptId: state.nextAttemptId,
+                snapshot: state.snapshot,
+              },
+              effects: [
+                { type: "cache_html", cacheKey: event.cacheKey, result: state.snapshot.result },
+                { type: "dispose_worker" },
+              ],
+            }
+          : { state, effects: [] };
+      }
+      const attemptId = state.nextAttemptId + 1;
+      const sameConfig = state.phase === "active" && state.configKey === event.configKey;
+      return {
+        state: {
+          phase: "active",
+          nextAttemptId: attemptId,
+          configKey: event.configKey,
+          activeAttemptId: attemptId,
+          appliedAttemptId: sameConfig ? state.appliedAttemptId : 0,
+          isStreaming: event.isStreaming,
+          snapshot: state.snapshot,
+        },
+        effects: [{ type: "request", attemptId }],
+      };
+    }
+    case "outcome": {
+      if (state.phase !== "active" || state.configKey !== event.configKey) {
+        return { state, effects: [] };
+      }
+      if (event.outcome.status === "unavailable") {
+        if (event.attemptId !== state.activeAttemptId) {
+          return { state, effects: [] };
+        }
+        return {
+          state: { phase: "fallback", snapshot: FALLBACK_HIGHLIGHT_SNAPSHOT },
+          effects: [{ type: "dispose_worker" }],
+        };
+      }
+      if (event.outcome.status !== "ok") return { state, effects: [] };
+      if (event.attemptId <= state.appliedAttemptId) return { state, effects: [] };
+      if (!state.isStreaming && event.attemptId !== state.activeAttemptId) {
+        return { state, effects: [] };
+      }
+      const snapshot: WorkerCodeHighlightSnapshot = {
+        phase: "ready",
+        configKey: event.configKey,
+        code: event.code,
+        result: event.outcome.value,
+      };
+      if (!state.isStreaming) {
+        return {
+          state: {
+            phase: "idle",
+            nextAttemptId: state.nextAttemptId,
+            snapshot,
+          },
+          effects: [
+            { type: "cache_html", cacheKey: event.cacheKey, result: event.outcome.value },
+            { type: "dispose_worker" },
+          ],
+        };
+      }
+      return {
+        state: {
+          ...state,
+          appliedAttemptId: event.attemptId,
+          snapshot,
+        },
+        effects: [],
+      };
+    }
+    case "dispose":
+      if (state.phase !== "active") {
+        return { state, effects: [] };
+      }
+      return {
+        state: {
+          phase: "idle",
+          nextAttemptId: state.nextAttemptId,
+          snapshot: state.snapshot,
+        },
+        effects: [{ type: "dispose_worker" }],
+      };
+  }
+}
+
+type ActiveWorkerHighlight =
+  | { readonly kind: "html"; readonly html: string }
+  | {
+      readonly kind: "root";
+      readonly root: HighlightedRoot;
+      readonly trailingCode: string;
+    };
+
+function selectActiveWorkerHighlight(
+  snapshot: WorkerCodeHighlightSnapshot,
+  input: {
+    readonly code: string;
+    readonly configKey: string;
+    readonly preserveLines: boolean;
+  },
+): ActiveWorkerHighlight | null {
+  if (snapshot.phase !== "ready" || snapshot.configKey !== input.configKey) return null;
+  if (snapshot.code === input.code) {
+    return snapshot.result.kind === "html"
+      ? snapshot.result
+      : { kind: "root", root: snapshot.result.root, trailingCode: "" };
+  }
+  if (
+    input.preserveLines &&
+    snapshot.result.kind === "root" &&
+    input.code.startsWith(snapshot.code)
+  ) {
+    return {
+      kind: "root",
+      root: snapshot.result.root,
+      trailingCode: input.code.slice(snapshot.code.length),
+    };
+  }
+  return null;
+}
+
+function createWorkerHighlightController(streamKey: string) {
+  let state: WorkerCodeHighlightMachineState = {
+    phase: "idle",
+    nextAttemptId: 0,
+    snapshot: PENDING_HIGHLIGHT_SNAPSHOT,
+  };
+  const listeners = new Set<() => void>();
+
+  const apply = (
+    event: WorkerCodeHighlightEvent,
+    requestInput?: {
+      readonly code: string;
+      readonly language: string;
+      readonly themeName: DiffThemeName;
+      readonly cacheKey: string;
+      readonly configKey: string;
+      readonly preserveLines: boolean;
+    },
+  ) => {
+    const previousSnapshot = state.snapshot;
+    const next = transitionWorkerCodeHighlight(state, event);
+    state = next.state;
+    for (const effect of next.effects) {
+      if (effect.type === "dispose_worker") {
+        disposeHighlightInWorker(streamKey);
+      } else if (effect.type === "cache_html") {
+        const html =
+          effect.result.kind === "html" ? effect.result.html : toHtml(effect.result.root);
+        highlightedCodeCache.set(
+          effect.cacheKey,
+          html,
+          estimateHighlightedSize(html, effect.cacheKey),
+        );
+      } else if (effect.type === "request" && requestInput !== undefined) {
+        const { code, language, themeName, cacheKey, configKey, preserveLines } = requestInput;
+        const attemptId = effect.attemptId;
+        void highlightCodeInWorker({
+          key: streamKey,
+          code,
+          language,
+          themeName,
+          customTheme: resolveWorkerSyntaxTheme(themeName),
+          incremental: preserveLines,
+        }).then((outcome) => {
+          apply({ type: "outcome", attemptId, configKey, code, cacheKey, outcome });
+        });
+      }
+    }
+    if (state.snapshot !== previousSnapshot) {
+      for (const listener of listeners) listener();
+    }
+  };
+
+  return {
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    getSnapshot: () => state.snapshot,
+    sync: (input: {
+      readonly code: string;
+      readonly language: string;
+      readonly themeName: DiffThemeName;
+      readonly cacheKey: string;
+      readonly configKey: string;
+      readonly isStreaming: boolean;
+      readonly preserveLines: boolean;
+    }) => {
+      apply(
+        {
+          type: "sync",
+          configKey: input.configKey,
+          code: input.code,
+          cacheKey: input.cacheKey,
+          isStreaming: input.isStreaming,
+        },
+        input,
+      );
+    },
+    dispose: () => apply({ type: "dispose" }),
+  };
+}
+
+function WorkerShikiCodeBlock({
+  code,
+  language,
+  themeName,
+  cacheKey,
+  isStreaming,
+  preserveLines,
+}: UncachedShikiCodeBlockProps) {
+  const streamKey = useId();
+  const configKey = `${language}\u0000${themeName}\u0000${preserveLines ? "1" : "0"}`;
+  const [controller] = useState(() => createWorkerHighlightController(streamKey));
+  const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- disposes the code block's incremental tokenizer in the Web Worker on unmount or Activity hide
+  useEffect(() => () => controller.dispose(), [controller]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- offloads code syntax highlighting to the markdown Web Worker with latest-wins deduplication
+  useEffect(() => {
+    controller.sync({
+      code,
+      language,
+      themeName,
+      cacheKey,
+      configKey,
+      isStreaming,
+      preserveLines,
+    });
+  }, [cacheKey, code, configKey, controller, isStreaming, language, preserveLines, themeName]);
+
+  if (snapshot.phase === "fallback") {
+    // Isolate fallback suspension so React unmounts the worker placeholder
+    // instead of hiding it beside the outer Suspense boundary's fallback.
+    return (
+      <Suspense
+        fallback={
+          <pre className="diffs" tabIndex={0}>
+            <code>{code}</code>
+          </pre>
+        }
+      >
+        <UncachedShikiCodeBlock
+          code={code}
+          language={language}
+          themeName={themeName}
+          cacheKey={cacheKey}
+          isStreaming={isStreaming}
+          preserveLines={preserveLines}
+        />
+      </Suspense>
+    );
+  }
+
+  const activeResult = selectActiveWorkerHighlight(snapshot, {
+    code,
+    configKey,
+    preserveLines,
+  });
+
+  if (activeResult === null) {
+    return (
+      <pre className="diffs" tabIndex={0}>
+        <code>{code}</code>
+      </pre>
+    );
+  }
+
+  return activeResult.kind === "html" ? (
+    <div className="chat-markdown-shiki" dangerouslySetInnerHTML={{ __html: activeResult.html }} />
+  ) : (
+    <div className="chat-markdown-shiki">
+      <HighlightedCodeLines root={activeResult.root} trailingCode={activeResult.trailingCode} />
+    </div>
+  );
 }
 
 function UncachedShikiCodeBlock({

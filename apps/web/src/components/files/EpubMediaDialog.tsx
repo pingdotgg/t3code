@@ -1,13 +1,23 @@
 import { useGT } from "gt-react";
+import { use } from "react";
+import { HiddenThreadContext } from "~/components/chat/backgroundThread";
 import { Dialog, DialogHeader, DialogPopup, DialogTitle } from "~/components/ui/dialog";
 
 const localBlob = (src: string | null) => (src?.startsWith("blob:") ? src : undefined);
+
+function pauseMediaOnCleanup(element: HTMLMediaElement | null) {
+  if (!element) return;
+  return () => {
+    element.pause();
+  };
+}
 
 export function EpubMediaDialog(props: {
   readonly media: HTMLMediaElement;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
+  const hiddenThread = use(HiddenThreadContext);
   const media = props.media;
   const src = localBlob(media.getAttribute("src"));
   const sources = Array.from(media.querySelectorAll("source"), (source) => (
@@ -34,7 +44,7 @@ export function EpubMediaDialog(props: {
     (isVideo ? gt`Video preview` : gt`Audio preview`);
   return (
     <Dialog
-      open
+      open={!hiddenThread}
       onOpenChange={(open) => {
         if (!open) props.onClose();
       }}
@@ -46,6 +56,7 @@ export function EpubMediaDialog(props: {
         <div className="px-4 pb-4">
           {isVideo ? (
             <video
+              ref={pauseMediaOnCleanup}
               aria-label={title}
               className="max-h-[60dvh] w-full"
               controls
@@ -61,6 +72,7 @@ export function EpubMediaDialog(props: {
             </video>
           ) : (
             <audio
+              ref={pauseMediaOnCleanup}
               aria-label={title}
               className="w-full"
               controls

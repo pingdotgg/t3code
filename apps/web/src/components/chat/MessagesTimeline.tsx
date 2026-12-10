@@ -836,6 +836,30 @@ const ConversationTimeline = memo(function ConversationTimeline({
   if (nextOpening !== listOpening) setListOpening(nextOpening);
   const listOpenedOn = nextOpening.mounted ? nextOpening.identity : null;
   const viewportRef = useRef<TimelineViewport | null>(null);
+  const wasHiddenRef = useRef(false);
+  const restoreAfterActivityReveal = useStableCallback(() => {
+    const latestState = timelineListStateFor(listIdentityKey);
+    setListState((current) => ({
+      identity: listIdentityKey,
+      rememberedPosition: latestState.rememberedPosition,
+      workGroupViewState:
+        latestState.rememberedPosition?.disclosures?.workGroupState ?? current.workGroupViewState,
+      findOpenAtOpening: findOpen,
+    }));
+    setListOpening((current) => (current.mounted ? { mounted: true, identity: null } : current));
+    setPositionedThreadKey(null);
+    setSettlingListIdentity(listIdentityKey);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- re-arms scroll restoration when returning from an Activity hide that reset DOM scrollTop to 0
+  useLayoutEffect(() => {
+    if (wasHiddenRef.current) {
+      wasHiddenRef.current = false;
+      restoreAfterActivityReveal();
+    }
+    return () => {
+      wasHiddenRef.current = true;
+    };
+  }, [restoreAfterActivityReveal]);
   const navigateTimeline = () => viewportRef.current?.navigate({ releasesFollow: true });
   const restoreReady = restoringThreadPosition && rows.length > 0;
   // Z: syncs LegendList's scroll position with which thread it shows. The list
@@ -1045,7 +1069,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   } | null>(null);
   const rememberPosition = (followingEnd: boolean) => {
     const state = listRef.current?.getState?.();
-    if (restoringThreadPosition || state?.data !== rows) return;
+    if (restoringThreadPosition || wasHiddenRef.current || state?.data !== rows) return;
     const isAtEnd = resolveTimelineIsAtEnd(state);
     const position = state.data.length ? resolveWorkGroupScrollAnchor(state) : undefined;
     if (position && isAtEnd !== undefined) {
@@ -1108,6 +1132,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     }
   };
   const dispatchHistoryAutoLoad = (type: "scroll" | "intent-up" | "sync" | "layout-settled") => {
+    if (wasHiddenRef.current) return;
     if (historyControls === undefined && historyAutoLoadRef.current.phase === "idle") return;
     const listState = listRef.current?.getState?.();
     const scrollNode = listRef.current?.getScrollableNode();
@@ -1166,7 +1191,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const dispatchHistoryAutoLoadStable = useStableCallback(dispatchHistoryAutoLoad);
 
   const handleScroll = () => {
-    if (restoringThreadPosition || listRef.current?.getState?.().data !== rows) return;
+    if (
+      restoringThreadPosition ||
+      wasHiddenRef.current ||
+      listRef.current?.getState?.().data !== rows
+    )
+      return;
     const isAtEnd = rememberPosition(liveFollowEnabled && !anchoredEndSpace);
     if (isAtEnd !== undefined && !citationPositioning) {
       onIsAtEndChange(isAtEnd);

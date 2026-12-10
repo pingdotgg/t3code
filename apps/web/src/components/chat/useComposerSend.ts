@@ -299,6 +299,7 @@ interface ComposerSendInput {
   readonly optimisticBlobPreviews: {
     readonly track: (message: ChatMessage) => void;
     readonly release: (message: ChatMessage) => void;
+    readonly isRetained: () => boolean;
   };
   readonly setFeedbackSubmissionsByThreadKey: Dispatch<
     SetStateAction<Record<string, ReadonlyArray<CodexFeedbackSubmission>>>
@@ -1506,9 +1507,12 @@ export function useComposerSend(input: ComposerSendInput) {
           ? { inputIntent: "steer" as const }
           : {}),
     };
-    // After leaving the thread during an upload, its previews were already released and the
-    // message is never shown, so tracking them would keep them alive past the thread.
-    if (currentRouteThreadKeyRef.current === routeThreadKey) {
+    // Keep previews alive while the thread is active or still retained in the warm Activity cache;
+    // once evicted or unhosted+unmounted, tracking them would keep them alive past the thread.
+    if (
+      currentRouteThreadKeyRef.current === routeThreadKey ||
+      optimisticBlobPreviews.isRetained()
+    ) {
       optimisticBlobPreviews.track(optimisticMessage);
     } else {
       optimisticBlobPreviews.release(optimisticMessage);
