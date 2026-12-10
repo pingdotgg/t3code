@@ -90,7 +90,7 @@ export type WaylandClipboardCommand =
 
 export type WaylandClipboardWorkerMessage =
   | { readonly type: "ready"; readonly available: true; readonly wakeWriteFd: number }
-  | { readonly type: "ready"; readonly available: false }
+  | { readonly type: "ready"; readonly available: false; readonly permanent: boolean }
   | { readonly type: "result"; readonly requestId: number; readonly ok: boolean };
 
 interface DataSourceState {
@@ -327,20 +327,20 @@ async function start(): Promise<void> {
   try {
     libc = await loadLinuxLibc();
   } catch {
-    postToParent(parentPort, { type: "ready", available: false });
+    postToParent(parentPort, { type: "ready", available: false, permanent: true });
     return;
   }
 
   const wlFd = connectWaylandSocket(libc, workerData.socketPath);
   if (wlFd < 0) {
-    postToParent(parentPort, { type: "ready", available: false });
+    postToParent(parentPort, { type: "ready", available: false, permanent: false });
     return;
   }
 
   const scratchAddr = libc.calloc(1, SCRATCH_SIZE);
   if (scratchAddr === 0n) {
     libc.close(wlFd);
-    postToParent(parentPort, { type: "ready", available: false });
+    postToParent(parentPort, { type: "ready", available: false, permanent: false });
     return;
   }
 
@@ -348,7 +348,7 @@ async function start(): Promise<void> {
   if (libc.pipe2(pipeFds, O_CLOEXEC | O_NONBLOCK) !== 0) {
     libc.free(scratchAddr);
     libc.close(wlFd);
-    postToParent(parentPort, { type: "ready", available: false });
+    postToParent(parentPort, { type: "ready", available: false, permanent: false });
     return;
   }
   const wakeReadFd = pipeFds.readInt32LE(0);
@@ -386,6 +386,7 @@ async function start(): Promise<void> {
   let recvRemainder: Buffer = Buffer.alloc(0);
   const receivedFds: number[] = [];
   const sources = new Map<number, DataSourceState>();
+  const cancelledSourceIds = new Set<number>();
   const activeTransfers: ActiveTransfer[] = [];
   const pendingSyncs = new Map<number, number>();
   let fatalError = false;
@@ -544,7 +545,7 @@ async function start(): Promise<void> {
     )
   ) {
     cleanup(true);
-    postToParent(parentPort, { type: "ready", available: false });
+    postToParent(parentPort, { type: "ready", available: false, permanent: false });
     return;
   }
 
@@ -599,8 +600,10 @@ async function start(): Promise<void> {
   const seatGlobal = discovered.seat;
   const managerGlobal = discovered.manager;
   if (!initDone || fatalError || !seatGlobal || !managerGlobal) {
+    // Only latch permanent unavailability when registry discovery completed without data-control.
+    const permanent = initDone && !fatalError && (!seatGlobal || !managerGlobal);
     cleanup(true);
-    postToParent(parentPort, { type: "ready", available: false });
+    postToParent(parentPort, { type: "ready", available: false, permanent });
     return;
   }
 
@@ -626,7 +629,7 @@ async function start(): Promise<void> {
     )
   ) {
     cleanup(true);
-    postToParent(parentPort, { type: "ready", available: false });
+    postToParent(parentPort, { type: "ready", available: false, permanent: false });
     return;
   }
 
@@ -635,7 +638,9 @@ async function start(): Promise<void> {
       if (opcode === WL_DISPLAY_EVENT_ERROR) {
         fatalError = true;
       } else if (opcode === WL_DISPLAY_EVENT_DELETE_ID && payload.byteLength >= 4) {
-        freeIds.push(payload.readUInt32LE(0));
+        const deletedId = payload.readUInt32LE(0);
+        cancelledSourceIds.delete(deletedId);
+        freeIds.push(deletedId);
       }
       return;
     }
@@ -662,7 +667,9 @@ async function start(): Promise<void> {
 
     const source = sources.get(objectId);
     if (!source) {
-      if (opcode === DATA_CONTROL_SOURCE_EVENT_SEND) {
+      // Only consume a queued fd for our own recently cancelled data_source; unrelated objects
+      // (such as server-created data_offer.offer events) share opcode 0 without carrying an fd.
+      if (opcode === DATA_CONTROL_SOURCE_EVENT_SEND && cancelledSourceIds.has(objectId)) {
         const fd = receivedFds.shift();
         if (fd !== undefined) libc.close(fd);
       }
@@ -672,6 +679,7 @@ async function start(): Promise<void> {
     if (opcode === DATA_CONTROL_SOURCE_EVENT_CANCELLED) {
       source.cancelled = true;
       sources.delete(source.id);
+      cancelledSourceIds.add(source.id);
       void sendAllWayland(encodeDataSourceDestroy(source.id));
       releaseSourceIfUnused(source);
       return;
@@ -752,7 +760,7 @@ async function start(): Promise<void> {
 
   if (!bindDone || fatalError) {
     cleanup(true);
-    postToParent(parentPort, { type: "ready", available: false });
+    postToParent(parentPort, { type: "ready", available: false, permanent: false });
     return;
   }
 

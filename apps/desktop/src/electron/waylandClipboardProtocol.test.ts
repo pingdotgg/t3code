@@ -65,6 +65,12 @@ describe("waylandClipboardProtocol", () => {
       interfaceName: "ext_data_control_manager_v1",
       version: 1,
     });
+
+    // Reject oversized unsigned lengths that would wrap negative under 32-bit bitwise alignment.
+    const oversized = Buffer.alloc(16);
+    oversized.writeUInt32LE(0xfffffffd, 4);
+    expect(readWaylandString(oversized, 4)).toBeNull();
+    expect(parseRegistryGlobal(oversized)).toBeNull();
   });
 
   it("resolves Wayland socket paths from XDG_RUNTIME_DIR or absolute WAYLAND_DISPLAY", () => {

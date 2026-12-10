@@ -28,10 +28,10 @@ export interface WaylandClipboardThread {
 export function resolveWaylandSocketPath(env: NodeJS.ProcessEnv): string | null {
   const display = env.WAYLAND_DISPLAY?.trim();
   if (!display) return null;
-  if (NodePath.isAbsolute(display)) return display;
+  if (NodePath.posix.isAbsolute(display)) return display;
   const runtimeDir = env.XDG_RUNTIME_DIR?.trim();
   if (!runtimeDir) return null;
-  return NodePath.join(runtimeDir, display);
+  return NodePath.posix.join(runtimeDir, display);
 }
 
 export function isWaylandClipboardSupportedPlatform(
@@ -148,7 +148,9 @@ export function startWaylandClipboardThread(options: {
       }
       if (raw.type === "ready") {
         if (!raw.available) {
-          permanentlyUnavailable = true;
+          if (raw.permanent) {
+            permanentlyUnavailable = true;
+          }
           reset();
           return;
         }

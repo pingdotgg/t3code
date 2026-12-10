@@ -282,14 +282,10 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   startFileDrag: (input) => ipcRenderer.invoke(IpcChannels.START_FILE_DRAG_CHANNEL, input),
   openExternal: (url: string) => ipcRenderer.invoke(IpcChannels.OPEN_EXTERNAL_CHANNEL, url),
   readMedia: (url: string) => ipcRenderer.invoke(IpcChannels.READ_MEDIA_CHANNEL, url),
-  writeClipboardPng: (
-    png: Uint8Array,
-    options?: { readonly text?: string; readonly html?: string },
-  ) =>
-    ipcRenderer.invoke(
-      IpcChannels.WRITE_CLIPBOARD_PNG_CHANNEL,
-      options === undefined ? png : { png, ...options },
-    ),
+  writeClipboardPng: (png: Uint8Array) =>
+    ipcRenderer.invoke(IpcChannels.WRITE_CLIPBOARD_PNG_CHANNEL, png),
+  writeClipboardRichPng: (input) =>
+    ipcRenderer.invoke(IpcChannels.WRITE_CLIPBOARD_PNG_CHANNEL, input),
   writeClipboardImageFile: (input) =>
     ipcRenderer.invoke(IpcChannels.WRITE_CLIPBOARD_IMAGE_FILE_CHANNEL, input),
   checkSystemPermission: (pane: string) =>

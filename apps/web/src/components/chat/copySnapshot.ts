@@ -12,9 +12,13 @@ import { focusedClipboard } from "../../threadPopoutStore";
 export async function copySnapshot(src: string, text: string, fragment: string): Promise<void> {
   const html = encodeComposerContextClipboardHtml(text, fragment);
   const desktop = typeof window === "undefined" ? undefined : window.desktopBridge;
-  if (desktop?.writeClipboardPng) {
+  if (desktop?.writeClipboardRichPng) {
     const png = await readMediaPng(src);
-    await desktop.writeClipboardPng(new Uint8Array(await png.arrayBuffer()), { text, html });
+    await desktop.writeClipboardRichPng({
+      png: new Uint8Array(await png.arrayBuffer()),
+      text,
+      html,
+    });
     return;
   }
   if (!focusedClipboard()?.write || typeof ClipboardItem === "undefined") {

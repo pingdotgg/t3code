@@ -157,8 +157,10 @@ export function readWaylandString(
   if (lenWithNul === 0) {
     return { value: "", nextOffset: offset + 4 };
   }
+  const available = payload.byteLength - offset - 4;
+  if (lenWithNul > available) return null;
   const padded = align4(lenWithNul);
-  if (offset + 4 + padded > payload.byteLength) return null;
+  if (padded > available) return null;
   const strEnd = offset + 4 + lenWithNul - 1;
   return {
     value: payload.toString("utf8", offset + 4, strEnd),
