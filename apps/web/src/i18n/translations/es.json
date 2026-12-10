@@ -9559,14 +9559,6 @@
   "d9b8c5ec4a64bf9a": ["Mostrar la terminal (", ["shortcut"], ")"],
   "e4ed2d349bddd9a5": "Mostrar la terminal",
   "b0e84e35de44a0c3": "Terminal",
-  "618698958b0620de": [
-    "Iniciado por un agente en ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " a través de un entorno vinculado."
-  ],
   "01b498bc46bc79d1": ["Vista previa de ", ["name"]],
   "8efcc803cb1c777c": "Vista previa de la imagen",
   "83d23a73a0803165": "Audio no disponible",

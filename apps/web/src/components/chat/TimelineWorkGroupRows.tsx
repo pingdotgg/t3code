@@ -1270,7 +1270,9 @@ function WorkingWindowView({
         aria-label={gt`Work history`}
         className={cn(
           // The gap under the bar sits inside the window, so its fade reaches the hairline.
-          "flex min-w-0 flex-col justify-end gap-1 overflow-clip pt-2 transition-[height] duration-200 ease-out motion-reduce:transition-none",
+          // The collapsed window keeps the gap inside its own scroller instead.
+          "flex min-w-0 flex-col justify-end gap-1 overflow-clip transition-[height] duration-200 ease-out motion-reduce:transition-none",
+          history !== null && "pt-2",
           open
             ? "[height:calc-size(auto,size)]"
             : "[height:calc-size(auto,min(size,220px))] not-supports-[height:calc-size(auto,size)]:max-h-[220px]",
@@ -1390,10 +1392,10 @@ function CollapsedWorkingWindow({
   }, [start]);
 
   return (
-    <div className="relative min-h-0 min-w-0 shrink-0">
+    <div className="working-window-scroll-fade relative min-h-0 min-w-0 shrink-0">
       <ScrollArea
         ref={rootRef}
-        className="h-auto max-h-[212px]"
+        className="h-auto max-h-[220px]"
         scrollFade
         scrollFadePadding={false}
         chainVerticalScroll
@@ -1407,7 +1409,7 @@ function CollapsedWorkingWindow({
           if (atEnd) setStart(Math.max(start, items.length - WORKING_WINDOW_TAIL));
         }}
       >
-        <div ref={contentRef} className="flex min-w-0 flex-col gap-1">
+        <div ref={contentRef} className="flex min-w-0 flex-col gap-1 pt-2">
           {leading}
           {start > 0 ? (
             <div

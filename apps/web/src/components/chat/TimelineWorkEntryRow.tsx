@@ -707,7 +707,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             : "text-dim-foreground",
   );
   const headingClass = showWarningIndicator
-    ? "text-foreground"
+    ? "text-label text-warning-foreground"
     : showDestructiveRowStyle
       ? "font-medium text-destructive"
       : workLogEntryIsToolLike(workEntry)

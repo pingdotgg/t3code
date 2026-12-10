@@ -10506,14 +10506,6 @@
   "d9b8c5ec4a64bf9a": ["Pokaż terminal (", ["shortcut"], ")"],
   "e4ed2d349bddd9a5": "Pokaż terminal",
   "b0e84e35de44a0c3": "Terminal",
-  "618698958b0620de": [
-    "Rozpoczęty przez agenta na ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " przez powiązane środowisko."
-  ],
   "01b498bc46bc79d1": ["Podgląd ", ["name"]],
   "8efcc803cb1c777c": "Podgląd obrazu",
   "83d23a73a0803165": "Dźwięk niedostępny",

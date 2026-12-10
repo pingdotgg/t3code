@@ -1966,6 +1966,14 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     var(--app-scrollbar-width) 100%;
 }
 
+/* The collapsed working window scrolls its rows up to the working line's
+   hairline, so its top fade hugs the line; the bottom keeps ScrollArea's fade. */
+@utility working-window-scroll-fade {
+  & [data-slot="scroll-area-viewport"] {
+    --tw-mask-top-from-position: calc(100% - min(0.5rem, var(--scroll-area-overflow-y-start)));
+  }
+}
+
 @utility working-window-collapse-fade {
   -webkit-mask-image: linear-gradient(to bottom, transparent 0.5rem, black 2rem);
   mask-image: linear-gradient(to bottom, transparent 0.5rem, black 2rem);
