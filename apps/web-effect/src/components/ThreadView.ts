@@ -3719,7 +3719,7 @@ const ThreadViewBase = Html.component({
                               threadId: h.props.threadId,
                               readable: readableReplies(snapshot?.rows ?? []),
                               ...(selectionStartsSideChats(meta, model, h.queries, m)
-                                ? { asksInSideChat: true }
+                                ? { asksInSideChat: true, sideChatStarting: model.sideChatStarting }
                                 : {}),
                             },
                             onEmit: (event) =>

@@ -426,7 +426,7 @@ const PlaceSelectionToolbar = Mount.make(
     }),
 );
 
-const CiteSelectionMessage = UiSchema.TaggedEnum({
+export const CiteSelectionMessage = UiSchema.TaggedEnum({
   Reported: { report: CiteSelectionReport },
   PressedCite: {},
   PressedAskInSideChat: {},
@@ -504,6 +504,8 @@ export const CiteSelectionToolbar = Html.component({
     readable: Schema.optional(Schema.Record(Schema.String, Schema.String)),
     /** Offers "Ask in side chat", which emits `AskedInSideChat`. */
     asksInSideChat: Schema.optional(Schema.Boolean),
+    /** Another side chat is still starting: "Ask in side chat" keeps the selection for later. */
+    sideChatStarting: Schema.optional(Schema.Boolean),
   }),
   model: Schema.Struct({
     shown: Schema.NullOr(
@@ -549,6 +551,7 @@ export const CiteSelectionToolbar = Html.component({
         if (
           shown === null ||
           $.props.asksInSideChat !== true ||
+          $.props.sideChatStarting === true ||
           shown.citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH
         ) {
           return $;
