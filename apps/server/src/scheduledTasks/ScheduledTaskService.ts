@@ -1504,8 +1504,11 @@ export const layer = Layer.effect(
               Effect.catch((cause) =>
                 Effect.logWarning("Scheduled task run failed", { taskId: task.id, cause }),
               ),
+              // Not awaited: a dispatch that never returns would hold the scheduler's
+              // permit and stop every other task. activeRuns keeps a task to one run.
+              Effect.forkIn(serviceScope, { startImmediately: true }),
             ),
-          { concurrency: 1, discard: true },
+          { discard: true },
         );
       },
     );

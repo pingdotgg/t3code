@@ -12504,6 +12504,8 @@
   "5608ecc50b01947d": "Odłożonych komputerów nie można użyć w odpowiedzi",
   "ef4cb923bcc27e45": "Odłożone pliki należą do innego środowiska",
   "accf62d0df299c53": "Przywróć ten prompt w środowisku, które otrzymało jego pliki.",
+  "3a642798c6a63f6d": "Odłożone wzmianki o wątkach należą do innego środowiska",
+  "766a05f89d701f65": "Przywróć ten prompt w środowisku, które może odczytać te wątki.",
   "0fd73b26bb7d56d5": "Przywróć ten prompt, gdy jego obrazy zostaną zapisane.",
   "ba7c2c6a906261d5": "Przywrócony prompt może ponownie pojawić się w schowku",
   "8cab6f88570418eb": "Pamięć przeglądarki odrzuciła aktualizację, więc ten wpis może nadal tam być po odświeżeniu.",
@@ -18021,6 +18023,7 @@
   "0b94a344e96fcd76": "Już dostępne lokalnie",
   "6f07262f55e55748": "Połączono",
   "d0ff3301635f91ab": "Pokaż błąd",
+  "2a2a42b92a143046": "Ten host urządzenia już nie istnieje.",
   "22ae7f418a124cfb": "Zapisz host",
   "95ba87d3f22e9cdd": "Lista urządzeń może być niekompletna",
   "265a9156386708bf": "Lista iOS może być niekompletna",
@@ -21088,6 +21091,18 @@
       }
     ]
   ],
+  "4982cc81f15d2b83": [
+    [
+      "count",
+      "plural",
+      {
+        "few": "dni",
+        "many": "dni",
+        "one": "dzień",
+        "other": "dni"
+      }
+    ]
+  ],
   "14c0cbf099871015": "Za",
   "449d7c48b8113f6a": "Dzisiaj",
   "e5ff1b8fe8ba62ee": "Opcje w każdym menu uśpienia, od najbliższych. Dni tygodnia oznaczają najbliższy po dzisiaj.",
@@ -21760,6 +21775,7 @@
   "2e487089c231536b": "Usługa",
   "c732b08a5fa8c3d7": "Bazowy adres URL",
   "3953d1cccd71ab7e": "Nazwa (opcjonalnie)",
+  "ab87d14b862648c5": "Ten generator tekstu już nie istnieje.",
   "9d9bb2b3999c408b": [
     {
       "i": 1,

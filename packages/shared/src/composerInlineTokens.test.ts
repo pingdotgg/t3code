@@ -171,6 +171,11 @@ describe("collectComposerInlineTokens", () => {
     expect(collectComposerInlineTokens("看（[a.md](a.md)）谢谢")).toEqual([
       { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 2, end: 14 },
     ]);
+    for (const mark of ["…", "’", "”", "»"]) {
+      expect(collectComposerInlineTokens(`See [a.md](a.md)${mark} then`)).toEqual([
+        { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 4, end: 16 },
+      ]);
+    }
   });
 
   it("keeps raw full-width punctuation in file link paths", () => {
@@ -224,6 +229,16 @@ describe("collectComposerInlineTokens", () => {
       { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 5, end: 17 },
     ]);
     expect(composerFileLinksToPlainText("See ([a.md](a.md))")).toBe("See (a.md)");
+  });
+
+  it.each(['"', "'", "“”", "‘’", "«»"])("keeps a file link chip wrapped in %s quotes", (quotes) => {
+    const [open = "", close = open] = [...quotes];
+    expect(collectComposerInlineTokens(`See ${open}[a.md](a.md)${close} `)).toEqual([
+      { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 5, end: 17 },
+    ]);
+    expect(composerFileLinksToPlainText(`See ${open}[a.md](a.md)${close}`)).toBe(
+      `See ${open}a.md${close}`,
+    );
   });
 
   it("leaves a context reference link alone", () => {
@@ -302,6 +317,7 @@ describe("restoreTrailingTokenSpace", () => {
     expect(restoreTrailingTokenSpace("look at @AGENTS.md", collect)).toBe("look at @AGENTS.md ");
     expect(restoreTrailingTokenSpace("看 @AGENTS.md。", collect)).toBe("看 @AGENTS.md。 ");
     expect(restoreTrailingTokenSpace("See @AGENTS.md…", collect)).toBe("See @AGENTS.md… ");
+    expect(restoreTrailingTokenSpace("See [a.md](a.md)…", collect)).toBe("See [a.md](a.md)… ");
     expect(restoreTrailingTokenSpace("Review [package.json](package.json).", collect)).toBe(
       "Review [package.json](package.json). ",
     );

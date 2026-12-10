@@ -154,11 +154,21 @@ const fontMimeBySignature = new Map([
   ["wOFF", fonts.woff],
   ["wOF2", fonts.woff2],
 ]);
+// Webfont generators still label data URL fonts with these older names.
 const legacyFonts: Record<string, string> = {
   "application/vnd.ms-opentype": "font/otf",
+  "application/x-font-opentype": "font/otf",
+  "font/opentype": "font/otf",
   "application/font-sfnt": "font/ttf",
+  "application/x-font-ttf": "font/ttf",
+  "application/x-font-truetype": "font/ttf",
+  "font/truetype": "font/ttf",
   "application/font-woff": "font/woff",
+  "application/x-font-woff": "font/woff",
+  "application/font-woff2": "font/woff2",
 };
+// Browsers and older tools also label JPEG data URLs image/jpg.
+const legacyImages: Record<string, string> = { "image/jpg": "image/jpeg" };
 const audiovisual: Record<string, string> = {
   mp3: "audio/mpeg",
   m4a: "audio/mp4",
@@ -546,8 +556,9 @@ export async function openEpub(archive: JSZip) {
       const header = /^data:([\w.+-]+\/[\w.+-]+)?(?:;[\w.+-]+=[\w.+-]+)*;base64,/i.exec(source);
       if (!header) return "";
       const declared = header[1]?.toLowerCase();
+      const legacy = kind === "font" ? legacyFonts : legacyImages;
       const expectedMime =
-        declared && (Object.hasOwn(legacyFonts, declared) ? legacyFonts[declared] : declared);
+        declared && (Object.hasOwn(legacy, declared) ? legacy[declared] : declared);
       if (expectedMime && !Object.values(kind === "font" ? fonts : images).includes(expectedMime))
         return "";
       const cacheKey = `${kind}:${svgDepth ? "embedded:" : "blob:"}${source}`;
