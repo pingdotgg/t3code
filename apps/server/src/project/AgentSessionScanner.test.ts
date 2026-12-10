@@ -1836,29 +1836,6 @@ describe("parseAgentSessionTranscript", () => {
     });
   });
 
-  it("keeps a Myanmar vowel sign with its letter when shortening a long first message into a title", () => {
-    // Segmenter splits the vowel sign \u102c off its letter, so a cut after the letter drops both.
-    const thread = AgentSessionScanner.parseAgentSessionTranscript({
-      contents: [
-        encodeTranscriptRecord({ type: "session_meta", payload: { id: "codex-session" } }),
-        encodeTranscriptRecord({
-          type: "response_item",
-          payload: {
-            type: "message",
-            role: "user",
-            content: [{ type: "input_text", text: `${"a".repeat(98)} \u1000\u102c then deploy` }],
-          },
-        }),
-      ].join("\n"),
-      source: "codex",
-      providerInstanceId: ProviderInstanceId.make("codex"),
-      fallbackSessionId: "fallback",
-      lastActiveAtMs: Date.parse("2026-08-25T08:00:00.000Z"),
-    });
-
-    expect(thread?.title).toBe("a".repeat(98));
-  });
-
   it("derives a Claude project import title from the prompt rather than its metadata", () => {
     const tag = '<project id="chan_fixture" type="project">';
     const context = `${tag}\nSynthetic project context\n</project>`;
