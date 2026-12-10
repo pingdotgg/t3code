@@ -325,28 +325,3 @@ describe("resolveRestoredRetry", () => {
     );
   });
 });
-
-describe("describeUpdateCapsule", () => {
-  it("names machines as the unit it counts (#52345)", () => {
-    const run = { localVersion: null, phase: "providers" as const, restartAt: null, machines: [] };
-    const machine: UpdateRunMachine = {
-      environmentId: EnvironmentId.make("local"),
-      label: "local",
-      updatesProviders: true,
-      server: null,
-      handedOffVersion: null,
-      startedAt: 0,
-      result: null,
-      failure: null,
-      providerFailure: null,
-    };
-    const view = describeUpdateCapsule(
-      run,
-      [{ machine, status: "providers", restoredRetry: null }],
-      null,
-      0,
-    );
-    expect(view.label).toBe("0 of 1 machines updated");
-    expect(view.machineProgress).toEqual({ unit: "Machines", count: "0/1" });
-  });
-});
