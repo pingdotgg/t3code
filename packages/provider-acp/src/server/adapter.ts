@@ -2357,6 +2357,28 @@ interface ActiveAcpSubagent {
   lifecycleEpoch: number;
 }
 
+const decodeAcpDirectedText = Schema.decodeUnknownOption(
+  Schema.Struct({
+    messageId: Schema.String,
+    senderSessionId: Schema.String,
+    recipientSessionId: Schema.String,
+    senderMessageId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    recipientMessageId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    content: Schema.NonEmptyArray(
+      Schema.Struct({ type: Schema.Literal("text"), text: Schema.String }),
+    ),
+  }),
+);
+
+function acpDirectedText(update: EffectAcpSchema.SessionUpdate) {
+  if (update.sessionUpdate !== "_t3_unknown" || update.originalSessionUpdate !== "session_message")
+    return undefined;
+  const decoded = decodeAcpDirectedText(update.raw);
+  if (Option.isNone(decoded)) return undefined;
+  const { content, ...message } = decoded.value;
+  return { ...message, text: content.map((block) => block.text).join("\n") };
+}
+
 interface AcpNativeChildSession {
   parentSessionId: string | null;
   status: "running" | "completed" | "failed" | "cancelled";
@@ -2369,6 +2391,11 @@ interface AcpNativeChildSession {
   subagent: ActiveAcpSubagent | undefined;
   owner: ActiveAcpTurn | undefined;
   readonly pending: Array<EffectAcpSchema.SessionNotification>;
+  lastProjectedReply?: {
+    readonly id: string;
+    readonly recipientId: string;
+    readonly text: string;
+  };
 }
 
 function acpSubagentTranscriptEntryFingerprint(entry: AcpSubagentTranscriptEntry): string {
@@ -5884,7 +5911,33 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             return;
           }
           const update = notification.update;
-          if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
+          const message = acpDirectedText(update);
+          if (
+            message !== undefined &&
+            message.senderSessionId === notification.sessionId &&
+            message.recipientSessionId === child.parentSessionId &&
+            message.recipientMessageId != null &&
+            message.text.length > 0 &&
+            owner === child
+          ) {
+            // A linked reply can stand on its own when the child sent no assistant snapshot.
+            if (![...subagent.assistantMessages.values()].includes(message.text)) {
+              yield* emitSubagentAssistant(
+                subagent,
+                message.text,
+                "replace",
+                `session-reply:${message.messageId}`,
+              );
+            }
+            child.lastProjectedReply = {
+              id: message.messageId,
+              recipientId: message.recipientMessageId,
+              text: message.text,
+            };
+          } else if (
+            update.sessionUpdate === "tool_call" ||
+            update.sessionUpdate === "tool_call_update"
+          ) {
             for (const event of parseSessionUpdateEvent(notification).events) {
               if (event._tag === "ToolCallUpdated") {
                 const tool = flavor.normalizeToolCall?.(event.toolCall) ?? event.toolCall;
@@ -5909,9 +5962,37 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (!followsAgentWorkState || flavor.extractSubagentSessionEvent === undefined)
             return false;
           const root = yield* Ref.get(activeSessionId);
-          const extracted = flavor.extractSubagentSessionEvent(notification);
-          // A message delegates only to an announced child, from its announced parent. Agents
-          // also publish a child's reply on the parent's session, addressed to the parent.
+          const message = acpDirectedText(notification.update);
+          const sender =
+            message === undefined ? undefined : nativeChildren.get(message.senderSessionId);
+          if (
+            message?.recipientSessionId === notification.sessionId &&
+            sender?.parentSessionId === notification.sessionId &&
+            sender.lastProjectedReply !== undefined &&
+            sender.lastProjectedReply.id === message.senderMessageId &&
+            sender.lastProjectedReply.recipientId === message.messageId &&
+            sender.lastProjectedReply.text === message.text
+          ) {
+            return true;
+          }
+
+          // If the parent reports the outgoing view first, project its linked delegation
+          // under the child's message ID. The incoming view can then name the same item.
+          const extracted: AcpSubagentSessionEvent | undefined =
+            message?.senderSessionId === notification.sessionId &&
+            message.recipientMessageId != null &&
+            message.text.length > 0 &&
+            nativeChildren.get(message.recipientSessionId)?.parentSessionId ===
+              notification.sessionId
+              ? {
+                  type: "delegation",
+                  childSessionId: message.recipientSessionId,
+                  parentSessionId: message.senderSessionId,
+                  delegationId: message.recipientMessageId,
+                  prompt: message.text,
+                }
+              : flavor.extractSubagentSessionEvent(notification);
+          // A message delegates only to an announced child, from its announced parent.
           const delegated =
             extracted?.type === "delegation"
               ? nativeChildren.get(extracted.childSessionId)
@@ -8248,14 +8329,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 } else if (event._tag === "NoticeReceived") {
                   yield* emitNotice(context, event);
                 } else if (event._tag === "UnknownUpdate") {
-                  // Delegations are handled above. Keep warnings for message chunks, which
-                  // can carry additional content and are not projected as subagent messages.
-                  if (
-                    event.updateType === "session_message" &&
-                    followsAgentWorkState &&
-                    flavor.extractSubagentSessionEvent !== undefined
-                  )
-                    continue;
                   yield* emitTool(context, {
                     toolCallId: `${context.nativeTurnId}:unsupported:${event.updateType}`,
                     kind: "other",
