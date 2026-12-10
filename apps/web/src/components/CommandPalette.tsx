@@ -65,6 +65,7 @@ import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import {
   ArrowLeftIcon,
   BotIcon,
+  ChartNoAxesGanttIcon,
   BugIcon,
   ChartNoAxesColumnIcon,
   CheckIcon,
@@ -1741,6 +1742,16 @@ function OpenCommandPaletteDialog(props: {
       icon: <BotIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         useRightPanelStore.getState().open(threadRef, "subagents");
+      },
+    });
+    actionItems.push({
+      kind: "action",
+      value: "action:open-thread-trace",
+      searchTerms: ["trace", "timeline", "gantt", "tools", "files", "activity", "panel"],
+      title: gt`Show trace`,
+      icon: <ChartNoAxesGanttIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        useRightPanelStore.getState().open(threadRef, "trace");
       },
     });
   }

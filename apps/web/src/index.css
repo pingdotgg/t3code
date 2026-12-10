@@ -266,6 +266,14 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-diff-deletion-foreground: var(--diff-deletion-foreground);
   --color-info-foreground: var(--info-foreground);
   --color-info: var(--info);
+  --color-trace-search: var(--trace-search);
+  --color-trace-search-foreground: var(--trace-search-foreground);
+  --color-trace-web: var(--trace-web);
+  --color-trace-web-foreground: var(--trace-web-foreground);
+  --color-trace-mcp: var(--trace-mcp);
+  --color-trace-mcp-foreground: var(--trace-mcp-foreground);
+  --color-trace-subagent: var(--trace-subagent);
+  --color-trace-subagent-foreground: var(--trace-subagent-foreground);
   --color-guest: var(--guest);
   --color-guest-foreground: var(--guest-foreground);
   --color-guest-surface: var(--guest-surface);
@@ -1256,6 +1264,14 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --destructive-foreground: var(--error-foreground);
   --info: var(--color-blue-500);
   --info-foreground: var(--color-blue-700);
+  --trace-search: var(--color-teal-500);
+  --trace-search-foreground: var(--color-teal-700);
+  --trace-web: var(--color-indigo-500);
+  --trace-web-foreground: var(--color-indigo-700);
+  --trace-mcp: var(--color-violet-500);
+  --trace-mcp-foreground: var(--color-violet-700);
+  --trace-subagent: var(--color-purple-500);
+  --trace-subagent-foreground: var(--color-purple-700);
   /* Read aloud: a soft wash on the block being read and a strong one on the spoken word. */
   --read-aloud-block: color-mix(in srgb, var(--info) 9%, transparent);
   --read-aloud-word: color-mix(in srgb, var(--info) 32%, transparent);
@@ -1316,6 +1332,14 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     --border: --alpha(var(--color-white) / 8%);
     --input: --alpha(var(--color-white) / 11%);
     --info-foreground: var(--color-blue-400);
+    --trace-search: var(--color-teal-400);
+    --trace-search-foreground: var(--color-teal-300);
+    --trace-web: var(--color-indigo-400);
+    --trace-web-foreground: var(--color-indigo-300);
+    --trace-mcp: var(--color-violet-400);
+    --trace-mcp-foreground: var(--color-violet-300);
+    --trace-subagent: var(--color-purple-400);
+    --trace-subagent-foreground: var(--color-purple-300);
     --read-aloud-block: color-mix(in srgb, var(--info) 22%, transparent);
     --read-aloud-word: color-mix(in srgb, var(--info) 55%, transparent);
     --guest-foreground: var(--color-fuchsia-300);

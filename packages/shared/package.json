@@ -751,6 +751,10 @@
     "./turnFoldReplies": {
       "types": "./src/turnFoldReplies.ts",
       "import": "./src/turnFoldReplies.ts"
+    },
+    "./threadTraceProjection": {
+      "types": "./src/threadTraceProjection.ts",
+      "import": "./src/threadTraceProjection.ts"
     }
   },
   "scripts": {

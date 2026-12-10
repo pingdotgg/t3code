@@ -22054,5 +22054,260 @@
   "36c9ca86260e6b3a": "토큰 수 × LiteLLM 공개 가격입니다. 실제 청구 금액이 아닙니다.",
   "3c9c17289712bd11": "지출",
   "4c3d63ed4e44850c": "예상 지출(일부)",
-  "1d116fb9df4b8ebd": "예상 지출"
+  "1d116fb9df4b8ebd": "예상 지출",
+  "346da11bd1f4bafb": ["Remote (", ["label"], ")"],
+  "20566e99f4e727a3": "Show trace",
+  "5c4dedec7d4243c2": "Trace is only available for server threads.",
+  "f103c4875cc0841e": "Available for server threads.",
+  "b1e10d0f2d0356dd": "Inspect agent timelines, tool calls, and files touched.",
+  "8eb70a68871b7c78": "Trace view",
+  "15a4921f713c53ff": "Fold short call bursts",
+  "8ae9e8644d69e62f": "Fold rapid consecutive short calls of the same kind into one mark",
+  "6d7fef558991b765": "Refresh trace",
+  "7e87a641dcc83cc7": "Could not load thread trace",
+  "3f8c08bacd26f096": "No trace activity yet",
+  "431aa3af045fbbfe": "Check your connection to this environment and try again.",
+  "8a858d5b7869ff81": "Tool calls, subagent graphs, file touches, and timing breakdowns will appear once this thread runs.",
+  "82f70a50364b9d1d": "Timeline",
+  "096e9e885a03e8b2": [
+    "DAG (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "54b86002bac8ff36": "DAG",
+  "335255d5a491b2b5": [
+    "Files (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "72ddc404e81d834e": "Fold bursts",
+  "1d11dc2c22d07b70": "Subagent trace history could not be loaded.",
+  "fdcf6839b925068e": "Spawn",
+  "f07b682d502ea48f": "Phase",
+  "da4b219a6fdea7c0": "File flow",
+  "5568f0aacca13fac": "Click node to inspect steps",
+  "7bdee20a80495564": "Failure",
+  "a52b4efe89e21f5d": "No match",
+  "0e77d87f6286bc4c": ">30m idle",
+  "0d4d07ba2c07fc13": "Bounded view",
+  "359ba545c57e988e": ["exit ", ["code"]],
+  "2d6d9cb1f967347f": ["Agent inspector for ", ["title"]],
+  "b6fe59654222ec3f": "Open child thread in side panel (Cmd/Ctrl-click for main view)",
+  "f6c7d43a4f85e91d": "Close agent inspector",
+  "f414223ba64dfec4": ["Zoomed timeline for ", ["title"]],
+  "dfbe3d77ea3e4d35": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tool call reported by runtime (step transcript unavailable)."],
+        "other": [["count"], " tool calls reported by runtime (step transcript unavailable)."]
+      }
+    ]
+  ],
+  "b67495a25a3644dd": "no match",
+  "5a6cc4941532e21c": "live",
+  "99a3c22086ba1974": "idle",
+  "d9bdf44517e804d3": "Status:",
+  "dca7857f5115c0c5": "Agent timeline (zoomed)",
+  "23c867e8fa262261": [
+    "Tools (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "dc2a31817069eeb9": [
+    "All steps (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "f740251faa26190c": "Loading subagent activity…",
+  "b26ed5144dcfbf0c": "No tool calls. Switch to All steps to view reasoning and replies.",
+  "2d28ec24754a7763": "No recorded activity for this agent yet.",
+  "2731881794643af2": "Loading subagent steps…",
+  "e8b5ac115fc192f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tool call"],
+        "other": [["count"], " tool calls"]
+      }
+    ]
+  ],
+  "6fe70944c2615777": "Direct response",
+  "75785a082d6e52b6": ["Inspect ", ["title"]],
+  "e5024376d2599735": ["Open subagent ", ["title"]],
+  "a6f9fed623384685": "Open child thread",
+  "4b5acc0695374b7f": "Execution graph controls",
+  "32e26ce0cb261aa1": "Switch to left-to-right layout",
+  "2229da95e61bd37e": "Switch to top-down layout",
+  "002a3169f3a7dfb2": "Toggle DAG layout orientation",
+  "a371e6c9fc4c4f79": "Highlight the longest execution chain dominating wall time",
+  "4f0afc484ab75f52": "Show files edited by one agent and subsequently read or edited by another",
+  "f7ca57321b85e3c1": "Fit graph to view",
+  "a927bc557e8ea8a3": "Top-down",
+  "986dd77459242a52": "Left-right",
+  "c40fcea50ed398d7": "Critical path",
+  "9b45c3099d1a0482": [
+    "File flow (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "17e84bde474927a3": "Subagents and workflow phases spawned by this thread will branch out here.",
+  "88e9bcc48e0e7c11": "Filter files",
+  "7b42d9af3374b44d": "Filter files…",
+  "aa8cc1e862c8a8fb": "Filter by touch type",
+  "80367d22446bc2be": ["Edited (", ["count"], ")"],
+  "df53d06f99cf4778": "Sort files",
+  "0e98818ed13d2c52": "Files touched",
+  "c16ceb101dca768d": ["Open diff for ", ["path"]],
+  "ccc251946010f465": ["Open ", ["path"]],
+  "4ae82db1789ce72a": "Open file preview",
+  "5374eea692ce999e": "No files touched yet",
+  "5a0399601ed0d775": "File reads and edits across this thread and its subagents will appear here.",
+  "a65ad03dda72be9a": "All",
+  "9a478679d3fd02ff": "Hot",
+  "6ef9e24d7e9edaca": "Edits",
+  "37e8aca9f358a91f": "Recent",
+  "be24a05d97fc08e5": "No matching files",
+  "b6085599c588cf29": "Click a file to open Diff",
+  "078cd61135fad278": "Model",
+  "6772e8c1041c1162": "Tools",
+  "1623c626f7dee175": "Delegated",
+  "1b6192662318380a": "Waiting",
+  "43dab839aed4114f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " failure"],
+        "other": [["count"], " failures"]
+      }
+    ]
+  ],
+  "2c46bf0bd9cbc41c": [
+    "Effective parallelism across root and subagents (",
+    ["work"],
+    " total agent work)"
+  ],
+  "f51a62dec41f506a": "Wall time breakdown",
+  "6335fc41b54c811c": [["label"], ": ", ["duration"], " (", ["pct"], "%)"],
+  "e980f6f4c7c5c58b": [["reads"], "R · ", ["edits"], "E · ", ["commands"], "C"],
+  "1b860f77fd99f982": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " active"],
+        "other": [["count"], " active"]
+      }
+    ]
+  ],
+  "44ec7ca0dddee4d1": "Main only",
+  "a552008bd8b77e2f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " edited"],
+        "other": [["count"], " edited"]
+      }
+    ]
+  ],
+  "85d73d0446c14c1a": [["input"], " in · ", ["output"], " out"],
+  "4fef761017207dd5": [["pct"], "% context"],
+  "285012ba9ee05c15": "active wall",
+  "9a06fd459ce858b9": "Live",
+  "946196e49bad6204": "Settled",
+  "5a35794ecaa8c27c": "Tool calls",
+  "3a38d8a4f875951a": "Agents",
+  "6b055c4f98f8d8f5": "Filter trace marks by kind",
+  "a0ad195f9aa71358": ["Folded idle gap (", ["duration"], ")"],
+  "8f35710ffe0baab9": "Agent execution trace",
+  "75d04b62348c9c64": ["Expand ", ["title"]],
+  "e889ecd4b86eec0d": ["Collapse ", ["title"]],
+  "31d4ae791f3c4cef": [["title"], " activity lane, ", ["count"], " marks"],
+  "1168d0b54232a485": "Failed",
+  "4f113bb0bc732b3d": "Clear",
+  "066217798e6896ad": "Agent",
+  "421e1de3e104de6d": "quiet",
+  "df27938dbbc15ce9": "stalled",
+  "33f67e7b5cac3f39": "syncing…",
+  "819bc6e9ceee9286": "reply",
+  "f664d27f7101b016": "exit 1 · no matches",
+  "f0ade8f88a5d5e58": [
+    "Skill: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "2c75c7a427e14e8b": "Click to open child thread",
+  "8ea142d04b7aa578": "Click to jump in chat",
+  "ba7288df1b3b99b6": [["agent"], " · exit ", ["code"]],
+  "1a9d16d44912b0e2": [["count"], " empty"],
+  "d15c7c308ce41979": "No tool activity yet",
+  "a235a9d024765487": "Calls by kind, commands by program, skills, and failures will appear here.",
+  "d3c306b5bebc00fa": "Failures",
+  "2c9c1920fe599264": "Calls by kind",
+  "6dfbbc2b793c2f30": "Click to filter timeline",
+  "95892204ffce8639": "Commands by program",
+  "cb9514b3988dc217": "grep/rg exit 1 = no match",
+  "c3736a23a1d0b575": "Skills invoked",
+  "ab785b397bd192e9": "MCP tools",
+  "e885ca757ad1f82d": "Read",
+  "41d50716e53480eb": "Read",
+  "29c0e54edb3851d4": "Edit",
+  "78a6d7545f1b40e2": "Edit",
+  "d01f1c57c986f42e": "Command",
+  "18eb59ccb91f75d3": "Cmd",
+  "2b497a5efa67a479": "Search",
+  "2102f43d991fb7dc": "Search",
+  "977716fe58ee21be": "Web",
+  "4c6fa0b6effd413f": "Web",
+  "dfdae065b384c661": "MCP",
+  "9c0954e0abc218bb": "MCP",
+  "194c9302d64a8a25": "Skill",
+  "25ed70969e6df219": "Skill",
+  "930a5d823a8636ee": "Subagent",
+  "9dcca3b7e1b8b0b0": "Agent",
+  "02c2c224a8c32e6c": "Approval",
+  "296bc2bfa35d81db": "Approve",
+  "4d9521aa1b5cca0f": "User input",
+  "1aef38cf81aa3724": "Input",
+  "4a1e7ceb835a60fd": "Compaction",
+  "283c55e59f3bb036": "Compact",
+  "bb3860c05e6a909c": "Error",
+  "0f074162d3fe5705": "Error",
+  "0efd623861af5834": "Reasoning",
+  "d0f2298d8f7687ee": "Think",
+  "eebab8dbbb140612": "Assistant",
+  "4060e09e80eb2e80": "Reply",
+  "447c808a33f4ac19": "User",
+  "80a279fc88d90817": "Prompt",
+  "3bfa64f0b8dbbb86": "Other",
+  "eb6834b88c80e27b": "Other",
+  "f394db775024e3fe": "Running",
+  "a68312f7d0da1320": "Waiting",
+  "d5f55fd3d87c0e1a": "Quiet",
+  "0b6074285c848b2f": "Stalled",
+  "9e1c92eedb48d199": "Done",
+  "c6a5c6c96412cbbc": "Failed",
+  "6d36b47aa1bc9f9e": "Stopped",
+  "7a43b05c4742c481": "Idle"
 }

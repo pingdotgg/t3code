@@ -122,6 +122,7 @@ import { TimelineSystemDivider } from "./TimelineSystemDivider";
 
 import { forwardWheelToTimeline } from "./timelineMinimapWheel";
 import { TimelineMinimap } from "./TimelineMinimap";
+import { registerTimelineItemRevealer } from "./timelineItemReveal";
 import {
   type TimelineRowSharedState,
   type TimelineRowActivityState,
@@ -769,6 +770,83 @@ const ConversationTimeline = memo(function ConversationTimeline({
         return true;
       }),
     [rows, routeThreadKey, listRef],
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Lets the Trace panel jump straight to a turn item, expanding folded turns/work groups or loading earlier history if needed.
+  useEffect(
+    () =>
+      registerTimelineItemRevealer(routeThreadKey, ({ itemId, runId }) => {
+        const matchesItem = (row: MessagesTimelineRow): boolean => {
+          if (row.id === itemId) return true;
+          switch (row.kind) {
+            case "message":
+              return (
+                row.projectedItem?.item.id === itemId || row.projectedItem?.sourceItemId === itemId
+              );
+            case "event":
+              return (
+                row.projectedItem.item.id === itemId ||
+                row.projectedItem.sourceItemId === itemId ||
+                (row.subagents?.some(
+                  (sub) => sub.item.id === itemId || sub.sourceItemId === itemId,
+                ) ??
+                  false)
+              );
+            case "work":
+            case "work-live":
+              return row.groupedEntries.some(
+                (entry) =>
+                  entry.id === itemId ||
+                  entry.projectedItem?.item.id === itemId ||
+                  entry.projectedItem?.sourceItemId === itemId,
+              );
+            case "turn-fold":
+              return (
+                (row.deferredWorkItemIds?.includes(itemId) ?? false) ||
+                (runId !== null && row.runId === runId)
+              );
+            case "work-toggle":
+              return runId !== null && row.runId === runId;
+            default:
+              return false;
+          }
+        };
+        const directIndex = rows.findIndex(
+          (row) => row.kind !== "turn-fold" && row.kind !== "work-toggle" && matchesItem(row),
+        );
+        const index = directIndex !== -1 ? directIndex : rows.findIndex(matchesItem);
+        if (index !== -1) {
+          const targetRow = rows[index]!;
+          if (targetRow.kind === "turn-fold" && !targetRow.expanded) {
+            setExpandedRunIds((existing) =>
+              existing.has(targetRow.runId) ? existing : new Set(existing).add(targetRow.runId),
+            );
+          } else if (targetRow.kind === "work-toggle" && !targetRow.expanded) {
+            setExpandedWorkGroupIds((existing) =>
+              existing.has(targetRow.groupId) ? existing : new Set(existing).add(targetRow.groupId),
+            );
+          }
+          void listRef.current?.scrollToIndex({
+            index,
+            animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+            viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
+          });
+          return true;
+        }
+        if (runId !== null) {
+          setExpandedRunIds((existing) =>
+            existing.has(runId) ? existing : new Set(existing).add(runId),
+          );
+        }
+        if (
+          historyControls &&
+          (historyControls.hasMoreHistory || (historyControls.gaps?.length ?? 0) > 0)
+        ) {
+          historyControls.onLoadEarlier(itemId, runId);
+          return true;
+        }
+        return false;
+      }),
+    [rows, routeThreadKey, listRef, historyControls],
   );
   // Read aloud reads only finished replies, as the reply's own button does.
   const readableText = (messageId: string) => {
