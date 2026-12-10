@@ -21703,5 +21703,34 @@
   "763abfa9eb568546": "停止桌面控制",
   "99fa5eefe3d7909c": "代理在这些网站上的点击、脚本和对话框，以及未经同意的屏幕截图，都需要您的批准。每行一个主机名，包含子域名。常见的邮箱、支付和登录网站已默认涵盖。",
   "e76013dcc022f7a2": "敏感网站",
-  "2443ed803d8b744a": "浏览器 敏感网站 来源 域名 主机 批准 检查点"
+  "2443ed803d8b744a": "浏览器 敏感网站 来源 域名 主机 批准 检查点",
+  "3f53dba8bdc7f17d": "打开 Codex CLI",
+  "891c1731734d2327": "Codex 提供商",
+  "6ae5338c4778a2c9": "新建终端选项",
+  "bb51cc638d157ff8": "Codex CLI",
+  "ebf7c2877f5f2cd1": "正在启动 Codex CLI…",
+  "45f5fc751e0890b9": "首次使用时，请在 Codex CLI 中登录。",
+  "180cac29b5a33746": ["Codex CLI ", ["number"]],
+  "ca94a7f0c49a17c5": "请在设置中启用 Codex 提供商，然后重试。",
+  "a40dba99f5aa8ecc": "VENATOR 无法准备 Codex CLI 配置，因此未能启动。",
+  "742f6c6429e7ab3b": "此文件夹不能用于 Codex CLI。",
+  "5cd92dffacf0be68": "Codex CLI 启动失败。请检查 Codex 提供商配置后重试。",
+  "37493cb25cf56eec": "无法为 Codex 启用 VENATOR 删除保护，因此 Codex CLI 未启动。",
+  "ce6b68a1b7ca0637": "Codex 的 Windows 沙盒尚未就绪，因此 Codex CLI 未启动。",
+  "c1b175ceb53a9f4d": "无法打开 Codex CLI 终端。",
+  "708465b8b57c7221": "Codex CLI 在启动过程中已停止。",
+  "5daa2feaf206cfd7": "无法启动 Codex CLI。",
+  "7719c6e737f5bd91": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["有 ", ["count"], " 个进程未能停止。"]
+      }
+    ]
+  ],
+  "fae999d8d57db215": "无法打开 Codex CLI",
+  "da7465e3268f806e": "Codex CLI 已停止，但仍有残留进程",
+  "d1a23c1111a843c0": "桌面控制已停止，但仍有残留进程",
+  "3cf12321d1c476b0": "Codex CLI：打开"
 }
