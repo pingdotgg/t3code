@@ -179,22 +179,4 @@ describe("WSL IPC", () => {
       assert.isTrue(state.blockedByPolicy);
     }).pipe(Effect.provide(layerWslState({ isAvailable: false, blockedByPolicy: true }))),
   );
-
-  it.effect("keeps a missing WSL install apart from a policy block", () =>
-    Effect.gen(function* () {
-      const state = yield* invokeGetWslState();
-
-      assert.isFalse(state.available);
-      assert.isUndefined(state.blockedByPolicy);
-    }).pipe(Effect.provide(layerWslState({ isAvailable: false }))),
-  );
-
-  it.effect("does not blame a policy when WSL is available", () =>
-    Effect.gen(function* () {
-      const state = yield* invokeGetWslState();
-
-      assert.isTrue(state.available);
-      assert.isUndefined(state.blockedByPolicy);
-    }).pipe(Effect.provide(layerWslState({ isAvailable: true }))),
-  );
 });

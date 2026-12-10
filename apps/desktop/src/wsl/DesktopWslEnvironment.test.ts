@@ -321,35 +321,24 @@ describe("makeWslAvailability", () => {
     }),
   );
 
-  it.effect("turns WSL off on a machine with a managed policy, even an invalid one", () =>
-    Effect.gen(function* () {
-      assert.isTrue((yield* availability()).available);
-      assert.isFalse(
-        (yield* availability({ schemaVersion: 1, organization: "Example Corp" })).available,
-      );
-      assert.isFalse(
-        (yield* availability(new ManagedPolicyFileError({ path: "/test", reason: "bad JSON" })))
-          .available,
-      );
-    }),
-  );
-
-  it.effect("tells a managed policy apart from a missing WSL install", () =>
-    Effect.gen(function* () {
-      assert.deepEqual(yield* availability(), { available: true, blockedByPolicy: false });
-      assert.deepEqual(yield* availability({ schemaVersion: 1, organization: "Example Corp" }), {
-        available: false,
-        blockedByPolicy: true,
-      });
-      assert.deepEqual(
-        yield* availability(new ManagedPolicyFileError({ path: "/test", reason: "bad JSON" })),
-        { available: false, blockedByPolicy: true },
-      );
-      assert.deepEqual(yield* availability(undefined, []), {
-        available: false,
-        blockedByPolicy: false,
-      });
-    }),
+  it.effect(
+    "turns WSL off on a machine with a managed policy, even an invalid one, and says so",
+    () =>
+      Effect.gen(function* () {
+        assert.deepEqual(yield* availability(), { available: true, blockedByPolicy: false });
+        assert.deepEqual(yield* availability({ schemaVersion: 1, organization: "Example Corp" }), {
+          available: false,
+          blockedByPolicy: true,
+        });
+        assert.deepEqual(
+          yield* availability(new ManagedPolicyFileError({ path: "/test", reason: "bad JSON" })),
+          { available: false, blockedByPolicy: true },
+        );
+        assert.deepEqual(yield* availability(undefined, []), {
+          available: false,
+          blockedByPolicy: false,
+        });
+      }),
   );
 });
 
