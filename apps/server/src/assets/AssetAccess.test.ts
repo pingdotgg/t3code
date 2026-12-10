@@ -1015,12 +1015,12 @@ describe("AssetAccess", () => {
 
       const reportsDirectory = path.join(root, ".reports");
       yield* fileSystem.makeDirectory(path.join(reportsDirectory, ".cache"), { recursive: true });
+      const dotCssPath = path.join(reportsDirectory, "report.css");
+      yield* fileSystem.writeFileString(dotCssPath, "body { color: red; }");
+      yield* fileSystem.writeFileString(path.join(reportsDirectory, ".cache", "hidden.css"), "");
       for (const entryFileName of ["report.html", ".report.html"]) {
         const dotHtmlPath = path.join(reportsDirectory, entryFileName);
-        const dotCssPath = path.join(reportsDirectory, "report.css");
         yield* fileSystem.writeFileString(dotHtmlPath, "<h1>Quarterly report</h1>");
-        yield* fileSystem.writeFileString(dotCssPath, "body { color: red; }");
-        yield* fileSystem.writeFileString(path.join(reportsDirectory, ".cache", "hidden.css"), "");
         const dotUrl = yield* issueAssetUrl({
           resource: {
             _tag: "workspace-file",
