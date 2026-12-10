@@ -12,7 +12,10 @@ import { deriveEffectiveComposerModelState } from "./composerDraftStore";
 import { getComposerProviderState } from "./components/chat/composerProviderState";
 import { resolveComposerProviderSelection } from "./components/ChatView.logic";
 import { NO_PROVIDER_MODEL_SELECTION, providerInstanceEntriesFor } from "./providerInstances";
+import { resolveModelPickerSelectedModel } from "./components/chat/ModelPickerContent";
+import { deriveProviderInstanceEntries } from "./providerInstances";
 import {
+  getAppModelOptionsForInstance,
   resolveAppModelSelectionForInstance,
   resolveAppModelSelectionState,
   resolveEffectiveDefaultModelSelection,
@@ -278,6 +281,22 @@ describe("instance-scoped model selection", () => {
 
     expect(state.selectedModel).toBe("gpt-6.1-sol");
     expect(state.modelOptions?.[instanceId]).toEqual(stored.options);
+    // ChatComposer builds the picker's options this way; the trigger label reads them.
+    const entry = deriveProviderInstanceEntries(providers)[0]!;
+    const pickerLabel = resolveModelPickerSelectedModel({
+      driverKind: driver,
+      model: state.selectedModel,
+      options: getAppModelOptionsForInstance(settings, entry, state.selectedModel, {
+        keepHiddenSelection: true,
+      }),
+    });
+    expect(pickerLabel?.slug).toBe("gpt-6.1-sol");
+    // A thread that has not picked the hidden model does not see it.
+    expect(
+      getAppModelOptionsForInstance(settings, entry, "gpt-6-astra", {
+        keepHiddenSelection: true,
+      }).map((option) => option.slug),
+    ).toEqual(["gpt-6-astra"]);
   });
 
   it("preserves an explicit draft OpenCode selection while the catalog is empty", () => {

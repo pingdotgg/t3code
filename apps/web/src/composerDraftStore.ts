@@ -1328,7 +1328,6 @@ export function deriveEffectiveComposerModelState(input: {
           baseModelCandidate,
           {
             preserveUnavailableSelection: preserveThreadModel,
-            // Hiding a model only removes it from new choices; a started thread keeps its model.
             preserveHiddenSelection: preserveThreadModel && input.threadStarted,
           },
         )
