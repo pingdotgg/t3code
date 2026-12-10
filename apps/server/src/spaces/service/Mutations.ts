@@ -19,6 +19,7 @@ import {
   decodeDuplicateResult,
   decodeApplyResult,
   decodeUnsyncResult,
+  decodeAppendResult,
   decodeCommentResult,
   decodeCreateChildResult,
   decodeMovePageResult,
@@ -43,6 +44,8 @@ export const commitRequest = Effect.fn("SpacesService.commitRequest")(function* 
     yield* ensureLimit("maxTitleBytes", byteLength(request.input.title));
   if (request.operation === "applyBlockBatch")
     yield* ensureLimit("maxMutationNodes", request.input.mutations.length);
+  if (request.operation === "appendBlocks")
+    yield* ensureLimit("maxMutationNodes", request.input.blocks.length);
   const epoch = yield* Receipts.active(meta);
   if (!epoch || epoch.epoch !== request.input.receiptEpoch)
     return yield* new C.SpaceMutationAdmissionError({ receiptEpoch: request.input.receiptEpoch });
@@ -94,6 +97,9 @@ export const make = (rt: Runtime) => {
   });
   const unsyncBlocks = Effect.fn("SpacesService.unsyncBlocks")(function* (input: unknown) {
     return decodeUnsyncResult((yield* mutate("unsyncBlocks", input)).result);
+  });
+  const appendBlocks = Effect.fn("SpacesService.appendBlocks")(function* (input: unknown) {
+    return decodeAppendResult((yield* mutate("appendBlocks", input)).result);
   });
   const createChildPage = Effect.fn("SpacesService.createChildPage")(function* (input: unknown) {
     return decodeCreateChildResult((yield* mutate("createChildPage", input)).result);
@@ -194,6 +200,7 @@ export const make = (rt: Runtime) => {
     updatePage,
     applyBlockBatch,
     unsyncBlocks,
+    appendBlocks,
     createChildPage,
     movePage,
     moveBlocks,

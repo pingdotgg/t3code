@@ -24,6 +24,7 @@ import {
   WsSpacesBlocksApplyRpc,
   WsSpacesBlocksReadSubtreeRpc,
   WsSpacesBlocksUnsyncRpc,
+  WsSpacesBlocksAppendRpc,
   WsSpacesReceiptsGetRpc,
   WsSpacesAssetsUploadCreateRpc,
   WsSpacesAssetsUploadGetRpc,
@@ -124,6 +125,9 @@ export const group = RpcGroup.make(
   WsSpacesBlocksReadSubtreeRpc.setPayload(strictPayload(C.SpaceReadSubtreeInput)),
   WsSpacesBlocksUnsyncRpc.setPayload(
     strictPayload(C.SpaceUnsyncInput, (input) => ({ operation: "unsyncBlocks", input })),
+  ),
+  WsSpacesBlocksAppendRpc.setPayload(
+    strictPayload(C.SpaceBlocksAppendInput, (input) => ({ operation: "appendBlocks", input })),
   ),
   WsSpacesReceiptsGetRpc.setPayload(strictPayload(C.SpaceReceiptLookupInput)),
   WsSpacesPagesCreateChildRpc.setPayload(
@@ -271,6 +275,7 @@ export const handlers = Effect.fn("SpacesRpc.handlers")(function* (callerId: str
     [WS_METHODS.spacesBlocksApply]: (input) => service.applyBlockBatch(input),
     [WS_METHODS.spacesBlocksReadSubtree]: (input) => service.readSubtree(input),
     [WS_METHODS.spacesBlocksUnsync]: (input) => service.unsyncBlocks(input),
+    [WS_METHODS.spacesBlocksAppend]: (input) => service.appendBlocks(input),
     [WS_METHODS.spacesReceiptsGet]: (input) => service.lookupMutationReceipt(input),
     [WS_METHODS.spacesPagesCreateChild]: (input) => service.createChildPage(input),
     [WS_METHODS.spacesPagesMove]: (input) => service.movePage(input),

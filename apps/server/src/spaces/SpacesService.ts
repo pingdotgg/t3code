@@ -125,6 +125,9 @@ export class SpacesService extends Context.Service<
     readonly unsyncBlocks: (
       input: unknown,
     ) => Effect.Effect<C.SpaceUnsyncResult, C.SpaceServiceError>;
+    readonly appendBlocks: (
+      input: unknown,
+    ) => Effect.Effect<C.SpaceBlocksAppendResult, C.SpaceServiceError>;
     readonly listComments: (
       input: unknown,
     ) => Effect.Effect<C.SpaceCommentsListResult, C.SpaceServiceError>;
@@ -493,6 +496,7 @@ const make = Effect.fn("SpacesService.make")(function* (
     readBlocks: reads.readBlocks,
     readSubtree: synced.readSubtree,
     unsyncBlocks: mutations.unsyncBlocks,
+    appendBlocks: mutations.appendBlocks,
     listComments: comments.listComments,
     createCommentThread: mutations.createCommentThread,
     replyComment: mutations.replyComment,

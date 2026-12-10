@@ -89,7 +89,12 @@ export const advertiseView = withProperties((properties) => {
 
 const OPERATIONS = C.SpaceMutationRequest.members
   .map((member) => member.fields.operation.literal)
-  .filter((operation) => !operation.endsWith("Comment") && !operation.endsWith("CommentThread"));
+  .filter(
+    (operation) =>
+      !operation.endsWith("Comment") &&
+      !operation.endsWith("CommentThread") &&
+      operation !== "appendBlocks",
+  );
 
 export const advertiseReceiptLookup = (document: AdvertisedDocument): AdvertisedDocument =>
   settle(

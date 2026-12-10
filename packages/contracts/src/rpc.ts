@@ -590,6 +590,7 @@ export const WS_METHODS = {
   spacesBlocksApply: "spaces.blocks.apply",
   spacesBlocksReadSubtree: "spaces.blocks.readSubtree",
   spacesBlocksUnsync: "spaces.blocks.unsync",
+  spacesBlocksAppend: "spaces.blocks.append",
   spacesReceiptsGet: "spaces.receipts.get",
   spacesAssetsUploadCreate: "spaces.assets.upload.create",
   spacesAssetsUploadGet: "spaces.assets.upload.get",
@@ -1057,6 +1058,12 @@ export const WsSpacesBlocksReadSubtreeRpc = Rpc.make(WS_METHODS.spacesBlocksRead
 export const WsSpacesBlocksUnsyncRpc = Rpc.make(WS_METHODS.spacesBlocksUnsync, {
   payload: Spaces.SpaceUnsyncInput,
   success: Spaces.SpaceUnsyncResult,
+  error: Schema.Union([Spaces.SpaceServiceError, EnvironmentAuthorizationError]),
+});
+
+export const WsSpacesBlocksAppendRpc = Rpc.make(WS_METHODS.spacesBlocksAppend, {
+  payload: Spaces.SpaceBlocksAppendInput,
+  success: Spaces.SpaceBlocksAppendResult,
   error: Schema.Union([Spaces.SpaceServiceError, EnvironmentAuthorizationError]),
 });
 
@@ -3387,6 +3394,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsSpacesBlocksApplyRpc,
   WsSpacesBlocksReadSubtreeRpc,
   WsSpacesBlocksUnsyncRpc,
+  WsSpacesBlocksAppendRpc,
   WsSpacesReceiptsGetRpc,
   WsSpacesAssetsUploadCreateRpc,
   WsSpacesAssetsUploadGetRpc,

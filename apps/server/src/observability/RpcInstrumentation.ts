@@ -43,6 +43,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.spacesBlocksApply]: "spaces",
   [WS_METHODS.spacesBlocksReadSubtree]: "spaces",
   [WS_METHODS.spacesBlocksUnsync]: "spaces",
+  [WS_METHODS.spacesBlocksAppend]: "spaces",
   [WS_METHODS.spacesReceiptsGet]: "spaces",
   [WS_METHODS.spacesPagesCreateChild]: "spaces",
   [WS_METHODS.spacesPagesMove]: "spaces",

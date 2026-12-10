@@ -587,6 +587,7 @@ it.layer(NodeServices.layer)("Spaces core service", (it) => {
             revisionActors: true,
             pageSessions: true,
             agentAsk: true,
+            appendBlocks: true,
           });
           const value = {
             ...block("search-moving"),

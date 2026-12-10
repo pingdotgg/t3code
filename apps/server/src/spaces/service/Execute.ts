@@ -22,6 +22,7 @@ import * as SyncedBlocks from "../SyncedBlocks.ts";
 import * as PageRecovery from "../PageRecovery.ts";
 import * as SpacesSql from "../SpacesSql.ts";
 import * as PageCopy from "./PageCopy.ts";
+import * as Append from "./Append.ts";
 import {
   type SpaceRow,
   type PageRow,
@@ -338,6 +339,14 @@ export const execute = Effect.fn("SpacesService.execute")(function* (
           generation: input.generation,
           revision: result.revision,
         },
+      });
+    }
+    case "appendBlocks": {
+      const bytes = byteLength(request);
+      const { revision } = yield* Append.appendBlocks(request.input, bytes, meta.observed_time_ms);
+      return decodeReceipt({
+        operation: request.operation,
+        result: { status: "saved", ...ack, revision },
       });
     }
     case "unsyncBlocks": {

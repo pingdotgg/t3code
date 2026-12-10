@@ -649,6 +649,7 @@ export const SpaceMutationRequest = Schema.Union([
   Schema.Struct({ operation: Schema.Literal("updatePage"), input: SpacePageUpdateInput }),
   Schema.Struct({ operation: Schema.Literal("applyBlockBatch"), input: SpaceApplyBlockBatchInput }),
   Schema.Struct({ operation: Schema.Literal("unsyncBlocks"), input: SpaceUnsyncInput }),
+  Schema.Struct({ operation: Schema.Literal("appendBlocks"), input: SpaceBlocksAppendInput }),
   Schema.Struct({ operation: Schema.Literal("createDatabase"), input: SpaceDatabaseCreateInput }),
   Schema.Struct({ operation: Schema.Literal("updateDatabase"), input: SpaceDatabaseUpdateInput }),
   Schema.Struct({
@@ -715,6 +716,7 @@ export const SpaceMutationReceipt = Schema.Union([
     result: SpaceApplyBlockBatchResult,
   }),
   Schema.Struct({ operation: Schema.Literal("unsyncBlocks"), result: SpaceUnsyncResult }),
+  Schema.Struct({ operation: Schema.Literal("appendBlocks"), result: SpaceBlocksAppendResult }),
   Schema.Struct({ operation: Schema.Literal("createDatabase"), result: SpaceDatabaseCreateResult }),
   Schema.Struct({ operation: Schema.Literal("updateDatabase"), result: SpaceDatabaseUpdateResult }),
   Schema.Struct({

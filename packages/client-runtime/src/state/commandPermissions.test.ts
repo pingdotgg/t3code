@@ -177,6 +177,7 @@ describe("command permissions", () => {
             WS_METHODS.spacesTemplatesSet,
             WS_METHODS.spacesBlocksApply,
             WS_METHODS.spacesBlocksUnsync,
+            WS_METHODS.spacesBlocksAppend,
             WS_METHODS.spacesPagesCreateChild,
             WS_METHODS.spacesPagesMove,
             WS_METHODS.spacesBlocksMove,

@@ -75,6 +75,7 @@ export const make = (rt: Runtime) => {
               revisionActors: true,
               pageSessions: true,
               agentAsk: true,
+              appendBlocks: true,
             },
           } satisfies C.SpaceCapability;
         }),
