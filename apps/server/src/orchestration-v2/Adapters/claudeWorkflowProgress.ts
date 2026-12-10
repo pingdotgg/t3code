@@ -81,7 +81,8 @@ function parseAgent(entry: unknown): OrchestrationV2WorkflowAgent | null {
     ...optional("durationMs", count(field(entry, "durationMs"))),
     ...optional("queuedAt", timestamp(field(entry, "queuedAt"))),
     ...optional("startedAt", startedAt),
-    // Execution duration excludes startup waits; terminal progress carries the end instant.
+    // Execution duration excludes startup waits. `lastProgressAt` is the last progress tick, the nearest
+    // end instant Claude reports: a stopped member can keep the tick it started with.
     ...optional(
       "completedAt",
       state === "completed" || state === "failed"
@@ -177,7 +178,7 @@ export function mergeClaudeWorkflowProgress(input: {
   readonly previous: OrchestrationV2SubagentWorkflow | undefined;
   readonly name?: string | undefined;
   readonly runHandles?: OrchestrationV2WorkflowRunHandles | undefined;
-  /** Set once a local Stop took effect: the attempts that had failed before it was requested.
+  /** Set once a local Stop took effect: the attempts seen failed before it was requested.
    * Claude versions that give no stop reason report the members it ended as plain failures. */
   readonly failedBeforeStop?: ReadonlySet<string> | undefined;
   readonly message: unknown;
@@ -236,7 +237,8 @@ export function mergeClaudeWorkflowProgress(input: {
   for (const member of raisedToolCalls(agentsByIndex, input.message)) {
     agentsByIndex.set(member.index, member);
   }
-  // A Stop that took effect ended every attempt that failed after its request, on any frame.
+  // A Stop that took effect ended every attempt first seen failed after its request, on any frame.
+  // Arrival decides, not `completedAt`: a member the Stop ended can report a tick from before it.
   for (const member of agentsByIndex.values()) {
     if (
       member.state === "failed" &&

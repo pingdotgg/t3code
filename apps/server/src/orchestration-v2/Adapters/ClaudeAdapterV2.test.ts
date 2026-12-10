@@ -9956,18 +9956,16 @@ describe("ClaudeAdapterV2 subagents, workflows & native goals", () => {
       ];
       for (const frame of launch(false)) yield* h.claude.emitAndWait(frame);
       // A resumed run is a new task that reports the earlier run's agent id and transcript.
-      for (const frame of launch(true)) {
-        yield* h.claude.emitAndWait(
-          F.raw(
-            JSON.parse(
-              JSON.stringify(frame)
-                .replaceAll(WORKFLOW_TASK_ID, "task-workflow-resumed")
-                .replaceAll(WORKFLOW_TOOL_USE_ID, "toolu-workflow-resumed")
-                .replaceAll("-8000-0000", "-8000-0001"),
-            ),
+      const resumed = (frame: SDKMessage) =>
+        F.raw(
+          JSON.parse(
+            JSON.stringify(frame)
+              .replaceAll(WORKFLOW_TASK_ID, "task-workflow-resumed")
+              .replaceAll(WORKFLOW_TOOL_USE_ID, "toolu-workflow-resumed")
+              .replaceAll("-8000-0000", "-8000-0001"),
           ),
         );
-      }
+      for (const frame of launch(true)) yield* h.claude.emitAndWait(resumed(frame));
       const memberThreads = () => [
         ...new Set(wfMemberEvents(h, 1).map((e) => e.subagent.childThreadId)),
       ];
@@ -9983,6 +9981,18 @@ describe("ClaudeAdapterV2 subagents, workflows & native goals", () => {
         "user_message",
         "assistant_message",
       ]);
+      // Claude writes one message's blocks as separate lines; a block read later extends the reply.
+      yield* fileSystem.writeFileString(
+        NodePath.join(h.transcriptDir, "agent-a1.jsonl"),
+        memberTranscript +
+          memberAssistantLine("line-reply-more", "msg_a1_reply", [
+            { type: "text", text: "and LICENSE" },
+          ]),
+      );
+      yield* h.claude.emitAndWait(
+        resumed(workflowSnapshot({ state: "done", secondState: "start", cached: true })),
+      );
+      assert.equal(replies()[1]?.text, "A1 found README.md\nand LICENSE");
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
