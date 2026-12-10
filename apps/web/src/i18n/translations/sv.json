@@ -23118,5 +23118,35 @@
   "763abfa9eb568546": "Stoppa skrivbordsstyrningen",
   "99fa5eefe3d7909c": "Agenters klick, skript och dialogrutor på dessa webbplatser, samt skärmdumpar utan samtycke, kräver ditt godkännande. En värd per rad, inklusive underdomäner. Vanliga e-post-, betalnings- och inloggningssidor omfattas redan.",
   "e76013dcc022f7a2": "Känsliga webbplatser",
-  "2443ed803d8b744a": "webbläsare känsliga webbplatser ursprung domäner värdar godkännande kontrollpunkt"
+  "2443ed803d8b744a": "webbläsare känsliga webbplatser ursprung domäner värdar godkännande kontrollpunkt",
+  "3f53dba8bdc7f17d": "Öppna Codex CLI",
+  "891c1731734d2327": "Codex-leverantörer",
+  "6ae5338c4778a2c9": "Alternativ för ny terminal",
+  "bb51cc638d157ff8": "Codex CLI",
+  "ebf7c2877f5f2cd1": "Startar Codex CLI…",
+  "45f5fc751e0890b9": "Första gången loggar du in i Codex CLI.",
+  "180cac29b5a33746": ["Codex CLI ", ["number"]],
+  "ca94a7f0c49a17c5": "Aktivera en Codex-leverantör i Inställningar och försök igen.",
+  "a40dba99f5aa8ecc": "VENATOR kunde inte förbereda konfigurationen för Codex CLI, så det startade inte.",
+  "742f6c6429e7ab3b": "Den här mappen kan inte användas för Codex CLI.",
+  "5cd92dffacf0be68": "Codex CLI kunde inte startas. Kontrollera inställningarna för din Codex-leverantör och försök igen.",
+  "37493cb25cf56eec": "VENATORs borttagningsskydd kunde inte aktiveras för Codex, så Codex CLI startade inte.",
+  "ce6b68a1b7ca0637": "Codex Windows-sandlåda är inte redo, så Codex CLI startade inte.",
+  "c1b175ceb53a9f4d": "Terminalen för Codex CLI kunde inte öppnas.",
+  "708465b8b57c7221": "Codex CLI stoppades under uppstart.",
+  "5daa2feaf206cfd7": "Det gick inte att starta Codex CLI.",
+  "7719c6e737f5bd91": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " process kunde inte stoppas."],
+        "other": [["count"], " processer kunde inte stoppas."]
+      }
+    ]
+  ],
+  "fae999d8d57db215": "Det gick inte att öppna Codex CLI",
+  "da7465e3268f806e": "Codex CLI stoppat med kvarvarande processer",
+  "d1a23c1111a843c0": "Skrivbordsstyrningen stoppad med kvarvarande processer",
+  "3cf12321d1c476b0": "Codex CLI: öppna"
 }
