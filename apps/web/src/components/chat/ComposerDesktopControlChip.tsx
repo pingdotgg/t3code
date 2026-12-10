@@ -7,7 +7,8 @@ import { useEffect, useRef, useState } from "react";
 
 import { m } from "../../i18n/messages";
 import { residualProcessesWarningMessage } from "../../lib/codexCli.logic";
-import { useCodexCliSessionsStore } from "../../state/codexCliSessions";
+import { markEnvironmentStartingCodexCliSessionsClosed } from "../../state/codexCliSessions";
+import { useCodexCliSessionsStore } from "../../state/codexCliSessionsStore";
 import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -148,9 +149,11 @@ export function ComposerDesktopControlChip(props: {
   const handleStopAll = async () => {
     if (!canStopAll || busy) return;
     setBusy(true);
+    const undoStartingClosed = markEnvironmentStartingCodexCliSessionsClosed(environmentId);
     const result = await stopAll({ environmentId, input: {} });
     setBusy(false);
     if (result._tag === "Failure") {
+      undoStartingClosed();
       toastManager.add({
         type: "error",
         title: gt`Could not stop desktop control`,
