@@ -1,7 +1,9 @@
 import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
-import { useEffect, useRef, useState } from "react";
+import { use, useEffect, useRef, useState } from "react";
 
 import { useAssetUrlState } from "~/assets/assetUrls";
+
+import { WorkspaceMutationIdContext } from "../chat/ChatMarkdownMedia";
 
 import { AudioPreview } from "./AudioPreview";
 
@@ -13,13 +15,23 @@ export function InlineAudioPreview(props: {
   readonly copyMarkdown?: string;
   readonly onOpen?: () => void;
   readonly variant?: "chip" | "bubble";
+  readonly workspaceMutationId?: string | null | undefined;
 }) {
   const container = useRef<HTMLSpanElement>(null);
   const [visible, setVisible] = useState(false);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const threadWorkspaceMutationId = use(WorkspaceMutationIdContext);
+  const workspaceMutationId = props.workspaceMutationId ?? threadWorkspaceMutationId;
+  const resource = props.resource;
   const asset = useAssetUrlState(
     visible ? (props.environmentId ?? null) : null,
-    visible ? (props.resource ?? null) : null,
+    visible ? (resource ?? null) : null,
+    workspaceMutationId !== undefined &&
+      (resource?._tag === "media-file" ||
+        resource?._tag === "workspace-file" ||
+        resource?._tag === "draft-workspace-file")
+      ? workspaceMutationId
+      : undefined,
   );
   const fileRevision = asset._tag === "Success" ? asset.fileRevision : undefined;
   // A replaced file gets a new revision; it goes in the URL since two mints in the same
