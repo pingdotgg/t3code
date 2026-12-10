@@ -1,5 +1,11 @@
 import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts";
+import {
+  isLocalLoopbackHost,
+  isWildcardHost,
+  normalizeHostname,
+} from "@t3tools/shared/hostClassification";
 import { normalizePreviewUrl } from "@t3tools/shared/preview";
+import { parseUrl } from "@t3tools/shared/url";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -73,13 +79,39 @@ export function recordVisit(
 ): ReadonlyArray<BrowserHistoryEntry> {
   const normalized = normalizeHistoryUrl(url);
   if (normalized === null) return entries;
-  const previous = entries.find((entry) => entry.url === normalized);
+  const key = visitLookupKey(normalized);
+  const previous = entries.find((entry) => visitLookupKey(entry.url) === key);
+  const stored =
+    previous && (isStableLocalUrl(previous.url) || !isStableLocalUrl(normalized))
+      ? previous.url
+      : normalized;
   const visit: BrowserHistoryEntry =
     previous?.title === undefined
-      ? { url: normalized, lastVisitedAt: at }
-      : { url: normalized, lastVisitedAt: at, title: previous.title };
-  return [visit, ...entries.filter((entry) => entry.url !== normalized)].slice(0, MAX_ENTRIES);
+      ? { url: stored, lastVisitedAt: at }
+      : { url: stored, lastVisitedAt: at, title: previous.title };
+  return [visit, ...entries.filter((entry) => visitLookupKey(entry.url) !== key)].slice(
+    0,
+    MAX_ENTRIES,
+  );
 }
+
+const isStableLocalHost = (url: URL) => {
+  const host = normalizeHostname(url.hostname);
+  return isLocalLoopbackHost(host) || isWildcardHost(host);
+};
+
+/** apps/web's visitLookupKey: loopback and wildcard hosts are one page, at `localhost`. */
+function visitLookupKey(url: string): string {
+  const parsed = parseUrl(url);
+  if (parsed === null) return url;
+  if (isStableLocalHost(parsed)) parsed.hostname = "localhost";
+  return parsed.href;
+}
+
+const isStableLocalUrl = (url: string) => {
+  const parsed = parseUrl(url);
+  return parsed !== null && isStableLocalHost(parsed);
+};
 
 export const removeVisit = (
   entries: ReadonlyArray<BrowserHistoryEntry>,

@@ -37,6 +37,8 @@ describe("apps/web's captured favicons", () => {
     });
     const state = { byKey, pendingByThread: {} };
     assert.strictEqual(faviconFor(state, "t", "env:p", "http://127.0.0.1:5173/x", null), png("a"));
+    // A page opened at the IPv6 wildcard address shares localhost's icon.
+    assert.strictEqual(faviconFor(state, "t", "env:p", "http://[::]:5173/", null), png("a"));
     // The environment's own host was kept as an alias of its localhost capture.
     assert.strictEqual(faviconFor(state, "t", "env:p", "http://192.168.1.5:3000/", null), png("b"));
     assert.isNull(faviconFor(state, "t", "env:other", "http://localhost:5173/", null));

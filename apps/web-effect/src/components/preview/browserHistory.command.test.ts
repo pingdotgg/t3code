@@ -7,7 +7,12 @@ import * as Schema from "effect/Schema";
 
 import { DEFAULT_PROJECT_GROUPING, historyProjectKeyOf } from "../../lib/projectGroups.ts";
 import type { ProjectItem } from "../../model.ts";
-import { appsWebHistoryFor, ImportAppsWebHistory, withAppsWebHistory } from "./browserHistory.ts";
+import {
+  appsWebHistoryFor,
+  ImportAppsWebHistory,
+  recordVisit,
+  withAppsWebHistory,
+} from "./browserHistory.ts";
 
 // As apps/web's browserHistoryStore keeps it (its IndexedDB record, or this localStorage file).
 const history = {
@@ -93,4 +98,14 @@ describe("apps/web's browser history", () => {
       assert.deepStrictEqual(again, []);
     }).pipe(Effect.scoped),
   );
+
+  it("keeps a page opened at [::] or 127.0.0.1 as the same visit as localhost, as apps/web (#51752)", () => {
+    const first = recordVisit([], "http://localhost:5173/app", 100);
+    const wildcard = recordVisit(first, "http://[::]:5173/app", 200);
+    assert.deepStrictEqual(wildcard, [{ url: "http://localhost:5173/app", lastVisitedAt: 200 }]);
+    const loopback = recordVisit(wildcard, "http://127.0.0.1:5173/app", 300);
+    assert.deepStrictEqual(loopback, [{ url: "http://localhost:5173/app", lastVisitedAt: 300 }]);
+    // A LAN address is another page.
+    assert.lengthOf(recordVisit(loopback, "http://192.168.1.5:5173/app", 400), 2);
+  });
 });
