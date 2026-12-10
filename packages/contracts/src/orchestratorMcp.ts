@@ -533,6 +533,8 @@ export const OrchestratorMcpThreadRun = Schema.Struct({
   completedAt: Schema.NullOr(IsoDateTime),
   /** The message the run answers. Older servers omit it. */
   userMessageId: Schema.optional(MessageId),
+  /** True when a queued run is held until the user resumes or cancels it; omitted otherwise. */
+  queueHeld: Schema.optional(Schema.Boolean),
 });
 export type OrchestratorMcpThreadRun = typeof OrchestratorMcpThreadRun.Type;
 
