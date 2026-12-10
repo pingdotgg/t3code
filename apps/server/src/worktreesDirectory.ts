@@ -5,6 +5,7 @@ import * as Path from "effect/Path";
 
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 
+import { parseGitfileTarget } from "./project/worktreeContainer.ts";
 import { makeResolveWorktreeLocation, makeWorktreeOwnership } from "./worktreeOwnership.ts";
 import * as ServerConfig from "./config.ts";
 import * as ServerSettings from "./serverSettings.ts";
@@ -88,8 +89,19 @@ export const makeIsManagedWorktreePath = Effect.gen(function* () {
       );
     });
     if (legacy) return true;
-    // A recorded path can be recreated after cleanup. An existing replacement is left alone.
+    // Recreating a missing checkout needs only the host record. An interrupted checkout must
+    // also carry its matching Git admin marker, since a manual worktree can reuse the same path.
     const exists = yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => true));
-    return !exists && (yield* ownership.read(worktreePath)) !== null;
+    if (!exists) return (yield* ownership.read(worktreePath)) !== null;
+    const parent = yield* realLocation(path.dirname(worktreePath));
+    if (candidate !== path.join(parent, path.basename(worktreePath))) return false;
+    const adminDir = yield* fileSystem.readFileString(path.join(worktreePath, ".git")).pipe(
+      Effect.map(parseGitfileTarget),
+      Effect.orElseSucceed(() => undefined),
+    );
+    return (
+      adminDir !== undefined &&
+      (yield* ownership.matches(worktreePath, path.resolve(worktreePath, adminDir)))
+    );
   });
 });
