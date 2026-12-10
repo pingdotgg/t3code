@@ -246,6 +246,15 @@ describe("wordsHast", () => {
     ).toBe('<p dir="ltr">a b c </p>\n<pre><code class="language-text">A\n</code></pre>');
   });
 
+  it.each([
+    ["See “https://example.com/docs” here.", "https://example.com/docs", "”"],
+    ["See «https://example.com/docs» here.", "https://example.com/docs", "»"],
+    ["Open https://example.com/docs… then", "https://example.com/docs", "…"],
+    ["See (https://example.com/a)… ok", "https://example.com/a", ")…"],
+  ])("ends a bare URL at a typographic quote or trailing ellipsis: %s", (markdown, url, after) => {
+    expect(wordsHtml(markdown)).toContain(`<a href="${url}">${url}</a>${after}`);
+  });
+
   it("links a change request's references and resolves its root-relative media", () => {
     const autolinks = (text: string) =>
       [...text.matchAll(/#(\d+)/g)].map((match) => ({
