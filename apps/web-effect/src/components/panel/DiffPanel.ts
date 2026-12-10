@@ -3142,6 +3142,7 @@ export const DiffPanelNoDeps = Html.component({
                       view: (virtualList) =>
                         VirtualList.Viewport(h, virtualList)
                           .attr("data-diff-scroll", "")
+                          .attr("aria-keyshortcuts", "Space Shift+Space")
                           .class("min-w-0 flex-1")
                           .children(
                             VirtualList.List(h, virtualList).children(

@@ -1583,14 +1583,17 @@ export const FilePreviewNoDeps = Html.component({
         .class("flex min-h-0 flex-1 flex-col bg-background")
         .children(
           h.pre.class("sr-only").children(undecoded.text.slice(0, 20000)),
-          h.div.class("t3-pierre-diff min-h-0 flex-1 overflow-auto outline-none").onMount(
-            RenderPierreFile({
-              fileName: props.relativePath,
-              contents: undecoded.text,
-              theme: props.theme,
-              wrap,
-            }),
-          ),
+          h.div
+            .attr("aria-keyshortcuts", "Space Shift+Space")
+            .class("t3-pierre-diff min-h-0 flex-1 overflow-auto outline-none")
+            .onMount(
+              RenderPierreFile({
+                fileName: props.relativePath,
+                contents: undecoded.text,
+                theme: props.theme,
+                wrap,
+              }),
+            ),
         );
     };
     const body =

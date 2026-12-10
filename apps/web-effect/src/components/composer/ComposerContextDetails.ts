@@ -157,6 +157,7 @@ const reviewDetails = (
             // apps/web's ReadOnlySourcePreview, named so the lines highlight in the file's language.
             h.div
               .key("review-source")
+              .attr("aria-keyshortcuts", "Space Shift+Space")
               .class("t3-pierre-file min-h-0 flex-1 overflow-auto outline-none")
               .onMount(
                 RenderPierreFile({

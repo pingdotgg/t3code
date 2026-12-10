@@ -738,6 +738,7 @@ export const BinaryPreviewNoDeps = Html.component({
               h.div
                 .key(`text:${path}`)
                 .attr("aria-label", m(msg("File contents")))
+                .attr("aria-keyshortcuts", "Space Shift+Space")
                 .class("t3-pierre-diff min-h-0 flex-1 overflow-auto bg-background outline-none")
                 .onMount(
                   RenderPierreFile({

@@ -32,6 +32,9 @@ it.effect("the rendered HTML page drops its truncated source's notice and copy",
       )
       .expect(notice)
       .toExist()
+      // Space pages through the source rather than typing into the composer.
+      .expect(Locator.attr("aria-keyshortcuts", "Space Shift+Space"))
+      .toExist()
       .expectMount(
         RenderPierreFile({
           fileName: "report.html",

@@ -522,6 +522,7 @@ export const AttachmentPreviewNoDeps = Html.component({
       h.div
         .attr("aria-label", m(msg("File contents")))
         .key("src")
+        .attr("aria-keyshortcuts", "Space Shift+Space")
         .class("t3-pierre-diff min-h-0 flex-1 overflow-auto bg-background outline-none")
         .onMount(
           RenderPierreFile({
