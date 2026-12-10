@@ -158,7 +158,7 @@ export class ThreadSteerNotDeliveredError extends Schema.TaggedError<ThreadSteer
   override get message(): string {
     switch (this.reason) {
       case "cancelled":
-        return `Thread ${this.threadId} ended its turn without reading the message. Send it again with --mode queue.`;
+        return `Thread ${this.threadId} ended its turn without confirming it read the message. Check the thread before sending it again.`;
       case "queue_held":
         return `Thread ${this.threadId} ended its turn and held the steered message in the queue. Resume or cancel it in T3 Code.`;
       case "pending_timeout":
@@ -667,7 +667,8 @@ type WaitOutcome =
       readonly status: OrchestratorMcpThreadStatus;
       readonly output?: Schema.Json;
     }
-  | { readonly type: "needs_input" };
+  | { readonly type: "needs_input" }
+  | { readonly type: "held" };
 
 /**
  * Whether the thread has nothing left to do: no active run and no delegated
@@ -748,9 +749,9 @@ export const waitForRun = Effect.fn("cli.thread.waitForRun")(function* (
       if (!waited.timedOut) return ended(waited);
       // A pending request on this run, or on an earlier run this one is queued
       // behind, blocks it until someone answers.
-      const { thread } = yield* tools.call(
+      const { thread, recentRuns } = yield* tools.call(
         "t3_thread_read",
-        { threadId, limit: 1, runLimit: 1 },
+        { threadId, limit: 1, runLimit: 50 },
         OrchestratorMcpThreadReadResult,
       );
       if (thread.pendingRequestCount > 0) {
@@ -758,6 +759,11 @@ export const waitForRun = Effect.fn("cli.thread.waitForRun")(function* (
         // request belongs to a later run.
         const recheck = yield* waitSlice(1);
         return recheck.timedOut ? ({ type: "needs_input" } satisfies WaitOutcome) : ended(recheck);
+      }
+      const own = recentRuns.find((run) => run.runId === runId);
+      if (own?.status === "queued" && own.queueHeld === true) {
+        const recheck = yield* waitSlice(1);
+        return recheck.timedOut ? ({ type: "held" } satisfies WaitOutcome) : ended(recheck);
       }
     }
   });
@@ -857,7 +863,14 @@ const steerAfterRunEnd = Effect.fn("cli.thread.steerAfterRunEnd")(function* (
       }
     }
     const { recentRuns, steer, movedRun } = found;
-    if (movedRun !== undefined) {
+    // Promoting a queued message to a steer cancels its run and moves its item to the running run.
+    const promoted =
+      movedRun?.status === "cancelled" &&
+      movedRun.startedAt === null &&
+      steer !== undefined &&
+      steer.runId !== null &&
+      steer.runId !== movedRun.runId;
+    if (movedRun !== undefined && !promoted) {
       if (movedRun.status === "queued" && movedRun.queueHeld === true) {
         return dropped("queue_held", movedRun.runId);
       }
@@ -938,6 +951,9 @@ const finishRun = Effect.fn("cli.thread.finishRun")(function* (
     steerAfterPosition = steer.position === undefined ? -1 : steer.position - 1;
     outcome = yield* waitForRun(tools, input.threadId, waitedRunId, input.followWakes);
   }
+  if (outcome.type === "held" && input.steerMessageId !== undefined) {
+    steerDropped = { reason: "queue_held", runId: waitedRunId };
+  }
   if (steerDropped !== null) {
     const dropped = new ThreadSteerNotDeliveredError({
       threadId: input.threadId,
@@ -953,6 +969,19 @@ const finishRun = Effect.fn("cli.thread.finishRun")(function* (
       });
     }
     return yield* dropped;
+  }
+  if (outcome.type === "held") {
+    const error = "Queued message is held. Resume or cancel it in T3 Code.";
+    if (input.json) {
+      yield* printJson({
+        threadId: input.threadId,
+        runId: waitedRunId,
+        status: "queued",
+        reply: null,
+        error,
+      });
+    }
+    return yield* new ThreadRunEndedError({ threadId: input.threadId, status: "queued", error });
   }
   const runId = outcome.type === "ended" ? (outcome.runId ?? waitedRunId) : waitedRunId;
   const status = outcome.type === "ended" ? outcome.status : "waiting";

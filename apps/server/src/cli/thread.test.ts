@@ -519,7 +519,7 @@ it.effect("--wait follows the sent run to its continuation's terminal status", (
         { threadId, runId, status: "running", timedOut: true },
         { threadId, runId: continuation, status: "failed", timedOut: false },
       ],
-      t3_thread_read: [{ thread: { pendingRequestCount: 0 } }],
+      t3_thread_read: [{ thread: { pendingRequestCount: 0 }, recentRuns: [] }],
     });
 
     const outcome = yield* waitForRun(tools, threadId, runId);
@@ -656,6 +656,25 @@ it.effect("--wait stops when the thread waits for an answer instead of polling f
   }),
 );
 
+it.effect("--wait stops when the queue holds the run after the wait began", () =>
+  Effect.gen(function* () {
+    const { tools } = scriptedTools({
+      t3_thread_wait: [
+        { threadId, runId, status: "queued", timedOut: true },
+        { threadId, runId, status: "queued", timedOut: true },
+      ],
+      t3_thread_read: [
+        {
+          thread: { pendingRequestCount: 0 },
+          recentRuns: [{ runId, status: "queued", queueHeld: true }],
+        },
+      ],
+    });
+
+    assert.deepStrictEqual(yield* waitForRun(tools, threadId, runId), { type: "held" });
+  }),
+);
+
 it.effect("send passes --mode to the server, defaults to queue, and prints the delivery", () =>
   Effect.gen(function* () {
     for (const [args, mode, delivery, text] of [
@@ -747,6 +766,7 @@ it.effect(
         updatedAt: "2026-01-01T00:00:00.000Z",
       };
       const requeued = RunId.make("run-requeued");
+      const otherRun = RunId.make("run-other");
       const before = item(0, {
         runId: runningRun,
         type: "assistant_message",
@@ -790,9 +810,13 @@ it.effect(
         readonly views: ReadonlyArray<{
           readonly items: ReadonlyArray<ReturnType<typeof item>>;
           readonly runs?: ReadonlyArray<ReturnType<typeof requeuedRun>>;
+          /** What a cursorless read serves, when newer items push the steer off it. */
+          readonly newest?: ReadonlyArray<ReturnType<typeof item>>;
         }>;
         readonly waited: ReadonlyArray<RunId>;
         readonly runStatus?: Readonly<Record<string, string>>;
+        /** A run whose waits time out while it sits in the queue. */
+        readonly stillQueued?: RunId;
         readonly polls?: true;
         readonly json?: true;
         readonly fails?: {
@@ -805,6 +829,18 @@ it.effect(
           name: "read by the running run",
           views: [{ items: [before, steer(1, runningRun, "completed"), answer(2, runningRun)] }],
           waited: [runningRun],
+        },
+        {
+          name: "read by the running run, off the newest page",
+          views: [
+            {
+              items: [before, steer(1, runningRun, "completed"), answer(2, runningRun)],
+              newest: [answer(2, runningRun)],
+            },
+          ],
+          waited: [runningRun],
+          // Without the whole-timeline lookup the steer stays unseen until the deadline.
+          polls: true,
         },
         {
           name: "requeued behind another queued turn, hidden while queued",
@@ -824,10 +860,36 @@ it.effect(
           fails: { tag: "ThreadSteerNotDeliveredError", message: "Resume or cancel" },
         },
         {
+          name: "requeued, then held while the CLI waits on it",
+          views: [
+            queuedRequeue,
+            { items: [before], runs: [requeuedRun("queued", { queueHeld: true })] },
+          ],
+          waited: [runningRun, requeued, requeued],
+          stillQueued: requeued,
+          json: true,
+          fails: {
+            tag: "ThreadSteerNotDeliveredError",
+            message: "Resume or cancel",
+            runId: requeued,
+          },
+        },
+        {
           name: "requeued and cancelled before the CLI saw it queued",
           views: [{ items: [before], runs: [requeuedRun("cancelled")] }],
           waited: [runningRun],
-          fails: { tag: "ThreadSteerNotDeliveredError", message: "--mode queue" },
+          fails: { tag: "ThreadSteerNotDeliveredError", message: "without confirming" },
+        },
+        {
+          name: "requeued, then promoted to a steer on another running turn",
+          views: [
+            { items: [before, steer(1, otherRun, "pending")], runs: [requeuedRun("cancelled")] },
+            {
+              items: [before, steer(1, otherRun, "completed"), answer(2, otherRun)],
+              runs: [requeuedRun("cancelled")],
+            },
+          ],
+          waited: [runningRun, otherRun],
         },
         {
           name: "requeued and cancelled while queued",
@@ -837,7 +899,7 @@ it.effect(
           json: true,
           fails: {
             tag: "ThreadSteerNotDeliveredError",
-            message: "--mode queue",
+            message: "without confirming",
             runId: requeued,
           },
         },
@@ -845,7 +907,7 @@ it.effect(
           name: "dropped by Stop",
           views: [{ items: [before, steer(1, runningRun, "cancelled")] }],
           waited: [runningRun],
-          fails: { tag: "ThreadSteerNotDeliveredError", message: "--mode queue" },
+          fails: { tag: "ThreadSteerNotDeliveredError", message: "without confirming" },
         },
         {
           name: "still pending at the deadline",
@@ -864,26 +926,31 @@ it.effect(
             switch (tool) {
               case "t3_thread_send":
                 return Effect.succeed(sendResult("steered", runningRun));
-              case "t3_thread_wait":
+              case "t3_thread_wait": {
+                const queued = args.runId === scenario.stillQueued;
                 return Effect.succeed({
                   structuredContent: {
                     threadId,
                     runId: args.runId,
-                    status: scenario.runStatus?.[String(args.runId)] ?? "completed",
-                    timedOut: false,
+                    status: queued
+                      ? "queued"
+                      : (scenario.runStatus?.[String(args.runId)] ?? "completed"),
+                    timedOut: queued,
                   },
                 });
+              }
               case "t3_thread_read": {
                 const view = scenario.views[Math.min(reads++, scenario.views.length - 1)]!;
                 const after = typeof args.afterPosition === "number" ? args.afterPosition : -1;
+                const newest = args.afterPosition === undefined ? view.newest : undefined;
                 return Effect.succeed({
                   structuredContent: {
                     thread,
                     recentRuns: view.runs ?? [],
-                    items: view.items.filter((entry) => entry.position > after),
+                    items: (newest ?? view.items).filter((entry) => entry.position > after),
                     nextPosition: null,
                     hasMore: false,
-                    earlierPosition: null,
+                    earlierPosition: newest === undefined ? null : 0,
                   },
                 }).pipe(Effect.tap(() => Deferred.succeed(firstRead, undefined)));
               }
@@ -903,12 +970,6 @@ it.effect(
           [...scenario.waited],
           scenario.name,
         );
-        if (scenario.polls) {
-          // After the newest-page lookup, a poll reads only from the pending steer on.
-          const steerReads = calls.filter((entry) => entry.tool === "t3_thread_read");
-          assert.strictEqual(steerReads[0]?.args.afterPosition, undefined, scenario.name);
-          assert.strictEqual(steerReads[1]?.args.afterPosition, 0, scenario.name);
-        }
         assert.notInclude(logs, "REPLY BEFORE STEER", scenario.name);
         if (scenario.fails === undefined) {
           assert.strictEqual(error, undefined, scenario.name);
