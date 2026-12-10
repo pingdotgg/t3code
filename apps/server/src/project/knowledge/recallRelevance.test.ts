@@ -10,7 +10,6 @@ import {
   type OrchestrationV2NotificationSource,
 } from "@t3tools/contracts";
 
-import { renderSeatTurnPrompt } from "../../orchestration-v2/GroupPrompt.ts";
 import { runMigrations } from "../../persistence/Migrations.ts";
 import {
   recallForMessage,
@@ -82,16 +81,6 @@ it("recalls a fact the message actually names, and stays quiet otherwise", () =>
   assert.isBelow(delegateBrief.length, 8_192);
   const buried = `${"padding ".repeat(2_000)}Enable the ledger labs toggle`;
   assert.isAbove(buried.indexOf("Enable"), 8_192);
-  const seat = renderSeatTurnPrompt({
-    delta: [
-      {
-        label: "Ada",
-        model: null,
-        text: "Enable the ledger labs toggle before billing changes.",
-      },
-    ],
-    reaction: false,
-  });
   const cases: ReadonlyArray<{
     readonly name: string;
     readonly message: RecallMessage;
@@ -181,11 +170,6 @@ it("recalls a fact the message actually names, and stays quiet otherwise", () =>
       ids: [],
     },
     {
-      name: "a seat prompt names the fact and has no notification",
-      message: { text: seat },
-      ids: ["ledger-labs"],
-    },
-    {
       name: "a slash command",
       message: { text: "/enable the ledger labs toggle" },
       ids: [],
@@ -215,7 +199,6 @@ it("skips every notification kind", () => {
     subagent: true,
     background_task: true,
     system: true,
-    group: true,
     delegated_task: true,
     monitor: true,
   };

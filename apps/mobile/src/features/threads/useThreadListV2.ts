@@ -1,16 +1,29 @@
 import { useAtomValue } from "@effect/atom-react";
-import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
+import {
+  buildBoringProjectFolderScopes,
+  resolveProjectFolderNewThreadProject,
+  toProjectFolderGroups,
+  type HomeProjectScope,
+} from "@t3tools/client-runtime/state/home-project-scopes";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/shell";
+import {
+  resolveOlderSettledScopes,
+  type ThreadListV2ProjectFolders,
+} from "@t3tools/client-runtime/state/thread-list";
 import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/threads";
 import { isListedThreadLineage, type EnvironmentId } from "@t3tools/contracts";
-import { useMemo, useSyncExternalStore } from "react";
-
-import { offlineEnvironmentIdsAtom } from "../../state/presentation";
-import { resolveOlderSettledScopes } from "@t3tools/client-runtime/state/thread-list";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { useLocale, useMessages } from "gt-react-native";
+import { useMemo, useState, useSyncExternalStore } from "react";
 
-import { scopedProjectKey } from "../../lib/scopedEntities";
+import { offlineEnvironmentIdsAtom } from "../../state/presentation";
+
+import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../../state/olderSettledShelf";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import {
@@ -20,6 +33,7 @@ import {
   resolveThreadListV2SnoozePresetsByEnvironment,
   threadListInboxReturns,
   threadListV2LayoutTime,
+  type ThreadListV2Item,
 } from "./threadListV2";
 import { computeThreadMoveAvailability } from "./threadOrder";
 
@@ -54,6 +68,92 @@ function threadListMinute(now: string) {
 }
 
 type LayoutInput = Parameters<typeof buildThreadListV2Items>[0];
+
+const EMPTY_ENVIRONMENT_IDS: ReadonlySet<EnvironmentId> = new Set();
+
+function reorderableSectionMask(
+  ordered: ReadonlyArray<LayoutInput["threads"][number]>,
+  reorderableEnvironmentIds: ReadonlySet<EnvironmentId>,
+): string {
+  if (ordered.length < 2) return "";
+  let mask = "";
+  let hasReorderable = false;
+  for (const thread of ordered) {
+    if (reorderableEnvironmentIds.has(thread.environmentId)) {
+      mask += "1";
+      hasReorderable = true;
+    } else {
+      mask += "0";
+    }
+  }
+  return hasReorderable ? mask : "";
+}
+
+function reorderableEnvironmentIdsForMask(
+  ordered: ReadonlyArray<LayoutInput["threads"][number]>,
+  mask: string,
+): ReadonlySet<EnvironmentId> {
+  if (mask.length === 0) return EMPTY_ENVIRONMENT_IDS;
+  const ids = new Set<EnvironmentId>();
+  for (let index = 0; index < ordered.length; index += 1) {
+    const thread = ordered[index];
+    if (thread !== undefined && mask[index] === "1") {
+      ids.add(thread.environmentId);
+    }
+  }
+  return ids;
+}
+
+function visibleReorderSupportMask(
+  items: ReadonlyArray<ThreadListV2Item>,
+  pinReorderEnvironmentIds: ReadonlySet<EnvironmentId>,
+  activeReorderEnvironmentIds: ReadonlySet<EnvironmentId>,
+  workingShelfEnabled: boolean,
+): string {
+  let mask = "";
+  let hasReorderable = false;
+  for (const item of items) {
+    const supported =
+      !item.snoozed &&
+      (item.pinned
+        ? pinReorderEnvironmentIds.has(item.thread.environmentId)
+        : !workingShelfEnabled && activeReorderEnvironmentIds.has(item.thread.environmentId));
+    if (supported) {
+      mask += "1";
+      hasReorderable = true;
+    } else {
+      mask += "0";
+    }
+  }
+  return hasReorderable ? mask : "";
+}
+
+function visibleReorderEnvironmentIdsForMask(
+  items: ReadonlyArray<ThreadListV2Item>,
+  mask: string,
+): {
+  readonly pinReorderEnvironmentIds: ReadonlySet<EnvironmentId>;
+  readonly activeReorderEnvironmentIds: ReadonlySet<EnvironmentId>;
+} {
+  if (mask.length === 0) {
+    return {
+      pinReorderEnvironmentIds: EMPTY_ENVIRONMENT_IDS,
+      activeReorderEnvironmentIds: EMPTY_ENVIRONMENT_IDS,
+    };
+  }
+  const pinReorderEnvironmentIds = new Set<EnvironmentId>();
+  const activeReorderEnvironmentIds = new Set<EnvironmentId>();
+  for (let index = 0; index < items.length; index += 1) {
+    const item = items[index];
+    if (item === undefined || mask[index] !== "1") continue;
+    if (item.pinned) {
+      pinReorderEnvironmentIds.add(item.thread.environmentId);
+    } else {
+      activeReorderEnvironmentIds.add(item.thread.environmentId);
+    }
+  }
+  return { pinReorderEnvironmentIds, activeReorderEnvironmentIds };
+}
 
 /**
  * The React Compiler drops unread dependencies, so pass the expired-grace version through
@@ -92,12 +192,14 @@ export function useThreadListV2(input: {
   readonly shelfPreferencesLoaded: boolean;
   readonly workingShelfEnabled: boolean;
   readonly workingShelfExpanded: boolean;
+  readonly projectFolders?: ThreadListV2ProjectFolders | null;
   readonly snoozedShelfExpanded: boolean;
   readonly settledShelfExpanded: boolean;
   readonly selectedThreadKey: string | null;
 }) {
   const messages = useMessages();
-  const { workingShelfEnabled } = input;
+  const { workingShelfEnabled, projectFolders = null } = input;
+  const activeReorderDisabled = workingShelfEnabled || projectFolders !== null;
   const offlineEnvironmentIds = useAtomValue(offlineEnvironmentIdsAtom);
   // An explicitly selected environment, or one whose project is explicitly
   // scoped to, stays listed even when it counts as offline; hiding it would
@@ -151,9 +253,9 @@ export function useThreadListV2(input: {
   const selectedThreadKey = useMemo(() => {
     const ref =
       input.selectedThreadKey === null ? null : parseScopedThreadKey(input.selectedThreadKey);
-    return ref === null
-      ? input.selectedThreadKey
-      : scopedThreadKey(resolveListedAncestorThreadRef(ref, input.threads, delegatedUnderParent));
+    if (ref === null) return input.selectedThreadKey;
+    const listed = resolveListedAncestorThreadRef(ref, input.threads, delegatedUnderParent);
+    return scopedThreadKey(listed.environmentId, listed.threadId);
   }, [input.selectedThreadKey, input.threads, delegatedUnderParent]);
   const layoutTime = useMemo(
     () => threadListV2LayoutTime({ threads, now: input.now, searchQuery: input.searchQuery }),
@@ -165,42 +267,81 @@ export function useThreadListV2(input: {
     threadListInboxReturns.getSnapshot,
   );
   const inbox = useMemo(
-    () => observeInbox(workingShelfEnabled ? threads : null, inboxVersion),
-    [threads, workingShelfEnabled, inboxVersion],
+    () =>
+      observeInbox(workingShelfEnabled && projectFolders === null ? threads : null, inboxVersion),
+    [threads, workingShelfEnabled, projectFolders, inboxVersion],
   );
+  // Section order does not depend on reorder permissions, so host readiness updates skip re-sorting.
+  const orderedReorderSections = useMemo(
+    () => ({
+      pinned: getThreadListV2OrderedSection({
+        threads,
+        section: "pinned",
+        pendingOrder: input.pendingOrder,
+        now: layoutTime,
+        settlementEnvironmentIds: input.settlementEnvironmentIds,
+        snoozeEnvironmentIds: input.snoozeEnvironmentIds,
+        queuedThreadKeys: input.queuedThreadKeys,
+      }),
+      active: activeReorderDisabled
+        ? []
+        : getThreadListV2OrderedSection({
+            threads,
+            section: "active",
+            pendingOrder: input.pendingOrder,
+            now: layoutTime,
+            settlementEnvironmentIds: input.settlementEnvironmentIds,
+            snoozeEnvironmentIds: input.snoozeEnvironmentIds,
+            queuedThreadKeys: input.queuedThreadKeys,
+          }),
+    }),
+    [
+      threads,
+      input.pendingOrder,
+      layoutTime,
+      input.settlementEnvironmentIds,
+      input.snoozeEnvironmentIds,
+      input.queuedThreadKeys,
+      activeReorderDisabled,
+    ],
+  );
+  const pinnedReorderMask =
+    input.pendingOrder != null
+      ? ""
+      : reorderableSectionMask(orderedReorderSections.pinned, input.pinReorderEnvironmentIds);
+  const activeReorderMask =
+    input.pendingOrder != null || activeReorderDisabled
+      ? ""
+      : reorderableSectionMask(orderedReorderSections.active, input.activeReorderEnvironmentIds);
   // Compute move availability per section; per-row planning is quadratic.
   const moveAvailability = useMemo(() => {
-    const sectionAvailability = (section: "pinned" | "active") =>
-      computeThreadMoveAvailability({
-        allThreads: threads,
-        section,
-        pendingOrder: input.pendingOrder,
-        reorderableEnvironmentIds:
-          section === "pinned" ? input.pinReorderEnvironmentIds : input.activeReorderEnvironmentIds,
-        ordered: getThreadListV2OrderedSection({
-          threads,
-          section,
-          pendingOrder: input.pendingOrder,
-          now: layoutTime,
-          settlementEnvironmentIds: input.settlementEnvironmentIds,
-          snoozeEnvironmentIds: input.snoozeEnvironmentIds,
-          queuedThreadKeys: input.queuedThreadKeys,
-        }),
-      });
+    const sectionAvailability = (
+      section: "pinned" | "active",
+      ordered: ReadonlyArray<LayoutInput["threads"][number]>,
+      reorderMask: string,
+    ) =>
+      ordered.length === 0
+        ? []
+        : computeThreadMoveAvailability({
+            allThreads: threads,
+            section,
+            pendingOrder: input.pendingOrder,
+            reorderableEnvironmentIds: reorderableEnvironmentIdsForMask(ordered, reorderMask),
+            ordered,
+          });
     return new Map([
-      ...sectionAvailability("pinned"),
-      ...(workingShelfEnabled ? [] : sectionAvailability("active")),
+      ...sectionAvailability("pinned", orderedReorderSections.pinned, pinnedReorderMask),
+      ...(activeReorderDisabled
+        ? []
+        : sectionAvailability("active", orderedReorderSections.active, activeReorderMask)),
     ]);
   }, [
     threads,
     input.pendingOrder,
-    input.pinReorderEnvironmentIds,
-    input.activeReorderEnvironmentIds,
-    layoutTime,
-    input.settlementEnvironmentIds,
-    input.snoozeEnvironmentIds,
-    input.queuedThreadKeys,
-    workingShelfEnabled,
+    orderedReorderSections,
+    pinnedReorderMask,
+    activeReorderMask,
+    activeReorderDisabled,
   ]);
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
   const scopes = useMemo(
@@ -243,6 +384,7 @@ export function useThreadListV2(input: {
         now: layoutTime,
         workingShelfEnabled,
         workingShelfExpanded: input.workingShelfExpanded,
+        projectFolders,
         inboxReturnAt: inbox.returnedAt,
         isWorking: inbox.isWorking,
         snoozedShelfExpanded: input.snoozedShelfExpanded,
@@ -277,6 +419,7 @@ export function useThreadListV2(input: {
       layoutTime,
       workingShelfEnabled,
       input.workingShelfExpanded,
+      projectFolders,
       inbox.returnedAt,
       inbox.isWorking,
       input.snoozedShelfExpanded,
@@ -314,40 +457,108 @@ export function useThreadListV2(input: {
     input.environmentId,
     hiddenEnvironmentIds,
   ]);
-  const items = useMemo(
-    () =>
-      buildThreadListV2ListItems({
-        items: layout.items,
-        pendingTasks,
-        workingCount: layout.workingCount,
-        workingShelfExpanded: input.workingShelfExpanded,
-        workingShelfHeaderIndex: layout.workingShelfHeaderIndex,
-        snoozedCount: layout.snoozedCount,
-        snoozedShelfExpanded: input.snoozedShelfExpanded,
-        snoozedShelfHeaderIndex: layout.snoozedShelfHeaderIndex,
-        settledCount: layout.settledCount,
-        settledShelfExpanded: input.settledShelfExpanded,
-        settledShelfHeaderIndex: layout.settledShelfHeaderIndex,
-        snoozeLabelNow: threadListMinute(input.now),
-        snoozeEnvironmentIds: input.snoozeEnvironmentIds,
-        queuedThreadKeys: input.queuedThreadKeys,
-        moveAvailability,
-        shelfPreferencesLoading: !input.shelfPreferencesLoaded,
-        resolve: messages,
-      }),
-    [
-      layout,
-      pendingTasks,
-      input.workingShelfExpanded,
-      input.snoozedShelfExpanded,
-      input.settledShelfExpanded,
-      input.now,
-      input.snoozeEnvironmentIds,
-      input.queuedThreadKeys,
-      moveAvailability,
-      input.shelfPreferencesLoaded,
-      messages,
-    ],
+  const visibleReorderMask = visibleReorderSupportMask(
+    layout.items,
+    input.pinReorderEnvironmentIds,
+    input.activeReorderEnvironmentIds,
+    activeReorderDisabled,
   );
+  const items = useMemo(() => {
+    const visibleReorderEnvironmentIds = visibleReorderEnvironmentIdsForMask(
+      layout.items,
+      visibleReorderMask,
+    );
+    return buildThreadListV2ListItems({
+      items: layout.items,
+      pendingTasks,
+      projectFolders: layout.projectFolders,
+      workingCount: layout.workingCount,
+      workingShelfExpanded: input.workingShelfExpanded,
+      workingShelfHeaderIndex: layout.workingShelfHeaderIndex,
+      snoozedCount: layout.snoozedCount,
+      snoozedShelfExpanded: input.snoozedShelfExpanded,
+      snoozedShelfHeaderIndex: layout.snoozedShelfHeaderIndex,
+      settledCount: layout.settledCount,
+      settledShelfExpanded: input.settledShelfExpanded,
+      settledShelfHeaderIndex: layout.settledShelfHeaderIndex,
+      snoozeLabelNow: threadListMinute(input.now),
+      snoozeEnvironmentIds: input.snoozeEnvironmentIds,
+      pinReorderEnvironmentIds: visibleReorderEnvironmentIds.pinReorderEnvironmentIds,
+      activeReorderEnvironmentIds: visibleReorderEnvironmentIds.activeReorderEnvironmentIds,
+      workingShelfEnabled: activeReorderDisabled,
+      queuedThreadKeys: input.queuedThreadKeys,
+      moveAvailability,
+      shelfPreferencesLoading: !input.shelfPreferencesLoaded,
+      resolve: messages,
+    });
+  }, [
+    layout,
+    pendingTasks,
+    input.workingShelfExpanded,
+    input.snoozedShelfExpanded,
+    input.settledShelfExpanded,
+    input.now,
+    input.snoozeEnvironmentIds,
+    visibleReorderMask,
+    activeReorderDisabled,
+    input.queuedThreadKeys,
+    moveAvailability,
+    input.shelfPreferencesLoaded,
+    messages,
+  ]);
   return { layout, items, selectedThreadKey, contentOnlyThreadKeys, olderSettledShelf };
+}
+
+const EMPTY_PROJECT_SCOPES: ReadonlyMap<string, HomeProjectScope> = new Map();
+
+export function useThreadListProjectFolders(input: {
+  readonly enabled: boolean;
+  readonly projectScopes: ReadonlyArray<HomeProjectScope>;
+  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly filterScope: HomeProjectScope | null;
+  readonly collapsedKeys: ReadonlySet<string>;
+  readonly selectedThreadKey: string | null;
+}) {
+  const { enabled, projectScopes, threads, filterScope, collapsedKeys, selectedThreadKey } = input;
+  const [showAllKeys, setShowAllKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const scopeByKey = useMemo(() => {
+    if (!enabled) return EMPTY_PROJECT_SCOPES;
+    const scopes = filterScope !== null ? [filterScope] : projectScopes;
+    return new Map(scopes.map((scope) => [scope.key, scope] as const));
+  }, [enabled, projectScopes, filterScope]);
+  const projectFolders = useMemo((): ThreadListV2ProjectFolders | null => {
+    if (!enabled) return null;
+    const scopes = buildBoringProjectFolderScopes({ projectScopes, threads, filterScope });
+    return {
+      groups: toProjectFolderGroups(scopes, filterScope !== null),
+      collapsedKeys,
+      showAllKeys,
+    };
+  }, [enabled, projectScopes, threads, filterScope, collapsedKeys, showAllKeys]);
+  const selectedThread =
+    selectedThreadKey === null
+      ? undefined
+      : threads.find((t) => scopedThreadKey(t.environmentId, t.id) === selectedThreadKey);
+  const preferredProjectRef = selectedThread
+    ? { environmentId: selectedThread.environmentId, projectId: selectedThread.projectId }
+    : null;
+  const toggleShowAll = (folderKey: string) =>
+    setShowAllKeys((current) => {
+      const next = new Set(current);
+      if (!next.delete(folderKey)) next.add(folderKey);
+      return next;
+    });
+  return {
+    projectFolders,
+    scopeByKey,
+    preferredProjectKey: preferredProjectRef
+      ? scopedProjectKey(preferredProjectRef.environmentId, preferredProjectRef.projectId)
+      : null,
+    toggleShowAll,
+    resolveNewThreadProject: (
+      scope: HomeProjectScope,
+      canOperate: (environmentId: EnvironmentId) => boolean,
+    ): EnvironmentProject | undefined =>
+      resolveProjectFolderNewThreadProject({ scope, preferredProjectRef, canOperate }),
+  };
 }

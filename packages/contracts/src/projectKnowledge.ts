@@ -369,10 +369,6 @@ const ProjectKnowledgeSourceSchema = Schema.Union([
     title: Schema.String,
     role: Schema.Literals(["user", "assistant"]),
     provenance: Schema.optionalKey(OrchestrationV2MessageProvenance),
-    /** Set when an assistant message was spoken by another model in the thread. */
-    speaker: Schema.optionalKey(
-      Schema.Struct({ label: TrimmedNonEmptyString, model: TrimmedNonEmptyString }),
-    ),
     createdAt: IsoDateTime,
     archived: Schema.Boolean,
   }),

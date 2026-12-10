@@ -9,7 +9,6 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
-  CheckpointRef,
   CheckpointScopeId,
   GitCommandError,
   MessageId,
@@ -117,32 +116,30 @@ it.effect.each(["workspace refresh", "evaluation enqueue", "branch sync"] as con
               }),
           }),
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
-            getCheckpointContext: () =>
+            getCheckpointRefresh: () =>
               Effect.succeed({
-                runs: [
-                  {
-                    id: runId,
-                    threadId,
-                    ordinal: 1,
-                    providerInstanceId: ProviderInstanceId.make("codex"),
-                    modelSelection: {
-                      instanceId: ProviderInstanceId.make("codex"),
-                      model: "chosen-model",
-                    },
-                    providerThreadId: null,
-                    userMessageId: MessageId.make("request"),
-                    rootNodeId: null,
-                    activeAttemptId: null,
-                    status: "completed",
-                    requestedAt: DateTime.makeUnsafe(0),
-                    startedAt: DateTime.makeUnsafe(0),
-                    completedAt: DateTime.makeUnsafe(0),
-                    checkpointId: null,
-                    contextHandoffId: null,
-                  },
-                ],
-                checkpointScopes: [{ id: scopeId, runId, kind: "root_run" as const, cwd: "/repo" }],
-                checkpoints: [],
+                scopes: [{ id: scopeId, cwd: "/repo", hasCheckpointForRun: true }],
+              }),
+            getRun: () =>
+              Effect.succeed({
+                id: runId,
+                threadId,
+                ordinal: 1,
+                providerInstanceId: ProviderInstanceId.make("codex"),
+                modelSelection: {
+                  instanceId: ProviderInstanceId.make("codex"),
+                  model: "chosen-model",
+                },
+                providerThreadId: null,
+                userMessageId: MessageId.make("request"),
+                rootNodeId: null,
+                activeAttemptId: null,
+                status: "completed",
+                requestedAt: DateTime.makeUnsafe(0),
+                startedAt: DateTime.makeUnsafe(0),
+                completedAt: DateTime.makeUnsafe(0),
+                checkpointId: null,
+                contextHandoffId: null,
               }),
             getThreadShell: () =>
               Effect.succeed({
@@ -204,20 +201,12 @@ it.effect.each(["workspace refresh", "evaluation enqueue", "branch sync"] as con
 
 const finalizationLayer = (
   scopeId: CheckpointScopeId,
-  runId: RunId,
+  _runId: RunId,
   steps: string[],
   refresh: (typeof RunFinalization.RunFinalizationObserver)["Service"]["refresh"],
 ) => {
   const usedRepositoryScopeId = CheckpointScopeId.make(`${scopeId}_api`);
   const idleRepositoryScopeId = CheckpointScopeId.make(`${scopeId}_docs`);
-  const repositoryCheckpoint = (repositoryScopeId: CheckpointScopeId, checkpointRunId: RunId) => ({
-    scopeId: repositoryScopeId,
-    runId: checkpointRunId,
-    ordinalWithinScope: 1,
-    appRunOrdinal: null,
-    status: "ready" as const,
-    ref: CheckpointRef.make(`refs/t3/test/${repositoryScopeId}`),
-  });
   return RunFinalization.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -228,31 +217,15 @@ const finalizationLayer = (
             }),
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
-          getCheckpointContext: () =>
+          getCheckpointRefresh: () =>
             Effect.succeed({
-              runs: [],
-              checkpointScopes: [
-                { id: scopeId, runId, kind: "root_run" as const, cwd: "/repo" },
-                {
-                  id: usedRepositoryScopeId,
-                  runId,
-                  kind: "manual" as const,
-                  cwd: "/api",
-                  repositoryPath: "/api",
-                },
-                {
-                  id: idleRepositoryScopeId,
-                  runId,
-                  kind: "manual" as const,
-                  cwd: "/docs",
-                  repositoryPath: "/docs",
-                },
-              ],
-              checkpoints: [
-                repositoryCheckpoint(usedRepositoryScopeId, runId),
-                repositoryCheckpoint(idleRepositoryScopeId, RunId.make("run_before")),
+              scopes: [
+                { id: scopeId, cwd: "/repo", hasCheckpointForRun: false },
+                { id: usedRepositoryScopeId, cwd: "/api", hasCheckpointForRun: true },
+                { id: idleRepositoryScopeId, cwd: "/docs", hasCheckpointForRun: false },
               ],
             }),
+          getRun: () => Effect.undefined,
           getThreadShell: () =>
             Effect.succeed({ worktreePath: null } as OrchestrationV2ThreadShell),
         }),
@@ -476,12 +449,9 @@ it.live.each(
     } as OrchestrationV2ThreadShell;
     let lookups = 0;
     const projections = Layer.mock(ProjectionStore.ProjectionStoreV2)({
-      getCheckpointContext: () =>
-        Effect.succeed({
-          runs: [],
-          checkpointScopes: [{ id: scopeId, runId, kind: "root_run" as const, cwd: worktree }],
-          checkpoints: [],
-        }),
+      getCheckpointRefresh: () =>
+        Effect.succeed({ scopes: [{ id: scopeId, cwd: worktree, hasCheckpointForRun: true }] }),
+      getRun: () => Effect.undefined,
       getThreadShell: () => Effect.sync(() => thread),
     });
     const layer = RunFinalization.layer.pipe(
@@ -583,14 +553,11 @@ it.effect("finalizes a run without waiting for the code index refresh its checkp
                   execute: () => Effect.void,
                 }),
                 Layer.mock(ProjectionStore.ProjectionStoreV2)({
-                  getCheckpointContext: () =>
+                  getCheckpointRefresh: () =>
                     Effect.succeed({
-                      runs: [],
-                      checkpointScopes: [
-                        { id: scopeId, runId, kind: "root_run" as const, cwd: root },
-                      ],
-                      checkpoints: [],
+                      scopes: [{ id: scopeId, cwd: root, hasCheckpointForRun: true }],
                     }),
+                  getRun: () => Effect.undefined,
                   getThread: () => Effect.die("unused"),
                   getThreadShell: () => Effect.succeed(null),
                 }),

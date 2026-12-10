@@ -11,7 +11,6 @@ import {
   MessageId,
   ModelSelection,
   OrchestrationMessageContext,
-  OrchestrationV2ThreadGroupMember,
   ProjectId,
   ProviderInteractionMode,
   RuntimeMode,
@@ -68,9 +67,6 @@ export const QueuedThreadMessageSchema = Schema.Struct({
   text: Schema.String,
   restoreToDraft: Schema.optional(Schema.Boolean),
   context: Schema.optional(OrchestrationMessageContext),
-  groupAudience: Schema.optional(
-    Schema.Union([Schema.Literal("everyone"), Schema.Array(OrchestrationV2ThreadGroupMember)]),
-  ),
   attachments: Schema.Array(DraftComposerAttachmentSchema),
   modelSelection: Schema.optional(ModelSelection),
   dispatchMode: Schema.optional(Schema.Literals(["auto", "queue", "steer", "restart"])),
@@ -108,7 +104,6 @@ export interface QueuedThreadMessage {
   readonly text: string;
   readonly restoreToDraft?: boolean;
   readonly context?: OrchestrationMessageContext;
-  readonly groupAudience?: "everyone" | ReadonlyArray<OrchestrationV2ThreadGroupMember>;
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
   readonly modelSelection?: ModelSelectionType;
   readonly runtimeMode?: RuntimeModeType;
@@ -257,14 +252,8 @@ export function resolveThreadOutboxFailureAction(input: {
   readonly error: unknown;
   readonly interrupted: boolean;
 }): ThreadOutboxFailureAction {
-  if (
-    input.stage === "settings-sync" ||
-    input.interrupted ||
-    shouldRetryThreadOutboxDelivery(input.error)
-  ) {
-    return "retry";
-  }
-  return "restore";
+  // A rejected command ID is answered from its stored receipt, so only transport failures can heal.
+  return input.interrupted || shouldRetryThreadOutboxDelivery(input.error) ? "retry" : "restore";
 }
 
 export type AcknowledgedThreadMessage = QueuedThreadMessage & {

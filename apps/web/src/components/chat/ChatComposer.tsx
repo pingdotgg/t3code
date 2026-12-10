@@ -52,6 +52,7 @@ import type {
 import {
   EnvironmentRequestInvalidError,
   AuthOrchestrationOperateScope,
+  AuthProvidersManageScope,
   clampManagedRuntimeMode,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -68,12 +69,19 @@ import { formatComposerModelMention } from "@t3tools/client-runtime/composerMode
 import { isPasteAsTextShortcut } from "@t3tools/client-runtime/text-paste";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
-import { type FolderDropTarget, folderDropTarget, resolveDroppedFolderPath } from "./folderDrop";
+import {
+  canFallbackLocalFileToPath,
+  type FolderDropTarget,
+  folderDropTarget,
+  resolveLocalFilePath,
+} from "./folderDrop";
 import { splitTransferredFiles } from "./workspaceFileDrop";
 import { createModelSelection, normalizeModelSlug } from "@t3tools/shared/model";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
 import {
+  lazy,
   memo,
+  Suspense,
   use,
   useEffect,
   useEffectEvent,
@@ -144,6 +152,7 @@ import {
 } from "./composerContextUndo";
 import type { ThreadSyncPhase } from "../../threadSync";
 import { ComposerBanner } from "./ComposerBanner";
+import { ReadAloudBar } from "./ReadAloudBar";
 import { composerMainSurfaceClassName } from "./ComposerSurface";
 import { CollapsedComposerPromptPreview } from "./CollapsedComposerPromptPreview";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./ComposerBannerStack";
@@ -279,22 +288,11 @@ import { observeResize } from "~/lib/observeResize";
 const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
 import { toastManager } from "../ui/toast";
 import { m as resolveMessage } from "../../i18n/messages";
-import {
-  groupParticipants as listGroupParticipants,
-  isGroupActive,
-  type ThreadGroup,
-} from "@t3tools/client-runtime/state/thread-group";
-import { BuildingIcon, PlayIcon, ReplyIcon, UserPlusIcon } from "lucide-react";
-import { useAtomValue } from "@effect/atom-react";
-import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { GroupInviteDialog } from "./GroupInviteDialog";
-import { GroupRosterBar } from "./GroupRosterBar";
-import { groupInviteRequestAtom, requestGroupInvite } from "./groupAvailability";
+import { ArrowRightIcon, BuildingIcon, PlayIcon, ReplyIcon } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { assistantCitationNavigation } from "../../lib/assistantCitationNavigation";
 import { Button } from "../ui/button";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { closeOpenPopups } from "../ui/open-popups";
 import { Spinner } from "../ui/spinner";
 import { useManagedPolicy } from "../../state/managedPolicy";
@@ -328,9 +326,11 @@ import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useSoftwareKeyboardOpen } from "../../hooks/useSoftwareKeyboardOpen";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { usePanelAnimationSettings } from "../../panelAnimations";
+import { readHostEnvironmentId } from "../../state/primaryEnvironment";
 import {
   readEnvironmentScope,
   readPreparedConnection,
+  useEnvironmentScope,
   usePreparedConnection,
 } from "../../state/session";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
@@ -350,7 +350,10 @@ import { useComposerProviderModel } from "./useComposerProviderModel";
 import { useComposerImageGroups } from "./useComposerImageGroups";
 import { type QueuedMessageStashMove, useComposerStash } from "./useComposerStash";
 import { useComposerContextImport } from "./useComposerContextImport";
-import { useComposerAttachmentIntake } from "./useComposerAttachmentIntake";
+import {
+  type LocalFilePathFallbackEntry,
+  useComposerAttachmentIntake,
+} from "./useComposerAttachmentIntake";
 import { isQueuedFileAttachment, isQueuedImageAttachment } from "./queuedMessageEdit";
 import {
   cancelHeldComposerSend,
@@ -411,6 +414,7 @@ export interface ChatComposerHandle {
   toggleModelPicker: () => void;
   openControl: (command: KeybindingCommand) => void;
   isModelPickerOpen: () => boolean;
+  isVoiceInputActive: () => boolean;
   isCaretAtStart: () => boolean;
   compactContext: () => void;
   readSnapshot: () => {
@@ -491,10 +495,6 @@ export interface ChatComposerProps {
   onUsageLimitsCommand?: (() => void) | undefined;
   sideChatAvailable?: boolean;
   sideChatDisabledReason?: string | null;
-  /** The thread's group; its roster bar shows above the composer until the group ends. */
-  threadGroup?: ThreadGroup | null | undefined;
-  /** Whether this thread offers Invite: the setting is on and it can host a group. */
-  groupInviteOffered?: boolean;
   /** Arms a fresh session for the next message; absent where `/clear` is unavailable. */
   onFreshSession?: (() => void) | undefined;
   environmentUnavailable: {
@@ -622,8 +622,39 @@ export interface ChatComposerProps {
   onFileOpen: (attachment: ChatFileAttachment) => void;
 }
 
+const LazyComposerAddProviderDialog = lazy(() =>
+  import("./ComposerAddProviderDialog").then((module) => ({
+    default: module.ComposerAddProviderDialog,
+  })),
+);
+
 const NO_PROVIDER_SLASH_COMMANDS: ServerProvider["slashCommands"] = [];
-const NO_GROUP_PARTICIPANTS: ReturnType<typeof listGroupParticipants> = [];
+
+// Component-local cursor clamp cache: avoids re-tokenizing unchanged prompts on caret moves
+// and reuses already-bounded selections emitted by the Tiptap editor on edits.
+function createPromptCursorClamper() {
+  let cachedPrompt: string | undefined;
+  let cachedCollapsedLength = 0;
+  let boundedEditorPrompt: string | undefined;
+  let boundedEditorCursor = -1;
+  return {
+    markEditorCursor(prompt: string, cursor: number) {
+      boundedEditorPrompt = prompt;
+      boundedEditorCursor = cursor;
+    },
+    clamp(prompt: string, cursor: number): number {
+      if (prompt === boundedEditorPrompt && cursor === boundedEditorCursor) {
+        return cursor;
+      }
+      if (prompt !== cachedPrompt) {
+        cachedCollapsedLength = clampCollapsedComposerCursor(prompt, Number.POSITIVE_INFINITY);
+        cachedPrompt = prompt;
+      }
+      if (!Number.isFinite(cursor)) return cachedCollapsedLength;
+      return Math.max(0, Math.min(cachedCollapsedLength, Math.floor(cursor)));
+    },
+  };
+}
 
 export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps) {
   const gt = useGT();
@@ -849,7 +880,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerImages = attachmentDraft.images;
   const composerFiles = attachmentDraft.files;
   const inlineFileIdSet = (() => {
-    if (questionAttachmentTarget) return new Set<string>();
+    if (questionAttachmentTarget || composerFiles.length === 0) return new Set<string>();
     const contextIds = new Set(collectInlineContextIds(prompt));
     return new Set(
       composerFiles
@@ -896,9 +927,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const previewFile = composerFiles.find((file) => file.id === previewFileId);
   const composerContextActions = {
     environmentId,
-    groupParticipants: isGroupActive(props.threadGroup)
-      ? listGroupParticipants(props.threadGroup)
-      : NO_GROUP_PARTICIPANTS,
     cwd: gitCwd ?? undefined,
     projectId: activeProjectId ?? undefined,
     expandImage: (imageId: string) => {
@@ -1133,9 +1161,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     : undefined;
   const resolvedCompactDisabledReason =
     compactDisabledReason ?? (noProviderAvailable ? "Compacting is unavailable right now" : null);
+  const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  // One object per open, so a late close from an earlier wizard cannot clear a newer one.
+  const [addProviderRequest, setAddProviderRequest] = useState<{
+    environmentId: EnvironmentId;
+  } | null>(null);
+  const openAddProvider = useStableCallback(() => setAddProviderRequest({ environmentId }));
   // Called before the derivation below: a hook between it and its uses stops React Compiler
   // from caching the mode options, and the footer then re-renders on every keystroke.
   const managedPolicy = useManagedPolicy(environmentId);
+  // Same gate as Settings: a policy that allows no provider leaves nothing to add.
+  const canAddProvider =
+    canManageProviders && managedPolicy?.limits?.providers?.allowedDrivers?.length !== 0;
   const runtimeModeLimitsFor = runtimeModeLimitsTarget(
     environmentId,
     draftRuntimeModeLimitsInstance(selectedProviderEntry?.instanceId, multipleModelSelections),
@@ -1246,6 +1283,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const value = isLiteralPendingAnswer ? (activePendingProgress?.customAnswer ?? prompt) : prompt;
     return collapseExpandedComposerCursor(value, value.length, isLiteralPendingAnswer);
   });
+  const [promptCursorClamper] = useState(createPromptCursorClamper);
   const {
     trigger: composerTrigger,
     setTrigger: setComposerTrigger,
@@ -1275,9 +1313,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const isSoftwareKeyboardOpen = useSoftwareKeyboardOpen();
   const [isComposerFocused, setIsComposerFocused] = useState(false);
   const [composerSubmissionError, setComposerSubmissionError] = useState<string | null>(null);
-  const [providerInputSubmissionError, setProviderInputSubmissionError] = useState<string | null>(
-    null,
-  );
   const [composerMenuAnchor, setComposerMenuAnchor] = useState<HTMLDivElement | null>(null);
   const [hasWrappedPrompt, observeWrappedPrompt] = useComposerMultilinePrompt();
   const hasMultilinePrompt = prompt.includes("\n") || hasWrappedPrompt;
@@ -1322,8 +1357,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       pasteAsTextShortcutUntilRef.current = Date.now() + 1_000;
     };
     const onKeyDown = (event: Event) => {
+      // A thread pop-out's keys are `KeyboardEvent`s of its own window.
+      const formWindow = composerFormRef.current?.ownerDocument.defaultView ?? window;
       if (
-        event instanceof KeyboardEvent &&
+        event instanceof formWindow.KeyboardEvent &&
         event.target instanceof Node &&
         composerFormRef.current?.contains(event.target) &&
         isPasteAsTextShortcut(event, isMacPlatform(navigator.platform))
@@ -1383,7 +1420,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerPreviewAnnotations.length === 0 &&
     composerReviewComments.length === 0;
   const linkedEnvironments = useLinkedEnvironments(environmentId);
-  const groupInviteRequest = useAtomValue(groupInviteRequestAtom);
   const {
     items: composerMenuItems,
     isLoading: isComposerMenuLoading,
@@ -1408,10 +1444,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     showSkillsInSlashMenu: settings.showSkillsInSlashMenu,
     workspaceSkillsScanning,
     questionAttachmentTarget,
-    groupParticipants: isGroupActive(props.threadGroup)
-      ? listGroupParticipants(props.threadGroup)
-      : NO_GROUP_PARTICIPANTS,
-    groupInviteAvailable: props.groupInviteOffered === true,
     modelMentions: !providerCatalogPending
       ? {
           instanceEntries: providerInstanceEntries,
@@ -1704,15 +1736,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (isLiteralPendingAnswer) return;
     promptRef.current = prompt;
   }, [isLiteralPendingAnswer, prompt, promptRef]);
-  const [cursorClampedFor, setCursorClampedFor] = useState({ prompt, isLiteralPendingAnswer });
-  if (
-    cursorClampedFor.prompt !== prompt ||
-    cursorClampedFor.isLiteralPendingAnswer !== isLiteralPendingAnswer
-  ) {
-    setCursorClampedFor({ prompt, isLiteralPendingAnswer });
-    if (!isLiteralPendingAnswer) {
-      setComposerCursor((existing) => clampCollapsedComposerCursor(prompt, existing));
-    }
+  if (!activePendingProgress) {
+    const boundedCursor = promptCursorClamper.clamp(prompt, composerCursor);
+    if (boundedCursor !== composerCursor) setComposerCursor(boundedCursor);
   }
 
   if (composerSubmissionError !== null) {
@@ -1722,18 +1748,26 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
   }
 
-  const providerInputInputs = [
-    composerPreviewAnnotations,
-    composerReviewComments,
-    composerTerminalContexts,
-    prompt,
-    selectedModel,
-    selectedPromptEffort,
-    selectedProvider,
-  ] as const;
-  const [providerInputValidatedFor, setProviderInputValidatedFor] = useState(providerInputInputs);
-  if (providerInputInputs.some((value, index) => value !== providerInputValidatedFor[index])) {
-    setProviderInputValidatedFor(providerInputInputs);
+  const providerInputSignature = (promptValue: string) =>
+    [
+      composerPreviewAnnotations,
+      composerReviewComments,
+      composerTerminalContexts,
+      promptValue,
+      selectedModel,
+      selectedPromptEffort,
+      selectedProvider,
+    ] as const;
+  const [providerInputSubmissionError, setProviderInputSubmissionError] = useState<{
+    readonly message: string;
+    readonly inputs: ReturnType<typeof providerInputSignature>;
+  } | null>(null);
+  if (
+    providerInputSubmissionError !== null &&
+    providerInputSignature(prompt).some(
+      (value, index) => value !== providerInputSubmissionError.inputs[index],
+    )
+  ) {
     setProviderInputSubmissionError(null);
   }
 
@@ -1933,6 +1967,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (promptHistoryPositionRef.current?.position.recalled !== nextPrompt) {
       promptHistoryPositionRef.current = null;
     }
+    if (!isLiteralPendingAnswer) {
+      promptCursorClamper.markEditorCursor(nextPrompt, nextCursor);
+    }
+    setComposerCursor(nextCursor);
+    updateTrigger(trigger);
+    if (contextIds.length === 0 && composerContextRecords.size === 0) return;
     const referenced = new Set(contextIds);
     const retained = retainedContextPayloads;
 
@@ -2061,10 +2101,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     for (const attachment of attachmentChanges.queuedAttachmentsToRestore) {
       onRestoreEditingQueuedAttachment?.(attachment);
     }
-    setComposerCursor(nextCursor);
-    updateTrigger(trigger);
   };
   const onPromptChangeStable = useStableCallback(onPromptChange);
+
+  const pendingPromptCursorRef = useRef<{
+    targetKey: string;
+    prompt: string;
+    expandedCursor: number;
+  } | null>(null);
 
   const applyPromptReplacement = (
     rangeStart: number,
@@ -2117,6 +2161,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       });
     }
     promptRef.current = next.text;
+    pendingPromptCursorRef.current = {
+      targetKey: attachmentTargetKeyRef.current,
+      prompt: next.text,
+      expandedCursor: nextExpandedCursor,
+    };
     const activePendingQuestion = activePendingProgress?.activeQuestion;
     if (activePendingQuestion && activePendingUserInput) {
       onChangeActivePendingUserInputCustomAnswer(
@@ -2321,17 +2370,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         }
         return;
       }
-      if (item.command === "invite") {
-        const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "", {
-          expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
-          focusEditorAfterReplace: false,
-        });
-        if (applied) {
-          setComposerHighlightedItemId(null);
-          requestGroupInvite(routeThreadRef);
-        }
-        return;
-      }
       if (item.command === "side" || item.command === "btw") {
         if (props.sideChatDisabledReason) return;
         const applied = applyPromptReplacement(
@@ -2443,20 +2481,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       }
       return;
     }
-    if (item.type === "group-member") {
-      if (trigger.kind !== "path") return;
-      const replacement = `@${item.handle} `;
-      const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
-        snapshot.value,
-        trigger.rangeEnd,
-        replacement,
-      );
-      const applied = applyPromptReplacement(trigger.rangeStart, replacementRangeEnd, replacement, {
-        expectedText: snapshot.value.slice(trigger.rangeStart, replacementRangeEnd),
-      });
-      if (applied) setComposerHighlightedItemId(null);
-      return;
-    }
     if (item.type === "model") {
       if (trigger.kind !== "path") return;
       const replacement = `${formatComposerModelMention(item.instanceId, item.model)} `;
@@ -2551,7 +2575,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     event?: { preventDefault: () => void },
     dispatchMode?: ComposerDispatchMode,
     submissionIntent?: ComposerSubmissionIntent,
-    options?: { readonly afterDictation?: boolean; readonly fromShortcut?: boolean },
+    options?: {
+      readonly afterDictation?: boolean;
+      readonly fromShortcut?: boolean;
+      readonly ctrlEnter?: boolean;
+    },
   ) => {
     if (voiceInputActive && !options?.afterDictation) {
       event?.preventDefault();
@@ -2647,8 +2675,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     if (
       options?.fromShortcut &&
-      submissionIntent === "alternate" &&
-      dispatchMode === "steer" &&
+      // Send-and-next shares Mod+Shift+Enter with the queue shortcut when sending needs a modifier,
+      // and migrated non-Mac configs keep composer Mod+Enter after prepended Ctrl+Enter.
+      ((submissionIntent === "next" &&
+        (composerRequiresModifier(settings.sendShortcut, promptRef.current) ||
+          (options.ctrlEnter === true && !isMacPlatform(navigator.platform)))) ||
+        (submissionIntent === "alternate" &&
+          (dispatchMode === "steer" ||
+            (options.ctrlEnter === true && !isMacPlatform(navigator.platform))))) &&
       !activePendingProgress &&
       !isEditingQueuedMessage &&
       promptRef.current.trim().length === 0 &&
@@ -2891,8 +2925,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       resolveActiveComposerTrigger,
       readComposerSnapshot,
       applyPromptReplacement,
-      submitComposer: (event, mode, intent) =>
-        submitComposer(event, mode, intent, { fromShortcut: true }),
+      submitComposer: (submitEvent, mode, intent) =>
+        submitComposer(submitEvent, mode, intent, {
+          fromShortcut: true,
+          ctrlEnter:
+            event.key === "Enter" &&
+            event.ctrlKey &&
+            !event.metaKey &&
+            !event.shiftKey &&
+            !event.altKey,
+        }),
       promptSuggestion: offeredPromptSuggestion,
       dismissPromptSuggestion,
     })(key, event, isTaskItem);
@@ -2901,7 +2943,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const {
     stashQueue,
     isStashMenuOpen,
-    setIsStashMenuOpen,
+    closeStashMenu,
     stashPulseKey,
     restoreStashEntryStable,
     deleteStashEntryStable,
@@ -3017,6 +3059,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         showProviderUnavailable={showProviderUnavailable}
         providerSetupInstanceId={providerSetupInstanceId}
         onOpenProviderSetup={onOpenProviderSetup}
+        onAddProvider={canAddProvider ? openAddProvider : undefined}
         providerCatalogPending={providerCatalogPending}
         isSendBusy={isSendBusy}
         multipleModelsEnabled={routeKind === "draft" && supportsMultipleModels}
@@ -3140,6 +3183,29 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     !projectSelectionRequired &&
     !speechInput.freezesEditor;
 
+  const readLiveComposerSelection = (): { start: number; end: number } => {
+    const prompt = promptRef.current;
+    const editorSnapshot = composerEditorRef.current?.readSnapshot();
+    if (editorSnapshot) {
+      if (editorSnapshot.value === prompt) {
+        return (
+          composerEditorRef.current?.readSelectionRange() ?? {
+            start: editorSnapshot.expandedCursor,
+            end: editorSnapshot.expandedCursor,
+          }
+        );
+      }
+      const pending = pendingPromptCursorRef.current;
+      const cursor =
+        pending?.targetKey === attachmentTargetKeyRef.current && pending.prompt === prompt
+          ? pending.expandedCursor
+          : prompt.length;
+      return { start: cursor, end: cursor };
+    }
+    const cursor = readComposerSnapshot().expandedCursor;
+    return { start: cursor, end: cursor };
+  };
+
   const insertComposerText = (
     text: string,
     position: "cursor" | "end",
@@ -3161,7 +3227,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       text = importPastedComposerText(options.clipboardPaste, importContextFragment);
     }
     const prompt = promptRef.current;
-    const cursor = position === "cursor" ? readComposerSnapshot().expandedCursor : prompt.length;
+    const cursor = position === "cursor" ? readLiveComposerSelection().start : prompt.length;
     const needsLeadingSpace =
       (options?.ensureLeadingBoundary ?? false) &&
       cursor > 0 &&
@@ -3222,6 +3288,155 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     });
   };
 
+  const resolveFolderTarget = () =>
+    folderDropTarget({
+      localEnvironmentDisabled: isLocalEnvironmentDisabled(),
+      environmentId,
+      primaryEnvironmentId,
+      hostEnvironmentId: readHostEnvironmentId(),
+      connection: readPreparedConnection(environmentId),
+      isDesktopRenderer: window.desktopBridge !== undefined,
+      primaryRunsInWsl:
+        window.desktopBridge
+          ?.getLocalEnvironmentBootstraps()
+          .some(
+            (bootstrap) =>
+              bootstrap.id === PRIMARY_LOCAL_ENVIRONMENT_ID &&
+              typeof bootstrap.runningDistro === "string",
+          ) === true,
+    });
+
+  const resolveBackendPath = async (
+    path: string,
+    target: FolderDropTarget,
+  ): Promise<string | null> => {
+    if (typeof target === "string") return path;
+    const converted = await window.desktopBridge
+      ?.toLocalBackendPath(target.wslBackendId, path)
+      .catch(() => null);
+    return typeof converted === "string" && converted.length > 0 ? converted : null;
+  };
+
+  const canUseLocalFileFallback = (target: FolderDropTarget = resolveFolderTarget()) =>
+    canFallbackLocalFileToPath({
+      runtimeMode: compatibleRuntimeMode,
+      runtimeModeCeilingDenial,
+      runtimeModeLimits,
+      // Writing to customAnswer clears selected options and is ignored when selections are required.
+      canInsertComposerText:
+        canInsertComposerText &&
+        (activePendingProgress?.selectedOptionValues.length ?? 0) === 0 &&
+        !(
+          activePendingProgress?.activeQuestion?.multiSelect === true &&
+          activePendingProgress.activeQuestion.required === true &&
+          activePendingProgress.activeQuestion.minSelections !== undefined
+        ),
+      target,
+    });
+
+  const createLocalFileFallbackPathResolver = () =>
+    canUseLocalFileFallback()
+      ? (file: File) => resolveLocalFilePath(file, window.desktopBridge?.getPathForFile)
+      : null;
+
+  const commitLocalFileFallbackPaths = (
+    paths: ReadonlyArray<string>,
+    options: {
+      readonly originTargetKey: string;
+      readonly selection?: { start: number; end: number };
+      readonly focus?: boolean;
+    },
+    verifiedTarget?: FolderDropTarget,
+  ): boolean => {
+    if (
+      paths.length === 0 ||
+      !composerMountedRef.current ||
+      attachmentTargetKeyRef.current !== options.originTargetKey ||
+      !canUseLocalFileFallback(verifiedTarget)
+    ) {
+      return false;
+    }
+    const text = `${paths
+      .map((path) => (isLiteralPendingAnswer ? path : serializeComposerFileLink(path)))
+      .join(" ")} `;
+    const prompt = promptRef.current;
+    const selection = options.selection ?? readLiveComposerSelection();
+    const needsLeadingSpace = selection.start > 0 && !/\s/.test(prompt[selection.start - 1] ?? "");
+    const inserted = applyPromptReplacementStable(
+      selection.start,
+      extendReplacementRangeForTrailingSpace(prompt, selection.end, text),
+      needsLeadingSpace ? ` ${text}` : text,
+      options.focus === false ? { focusEditorAfterReplace: false } : undefined,
+    );
+    if (inserted && isComposerCollapsedMobile) expandMobileComposer();
+    return inserted;
+  };
+  const commitLocalFileFallbackPathsStable = useStableCallback(commitLocalFileFallbackPaths);
+
+  const insertLocalFileFallbackPaths = async (
+    entries: ReadonlyArray<LocalFilePathFallbackEntry>,
+    options: {
+      readonly originTargetKey: string;
+      readonly selection?: { start: number; end: number };
+      readonly focus?: boolean;
+    },
+  ) => {
+    if (
+      entries.length === 0 ||
+      !composerMountedRef.current ||
+      attachmentTargetKeyRef.current !== options.originTargetKey
+    ) {
+      return { insertedCount: 0, failedEntries: [] };
+    }
+    const target = resolveFolderTarget();
+    if (!canUseLocalFileFallback(target)) {
+      return { insertedCount: 0, failedEntries: entries };
+    }
+    const promptBeforeConvert = promptRef.current;
+    const initialSelection = options.selection ?? readLiveComposerSelection();
+    if (typeof target === "string") {
+      const inserted = commitLocalFileFallbackPaths(
+        entries.map((entry) => entry.path),
+        {
+          originTargetKey: options.originTargetKey,
+          selection: initialSelection,
+          ...(options.focus === undefined ? {} : { focus: options.focus }),
+        },
+        target,
+      );
+      return inserted
+        ? { insertedCount: entries.length, failedEntries: [] }
+        : { insertedCount: 0, failedEntries: entries };
+    }
+    cancelHeldComposerSend(options.originTargetKey);
+    pendingDraftWork.begin(options.originTargetKey);
+    return Promise.all(entries.map((entry) => resolveBackendPath(entry.path, target)))
+      .then((converted) => {
+        if (
+          !composerMountedRef.current ||
+          attachmentTargetKeyRef.current !== options.originTargetKey
+        ) {
+          return { insertedCount: 0, failedEntries: [] };
+        }
+        const paths = converted.filter((path): path is string => path !== null);
+        const failedEntries = entries.filter((_, index) => converted[index] === null);
+        if (paths.length === 0) return { insertedCount: 0, failedEntries };
+        const selection = promptRef.current === promptBeforeConvert ? initialSelection : undefined;
+        const inserted = commitLocalFileFallbackPathsStable(paths, {
+          originTargetKey: options.originTargetKey,
+          ...(selection === undefined ? {} : { selection }),
+          ...(options.focus === undefined ? {} : { focus: options.focus }),
+        });
+        return inserted
+          ? { insertedCount: paths.length, failedEntries }
+          : { insertedCount: 0, failedEntries: entries };
+      })
+      .finally(() => {
+        pendingDraftWork.end(options.originTargetKey);
+      });
+  };
+  const insertLocalFileFallbackPathsStable = useStableCallback(insertLocalFileFallbackPaths);
+
   const { addComposerAttachments, stageComposerAttachments, removeComposerImage, foldPastedText } =
     useComposerAttachmentIntake({
       activeThreadId,
@@ -3246,6 +3461,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       addComposerFilesToDraft,
       removeComposerImageFromDraft,
       insertAttachmentReferences,
+      createLocalFileFallbackPathResolver,
+      insertLocalFileFallbackPaths: insertLocalFileFallbackPathsStable,
     });
 
   const addComposerAttachmentsAndFocus = (files: File[]) => {
@@ -3278,15 +3495,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     target: FolderDropTarget,
     draftKey: string,
   ) => {
-    const bridge = window.desktopBridge;
     let insertedAny = false;
     for (const folder of folders) {
-      const path =
-        folder.path === null || typeof target === "string"
-          ? folder.path
-          : ((await bridge
-              ?.toLocalBackendPath(target.wslBackendId, folder.path)
-              .catch(() => null)) ?? null);
+      const path = folder.path === null ? null : await resolveBackendPath(folder.path, target);
       // ChatView is reused across threads, so a slow conversion must not land in the next draft.
       if (!composerMountedRef.current || attachmentTargetKeyRef.current !== draftKey) return;
       if (path === null) {
@@ -3314,23 +3525,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (!insertedAny) focusComposer();
   };
 
-  const resolveFolderTarget = () =>
-    folderDropTarget({
-      localEnvironmentDisabled: isLocalEnvironmentDisabled(),
-      environmentId,
-      primaryEnvironmentId,
-      connection: readPreparedConnection(environmentId),
-      isDesktopRenderer: window.desktopBridge !== undefined,
-      primaryRunsInWsl:
-        window.desktopBridge
-          ?.getLocalEnvironmentBootstraps()
-          .some(
-            (bootstrap) =>
-              bootstrap.id === PRIMARY_LOCAL_ENVIRONMENT_ID &&
-              typeof bootstrap.runningDistro === "string",
-          ) === true,
-    });
-
   const addFolderPaths = (
     folders: readonly { readonly name: string; readonly path: string | null }[],
     target: FolderDropTarget,
@@ -3356,7 +3550,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     addFolderPaths(
       folders.map((folder) => ({
         name: folder.name,
-        path: resolveDroppedFolderPath(folder, getPathForFile),
+        path: resolveLocalFilePath(folder, getPathForFile),
       })),
       target,
       attachmentTargetKeyRef.current,
@@ -3857,6 +4051,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       },
       compactContext: compactThreadContextStable,
       isModelPickerOpen: () => isComposerModelPickerOpen,
+      isVoiceInputActive: () => voiceInputActive,
       isCaretAtStart: () => {
         const range = composerEditorRef.current?.readSelectionRange();
         return range !== undefined && range.start === 0 && range.end === 0;
@@ -3972,7 +4167,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           submissionTarget: "provider-turn",
         });
         providerInputRejectedRef.current = validationMessage !== null;
-        setProviderInputSubmissionError(validationMessage);
+        setProviderInputSubmissionError(
+          validationMessage === null
+            ? null
+            : {
+                message: validationMessage,
+                inputs: [
+                  composerPreviewAnnotations,
+                  composerReviewComments,
+                  composerTerminalContexts,
+                  promptRef.current,
+                  selectedModel,
+                  selectedPromptEffort,
+                  selectedProvider,
+                ] as const,
+              },
+        );
         return validationMessage === null;
       },
     }),
@@ -4013,6 +4223,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       pendingUserInputs.length,
       projectSelectionRequired,
       speechInput.freezesEditor,
+      voiceInputActive,
       applyPromptReplacementStable,
       isComposerModelPickerOpen,
       openModelPickerStable,
@@ -4102,7 +4313,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       },
     },
   );
-  return (
+  const composerForm = (
     <form
       ref={composerFormRef}
       onSubmit={submitComposerStable}
@@ -4170,11 +4381,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       <ComposerBanner.Dock>
         <ComposerBanner.Column>
           <ComposerBannerStack items={shelfItems} />
-          {props.threadGroup?.status === "active" ? (
-            <ComposerBanner.Attachment>
-              <GroupRosterBar threadRef={routeThreadRef} group={props.threadGroup} />
-            </ComposerBanner.Attachment>
-          ) : null}
+          <ReadAloudBar />
           {showComposerTopDrawer ? (
             <ComposerBanner.Attachment>
               <ComposerBanner.Root data-chat-composer-top-drawer="true" variant="info">
@@ -4259,6 +4466,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     />
                   ) : showProviderUnavailable ? (
                     gt`Enable a provider in Settings`
+                  ) : prompt.length === 0 && offeredPromptSuggestion !== null ? (
+                    <span dir="auto" className="block truncate text-start">
+                      {offeredPromptSuggestion}
+                    </span>
                   ) : (
                     gt`Ask anything...`
                   )}
@@ -4345,7 +4556,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     })}
                     onRestore={restoreStashEntryStable}
                     onDelete={deleteStashEntryStable}
-                    onClose={() => setIsStashMenuOpen(false)}
+                    onClose={closeStashMenu}
                   />
                 </ComposerCommandMenuLayer>
               )}
@@ -4468,7 +4679,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                           type="button"
                           tabIndex={-1}
                           aria-label={gt`Use suggested prompt`}
-                          className="pointer-events-auto ml-2 inline-flex cursor-pointer rounded align-[1px] [&:hover_kbd]:text-foreground"
+                          className="pointer-events-auto relative ms-2 inline-flex cursor-pointer rounded align-[1px] pointer-coarse:after:absolute pointer-coarse:after:left-1/2 pointer-coarse:after:top-1/2 pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2 [&:hover_kbd]:text-foreground"
                           onPointerDown={(event) => event.preventDefault()}
                           onClick={() => {
                             const accepted = promptSuggestionToAccept(
@@ -4478,7 +4689,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                             if (accepted !== null) applyPromptReplacementStable(0, 0, accepted);
                           }}
                         >
-                          <Kbd variant="outline">⇥ Tab</Kbd>
+                          <span className="pointer-coarse:hidden">
+                            <Kbd dir="ltr" variant="outline">
+                              ⇥ Tab
+                            </Kbd>
+                          </span>
+                          <span
+                            aria-hidden="true"
+                            className="hidden h-5 items-center justify-center rounded-full border border-foreground/15 px-1.5 text-muted-foreground pointer-coarse:inline-flex"
+                          >
+                            <ArrowRightIcon className="size-3.5" />
+                          </span>
                         </button>
                       ) : undefined
                     }
@@ -4520,7 +4741,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             </div>
 
             <ComposerPromptLengthValidation
-              message={providerInputSubmissionError ?? composerSubmissionError}
+              message={providerInputSubmissionError?.message ?? composerSubmissionError}
             />
 
             {speechInput.preview ? (
@@ -4549,29 +4770,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               >
                 {composerAttachButton && !dictationTakesFooter ? (
                   <div className="me-2">{composerAttachButton}</div>
-                ) : null}
-                {props.groupInviteOffered === true && !dictationTakesFooter ? (
-                  <div className="me-2">
-                    <Tooltip>
-                      <TooltipTrigger
-                        render={
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-sm"
-                            aria-label={gt`Invite a model`}
-                            onPointerDown={(event) => event.preventDefault()}
-                            onClick={() => requestGroupInvite(routeThreadRef)}
-                          />
-                        }
-                      >
-                        <UserPlusIcon />
-                      </TooltipTrigger>
-                      <TooltipPopup>
-                        <T>Invite a model</T>
-                      </TooltipPopup>
-                    </Tooltip>
-                  </div>
                 ) : null}
                 <div
                   data-chat-composer-actions="right"
@@ -4704,23 +4902,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           </div>
         </div>
       </div>
-      {props.groupInviteOffered === true ? (
-        <GroupInviteDialog
-          threadRef={
-            groupInviteRequest !== null &&
-            groupInviteRequest.environmentId === routeThreadRef.environmentId &&
-            groupInviteRequest.threadId === routeThreadRef.threadId
-              ? routeThreadRef
-              : null
-          }
-          onClose={() => appAtomRegistry.set(groupInviteRequestAtom, null)}
-          activeInstanceId={selectedInstanceId}
-          model={selectedModelForPicker}
-          instanceEntries={providerInstanceEntries}
-          modelOptionsByInstance={modelOptionsByInstance}
-          terminalOpen={false}
-        />
-      ) : null}
     </form>
+  );
+  // Outside the form: React events bubble through portals into the composer's form handlers.
+  return (
+    <>
+      {composerForm}
+      {addProviderRequest ? (
+        <Suspense fallback={null}>
+          <LazyComposerAddProviderDialog
+            environmentId={addProviderRequest.environmentId}
+            onClose={() =>
+              setAddProviderRequest((current) => (current === addProviderRequest ? null : current))
+            }
+          />
+        </Suspense>
+      ) : null}
+    </>
   );
 });

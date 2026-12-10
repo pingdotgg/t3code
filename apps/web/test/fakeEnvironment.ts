@@ -4,7 +4,6 @@
 import {
   AuthStandardClientScopes,
   EnvironmentId,
-  EventId,
   ExecutionEnvironmentDescriptor,
   MessageId,
   OrchestrationV2DispatchCommandError,
@@ -24,10 +23,8 @@ import {
   type OrchestrationProjectShell,
   type OrchestrationV2Command,
   type OrchestrationV2ProjectedTurnItem,
-  type OrchestrationV2RuntimeRequest,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
-  type OrchestrationV2ThreadGroup,
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
@@ -190,7 +187,7 @@ function userItem(threadId: ThreadId, runId: RunId, id: string, ordinal: number,
   } satisfies OrchestrationV2TurnItem;
 }
 
-export function assistantItem(
+function assistantItem(
   threadId: ThreadId,
   runId: RunId,
   id: string,
@@ -237,14 +234,14 @@ function run(
 export interface FakeThread {
   /** Makes this a side chat of that thread. */
   readonly sideChatOf?: ThreadId;
-  readonly group?: OrchestrationV2ThreadGroup;
-  readonly runtimeRequests?: ReadonlyArray<OrchestrationV2RuntimeRequest>;
   /** Makes this a subagent the provider started under that thread, which takes no messages. */
   readonly providerSubagentOf?: ThreadId;
   /** Makes this an older settled thread the shell leaves out; only its family read returns it. */
   readonly olderSettled?: true;
   /** Makes this a thread whose snooze has ended, which the sidebar marks Woke until it is visited. */
   readonly woke?: true;
+  /** Makes this a thread deleted on the server: the shell leaves it out and its detail says so. */
+  readonly deleted?: true;
   readonly id: ThreadId;
   readonly title: string;
   /** Defaults to GPT-5.4 on Codex. */
@@ -253,8 +250,12 @@ export interface FakeThread {
   readonly providerThreads?: ReadonlyArray<OrchestrationV2ProviderThread>;
   readonly issues?: OrchestrationV2ThreadShell["issues"];
   readonly pullRequests?: OrchestrationV2ThreadShell["pullRequests"];
+  /** Makes this a thread a linked environment's agent started, delegated from that thread. */
+  readonly linkOrigin?: OrchestrationV2ThreadShell["linkOrigin"];
+  readonly delegatedFrom?: OrchestrationV2ThreadShell["delegatedFrom"];
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
   readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
+  readonly runtimeRequests?: OrchestrationV2ThreadProjection["runtimeRequests"];
 }
 
 /** A thread of `turns` user prompts, each answered in markdown with a list and inline code. */
@@ -302,6 +303,8 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     activeProviderThreadId: thread.providerThreads?.[0]?.id ?? null,
     ...(thread.issues === undefined ? {} : { issues: thread.issues }),
     ...(thread.pullRequests === undefined ? {} : { pullRequests: thread.pullRequests }),
+    ...(thread.linkOrigin === undefined ? {} : { linkOrigin: thread.linkOrigin }),
+    ...(thread.delegatedFrom === undefined ? {} : { delegatedFrom: thread.delegatedFrom }),
     lineage: {
       rootThreadId: parentOf(thread) ?? thread.id,
       parentThreadId: parentOf(thread) ?? null,
@@ -316,7 +319,6 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     // Idle reads as waiting on the user, which shows a per-second duration in the sidebar.
     status: latest ? "completed" : "idle",
     pendingRuntimeRequest: null,
-    ...(thread.group === undefined ? {} : { group: thread.group }),
     latestVisibleMessage: null,
     latestUserMessageAt: AT,
     hasActionableProposedPlan: false,
@@ -357,8 +359,9 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
       worktreePath: shell.worktreePath,
       activeProviderThreadId: shell.activeProviderThreadId,
       lineage: shell.lineage,
-      ...(thread.group === undefined ? {} : { group: thread.group }),
       forkedFrom: null,
+      ...(shell.linkOrigin === undefined ? {} : { linkOrigin: shell.linkOrigin }),
+      ...(shell.delegatedFrom === undefined ? {} : { delegatedFrom: shell.delegatedFrom }),
       createdBy: shell.createdBy,
       creationSource: shell.creationSource,
       createdAt: AT,
@@ -367,7 +370,7 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
       settledOverride: shell.settledOverride,
       settledAt: shell.settledAt,
       lastVisitedAt: AT,
-      deletedAt: null,
+      deletedAt: thread.deleted ? AT : null,
     },
     runs: [...thread.runs],
     attempts: [],
@@ -411,12 +414,31 @@ const configSnapshot = () => ({
   type: "snapshot" as const,
   config: serverConfig(),
 });
-let configSubscriber: Queue.Queue<ReturnType<typeof configSnapshot>> | null = null;
+const shellSnapshot = (): OrchestrationV2ShellStreamItem => ({
+  kind: "snapshot",
+  snapshot: {
+    schemaVersion: 1,
+    snapshotSequence: sequence,
+    projects,
+    threads: threads.filter((thread) => !thread.olderSettled && !thread.deleted).map(shellOf),
+    archivedThreads: [],
+  },
+});
+const publishSnapshots = () => {
+  for (const subscriber of configSubscribers) {
+    Effect.runSync(Queue.offer(subscriber, configSnapshot()));
+  }
+  if (shellSubscriber !== null) {
+    sequence += 1;
+    Effect.runSync(Queue.offerAll(shellSubscriber, [shellSnapshot(), { kind: "synchronized" }]));
+  }
+};
+const configSubscribers = new Set<Queue.Queue<ReturnType<typeof configSnapshot>>>();
 const subscribeConfig = () =>
   subscribe([configSnapshot()], (queue) => {
-    configSubscriber = queue;
+    configSubscribers.add(queue);
     return () => {
-      if (configSubscriber === queue) configSubscriber = null;
+      configSubscribers.delete(queue);
     };
   });
 let vcsStatusSubscriber: Queue.Queue<VcsStatusStreamEvent> | null = null;
@@ -488,19 +510,7 @@ const handlers: Record<string, (input: never) => unknown> = {
     }),
   [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: () =>
     subscribe<OrchestrationV2ShellStreamItem>(
-      [
-        {
-          kind: "snapshot",
-          snapshot: {
-            schemaVersion: 1,
-            snapshotSequence: sequence,
-            projects,
-            threads: threads.filter((thread) => !thread.olderSettled).map(shellOf),
-            archivedThreads: [],
-          },
-        },
-        { kind: "synchronized" },
-      ],
+      [shellSnapshot(), { kind: "synchronized" }],
       (queue) => {
         shellSubscriber = queue;
         return () => {
@@ -631,9 +641,6 @@ export function installFakeEnvironment(
     ),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
   };
-  if (configSubscriber !== null) {
-    Effect.runSync(Queue.offer(configSubscriber, configSnapshot()));
-  }
   dispatched = [];
   acceptCommands = options?.acceptCommands === true;
   projects = [
@@ -644,6 +651,7 @@ export function installFakeEnvironment(
       workspaceRoot: `/workspace/${extra.title}`,
     })),
   ];
+  publishSnapshots();
   holdCommand = options?.holdCommand ?? (() => false);
   globalThis.fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
@@ -673,6 +681,7 @@ export function installFakeEnvironment(
       projects = [project];
       holdCommand = () => false;
       pendingDispatches = [];
+      publishSnapshots();
     },
   };
 }
@@ -698,8 +707,6 @@ export function dispatchedCommands(): ReadonlyArray<OrchestrationV2Command> {
   return dispatched;
 }
 
-type ThreadEvent = Extract<OrchestrationV2ThreadStreamItem, { readonly kind: "event" }>["event"];
-
 /** Answers one RPC method with `handler` until disposed. */
 export function answerRpc(method: string, handler: (input: never) => unknown): Disposable {
   const previous = handlers[method];
@@ -710,21 +717,4 @@ export function answerRpc(method: string, handler: (input: never) => unknown): D
       else delete handlers[method];
     },
   };
-}
-
-/** Delivers one domain event, such as a run or turn-item update, to the thread's subscription. */
-export async function emitThreadEvent(
-  threadId: ThreadId,
-  event: Pick<ThreadEvent, "type" | "payload">,
-): Promise<void> {
-  const queue = threadSubscribers.get(threadId);
-  if (!queue) throw new Error(`No live subscription for ${threadId}`);
-  sequence += 1;
-  await Effect.runPromise(
-    Queue.offer(queue, {
-      kind: "event",
-      sequence,
-      event: { ...event, id: EventId.make(`event-${sequence}`), threadId, occurredAt: AT },
-    } as OrchestrationV2ThreadStreamItem),
-  );
 }

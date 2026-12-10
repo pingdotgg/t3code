@@ -657,8 +657,9 @@ export const layer: Layer.Layer<
                 threadId: input.event.threadId,
                 itemId: idAllocator.derive.userTurnItem({ messageId: input.event.messageId }),
               });
+              // A steered delegated completion or notification is shown as a notification item.
               if (
-                item?.type !== "user_message" ||
+                (item?.type !== "user_message" && item?.type !== "notification") ||
                 item.runId !== input.event.runId ||
                 item.status === input.event.status ||
                 (item.status !== "pending" && item.status !== "completed")
@@ -809,7 +810,8 @@ export const layer: Layer.Layer<
                   ...(input.event.type === "steer.updated" &&
                   input.event.status === "completed" &&
                   input.event.atPromptStart &&
-                  update?.type === "turn-item.updated"
+                  update?.type === "turn-item.updated" &&
+                  update.payload.type === "user_message"
                     ? { moveTurnItemToEnd: update.payload.id }
                     : {}),
                   events,
@@ -840,10 +842,12 @@ export const layer: Layer.Layer<
                     return;
                   const instance = yield* instances.getInstance(input.providerInstanceId);
                   if (!instance?.snapshot.refreshUsage) return;
-                  yield* instance.snapshot.refreshUsage.pipe(
-                    Effect.ignoreCause({ log: true }),
-                    Effect.forkIn(scope, { startImmediately: true }),
-                  );
+                  yield* instance.snapshot
+                    .refreshUsage()
+                    .pipe(
+                      Effect.ignoreCause({ log: true }),
+                      Effect.forkIn(scope, { startImmediately: true }),
+                    );
                 }),
               ),
               Effect.flatMap((storedEvents) =>

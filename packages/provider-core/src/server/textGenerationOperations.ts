@@ -1,3 +1,4 @@
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -43,6 +44,8 @@ export interface Request<S extends Schema.Top> {
   readonly outputSchema: S;
   readonly modelSelection: ModelSelection;
   readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
+  /** Bounds the model's answer; a runner that times it itself excludes its provider's startup. */
+  readonly responseTimeout?: `${number} ${Duration.Unit}` | undefined;
   /** Investigate cwd with read-only tools across turns; fail if the runner cannot guarantee read-only access. */
   readonly investigate?:
     | {
@@ -71,6 +74,26 @@ export const withoutInvestigation =
     request.investigate
       ? Effect.fail(investigationUnsupported(request.operation, provider))
       : run(request);
+
+export const timeoutResponse =
+  (request: Pick<Request<Schema.Top>, "operation" | "responseTimeout">) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E | TextGenerationError, R> => {
+    const duration = request.responseTimeout;
+    return duration === undefined
+      ? effect
+      : effect.pipe(
+          Effect.timeoutOrElse({
+            duration,
+            orElse: () =>
+              Effect.fail(
+                new TextGenerationError({
+                  operation: request.operation,
+                  detail: `Timed out after ${duration}.`,
+                }),
+              ),
+          }),
+        );
+  };
 
 export const decodeJsonReply = <S extends Schema.Top>(
   request: Pick<Request<S>, "operation" | "outputSchema">,
@@ -111,13 +134,18 @@ const generatedThreadTitle = (raw: string) => {
 
 export function fromRunner(
   name: string,
-  run: Runner,
+  runner: Runner,
   options: {
     readonly supportsInvestigation: boolean;
     readonly supportsBlindEvaluation?: boolean;
     readonly supportsConversationSummary?: boolean;
+    readonly timesResponse?: boolean;
   } = { supportsInvestigation: false },
 ): ProviderTextGenerationRuntime {
+  const run: Runner = options.timesResponse
+    ? runner
+    : (request) => runner(request).pipe(timeoutResponse(request));
+
   const generateModelEvaluation: ProviderTextGeneration["generateModelEvaluation"] = Effect.fn(
     `${name}.generateModelEvaluation`,
   )(function* (input) {
@@ -196,6 +224,7 @@ export function fromRunner(
       cwd: input.cwd,
       modelSelection: input.modelSelection,
       attachments: input.attachments,
+      responseTimeout: input.responseTimeout,
       ...buildBranchNamePrompt({
         message: input.message,
         attachments: input.attachments,

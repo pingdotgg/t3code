@@ -1,4 +1,5 @@
 import { Button } from "../ui/button";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { T, useGT, useLocale, useMessages } from "gt-react";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import { formatContextWindowTokens } from "~/lib/contextWindow";
@@ -31,6 +32,7 @@ export function ContextWindowMeter(props: {
   const gt = useGT();
   const messages = useMessages();
   const locale = useLocale();
+  const formattingLocale = useFormattingLocale();
   const usedPercentage = formatPercentage(usage.usedPercentage);
   const normalizedPercentage = Math.max(0, Math.min(100, usage.usedPercentage ?? 0));
   const radius = 9.75;
@@ -60,7 +62,7 @@ export function ContextWindowMeter(props: {
                     percentage: usedPercentage,
                   }} used`
                 : gt`Context window ${{
-                    tokens: formatContextWindowTokens(usage.usedTokens),
+                    tokens: formatContextWindowTokens(usage.usedTokens, formattingLocale),
                   }} tokens used`
             }
           >
@@ -114,13 +116,13 @@ export function ContextWindowMeter(props: {
                 <span>{usedPercentage}</span>
                 <span className="mx-1">·</span>
                 <span>
-                  {formatContextWindowTokens(usage.usedTokens)}/
-                  {formatContextWindowTokens(usage.maxTokens ?? null)}
+                  {formatContextWindowTokens(usage.usedTokens, formattingLocale)}/
+                  {formatContextWindowTokens(usage.maxTokens ?? null, formattingLocale)}
                 </span>
               </div>
             ) : (
               <div className="text-secondary-label text-2xs tabular-nums">
-                {formatContextWindowTokens(usage.usedTokens)}
+                {formatContextWindowTokens(usage.usedTokens, formattingLocale)}
               </div>
             )}
           </div>
@@ -145,7 +147,7 @@ export function ContextWindowMeter(props: {
                 <T>Total processed</T>
               </span>
               <span className="font-medium tabular-nums text-secondary-label">
-                {formatContextWindowTokens(totalProcessedTokens)}
+                {formatContextWindowTokens(totalProcessedTokens, formattingLocale)}
               </span>
             </div>
           ) : null}

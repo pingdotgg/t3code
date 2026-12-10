@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { ComposerContextId, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { ENRICHED_INLINE_FILE_LINK_REGEX, threadChipTargets } from "./enrichedLinkPresentation";
-import { enrichedTextLinkRegex } from "./enrichedLinkPresentation";
 
 describe("Enriched link presentation", () => {
   it("recognizes file-shaped code without turning commands or URLs into links", () => {
@@ -45,16 +44,6 @@ describe("Enriched link presentation", () => {
     ]) {
       expect(ENRICHED_INLINE_FILE_LINK_REGEX.test(text), text).toBe(false);
     }
-  });
-
-  it.each([
-    ["@astra, what's @astra's take?", ["@astra"]],
-    ["(@astra) and @astra.", ["@astra", "@astra"]],
-    ["mail me@astra or @astra.ts", []],
-    ['@astra,x and "@astra"', []],
-  ])("chips group mentions the shared scan accepts: %s", (text, expected) => {
-    const regex = enrichedTextLinkRegex([], [], ["@astra"]);
-    expect(text.match(new RegExp(regex!.source, "gu")) ?? []).toEqual(expected);
   });
 
   it("finds each linked thread once and resolves thread records to their own environment", () => {

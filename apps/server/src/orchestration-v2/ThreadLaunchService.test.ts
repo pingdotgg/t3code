@@ -48,6 +48,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 import { ChildProcessSpawner } from "effect/process";
+import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -152,6 +153,9 @@ const claudeAdapter = {
 } as ProviderAdapter.ProviderAdapterV2["Service"];
 
 interface HarnessOptions {
+  readonly databaseLayer?: NonNullable<
+    Parameters<typeof ProviderReplayHarness.layerWithRegistry>[2]
+  >["databaseLayer"];
   readonly closeTerminal?: TerminalManager.TerminalManager["Service"]["close"];
   readonly adapters?: ReadonlyArray<ProviderAdapter.ProviderAdapterV2["Service"]>;
   readonly managedFolders?: Layer.Layer<ManagedProjectFolders.ManagedProjectFolders>;
@@ -177,7 +181,7 @@ interface HarnessOptions {
 }
 
 function makeHarness(options: HarnessOptions = {}) {
-  const layerDatabase = SqlitePersistence.layerMemory;
+  const layerDatabase = options.databaseLayer ?? SqlitePersistence.layerMemory;
   const layerRegistry = ProviderAdapterRegistry.layerFromAdapters(options.adapters ?? [adapter]);
   const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
     { name: "thread-launch" },
@@ -293,6 +297,7 @@ function makeHarness(options: HarnessOptions = {}) {
       snapshot: Effect.die("unused"),
       getShell: () => Effect.die("unused"),
       listShells: () => Effect.die("unused"),
+      topologyRevision: Effect.succeed(0),
     }),
     Layer.mock(GitWorkflow.GitWorkflowService)({
       repositoryRoot: () => Effect.succeed(project.workspaceRoot),
@@ -2068,6 +2073,58 @@ it.effect("keeps the first message from starting during blocking worktree setup"
   }),
 );
 
+it.effect("finishes an empty worktree launch retried after a server restart", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "empty-worktree-restart-" });
+    const databaseLayer = SqlitePersistence.layerFromPath(
+      path.join(directory, "statev2.sqlite"),
+    ).pipe(Layer.provide(NodeServices.layer));
+    const setupStarted = yield* Deferred.make<void>();
+    const beforeRestart = makeHarness({
+      databaseLayer,
+      runSetup: ({ worktreePath }) =>
+        Effect.succeed({
+          status: "started",
+          scriptId: "prepare",
+          scriptName: "Prepare",
+          scriptCommand: "node setup.cjs",
+          terminalId: "prepare-terminal",
+          cwd: worktreePath,
+          async: false,
+          completion: Deferred.succeed(setupStarted, undefined).pipe(Effect.andThen(Effect.never)),
+        }),
+    });
+    const input = {
+      ...launchInput({
+        command: "command:launch:empty-worktree-restart",
+        thread: "thread:launch:empty-worktree-restart",
+        workspace: { type: "worktree", baseRef: "main", branch: "feature/restart" },
+      }),
+      createdBy: "agent" as const,
+      creationSource: "mcp" as const,
+    };
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      yield* launches.launch(input);
+      yield* Deferred.await(setupStarted);
+    }).pipe(Effect.provide(beforeRestart.layer));
+
+    const afterRestart = makeHarness({ databaseLayer });
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const retry = yield* launches.launch(input);
+      assert.equal(retry.threadId, input.threadId);
+      yield* tracker.awaitWorkspaceRelease(retry.threadId);
+      const { thread } = yield* threads.getThreadProjection(retry.threadId);
+      assert.equal(thread.worktreePath, "/repo-worktrees/feature");
+    }).pipe(Effect.provide(afterRestart.layer));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.effect("replays a server-allocated launch", () =>
   Effect.gen(function* () {
     const setupEntered = yield* Deferred.make<void>();
@@ -3326,8 +3383,14 @@ it.effect("starts the agent on the temporary branch when branch naming hangs", (
     const branchNameStarted = yield* Deferred.make<void>();
     const harness = makeHarness({
       // A rate-limited provider retries until the CLI's own timeout, minutes later.
-      generateBranchName: () =>
-        Deferred.succeed(branchNameStarted, undefined).pipe(Effect.andThen(Effect.never)),
+      generateBranchName: (input) =>
+        Deferred.succeed(branchNameStarted, undefined).pipe(
+          Effect.andThen(Effect.never),
+          TextGenerationOperations.timeoutResponse({
+            operation: "generateBranchName",
+            responseTimeout: input.responseTimeout,
+          }),
+        ),
     });
     yield* Effect.gen(function* () {
       const launches = yield* ThreadLaunch.ThreadLaunchService;

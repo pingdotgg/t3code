@@ -55,7 +55,7 @@ export const layerRealGit = GitWorkflow.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
-        resolveLink: () => undefined,
+        resolveLink: () => Effect.undefined,
         resolve: ({ cwd }) =>
           Effect.fail(
             new SourceControlProviderError({

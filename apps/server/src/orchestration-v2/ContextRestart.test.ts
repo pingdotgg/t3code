@@ -12,7 +12,6 @@ const due = {
 const unrefused = {
   controlMessage: false,
   restartContinuation: false,
-  groupDiscussion: false,
   summaryPassPending: false,
   pendingBackgroundWork: false,
   uncoveredItems: 0,
@@ -48,7 +47,6 @@ describe("context restart rule", () => {
     ["nothing refuses", unrefused, null],
     ["a control message", { ...unrefused, controlMessage: true }, "control_message"],
     ["a restart continuation", { ...unrefused, restartContinuation: true }, "restart_continuation"],
-    ["a group discussion", { ...unrefused, groupDiscussion: true }, "group_discussion"],
     [
       "a summary pass with work left",
       { ...unrefused, summaryPassPending: true },

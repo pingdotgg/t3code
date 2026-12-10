@@ -80,6 +80,8 @@ const upstreamHistory = [
     "PendingSettleScripts",
     "CleanMessageSearchIndex",
     "WorkflowRunResultPreviews",
+    "DropCommandReceiptSequenceIndex",
+    "StripStoredToolOutputImageBytes",
   ].map((name, index) => ({ id: 68 + index, name })),
 ];
 
@@ -207,6 +209,9 @@ describe("V2 preview upgrade", () => {
         [152, "PendingSettleScripts"],
         [153, "CleanMessageSearchIndex"],
         [154, "WorkflowRunResultPreviews"],
+        [155, "DropCommandReceiptSequenceIndex"],
+        [156, "StripStoredToolOutputImageBytes"],
+        [157, "RemoveGroupConversations"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -384,6 +389,9 @@ describe("V2 preview upgrade", () => {
         [152, "PendingSettleScripts"],
         [153, "CleanMessageSearchIndex"],
         [154, "WorkflowRunResultPreviews"],
+        [155, "DropCommandReceiptSequenceIndex"],
+        [156, "StripStoredToolOutputImageBytes"],
+        [157, "RemoveGroupConversations"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

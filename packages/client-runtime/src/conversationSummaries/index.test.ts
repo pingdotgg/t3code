@@ -5,18 +5,16 @@ import { messageAuthorLabel } from "./index.ts";
 
 it("uses recorded authorship instead of the provider transport role", () => {
   expect(messageAuthorLabel("user")).toBe("User");
-  expect(messageAuthorLabel("assistant", { label: "Reviewer", model: "review-model" })).toBe(
-    "Reviewer (review-model)",
-  );
+  expect(messageAuthorLabel("assistant")).toBe("Assistant");
   expect(
-    messageAuthorLabel("user", undefined, {
+    messageAuthorLabel("user", {
       createdBy: "agent",
       creationSource: "mcp",
       senderThreadId: ThreadId.make("coordinator"),
     }),
   ).toBe("Agent (coordinator)");
   expect(
-    messageAuthorLabel("user", undefined, {
+    messageAuthorLabel("user", {
       createdBy: "agent",
       creationSource: "mcp",
       linkedSender: {
@@ -26,7 +24,7 @@ it("uses recorded authorship instead of the provider transport role", () => {
       },
     }),
   ).toBe("Agent: Study coordinator (lab)");
-  expect(
-    messageAuthorLabel("user", undefined, { createdBy: "system", creationSource: "server" }),
-  ).toBe("System");
+  expect(messageAuthorLabel("user", { createdBy: "system", creationSource: "server" })).toBe(
+    "System",
+  );
 });

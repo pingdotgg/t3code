@@ -44,9 +44,6 @@ export function ZackSettings() {
           <PstackRow />
           <SkillsLibraryRows />
         </SettingsSection>
-        <SettingsSection title={gt`Thread conversations`}>
-          <GroupConversationsRow />
-        </SettingsSection>
         <SettingsSection title={gt`Agent tools`}>
           <AgentGitHubReadGateRow />
         </SettingsSection>
@@ -312,44 +309,6 @@ function PstackRow() {
           checked={settings.pstackEnabled}
           onCheckedChange={(checked) => updateSettings({ pstackEnabled: Boolean(checked) })}
           aria-label="pstack"
-        />
-      }
-    />
-  );
-}
-
-function GroupConversationsRow() {
-  const gt = useGT();
-  const setting = useSearchableSetting();
-  const settings = useScopedSettings();
-  const updateSettings = useUpdateScopedSettings();
-  return (
-    <SettingsRow
-      serverScoped
-      settingKeys={["groupConversationsEnabled"]}
-      {...setting("group-conversations")}
-      description={gt`Invite models from any provider into one thread. Talk to all of them or one with @, and let them answer each other. Off stops new invites; a running group keeps its End and Remove controls.`}
-      resetAction={
-        settings.groupConversationsEnabled !==
-        DEFAULT_UNIFIED_SETTINGS.groupConversationsEnabled ? (
-          <SettingResetButton
-            ariaLabel={gt`Reset group conversations to default`}
-            onClick={() =>
-              updateSettings({
-                groupConversationsEnabled: DEFAULT_UNIFIED_SETTINGS.groupConversationsEnabled,
-              })
-            }
-          />
-        ) : null
-      }
-      control={
-        <ScopedSwitch
-          settingKeys={["groupConversationsEnabled"]}
-          checked={settings.groupConversationsEnabled}
-          onCheckedChange={(checked) =>
-            updateSettings({ groupConversationsEnabled: Boolean(checked) })
-          }
-          aria-label={gt`Group conversations`}
         />
       }
     />

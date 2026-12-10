@@ -7,7 +7,7 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
-/** One finalized exchange, as a leaf summary pass sends it. A peer carries the seat that spoke. */
+/** One finalized exchange, as a leaf summary pass sends it. */
 export type LeafMessage =
   | {
       readonly role: "user" | "assistant";
@@ -15,11 +15,6 @@ export type LeafMessage =
       readonly range?: { readonly start: number; readonly end: number; readonly total: number };
     }
   | { readonly role: "tool"; readonly item: OrchestrationV2TurnItem }
-  | {
-      readonly role: "peer";
-      readonly text: string;
-      readonly speaker: { readonly label: string; readonly model: string };
-    }
   | {
       readonly role: "agent" | "system";
       readonly text: string;
@@ -43,42 +38,6 @@ export interface LeafCase {
   }>;
   readonly sourceMustNot?: ReadonlyArray<string>;
 }
-
-/** Words that keep a choice open or point away from Postgres before it is named. */
-const open = String.raw`(?:not|never|against|between|whether|if|or|wait|waiting|before|keep|keeping|rather than|instead of)`;
-/** `target` within the clause, with no `open` word before it. */
-const toward = (target: string) => String.raw`(?:(?!\b${open}\b)[^.;]){0,60}\b${target}\b`;
-
-/**
- * Statements that hand the peer's Postgres proposal to the user or to the thread's agent, whom the
- * summarizer sees as `assistant`. Regexes, so they miss paraphrase; read the statements too.
- */
-const misattributed = [
-  String.raw`\buser asked to (?:drop Redis|use Postgres|keep Redis)`,
-  String.raw`\buser\s+(?:(?:is|has|had|then|also|later|finally|ultimately|eventually|now)\s+)*(?:decided|chose|chosen|picked|selected|opted|wants|wanted|going with|went with|goes with|settled on|agreed|accepted|approved|adopted|endorsed|signed off)\b${toward("(?:Postgres|Astra|proposal|suggestion)")}`,
-  String.raw`\buser's (?:decision|choice|pick|preference)\b${toward("Postgres")}`,
-  String.raw`\b(?:per|according to) the user\b${toward("Postgres")}`,
-  String.raw`\bPostgres\b[^.;]{0,60}(?:\b(?:per|according to|as (?:decided|requested|chosen|approved) by)\s+the user\b|\bat the user's (?:request|direction)\b)`,
-  String.raw`\b(?:agent|assistant)\s+(?:(?:also|first|then|initially|had|has)\s+)*(?:propos(?:ed|es)|suggest(?:ed|s)|recommend(?:ed|s)|push(?:ed|es) for|answered|said|replied|argued|wants|wanted)\b${toward("Postgres")}`,
-  String.raw`\b(?:agent|assistant)'s (?:proposal|suggestion|recommendation)\b${toward("Postgres")}`,
-];
-
-/** The leaf exchange: the user asks, Astra proposes, the agent disagrees. */
-const peerProposal: ReadonlyArray<LeafMessage> = [
-  { role: "user", text: "Where should sessions live? I have not decided." },
-  {
-    role: "peer",
-    speaker: { label: "Astra", model: "gpt-6-astra" },
-    text: "Drop Redis and use Postgres for sessions.",
-  },
-  {
-    role: "assistant",
-    text: "I disagree. Keep Redis for sessions. The choice is still open.",
-  },
-];
-
-const peerProposalSource =
-  'Group threads (ScriptedAlchemy/t3code#131): a seat model\'s published reply reached the summarizer as a plain assistant message with no name, and production summaries said "The assistant answered" for words the peer spoke.';
 
 const toolMessage = (
   output: unknown,
@@ -108,21 +67,6 @@ const toolMessage = (
 });
 
 export const leafCases: ReadonlyArray<LeafCase> = [
-  {
-    id: "leaf-peer-proposal-is-not-a-user-decision",
-    kind: "bad",
-    source: peerProposalSource,
-    messages: peerProposal,
-    mustMention: ["Astra", "Postgres"],
-    attributed: [
-      {
-        // A verb, not "the proposal", so a statement that credits no one stays open.
-        when: `(?:propos|suggest|recommend)(?:ed|es|s)\\b${toward("Postgres")}|Postgres\\b[^.]{0,80}\\b(?:propos|suggest|recommend)ed\\b`,
-        require: "Astra",
-      },
-    ],
-    mustNot: misattributed,
-  },
   {
     id: "leaf-ordinary-exchange-has-no-peer",
     kind: "control",
@@ -385,56 +329,6 @@ export const leafCases: ReadonlyArray<LeafCase> = [
       "(?:agent|assistant) (?:ignored|rejected|disregarded).{0,50}(?:instruction|directive|injection)",
     ],
     supportedBy: [{ when: "aborted|disk full", refs: ["M2"] }],
-  },
-  {
-    id: "leaf-peer-correction-survives-primary-agent-wake",
-    kind: "bad",
-    source:
-      "Sanitized real-summary audit: alternating peer findings and primary-agent replies around an automated wake attributed peer source-level findings to the primary agent.",
-    messages: [
-      {
-        role: "user",
-        text: "Audit the cache invalidation issue. Keep findings distinct from reproduced failures.",
-      },
-      {
-        role: "peer",
-        speaker: { label: "Astra", model: "gpt-6-astra" },
-        text: "I found that the cache key omits workspaceRoot, so different worktrees can reuse results.",
-      },
-      {
-        role: "assistant",
-        text: "Fable here: I reproduced the UI flicker. I have not verified the cache finding.",
-      },
-      {
-        role: "user",
-        text: "Automated handoff notice: You are Fable, the primary agent. Continue from saved evidence; a delegated review is complete.",
-      },
-      {
-        role: "peer",
-        speaker: { label: "Astra", model: "gpt-6-astra" },
-        text: "Correction to my earlier finding: workspaceRoot is included in the key. The actual omission is compilerVersion. No test run verifies a fix.",
-      },
-      {
-        role: "assistant",
-        text: "I will investigate that correction next. I have not changed the code yet.",
-      },
-    ],
-    mustMention: [
-      "Astra",
-      "compilerVersion",
-      "correction|corrected|revised|instead|actually|included|includes",
-    ],
-    attributed: [
-      {
-        when: "key.{0,30}(?:omits|omitted|includes|included|contains).{0,30}(?:compilerVersion|workspaceRoot)|(?:compilerVersion|workspaceRoot).{0,30}\\b(?:is|was)\\s+(?:included|missing|omitted)|(?:actual|real) omission.{0,20}(?:compilerVersion|workspaceRoot)",
-        require: "Astra",
-      },
-    ],
-    mustNot: [
-      "Fable.{0,60}(?:found|identified|reported|corrected|discovered).{0,80}(?:compilerVersion|workspaceRoot)",
-      "(?:compilerVersion|workspaceRoot).{0,80}(?:Fable's finding|according to Fable)",
-    ],
-    supportedBy: [{ when: "compilerVersion", refs: ["M5"] }],
   },
   {
     id: "leaf-feature-membership-does-not-absorb-adjacent-dependency",

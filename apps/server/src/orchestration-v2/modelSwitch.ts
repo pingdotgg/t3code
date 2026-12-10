@@ -1,6 +1,5 @@
 import {
   isCompactionCommandMessage,
-  isOrchestrationV2PublicationRun,
   type ModelSelection,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
@@ -22,7 +21,7 @@ type ModelSwitchRun = OrchestrationV2ThreadProjection["runs"][number];
 
 /** A run that has not been undone and has started or can start. */
 export const isModelSwitchCandidate = (run: ModelSwitchRun): boolean =>
-  run.status !== "rolled_back" && run.status !== "queued" && !isOrchestrationV2PublicationRun(run);
+  run.status !== "rolled_back" && run.status !== "queued";
 
 /** A run `modelSwitchSince` can measure from: its prompt is shown, or its handoff row shows it. */
 export const anchorsModelSwitch = (run: ModelSwitchRun, shownMessageIds: ReadonlySet<string>) =>

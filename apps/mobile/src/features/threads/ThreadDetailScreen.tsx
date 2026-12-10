@@ -1,12 +1,13 @@
-import { ThreadGroupBar } from "./ThreadGroupBar";
-import { ThreadGroupLiveRows } from "./ThreadGroupLiveRows";
-import { AppText as Text } from "../../components/ui/AppText";
-import { isSeatedSeatThread } from "@t3tools/client-runtime/state/thread-group";
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useSidebarWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceTabBar";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
+import {
+  leaveWorkspaceThreadPosition,
+  workspaceThreadKeepsPosition,
+  workspaceThreadReturnPosition,
+} from "../layout/workspace/workspace-selection-store";
 import {
   isAtomCommandInterrupted,
   settlePromise,
@@ -22,7 +23,6 @@ import {
   useChildThreadInputs,
   useEnvironmentServerConfig,
   useThreadReportedModelSelection,
-  useQuietThreadShell,
 } from "../../state/entities";
 import { MissingWorkspaceCard } from "./ThreadWorkspaceSheet";
 import type { useMissingWorkspace } from "./useThreadWorkspace";
@@ -82,8 +82,10 @@ import {
   type BackgroundWorkStopRequest,
   isBackgroundWorkStopPending,
   limitRecoveryOwnsSnooze,
+  compactBackgroundWorkLabels,
   presentPendingBackgroundWork,
   presentProviderGoal,
+  providerGoalControls,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { resolveSubagentPillSegment } from "@t3tools/client-runtime/state/thread-subagents";
 import {
@@ -100,11 +102,12 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
-import { T, useGT, useMessages, plural, part } from "gt-react-native";
+import { useGT, useMessages, plural, part } from "gt-react-native";
 import { m } from "../../i18n/messages";
 import {
   AppState,
@@ -153,6 +156,7 @@ import {
 } from "../../state/use-composer-drafts";
 import { assistantCitationDraftWithinLimit } from "../../lib/composerContext";
 import type { AttachPreviewFile } from "../../lib/mediaActionsSource";
+import type { ComposerMediaSource } from "../../lib/composerImages";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import type { AssistantCitation } from "@t3tools/contracts";
 import { RenderErrorBoundary, RenderFailureView } from "../../components/RenderErrorBoundary";
@@ -215,6 +219,7 @@ import {
   type FloatingStatusAction,
   type FloatingWorkingStatus,
 } from "./floating-working-status";
+import { ThreadGoalSheet } from "./ThreadGoalSheet";
 import type { ThreadStatusLineModel } from "./thread-context-divider";
 import {
   derivePendingUserInputMaxHeight,
@@ -235,6 +240,7 @@ import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
 import { useThreadQueuedCount } from "./ThreadQueueControl";
 import { ThreadGuestShareBar } from "./ThreadGuestShareBar";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
+import { ReadAloudBar } from "../read-aloud/ReadAloudBar";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
@@ -261,7 +267,10 @@ export interface ThreadDetailScreenProps {
   readonly selectedThread: EnvironmentThreadShell;
   /** Use this for detail reads; it stays null until queued creation reaches the server. */
   readonly selectedThreadDetailRef: ScopedThreadRef | null;
+  readonly onOpenAgentsInspector?: () => void;
   readonly contentPresentation: ThreadContentPresentation;
+  /** The thread's cached messages are checking in; see `ThreadFeedProps.syncing`. */
+  readonly syncing?: boolean;
   readonly screenTone: StatusTone;
   readonly connectionError: string | null;
   readonly environmentLabel: string | null;
@@ -315,7 +324,7 @@ export interface ThreadDetailScreenProps {
   readonly onHeaderMaterialVisibilityChange?: (visible: boolean) => void;
   readonly onOpenConnectionEditor: () => void;
   readonly onChangeDraftMessage: (value: string) => void;
-  readonly onPickDraftMedia: () => Promise<void>;
+  readonly onPickDraftMedia: (source: ComposerMediaSource) => Promise<void>;
   readonly onPickDraftFiles: () => Promise<void>;
   readonly onNativePasteImages: (uris: ReadonlyArray<string>) => Promise<boolean>;
   readonly onAttachPreviewFile?: AttachPreviewFile;
@@ -428,6 +437,8 @@ const threadVisitTracker = createThreadVisitTracker({
 
 // Past the composer's 180 ms height animation.
 const COMPOSER_HEIGHT_SETTLE_MS = 220;
+// Android's default long-press timeout, when a TextView starts its selection.
+const ANDROID_LONG_PRESS_MS = 400;
 const NO_RUN_STOP_ATOM = Atom.make<RunStopPresentation | null>(null).pipe(
   Atom.withLabel("mobile-thread-run-stop:empty"),
 );
@@ -473,10 +484,13 @@ function ThreadDetailBody(
   const openInspector = useOpenThreadInspector();
   const { session: voiceInputSession } = useGlobalVoiceInput();
   const reportedModelSelection = useThreadReportedModelSelection(props.selectedThreadDetailRef);
-  const devicePreviewCount = useThreadDevicePreviewCount(
-    props.environmentId,
-    props.selectedThread.id,
-  );
+  const deviceSupportEnabled =
+    !props.draftMode && props.serverConfig?.settings.enableDeviceSupport === true;
+  const devicePreviewCount = useThreadDevicePreviewCount({
+    environmentId: props.environmentId,
+    threadId: props.selectedThread.id,
+    enabled: deviceSupportEnabled,
+  });
   const openDevicePreview = () => {
     Keyboard.dismiss();
     if (
@@ -546,11 +560,10 @@ function ThreadDetailBody(
   const nativeMetrics = usesNativeWorkspaceColumns ? columnMetrics : screenMetrics;
   const controlInsets = deriveBottomControlInsets(nativeMetrics);
   const selectedThreadKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
-  // A seat's own row already says it is waiting, and it is not a side chat to the user.
   const childThreadInputs = useChildThreadInputs({
     environmentId: props.environmentId,
     threadId: props.selectedThread.id,
-  }).filter((child) => !isSeatedSeatThread(props.selectedThread.group, child.id));
+  });
   const composerError = useAtomValue(threadComposerErrorsAtom)[selectedThreadKey]?.message ?? null;
   const preferences = useAtomValue(mobilePreferencesAtom);
   const toolCallVisibility = AsyncResult.isSuccess(preferences)
@@ -562,15 +575,6 @@ function ThreadDetailBody(
   const defaultComposerEditorRef = useRef<ComposerEditorHandle>(null);
   const composerEditorRef = props.draftMode?.editorRef ?? defaultComposerEditorRef;
   const isProviderSubagent = isProviderNativeSubagentThread(props.selectedThread.source);
-  const parentThread = useQuietThreadShell(
-    props.selectedThread.lineage.parentThreadId === null
-      ? null
-      : {
-          environmentId: props.environmentId,
-          threadId: props.selectedThread.lineage.parentThreadId,
-        },
-  );
-  const isGroupSeat = isSeatedSeatThread(parentThread?.group, props.selectedThread.id);
   const editingRunId = props.queuedRunEdit?.runId ?? null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the composer editor on the next animation frame when a queued run edit starts
   useEffect(() => {
@@ -579,7 +583,33 @@ function ThreadDetailBody(
     return () => cancelAnimationFrame(frame);
   }, [editingRunId, composerEditorRef]);
   const listRef = useRef<LegendListRef>(null);
-  const feedTouchStartRef = useRef<{ pageX: number; pageY: number } | null>(null);
+  // The workspace's own return to this chat, from another tab, opens it where it was read.
+  const [resumePosition] = useState(() =>
+    workspaceThreadReturnPosition(props.environmentId, props.selectedThread.id),
+  );
+  const leaveReadingPosition = useEffectEvent(() => {
+    const { environmentId, selectedThread } = props;
+    if (!workspaceThreadKeepsPosition(environmentId, selectedThread.id)) return;
+    const list = listRef.current;
+    const state = list?.getState();
+    const first =
+      !list || !state || state.isFollowingEnd || state.isAtEnd
+        ? undefined
+        : list.anchorVisibleContent({ hold: false });
+    leaveWorkspaceThreadPosition(
+      environmentId,
+      selectedThread.id,
+      first && state
+        ? { rowId: first.key, offsetWithinRow: first.offset, scrollOffset: state.scroll }
+        : undefined,
+    );
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the native list's scroll position when the screen closes; a layout cleanup runs while the list is still attached
+  useLayoutEffect(() => () => leaveReadingPosition(), []);
+  const feedTouchStartRef = useRef<{ pageX: number; pageY: number; timestamp: number } | null>(
+    null,
+  );
+  const feedLongPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Aborted when this thread's body unmounts, so async work started for it
   // stops touching a list or composer that now shows another thread.
   // Aborted when the screen hides or unmounts; a hidden Activity pane keeps its state but re-runs
@@ -780,6 +810,7 @@ function ThreadDetailBody(
     }
   };
   const [goalCommandPending, setGoalCommandPending] = useState(false);
+  const [goalSheetThreadKey, setGoalSheetThreadKey] = useState<string | null>(null);
   const runGoalCommand = async (command: string) => {
     if (goalCommandPending || !props.canOperateThread) return;
     setGoalCommandPending(true);
@@ -811,7 +842,10 @@ function ThreadDetailBody(
       key: "background",
       icon: pendingBackgroundWork.waiting ? "person.2" : "terminal",
       label: pendingBackgroundWork.title,
-      accessibilityLabel: `${pendingBackgroundWork.title}: ${pendingBackgroundWork.items
+      accessibilityLabel: `${pendingBackgroundWork.title}: ${compactBackgroundWorkLabels(
+        pendingBackgroundWork.items,
+        messages,
+      )
         .map((item) => item.label)
         .join(", ")}`,
       onOpen: () => {
@@ -871,6 +905,33 @@ function ThreadDetailBody(
     };
   })();
   const statusLines = [backgroundLine, lifecycleLine].filter((line) => line !== null);
+  const goalPresentation =
+    props.selectedThread.goal !== null && contentPresentationKind === "ready"
+      ? presentProviderGoal(props.selectedThread.goal, props.activeThreadBusy, messages)
+      : null;
+  const goalControls =
+    props.selectedThread.goal !== null
+      ? providerGoalControls({
+          goal: props.selectedThread.goal,
+          driver: props.serverConfig?.providers.find(
+            (provider) => provider.instanceId === props.selectedThread.modelSelection.instanceId,
+          )?.driver,
+          // Resume queues behind a running turn instead of stopping it.
+          busy: false,
+        })
+      : null;
+  const goalActionsDisabled = !props.canOperateThread || goalCommandPending;
+  const canClearGoal = goalControls?.canClear ?? false;
+  const onResumeGoal = props.onResumeGoal;
+  const canResumeGoal = (goalControls?.canResume ?? false) && onResumeGoal !== undefined;
+  const resumeGoal = () => void onResumeGoal?.();
+  if (
+    goalSheetThreadKey !== null &&
+    (goalPresentation === null || goalSheetThreadKey !== selectedThreadKey)
+  ) {
+    setGoalSheetThreadKey(null);
+  }
+  const goalSheetOpen = goalSheetThreadKey === selectedThreadKey && goalPresentation !== null;
   const floatingStatus = ((): FloatingWorkingStatus | null => {
     const connectionStatus = connectionFloatingStatus(
       {
@@ -935,22 +996,7 @@ function ThreadDetailBody(
         },
       };
     }
-    if (
-      props.selectedThread.groupDiscussionOpen &&
-      props.activeWorkStartedAt === null &&
-      contentPresentationKind === "ready"
-    ) {
-      return { kind: "preparing", label: gt`Group discussion` };
-    }
-    if (props.selectedThread.goal !== null && contentPresentationKind === "ready") {
-      const goal = presentProviderGoal(
-        props.selectedThread.goal,
-        props.activeWorkStartedAt !== null,
-        messages,
-      );
-      const goalDriver = props.serverConfig?.providers.find(
-        (provider) => provider.instanceId === props.selectedThread.modelSelection.instanceId,
-      )?.driver;
+    if (goalPresentation !== null) {
       const goalAction = (
         label: string,
         accessibilityLabel: string,
@@ -958,33 +1004,37 @@ function ThreadDetailBody(
       ): FloatingStatusAction => ({
         label,
         accessibilityLabel,
-        disabled: !props.canOperateThread || goalCommandPending,
+        disabled: goalActionsDisabled,
         onPress: () => void runGoalCommand(command),
       });
-      const onResumeGoal = props.onResumeGoal;
-      const resumeAfterTurn = props.activeWorkStartedAt !== null;
-      const goalActions =
-        goalDriver === "antigravity"
-          ? []
-          : [
-              ...(goal.canResume && goalDriver !== "claudeAgent" && onResumeGoal !== undefined
-                ? [
-                    {
-                      label: resumeAfterTurn ? gt`Resume after turn` : gt`Resume`,
-                      accessibilityLabel: resumeAfterTurn
-                        ? gt`Resume goal after turn`
-                        : gt`Resume goal`,
-                      disabled: !props.canOperateThread || goalCommandPending,
-                      onPress: () => void onResumeGoal(),
-                    },
-                  ]
-                : []),
-              goalAction(gt`Clear`, gt`Clear goal`, "/goal clear"),
-            ];
+      const goalActions = [
+        ...(canResumeGoal
+          ? [
+              {
+                label: props.activeThreadBusy ? gt`Resume after turn` : gt`Resume`,
+                accessibilityLabel: props.activeThreadBusy
+                  ? gt`Resume goal after turn`
+                  : gt`Resume goal`,
+                disabled: goalActionsDisabled,
+                onPress: resumeGoal,
+              },
+            ]
+          : []),
+        ...(canClearGoal ? [goalAction(gt`Clear`, gt`Clear goal`, "/goal clear")] : []),
+      ];
       return {
         kind: "goal",
-        label: goal.title,
-        accessibilityLabel: `${goal.title}: ${goal.objective}`,
+        label: goalPresentation.title,
+        usage: goalPresentation.usage,
+        objective: goalPresentation.objective,
+        accessibilityLabel:
+          goalPresentation.usage === null
+            ? `${goalPresentation.title}: ${goalPresentation.objective}`
+            : `${goalPresentation.title}, ${goalPresentation.usage}: ${goalPresentation.objective}`,
+        onPress: () => {
+          Keyboard.dismiss();
+          setGoalSheetThreadKey(selectedThreadKey);
+        },
         actions: goalActions,
       };
     }
@@ -1015,10 +1065,12 @@ function ThreadDetailBody(
   const loadEarlierForJump = useEffectEvent(() => {
     if (jumpMessageId !== null) historyForJump?.onLoadThrough(jumpMessageId);
   });
-  // A message the feed lacks is above its top or in a gap an earlier jump left.
+  // A message the feed lacks is above its top, in a gap an earlier jump left, or inside a deferred turn.
   const jumpHistoryUnloaded =
     historyForJump !== undefined &&
-    (historyForJump.hasMoreHistory || historyForJump.gaps.length > 0);
+    (historyForJump.hasMoreHistory ||
+      historyForJump.gaps.length > 0 ||
+      historyForJump.hasDeferredTurnWork);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- requests earlier history from the server until the jump target message loads, or ends the jump
   useEffect(() => {
     if (jumpMessageId === null || jumpMessageLoaded || contentPresentationKind !== "ready") return;
@@ -1549,11 +1601,34 @@ function ThreadDetailBody(
   const { themeAppearance } = useAppearancePreferences();
   const isDarkMode = themeAppearance === "dark";
 
+  const clearFeedLongPress = () => {
+    if (feedLongPressTimerRef.current !== null) clearTimeout(feedLongPressTimerRef.current);
+    feedLongPressTimerRef.current = null;
+  };
+
+  // Android drops a text selection once its row scrolls away and is recycled, so a long press
+  // releases end following as a scroll would. cancelScroll alone re-arms following after a pause
+  // in output; the held anchor keeps the row still until a scroll or scroll to end releases it.
+  const releaseEndFollowForSelection = () => {
+    clearFeedLongPress();
+    const list = listRef.current;
+    list?.cancelScroll();
+    list?.anchorVisibleContent();
+  };
+
   const handleFeedTouchStart = (event: GestureResponderEvent) => {
     feedTouchStartRef.current = {
       pageX: event.nativeEvent.pageX,
       pageY: event.nativeEvent.pageY,
+      timestamp: event.nativeEvent.timestamp,
     };
+    clearFeedLongPress();
+    if (Platform.OS === "android") {
+      feedLongPressTimerRef.current = setTimeout(
+        releaseEndFollowForSelection,
+        ANDROID_LONG_PRESS_MS,
+      );
+    }
   };
 
   const handleFeedTouchMove = (event: GestureResponderEvent) => {
@@ -1565,17 +1640,29 @@ function ThreadDetailBody(
     const deltaY = event.nativeEvent.pageY - start.pageY;
     if (Math.hypot(deltaX, deltaY) > 8) {
       feedTouchStartRef.current = null;
+      clearFeedLongPress();
     }
   };
 
-  const handleFeedTouchEnd = () => {
-    if (feedTouchStartRef.current) {
+  const handleFeedTouchEnd = (event: GestureResponderEvent) => {
+    const start = feedTouchStartRef.current;
+    // A busy JS thread can deliver the release before the timer runs; native timestamps still tell.
+    if (
+      feedLongPressTimerRef.current !== null &&
+      start &&
+      event.nativeEvent.timestamp - start.timestamp >= ANDROID_LONG_PRESS_MS
+    ) {
+      releaseEndFollowForSelection();
+    }
+    clearFeedLongPress();
+    if (start) {
       collapseComposer();
     }
     feedTouchStartRef.current = null;
   };
 
   const handleFeedTouchCancel = () => {
+    clearFeedLongPress();
     feedTouchStartRef.current = null;
   };
 
@@ -1621,10 +1708,10 @@ function ThreadDetailBody(
                 <McpServerIconsProvider environmentId={props.environmentId}>
                   <ThreadFeed
                     toolCallVisibility={toolCallVisibility}
+                    windowsHost={props.serverConfig?.environment.platform.os === "windows"}
                     environmentId={props.environmentId}
                     threadId={props.selectedThread.id}
                     composerDraftKey={props.composerDraftKey ?? selectedThreadKey}
-                    group={props.selectedThread.group}
                     detailRef={props.selectedThreadDetailRef}
                     workspaceRoot={props.threadCwd}
                     feed={props.selectedThreadFeed}
@@ -1649,11 +1736,12 @@ function ThreadDetailBody(
                     // A native subagent has no composer to edit a pending message in;
                     // Cancel on the edit banner would discard it.
                     onEditPendingMessage={
-                      isProviderSubagent || isGroupSeat || pendingMessageEditBlocked
+                      isProviderSubagent || pendingMessageEditBlocked
                         ? null
                         : handleEditPendingMessage
                     }
                     contentPresentation={props.contentPresentation}
+                    syncing={props.syncing}
                     threadTitle={props.selectedThread.title}
                     latestRun={props.activityRun}
                     activeWorkStartedAt={props.activeWorkStartedAt}
@@ -1661,6 +1749,7 @@ function ThreadDetailBody(
                     listRef={listRef}
                     freeze={freeze}
                     anchorMessageId={anchorMessageId}
+                    resumePosition={resumePosition}
                     jumpToMessageId={jumpMessageLoaded ? jumpMessageId : null}
                     onJumpedToMessage={() => finishThreadMessageJump(selectedThreadKey)}
                     contentInsetEndAdjustment={combinedContentInsetEndAdjustment}
@@ -1797,6 +1886,10 @@ function ThreadDetailBody(
                     agents={agentsSegment}
                     onOpenAgents={() => {
                       Keyboard.dismiss();
+                      if (props.onOpenAgentsInspector) {
+                        props.onOpenAgentsInspector();
+                        return;
+                      }
                       navigation.navigate("ThreadAgents", {
                         environmentId: props.environmentId,
                         threadId: props.selectedThread.id,
@@ -1862,16 +1955,6 @@ function ThreadDetailBody(
                       threadRef={props.selectedThreadDetailRef}
                       canOperateThread={props.canOperateThread}
                     />
-                    {props.draftMode ? null : <ThreadGroupBar thread={props.selectedThread} />}
-                    {props.selectedThread.group == null ? null : (
-                      <ThreadGroupLiveRows
-                        threadRef={{
-                          environmentId: props.environmentId,
-                          threadId: props.selectedThread.id,
-                        }}
-                        group={props.selectedThread.group}
-                      />
-                    )}
                     {props.draftMode ? null : (
                       <ThreadSideChatsRow
                         environmentId={props.environmentId}
@@ -1943,6 +2026,10 @@ function ThreadDetailBody(
                         />
                       </Animated.View>
                     ) : null}
+                    <ReadAloudBar
+                      environmentId={props.environmentId}
+                      threadId={props.selectedThread.id}
+                    />
                     {props.activePendingApproval || props.activePendingUserInput ? (
                       <Animated.View
                         className="shrink-0 gap-3 px-4 pb-3"
@@ -2008,11 +2095,7 @@ function ThreadDetailBody(
                 </View>
 
                 <View style={composerSlotHidden ? { display: "none" } : undefined}>
-                  {isGroupSeat ? (
-                    <Text className="px-4 pb-4 text-sm text-foreground-muted">
-                      <T>Reply in the group conversation.</T>
-                    </Text>
-                  ) : isProviderSubagent ? (
+                  {isProviderSubagent ? (
                     <View
                       className="self-center px-3 pt-1.5"
                       style={{
@@ -2151,6 +2234,15 @@ function ThreadDetailBody(
             </Animated.View>
           </ComposerPopoverHost>
         </KeyboardStickyView>
+      ) : null}
+      {goalSheetOpen ? (
+        <ThreadGoalSheet
+          presentation={goalPresentation}
+          actionsDisabled={goalActionsDisabled}
+          onClose={() => setGoalSheetThreadKey(null)}
+          {...(canResumeGoal ? { onResume: resumeGoal } : {})}
+          {...(canClearGoal ? { onClear: () => void runGoalCommand("/goal clear") } : {})}
+        />
       ) : null}
     </View>
   );

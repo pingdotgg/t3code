@@ -37,8 +37,10 @@ describe("buildRuntimeInstructions", () => {
     assert.include(instructions, "gh shares T3's GitHub quota");
     assert.include(instructions, "Use T3 tools for PR writes when available.");
     assert.include(instructions, "stop all GitHub reads, gh included, until its stated time");
-    assert.include(instructions, "prefer pull_request_*, ci_logs and ci_rerun");
-    assert.include(instructions, "honor user CLI requests");
+    assert.include(
+      instructions,
+      "When pull_request_* tools are listed, use them, ci_logs and ci_rerun for PRs and checks, not forge CLIs, unless the user asks.",
+    );
   });
 
   it("lists a multi-folder thread's folders and leaves single-folder text unchanged", () => {

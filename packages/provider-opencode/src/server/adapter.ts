@@ -10,7 +10,7 @@ import type {
   ToolPart,
 } from "@opencode-ai/sdk/v2";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
+import { getModelSelectionStringOptionValue, trimMessageText } from "@t3tools/shared/model";
 import { causeErrorTag } from "@t3tools/shared/observability";
 import {
   type AgentFeedbackMode,
@@ -68,10 +68,7 @@ import {
   summarizeNativeProtocolPayload,
 } from "@t3tools/provider-core/server/nativeProtocolLogging";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
-import {
-  T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
-  t3OrchestrationSystemPrompt,
-} from "@t3tools/provider-core/server/orchestrationInstructions";
+import { t3OrchestrationSystemPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import {
@@ -3609,12 +3606,14 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
         ) {
           if (turnInput.resume) return [];
-          const text = (yield* providerMessageTextWithAttachmentPaths({
-            text: turnInput.message.text,
-            attachments: turnInput.message.attachments,
-            resolveAttachmentPath: host.resolveAttachmentPath,
-            resolveExtractedTextPath: host.resolveExtractedTextPath,
-          })).trim();
+          const text = trimMessageText(
+            yield* providerMessageTextWithAttachmentPaths({
+              text: turnInput.message.text,
+              attachments: turnInput.message.attachments,
+              resolveAttachmentPath: host.resolveAttachmentPath,
+              resolveExtractedTextPath: host.resolveExtractedTextPath,
+            }),
+          );
           const files = yield* OpenCodeRuntime.toOpenCodeFileParts({
             attachments: turnInput.message.attachments,
             resolveAttachmentPath: host.resolveAttachmentPath,
@@ -3710,12 +3709,10 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             ...(agent === undefined ? {} : { agent }),
             ...(variant === undefined ? {} : { variant }),
             system: [
-              mcpSession?.browserToolsAvailable === true
-                ? T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()
-                : undefined,
               t3OrchestrationSystemPrompt(
                 mcpSession !== undefined,
                 mcpSession?.capabilities?.has("device") === true,
+                mcpSession?.capabilities?.has("preview") === true,
               ),
               mcpSession === undefined ? undefined : OPENCODE_NATIVE_CHILD_INSTRUCTIONS,
               buildRuntimeInstructions({
@@ -4276,12 +4273,14 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                   `OpenCode model '${turn.modelSelection.model}' must use provider/model format`,
                 );
               }
-              const text = (yield* providerMessageTextWithAttachmentPaths({
-                text: steerInput.message.text,
-                attachments: steerInput.message.attachments,
-                resolveAttachmentPath: host.resolveAttachmentPath,
-                resolveExtractedTextPath: host.resolveExtractedTextPath,
-              })).trim();
+              const text = trimMessageText(
+                yield* providerMessageTextWithAttachmentPaths({
+                  text: steerInput.message.text,
+                  attachments: steerInput.message.attachments,
+                  resolveAttachmentPath: host.resolveAttachmentPath,
+                  resolveExtractedTextPath: host.resolveExtractedTextPath,
+                }),
+              );
               if (state.activeTurn !== turn || turn.interrupted || turn.finalized) {
                 return yield* protocolError(
                   `OpenCode turn ${steerInput.providerTurnId} is not active`,

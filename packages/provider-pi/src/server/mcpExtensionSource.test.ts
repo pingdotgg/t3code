@@ -6,7 +6,10 @@ import * as NodeModule from "node:module";
 import * as NodeVM from "node:vm";
 import { assert, describe, it } from "@effect/vitest";
 import { T3_CODE_DEVICE_TOOL_INSTRUCTIONS } from "@t3tools/provider-core/server/orchestrationInstructions";
-import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import {
+  buildRuntimeInstructions,
+  PULL_REQUEST_LINKING_INSTRUCTIONS,
+} from "@t3tools/provider-core/server/runtimeInstructions";
 
 import { PI_T3_MCP_EXTENSION_SOURCE, PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
@@ -86,7 +89,7 @@ describe("Pi orchestration prompt section", () => {
       ],
     },
   ])("appends guidance $name", async ({ events }) => {
-    const bridge = await loadMcpBridge();
+    const bridge = await loadMcpBridge({ browserToolsAvailable: true });
     const hook = bridge.handlers.get("before_agent_start")!;
     for (const event of events) {
       const result = await hook(event, { ui: { notify: assert.fail } });
@@ -102,6 +105,21 @@ describe("Pi orchestration prompt section", () => {
         result!.systemPrompt,
         "Use `delegate_task` for child work needing them, including project intelligence.",
       );
+      assert.include(result!.systemPrompt, PULL_REQUEST_LINKING_INSTRUCTIONS);
+      assert.include(result!.systemPrompt, "## T3 Code browser");
+      const withoutBrowser = await loadMcpBridge();
+      assert.notInclude(
+        (await withoutBrowser.handlers.get("before_agent_start")!(event, {
+          ui: { notify: assert.fail },
+        }))!.systemPrompt,
+        "## T3 Code browser",
+      );
+      const sections = {};
+      await hook(
+        { systemPrompt: "base", systemPromptOptions: { sections } },
+        { ui: { notify: assert.fail } },
+      );
+      assert.include(JSON.stringify(sections), "## T3 Code browser");
     }
   });
 

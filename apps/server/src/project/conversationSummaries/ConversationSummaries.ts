@@ -24,7 +24,6 @@ import {
   type MessageId,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2MessageProvenance,
-  type OrchestrationV2MessageSpeaker,
   type OrchestrationV2RunStatus,
   type OrchestrationV2UserMessageInputIntent,
   ProjectId,
@@ -293,16 +292,8 @@ const make = Effect.gen(function* () {
   const textGeneration = yield* TextGeneration.TextGeneration;
   const digest = (text: string) =>
     crypto.digest(Digest.sha256, new TextEncoder().encode(text)).pipe(Effect.map(Hex.encode));
-  const messageDigest = (
-    text: string,
-    speaker?: OrchestrationV2MessageSpeaker,
-    provenance?: OrchestrationV2MessageProvenance,
-  ) =>
-    digest(
-      speaker === undefined
-        ? messageEvidenceDigestInput(text, provenance)
-        : JSON.stringify(["conversation-peer-v1", speaker.label, speaker.model, text]),
-    );
+  const messageDigest = (text: string, provenance?: OrchestrationV2MessageProvenance) =>
+    digest(messageEvidenceDigestInput(text, provenance));
   const afterSummary = (after: SummaryCursor | undefined) =>
     after === undefined
       ? sql``
@@ -482,11 +473,9 @@ const make = Effect.gen(function* () {
                 source: {
                   ...result.source,
                   digest:
-                    text === result.text &&
-                    result.speaker === undefined &&
-                    result.provenance === undefined
+                    text === result.text && result.provenance === undefined
                       ? result.source.digest
-                      : yield* messageDigest(text, result.speaker, result.provenance),
+                      : yield* messageDigest(text, result.provenance),
                 },
               }
             : result,
@@ -1347,10 +1336,6 @@ const make = Effect.gen(function* () {
       const settledMessageIds = new Set(
         finalized.slice(0, freshIndex).map((message) => message.id),
       );
-      const speakers = yield* projections.getPeerSpeakers(
-        threadId,
-        finalized.filter((message) => message.role === "assistant").map((message) => message.id),
-      );
       const provenanceByMessage = new Map<MessageId, OrchestrationV2MessageProvenance>();
       const all: Array<SummarySource> = [];
       for (const message of finalized) {
@@ -1363,7 +1348,7 @@ const make = Effect.gen(function* () {
             kind: "message",
             threadId,
             messageId: message.id,
-            digest: yield* messageDigest(text, speakers.get(message.id), provenance),
+            digest: yield* messageDigest(text, provenance),
           },
           role: message.role,
           text,
@@ -1424,19 +1409,12 @@ const make = Effect.gen(function* () {
       let generated = 0;
 
       const publish = Effect.fnUntraced(function* (input: {
-        readonly messages: ReadonlyArray<
-          {
-            readonly text: string;
-            readonly range?: (typeof ConversationSummarySourceRange)["Type"];
-            readonly provenance?: OrchestrationV2MessageProvenance;
-          } & (
-            | { readonly role: "user" | "assistant" | "tool" | "summary" | "agent" | "system" }
-            | {
-                readonly role: "peer";
-                readonly speaker: OrchestrationV2MessageSpeaker;
-              }
-          )
-        >;
+        readonly messages: ReadonlyArray<{
+          readonly role: "user" | "assistant" | "tool" | "summary" | "agent" | "system";
+          readonly text: string;
+          readonly range?: (typeof ConversationSummarySourceRange)["Type"];
+          readonly provenance?: OrchestrationV2MessageProvenance;
+        }>;
         readonly sources: ReadonlyArray<ConversationSummarySourceRef>;
         readonly ranges: ReadonlyArray<ConversationSummaryRangeRef>;
         readonly position: string;
@@ -1559,8 +1537,6 @@ const make = Effect.gen(function* () {
       const summarizeLeaf = (chunk: ReadonlyArray<SummarySource>) =>
         publish({
           messages: chunk.map((source) => {
-            const speaker =
-              source.ref.kind === "message" ? speakers.get(source.ref.messageId) : undefined;
             const provenance =
               source.ref.kind === "message"
                 ? provenanceByMessage.get(source.ref.messageId)
@@ -1573,9 +1549,7 @@ const make = Effect.gen(function* () {
                 text: source.text,
                 ...range,
               };
-            return speaker === undefined
-              ? { role: source.role, text: source.text, ...range }
-              : { role: "peer" as const, speaker, text: source.text, ...range };
+            return { role: source.role, text: source.text, ...range };
           }),
           sources: chunk.map((source) => source.ref),
           ranges: chunk.map((source) => source.ref),

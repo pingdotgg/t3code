@@ -41,7 +41,6 @@ export function contextRestartDue(input: {
 export type ContextRestartRefusal =
   | "control_message"
   | "restart_continuation"
-  | "group_discussion"
   | "summary_pass_pending"
   | "background_work"
   | "history_gap";
@@ -50,7 +49,6 @@ export type ContextRestartRefusal =
 export function contextRestartRefusal(input: {
   readonly controlMessage: boolean;
   readonly restartContinuation: boolean;
-  readonly groupDiscussion: boolean;
   readonly summaryPassPending: boolean;
   readonly pendingBackgroundWork: boolean;
   /** Older items that would reach the fresh conversation neither verbatim nor summarized. */
@@ -58,7 +56,6 @@ export function contextRestartRefusal(input: {
 }): ContextRestartRefusal | null {
   if (input.controlMessage) return "control_message";
   if (input.restartContinuation) return "restart_continuation";
-  if (input.groupDiscussion) return "group_discussion";
   if (input.summaryPassPending) return "summary_pass_pending";
   if (input.pendingBackgroundWork) return "background_work";
   if (input.uncoveredItems > 0) return "history_gap";

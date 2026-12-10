@@ -139,6 +139,7 @@ function EnvironmentEvaluationSettings(props: {
     ...apiJudges.flatMap(([instanceId, generator], index) =>
       (listedApiModels[index] ?? []).map((model): ModelOption => ({
         key: `${instanceId}:${model.id}`,
+        slug: model.id,
         label: model.name,
         subtitle: "",
         providerKey: instanceId,

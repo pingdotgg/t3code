@@ -5,8 +5,6 @@ import {
   type AssistedLearningRun,
   type KnowledgeMessageRef,
   type KnowledgeOrigin,
-  type MessageId,
-  type OrchestrationV2MessageSpeaker,
   type ProjectId,
   RunId,
   ThreadId,
@@ -158,15 +156,10 @@ const make = Effect.gen(function* () {
           "The text generation model's provider can't check memories. Choose another model in Settings → Threads → Text generation.",
         );
       const evidence = [];
-      // A seat's reply published into its parent and the seat's own thread are one speaker.
-      const speakerThreads = new Map<RunId, ThreadId>();
       for (const entry of batch) {
         if (yield* knowledge.hasAssistedRun(projectId, entry.runId)) continue;
         const source = yield* projections
-          .getThreadRecords(entry.threadId, ["messages", "runs"], {
-            messageRunIds: [entry.runId],
-            runIds: [entry.runId],
-          })
+          .getThreadRecords(entry.threadId, ["messages"], { messageRunIds: [entry.runId] })
           .pipe(
             Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }),
           );
@@ -179,11 +172,6 @@ const make = Effect.gen(function* () {
           skippedRuns.add(entry.runId);
           continue;
         }
-        const publication = source.runs[0]?.publication;
-        speakerThreads.set(
-          entry.runId,
-          publication?.type === "peer_reply" ? publication.seatThreadId : entry.threadId,
-        );
         evidence.push(
           ...source.messages.filter(
             (message) =>
@@ -208,10 +196,7 @@ const make = Effect.gen(function* () {
           supportsLearning(message.text),
       );
       const evidenceSpeaker = (message: (typeof finalized)[number]) => {
-        if (message.role === "assistant") {
-          const thread = speakerThreads.get(message.runId!);
-          return thread === undefined ? undefined : JSON.stringify(["local", thread]);
-        }
+        if (message.role === "assistant") return JSON.stringify(["local", message.threadId]);
         if (message.linkedSender !== undefined)
           return JSON.stringify([
             "linked",
@@ -261,17 +246,6 @@ const make = Effect.gen(function* () {
         (left, right) => finalized.indexOf(left) - finalized.indexOf(right),
       );
       // Citations are message ids and digests from this canonical read; the model only names refs.
-      const speakersByMessage = new Map<MessageId, OrchestrationV2MessageSpeaker>();
-      const assistantIds = new Map<ThreadId, Array<MessageId>>();
-      for (const message of transcript) {
-        if (message.role !== "assistant") continue;
-        const ids = assistantIds.get(message.threadId) ?? [];
-        ids.push(message.id);
-        assistantIds.set(message.threadId, ids);
-      }
-      for (const [id, messageIds] of assistantIds)
-        for (const [messageId, speaker] of yield* projections.getPeerSpeakers(id, messageIds))
-          speakersByMessage.set(messageId, speaker);
       const refs = new Map<string, KnowledgeMessageRef>();
       const userRefs = new Set<string>();
       const messages: Array<
@@ -294,29 +268,20 @@ const make = Effect.gen(function* () {
           messageId: message.id,
           digest: yield* digest(messageEvidenceDigestInput(message.text, provenance)),
         });
-        const speaker =
-          message.role === "assistant" ? speakersByMessage.get(message.id) : undefined;
-        const shared = {
+        messages.push({
           ref,
+          role:
+            provenance === undefined
+              ? (message.role as "user" | "assistant")
+              : provenance.createdBy === "system"
+                ? "system"
+                : "agent",
           threadId: message.threadId,
           runId: message.runId!,
           runOutcome: batch.find((entry) => entry.runId === message.runId)!.runOutcome,
           text: message.text.slice(0, textLimits.get(message.id)),
           ...(provenance === undefined ? {} : { provenance }),
-        };
-        messages.push(
-          speaker === undefined
-            ? {
-                ...shared,
-                role:
-                  provenance === undefined
-                    ? (message.role as "user" | "assistant")
-                    : provenance.createdBy === "system"
-                      ? "system"
-                      : "agent",
-              }
-            : { ...shared, role: "peer" as const, speaker },
-        );
+        });
       }
       const project = yield* projects.get(projectId);
       const cwd = Option.isSome(project) ? project.value.workspaceRoot : undefined;

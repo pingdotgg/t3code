@@ -1,7 +1,9 @@
 import { ProjectKnowledgeContextChip } from "./projectKnowledge/ProjectKnowledgeContextChip";
 import type { ProjectKnowledgeContextRecord } from "@t3tools/contracts";
 import ChatMarkdown from "./ChatMarkdown";
+import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import { isSvgAttachment } from "@t3tools/shared/image";
+import { isUserAuthoredReviewComment } from "@t3tools/shared/reviewCommentFormat";
 import { ReadOnlySourcePreview } from "./files/AttachmentFilePreview";
 import type {
   ChatAttachment,
@@ -343,6 +345,7 @@ function PullRequestContextChip(props: { record: ReviewCommentContext; kind: Con
     <PullRequestChip
       metadata={metadata}
       environmentId={actions.environmentId}
+      projectId={actions.projectId}
       label={reviewCommentContextLabel(props.record, messages)}
       kindLabel={pullRequestContextKindLabel(props.record, messages)}
       kind={props.kind}
@@ -438,6 +441,8 @@ function previewAnnotationTooltip(
   return lines.join("\n");
 }
 
+const USER_MESSAGE_MARKDOWN: MarkdownExtensions = { userMessage: true, leadingWhitespace: true };
+
 function ComposerReviewCommentDetails({ comment }: { comment: ReviewCommentContext }) {
   const messages = useMessages();
   return (
@@ -450,11 +455,20 @@ function ComposerReviewCommentDetails({ comment }: { comment: ReviewCommentConte
         </div>
       </div>
       {comment.text.trim() ? (
-        <ChatMarkdown text={comment.text.trim()} cwd={undefined} parseRawHtml={false} lineBreaks />
+        <ChatMarkdown
+          text={comment.text.trim()}
+          cwd={undefined}
+          parseRawHtml={false}
+          lineBreaks
+          extensions={isUserAuthoredReviewComment(comment) ? USER_MESSAGE_MARKDOWN : undefined}
+        />
       ) : null}
       {comment.diff.trim() ? (
         <div className="flex h-64 min-h-0 flex-col overflow-hidden rounded-md border border-border">
-          <ReadOnlySourcePreview name="review.diff" text={comment.diff} />
+          <ReadOnlySourcePreview
+            name={`review.${comment.fenceLanguage ?? "diff"}`}
+            text={comment.diff}
+          />
         </div>
       ) : null}
     </div>

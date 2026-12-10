@@ -545,40 +545,6 @@ it.effect("caps the side chat context block without summarizing discarded parent
       ].join("\n"),
     );
 
-    assert.equal(
-      ContextHandoffService.makeSideChatContext({ parentThreadId, digest: [], seat: true }),
-      "",
-      "a seat takes part, so it gets no side chat framing or pointer at the main thread",
-    );
-
-    const withPeer = ContextHandoffService.makeSideChatContext({
-      parentThreadId,
-      digest: [
-        {
-          id: TurnItemId.make("turn-item:peer"),
-          threadId: parentThreadId,
-          runId: null,
-          nodeId: null,
-          providerThreadId: null,
-          providerTurnId: null,
-          nativeItemRef: null,
-          parentItemId: null,
-          ordinal: 1,
-          status: "completed",
-          title: null,
-          startedAt: null,
-          completedAt: null,
-          updatedAt: DateTime.makeUnsafe("2026-07-20T00:00:00.000Z"),
-          type: "assistant_message",
-          messageId: MessageId.make("message:peer"),
-          text: "Use an event log",
-          streaming: false,
-          speaker: { label: "Astra", model: "gpt-6-astra" },
-        },
-      ],
-    });
-    assert.include(withPeer, "- Astra: Use an event log");
-
     const agentRow: OrchestrationV2TurnItem = {
       id: TurnItemId.make("turn-item:agent"),
       threadId: parentThreadId,
@@ -603,17 +569,8 @@ it.effect("caps the side chat context block without summarizing discarded parent
       creationSource: "mcp",
     };
     assert.include(
-      ContextHandoffService.makeSideChatContext({
-        parentThreadId,
-        digest: [agentRow],
-        seat: true,
-      }),
-      "- agent (mcp; sender thread unavailable): From an agent",
-    );
-    assert.include(
       ContextHandoffService.makeSideChatContext({ parentThreadId, digest: [agentRow] }),
       "- agent (mcp; sender thread unavailable): From an agent",
-      "ordinary side chats preserve the same sender attribution as group seats",
     );
 
     const multiFilePatch = ContextHandoffService.makeSideChatContext({
@@ -648,7 +605,7 @@ it.effect("caps the side chat context block without summarizing discarded parent
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("preserves incoming message sources in side chats, seats, and fork summaries", () =>
+it.effect("preserves incoming message sources in side chats and fork summaries", () =>
   Effect.gen(function* () {
     const source = importedItem({
       role: "user",
@@ -689,15 +646,13 @@ it.effect("preserves incoming message sources in side chats, seats, and fork sum
     const service = yield* ContextHandoffService.ContextHandoffServiceV2;
     for (const { item, label } of cases) {
       const expected = `- ${label}: ${item.text}`;
-      for (const seat of [false, true])
-        assert.include(
-          ContextHandoffService.makeSideChatContext({
-            parentThreadId: source.threadId,
-            digest: [item],
-            seat,
-          }),
-          expected,
-        );
+      assert.include(
+        ContextHandoffService.makeSideChatContext({
+          parentThreadId: source.threadId,
+          digest: [item],
+        }),
+        expected,
+      );
       const handoff = yield* service.prepareForkDelta({
         sourceThreadId: source.threadId,
         targetThreadId: ThreadId.make("thread:target"),
@@ -794,10 +749,6 @@ it.effect(
         { ...known, itemId: TurnItemId.make("item:missing-known") },
         historicalMessage(notice)!,
         { ...known, itemId: missingMessage.id },
-        {
-          ...historicalMessage(missingMessage)!,
-          speaker: { label: "Reviewer", model: "review-model" },
-        },
         historicalMessage(missingMessage)!,
         { ...known, text: withMessageSenderNote(forwarded, forwarded.text) },
         {
@@ -848,8 +799,7 @@ it.effect(
       assert.equal(refreshed[6]?.provenance?.createdBy, "system");
       assert.isUndefined(refreshed[6]?.senderUnknown);
       assert.deepEqual(refreshed[7], saved[7]);
-      assert.deepEqual(refreshed[8], saved[8]);
-      assert.isTrue(refreshed[9]?.senderUnknown);
+      assert.isTrue(refreshed[8]?.senderUnknown);
       assert.deepEqual(
         refreshed.slice(0, -2).map((entry) => entry.text),
         saved.slice(0, -2).map((entry) => entry.text),

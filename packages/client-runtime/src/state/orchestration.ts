@@ -204,18 +204,6 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       label: "environment-data:orchestration:stop-workflow",
       tag: ORCHESTRATION_V2_WS_METHODS.stopWorkflow,
     }),
-    inviteToGroup: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:orchestration:group-invite",
-      tag: ORCHESTRATION_V2_WS_METHODS.threadGroupInvite,
-    }),
-    removeFromGroup: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:orchestration:group-remove",
-      tag: ORCHESTRATION_V2_WS_METHODS.threadGroupRemove,
-    }),
-    endGroup: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:orchestration:group-end",
-      tag: ORCHESTRATION_V2_WS_METHODS.threadGroupEnd,
-    }),
     forceStopThread: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:orchestration:force-stop-thread",
       tag: ORCHESTRATION_V2_WS_METHODS.forceStopThread,
@@ -253,6 +241,12 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
     archivedShellSnapshot: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:archived-shell-snapshot",
       tag: ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot,
+      execute: (input) =>
+        request(ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot, {
+          compactShell: true,
+          compactIds: true,
+          ...input,
+        }),
       // The shell reports archiving a thread, and deleting or changing an archived one, as a removal,
       // and replaces `removedAt` on each one.
       refreshTrigger: ({ environmentId }) => {
@@ -264,6 +258,12 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
     threadFamily: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:thread-family-for-delete",
       tag: ORCHESTRATION_V2_WS_METHODS.getThreadFamily,
+      execute: (input) =>
+        request(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, {
+          compactShell: true,
+          compactIds: true,
+          ...input,
+        }),
       staleTimeMs: 0,
       idleTtlMs: 0,
     }),

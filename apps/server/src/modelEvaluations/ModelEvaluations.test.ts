@@ -978,7 +978,7 @@ it.effect("leaves an already scored automated wake out of guidance", () =>
   }).pipe(Effect.provide(makeLayer((request) => Effect.succeed(verdict(request.packet))))),
 );
 
-it.effect.each(["command", "monitor", "group", "delegated_task"] as const)(
+it.effect.each(["command", "monitor", "delegated_task"] as const)(
   "records a %s wake as skipped and does not judge it",
   (kind) => {
     const calls: string[] = [];

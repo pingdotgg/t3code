@@ -1,7 +1,3 @@
-import {
-  groupMentionOccurrences,
-  type ThreadGroup,
-} from "@t3tools/client-runtime/state/thread-group";
 import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react";
@@ -15,7 +11,6 @@ import {
   isMarkdownFileLinkLabel,
   isWindowsDrivePathHref,
   shouldRenderMarkdownImageAsFileLink,
-  normalizeMarkdownLinkDestination,
   extractInlineCodeSpans,
   encodeMarkdownLinkBoundaryWhitespace,
   extractMarkdownLinkHrefs,
@@ -145,6 +140,7 @@ import { useClientSettings } from "../hooks/useSettings";
 import { chatMarkdownClipboardPayload } from "../markdown-clipboard";
 import {
   isLocalEditorFileHref,
+  normalizeMarkdownLinkHrefKey,
   resolveInlineCodeFileLinkMeta,
   resolveMarkdownFileLinkMeta,
   rewriteMarkdownFileUriHref,
@@ -158,11 +154,15 @@ import {
 import { isElectron } from "../env";
 import { readLocalApi } from "../localApi";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { hostEnvironmentIdAtom } from "../state/primaryEnvironment";
+import { hostEnvironmentIdAtom, primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { cn } from "../lib/utils";
 import { resolveRemoteOpenState, useRemoteOpenResolution } from "../remoteOpen";
 import { rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
 import { useOpenIssueLink } from "../lib/openIssueLink";
+import {
+  preloadIssueDetailPanel,
+  preloadPullRequestDetailPanel,
+} from "./chat/rightPanelSurfacePreload";
 import { issueTrackerEnvironment } from "../state/issueTrackers";
 import { useEnvironmentQuery } from "../state/query";
 import { readThreadShell, useProjects } from "../state/entities";
@@ -194,6 +194,7 @@ import {
 } from "@t3tools/client-runtime/issue-links";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
+  pullRequestLinkPanelTarget,
   startDeferredChangeRequestLinkOpen,
   useOpenChangeRequestLink,
 } from "~/lib/openPullRequestLink";
@@ -271,7 +272,6 @@ interface ChatMarkdownProps {
   /** Identifies a streaming reply across remounts, so text already shown does not fade in again. */
   streamingId?: string | undefined;
   skills?: ReadonlyArray<ServerProviderSkill>;
-  group?: ThreadGroup | null;
   className?: string;
   lineBreaks?: boolean;
   parseRawHtml?: boolean;
@@ -367,8 +367,6 @@ function CodexArtifactTemplateCard(props: {
   );
 }
 
-const WINDOWS_DRIVE_PATH_REGEX = /^[A-Za-z]:[\\/]/;
-
 function orderedListGutterStyle(
   itemValues: ReadonlyArray<unknown>,
   start: unknown,
@@ -427,14 +425,6 @@ const GITHUB_ALERT_PRESENTATIONS: Record<
     titleClassName: "text-red-600 dark:text-red-400",
   },
 };
-
-function normalizeMarkdownLinkHrefKey(href: string): string {
-  const normalizedHref = normalizeMarkdownLinkDestination(href);
-  const rewrittenHref = rewriteMarkdownFileUriHref(normalizedHref) ?? normalizedHref;
-  return WINDOWS_DRIVE_PATH_REGEX.test(rewrittenHref)
-    ? rewrittenHref.replaceAll("\\", "/")
-    : rewrittenHref;
-}
 
 /** A component per element, with the hast node it renders, as react-markdown typed them. */
 type MarkdownComponents = {
@@ -614,7 +604,6 @@ function useChatMarkdownState(
     isStreaming = false,
     previewMarkdownFences = false,
     skills = EMPTY_MARKDOWN_SKILLS,
-    group = null,
     onUseArtifactTemplate,
     onRunShellCommand,
     imageBaseDir,
@@ -1040,6 +1029,9 @@ function useChatMarkdownState(
   const fileLinkChip = (
     fileLinkMeta: MarkdownFileLinkMeta,
     copyMarkdown: string,
+    // Read aloud says a path in code and a link labelled with its file, not an image or a chip
+    // that follows a link's own label.
+    spoken: boolean,
     mediaSource?: string,
   ) => {
     const resolveHostPath = () =>
@@ -1087,6 +1079,7 @@ function useChatMarkdownState(
           },
           fileLinkParentSuffixByPath,
         )}
+        spoken={spoken}
         copyMarkdown={copyMarkdown}
         theme={resolvedTheme}
         threadRef={threadRef}
@@ -1182,7 +1175,6 @@ function useChatMarkdownState(
     pullRequestsEnabled,
     issuesEnabled,
     skills,
-    group,
     threadRef,
     updateThreadPullRequestLink,
   };
@@ -1245,6 +1237,7 @@ function MarkdownCode({
       return fileLinkChip(
         fileLinkMeta,
         `\`${codeText}\``,
+        true,
         inlineCodeFilePathCandidate(codeText) ?? codeText.trim(),
       );
     }
@@ -1274,10 +1267,10 @@ const CHAT_MARKDOWN_COMPONENTS = {
     return <div {...props}>{children}</div>;
   },
   p: function MarkdownParagraph({ node: _node, children, ...props }) {
-    const { skills, threadRef, environmentId, group } = use(ChatMarkdownRendererContext);
+    const { skills, threadRef, environmentId } = use(ChatMarkdownRendererContext);
     return (
       <p {...props}>
-        {renderInlineChipMarkdownChildren(children, skills, threadRef, environmentId, group)}
+        {renderInlineChipMarkdownChildren(children, skills, threadRef, environmentId)}
       </p>
     );
   },
@@ -1318,28 +1311,28 @@ const CHAT_MARKDOWN_COMPONENTS = {
     );
   },
   li: function MarkdownListItem({ node, children, ...props }) {
-    const { skills, threadRef, environmentId, group } = use(ChatMarkdownRendererContext);
+    const { skills, threadRef, environmentId } = use(ChatMarkdownRendererContext);
     // Resolve checkbox markers by offset to avoid rerendering list items on every streamed token.
     const isTaskItem = String(props.className ?? "").includes("task-list-item");
     return (
       <li {...props} data-list-item-offset={isTaskItem ? node?.position?.start.offset : undefined}>
-        {renderInlineChipMarkdownChildren(children, skills, threadRef, environmentId, group)}
+        {renderInlineChipMarkdownChildren(children, skills, threadRef, environmentId)}
       </li>
     );
   },
   th: function MarkdownTableHeaderCell({ node: _node, children, ...props }) {
-    const { skills, threadRef, environmentId, group } = use(ChatMarkdownRendererContext);
+    const { skills, threadRef, environmentId } = use(ChatMarkdownRendererContext);
     return (
       <th {...props}>
-        {renderInlineChipMarkdownChildren(children, skills, threadRef, environmentId, group)}
+        {renderInlineChipMarkdownChildren(children, skills, threadRef, environmentId)}
       </th>
     );
   },
   td: function MarkdownTableCell({ node: _node, children, ...props }) {
-    const { skills, threadRef, environmentId, group } = use(ChatMarkdownRendererContext);
+    const { skills, threadRef, environmentId } = use(ChatMarkdownRendererContext);
     return (
       <td {...props}>
-        {renderInlineChipMarkdownChildren(children, skills, threadRef, environmentId, group)}
+        {renderInlineChipMarkdownChildren(children, skills, threadRef, environmentId)}
       </td>
     );
   },
@@ -1467,6 +1460,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
             projects,
             pullRequestsEnabled,
             url: pullRequestCandidateUrl,
+            projectId: threadRef ? readThreadShell(threadRef)?.projectId : undefined,
           })
         : null;
       const issueTarget =
@@ -1483,6 +1477,25 @@ const CHAT_MARKDOWN_COMPONENTS = {
           : { environmentId, input: issueTarget.ref };
       const isSameDocumentLink = href?.startsWith("#") ?? false;
       const onClick = props.onClick;
+      const onPointerEnter = props.onPointerEnter;
+      const onFocus = props.onFocus;
+      const preloadLinkedPanel =
+        pullRequestPreviewTarget !== null
+          ? preloadPullRequestDetailPanel
+          : issuePreviewTarget !== null
+            ? preloadIssueDetailPanel
+            : !isSameDocumentLink && pullRequestCandidateUrl
+              ? () => {
+                  const target = pullRequestLinkPanelTarget({
+                    url: pullRequestCandidateUrl,
+                    environmentId: environmentId ?? undefined,
+                    projectId: threadRef ? readThreadShell(threadRef)?.projectId : undefined,
+                    primaryEnvironmentId: appAtomRegistry.get(primaryEnvironmentIdAtom),
+                    lendHostProject: threadRef !== undefined,
+                  });
+                  if (target !== null) preloadPullRequestDetailPanel();
+                }
+              : undefined;
       const canOpenInPreview =
         canOperatePreview && Boolean(threadRef && isPreviewAvailableFor(threadRef.environmentId));
       const linkChildren = <MarkdownLinkContext value>{children}</MarkdownLinkContext>;
@@ -1495,6 +1508,22 @@ const CHAT_MARKDOWN_COMPONENTS = {
           href={href}
           target={isSameDocumentLink ? undefined : "_blank"}
           rel={isSameDocumentLink ? undefined : "noopener noreferrer"}
+          onPointerEnter={
+            preloadLinkedPanel
+              ? (event) => {
+                  onPointerEnter?.(event);
+                  preloadLinkedPanel();
+                }
+              : onPointerEnter
+          }
+          onFocus={
+            preloadLinkedPanel
+              ? (event) => {
+                  onFocus?.(event);
+                  preloadLinkedPanel();
+                }
+              : onFocus
+          }
           onClick={(event) => {
             onClick?.(event);
             if (isSameDocumentLink && href) {
@@ -1705,14 +1734,17 @@ const CHAT_MARKDOWN_COMPONENTS = {
     const copyMarkdown =
       source.startsWith("[") && source.includes("](")
         ? source
-        : `[${(label || fileLinkMeta.basename).replace(/[\\[\]]/g, "\\$&")}](${normalizedHref})`;
+        : // Drive paths keep backslash escapes literally, so character references stand in.
+          `[${(label || fileLinkMeta.basename).replace(/[\\[\]]/g, (char) => `&#${char.charCodeAt(0)};`)}](${normalizedHref})`;
     // Media previews resolve the parsed host path; they do not understand the sandbox: scheme.
+    const labelledWithFile = isMarkdownFileLinkLabel(label, normalizedHref);
     const chip = fileLinkChip(
       fileLinkMeta,
       copyMarkdown,
+      labelledWithFile,
       parseMarkdownSandboxFileLink(normalizedHref) ? undefined : normalizedHref,
     );
-    return isMarkdownFileLinkLabel(label, normalizedHref) ? (
+    return labelledWithFile ? (
       chip
     ) : (
       <span data-markdown-copy={copyMarkdown}>
@@ -1789,7 +1821,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
     }
     if (shouldRenderMarkdownImageAsFileLink(imageSource, mediaKind)) {
       const fileLinkMeta = resolveMarkdownFileLinkMeta(srcString, cwd, imageBaseDir ?? cwd);
-      if (fileLinkMeta) return fileLinkChip(fileLinkMeta, copyMarkdown, srcString);
+      if (fileLinkMeta) return fileLinkChip(fileLinkMeta, copyMarkdown, false, srcString);
     }
     const kind = mediaKind ?? "image";
     const directUri = imageSource._tag === "Direct" ? imageSource.uri : null;
@@ -2114,22 +2146,17 @@ function hastClassName(node: HastElement): string | undefined {
   return Array.isArray(className) ? className.join(" ") : (className as string | undefined);
 }
 
-// Paragraphs and list items turn skill, model, and group mentions into chips, except in code
-// and links, as SkillInlineText does.
-function hastTextHasChip(
-  node: HastElement,
-  skills: ReadonlyArray<ServerProviderSkill>,
-  group: ThreadGroup | null,
-): boolean {
+// Paragraphs and list items turn skill and model mentions in their text into chips, except in
+// code and links, as SkillInlineText does.
+function hastTextHasChip(node: HastElement, skills: ReadonlyArray<ServerProviderSkill>): boolean {
   return node.children.some((child) =>
     child.type === "text"
       ? (skills.length > 0 && !matchInlineSkills(child.value, skills).next().done) ||
-        collectComposerModelMentions(child.value).length > 0 ||
-        groupMentionOccurrences(child.value, group).length > 0
+        collectComposerModelMentions(child.value).length > 0
       : child.type === "element" &&
         child.tagName !== "code" &&
         child.tagName !== "a" &&
-        hastTextHasChip(child, skills, group),
+        hastTextHasChip(child, skills),
   );
 }
 
@@ -2151,7 +2178,6 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
     inlineCodeFileLinkMetaByText,
     onTaskListChange,
     skills,
-    group,
   } = state;
   const options: MarkdownIslandOptions = {
     components: CHAT_MARKDOWN_COMPONENTS,
@@ -2180,7 +2206,7 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
         }
         case "p":
         case "li":
-          return hastTextHasChip(node, skills, group);
+          return hastTextHasChip(node, skills);
         default:
           return false;
       }

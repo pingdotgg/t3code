@@ -25,6 +25,7 @@ import {
 } from "@t3tools/shared/model";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
+import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 
 /** The contracts `disallowedProviderMessage` English, as translatable sentences. */
 function disallowedProviderText(organization: string | undefined, label: string): string {
@@ -34,6 +35,8 @@ function disallowedProviderText(organization: string | undefined, label: string)
 }
 export type ModelOption = {
   readonly key: string;
+  /** The catalog slug. `selection.model` can be a saved alias of it; hide and favorite by slug. */
+  readonly slug: string;
   readonly label: string;
   readonly shortName?: string;
   readonly subtitle: string;
@@ -198,6 +201,17 @@ export function serverConfigForCwd<C extends T3ServerConfig | null | undefined>(
   return resolved as C;
 }
 
+/** A saved selection can name a model by an alias, such as Antigravity's default. */
+function findSelectedModel(
+  provider: T3ServerConfig["providers"][number] | undefined,
+  model: string,
+) {
+  return (
+    provider?.models.find((candidate) => candidate.slug === model) ??
+    provider?.models.find((candidate) => candidate.aliases?.includes(model))
+  );
+}
+
 /** Require explicit projectId or null so omissions cannot bypass project provider disablement. */
 export function isModelSelectionUnavailable(
   config: T3ServerConfig | null | undefined,
@@ -224,7 +238,7 @@ export function isModelSelectionUnavailable(
       !provider.installed ||
       provider.auth.status === "unauthenticated" ||
       provider.availability === "unavailable" ||
-      !provider.models.some((model) => model.slug === selection.model))
+      !findSelectedModel(provider, selection.model))
   );
 }
 
@@ -316,6 +330,23 @@ export function resolveNewTaskModelSelection(input: {
     input.modelOptions.find((option) => option.isDefault && !option.isUnavailable)?.selection ??
     input.modelOptions.find((option) => !option.isUnavailable)?.selection ??
     null
+  );
+}
+
+/** The thread's model, or the first usable one when its unstarted seed's agent is missing. */
+export function resolveThreadModelSelection(
+  config: T3ServerConfig | null | undefined,
+  thread: Parameters<typeof resolveUnstartedThreadModelSelection>[0] & {
+    readonly projectId: ProjectId;
+  },
+): ModelSelection {
+  return resolveUnstartedThreadModelSelection(thread, config?.providers ?? [], () =>
+    resolveNewTaskModelSelection({
+      draftSelection: null,
+      projectDefaultSelection: null,
+      stickySelection: null,
+      modelOptions: buildModelOptions(config, null, undefined, thread.projectId),
+    }),
   );
 }
 
@@ -474,6 +505,7 @@ function computeModelOptions(
       const shortName = resolveModelShortName(model, provider.driver);
       options.set(key, {
         key,
+        slug: model.slug,
         label: model.name,
         ...(shortName ? { shortName } : {}),
         subtitle: model.subProvider ?? "",
@@ -505,16 +537,14 @@ function computeModelOptions(
 
   if (
     fallbackModelSelection &&
-    (providerInstanceId === undefined ||
-      fallbackModelSelection.instanceId === providerInstanceId) &&
-    (!config?.settings?.providerModelPreferences?.[
-      fallbackModelSelection.instanceId
-    ]?.hiddenModels?.includes(fallbackModelSelection.model) ||
-      config?.providers
-        .find((provider) => provider.instanceId === fallbackModelSelection.instanceId)
-        ?.models.find((model) => model.slug === fallbackModelSelection.model)?.isCustom)
+    (providerInstanceId === undefined || fallbackModelSelection.instanceId === providerInstanceId)
   ) {
-    const key = `${fallbackModelSelection.instanceId}:${fallbackModelSelection.model}`;
+    const provider = config?.providers.find(
+      (candidate) => candidate.instanceId === fallbackModelSelection.instanceId,
+    );
+    const model = findSelectedModel(provider, fallbackModelSelection.model);
+    const slug = model?.slug ?? fallbackModelSelection.model;
+    const key = `${fallbackModelSelection.instanceId}:${slug}`;
     const existing = options.get(key);
     if (existing) {
       options.set(key, {
@@ -524,14 +554,14 @@ function computeModelOptions(
             ? fallbackModelSelection
             : normalizeSelectionOptions(fallbackModelSelection, existing.capabilities),
       });
-    } else {
-      const provider = config?.providers.find(
-        (candidate) => candidate.instanceId === fallbackModelSelection.instanceId,
-      );
+    } else if (
+      // A hidden model adds no row. Hidden models are saved by slug, also for a saved alias.
+      model?.isCustom ||
+      !config?.settings?.providerModelPreferences?.[
+        fallbackModelSelection.instanceId
+      ]?.hiddenModels?.includes(slug)
+    ) {
       const instanceConfig = config?.settings?.providerInstances[fallbackModelSelection.instanceId];
-      const model = provider?.models.find(
-        (candidate) => candidate.slug === fallbackModelSelection.model,
-      );
       const providerDriver =
         provider?.driver ?? instanceConfig?.driver ?? fallbackModelSelection.instanceId;
       const providerLabel = providerDisplayLabel({
@@ -544,6 +574,7 @@ function computeModelOptions(
         : undefined;
       options.set(key, {
         key,
+        slug,
         label: model?.name ?? fallbackModelSelection.model,
         ...(shortName ? { shortName } : {}),
         subtitle: model?.subProvider ?? "",
@@ -555,7 +586,7 @@ function computeModelOptions(
         isLegacy: model?.isLegacy === true,
         ...(isModelSelectionUnavailable(config, fallbackModelSelection, projectId) ||
         (provider !== undefined && !isProviderEnabledForProject(config, provider, projectId)) ||
-        provider?.updateRequiredModels?.some((gated) => gated.slug === fallbackModelSelection.model)
+        provider?.updateRequiredModels?.some((gated) => gated.slug === slug)
           ? { isUnavailable: true }
           : {}),
         capabilities: model?.capabilities ?? null,

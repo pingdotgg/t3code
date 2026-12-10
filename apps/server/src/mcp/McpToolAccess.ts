@@ -58,6 +58,7 @@ let declare: <P, A, E, R>(
   handle: (params: P) => Effect.Effect<A, E, R>,
   remote: RemoteCheck<P> | undefined,
   remoteHandle?: (params: P) => Effect.Effect<A, E, R>,
+  forwarded?: Forwarded<P, A, E, R>,
 ) => Declaration<(params: P) => Effect.Effect<A, E, R>>;
 
 /**
@@ -70,6 +71,15 @@ type RemoteCheck<P> = (
 ) => Effect.Effect<unknown, OrchestratorMcpFailure, Effect.Services<typeof writingCaller>>;
 let remoteCheckOf: <Handler>(declaration: Declaration<Handler>) => RemoteCheck<never> | undefined;
 let remoteHandlerOf: <Handler>(declaration: Declaration<Handler>) => Handler | undefined;
+
+type Forwarded<P, A, E, R> = (
+  params: P,
+  environmentId: EnvironmentId,
+  result: A,
+) => Effect.Effect<A, E, R>;
+let forwardedOf: <Handler>(
+  declaration: Declaration<Handler>,
+) => Forwarded<never, unknown, unknown, unknown> | undefined;
 
 type CheckedHandlerOf<D> = D extends Declaration<infer Handler> ? Handler : never;
 
@@ -88,23 +98,33 @@ export class Declaration<out Handler> {
   readonly #handle: Handler;
   readonly #remote: RemoteCheck<never> | undefined;
   readonly #remoteHandle: Handler | undefined;
+  readonly #forwarded: Forwarded<never, unknown, unknown, unknown> | undefined;
   private constructor(
     token: typeof builtHere,
     handle: Handler,
     remote: RemoteCheck<never> | undefined,
     remoteHandle?: Handler,
+    forwarded?: Forwarded<never, unknown, unknown, unknown>,
   ) {
     refuseOutsideConstruction(token);
     this.#handle = handle;
     this.#remote = remote;
     this.#remoteHandle = remoteHandle;
+    this.#forwarded = forwarded;
   }
   static {
-    declare = (handle, remote, remoteHandle) =>
-      new Declaration(builtHere, handle, remote, remoteHandle);
+    declare = (handle, remote, remoteHandle, forwarded) =>
+      new Declaration(
+        builtHere,
+        handle,
+        remote,
+        remoteHandle,
+        forwarded as Forwarded<never, unknown, unknown, unknown> | undefined,
+      );
     checkedHandler = Struct.lambda<CheckedHandler>((declaration) => declaration.#handle);
     remoteCheckOf = (declaration) => declaration.#remote;
     remoteHandlerOf = (declaration) => declaration.#remoteHandle;
+    forwardedOf = (declaration) => declaration.#forwarded;
   }
 }
 
@@ -248,7 +268,7 @@ export const writesThreads = <P, A, E, R>(
             .getThreadShell(threadId)
             .pipe(Effect.mapError(unavailable));
           if (target !== null && target.deletedAt === null) {
-            yield* assertTargetWithinLimits(caller.limits, target);
+            yield* assertTargetWithinLimits(caller.limits, target, caller.scope.client);
             yield* assertSameLink(caller, target);
           }
         }
@@ -342,6 +362,17 @@ export const either = <P, A, E, R, A2, E2, R2>(
       ),
   );
 };
+
+export const afterForwarding = <P, A, E, R, E2, R2>(
+  declaration: Declaration<(params: P) => Effect.Effect<A, E, R>>,
+  forwarded: Forwarded<P, A, E2, R2>,
+) =>
+  declare(
+    checkedHandler(declaration) as (params: P) => Effect.Effect<A, E | E2, R | R2>,
+    remoteCheckOf(declaration) as RemoteCheck<P> | undefined,
+    remoteHandlerOf(declaration),
+    forwarded,
+  );
 
 export const withinProject = <P, A, E, R>(
   projectId: (params: P) => ProjectId,
@@ -493,6 +524,9 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         `${name} acts as its calling thread, so outside clients must not be offered it.`,
       );
     if (!takesLinkedEnvironment(tool)) continue;
+    const forwarded = forwardedOf(declaration) as
+      | Forwarded<object, unknown, Tool.Failure<Tools[keyof Tools]>, never>
+      | undefined;
     if (remote === undefined)
       return yield* Effect.die(
         `${name} takes a linked environment, but it acts as its calling thread, which is here.`,
@@ -508,10 +542,16 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         if (scope.linkedEnvironments === false) return yield* PeerForwarding.linkedEnvironmentsOff;
         yield* (remote as RemoteCheck<typeof params>)(params);
         const remoteHandle = remoteHandlerOf(declaration) as typeof here | undefined;
-        if (remoteHandle !== undefined)
-          return yield* remoteHandle({ ...params, environmentId: target });
+        if (remoteHandle !== undefined) {
+          const result = yield* remoteHandle({ ...params, environmentId: target });
+          return forwarded === undefined ? result : yield* forwarded(params, target, result);
+        }
         if (Option.isNone(forwarding)) return yield* linksUnavailable;
-        return yield* forwarding.value.call(scope, tool, target, { ...params, environmentId });
+        const result = yield* forwarding.value.call(scope, tool, target, {
+          ...params,
+          environmentId,
+        });
+        return forwarded === undefined ? result : yield* forwarded(params, target, result);
       });
   }
   // The MCP result of a declared failure is its message, so its code is noted here for analytics.

@@ -33,7 +33,7 @@ import {
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
 import { freshTailMessages } from "./ContextHandoffDelivery.ts";
 import { turnItemsSinceContextBoundary } from "./contextBoundary.ts";
-import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
+import type { ProjectionStoreV2Shape, ProviderSwitchHistoryItem } from "./ProjectionStore.ts";
 
 export class ContextHandoffPrepareError extends Schema.TaggedError<ContextHandoffPrepareError>()(
   "ContextHandoffPrepareError",
@@ -91,7 +91,7 @@ export interface ContextHandoffServiceV2Shape {
       OrchestrationV2ContextHandoff["strategy"],
       "delta_since_target_last_seen" | "full_thread_summary"
     >;
-    readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
+    readonly items: ReadonlyArray<ProviderSwitchHistoryItem>;
     readonly createdAt: DateTime.Utc;
     /** Bytes of intact history to keep. Defaults to the configured handoff cap. */
     readonly tokenCap?: number;
@@ -107,7 +107,6 @@ export interface ContextHandoffServiceV2Shape {
     readonly toProviderInstanceId: ProviderInstanceId;
     readonly coveredRunOrdinals: OrchestrationV2ContextHandoff["coveredRunOrdinals"];
     readonly parentItems: ReadonlyArray<OrchestrationV2TurnItem>;
-    readonly seat?: boolean;
     readonly createdAt: DateTime.Utc;
   }) => Effect.Effect<OrchestrationV2ContextHandoff, ContextHandoffServiceV2Error>;
 }
@@ -250,7 +249,7 @@ function summarizeDeltaItem(item: OrchestrationV2TurnItem): string | null {
     case "user_message":
       return `- ${userMessageLabel(item)}: ${compactText(item.text)}`;
     case "assistant_message":
-      return `- ${item.speaker?.label ?? "Assistant"}: ${compactText(item.text)}`;
+      return `- Assistant: ${compactText(item.text)}`;
     case "command_execution":
       return `- Command: ${compactText(item.input)}`;
     case "file_change":
@@ -291,31 +290,17 @@ const SIDE_CHAT_CONTEXT_MAX_CHARS = 8_000;
 export function makeSideChatContext(input: {
   readonly parentThreadId: ThreadId;
   readonly digest: ReadonlyArray<string | OrchestrationV2TurnItem>;
-  /** A group seat takes part in the conversation, and others' words reach it directly. */
-  readonly seat?: boolean;
 }): string {
-  const framing = input.seat
-    ? []
-    : [
-        "You are in a side chat beside the main thread. The main thread may still be running in the same worktree. Answer the user's questions; do not continue or redo the main thread's task.",
-      ];
-  const header = input.seat
-    ? "Said in this conversation since you joined:"
-    : "Main thread activity since this side chat's starting point:";
+  const framing =
+    "You are in a side chat beside the main thread. The main thread may still be running in the same worktree. Answer the user's questions; do not continue or redo the main thread's task.";
+  const header = "Main thread activity since this side chat's starting point:";
   const truncated = "- Earlier items truncated.";
-  const footer = input.seat
-    ? []
-    : [`Use t3_thread_read on thread ${input.parentThreadId} to see the main thread's live state.`];
-  const joinBlocks = (blocks: ReadonlyArray<ReadonlyArray<string>>) =>
-    blocks
-      .filter((block) => block.length > 0)
-      .map((block) => block.join("\n"))
-      .join("\n\n");
+  const footer = `Use t3_thread_read on thread ${input.parentThreadId} to see the main thread's live state.`;
   const kept: Array<string> = [];
   let omitted = false;
   // The cap covers the whole block, so the fixed lines are reserved before any digest line.
   let remaining =
-    SIDE_CHAT_CONTEXT_MAX_CHARS - joinBlocks([framing, [header, truncated], footer]).length;
+    SIDE_CHAT_CONTEXT_MAX_CHARS - [framing, "", header, truncated, "", footer].join("\n").length;
   for (let index = input.digest.length - 1; index >= 0; index--) {
     const item = input.digest[index]!;
     const line =
@@ -328,8 +313,12 @@ export function makeSideChatContext(input: {
     kept.unshift(line);
     remaining -= line.length + 1;
   }
-  const activity = kept.length === 0 ? [] : [header, ...(omitted ? [truncated] : []), ...kept];
-  return joinBlocks([framing, activity, footer]);
+  return [
+    framing,
+    ...(kept.length === 0 ? [] : ["", header, ...(omitted ? [truncated] : []), ...kept]),
+    "",
+    footer,
+  ].join("\n");
 }
 
 /** Side chat context is prepended to the provider prompt, never replayed as budgeted history. */
@@ -549,7 +538,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         OrchestrationV2ContextHandoff["strategy"],
         "delta_since_target_last_seen" | "full_thread_summary"
       >;
-      readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
+      readonly items: ReadonlyArray<ProviderSwitchHistoryItem>;
       readonly createdAt: DateTime.Utc;
       readonly tokenCap?: number;
     }) {
@@ -577,6 +566,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         threadId: input.sourceThreadId ?? input.threadId,
       });
       const messages = input.items.flatMap((item) => {
+        if ("skipped" in item) return [];
         const message = historicalMessage(limitCommandOutput(item));
         return message === null
           ? []
@@ -655,7 +645,6 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         summaryText: makeSideChatContext({
           parentThreadId: input.parentThreadId,
           digest: input.parentItems,
-          ...(input.seat ? { seat: true } : {}),
         }),
         createdByProviderInstanceId: null,
         createdAt: input.createdAt,

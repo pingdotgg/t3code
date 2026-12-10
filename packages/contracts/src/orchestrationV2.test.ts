@@ -4,28 +4,26 @@ import * as Schema from "effect/Schema";
 
 import {
   EnvironmentId,
+  MessageId,
   NodeId,
+  PlanId,
   RunAttemptId,
   RunId,
   ScheduledTaskId,
   ThreadId,
   TrimmedNonEmptyString,
+  TurnItemId,
 } from "./index.ts";
 import {
   latestProviderTurnForAttempt,
-  isOrchestrationV2PublicationRun,
-  OrchestrationV2AppThread,
-  OrchestrationV2AppThreadJson,
   repositoryRewindCheckpoint,
   OrchestrationV2ProviderCapabilities,
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderThreadJson,
   OrchestrationV2RpcSchemas,
-  OrchestrationV2Run,
-  OrchestrationV2RunJson,
-  OrchestrationV2ThreadGroup,
+  OrchestrationV2ShellStreamItem,
+  OrchestrationV2SubscribeThreadInput,
   OrchestrationV2ThreadHistoryPage,
-  OrchestrationV2ThreadShellJson,
   OrchestrationV2TurnItem,
   OrchestrationV2TurnItemJson,
   withMessageSenderNote,
@@ -33,14 +31,6 @@ import {
 
 const now = DateTime.makeUnsafe("2026-04-20T00:00:00.000Z");
 
-const decodeOrchestrationV2RunJson = Schema.decodeUnknownSync(OrchestrationV2RunJson);
-const encodeOrchestrationV2RunJson = Schema.encodeSync(OrchestrationV2RunJson);
-const encodeOrchestrationV2RunWire = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2Run));
-const encodeOrchestrationV2TurnItemWire = Schema.encodeSync(
-  Schema.toCodecJson(OrchestrationV2TurnItem),
-);
-const decodeOrchestrationV2ThreadGroup = Schema.decodeSync(OrchestrationV2ThreadGroup);
-const encodeOrchestrationV2ThreadGroup = Schema.encodeSync(OrchestrationV2ThreadGroup);
 const decodeOrchestrationV2TurnItemJson = Schema.decodeUnknownSync(OrchestrationV2TurnItemJson);
 const encodeOrchestrationV2TurnItemJson = Schema.encodeSync(OrchestrationV2TurnItemJson);
 const decodeOrchestrationV2ProviderThreadJson = Schema.decodeUnknownSync(
@@ -55,94 +45,6 @@ const decodeOrchestrationV2ProviderCapabilities = Schema.decodeUnknownSync(
 );
 
 describe("orchestration V2 contracts", () => {
-  it("carries publication, speaker and group fields through every stored and wire shape", () => {
-    const publication = {
-      type: "peer_reply" as const,
-      seatThreadId: "thread:seat",
-      seatRunId: "run:seat",
-    };
-    const nowIso = DateTime.formatIso(now);
-    const runJson = {
-      id: "run:peer",
-      threadId: "thread:parent",
-      ordinal: 2,
-      providerInstanceId: "codex",
-      modelSelection: { instanceId: "codex", model: "gpt" },
-      providerThreadId: null,
-      userMessageId: "message:peer",
-      rootNodeId: null,
-      activeAttemptId: null,
-      status: "completed",
-      requestedAt: nowIso,
-      startedAt: nowIso,
-      completedAt: nowIso,
-      checkpointId: null,
-      contextHandoffId: null,
-      publication,
-      groupThrough: 7,
-    };
-    const run = decodeOrchestrationV2RunJson(runJson);
-    expect(isOrchestrationV2PublicationRun(run)).toBe(true);
-    expect(isOrchestrationV2PublicationRun({})).toBe(false);
-    expect(encodeOrchestrationV2RunJson(run)).toMatchObject({
-      publication,
-      groupThrough: 7,
-    });
-    expect(encodeOrchestrationV2RunWire(run)).toMatchObject({
-      publication,
-      groupThrough: 7,
-    });
-
-    const speaker = { label: "Astra", model: "gpt" };
-    const item = decodeOrchestrationV2TurnItemJson({
-      id: "item:peer",
-      threadId: "thread:parent",
-      runId: "run:peer",
-      nodeId: null,
-      providerThreadId: null,
-      providerTurnId: null,
-      nativeItemRef: null,
-      parentItemId: null,
-      ordinal: 1,
-      status: "completed",
-      title: null,
-      startedAt: nowIso,
-      completedAt: nowIso,
-      updatedAt: nowIso,
-      type: "assistant_message",
-      messageId: "message:peer",
-      text: "Use an event log",
-      streaming: false,
-      speaker,
-    });
-    expect(encodeOrchestrationV2TurnItemJson(item)).toMatchObject({ speaker });
-    expect(encodeOrchestrationV2TurnItemWire(item)).toMatchObject({
-      speaker,
-    });
-
-    const group = {
-      status: "active" as const,
-      primary: { model: "fable", label: "Fable", handle: "fable" },
-      seats: [
-        {
-          threadId: "thread:seat",
-          handle: "astra",
-          label: "Astra",
-          status: "seated" as const,
-          joinedAfterRun: 3,
-        },
-      ],
-      discussion: { mode: "everyone" as const, turnsLeft: 4, delivering: ["primary"] },
-      closedBecause: null,
-      closedAt: null,
-    };
-    expect(encodeOrchestrationV2ThreadGroup(decodeOrchestrationV2ThreadGroup(group))).toEqual(
-      group,
-    );
-    expect(OrchestrationV2AppThreadJson.fields.group).toBe(OrchestrationV2AppThread.fields.group);
-    expect(OrchestrationV2ThreadShellJson.fields.group).toBe(OrchestrationV2AppThread.fields.group);
-  });
-
   it("decodes thread event types from a newer server as skippable items", () => {
     const decodeWireItems = Schema.decodeUnknownSync(
       Schema.toCodecJson(Schema.Array(OrchestrationV2RpcSchemas.subscribeThread.output)),
@@ -330,6 +232,34 @@ describe("orchestration V2 contracts", () => {
         },
       ]),
     ).toThrow();
+  });
+
+  it("keeps shell synchronized completion markers wire-compatible across old and new peers", () => {
+    const codec = Schema.toCodecJson(OrchestrationV2ShellStreamItem);
+    const encode = Schema.encodeSync(codec);
+    const decode = Schema.decodeUnknownSync(codec);
+    const decodeLegacy = Schema.decodeUnknownSync(
+      Schema.toCodecJson(
+        Schema.Union([
+          Schema.Struct({ kind: Schema.Literal("synchronized") }),
+          Schema.Struct({ kind: Schema.Literal("snapshot-required") }),
+        ]),
+      ),
+    );
+
+    // New server -> new client & old client.
+    const withSequence = encode({ kind: "synchronized", throughSequence: 10_900 });
+    expect(withSequence).toEqual({ kind: "synchronized", throughSequence: 10_900 });
+    expect(decode(withSequence)).toEqual({ kind: "synchronized", throughSequence: 10_900 });
+    expect(decodeLegacy(withSequence)).toEqual({ kind: "synchronized" });
+
+    // Old server -> new client & old client.
+    const bare = encode({ kind: "synchronized" });
+    expect(bare).toEqual({ kind: "synchronized" });
+    expect(decode(bare)).toEqual({ kind: "synchronized" });
+    expect(decodeLegacy(bare)).toEqual({ kind: "synchronized" });
+
+    expect(() => decode({ kind: "synchronized", throughSequence: -1 })).toThrow();
   });
 
   it("decodes persisted capability snapshots that predate runtimePolicy", () => {
@@ -711,5 +641,64 @@ describe("withMessageSenderNote", () => {
     [{ createdBy: "user", creationSource: "web" }, "Hi", "Hi"],
   ] as const)("labels %j's message %j for the provider", (message, text, expected) => {
     expect(withMessageSenderNote(message, text)).toBe(expected);
+  });
+});
+
+describe("thread stream text-delta contract", () => {
+  const codec = Schema.toCodecJson(OrchestrationV2RpcSchemas.subscribeThread.output);
+  const encodeItem = Schema.encodeSync(codec);
+  const decodeItem = Schema.decodeUnknownSync(codec);
+  const decodeSubscribeInput = Schema.decodeUnknownSync(OrchestrationV2SubscribeThreadInput);
+
+  it("round-trips message, turn-item, and plan text-delta frames", () => {
+    const later = DateTime.makeUnsafe("2026-04-20T00:00:01.000Z");
+    const items = [
+      {
+        kind: "text-delta" as const,
+        sequence: 10,
+        target: "message" as const,
+        id: MessageId.make("msg-1"),
+        mirrorItemId: TurnItemId.make("item-1"),
+        offset: 5,
+        chunk: " world",
+        occurredAt: later,
+        updatedAt: now,
+        mirrorUpdatedAt: later,
+        done: true as const,
+      },
+      {
+        kind: "text-delta" as const,
+        sequence: 11,
+        target: "turn-item" as const,
+        id: TurnItemId.make("reasoning-1"),
+        offset: 12,
+        chunk: " next step",
+        occurredAt: later,
+      },
+      {
+        kind: "text-delta" as const,
+        sequence: 12,
+        target: "plan" as const,
+        id: PlanId.make("plan-1"),
+        mirrorItemId: TurnItemId.make("plan-item-1"),
+        offset: 8,
+        chunk: "\n- step 2",
+        occurredAt: later,
+      },
+    ];
+    for (const item of items) {
+      const wire = JSON.parse(JSON.stringify(encodeItem(item)));
+      expect(decodeItem(wire)).toEqual(item);
+    }
+  });
+
+  it("accepts acceptTextDeltas as an additive opt-in on subscribeThread", () => {
+    expect(decodeSubscribeInput({ threadId: "thread-1" })).toEqual({
+      threadId: ThreadId.make("thread-1"),
+    });
+    expect(decodeSubscribeInput({ threadId: "thread-1", acceptTextDeltas: true })).toEqual({
+      threadId: ThreadId.make("thread-1"),
+      acceptTextDeltas: true,
+    });
   });
 });

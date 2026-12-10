@@ -194,7 +194,7 @@ export class ThreadActiveReorderUnsupportedError extends Schema.TaggedError<Thre
 
 async function requestThreadUnpinConfirmation(input: {
   enabled: boolean;
-  title: string | null;
+  message: string;
   confirm: ((message: string) => Promise<boolean>) | null;
 }) {
   const { confirm } = input;
@@ -202,16 +202,7 @@ async function requestThreadUnpinConfirmation(input: {
     return AsyncResult.success(true);
   }
 
-  return settlePromise(() =>
-    confirm(
-      [
-        input.title === null
-          ? m(msg('Unpin thread "this thread"?'))
-          : m(msg`Unpin thread "${{ title: input.title }}"?`),
-        m(msg("This will move the thread out of your pinned section.")),
-      ].join("\n"),
-    ),
-  );
+  return settlePromise(() => confirm(input.message));
 }
 
 export async function navigateAfterThreadDeletion(navigate: () => Promise<void>) {
@@ -548,19 +539,32 @@ export function useThreadActions() {
             }),
           )
         : undefined;
-    // Deleting a thread also deletes its side chats, which share its worktree.
+    const environmentConfig = appAtomRegistry
+      .get(environmentServerConfigsAtom)
+      .get(threadRef.environmentId);
+    const family =
+      environmentConfig?.shellThreadFamilies === true && thread.worktreePath !== null
+        ? await loadThreadFamily({
+            environmentId: threadRef.environmentId,
+            input: { threadId: threadRef.threadId },
+          })
+        : null;
+    const entries = family?._tag === "Success" ? [...threads, ...family.value.threads] : threads;
     const removedIds = new Set<ThreadId>(deletedIds);
-    for (const entry of threads) {
-      if (entry.lineage.sideChat === true && entry.lineage.parentThreadId === threadRef.threadId) {
-        removedIds.add(entry.id);
+    const visited = new Set<ThreadId>([threadRef.threadId, ...removedIds]);
+    // Mirror Orchestrator.liveDeletionCascadeIds: side chats and subagents cascade.
+    for (const parentId of visited) {
+      for (const { id, lineage } of entries) {
+        if (lineage.parentThreadId !== parentId) continue;
+        if (lineage.sideChat === true || lineage.relationshipToParent === "subagent") {
+          visited.add(id);
+          removedIds.add(id);
+        }
       }
     }
     const survivingThreads = threads.filter(
       (entry) => entry.id === threadRef.threadId || !removedIds.has(entry.id),
     );
-    const environmentConfig = appAtomRegistry
-      .get(environmentServerConfigsAtom)
-      .get(threadRef.environmentId);
     const findOrphanedWorktreePath = async (
       candidates: ReadonlyArray<Pick<typeof thread, "id" | "worktreePath">>,
     ) => {
@@ -912,16 +916,40 @@ export function useThreadActions() {
     return result;
   };
 
-  const confirmAndUnpinThread = async (target: ScopedThreadRef) => {
+  const requestUnpinConfirmation = (message: string) => {
+    const localApi = readLocalApi();
+    return requestThreadUnpinConfirmation({
+      enabled: confirmThreadUnpin,
+      message,
+      confirm: localApi ? (text) => localApi.dialogs.confirm(text) : null,
+    });
+  };
+
+  /** Asks once for a whole group; pass the result to confirmAndUnpinThread for each member. */
+  const requestThreadGroupUnpinConfirmation = (groupName: string) =>
+    requestUnpinConfirmation(
+      [
+        m(msg`Unpin group "${{ name: groupName }}"?`),
+        m(msg("This will move the group's threads out of your pinned section.")),
+      ].join("\n"),
+    );
+
+  const confirmAndUnpinThread = async (
+    target: ScopedThreadRef,
+    confirmation?: ReturnType<typeof requestUnpinConfirmation>,
+  ) => {
     const permissionFailure = threadOperationFailure(target);
     if (permissionFailure) return permissionFailure;
-    const localApi = readLocalApi();
-    const resolved = resolveThreadTarget(target);
-    const confirmationResult = await requestThreadUnpinConfirmation({
-      enabled: confirmThreadUnpin,
-      title: resolved?.thread.title ?? null,
-      confirm: localApi ? (message) => localApi.dialogs.confirm(message) : null,
-    });
+    const title = resolveThreadTarget(target)?.thread.title;
+    const confirmationResult = await (confirmation ??
+      requestUnpinConfirmation(
+        [
+          title === undefined
+            ? m(msg('Unpin thread "this thread"?'))
+            : m(msg`Unpin thread "${{ title }}"?`),
+          m(msg("This will move the thread out of your pinned section.")),
+        ].join("\n"),
+      ));
     if (confirmationResult._tag === "Failure") {
       return confirmationResult;
     }
@@ -1101,6 +1129,7 @@ export function useThreadActions() {
     pinThread,
     unpinThread,
     confirmAndUnpinThread,
+    requestThreadGroupUnpinConfirmation,
     reorderPinnedThread,
     reorderActiveThread,
     markThreadUnread,

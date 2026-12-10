@@ -475,6 +475,27 @@ describe("OpenCodeAdapterV2", () => {
     }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
   );
 
+  it.effect("keeps the first line's indentation of a multi-line prompt", () =>
+    Effect.gen(function* () {
+      const fragment = '    if ready:\n        print("go")';
+      const sent: unknown[] = [];
+      const harness = yield* makeOpenCodeRuntimeHarness("prompt-indentation", "root", {
+        event: { subscribe: async () => ({ stream: asyncEventStream().stream }) },
+        session: {
+          create: async () => ({ data: { id: "root", time: { created: 1, updated: 1 } } }),
+          promptAsync: async (input: { parts: unknown }) => {
+            sent.push(input.parts);
+            return { data: true };
+          },
+          abort: async () => ({ data: true }),
+          children: async () => ({ data: [] }),
+        },
+      });
+      yield* harness.startTurn(`\n${fragment}\n`);
+      assert.deepEqual(sent, [[{ type: "text", text: fragment }]]);
+    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
+  );
+
   it.effect.each([
     {
       name: "a token rate limit",
@@ -3078,6 +3099,7 @@ describe("OpenCodeAdapterV2", () => {
           endpoint: "http://127.0.0.1:3773/mcp",
           authorizationHeader: "Bearer thread-credential",
           browserToolsAvailable,
+          capabilities: new Set(browserToolsAvailable ? ["preview"] : []),
         });
         const nativeEvents = asyncEventStream();
         const nativeSessionId = "native-opencode-mcp-availability";

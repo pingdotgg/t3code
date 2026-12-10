@@ -1,9 +1,10 @@
+import { ReadAloudButton, toastReadAloudError } from "./ReadAloudButton";
 import {
-  groupRowSpeaker,
-  isQuietPass,
-  quietPassLine,
-  withoutCloseLine,
-} from "@t3tools/client-runtime/state/thread-group";
+  clearReadAloudHover,
+  hoverReadAloudWord,
+  jumpReadAloudOnClick,
+  readAloudHighlightRoot,
+} from "../../speech/readAloudHighlight";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
 import { trimThreadAutolinkPadding } from "@t3tools/shared/threadLinks";
 import { MessageId, type TurnItemId } from "@t3tools/contracts";
@@ -41,36 +42,27 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
     row.message.streaming ? ctx.threadRef : null,
     row.projectedItem?.item.id,
   );
-  const rawText = liveText ?? row.message.text;
-  const item = row.projectedItem?.item;
-  const speaker = groupRowSpeaker(ctx.group, {
-    speaker: item?.type === "assistant_message" ? item.speaker : undefined,
-    run: ctx.group == null ? undefined : ctx.runs.find((run) => run.id === item?.runId),
-  });
-  const text = speaker === null ? rawText : withoutCloseLine(rawText);
+  const text = liveText ?? row.message.text;
+  const readAloudId = `${ctx.routeThreadKey}:${row.message.id}`;
   const messageText =
     trimThreadAutolinkPadding(text) ||
     (row.message.streaming || row.suppressEmptyResponse ? "" : gt`(empty response)`);
-  if (speaker !== null && !row.message.streaming && isQuietPass(rawText)) {
-    return (
-      <div className="min-w-0 px-1 py-0.5 text-xs text-muted-foreground">
-        <MessageAuthorHeading>{speaker.label}</MessageAuthorHeading>
-        {quietPassLine(speaker.label)}
-      </div>
-    );
-  }
 
   return (
     <>
       <div className="relative min-w-0 px-1 py-0.5">
-        <MessageAuthorHeading>{speaker?.label ?? "T3 Code"}</MessageAuthorHeading>
-        {speaker === null ? null : (
-          <p className="mb-0.5 flex items-baseline gap-1.5 text-xs" data-group-speaker="true">
-            <span className="font-medium">{speaker.label}</span>
-            <span className="text-muted-foreground">{speaker.model}</span>
-          </p>
-        )}
-        <div data-thread-find-text="true">
+        <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
+        <div
+          data-thread-find-text="true"
+          ref={readAloudHighlightRoot(readAloudId)}
+          onMouseMove={(event) => hoverReadAloudWord(readAloudId, event.nativeEvent)}
+          onMouseLeave={() => clearReadAloudHover(readAloudId)}
+          onClick={(event) => {
+            const reading = jumpReadAloudOnClick(readAloudId, text, event.nativeEvent);
+            if (reading)
+              void reading.then(() => toastReadAloudError(readAloudId, gt`Could not read aloud`));
+          }}
+        >
           <AssistantCitationSource
             messageId={row.message.id}
             {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
@@ -93,7 +85,6 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
               streamingId={row.message.id}
               lineBreaks={shouldPreserveAssistantLineBreaks(messageText)}
               skills={ctx.skills}
-              group={ctx.group}
               headingLevelOffset={MESSAGE_HEADING_LEVEL}
               onUseArtifactTemplate={ctx.onUseArtifactTemplate}
               onRunShellCommand={ctx.onRunShellCommand}
@@ -146,7 +137,6 @@ export function SentMessageTimelineRow({
           threadRef={ctx.threadRef ?? undefined}
           lineBreaks={shouldPreserveAssistantLineBreaks(row.text)}
           skills={ctx.skills}
-          group={ctx.group}
           headingLevelOffset={MESSAGE_HEADING_LEVEL}
           onUseArtifactTemplate={ctx.onUseArtifactTemplate}
           onRunShellCommand={ctx.onRunShellCommand}
@@ -258,7 +248,7 @@ function AssistantMessageMeta({
         <AssistantStatusBadge status={projectedItem.item.status} />
       ) : null}
       <AssistantCopyButton
-        message={ctx.group == null ? message : { ...message, text: withoutCloseLine(message.text) }}
+        message={message}
         showCopyButton={showCopyButton}
         streaming={copyStreaming}
       />
@@ -275,6 +265,9 @@ function AssistantMessageMeta({
       {!message.streaming && projectedItem ? (
         <AssistantReplyButton message={message} itemId={projectedItem.sourceItemId} />
       ) : null}
+      {!copyStreaming && message.text?.trim() && (
+        <ReadAloudButton id={`${ctx.routeThreadKey}:${message.id}`} text={message.text} />
+      )}
       {!message.streaming && (
         <SharedTooltipTrigger
           render={<p className="text-muted-foreground text-xs tabular-nums" />}

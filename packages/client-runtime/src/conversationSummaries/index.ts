@@ -85,10 +85,9 @@ export interface ConversationSummarySourceCursor {
   readonly textOffset: number;
 }
 
-/** Who wrote a message: the user, the thread's agent, or the peer seat that spoke it. */
+/** Who wrote a message: the user or the thread's agent. */
 export function messageAuthorLabel(
   role: "user" | "assistant",
-  speaker?: { readonly label: string; readonly model: string },
   provenance?: OrchestrationV2MessageProvenance,
   resolve: M = mFallback,
 ): string {
@@ -110,10 +109,7 @@ export function messageAuthorLabel(
     );
   if (provenance !== undefined)
     return resolve(provenance.createdBy === "system" ? msg("System") : msg("Agent"));
-  if (role === "user") return resolve(msg("User"));
-  if (speaker === undefined) return resolve(msg("Assistant"));
-  // A seat without a label is named by its model.
-  return speaker.label === speaker.model ? speaker.label : `${speaker.label} (${speaker.model})`;
+  return resolve(role === "user" ? msg("User") : msg("Assistant"));
 }
 
 /** Who a source came from; a child summary is named by its id so it can be opened. */
@@ -126,7 +122,7 @@ export function conversationSummarySourceLabel(
   switch (result.role) {
     case "user":
     case "assistant":
-      return messageAuthorLabel(result.role, result.speaker, result.provenance, resolve);
+      return messageAuthorLabel(result.role, result.provenance, resolve);
     case "tool":
       return resolve(msg("Tool"));
     case "summary":

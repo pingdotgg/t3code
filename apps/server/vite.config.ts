@@ -41,10 +41,8 @@ if (!TELEMETRY_CHANNELS.includes(telemetryChannel)) {
 // tsdown SEA needs one chunk (sourcemaps count) and Node >=25.7, so package separately.
 const packCodeIntelligenceWorker = process.env.T3CODE_PACK_CODE_INTELLIGENCE_WORKER === "1";
 // "bundle" emits the embedded CLI. "1" builds dist-exe/t3 from the bootstrap.
-// TEMPORARY one-time Node fix. Remove when fixed: https://github.com/nodejs/node/issues/67048
-// "bootstrap" stops at bin.mjs for scripts/cli.ts to inject (linux-arm64).
 const packMode = process.env.T3CODE_PACK_EXE;
-const packBootstrap = packMode === "1" || packMode === "bootstrap";
+const packBootstrap = packMode === "1";
 const packExecutable = packBootstrap || packMode === "bundle";
 const cliAssetDir = process.env.T3CODE_CLI_ASSET_DIR ?? "";
 if (packExecutable && !cliAssetDir) throw new Error("Build the executable with build:exe.");
@@ -95,7 +93,7 @@ export default mergeConfig(
           },
         },
       ],
-      // SEA embeds one entry; expose the history worker as a hidden subcommand.
+      // SEA embeds one entry; expose the workers as hidden subcommands.
       entry: packCodeIntelligenceWorker
         ? ["src/project/knowledge/codeIntelligenceWorkerThread.ts"]
         : packBootstrap
@@ -115,10 +113,17 @@ export default mergeConfig(
             ? cliAssetDir
             : "dist",
       sourcemap: !packExecutable && !packCodeIntelligenceWorker,
+      // V8 keeps every loaded module's source resident.
+      minify: true,
       clean: true,
-      // The SEA main can only resolve built-ins; bin.ts serves the CLI's chunks from SEA assets.
-      ...(packBootstrap ? { outputOptions: { codeSplitting: false } } : {}),
-      ...(!packCodeIntelligenceWorker && packMode === "1"
+      outputOptions: {
+        // One non-ASCII character makes V8 store a chunk's whole source as UTF-16.
+        charset: "ascii",
+        keepNames: true,
+        // The SEA main can only resolve built-ins; bin.ts serves the CLI's chunks from SEA assets.
+        ...(packBootstrap ? { codeSplitting: false } : {}),
+      },
+      ...(!packCodeIntelligenceWorker && packBootstrap
         ? {
             exe: {
               ...packExecutableTarget,

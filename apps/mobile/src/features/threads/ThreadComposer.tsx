@@ -1,5 +1,3 @@
-import { isGroupActive } from "@t3tools/client-runtime/state/thread-group";
-import { orchestrationEnvironment } from "../../state/orchestration";
 import { ProjectKnowledgeEntry } from "../../components/ProjectKnowledgeEntry";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
@@ -87,6 +85,7 @@ import { ComposerModelControl } from "../../components/ComposerModelControl";
 import {
   composerStripAttachments,
   type DraftComposerFileAttachment,
+  type ComposerMediaSource,
 } from "../../lib/composerImages";
 import { composerAttachmentUploadKey } from "../../lib/composerAttachmentUploadQueue";
 import {
@@ -179,7 +178,7 @@ export interface ThreadComposerProps {
   readonly hidden: boolean;
   readonly editorRef?: RefObject<ComposerEditorHandle | null>;
   readonly onChangeDraftMessage: (value: string) => void;
-  readonly onPickDraftMedia: () => Promise<void>;
+  readonly onPickDraftMedia: (source: ComposerMediaSource) => Promise<void>;
   readonly onPickDraftFiles: () => Promise<void>;
   readonly onNativePasteImages: (uris: ReadonlyArray<string>) => Promise<boolean>;
   readonly onNativePasteText: (paste: ComposerTextPaste) => Promise<void>;
@@ -441,9 +440,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           undefined,
           props.selectedThread.projectId,
         );
-  const canInviteToGroup = useAtomValue(
-    orchestrationEnvironment.inviteToGroup.permissionAtom(props.environmentId),
-  );
   const mentionableEnvironments = useMentionableEnvironments();
   const composerMenu = useComposerCommandMenu({
     projects,
@@ -475,21 +471,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     onOpenModelPicker: settingsSheetPresentation.open,
     modelOptions: mentionModelOptions,
     modelProviders: props.serverConfig?.providers,
-    group: props.selectedThread.group,
     ...(props.onFreshSession === undefined ? {} : { onFreshSession: props.onFreshSession }),
     offersSideChat: props.offersSideChat === true,
-    onGroupInvite:
-      !props.isDraft &&
-      props.selectedThread.lineage.sideChat !== true &&
-      props.selectedThread.lineage.relationshipToParent !== "subagent" &&
-      canInviteToGroup &&
-      props.serverConfig?.settings.groupConversationsEnabled === true
-        ? () =>
-            navigation.navigate("ThreadGroupInvite", {
-              environmentId: props.environmentId,
-              threadId: props.selectedThread.id,
-            })
-        : undefined,
   });
   const voiceInput = useVoiceInputController({
     ownerKey: composerDraftKey,
@@ -956,9 +939,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   // The save uses a draft snapshot; further typing would be discarded on success.
                   readOnly={isSubmissionLocked}
                   skills={composerMenu.skills}
-                  group={
-                    isGroupActive(props.selectedThread.group) ? props.selectedThread.group : null
-                  }
                   selection={composerMenu.selection}
                   onChangeText={(text) => {
                     perfProbe?.key();

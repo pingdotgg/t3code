@@ -30,13 +30,13 @@ import {
   deriveTimelineEntriesFromVisibleTurnItemsWithState,
   deriveRevertTurnCountByUserMessageId,
   derivePhase,
-  findRevertCheckpoint,
   isLatestRunSettled,
   selectMessageImageResources,
   type TimelineEntry,
   workEntryDisplayIndicatesToolFailure,
   workEntryIndicatesToolSuccess,
 } from "./session-logic";
+import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
 import {
   makeStreamingTimelineFixture,
   makeStreamingWorkTimelineFixture,
@@ -318,22 +318,6 @@ describe("V2 session presentation", () => {
       ).toEqual({ "user-1": 0, "user-3": 2 });
     });
 
-    it("rewinds the next turn past a publication run, which never has a checkpoint", () => {
-      const peer = runId(2);
-      const timelineEntries = [...turn(1), ...turn(2), ...turn(3)];
-      const available = (publicationRunIds?: ReadonlySet<RunId>) =>
-        Object.fromEntries(
-          deriveRevertTurnCountByUserMessageId({
-            timelineEntries,
-            checkpoints: [checkpoint(1), checkpoint(3)],
-            threadStartCheckpointAvailable: true,
-            publicationRunIds,
-          }),
-        );
-      expect(available()).toEqual({ "user-1": 0, "user-2": 1 });
-      expect(available(new Set([peer]))).toEqual({ "user-1": 0, "user-2": 1, "user-3": 1 });
-    });
-
     it("hides edit when the predecessor is unavailable or the run is unsettled", () => {
       expect(targets([1, 2], [checkpoint(2)])).toEqual({ "user-1": 0 });
       expect(targets([1, 2], [checkpoint(1, "stale"), checkpoint(2)])).toEqual({ "user-1": 0 });
@@ -375,7 +359,12 @@ describe("V2 session presentation", () => {
             checkpoints: [checkpoint(1), checkpoint(99), checkpoint(100)],
             historyGaps: hasGap ? [{ seamItemId: "prompt-100", ordinal: 100 }] : undefined,
             threadStartCheckpointAvailable: true,
-            availableRevertTurnCounts: new Set([0, 1, 99, 100]),
+            availableRevertTurnCounts: new Map([
+              [null, 0],
+              [runId(1), 1],
+              [runId(99), 99],
+              [runId(100), 100],
+            ]),
           }),
         );
       expect(rewindTargets([1, 100, 101], true)).toEqual({ "user-1": 0, "user-101": 100 });
@@ -389,7 +378,10 @@ describe("V2 session presentation", () => {
             timelineEntries: [1, 2, 3].flatMap(turn),
             checkpoints: [checkpoint(1), checkpoint(2), checkpoint(3)],
             threadStartCheckpointAvailable: true,
-            availableRevertTurnCounts: new Set([0, 1]),
+            availableRevertTurnCounts: new Map([
+              [null, 0],
+              [runId(1), 1],
+            ]),
           }),
         ),
       ).toEqual({ "user-1": 0, "user-2": 1 });

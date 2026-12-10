@@ -21,6 +21,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   type EnvironmentId,
+  type ProviderDriverKind,
   type ScopedThreadRef,
   type ThreadId,
   ProviderInteractionMode,
@@ -59,7 +60,6 @@ import { composerDraftHasUserContent, useComposerDraftStore } from "../../compos
 import { useEnvironmentScope, useEnvironmentScopeDenied } from "~/state/session";
 import { threadEnvironment } from "../../state/threads";
 import { vcsEnvironment } from "../../state/vcs";
-import { isSeatedSeatThread } from "@t3tools/client-runtime/state/thread-group";
 import { useChildThreadInputs } from "../../state/entities";
 import { ThreadStatusLine } from "./ThreadStatusLine";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
@@ -106,6 +106,8 @@ interface ThreadLifecycleInput {
   readonly threadDetailRef: ScopedThreadRef | null;
   readonly activeThreadKey: string | null;
   readonly activeThreadShell: EnvironmentThreadShell | null;
+  /** The driver of the started thread's provider, which decides its goal controls. */
+  readonly threadDriver: ProviderDriverKind | null;
   /** The usage-limit recovery banner shows this snooze and its Wake now. */
   readonly limitRecoveryHoldsSnooze: boolean;
   readonly activeLatestRun: EnvironmentThreadShell["latestRun"];
@@ -161,6 +163,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     threadDetailRef,
     activeThreadKey,
     activeThreadShell,
+    threadDriver,
     activeLatestRun,
     limitRecoveryHoldsSnooze,
     activeProjectCwd,
@@ -472,13 +475,10 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     routeThreadKey,
     currentRouteThreadKeyRef,
     panelRef: activeThreadRef,
-    parentThreadId: activeThread?.lineage.parentThreadId ?? null,
+    parentThreadId: activeThread?.lineage?.parentThreadId ?? null,
   });
   const onOpenRelatedThreadStable = useStableCallback(onOpenRelatedThread);
-  // A seat's own row already says it is waiting, and it is not a side chat to the user.
-  const childThreadInputs = useChildThreadInputs(activeThreadRef).filter(
-    (child) => !isSeatedSeatThread(activeThreadShell?.group, child.id),
-  );
+  const childThreadInputs = useChildThreadInputs(activeThreadRef);
   const childInputNow = childInputNowItem(
     {
       childThreadInputs,
@@ -564,6 +564,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
           {
             threadId: activeThread.id,
             goal: activeGoal,
+            driver: threadDriver,
             isWorking,
             onSendCommand: sendStandaloneCommandStable,
           },

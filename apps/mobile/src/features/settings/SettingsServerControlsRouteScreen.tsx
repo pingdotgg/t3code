@@ -470,19 +470,6 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
 
             {props.page === "zack" ? (
               <>
-                <SettingsSection title={gt`Group conversations`}>
-                  <SettingsSwitchRow
-                    icon="person.2"
-                    label={gt`Group conversations`}
-                    subtitle={managedSubtitle(
-                      "groupConversationsEnabled",
-                      gt`Invite models into one thread. Everyone can edit the shared workspace.`,
-                    )}
-                    value={uniform("groupConversationsEnabled")}
-                    disabled={disabledFor("groupConversationsEnabled")}
-                    onValueChange={(value) => write({ groupConversationsEnabled: value })}
-                  />
-                </SettingsSection>
                 <SettingsSection title={gt`Holographic memory`}>
                   <SettingsSwitchRow
                     icon="brain"

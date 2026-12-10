@@ -1385,41 +1385,6 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
-    case "thread-group": {
-      const count = selected.length;
-      label = done
-        ? resolve(
-            msg`${plural(
-              {
-                count,
-              },
-              {
-                one: part`Updated a thread group ${{
-                  count,
-                }} time`,
-                other: part`Updated a thread group ${{
-                  count,
-                }} times`,
-              },
-            )}`,
-          )
-        : resolve(
-            msg`${plural(
-              {
-                count,
-              },
-              {
-                one: part`Tried to update a thread group ${{
-                  count,
-                }} time`,
-                other: part`Tried to update a thread group ${{
-                  count,
-                }} times`,
-              },
-            )}`,
-          );
-      break;
-    }
     case "project-code-query": {
       const count = selected.length;
       label = done

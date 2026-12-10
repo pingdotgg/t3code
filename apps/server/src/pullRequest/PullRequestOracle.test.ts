@@ -364,7 +364,7 @@ describe("PullRequestOracle named targets", () => {
             [
               "Unavailable",
               "https://example.com/not-a-pr",
-              "This is not a recognised pull request URL. Pass repository and number instead.",
+              "This is not a recognised pull request URL. For other HTTP(S) URLs, also pass repository and number.",
             ],
             [
               "Unavailable",

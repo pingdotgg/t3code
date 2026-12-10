@@ -23,7 +23,6 @@ export type ThreadListStatusInput = Pick<
   | "pendingGuestMessageCount"
   | "runtime"
   | "blockedOnThreadWait"
-  | "groupDiscussionOpen"
   | "connectionPhase"
   | "remoteWorking"
 > & {
@@ -70,9 +69,8 @@ export function resolveThreadListStatus(thread: ThreadListStatusInput): ThreadLi
     return "preparing";
   }
   if (
-    thread.groupDiscussionOpen === true ||
-    (thread.runtime !== null &&
-      ["queued", "starting", "running", "waiting"].includes(thread.runtime.status))
+    thread.runtime !== null &&
+    ["queued", "starting", "running", "waiting"].includes(thread.runtime.status)
   ) {
     return "working";
   }

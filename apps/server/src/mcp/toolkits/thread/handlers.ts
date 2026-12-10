@@ -20,7 +20,6 @@ import {
   readThread,
   unavailable,
 } from "../../threadAccess.ts";
-import * as ThreadGroupService from "../../../orchestration-v2/ThreadGroupService.ts";
 import { providerOptionDescriptors, refuseAgentModePick } from "../../delegatedTaskModes.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
@@ -109,11 +108,24 @@ const required = <A>(value: A | undefined, name: string) =>
         }),
       )
     : Effect.succeed(value);
-const groupFailure = (error: { readonly message: string }) =>
-  new OrchestratorMcpFailure({ code: "invalid_request", message: error.message });
 const writesThread = <P extends { readonly threadId?: ThreadId | undefined }, A, E, R>(
   handle: (params: P) => Effect.Effect<A, E, R>,
 ) => McpToolAccess.writesThreads((params: P) => [params.threadId], handle);
+
+// The tool is hidden while the setting is off. A call that still arrives is refused here too.
+const threadGroupsOn = McpInvocationContext.McpInvocationContext.pipe(
+  Effect.flatMap((scope) =>
+    scope.threadGroups === true
+      ? Effect.void
+      : Effect.fail(
+          new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message:
+              "Thread groups is off on this machine. The user can turn it on in its Settings → Labs.",
+          }),
+        ),
+  ),
+);
 
 export const layer = McpToolAccess.toLayer(ThreadToolkit, {
   run_scheduled_task_now: McpToolAccess.writesEnvironment((input) =>
@@ -191,59 +203,6 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         })),
       };
     }),
-  ),
-  t3_thread_group: McpToolAccess.either(
-    (input) => input.action === "status",
-    McpToolAccess.reads((input) =>
-      Effect.gen(function* () {
-        const { projection } = yield* readThread(input.threadId);
-        return projection.thread.group ?? null;
-      }),
-    ),
-    writesThread((input) =>
-      Effect.gen(function* () {
-        const { projection } = yield* readThread(input.threadId);
-        const threadId = projection.thread.id;
-        const groups = yield* ThreadGroupService.ThreadGroupService;
-        const actor = { createdBy: "agent" as const, creationSource: "mcp" as const };
-        switch (input.action) {
-          case "invite":
-            return yield* groups
-              .invite({
-                ...actor,
-                threadId,
-                modelSelection: yield* required(input.modelSelection, "modelSelection"),
-              })
-              .pipe(Effect.mapError(groupFailure));
-          case "remove": {
-            const handle = yield* required(input.handle, "handle");
-            const seat = projection.thread.group?.seats.find((row) => row.handle === handle);
-            if (seat === undefined) {
-              return yield* new OrchestratorMcpFailure({
-                code: "invalid_request",
-                message: `Nobody in this group goes by ${handle}.`,
-              });
-            }
-            return yield* groups
-              .remove({ threadId, seatThreadId: seat.threadId })
-              .pipe(Effect.mapError(groupFailure));
-          }
-          case "discuss":
-            return yield* groups
-              .discuss({
-                ...actor,
-                threadId,
-                text: yield* required(input.message, "message"),
-                to: input.to,
-              })
-              .pipe(Effect.mapError(groupFailure));
-          case "end":
-            return yield* groups.end({ threadId }).pipe(Effect.mapError(groupFailure));
-          case "status":
-            return projection.thread.group ?? null;
-        }
-      }),
-    ),
   ),
   t3_thread_transfer: McpToolAccess.either(
     (input) => input.action === "status",
@@ -536,6 +495,35 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           command = { ...common, type: `thread.${input.action}` };
       }
       const result = yield* threads.dispatch(command).pipe(Effect.mapError(dispatchFailure));
+      return { sequence: result.sequence };
+    }),
+  ),
+  t3_thread_group: writesThread((input) =>
+    Effect.gen(function* () {
+      yield* threadGroupsOn;
+      const { threads, projection } = yield* readThread(input.threadId);
+      const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
+      const current = projection.thread.group ?? null;
+      if (input.action === "group" && !input.group) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "group requires `group` with an id and name.",
+        });
+      }
+      // Repeating a call, or renaming the thread's own group, is safe. Moving is the user's call.
+      if (input.action === "group" && current !== null && current.id !== input.group?.id) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: `Thread is already in the group "${current.name}" (${current.id}). Use ungroup first to move it.`,
+        });
+      }
+      const result = yield* threads
+        .dispatch(
+          input.action === "group" && input.group
+            ? { ...common, type: "thread.group.set", group: input.group, expectedGroup: current }
+            : { ...common, type: "thread.group.set", group: null },
+        )
+        .pipe(Effect.mapError(dispatchFailure));
       return { sequence: result.sequence };
     }),
   ),

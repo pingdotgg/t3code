@@ -4,20 +4,19 @@ An eval runs a real model against T3 Code's real text or code and scores what th
 
 Write or run an eval when a change affects what a model sees or does: agent instructions, MCP tool descriptions and schemas, tool results, generated titles, or the guidance an agent gets for a feature such as Device Manager.
 
-| Eval                                              | Measures                                                                                                                                                                        |
-| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [mcp-tool-use](mcp-tool-use/)                     | Whether agents use T3's MCP tools correctly, including device routing and recovery, in fake threads.                                                                            |
-| [group-conversation](group-conversation/)         | Whether peers engage, preserve attribution, use PASS and handles, edit with the real side chat digest, and continue through delegation. Compares parallel and serial reactions. |
-| [thread-titles](thread-titles/)                   | Whether generated thread titles name the right subject.                                                                                                                         |
-| [pr-content](pr-content/)                         | Whether PR generation describes the diff when project instructions try to redirect it.                                                                                          |
-| [conversation-summaries](conversation-summaries/) | Whether summaries credit a peer's proposal to the peer, and a roll-up keeps reversals, attribution and open items within its budget.                                            |
-| [memory-capture](memory-capture/)                 | Whether memory extraction retains useful corrections and reasons without saving task limits, code descriptions or temporary failures.                                           |
-| [memory-standing-check](memory-standing-check/)   | Whether the blind standing check sets aside one task's limits and unnamed references while keeping durable project rules.                                                       |
-| [memory-curation](memory-curation/)               | Whether project memory curation retires transient or superseded facts while preserving protected, uncertain, and durable memories.                                              |
-| [model-evaluations](model-evaluations/)           | Whether blind judges use outcome evidence, respect task scope, ignore injected scoring instructions, and abstain when evidence is missing.                                      |
-| [voice-cleanup](voice-cleanup/)                   | Whether optional dictation cleanup edits only the spoken text and preserves its meaning.                                                                                        |
-| [test-signal](test-signal/)                       | Whether a cheap model running the test-signal check flags low-signal tests.                                                                                                     |
-| [workflow-authoring](workflow-authoring/)         | Whether a model writes a working workflow file from the `t3-workflows` skill alone.                                                                                             |
+| Eval                                              | Measures                                                                                                                                   |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| [mcp-tool-use](mcp-tool-use/)                     | Whether agents use T3's MCP tools correctly, including device routing and recovery, in fake threads.                                       |
+| [thread-titles](thread-titles/)                   | Whether generated thread titles name the right subject.                                                                                    |
+| [pr-content](pr-content/)                         | Whether PR generation describes the diff when project instructions try to redirect it.                                                     |
+| [conversation-summaries](conversation-summaries/) | Whether summaries preserve message authorship, and a roll-up keeps reversals, attribution and open items within its budget.                |
+| [memory-capture](memory-capture/)                 | Whether memory extraction retains useful corrections and reasons without saving task limits, code descriptions or temporary failures.      |
+| [memory-standing-check](memory-standing-check/)   | Whether the blind standing check sets aside one task's limits and unnamed references while keeping durable project rules.                  |
+| [memory-curation](memory-curation/)               | Whether project memory curation retires transient or superseded facts while preserving protected, uncertain, and durable memories.         |
+| [model-evaluations](model-evaluations/)           | Whether blind judges use outcome evidence, respect task scope, ignore injected scoring instructions, and abstain when evidence is missing. |
+| [voice-cleanup](voice-cleanup/)                   | Whether optional dictation cleanup edits only the spoken text and preserves its meaning.                                                   |
+| [test-signal](test-signal/)                       | Whether a cheap model running the test-signal check flags low-signal tests.                                                                |
+| [workflow-authoring](workflow-authoring/)         | Whether a model writes a working workflow file from the `t3-workflows` skill alone.                                                        |
 
 ## Run an eval
 

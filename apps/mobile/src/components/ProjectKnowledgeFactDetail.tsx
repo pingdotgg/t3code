@@ -404,8 +404,8 @@ export function ProjectKnowledgeSourceInspector(props: {
       {source?.state === "available" ? (
         <>
           <AppText className="text-xs text-foreground-muted">
-            {source.title} · {messageAuthorLabel(source.role, source.speaker, source.provenance, m)}{" "}
-            · {source.createdAt}
+            {source.title} · {messageAuthorLabel(source.role, source.provenance, m)} ·{" "}
+            {source.createdAt}
             {source.archived
               ? gt({
                   context: "source thread status suffix",

@@ -77,7 +77,7 @@ how many tokens the old conversation held.
 A restart rebuilds the provider's prompt cache once, so T3 Code keeps restarts rare. It restarts only
 when the fresh conversation would be at most half the old one, and never twice in a row. It keeps the
 current conversation when background work is still running, when summaries have not caught up, for
-`/compact` and `/goal`, in group discussions, and whenever any older message would arrive neither
+`/compact` and `/goal`, and whenever any older message would arrive neither
 word for word nor in a summary. The provider's own reasoning and tool state do not carry over. The
 agent can open a summary's sources to read the exact original text. Rolling back to a turn before a
 restart returns to the earlier provider conversation.

@@ -159,7 +159,7 @@ const make = Effect.gen(function* () {
     return { thread, known, callerProject };
   });
 
-  const located = (
+  const located = Effect.fn("PullRequestOracle.located")(function* (
     context: {
       readonly known: ReadonlyArray<OrchestrationProjectShell>;
       readonly callerProject: OrchestrationProjectShell | undefined;
@@ -171,12 +171,13 @@ const make = Effect.gen(function* () {
       readonly url: string;
     },
     resolvedVia: PullRequestResolvedVia,
-  ): Located | Unlocated => {
+  ): Effect.fn.Return<Located | Unlocated> {
     const publicHost = sourceControlDefinitions.findByPublicHost(target.host);
+    const provider = publicHost === undefined ? null : yield* providers.get(publicHost.kind);
     const callerIdentity = context.callerProject?.repositoryIdentity;
     const canReadFromCaller =
       publicHost !== undefined &&
-      providers.get(publicHost.kind)?.readsPublicHostWithoutCheckout === true &&
+      provider?.readsPublicHostWithoutCheckout === true &&
       callerIdentity != null &&
       sourceControlDefinitions.changeRequestHost(callerIdentity, callerIdentity.provider) ===
         target.host;
@@ -202,7 +203,7 @@ const make = Effect.gen(function* () {
       resolvedVia,
       forge: forgeWordsOf(project),
     };
-  };
+  });
 
   /** The caller's open links, else its parent's for a child, else the branch's pull request. */
   const defaultTargets = Effect.fn("PullRequestOracle.defaultTargets")(function* (
@@ -212,12 +213,13 @@ const make = Effect.gen(function* () {
     const { thread, callerProject } = context;
     if (thread === null) return yield* new PullRequestOracleNoTargetError();
     const own = openLinks(thread);
-    if (own.length > 0) return own.map((link) => located(context, link, "linked"));
+    if (own.length > 0)
+      return yield* Effect.forEach(own, (link) => located(context, link, "linked"));
     if (thread.lineage.relationshipToParent === "subagent" && thread.lineage.parentThreadId) {
       const parent = yield* threadOf(thread.lineage.parentThreadId);
       const inherited = parent === null ? [] : openLinks(parent);
       if (inherited.length > 0)
-        return inherited.map((link) => located(context, link, "parent-linked"));
+        return yield* Effect.forEach(inherited, (link) => located(context, link, "parent-linked"));
     }
     const branch = thread.branchPullRequest;
     if (branch != null && callerProject !== undefined) {
@@ -244,9 +246,13 @@ const make = Effect.gen(function* () {
   ) {
     const context = yield* callerContext(caller);
     const entries = yield* locatePullRequestTargets(targets, context.known, context.callerProject);
-    return entries.map((entry): Located | Unlocated =>
+    return yield* Effect.forEach(entries, (entry) =>
       entry.target === null
-        ? { url: entry.input.url, number: entry.input.number, error: entry.failure }
+        ? Effect.succeed<Unlocated>({
+            url: entry.input.url,
+            number: entry.input.number,
+            error: entry.failure,
+          })
         : located(context, entry.target, "named"),
     );
   });

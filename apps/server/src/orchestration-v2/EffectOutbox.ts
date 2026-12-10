@@ -7,7 +7,6 @@ import {
   NodeId,
   NonNegativeInt,
   OrchestrationV2ProviderThread,
-  OrchestrationV2ThreadGroupMember,
   ProjectId,
   ProviderSessionId,
   RunAttemptId,
@@ -169,16 +168,6 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     runId: RunId,
     runOutcome: Schema.Literals(["completed", "failed", "interrupted", "cancelled"]),
   }),
-  Schema.Struct({
-    type: Schema.Literal("thread-group.deliver"),
-    member: OrchestrationV2ThreadGroupMember,
-    /** The user message this delivers. Absent for a reaction turn. */
-    messageId: Schema.optional(MessageId),
-  }),
-  Schema.Struct({
-    type: Schema.Literal("thread-group.stop-seats"),
-    seatThreadIds: Schema.Array(ThreadId),
-  }),
 ]);
 export type OrchestrationEffectRequestV2 = typeof OrchestrationEffectRequestV2.Type;
 
@@ -198,8 +187,6 @@ export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
   "project-knowledge.scrub-deliveries",
   "conversation-summary.generate",
   "model-evaluation.generate",
-  "thread-group.deliver",
-  "thread-group.stop-seats",
 ] as const satisfies ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
 
 /**
@@ -298,6 +285,9 @@ export interface EffectOutboxV2Shape {
   readonly hasUnsettledCheckpointCapture: (
     threadId: ThreadId,
   ) => Effect.Effect<boolean, EffectOutboxError>;
+  readonly listUnsettledSteerEffectIds: (
+    threadId: ThreadId,
+  ) => Effect.Effect<ReadonlyArray<string>, EffectOutboxError>;
   readonly listByCommandId: (
     commandId: CommandId,
   ) => Effect.Effect<ReadonlyArray<OrchestrationEffectV2>, EffectOutboxError>;
@@ -611,6 +601,25 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             Effect.mapError(
               (cause) =>
                 new EffectOutboxError({ operation: "has-unsettled-checkpoint-capture", cause }),
+            ),
+          ),
+      ),
+      listUnsettledSteerEffectIds: Effect.fn("EffectOutbox.listUnsettledSteerEffectIds")(
+        (threadId) =>
+          sql<{ readonly effect_id: string }>`
+            SELECT effect_id
+            FROM orchestration_v2_effect_outbox
+            WHERE thread_id = ${threadId}
+              AND status IN ('pending', 'running')
+              AND effect_type = 'provider-turn.steer'
+            ORDER BY created_at ASC, effect_id ASC
+          `,
+        (effect) =>
+          effect.pipe(
+            NodeSqliteClient.readOnly,
+            Effect.map((rows) => rows.map(({ effect_id }) => effect_id)),
+            Effect.mapError(
+              (cause) => new EffectOutboxError({ operation: "list-unsettled-steers", cause }),
             ),
           ),
       ),

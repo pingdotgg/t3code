@@ -10,7 +10,6 @@ import {
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2ThreadGroup,
   type ModelSelection,
   type OrchestrationMessageContext,
   type OrchestrationV2ThreadProjection,
@@ -78,8 +77,6 @@ const state = vi.hoisted(() => ({
     interactionMode: "default",
     runtime: null,
     latestRun: null as unknown,
-    group: undefined as OrchestrationV2ThreadGroup | undefined,
-    groupDiscussionOpen: false,
   },
 }));
 
@@ -281,8 +278,6 @@ beforeEach(() => {
   state.compactModel = null;
   state.compactDueAt = "";
   state.thread.latestRun = null;
-  state.thread.group = undefined;
-  state.thread.groupDiscussionOpen = false;
   state.projection = null;
   state.serverConfig = {
     providers: [{ instanceId: "codex", driver: "codex", enabled: true, models: [] }],
@@ -306,34 +301,6 @@ beforeEach(() => {
 });
 
 describe("mobile task permissions", () => {
-  it("keeps a peer-only discussion working and addresses its unique handle", async () => {
-    state.grantedEnvironments.add("secondary");
-    state.thread.group = {
-      status: "active",
-      primary: { model: "gpt-5.4", label: "Codex", handle: "codex" },
-      seats: [
-        {
-          threadId: ThreadId.make("astra"),
-          handle: "astra-2",
-          label: "Astra",
-          status: "seated",
-          joinedAfterRun: 0,
-        },
-      ],
-      discussion: { mode: "direct", turnsLeft: 2, delivering: [] },
-      closedBecause: null,
-      closedAt: null,
-    };
-    state.thread.groupDiscussionOpen = true;
-    state.draft.text = "@astra-2 review this";
-    const composer = useThreadComposerState(NO_SIDE_CHATS);
-    expect(composer.activeThreadBusy).toBe(true);
-    expect(composer.interruptibleRunId).toBeNull();
-    expect(await composer.onSendMessage()).toBe("message");
-    expect(state.enqueue).toHaveBeenCalledWith(
-      expect.objectContaining({ groupAudience: ["astra"] }),
-    );
-  });
   it("consumes an approval reply without queueing a parent message", async () => {
     state.grantedEnvironments.add("secondary");
     const composer = useThreadComposerState(NO_SIDE_CHATS);
@@ -564,6 +531,44 @@ describe("mobile task permissions", () => {
         environmentId: "secondary",
         threadId: "thread",
         text: "Keep my draft",
+      }),
+    );
+  });
+
+  // `t3` in a folder makes one empty thread there on Codex, whether or not Codex is installed.
+  it("sends an empty thread's first message to an installed agent when its stored one is missing", async () => {
+    state.grantedEnvironments.add("secondary");
+    const claude = ProviderInstanceId.make("claudeAgent");
+    state.serverConfig = {
+      ...state.serverConfig,
+      settings: DEFAULT_SERVER_SETTINGS,
+      providers: [
+        {
+          instanceId: ProviderInstanceId.make("codex"),
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          installed: false,
+          status: "error",
+          auth: { status: "unknown" },
+          models: [],
+          slashCommands: [],
+        },
+        {
+          instanceId: claude,
+          driver: ProviderDriverKind.make("claudeAgent"),
+          enabled: true,
+          installed: true,
+          status: "ready",
+          auth: { status: "authenticated" },
+          models: [{ slug: "claude-opus-4-6", name: "Claude Opus 4.6", isCustom: false }],
+          slashCommands: [],
+        },
+      ],
+    } as unknown as ServerConfig;
+    expect(await useThreadComposerState(NO_SIDE_CHATS).onSendMessage()).toBe("message");
+    expect(state.enqueue).toHaveBeenCalledWith(
+      expect.objectContaining({
+        modelSelection: expect.objectContaining({ instanceId: claude }),
       }),
     );
   });

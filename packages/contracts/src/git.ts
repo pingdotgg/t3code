@@ -124,6 +124,8 @@ export const VcsStatusSubscriptionInput = Schema.Struct({
   ...VcsStatusInput.fields,
   /** Passive observers receive cached remote status without retaining its refresh loop. */
   includeRemote: Schema.optional(Schema.Boolean),
+  /** Omit `workingTree.files` from stream payloads; summary counts and digest remain. */
+  omitWorkingTreeFiles: Schema.optional(Schema.Boolean),
 });
 export type VcsStatusSubscriptionInput = typeof VcsStatusSubscriptionInput.Type;
 
@@ -242,6 +244,9 @@ const VcsStatusLocalShape = {
         deletions: NonNegativeInt,
       }),
     ),
+    filesOmitted: Schema.optional(Schema.Boolean),
+    fileCount: Schema.optional(NonNegativeInt),
+    filesDigest: Schema.optional(TrimmedNonEmptyString),
     insertions: NonNegativeInt,
     deletions: NonNegativeInt,
   }),
@@ -282,6 +287,17 @@ export const VcsRefreshStatusResult = Schema.Struct({
   refsDigest: Schema.optional(TrimmedNonEmptyString),
 });
 export type VcsRefreshStatusResult = typeof VcsRefreshStatusResult.Type;
+
+const VcsRefreshStatusOmittedResult = Schema.Struct({
+  omitted: Schema.Literal(true),
+  refsDigest: Schema.optional(TrimmedNonEmptyString),
+});
+
+export const VcsRefreshStatusResponse = Schema.Union([
+  VcsRefreshStatusResult,
+  VcsRefreshStatusOmittedResult,
+]);
+export type VcsRefreshStatusResponse = typeof VcsRefreshStatusResponse.Type;
 
 export const VcsStatusStreamEvent = Schema.Union([
   Schema.TaggedStruct("snapshot", {

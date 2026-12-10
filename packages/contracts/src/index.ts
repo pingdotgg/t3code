@@ -1,5 +1,6 @@
 export * from "./baseSchemas.ts";
 export * from "./externalHistory.ts";
+export * from "./canonicalDigest.ts";
 export * from "./assistantCitations.ts";
 export * from "./composerContext.ts";
 export * from "./composerContextClipboard.ts";
@@ -91,3 +92,4 @@ export * from "./projectKnowledge.ts";
 export * from "./conversationSummaries.ts";
 
 export * from "./ssh.ts";
+export * from "./readAloud.ts";

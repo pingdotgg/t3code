@@ -26,7 +26,7 @@ export const resolvePullRequestTarget = Effect.fn("PullRequestTargets.resolve")(
 ) {
   const repository =
     input.repository ??
-    (project?.repositoryIdentity == null
+    (input.url !== undefined || project?.repositoryIdentity == null
       ? undefined
       : (sourceControlDefinitions.repositorySelector(project.repositoryIdentity) ?? undefined));
   return yield* resolveTarget({ ...input, repository }, project);

@@ -2,8 +2,7 @@
 import * as NodeUtil from "node:util";
 import * as NodeURL from "node:url";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { CodexSettings, ProviderInstanceId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
-import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
+import { CodexSettings, ProviderInstanceId } from "@t3tools/contracts";
 import { summaryToolText } from "@t3tools/provider-core/server/conversationEvidence";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import * as Effect from "effect/Effect";
@@ -17,11 +16,7 @@ import { condensedCases, leafCases, type LeafMessage } from "./cases.ts";
 import { gradeCondensed, gradeLeaf } from "./grade.ts";
 import { morphRunner } from "../shared/morph.ts";
 
-/**
- * `main` reproduces omitted peer identity and agent deliveries flattened to user messages.
- * `peer-as-user` renders group peers through historical input; `full` keeps every sender.
- */
-const arms = ["main", "peer-as-user", "full"] as const;
+const arms = ["main", "full"] as const;
 
 const { values } = NodeUtil.parseArgs({
   options: {
@@ -79,25 +74,7 @@ const asArm = (message: LeafMessage, index: number) => {
   }
   if ((message.role === "agent" || message.role === "system") && arm === "main")
     return { ref, role: "user" as const, text: message.text };
-  if (message.role !== "peer" || arm === "full") return { ref, ...message };
-  if (arm === "main") return { ref, role: "assistant" as const, text: message.text };
-  const [, rendered] = historyResponseItems(
-    [
-      {
-        role: "user",
-        text: message.text,
-        speaker: message.speaker,
-        threadId: ThreadId.make("thread"),
-        runId: RunId.make("run"),
-        itemId: TurnItemId.make(`item-${ref}`),
-        providerThreadId: null,
-        status: "completed",
-        kind: "peer_reply",
-      },
-    ],
-    "",
-  );
-  return { ref, role: "user" as const, text: rendered!.content[0]!.text };
+  return { ref, ...message };
 };
 
 await Effect.runPromise(

@@ -23,11 +23,9 @@ import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { derive } from "./IdAllocator.ts";
-import {
-  isOrchestrationV2PublicationRun,
-  isOrchestrationV2WorkActive,
-  latestProviderTurnForAttempt,
-} from "@t3tools/contracts";
+import { isOrchestrationV2WorkActive, latestProviderTurnForAttempt } from "@t3tools/contracts";
+
+const titleGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 function trimmed(value: string | null | undefined): string | undefined {
   const result = value?.trim();
@@ -45,13 +43,12 @@ export function subagentThreadTitle(input: {
     return `${input.parentTitle} subagent ${input.ordinal}`;
   }
   if (detail.length <= 72) return detail;
-  let end = 69;
-  const previous = detail.charCodeAt(end - 1);
-  const next = detail.charCodeAt(end);
-  if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
-    end -= 1;
+  let prefix = "";
+  for (const { segment } of titleGraphemes.segment(detail)) {
+    if (prefix.length + segment.length > 69) break;
+    prefix += segment;
   }
-  return `${detail.slice(0, end)}...`;
+  return `${prefix}...`;
 }
 
 export function makeSubagentChildThread(input: {
@@ -105,8 +102,6 @@ export function makeSubagentChildThread(input: {
     autoSettleDisabledAt: null,
     // A guest link belongs to the thread it was made for.
     guestShare: null,
-    // Seats belong to the thread that invited them.
-    group: null,
     lastVisitedAt: null,
     opens: null,
     deletedAt: null,
@@ -445,10 +440,7 @@ export function delegatedTaskProgress(
       : projection.runs,
   );
   const workRuns = projection.runs.filter(
-    (run) =>
-      !monitorRuns.has(run.id) &&
-      run.status !== "rolled_back" &&
-      !isOrchestrationV2PublicationRun(run),
+    (run) => !monitorRuns.has(run.id) && run.status !== "rolled_back",
   );
   const held = (run: OrchestrationV2Run) => run.status === "queued" && run.queueHeld === true;
   const active = workRuns.some((run) => !terminal(run.status) && !held(run));

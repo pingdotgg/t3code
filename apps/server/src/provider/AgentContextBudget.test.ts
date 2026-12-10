@@ -37,7 +37,6 @@ import { ThreadIssueService } from "../orchestration-v2/ThreadIssueService.ts";
 import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts";
 import { ThreadImportService } from "../orchestration-v2/ThreadImportService.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
-import * as ThreadGroupService from "../orchestration-v2/ThreadGroupService.ts";
 import { ThreadSearch } from "../orchestration-v2/ThreadSearch.ts";
 import { ToolSearch } from "../orchestration-v2/ToolSearch.ts";
 import { PeerForwarding } from "../peer/PeerForwarding.ts";
@@ -76,7 +75,6 @@ import budget from "./agentContextBudget.json" with { type: "json" };
 // Registration only stores tool definitions, so the handlers' services are never called.
 const toolHandlerServices = Layer.mergeAll(
   Layer.mock(ModelEvaluations.ModelEvaluations)({}),
-  Layer.mock(ThreadGroupService.ThreadGroupService)({}),
   Layer.mock(CodeIntelligence)({}),
   Layer.mock(FileHistory)({}),
   Layer.mock(ProjectKnowledge)({}),

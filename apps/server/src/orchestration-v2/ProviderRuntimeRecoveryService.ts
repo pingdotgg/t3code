@@ -22,7 +22,6 @@ import * as Schema from "effect/Schema";
 
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
-import { seatForThread } from "./GroupConversation.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -199,24 +198,6 @@ export const make = Effect.gen(function* () {
     return [...sessions.values()];
   };
 
-  const isSeatedSeat = Effect.fnUntraced(function* (
-    thread: ProjectionStore.ProjectionRuntimeRecoveryState["thread"],
-  ) {
-    const parentId = thread.lineage.sideChat === true ? thread.lineage.parentThreadId : null;
-    if (parentId === null) return false;
-    const parent = yield* projections.getThread(parentId).pipe(
-      Effect.mapError(
-        (cause) =>
-          new ProviderRuntimeRecoveryError({
-            operation: "reconcile",
-            threadId: thread.id,
-            cause,
-          }),
-      ),
-    );
-    return seatForThread(parent.group, thread.id)?.status === "seated";
-  });
-
   /**
    * A run is marked running before its provider accepts the prompt, so only a provider turn of
    * one of its attempts proves the prompt arrived. Recovery treats the others as never started.
@@ -318,7 +299,7 @@ export const make = Effect.gen(function* () {
       );
       // The lost provider callback cannot resume; persisted questions can be
       // answered by a new user message in threads that accept messages.
-      const answerableByMessage = pendingRequests.filter((request) => {
+      const questions = pendingRequests.filter((request) => {
         const item = questionItems.get(request.id);
         return (
           request.kind === "user_input" &&
@@ -329,10 +310,6 @@ export const make = Effect.gen(function* () {
           !isProviderNativeSubagentThread(projection.thread)
         );
       });
-      const questions =
-        answerableByMessage.length > 0 && (yield* isSeatedSeat(projection.thread))
-          ? []
-          : answerableByMessage;
       const recoveredRequestIds = new Set(questions.map((request) => request.id));
       // An orphaned message-mode question has no card to answer or dismiss.
       const messageRequests = pendingRequests.filter(

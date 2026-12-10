@@ -88,10 +88,6 @@ export const ConversationSummarySourceResult = Schema.Union([
     /** "summary" when the source is a child summary; its text is that summary's statements. */
     role: Schema.Literals(["user", "assistant", "tool", "summary"]),
     provenance: Schema.optionalKey(OrchestrationV2MessageProvenance),
-    /** Set when an assistant message was spoken by another model in the thread. */
-    speaker: Schema.optionalKey(
-      Schema.Struct({ label: TrimmedNonEmptyString, model: TrimmedNonEmptyString }),
-    ),
     createdAt: IsoDateTime,
     archived: Schema.Boolean,
     /** Offset and total length within this source's recorded range. */

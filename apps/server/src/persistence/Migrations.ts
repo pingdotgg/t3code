@@ -171,6 +171,9 @@ import Migration0151 from "./Migrations/151_RunRestartContinuationIndex.ts";
 import Migration0152 from "./Migrations/152_PendingSettleScripts.ts";
 import Migration0153 from "./Migrations/153_CleanMessageSearchIndex.ts";
 import Migration0154 from "./Migrations/154_WorkflowRunResultPreviews.ts";
+import Migration0155 from "./Migrations/155_DropCommandReceiptSequenceIndex.ts";
+import Migration0156 from "./Migrations/156_StripStoredToolOutputImageBytes.ts";
+import Migration0157 from "./Migrations/157_RemoveGroupConversations.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -328,6 +331,9 @@ const migrationEntries = [
   [152, "PendingSettleScripts", Migration0152],
   [153, "CleanMessageSearchIndex", Migration0153],
   [154, "WorkflowRunResultPreviews", Migration0154],
+  [155, "DropCommandReceiptSequenceIndex", Migration0155],
+  [156, "StripStoredToolOutputImageBytes", Migration0156],
+  [157, "RemoveGroupConversations", Migration0157],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
@@ -410,6 +416,8 @@ const upstreamMigrationTargets: ReadonlyArray<number | string> = [
   152,
   153,
   154,
+  155,
+  156,
 ];
 
 function upstreamMigrationReceipts<Receipt extends { readonly id: number; readonly name: string }>(

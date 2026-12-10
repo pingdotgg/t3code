@@ -71,7 +71,7 @@ const make = (
         Layer.mergeAll(
           Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({ getInstance }),
           Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
-            resolveLink: () => undefined,
+            resolveLink: () => Effect.undefined,
           }),
           ServerSettings.layerTest({}),
           Layer.mock(TextGenerators.TextGenerators)({ runner }),

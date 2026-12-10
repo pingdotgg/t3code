@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   type ComposerEnvironmentCandidate,
   matchComposerEnvironmentItems,
+  matchComposerProjectItems,
   matchComposerThreadItems,
 } from "@t3tools/client-runtime/composerThreadItems";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
@@ -16,6 +17,7 @@ import {
   getProviderSkillsForSlashMenu,
   getProviderSlashCommandsForSlashMenu,
   isProviderSkillUserInvocable,
+  providerSkillSearchText,
   type ProviderSkillSourceKind,
   resolveProviderSkillSourceKind,
   resolveProviderSkillsForCwd,
@@ -174,6 +176,7 @@ const NO_WORKTREE = Atom.make<string | null>(null);
 const NO_ENTRIES = Atom.make(AsyncResult.initial<ProjectSearchEntriesResult, never>(false));
 const NO_PULL_REQUESTS = Atom.make(AsyncResult.initial<PullRequestListResult, never>(false));
 const NO_SHELLS = Atom.make([]);
+const NO_PROJECTS = Atom.make([]);
 const NO_PRESENTATIONS = Atom.make(new Map());
 const NO_PEER_LINK_NAMES = Atom.make(
   AsyncResult.initial<{
@@ -187,12 +190,17 @@ const NO_PEER_LINK_NAMES = Atom.make(
 /** apps/mobile's composerSlashSkillSearch: lower is better, null when the skill does not match. */
 function scoreSlashSkillQuery(skill: ServerProviderSkill, query: string): number | null {
   if (!skill.enabled) return null;
+  const normalizedQuery = providerSkillSearchText(query);
   const skillQuery =
-    query === "skill" ? "" : query.startsWith("skill:") ? query.slice("skill:".length) : query;
+    normalizedQuery === "skill"
+      ? ""
+      : normalizedQuery.startsWith("skill:")
+        ? normalizedQuery.slice("skill:".length)
+        : normalizedQuery;
   if (!skillQuery) return 0;
   const scores = [
     scoreQueryMatch({
-      value: skill.name.toLowerCase(),
+      value: providerSkillSearchText(skill.name),
       query: skillQuery,
       exactBase: 0,
       prefixBase: 2,
@@ -201,7 +209,7 @@ function scoreSlashSkillQuery(skill: ServerProviderSkill, query: string): number
       boundaryMarkers: ["-", "_", "/"],
     }),
     scoreQueryMatch({
-      value: skill.displayName?.toLowerCase() ?? "",
+      value: providerSkillSearchText(skill.displayName),
       query: skillQuery,
       exactBase: 1,
       prefixBase: 3,
@@ -209,7 +217,7 @@ function scoreSlashSkillQuery(skill: ServerProviderSkill, query: string): number
       includesBase: 7,
     }),
     scoreQueryMatch({
-      value: skill.shortDescription?.toLowerCase() ?? "",
+      value: providerSkillSearchText(skill.shortDescription),
       query: skillQuery,
       exactBase: 20,
       prefixBase: 22,
@@ -217,7 +225,7 @@ function scoreSlashSkillQuery(skill: ServerProviderSkill, query: string): number
       includesBase: 26,
     }),
     scoreQueryMatch({
-      value: skill.description?.toLowerCase() ?? "",
+      value: providerSkillSearchText(skill.description),
       query: skillQuery,
       exactBase: 30,
       prefixBase: 32,
@@ -335,16 +343,18 @@ function skillItems(
   const skills = dedupeProviderSkillsByName(
     resolveProviderSkillsForCwd(provider, cwd, pstackSkills).filter(isProviderSkillUserInvocable),
   );
-  const query = normalizeSearchQuery(trigger.query, { trimLeadingPattern: /^\p{Sc}+/u });
+  const query = providerSkillSearchText(
+    normalizeSearchQuery(trigger.query, { trimLeadingPattern: /^\p{Sc}+/u }),
+  );
   if (!query) {
     return skills.slice(0, 20).map((skill) => skillItem(skill, skill.displayName ?? skill.name));
   }
   const ranked: Array<{ item: ServerProviderSkill; score: number; tieBreaker: string }> = [];
   for (const skill of skills) {
-    const displayLabel = (skill.displayName ?? skill.name).toLowerCase();
+    const displayLabel = providerSkillSearchText(skill.displayName ?? skill.name);
     const scores = [
       scoreQueryMatch({
-        value: skill.name.toLowerCase(),
+        value: providerSkillSearchText(skill.name),
         query,
         exactBase: 0,
         prefixBase: 2,
@@ -363,7 +373,7 @@ function skillItems(
         fuzzyBase: 110,
       }),
       scoreQueryMatch({
-        value: skill.shortDescription?.toLowerCase() ?? "",
+        value: providerSkillSearchText(skill.shortDescription),
         query,
         exactBase: 20,
         prefixBase: 22,
@@ -371,7 +381,7 @@ function skillItems(
         includesBase: 26,
       }),
       scoreQueryMatch({
-        value: skill.description?.toLowerCase() ?? "",
+        value: providerSkillSearchText(skill.description),
         query,
         exactBase: 30,
         prefixBase: 32,
@@ -632,10 +642,22 @@ function Row(props: {
       <ItemIcon item={item} theme={theme} />
       {props.slashSkill && item.type === "skill" ? (
         <View layout={{ flexDirection: "row", flexShrink: 0 }}>
-          <Text fontSize={16} fontWeight="medium" color={theme.muted} numberOfLines={1}>
+          <Text
+            fontSize={16}
+            fontWeight="medium"
+            color={theme.muted}
+            numberOfLines={1}
+            iosRenderer="label"
+          >
             skill:
           </Text>
-          <Text fontSize={16} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
+          <Text
+            fontSize={16}
+            fontWeight="medium"
+            color={theme.foreground}
+            numberOfLines={1}
+            iosRenderer="label"
+          >
             {formatProviderSkillDisplayName(item.skill)}
           </Text>
         </View>
@@ -645,6 +667,7 @@ function Row(props: {
           fontWeight="medium"
           color={theme.foreground}
           numberOfLines={1}
+          iosRenderer="core-text"
           layout={{ flexShrink: item.type === "thread" ? 1 : 0 }}
         >
           {item.label}
@@ -655,6 +678,7 @@ function Row(props: {
           fontSize={13}
           color={theme.muted}
           numberOfLines={1}
+          iosRenderer="core-text"
           ellipsizeMode="tail"
           layout={{ flex: 1, minWidth: 0 }}
         >
@@ -708,6 +732,11 @@ function MenuPopover(props: {
     trigger.kind === "path" && trigger.query.trim() !== ""
       ? environmentThreadShells.threadShellsAtom
       : NO_SHELLS,
+  );
+  const projects = useAtomValue(
+    trigger.kind === "path" && trigger.query.trim() !== ""
+      ? environmentProjects.projectsAtom
+      : NO_PROJECTS,
   );
   const presentations = useAtomValue(
     trigger.kind === "path" && props.mentionsEnvironments
@@ -787,6 +816,11 @@ function MenuPopover(props: {
                 m,
               ),
               ...modelItems(props.options, props.providers, trigger.query),
+              ...matchComposerProjectItems({
+                projects,
+                environmentId,
+                query: trigger.query,
+              }).map((item): CommandItem => ({ ...item, kind: "directory" })),
               ...pathEntries.map((entry): CommandItem => {
                 const parts = entry.path.normalize("NFC").split("/");
                 return {

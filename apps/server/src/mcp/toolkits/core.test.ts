@@ -14,7 +14,6 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   RunId,
-  ThreadGroupDisabledError,
   ThreadId,
   TurnItemId,
   type OrchestrationV2ProjectedTurnItem,
@@ -46,7 +45,6 @@ import * as ModelEvaluations from "../../modelEvaluations/ModelEvaluations.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
-import * as ThreadGroupService from "../../orchestration-v2/ThreadGroupService.ts";
 
 import * as ThreadSearch from "../../orchestration-v2/ThreadSearch.ts";
 import * as ToolSearch from "../../orchestration-v2/ToolSearch.ts";
@@ -85,7 +83,7 @@ import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 const decodeMcpAttachmentInput = Schema.decodeUnknownEffect(McpAttachmentInput);
 const decodeThreadReadResult = Schema.decodeUnknownEffect(OrchestratorMcpThreadReadResult);
 
-const layerThreadToolkitNeedingGroups = McpHttpServer.layerThreadToolkit.pipe(
+const layerThreadToolkit = McpHttpServer.layerThreadToolkit.pipe(
   Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
   Layer.provide(Layer.mock(ToolSearch.ToolSearch)({})),
   Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
@@ -96,9 +94,6 @@ const layerThreadToolkitNeedingGroups = McpHttpServer.layerThreadToolkit.pipe(
   Layer.provide(
     Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
   ),
-);
-const layerThreadToolkit = layerThreadToolkitNeedingGroups.pipe(
-  Layer.provide(Layer.mock(ThreadGroupService.ThreadGroupService)({})),
 );
 const layerProjectCodeToolkit = McpHttpServer.layerProjectCodeToolkit.pipe(
   Layer.provide(Layer.mock(CodeIntelligence.CodeIntelligence)({})),
@@ -732,7 +727,6 @@ it.effect("hides act-as-caller tools from a client caller", () =>
         Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
         Layer.provide(Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({})),
         Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
-        Layer.provide(Layer.mock(ThreadGroupService.ThreadGroupService)({})),
         Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
         Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
         Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
@@ -844,9 +838,13 @@ function scheduledTask(id: string, runtimeMode: "auto" | "full-access"): never {
   } as never;
 }
 
-it.effect.each(["t3_thread_interrupt", "t3_workflow_stop"])(
-  "a caller cannot use %s on a thread that runs above its own modes",
-  (toolName) =>
+it.effect.each([
+  { toolName: "t3_thread_interrupt", args: {} },
+  { toolName: "t3_thread_force_stop", args: { runId: "run:active" } },
+  { toolName: "t3_workflow_stop", args: { subagentId: "workflow-coordinator" } },
+])(
+  "a caller cannot use $toolName on a thread that runs above its own modes",
+  ({ toolName, args }) =>
     Effect.gen(function* () {
       const server = yield* McpServer.McpServer;
       const result = yield* server
@@ -854,7 +852,7 @@ it.effect.each(["t3_thread_interrupt", "t3_workflow_stop"])(
           name: toolName,
           arguments: {
             threadId: "full-access-thread",
-            ...(toolName === "t3_workflow_stop" ? { subagentId: "workflow-coordinator" } : {}),
+            ...args,
           },
         })
         .pipe(
@@ -889,13 +887,13 @@ it.effect.each(["t3_thread_interrupt", "t3_workflow_stop"])(
                 } as never),
               stopWorkflow: () => Effect.die("workflow stop must not dispatch above the ceiling"),
               interruptThread: () => Effect.die("interrupt must not dispatch above the ceiling"),
+              forceStopThread: () => Effect.die("force stop must not dispatch above the ceiling"),
             }),
           ),
           Layer.provide(ServerSettings.layerTest()),
           Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
           Layer.provide(Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({})),
           Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
-          Layer.provide(Layer.mock(ThreadGroupService.ThreadGroupService)({})),
           Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
           Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
           Layer.provide(
@@ -1059,7 +1057,6 @@ it.effect("discovers workflow stop targets and requires orchestration capability
         Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
         Layer.provide(Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({})),
         Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
-        Layer.provide(Layer.mock(ThreadGroupService.ThreadGroupService)({})),
         Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
         Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
         Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
@@ -1193,101 +1190,6 @@ it.effect(
     ),
 );
 
-it.effect("t3_thread_group speaks in handles, and a read-only client can only read it", () => {
-  const seatThreadId = ThreadId.make("seat-thread");
-  const group = {
-    status: "active" as const,
-    primary: { model: "gpt-5", label: "Fable", handle: "fable" },
-    seats: [
-      {
-        threadId: seatThreadId,
-        handle: "astra",
-        label: "Astra",
-        status: "seated" as const,
-        joinedAfterRun: 0,
-      },
-    ],
-    discussion: null,
-    closedBecause: null,
-    closedAt: null,
-  };
-  const threadId = ThreadId.make("other-project-thread");
-  const removed: Array<ThreadId> = [];
-  return Effect.gen(function* () {
-    const server = yield* McpServer.McpServer;
-    const call = (
-      args: Record<string, unknown>,
-      scope: "full-access" | "read-only" = "full-access",
-    ) =>
-      server
-        .callTool({ name: "t3_thread_group", arguments: { threadId, ...args } })
-        .pipe(
-          Effect.provideService(McpInvocationContext.McpInvocationContext, clientScope(scope)),
-          Effect.provideService(McpSchema.McpServerClient, client),
-        );
-
-    expect((yield* call({ action: "status" }, "read-only")).structuredContent).toMatchObject({
-      status: "active",
-    });
-    expect(declaredFailure(yield* call({ action: "end" }, "read-only"))).toMatchObject({
-      code: "capability_denied",
-    });
-
-    yield* call({ action: "remove", handle: "astra" });
-    expect(removed).toEqual([seatThreadId]);
-    expect(declaredFailure(yield* call({ action: "remove", handle: "nobody" }))).toMatchObject({
-      code: "invalid_request",
-      message: "Nobody in this group goes by nobody.",
-    });
-    expect(declaredFailure(yield* call({ action: "invite" }))).toMatchObject({
-      code: "invalid_request",
-      message: "This action needs `modelSelection`.",
-    });
-    expect(
-      declaredFailure(
-        yield* call({
-          action: "invite",
-          modelSelection: { instanceId: "codex", model: "gpt-5" },
-        }),
-      ),
-    ).toMatchObject({
-      code: "invalid_request",
-      message: "Group conversations are off. Turn them on in Settings, then invite again.",
-    });
-  }).pipe(
-    Effect.provide(
-      layerThreadToolkitNeedingGroups.pipe(
-        Layer.provide(
-          Layer.mock(ThreadGroupService.ThreadGroupService)({
-            remove: ({ seatThreadId: seat }) =>
-              Effect.sync(() => {
-                removed.push(seat);
-                return group;
-              }),
-            invite: () => Effect.fail(new ThreadGroupDisabledError({ threadId })),
-          }),
-        ),
-        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-        Layer.provide(NodeCrypto.layer),
-        Layer.provide(
-          Layer.mock(ThreadManagement.ThreadManagementService)({
-            getThreadShell: () =>
-              Effect.succeed({
-                id: threadId,
-                projectId: "other-project",
-                deletedAt: null,
-              } as never),
-            getProjectThreadRecords: () =>
-              Effect.succeed({
-                thread: { id: threadId, projectId: "other-project", group, deletedAt: null },
-              } as never),
-          }),
-        ),
-      ),
-    ),
-  );
-});
-
 it.effect("thread search preserves citations and pagination and returns a thread link", () => {
   const shell = McpToolAccessTestkit.liveThreadShell(threadId);
   const match = {
@@ -1331,7 +1233,6 @@ it.effect("thread search preserves citations and pagination and returns a thread
           }),
         ),
         Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
-        Layer.provide(Layer.mock(ThreadGroupService.ThreadGroupService)({})),
         Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
         Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
         Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),

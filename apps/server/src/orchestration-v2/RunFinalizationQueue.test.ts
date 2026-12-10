@@ -59,12 +59,11 @@ const makeWorker = (
   capture: Effect.Effect<void, CheckpointCapture.CheckpointCaptureExecutionError>,
 ) => {
   const projections = Layer.mock(ProjectionStore.ProjectionStoreV2)({
-    getCheckpointContext: () =>
+    getCheckpointRefresh: () =>
       Effect.succeed({
-        runs: [],
-        checkpointScopes: [{ id: scopeId, runId, kind: "root_run" as const, cwd: "/repo" }],
-        checkpoints: [],
+        scopes: [{ id: scopeId, cwd: "/repo", hasCheckpointForRun: false }],
       }),
+    getRun: () => Effect.undefined,
     getThreadShell: () => Effect.succeed(null),
   });
   const observer = RunFinalization.layerObserver.pipe(
