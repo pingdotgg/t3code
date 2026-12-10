@@ -1571,6 +1571,45 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
     ),
   );
 
+  it.effect("names both blockers of a branch checked out there with commits of its own", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const handoff = yield* HandoffGit.HandoffGit;
+        const { laptop, box, outDir, root } = yield* repos;
+        yield* workOnLaptop(laptop);
+        const packed = yield* handoff.pack({ cwd: laptop, handoffId: "h2b", outDir });
+        // The box's own checkout stays on the branch, with a commit the laptop lacks.
+        yield* sh(box, ["checkout", "--quiet", "-b", "fix/login"]);
+        yield* fileSystem.writeFileString(path.join(box, "box.ts"), "export const mine = 1;\n");
+        yield* sh(box, ["add", "."]);
+        yield* sh(box, ["commit", "--quiet", "-m", "box-only work"]);
+
+        const there = yield* handoff.branchState({ repoRoot: box, branch: "fix/login" });
+        assert.isTrue(there.checkedOut);
+        const checked = yield* handoff
+          .checkBranch({ cwd: laptop, branch: "fix/login", tip: packed.tip, there })
+          .pipe(Effect.flip);
+        const refused = yield* handoff
+          .apply({
+            repoRoot: box,
+            worktreePath: path.join(root, "box-worktree"),
+            handoffId: "h2b",
+            bundlePath: packed.bundlePath,
+            branch: packed.branch,
+            tip: packed.tip,
+            snapshot: packed.snapshot,
+          })
+          .pipe(Effect.flip);
+        for (const error of [checked, refused]) {
+          assert.equal(error._tag, "HandoffBranchCheckedOutError");
+          assert.include(error.message, "commits the handed-off work lacks");
+        }
+      }),
+    ),
+  );
+
   it.effect("refuses a branch that moved on here, and leaves everything as it was", () =>
     Effect.scoped(
       Effect.gen(function* () {

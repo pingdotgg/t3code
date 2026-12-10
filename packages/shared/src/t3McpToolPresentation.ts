@@ -448,6 +448,10 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     "mcp-server-update",
   ),
   t3_thread_launch: tool(["Launch", "Launching", "Launched", "a project thread"], "thread-create"),
+  t3_handoff_branch_check: tool(
+    ["Check", "Checking", "Checked", "a branch for a move"],
+    "thread-create",
+  ),
   t3_thread_import: tool(
     ["Import", "Importing", "Imported", "a thread from another environment"],
     "thread-create",

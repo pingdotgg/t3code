@@ -376,6 +376,34 @@ const make = Effect.gen(function* () {
     return yield* new ThreadHandoffError({ reason: "project_required", message: match.reason });
   });
 
+  /**
+   * Refuses before anything is packed or sent when the branch there would refuse the move.
+   * Applying it there checks again; a machine too old to answer is not asked.
+   */
+  const checkRemoteBranch = Effect.fn("ThreadHandoff.checkRemoteBranch")(function* (
+    scope: McpInvocationContext.McpThreadInvocationScope,
+    environmentId: EnvironmentId,
+    projectId: ProjectId,
+    cwd: string,
+  ) {
+    const head = yield* git.head(cwd);
+    if (head === null) return;
+    const there = yield* forwarding
+      .call(scope, ProjectToolkit.tools.t3_handoff_branch_check, environmentId, {
+        projectId,
+        branch: head.branch,
+      })
+      .pipe(Effect.option);
+    if (Option.isNone(there)) return;
+    yield* git
+      .checkBranch({ cwd, ...head, there: there.value })
+      .pipe(
+        Effect.mapError(
+          (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
+        ),
+      );
+  });
+
   /** The thread's subagents, newest last, each with the thread it ran in. */
   const subagentsOf = Effect.fn("ThreadHandoff.subagentsOf")(function* (threadId: ThreadId) {
     const { subagents } = yield* threads
@@ -1082,6 +1110,15 @@ const make = Effect.gen(function* () {
         thread.projectId,
         projectHint,
       );
+      const cwd =
+        thread.worktreePath ??
+        (yield* projects.getById(thread.projectId).pipe(
+          Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot),
+          Effect.orElseSucceed(() => undefined),
+        ));
+      if (cwd !== undefined) {
+        yield* checkRemoteBranch(scopeFor(thread), input.environmentId, projectId, cwd);
+      }
       const handoffId = (yield* random.uuidV4()).replaceAll("-", "");
       const busy = records.runs.some(
         (run) =>

@@ -271,7 +271,7 @@ const serveBox = (
       McpHttpServer.layerProjectRegistration,
       McpHttpServer.layerAttachmentToolkit,
     ).pipe(
-      Layer.provide(HandoffImport.layer.pipe(Layer.provide(HandoffGit.layer))),
+      Layer.provide(HandoffImport.layer.pipe(Layer.provideMerge(HandoffGit.layer))),
       Layer.provide(
         layerProjects(projects).pipe(Layer.provideMerge(RepositoryIdentityResolver.layer)),
       ),
@@ -1100,7 +1100,8 @@ it.live.each(["branch diverged"] as const)(
             : "A checkout already sits where this one would go.",
         );
         const here = yield* a.orchestrator.getThreadProjection(threadId);
-        expect(here.thread.handoff).toMatchObject({ state: "failed" });
+        // The box answers before anything is sent, so the move never starts.
+        expect(here.thread.handoff).toBeUndefined();
         // Released: the thread takes turns here again.
         yield* a.orchestrator.dispatch({
           type: "message.dispatch",
@@ -1150,6 +1151,9 @@ it.live("a move of a thread on main names every branch blocker on the other mach
       expect(failed.message).toContain("commits the handed-off work lacks");
       // Read on the laptop, "here" would point at the laptop; the blockers are on the box.
       expect(failed.message).not.toMatch(/\bhere\b/);
+      // Refused before the move began, so nothing was packed or uploaded.
+      const here = yield* a.orchestrator.getThreadProjection(threadId);
+      expect(here.thread.handoff).toBeUndefined();
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );

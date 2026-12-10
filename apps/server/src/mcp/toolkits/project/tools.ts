@@ -24,6 +24,8 @@ import {
   SourceControlCloneRepositoryResult,
   OrchestratorMcpThreadImportInput,
   OrchestratorMcpThreadImportResult,
+  OrchestratorMcpHandoffBranchCheckInput,
+  OrchestratorMcpHandoffBranchCheckResult,
 } from "@t3tools/contracts";
 import * as FileSystem from "effect/FileSystem";
 import * as DocumentText from "../../../provider/DocumentText.ts";
@@ -32,6 +34,7 @@ import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
 import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
+import * as HandoffGit from "../../../peer/handoff/HandoffGit.ts";
 import * as ThreadLaunchService from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -220,9 +223,21 @@ const ThreadImportTool = Tool.make("t3_thread_import", {
   // A linked environment's handoff calls this; nothing else is offered it.
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.linkedCallersOnly);
 
+const HandoffBranchCheckTool = Tool.make("t3_handoff_branch_check", {
+  ...shared,
+  description:
+    "Before a thread moves here, reports the commit of `branch` in the project's repository and whether a checkout has it checked out.",
+  parameters: OrchestratorMcpHandoffBranchCheckInput,
+  success: OrchestratorMcpHandoffBranchCheckResult,
+  dependencies: [...shared.dependencies, HandoffGit.HandoffGit],
+})
+  // A linked environment's handoff calls this; nothing else is offered it.
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.linkedCallersOnly);
+
 export const ProjectToolkit = Toolkit.make(
   ThreadLaunchTool,
   ThreadImportTool,
+  HandoffBranchCheckTool,
   ProjectListTool,
   ProjectReadTool,
   ProjectCreateTool,
