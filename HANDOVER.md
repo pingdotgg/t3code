@@ -20,10 +20,10 @@ Stable is the only working branch. The owner had the nightly branch (`5b1a02d133
 `copilot/cli-compat-update` (`ef104c4510`) and a leftover cloud branch (`48c60e039b`) deleted on
 2026-12-07; nothing on them was missing from stable.
 
-### Pull request 2, open
+### Pull request 2, merged 2026-12-10
 
-`claude/confident-knuth-6iu0sv` into the working branch, on `Swiftpaws/t3code`. The owner asked for
-it and merges it; nothing else is waiting on it. Its description lists every check. It holds:
+`claude/confident-knuth-6iu0sv` went into the working branch with a merge commit (`6f5c63563f`), on
+`Swiftpaws/t3code`. Its description lists every check. It holds:
 
 - **Cost note on Long context.** `2x above 272K` under the Long option when Copilot's price list
   has a higher long-context rate; nothing when the rates are equal (`longContextCost` in
@@ -183,18 +183,7 @@ from the old branch; `live` rechecks all rows but auto-accept edits.
 
 ## Open work
 
-### 1. Pull request 2 waits for the owner's word to merge
-
-Every check in [VERIFY.md](.agents/skills/fork-update/VERIFY.md) is recorded as of `77416ffd3d`,
-and the pull request's description lists them. Two costs are the owner's to judge (see "Pull
-request 2, open"): config discovery adds about 8.6k tokens to a thread's first request, and in a
-Hindsight-enabled project the hooks add about 13s before the model call and 3s after it.
-
-Merge only when the owner says so, with a merge commit. A squash or a rebase replaces the commits
-the rows name, and every check would read as owed. After the merge, move this file's pull request
-section into what is done and delete this item.
-
-### 2. After the merge: what the audit found
+### 1. What the audit found
 
 The working branch was audited against Microsoft's SDK 2.0.10 on 2026-12-08, at `1562e1cbe6`.
 The provider's calls match the SDK. Four findings are rated High, none is fixed, pull request 2
