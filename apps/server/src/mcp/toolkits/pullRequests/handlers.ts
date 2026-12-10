@@ -77,6 +77,7 @@ import {
   type ThreadPullRequestEntry,
   alreadyEndedWatchNext,
   CHECKS_ALREADY_PASSED_WATCH_NEXT,
+  snoozedUnwatchNext,
   CHILD_PULL_REQUEST_REPORT_NEXT,
 } from "./tools.ts";
 
@@ -479,7 +480,9 @@ const make = Effect.gen(function* () {
             ? { ...result, next: alreadyEndedWatchNext(result.state) }
             : result.checksState === "passing"
               ? { ...result, next: CHECKS_ALREADY_PASSED_WATCH_NEXT }
-              : result,
+              : result.snoozedUntil !== undefined
+                ? { ...result, next: snoozedUnwatchNext(result.snoozedUntil) }
+                : result,
         ),
         Effect.catchTags({
           PullRequestWatchThreadNotFoundError: (error) =>
@@ -632,17 +635,18 @@ const make = Effect.gen(function* () {
         .pipe(Effect.mapError(forgeFailure));
       for (const comment of unplaced()) {
         const side = comment.side ?? "new";
-        const position = reviewPositionInPatch(diff.patch, comment.path, comment.line, side);
+        const end = reviewPositionInPatch(diff.patch, comment.path, comment.line, side);
         const start =
           comment.startLine === undefined
             ? undefined
             : reviewPositionInPatch(diff.patch, comment.path, comment.startLine, side);
-        if (position !== null) lineShown.add(comment);
-        if (position === null || start === null) continue;
+        if (end !== null) lineShown.add(comment);
+        if (end === null || start === null) continue;
         placed.set(comment, {
           path: comment.path,
-          position,
-          ...(start === undefined ? {} : { startPosition: start }),
+          ...(end.oldPath === undefined ? {} : { oldPath: end.oldPath }),
+          position: end.position,
+          ...(start === undefined ? {} : { startPosition: start.position }),
           body: comment.body,
         });
       }
