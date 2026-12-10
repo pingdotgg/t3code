@@ -173,9 +173,9 @@ export class EnvironmentRegistry extends Context.Service<
       environmentId: EnvironmentId,
     ) => Effect.Effect<void, Persistence.ConnectionPersistenceError | ConnectionAttemptError>;
     /**
-     * Ends an environment's service, waits for all it was still writing, runs `whileStopped`,
-     * and starts a new service whether or not that worked. What `whileStopped` clears stays
-     * cleared: nothing of the old service is left to write it back or to show it from memory.
+     * Has every follower let go of an environment's service, ends it, waits for all of them to
+     * finish writing, runs `whileStopped`, and starts a new service whether or not that worked.
+     * What `whileStopped` clears stays cleared: nothing is left to write it back from memory.
      */
     readonly restart: <E, R>(
       environmentId: EnvironmentId,
@@ -486,15 +486,35 @@ export const make = Effect.gen(function* () {
       ),
     );
 
+  // Environments whose service is being replaced, and how many followers each still has on a
+  // supervisor. A follower's stream holds state that saves itself as it ends, so a restart
+  // has them all let go before it runs the work it wraps.
+  const restarting = yield* SubscriptionRef.make<ReadonlySet<EnvironmentId>>(new Set());
+  const following = yield* SubscriptionRef.make<ReadonlyMap<EnvironmentId, number>>(new Map());
+  const countFollower = (environmentId: EnvironmentId, by: 1 | -1) =>
+    SubscriptionRef.update(following, (current) =>
+      new Map(current).set(environmentId, (current.get(environmentId) ?? 0) + by),
+    );
+
   const followStream: EnvironmentRegistry["Service"]["followStream"] = <A, E, R>(
     environmentId: EnvironmentId,
     stream: Stream.Stream<A, E, R>,
   ) =>
-    Stream.concat(
-      Stream.fromEffect(SubscriptionRef.get(entries)),
-      SubscriptionRef.changes(entries),
+    Stream.zipLatest(
+      Stream.concat(
+        Stream.fromEffect(SubscriptionRef.get(entries)),
+        SubscriptionRef.changes(entries),
+      ),
+      Stream.concat(
+        Stream.fromEffect(SubscriptionRef.get(restarting)),
+        SubscriptionRef.changes(restarting),
+      ),
     ).pipe(
-      Stream.map((current) => Option.fromUndefinedOr(current.get(environmentId))),
+      Stream.map(([current, stopped]) =>
+        stopped.has(environmentId)
+          ? Option.none<ConnectionCatalogEntry>()
+          : Option.fromUndefinedOr(current.get(environmentId)),
+      ),
       Stream.changesWith(
         (previous, current) => Option.getOrNull(previous) === Option.getOrNull(current),
       ),
@@ -511,7 +531,19 @@ export const make = Effect.gen(function* () {
         Option.match({
           onNone: () => Stream.empty,
           onSome: (supervisor) =>
-            Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+            Stream.unwrap(
+              Effect.as(
+                // Released after everything the stream scoped, so zero means it has all ended.
+                Effect.acquireRelease(countFollower(environmentId, 1), () =>
+                  countFollower(environmentId, -1),
+                ),
+                Stream.provideService(
+                  stream,
+                  EnvironmentSupervisor.EnvironmentSupervisor,
+                  supervisor,
+                ),
+              ),
+            ),
         }),
       ),
     );
@@ -1154,24 +1186,43 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  const FOLLOWERS_LET_GO_WITHIN = "10 seconds";
   const restart = <E, R>(environmentId: EnvironmentId, whileStopped: Effect.Effect<void, E, R>) =>
-    withLeaseLock(
-      environmentId,
-      Effect.gen(function* () {
-        const entry = (yield* SubscriptionRef.get(entries)).get(environmentId);
-        if (entry === undefined) return yield* whileStopped;
-        // Closing the scope runs its finalizers, which is where a pending snapshot is saved.
-        yield* closeServiceScope(environmentId);
-        // A new reference for the same entry: followers switch supervisors when it changes.
-        const next = { ...entry };
-        return yield* whileStopped.pipe(
-          Effect.ensuring(
-            SubscriptionRef.update(entries, (current) =>
-              new Map(current).set(environmentId, next),
-            ).pipe(Effect.andThen(createServiceScope(next))),
+    Effect.acquireUseRelease(
+      SubscriptionRef.update(restarting, (current) => new Set(current).add(environmentId)),
+      () =>
+        // Not under the lease lock: a follower may need it to end.
+        SubscriptionRef.changes(following).pipe(
+          Stream.filter((current) => (current.get(environmentId) ?? 0) === 0),
+          Stream.runHead,
+          Effect.timeoutOption(FOLLOWERS_LET_GO_WITHIN),
+          Effect.tap((letGo) =>
+            Option.isSome(letGo)
+              ? Effect.void
+              : Effect.logWarning("Followers of an environment did not end before its restart.", {
+                  environmentId,
+                }),
           ),
-        );
-      }).pipe(Effect.uninterruptible),
+          Effect.andThen(
+            withLeaseLock(
+              environmentId,
+              Effect.gen(function* () {
+                const entry = (yield* SubscriptionRef.get(entries)).get(environmentId);
+                if (entry === undefined) return yield* whileStopped;
+                // Closing the scope runs its finalizers, which is where pending work is saved.
+                yield* closeServiceScope(environmentId);
+                return yield* whileStopped.pipe(Effect.ensuring(createServiceScope(entry)));
+              }).pipe(Effect.uninterruptible),
+            ),
+          ),
+        ),
+      // Followers come back to the new service, also when the work failed.
+      () =>
+        SubscriptionRef.update(restarting, (current) => {
+          const next = new Set(current);
+          next.delete(environmentId);
+          return next;
+        }),
     ).pipe(Effect.withSpan("EnvironmentRegistry.restart"));
 
   const followServerLabel = Effect.fn("EnvironmentRegistry.followServerLabel")(function* (

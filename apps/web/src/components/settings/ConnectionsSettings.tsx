@@ -799,7 +799,7 @@ function ConnectionsSettingsContent({
         title: then === "removed" ? gt`Removed from this device` : gt`Signed out on this device`,
         description: gt`${{ environment: environment.label }} may still list this session. Revoke it there in Settings > Sharing & access.`,
       });
-    } else if (then === "signed-out") {
+    } else if (then === "signed-out" && result.value.signInRemoved) {
       toastManager.add({
         type: "success",
         title: gt`Signed out`,

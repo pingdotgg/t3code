@@ -1141,14 +1141,19 @@ describe("EnvironmentRegistry", () => {
         );
         yield* connected;
 
-        // Whoever follows the environment moves to the new service with it.
+        // Whoever follows the environment moves to the new service with it, and has ended
+        // what it ran on the old one, saving included, before the work runs.
+        const followerEnded = yield* Ref.make(0);
         const followed = yield* Ref.make<ReadonlyArray<unknown>>([]);
         const firstService = yield* Deferred.make<void>();
         const secondService = yield* Deferred.make<void>();
         yield* registry
           .followStream(
             RELAY_TARGET.environmentId,
-            Stream.fromEffect(EnvironmentSupervisor.EnvironmentSupervisor),
+            Stream.fromEffect(EnvironmentSupervisor.EnvironmentSupervisor).pipe(
+              Stream.concat(Stream.never),
+              Stream.ensuring(Ref.update(followerEnded, (ended) => ended + 1)),
+            ),
           )
           .pipe(
             Stream.runForEach((supervisor) =>
@@ -1164,14 +1169,14 @@ describe("EnvironmentRegistry", () => {
 
         // The old service has released its session, finalizers and all, before the work
         // runs, so nothing of it can write after a clearing done here.
-        const releasedDuring = yield* Ref.make(-1);
+        const during = yield* Ref.make<ReadonlyArray<number>>([]);
         yield* registry.restart(
           RELAY_TARGET.environmentId,
-          Ref.get(harness.releasedSessions).pipe(
-            Effect.flatMap((released) => Ref.set(releasedDuring, released)),
+          Effect.all([Ref.get(harness.releasedSessions), Ref.get(followerEnded)]).pipe(
+            Effect.flatMap((seen) => Ref.set(during, seen)),
           ),
         );
-        expect(yield* Ref.get(releasedDuring)).toBe(1);
+        expect(yield* Ref.get(during)).toEqual([1, 1]);
         yield* Deferred.await(secondService);
         const [before, after] = yield* Ref.get(followed);
         expect(before).not.toBe(after);
