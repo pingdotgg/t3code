@@ -14,6 +14,7 @@ import {
   resolveThemeAppearance,
   serializeThemeFile,
   T3_CHAT_THEME,
+  VENATOR_THEME,
   updateCustomTheme,
   CUSTOM_THEMES_STORAGE_KEY,
   createVividThemeColors,
@@ -334,5 +335,33 @@ describe("theme files", () => {
 
     vi.unstubAllGlobals();
     invalidateCustomThemes();
+  });
+
+  it("defines the VENATOR steel built-in theme with WCAG AA contrast and no green accent", () => {
+    expect(VENATOR_THEME.id).toBe("venator");
+    expect(VENATOR_THEME.label).toBe("VENATOR");
+    expect(getThemeModes(VENATOR_THEME)).toEqual(["light", "dark"]);
+    expect(VENATOR_THEME.sidebarArtwork).toBe(true);
+
+    const channels = (value: string) =>
+      [1, 3, 5].map((index) => Number.parseInt(asHex(value).slice(index, index + 2), 16)) as [
+        number,
+        number,
+        number,
+      ];
+
+    for (const mode of ["dark", "light"] as const) {
+      const colors = getThemeColorsForMode(VENATOR_THEME, mode)!;
+      expect(contrastRatio(colors.accentForeground, colors.accent)).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(colors.messageActionForeground, colors.messageAction),
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(colors.text, colors.canvas)).toBeGreaterThanOrEqual(7);
+      // Steel/silver has blue >= green (no green accent hue).
+      for (const role of ["accent", "focus", "update", "messageAction"] as const) {
+        const [, g, b] = channels(colors[role]);
+        expect(b).toBeGreaterThanOrEqual(g);
+      }
+    }
   });
 });
