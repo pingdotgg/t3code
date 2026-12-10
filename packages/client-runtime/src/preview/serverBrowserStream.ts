@@ -248,6 +248,8 @@ export interface PreviewStreamEvents {
 export interface PreviewStreamClient {
   readonly send: (input: PreviewStreamInput) => boolean;
   readonly setPaused: (paused: boolean) => void;
+  /** Changes the frame size cap on the open connection; reconnecting would drop control. */
+  readonly setFrameCap: (maxWidth: number, maxHeight: number) => void;
   readonly stop: () => void;
 }
 
@@ -259,12 +261,14 @@ export function createPreviewStreamClient(
   events: PreviewStreamEvents,
 ): PreviewStreamClient {
   let paused = target.paused === true;
+  let maxWidth = Math.max(1, Math.round(target.maxWidth));
+  let maxHeight = Math.max(1, Math.round(target.maxHeight));
   const streamUrl = () => {
     const query = new URLSearchParams({
       threadId: target.threadId,
       tabId: target.tabId,
-      maxWidth: String(Math.max(1, Math.round(target.maxWidth))),
-      maxHeight: String(Math.max(1, Math.round(target.maxHeight))),
+      maxWidth: String(maxWidth),
+      maxHeight: String(maxHeight),
     });
     if (target.interactive === false) query.set("interactive", "false");
     if (paused) query.set("paused", "true");
@@ -296,6 +300,7 @@ export function createPreviewStreamClient(
   const connect = () => {
     if (stopped) return;
     const connectedPaused = paused;
+    const connectedCap = { maxWidth, maxHeight };
     const ws = new WebSocket(streamUrl());
     ws.binaryType = "arraybuffer";
     socket = ws;
@@ -306,6 +311,9 @@ export function createPreviewStreamClient(
       if (socket !== ws) return;
       opened = true;
       if (paused !== connectedPaused) ws.send(paused ? PAUSE_MESSAGE : RESUME_MESSAGE);
+      if (maxWidth !== connectedCap.maxWidth || maxHeight !== connectedCap.maxHeight) {
+        ws.send(JSON.stringify({ type: "frameCap", maxWidth, maxHeight }));
+      }
       events.onConnectedChange(true);
     });
     ws.addEventListener("message", (event) => {
@@ -493,6 +501,16 @@ export function createPreviewStreamClient(
       const frame = pausedFrame;
       pausedFrame = null;
       if (!nextPaused && frame) events.onFrame(frame);
+    },
+    setFrameCap: (nextWidth, nextHeight) => {
+      nextWidth = Math.max(1, Math.round(nextWidth));
+      nextHeight = Math.max(1, Math.round(nextHeight));
+      if (stopped || (nextWidth === maxWidth && nextHeight === maxHeight)) return;
+      maxWidth = nextWidth;
+      maxHeight = nextHeight;
+      if (socket?.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({ type: "frameCap", maxWidth, maxHeight }));
+      }
     },
     stop: () => {
       stopped = true;

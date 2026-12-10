@@ -248,8 +248,11 @@ export function start(configuration: PreviewStreamConfiguration) {
     const width = Math.round((interactive ? next.width : side) * ratio);
     const height = Math.round((interactive ? next.height : side) * ratio);
     if (cap && cap.width >= width && cap.height >= height) return;
+    const first = cap === null;
     cap = { width: Math.max(width, cap?.width ?? 0), height: Math.max(height, cap?.height ?? 0) };
-    connect();
+    // Reconnecting would make this a new viewer and drop the control it holds.
+    if (first) connect();
+    else client?.setFrameCap(cap.width, cap.height);
   };
   const observer = new ResizeObserver(() => {
     if (resizeTimer !== null) clearTimeout(resizeTimer);

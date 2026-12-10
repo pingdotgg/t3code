@@ -14,6 +14,7 @@ import { act, fakeTimers, render } from "../../test/render";
 const mocks = vi.hoisted(() => ({
   createClient: vi.fn<(target: unknown, handlers: PreviewStreamEvents) => unknown>(),
   setPaused: vi.fn<(paused: boolean) => void>(),
+  setFrameCap: vi.fn<(maxWidth: number, maxHeight: number) => void>(),
   stopClient: vi.fn<() => void>(),
   sent: [] as PreviewStreamInput[],
   access: { url: "ws://preview.test", token: "test" },
@@ -40,10 +41,12 @@ function setup() {
   mocks.sent.length = 0;
   mocks.painted = null;
   mocks.setPaused.mockReset();
+  mocks.setFrameCap.mockReset();
   mocks.stopClient.mockReset();
   mocks.createClient.mockReset().mockImplementation(() => ({
     send: (input: PreviewStreamInput) => mocks.sent.push(input),
     setPaused: mocks.setPaused,
+    setFrameCap: mocks.setFrameCap,
     stop: mocks.stopClient,
   }));
 }
@@ -511,5 +514,6 @@ describe("ServerBrowserSurface frame cap", () => {
 
     expect(mocks.stopClient).not.toHaveBeenCalled();
     expect(mocks.createClient).toHaveBeenCalledOnce();
+    expect(mocks.setFrameCap).toHaveBeenCalledOnce();
   });
 });

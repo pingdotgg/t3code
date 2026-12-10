@@ -109,6 +109,26 @@ describe("preview stream control", () => {
     }
   });
 
+  it("changes the frame cap on the open socket and asks for it on later connections", () => {
+    vi.useFakeTimers();
+    try {
+      const { client, socket } = connect();
+      socket.control(agent);
+      client.setFrameCap(1600, 1200);
+      expect(socket.sent).toEqual(['{"type":"frameCap","maxWidth":1600,"maxHeight":1200}']);
+      client.setFrameCap(1600, 1200);
+      expect(socket.sent).toHaveLength(1);
+
+      socket.dispatchEvent(Object.assign(new Event("close"), { code: 1012 }));
+      vi.advanceTimersByTime(500);
+      const params = new URL(FakeSocket.current.url).searchParams;
+      expect([params.get("maxWidth"), params.get("maxHeight")]).toEqual(["1600", "1200"]);
+      client.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("paints the latest frame an older server sent while paused on resume, never across reconnects", () => {
     vi.useFakeTimers();
     try {

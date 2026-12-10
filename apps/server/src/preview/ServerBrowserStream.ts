@@ -39,10 +39,16 @@ const MAX_SOCKET_BUFFER_BYTES = 8 * 1024 * 1024;
 const LATENCY_PROBE = new Uint8Array(0);
 const textDecoder = new TextDecoder();
 
-const intParam = (params: URLSearchParams, name: string, fallback: number, max: number) => {
-  const value = Number(params.get(name));
+const MAX_FRAME_WIDTH = 7680;
+const MAX_FRAME_HEIGHT = 4320;
+
+const intValue = (raw: unknown, fallback: number, max: number) => {
+  const value = Number(raw);
   return Number.isFinite(value) && value > 0 ? Math.min(Math.round(value), max) : fallback;
 };
+
+const intParam = (params: URLSearchParams, name: string, fallback: number, max: number) =>
+  intValue(params.get(name), fallback, max);
 
 type Frame = Extract<ServerBrowser.ServerBrowserViewerOutput, { readonly _tag: "frame" }>;
 
@@ -54,6 +60,19 @@ const isPause = (message: unknown) =>
 
 const isResume = (message: unknown) =>
   typeof message === "object" && message !== null && "type" in message && message.type === "resume";
+
+const asFrameCap = (message: unknown) =>
+  typeof message === "object" &&
+  message !== null &&
+  "type" in message &&
+  message.type === "frameCap" &&
+  "maxWidth" in message &&
+  "maxHeight" in message
+    ? {
+        maxWidth: intValue(message.maxWidth, 0, MAX_FRAME_WIDTH),
+        maxHeight: intValue(message.maxHeight, 0, MAX_FRAME_HEIGHT),
+      }
+    : null;
 
 const parseMessage = (chunk: Uint8Array | string): unknown => {
   try {
@@ -100,8 +119,8 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
           threadId,
           tabId,
           canOperate,
-          maxWidth: intParam(params, "maxWidth", 1280, 7680),
-          maxHeight: intParam(params, "maxHeight", 800, 4320),
+          maxWidth: intParam(params, "maxWidth", 1280, MAX_FRAME_WIDTH),
+          maxHeight: intParam(params, "maxHeight", 800, MAX_FRAME_HEIGHT),
           quality: intParam(params, "quality", DEFAULT_QUALITY, 100),
           ...(paused ? { paused: true } : {}),
         })
@@ -244,6 +263,13 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
             dropped ? Effect.forkScoped(dropped.ack) : Effect.void,
             viewer.setPaused(nextPaused).pipe(Effect.forkScoped, Effect.asVoid),
           );
+        }
+        const frameCap = asFrameCap(message);
+        if (frameCap !== null) {
+          if (frameCap.maxWidth === 0 || frameCap.maxHeight === 0) return;
+          return yield* viewer
+            .setFrameCap(frameCap.maxWidth, frameCap.maxHeight)
+            .pipe(Effect.forkScoped, Effect.asVoid);
         }
         // Ownership serializes actions in the service. Keep reading so dialog
         // replies and takeover can unblock an action already waiting on the page.

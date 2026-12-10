@@ -110,6 +110,7 @@ it.effect.each([
           return {
             output,
             setPaused: () => Effect.void,
+            setFrameCap: () => Effect.void,
             input: (message) =>
               Effect.sync(() => {
                 if (inputs.push(message) > mutations.length) delivered.resolve();
@@ -204,7 +205,12 @@ it.effect("sends replies ahead of stale frames and only the newest frame after a
       openDownload: () => Effect.succeedNone,
       answerFileChooser: () => Effect.succeed(false),
       attachViewer: () =>
-        Effect.succeed({ output, setPaused: () => Effect.void, input: () => Effect.void }),
+        Effect.succeed({
+          output,
+          setPaused: () => Effect.void,
+          setFrameCap: () => Effect.void,
+          input: () => Effect.void,
+        }),
     });
     const services = yield* Layer.build(
       HttpRouter.serve(
@@ -549,12 +555,13 @@ it.effect.each([
   }),
 );
 
-it.effect("pauses and resumes frame streaming over the wire for read-only viewers", () =>
+it.effect("pauses, resumes and resizes frame streaming over the wire for read-only viewers", () =>
   Effect.gen(function* () {
     const output = yield* Queue.make<ServerBrowser.ServerBrowserViewerOutput>();
     const attachments: Parameters<ServerBrowser.ServerBrowser["Service"]["attachViewer"]>[0][] = [];
     const pausedCalls: boolean[] = [];
     const pauseEvents = yield* Queue.unbounded<boolean>();
+    const frameCaps = yield* Queue.unbounded<readonly [number, number]>();
     const ackedFrames = yield* Queue.unbounded<number>();
     const frame = (id: number): ServerBrowser.ServerBrowserViewerOutput => ({
       _tag: "frame",
@@ -575,6 +582,7 @@ it.effect("pauses and resumes frame streaming over the wire for read-only viewer
               Effect.sync(() => {
                 pausedCalls.push(paused);
               }).pipe(Effect.andThen(Queue.offer(pauseEvents, paused)), Effect.asVoid),
+            setFrameCap: (maxWidth, maxHeight) => Queue.offer(frameCaps, [maxWidth, maxHeight]),
             input: () => Effect.die("read-only viewer must not forward page input"),
           };
         }),
@@ -660,5 +668,10 @@ it.effect("pauses and resumes frame streaming over the wire for read-only viewer
     expect(yield* Queue.take(ackedFrames)).toBe(3);
     expect(receivedFrames).toEqual([2]);
     expect(pausedCalls).toEqual([false, true]);
+
+    // A new frame cap reaches the attached viewer, clamped, without attaching another.
+    socket.send(JSON.stringify({ type: "frameCap", maxWidth: 1600, maxHeight: 9000 }));
+    expect(yield* Queue.take(frameCaps)).toEqual([1600, 4320]);
+    expect(attachments).toHaveLength(1);
   }),
 );
