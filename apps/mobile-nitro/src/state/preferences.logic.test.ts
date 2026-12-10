@@ -121,6 +121,13 @@ describe("decodePreferences", () => {
       connectDevicesSeenThrough: { "env-1": 1_750_000_000_000 },
       microphones: [{ kind: "bluetooth", uid: "bt-1", name: "AirPods Pro" }, { kind: "builtIn" }],
       liveActivitiesEnabled: false,
+      threadPull: {
+        enabled: false,
+        left: "archive",
+        up: "pin",
+        right: "snooze",
+        snooze: { kind: "after", minutes: 60 },
+      },
       streamingHapticsEnabled: true,
       usageLimitsShowUsed: true,
     } as const;

@@ -31,8 +31,9 @@ import {
  */
 export function ThreadUndoNotice(props: {
   readonly visible: boolean;
-  readonly onOpenThread: OpenThread;
-  readonly onClearanceChange: (clearance: number) => void;
+  readonly onOpenThread?: OpenThread;
+  readonly onClearanceChange?: (clearance: number) => void;
+  readonly bottom?: number;
   /** Shown in place of the load pill and undo toast while selecting threads. */
   readonly selectionBar?: ReactNode;
 }) {
@@ -67,38 +68,41 @@ export function ThreadUndoNotice(props: {
   if (instance.notice !== notice) setInstance({ notice, key: instance.key + 1 });
   if (!props.visible) return null;
   const hasSelectionBar = props.selectionBar !== undefined && props.selectionBar !== null;
+  if (!hasSelectionBar && notice === null && props.onOpenThread === undefined) return null;
   const foldedResting =
     rootMetrics?.hasHinge &&
     rootMetrics.horizontalSizeClass === "compact" &&
     threadsTab?.searchMode === "resting";
   const bottom =
-    Platform.OS === "ios"
-      ? foldedResting
-        ? // Sit level with the rail's tab pill, which floats inside the bottom safe area.
-          Math.max(
-            rootMetrics.bottomBarInset ?? rootMetrics.safeArea.bottom + 8,
-            keyboardHeight + 8,
-          )
-        : rootMetrics?.hasHinge && rootMetrics.verticalBarEdge !== "none"
-          ? // The column's safe area already includes UIKit's search toolbar in this posture.
-            workspaceSearchBottomClearance({
-              bottomInset: rootMetrics.safeArea.bottom,
-              bottomBarInset: rootMetrics.bottomBarInset,
-              keyboardHeight,
-            }) -
-            16 +
-            8
-          : Math.max(
-              insets.bottom,
-              columnMetrics?.safeArea.bottom ?? 0,
-              (workspace?.bottomClearance ?? 0) - workspacePadding,
-            ) + 8
-      : floatingTabsEnabled && keyboardHeight === 0
-        ? Math.max(insets.bottom + 12, workspace?.bottomClearance ?? 0)
-        : Math.max(insets.bottom, fabTop ?? 0) + 12;
+    props.bottom !== undefined
+      ? props.bottom
+      : Platform.OS === "ios"
+        ? foldedResting
+          ? // Sit level with the rail's tab pill, which floats inside the bottom safe area.
+            Math.max(
+              rootMetrics.bottomBarInset ?? rootMetrics.safeArea.bottom + 8,
+              keyboardHeight + 8,
+            )
+          : rootMetrics?.hasHinge && rootMetrics.verticalBarEdge !== "none"
+            ? // The column's safe area already includes UIKit's search toolbar in this posture.
+              workspaceSearchBottomClearance({
+                bottomInset: rootMetrics.safeArea.bottom,
+                bottomBarInset: rootMetrics.bottomBarInset,
+                keyboardHeight,
+              }) -
+              16 +
+              8
+            : Math.max(
+                insets.bottom,
+                columnMetrics?.safeArea.bottom ?? 0,
+                (workspace?.bottomClearance ?? 0) - workspacePadding,
+              ) + 8
+        : floatingTabsEnabled && keyboardHeight === 0
+          ? Math.max(insets.bottom + 12, workspace?.bottomClearance ?? 0)
+          : Math.max(insets.bottom, fabTop ?? 0) + 12;
   const reportClearance = (measuredHeight?: number) => {
     const height = measuredHeight ?? pillHeight.current;
-    props.onClearanceChange(height === null ? 0 : bottom + height + 8);
+    props.onClearanceChange?.(height === null ? 0 : bottom + height + 8);
   };
   const noticeCount = notice?.count ?? 1;
   const undoMessage =
@@ -154,13 +158,15 @@ export function ThreadUndoNotice(props: {
       {hasSelectionBar ? (
         props.selectionBar
       ) : notice === null ? (
-        <HostPressurePill
-          onOpenThread={props.onOpenThread}
-          onCollapsedHeightChange={(height) => {
-            pillHeight.current = height;
-            reportClearance();
-          }}
-        />
+        props.onOpenThread === undefined ? null : (
+          <HostPressurePill
+            onOpenThread={props.onOpenThread}
+            onCollapsedHeightChange={(height) => {
+              pillHeight.current = height;
+              reportClearance();
+            }}
+          />
+        )
       ) : (
         <Toast
           message={undoMessage}

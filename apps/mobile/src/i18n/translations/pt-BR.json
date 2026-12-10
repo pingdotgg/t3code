@@ -13046,6 +13046,7 @@
       }
     ]
   ],
+  "1e01e7ee94404b0a": "Nova",
   "5661986afecc9e5e": "Direcionamento · aguardando leitura",
   "270bc6ec122a3a2f": "Direcionamento aguardando o agente lê-lo depois que o comando em execução terminar",
   "f79d0bbc0cdc88f6": "Direcionada",
@@ -13963,6 +13964,19 @@
   "7e2ae05570ad9a39": "Seleciona esta thread.",
   "56ef974c72b05473": "Tirar foto",
   "b3e9819921187846": "Não foi possível abrir a câmera.",
+  "3e1fbabde8266a44": "Direções",
+  "79fbc25b2f3ab014": "Puxe além do fim de uma thread, incline para uma ação e solte.",
+  "3beb48745904aca2": "Ações de puxar",
+  "bed086db0fdeddf5": "Ações de puxar",
+  "aa23be4aee02bc11": "barra de puxar",
+  "b2d40436b4a3798b": "gesto",
+  "79fe996741d3d35a": "nova thread",
+  "2eb81788ba8a24d5": "Nova thread",
+  "8ad516b50a2c64c7": "Inclinar à esquerda",
+  "0128d4d78d50b4cb": "Para cima",
+  "e59a48527a6297e9": "Inclinar à direita",
+  "fed89221ff09df66": "Desativado",
+  "2ed5acf5fdb9f854": [["label"], ", ", ["time"]],
   "ee904ce2d9eb12e8": "Não foi possível carregar esta imagem.",
   "3b4425712658dc07": "Permita que o T3 Code adicione fotos nos Ajustes.",
   "9cbfb8fc9be6b579": ["Monitorando os pull requests ", ["references"]],
@@ -14084,5 +14098,10 @@
       "v": "v"
     },
     "% usado até agora"
-  ]
+  ],
+  "31443589e1570718": "Chat paralelo",
+  "fecdabe6799fc04c": "Chat paralelo",
+  "2ddf87b62aac164d": "Ramificar",
+  "4b322e3f114a36ef": "chat paralelo",
+  "481b310236a86177": "ramificar"
 }

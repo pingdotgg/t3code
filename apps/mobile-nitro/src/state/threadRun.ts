@@ -174,6 +174,10 @@ export function useQueuedRunEdit(ref: ThreadRef | null): QueuedRunEdit | null {
   return useAtomValue(ref === null ? NO_EDIT : editAtomFamily(threadKey(ref)));
 }
 
+export function hasQueuedRunEdit(ref: ThreadRef): boolean {
+  return appAtomRegistry.get(queuedRunEdits.atom)[threadKey(ref)] !== undefined;
+}
+
 export function useQueuedRunEditSaving(ref: ThreadRef): boolean {
   return useAtomValue(savingAtomFamily(threadKey(ref)));
 }

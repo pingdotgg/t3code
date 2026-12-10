@@ -456,6 +456,12 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     }
   }
 
+  func selectionHaptic() throws {
+    DispatchQueue.main.async {
+      UISelectionFeedbackGenerator().selectionChanged()
+    }
+  }
+
   func preloadSymbols(symbols: [SymbolPreload]) throws {
     MainActor.assumeIsolated { HybridSymbolIconView.preload(symbols) }
   }

@@ -12949,6 +12949,7 @@
       }
     ]
   ],
+  "1e01e7ee94404b0a": "Ny",
   "5661986afecc9e5e": "Omstyrning · väntar på att läsas",
   "270bc6ec122a3a2f": "Styr om väntar på att agenten läser den när det pågående kommandot är klart",
   "f79d0bbc0cdc88f6": "Styr om",
@@ -13825,6 +13826,19 @@
   "7e2ae05570ad9a39": "Markerar denna tråd.",
   "56ef974c72b05473": "Ta foto",
   "b3e9819921187846": "Det gick inte att öppna kameran.",
+  "3e1fbabde8266a44": "Riktningar",
+  "79fbc25b2f3ab014": "Dra förbi slutet av en tråd, luta mot en åtgärd och släpp.",
+  "3beb48745904aca2": "Dragåtgärder",
+  "bed086db0fdeddf5": "Dragåtgärder",
+  "aa23be4aee02bc11": "dragfält",
+  "b2d40436b4a3798b": "gest",
+  "79fe996741d3d35a": "ny tråd",
+  "2eb81788ba8a24d5": "Ny tråd",
+  "8ad516b50a2c64c7": "Luta åt vänster",
+  "0128d4d78d50b4cb": "Rakt upp",
+  "e59a48527a6297e9": "Luta åt höger",
+  "fed89221ff09df66": "Av",
+  "2ed5acf5fdb9f854": [["label"], ", ", ["time"]],
   "ee904ce2d9eb12e8": "Det gick inte att läsa in den här bilden.",
   "3b4425712658dc07": "Tillåt T3 Code att lägga till bilder i Inställningar.",
   "9cbfb8fc9be6b579": ["Bevakar pull requests ", ["references"]],
@@ -13946,5 +13960,10 @@
       "v": "v"
     },
     " % använt vid det här laget"
-  ]
+  ],
+  "31443589e1570718": "Sidochatt",
+  "fecdabe6799fc04c": "Sidochatt",
+  "2ddf87b62aac164d": "Forka",
+  "4b322e3f114a36ef": "sidochatt",
+  "481b310236a86177": "forka"
 }

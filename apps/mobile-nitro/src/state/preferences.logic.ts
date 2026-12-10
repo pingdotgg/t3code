@@ -6,6 +6,11 @@ import {
 import { SavedViewIdentity } from "@t3tools/client-runtime/saved-views";
 import { readSearchQueryHistory } from "@t3tools/client-runtime/search-query-history";
 import {
+  decodeThreadPullSettings,
+  DEFAULT_THREAD_PULL_SETTINGS,
+  ThreadPullSettings,
+} from "@t3tools/client-runtime/thread-pull-settings";
+import {
   EnvironmentId,
   IssueInvolvement,
   IssueListSort,
@@ -255,6 +260,7 @@ const Preferences = Schema.Struct({
   /** Android-only: `null` defaults to One UI on Samsung, Material elsewhere. */
   androidNavigationStyle: Schema.NullOr(AndroidNavigationStyle),
   followUpBehavior: FollowUpBehavior,
+  threadPull: ThreadPullSettings,
   composerEnterBehavior: ComposerEnterBehavior,
   projectGroupingMode: SidebarProjectGroupingMode,
   threadListFilters: ThreadListFilters,
@@ -310,6 +316,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   terminalFontSize: null,
   androidNavigationStyle: null,
   followUpBehavior: "steer",
+  threadPull: DEFAULT_THREAD_PULL_SETTINGS,
   composerEnterBehavior: "send",
   projectGroupingMode: "repository",
   threadListFilters: { environmentId: null, projectKey: null },
@@ -405,6 +412,7 @@ export function decodePreferences(raw: string | undefined): Preferences {
       record.followUpBehavior,
       DEFAULT_PREFERENCES.followUpBehavior,
     ),
+    threadPull: decodeThreadPullSettings(record.threadPull),
     composerEnterBehavior: fieldOr(
       ComposerEnterBehavior,
       record.composerEnterBehavior,

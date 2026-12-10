@@ -37,7 +37,16 @@ import {
   isIndefiniteSnooze,
   isThreadWokeUnseen,
   snoozeWakeLabel,
+  canSnooze,
 } from "@t3tools/client-runtime/state/thread-settled";
+import {
+  applySideChatPullPrefix,
+  THREAD_PULL_DEFAULT_INDEX,
+} from "@t3tools/client-runtime/thread-pull-settings";
+import { resolveV2ItemSupport } from "@t3tools/client-runtime/state/item-support";
+import { latestForkableAssistantTarget } from "@t3tools/client-runtime/state/thread-workflows";
+import { useThreadPullActions } from "./useThreadPullActions";
+import { threadCanArchive } from "../home/threadArchive";
 import type { WorktreeSetupCardProps } from "./worktree-setup-card";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
 import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
@@ -322,6 +331,7 @@ export interface ThreadDetailScreenProps {
   readonly layoutVariant?: LayoutVariant;
   readonly usesAutomaticContentInsets?: boolean;
   readonly onHeaderMaterialVisibilityChange?: (visible: boolean) => void;
+  readonly onReturnToList?: () => void;
   readonly onOpenConnectionEditor: () => void;
   readonly onChangeDraftMessage: (value: string) => void;
   readonly onPickDraftMedia: (source: ComposerMediaSource) => Promise<void>;
@@ -738,6 +748,75 @@ function ThreadDetailBody(
       snoozedUntil,
     });
   const settled = configLoaded && props.selectedThread.settledOverride === "settled";
+  const activeUserInputRequestId = props.activePendingUserInput?.requestId ?? null;
+  const composerSlotHidden =
+    activeUserInputRequestId !== null ||
+    props.creationState?.kind === "failed" ||
+    threadHandoffClosesComposer(props.selectedThread.handoff);
+  const offersSideChat =
+    props.offersSideChat &&
+    !props.draftMode &&
+    !isProviderSubagent &&
+    !composerSlotHidden &&
+    props.canOperateThread &&
+    props.queuedRunEdit === null &&
+    props.activePendingApproval === null &&
+    props.activePendingUserInput === null;
+  const handleStartSideChat = () => {
+    if (!offersSideChat || props.composerDraftKey === null) return;
+    const draftMessage = getComposerDraftSnapshot(props.composerDraftKey).text;
+    const nextDraft = applySideChatPullPrefix(draftMessage);
+    const changed = nextDraft !== draftMessage;
+    if (changed) props.onChangeDraftMessage(nextDraft);
+    requestAnimationFrame(() => {
+      composerEditorRef.current?.focus();
+      if (changed) {
+        composerEditorRef.current?.setSelection({
+          start: nextDraft.length,
+          end: nextDraft.length,
+        });
+      }
+    });
+  };
+  const forkTarget = (() => {
+    if (props.draftMode || props.activeThreadBusy || props.selectedThreadDetailRef === null) {
+      return null;
+    }
+    const detail = appAtomRegistry.get(
+      environmentThreadDetails.threadAtom(props.selectedThreadDetailRef),
+    );
+    if (detail === null) return null;
+    return latestForkableAssistantTarget(detail.projection.visibleTurnItems, (projectedItem) => {
+      const source =
+        projectedItem.sourceThreadId === props.selectedThread.id
+          ? detail
+          : appAtomRegistry.get(
+              environmentThreadDetails.threadAtom({
+                environmentId: props.environmentId,
+                threadId: projectedItem.sourceThreadId,
+              }),
+            );
+      return source === null
+        ? undefined
+        : resolveV2ItemSupport(source.projection, projectedItem.sourceItemId).providerSession
+            ?.capabilities;
+    });
+  })();
+  const pullActions = useThreadPullActions({
+    environmentId: props.environmentId,
+    threadId: props.selectedThread.id,
+    canSettle: configLoaded && !settled,
+    canSnooze: configLoaded && !snoozed && canSnooze(props.selectedThread, { now: lifecycleNow }),
+    canArchive:
+      props.selectedThread.archivedAt === null && threadCanArchive(props.selectedThread.runtime),
+    canPin: configLoaded && props.selectedThread.archivedAt === null,
+    pinned: props.selectedThread.pinnedAt != null,
+    canSideChat: offersSideChat && props.composerDraftKey !== null,
+    onStartSideChat: handleStartSideChat,
+    forkTarget,
+    now: lifecycleNow,
+    onReturnToList: props.onReturnToList,
+  });
   const wokeAt = configLoaded ? threadWokeAt(props.selectedThread, { now: lifecycleNow }) : null;
   const woke = isThreadWokeUnseen({
     wokeAt,
@@ -1102,12 +1181,7 @@ function ThreadDetailBody(
     readonly requestId: RuntimeRequestId;
     readonly collapsed: boolean;
   } | null>(null);
-  const activeUserInputRequestId = props.activePendingUserInput?.requestId ?? null;
   const questionInFlow = Platform.OS === "android" && activeUserInputRequestId !== null;
-  const composerSlotHidden =
-    activeUserInputRequestId !== null ||
-    props.creationState?.kind === "failed" ||
-    threadHandoffClosesComposer(props.selectedThread.handoff);
   const pendingMessageEditBlocked =
     composerSlotHidden ||
     queuedRunEditBlockedReason(
@@ -1760,6 +1834,8 @@ function ThreadDetailBody(
                         : undefined
                     }
                     onUseArtifactTemplate={handleUseArtifactTemplate}
+                    pullActions={props.canOperateThread ? pullActions : undefined}
+                    pullDefaultAction={THREAD_PULL_DEFAULT_INDEX}
                   />
                 </McpServerIconsProvider>
               </ColumnWidth>
@@ -2135,14 +2211,7 @@ function ThreadDetailBody(
                               onFreshSession: () => setFreshSessionPending(selectedThreadKey, true),
                             }
                           : {})}
-                        offersSideChat={
-                          props.offersSideChat &&
-                          !props.draftMode &&
-                          props.canOperateThread &&
-                          props.queuedRunEdit === null &&
-                          props.activePendingApproval === null &&
-                          props.activePendingUserInput === null
-                        }
+                        offersSideChat={offersSideChat}
                         serverConfig={props.serverConfig}
                         queueCount={props.selectedThreadQueueCount}
                         activeThreadBusy={props.activeThreadBusy}

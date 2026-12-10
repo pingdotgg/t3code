@@ -4,6 +4,7 @@ import { isAtomCommandInterrupted, runAtomCommand } from "@t3tools/client-runtim
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   type OrchestrationV2ProjectedTurnItem,
+  type RunId,
   type ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
@@ -45,6 +46,71 @@ function waitForThreadShell(ref: ScopedThreadRef): Promise<boolean> {
   });
 }
 
+const forkingThreadKeys = new Set<string>();
+
+function forkKey(ref: ScopedThreadRef): string {
+  return `${ref.environmentId}:${ref.threadId}`;
+}
+
+export function isForkingThread(ref: ScopedThreadRef): boolean {
+  return forkingThreadKeys.has(forkKey(ref));
+}
+
+export async function forkThreadFromRun(input: {
+  readonly threadRef: ScopedThreadRef;
+  readonly sourceThreadId: ThreadId;
+  readonly runId: RunId;
+  readonly navigation: Pick<StackNavigationProp<DetailRoutes>, "isFocused" | "push">;
+}): Promise<void> {
+  const key = forkKey(input.threadRef);
+  if (forkingThreadKeys.has(key)) return;
+  forkingThreadKeys.add(key);
+  const { environmentId } = input.threadRef;
+  const targetThreadId = ThreadId.make(randomUUID());
+  const sourceTitle =
+    appAtomRegistry.get(environmentThreadShells.threadShellAtom(input.threadRef))?.title ??
+    mNow(msg("Thread"));
+  const title = mNow(msg`${{ title: sourceTitle }} fork`);
+  impactHaptic();
+  const result = await runAtomCommand(appAtomRegistry, threadEnvironment.forkFromRun, {
+    environmentId,
+    input: {
+      sourceThreadId: input.sourceThreadId,
+      targetThreadId,
+      runId: input.runId,
+      title,
+      creationSource: "mobile",
+    },
+  });
+  if (isAtomCommandInterrupted(result)) {
+    forkingThreadKeys.delete(key);
+    return;
+  }
+  if (result._tag !== "Success") {
+    forkingThreadKeys.delete(key);
+    void showAlert(
+      mNow(msg("Could not confirm fork")),
+      mNow(msg("Reconnect and check the thread list before trying again.")),
+    );
+    return;
+  }
+  const ready = await waitForThreadShell({ environmentId, threadId: targetThreadId });
+  forkingThreadKeys.delete(key);
+  if (!ready) {
+    void showAlert(
+      mNow(msg("Fork created")),
+      mNow(
+        msg(
+          "Its thread data did not reach this client. Reconnect and try opening it from the thread list.",
+        ),
+      ),
+    );
+    return;
+  }
+  if (!input.navigation.isFocused()) return;
+  input.navigation.push("Thread", { environmentId, threadId: targetThreadId, title, subtitle: "" });
+}
+
 const FORK_BUTTON_LAYOUT = {
   width: 30,
   height: 30,
@@ -83,52 +149,14 @@ export const ForkButton = memo(function ForkButton(props: {
   if (!canFork || runId === null) return null;
 
   const fork = async () => {
-    const { environmentId } = props.threadRef;
-    const targetThreadId = ThreadId.make(randomUUID());
-    const sourceTitle =
-      appAtomRegistry.get(environmentThreadShells.threadShellAtom(props.threadRef))?.title ??
-      mNow(msg("Thread"));
-    const title = mNow(msg`${{ title: sourceTitle }} fork`);
     setBusy(true);
-    impactHaptic();
-    const result = await runAtomCommand(appAtomRegistry, threadEnvironment.forkFromRun, {
-      environmentId,
-      input: {
-        sourceThreadId: projectedItem.sourceThreadId,
-        targetThreadId,
-        runId,
-        title,
-        creationSource: "mobile",
-      },
+    await forkThreadFromRun({
+      threadRef: props.threadRef,
+      sourceThreadId: projectedItem.sourceThreadId,
+      runId,
+      navigation,
     });
-    if (isAtomCommandInterrupted(result)) {
-      setBusy(false);
-      return;
-    }
-    if (result._tag !== "Success") {
-      setBusy(false);
-      void showAlert(
-        mNow(msg("Could not confirm fork")),
-        mNow(msg("Reconnect and check the thread list before trying again.")),
-      );
-      return;
-    }
-    const ready = await waitForThreadShell({ environmentId, threadId: targetThreadId });
     setBusy(false);
-    if (!ready) {
-      void showAlert(
-        mNow(msg("Fork created")),
-        mNow(
-          msg(
-            "Its thread data did not reach this client. Reconnect and try opening it from the thread list.",
-          ),
-        ),
-      );
-      return;
-    }
-    // Each thread is its own route here, so losing focus covers switching chats in the split view.
-    if (!navigation.isFocused()) return;
-    navigation.push("Thread", { environmentId, threadId: targetThreadId, title, subtitle: "" });
   };
 
   return (

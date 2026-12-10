@@ -34,6 +34,7 @@ import { NavigationTabsScreen } from "./NavigationTabsScreen.tsx";
 import { NotificationsScreen } from "./NotificationsScreen.tsx";
 import { ChatScreen, GeneralScreen, KeyboardScreen, LanguageScreen } from "./PreferencePages.tsx";
 import { ProjectScreen, ProjectsScreen } from "./ProjectsScreen.tsx";
+import { PullActionsScreen } from "./PullActionsScreen.tsx";
 import { ProvidersScreen } from "./ProvidersScreen.tsx";
 import { ScheduledTaskBranchScreen, ScheduledTaskThreadScreen } from "./ScheduledTaskPickers.tsx";
 import { ScheduledTaskScreen, ScheduledTasksScreen } from "./ScheduledTasksScreen.tsx";
@@ -67,6 +68,7 @@ const StandardAppearanceScreen = standardSettings(AppearanceScreen);
 const StandardThreadRowsScreen = standardSettings(ThreadRowsScreen);
 const StandardNavigationTabsScreen = standardSettings(NavigationTabsScreen);
 const StandardChatScreen = standardSettings(ChatScreen);
+const StandardPullActionsScreen = standardSettings(PullActionsScreen);
 const StandardKeyboardScreen = standardSettings(KeyboardScreen);
 const StandardVoiceScreen = standardSettings(VoiceScreen);
 const StandardVoiceModelsScreen = standardSettings(VoiceModelsScreen);
@@ -156,6 +158,12 @@ export function SettingsTab() {
         component={StandardChatScreen}
         getId={() => "Chat"}
         options={{ title: m(msg("Chat")) }}
+      />
+      <SettingsStack.Screen
+        name="PullActions"
+        component={StandardPullActionsScreen}
+        getId={() => "PullActions"}
+        options={{ title: m(msg({ context: "settings page title" })`Pull actions`) }}
       />
       <SettingsStack.Screen
         name="Keyboard"

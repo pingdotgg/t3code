@@ -23260,6 +23260,14 @@
   "466fedece1f482ae": "Modèle",
   "b04d07a7e53f477b": "Le modèle OpenRouter qui transcrit votre dictée.",
   "e7099a2abf7a2773": "tts synthèse vocale parler lecture à voix haute voix lecture Grok OpenRouter ElevenLabs",
+  "ac0e7f48d9a9bd7e": "Reporter",
+  "d49a2e7210b8429e": "Archiver",
+  "2eb81788ba8a24d5": "Nouveau fil",
+  "8ad516b50a2c64c7": "Incliner à gauche",
+  "0128d4d78d50b4cb": "Tout droit",
+  "e59a48527a6297e9": "Incliner à droite",
+  "fed89221ff09df66": "Désactivé",
+  "2ed5acf5fdb9f854": [["label"], ", ", ["time"]],
   "9cbfb8fc9be6b579": ["Suivi des demandes de fusion ", ["references"]],
   "8aa9ad39cfb09049": "Le relais limite les mises à jour d'activité de l'agent provenant de cet environnement.",
   "a00650204a67f954": "Seule une adresse trouvée par T3 Connect peut être associée directement.",
@@ -23328,5 +23336,7 @@
   "ca834f7ebabb9f37": [["label"], " : ", ["used"], " % utilisé sur ", ["accounts"], " comptes"],
   "39b83a62239554fc": "Réinitialiser le sens des barres de limite d’utilisation à la valeur par défaut",
   "1d28859f957f9a4b": "Utilisé",
-  "4817dcff4ca87b3a": [["elapsed"], " % utilisé à ce stade"]
+  "4817dcff4ca87b3a": [["elapsed"], " % utilisé à ce stade"],
+  "fecdabe6799fc04c": "Discussion annexe",
+  "2ddf87b62aac164d": "Forker"
 }

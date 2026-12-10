@@ -13101,6 +13101,7 @@
       }
     ]
   ],
+  "1e01e7ee94404b0a": "Neu",
   "5661986afecc9e5e": "Umlenkung · wartet darauf, gelesen zu werden",
   "270bc6ec122a3a2f": "Umlenkung wartet darauf, dass der Agent sie nach Ende des laufenden Befehls liest",
   "f79d0bbc0cdc88f6": "Umlenkung",
@@ -14017,6 +14018,19 @@
   "7e2ae05570ad9a39": "Wählt diesen Thread aus.",
   "56ef974c72b05473": "Foto aufnehmen",
   "b3e9819921187846": "Die Kamera konnte nicht geöffnet werden.",
+  "3e1fbabde8266a44": "Richtungen",
+  "79fbc25b2f3ab014": "Ziehe über das Ende eines Threads hinaus, neige dich dann zu einer Aktion und lass los.",
+  "3beb48745904aca2": "Zieh-Aktionen",
+  "bed086db0fdeddf5": "Zieh-Aktionen",
+  "aa23be4aee02bc11": "Zieh-Leiste",
+  "b2d40436b4a3798b": "Geste",
+  "79fe996741d3d35a": "neuer Thread",
+  "2eb81788ba8a24d5": "Neuer Thread",
+  "8ad516b50a2c64c7": "Nach links neigen",
+  "0128d4d78d50b4cb": "Gerade nach oben",
+  "e59a48527a6297e9": "Nach rechts neigen",
+  "fed89221ff09df66": "Aus",
+  "2ed5acf5fdb9f854": [["label"], ", ", ["time"]],
   "ee904ce2d9eb12e8": "Dieses Bild konnte nicht geladen werden.",
   "3b4425712658dc07": "Erlaube T3 Code in den Einstellungen, Fotos hinzuzufügen.",
   "9cbfb8fc9be6b579": ["Pull Requests ", ["references"], " werden beobachtet"],
@@ -14138,5 +14152,10 @@
       "v": "v"
     },
     " % sollten jetzt verbraucht sein"
-  ]
+  ],
+  "31443589e1570718": "Nebenchat",
+  "fecdabe6799fc04c": "Nebenchat",
+  "2ddf87b62aac164d": "Forken",
+  "4b322e3f114a36ef": "nebenchat",
+  "481b310236a86177": "forken"
 }

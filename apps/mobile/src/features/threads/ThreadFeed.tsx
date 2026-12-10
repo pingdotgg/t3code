@@ -83,7 +83,7 @@ import {
   idleCompactionOf,
   isOrchestrationV2WorkActive,
   type OrchestrationMessageContext,
-  ThreadId,
+  type ThreadId,
   type ChatAttachment,
   type ChatFileAttachment,
   type ChatImageAttachment,
@@ -120,7 +120,6 @@ import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments"
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import {
   executeAtomQuery,
-  isAtomCommandInterrupted,
   settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
@@ -176,6 +175,7 @@ import {
   type ViewInstance,
 } from "react-native";
 import { Image as ExpoImage } from "expo-image";
+import { isLiquidGlassAvailable } from "expo-glass-effect";
 import { useResolveClassNames } from "uniwind";
 import { useReduceMotionEnabled } from "../../lib/appState";
 import { useFilePreviewGallery, FilePreviewGallery } from "../../components/ui/FilePreviewGallery";
@@ -211,6 +211,17 @@ import {
   subscribeClipboardWriteStart,
 } from "../../lib/clipboardWriteObserver";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
+import {
+  PullActionWheel,
+  usePullActionWheel,
+  type PullAction,
+} from "../../components/PullActionWheel";
+import { PullActionComposeWheel } from "../../components/PullActionComposeWheel";
+import { PullActionGlassWheel } from "../../components/PullActionGlassWheel";
+import { PullActionOneUiWheel } from "../../components/PullActionOneUiWheel";
+import { ThreadUndoNotice } from "../home/ThreadUndoNotice";
+import { useWorkspacePaneState } from "../layout/adaptive-workspace-context";
+import { T3ScrollPull } from "../../native/T3ScrollPull";
 import { downloadAndShareAttachment } from "../../lib/attachmentDownload";
 import type { AttachPreviewFile } from "../../lib/mediaActionsSource";
 import { splitMarkdownDetails } from "../../lib/markdownDetails";
@@ -255,9 +266,11 @@ import {
   deriveThreadWorkLogSizing,
   type LayoutVariant,
 } from "../../lib/layout";
-import { uuidv4 } from "../../lib/uuid";
 import { resolveNativeMarkdownTypography } from "../../lib/appearancePreferences";
-import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import {
+  useAndroidFloatingTabs,
+  useAppearancePreferences,
+} from "../settings/appearance/AppearancePreferencesProvider";
 import { PierreEntryIcon } from "../../components/PierreEntryIcon";
 import {
   normalizeNativeMarkdownUrl,
@@ -368,7 +381,7 @@ import {
   resolveWorkspaceFilePath,
   resolveWorkspaceRelativeFilePath,
 } from "../files/filePath";
-import { waitForThreadShell, watchShownPage } from "./threadForkNavigation";
+import { useForkFromRun } from "./useForkFromRun";
 import { resolveUserMessageIntentBadge } from "./userMessageIntentBadge";
 import { fileChipClipboardPath, fileChipMenu, resolveFileChipTarget } from "./fileChipMenu";
 import { mediaLibraryKind } from "../../lib/saveToMediaLibrary";
@@ -386,7 +399,6 @@ import { ZoomableImagePressable } from "./ZoomableImagePressable";
 import { openSettings } from "../settings/settings-navigation";
 import { loopbackUrlForDevice } from "../browser/browserTabs";
 import { useOpenLocalPreview } from "../browser/useOpenLocalPreview";
-import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import {
   THREAD_FEED_MAINTAIN_SCROLL_AT_END,
   THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD,
@@ -410,6 +422,7 @@ const WIDE_MARKDOWN_BLOCK_OPTIONS = {
 } as const;
 
 const TURN_FOLD_HEIGHT = 42;
+const GLASS_PULL_WHEEL = Platform.OS === "ios" && isLiquidGlassAvailable();
 // Rows re-measure within a few frames of a width change.
 const REFLOW_ANCHOR_TTL_MS = 1_000;
 const FEED_PADDING_TOP = 12;
@@ -489,6 +502,8 @@ export interface ThreadFeedProps {
   readonly onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
   readonly onCiteAssistantText?: (citation: AssistantCitation) => void;
   readonly onAttachPreviewFile?: AttachPreviewFile | undefined;
+  readonly pullActions?: ReadonlyArray<PullAction>;
+  readonly pullDefaultAction?: number;
 }
 
 const USER_MESSAGE_COPY_MENU_ACTIONS = [
@@ -554,9 +569,7 @@ function AssistantForkButton(props: {
     sourceItemId: props.projectedItem.sourceItemId,
   });
   const gt = useGT();
-  const forkFromRun = useAtomCommand(threadEnvironment.forkFromRun, "fork from response");
-  const selectDetail = useSelectWorkspaceDetail();
-  const [busy, setBusy] = useState(false);
+  const { busy, fork } = useForkFromRun();
   const canFork = canForkProjectedAssistantItem({
     projectedItem: props.projectedItem,
     capabilities: support.providerSession?.capabilities,
@@ -571,46 +584,12 @@ function AssistantForkButton(props: {
       accessibilityLabel={gt`Fork from this response`}
       disabled={busy}
       onPress={() => {
-        const targetThreadId = ThreadId.make(uuidv4());
-        const stillOnSourcePage = watchShownPage();
-        setBusy(true);
-        void Haptics.selectionAsync();
-        void forkFromRun({
+        void fork({
           environmentId: props.environmentId,
-          input: {
-            sourceThreadId: props.projectedItem.sourceThreadId,
-            targetThreadId,
-            runId,
-            title: gt`${{ title: props.sourceTitle }} fork`,
-            creationSource: "mobile",
-          },
-        })
-          .then(async (result) => {
-            if (isAtomCommandInterrupted(result)) return;
-            if (result._tag !== "Success") {
-              Dialog.alert(
-                gt`Could not confirm fork`,
-                gt`Reconnect and check the thread list before trying again.`,
-              );
-              return;
-            }
-            const targetThreadReady = await waitForThreadShell(
-              scopeThreadRef(props.environmentId, targetThreadId),
-            );
-            if (!targetThreadReady) {
-              Dialog.alert(
-                gt`Fork created`,
-                gt`Its thread data did not reach this client. Reconnect and try opening it from the thread list.`,
-              );
-              return;
-            }
-            if (!stillOnSourcePage()) return;
-            selectDetail({
-              name: "Thread",
-              params: { environmentId: props.environmentId, threadId: targetThreadId },
-            });
-          })
-          .finally(() => setBusy(false));
+          sourceThreadId: props.projectedItem.sourceThreadId,
+          runId,
+          sourceTitle: props.sourceTitle,
+        });
       }}
       className="h-7 w-7 items-center justify-center disabled:opacity-40"
       style={
@@ -1321,6 +1300,14 @@ function ThreadFeedScrollView(props: ComponentPropsWithRef<typeof Animated.Scrol
     </NativeScrollViewMarker>
   );
 }
+
+// A visible sidebar shows the notice itself.
+function ThreadFeedUndoNotice(props: { readonly bottom: number }) {
+  const { panes } = useWorkspacePaneState();
+  return <ThreadUndoNotice visible={!panes.primarySidebarVisible} bottom={props.bottom} />;
+}
+
+const NO_PULL_ACTIONS: ReadonlyArray<PullAction> = [];
 
 function ThreadMediaVisibility(props: {
   readonly rowId: string;
@@ -3498,6 +3485,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // Without the native contentInset, a list-header spacer clears the bar the column lays content under.
   const topContentInset = usesNativeAutomaticInsets ? 0 : columnTopInset;
   const anchorTopInset = usesNativeAutomaticInsets ? barInset : topContentInset;
+  // The header resizes as the feed scrolls, and UIKit snaps a moving scroll view when its inset
+  // changes, so the top inset holds from a drag until the scroll comes to rest.
+  const [heldTopInset, setHeldTopInset] = useState<number | null>(null);
 
   const theme = useUniwindTheme();
   const iconSubtleColor = theme["--color-icon-subtle"];
@@ -4113,6 +4103,12 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     },
     [],
   );
+  const {
+    lift: pullLift,
+    pullEvents,
+    wheel: pullWheel,
+  } = usePullActionWheel(props.pullActions ?? NO_PULL_ACTIONS, props.pullDefaultAction ?? 0);
+  const oneUiPullWheel = useAndroidFloatingTabs();
   const [workGroupScrollPositions] = useState(
     () => new Map<string, ThreadWorkGroupScrollPosition>(),
   );
@@ -4369,6 +4365,16 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         isDraggingRef.current && normalizedOffset < -1 ? "intent-up" : "scroll",
         nativeEvent,
       );
+    }
+  };
+  const holdTopInset = () => {
+    if (usesNativeAutomaticInsets) setHeldTopInset((held) => held ?? anchorTopInset);
+  };
+  const releaseTopInset = () => setHeldTopInset(null);
+  const handleScrollEndDrag = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { contentOffset, targetContentOffset } = event.nativeEvent;
+    if (!targetContentOffset || Math.abs(targetContentOffset.y - contentOffset.y) < 0.5) {
+      releaseTopInset();
     }
   };
   const handleTotalSizeChange = () => {
@@ -4964,9 +4970,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         {/* In a split, rows only re-wrap in the render that hands the list its new width. A native
             column resize would re-wrap them first, and the list would place the taller or shorter
             rows at their old offsets until their measurements came back. */}
-        <View
-          className="flex-1"
-          style={splitLayout && viewportWidth > 0 ? { width: viewportWidth } : undefined}
+        <T3ScrollPull
+          style={splitLayout && viewportWidth > 0 ? { flex: 1, width: viewportWidth } : { flex: 1 }}
+          onPull={pullEvents}
+          lift={pullLift}
         >
           {perfProbe && !settling && props.feed.length > 0 ? (
             <PerfContentMark key={feedThreadKey} probe={perfProbe} thread={feedThreadKey} />
@@ -4980,12 +4987,15 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             applyWorkaroundForContentInsetHitTestBug
             {...(Platform.OS === "ios" ? { ScrollViewComponent: ThreadFeedScrollView } : {})}
             contentInsetAdjustmentBehavior="never"
+            overScrollMode={pullWheel ? "never" : "auto"}
             automaticallyAdjustsScrollIndicatorInsets={usesNativeAutomaticInsets}
             scrollIndicatorInsets={{ top: anchorTopInset, bottom: 0 }}
             {...(anchoredEndSpace ? { anchoredEndSpace } : {})}
             contentInsetEndAdjustment={props.contentInsetEndAdjustment}
             keyboardOffset={props.keyboardOffset}
-            {...(usesNativeAutomaticInsets ? { contentInset: { top: anchorTopInset } } : {})}
+            {...(usesNativeAutomaticInsets
+              ? { contentInset: { top: heldTopInset ?? anchorTopInset } }
+              : {})}
             freeze={props.freeze}
             maintainScrollAtEnd={jumpReady ? false : THREAD_FEED_MAINTAIN_SCROLL_AT_END}
             maintainScrollAtEndThreshold={THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD}
@@ -5059,6 +5069,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                   ? event.nativeEvent.contentOffset.y
                   : null;
               reflowAnchorRef.current = null;
+              holdTopInset();
               markReadAloudUserScroll();
               reflowScrollPendingRef.current = false;
               if (reflowSettleFrameRef.current !== null) {
@@ -5066,10 +5077,12 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                 reflowSettleFrameRef.current = null;
               }
             }}
-            onScrollEndDrag={() => {
+            onScrollEndDrag={(event) => {
               isDraggingRef.current = false;
               keyboardDismissDragOriginRef.current = null;
+              handleScrollEndDrag(event);
             }}
+            onMomentumScrollEnd={releaseTopInset}
             scrollEventThrottle={16}
             ListHeaderComponent={
               <>
@@ -5120,7 +5133,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               paddingRight: contentHorizontalPadding + contentRightInset,
             }}
           />
-        </View>
+        </T3ScrollPull>
         {presentedFeed.length === 0 &&
         !props.worktreeSetup &&
         props.activeWorkStartedAt === null &&
@@ -5137,6 +5150,36 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               horizontalPadding={horizontalPadding}
             />
           </View>
+        ) : null}
+        {pullWheel ? (
+          <>
+            {GLASS_PULL_WHEEL ? (
+              <PullActionGlassWheel
+                wheel={pullWheel}
+                bottom={bottomContentInset + 12}
+                screenColor={screenColor}
+              />
+            ) : oneUiPullWheel ? (
+              <PullActionOneUiWheel
+                wheel={pullWheel}
+                bottom={bottomContentInset + 12}
+                screenColor={screenColor}
+              />
+            ) : Platform.OS === "android" ? (
+              <PullActionComposeWheel
+                wheel={pullWheel}
+                bottom={bottomContentInset + 12}
+                screenColor={screenColor}
+              />
+            ) : (
+              <PullActionWheel
+                wheel={pullWheel}
+                bottom={bottomContentInset + 12}
+                screenColor={screenColor}
+              />
+            )}
+            <ThreadFeedUndoNotice bottom={bottomContentInset + 12} />
+          </>
         ) : null}
         <VideoPreviewModal
           source={expandedVideo}

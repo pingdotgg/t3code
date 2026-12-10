@@ -1,12 +1,15 @@
 import { StackActions, useFocusEffect, useNavigation } from "@react-navigation/native";
-import { useCallback } from "react";
+import { use, useCallback } from "react";
 import { BackHandler, Keyboard, Platform } from "react-native";
 import { returnToAndroidWorkspaceList } from "../../../lib/android-workspace-navigation";
+import { CollapsedSplitBackContext } from "../useCollapsedSplitColumn";
 
 export function useWorkspaceBackNavigation() {
   const navigation = useNavigation();
+  const revealList = use(CollapsedSplitBackContext);
   return () => {
     if (Platform.OS === "android") returnToAndroidWorkspaceList(navigation);
+    else if (revealList?.()) return;
     else if (navigation.canGoBack()) navigation.goBack();
     else navigation.dispatch(StackActions.replace("Home"));
   };
