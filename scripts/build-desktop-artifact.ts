@@ -2808,8 +2808,8 @@ export function resolvePackageManagerUserAgent(packageManager: string): string {
 
 export function resolveDesktopProductName(version: string): string {
   return resolveDesktopUpdateChannel(version) === "nightly"
-    ? "G3Code (Nightly)"
-    : (desktopPackageJson.productName ?? "G3Code");
+    ? "GT3 Code (Nightly)"
+    : (desktopPackageJson.productName ?? "GT3 Code");
 }
 
 export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
@@ -2832,7 +2832,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
     appId: DESKTOP_APP_ID,
     productName: resolveDesktopProductName(version),
-    artifactName: "G3Code-${version}-${arch}.${ext}",
+    artifactName: "GT3-Code-${version}-${arch}.${ext}",
     electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES],
     // runAsNode stays on: the app starts its server, helpers and the `t3` shim by running this
     // binary as Node, and that mode still accepts inspector flags.
@@ -2901,23 +2901,23 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         // macOS 26 offers Messages/Mail codes in every text field unless opted out.
         NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac: true,
         NSLocalNetworkUsageDescription:
-          "G3Code connects to devices on your local network for remote environments and commands run by terminals and coding agents.",
+          "GT3 Code connects to devices on your local network for remote environments and commands run by terminals and coding agents.",
         NSCalendarsUsageDescription:
-          "Commands you run in G3Code may need access to your calendars.",
+          "Commands you run in GT3 Code may need access to your calendars.",
         NSCalendarsFullAccessUsageDescription:
-          "Commands you run in G3Code may need to read and write your calendar events.",
+          "Commands you run in GT3 Code may need to read and write your calendar events.",
         NSCalendarsWriteOnlyAccessUsageDescription:
-          "Commands you run in G3Code may need to add events to your calendars.",
+          "Commands you run in GT3 Code may need to add events to your calendars.",
         NSScreenCaptureUsageDescription:
-          "G3Code captures the active window when you use the window capture shortcut.",
+          "GT3 Code captures the active window when you use the window capture shortcut.",
         NSCameraUsageDescription:
-          "G3Code lets commands run by terminals and coding agents use the camera.",
+          "GT3 Code lets commands run by terminals and coding agents use the camera.",
         NSMicrophoneUsageDescription:
-          "G3Code lets commands run by terminals and coding agents use the microphone.",
+          "GT3 Code lets commands run by terminals and coding agents use the microphone.",
         NSAppleEventsUsageDescription:
-          "G3Code lets commands run by terminals and coding agents control other apps.",
+          "GT3 Code lets commands run by terminals and coding agents control other apps.",
         NSSpeechRecognitionUsageDescription:
-          "G3Code transcribes your dictation on this Mac when you choose Apple Speech.",
+          "GT3 Code transcribes your dictation on this Mac when you choose Apple Speech.",
         // macOS lists an app under Default web browser only when it opens web
         // pages as documents as well as http and https links (see protocols).
         CFBundleDocumentTypes: [
@@ -2931,7 +2931,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       },
       protocols: [
         {
-          name: "G3Code",
+          name: "GT3 Code",
           schemes: ["g3code", "g3code-dev"],
         },
         {

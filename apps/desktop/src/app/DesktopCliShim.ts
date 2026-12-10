@@ -10,7 +10,7 @@ import { makeComponentLogger } from "./DesktopObservability.ts";
 // AppImage mounts change each run; the launcher must mount the image itself.
 const { logInfo, logWarning } = makeComponentLogger("desktop-cli-shim");
 
-export const MARKER = "Written by G3Code: runs the desktop app's bundled g3 CLI.";
+export const MARKER = "Written by GT3 Code: runs the desktop app's bundled g3 CLI.";
 
 const SERVER_ENTRY = "apps/server/dist/bin.mjs";
 
