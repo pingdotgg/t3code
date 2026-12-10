@@ -8,6 +8,8 @@ import { SpaceBlockId, SpacePageId, SpaceViewId } from "./spaces.ts";
  * Its credential is `f.<linkId>.<signature>`, a separate signing domain from page shares, so it
  * can never read a page.
  */
+export const SPACE_FORM_LINK_CREDENTIAL_PREFIX = "f.";
+
 export const SpaceFormLinkId = TrimmedNonEmptyString.pipe(Schema.brand("SpaceFormLinkId"));
 export type SpaceFormLinkId = typeof SpaceFormLinkId.Type;
 

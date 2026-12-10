@@ -31,6 +31,7 @@ import * as Drain from "../databases/computed/Drain.ts";
 import { isoNow } from "../databases/Types.ts";
 import * as Receipts from "../Receipts.ts";
 import * as RevisionStore from "../RevisionStore.ts";
+import * as FormLinks from "../FormLinks.ts";
 import * as PageShares from "../PageShares.ts";
 import * as ReferenceStore from "../ReferenceStore.ts";
 import * as SpacesSql from "../SpacesSql.ts";
@@ -272,6 +273,7 @@ export const make = Effect.fnUntraced(function* (
           yield* sql.withTransaction(ReferenceStore.maintain());
           yield* sql.withTransaction(Catalog.expireIdle(meta.observed_time_ms).pipe(assetErrors));
           yield* sql.withTransaction(PageShares.purgeExpired(meta.observed_time_ms));
+          yield* sql.withTransaction(FormLinks.purgeExpired(meta.observed_time_ms));
         }
         return yield* publishing(
           sql,

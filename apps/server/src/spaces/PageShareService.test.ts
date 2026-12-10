@@ -33,6 +33,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as Settings from "../serverSettings.ts";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
 import * as PageShareHttp from "./pageShareHttp.ts";
+import * as FormLinkService from "./FormLinkService.ts";
 import * as PageShareService from "./PageShareService.ts";
 import * as SpacesService from "./SpacesService.ts";
 import { databaseKit } from "./service/Databases.testkit.ts";
@@ -77,8 +78,10 @@ const layerAnalytics = Layer.succeed(
     recordOwners: () => Effect.void,
   }),
 );
-const layerTest = PageShareService.layer.pipe(
-  Layer.provide(layerAnalytics),
+const layerTest = Layer.mergeAll(
+  PageShareService.layer.pipe(Layer.provide(layerAnalytics)),
+  FormLinkService.layer,
+).pipe(
   Layer.provideMerge(layerSpaces),
   Layer.provide(layerConnect),
   Layer.provideMerge(ServerSecretStore.layer),
@@ -545,6 +548,7 @@ const pdf = new TextEncoder().encode("%PDF-1.7\n1 0 obj << /Type /Catalog >> end
 const httpHarness = Effect.fn("PageShareTest.httpHarness")(function* () {
   const context = yield* Effect.context<
     | PageShareService.SpacePageShareService
+    | FormLinkService.SpaceFormLinkService
     | FileSystem.FileSystem
     | HttpPlatform.HttpPlatform
     | Digest.Digest

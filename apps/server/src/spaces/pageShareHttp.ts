@@ -1,4 +1,5 @@
 import {
+  SPACE_FORM_LINK_CREDENTIAL_PREFIX,
   SPACE_PAGE_SHARE_ASSET_PARAM,
   SPACE_PAGE_SHARE_BLOCK_PARAM,
   SPACE_PAGE_SHARE_DATABASE_QUERY_ROUTE,
@@ -34,6 +35,7 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 
 import { assetFileResponse } from "../http.ts";
+import { SpaceFormLinkService } from "./FormLinkService.ts";
 import {
   SharedDatabaseRequestError,
   SharedFormRejectedError,
@@ -108,6 +110,9 @@ const pageRoute = HttpRouter.add(
       .pipe(
         Effect.flatMap((page) =>
           encodePage(page).pipe(
+            Effect.tapError((error) =>
+              Effect.logError("Shared page encoding failed", { error: describe(error) }),
+            ),
             Effect.mapError(() => new SpacePageShareAccessError({ reason: "unavailable" })),
           ),
         ),
@@ -201,6 +206,9 @@ const answer = <A, I, E>(
   result.pipe(
     Effect.flatMap((value) =>
       encode(value).pipe(
+        Effect.tapError((error) =>
+          Effect.logError("Shared page encoding failed", { error: describe(error) }),
+        ),
         Effect.mapError(() => new SpacePageShareAccessError({ reason: "unavailable" })),
       ),
     ),
@@ -324,6 +332,11 @@ const formRoute = HttpRouter.add(
     const block = within(query.get(SPACE_PAGE_SHARE_BLOCK_PARAM));
     const view = within(query.get(SPACE_PAGE_SHARE_VIEW_PARAM));
     const page = optionalParam(query, SPACE_PAGE_SHARE_PAGE_PARAM);
+    // A form link names its form itself; the page, block and view parameters are not read.
+    if (token?.startsWith(SPACE_FORM_LINK_CREDENTIAL_PREFIX)) {
+      const links = yield* SpaceFormLinkService;
+      return yield* answer(links.form(token), encodeForm);
+    }
     if (token === null || block === null || view === null || !page.ok) return yield* badRequest;
     const shares = yield* SpacePageShareService;
     return yield* answer(
@@ -372,8 +385,10 @@ const formSubmitRoute = HttpRouter.add(
     if (token === null || query.has(SPACE_PAGE_SHARE_PARAM)) return yield* badRequest;
     const body = yield* readSubmission.pipe(Effect.result);
     if (body._tag === "Failure") return yield* body.failure === "too_large" ? tooLarge : badRequest;
-    const shares = yield* SpacePageShareService;
-    return yield* shares.submitForm(token, body.success).pipe(
+    const submit = token.startsWith(SPACE_FORM_LINK_CREDENTIAL_PREFIX)
+      ? (yield* SpaceFormLinkService).submitForm(token, body.success)
+      : (yield* SpacePageShareService).submitForm(token, body.success);
+    return yield* submit.pipe(
       Effect.map(() =>
         HttpServerResponse.jsonUnsafe({ status: "received" }, { headers: NO_STORE }),
       ),

@@ -20,6 +20,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as Settings from "../serverSettings.ts";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
 import * as PageShareHttp from "./pageShareHttp.ts";
+import * as FormLinkService from "./FormLinkService.ts";
 import * as PageShareService from "./PageShareService.ts";
 import * as SpacesService from "./SpacesService.ts";
 import { databaseKit, oid, pid } from "./service/Databases.testkit.ts";
@@ -62,8 +63,10 @@ const layerAnalytics = Layer.succeed(
   }),
 );
 const layerShare = (spaces: typeof layerSpaces) =>
-  PageShareService.layer.pipe(
-    Layer.provide(layerAnalytics),
+  Layer.mergeAll(
+    PageShareService.layer.pipe(Layer.provide(layerAnalytics)),
+    FormLinkService.layer,
+  ).pipe(
     Layer.provideMerge(spaces),
     Layer.provide(layerConnect),
     Layer.provideMerge(ServerSecretStore.layer),
@@ -365,6 +368,7 @@ const jsonText = (value: unknown) => JSON.stringify(value);
 export const httpHarness = Effect.fn("PageShareDatabasesTest.httpHarness")(function* () {
   const context = yield* Effect.context<
     | PageShareService.SpacePageShareService
+    | FormLinkService.SpaceFormLinkService
     | FileSystem.FileSystem
     | HttpPlatform.HttpPlatform
     | Digest.Digest

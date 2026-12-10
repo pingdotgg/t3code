@@ -3,6 +3,9 @@ import {
   type ProjectId,
   type RunId,
   type ThreadId,
+  type SpaceFormLink,
+  type SpaceFormLinkId,
+  type SpaceFormLinkTarget,
   type SpacePageShare,
   type SpacePageShareId,
   type SpaceSharedDatabase,
@@ -31,6 +34,7 @@ import * as DatabaseReadOps from "./service/DatabaseReads.ts";
 import * as ReadOps from "./service/Reads.ts";
 import * as SyncedOps from "./service/Synced.ts";
 import * as CommentOps from "./service/Comments.ts";
+import * as FormLinkOps from "./service/FormLinkOps.ts";
 import * as ShareOps from "./service/Shares.ts";
 import * as SharedDatabaseOps from "./service/SharedDatabases.ts";
 import * as SharedFormOps from "./service/SharedForms.ts";
@@ -332,6 +336,17 @@ export class SpacesService extends Context.Service<
       } | null,
       C.SpaceServiceError
     >;
+    /** Replaces the form view's link, which ends its previous one. The target must be a live form view. */
+    readonly replaceFormLink: (link: SpaceFormLink) => Effect.Effect<void, C.SpaceServiceError>;
+    readonly stopFormLink: (
+      target: SpaceFormLinkTarget,
+    ) => Effect.Effect<void, C.SpaceServiceError>;
+    readonly findFormLink: (
+      target: SpaceFormLinkTarget,
+    ) => Effect.Effect<SpaceFormLink | null, C.SpaceServiceError>;
+    readonly resolveFormLink: (
+      linkId: SpaceFormLinkId,
+    ) => Effect.Effect<SpaceFormLink | null, C.SpaceServiceError>;
     /** One window of the page's blocks; `cursor` continues from a previous window's `nextCursor`. */
     readonly readSharedPage: (input: {
       readonly rootPageId: C.SpacePageId;
@@ -413,6 +428,7 @@ const make = Effect.fn("SpacesService.make")(function* (
   const synced = SyncedOps.make(runtime);
   const comments = CommentOps.make(runtime);
   const shares = ShareOps.make(runtime, assets);
+  const formLinks = FormLinkOps.make(runtime);
   const sharedDatabases = SharedDatabaseOps.make(runtime, assets);
   const sharedForms = SharedFormOps.make(runtime);
   const mutations = MutationOps.make(runtime);
@@ -501,6 +517,10 @@ const make = Effect.fn("SpacesService.make")(function* (
     setPageShareResponses: shares.setPageShareResponses,
     findPageShare: shares.findPageShare,
     resolvePageShare: shares.resolvePageShare,
+    replaceFormLink: formLinks.replaceFormLink,
+    stopFormLink: formLinks.stopFormLink,
+    findFormLink: formLinks.findFormLink,
+    resolveFormLink: formLinks.resolveFormLink,
     readSharedPage: shares.readSharedPage,
     resolveSharedAssetFile: shares.resolveSharedAssetFile,
     describeSharedForm: sharedForms.describeSharedForm,

@@ -29,20 +29,19 @@ import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Schema from "effect/Schema";
 
-import { base64UrlEncode, signPayload, timingSafeEqualBase64Url } from "../auth/utils.ts";
+import { base64UrlEncode, timingSafeEqualBase64Url } from "../auth/utils.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { CloudManagedEndpointRuntime } from "../cloud/ManagedEndpointRuntime.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
 import * as PageShareCursor from "./PageShareCursor.ts";
 import { makeRateLimiter } from "./sharedDatabases/FormRateLimit.ts";
+import { SIGNING_SECRET_NAME, pageShareSignature } from "./shareSigning.ts";
 import * as SpacesService from "./SpacesService.ts";
 
-const SIGNING_SECRET_NAME = "space-page-share-signing-key";
 const CURSOR_SECRET_NAME = "space-page-share-cursor-key";
 const CURSOR_IV_BYTES = 12;
 const SHARE_ID_BYTES = 16;
-const SIGNATURE_BYTES = 16;
 
 const ACCESS_MESSAGES = {
   invalid: "This page link is not valid.",
@@ -65,9 +64,9 @@ export class SpacePageShareAccessError extends Schema.TaggedError<SpacePageShare
   }
 }
 
-const inactive = new SpacePageShareAccessError({ reason: "inactive" });
-const unavailable = new SpacePageShareAccessError({ reason: "unavailable" });
-const busy = new SpacePageShareAccessError({ reason: "busy" });
+export const inactive = new SpacePageShareAccessError({ reason: "inactive" });
+export const unavailable = new SpacePageShareAccessError({ reason: "unavailable" });
+export const busy = new SpacePageShareAccessError({ reason: "busy" });
 const failed = new SpacePageShareAccessError({ reason: "failed" });
 const closed = new SpacePageShareAccessError({ reason: "closed" });
 const MAX_CONCURRENT_VIEWER_REQUESTS = 32;
@@ -126,7 +125,7 @@ const accessFailure = (expected: SpacePageShareAccessError) => (error: C.SpaceSe
  * Every tag a database read can fail with, listed so a new error is a fault and is logged rather
  * than shown to a viewer as "unavailable".
  */
-const databaseFailure = (error: C.SpaceServiceError) => {
+export const databaseFailure = (error: C.SpaceServiceError) => {
   const gone =
     error._tag === "SpaceNotFoundError" ||
     error._tag === "SpacesDisabledError" ||
@@ -143,15 +142,6 @@ const databaseFailure = (error: C.SpaceServiceError) => {
     ? Effect.succeed(unavailable)
     : Effect.logError("Shared page request failed", { error: error._tag }).pipe(Effect.as(failed));
 };
-
-/** A truncated HMAC keeps links short. 128 bits is still far beyond guessing range. */
-const signature = (shareId: string, key: Uint8Array) =>
-  base64UrlEncode(
-    Buffer.from(signPayload(`space-page-share:${shareId}`, key), "base64url").subarray(
-      0,
-      SIGNATURE_BYTES,
-    ),
-  );
 
 export class SpacePageShareService extends Context.Service<
   SpacePageShareService,
@@ -299,12 +289,12 @@ const make = Effect.gen(function* () {
   );
 
   const credential = (shareId: SpacePageShareId) =>
-    Effect.map(signingKey, (key) => `${shareId}.${signature(shareId, key)}`);
+    Effect.map(signingKey, (key) => `${shareId}.${pageShareSignature(shareId, key)}`);
   const verify = Effect.fn("SpacePageShareService.verify")(function* (token: string) {
     const [shareId, tag, extra] = token.split(".");
     if (!shareId || !tag || extra !== undefined) return null;
     const key = yield* signingKey;
-    return timingSafeEqualBase64Url(tag, signature(shareId, key))
+    return timingSafeEqualBase64Url(tag, pageShareSignature(shareId, key))
       ? SpacePageShareId.make(shareId)
       : null;
   });
@@ -530,14 +520,24 @@ const make = Effect.gen(function* () {
       .pipe(Effect.catch((error) => Effect.flatMap(databaseFailure(error), Effect.fail)));
   }, databaseBounded);
 
-  // Every authorized attempt counts, valid or not, so probing answers costs what submitting does.
+  // The limiter key needs a view the share can reach, so a caller cannot mint keys with junk ids.
+  // Attempts at a reachable form count whether or not the answers are valid.
   const submitForm = Effect.fn("SpacePageShareService.submitForm")(function* (
     token: string,
     submission: SpaceSharedFormSubmission,
   ) {
     const { share, pageId } = yield* authorize(token, submission.page);
     if (share.acceptResponses !== true) return yield* closed;
-    if (!formLimiter.admit(share.id, yield* Clock.currentTimeMillis)) return yield* busy;
+    yield* spaces
+      .describeSharedForm({
+        rootPageId: share.pageId,
+        pageId,
+        blockId: submission.block,
+        viewId: submission.view,
+      })
+      .pipe(Effect.catch((error) => Effect.flatMap(databaseFailure(error), Effect.fail)));
+    if (!formLimiter.admit(`${share.id}:${submission.view}`, yield* Clock.currentTimeMillis))
+      return yield* busy;
     const outcome = yield* spaces
       .submitSharedForm({
         rootPageId: share.pageId,

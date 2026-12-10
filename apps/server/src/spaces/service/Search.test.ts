@@ -583,6 +583,7 @@ it.layer(NodeServices.layer)("Spaces core service", (it) => {
             threadMentions: true,
             pageLibrary: true,
             pageDuplicate: true,
+            formLinks: true,
           });
           const value = {
             ...block("search-moving"),

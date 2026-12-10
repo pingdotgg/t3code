@@ -71,6 +71,7 @@ export const make = (rt: Runtime) => {
               threadMentions: true,
               pageLibrary: true,
               pageDuplicate: true,
+              formLinks: true,
             },
           } satisfies C.SpaceCapability;
         }),

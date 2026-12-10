@@ -259,6 +259,49 @@ it.effect("limits submissions per link and starts over after the window", () =>
   ).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("limits submissions per link and per form", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const f = yield* sharedForm();
+      const second = yield* f.createView("Second", "form", {
+        layout: { questions: [{ propertyId: C.SpacePropertyId.make("title") }] },
+        block: { pageId: f.host, blockId: f.blockId },
+      });
+      const { postJson } = yield* httpHarness();
+      const send = (view: C.SpaceViewId, n: number) =>
+        postJson(
+          SPACE_PAGE_SHARE_FORM_ROUTE,
+          { ...submission(f, { title: `t${n}` }, `sub-${view}-${n}-0123456789`), view },
+          f.token,
+        ).pipe(Effect.map((response) => response.status));
+      for (const view of [f.formId, second.viewId]) {
+        const statuses = [];
+        for (let n = 0; n < 6; n++) statuses.push(yield* send(view, n));
+        assert.deepEqual(statuses, [200, 200, 200, 200, 200, 429]);
+      }
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("keeps a form's window when a link holder sends junk view ids", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const f = yield* sharedForm();
+      const { postJson } = yield* httpHarness();
+      const send = (view: string, n: number) =>
+        postJson(
+          SPACE_PAGE_SHARE_FORM_ROUTE,
+          { ...submission(f, { title: `t${n}` }, `sub-${view}-${n}-0123456789`), view },
+          f.token,
+        ).pipe(Effect.map((response) => response.status));
+      for (let n = 0; n < 5; n++) assert.equal(yield* send(f.formId, n), 200);
+      assert.equal(yield* send(f.formId, 5), 429);
+      for (let n = 0; n < 1100; n++) yield* send(`junk-view-${n}`, n);
+      assert.equal(yield* send(f.formId, 6), 429);
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("never reads rows through a form view", () =>
   Effect.gen(function* () {
     const f = yield* sharedForm();
