@@ -63,7 +63,7 @@ import { forkParked } from "./serverActivation.ts";
 import * as Settings from "./serverSettings.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import { isFilesystemRoot, managedWorktreesDirectories } from "./worktreesDirectory.ts";
-import { makeWorktreeOwnership } from "./worktreeOwnership.ts";
+import { makeWorktreeOwnershipReader } from "./worktreeOwnership.ts";
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import { isNonRepositoryGitStderr } from "./vcs/GitVcsDriverCore.ts";
@@ -337,7 +337,7 @@ export class StorageCleanup extends Context.Service<
 
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
-  const worktreeOwnership = yield* makeWorktreeOwnership;
+  const worktreeOwnership = yield* makeWorktreeOwnershipReader;
   const settingsService = yield* Settings.ServerSettingsService;
   const projectStore = yield* ProjectStore.ProjectStoreV2;
   const engine = yield* Orchestrator.OrchestratorV2;

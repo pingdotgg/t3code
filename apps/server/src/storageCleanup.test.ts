@@ -2862,7 +2862,19 @@ describe("storage cleanup reports and local file policies", () => {
         const canRestore = yield* makeIsManagedWorktreePath.pipe(
           Effect.provide(Settings.ServerSettingsService.layerTest()),
         );
-        expect(yield* canRestore(worktree.path)).toBe(true);
+        expect(yield* canRestore(worktree.path, { repositoryPath: primary })).toBe(true);
+        // A different clone's repository identity must not reuse an earlier clone's host record.
+        const otherClone = `${root}/other-clone`;
+        yield* command(root, ["clone", "--", fixture.repo, otherClone]);
+        expect(yield* canRestore(worktree.path, { repositoryPath: otherClone })).toBe(false);
+
+        // Windows pnpm junctions can leave node_modules behind without .git; user files are still rejected.
+        yield* fs.makeDirectory(path.join(worktree.path, "node_modules"), { recursive: true });
+        expect(yield* canRestore(worktree.path, { repositoryPath: primary })).toBe(true);
+        yield* fs.writeFileString(path.join(worktree.path, "keep.txt"), "user file\n");
+        expect(yield* canRestore(worktree.path, { repositoryPath: primary })).toBe(false);
+        yield* fs.remove(worktree.path, { recursive: true });
+
         const restoreLayer = WorktreeRestore.layerThreadWorktreeRestore.pipe(
           Layer.provide(
             Layer.mergeAll(
@@ -2895,6 +2907,44 @@ describe("storage cleanup reports and local file policies", () => {
         expect(yield* fs.exists(pendingSubmodules)).toBe(true);
         yield* restore;
         expect(yield* fs.exists(pendingSubmodules)).toBe(false);
+
+        // A failing post-checkout hook keeps Git's checkout; recording ownership lets retry finish it.
+        yield* command(primary, ["worktree", "remove", worktree.path]);
+        const hookPath = path.join(bare, "hooks", "post-checkout");
+        yield* fs.writeFileString(hookPath, "#!/bin/sh\nexit 1\n");
+        yield* fs.chmod(hookPath, 0o755);
+        const hookRestoreLayer = WorktreeRestore.layerThreadWorktreeRestore.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Settings.ServerSettingsService.layerTest(),
+              Layer.mock(TaskFolders.TaskFolders)({ find: () => Effect.succeed(null) }),
+              Layer.mock(ProjectService.ProjectService)({
+                getById: () => Effect.succeedSome({ workspaceRoot: primary } as never),
+              }),
+              Layer.mock(GitWorkflowService.GitWorkflowService)({
+                pruneWorktrees: git.pruneWorktrees,
+                listLocalBranchNames: () => Effect.succeed(["t3-owned"]),
+                createWorktree: (input, options) => git.createWorktree(input, options),
+                updateWorktreeSubmodules: ({ worktreePath }) =>
+                  git.updateWorktreeSubmodules(worktreePath),
+              }),
+            ),
+          ),
+        );
+        const restoreWithHook = WorktreeRestore.ThreadWorktreeRestore.use((service) =>
+          service.restore(owned),
+        ).pipe(Effect.provide(hookRestoreLayer));
+        expect((yield* Effect.exit(restoreWithHook))._tag).toBe("Failure");
+        const hookAdminDir = (yield* command(worktree.path, [
+          "rev-parse",
+          "--absolute-git-dir",
+        ])).stdout.trim();
+        const hookPending = path.join(hookAdminDir, "t3-submodules-pending");
+        expect(yield* fs.exists(hookPending)).toBe(true);
+        expect(yield* canRestore(worktree.path, { repositoryPath: primary })).toBe(true);
+        yield* fs.remove(hookPath, { force: true });
+        yield* restoreWithHook;
+        expect(yield* fs.exists(hookPending)).toBe(false);
 
         // Git assigns a fresh admin directory even when the manual checkout uses the old path and branch.
         yield* command(primary, ["worktree", "remove", worktree.path]);

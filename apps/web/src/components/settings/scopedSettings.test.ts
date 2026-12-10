@@ -282,6 +282,42 @@ describe("scoped settings writes", () => {
         ),
       ).toEqual({ saved: [laptop.label, server.label], failed: [] });
     });
+
+    it("accepts a project worktree path normalized to the existing override, while flagging drops", async () => {
+      const existing = environment("Server", {
+        settings: {
+          projectSettingsOverrides: { [projectId]: { worktreesDirectory: "/tmp/worktrees" } },
+        },
+      });
+      const scope = resolveSettingsScope({ project: group.projectKey }, [group], [existing]);
+      expect(
+        await outcome(
+          planScopedSettingsPatch(scope, [existing], { worktreesDirectory: "/tmp/worktrees/" }),
+          vi.fn(async () => ({
+            _tag: "Success" as const,
+            value: existing.serverConfig!.settings,
+          })),
+        ),
+      ).toEqual({ saved: [server.label], failed: [] });
+
+      const unconfigured = environment("Server");
+      const unconfiguredScope = resolveSettingsScope(
+        { project: group.projectKey },
+        [group],
+        [unconfigured],
+      );
+      expect(
+        await outcome(
+          planScopedSettingsPatch(unconfiguredScope, [unconfigured], {
+            worktreesDirectory: "/tmp/worktrees",
+          }),
+          vi.fn(async () => ({
+            _tag: "Success" as const,
+            value: DEFAULT_SERVER_SETTINGS,
+          })),
+        ),
+      ).toEqual({ saved: [], failed: unsupported });
+    });
   });
 
   it("persists client keys locally at any scope alongside server keys", async () => {

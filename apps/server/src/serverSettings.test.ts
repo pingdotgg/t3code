@@ -241,6 +241,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       const cleared = yield* setLocation("");
       assert.deepEqual(cleared.projectSettingsOverrides[project], { defaultAutoPull: true });
       assert.equal(resolveProjectSettings(cleared, project).settings.worktreesDirectory, machine);
+
+      yield* service.updateSettings({
+        projectSettingsOverrides: { [otherProject]: { worktreesDirectory: expected } },
+      });
+      const clearedOnly = yield* service.updateSettings({
+        projectSettingsOverrides: { [otherProject]: { worktreesDirectory: "" } },
+      });
+      assert.equal(clearedOnly.projectSettingsOverrides[otherProject], undefined);
+      assert.equal(Object.hasOwn(clearedOnly.projectSettingsOverrides, otherProject), false);
     }).pipe(Effect.provide(layerServerSettings())),
   );
 

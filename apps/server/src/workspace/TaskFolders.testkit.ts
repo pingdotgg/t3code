@@ -156,7 +156,6 @@ export const layerTaskFoldersWithGit = (
                   } as OrchestrationV2ThreadShell),
             ),
         }),
-        ServerSettings.layerTest(),
         SqlitePersistence.layerMemory,
         Layer.effect(
           VcsProcess.VcsProcess,
@@ -173,6 +172,7 @@ export const layerTaskFoldersWithGit = (
         ).pipe(Layer.provide(VcsProcess.layer.pipe(Layer.provide(NodeServices.layer)))),
       ),
     ),
+    Layer.provideMerge(ServerSettings.layerTest()),
   );
 };
 

@@ -12,6 +12,7 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -123,6 +124,7 @@ export const layer: Layer.Layer<
   | ProjectionStoreV2
   | ProviderSessionManagerV2
   | RuntimePolicyV2
+  | Digest.Digest
   | FileSystem.FileSystem
   | Path.Path
   | ProjectStore.ProjectStoreV2
@@ -341,13 +343,15 @@ export const layer: Layer.Layer<
           restoreFiles &&
           (yield* fileSystem.exists(worktreePath)) &&
           !(yield* fileSystem.exists(path.join(worktreePath, ".git")));
-        if (
-          (leftover || !(yield* fileSystem.exists(worktreePath))) &&
-          (yield* isManagedWorktreePath(worktreePath))
-        ) {
-          yield* ensureProviderCanOpen;
+        if (leftover || !(yield* fileSystem.exists(worktreePath))) {
           const project = yield* projects.get(context.thread.projectId);
-          if (Option.isSome(project)) {
+          if (
+            Option.isSome(project) &&
+            (yield* isManagedWorktreePath(worktreePath, {
+              repositoryPath: project.value.workspaceRoot,
+            }))
+          ) {
+            yield* ensureProviderCanOpen;
             const recreate = gitWorkflow
               .pruneWorktrees({ cwd: project.value.workspaceRoot })
               .pipe(

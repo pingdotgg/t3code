@@ -97,6 +97,19 @@ export const make = Effect.gen(function* () {
         }
       }
 
+      const activeProjectIds = new Set<string>(projects.map((project) => project.id));
+      const taskFolderRows = yield* sql<{ readonly root: string; readonly projectId: string }>`
+        SELECT root, project_id AS "projectId"
+        FROM task_folders
+      `.pipe(
+        NodeSqliteClient.readOnly,
+        Effect.orElseSucceed(() => []),
+      );
+      for (const row of taskFolderRows) {
+        if (!activeProjectIds.has(row.projectId)) continue;
+        if (within(yield* resolveRoot(row.root, false))) return true;
+      }
+
       const threads = yield* sql<{ readonly worktreePath: string; readonly projectId: string }>`
         SELECT DISTINCT
           json_extract(payload_json, '$.worktreePath') AS "worktreePath",

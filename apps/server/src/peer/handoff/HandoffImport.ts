@@ -20,7 +20,8 @@ import {
 import * as ServerConfig from "../../config.ts";
 import type * as ThreadImportService from "../../orchestration-v2/ThreadImportService.ts";
 import * as ServerSettings from "../../serverSettings.ts";
-import { resolveWorktreesDirectory } from "../../worktreesDirectory.ts";
+import { isFilesystemRoot, resolveWorktreesDirectory } from "../../worktreesDirectory.ts";
+import { makeWorktreeOwnership } from "../../worktreeOwnership.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 
 /**
@@ -50,6 +51,7 @@ const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const git = yield* HandoffGit.HandoffGit;
   const uploadOwners = yield* PendingUploadOwners.PendingUploadOwners;
+  const worktreeOwnership = yield* makeWorktreeOwnership;
 
   const applyBundle: HandoffImport["Service"]["applyBundle"] = Effect.fn(
     "HandoffImport.applyBundle",
@@ -94,7 +96,9 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
-      const worktreesSetting = currentSettings.worktreesDirectory;
+      const projectDirectory =
+        currentSettings.projectSettingsOverrides[input.projectId]?.worktreesDirectory;
+      const worktreesSetting = projectDirectory || currentSettings.worktreesDirectory;
       const submodules = resolveProjectSettings(currentSettings, input.projectId).settings
         .worktreeSubmodules;
       const parent = resolveWorktreesDirectory(
@@ -103,18 +107,25 @@ const make = Effect.gen(function* () {
         path,
         yield* HostProcess.HomeDirectory,
       );
-      if (parent === null) {
+      const physicalParent =
+        parent !== null && projectDirectory
+          ? yield* fileSystem.realPath(parent).pipe(Effect.orElseSucceed(() => parent))
+          : parent;
+      if (parent === null || (physicalParent !== null && isFilesystemRoot(physicalParent, path))) {
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
-          message:
-            "This environment's worktree location is not usable. Fix it in Settings → Storage.",
+          message: projectDirectory
+            ? "This project's worktree location is not usable. Fix it in Settings → Worktrees."
+            : "This environment's worktree location is not usable. Fix it in Settings → Worktrees.",
         });
       }
       // Thread worktree paths are stored trimmed, so the folder must not end in whitespace the branch
       // keeps. A branch like "\u00a0.\u00a0" trims to ".", which would name the parent itself.
       const trimmed = (input.bundle.branch ?? "").replace(/\//g, "-").trim();
       const name = trimmed === "" || trimmed === "." ? `handoff-${input.handoffId}` : trimmed;
-      const preferred = path.join(parent, path.basename(input.repoRoot), name);
+      const preferred = projectDirectory
+        ? path.join(parent, name)
+        : path.join(parent, path.basename(input.repoRoot), name);
       // An earlier move of the same branch may still have its checkout there.
       const worktreePath = (yield* fileSystem
         .exists(preferred)
@@ -144,10 +155,23 @@ const make = Effect.gen(function* () {
               }),
           ),
         );
+      if (projectDirectory) {
+        yield* worktreeOwnership
+          .recordCheckout(worktreePath)
+          .pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("could not record worktree ownership", { worktreePath, cause }),
+            ),
+          );
+      }
       return {
         worktreePath,
         branch: applied.branch,
-        undo: applied.undo,
+        undo: projectDirectory
+          ? applied.undo.pipe(
+              Effect.andThen(worktreeOwnership.forget(worktreePath).pipe(Effect.ignore)),
+            )
+          : applied.undo,
       } satisfies ThreadImportService.ImportedWorkspace;
     }).pipe(Effect.ensuring(cleanupPendingUpload));
   });

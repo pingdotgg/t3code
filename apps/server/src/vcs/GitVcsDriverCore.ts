@@ -9021,6 +9021,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // so the cleanup below never deletes a branch this call did not create.
     let createdBranch = false;
     let claimed = false;
+    let recordPartialOwnership: Effect.Effect<void> = Effect.void;
     const onWorktreeClaimed = progress?.onWorktreeClaimed;
     const worktreePath = yield* withWorktreeCreationLock(
       `${yield* resolveCommonDir}\0${targetBranch}`,
@@ -9057,32 +9058,58 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         const previousOwner =
           input.path === null ? null : yield* worktreeOwnership.read(worktreePath);
         const commonDir =
-          projectDirectory !== undefined || previousOwner !== null
+          projectDirectory !== undefined ||
+          options?.recordOwnership === true ||
+          previousOwner !== null
             ? yield* resolveCommonDir
             : null;
-        const recordOwnership =
+        const shouldRecordOwnership =
           commonDir !== null &&
-          (projectDirectory !== undefined || previousOwner?.startsWith(`${commonDir}\0`) === true)
-            ? Effect.gen(function* () {
-                const adminDir = yield* runGitStdout(
-                  "GitVcsDriver.createWorktree.recordOwnership",
+          (projectDirectory !== undefined ||
+            options?.recordOwnership === true ||
+            previousOwner?.commonDir === commonDir);
+        let ownershipRecorded = false;
+        const recordOwnership = shouldRecordOwnership
+          ? Effect.gen(function* () {
+              const adminDir = yield* runGitStdout(
+                "GitVcsDriver.createWorktree.recordOwnership",
+                worktreePath,
+                ["rev-parse", "--absolute-git-dir"],
+              );
+              const worktreeCommonDir = yield* readGitCommonDir(worktreePath);
+              if (worktreeCommonDir !== commonDir) return;
+              yield* worktreeOwnership.record(
+                worktreePath,
+                adminDir.replace(/\r?\n$/, ""),
+                commonDir,
+              );
+              ownershipRecorded = true;
+            }).pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning("could not record worktree ownership", {
                   worktreePath,
-                  ["rev-parse", "--absolute-git-dir"],
-                );
-                yield* worktreeOwnership.record(
-                  worktreePath,
-                  adminDir.replace(/\r?\n$/, ""),
-                  commonDir,
-                );
-              }).pipe(
-                Effect.catch((cause) =>
-                  Effect.logWarning("could not record worktree ownership", {
-                    worktreePath,
-                    cause,
-                  }),
+                  cause,
+                }),
+              ),
+            )
+          : Effect.void;
+        const hadGitMarkerBeforeCheckout = shouldRecordOwnership
+          ? yield* fileSystem
+              .exists(path.join(worktreePath, ".git"))
+              .pipe(Effect.orElseSucceed(() => true))
+          : true;
+        if (shouldRecordOwnership && !hadGitMarkerBeforeCheckout) {
+          recordPartialOwnership = Effect.suspend(() =>
+            ownershipRecorded
+              ? Effect.void
+              : fileSystem.exists(path.join(worktreePath, ".git")).pipe(
+                  Effect.orElseSucceed(() => false),
+                  Effect.flatMap((createdGitMarker) =>
+                    createdGitMarker ? Effect.uninterruptible(recordOwnership) : Effect.void,
+                  ),
                 ),
-              )
-            : Effect.void;
+          );
+        }
         const stockCheckout = executeGitWithStableDiagnostics(
           "GitVcsDriver.createWorktree",
           input.cwd,
@@ -9179,7 +9206,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         return worktreePath;
       }).pipe(
         Effect.onError((cause) =>
-          newRefName && createdBranch && !claimed
+          (newRefName && createdBranch && !claimed
             ? // A failed hook keeps its worktree, as Git does; only a cancel abandons it.
               (Cause.hasInterrupts(cause)
                 ? lockReason
@@ -9196,7 +9223,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                   }),
                 ),
               )
-            : Effect.void,
+            : Effect.void
+          ).pipe(
+            // A failing or stopped post-checkout hook can leave our newly registered worktree on
+            // disk before the claim step runs; record its ownership so retry and cleanup recognize it.
+            Effect.andThen(Effect.suspend(() => recordPartialOwnership)),
+          ),
         ),
         Effect.onExit(() =>
           lockReason

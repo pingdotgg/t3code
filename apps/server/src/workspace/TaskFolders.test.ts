@@ -18,6 +18,8 @@ import * as Queue from "effect/Queue";
 import type * as Scope from "effect/Scope";
 
 import * as ServerConfig from "../config.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import { makeWorktreeOwnershipReader } from "../worktreeOwnership.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as TaskFolders from "./TaskFolders.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
@@ -1422,6 +1424,36 @@ it.live.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
           ),
           "feature",
         );
+      }),
+    ),
+);
+
+it.live(
+  "places a task folder in the project worktree override and records checkout ownership",
+  () =>
+    withState((state) =>
+      Effect.gen(function* () {
+        const { path, run, tmp, repository } = yield* fixture;
+        const project = yield* repository("project");
+        const sibling = yield* repository("sibling");
+        const customRoot = path.join(tmp, "project-worktrees");
+        state.workspaceRoot = project;
+        state.trackedFolders = tracked(sibling);
+        const settings = yield* ServerSettings.ServerSettingsService;
+        yield* settings.updateSettings({
+          projectSettingsOverrides: { [projectId]: { worktreesDirectory: customRoot } },
+        });
+
+        const { taskFolder } = yield* create("feature/custom", [{ path: sibling }]);
+        assert.equal(path.dirname(taskFolder.root), customRoot);
+        const ownership = yield* makeWorktreeOwnershipReader;
+        for (const worktreePath of [
+          taskFolder.projectPath,
+          taskFolder.repositories[0]!.worktreePath,
+        ]) {
+          const adminDir = yield* run(worktreePath, "rev-parse", "--absolute-git-dir");
+          assert.isTrue(yield* ownership.matches(worktreePath, adminDir));
+        }
       }),
     ),
 );

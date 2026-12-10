@@ -22230,7 +22230,7 @@
   "4dfea773d58f15a8": ["입력: ", ["tokens"]],
   "a9de1f058a7e1f55": ["출력: ", ["tokens"]],
   "eaf3beb8101eccd9": "선택한 항목 없음",
-  "29ee35713cee48e3": "T3 home folder",
-  "8b35b7b136a8eba8": ["Effective folder: ", ["location"]],
-  "dbd9b8eb2fa45903": "Absolute folder on the host for new worktrees. Leave empty to use the environment’s location."
+  "29ee35713cee48e3": "T3 홈 폴더",
+  "8b35b7b136a8eba8": ["적용되는 폴더: ", ["location"]],
+  "dbd9b8eb2fa45903": "새 워크트리를 생성할 호스트의 절대 폴더 경로입니다. 환경의 위치를 사용하려면 비워 두세요."
 }

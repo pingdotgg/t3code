@@ -1522,7 +1522,8 @@ const make = Effect.gen(function* () {
       const location = entry.worktreesDirectory;
       if (location === "") {
         const { worktreesDirectory: _, ...rest } = entry;
-        overrides[projectId] = rest;
+        if (Object.keys(rest).length === 0) delete overrides[projectId];
+        else overrides[projectId] = rest;
         continue;
       }
       if (location === current.projectSettingsOverrides[projectId]?.worktreesDirectory) continue;
