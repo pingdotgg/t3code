@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import * as ProcessRunner from "../processRunner.ts";
 import { makeStaleWhileRevalidate } from "./staleWhileRevalidate.ts";
 
 const SSH_PORT = 22;
@@ -25,6 +26,28 @@ export class RemoteOpenTargets extends Context.Service<
 export const make = Effect.gen(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const net = yield* NetService.NetService;
+  const processRunner = yield* ProcessRunner.ProcessRunner;
+
+  // macOS publishes its Bonjour name (System Settings → Local Hostname), which can
+  // differ from the Unix hostname; elsewhere mDNS uses the hostname's first label.
+  const readMdnsHostLabel = Effect.gen(function* () {
+    if ((yield* HostProcess.Platform) === "darwin") {
+      const localHostName = yield* processRunner
+        .run({
+          command: "scutil",
+          args: ["--get", "LocalHostName"],
+          timeout: "5 seconds",
+          timeoutBehavior: "timedOutResult",
+        })
+        .pipe(
+          Effect.map((result) => (result.code === 0 ? result.stdout.trim() : "")),
+          Effect.orElseSucceed(() => ""),
+        );
+      if (localHostName.length > 0) return localHostName;
+    }
+    const hostname = yield* HostProcess.Hostname;
+    return hostname.split(".")[0]?.trim() ?? "";
+  });
 
   const discoverTargets = Effect.gen(function* () {
     // Check both loopback families: sshd can be bound IPv6-only.
@@ -76,13 +99,11 @@ export const make = Effect.gen(function* () {
       });
     }
 
-    // hostname() may be an FQDN; mDNS always uses <first-label>.local.
-    const hostname = yield* HostProcess.Hostname;
-    const shortHostname = hostname.split(".")[0]?.trim();
-    if (shortHostname !== undefined && shortHostname.length > 0) {
+    const mdnsHostLabel = yield* readMdnsHostLabel;
+    if (mdnsHostLabel.length > 0) {
       targets.push({
         kind: "mdns",
-        host: `${shortHostname}.local`,
+        host: `${mdnsHostLabel}.local`,
         ...(username === null ? {} : { username }),
       });
     }
