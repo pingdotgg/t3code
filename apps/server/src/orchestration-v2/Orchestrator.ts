@@ -6525,10 +6525,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       interactionMode: "default" as const,
     };
 
+  const currentDispatchModeLimit = Effect.fn("orchestrationV2.dispatch.modeLimit")(function* () {
+    const limit = narrowToCeiling(yield* DispatchModeLimit, runtimeModeCeiling);
+    if (limit?.callerThreadId === undefined) return limit;
+    const caller = yield* findThread(limit.callerThreadId);
+    if (caller === null || caller.deletedAt !== null) {
+      return yield* new OrchestratorProjectionError({
+        threadId: limit.callerThreadId,
+        cause: "The calling thread was not found.",
+      });
+    }
+    return caller.interactionMode === "plan"
+      ? { ...limit, interactionMode: "plan" as const }
+      : limit;
+  });
+
   // A parked steer is delivered later by the server, without the caller's limit, into a turn
   // whose modes are not recorded yet. Only a caller allowed any turn may park or rewrite one.
   const limitForbidsParkedSteer = Effect.gen(function* () {
-    const limit = narrowToCeiling(yield* DispatchModeLimit, runtimeModeCeiling);
+    const limit = yield* currentDispatchModeLimit();
     return (
       limit !== undefined &&
       exceededDispatchModeLimit(limit, {
@@ -6547,7 +6562,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         readonly interactionMode: ProviderInteractionMode;
       },
     ) {
-      const limit = narrowToCeiling(yield* DispatchModeLimit, runtimeModeCeiling);
+      const limit = yield* currentDispatchModeLimit();
       const exceeded = limit === undefined ? undefined : exceededDispatchModeLimit(limit, modes);
       if (limit === undefined || exceeded === undefined) return;
       const refusal = {

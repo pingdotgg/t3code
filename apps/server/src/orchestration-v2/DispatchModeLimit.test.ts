@@ -62,6 +62,67 @@ const createThread = (threadId: ThreadId) =>
   });
 
 it.layer(layerTest)("DispatchModeLimit", (it) => {
+  it.effect(
+    "configure rechecks a caller narrowed to Plan after capturing its child's runtime allowance",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const callerThreadId = ThreadId.make("thread:configure-caller-narrowed");
+        const childId = ThreadId.make("thread:configure-child");
+        yield* createThread(callerThreadId);
+        yield* createThread(childId);
+        yield* orchestrator.dispatch({
+          type: "thread.runtime-mode.set",
+          commandId: CommandId.make("configure-caller-auto"),
+          threadId: callerThreadId,
+          runtimeMode: "auto",
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.runtime-mode.set",
+          commandId: CommandId.make("configure-child-full"),
+          threadId: childId,
+          runtimeMode: "full-access",
+        });
+        const captured = {
+          callerThreadId,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        } as const;
+        yield* orchestrator.dispatch({
+          type: "thread.interaction-mode.set",
+          commandId: CommandId.make("configure-caller-plan"),
+          threadId: callerThreadId,
+          interactionMode: "plan",
+        });
+        const configure = {
+          type: "thread.model-selection.set",
+          commandId: CommandId.make("configure-after-caller-narrowed"),
+          threadId: childId,
+          modelSelection: { instanceId, model: "gpt-6" },
+        } as const;
+        const refused = yield* orchestrator
+          .dispatch(configure)
+          .pipe(Effect.provideService(DispatchModeLimit, captured), Effect.flip);
+        assert.ok(refused._tag === "OrchestratorThreadAboveModeLimitError");
+        assert.equal(refused.mode, "interaction");
+        assert.equal((yield* projections.getThreadShell(childId))?.modelSelection.model, "gpt-5");
+
+        yield* orchestrator.dispatch({
+          type: "thread.interaction-mode.set",
+          commandId: CommandId.make("configure-caller-default"),
+          threadId: callerThreadId,
+          interactionMode: "default",
+        });
+        yield* orchestrator
+          .dispatch(configure)
+          .pipe(Effect.provideService(DispatchModeLimit, captured));
+        const child = yield* projections.getThreadShell(childId);
+        assert.equal(child?.modelSelection.model, "gpt-6");
+        assert.equal(child?.runtimeMode, "full-access");
+      }),
+  );
+
   it.effect("refuses a limited command on a thread its user raised, and records nothing", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;

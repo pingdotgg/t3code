@@ -1011,6 +1011,7 @@ it.effect.each([
               dispatch: (command) =>
                 DispatchModeLimit.pipe(
                   Effect.map((limit) => {
+                    expect(limit?.callerThreadId).toBe(threadId);
                     const resumes =
                       command.type === "message.dispatch" ? command.manualContinuationOfRunId : "";
                     dispatched = [
