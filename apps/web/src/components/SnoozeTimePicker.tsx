@@ -167,13 +167,15 @@ function TimeColumn({
       }}
       role="listbox"
       aria-labelledby={labelledBy}
+      aria-activedescendant={`${labelledBy}-${selected}`}
       tabIndex={0}
       onKeyDown={onKeyDown}
-      className="group h-58 overflow-y-auto px-1 py-25 outline-none [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      className="group relative h-58 overflow-y-auto px-1 py-25 outline-none [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
     >
       {options.map((option) => (
         <button
           key={option}
+          id={`${labelledBy}-${option}`}
           type="button"
           role="option"
           tabIndex={-1}
