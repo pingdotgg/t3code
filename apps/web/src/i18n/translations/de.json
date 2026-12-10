@@ -9419,28 +9419,9 @@
     " fortgesetzt"
   ],
   "99203222db28dd1c": "Diese Kopie ist schreibgeschützt.",
-  "be370e07948a1bd6": [
-    "Auf ",
-    [
-      "machine"
-    ],
-    " öffnen"
-  ],
-  "8b89c0dbe806dc05": [
-    "Verschieben nach ",
-    [
-      "machine"
-    ],
-    " fehlgeschlagen"
-  ],
-  "54aa046892677e0e": "Erneut versuchen",
-  "ad21c43bec138cbf": [
-    "Der Thread konnte nicht nach ",
-    [
-      "machine"
-    ],
-    " verschoben werden"
-  ],
+  "be370e07948a1bd6": ["Auf ", ["machine"], " öffnen"],
+  "8b89c0dbe806dc05": ["Verschieben nach ", ["machine"], " fehlgeschlagen"],
+  "ad21c43bec138cbf": ["Der Thread konnte nicht nach ", ["machine"], " verschoben werden"],
   "eb1ec0903b8ed338": "Dieser Rechner hat keine verknüpften Rechner.",
   "36b67972144524cb": "Verknüpfe einen in den Einstellungen",
   "6984eaf8ef935d1e": "Thread verschieben",
@@ -17946,7 +17927,6 @@
   "834dced9a4651f60": "In einer Organisation installieren",
   "d15cc7522e8d9637": "Auf GitHub verwalten",
   "70a1cf200c5e035f": "Nicht authentifiziert",
-  "4a9aafccd5a90045": "Status unbekannt",
   "00d2c8feec6306fc": ["Details zu ", ["label"], " umschalten"],
   "5244241e89e12045": [["label"], " beim Hinzufügen oder Veröffentlichen eines Projekts anbieten"],
   "bf07f3070ea72578": ["Verfügbarkeit von ", ["label"]],
@@ -18551,7 +18531,6 @@
   "56f4cf580fe3fccc": "Höhere Genauigkeit bei längerer Referenz-Verarbeitungszeit für deine ausgewählten Sprachen.",
   "842f60f1e7756e7f": "Live-Vorschau",
   "a7e74fc6f2e96237": "Zeigt Wörter beim Sprechen in deinem Entwurf an, bevor die Aufnahme endet.",
-  "0e49a875f4e8853c": "Übersetzen",
   "e8ec4ed1bb30bb41": "Kann aus Sprache in einer anderen Sprache englischen Text schreiben. Schalte „Ins Englische übersetzen“ ein, um das zu nutzen.",
   "07eef13e9bd59a25": "Wörter hinzufügen, durch Kommas getrennt",
   "79bd76f73cb78738": ["Ein Wort oder eine Phrase zu ", ["label"], " hinzufügen"],

@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
+import { spaceSaveToPageModes } from "@t2code/client-runtime/spaces";
 import type { EnvironmentId } from "@t2code/contracts";
 import type { SpacePageSummary, SpaceId } from "@t2code/contracts/spaces";
 import { useEffect, useState } from "react";
@@ -16,7 +17,7 @@ import { environmentPresentations } from "../../state/presentation";
 import { useEnvironmentQuery } from "../../state/query";
 import { spacesEnvironment } from "../../state/spaces";
 import { saveMessageToPage, suggestedPageTitle, type SaveToPageResult } from "./saveMessageToPage";
-import { appendToPageAvailable, defaultSaveSpace } from "./saveToPage";
+import { defaultSaveSpace } from "./saveToPage";
 import { useSavePageChoices } from "./useSavePageChoices";
 
 const SPACE_ROWS = 20;
@@ -35,8 +36,10 @@ export function SpacesSaveToPageSheet(props: {
     ?.serverConfig?.environment.capabilities.spaces;
   const canAppend = useAtomValue(spacesEnvironment.appendBlocks.permissionAtom(environmentId));
   const canCreate = useAtomValue(spacesEnvironment.createPage.permissionAtom(environmentId));
-  const append = appendToPageAvailable(capability) && canAppend;
-  const [mode, setMode] = useState<"append" | "new">(append ? "append" : "new");
+  const modes = spaceSaveToPageModes(capability);
+  const append = modes.append && canAppend;
+  const create = modes.create && canCreate;
+  const [mode, setMode] = useState<"append" | "new">(append || !modes.create ? "append" : "new");
   const [query, setQuery] = useState("");
   const [page, setPage] = useState<SpacePageSummary | null>(null);
   const [title, setTitle] = useState("");
@@ -71,8 +74,7 @@ export function SpacesSaveToPageSheet(props: {
       active = false;
     };
   }, [markdown, maxTitleBytes]);
-  const ready =
-    !busy && (mode === "append" ? append && page !== null : canCreate && space !== null);
+  const ready = !busy && (mode === "append" ? append && page !== null : create && space !== null);
   const save = async () => {
     const target =
       mode === "append"
@@ -115,11 +117,13 @@ export function SpacesSaveToPageSheet(props: {
                   onPress={() => setMode("append")}
                 />
               ) : null}
-              <ControlPill
-                variant={mode === "new" ? "primary" : "pill"}
-                label={gt`New page`}
-                onPress={() => setMode("new")}
-              />
+              {modes.create ? (
+                <ControlPill
+                  variant={mode === "new" ? "primary" : "pill"}
+                  label={gt`New page`}
+                  onPress={() => setMode("new")}
+                />
+              ) : null}
             </View>
             {mode === "append" ? (
               <>

@@ -1,5 +1,6 @@
 import { msg } from "gt-react-native";
 import { errorDisplayMessage } from "@t2code/client-runtime/errors";
+import { spaceSaveToPageModes } from "@t2code/client-runtime/spaces";
 import type { SpaceSavePageRef } from "@t2code/client-runtime/spaces-markdown";
 import {
   executeAtomQuery,
@@ -45,7 +46,9 @@ export async function saveMessageToPage(input: {
   const { environmentId, target } = input;
   const capability = appAtomRegistry.get(environmentPresentations.presentationAtom(environmentId))
     ?.serverConfig?.environment.capabilities.spaces;
-  if (capability?.version !== 2) return failed(null);
+  const modes = spaceSaveToPageModes(capability);
+  if (capability === undefined || !(target.kind === "new" ? modes.create : modes.append))
+    return failed(null);
   try {
     const { saveMarkdownToSpacePage } = await import("@t2code/client-runtime/spaces-markdown");
     const owner = getMobileSpaceStructure(environmentId);
@@ -60,7 +63,7 @@ export async function saveMessageToPage(input: {
       },
       {
         newId: uuidv4,
-        canAppend: capability.features?.appendBlocks === true,
+        canAppend: modes.append,
         limits: capability.limits,
         createPage: async (title, blocks) => {
           if (target.kind !== "new") throw new Error("A new page needs a space.");

@@ -6255,6 +6255,7 @@
   ],
   "bea831d808c58a30": "Falha ao atualizar o servidor:",
   "7d58eea9b7b3617b": "Não foi possível sincronizar os dados do ambiente.",
+  "9333b0820a073585": "Este servidor não pode adicionar blocos a uma página.",
   "0b98a0ffafeee75e": "Este servidor não oferece suporte a links de formulário.",
   "1f18ce565b54190e": [
     [
@@ -6327,53 +6328,15 @@
       }
     ]
   ],
-  "f5655e9e3559a718": "Trabalhando",
   "8f87dd57633cf866": "Precisa de aprovação",
   "775c4a4f12684201": "Precisa da sua resposta",
-  "7648cd8201317d85": "Falhou",
-  "cfc3f175863ddf0f": "Parado",
-  "914c456caa0095e0": [
-    "Carregando plugins do ",
-    [
-      "provider"
-    ]
-  ],
-  "51922e4821d3a5fd": [
-    "Iniciando servidores MCP do ",
-    [
-      "provider"
-    ]
-  ],
-  "c357fbf49a743a2a": [
-    "Carregando hooks do ",
-    [
-      "provider"
-    ]
-  ],
-  "9fe662d0d3580421": [
-    "Carregando regras e skills do ",
-    [
-      "provider"
-    ]
-  ],
-  "40672ba298cf084b": [
-    "Retomando a sessão do ",
-    [
-      "provider"
-    ]
-  ],
-  "8d197b81c6f5e184": [
-    "Conectando ao ",
-    [
-      "provider"
-    ]
-  ],
-  "050c92d7ab3abe95": [
-    "Iniciando ",
-    [
-      "provider"
-    ]
-  ],
+  "914c456caa0095e0": ["Carregando plugins do ", ["provider"]],
+  "51922e4821d3a5fd": ["Iniciando servidores MCP do ", ["provider"]],
+  "c357fbf49a743a2a": ["Carregando hooks do ", ["provider"]],
+  "9fe662d0d3580421": ["Carregando regras e skills do ", ["provider"]],
+  "40672ba298cf084b": ["Retomando a sessão do ", ["provider"]],
+  "8d197b81c6f5e184": ["Conectando ao ", ["provider"]],
+  "050c92d7ab3abe95": ["Iniciando ", ["provider"]],
   "f000b56920d8deae": "Iniciando",
   "552052a11ae4c14c": "Ocioso",
   "522d9cf03359e241": "Aguardando",
@@ -9650,7 +9613,23 @@
     ]
   ],
   "e30238cdca512482": "Include child pages",
+  "d29ebd66c976cd87": "Editada nesta sessão",
   "019a6bba42afb966": "A block outside the loaded window requires manual First/Next browsing.",
+  "c4b637ac4a08f777": "Perguntar a um agente",
+  "4aa21a5ca1af5b03": ["Enviado para ", ["title"]],
+  "a97e6a6278001f26": "Enviado para a sessão",
+  "620eae62fc233510": "Open session",
+  "1cd2c37d01535e25": "Sobre esta página",
+  "fb9bf11c399cee0e": "Sobre o bloco em foco",
+  "8b5a0fe49cc5b60c": "O que o agente deve fazer?",
+  "957fcd582e0ea936": "Editar a página",
+  "acfa86e109945993": "Apenas perguntar",
+  "f1d8d1611831a17e": "Search sessions",
+  "8b0f0a6d4e599e1e": "Existing session",
+  "7b67a908fd0b9b76": "New session in",
+  "3272e546aa65ce7f": "Adicione um projeto para iniciar uma sessão.",
+  "e3ab2e2511c53475": "Sending",
+  "b49050ab2461b353": "Perguntar ao agente",
   "4351a7b19142bfc7": "Add paragraph",
   "585b367baa4825fb": "Add heading 1",
   "afb9345a7812f3ca": "Add heading 2",
@@ -9866,6 +9845,17 @@
   "87cdf1594c1d940e": "Searching…",
   "843948050a7e9070": "Os resultados mudaram. Pesquise novamente.",
   "c64b8bc0f5bd41de": "Titles and snippets belong to this search window. Open current source resolves the latest identity and title.",
+  "4ea5ddea5c528328": "Salvar em uma página",
+  "f9e4d3c11b4cbd30": "Adicionar a uma página",
+  "4c9746b528843364": "Nova página",
+  "fc9aca127093999d": "Pesquisar páginas",
+  "b6a4d681b3ad23d6": "Páginas recentes",
+  "5f7d94d831a7e345": "Título da página",
+  "efdbd4ccb92477cc": "Space",
+  "834a3685faed04a4": "Salvando",
+  "e2bd9580384e878b": ["Salvo em ", ["page"]],
+  "565c75701040f65e": "Apenas parte da mensagem coube na página.",
+  "93a52d6802cd4bf1": "Abrir página",
   "9f7549e6accbe22f": "This Spaces link is invalid.",
   "eef24cb79de55217": "Choose an environment to browse its Spaces.",
   "dd2931c5acb75ed9": "Add an environment in Settings to use Spaces.",
@@ -9884,6 +9874,12 @@
   "e61fd73217de3281": "No pages here yet. Create pages on desktop.",
   "2074854f13c0e488": "First pages",
   "83be54d0f721d40e": "Next pages",
+  "050120a05a1d156f": ["Sessões (", ["count"], ")"],
+  "a9346ae6fb2973e6": "Sessões",
+  "3b6d5c9b78ea7cee": "Sessões nesta página",
+  "f3df3ef84126e598": "Carregando sessões…",
+  "c36fd781b1c27641": "Nenhuma sessão usou esta página ainda.",
+  "e55b6868eba798d4": "Sessão",
   "4b6953b75d249064": ["Synced from ", ["title"]],
   "234186e8cb62f55f": "Synced block",
   "5fd82520ca692519": "Could not load the original.",
@@ -9916,7 +9912,10 @@
   "12f0de3e739e069a": "Could not load this page.",
   "9d7cb65aeb0185c0": "Current-source opening requires live read access and reference resolution.",
   "d54c0c749cfbe87d": "Current source is stale, deleted, in trash or unavailable. The reference is retained.",
+  "0a7fe22845ad2d0b": "Não foi possível salvar na página.",
+  "4c2a66d06edf3570": "Não foi possível salvar tudo na página.",
   "3265a1edfdb06532": "Environment settings",
+  "fc6a958b3bbab5a3": "Não foi possível criar a página. Tente novamente.",
   "e400401d5051a2ee": "Notas de reunião",
   "547edce7ff40577b": "Participantes",
   "2ae5d50bb13c1c3a": "Pauta",

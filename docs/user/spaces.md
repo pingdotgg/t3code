@@ -98,7 +98,7 @@ In chat, a page reference whose page the session edited says **Edited in this se
 
 ### Save to page from chat
 
-Choose **Save to page…** on an assistant message to keep its answer in Spaces with its formatting. Pick **Add to a page** and search for the page, to add the answer after its last block, or **New page**, to choose a space and a title (the first heading by default). A toast links to the saved page. A single save holds up to 1,000 blocks, and longer answers are cut. If a long save fails part-way, the message says how many blocks were saved. Saved blocks are ordinary blocks: delete them, or use **Undo saved change**.
+Choose **Save to page…** on an assistant message to keep its answer in Spaces with its formatting. Pick **Add to a page** and search for the page, to add the answer after its last block, or **New page**, to choose a space and a title (the first heading by default). A toast links to the saved page. An older server may take only one of the two, and then only that choice is offered, or the action is hidden when it takes neither. A single save holds up to 1,000 blocks, and longer answers are cut. If a long save fails part-way, the message says how many blocks were saved. Saved blocks are ordinary blocks: delete them, or use **Undo saved change**.
 
 ### Draft with an agent
 

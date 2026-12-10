@@ -7256,6 +7256,7 @@
   ],
   "bea831d808c58a30": "Échec de la mise à jour du serveur :",
   "7d58eea9b7b3617b": "Impossible de synchroniser les données de l’environnement.",
+  "9333b0820a073585": "Ce serveur ne peut pas ajouter de blocs à une page.",
   "0b98a0ffafeee75e": "Ce serveur ne prend pas en charge les liens de formulaire.",
   "1f18ce565b54190e": [
     [
@@ -7328,53 +7329,15 @@
       }
     ]
   ],
-  "f5655e9e3559a718": "En cours",
   "8f87dd57633cf866": "Approbation requise",
   "775c4a4f12684201": "Attend votre réponse",
-  "7648cd8201317d85": "Échec",
-  "cfc3f175863ddf0f": "Arrêté",
-  "914c456caa0095e0": [
-    "Chargement des plugins de ",
-    [
-      "provider"
-    ]
-  ],
-  "51922e4821d3a5fd": [
-    "Démarrage des serveurs MCP de ",
-    [
-      "provider"
-    ]
-  ],
-  "c357fbf49a743a2a": [
-    "Chargement des hooks de ",
-    [
-      "provider"
-    ]
-  ],
-  "9fe662d0d3580421": [
-    "Chargement des règles et des skills de ",
-    [
-      "provider"
-    ]
-  ],
-  "40672ba298cf084b": [
-    "Reprise de la session de ",
-    [
-      "provider"
-    ]
-  ],
-  "8d197b81c6f5e184": [
-    "Connexion à ",
-    [
-      "provider"
-    ]
-  ],
-  "050c92d7ab3abe95": [
-    "Démarrage de ",
-    [
-      "provider"
-    ]
-  ],
+  "914c456caa0095e0": ["Chargement des plugins de ", ["provider"]],
+  "51922e4821d3a5fd": ["Démarrage des serveurs MCP de ", ["provider"]],
+  "c357fbf49a743a2a": ["Chargement des hooks de ", ["provider"]],
+  "9fe662d0d3580421": ["Chargement des règles et des skills de ", ["provider"]],
+  "40672ba298cf084b": ["Reprise de la session de ", ["provider"]],
+  "8d197b81c6f5e184": ["Connexion à ", ["provider"]],
+  "050c92d7ab3abe95": ["Démarrage de ", ["provider"]],
   "f000b56920d8deae": "Démarrage",
   "552052a11ae4c14c": "Inactif",
   "522d9cf03359e241": "En attente",
@@ -10955,7 +10918,23 @@
     ]
   ],
   "e30238cdca512482": "Include child pages",
+  "d29ebd66c976cd87": "Modifiée dans cette session",
   "019a6bba42afb966": "A block outside the loaded window requires manual First/Next browsing.",
+  "c4b637ac4a08f777": "Interroger un agent",
+  "4aa21a5ca1af5b03": ["Envoyé à ", ["title"]],
+  "a97e6a6278001f26": "Envoyé à la session",
+  "620eae62fc233510": "Open session",
+  "1cd2c37d01535e25": "À propos de cette page",
+  "fb9bf11c399cee0e": "À propos du bloc sélectionné",
+  "8b5a0fe49cc5b60c": "Que doit faire l’agent ?",
+  "957fcd582e0ea936": "Modifier la page",
+  "acfa86e109945993": "Poser seulement la question",
+  "f1d8d1611831a17e": "Search sessions",
+  "8b0f0a6d4e599e1e": "Existing session",
+  "7b67a908fd0b9b76": "New session in",
+  "3272e546aa65ce7f": "Ajoutez un projet pour démarrer une session.",
+  "e3ab2e2511c53475": "Sending",
+  "b49050ab2461b353": "Interroger l’agent",
   "4351a7b19142bfc7": "Add paragraph",
   "585b367baa4825fb": "Add heading 1",
   "afb9345a7812f3ca": "Add heading 2",
@@ -11145,6 +11124,17 @@
   "87cdf1594c1d940e": "Searching…",
   "843948050a7e9070": "Les résultats ont changé. Relancez la recherche.",
   "c64b8bc0f5bd41de": "Titles and snippets belong to this search window. Open current source resolves the latest identity and title.",
+  "4ea5ddea5c528328": "Enregistrer dans une page",
+  "f9e4d3c11b4cbd30": "Ajouter à une page",
+  "4c9746b528843364": "Nouvelle page",
+  "fc9aca127093999d": "Rechercher des pages",
+  "b6a4d681b3ad23d6": "Pages récentes",
+  "5f7d94d831a7e345": "Titre de la page",
+  "efdbd4ccb92477cc": "Space",
+  "834a3685faed04a4": "Enregistrement",
+  "e2bd9580384e878b": ["Enregistré dans ", ["page"]],
+  "565c75701040f65e": "Seule une partie du message a tenu sur la page.",
+  "93a52d6802cd4bf1": "Ouvrir la page",
   "9f7549e6accbe22f": "This Spaces link is invalid.",
   "eef24cb79de55217": "Choose an environment to browse its Spaces.",
   "dd2931c5acb75ed9": "Add an environment in Settings to use Spaces.",
@@ -11163,6 +11153,12 @@
   "e61fd73217de3281": "No pages here yet. Create pages on desktop.",
   "2074854f13c0e488": "First pages",
   "83be54d0f721d40e": "Next pages",
+  "050120a05a1d156f": ["Sessions (", ["count"], ")"],
+  "a9346ae6fb2973e6": "Sessions",
+  "3b6d5c9b78ea7cee": "Sessions sur cette page",
+  "f3df3ef84126e598": "Chargement des sessions…",
+  "c36fd781b1c27641": "Aucune session n’a encore utilisé cette page.",
+  "e55b6868eba798d4": "Session",
   "4b6953b75d249064": ["Synced from ", ["title"]],
   "234186e8cb62f55f": "Synced block",
   "5fd82520ca692519": "Could not load the original.",
@@ -11195,7 +11191,10 @@
   "12f0de3e739e069a": "Could not load this page.",
   "9d7cb65aeb0185c0": "Current-source opening requires live read access and reference resolution.",
   "d54c0c749cfbe87d": "Current source is stale, deleted, in trash or unavailable. The reference is retained.",
+  "0a7fe22845ad2d0b": "Impossible d’enregistrer dans la page.",
+  "4c2a66d06edf3570": "Impossible de tout enregistrer dans la page.",
   "3265a1edfdb06532": "Environment settings",
+  "fc6a958b3bbab5a3": "Impossible de créer la page. Réessayez.",
   "e400401d5051a2ee": "Notes de réunion",
   "547edce7ff40577b": "Participants",
   "2ae5d50bb13c1c3a": "Ordre du jour",

@@ -2,7 +2,10 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { T, useGT } from "gt-react";
 import { FilePlusIcon } from "lucide-react";
 import { useContext, useEffect, useState } from "react";
-import type { SpacePageNavigationTarget } from "@t2code/client-runtime/spaces";
+import {
+  spaceSaveToPageModes,
+  type SpacePageNavigationTarget,
+} from "@t2code/client-runtime/spaces";
 import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import type { EnvironmentId, ScopedThreadRef } from "@t2code/contracts";
 import type { SpaceId, SpacePageSummary } from "@t2code/contracts/spaces";
@@ -98,13 +101,12 @@ function SaveToSpacePageDialog({
   readonly onClose: () => void;
 }) {
   const gt = useGT();
-  const features =
-    useEnvironment(environmentId)?.serverConfig?.environment.capabilities.spaces?.features;
+  const modes = spaceSaveToPageModes(
+    useEnvironment(environmentId)?.serverConfig?.environment.capabilities.spaces,
+  );
   const appendAllowed = useAtomValue(spacesEnvironment.appendBlocks.permissionAtom(environmentId));
   const canCreate = useAtomValue(spacesEnvironment.createPage.permissionAtom(environmentId));
-  const [mode, setMode] = useState<"page" | "new">(
-    features?.appendBlocks === true ? "page" : "new",
-  );
+  const [mode, setMode] = useState<"page" | "new">(modes.append ? "page" : "new");
   const [query, setQuery] = useState("");
   const [chosen, setChosen] = useState<SpacePageSummary | null>(null);
   const [title, setTitle] = useState(initialTitle);
@@ -119,10 +121,10 @@ function SaveToSpacePageDialog({
 
   const target: Parameters<typeof saveMessageToSpacePage>[0]["target"] | null =
     mode === "page"
-      ? chosen !== null && features?.appendBlocks === true && appendAllowed
+      ? chosen !== null && modes.append && appendAllowed
         ? { kind: "page", page: { id: chosen.id, spaceId: chosen.spaceId, title: chosen.title } }
         : null
-      : space && canCreate
+      : space && modes.create && canCreate
         ? { kind: "new", space, ...(title.trim() === "" ? {} : { title: title.trim() }) }
         : null;
   const save = async () => {
@@ -154,10 +156,10 @@ function SaveToSpacePageDialog({
               }}
               aria-label={gt`Where to save`}
             >
-              <ToggleGroupItem value="page" disabled={features?.appendBlocks !== true}>
+              <ToggleGroupItem value="page" disabled={!modes.append}>
                 <T>Add to a page</T>
               </ToggleGroupItem>
-              <ToggleGroupItem value="new">
+              <ToggleGroupItem value="new" disabled={!modes.create}>
                 <T>New page</T>
               </ToggleGroupItem>
             </ToggleGroup>
@@ -254,7 +256,7 @@ async function pageTitleOf(markdown: string, maxTitleBytes: number): Promise<str
   }
 }
 
-/** The message action that opens the dialog; absent while streaming or without Spaces v2. */
+/** The message action that opens the dialog; absent while streaming or when the server can take neither a new page nor an append. */
 export function SaveToSpacePageButton({
   environmentId,
   threadRef,
@@ -269,7 +271,14 @@ export function SaveToSpacePageButton({
   const capability = useEnvironment(environmentId)?.serverConfig?.environment.capabilities.spaces;
   const availability = useSpacesAvailability(environmentId);
   const [dialog, setDialog] = useState<{ readonly title: string } | null>(null);
-  if (capability?.version !== 2 || availability !== "writable" || !text.trim()) return null;
+  const modes = spaceSaveToPageModes(capability);
+  if (
+    capability === undefined ||
+    !(modes.create || modes.append) ||
+    availability !== "writable" ||
+    !text.trim()
+  )
+    return null;
 
   const openDialog = () =>
     void pageTitleOf(text, capability.limits.maxTitleBytes).then((title) => setDialog({ title }));

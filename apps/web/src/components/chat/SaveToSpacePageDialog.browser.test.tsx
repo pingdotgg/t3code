@@ -76,10 +76,18 @@ vi.mock(import("~/spaces/agent/saveToPage"), () => ({
 
 import { SaveToSpacePageButton } from "./SaveToSpacePageDialog";
 
-const features = { appendBlocks: true, search: true, recents: true, pageLibrary: true };
+const features = {
+  appendBlocks: true,
+  pageDuplicate: true,
+  search: true,
+  recents: true,
+  pageLibrary: true,
+};
 const text = "# Trip plan\n\nPack light.";
 
-function reset(options: { version?: number; availability?: string } = {}) {
+function reset(
+  options: { version?: number; availability?: string; features?: Record<string, true> } = {},
+) {
   mocks.save.mockReset();
   mocks.search.mockReset().mockResolvedValue({
     _tag: "Success",
@@ -87,7 +95,7 @@ function reset(options: { version?: number; availability?: string } = {}) {
   });
   mocks.capability = {
     version: options.version ?? 2,
-    features,
+    features: options.features ?? features,
     limits: { maxTitleBytes: 512 },
   };
   mocks.availability = options.availability ?? "writable";
@@ -115,6 +123,30 @@ describe("Save to page", () => {
     await expect
       .element(second.getByRole("button", { name: "Save to page…" }))
       .not.toBeInTheDocument();
+  });
+
+  it("is absent on a server that takes neither a new page with blocks nor an append", async () => {
+    reset({ features: { search: true, recents: true } });
+    await using screen = await render(ui);
+    await expect
+      .element(screen.getByRole("button", { name: "Save to page…" }))
+      .not.toBeInTheDocument();
+  });
+
+  it("offers only a new page when the server cannot append", async () => {
+    reset({ features: { pageDuplicate: true } });
+    await using screen = await render(ui, { router: "/" });
+    await userEvent.click(screen.getByRole("button", { name: "Save to page…" }));
+    await expect.element(page.getByRole("textbox", { name: "Page title" })).toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: "Add to a page" })).toBeDisabled();
+  });
+
+  it("offers only adding to a page when the server cannot take a new page with blocks", async () => {
+    reset({ features: { appendBlocks: true, recents: true } });
+    await using screen = await render(ui, { router: "/" });
+    await userEvent.click(screen.getByRole("button", { name: "Save to page…" }));
+    await expect.element(page.getByRole("textbox", { name: "Search pages" })).toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: "New page" })).toBeDisabled();
   });
 
   it("adds the message to the page chosen from a search", async () => {

@@ -3053,6 +3053,7 @@
   "6e63446be265174c": "이슈 열기",
   "e15aa126a6ea74b1": "Share page",
   "af1142fc512a3009": "Show comments",
+  "6d053ca8bc63e37c": "이 페이지에 대해 에이전트에게 질문",
   "ef1e46324a5c679b": "Open Spaces",
   "46c83c0a10e7b8c8": "Use T2 Code in another app (MCP)",
   "c4a57796810f295b": "워크플로 열기",
@@ -4190,12 +4191,8 @@
     },
     "에 설치"
   ],
-  "4cd327c870b6dd32": [
-    "Current Spaces content is unavailable. ",
-    [
-      "detail"
-    ]
-  ],
+  "4cd327c870b6dd32": ["Current Spaces content is unavailable. ", ["detail"]],
+  "d29ebd66c976cd87": "이 세션에서 수정됨",
   "0a30fe02d7e85ff6": [
     "Open current ",
     {
@@ -5297,8 +5294,10 @@
   "564e37b8bead04c1": "Add block below",
   "6e7639ffe753518a": "Remove media block",
   "570d193c7553d042": "Delete block",
+  "cd97cd0dc35042bd": "에이전트에게 질문…",
   "8b63a59de3a89cde": "Turn into",
   "731106995021d820": "Duplicate",
+  "6c71d251d9917587": "Markdown으로 복사",
   "eb02771990504ab7": "Move to…",
   "573dfa78b1c8fdc3": "Move selected blocks…",
   "fab31e787645660d": "Replace media…",
@@ -5315,6 +5314,7 @@
   "b17479d754bd5355": "Finish it",
   "5cbdb21665058a34": "New page",
   "343f71818dcf8f16": "From template…",
+  "818e819cf2f7ea81": "에이전트로 초안 작성…",
   "3a897f6eae0a2cec": "New space",
   "92ca07039787f39d": "Spaces group pages. You can rename it later.",
   "02eb2d6172a44df3": "Create space",
@@ -5335,6 +5335,16 @@
   "ad874f429ec352d0": "Discard unsaved changes?",
   "9846cd471a64cc02": "Your edits on this device will be lost and the page will show its last saved version.",
   "abac141768d80661": "계속 편집",
+  "edfd2fdc39c8201e": "세션에서 페이지 초안을 작성하는 중입니다",
+  "620eae62fc233510": "세션 열기",
+  "b3c50c32f36b17ef": "페이지는 만들어졌지만 에이전트를 시작하지 못했습니다",
+  "54aa046892677e0e": "다시 시도",
+  "57d7fcf27226a354": "페이지를 만들지 못했습니다.",
+  "0a68691c558e0175": "이 페이지는 무엇을 위한 것인가요?",
+  "beb52471c4f0ab7c": "에이전트로 초안 작성",
+  "aba0c8be3cdbbff2": "에이전트가 새 페이지의 첫 초안을 작성합니다.",
+  "3beccc941aa98ee8": "세션을 시작하려면 프로젝트를 추가하세요.",
+  "a94f4f487f873c7c": "초안 작성",
   "a287ba546b71e2b0": "Type / for blocks, @ to mention a page or session.",
   "8753c9fc786798a1": "Page editor",
   "90e59cd597b0fbb9": "Synced block contents",
@@ -5357,10 +5367,12 @@
     },
     " to mention a page, a block or a session."
   ],
-  "e2d9451ad27fefd8": "Ask an agent from a comment on any block.",
   "62cfd625f883b1dc": "Show linked block",
   "f4da47f23c687ea2": "The linked block isn't on this part of the page.",
   "f324336245f6d8ae": "Only part of this page is loaded. Use Load more below to see the rest.",
+  "f47b3a43fabab92a": "에이전트에게 질문",
+  "bacbe11f678abad8": "에이전트에게 이 페이지를 작성하거나 개선하도록 요청하세요.",
+  "e2d9451ad27fefd8": "Ask an agent from a comment on any block.",
   "83e7fe6401f0176f": "Link",
   "6fb7af4d771fd9a1": "Select text to add a link, or place the caret inside an existing link to edit or remove it.",
   "06b19953daa8b572": "Text color",
@@ -5475,6 +5487,19 @@
   "b4ef6870fbc5d3b3": " (block)",
   "cc141378cc2768a8": " (current source unavailable)",
   "abae28388f64511a": "Mention a page, block or session",
+  "3b602bad7811fc26": "내가 수정함",
+  "8a89f1cdb2c2a572": "에이전트의 변경 사항",
+  "4f9f55353df38627": "에이전트가 변경함",
+  "9fdee2a4e09b691f": ["에이전트가 ", ["count"], "개 변경함"],
+  "cefae64b9a9ed879": [
+    "Edited",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "4ad6c21f9433a2d0": "수정한 사람:",
+  "4f113bb0bc732b3d": "Clear",
   "3d7bbc303ccd2dd1": "More actions",
   "6bc16c2986fda4d3": "Link copied",
   "8fe62ef94f296363": "Couldn't copy link",
@@ -5483,6 +5508,7 @@
   "96dcb5a27bb98b87": "Add sub-page",
   "2d951e0612bc14d6": "링크 복사",
   "ca0bb01349db5560": "Share…",
+  "ee8b0b6872d86fc0": "Markdown으로 내보내기",
   "eb0b5e7d7ce3bd2b": "Remove from templates",
   "c2b5939e9b927c64": "Mark as template",
   "9755ddced055a944": "Full width",
@@ -5491,6 +5517,11 @@
   "16b36a681ae79cea": "Open beside chat",
   "12a2dc9d4ad341c5": "Open as full page",
   "ec20cb62fbd915a6": "View trash",
+  "e55b6868eba798d4": "세션",
+  "a9346ae6fb2973e6": "Sessions",
+  "ac2c70beafd6b694": ["세션, ", ["count"], "개 작업 중"],
+  "f3df3ef84126e598": "세션을 불러오는 중…",
+  "c36fd781b1c27641": "이 페이지를 사용한 세션이 아직 없습니다.",
   "30edab9a038719ca": "Link created",
   "6771111f6af1a93e": "Sharing stopped",
   "18469f72c66ab7a6": "Could not update the page share.",
@@ -5544,13 +5575,6 @@
   "012f2f5b52c0cbed": "Shared",
   "e1a3858d3bb01715": "Row page",
   "a2096d32872a8e08": "Page location",
-  "cefae64b9a9ed879": [
-    "Edited",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "b5ba3cdbb21ea26e": "That search is too long.",
   "12614eef45f22884": "Search is still getting ready. Try again in a moment.",
   "46e650a2022f560e": "Search failed. Try again.",
@@ -5732,6 +5756,7 @@
   "0183e34bc51c730a": "Paragraph",
   "24f4ba83258c77c7": "Bullet list",
   "977246e88e54194e": "That action isn't available here",
+  "098df06440b85cce": ["처음 ", ["count"], "개 블록만 붙여넣었습니다."],
   "79c76abeed1d8415": "Waiting…",
   "efe833e6f67afbf4": "Uploading…",
   "7facb87eb3b868ee": "Adding to the page…",
@@ -5763,7 +5788,6 @@
   "4b90f7bd3fe8192a": "Expand toggle",
   "88aad2b6948eddc9": "Collapse toggle",
   "094d998b360f8f84": ["Block in ", ["pageTitle"]],
-  "e55b6868eba798d4": "세션",
   "81f473568aa60ee9": ["마이크 ", ["number"]],
   "a4f79a86f16abbaf": "음성 받아쓰기가 준비되지 않았습니다.",
   "23b31ad724242aba": "마이크 처리에 실패했습니다.",
@@ -6936,7 +6960,6 @@
   "d69220a359d235f6": "다이어그램 표시",
   "96416bed11a3cdfc": "코드 표시",
   "b62419981ad56c12": "표 복사",
-  "6c71d251d9917587": "Markdown으로 복사",
   "d510b122f84051a0": "CSV로 복사",
   "66c4ee40252d9dec": "HTML로 복사",
   "e2e660429c930759": "채팅 앱용으로 복사",
@@ -8029,26 +8052,9 @@
     "에서 계속됩니다"
   ],
   "99203222db28dd1c": "이 사본은 읽기 전용입니다.",
-  "be370e07948a1bd6": [
-    [
-      "machine"
-    ],
-    "에서 열기"
-  ],
-  "8b89c0dbe806dc05": [
-    [
-      "machine"
-    ],
-    "(으)로 이동할 수 없습니다"
-  ],
-  "54aa046892677e0e": "다시 시도",
-  "ad21c43bec138cbf": [
-    "스레드를 ",
-    [
-      "machine"
-    ],
-    "(으)로 이동할 수 없습니다"
-  ],
+  "be370e07948a1bd6": [["machine"], "에서 열기"],
+  "8b89c0dbe806dc05": [["machine"], "(으)로 이동할 수 없습니다"],
+  "ad21c43bec138cbf": ["스레드를 ", ["machine"], "(으)로 이동할 수 없습니다"],
   "eb1ec0903b8ed338": "이 머신에는 연결된 머신이 없습니다.",
   "36b67972144524cb": "설정에서 연결하기",
   "6984eaf8ef935d1e": "스레드 이동",
@@ -17232,26 +17238,9 @@
   "834dced9a4651f60": "조직에 설치",
   "d15cc7522e8d9637": "GitHub에서 관리",
   "70a1cf200c5e035f": "인증되지 않음",
-  "4a9aafccd5a90045": "상태 알 수 없음",
-  "00d2c8feec6306fc": [
-    [
-      "label"
-    ],
-    " 세부 정보 전환"
-  ],
-  "5244241e89e12045": [
-    "프로젝트를 추가하거나 게시할 때 ",
-    [
-      "label"
-    ],
-    " 제안"
-  ],
-  "bf07f3070ea72578": [
-    [
-      "label"
-    ],
-    " 사용 가능 여부"
-  ],
+  "00d2c8feec6306fc": [["label"], " 세부 정보 전환"],
+  "5244241e89e12045": ["프로젝트를 추가하거나 게시할 때 ", ["label"], " 제안"],
+  "bf07f3070ea72578": [["label"], " 사용 가능 여부"],
   "92a25b63cc3bf98d": "서버 환경",
   "3273d954445bbc67": "서버 환경을 스캔할 수 없습니다",
   "af28cc71f5d384a9": "아직 감지된 항목이 없습니다",
@@ -18080,7 +18069,6 @@
   "56f4cf580fe3fccc": "선택한 언어에 대해 참조 처리 시간이 더 길지만 정확도가 높습니다.",
   "842f60f1e7756e7f": "실시간 미리 보기",
   "a7e74fc6f2e96237": "녹음이 끝나기 전에 말하는 동안 초안에 단어를 표시합니다.",
-  "0e49a875f4e8853c": "번역",
   "e8ec4ed1bb30bb41": "다른 언어로 말한 내용을 영어 텍스트로 작성할 수 있습니다. 사용하려면 영어로 번역을 켜세요.",
   "07eef13e9bd59a25": "쉼표로 구분해 단어 추가",
   "79bd76f73cb78738": [
@@ -19628,14 +19616,35 @@
   "eeb1387135b7fac1": "부트스트랩 후 인증된 세션을 기다리다 시간이 초과되었습니다.",
   "aee0d3fc14ca731a": "계속하려면 페어링 토큰을 입력하세요.",
   "819c3ca502415a0b": "로컬 환경이 꺼져 있습니다.",
+  "200bc85b084fd9c4": [["project"], "에서 새 세션"],
+  "8fca727011aae9a4": [["session"], "(으)로 보냈습니다"],
+  "475da7fe988f8b49": "댓글은 저장되었지만 보내지 못했습니다",
+  "1a07514ec58e293b": "빠른 작업",
+  "f3abbd22352ae9fa": "번역…",
+  "8b5a0fe49cc5b60c": "에이전트가 무엇을 해야 하나요?",
+  "860a4d870666fdff": "What the session does",
+  "9fe67c6b940d0cc8": "세션을 시작하려면 프로젝트를 추가하세요",
+  "f293bdd428429f96": "이 블록에 대해",
+  "843d25e2607b40f5": "이 페이지에 대해",
+  "4dca54f34e8088c3": "페이지 수정",
+  "10af48e2a698d01b": "질문만 하기",
+  "fb5b143ae38e7ab9": "댓글로 남기기",
+  "8951fc74cc2eb122": "세션",
+  "8536c096408c9e01": "변경",
+  "6a4be246f84d81e2": "Markdown으로 복사했습니다",
+  "3a0e83a6c0edde53": "Markdown으로 복사하지 못했습니다",
+  "8b8483b90dc163f4": "페이지를 내보내지 못했습니다",
+  "93a52d6802cd4bf1": "페이지 열기",
+  "c09c958956b863e9": "페이지에 저장하지 못했습니다",
+  "e2bd9580384e878b": [["page"], "에 저장했습니다"],
+  "565c75701040f65e": "메시지의 일부만 페이지에 들어갔습니다.",
+  "eea78cf6590a7e44": "모든 내용을 페이지에 저장하지 못했습니다",
   "2f5759c4e1ec291c": "Ask to edit",
   "239e02315a53e240": "Message",
   "94b8b65f643a3083": "Send to session",
   "44c76c0aa6dd26e3": [["submitLabel"], " and send"],
   "679143ca29b70601": "Retry sending",
-  "860a4d870666fdff": "What the session does",
   "f37167465151db68": "Find a session",
-  "a9346ae6fb2973e6": "Sessions",
   "7b67a908fd0b9b76": "New session in",
   "abaed04ac75d21d7": "New session in…",
   "54ad14033deaf11a": "Ask to edit",
@@ -19898,7 +19907,6 @@
   "8c96b91470815d4b": "End time",
   "193d0195b3b4449c": "End date",
   "57efbf92032caed3": "Include time",
-  "4f113bb0bc732b3d": "Clear",
   "365fac4743dfd7ca": ["A cell holds at most ", ["max"], " files"],
   "9a83dbade2f8028e": "File URL",
   "38ed935b6b946f26": "Paste a link and press Enter",

@@ -1,7 +1,10 @@
 import { m } from "~/i18n/messages";
 import { msg } from "gt-react";
 import { errorDisplayMessage } from "@t2code/client-runtime/errors";
-import type { SpacePageNavigationTarget } from "@t2code/client-runtime/spaces";
+import {
+  spaceSaveToPageModes,
+  type SpacePageNavigationTarget,
+} from "@t2code/client-runtime/spaces";
 import type { SpaceSavePageRef } from "@t2code/client-runtime/spaces-markdown";
 import {
   executeAtomQuery,
@@ -56,7 +59,9 @@ export async function saveMessageToSpacePage(input: {
     });
     return false;
   };
-  if (capability?.version !== 2) return fail("");
+  const modes = spaceSaveToPageModes(capability);
+  if (capability === undefined || !(target.kind === "new" ? modes.create : modes.append))
+    return fail("");
   const { saveMarkdownToSpacePage } = await import("@t2code/client-runtime/spaces-markdown");
   const owner = spaceRootReorder(registry, environmentId);
   try {
@@ -71,7 +76,7 @@ export async function saveMessageToSpacePage(input: {
       },
       {
         newId: randomUUID,
-        canAppend: capability.features?.appendBlocks === true,
+        canAppend: modes.append,
         limits: capability.limits,
         createPage: async (title, blocks) => {
           if (target.kind !== "new") throw new Error("A new page needs a space.");

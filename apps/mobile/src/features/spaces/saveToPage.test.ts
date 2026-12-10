@@ -7,7 +7,6 @@ import {
 import * as Schema from "effect/Schema";
 import { expect, it } from "vite-plus/test";
 import {
-  appendToPageAvailable,
   defaultSaveSpace,
   editedInSession,
   saveToPageAvailable,
@@ -46,13 +45,12 @@ const sessions = Schema.decodeSync(SpacePageSessionsResult)({
 });
 const pageId = (value: string) => value as SpacePageId;
 
-it("offers new pages on Spaces v2 and appending only with appendBlocks", () => {
+it("offers saving when the server takes a new page with blocks or an append", () => {
   expect(saveToPageAvailable(undefined)).toBe(false);
-  expect(saveToPageAvailable({ version: 1 })).toBe(false);
-  expect(saveToPageAvailable({ version: 2 })).toBe(true);
-  expect(appendToPageAvailable({ version: 2 })).toBe(false);
-  expect(appendToPageAvailable({ version: 2, features: { appendBlocks: true } })).toBe(true);
-  expect(appendToPageAvailable({ version: 1, features: { appendBlocks: true } })).toBe(false);
+  expect(saveToPageAvailable({ version: 2 })).toBe(false);
+  expect(saveToPageAvailable({ version: 2, features: { pageDuplicate: true } })).toBe(true);
+  expect(saveToPageAvailable({ version: 2, features: { appendBlocks: true } })).toBe(true);
+  expect(saveToPageAvailable({ version: 1, features: { appendBlocks: true } })).toBe(false);
 });
 
 it("lists each live page once, in order, up to the row limit", () => {

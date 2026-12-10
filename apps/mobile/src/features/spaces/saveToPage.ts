@@ -1,3 +1,4 @@
+import { spaceSaveToPageModes } from "@t2code/client-runtime/spaces";
 import type {
   SpacePageId,
   SpacePageSessionsResult,
@@ -7,17 +8,10 @@ import type {
 
 export const SAVE_PAGE_ROWS = 8;
 
-interface SaveCapability {
-  readonly version: number;
-  readonly features?: { readonly appendBlocks?: boolean | undefined };
-}
-
-/** A new page needs only Spaces v2; older servers decode page creation strictly with blocks. */
-export const saveToPageAvailable = (capability: SaveCapability | undefined) =>
-  capability?.version === 2;
-
-export const appendToPageAvailable = (capability: SaveCapability | undefined) =>
-  capability?.version === 2 && capability.features?.appendBlocks === true;
+export const saveToPageAvailable = (capability: Parameters<typeof spaceSaveToPageModes>[0]) => {
+  const modes = spaceSaveToPageModes(capability);
+  return modes.create || modes.append;
+};
 
 /** Live pages from search hits or recents, one row per page, in order. */
 export function savePageChoices(
