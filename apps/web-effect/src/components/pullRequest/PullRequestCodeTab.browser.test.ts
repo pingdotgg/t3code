@@ -13,6 +13,7 @@ import * as SettingsCoreApiFixtures from "../../services/SettingsCoreApi.test-fi
 import * as SourceControlApi from "../../services/SourceControlApi.ts";
 import * as SourceControlApiFixtures from "../../services/SourceControlApi.test-fixtures.ts";
 import { ImageLightbox } from "../../ui/ImageLightbox.ts";
+import { shouldTypeToFocusComposer } from "../composer/promptEditor/typeToFocus.ts";
 import { codePlaceKey, PullRequestCodeTab, savedCodePlace } from "./PullRequestCodeTab.ts";
 
 const LINES = 80;
@@ -177,4 +178,35 @@ it.live(
         ),
       ),
     ),
+);
+
+it.live("Space scrolls the Code tab instead of typing into chat, as apps/web (#51641)", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const container = yield* mountTab;
+      yield* Effect.promise(() => poll(() => scrollerOf(container) !== null).toBe(true));
+      const space = {
+        key: " ",
+        code: "Space",
+        meta: false,
+        ctrl: false,
+        alt: false,
+        shift: false,
+        composing: false,
+        editable: false,
+        modal: false,
+        defaultPrevented: false,
+      };
+      expect(shouldTypeToFocusComposer(space, scrollerOf(container))).toBe(false);
+      expect(shouldTypeToFocusComposer({ ...space, shift: true }, scrollerOf(container))).toBe(
+        false,
+      );
+    }),
+  ).pipe(
+    Effect.provide(
+      SettingsCoreApiFixtures.makeMemory({ client: {} }).pipe(
+        Layer.provideMerge(LayersFixtures.makeBrowser()),
+      ),
+    ),
+  ),
 );

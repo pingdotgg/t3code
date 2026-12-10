@@ -1877,6 +1877,8 @@ export const PullRequestCodeTab = Html.component({
         h.div.class("flex min-h-0 flex-1 overflow-hidden").children(
           h.div
             .class("relative flex min-h-0 min-w-0 flex-1 flex-col")
+            // Space pages through the diffs instead of typing into the chat.
+            .attr("aria-keyshortcuts", "Space Shift+Space")
             .onMount(
               TrackCodeTop({ restore: model.restoreTop }).pipe(
                 Mount.map((top) => PullRequestCodeTabMessage.ScrolledFiles({ top })),
