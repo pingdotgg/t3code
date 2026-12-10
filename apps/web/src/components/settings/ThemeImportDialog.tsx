@@ -75,11 +75,15 @@ function highlightJson(value: string): string {
     const token = match[0];
     const index = match.index ?? 0;
     highlighted += escapeJsonHtml(value.slice(cursor, index));
+    cursor = index + token.length;
+    // Comments are matched only so quotes inside them cannot open a string; they stay unstyled.
+    if (token.startsWith("/")) {
+      highlighted += escapeJsonHtml(token);
+      continue;
+    }
 
     let tokenClass = "text-[var(--app-theme-secondary-foreground,var(--color-amber-600))]";
-    if (token.startsWith("/")) {
-      tokenClass = "text-muted-foreground";
-    } else if (token.startsWith('"')) {
+    if (token.startsWith('"')) {
       tokenClass = /^\s*:/.test(value.slice(index + token.length))
         ? "text-[var(--app-theme-accent,var(--color-blue-600))]"
         : "text-[var(--app-theme-message-action,var(--color-emerald-600))]";
@@ -87,7 +91,6 @@ function highlightJson(value: string): string {
       tokenClass = "text-[var(--app-theme-accent-surface-foreground,var(--color-violet-600))]";
     }
     highlighted += `<span class="${tokenClass}">${escapeJsonHtml(token)}</span>`;
-    cursor = index + token.length;
   }
 
   return highlighted + escapeJsonHtml(value.slice(cursor));
