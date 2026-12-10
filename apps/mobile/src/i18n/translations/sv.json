@@ -13946,5 +13946,8 @@
       "v": "v"
     },
     " % använt vid det här laget"
+  ],
+  "7a101aceb8045610": [
+    ["count", "plural", { "one": [["count"], " körs"], "other": [["count"], " körs"] }]
   ]
 }
