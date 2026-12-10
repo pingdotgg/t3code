@@ -9511,14 +9511,6 @@
   "d9b8c5ec4a64bf9a": ["Visa terminalen (", ["shortcut"], ")"],
   "e4ed2d349bddd9a5": "Visa terminalen",
   "b0e84e35de44a0c3": "Terminal",
-  "618698958b0620de": [
-    "Startad av en agent på ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " via en länkad miljö."
-  ],
   "01b498bc46bc79d1": ["Förhandsvisa ", ["name"]],
   "8efcc803cb1c777c": "Förhandsvisa bild",
   "83d23a73a0803165": "Ljudet är inte tillgängligt",

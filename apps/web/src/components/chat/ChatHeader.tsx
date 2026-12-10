@@ -15,7 +15,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { GitForkIcon, SquarePenIcon, SquareTerminal } from "lucide-react";
 import {
   Fragment,
@@ -27,7 +27,6 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { isTrailingDoubleClick } from "../Sidebar.logic";
-import { Badge } from "../ui/badge";
 import { Separator } from "../ui/separator";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { toastManager } from "../ui/toast";
@@ -83,7 +82,6 @@ interface ChatHeaderProps {
   activeThreadEnvironmentId: EnvironmentId;
   activeThreadId: ThreadId;
   activeThreadTitle: string;
-  activeThreadLinkOrigin?: string | null | undefined;
   isServerThread: boolean;
   activeProject: EnvironmentProject | null;
   parentThreadLink: { threadId: ThreadId; title: string } | null;
@@ -121,7 +119,6 @@ export const ChatHeader = memo(function ChatHeader({
   activeThreadEnvironmentId,
   activeThreadId,
   activeThreadTitle,
-  activeThreadLinkOrigin,
   isServerThread,
   activeProject,
   parentThreadLink,
@@ -532,23 +529,6 @@ export const ChatHeader = memo(function ChatHeader({
           ) : null}
         </LayoutPaneTabStrip>
         {layoutTabId !== null ? <LayoutNewTabButton tabId={layoutTabId} /> : null}
-        {renamingTitle === null && activeThreadLinkOrigin ? (
-          <SharedTooltipTrigger
-            render={<Badge variant="info" size="sm" />}
-            label={
-              <>
-                <T>
-                  Started by an agent on <Var>{activeThreadLinkOrigin}</Var> through a linked
-                  environment.
-                </T>
-              </>
-            }
-          >
-            <T>
-              From <Var>{activeThreadLinkOrigin}</Var>
-            </T>
-          </SharedTooltipTrigger>
-        ) : null}
       </PaneNotch>
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
     </div>

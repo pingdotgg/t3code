@@ -9647,14 +9647,6 @@
   "d9b8c5ec4a64bf9a": ["Terminal anzeigen (", ["shortcut"], ")"],
   "e4ed2d349bddd9a5": "Terminal anzeigen",
   "b0e84e35de44a0c3": "Terminal",
-  "618698958b0620de": [
-    "Von einem Agenten auf ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " über eine verknüpfte Umgebung gestartet."
-  ],
   "01b498bc46bc79d1": ["Vorschau von ", ["name"]],
   "8efcc803cb1c777c": "Bildvorschau",
   "83d23a73a0803165": "Audio nicht verfügbar",

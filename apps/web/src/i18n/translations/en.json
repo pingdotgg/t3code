@@ -9404,14 +9404,6 @@
   "d9b8c5ec4a64bf9a": ["Show the terminal (", ["shortcut"], ")"],
   "e4ed2d349bddd9a5": "Show the terminal",
   "b0e84e35de44a0c3": "Terminal",
-  "618698958b0620de": [
-    "Started by an agent on ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " through a linked environment."
-  ],
   "01b498bc46bc79d1": ["Preview ", ["name"]],
   "8efcc803cb1c777c": "Preview image",
   "83d23a73a0803165": "Audio unavailable",
