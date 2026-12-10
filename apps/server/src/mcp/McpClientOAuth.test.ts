@@ -30,8 +30,15 @@ const oauthServer = (
     readonly basicOnly?: boolean;
     readonly tokenError?: string;
     /** Where the metadata lives: the usual well-knowns, only under an issuer's path (OpenID
-     * Connect), or only in the challenge to an unauthenticated request. */
-    readonly discovery?: "standard" | "oidc-appended" | "challenge";
+     * Connect), or only in the challenge to an unauthenticated request. The `slashed-` ones name
+     * a path issuer with a trailing slash and serve RFC 8414 metadata at the RFC's location or
+     * appended to the issuer's path. */
+    readonly discovery?:
+      | "standard"
+      | "oidc-appended"
+      | "challenge"
+      | "slashed-path-issuer"
+      | "slashed-oauth-appended";
     /** Metadata past the size T3 reads. */
     readonly oversizedMetadata?: boolean;
   } = {},
@@ -61,11 +68,15 @@ const oauthServer = (
                 response.end(JSON.stringify(value));
               };
               const path = (request.url ?? "").split("?")[0] ?? "";
+              const slashed = discovery.startsWith("slashed-");
               const issuer =
-                options.issuer ?? (discovery === "oidc-appended" ? `${base}/tenant` : base);
+                options.issuer ??
+                (discovery === "oidc-appended" || slashed ? `${base}/tenant` : base);
               const resourceDocument = {
                 resource: `${base}/mcp`,
-                authorization_servers: [options.authorizationServer ?? issuer],
+                authorization_servers: [
+                  options.authorizationServer ?? (slashed ? `${issuer}/` : issuer),
+                ],
               };
               if (path.startsWith("/.well-known/oauth-protected-resource")) {
                 return discovery === "challenge" ? json(404, {}) : json(200, resourceDocument);
@@ -80,7 +91,11 @@ const oauthServer = (
               const metadataPath =
                 discovery === "oidc-appended"
                   ? "/tenant/.well-known/openid-configuration"
-                  : "/.well-known/oauth-authorization-server";
+                  : discovery === "slashed-path-issuer"
+                    ? "/.well-known/oauth-authorization-server/tenant"
+                    : discovery === "slashed-oauth-appended"
+                      ? "/tenant/.well-known/oauth-authorization-server"
+                      : "/.well-known/oauth-authorization-server";
               if (path === metadataPath) {
                 if (options.oversizedMetadata) {
                   response.writeHead(200, { "content-type": "application/json" });
@@ -414,6 +429,24 @@ it.effect("finds metadata under an issuer's path and in a sign-in challenge", ()
       };
       assert.strictEqual(yield* oauth.status(server), "signedOut", discovery);
     }
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("finds metadata for a path issuer named with a trailing slash", () =>
+  Effect.gen(function* () {
+    const oauth = yield* McpClientOAuth.McpClientOAuth;
+    const statuses: Record<string, string> = {};
+    for (const discovery of ["slashed-path-issuer", "slashed-oauth-appended"] as const) {
+      const mock = yield* oauthServer({ discovery });
+      statuses[discovery] = yield* oauth.status({
+        name: `found-${discovery}`,
+        transport: { type: "http", url: mock.url, headers: [] },
+      });
+    }
+    assert.deepStrictEqual(statuses, {
+      "slashed-path-issuer": "signedOut",
+      "slashed-oauth-appended": "signedOut",
+    });
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
