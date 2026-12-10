@@ -1408,9 +1408,9 @@ function ComposerPromptEditorTiptapInner(
     // Two relaxed lines are a fractional height; rounded up so the composer, and the banners
     // stacked above it, sit on whole pixels where icons and text render crisp and aligned.
     // The cap is at most 33% of the window, so a long draft leaves room for the thread in a
-    // short one. Rounded down for the same reason as the minimum.
+    // short one. It is not rounded: a browser without `round()` would drop the cap altogether.
     class: cn(
-      "composer-tiptap -m-1 block max-h-[round(down,min(13rem,33dvh),1px)] min-h-[round(up,calc(2lh+--spacing(2)),1px)] overflow-y-auto p-1 whitespace-pre-wrap wrap-break-word bg-transparent leading-relaxed text-foreground focus:outline-none data-idle-caret:[caret-animation:manual]",
+      "composer-tiptap -m-1 block max-h-[min(13rem,33dvh)] min-h-[round(up,calc(2lh+--spacing(2)),1px)] overflow-y-auto p-1 whitespace-pre-wrap wrap-break-word bg-transparent leading-relaxed text-foreground focus:outline-none data-idle-caret:[caret-animation:manual]",
       className,
     ),
     "data-testid": "composer-editor",
