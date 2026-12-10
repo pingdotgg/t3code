@@ -23285,5 +23285,35 @@
   "763abfa9eb568546": "Parar o controle da área de trabalho",
   "99fa5eefe3d7909c": "Cliques, scripts e caixas de diálogo de agentes nesses sites, além de capturas de tela sem consentimento, exigem sua aprovação. Um host por linha, subdomínios incluídos. Sites comuns de e-mail, pagamento e login já estão cobertos.",
   "e76013dcc022f7a2": "Sites sensíveis",
-  "2443ed803d8b744a": "navegador sites sensíveis origens domínios hosts aprovação ponto de controle"
+  "2443ed803d8b744a": "navegador sites sensíveis origens domínios hosts aprovação ponto de controle",
+  "3f53dba8bdc7f17d": "Abrir Codex CLI",
+  "891c1731734d2327": "Provedores Codex",
+  "6ae5338c4778a2c9": "Opções de novo terminal",
+  "bb51cc638d157ff8": "Codex CLI",
+  "ebf7c2877f5f2cd1": "Iniciando Codex CLI…",
+  "45f5fc751e0890b9": "Na primeira vez, faça login dentro do Codex CLI.",
+  "180cac29b5a33746": ["Codex CLI ", ["number"]],
+  "ca94a7f0c49a17c5": "Ative um provedor Codex nas Configurações e tente novamente.",
+  "a40dba99f5aa8ecc": "O VENATOR não conseguiu preparar a configuração do Codex CLI, então ele não foi iniciado.",
+  "742f6c6429e7ab3b": "Esta pasta não pode ser usada para o Codex CLI.",
+  "5cd92dffacf0be68": "Falha ao iniciar o Codex CLI. Verifique a configuração do seu provedor Codex e tente novamente.",
+  "37493cb25cf56eec": "A proteção contra exclusão do VENATOR não pôde ser ativada para o Codex, então o Codex CLI não foi iniciado.",
+  "ce6b68a1b7ca0637": "O sandbox do Windows do Codex não está pronto, então o Codex CLI não foi iniciado.",
+  "c1b175ceb53a9f4d": "Não foi possível abrir o terminal para o Codex CLI.",
+  "708465b8b57c7221": "O Codex CLI foi parado enquanto iniciava.",
+  "5daa2feaf206cfd7": "Não foi possível iniciar o Codex CLI.",
+  "7719c6e737f5bd91": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Não foi possível parar ", ["count"], " processo."],
+        "other": ["Não foi possível parar ", ["count"], " processos."]
+      }
+    ]
+  ],
+  "fae999d8d57db215": "Não foi possível abrir o Codex CLI",
+  "da7465e3268f806e": "Codex CLI parado com processos restantes",
+  "d1a23c1111a843c0": "Controle da área de trabalho parado com processos restantes",
+  "3cf12321d1c476b0": "Codex CLI: abrir"
 }
