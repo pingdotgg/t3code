@@ -213,6 +213,8 @@ export class ConnectionOnboarding extends Context.Service<
      */
     readonly signOutGateway: (
       environmentId: EnvironmentId,
+      /** `removing`: the environment is being removed, which clears what it can and goes on. */
+      options?: { readonly removing?: boolean },
     ) => Effect.Effect<
       { readonly revoked: boolean; readonly signInRemoved: boolean },
       ConnectionAttemptError | Persistence.ConnectionPersistenceError
@@ -859,7 +861,7 @@ const resumeGatewaySignIn = Effect.fn("clientRuntime.connection.onboarding.resum
 );
 
 const signOutGatewayRoute = Effect.fn("clientRuntime.connection.onboarding.signOutGateway")(
-  function* (environmentId: EnvironmentId) {
+  function* (environmentId: EnvironmentId, options?: { readonly removing?: boolean }) {
     const platform = yield* Effect.fromOption(yield* GatewayAccess, gatewayUnsupportedError);
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
@@ -870,7 +872,10 @@ const signOutGatewayRoute = Effect.fn("clientRuntime.connection.onboarding.signO
       .pipe(Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void }));
     // Before anything that cannot be repeated: if this fails, signing out can be tried again.
     // The service is stopped for it, so nothing it still had to save lands after the clearing.
-    yield* registry.restart(environmentId, forgetPrivateData(environmentId));
+    // A removal does its own clearing afterwards, so here it only has to get to the host.
+    yield* registry
+      .restart(environmentId, forgetPrivateData(environmentId))
+      .pipe(options?.removing === true ? Effect.ignore : (strict) => strict);
     // Every gateway route of the machine is marked signed out, so each one's session,
     // credential and sign-in goes. Only a proxy session can end itself; a paired one is
     // revoked on the host.
@@ -1263,8 +1268,11 @@ export const make = Effect.gen(function* () {
     resumeGateway: Effect.fnUntraced(function* (input) {
       return yield* gatewayLocks.withLock(input.environmentId, resumeGatewaySignIn(input));
     }, provideGatewayServices),
-    signOutGateway: Effect.fnUntraced(function* (environmentId) {
-      return yield* gatewayLocks.withLock(environmentId, signOutGatewayRoute(environmentId));
+    signOutGateway: Effect.fnUntraced(function* (environmentId, options) {
+      return yield* gatewayLocks.withLock(
+        environmentId,
+        signOutGatewayRoute(environmentId, options),
+      );
     }, provideGatewayServices),
     updateBearer: Effect.fnUntraced(
       function* (input) {

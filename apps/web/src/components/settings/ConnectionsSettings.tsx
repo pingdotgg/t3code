@@ -771,7 +771,10 @@ function ConnectionsSettingsContent({
     environment: EnvironmentPresentation,
     then: "signed-out" | "removed",
   ) => {
-    const result = await signOutGateway(environment.environmentId);
+    const result = await signOutGateway({
+      environmentId: environment.environmentId,
+      removing: then === "removed",
+    });
     if (result._tag === "Failure") {
       if (isAtomCommandInterrupted(result)) return false;
       // Removal goes on regardless, as it does for any environment: it clears what it can

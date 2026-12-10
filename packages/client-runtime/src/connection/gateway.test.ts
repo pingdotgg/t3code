@@ -863,8 +863,10 @@ describe("signing in through a company gateway", () => {
         "ConnectionBlockedError",
       );
       assert.deepStrictEqual([yield* saved, gateway.profiles()], [before, [signIn.profileId]]);
+      // A removal clears for itself afterwards, so it still gets to the host.
+      assert.isTrue((yield* onboarding.signOutGateway(ENVIRONMENT_ID, { removing: true })).revoked);
+      assert.deepStrictEqual(gateway.profiles(), []);
       canClear = true;
-      assert.isTrue((yield* onboarding.signOutGateway(ENVIRONMENT_ID)).signInRemoved);
     }).pipe(Effect.provide(layerOnboarding(gateway, [], [], () => canClear)));
   });
 

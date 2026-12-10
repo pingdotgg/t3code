@@ -120,9 +120,14 @@ export const resumeGatewaySignIn = createRuntimeCommand(connectionAtomRuntime, {
 export const signOutGatewayRoute = createRuntimeCommand(connectionAtomRuntime, {
   label: "web:connection:gateway-sign-out",
   scheduler: onboardingScheduler,
-  concurrency: { mode: "singleFlight", key: (environmentId: EnvironmentId) => environmentId },
-  execute: (environmentId: EnvironmentId) =>
+  concurrency: {
+    mode: "singleFlight",
+    key: (input: { readonly environmentId: EnvironmentId }) => input.environmentId,
+  },
+  execute: (input: { readonly environmentId: EnvironmentId; readonly removing?: boolean }) =>
     ConnectionOnboarding.ConnectionOnboarding.pipe(
-      Effect.flatMap((onboarding) => onboarding.signOutGateway(environmentId)),
+      Effect.flatMap((onboarding) =>
+        onboarding.signOutGateway(input.environmentId, { removing: input.removing === true }),
+      ),
     ),
 });
