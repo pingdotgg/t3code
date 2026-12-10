@@ -1337,6 +1337,12 @@ const threadConfigureCommand = Command.make("configure", {
 
 const threadModelsCommand = Command.make("models", {
   ...projectLocationFlags,
+  project: Flag.String("project").pipe(
+    Flag.withDescription(
+      "Project id or a path inside the project. Adds the models only that project has.",
+    ),
+    Flag.optional,
+  ),
   search: Flag.String("search").pipe(
     Flag.withSchema(TrimmedNonEmptyString),
     Flag.withDescription(
@@ -1353,11 +1359,17 @@ const threadModelsCommand = Command.make("models", {
     withThreadTools(
       flags,
       Effect.fn("cli.thread.models")(function* (tools) {
-        const { providers } = yield* tools.call(
-          "orchestrator_capabilities",
-          Option.match(flags.search, { onNone: () => ({}), onSome: (search) => ({ search }) }),
-          ModelListResult,
-        );
+        const search = Option.match(flags.search, {
+          onNone: () => ({}),
+          onSome: (search) => ({ search }),
+        });
+        const { providers } = Option.isSome(flags.project)
+          ? yield* tools.call(
+              "t3_project_models",
+              { projectId: (yield* resolveProject(tools, flags.project.value)).id, ...search },
+              ModelListResult,
+            )
+          : yield* tools.call("orchestrator_capabilities", search, ModelListResult);
         if (flags.json) {
           return yield* printJson(providers);
         }

@@ -2290,6 +2290,61 @@ describe("OrchestratorMcpService provider resolution", () => {
     }),
   );
 
+  it.effect("lists a project's own models for a caller outside a thread that names it", () =>
+    Effect.gen(function* () {
+      const workspaceRoot = "/work/local-models";
+      const opencode = providerSnapshot({
+        instanceId: ProviderInstanceId.make("opencode"),
+        driver: ProviderDriverKind.make("opencode"),
+        model: "oc/shared",
+      });
+      const local = { slug: "uni/medium-gpt", name: "Medium", isCustom: false, capabilities: null };
+      const dependencies = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+        ServerSettings.layerTest({}),
+        providerRegistryLayer([
+          {
+            ...opencode,
+            workspaceSnapshots: [
+              {
+                cwd: workspaceRoot,
+                checkedAt: opencode.checkedAt,
+                slashCommands: [],
+                skills: [],
+                models: [...opencode.models, local],
+              },
+            ],
+          },
+        ]),
+        adapterRegistryLayer([opencode.instanceId]),
+        Layer.mock(ProjectService.ProjectService)({
+          getById: () =>
+            Effect.succeedSome({ id: projectId, title: "local", workspaceRoot } as never),
+        }),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const outside: McpInvocationScope = {
+          ...scope,
+          thread: undefined,
+          client: { sessionId: "cli", label: "t3 thread", access: "full-access" },
+        };
+        const models = ({ providers }: OrchestratorMcpCapabilitiesResult) =>
+          providers[0]?.models.map(({ id }) => id);
+        assert.deepEqual(models(yield* service.capabilities(outside)), ["oc/shared"]);
+        assert.deepEqual(models(yield* service.capabilities(outside, { projectId })), [
+          "oc/shared",
+          "uni/medium-gpt",
+        ]);
+      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
+    }),
+  );
+
   // docs/user/multi-repo-projects.md: each repository branches from the thread's base branch.
   it.effect(
     "starts a worktree child of a multi-repository project from the parent task folder's branch",

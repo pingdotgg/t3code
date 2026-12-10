@@ -352,10 +352,19 @@ it.effect(
         omittedModels: 12,
         constraints: [],
       };
+      const asked: Array<unknown> = [];
       using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
         Effect.succeed({
-          call: () =>
-            Effect.succeed({
+          call: (tool, args) => {
+            if (tool === "t3_project_list")
+              return Effect.succeed({
+                structuredContent: {
+                  projects: [{ id: "project-1", title: "Project", workspaceRoot: baseDir }],
+                  nextCursor: null,
+                },
+              });
+            asked.push([tool, args]);
+            return Effect.succeed({
               structuredContent: {
                 parentThreadId: null,
                 providers: [
@@ -368,7 +377,8 @@ it.effect(
                   },
                 ],
               },
-            }),
+            });
+          },
         }),
       );
       const models = Effect.fn(function* (...args: ReadonlyArray<string>) {
@@ -389,6 +399,12 @@ it.effect(
         "  gpt-6.1-sol  GPT-6.1 Sol  (favorite)",
         "    --option fastMode=false|true",
         "  (12 more; --search <text> finds them)",
+      ]);
+      // Without --project the server lists the machine's models; with it, that project's.
+      yield* models("--project", baseDir, "--search", "sol");
+      assert.deepStrictEqual(asked.slice(-2), [
+        ["orchestrator_capabilities", { search: "sol" }],
+        ["t3_project_models", { projectId: "project-1", search: "sol" }],
       ]);
     }).pipe(
       Effect.scoped,

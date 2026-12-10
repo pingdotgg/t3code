@@ -20,6 +20,7 @@ import {
   OrchestratorMcpRequestSecretResult,
   OrchestratorMcpFailure,
   OrchestratorMcpListScheduledTasksInput,
+  OrchestratorMcpProjectModelsInput,
   OrchestratorMcpListScheduledTasksResult,
   OrchestratorMcpSaveScheduledTaskInput,
   OrchestratorMcpScheduleTaskResult,
@@ -90,6 +91,23 @@ const OrchestratorCapabilitiesTool = Tool.make("orchestrator_capabilities", {
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true);
+
+const ProjectModelsTool = Tool.make("t3_project_models", {
+  description:
+    "List providers, models, and options for a project's threads, including models its own provider config adds. Short list. `search` finds others.",
+  parameters: OrchestratorMcpProjectModelsInput,
+  success: OrchestratorMcpCapabilitiesResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "List a project's models")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  // A thread's agent gets its own project's models from `orchestrator_capabilities`, so only
+  // outside clients and the CLI, which have no thread, are offered this.
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromThreads);
 
 const DelegateTaskTool = Tool.make("delegate_task", {
   description:
@@ -399,6 +417,7 @@ const EnvironmentUnlinkTool = Tool.make("t3_environment_unlink", {
 
 export const OrchestratorToolkit = Toolkit.make(
   OrchestratorCapabilitiesTool,
+  ProjectModelsTool,
   DelegateTaskTool,
   TaskStatusTool,
   TaskCancelTool,
