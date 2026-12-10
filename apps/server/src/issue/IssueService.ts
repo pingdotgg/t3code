@@ -291,11 +291,11 @@ const make = Effect.gen(function* () {
   const invalidateDetail = (project: ProjectTrackerBinding, key: string) =>
     Cache.invalidate(details, new DetailRead(detailCacheKey(project, key), Effect.never));
 
-  const resolveStandaloneBindings = (
+  const resolveStandaloneBindings = Effect.fn("IssueService.resolveStandaloneBindings")(function* (
     binding: IssueTrackerProjectBinding | undefined,
-  ): ReadonlyArray<ProjectTrackerBinding> => {
+  ) {
     if (binding === undefined) return [];
-    const api = registry.get(binding.tracker);
+    const api = yield* registry.get(binding.tracker);
     if (api === null || !isStandaloneIssueTracker(api)) return [];
     const host = api.standalone.host;
     const accountId = binding.accountId ?? null;
@@ -305,7 +305,7 @@ const make = Effect.gen(function* () {
       scope,
       accountId,
     }));
-  };
+  });
 
   /**
    * Where a project's issues live: its bound standalone tracker, its git host's, or both. The
@@ -319,10 +319,14 @@ const make = Effect.gen(function* () {
       ? Effect.succeed(project.repositoryIdentity)
       : repositoryIdentities.resolve(project.workspaceRoot)
     ).pipe(
-      Effect.map((repositoryIdentity) => {
-        const gitHost = resolveGitHostBindings({ ...project, repositoryIdentity });
-        return [...resolveStandaloneBindings(binding), ...gitHost];
-      }),
+      Effect.flatMap((repositoryIdentity) =>
+        resolveStandaloneBindings(binding).pipe(
+          Effect.map((standalone) => [
+            ...standalone,
+            ...resolveGitHostBindings({ ...project, repositoryIdentity }),
+          ]),
+        ),
+      ),
     );
 
   const listProjects = (filter: {
@@ -383,31 +387,37 @@ const make = Effect.gen(function* () {
           return { resolved, shells, bound };
         }),
       ),
-      Effect.map(({ resolved, shells, bound }) => {
-        const host = filter.host?.trim().toLowerCase();
-        const supported: SupportedProject[] = [];
-        const unimplemented = new Map<
-          string,
-          { tracker: IssueTrackerKind; projectIds: Set<ProjectId> }
-        >();
-        for (const candidate of resolved.flat()) {
-          if (host !== undefined && candidate.host !== host && candidate.host !== filter.authority)
-            continue;
-          const api = registry.get(candidate.tracker);
-          if (api === null) {
-            const counted = unimplemented.get(candidate.host);
-            if (counted === undefined)
-              unimplemented.set(candidate.host, {
-                tracker: candidate.tracker,
-                projectIds: new Set([candidate.project.id]),
-              });
-            else counted.projectIds.add(candidate.project.id);
-            continue;
+      Effect.flatMap(
+        Effect.fnUntraced(function* ({ resolved, shells, bound }) {
+          const host = filter.host?.trim().toLowerCase();
+          const supported: SupportedProject[] = [];
+          const unimplemented = new Map<
+            string,
+            { tracker: IssueTrackerKind; projectIds: Set<ProjectId> }
+          >();
+          for (const candidate of resolved.flat()) {
+            if (
+              host !== undefined &&
+              candidate.host !== host &&
+              candidate.host !== filter.authority
+            )
+              continue;
+            const api = yield* registry.get(candidate.tracker);
+            if (api === null) {
+              const counted = unimplemented.get(candidate.host);
+              if (counted === undefined)
+                unimplemented.set(candidate.host, {
+                  tracker: candidate.tracker,
+                  projectIds: new Set([candidate.project.id]),
+                });
+              else counted.projectIds.add(candidate.project.id);
+              continue;
+            }
+            supported.push({ ...candidate, api: asIssueTrackerAccount(api, candidate.accountId) });
           }
-          supported.push({ ...candidate, api: asIssueTrackerAccount(api, candidate.accountId) });
-        }
-        return { supported, unimplemented, shells, bound };
-      }),
+          return { supported, unimplemented, shells, bound };
+        }),
+      ),
     );
 
   /**
@@ -456,35 +466,28 @@ const make = Effect.gen(function* () {
    * host is served by the project but marked read-only. A project with two trackers serves the
    * one the reference names, and one with no binding for a standalone tracker still serves it.
    */
-  const requireProject = (
+  const requireProject = Effect.fn("IssueService.requireProject")(function* (
     ref: IssueScopeRef,
-  ): Effect.Effect<SupportedProject & { readonly writable: boolean }, IssueError> => {
-    const api = registry.get(ref.tracker);
+  ): Effect.fn.Return<SupportedProject & { readonly writable: boolean }, IssueError> {
+    const api = yield* registry.get(ref.tracker);
     if (ref.accountId !== undefined && api !== null && isStandaloneIssueTracker(api)) {
-      return requireStandaloneProject(ref, api, ref.accountId);
+      return yield* requireStandaloneProject(ref, api, ref.accountId);
     }
-    return listProjects({ projectId: ref.projectId }).pipe(
-      Effect.flatMap(({ supported }) => {
-        const host = ref.host?.trim().toLowerCase();
-        const onTracker = supported.filter((candidate) => candidate.tracker === ref.tracker);
-        if (onTracker.length === 0 && api !== null && isStandaloneIssueTracker(api)) {
-          return requireStandaloneProject(ref, api);
-        }
-        const onHost = onTracker.filter(
-          (candidate) => host === undefined || candidate.host === host,
-        );
-        const scope = ref.scope.trim();
-        const own = onHost.find(
-          (candidate) => candidate.scope.toLowerCase() === scope.toLowerCase(),
-        );
-        const served = own ?? onHost[0];
-        if (served === undefined) {
-          return Effect.fail(new IssueUnavailableError({ reason: "tracker-unsupported" }));
-        }
-        return Effect.succeed({ ...served, scope, writable: own !== undefined });
-      }),
-    );
-  };
+    const { supported } = yield* listProjects({ projectId: ref.projectId });
+    const host = ref.host?.trim().toLowerCase();
+    const onTracker = supported.filter((candidate) => candidate.tracker === ref.tracker);
+    if (onTracker.length === 0 && api !== null && isStandaloneIssueTracker(api)) {
+      return yield* requireStandaloneProject(ref, api);
+    }
+    const onHost = onTracker.filter((candidate) => host === undefined || candidate.host === host);
+    const scope = ref.scope.trim();
+    const own = onHost.find((candidate) => candidate.scope.toLowerCase() === scope.toLowerCase());
+    const served = own ?? onHost[0];
+    if (served === undefined) {
+      return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });
+    }
+    return { ...served, scope, writable: own !== undefined };
+  });
 
   const requireWritable = (ref: IssueScopeRef, operation: string) =>
     requireProject(ref).pipe(
@@ -508,6 +511,10 @@ const make = Effect.gen(function* () {
     });
     const host = input.host?.trim().toLowerCase();
     const limit = input.limit ?? DEFAULT_LIST_LIMIT;
+    const standaloneApis = yield* registry.standalone;
+    const isStandaloneProject = (project: SupportedProject) =>
+      standaloneApis.some((api) => api.kind === project.tracker) ||
+      isStandaloneIssueTracker(project.api);
     const continuing = input.cursors;
     // Picked scopes, `KEY` or `KEY@workspace`; see `issueScopeSelection`.
     const requestedScopes =
@@ -527,7 +534,7 @@ const make = Effect.gen(function* () {
       if (requestedScopes === null) return;
       for (const project of projectSupported) {
         if (
-          isStandaloneIssueTracker(registry.get(project.tracker) ?? project.api) &&
+          isStandaloneProject(project) &&
           issueScopeSelected(
             requestedScopes,
             project.scope,
@@ -578,7 +585,7 @@ const make = Effect.gen(function* () {
 
     const standaloneHosts = new Set<string>();
     for (const project of projectSupported) {
-      if (isStandaloneIssueTracker(registry.get(project.tracker) ?? project.api)) {
+      if (isStandaloneProject(project)) {
         standaloneHosts.add(project.host.toLowerCase());
       }
     }
@@ -604,7 +611,7 @@ const make = Effect.gen(function* () {
             const cursorHost = key.split(" ")[0] ?? "";
             if (!cursorHost || seenHosts.has(cursorHost.toLowerCase())) continue;
             seenHosts.add(cursorHost.toLowerCase());
-            const matchingApi = registry.standalone.find(
+            const matchingApi = standaloneApis.find(
               (api) => api.standalone.host.toLowerCase() === cursorHost.toLowerCase(),
             );
             errors.push({
@@ -627,7 +634,7 @@ const make = Effect.gen(function* () {
         // Without the account list nothing says which projects to browse. Say so on each tracker
         // that could have accounts, rather than answering as if none were connected.
         const message = "Could not load connected issue tracker accounts. Refresh to try again.";
-        for (const api of registry.standalone) {
+        for (const api of standaloneApis) {
           const trackerHost = api.standalone.host.toLowerCase();
           if (host !== undefined && host !== trackerHost) continue;
           directTrackers.set(trackerHost, {
@@ -680,8 +687,8 @@ const make = Effect.gen(function* () {
         const accountNumber = (accountNumbers.get(connHost) ?? 0) + 1;
         accountNumbers.set(connHost, accountNumber);
         if (!conn.connected) continue;
-        const api = registry.get(conn.tracker);
-        if (api === null || !isStandaloneIssueTracker(api)) continue;
+        const api = standaloneApis.find((tracker) => tracker.kind === conn.tracker);
+        if (api === undefined) continue;
         const accountId = conn.accountId ?? null;
         const healthy = conn.account !== null;
         const cursorKey = accountId === null ? `${conn.host} *` : `${conn.host} ${accountId}/*`;
@@ -830,7 +837,7 @@ const make = Effect.gen(function* () {
       }
       if (
         requestedScopes !== null &&
-        isStandaloneIssueTracker(registry.get(project.tracker) ?? project.api) &&
+        isStandaloneProject(project) &&
         (input.projectId !== undefined ||
           host === project.host.toLowerCase() ||
           standaloneHosts.size <= 1 ||
@@ -1482,7 +1489,7 @@ const make = Effect.gen(function* () {
     function* (url, preferredProjectId) {
       const recognized = sourceControlDefinitions.parseIssueUrl(url);
       const standalone =
-        recognized === null ? findStandaloneIssueUrl(registry.standalone, url) : null;
+        recognized === null ? findStandaloneIssueUrl(yield* registry.standalone, url) : null;
       const gitHost = recognized ?? (standalone === null ? yield* parseOnProjectHost(url) : null);
       const parsed =
         gitHost === null

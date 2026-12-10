@@ -16,6 +16,7 @@ import { useTheme } from "./theme.ts";
 interface NativeProps extends SharedViewProps {
   statusTitle?: string;
   statusProgress?: boolean;
+  statusSymbol?: string;
   statusColor?: string;
   statusIconColor?: string;
   searchPlaceholder?: string;
@@ -82,6 +83,9 @@ const NativeNavigationBar = registerView("NavigationBarItems", () => new Navigat
   statusProgress: (view, value) => {
     view.statusProgress = value ?? false;
   },
+  statusSymbol: (view, value) => {
+    view.statusSymbol = value ?? "";
+  },
   statusColor: (view, value) => {
     view.statusColor = value ?? "";
   },
@@ -141,11 +145,13 @@ export function NavigationBar(props: {
     };
     /**
      * apps/mobile's workspace connection status, shown in the title's place (fading in when it
-     * appears); `progress` shows a spinner instead of the offline symbol.
+     * appears); `progress` shows a spinner instead of the offline symbol, and `syncing` shows
+     * the label in the accent color with a sync symbol.
      */
     readonly status?: {
       readonly label: string;
       readonly progress: boolean;
+      readonly syncing: boolean;
       readonly onPress: () => void;
     };
   };
@@ -163,6 +169,8 @@ export function NavigationBar(props: {
   readonly menus?: ReadonlyArray<HeaderMenu>;
   /** Places `menus` left of `actions`, as apps/mobile's bar lays a draft's Git menu out. */
   readonly menusFirst?: boolean;
+  /** Android: each of `menus` gets its own button, as on iOS, instead of joining the overflow. */
+  readonly androidMenuButtons?: boolean;
   /** Takes the tab bar's compose button while the iPhone Duo's rail holds the tabs, or iPad detail bar. */
   readonly railCompose?: boolean;
   /** UIKit's material bar background in every scroll state, for flipped lists. */
@@ -194,7 +202,8 @@ export function NavigationBar(props: {
     return null;
   }
   const visibleMenus = (menus ?? []).filter((entry) => entry.items.length > 0);
-  const encodeInlineMenus = Platform.OS === "ios" && visibleMenus.length > 0;
+  const encodeInlineMenus =
+    (Platform.OS === "ios" || props.androidMenuButtons === true) && visibleMenus.length > 0;
   const inlineMenuActions: NavigationAction[] = encodeInlineMenus
     ? visibleMenus.map((entry) => ({
         id: `__menu__:${entry.id}`,
@@ -278,8 +287,9 @@ export function NavigationBar(props: {
         title?.status === undefined || title.status.label === "" ? undefined : title.status.label
       }
       statusProgress={title?.status?.progress ?? false}
-      statusColor={theme.muted}
-      statusIconColor={theme.iconMuted}
+      statusSymbol={title?.status?.syncing ? "arrow.triangle.2.circlepath" : ""}
+      statusColor={title?.status?.syncing ? theme.primaryText : theme.muted}
+      statusIconColor={title?.status?.syncing ? theme.primaryText : theme.iconMuted}
       ref={(view) => {
         if (view === null) return;
         view.setOnSearchTextChanged(onSearch);

@@ -12,7 +12,6 @@ import {
   IssueListState,
   ProjectId,
 } from "@t3tools/contracts";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 
 /**
  * What the issues page remembers between visits; the selection in the URL is not part of it.
@@ -46,8 +45,18 @@ const STORAGE_KEY = "t3.issues.preferences";
 const TEXT_MAX = 200;
 const LABELS_MAX = 20;
 const BoundedPreference = Schema.String.check(Schema.isMaxLength(TEXT_MAX));
-const bounded = (value: string) =>
-  value.slice(0, splitsSurrogatePair(value, TEXT_MAX) ? TEXT_MAX - 1 : TEXT_MAX);
+const filterTextGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+export function boundIssueFilterText(value: string): string {
+  if (value.length <= TEXT_MAX) return value;
+  // Cut between grapheme clusters so a flag or joined emoji is never left half drawn.
+  let end = 0;
+  for (const { index, segment } of filterTextGraphemes.segment(value)) {
+    if (index + segment.length > TEXT_MAX) break;
+    end = index + segment.length;
+  }
+  return value.slice(0, end);
+}
 export const IssueListPreferencesSchema = Schema.Struct({
   who: IssueInvolvement,
   status: IssueListState,
@@ -92,7 +101,7 @@ export function issueListPreferences(search: {
     const seen = new Set<string>();
     const normalized: string[] = [];
     for (const raw of search.scopes) {
-      const value = bounded(raw.trim());
+      const value = boundIssueFilterText(raw.trim());
       const key = value.toLowerCase();
       if (!value || seen.has(key)) continue;
       seen.add(key);
@@ -101,17 +110,24 @@ export function issueListPreferences(search: {
     }
     return normalized.length > 0 ? normalized : undefined;
   })();
+  const host = search.host ? boundIssueFilterText(search.host) : "";
+  const q = search.q ? boundIssueFilterText(search.q) : "";
+  const label = search.label
+    ?.slice(0, LABELS_MAX)
+    .map(boundIssueFilterText)
+    .filter((entry) => entry.length > 0);
+  const assignee = search.assignee ? boundIssueFilterText(search.assignee) : "";
   return {
     who: search.who,
     status: search.status,
     ...(search.hideProjects?.length
       ? { hideProjects: search.hideProjects.slice(0, ISSUE_LIST_MAX_EXCLUDED_PROJECTS) }
       : {}),
-    ...(search.host ? { host: bounded(search.host) } : {}),
+    ...(host ? { host } : {}),
     ...(scopes ? { scopes } : {}),
-    ...(search.q ? { q: bounded(search.q) } : {}),
-    ...(search.label?.length ? { label: search.label.slice(0, LABELS_MAX).map(bounded) } : {}),
-    ...(search.assignee ? { assignee: bounded(search.assignee) } : {}),
+    ...(q ? { q } : {}),
+    ...(label?.length ? { label } : {}),
+    ...(assignee ? { assignee } : {}),
     ...(search.order ? { order: search.order } : {}),
     ...(search.groupBy ? { groupBy: search.groupBy } : {}),
   };

@@ -429,6 +429,7 @@ export const make = Effect.fn("resourceTelemetry.resourceTelemetry.make")(functi
       readAt,
       windowMs: normalizedInput.windowMs,
       bucketMs: normalizedInput.bucketMs,
+      ...(input.sinceTimestamp === undefined ? {} : { sinceTimestamp: input.sinceTimestamp }),
       sampleIntervalMs: nativeHealth.sampleIntervalMs,
       serverPid: process.pid,
       sidecarPid: Option.map(nativeHealth.hello, (hello) => hello.sidecarPid),
