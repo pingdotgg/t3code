@@ -2900,8 +2900,8 @@ importers:
         specifier: workspace:*
         version: link:../packages/tailscale
       agent-device:
-        specifier: 0.22.0-nightly-0-22.20261210.422
-        version: 0.22.0-nightly-0-22.20261210.422(ai@7.0.187(zod@4.6.7))
+        specifier: 0.22.0
+        version: 0.22.0(ai@7.0.187(zod@4.6.7))
       e2e:
         specifier: 0.24.0
         version: 0.24.0(ai@7.0.187(zod@4.6.7))
@@ -8990,8 +8990,8 @@ packages:
       ai:
         optional: true
 
-  agent-device@0.22.0-nightly-0-22.20261210.422:
-    resolution: {integrity: sha512-4tBUnGOX6SrZcesiLazB1NJmEXLmHrIFp/CtoShBjTkErPhXVj+gkk+M+LQWzWp8z5j0aEnlcLEuk+hqIJh5Mw==}
+  agent-device@0.22.0:
+    resolution: {integrity: sha512-NFcWfsypSHlH1uZ7AejwtC5RLzmYTHyvPoqNezdgr5ONB/tie5ZeFni8Di5ZXkKSMf0EegM8BnjkcUercghngg==}
     engines: {node: '>=22.12'}
     hasBin: true
     peerDependencies:
@@ -20462,7 +20462,7 @@ snapshots:
     optionalDependencies:
       ai: 7.0.187(zod@4.6.7)
 
-  agent-device@0.22.0-nightly-0-22.20261210.422(ai@7.0.187(zod@4.6.7)):
+  agent-device@0.22.0(ai@7.0.187(zod@4.6.7)):
     optionalDependencies:
       ai: 7.0.187(zod@4.6.7)
 
