@@ -11551,6 +11551,8 @@
   "5608ecc50b01947d": "Les machines mises de côté ne peuvent pas aller dans une réponse",
   "ef4cb923bcc27e45": "Les fichiers mis de côté appartiennent à un autre environnement",
   "accf62d0df299c53": "Restaurez ce prompt dans l’environnement qui a reçu ses fichiers.",
+  "3a642798c6a63f6d": "Les mentions de threads mises de côté appartiennent à un autre environnement",
+  "766a05f89d701f65": "Restaurez ce prompt dans un environnement qui peut lire ces threads.",
   "0fd73b26bb7d56d5": "Restaurez ce prompt une fois ses images enregistrées.",
   "ba7c2c6a906261d5": "Le prompt restauré peut réapparaître dans la réserve",
   "8cab6f88570418eb": "Le stockage du navigateur a refusé la mise à jour ; cette entrée pourrait donc encore être là après un rechargement.",
@@ -15872,16 +15874,16 @@
   "e15dec65e9af7991": "Aucun fil archivé",
   "d0091af66f464127": "Vérification des environnements connectés.",
   "733f2678bd120c7e": "Les fils archivés apparaîtront ici.",
-  "d0f1c09ce8cffc05": [
+  "5792186af998d39a": [
     "Archivé ",
     {
       "i": 1,
-      "v": "rt"
+      "v": "v"
     },
     " · Créé ",
     {
       "i": 2,
-      "v": "rt"
+      "v": "v"
     }
   ],
   "71b051cc106b540c": [
@@ -17765,6 +17767,7 @@
   "c684ff9c409fc8c0": "Secret client",
   "2645be659a9140fb": "Émetteur, s’il n’est pas celui du serveur",
   "7cdd2d273988c65d": "Point de terminaison des jetons, s’il n’est pas à l’adresse de l’émetteur",
+  "ef9d2fa913e924e7": "Ce serveur MCP n’existe plus.",
   "27b44316eab62b46": "Ajouter un serveur",
   "47ad995f980033f7": "T3 Code a déjà un serveur portant ce nom.",
   "d5ae1220fef464ca": "Utilisez des lettres minuscules, des chiffres, - et _, en commençant par une lettre.",
@@ -18870,6 +18873,7 @@
   "a844a27ea5562bea": "Le regroupement exécute une fois la dernière charge utile quand la fenêtre ouverte par la première livraison se ferme. Les clés vides s’exécutent normalement.",
   "3251afd79525a3fd": "Exiger une signature",
   "c44384bc2871dca0": "Rejette les requêtes sans signature HMAC-SHA256 valide du corps.",
+  "b2c855fe7aff25cf": "Exécuter le",
   "aceef99b454c3fd2": "Exécuter à",
   "06c1387ed52a09c7": "le",
   "c252355a8f2e8f2d": "Exécuter toutes les",
@@ -19715,6 +19719,16 @@
     ]
   ],
   "10a85bb6ce4c7947": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "jour",
+        "other": "jours"
+      }
+    ]
+  ],
+  "4982cc81f15d2b83": [
     [
       "count",
       "plural",
@@ -22084,7 +22098,7 @@
     }
   ],
   "8bd6f07136317c8f": "Aucun fournisseur des environnements sélectionnés ne signale de limites d’abonnement.",
-  "87f5d0c61b335f38": "Consultez l’utilisation dans ChatGPT avec votre compte connecté.",
+  "2bebb2c9c65ced7b": "T3 Code ne peut pas afficher les limites des connexions ChatGPT. Consultez votre utilisation dans ChatGPT ou utilisez une connexion par abonnement Codex CLI pour voir les limites ici.",
   "d57eef71f53204b9": "Coût",
   "794c799ae95f95cd": "Sans prix",
   "f22f04439026c7a9": "Tokens",
