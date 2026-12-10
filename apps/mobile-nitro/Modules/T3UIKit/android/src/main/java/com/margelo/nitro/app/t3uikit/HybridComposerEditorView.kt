@@ -48,7 +48,7 @@ private constructor(
     set(value) {
       if (field == value) return
       field = value
-      editor.hint = value
+      editor.placeholder = value
     }
 
   override var textColor: String = ""
@@ -428,6 +428,38 @@ class ComposerEditText(context: Context) : EditText(context) {
   var onChipTapped: ((ComposerChip) -> Unit)? = null
   var onLargeTextPaste: ((String) -> Unit)? = null
   var onImagePaste: ((List<String>) -> Unit)? = null
+
+  /**
+   * Editable TextView hints do not ellipsize, so a long placeholder (a prompt suggestion) wraps
+   * and is clipped by the one-line composer. Truncate the hint to the measured width instead,
+   * as apps/mobile's editor does.
+   */
+  var placeholder = ""
+    set(value) {
+      field = value
+      applyPlaceholder()
+    }
+
+  private fun applyPlaceholder(
+    availableWidth: Int = width - compoundPaddingLeft - compoundPaddingRight
+  ) {
+    val next =
+      if (availableWidth > 0) {
+        TextUtils.ellipsize(placeholder, paint, availableWidth.toFloat(), TextUtils.TruncateAt.END)
+      } else {
+        placeholder
+      }
+    if (hint?.toString() != next.toString()) hint = next
+  }
+
+  override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+    if (MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED) {
+      applyPlaceholder(
+        MeasureSpec.getSize(widthMeasureSpec) - compoundPaddingLeft - compoundPaddingRight
+      )
+    }
+    super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+  }
 
   private var activeChips: Array<ComposerChip> = emptyArray()
   private var downX = 0f

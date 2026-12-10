@@ -2143,6 +2143,11 @@ function ThreadDetailBody(
                           props.activePendingApproval === null &&
                           props.activePendingUserInput === null
                         }
+                        promptSuggestion={{
+                          requestOpen:
+                            props.activePendingApproval !== null ||
+                            props.activePendingUserInput !== null,
+                        }}
                         serverConfig={props.serverConfig}
                         queueCount={props.selectedThreadQueueCount}
                         activeThreadBusy={props.activeThreadBusy}
