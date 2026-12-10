@@ -32,7 +32,7 @@ import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { matchesKeybindingShortcut } from "@t3tools/shared/keybindings";
 import { normalizePreviewUrl } from "@t3tools/shared/preview";
 import { BrowserWindow, app, type Session, nativeImage, shell, webContents } from "electron";
-import * as ClipboardPng from "../electron/clipboardPng.ts";
+import * as ClipboardPng from "../electron/ClipboardPng.ts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";

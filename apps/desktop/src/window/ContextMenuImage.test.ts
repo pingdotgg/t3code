@@ -1,7 +1,7 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 import type * as Electron from "electron";
-import { LINUX_RAW_PNG_CLIPBOARD_FORMAT } from "../electron/clipboardPng.ts";
+import { LINUX_RAW_PNG_CLIPBOARD_FORMAT } from "../electron/ClipboardPng.ts";
 import { copyContextMenuImage } from "./ContextMenuImage.ts";
 
 const native = vi.hoisted(() => ({

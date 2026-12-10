@@ -61,21 +61,19 @@ function toBlobPart(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
 
 export async function writeClipboardPng(
   png: Uint8Array,
-  options: WriteClipboardPngOptions | NodeJS.Platform = {},
+  options: WriteClipboardPngOptions = {},
 ): Promise<void> {
-  const resolved: WriteClipboardPngOptions =
-    typeof options === "string" ? { platform: options } : options;
-  const platform = resolved.platform ?? HostProcess.Platform.defaultValue();
-  const env = resolved.env ?? HostProcess.Environment.defaultValue();
+  const platform = options.platform ?? HostProcess.Platform.defaultValue();
+  const env = options.env ?? HostProcess.Environment.defaultValue();
   const isPng = imageMimeTypeFromBytes(png) === "image/png";
 
-  if (isPng && resolved.useWaylandWorker !== false) {
+  if (isPng && options.useWaylandWorker !== false) {
     const wayland = getWaylandClipboardThread(platform, env);
     if (wayland) {
       const copied = await wayland
         .copyPngBytes(png, {
-          ...(resolved.text !== undefined ? { text: resolved.text } : {}),
-          ...(resolved.html !== undefined ? { html: resolved.html } : {}),
+          ...(options.text !== undefined ? { text: options.text } : {}),
+          ...(options.html !== undefined ? { html: options.html } : {}),
         })
         .catch(() => false);
       if (copied) return;
@@ -84,11 +82,11 @@ export async function writeClipboardPng(
 
   const blob = new Blob([toBlobPart(png)], { type: "image/png" });
   const extraFormats: Record<string, Blob> = {};
-  if (resolved.text !== undefined) {
-    extraFormats["text/plain"] = new Blob([resolved.text], { type: "text/plain" });
+  if (options.text !== undefined) {
+    extraFormats["text/plain"] = new Blob([options.text], { type: "text/plain" });
   }
-  if (resolved.html !== undefined) {
-    extraFormats["text/html"] = new Blob([resolved.html], { type: "text/html" });
+  if (options.html !== undefined) {
+    extraFormats["text/html"] = new Blob([options.html], { type: "text/html" });
   }
 
   // On Linux, Chromium's standard "image/png" write decodes to a bitmap and re-encodes PNG on

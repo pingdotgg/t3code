@@ -1,5 +1,5 @@
 import * as Electron from "electron";
-import * as ClipboardPng from "../electron/clipboardPng.ts";
+import * as ClipboardPng from "../electron/ClipboardPng.ts";
 import { sourceDimensions } from "../preview/FaviconCapture.ts";
 
 const MAX_IMAGE_BYTES = 32 * 1024 * 1024;

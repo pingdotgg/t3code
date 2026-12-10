@@ -17,9 +17,9 @@ import {
   parseRegistryGlobal,
   parseWaylandMessages,
   readWaylandString,
-} from "./waylandClipboardProtocol.ts";
+} from "./WaylandClipboardProtocol.ts";
 
-describe("waylandClipboardProtocol", () => {
+describe("WaylandClipboardProtocol", () => {
   it("encodes and parses aligned Wayland request batches across split chunks", () => {
     const batch = Buffer.concat([
       encodeDisplayGetRegistry(2),

@@ -39,7 +39,7 @@ import * as DesktopManagedPolicy from "../../app/DesktopManagedPolicy.ts";
 import * as DesktopWslEnvironment from "../../wsl/DesktopWslEnvironment.ts";
 import * as ElectronDialog from "../../electron/ElectronDialog.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
-import { LINUX_RAW_PNG_CLIPBOARD_FORMAT } from "../../electron/clipboardPng.ts";
+import { LINUX_RAW_PNG_CLIPBOARD_FORMAT } from "../../electron/ClipboardPng.ts";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
 import {

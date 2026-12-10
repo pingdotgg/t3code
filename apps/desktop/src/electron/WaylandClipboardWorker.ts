@@ -29,7 +29,7 @@ import {
   parseRegistryGlobal,
   parseWaylandMessages,
   readWaylandString,
-} from "./waylandClipboardProtocol.ts";
+} from "./WaylandClipboardProtocol.ts";
 
 // Linux x86_64 & aarch64 ABI constants.
 const AF_UNIX = 1;
@@ -829,7 +829,6 @@ async function start(): Promise<void> {
       return;
     }
 
-    // copy-bytes (PNG + optional text/html)
     const pngBuffer = Buffer.from(
       command.png.buffer,
       command.png.byteOffset,
@@ -943,7 +942,6 @@ async function start(): Promise<void> {
       return;
     }
 
-    // In-memory buffer transfer
     while (transfer.offset < transfer.buffer.byteLength) {
       const chunkLen = Math.min(TRANSFER_CHUNK_BYTES, transfer.buffer.byteLength - transfer.offset);
       transfer.buffer.copy(writeChunkBuf, 0, transfer.offset, transfer.offset + chunkLen);
@@ -991,12 +989,10 @@ async function start(): Promise<void> {
       break;
     }
 
-    // 1. Drain commands from Electron main thread first for lowest copy latency.
+    // Drain commands before Wayland events for lowest copy latency.
     const wakeRevents = pollBuf.readInt16LE(14);
     if ((wakeRevents & POLLIN) !== 0) {
-      while (libc.read(wakeReadFd, wakeDrainBuf, wakeDrainBuf.byteLength) > 0n) {
-        // Drain all wakeup pings.
-      }
+      while (libc.read(wakeReadFd, wakeDrainBuf, wakeDrainBuf.byteLength) > 0n) {}
       while (true) {
         if (shuttingDown || fatalError) break;
         const queued = NodeWorkerThreads.receiveMessageOnPort(parentPort);
@@ -1010,7 +1006,6 @@ async function start(): Promise<void> {
 
     if (shuttingDown || fatalError) break;
 
-    // 2. Drain incoming Wayland events (sync completions, send requests, cancellations).
     const wlRevents = pollBuf.readInt16LE(6);
     if ((wlRevents & (POLLIN | POLLERR | POLLHUP)) !== 0) {
       if (!drainWaylandIncoming(handleRuntimeWaylandEvent)) {
@@ -1019,7 +1014,6 @@ async function start(): Promise<void> {
       }
     }
 
-    // 3. Pump active non-blocking paste transfers (iterate backwards for safe splice).
     const now = Date.now();
     const polledTransferCount = nfds - 2;
     for (let i = activeTransfers.length - 1; i >= 0; i--) {
