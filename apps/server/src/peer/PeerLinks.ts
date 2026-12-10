@@ -174,10 +174,37 @@ const failStorage = (cause: unknown) =>
     ),
   );
 
+/** Whether credentials sent to `url` cross the network unencrypted. */
+const sendsInClear = (url: string | URL) => {
+  const { protocol, hostname } = url instanceof URL ? url : new URL(url);
+  return protocol === "http:" && !isLocalLoopbackHost(hostname) && !isTailnetHost(hostname);
+};
+
+const IPV4_ADDRESS = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
+
+/**
+ * An RFC 1918 address, as a home or office LAN hands out. Not the shared
+ * 100.64.0.0/10 space carrier-grade NAT uses, nor link-local or test ranges:
+ * plain http to those can cross networks the user doesn't control.
+ */
+const isLanAddress = (host: string) => {
+  const match = IPV4_ADDRESS.exec(host);
+  if (match === null) return false;
+  const octets = match.slice(1).map(Number);
+  if (octets.some((octet) => octet > 255)) return false;
+  const [first, second] = octets as [number, number];
+  return (
+    first === 10 ||
+    (first === 172 && second >= 16 && second <= 31) ||
+    (first === 192 && second === 168)
+  );
+};
+
 /**
  * The base URL a peer is reached at, normalised to its origin. The pairing
- * code and then the link's token travel to it, so plain http is accepted only
- * where the network already encrypts: this machine, or a Tailscale address.
+ * code and then the link's token travel to it, so plain http off this machine
+ * and the tailnet is accepted only to a LAN address. A name is refused: DNS
+ * could resolve it to a public address.
  */
 const peerOrigin = (url: string) => {
   const parsed = URL.parse(url);
@@ -190,20 +217,24 @@ const peerOrigin = (url: string) => {
       }),
     );
   }
-  if (
-    parsed.protocol === "http:" &&
-    !isLocalLoopbackHost(parsed.hostname) &&
-    !isTailnetHost(parsed.hostname)
-  ) {
+  if (sendsInClear(parsed) && !isLanAddress(parsed.hostname)) {
     return Effect.fail(
       new PeerLinkError({
         reason: "unreachable",
-        message: `${parsed.origin} is plain http, which would send the link's credentials unencrypted. Use its https address, or its Tailscale address.`,
+        message: `${parsed.origin} is plain http to an address outside the private LAN ranges (10.x, 172.16-31.x, 192.168.x), so the link's credentials could travel unencrypted across networks you don't control. Use its https address, its Tailscale name (.ts.net), or its address on your LAN.`,
       }),
     );
   }
   return Effect.succeed(parsed.origin);
 };
+
+/**
+ * The origins a link made over `primary` keeps. As with a paired client's
+ * token, a link's token goes over plain http only when the link was made over
+ * it, so one made over https, loopback or the tailnet never travels in clear.
+ */
+const keptOrigins = (primary: string, origins: ReadonlyArray<string>) =>
+  sendsInClear(primary) ? origins : origins.filter((origin) => !sendsInClear(origin));
 
 /** The system error under a failed connection, such as ECONNREFUSED or ENOTFOUND. */
 const connectionCode = (cause: unknown) =>
@@ -483,27 +514,48 @@ const make = Effect.gen(function* () {
 
   /**
    * The addresses that answer as `environmentId`, in the order given, with
-   * what the first one answered. Addresses this environment would not send
-   * credentials to are skipped; when none answers as it, the failure says why
-   * for each.
+   * the one to link through and what it answered. When any non-loopback
+   * encrypted address is offered, plain-http LAN addresses are never used as
+   * a fallback so an unreachable encrypted route cannot silently downgrade.
    */
   const answeringAs = Effect.fn("PeerLinks.answeringAs")(function* (
     urls: ReadonlyArray<string>,
     environmentId: EnvironmentId,
     name: string,
   ) {
+    const validated = yield* Effect.forEach(urls, (url) =>
+      Effect.gen(function* () {
+        const origin = yield* peerOrigin(url);
+        // Loopback is this machine, where anything may answer as the one picked.
+        if (isOwnLoopback(new URL(origin).hostname)) {
+          return yield* new PeerLinkError({
+            reason: "unreachable",
+            message: `${origin} is this machine, not ${name}.`,
+          });
+        }
+        return origin;
+      }).pipe(Effect.result),
+    );
+    const seenOrigins = new Set<string>();
+    const originsToProbe: Array<string> = [];
+    const validationFailures: Array<PeerLinkError> = [];
+    for (const entry of validated) {
+      if (Result.isFailure(entry)) {
+        validationFailures.push(entry.failure);
+      } else if (!seenOrigins.has(entry.success)) {
+        seenOrigins.add(entry.success);
+        originsToProbe.push(entry.success);
+      }
+    }
+    const encryptedOrigins = originsToProbe.filter((origin) => !sendsInClear(origin));
+    const skippedClearOrigins =
+      encryptedOrigins.length > 0 ? originsToProbe.filter((origin) => sendsInClear(origin)) : [];
+    const candidateOrigins = encryptedOrigins.length > 0 ? encryptedOrigins : originsToProbe;
+
     const checked = yield* Effect.forEach(
-      urls,
-      (url) =>
+      candidateOrigins,
+      (origin) =>
         Effect.gen(function* () {
-          const origin = yield* peerOrigin(url);
-          // Loopback is this machine, where anything may answer as the one picked.
-          if (isOwnLoopback(new URL(origin).hostname)) {
-            return yield* new PeerLinkError({
-              reason: "unreachable",
-              message: `${origin} is this machine, not ${name}.`,
-            });
-          }
           const descriptor = yield* probe(origin);
           if (descriptor.environmentId !== environmentId) {
             return yield* new PeerLinkError({
@@ -521,9 +573,18 @@ const make = Effect.gen(function* () {
     );
     const first = matching[0];
     if (first === undefined) {
-      const failures = checked.flatMap((result) =>
-        Result.isFailure(result) ? [result.failure] : [],
-      );
+      const failures = [
+        ...validationFailures,
+        ...checked.flatMap((result) => (Result.isFailure(result) ? [result.failure] : [])),
+        ...(skippedClearOrigins.length > 0
+          ? [
+              new PeerLinkError({
+                reason: "unreachable",
+                message: `Refused to fall back to plain http (${skippedClearOrigins.join(", ")}) while an encrypted address is configured. Enter the LAN address explicitly if you intend to link over plain http.`,
+              }),
+            ]
+          : []),
+      ];
       const answeredAs = failures.find((failure) => failure.answeredAs !== undefined)?.answeredAs;
       return yield* new PeerLinkError({
         reason: "unreachable",
@@ -531,16 +592,33 @@ const make = Effect.gen(function* () {
         ...(answeredAs === undefined ? {} : { answeredAs }),
       });
     }
-    // Each address is kept once, even when two spellings share an origin.
-    const origins = [...new Set(matching.map((found) => found.origin))];
+    const origins = keptOrigins(
+      first.origin,
+      matching.map((found) => found.origin),
+    );
     return { primary: first.origin, peer: first.descriptor, origins };
   });
 
   /** The peer at `url`, with every address checked for credentials first. */
   const answeringAt = Effect.fn("PeerLinks.answeringAt")(function* (urls: ReadonlyArray<string>) {
-    const origins = yield* Effect.forEach(urls, peerOrigin);
-    const primary = origins[0]!;
-    return { primary, peer: yield* probe(primary), origins };
+    const validated = [...new Set(yield* Effect.forEach(urls, peerOrigin))];
+    const primary = validated[0]!;
+    // Never fall back to this machine's own loopback when linking a remote address.
+    const origins = isOwnLoopback(new URL(primary).hostname)
+      ? validated
+      : [
+          primary,
+          ...validated.slice(1).filter((origin) => !isOwnLoopback(new URL(origin).hostname)),
+        ];
+    if (sendsInClear(primary)) {
+      const encryptedAlternates = origins.slice(1).filter((origin) => !sendsInClear(origin));
+      if (encryptedAlternates.length > 0) {
+        const peer = yield* probe(primary);
+        return yield* answeringAs(encryptedAlternates, peer.environmentId, peer.label);
+      }
+    }
+    const peer = yield* probe(primary);
+    return { primary, peer, origins: keptOrigins(primary, origins) };
   });
 
   const linkWith = Effect.fn("PeerLinks.link")(function* (
@@ -568,6 +646,18 @@ const make = Effect.gen(function* () {
         ? stored
         : undefined;
     if (keepLinked && current !== undefined) return { link: current, alreadyLinked: true };
+    // Never downgrade a stored encrypted link (active or expired) to plain http,
+    // even when picked by environmentId: the user must forget it first.
+    if (
+      stored !== undefined &&
+      sendsInClear(primary) &&
+      stored.urls.some((url) => !sendsInClear(url))
+    ) {
+      return yield* new PeerLinkError({
+        reason: "pairing_rejected",
+        message: `${stored.label} is already linked over an encrypted address (${stored.urls.join(", ")}), so it will not be replaced with plain http (${primary}). Forget that link first if you intend to switch to plain http.`,
+      });
+    }
     // Anything can answer as a linked machine, so an address alone renews its
     // link only where the link already reaches it, and never moves it.
     if (
