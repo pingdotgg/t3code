@@ -2345,6 +2345,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     Boolean(firstIssue) && !rowLayout.hidden.some((token) => token.id === "issues");
   const slimAccessibilityActions = useMemo(
     () => [
+      ...(prBadgeLabel && !props.preview
+        ? [{ name: "openPullRequests", label: prBadgeLabel }]
+        : []),
       ...(showsSlimIssues && issueBadgeLabel && !props.preview
         ? [{ name: "openIssues", label: issueBadgeLabel }]
         : []),
@@ -2359,6 +2362,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       inFolder,
       issueBadgeLabel,
       pendingSync,
+      prBadgeLabel,
       props.preview,
       showsSlimIssues,
       showsWoke,
@@ -2394,6 +2398,15 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     : null;
   const folderTitleTokens = folderLines?.middle ?? null;
   const folderMetaTokens = folderLines?.bottom ?? null;
+  // In two-line folder rows the folded lines already render the linked-issues
+  // badge when the saved layout places it there, so the fixed trailing slot
+  // must not render it a second time. Single-line folder rows keep the slot.
+  const showsSlimIssuesInFoldedLines =
+    folderMultiline &&
+    Boolean(
+      folderTitleTokens?.some((token) => token.id === "issues") ||
+      folderMetaTokens?.some((token) => token.id === "issues"),
+    );
   const renderFolderLineItems = (tokens: ReadonlyArray<SidebarRowToken>) =>
     tokens.map((token) => {
       const node = threadRowItemNode(token, rowItemContent, { alignToTitleLine: false });
@@ -2506,6 +2519,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           selectionMode
             ? undefined
             : (event) => {
+                if (event.nativeEvent.actionName === "openPullRequests") handleOpenPullRequests();
                 if (event.nativeEvent.actionName === "openIssues") handleOpenIssues();
                 if (event.nativeEvent.actionName === "dismissWoke") handleAcknowledgeWoke();
                 if (event.nativeEvent.actionName === "hostPressure" && hostPressure) {
@@ -2609,7 +2623,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               }
             />
           ) : null}
-          {showsSlimIssues
+          {showsSlimIssues && !showsSlimIssuesInFoldedLines
             ? threadRowItemNode({ id: "issues", form: null, key: "issues" }, rowItemContent)
             : null}
           {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
