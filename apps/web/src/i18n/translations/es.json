@@ -23277,5 +23277,35 @@
   "763abfa9eb568546": "Detener el control del escritorio",
   "99fa5eefe3d7909c": "Los clics, scripts y cuadros de diálogo de los agentes en estos sitios, así como las capturas de pantalla sin consentimiento, requieren tu aprobación. Un host por línea, subdominios incluidos. Los sitios habituales de correo, pagos e inicio de sesión ya están cubiertos.",
   "e76013dcc022f7a2": "Sitios web sensibles",
-  "2443ed803d8b744a": "navegador sitios web sensibles orígenes dominios hosts aprobación punto de control"
+  "2443ed803d8b744a": "navegador sitios web sensibles orígenes dominios hosts aprobación punto de control",
+  "3f53dba8bdc7f17d": "Abrir Codex CLI",
+  "891c1731734d2327": "Proveedores de Codex",
+  "6ae5338c4778a2c9": "Opciones de nueva terminal",
+  "bb51cc638d157ff8": "Codex CLI",
+  "ebf7c2877f5f2cd1": "Iniciando Codex CLI…",
+  "45f5fc751e0890b9": "La primera vez, inicia sesión dentro de Codex CLI.",
+  "180cac29b5a33746": ["Codex CLI ", ["number"]],
+  "ca94a7f0c49a17c5": "Activa un proveedor de Codex en Ajustes y vuelve a intentarlo.",
+  "a40dba99f5aa8ecc": "VENATOR no pudo preparar la configuración de Codex CLI, por lo que no se inició.",
+  "742f6c6429e7ab3b": "Esta carpeta no se puede usar para Codex CLI.",
+  "5cd92dffacf0be68": "No se pudo iniciar Codex CLI. Comprueba la configuración del proveedor de Codex y vuelve a intentarlo.",
+  "37493cb25cf56eec": "No se pudo activar la protección contra borrado de VENATOR para Codex, por lo que Codex CLI no se inició.",
+  "ce6b68a1b7ca0637": "El entorno aislado de Windows de Codex no está listo, por lo que Codex CLI no se inició.",
+  "c1b175ceb53a9f4d": "No se pudo abrir la terminal para Codex CLI.",
+  "708465b8b57c7221": "Codex CLI se detuvo mientras se iniciaba.",
+  "5daa2feaf206cfd7": "No se pudo iniciar Codex CLI.",
+  "7719c6e737f5bd91": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["No se pudo detener ", ["count"], " proceso."],
+        "other": ["No se pudieron detener ", ["count"], " procesos."]
+      }
+    ]
+  ],
+  "fae999d8d57db215": "No se pudo abrir Codex CLI",
+  "da7465e3268f806e": "Codex CLI detenido con procesos restantes",
+  "d1a23c1111a843c0": "Control del escritorio detenido con procesos restantes",
+  "3cf12321d1c476b0": "Codex CLI: abrir"
 }
