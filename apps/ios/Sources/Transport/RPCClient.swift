@@ -82,6 +82,11 @@ actor RPCClient {
         try await callWithOrigin(method, payload, whileActive: subscription).value
     }
 
+    func call(_ method: String, _ payload: JSON, on socketID: Int) async throws -> JSON {
+        guard connectedSocketID == socketID else { throw RPCSubscription.changed }
+        return try await call(method, payload)
+    }
+
     func callWithOrigin(_ method: String, _ payload: JSON, whileActive subscription: RPCSubscription? = nil,
                         savingOnce: FileEdits.Key? = nil) async throws -> RPCReply {
         // A stream can end and reopen on the same socket while a file uploads.

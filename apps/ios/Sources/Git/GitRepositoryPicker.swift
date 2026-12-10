@@ -2,17 +2,17 @@ import UIKit
 
 final class GitRepositoryPicker: UITableViewController {
     private let rpc: RPCClient
-    private let subscription: RPCSubscription
+    private let socket: Int
     private let projectID: String
     private let cwd: String
     private let add: (GitRepository) async throws -> Void
     private var request: Task<Void, Never>?
     private var repositories: [GitRepository] = []
 
-    init(rpc: RPCClient, subscription: RPCSubscription, projectID: String, cwd: String,
+    init(rpc: RPCClient, socket: Int, projectID: String, cwd: String,
          add: @escaping (GitRepository) async throws -> Void) {
         self.rpc = rpc
-        self.subscription = subscription
+        self.socket = socket
         self.projectID = projectID
         self.cwd = cwd
         self.add = add
@@ -34,11 +34,11 @@ final class GitRepositoryPicker: UITableViewController {
         repositories = []
         tableView.reloadData()
         contentUnavailableConfiguration = UIContentUnavailableConfiguration.loading()
-        request = Task { [weak self, rpc, projectID, subscription, cwd] in
+        request = Task { [weak self, rpc, projectID, socket, cwd] in
             do {
                 // A repository can be cloned or added from another machine while Changes is open.
-                async let listed = rpc.call("workspace.listFolders", ["projectId": .string(projectID)], whileActive: subscription)
-                let response = try await rpc.call("workspace.taskFolder", ["worktreePath": .string(cwd)], whileActive: subscription)
+                async let listed = rpc.call("workspace.listFolders", ["projectId": .string(projectID)], on: socket)
+                let response = try await rpc.call("workspace.taskFolder", ["worktreePath": .string(cwd)], on: socket)
                 let folder = response["taskFolder"]
                 guard response["supportsGuardedAdd"] == true, folder["projectId"].string == projectID,
                       folder["projectPath"].string?.utf8.elementsEqual(cwd.utf8) == true else { throw RPCSubscription.changed }

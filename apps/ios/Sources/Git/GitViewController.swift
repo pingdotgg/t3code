@@ -305,19 +305,19 @@ final class GitViewController: UITableViewController {
     }
 
     private func chooseRepository() {
-        guard let project, let threadID, let subscription = repositorySubscription else {
+        guard let project, let threadID, let socket = repositorySocket else {
             reportFailure(RPCSubscription.changed)
             return
         }
-        let picker = GitRepositoryPicker(rpc: rpc, subscription: subscription, projectID: project.id,
+        let picker = GitRepositoryPicker(rpc: rpc, socket: socket, projectID: project.id,
                                          cwd: cwd) { [weak self, cwd] repository in
             guard let self, self.cwd.utf8.elementsEqual(cwd.utf8), self.threadID == threadID,
-                  repositorySubscription == subscription else { throw RPCSubscription.changed }
+                  repositorySocket == socket else { throw RPCSubscription.changed }
             let input: JSON = [
                 "threadId": .string(threadID), "repositoryPath": .string(repository.path),
                 "expectedProjectId": .string(project.id), "expectedWorktreePath": .string(cwd)
             ]
-            let updated = try await rpc.call("workspace.addTaskFolderRepository", input, whileActive: subscription)
+            let updated = try await rpc.call("workspace.addTaskFolderRepository", input, on: socket)
             guard self.cwd.utf8.elementsEqual(cwd.utf8), self.threadID == threadID else { return }
             folderRequest?.cancel()
             taskFolder = updated
@@ -326,13 +326,13 @@ final class GitViewController: UITableViewController {
         navigationController?.pushViewController(picker, animated: true)
     }
 
-    private var repositorySubscription: RPCSubscription? {
+    private var repositorySocket: Int? {
         guard canWrite, permissions.contains("filesystem:read"), supportsGuardedAdd, activity == nil,
               let chat = (navigationController as? ThreadTools)?.activeSource,
               chat.rpc === rpc, chat.threadID == threadID, chat.thread?.projectId == project?.id,
               chat.thread?.worktreePath?.utf8.elementsEqual(cwd.utf8) == true,
               chat.workspace?.changingWorkspace != threadID else { return nil }
-        return chat.activeSubscription
+        return chat.checkoutSocket
     }
 
     private func addWorkingTree() {

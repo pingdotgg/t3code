@@ -29,17 +29,20 @@ extension ChatController {
         }
     }
 
-    // Opening Terminal on the cover stops the chat detail subscription. The shell
+    // A full-screen tool can outlive the chat detail subscription. The shell
     // still tracks this thread's checkout while the chat is off screen.
-    var terminalSocket: Int? {
+    var checkoutSocket: Int? {
         guard let workspace, workspace.chat === self, workspace.shellReady,
-              workspace.environment.permissions.contains("terminal:operate"),
               let row = workspace.snapshot.threads.first(where: { $0.id == threadID }),
               row.projectId == project.id, row.worktreePath == thread?.worktreePath,
               let current = workspace.project(row.projectId),
               (row.worktreePath ?? current.workspaceRoot).utf8.elementsEqual(cwd.utf8)
         else { return nil }
         return workspace.socketID
+    }
+
+    var terminalSocket: Int? {
+        workspace?.environment.permissions.contains("terminal:operate") == true ? checkoutSocket : nil
     }
 
     static func terminalInsertion(from reply: UIView, code: String, isCurrent: @escaping () -> Bool = { true }) -> UIAction? {
