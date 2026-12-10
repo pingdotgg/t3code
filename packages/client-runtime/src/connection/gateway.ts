@@ -194,15 +194,19 @@ export const probeGateway = Effect.fn("clientRuntime.connection.gateway.probe")(
   );
 });
 
-/** The route of a saved environment that passes a company gateway, if it has one. */
-export function gatewayRoute(entry: ConnectionCatalogEntry) {
-  for (const route of connectionRoutes(entry)) {
+/** Every route of a saved environment that passes a company gateway, in route order. */
+export function gatewayRoutes(entry: ConnectionCatalogEntry) {
+  return connectionRoutes(entry).flatMap((route) => {
     const profile = Option.getOrUndefined(route.profile);
-    if (profile?._tag === "BearerConnectionProfile" && profile.gateway !== undefined) {
-      return { profile, gateway: profile.gateway };
-    }
-  }
-  return undefined;
+    return profile?._tag === "BearerConnectionProfile" && profile.gateway !== undefined
+      ? [{ profile, gateway: profile.gateway }]
+      : [];
+  });
+}
+
+/** The first route of a saved environment that passes a company gateway, if it has one. */
+export function gatewayRoute(entry: ConnectionCatalogEntry) {
+  return gatewayRoutes(entry)[0];
 }
 
 /**

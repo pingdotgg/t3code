@@ -3,7 +3,14 @@ import { m } from "~/i18n/messages";
 import { pipe } from "effect/Function";
 import { ChevronsLeftRightEllipsisIcon, PlusIcon, TerminalIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
-import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import {
   type DesktopDiscoveredSshHost,
@@ -222,6 +229,15 @@ export function AddEnvironmentDialog({
     setRemoteStep(initialRemoteStep);
     setSignInOffered(false);
   }
+  // Leaving the page takes the dialog away without closing it, so the same is done here.
+  const releaseUnfinishedSignIn = useEffectEvent(() => {
+    signInStartRef.current?.abort();
+    if (remoteStep.kind === "gateway" && !signInSavingRef.current) {
+      void cancelGatewaySignIn(remoteStep.signIn);
+    }
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ends a sign-in the host still holds when the dialog unmounts without being closed
+  useEffect(() => () => releaseUnfinishedSignIn(), []);
   const connectSavedBackendSshTarget = async (target: DesktopSshEnvironmentTarget) => {
     const session = savedBackendSessionRef.current;
     setIsAddingSavedBackend(true);
@@ -447,7 +463,11 @@ You signed in as someone else. What this device stored for the last account is c
       void cancelGatewaySignIn(signIn);
       setRemoteStep({ kind: "code", reached: signIn.label });
     } else {
-      setRemoteStep({ kind: "gateway", signIn, withCode: signIn.proxySignIn === "none" });
+      // Whoever came to pair again is asked for a code wherever the machine takes one.
+      const withCode =
+        signIn.proxySignIn === "none" ||
+        (prefill?.gateway === "pair-again" && signIn.proxySignIn === "optional");
+      setRemoteStep({ kind: "gateway", signIn, withCode });
     }
   };
   // No `finally` here: React Compiler does not compile one without a `catch`.
@@ -565,8 +585,10 @@ You signed in as someone else. What this device stored for the last account is c
 
   const handleSavedBackendHostChange = (value: string) => {
     // Another address is another machine: what was learned about the last one no longer holds.
+    // A code carried over from a pairing link belonged to that machine too.
     if (remoteStep.kind !== "address" && (prefill === null || prefill.host === null)) {
       leaveRemoteStep();
+      setSavedBackendPairingCode("");
     }
     setSignInOffered(false);
     onErrorChange(null);

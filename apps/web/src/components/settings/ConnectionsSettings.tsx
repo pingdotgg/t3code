@@ -774,6 +774,16 @@ function ConnectionsSettingsContent({
     const result = await signOutGateway(environment.environmentId);
     if (result._tag === "Failure") {
       if (isAtomCommandInterrupted(result)) return false;
+      // Removal goes on regardless, as it does for any environment: it clears what it can
+      // itself. What is not known is whether the host heard, so that is what is said.
+      if (then === "removed") {
+        toastManager.add({
+          type: "warning",
+          title: gt`Removed from this device`,
+          description: gt`${{ environment: environment.label }} may still list this session. Revoke it there in Settings > Sharing & access.`,
+        });
+        return true;
+      }
       const error = squashAtomCommandFailure(result);
       toastManager.add(
         stackedThreadToast({

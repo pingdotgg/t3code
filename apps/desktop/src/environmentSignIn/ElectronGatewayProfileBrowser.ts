@@ -44,14 +44,37 @@ const requestWithoutRedirects = (session: Electron.Session, url: string, init: R
       for (const [name, value] of Object.entries(response.headers)) {
         for (const each of Array.isArray(value) ? value : [value]) headers.append(name, each);
       }
+      const bodiless = init.method === "HEAD" || BODILESS_STATUSES.has(response.statusCode);
+      // A reader that stops reading pauses the response.
+      const reader = bodiless
+        ? undefined
+        : (
+            NodeStream.Readable.toWeb(
+              response as unknown as NodeStream.Readable,
+            ) as ReadableStream<Uint8Array>
+          ).getReader();
       resolve(
         new Response(
-          init.method === "HEAD" || BODILESS_STATUSES.has(response.statusCode)
+          reader === undefined
             ? null
-            : // A reader that stops reading pauses the response, and cancelling it ends the request.
-              (NodeStream.Readable.toWeb(
-                response as unknown as NodeStream.Readable,
-              ) as ReadableStream<Uint8Array>),
+            : new ReadableStream<Uint8Array>(
+                {
+                  pull: async (controller) => {
+                    const next = await reader.read().catch((cause: unknown) => {
+                      controller.error(cause);
+                      return undefined;
+                    });
+                    if (next?.done === true) controller.close();
+                    else if (next !== undefined) controller.enqueue(next.value);
+                  },
+                  // Dropping the response does not stop Chromium's loader. Aborting does.
+                  cancel: (reason) => {
+                    request.abort();
+                    return reader.cancel(reason).catch(() => undefined);
+                  },
+                },
+                { highWaterMark: 0 },
+              ),
           { status: response.statusCode, statusText: response.statusMessage, headers },
         ),
       );

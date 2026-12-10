@@ -28,6 +28,7 @@ type Profiles = Pick<GatewayProfiles["Service"], "use">;
 const HTTP_CHUNK_WINDOW = 16;
 const SOCKET_MESSAGE_WINDOW = 64;
 const SOCKET_BACKLOG_BYTES = 32 * 1024 * 1024;
+const SOCKET_BACKLOG_MESSAGES = 4096;
 
 const HTTP_METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]);
 // What the window may not set, and what it is never shown.
@@ -245,14 +246,21 @@ export function serveGatewaySocket(
     unacknowledged += 1;
     port.post({ t: "message", data });
   };
+  let opened = false;
   const upstream = use.openSocket(request.protocols, {
-    onOpen: (protocol) => port.post({ t: "open", protocol }),
+    onOpen: (protocol) => {
+      opened = true;
+      port.post({ t: "open", protocol });
+    },
     onMessage: (data) => {
       if (finished) return;
       if (unacknowledged < SOCKET_MESSAGE_WINDOW) return deliver(data);
       backlog.push(data);
       backlogBytes += data.length;
-      if (backlogBytes <= SOCKET_BACKLOG_BYTES) return;
+      // Counted as well as weighed: an empty message weighs nothing and still takes room.
+      if (backlogBytes <= SOCKET_BACKLOG_BYTES && backlog.length <= SOCKET_BACKLOG_MESSAGES) {
+        return;
+      }
       upstream.close();
       finish(1013, "");
     },
@@ -276,7 +284,8 @@ export function serveGatewaySocket(
       deliver(next);
       if (backlog.length === 0) closeAfterBacklog?.();
     } else if (command === "send" && isSocketSend(message)) {
-      upstream.send(message.data);
+      // A socket still connecting throws on a send. Nothing is owed to one sent that early.
+      if (opened) upstream.send(message.data);
     } else if (command === "close" && isSocketClose(message)) {
       upstream.close(message.code, message.reason);
     }

@@ -121,11 +121,24 @@ describe("the desktop gateway platform", () => {
     sent.handlers.onError();
     await expect(aborted).rejects.toBe(abort.signal.reason);
 
+    // Aborted after the host had sent everything: what is unread is still not read.
+    const late = new AbortController();
+    const finished = host.platform.fetch("profile-1", "https://box.corp.example/", {
+      signal: late.signal,
+    });
+    const done = await host.request(3);
+    done.handlers.onHead({ status: 200, statusText: "OK", headers: [] });
+    done.handlers.onChunk(bytes("unread"));
+    done.handlers.onEnd();
+    const body = (await finished).body!.getReader();
+    late.abort();
+    await expect(body.read()).rejects.toBe(late.signal.reason);
+
     // Aborted before it left, a request never reaches the host.
     await expect(
       host.platform.fetch("profile-1", "https://box.corp.example/", { signal: abort.signal }),
     ).rejects.toBe(abort.signal.reason);
-    expect(host.http).toHaveLength(3);
+    expect(host.http).toHaveLength(4);
   });
 
   it("relays a socket, and holds what a paused reader is not ready for", () => {

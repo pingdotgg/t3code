@@ -78,11 +78,17 @@ and the T3 session are two credentials and stay apart.
   travels to another route. A redirect or a sign-in refusal blocks the route and is never
   reported as a pairing problem.
 - **Only the person recovers a gateway route.** `gatewayRecovery` names the one action for a
-  failed route. A lapsed sign-in is resumed in the saved profile. Anything that needs a new T3
-  session (another account, a pairing the host ended, signing in after signing out) goes
-  through setup again: a new profile beside the old one, which replaces the route only once it
-  works. Nothing opens a sign-in by itself. Signing out keeps the address, marked, so the row
-  can offer to sign in again.
+  failed route, and nothing opens a sign-in by itself. A lapsed sign-in is resumed in the saved
+  profile. What needs a new T3 session by choice (Switch account, a pairing the host ended,
+  signing in after signing out) goes through setup again: a new profile beside the old one,
+  which replaces the route only once it works. Signing out keeps the address, marked, so the
+  row can offer to sign in again.
+- **One machine, one person.** A resume or a setup that finds someone else signed in saves
+  nothing until the person agrees. Then the machine is handed over: `registry.restart` has
+  every follower let go, ends the service, clears what the device stored, and starts a new
+  service. An accepted resume keeps the saved route and profile; only its credential changes.
+  State kept in memory outside a follower, such as a thread held for resume, checks
+  `registry.restarts` and drops what it held from before.
 
 ## Transport health and data freshness are separate
 

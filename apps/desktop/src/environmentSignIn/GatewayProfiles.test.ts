@@ -526,6 +526,9 @@ describe("gateway transport", () => {
           [profileId, "wss://box.corp.example/ws?wsTicket=t", ["v1"]],
         );
 
+        // A socket still connecting would throw on a send, so one sent that early is dropped.
+        window.send({ t: "send", data: "too early" });
+        assert.deepStrictEqual(upstream.sent, []);
         upstream.handlers.onOpen("v1");
         upstream.handlers.onMessage("hi");
         upstream.handlers.onMessage(Uint8Array.of(1, 2));
@@ -565,6 +568,16 @@ describe("gateway transport", () => {
         for (let sent = 0; sent < 64 + 33; sent += 1) flooding.handlers.onMessage(megabyte);
         assert.deepStrictEqual(stalled.events.at(-1), { t: "close", code: 1013, reason: "" });
         assert.lengthOf(flooding.closes, 1);
+        // Empty messages weigh nothing, so they are counted as well.
+        const idle = makePort<DesktopGatewaySocketEvent>();
+        serveGatewaySocket(
+          idle.port,
+          { profileId, url: "wss://box.corp.example/ws", protocols: [] },
+          profiles,
+        );
+        const empties = browser.sockets[2]!;
+        for (let sent = 0; sent < 64 + 4097; sent += 1) empties.handlers.onMessage("");
+        assert.deepStrictEqual(idle.events.at(-1), { t: "close", code: 1013, reason: "" });
 
         // A window that goes away with messages waiting gives the socket up at once.
         const gone = makePort<DesktopGatewaySocketEvent>();
@@ -573,7 +586,7 @@ describe("gateway transport", () => {
           { profileId, url: "wss://box.corp.example/ws", protocols: [] },
           profiles,
         );
-        const orphan = browser.sockets[2]!;
+        const orphan = browser.sockets[3]!;
         for (let sent = 0; sent < 65; sent += 1) orphan.handlers.onMessage("m");
         gone.vanish();
         assert.lengthOf(orphan.closes, 1);
@@ -587,7 +600,7 @@ describe("gateway transport", () => {
           profiles,
         );
         yield* profiles.discard(profileId);
-        assert.lengthOf(browser.sockets[3]!.closes, 1);
+        assert.lengthOf(browser.sockets[4]!.closes, 1);
         // The one the window left was let go then, and is not ended a second time.
         assert.lengthOf(orphan.closes, 1);
         assert.deepStrictEqual(second.events, [{ t: "close", code: 1006, reason: "" }]);
@@ -598,7 +611,7 @@ describe("gateway transport", () => {
           profiles,
         );
         assert.deepStrictEqual(refused.events, [{ t: "close", code: 1006, reason: "" }]);
-        assert.lengthOf(browser.sockets, 4);
+        assert.lengthOf(browser.sockets, 5);
       }),
     ),
   );

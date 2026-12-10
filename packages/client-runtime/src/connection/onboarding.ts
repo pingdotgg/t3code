@@ -53,7 +53,9 @@ import {
   commitGatewayProfile,
   discardGatewayProfile,
   GatewayAccess,
+  type GatewayPlatform,
   gatewayRoute,
+  gatewayRoutes,
   throughGatewayProfile,
   normalizeGatewayOrigin,
   presentGatewaySignIn,
@@ -373,6 +375,29 @@ const notAnEnvironmentError = () =>
     ),
   });
 
+/** Asks the address who it is through a profile, showing the gateway's sign-in if it asks. */
+const reachThroughGateway = Effect.fn("clientRuntime.connection.onboarding.reachThroughGateway")(
+  function* (platform: GatewayPlatform, profileId: string, httpBaseUrl: string) {
+    const first = yield* probeGateway(httpBaseUrl).pipe(throughGatewayProfile(platform, profileId));
+    if (first._tag === "Environment") {
+      return Option.some({ descriptor: first.descriptor, signedIn: false });
+    }
+    const outcome = yield* presentGatewaySignIn(
+      platform,
+      profileId,
+      environmentEndpointUrl(httpBaseUrl, DESCRIPTOR_PATH),
+    );
+    if (outcome === "cancelled") return Option.none();
+    const second = yield* probeGateway(httpBaseUrl).pipe(
+      throughGatewayProfile(platform, profileId),
+    );
+    if (second._tag === "Environment") {
+      return Option.some({ descriptor: second.descriptor, signedIn: true });
+    }
+    return yield* notAnEnvironmentError();
+  },
+);
+
 const beginGatewaySignIn = Effect.fn("clientRuntime.connection.onboarding.beginGateway")(function* (
   input: GatewaySignInInput,
 ) {
@@ -388,30 +413,19 @@ const beginGatewaySignIn = Effect.fn("clientRuntime.connection.onboarding.beginG
       }),
   );
   const httpBaseUrl = normalizeHttpBaseUrl(origin);
-  const profileId = yield* beginGatewayProfile(platform, origin);
-  const reached = yield* Effect.gen(function* () {
-    const first = yield* probeGateway(httpBaseUrl);
-    if (first._tag === "Environment") {
-      return Option.some({ descriptor: first.descriptor, signedIn: false });
-    }
-    const outcome = yield* presentGatewaySignIn(
-      platform,
-      profileId,
-      environmentEndpointUrl(httpBaseUrl, DESCRIPTOR_PATH),
-    );
-    if (outcome === "cancelled") return Option.none();
-    const second = yield* probeGateway(httpBaseUrl);
-    if (second._tag === "Environment") {
-      return Option.some({ descriptor: second.descriptor, signedIn: true });
-    }
-    return yield* notAnEnvironmentError();
-  }).pipe(
-    throughGatewayProfile(platform, profileId),
-    // Interruption included: a closed dialog leaves no profile behind.
-    Effect.onExit((exit) =>
-      Exit.isSuccess(exit) && Option.isSome(exit.value)
-        ? Effect.void
-        : discardGatewayProfile(platform, profileId),
+  // The profile and its cleanup are taken in one step: an interruption while the platform is
+  // still creating it waits for its id, so that it can be discarded.
+  const [profileId, reached] = yield* Effect.uninterruptibleMask((restore) =>
+    Effect.flatMap(beginGatewayProfile(platform, origin), (profileId) =>
+      restore(reachThroughGateway(platform, profileId, httpBaseUrl)).pipe(
+        // Interruption included: a closed dialog leaves no profile behind.
+        Effect.onExit((exit) =>
+          Exit.isSuccess(exit) && Option.isSome(exit.value)
+            ? Effect.void
+            : discardGatewayProfile(platform, profileId),
+        ),
+        Effect.map((reached) => [profileId, reached] as const),
+      ),
     ),
   );
   if (Option.isNone(reached)) return Option.none<GatewaySignIn>();
@@ -647,12 +661,21 @@ const completeGatewaySignIn = Effect.fn("clientRuntime.connection.onboarding.com
           ),
         ),
     );
-    if (registered) {
-      yield* registry.setCompatibility(environmentId, null);
-      yield* registry
-        .setEnabled(environmentId, true)
-        .pipe(Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void }));
+    if (!registered) {
+      // Not saved, so the session issued for it is of no use to anyone. Its profile is gone.
+      yield* endIssuedSession;
+      return yield* new ConnectionBlockedError({
+        reason: "configuration",
+        ...translatableDetail(
+          msg("This app already manages this environment, so the address was not added."),
+        ),
+        hop: "device",
+      });
     }
+    yield* registry.setCompatibility(environmentId, null);
+    yield* registry
+      .setEnabled(environmentId, true)
+      .pipe(Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void }));
     return Option.some(environmentId);
   },
 );
@@ -732,11 +755,13 @@ const handOverToAnotherAccount = Effect.fn(
     registry
       .setEnabled(environmentId, enabled)
       .pipe(Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void }));
+  const wasOn = (yield* SubscriptionRef.get(registry.entries)).get(environmentId)?.enabled === true;
   yield* setEnabled(false);
-  // Cleared only once their service has stopped and saved what it still had to.
+  // Cleared only once their service has stopped and saved what it still had to. If that
+  // fails, a machine this switched off is switched back on; one that was off stays off.
   yield* registry
     .restart(environmentId, forgetPrivateData(environmentId))
-    .pipe(Effect.tapError(() => Effect.ignore(setEnabled(true))));
+    .pipe(Effect.tapError(() => (wasOn ? Effect.ignore(setEnabled(true)) : Effect.void)));
   yield* Effect.forEach(
     theirRoutes,
     (route) =>
@@ -760,6 +785,7 @@ const resumeGatewaySignIn = Effect.fn("clientRuntime.connection.onboarding.resum
     if (gateway.signedOut === true || Option.isNone(yield* credentials.get(profile.connectionId))) {
       return "signed-out" as const;
     }
+    let handedOver = false;
     const outcome = yield* Effect.gen(function* () {
       let probe = yield* probeGateway(profile.httpBaseUrl);
       if (probe._tag === "SignInRequired") {
@@ -789,6 +815,7 @@ const resumeGatewaySignIn = Effect.fn("clientRuntime.connection.onboarding.resum
           yield* revokeProxyCredential(profile.httpBaseUrl, next).pipe(Effect.ignore);
           return "another-account" as const;
         }
+        handedOver = true;
         // What the last person left on this device is not the next person's to see. If it
         // cannot be cleared, the session just issued for the next one is ended and none saved.
         const theirs = yield* routesOfAnotherAccount(input.environmentId, next.principalId);
@@ -801,7 +828,23 @@ const resumeGatewaySignIn = Effect.fn("clientRuntime.connection.onboarding.resum
           ),
         );
       }
-      yield* credentials.put(profile.connectionId, next);
+      yield* credentials.put(profile.connectionId, next).pipe(
+        // After a hand-over the machine is off, cleared, and still holds the last person's
+        // credential. Left like that it offers no way on, so it ends signed out: their
+        // credential goes, the new session is ended, and the row offers to sign in.
+        Effect.tapError(() =>
+          handedOver
+            ? Effect.all(
+                [
+                  Effect.ignore(revokeProxyCredential(profile.httpBaseUrl, next)),
+                  Effect.ignore(credentials.remove(profile.connectionId)),
+                  Effect.ignore(registry.markGatewaySignedOut(input.environmentId)),
+                ],
+                { discard: true },
+              )
+            : Effect.void,
+        ),
+      );
       return "resumed" as const;
     }).pipe(throughGatewayProfile(platform, gateway.profileId));
     if (outcome === "resumed") {
@@ -820,7 +863,7 @@ const signOutGatewayRoute = Effect.fn("clientRuntime.connection.onboarding.signO
     const platform = yield* Effect.fromOption(yield* GatewayAccess, gatewayUnsupportedError);
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
-    const { profile, gateway } = yield* savedGatewayRoute(environmentId);
+    yield* savedGatewayRoute(environmentId);
     // Off first, so subscriptions and renewal stop before the session they use is ended.
     yield* registry
       .setEnabled(environmentId, false)
@@ -828,20 +871,31 @@ const signOutGatewayRoute = Effect.fn("clientRuntime.connection.onboarding.signO
     // Before anything that cannot be repeated: if this fails, signing out can be tried again.
     // The service is stopped for it, so nothing it still had to save lands after the clearing.
     yield* registry.restart(environmentId, forgetPrivateData(environmentId));
-    const saved = Option.getOrUndefined(yield* credentials.get(profile.connectionId));
-    // Only a proxy session can end itself. A paired one is revoked on the host.
-    const revoked =
-      saved?._tag === "ProxyConnectionCredential"
-        ? yield* revokeProxyCredential(profile.httpBaseUrl, saved).pipe(
-            throughGatewayProfile(platform, gateway.profileId),
-            Effect.as(true),
-            Effect.orElseSucceed(() => false),
-          )
-        : false;
-    yield* credentials.remove(profile.connectionId);
+    // Every gateway route of the machine is marked signed out, so each one's session,
+    // credential and sign-in goes. Only a proxy session can end itself; a paired one is
+    // revoked on the host.
+    const saved = (yield* SubscriptionRef.get(registry.entries)).get(environmentId);
+    const routes = saved === undefined ? [] : gatewayRoutes(saved);
+    const ended = yield* Effect.forEach(routes, ({ profile, gateway }) =>
+      Effect.gen(function* () {
+        const credential = Option.getOrUndefined(yield* credentials.get(profile.connectionId));
+        const revoked =
+          credential?._tag === "ProxyConnectionCredential"
+            ? yield* revokeProxyCredential(profile.httpBaseUrl, credential).pipe(
+                throughGatewayProfile(platform, gateway.profileId),
+                Effect.as(true),
+                Effect.orElseSucceed(() => false),
+              )
+            : false;
+        yield* credentials.remove(profile.connectionId);
+        return revoked;
+      }),
+    );
     yield* registry.markGatewaySignedOut(environmentId);
-    const signInRemoved = yield* discardGatewayProfile(platform, gateway.profileId);
-    return { revoked, signInRemoved };
+    const removed = yield* Effect.forEach(routes, ({ gateway }) =>
+      discardGatewayProfile(platform, gateway.profileId),
+    );
+    return { revoked: ended.every(Boolean), signInRemoved: removed.every(Boolean) };
   },
 );
 

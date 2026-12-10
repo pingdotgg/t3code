@@ -48,8 +48,17 @@ async function bridgedFetch(
                       // Runs once per read: one chunk is handed over and acknowledged, so a
                       // reader that stops reading stops the host reading too.
                       pull: async (controller) => {
-                        while (waiting.length === 0 && finished === undefined) {
+                        while (
+                          waiting.length === 0 &&
+                          finished === undefined &&
+                          !request.signal.aborted
+                        ) {
                           await new Promise<void>((resolve) => (wake = resolve));
+                        }
+                        // Aborted, whatever the host had already sent: nothing more is read.
+                        if (request.signal.aborted) {
+                          waiting.length = 0;
+                          return controller.error(failure());
                         }
                         const chunk = waiting.shift();
                         if (chunk !== undefined) {
@@ -81,7 +90,14 @@ async function bridgedFetch(
         onError: () => (answered ? settle("failed") : reject(failure())),
       },
     );
-    request.signal.addEventListener("abort", () => control.cancel(), { once: true });
+    request.signal.addEventListener(
+      "abort",
+      () => {
+        control.cancel();
+        wake?.();
+      },
+      { once: true },
+    );
   });
 }
 

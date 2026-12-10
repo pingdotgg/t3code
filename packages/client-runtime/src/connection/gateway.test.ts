@@ -740,6 +740,69 @@ describe("signing in through a company gateway", () => {
     }).pipe(Effect.provide(layerOnboarding(gateway, [], cleared)));
   });
 
+  it.effect("signs out of every address the machine is signed in on", () => {
+    const gateway = makeGateway({ proxySignIn: { version: 1, mode: "optional" } });
+    return Effect.gen(function* () {
+      const onboarding = yield* Onboarding.ConnectionOnboarding;
+      const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
+      const first = Option.getOrThrow(yield* begin());
+      yield* onboarding.completeGateway(first, { kind: "proxy" });
+      // The same person over a second address: both routes stay.
+      const second = Option.getOrThrow(
+        yield* onboarding.beginGateway({
+          host: "box-b.corp.example",
+          expectedEnvironmentId: ENVIRONMENT_ID,
+        }),
+      );
+      yield* onboarding.completeGateway(second, { kind: "proxy" });
+      assert.deepStrictEqual(gateway.profiles(), [first.profileId, second.profileId]);
+
+      const before = gateway.requests.length;
+      assert.deepStrictEqual(yield* onboarding.signOutGateway(ENVIRONMENT_ID), {
+        revoked: true,
+        signInRemoved: true,
+      });
+      // Each session is ended through its own sign-in.
+      const revokes = gateway.requests.slice(before);
+      assert.deepStrictEqual(
+        revokes.map((request) => request.path),
+        ["/api/auth/proxy-session/revoke", "/api/auth/proxy-session/revoke"],
+      );
+      assert.sameMembers(
+        revokes.map((request) => request.profileId),
+        [first.profileId, second.profileId],
+      );
+      assert.deepStrictEqual(gateway.profiles(), []);
+      assert.deepStrictEqual(
+        [
+          yield* credentials.get("bearer:environment-box:https://box.corp.example"),
+          yield* credentials.get("bearer:environment-box:https://box-b.corp.example"),
+        ],
+        [Option.none(), Option.none()],
+      );
+    }).pipe(Effect.provide(layerOnboarding(gateway)));
+  });
+
+  it.effect(
+    "leaves no profile behind when setup is closed while one is still being created",
+    () => {
+      const gateway = makeGateway({ proxySignIn: { version: 1, mode: "optional" } });
+      return Effect.gen(function* () {
+        const release = gateway.holdBegin();
+        const opening = yield* begin().pipe(Effect.forkScoped({ startImmediately: true }));
+        // Closed now. The platform is still creating the profile and will hand back its id.
+        const closing = yield* Fiber.interrupt(opening).pipe(
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        const discarded = gateway.discarded("profile-1");
+        release();
+        yield* Effect.promise(() => discarded);
+        yield* Fiber.join(closing);
+        assert.deepStrictEqual(gateway.profiles(), []);
+      }).pipe(Effect.provide(layerOnboarding(gateway)));
+    },
+  );
+
   it.effect("signs out here even when the host cannot be told", () => {
     const gateway = makeGateway({ proxySignIn: { version: 1, mode: "optional" } });
     return Effect.gen(function* () {
@@ -787,6 +850,12 @@ describe("signing in through a company gateway", () => {
       // Nothing changed hands, so the machine is back on for the person it belongs to.
       const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
       assert.isTrue((yield* SubscriptionRef.get(registry.entries)).get(ENVIRONMENT_ID)?.enabled);
+      // One that was already off is left off by a hand-over that failed.
+      yield* registry.setEnabled(ENVIRONMENT_ID, false);
+      yield* onboarding
+        .resumeGateway({ environmentId: ENVIRONMENT_ID, acceptAnotherAccount: true })
+        .pipe(Effect.flip);
+      assert.isFalse((yield* SubscriptionRef.get(registry.entries)).get(ENVIRONMENT_ID)?.enabled);
 
       // Nor does signing out go on to remove the sign-in: it fails whole and can be retried.
       assert.strictEqual(
