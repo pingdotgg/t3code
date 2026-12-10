@@ -2,6 +2,7 @@ import * as Cause from "effect/Cause";
 import { msg } from "gt-i18n";
 
 import { messagesFor } from "../../i18n/messages.ts";
+import { desktopBridge } from "../../lib/desktop.ts";
 
 const MAX_ERROR_CAUSE_DEPTH = 5;
 
@@ -62,6 +63,9 @@ export function renderCrashPage(root: HTMLElement, error: unknown, retry: () => 
     (error instanceof Error && error.message.trim()) ||
     (typeof error === "string" && error.trim()) ||
     m(msg("An unexpected error occurred."));
+  const restoreBundledFrontend = desktopBridge?.isCustomFrontend?.()
+    ? desktopBridge.restoreBundledFrontend
+    : undefined;
 
   const page = element("main", "flex min-h-dvh items-center justify-center bg-background p-6");
   const card = element("div", "w-full max-w-xl text-foreground");
@@ -87,6 +91,9 @@ export function renderCrashPage(root: HTMLElement, error: unknown, retry: () => 
     // apps/web's Try again re-runs the app in place; Reload app loads the page again.
     button(m(msg("Try again")), retry, true),
     button(m(msg("Reload app")), () => window.location.reload()),
+    ...(restoreBundledFrontend === undefined
+      ? []
+      : [button(m(msg("Use bundled frontend")), () => void restoreBundledFrontend())]),
     button(m(msg("Copy error")), (target) => {
       void navigator.clipboard?.writeText(report).then(
         () => {

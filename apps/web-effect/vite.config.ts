@@ -10,6 +10,7 @@ import { DEV_PROXIED_PATH_PREFIXES } from "@t3tools/shared/devProxy";
 
 import { cliTestFiles } from "../../scripts/lib/cli-test-files";
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
+import { desktopFrontendPlugin } from "../web/vite/desktopFrontend";
 import webPkg from "../web/package.json" with { type: "json" };
 import { loadRepoEnv } from "../../scripts/lib/public-config";
 
@@ -245,6 +246,8 @@ export default defineConfig({
     },
     // As apps/web: hashes each message template at build time, so the runtime does not.
     { ...gtCompiler(), apply: "build" },
+    // Lets the desktop app load this dev server as a custom frontend, as apps/web.
+    desktopFrontendPlugin(),
     pureTopLevelCalls(WORKSPACE_SOURCE),
     tailwindcss(),
     thirdPartyLicensesPlugin({

@@ -18,17 +18,33 @@ export interface CloudPublicConfig {
 
 const trimNonEmpty = (value: string | undefined) => value?.trim() || null;
 
-/** The build's T3 Connect identifiers, or null when one is missing. */
-export function resolveCloudPublicConfig(): CloudPublicConfig | null {
-  const clerkPublishableKey = trimNonEmpty(
-    import.meta.env.VITE_CLERK_PUBLISHABLE_KEY as string | undefined,
+interface ConnectSettings {
+  readonly clerkPublishableKey: string | undefined;
+  readonly clerkJwtTemplate: string | undefined;
+  readonly relayUrl: string | undefined;
+}
+
+/**
+ * The build's T3 Connect identifiers, or the desktop app's when a custom frontend was built
+ * without any, so one deployment's Clerk identity and relay always stay together.
+ */
+export function resolveCloudPublicConfig(
+  build: ConnectSettings = {
+    clerkPublishableKey: import.meta.env.VITE_CLERK_PUBLISHABLE_KEY as string | undefined,
+    clerkJwtTemplate: import.meta.env.VITE_CLERK_JWT_TEMPLATE as string | undefined,
+    relayUrl: import.meta.env.VITE_T3CODE_RELAY_URL as string | undefined,
+  },
+  bundled: ConnectSettings | null | undefined = typeof window === "undefined"
+    ? undefined
+    : window.desktopBridge?.connectConfig,
+): CloudPublicConfig | null {
+  const unset = [build.clerkPublishableKey, build.clerkJwtTemplate, build.relayUrl].every(
+    (value) => trimNonEmpty(value) === null,
   );
-  const clerkJwtTemplate = trimNonEmpty(
-    import.meta.env.VITE_CLERK_JWT_TEMPLATE as string | undefined,
-  );
-  const relayUrl = normalizeSecureRelayUrl(
-    (import.meta.env.VITE_T3CODE_RELAY_URL as string | undefined) ?? "",
-  );
+  const connect = unset && bundled ? bundled : build;
+  const clerkPublishableKey = trimNonEmpty(connect.clerkPublishableKey);
+  const clerkJwtTemplate = trimNonEmpty(connect.clerkJwtTemplate);
+  const relayUrl = normalizeSecureRelayUrl(connect.relayUrl ?? "");
   return clerkPublishableKey && clerkJwtTemplate && relayUrl
     ? { clerkPublishableKey, clerkJwtTemplate, relayUrl }
     : null;
@@ -38,8 +54,7 @@ export function resolveCloudPublicConfig(): CloudPublicConfig | null {
  * apps/web's hasCloudPublicConfig: production keys only work on their own HTTPS domain, except in
  * the desktop app, whose Clerk bridge authenticates without cookies.
  */
-export function hasCloudPublicConfig(): boolean {
-  const config = resolveCloudPublicConfig();
+export function hasCloudPublicConfig(config = resolveCloudPublicConfig()): boolean {
   if (config === null) return false;
   if (
     typeof window === "undefined" ||
