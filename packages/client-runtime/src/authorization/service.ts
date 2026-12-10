@@ -33,7 +33,11 @@ import {
   type ConnectionAttemptError,
   type DirectDpopConnection,
 } from "../connection/model.ts";
-import { addressKeepsItsHost, isNearbyAddress } from "../connection/routes.ts";
+import {
+  addressKeepsItsHost,
+  isNearbyAddress,
+  socketSharesHttpOrigin,
+} from "../connection/routes.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 import { environmentEndpointUrl } from "../environment/endpoint.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
@@ -70,6 +74,11 @@ export interface AuthorizedRemoteEnvironment {
   readonly descriptor?: ExecutionEnvironmentDescriptor;
   /** True when a cached relay token was signed locally without contacting the endpoint yet. */
   readonly fromCachedRelayToken?: true;
+}
+
+interface SocketEndpoint {
+  readonly httpBaseUrl: string;
+  readonly wsBaseUrl: string;
 }
 
 interface RemoteSocket {
@@ -241,13 +250,20 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
   const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
   const httpClient = yield* HttpClient.HttpClient;
   const headerRefusingHosts = new Set<string>();
-  const sendsUpgradeHeaders = (httpBaseUrl: string, { ticket }: SocketCredentialOptions) =>
-    options.upgradeHeaders === true && ticket !== true && !headerRefusingHosts.has(httpBaseUrl);
+  // A socket on another origin than its HTTP address gets a single-use ticket instead.
+  const sendsUpgradeHeaders = (endpoint: SocketEndpoint, { ticket }: SocketCredentialOptions) =>
+    options.upgradeHeaders === true &&
+    ticket !== true &&
+    !headerRefusingHosts.has(endpoint.httpBaseUrl) &&
+    socketSharesHttpOrigin(endpoint.httpBaseUrl, endpoint.wsBaseUrl);
   // A key-bound DPoP credential over TLS or loopback may open its socket before the descriptor
   // read: the socket's first ServerConfig then names the environment. A reusable Bearer token,
   // and any plain non-loopback http: address, always reads the descriptor first.
-  const opensBeforeDescriptor = (httpBaseUrl: string, credentialOptions: SocketCredentialOptions) =>
-    sendsUpgradeHeaders(httpBaseUrl, credentialOptions) && addressKeepsItsHost(httpBaseUrl);
+  const opensBeforeDescriptor = (
+    endpoint: SocketEndpoint,
+    credentialOptions: SocketCredentialOptions,
+  ) =>
+    sendsUpgradeHeaders(endpoint, credentialOptions) && addressKeepsItsHost(endpoint.httpBaseUrl);
   const tokenLock = yield* Semaphore.make(1);
   const directTokenLocks = yield* KeyedLock.make<string>();
   const tokenOwners = new Map<
@@ -312,13 +328,13 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
    * For a DPoP endpoint only. Returns nothing when the socket opens before the descriptor
    * read. A route check's descriptor is used when one is waiting.
    */
-  const describeDpopEndpoint = Effect.fnUntraced(function* (input: {
-    readonly expectedEnvironmentId: EnvironmentId;
-    readonly httpBaseUrl: string;
-    readonly ticket?: SocketCredentialOptions["ticket"];
-  }) {
-    return opensBeforeDescriptor(input.httpBaseUrl, input) &&
-      !checkedDescriptors.has(input.httpBaseUrl)
+  const describeDpopEndpoint = Effect.fnUntraced(function* (
+    input: SocketEndpoint & {
+      readonly expectedEnvironmentId: EnvironmentId;
+      readonly ticket?: SocketCredentialOptions["ticket"];
+    },
+  ) {
+    return opensBeforeDescriptor(input, input) && !checkedDescriptors.has(input.httpBaseUrl)
       ? undefined
       : yield* verifyDirectEndpoint({ ...input, connectionMethod: "direct" });
   });
@@ -337,7 +353,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       // A reusable Bearer token goes only to a host whose descriptor names the environment.
       const descriptor = yield* verifyDirectEndpoint(input);
       const socket: RemoteSocket =
-        options.directWebSocketHeaders === true || sendsUpgradeHeaders(input.httpBaseUrl, input)
+        options.directWebSocketHeaders === true || sendsUpgradeHeaders(input, input)
           ? yield* resolveDirectBearerWebSocketConnection({
               wsBaseUrl: input.wsBaseUrl,
               bearerToken: input.bearerToken,
@@ -382,13 +398,13 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
   /** A ticket request, unless the platform socket carries the credential in its headers. */
   const openDpopSocket = Effect.fn("clientRuntime.connection.remote.openDpopSocket")(
     function* (input: {
-      readonly endpoint: { readonly httpBaseUrl: string; readonly wsBaseUrl: string };
+      readonly endpoint: SocketEndpoint;
       readonly accessToken: string;
       readonly connectionMethod: "relay" | "direct";
       readonly timeoutMs?: number;
       readonly ticket: SocketCredentialOptions["ticket"];
     }) {
-      if (sendsUpgradeHeaders(input.endpoint.httpBaseUrl, input)) {
+      if (sendsUpgradeHeaders(input.endpoint, input)) {
         return yield* resolveDirectDpopWebSocketConnection({
           wsBaseUrl: input.endpoint.wsBaseUrl,
           accessToken: input.accessToken,
@@ -660,6 +676,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
   const directDpopToken = Effect.fn("clientRuntime.connection.remote.directDpopToken")(function* (
     connection: DirectDpopConnection,
     rejectedAccessToken?: string,
+    beforeRenewal: Effect.Effect<void, ConnectionAttemptError> = Effect.void,
   ) {
     return yield* directTokenLocks.withLock(
       connection.connectionId,
@@ -676,6 +693,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         ) {
           return current;
         }
+        yield* beforeRenewal;
         const proof = yield* signer
           .createProof({
             method: "POST",
@@ -721,7 +739,17 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     function* (
       input: Parameters<RemoteEnvironmentAuthorization["Service"]["authorizeDirectDpop"]>[0],
     ) {
-      const descriptor = yield* describeDpopEndpoint(input);
+      let descriptor = yield* describeDpopEndpoint(input);
+      // A renewal replaces the saved credential, so it waits for a skipped descriptor read.
+      const verifyBeforeRenewal = Effect.suspend(() =>
+        descriptor !== undefined
+          ? Effect.void
+          : verifyDirectEndpoint({ ...input, connectionMethod: "direct" }).pipe(
+              Effect.map((verified) => {
+                descriptor = verified;
+              }),
+            ),
+      );
       const connection = { connectionId: input.connectionId, httpBaseUrl: input.httpBaseUrl };
       const openSocket = (credential: DpopConnectionCredential) =>
         openDpopSocket({
@@ -730,7 +758,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           connectionMethod: "direct",
           ticket: input.ticket,
         }).pipe(Effect.result);
-      let credential = yield* directDpopToken(connection);
+      let credential = yield* directDpopToken(connection, undefined, verifyBeforeRenewal);
       let socket = yield* openSocket(credential);
       // A token the host refuses before its expiry, such as after a clock jump, renews once.
       if (
@@ -740,7 +768,11 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         socket.failure.credentialFailureReason !== "session_revoked" &&
         socket.failure.dpopFailureReason === undefined
       ) {
-        credential = yield* directDpopToken(connection, credential.accessToken);
+        credential = yield* directDpopToken(
+          connection,
+          credential.accessToken,
+          verifyBeforeRenewal,
+        );
         socket = yield* openSocket(credential);
       }
       if (Result.isFailure(socket)) {
@@ -782,8 +814,8 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       endpoint === undefined
         ? undefined
         : yield* describeDpopEndpoint({
+            ...endpoint,
             expectedEnvironmentId: input.expectedEnvironmentId,
-            httpBaseUrl: endpoint.httpBaseUrl,
             ticket: input.ticket,
           });
     const authorized = (
@@ -817,7 +849,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       if (
         known !== undefined ||
         endpoint !== undefined ||
-        opensBeforeDescriptor(targetEndpoint.httpBaseUrl, input)
+        opensBeforeDescriptor(targetEndpoint, input)
       ) {
         // Nothing has contacted a cached relay endpoint yet, so it may no longer be the host's.
         const unchecked = fromCache && endpoint === undefined && known === undefined;

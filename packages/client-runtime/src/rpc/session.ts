@@ -60,6 +60,7 @@ import {
   type ServerConfigProjection,
   withoutEnvironmentThemes,
 } from "../state/serverConfigProjection.ts";
+import { orchestrationProtocolCompatibilityError } from "../connection/compatibility.ts";
 import { environmentMismatchError } from "../connection/errors.ts";
 import { recordServerClock } from "../clock.ts";
 
@@ -167,14 +168,6 @@ function withIdleOnlyClientPings(
 export interface WebSocketWithUpgradeStatus extends Socket.WebSocketLike {
   readonly upgradeStatus?: number | undefined;
 }
-
-/** The URL a session's socket dials for a prepared connection. */
-export const sessionSocketUrl = (preparedSocketUrl: string) => {
-  const url = new URL(preparedSocketUrl);
-  url.searchParams.set(SOCKET_FRAME_PARTS_QUERY_PARAM, "1");
-  url.searchParams.set(SOCKET_ACK_WINDOW_QUERY_PARAM, String(DEFAULT_SOCKET_ACK_WINDOW));
-  return url.toString();
-};
 
 export interface RpcSession {
   readonly client: WsRpcProtocolClient;
@@ -444,6 +437,9 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       });
       return opened;
     };
+    const socketUrl = new URL(connection.socketUrl);
+    socketUrl.searchParams.set(SOCKET_FRAME_PARTS_QUERY_PARAM, "1");
+    socketUrl.searchParams.set(SOCKET_ACK_WINDOW_QUERY_PARAM, String(DEFAULT_SOCKET_ACK_WINDOW));
     const layerSocket = Layer.effect(
       Socket.Socket,
       Effect.gen(function* () {
@@ -459,7 +455,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       }),
     ).pipe(
       Layer.provide(
-        Socket.layerWebSocket(sessionSocketUrl(connection.socketUrl), {
+        Socket.layerWebSocket(socketUrl.toString(), {
           openTimeout: SOCKET_OPEN_TIMEOUT,
           ...(connection.socketHeaders ? { headers: connection.socketHeaders } : {}),
         }),
@@ -839,6 +835,15 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
             actual: config.environment.environmentId,
           }),
       ),
+      // A header-authorized socket may skip the descriptor read. Then this config is the host's
+      // first answer, so its protocol version is checked before any subscriber sees it.
+      Effect.tap((config) => {
+        const incompatible =
+          connection.descriptor === undefined && connection.socketHeaders !== undefined
+            ? orchestrationProtocolCompatibilityError(config.environment)
+            : null;
+        return incompatible === null ? Effect.void : Effect.fail(incompatible);
+      }),
       Effect.withSpan("environment.initialSync"),
     );
     const serverConfigEvents = Stream.unwrap(

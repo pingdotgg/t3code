@@ -649,82 +649,66 @@ describe("ConnectionDriver", () => {
     );
 
     it.effect(
-      "rejects an incompatible protocol on a skipped-descriptor socket via ServerConfig and on HTTP 426",
+      "a skipped-descriptor socket refused with HTTP 426 reports the checked prepare's protocol error",
       () =>
         Effect.gen(function* () {
           const incompatible = new ConnectionBlockedError({
             reason: "unsupported",
             detail: "Update the host.",
           });
-          const makeCaseLayer = (mode: "config" | "426") =>
-            ConnectionDriver.layer.pipe(
-              Layer.provide(
-                Layer.mergeAll(
-                  Layer.succeed(ConnectionResolver.ConnectionResolver, {
-                    prepare: () => Effect.fail(incompatible),
-                    prepareConnect: () =>
-                      Effect.succeed<PreparedConnection>({
-                        environmentId,
-                        label: "Mac mini",
-                        httpBaseUrl: "https://host.example.test",
-                        socketUrl: "wss://host.example.test/ws",
-                        socketHeaders: { authorization: "DPoP tok-1", dpop: "proof-1" },
-                        httpAuthorization: {
-                          _tag: "Dpop",
-                          accessToken: "tok-1",
-                          expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
-                        },
-                        target,
-                      }),
-                    prepareForUpdate: () => Effect.die("unused"),
-                  }),
-                  Layer.succeed(RpcSession.RpcSessionFactory, {
-                    connect: () => {
-                      if (mode === "426") {
-                        const err = new ConnectionTransientError({
-                          reason: "transport",
-                          detail: "Upgrade Required",
-                          httpStatus: 426,
-                        });
-                        return Effect.succeed({
-                          ready: Effect.fail(err),
-                          initialConfig: Effect.fail(err),
-                        } as unknown as RpcSession.RpcSession);
-                      }
-                      return Effect.succeed({
-                        ready: Effect.void,
-                        initialConfig: Effect.succeed({
-                          environment: descriptor({
-                            orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION + 1,
-                          }),
-                        }),
-                      } as unknown as RpcSession.RpcSession);
-                    },
-                  }),
-                  Layer.succeed(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization, {
-                    authorizeBearer: () => Effect.die("unused"),
-                    rememberCheckedDescriptor: () => Effect.void,
-                    authorizeDpop: () => Effect.die("unused"),
-                    authorizeDirectDpop: () => Effect.die("unused"),
-                    authorizeDirectDpopHttp: () => Effect.die("unused"),
-                    authorizeDpopHttp: () => Effect.die("unused"),
-                    renewDpopBeforeExpiry: () => Effect.never,
-                  }),
-                  FetchHttpClient.layer,
-                ),
+          const layer = ConnectionDriver.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                Layer.succeed(ConnectionResolver.ConnectionResolver, {
+                  prepare: () => Effect.fail(incompatible),
+                  prepareConnect: () =>
+                    Effect.succeed<PreparedConnection>({
+                      environmentId,
+                      label: "Mac mini",
+                      httpBaseUrl: "https://host.example.test",
+                      socketUrl: "wss://host.example.test/ws",
+                      socketHeaders: { authorization: "DPoP tok-1", dpop: "proof-1" },
+                      httpAuthorization: {
+                        _tag: "Dpop",
+                        accessToken: "tok-1",
+                        expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
+                      },
+                      target,
+                    }),
+                  prepareForUpdate: () => Effect.die("unused"),
+                }),
+                Layer.succeed(RpcSession.RpcSessionFactory, {
+                  connect: () => {
+                    const err = new ConnectionTransientError({
+                      reason: "transport",
+                      detail: "Upgrade Required",
+                      httpStatus: 426,
+                    });
+                    return Effect.succeed({
+                      ready: Effect.fail(err),
+                      initialConfig: Effect.fail(err),
+                    } as unknown as RpcSession.RpcSession);
+                  },
+                }),
+                Layer.succeed(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization, {
+                  authorizeBearer: () => Effect.die("unused"),
+                  rememberCheckedDescriptor: () => Effect.void,
+                  authorizeDpop: () => Effect.die("unused"),
+                  authorizeDirectDpop: () => Effect.die("unused"),
+                  authorizeDirectDpopHttp: () => Effect.die("unused"),
+                  authorizeDpopHttp: () => Effect.die("unused"),
+                  renewDpopBeforeExpiry: () => Effect.never,
+                }),
+                FetchHttpClient.layer,
               ),
-            );
+            ),
+          );
 
-          for (const mode of ["config", "426"] as const) {
-            const error = yield* Effect.gen(function* () {
-              const driver = yield* ConnectionDriver.ConnectionDriver;
-              return yield* driver.connect(entry, () => Effect.void);
-            }).pipe(Effect.scoped, Effect.provide(makeCaseLayer(mode)), Effect.flip);
-            expect(error).toMatchObject({
-              _tag: "ConnectionBlockedError",
-              reason: "unsupported",
-            });
-          }
+          const error = yield* Effect.gen(function* () {
+            const driver = yield* ConnectionDriver.ConnectionDriver;
+            return yield* driver.connect(entry, () => Effect.void);
+          }).pipe(Effect.scoped, Effect.provide(layer), Effect.flip);
+          expect(error).toBe(incompatible);
         }),
     );
 

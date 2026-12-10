@@ -1401,6 +1401,93 @@ describe("RemoteEnvironmentAuthorization", () => {
       }),
     );
 
+    it.effect.each([
+      {
+        label: "Bearer to another socket host",
+        authorize: (
+          remote: RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"],
+        ) =>
+          remote.authorizeBearer({
+            expectedEnvironmentId: ENVIRONMENT_ID,
+            httpBaseUrl: "https://right.example.test",
+            wsBaseUrl: "ws://elsewhere.example.test",
+            bearerToken: "bearer-token",
+            connectionMethod: "direct",
+          }),
+      },
+      {
+        label: "direct DPoP to a plain ws: socket",
+        authorize: (
+          remote: RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"],
+        ) =>
+          remote.authorizeDirectDpop(
+            direct({
+              httpBaseUrl: ENDPOINT.httpBaseUrl,
+              wsBaseUrl: "ws://environment.example.test",
+            }),
+          ),
+      },
+      {
+        label: "relay-token DPoP to another socket port",
+        authorize: (
+          remote: RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"],
+        ) =>
+          remote.authorizeDpop({
+            expectedEnvironmentId: ENVIRONMENT_ID,
+            directEndpoint: { ...LOOPBACK, wsBaseUrl: "ws://127.0.0.1:4000" },
+          }),
+      },
+    ])("sends $label by checked ticket, never in upgrade headers", ({ authorize }) =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          upgradeHeaders: true,
+          credentials: [directCredential],
+          initialToken: persistedToken(),
+          responses: [Response.json(DESCRIPTOR), websocketTicket("single-use")],
+        });
+
+        const authorized =
+          yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization.pipe(
+            Effect.flatMap(authorize),
+            Effect.provide(harness.layer),
+          );
+
+        expect(authorized.socketHeaders).toBeUndefined();
+        expect(new URL(authorized.socketUrl).searchParams.get("wsTicket")).toBe("single-use");
+        expect(harness.fetch.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
+          "/.well-known/t3/environment",
+          expect.stringMatching(/^\/api\/auth\/websocket-ticket/),
+        ]);
+      }),
+    );
+
+    it.effect("reads a skipped descriptor before an expired DPoP credential renews", () =>
+      Effect.gen(function* () {
+        const expired = new DpopConnectionCredential({
+          accessToken: "expired-direct-token",
+          expiresAtEpochMs: 0,
+        });
+        const harness = yield* makeHarness({
+          upgradeHeaders: true,
+          credentials: [["direct", expired]],
+          responses: [Response.json({ ...DESCRIPTOR, environmentId: "another-host" })],
+        });
+
+        const stored = yield* Effect.gen(function* () {
+          const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+          const failure = yield* Effect.flip(remote.authorizeDirectDpop(direct(LOOPBACK)));
+          expect(failure).toMatchObject({ _tag: "ConnectionBlockedError" });
+          const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
+          return yield* credentials.get("direct");
+        }).pipe(Effect.provide(harness.layer));
+
+        expect(stored).toEqual(Option.some(expired));
+        expect(harness.fetch.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
+          "/.well-known/t3/environment",
+        ]);
+      }),
+    );
+
     it.effect(
       "opens loopback DPoP with zero HTTP requests and falls back to descriptor + ticket once refused",
       () =>

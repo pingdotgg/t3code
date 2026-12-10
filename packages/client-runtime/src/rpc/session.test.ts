@@ -1,6 +1,7 @@
 import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  ORCHESTRATION_PROTOCOL_VERSION,
   ProviderDriverKind,
   ProviderInstanceId,
   SERVER_SETTINGS_DEFAULTS_DIGEST,
@@ -2234,6 +2235,39 @@ describe("RpcSessionFactory", () => {
         reason: "transport",
       });
       expect(error.httpStatus).toBe(socketHeaders === undefined ? undefined : 401);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    { label: "fails on", version: ORCHESTRATION_PROTOCOL_VERSION + 1, tag: "Failure" },
+    { label: "accepts", version: ORCHESTRATION_PROTOCOL_VERSION, tag: "Success" },
+  ])("$label a skipped-descriptor socket's first config by protocol version", ({ version, tag }) =>
+    Effect.gen(function* () {
+      const { factory, sockets } = yield* makeFactory();
+      const session = yield* factory.connect({
+        ...PREPARED,
+        socketUrl: "wss://environment.example.test/ws",
+        socketHeaders: { authorization: "DPoP token", dpop: "proof" },
+      });
+      const initialConfig = yield* Effect.forkChild(Effect.result(session.initialConfig));
+      const socket = yield* awaitSocket(sockets);
+      socket.open();
+      yield* completeInitialConfig(socket, {
+        ...ENCODED_SERVER_CONFIG,
+        environment: {
+          ...ENCODED_SERVER_CONFIG.environment,
+          orchestrationProtocolVersion: version,
+        },
+      });
+
+      const result = yield* Fiber.join(initialConfig);
+      expect(result._tag).toBe(tag);
+      if (result._tag === "Failure") {
+        expect(result.failure).toMatchObject({
+          _tag: "ConnectionBlockedError",
+          reason: "unsupported",
+        });
+      }
     }).pipe(Effect.scoped),
   );
 });

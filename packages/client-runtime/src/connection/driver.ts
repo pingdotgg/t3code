@@ -18,7 +18,6 @@ import type {
   PreparedConnection,
 } from "./model.ts";
 import { ConnectionTransientError } from "./model.ts";
-import { orchestrationProtocolCompatibilityError } from "./compatibility.ts";
 import { isHostCredentialRefusal, mapRemoteEnvironmentError } from "./errors.ts";
 import * as ConnectionResolver from "./resolver.ts";
 import {
@@ -343,11 +342,9 @@ export const make = Effect.gen(function* () {
           yield* session.ready;
           return { prepared, session } satisfies RouteConnection;
         }
-        // The descriptor read was skipped, so this config is the host's first answer. It has
-        // the expected environment id: `initialConfig` fails on any other.
+        // The descriptor read was skipped, so this config is the host's first answer.
+        // `initialConfig` fails unless it names the expected environment and protocol.
         const { environment } = yield* session.initialConfig;
-        const incompatible = orchestrationProtocolCompatibilityError(environment);
-        if (incompatible !== null) return yield* incompatible;
         return {
           prepared: { ...prepared, label: environment.label, descriptor: environment },
           session,
