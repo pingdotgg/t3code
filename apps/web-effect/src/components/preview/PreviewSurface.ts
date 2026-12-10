@@ -768,7 +768,10 @@ export const PreviewSurfaceNoDeps = Html.component({
         );
       switch (value) {
         case "hard-reload":
-          return adjust({ hardReload: true });
+          // The desktop asks before leaving a page that blocks unload; the server asks only viewers.
+          return $.model.desktopHosted === true && hostsNatively($.props.snapshot)
+            ? step.evolve({ ...command($.model, BrowserAction.Reload({ ignoreCache: true })) })
+            : adjust({ hardReload: true });
         case "zoom-in":
           return adjust({ zoomFactor: zoomStep(zoom, 1) });
         case "zoom-out":
