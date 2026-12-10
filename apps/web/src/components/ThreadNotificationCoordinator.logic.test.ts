@@ -1,3 +1,4 @@
+import { WORKING_EXIT_GRACE_MS } from "@t3tools/client-runtime/state/thread-inbox";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -56,23 +57,44 @@ describe("createThreadNotificationGate", () => {
     expect(notify.mock.calls).toEqual([["thread", "input"]]);
   });
 
-  it("notifies a completion immediately and only once", () => {
+  it("notifies a completion once the working grace passes, and only once", () => {
+    using _timers = fakeTimers();
     const { notify, observe } = harness();
     observe(working);
     observe(completed(1));
-    expect(notify.mock.calls).toEqual([["thread", "completion"]]);
     observe({ ...completed(1) });
+    vi.advanceTimersByTime(WORKING_EXIT_GRACE_MS - 1);
+    expect(notify).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(notify.mock.calls).toEqual([["thread", "completion"]]);
     observe(working);
     observe(completed(1));
+    vi.advanceTimersByTime(WORKING_EXIT_GRACE_MS);
     expect(notify).toHaveBeenCalledTimes(1);
   });
 
-  it("notifies each newer completion immediately", () => {
+  it("drops a completion when a continuation starts within the working grace", () => {
+    using _timers = fakeTimers();
     const { notify, observe } = harness();
     observe(working);
     observe(completed(1));
     observe(working);
+    vi.advanceTimersByTime(WORKING_EXIT_GRACE_MS);
+    expect(notify).not.toHaveBeenCalled();
     observe(completed(2));
+    vi.advanceTimersByTime(WORKING_EXIT_GRACE_MS);
+    expect(notify.mock.calls).toEqual([["thread", "completion"]]);
+  });
+
+  it("notifies each newer completion", () => {
+    using _timers = fakeTimers();
+    const { notify, observe } = harness();
+    observe(working);
+    observe(completed(1));
+    vi.advanceTimersByTime(WORKING_EXIT_GRACE_MS);
+    observe(working);
+    observe(completed(2));
+    vi.advanceTimersByTime(WORKING_EXIT_GRACE_MS);
     expect(notify.mock.calls).toEqual([
       ["thread", "completion"],
       ["thread", "completion"],
@@ -82,6 +104,7 @@ describe("createThreadNotificationGate", () => {
   });
 
   it("notifies each attention once per stretch and still notifies the subsequent completion", () => {
+    using _timers = fakeTimers();
     const { notify, observe } = harness();
     observe(working);
     const attention = { ...working, attention: "run-1:approval:a", requestId: "a" };
@@ -102,6 +125,7 @@ describe("createThreadNotificationGate", () => {
     expect(notify).toHaveBeenCalledTimes(5);
     observe(working);
     observe(completed(1));
+    vi.advanceTimersByTime(WORKING_EXIT_GRACE_MS);
     expect(notify.mock.calls).toEqual([
       ["thread", "input"],
       ["thread", "input"],
@@ -113,6 +137,7 @@ describe("createThreadNotificationGate", () => {
   });
 
   it("never notifies existing, archived or stopped completions, including when unarchived", () => {
+    using _timers = fakeTimers();
     const { notify, observe } = harness();
     observe(completed(1));
     observe(working);
@@ -121,9 +146,11 @@ describe("createThreadNotificationGate", () => {
     observe(working);
     observe(completed(3), { ...visible, archived: true });
     observe(completed(3));
+    vi.advanceTimersByTime(WORKING_EXIT_GRACE_MS);
     expect(notify).not.toHaveBeenCalled();
     observe(working);
     observe(completed(4));
+    vi.advanceTimersByTime(WORKING_EXIT_GRACE_MS);
     expect(notify.mock.calls).toEqual([["thread", "completion"]]);
   });
 
@@ -132,6 +159,7 @@ describe("createThreadNotificationGate", () => {
     const { notify, observe } = harness();
     observe(working);
     observe(completed(1));
+    vi.advanceTimersByTime(WORKING_EXIT_GRACE_MS);
     // Held until the monitor left, or completing after it already had: either way unheld here.
     observe(waking);
     observe(woke(2));
