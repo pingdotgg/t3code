@@ -4,6 +4,8 @@ import { cn } from "~/lib/utils";
 const TAU = Math.PI * 2;
 const PERIOD_SECONDS = 2.4;
 const RESTING_SECONDS = 1.8;
+const FRAMES_PER_PERIOD = 30;
+const FRAME_MS = (PERIOD_SECONDS * 1000) / FRAMES_PER_PERIOD;
 const SIZE = 16;
 const PAD = 4;
 
@@ -90,7 +92,7 @@ function weave(g: ReturnType<typeof pen>, t: number) {
   }
 }
 
-function draw(canvas: HTMLCanvasElement, t: number) {
+function draw(canvas: HTMLCanvasElement, t: number, color: string) {
   const ctx = canvas.getContext("2d");
   if (ctx === null) return;
   const dpr = Math.max(1, window.devicePixelRatio || 1);
@@ -100,7 +102,6 @@ function draw(canvas: HTMLCanvasElement, t: number) {
     canvas.width = pixels;
     canvas.height = pixels;
   }
-  const color = getComputedStyle(canvas).color;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, width, width);
   ctx.translate(PAD, PAD);
@@ -122,28 +123,44 @@ export function WeaveIcon({
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- draws the canvas and runs its animation frame loop while mounted
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- draws the canvas and runs its stepped animation timer while mounted
   useEffect(() => {
     const canvas = canvasRef.current;
     if (canvas === null) return;
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
     if (!animate || reducedMotion.matches) {
-      draw(canvas, RESTING_SECONDS);
+      draw(canvas, RESTING_SECONDS, getComputedStyle(canvas).color);
       return;
     }
-    let visible = true;
-    let frame = 0;
+    // Stepped like the live-activity shimmer: a requestAnimationFrame loop repaints the
+    // blurred canvas at the display rate and pegs the GPU on 120Hz screens.
+    let timer: ReturnType<typeof setInterval> | undefined;
+    let color = "";
+    let colorCycle = -1;
+    const tick = () => {
+      if (document.visibilityState !== "visible") return;
+      const step = Math.floor(performance.now() / FRAME_MS);
+      const cycle = Math.floor(step / FRAMES_PER_PERIOD);
+      // getComputedStyle forces a style recalc, so read the theme color once per cycle.
+      if (cycle !== colorCycle) {
+        color = getComputedStyle(canvas).color;
+        colorCycle = cycle;
+      }
+      draw(canvas, (step * FRAME_MS) / 1000, color);
+    };
     const observer = new IntersectionObserver(([entry]) => {
-      visible = entry?.isIntersecting ?? true;
+      const visible = entry?.isIntersecting ?? true;
+      if (visible && timer === undefined) {
+        tick();
+        timer = setInterval(tick, FRAME_MS);
+      } else if (!visible && timer !== undefined) {
+        clearInterval(timer);
+        timer = undefined;
+      }
     });
     observer.observe(canvas);
-    const tick = (ms: number) => {
-      if (visible && document.visibilityState === "visible") draw(canvas, ms / 1000);
-      frame = requestAnimationFrame(tick);
-    };
-    frame = requestAnimationFrame(tick);
     return () => {
-      cancelAnimationFrame(frame);
+      clearInterval(timer);
       observer.disconnect();
     };
   }, [animate]);
