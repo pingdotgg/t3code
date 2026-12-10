@@ -59,8 +59,12 @@ export function workflowQueryError(cause: Cause.Cause<unknown>, resolve: Message
     : resolve(msg("The environment request failed."));
 }
 
-/** Markdown's emphasis marks, which plain text would show as asterisks and backticks. */
-export const plain = (text: string) => text.replace(/\*\*|__|`/g, "");
+// A fenced block (one cut short runs to the end), a code span, or an emphasis mark.
+const MARKS = /^(`{3,})[^`\n]*\n([\s\S]*?)(?:\n\1[ \t]*$|(?![\s\S]))|`([^`\n]+)`|\*\*|__/gm;
+
+/** Text without Markdown's marks, which plain text would show as they are. Code stays as written. */
+export const plain = (text: string) =>
+  text.replace(MARKS, (_mark, _fence, block?: string, span?: string) => block ?? span ?? "");
 
 /** apps/mobile's WORKFLOW_TONE_CLASS. */
 export function workflowToneColor(theme: Theme, tone: WorkflowRunTone): string {
