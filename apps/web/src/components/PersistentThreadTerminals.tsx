@@ -27,13 +27,14 @@ import { useProject, useQuietThreadShell } from "../state/entities";
 import {
   getCodexCliTerminalLabel,
   isCodexCliTerminalId,
+  staleCodexCliTerminalIds,
   orderCodexCliProviders,
 } from "../lib/codexCli.logic";
+import { launchCodexCliSession } from "../state/codexCliSessions";
 import {
-  launchCodexCliSession,
   selectThreadCodexCliSessions,
   useCodexCliSessionsStore,
-} from "../state/codexCliSessions";
+} from "../state/codexCliSessionsStore";
 import { providersIgnoringCheckedAtAtom, serverEnvironment } from "../state/server";
 import { useEnvironmentScope } from "../state/session";
 import { useKnownTerminalSessions, useTerminalDrawerSessions } from "../state/terminalSessions";
@@ -189,6 +190,21 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
     if (snapshotId === undefined) return;
     reconcileTerminalIds(threadRef, serverOrderedTerminalIds, snapshotId);
   }, [reconcileTerminalIds, serverOrderedTerminalIds, snapshotId, threadRef]);
+  const deadCodexCliTerminalIds =
+    snapshotId === undefined
+      ? ""
+      : staleCodexCliTerminalIds(
+          terminalUiState.terminalIds,
+          new Set(Object.keys(codexCliSessions)),
+          new Set(knownTerminalSessions?.map((session) => session.target.terminalId) ?? []),
+        ).join("\n");
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a Codex CLI tab whose server session is gone (server restart, reload after a stop) can never attach, so it is closed instead of left dead
+  useEffect(() => {
+    if (deadCodexCliTerminalIds === "") return;
+    for (const terminalId of deadCodexCliTerminalIds.split("\n")) {
+      storeCloseTerminal(threadRef, terminalId);
+    }
+  }, [deadCodexCliTerminalIds, storeCloseTerminal, threadRef]);
   const worktreePath = serverThread?.worktreePath ?? draftThread?.worktreePath ?? null;
   const effectiveWorktreePath = launchContext !== null ? launchContext.worktreePath : worktreePath;
   const cwd =
