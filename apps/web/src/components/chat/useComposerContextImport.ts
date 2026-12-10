@@ -56,7 +56,11 @@ import {
 import { elementContextToPreviewAnnotation } from "../../lib/elementContext";
 import { orchestrationEnvironment } from "~/state/orchestration";
 import { pendingDraftWork } from "./pendingDraftWork";
-import { composerImageDedupKey, readComposerImageBytes } from "./composerAttachmentFiles";
+import {
+  composerFilesHaveSameBytes,
+  composerImageDedupKey,
+  readComposerImageBytes,
+} from "./composerAttachmentFiles";
 import { serializeComposerImages } from "./composerImagePersistence";
 import { randomUUID } from "~/lib/utils";
 import { readPreparedConnection } from "~/state/session";
@@ -109,7 +113,10 @@ export function useComposerContextImport(input: {
   readonly composerContextRecords: ComposerDraftContextRecords;
   readonly composerImages: ReadonlyArray<ComposerImageAttachment>;
   readonly pendingThreadImportsRef: RefObject<Map<string, number>>;
-  readonly addComposerFilesToDraft: (files: ComposerFileAttachment[]) => {
+  readonly addComposerFilesToDraft: (
+    files: ComposerFileAttachment[],
+    options?: { readonly allowDuplicates?: boolean },
+  ) => {
     readonly committedIds: ReadonlyArray<string>;
   };
   readonly removedQueuedAttachments?: ReadonlyArray<QueuedAttachmentContextBinding> | undefined;
@@ -279,7 +286,12 @@ export function useComposerContextImport(input: {
               (image) => composerImageDedupKey(image) === composerImageDedupKey(stagedImage),
             )
           : heldFile(metadata);
-    if (held) {
+    // A same-named file of the same size can still hold different bytes, such as an edited copy.
+    const heldDifferentBytes =
+      held?.type === "file" &&
+      held.file !== null &&
+      !(await composerFilesHaveSameBytes(held.file, file));
+    if (held && !heldDifferentBytes) {
       const pasted = toKindScopedComposerContextId(record.kind, localId);
       const contextId = toKindScopedComposerContextId(record.kind, held.id);
       const prompt = getComposerDraft(composerDraftTarget)?.prompt ?? "";
@@ -316,9 +328,10 @@ export function useComposerContextImport(input: {
         .getState()
         .appendPersistedAttachments(attachmentDraftTarget, [image], serialized);
     } else {
-      const { committedIds } = addComposerFilesToDraft([
-        { type: "file", id: localId, ...metadata, file },
-      ]);
+      const { committedIds } = addComposerFilesToDraft(
+        [{ type: "file", id: localId, ...metadata, file }],
+        { allowDuplicates: heldDifferentBytes },
+      );
       if (!committedIds.includes(localId))
         fail(m(msg("The draft rejected this attachment (duplicate or attachment limit reached).")));
     }
@@ -513,16 +526,13 @@ export function useComposerContextImport(input: {
           }
           if (sourceEnvironmentId === null) break;
           // A cached file is added before its chip is inserted, too early to repoint the chip.
+          // Only the very same file is known to match here; the import compares any other bytes.
           const copied = copiedComposerAttachmentFile(sourceEnvironmentId, record.attachmentId);
           const held =
-            record.kind !== "file"
-              ? undefined
-              : heldFile(
-                  copied
-                    ? { name: record.name, mimeType: copied.type, sizeBytes: copied.size }
-                    : record,
-                );
-          if (held) {
+            record.kind === "file" && copied
+              ? heldFile({ name: record.name, mimeType: copied.type, sizeBytes: copied.size })
+              : undefined;
+          if (held && held.file === copied) {
             rewritten.set(record.contextId, toKindScopedComposerContextId(record.kind, held.id));
             break;
           }
