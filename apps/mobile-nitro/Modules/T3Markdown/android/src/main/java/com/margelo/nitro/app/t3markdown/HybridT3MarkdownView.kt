@@ -191,6 +191,8 @@ private constructor(
 
   /** A long-pressed link's own menu from `linkMenusJson`, else Open and Copy. */
   private fun showLinkMenu(url: String, anchor: View, x: Float, y: Float) {
+    val table = anchor as? TableGridView
+    val expectedGrid = table?.grid
     val destination = linkDestination(url)
     val own = parseLinkMenus(linkMenusJson)[destination]
     val style = parseStyle(styleJson)
@@ -200,6 +202,7 @@ private constructor(
           menu.add(item.label).apply {
             isEnabled = !item.disabled
             setOnMenuItemClickListener {
+              if (table != null && table.grid !== expectedGrid) return@setOnMenuItemClickListener false
               onLinkMenuActionListener?.callAndForget(url, item.id)
               true
             }
@@ -207,10 +210,12 @@ private constructor(
         }
       } else {
         menu.add(style.openLinkLabel).setOnMenuItemClickListener {
+          if (table != null && table.grid !== expectedGrid) return@setOnMenuItemClickListener false
           handleLinkPress(url)
           true
         }
         menu.add(style.copyLinkLabel).setOnMenuItemClickListener {
+          if (table != null && table.grid !== expectedGrid) return@setOnMenuItemClickListener false
           val clipboard =
             anchor.context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
           clipboard?.setPrimaryClip(ClipData.newPlainText(destination, destination))
@@ -670,9 +675,24 @@ private constructor(
       if (indentation(next) - maxOf(minIndent, header.content) !in 0..3) return false
       val delimiter = next.trim()
       val separators = splitTableRow(delimiter)
-      return line.contains("|") && separators.isNotEmpty() &&
+      return header.text.indices.any { isTablePipe(header.text, it) } && separators.isNotEmpty() &&
         separators.all { TABLE_CELL_SEP_RE.matches(it) } &&
         splitTableRow(header.text).size == separators.size
+    }
+
+    private fun isTablePipe(line: String, index: Int): Boolean {
+      if (line.getOrNull(index) != '|') return false
+      var backslashes = 0
+      var before = index - 1
+      while (before >= 0 && line[before] == '\\') { backslashes++; before-- }
+      return backslashes % 2 == 0
+    }
+
+    private fun isTableBodyRow(lines: List<String>, index: Int, contentIndent: Int): Boolean {
+      val line = lines[index]
+      return line.isNotBlank() && !UL_RE.matches(line) && !OL_RE.matches(line) && !startsBlock(line.trim()) &&
+        (!line.trimStart().startsWith("<") || htmlBlockEnd(lines, index, contentIndent) == index) &&
+        indentation(line) >= contentIndent
     }
 
     private val ESCAPE_RE = Regex("\\\\([!-/:-@\\[-`{-~])")
@@ -694,7 +714,7 @@ private constructor(
         // 2: inline code
         "|`([^`]+)`" +
         // 3: image alt, 4/5: its destination
-        "|!\\[((?:\\\\.|[^\\]\\\\])*)\\]\\((?:<([^>\\n]+)>|([^)\\s]+))(?:\\s+(?:\"[^\"]*\"|'[^']*'|\\([^)]*\\)))?\\)" +
+        "|!\\[((?:\\\\.|[^\\]\\\\])*)\\]\\((?:<([^>\\n]+)>|([^)\\s]+))(?:\\s+(?:\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'|\\((?:\\\\.|[^)\\\\])*\\)))?\\)" +
         // 6: link label, 7/8: its destination
         "|\\[((?:\\\\.|[^\\]\\\\])+)\\]\\((?:<([^>\\n]+)>|([^)\\s]+))(?:\\s+\"[^\"]*\")?\\)" +
         // 9/10: strong
@@ -1331,10 +1351,7 @@ private constructor(
             },
           )
           i += 2
-          while (i < lines.size && lines[i].isNotBlank() &&
-            !UL_RE.matches(lines[i]) && !OL_RE.matches(lines[i]) && !startsBlock(lines[i].trim()) &&
-            (!lines[i].trimStart().startsWith("<") || htmlBlockEnd(lines, i, if (tableInList) tableContent else 0) == i) &&
-            (!tableInList || indentation(lines[i]) >= tableContent)) {
+          while (i < lines.size && isTableBodyRow(lines, i, tableContent)) {
             rows.add(
               splitTableRow(lines[i].trim()).take(columns.size).map { cell ->
                 val text = SpannableStringBuilder()
@@ -1545,10 +1562,18 @@ private constructor(
         while (at >= 0 && markdown[at] != '\r' && markdown[at] != '\n') at--
         return at + 1
       }
-      fun startsTailTable(headerStart: Int, headerEnd: Int, delimiterStart: Int, delimiterEnd: Int): Boolean {
+      fun tailTableContent(headerStart: Int, headerEnd: Int, delimiterStart: Int, delimiterEnd: Int): Int? {
         val rawHeader = markdown.substring(headerStart, headerEnd)
-        val header = rawHeader.replaceFirst(TASK_QUOTE_PREFIX_RE, "")
-        val parsed = tableHeader(header) ?: return false
+        val headerPrefix = TASK_QUOTE_PREFIX_RE.find(rawHeader)!!.value
+        val rawDelimiter = markdown.substring(delimiterStart, delimiterEnd)
+        val delimiterPrefix = TASK_QUOTE_PREFIX_RE.find(rawDelimiter)!!.value
+        if (headerPrefix.count { it == '>' } != delimiterPrefix.count { it == '>' }) return null
+        val header = rawHeader.substring(headerPrefix.length)
+        val delimiter = rawDelimiter.substring(delimiterPrefix.length)
+        if (!header.indices.any { isTablePipe(header, it) }) return null
+        val separators = splitTableRow(delimiter)
+        if (separators.isEmpty() || separators.any { !TABLE_CELL_SEP_RE.matches(it) }) return null
+        val parsed = tableHeader(header) ?: return null
         var ownerContent = 0
         if (parsed.markers.isEmpty()) {
           val quoteDepth = TASK_QUOTE_PREFIX_RE.find(rawHeader)!!.value.count { it == '>' }
@@ -1573,38 +1598,54 @@ private constructor(
             minimumIndent = minOf(minimumIndent, indentation(body))
           }
         }
-        return startsTable(listOf(header, markdown.substring(delimiterStart, delimiterEnd).replaceFirst(TASK_QUOTE_PREFIX_RE, "")), 0, ownerContent)
+        return if (startsTable(listOf(header, delimiter), 0, ownerContent)) {
+          parsed.markers.lastOrNull()?.content ?: ownerContent
+        } else null
       }
       val lastStart = lineStart(end - 1)
       var previousEnd = lastStart - 1
       if (previousEnd > 0 && markdown[previousEnd] == '\n' && markdown[previousEnd - 1] == '\r') previousEnd--
       val previousStart = lineStart(previousEnd - 1)
-      val delimiter = previousEnd > 0 && startsTailTable(previousStart, previousEnd, lastStart, end)
+      val delimiter = previousEnd > 0 && tailTableContent(previousStart, previousEnd, lastStart, end) != null
       if (isTableRow(markdown, lastStart, end) && !delimiter) {
         var rowEnd = end
         while (rowEnd > lastStart && markdown[rowEnd - 1].isWhitespace()) rowEnd--
-        var backslashes = 0
-        var at = rowEnd - 2
-        while (at >= lastStart && markdown[at] == '\\') { backslashes++; at-- }
-        if (rowEnd - lastStart < 2 || markdown[rowEnd - 1] != '|' || backslashes % 2 == 1) end = lastStart
+        if (rowEnd - lastStart < 2 || !isTablePipe(markdown, rowEnd - 1)) end = lastStart
       }
       var textEnd = end
       while (textEnd > 0 && markdown[textEnd - 1].isWhitespace()) textEnd--
       if (textEnd > 0) {
         val rowStart = lineStart(textEnd - 1)
         if (isTableRow(markdown, rowStart, textEnd)) {
-          var previousEnd = rowStart - 1
-          if (previousEnd > 0 && markdown[previousEnd] == '\n' && markdown[previousEnd - 1] == '\r') previousEnd--
-          val previousStart = lineStart(previousEnd - 1)
-          var headerEnd = previousStart - 1
-          if (headerEnd > 0 && markdown[headerEnd] == '\n' && markdown[headerEnd - 1] == '\r') headerEnd--
-          val headerStart = lineStart(headerEnd - 1)
-          val previousIsRow = previousEnd > 0 && (
-            isTableRow(markdown, previousStart, previousEnd) ||
-              (headerEnd > 0 && startsTailTable(headerStart, headerEnd, previousStart, previousEnd)) ||
-              (if (rowStart == lastStart) delimiter else startsTailTable(previousStart, previousEnd, rowStart, textEnd))
-            )
-          if (!previousIsRow) end = rowStart
+          fun precedingEnd(start: Int): Int {
+            val before = start - 1
+            return if (before > 0 && markdown[before] == '\n' && markdown[before - 1] == '\r') before - 1 else before
+          }
+          var delimiterEnd = precedingEnd(rowStart)
+          var delimiterStart = lineStart(delimiterEnd - 1)
+          val row = markdown.substring(rowStart, textEnd)
+          val quoteDepth = TASK_QUOTE_PREFIX_RE.find(row)!!.value.count { it == '>' }
+          val body = ArrayList<String>()
+          body.add(row.replaceFirst(TASK_QUOTE_PREFIX_RE, ""))
+          var admitted = delimiterEnd > 0 && tailTableContent(delimiterStart, delimiterEnd, rowStart, textEnd) != null
+          while (!admitted && delimiterEnd > 0) {
+            val raw = markdown.substring(delimiterStart, delimiterEnd)
+            val prefix = TASK_QUOTE_PREFIX_RE.find(raw)!!.value
+            if (raw.substring(prefix.length).isBlank() || prefix.count { it == '>' } != quoteDepth) break
+            val headerEnd = precedingEnd(delimiterStart)
+            if (headerEnd < 0) break
+            val headerStart = lineStart(headerEnd - 1)
+            val content = tailTableContent(headerStart, headerEnd, delimiterStart, delimiterEnd)
+            if (content != null) {
+              val lines = body.asReversed()
+              admitted = lines.indices.all { isTableBodyRow(lines, it, content) }
+              break
+            }
+            body.add(raw.substring(prefix.length))
+            delimiterEnd = headerEnd
+            delimiterStart = headerStart
+          }
+          if (!admitted) end = rowStart
         }
       }
       return if (end == markdown.length) markdown else markdown.substring(0, end)

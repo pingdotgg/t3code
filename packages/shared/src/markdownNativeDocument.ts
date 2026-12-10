@@ -756,9 +756,17 @@ export function markdownReferenceDefinitionsForFragments(
   }
   return fragments.map((fragment) => {
     const flattened = splitLeadingBom(markdownWithHtml(fragment))[1];
-    const labels = new Set(
-      [...flattened.matchAll(/\[((?:\\.|[^\]\\[])*)\]/g)].map((match) => match[1]!),
-    );
+    const labels = new Set<string>();
+    let labelStart = -1;
+    for (let index = 0; index < flattened.length; index += 1) {
+      const character = flattened[index];
+      if (character === "\\") index += 1;
+      else if (character === "[") labelStart = index + 1;
+      else if (character === "]" && labelStart >= 0) {
+        labels.add(flattened.slice(labelStart, index));
+        labelStart = -1;
+      }
+    }
     const identifiers = new Set<string>();
     for (const label of labels) {
       // Raw scans include quote prefixes that mdast removes from continued labels.
@@ -1344,7 +1352,10 @@ export function markdownWithFileEmbeds(
       const end = node.position?.end.offset;
       if (href !== undefined && name !== null && start !== undefined && end !== undefined) {
         const text = name.replace(/[\\[\]`*_~|&<>]/g, "\\$&");
-        const url = href.replace(/[\\&]/g, "\\$&").replace(/</g, "%3C").replace(/>/g, "%3E");
+        const url = href
+          .replace(/[\\&|]/g, "\\$&")
+          .replace(/</g, "%3C")
+          .replace(/>/g, "%3E");
         edits.push({ start, end, content: insideLink ? text : `[${text}](<${url}>)` });
         fileHrefs.add(href);
       }

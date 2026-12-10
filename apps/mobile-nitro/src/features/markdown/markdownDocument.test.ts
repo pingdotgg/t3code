@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
-import { markdownReferenceDefinitionsForFragments } from "@t3tools/shared/markdownNativeDocument";
+import {
+  markdownReferenceDefinitionsForFragments,
+  markdownWithFileEmbeds,
+} from "@t3tools/shared/markdownNativeDocument";
 
 import {
   extractInlineMarkdownImageUrls,
@@ -33,6 +36,12 @@ describe("markdownParts", () => {
         "[report\\.pdf](<t3-file:0:0>)",
       );
       expect(nativeMarkdownDocument("![Plot](./plot.png)").text).toContain("![Plot]");
+      const fileTable =
+        "- Files\n\n  | File | State |\n  | --- | --- |\n  | ![Report](<./a&#124;b.pdf>) | ready |";
+      const file = markdownWithFileEmbeds(fileTable, () => "a|b.pdf");
+      expect(file.markdown).toContain("[a\\|b.pdf](<./a\\|b.pdf>)");
+      expect([...file.fileHrefs]).toEqual(["./a|b.pdf"]);
+      expect(markdownWithFileEmbeds(fileTable, () => null).markdown).toBe(fileTable);
     }
     {
       const source =
@@ -144,6 +153,12 @@ describe("markdownParts", () => {
   });
 
   it("keeps video rows in tables as playable links while preserving image cells", () => {
+    const pipeVideo = "https://example.com/demo.mp4?q=a|b";
+    for (const embed of [`![Demo](<${pipeVideo}>)`, `<img src="${pipeVideo}" alt="Demo">`]) {
+      const doc = nativeMarkdownDocument(`- Clips\n  | Clip |\n  | --- |\n  | ${embed} |`);
+      expect([...doc.videoByAlias.values()].map((video) => video.url)).toEqual([pipeVideo]);
+      expect(JSON.parse(doc.embeddedLinksJson)[0].destination).toBe(pipeVideo);
+    }
     for (const image of [
       "![Demo](https://example.com/demo.mp4)",
       '<img src="https://example.com/demo.mp4" alt="Demo">',
@@ -226,6 +241,17 @@ describe("markdownParts", () => {
         [quoted],
       ),
     ).toEqual([["[a b]: /a", "[g]: /guide"]]);
+
+    for (const ending of ["\n", "\r\n", "\r"]) {
+      const definition = "[a\\ b]: https://example.com/guide";
+      expect(
+        markdownReferenceDefinitionsForFragments(definition, [`- [Guide][a\\${ending}b]`]),
+      ).toEqual([[definition]]);
+    }
+    const escaped = "\\[".repeat(4000) + " [Guide][g]";
+    expect(
+      markdownReferenceDefinitionsForFragments("[g]: /guide\n[unused]: /unused", [escaped]),
+    ).toEqual([["[g]: /guide"]]);
 
     const source =
       "[plain]: ./plain.png\n[Revenue &amp; cost]: ./entity.png\n[café]: ./unicode.png\n[escaped\\]]: ./escaped.png";

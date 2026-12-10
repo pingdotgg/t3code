@@ -94,7 +94,9 @@ static UIImage *T3MarkdownLoadLocalImage(NSString *url)
     NSUInteger length = 0;
     for (NSUInteger index = 0; index < compact.length; index++) {
       unsigned char byte = buffer[index];
-      if (byte != ' ' && byte != '\t' && byte != '\r' && byte != '\n' && byte != '\f') buffer[length++] = byte;
+      if (byte != ' ' && byte != '\t' && byte != '\r' && byte != '\n' && byte != '\f') {
+        buffer[length++] = byte == '-' ? '+' : byte == '_' ? '/' : byte;
+      }
     }
     compact.length = length;
     bytes = compact;

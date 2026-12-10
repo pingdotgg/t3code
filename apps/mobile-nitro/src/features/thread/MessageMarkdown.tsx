@@ -639,11 +639,11 @@ function InlineResolvedMarkdown(props: {
       renderOriginalImage(
         {
           ...image,
-          url: hrefBySerializedUrl.get(image.url) ?? image.url,
+          url: hrefByRenderedUrl.get(image.url) ?? image.url,
         },
         index,
       ),
-    [hrefBySerializedUrl, renderOriginalImage],
+    [hrefByRenderedUrl, renderOriginalImage],
   );
 
   return (

@@ -14,7 +14,7 @@ internal fun decodeDataImage(url: String): ByteArray? {
   val raw = url.substring(comma + 1)
   val payload = if (literalPercent) raw else raw.substringBefore('#')
   if (base64) {
-    return Base64.decode(Uri.decode(payload), Base64.DEFAULT)
+    return Base64.decode(Uri.decode(payload).replace('-', '+').replace('_', '/'), Base64.DEFAULT)
   }
   val encoded = payload.toByteArray(Charsets.UTF_8)
   val decoded = ByteArray(encoded.size)

@@ -145,6 +145,30 @@ it("keeps unsigned decoded and prepared reference images in their authored galle
 });
 
 it("composes prepared callback aliases with a signed image rewrite snapshot", () => {
+  {
+    const first = "./plot.png#x&y",
+      second = "./plot.png#x&amp;y";
+    const base = "https://signed.test/plot.png";
+    const source =
+      "- Images\n  | A | B |\n  | --- | --- |\n  | ![First](<./plot.png#x&y>) | ![Second](<./plot.png#x&amp;amp;y>) |\n\n![Outside](<./plot.png#x&amp;amp;y>)";
+    const rendered = new Map<string, string>(),
+      serialized = new Map<string, string>();
+    const rewritten = rewriteInlineMarkdownImageUrls(
+      source,
+      new Map([
+        [first, base + "#x&y"],
+        [second, base + "#x&amp;y"],
+      ]),
+      (href, url, spelling) => {
+        rendered.set(url, href);
+        serialized.set(spelling, href);
+      },
+    );
+    const image = markdownParts(rewritten).find((part) => part.kind === "image");
+    if (image?.kind !== "image") throw new Error("Missing standalone duplicate");
+    expect(rendered.get(image.image.url)).toBe(second);
+    expect(serialized.get(image.image.url)).toBe(first);
+  }
   const source = "- Intro\n  | Plot |\n  | --- |\n  ![Plot][p]\n\n[p]: ./plot.png";
   const rewritten = new Map<string, string>();
   const text = rewriteInlineMarkdownImageUrls(

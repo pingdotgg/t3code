@@ -1016,11 +1016,7 @@ function rewriteImageUrls(
               const destination = imageDestination(nativeUrl.replaceAll("\\", "\\\\"))!;
               const target =
                 fileLabel === undefined
-                  ? (onRewrittenVideo?.(
-                      decodeMarkdownDestination(destination),
-                      parsed.image,
-                      destination,
-                    ) ?? destination)
+                  ? (onRewrittenVideo?.(nativeUrl, parsed.image, destination) ?? destination)
                   : (onRewrittenFile?.(nativeUrl) ?? destination);
               out = imageLink(out, label, target);
             }

@@ -470,7 +470,7 @@ private const val CELL_ACTION_START = 0x01000000
 
 /** Draws a table's shared grid and handles image and link taps in its cells. */
 
-private class TableGridView(context: Context) : View(context) {
+internal class TableGridView(context: Context) : View(context) {
   private data class CellTarget(val url: String, val image: Boolean)
   private data class CellAction(val label: String, val target: CellTarget)
 
