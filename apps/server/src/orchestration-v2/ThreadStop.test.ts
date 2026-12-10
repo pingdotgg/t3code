@@ -1121,6 +1121,44 @@ it.effect("a run Stop reached cannot delegate or start a watch, even after it en
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("thread.stop on a settled thread with no active work keeps its activity time", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:stop-settled");
+    yield* createWatchingThread(threadId, 6);
+    yield* send(threadId, "work", "start_immediately");
+    const now = yield* DateTime.now;
+    const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+    yield* projections.apply({
+      id: EventId.make("event:stop-settled:completed"),
+      type: "run.updated",
+      threadId,
+      runId: run.id,
+      occurredAt: now,
+      payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.settle",
+      commandId: CommandId.make("settle:stop-settled"),
+      threadId,
+    });
+    const before = (yield* orchestrator.getThreadProjection(threadId)).thread;
+    assert.isNotNull(before.settledAt);
+
+    yield* TestClock.adjust("1 hour");
+    yield* orchestrator.dispatch({
+      type: "thread.stop",
+      commandId: CommandId.make("stop:stop-settled"),
+      threadId,
+    });
+
+    const after = (yield* orchestrator.getThreadProjection(threadId)).thread;
+    assert.deepEqual((yield* threadState(threadId)).runs, ["completed"]);
+    assert.strictEqual(DateTime.formatIso(after.updatedAt), DateTime.formatIso(before.updatedAt));
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("thread.stop keeps a restart continuation of the stopped run from starting", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
