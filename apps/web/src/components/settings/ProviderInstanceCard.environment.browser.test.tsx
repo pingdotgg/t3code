@@ -151,4 +151,34 @@ describe("ProviderEnvironmentSection external settings writes", () => {
     await expect.element(screen.getByLabelText("Environment variable value 1")).toHaveValue("1X");
     await expect.element(screen.getByLabelText("Environment variable value 2")).toHaveValue("2");
   });
+
+  it("keeps a half-typed value on its own duplicate when another tab edits the first", async () => {
+    const onChange = vi.fn();
+    await using screen = await render(
+      <ProviderEnvironmentSection
+        environment={[
+          { name: "DUP", value: "1", sensitive: false },
+          { name: "DUP", value: "2", sensitive: false },
+        ]}
+        onChange={onChange}
+      />,
+    );
+
+    await userEvent.type(screen.getByLabelText("Environment variable value 2"), "X");
+    await screen.rerender(
+      <ProviderEnvironmentSection
+        environment={[
+          { name: "DUP", value: "2", sensitive: false },
+          { name: "DUP", value: "2", sensitive: false },
+        ]}
+        onChange={onChange}
+      />,
+    );
+
+    await userEvent.keyboard("{Enter}");
+    expect(onChange).toHaveBeenLastCalledWith([
+      { name: "DUP", value: "2", sensitive: false },
+      { name: "DUP", value: "2X", sensitive: false, valueRedacted: false },
+    ]);
+  });
 });

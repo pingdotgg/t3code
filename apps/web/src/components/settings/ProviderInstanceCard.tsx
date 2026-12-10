@@ -142,19 +142,15 @@ function environmentRowBlocksPublish(row: EnvironmentDraftRow): boolean {
   );
 }
 
-// A reseed keeps the id of the row now showing each variable (by its current name, then value), so
-// another tab's edit neither remounts a row mid-typing nor hands its typed value to another variable.
+// A reseed gives each variable the id of the next unclaimed row with its current name, so another
+// tab's edit neither remounts a row mid-typing nor hands its typed value to another variable.
 function toEnvironmentDraftRows(
   environment: ReadonlyArray<ProviderInstanceEnvironmentVariable>,
   previousRows: ReadonlyArray<EnvironmentDraftRow> = [],
 ) {
   const unclaimed = [...previousRows];
   return environment.map((variable) => {
-    const sameName = (row: EnvironmentDraftRow) => row.name === variable.name;
-    let match = unclaimed.findIndex(
-      (row) => sameName(row) && environmentValuesEqual(row.value, variable.value),
-    );
-    if (match < 0) match = unclaimed.findIndex(sameName);
+    const match = unclaimed.findIndex((row) => row.name === variable.name);
     const [previous] = match < 0 ? [] : unclaimed.splice(match, 1);
     return makeEnvironmentDraftRow(
       variable,
