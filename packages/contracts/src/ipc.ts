@@ -1116,7 +1116,7 @@ export type DesktopAppleSpeechResult = typeof DesktopAppleSpeechResultSchema.Typ
 
 export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
   locale: Schema.String.check(Schema.isMaxLength(64)),
-  // 16 kHz mono Float32 PCM, at most five minutes.
+  // 16 kHz mono Float32 PCM.
   pcm: Schema.Uint8Array,
 });
 
