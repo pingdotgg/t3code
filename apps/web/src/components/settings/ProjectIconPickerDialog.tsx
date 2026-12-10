@@ -97,7 +97,10 @@ function ProjectIconPickerBody({
   const [query, setQuery] = useState("");
   const [customEmoji, setCustomEmoji] = useState("");
 
-  const icons = filterProjectIconNames(query);
+  const savedIcon = current?.kind === "lucide" ? current.name : null;
+  const matches = filterProjectIconNames(query);
+  const icons =
+    savedIcon && !query.trim() && !matches.includes(savedIcon) ? [savedIcon, ...matches] : matches;
   const selectedColorClassName = projectIconColorClassName(color);
   const monogram = letters.normalize("NFKC").trim().toUpperCase();
   const validMonogram = isValidProjectMonogram(monogram);

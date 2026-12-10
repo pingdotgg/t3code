@@ -279,6 +279,8 @@ describe("absoluteFilePathMatches", () => {
     [`see ‘/tmp/dir/file.ts’ now`, "/tmp/dir/file.ts"],
     [`see «/tmp/dir/file.ts» now`, "/tmp/dir/file.ts"],
     [`see „/tmp/dir/file.ts” now`, "/tmp/dir/file.ts"],
+    [`see ‚/tmp/dir/file.ts‘ now`, "/tmp/dir/file.ts"],
+    [`see ‛/tmp/dir/file.ts’ now`, "/tmp/dir/file.ts"],
   ])("finds %s as %s", (text, path) => {
     expect(absoluteFilePathMatches(text).map((match) => match.path)).toEqual([path]);
   });
