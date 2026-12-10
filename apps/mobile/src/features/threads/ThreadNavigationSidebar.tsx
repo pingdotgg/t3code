@@ -82,6 +82,7 @@ import { useFabScroll } from "../home/FabScrollContext";
 import { WorkspaceListHeader } from "../layout/workspace/WorkspaceListHeader";
 import { WorkspaceSidebarColumn } from "../layout/workspace/WorkspaceSidebarColumn";
 import { useThreadRowLayout } from "./thread-row-layout";
+import { useWorkspaceCompose } from "../layout/workspace/useWorkspaceCompose";
 import {
   renderThreadListV2ProjectFolderRow,
   ThreadListV2PendingRow,
@@ -160,6 +161,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const gt = useGT();
   const searchHistory = useThreadSearchHistory(props.onSearchQueryChange);
   const rowLayout = useThreadRowLayout();
+  const compose = useWorkspaceCompose();
   const messages = useMessages();
   const floatingTabsEnabled = useAndroidFloatingTabs();
   const { themeVariables: materialTheme } = useAppearancePreferences();
@@ -320,6 +322,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     workingShelfEnabled,
     workingShelfExpanded,
     boringSidebarEnabled,
+    boringSidebarMultilineRows,
     collapsedProjectFolderKeys,
     toggleSettledShelf,
     toggleSnoozedShelf,
@@ -334,6 +337,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     resolveNewThreadProject,
   } = useThreadListProjectFolders({
     enabled: boringSidebarEnabled,
+    multiline: boringSidebarMultilineRows,
     projectScopes,
     threads: launchingThreads,
     filterScope: selectedProjectScope,
@@ -591,6 +595,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             thread={thread}
             variant={item.item.variant}
             outline={item.item.outline}
+            folderRow={item.folderRow}
             hasQueuedMessages={item.hasQueuedMessages}
             snoozed={item.item.snoozed}
             pinned={item.item.pinned}
@@ -607,11 +612,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             projectIconFallbacks={projectIconFallbacksByKey.get(scopeKey)}
             providerInstance={resolveProviderInstance(thread)}
             providers={providersByEnvironmentId.get(thread.environmentId)}
-            environmentLabel={
-              environmentLabelsById.size > 1
-                ? (environmentLabelsById.get(thread.environmentId) ?? null)
-                : null
-            }
+            environmentLabel={environmentLabelsById.get(thread.environmentId) ?? null}
             environmentMachine={machineByEnvironmentId.get(thread.environmentId)}
             searchMatch={
               // Only rows listed for their messages show one and open at it.
@@ -727,6 +728,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       accessibilityLabel={gt`${{ appName: "T3 Code" }}, Threads`}
       onOpenEnvironments={props.onOpenEnvironmentSettings}
       onOpenSettings={props.onOpenSettings}
+      onNewThread={compose?.onPress}
       search={{
         value: props.searchQuery,
         onChangeText: props.onSearchQueryChange,
@@ -817,7 +819,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 maintainVisibleContentPosition={maintainVisibleContentPosition}
                 extraData={listExtraData}
                 getItemType={(item) =>
-                  item.type === "v2-thread" ? `v2-thread:${item.item.variant}` : item.type
+                  item.type === "v2-thread"
+                    ? `v2-thread:${item.item.variant}${item.folderRow === "two-line" ? ":two-line" : ""}`
+                    : item.type
                 }
                 itemsAreEqual={sidebarItemsAreEqual}
                 keyExtractor={(item) => item.key}
@@ -886,7 +890,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 maintainVisibleContentPosition={maintainVisibleContentPosition}
                 extraData={listExtraData}
                 getItemType={(item) =>
-                  item.type === "v2-thread" ? `v2-thread:${item.item.variant}` : item.type
+                  item.type === "v2-thread"
+                    ? `v2-thread:${item.item.variant}${item.folderRow === "two-line" ? ":two-line" : ""}`
+                    : item.type
                 }
                 itemsAreEqual={sidebarItemsAreEqual}
                 keyExtractor={(item) => item.key}

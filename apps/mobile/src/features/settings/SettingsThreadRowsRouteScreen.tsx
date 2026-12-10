@@ -7,6 +7,7 @@ import {
   insertSidebarRowSpacer,
   isDefaultSidebarRowLayout,
   moveSidebarRowToken,
+  removeSidebarRowItem,
   resolveSidebarRowLayout,
   setSidebarRowLineKept,
   setSidebarRowTokenForm,
@@ -242,9 +243,12 @@ export function SettingsThreadRowsRouteScreen() {
     random: seed === null ? null : seededPreviewRandom(seed),
   });
 
-  const layout = resolveSidebarRowLayout(
-    AsyncResult.isSuccess(preferences) ? (preferences.value.threadRowLayout ?? {}) : {},
-    MOBILE_DEFAULT_STORED_LAYOUT,
+  const layout = removeSidebarRowItem(
+    resolveSidebarRowLayout(
+      AsyncResult.isSuccess(preferences) ? (preferences.value.threadRowLayout ?? {}) : {},
+      MOBILE_DEFAULT_STORED_LAYOUT,
+    ),
+    "projectIcon",
   );
   // The thread list does not track terminals, so the preview leaves them out as the list does.
   const rowLayout = withoutSidebarRowItem(layout, "terminals");
@@ -254,7 +258,10 @@ export function SettingsThreadRowsRouteScreen() {
       transform: (current) => ({
         threadRowLayout: storedSidebarRowLayout(
           change(
-            resolveSidebarRowLayout(current.threadRowLayout ?? {}, MOBILE_DEFAULT_STORED_LAYOUT),
+            removeSidebarRowItem(
+              resolveSidebarRowLayout(current.threadRowLayout ?? {}, MOBILE_DEFAULT_STORED_LAYOUT),
+              "projectIcon",
+            ),
           ),
           MOBILE_DEFAULT_STORED_LAYOUT,
         ),

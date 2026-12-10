@@ -66,6 +66,7 @@ function SidebarColumnHeader(
       ],
     },
     onOpenSettings: props.onOpenSettings,
+    onNewThread: props.onNewThread,
     resolve: m,
   });
 

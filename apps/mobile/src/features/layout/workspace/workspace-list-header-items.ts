@@ -42,6 +42,7 @@ export function createWorkspaceListHeaderItems(input: {
     readonly items: ReadonlyArray<AppBarMenuItem>;
   };
   readonly onOpenSettings?: () => void;
+  readonly onNewThread?: () => void;
   readonly resolve?: MessageResolver;
 }): NativeStackHeaderItem[] {
   const resolve = input.resolve ?? m;
@@ -66,6 +67,18 @@ export function createWorkspaceListHeaderItems(input: {
             accessibilityLabel: resolve(msg("Open settings")),
             icon: sfSymbolIcon("gearshape"),
             onPress: input.onOpenSettings,
+          }),
+        ]
+      : []),
+    ...(input.onNewThread
+      ? [
+          withNativeGlassHeaderItem({
+            type: "button",
+            axisBehavior: "horizontalOnly",
+            label: resolve(msg("New thread")),
+            accessibilityLabel: resolve(msg("New thread")),
+            icon: sfSymbolIcon("square.and.pencil"),
+            onPress: input.onNewThread,
           }),
         ]
       : []),

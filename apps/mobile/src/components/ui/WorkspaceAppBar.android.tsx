@@ -23,6 +23,7 @@ import { useToolbarLayout } from "./useToolbarLayout";
 const SEARCH_ICON = require("../../../assets/icons/search.xml");
 const FILTER_ICON = require("../../../assets/icons/filter.xml");
 const FILTER_FILLED_ICON = require("../../../assets/icons/filter-filled.xml");
+const COMPOSE_ICON = require("../../../assets/icons/compose.xml");
 // Material TopAppBar: 48dp icon buttons, the last one 4dp from the end.
 const ACTION_SIZE = 48;
 const ACTION_END_INSET = 4;
@@ -43,6 +44,11 @@ export interface WorkspaceAppBarProps {
     readonly customized: boolean;
     readonly actions: MenuAction[];
     readonly onSelect: (id: string) => void;
+  };
+  /** The desktop sidebar's compose button: starts a new thread from the list. */
+  readonly newThread?: {
+    readonly accessibilityLabel: string;
+    readonly onPress: () => void;
   };
 }
 
@@ -133,7 +139,7 @@ export function WorkspaceAppBar(props: WorkspaceAppBarProps) {
  */
 function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
   const gt = useGT();
-  const { search, filter } = props;
+  const { search, filter, newThread } = props;
   const searching = search?.active === true;
   const { colors } = useControlTheme();
   const tint = colors["--color-header-foreground"];
@@ -181,6 +187,13 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
           />
           {search.field}
           {filterMenu}
+          {newThread ? (
+            <AndroidHeaderIconButton
+              accessibilityLabel={newThread.accessibilityLabel}
+              icon="square.and.pencil"
+              onPress={newThread.onPress}
+            />
+          ) : null}
         </View>
       ) : (
         <View>
@@ -223,13 +236,25 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
                     tint={filter ? tint : "transparent"}
                   />
                 </Box>
+                <IconButton
+                  enabled={newThread !== undefined}
+                  onClick={newThread?.onPress}
+                  modifiers={[
+                    size(ACTION_SIZE, ACTION_SIZE),
+                    ...(newThread
+                      ? [semantics({ contentDescription: newThread.accessibilityLabel })]
+                      : []),
+                  ]}
+                >
+                  <Icon source={COMPOSE_ICON} size={24} tint={newThread ? tint : "transparent"} />
+                </IconButton>
               </>
             }
           />
           {filter ? (
             <View
               className="absolute"
-              style={{ right: ACTION_END_INSET, top: (height - ACTION_SIZE) / 2 }}
+              style={{ right: ACTION_END_INSET + ACTION_SIZE, top: (height - ACTION_SIZE) / 2 }}
             >
               {filterMenu}
             </View>

@@ -105,7 +105,7 @@ function parseToken(stored: string): Omit<SidebarRowToken, "key"> | null {
 
 /** Mobile's thread list keeps its two-line look until someone edits the layout. */
 export const MOBILE_DEFAULT_STORED_LAYOUT: DefaultStoredLayout = {
-  top: ["projectIcon", "title:wrap", "time"],
+  top: ["title:wrap", "time"],
   middle: [],
   bottom: ["environment:wide", "spacer", "pullRequest", "agents"],
   hidden: ["projectName", "branch:wide", "terminals", "subagents", "issues"],
@@ -287,6 +287,22 @@ export function withoutSidebarRowItem(
   id: SidebarRowItemId,
 ): SidebarRowLayout {
   return moveSidebarRowToken(layout, id, "hidden", Number.POSITIVE_INFINITY);
+}
+
+/** Drops an item from every line, including hidden, where a row must never draw it. */
+export function removeSidebarRowItem(
+  layout: SidebarRowLayout,
+  id: SidebarRowItemId,
+): SidebarRowLayout {
+  const strip = (tokens: ReadonlyArray<SidebarRowToken>) =>
+    tokens.filter((token) => token.id !== id);
+  return {
+    top: strip(layout.top),
+    middle: strip(layout.middle),
+    bottom: strip(layout.bottom),
+    hidden: strip(layout.hidden),
+    keepLines: layout.keepLines,
+  };
 }
 
 export type SidebarRowVisibleLine = Exclude<SidebarRowLine, "hidden">;

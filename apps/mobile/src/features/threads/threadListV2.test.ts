@@ -1521,3 +1521,109 @@ describe("thread multi-select state and bulk action planning", () => {
     ]);
   });
 });
+
+describe("project folder two-line rows", () => {
+  it("tags only folder threads (including selected threads in collapsed folders) and detects toggles", () => {
+    const projectA = ProjectId.make("project-a");
+    const projectB = ProjectId.make("project-b");
+    const pinned = makeThread({
+      id: ThreadId.make("pinned"),
+      projectId: projectA,
+      title: "Pinned",
+      pinnedAt: NOW,
+    });
+    const expandedThread = makeThread({
+      id: ThreadId.make("expanded"),
+      projectId: projectA,
+      title: "Expanded folder thread",
+    });
+    const collapsedSelected = makeThread({
+      id: ThreadId.make("collapsed-selected"),
+      projectId: projectB,
+      title: "Selected in collapsed folder",
+    });
+    const collapsedHidden = makeThread({
+      id: ThreadId.make("collapsed-hidden"),
+      projectId: projectB,
+      title: "Hidden in collapsed folder",
+    });
+    const snoozed = makeThread({
+      id: ThreadId.make("snoozed"),
+      projectId: projectA,
+      title: "Snoozed",
+      snoozedAt: NOW,
+      snoozedUntil: "2099-01-01T00:00:00.000Z",
+    });
+    const settled = makeThread({
+      id: ThreadId.make("settled"),
+      projectId: projectA,
+      title: "Settled",
+      settledOverride: "settled",
+      settledAt: NOW,
+    });
+
+    const layout = buildThreadListV2Items({
+      threads: [pinned, expandedThread, collapsedSelected, collapsedHidden, snoozed, settled],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      snoozedShelfExpanded: true,
+      settledShelfExpanded: true,
+      selectedThreadKey: `${environmentId}:${collapsedSelected.id}`,
+      projectFolders: {
+        groups: [
+          { key: "folder-a", memberProjectRefs: [{ environmentId, projectId: projectA }] },
+          { key: "folder-b", memberProjectRefs: [{ environmentId, projectId: projectB }] },
+        ],
+        collapsedKeys: new Set(["folder-b"]),
+        showAllKeys: new Set(),
+        multiline: true,
+      },
+    });
+
+    const twoLine = buildThreadListV2ListItems({
+      items: layout.items,
+      pendingTasks: [],
+      projectFolders: layout.projectFolders,
+      projectFoldersMultiline: true,
+      snoozedCount: layout.snoozedCount,
+      snoozedShelfExpanded: true,
+      snoozedShelfHeaderIndex: layout.snoozedShelfHeaderIndex,
+      settledCount: layout.settledCount,
+      settledShelfExpanded: true,
+      settledShelfHeaderIndex: layout.settledShelfHeaderIndex,
+    });
+    const singleLine = buildThreadListV2ListItems({
+      items: layout.items,
+      pendingTasks: [],
+      projectFolders: layout.projectFolders,
+      projectFoldersMultiline: false,
+      snoozedCount: layout.snoozedCount,
+      snoozedShelfExpanded: true,
+      snoozedShelfHeaderIndex: layout.snoozedShelfHeaderIndex,
+      settledCount: layout.settledCount,
+      settledShelfExpanded: true,
+      settledShelfHeaderIndex: layout.settledShelfHeaderIndex,
+    });
+
+    const folderRowById = new Map(
+      twoLine
+        .filter((entry) => entry.type === "v2-thread")
+        .map((entry) => [entry.item.thread.id, entry.folderRow] as const),
+    );
+    expect(folderRowById.get(pinned.id)).toBeUndefined();
+    expect(folderRowById.get(expandedThread.id)).toBe("two-line");
+    expect(folderRowById.get(collapsedSelected.id)).toBe("two-line");
+    expect(folderRowById.has(collapsedHidden.id)).toBe(false);
+    expect(folderRowById.get(snoozed.id)).toBeUndefined();
+    expect(folderRowById.get(settled.id)).toBeUndefined();
+
+    const expandedTwoLine = twoLine.find(
+      (entry) => entry.type === "v2-thread" && entry.item.thread.id === expandedThread.id,
+    )!;
+    const expandedSingleLine = singleLine.find(
+      (entry) => entry.type === "v2-thread" && entry.item.thread.id === expandedThread.id,
+    )!;
+    expect(threadListV2ListItemsAreEqual(expandedTwoLine, expandedSingleLine)).toBe(false);
+  });
+});

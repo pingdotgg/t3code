@@ -55,6 +55,10 @@ describe.each([
   it("keep every item once, the title visible, and survive a save after any edit sequence", () => {
     const next = random(42);
     const pick = <T>(values: ReadonlyArray<T>) => values[Math.floor(next() * values.length)]!;
+    // The default layout decides which items a row can hold; mobile leaves out the project icon.
+    const defaultItemCount = LINES.flatMap(
+      (line) => resolveSidebarRowLayout({}, defaults)[line],
+    ).filter((token) => token.id !== "spacer").length;
     for (let run = 0; run < 60; run++) {
       let layout: SidebarRowLayout = resolveSidebarRowLayout({}, defaults);
       for (let step = 0; step < 20; step++) {
@@ -78,9 +82,7 @@ describe.each([
         const tokens = LINES.flatMap((line) => layout[line]);
         const keysAfter = tokens.map((token) => token.key);
         expect(new Set(keysAfter).size, `run ${run} step ${step}`).toBe(keysAfter.length);
-        expect(tokens.filter((token) => token.id !== "spacer")).toHaveLength(
-          SIDEBAR_ROW_ITEMS.length - 1,
-        );
+        expect(tokens.filter((token) => token.id !== "spacer")).toHaveLength(defaultItemCount);
         expect(ids(layout.hidden)).not.toContain("title");
         expect(ids(layout.hidden)).not.toContain("spacer");
         const saved = storedSidebarRowLayout(layout, defaults);

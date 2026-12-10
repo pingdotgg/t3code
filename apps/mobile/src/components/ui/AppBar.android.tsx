@@ -122,6 +122,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
   if (inWorkspace) {
     const menu = props.menus?.[0];
     const icon = typeof menu?.icon === "string" ? menu.icon : menu?.icon.android;
+    const newThreadAction = props.actions?.find((action) => action.icon === "square.and.pencil");
     return (
       <WorkspaceAppBar
         title={props.title}
@@ -144,6 +145,14 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
                 customized: icon?.endsWith(".fill") === true,
                 actions: menuActionsFromAppBarItems(menu.items),
                 onSelect: (id) => selectMenuItem(menu.items, id),
+              }
+            : undefined
+        }
+        newThread={
+          newThreadAction
+            ? {
+                accessibilityLabel: newThreadAction.accessibilityLabel,
+                onPress: newThreadAction.onPress,
               }
             : undefined
         }

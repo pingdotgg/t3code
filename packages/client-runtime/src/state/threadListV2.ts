@@ -365,6 +365,8 @@ export interface ThreadListV2ProjectFolders {
   }>;
   readonly collapsedKeys: ReadonlySet<string>;
   readonly showAllKeys: ReadonlySet<string>;
+  /** Show folder threads on two lines: the title, then the branch, pull request, and agent. */
+  readonly multiline?: boolean;
 }
 
 export interface ThreadListV2ProjectFolder {
@@ -479,6 +481,7 @@ export interface ThreadListV2Layout {
 export interface ThreadListV2ThreadListItem {
   readonly type: "v2-thread";
   readonly key: string;
+  readonly folderRow?: "single-line" | "two-line";
   readonly item: ThreadListV2Item;
   readonly snoozeWakeLabelText: string | undefined;
   readonly timeLabel: string;
@@ -627,6 +630,7 @@ export function threadListV2ListItemsAreEqual<P extends ThreadListPendingTask>(
         previous.snoozePresetMinute === item.snoozePresetMinute &&
         previous.showTrailingDivider === item.showTrailingDivider &&
         previous.hasQueuedMessages === item.hasQueuedMessages &&
+        previous.folderRow === item.folderRow &&
         previous.canMoveUp === item.canMoveUp &&
         previous.canMoveDown === item.canMoveDown
       );
@@ -692,6 +696,7 @@ export function buildThreadListV2ListItems<P extends ThreadListPendingTask>(inpu
   readonly items: ReadonlyArray<ThreadListV2Item>;
   readonly pendingTasks: ReadonlyArray<P>;
   readonly projectFolders?: ThreadListV2Layout["projectFolders"];
+  readonly projectFoldersMultiline?: boolean;
   readonly workingCount?: number;
   readonly workingShelfExpanded?: boolean;
   readonly workingShelfHeaderIndex?: number | null;
@@ -730,6 +735,9 @@ export function buildThreadListV2ListItems<P extends ThreadListPendingTask>(inpu
     return {
       type: "v2-thread",
       key: `v2-thread:${item.thread.environmentId}:${item.thread.id}`,
+      ...(item.variant === "folder" && input.projectFoldersMultiline === true
+        ? { folderRow: "two-line" as const }
+        : {}),
       item,
       snoozeWakeLabelText,
       timeLabel: resolveThreadListV2ItemTimeLabel(item, snoozeWakeLabelText !== undefined, resolve),
