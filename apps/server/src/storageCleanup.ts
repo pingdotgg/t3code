@@ -308,12 +308,14 @@ export function storageCleanupPullRequestMerged(
     readonly defaultBranch: string;
     readonly headSha: string;
     readonly integrated: boolean;
+    /** T3 checked this pull request out onto the branch, under a fork-safe name. */
+    readonly checkedOut?: boolean;
   },
 ): boolean {
   return (
     pullRequest?.state === "merged" &&
     (worktree.integrated ||
-      (pullRequest.headRef === worktree.branch &&
+      ((pullRequest.headRef === worktree.branch || worktree.checkedOut === true) &&
         pullRequest.baseRef === worktree.defaultBranch &&
         pullRequest.headSha === worktree.headSha))
   );
@@ -2046,11 +2048,20 @@ const make = Effect.gen(function* () {
               { cwd: worktreePath, branch: thread.branch },
               { refresh: true, retryFailure: trigger === "manual", includeHeadRepository: true },
             );
+            const checkedOut =
+              pullRequest?.state === "merged" &&
+              pullRequest.headRef !== thread.branch &&
+              (yield* gitManager.checkedOutPullRequest({
+                cwd: worktreePath,
+                branch: thread.branch,
+                url: pullRequest.url,
+              }));
             eligible = storageCleanupPullRequestMerged(pullRequest, {
               branch: thread.branch,
               defaultBranch: branch,
               headSha: head.commitSha,
               integrated,
+              checkedOut,
             });
             if (eligible) removalReason = "pull request was merged";
           }
