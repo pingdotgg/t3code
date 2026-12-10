@@ -17023,7 +17023,7 @@ export const createClaudeAdapterV2 = Effect.fn("ClaudeAdapterV2Driver.create")(
       hostEnvironment,
     );
     const claudeEnvironment = yield* makeClaudeEnvironment(config, baseEnvironment);
-    const lockedEnvironment = lockedClaudeEnvironment(environment, claudeEnvironment);
+    const lockedEnvironment = yield* lockedClaudeEnvironment();
     const path = yield* Path.Path;
     const random = yield* SecureRandom.SecureRandom;
     const binaryPath = yield* resolveClaudeSdkExecutablePath(

@@ -34,8 +34,6 @@ const ProviderInstanceEnvironmentVariableValue = Schema.Struct({
   value: Schema.Union([Schema.String, SecretReference]),
   sensitive: Schema.Boolean,
   valueRedacted: Schema.optionalKey(Schema.Boolean),
-  /** Set only by a locked policy pin; never stored or sent. */
-  locked: Schema.optionalKey(Schema.Boolean),
 });
 
 // A reference is encoded beside an empty value so older servers and clients still decode it.

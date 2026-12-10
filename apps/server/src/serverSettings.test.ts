@@ -25,6 +25,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SchemaAST from "effect/SchemaAST";
@@ -2266,7 +2268,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
 
         const effective = yield* service.getSettings;
         const claudeInstance = effective.providerInstances[claudeId];
-        assert.deepEqual(claudeInstance?.environment, [{ ...bedrock, locked: true }, userVariable]);
+        assert.deepEqual(claudeInstance?.environment, [bedrock, userVariable]);
         assert.deepEqual(claudeInstance?.config, { binaryPath: "/opt/claude/bin/claude" });
         // The implicit default Codex instance gets the unlocked default too.
         assert.deepEqual(effective.providerInstances[codexId]?.config, {
@@ -2366,13 +2368,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
               name: "ANTHROPIC_BASE_URL",
               value: "https://gateway.example/anthropic",
               sensitive: false,
-              locked: true,
             },
             {
               name: "ANTHROPIC_CUSTOM_HEADERS",
               value: "cf-aig-authorization: Bearer cf-secret-token",
               sensitive: true,
-              locked: true,
             },
           ]);
 
@@ -2384,14 +2384,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
               name: "ANTHROPIC_BASE_URL",
               value: "https://gateway.example/anthropic",
               sensitive: false,
-              locked: true,
             },
             {
               name: "ANTHROPIC_CUSTOM_HEADERS",
               value: "",
               sensitive: true,
               valueRedacted: true,
-              locked: true,
             },
           ]);
 
@@ -2741,4 +2739,94 @@ it.effect("publishes edits made before the restored settings watch is registered
       assert.equal(Option.getOrThrow(published).responseStreamingMode, "paragraph");
     }).pipe(Effect.provide(settingsLayer));
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
+  "server settings policy reload filtering",
+  (it) => {
+    it.effect(
+      "skips disk/secret re-materialization on UI-only policy changes while still reloading on settings or provider changes",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          let readCount = 0;
+          const docRef = yield* Ref.make<ManagedPolicyDocument>({
+            schemaVersion: 1,
+            organization: "Plana",
+            ui: { hidden: ["git"] },
+            clientSettings: { language: { value: "en", locked: false } },
+          });
+          const trigger = yield* Queue.unbounded<void>();
+          const sourceLayer = Layer.succeed(
+            ManagedPolicy.PolicySource,
+            ManagedPolicy.PolicySource.of({
+              read: Ref.get(docRef).pipe(Effect.map((document) => ({ path: "/live", document }))),
+              watch: Stream.fromQueue(trigger),
+            }),
+          );
+          const countedFs = Layer.succeed(
+            FileSystem.FileSystem,
+            FileSystem.FileSystem.of({
+              ...fs,
+              readFileString: (filePath, encoding) =>
+                Effect.suspend(() => {
+                  if (filePath.endsWith("settings.json")) readCount += 1;
+                  return fs.readFileString(filePath, encoding);
+                }),
+            }),
+          );
+          const settingsLayer = ServerSettingsModule.layer.pipe(
+            Layer.provide(ServerSecretStore.layer),
+            Layer.provide(ManagedPolicy.layerFromSource.pipe(Layer.provide(sourceLayer))),
+            Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
+            Layer.provideMerge(
+              Layer.fresh(
+                ServerConfig.layerTest(process.cwd(), { prefix: "t3code-ui-policy-skip-" }),
+              ),
+            ),
+            Layer.provide(countedFs),
+          );
+
+          yield* Effect.gen(function* () {
+            const config = yield* ServerConfig.ServerConfig;
+            yield* fs.writeFileString(config.settingsPath, `{"responseStreamingMode":"turn"}\n`);
+            const service = yield* ServerSettingsModule.ServerSettingsService;
+            yield* service.start;
+            const settingsChanges = yield* (yield* service.subscribeChanges).pipe(
+              Stream.toQueue({ capacity: 16 }),
+            );
+            const policyChanges = yield* (yield* service.subscribeManagedPolicyChanges!).pipe(
+              Stream.toQueue({ capacity: 16 }),
+            );
+            const baselineReads = readCount;
+
+            // UI-only change should update managedPolicy summary without re-reading settings.json or emitting settingsChanges.
+            yield* Ref.set(docRef, {
+              schemaVersion: 1,
+              organization: "Plana",
+              ui: { hidden: ["git", "dev"] },
+              clientSettings: { language: { value: "sv", locked: true } },
+            });
+            yield* Queue.offer(trigger, undefined);
+            const uiSummary = yield* Queue.take(policyChanges);
+            assert.deepEqual(uiSummary?.ui, { hidden: ["git", "dev"] });
+            yield* Effect.yieldNow;
+            assert.equal(readCount, baselineReads);
+            assert.isTrue((yield* Queue.poll(settingsChanges))._tag === "None");
+
+            // Settings-affecting change should reload and emit settingsChanges.
+            yield* Ref.set(docRef, {
+              schemaVersion: 1,
+              organization: "Plana",
+              ui: { hidden: ["git", "dev"] },
+              settings: { defaultRuntimeMode: { value: "approval-required", locked: true } },
+            });
+            yield* Queue.offer(trigger, undefined);
+            const updatedSettings = yield* Queue.take(settingsChanges);
+            assert.equal(updatedSettings.defaultRuntimeMode, "approval-required");
+            assert.isAbove(readCount, baselineReads);
+          }).pipe(Effect.scoped, Effect.provide(settingsLayer));
+        }),
+    );
+  },
 );

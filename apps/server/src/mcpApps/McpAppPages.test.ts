@@ -9,12 +9,16 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import { HttpClient } from "effect/http";
 
 import * as ServerConfig from "../config.ts";
 import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   inbox,
@@ -501,4 +505,62 @@ describe("McpAppPages", () => {
       assert.lengthOf(resource.contents, 1);
     }).pipe(withToken, Effect.provide(pagesLayer(fake)));
   });
+
+  it.effect("emits pagesChanged when an agent completes a configured MCP server tool call", () =>
+    Effect.gen(function* () {
+      const fake = makeFakeExecutor({ apps: [items] });
+      const pubsub = yield* PubSub.unbounded<any>();
+      const sink = {
+        latestSequence: () => Effect.succeed(0),
+        stream: () => Stream.fromPubSub(pubsub),
+      } as unknown as EventSink.EventSinkV2["Service"];
+      const eventSinkLayer = Layer.succeed(EventSink.EventSinkV2, sink);
+
+      yield* Effect.gen(function* () {
+        const pages = yield* McpAppPages.McpAppPages;
+        const settings = yield* ServerSettings.ServerSettingsService;
+        const changes = yield* pages.subscribeChanges.pipe(Stream.toQueue({ capacity: 16 }));
+        yield* Effect.yieldNow;
+
+        const publishTool = (id: string, toolName: string, completedAt: string | null) =>
+          PubSub.publish(pubsub, {
+            sequence: 1,
+            commandId: null,
+            event: {
+              type: "turn-item.updated",
+              payload: { id, type: "dynamic_tool", toolName, completedAt },
+            },
+          });
+
+        // Incomplete tool call should not notify.
+        yield* publishTool("tool-1", "mcp__executor__linear.create_issue", null);
+        yield* Effect.yieldNow;
+        assert.isTrue((yield* Queue.poll(changes))._tag === "None");
+
+        // Completed tool call notifies with app slug, and duplicate updates for same id are deduped.
+        yield* publishTool("tool-1", "mcp__executor__linear.create_issue", "2026-12-09T12:00:00Z");
+        yield* publishTool("tool-1", "mcp__executor__linear.create_issue", "2026-12-09T12:00:00Z");
+        assert.deepStrictEqual(yield* Queue.take(changes), { app: "linear" });
+        yield* Effect.yieldNow;
+        assert.isTrue((yield* Queue.poll(changes))._tag === "None");
+
+        // Tool call on another server is ignored.
+        yield* publishTool("tool-2", "mcp__other__linear.create_issue", "2026-12-09T12:00:01Z");
+        yield* Effect.yieldNow;
+        assert.isTrue((yield* Queue.poll(changes))._tag === "None");
+
+        // Non-namespaced tool notifies all apps, and hyphenated server names normalize `-` -> `_`.
+        yield* publishTool("tool-3", "mcp__executor__global_action", "2026-12-09T12:00:02Z");
+        assert.deepStrictEqual(yield* Queue.take(changes), {});
+
+        yield* settings.updateSettings({ mcpAppPages: { server: "my-exec" } });
+        yield* publishTool("tool-4", "mcp__my_exec__notes.update", "2026-12-09T12:00:03Z");
+        assert.deepStrictEqual(yield* Queue.take(changes), { app: "notes" });
+      }).pipe(
+        Effect.scoped,
+        withToken,
+        Effect.provide(pagesLayer(fake).pipe(Layer.provide(eventSinkLayer))),
+      );
+    }),
+  );
 });

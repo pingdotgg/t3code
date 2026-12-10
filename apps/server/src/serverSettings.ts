@@ -59,6 +59,7 @@ import {
   fallbackTextGenerationModelSelection,
   isModelSelectionProviderEnabled,
 } from "@t3tools/shared/serverSettings";
+import { jsonValuesEqual } from "@t3tools/shared/managedPolicySettings";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
@@ -1715,10 +1716,22 @@ const make = Effect.gen(function* () {
     yield* Deferred.await(linkTargetReady);
 
     // Subscribe before the watch starts, so the first reload cannot slip past.
+    const policySettingsState = (snapshot: ManagedPolicy.ManagedPolicySnapshot) => ({
+      settings: snapshot.document?.settings,
+      maxRuntimeMode: snapshot.document?.limits?.maxRuntimeMode,
+      providers: snapshot.document?.limits?.providers,
+    });
+    let lastPolicySettings = policySettingsState(managedPolicyService);
     const policyChanges = yield* managedPolicyService.subscribeChanges.pipe(
       Effect.provideService(Scope.Scope, watcherScope),
     );
     yield* policyChanges.pipe(
+      Stream.filter((snapshot) => {
+        const next = policySettingsState(snapshot);
+        if (jsonValuesEqual(lastPolicySettings, next)) return false;
+        lastPolicySettings = next;
+        return true;
+      }),
       Stream.runForEach(() => revalidateAndEmitSafely),
       Effect.ignoreCause({ log: true }),
       Effect.forkIn(watcherScope),

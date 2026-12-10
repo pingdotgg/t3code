@@ -279,7 +279,6 @@ const overlayInstance = (
     name: variable.name,
     value: variable.value,
     sensitive: variable.sensitive === true,
-    ...(rule.pin?.locked === true ? { locked: true } : {}),
   }));
   const pinnedByName = new Map(
     pinnedEnvironment.map((variable) => [variableKey(variable.name), variable]),

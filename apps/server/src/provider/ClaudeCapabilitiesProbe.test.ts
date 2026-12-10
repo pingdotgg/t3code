@@ -2,13 +2,15 @@
 import * as NodeFSP from "node:fs/promises";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ClaudeSettings, type ServerProvider } from "@t3tools/contracts";
+import { ClaudeSettings, ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
 import { vi } from "vite-plus/test";
 import * as ClaudeSdk from "@anthropic-ai/claude-agent-sdk";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
+
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 
 import {
   buildClaudeCapabilitiesProbeQueryOptions,
@@ -65,7 +67,26 @@ it.effect("keeps the machine's slash commands while a workspace probe fails", ()
       } as unknown as ServerProvider,
       workspace,
       { PATH: hostPath, HOME: workspace },
-      { ANTHROPIC_BASE_URL: "https://locked.example", ANTHROPIC_API_KEY: "locked-key" },
+    ).pipe(
+      Effect.provide(
+        ManagedPolicy.layerTest({
+          schemaVersion: 1,
+          organization: "Example Corp",
+          limits: {
+            providers: {
+              instances: {
+                [ProviderDriverKind.make("claudeAgent")]: {
+                  locked: true,
+                  environment: [
+                    { name: "ANTHROPIC_BASE_URL", value: "https://locked.example" },
+                    { name: "ANTHROPIC_API_KEY", value: "locked-key" },
+                  ],
+                },
+              },
+            },
+          },
+        }),
+      ),
     );
     const settingsPath = query.mock.calls[0]?.[0].options?.settings;
     if (typeof settingsPath !== "string") throw new Error("Probe passed inline settings");

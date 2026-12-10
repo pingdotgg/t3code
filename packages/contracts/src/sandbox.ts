@@ -120,30 +120,28 @@ const ensureSandboxRpc = Rpc.make("ensureSandbox", {
 export const SandboxAccountRequest = Schema.Struct({ userId: TrimmedNonEmptyString });
 export type SandboxAccountRequest = typeof SandboxAccountRequest.Type;
 
-/** Reboots the account's own sandbox, which restarts the server its image starts. */
-export const SandboxRestartRequest = SandboxAccountRequest;
+/** @deprecated Use `SandboxAccountRequest`. */
 export type SandboxRestartRequest = SandboxAccountRequest;
+/** @deprecated Use `SandboxAccountRequest`. */
+export type SandboxDeleteRequest = SandboxAccountRequest;
+/** @deprecated Use `SandboxAccountRequest`. */
+export type SandboxKeepAwakeRequest = SandboxAccountRequest;
 
+/** Reboots the account's own sandbox, which restarts the server its image starts. */
 const restartSandboxRpc = Rpc.make("restartSandbox", {
-  payload: SandboxRestartRequest,
+  payload: SandboxAccountRequest,
   error: SandboxEnsureRpcError,
 });
 
 /** Deletes the account's own sandbox, if it has one. */
-export const SandboxDeleteRequest = SandboxAccountRequest;
-export type SandboxDeleteRequest = SandboxAccountRequest;
-
 const deleteSandboxRpc = Rpc.make("deleteSandbox", {
-  payload: SandboxDeleteRequest,
+  payload: SandboxAccountRequest,
   error: SandboxEnsureRpcError,
 });
 
 /** Holds off the idle pause of the account's own sandbox while its agents work. */
-export const SandboxKeepAwakeRequest = SandboxAccountRequest;
-export type SandboxKeepAwakeRequest = SandboxAccountRequest;
-
 const keepSandboxAwakeRpc = Rpc.make("keepSandboxAwake", {
-  payload: SandboxKeepAwakeRequest,
+  payload: SandboxAccountRequest,
   error: SandboxEnsureRpcError,
 });
 

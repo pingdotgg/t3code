@@ -54,7 +54,7 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import { OtlpTracer, OtlpSerialization } from "effect/observability";
 
 import * as ServerConfig from "./config.ts";
-import { hostedAppUrlConfig } from "./cloud/publicConfig.ts";
+import { explicitHostedAppUrlConfig } from "./cloud/publicConfig.ts";
 import { ASSET_ROUTE_PREFIX, readMcpAppHtml, resolveAsset } from "./assets/AssetAccess.ts";
 import * as McpAppPages from "./mcpApps/McpAppPages.ts";
 import { sourceControlMediaResponse } from "./assets/sourceControlMediaResponse.ts";
@@ -927,7 +927,9 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
       ),
     );
     const hostedAppUrl = Option.getOrUndefined(
-      yield* Config.option(hostedAppUrlConfig).pipe(Effect.orElseSucceed(() => Option.none())),
+      yield* Config.option(explicitHostedAppUrlConfig).pipe(
+        Effect.orElseSucceed(() => Option.none()),
+      ),
     );
     if (!isDirectWebUiAllowed({ provisionedEnvironmentId, hostedAppUrl })) {
       const redirectUrl = directWebUiRedirectUrl({ hostedAppUrl });
