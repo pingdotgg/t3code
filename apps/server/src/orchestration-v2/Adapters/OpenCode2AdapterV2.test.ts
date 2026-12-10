@@ -3636,15 +3636,9 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
   );
 
   const userMcpName = (server: string) => `t3u-c26f2f1f-${server}`;
-  const setUserTools = (
-    servers: ReadonlyArray<string | { readonly name: string; readonly url: string }>,
-    disabledSkills: ReadonlyArray<string>,
-  ) =>
+  const setUserTools = (servers: ReadonlyArray<string>, disabledSkills: ReadonlyArray<string>) =>
     Effect.gen(function* () {
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-      const entries = servers.map((entry) =>
-        typeof entry === "string" ? { name: entry, url: `https://${entry}.example/mcp` } : entry,
-      );
       yield* mcpSessions.set({
         environmentId: EnvironmentId.make("environment:opencode2-adapter"),
         threadId,
@@ -3654,12 +3648,12 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         authorizationHeader: "Bearer thread-credential",
         browserToolsAvailable: false,
         tools: {
-          servers: entries.map(({ name, url }) => ({
+          servers: servers.map((name) => ({
             name,
-            transport: { type: "http" as const, url, headers: [] },
+            transport: { type: "http" as const, url: `https://${name}.example/mcp`, headers: [] },
           })),
           disabledSkills,
-          fingerprint: [...entries.map((e) => `${e.name}:${e.url}`), ...disabledSkills].join(","),
+          fingerprint: [...servers, ...disabledSkills].join(","),
         },
       });
     });
@@ -3668,12 +3662,11 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     disabledSkills: ReadonlyArray<string>,
     stale: ReadonlyArray<string> = [],
     shadowed: ReadonlyArray<{ action: string; resource: string; effect: string }> = [],
-    baseRules = t3Rules,
   ) =>
     out("session.update", {
       sessionID: SESSION,
       permissions: [
-        ...baseRules,
+        ...t3Rules,
         ...[
           ...servers.map((name) => ({
             action: `${userMcpName(name)}_*`,
@@ -3690,11 +3683,11 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         ...disabledSkills.map((name) => ({ action: "skill", resource: name, effect: "deny" })),
       ],
     });
-  const addUserMcp = (server: string, url = `https://${server}.example/mcp`) => [
+  const addUserMcp = (server: string) => [
     out("mcp.add", {
       server: userMcpName(server),
       "location[directory]": WORK,
-      config: { type: "remote", url },
+      config: { type: "remote", url: `https://${server}.example/mcp` },
     }),
     reply("mcp.add", null),
   ];
@@ -3703,9 +3696,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       | string
       | {
           readonly name: string;
-          readonly status:
-            | { readonly status: "connected" | "pending" | "disabled" }
-            | { readonly status: "failed" | "needs_auth"; readonly error: string };
+          readonly status: { readonly status: "failed"; readonly error: string };
         }
     >,
   ) => [
@@ -3749,13 +3740,13 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           reply("session.instructions.entry.put", null),
           ...prompt,
           succeeded,
-          // Settings drop docs_wiki and OpenCode keeps it: a deny outranks the `docs_*` allow.
-          userToolRules(["docs"], ["grill-me"], ["docs_wiki"]),
-          reply("session.update", null),
           removeUserMcp("docs_wiki"),
           reply("mcp.remove", { status: 500, body: { message: "busy" } }),
           ...addUserMcp("docs"),
           ...listMcp([userMcpName("docs"), userMcpName("docs_wiki")]),
+          // Settings drop docs_wiki and OpenCode keeps it: a deny outranks the `docs_*` allow.
+          userToolRules(["docs"], ["grill-me"], ["docs_wiki"]),
+          reply("session.update", null),
           ...prompt,
           // An external server keeps its MCP servers while T3's event stream reconnects.
           ...reconnected({}, "succeeded"),
@@ -3795,135 +3786,86 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect(
-    "shadows connected native OpenCode MCP servers, skips ambiguous or unhealthy ones, and clears denies on unload",
-    () =>
-      Effect.gen(function* () {
-        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-        yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
-        const configured = ["browse", "docs", "notes_api", "opencode", "needs_login", "offline"];
-        const configuredV2 = [
-          { name: "browse", url: "https://browse-v2.example/mcp" },
-          "docs",
-          "notes_api",
-          "opencode",
-          "needs_login",
-          "offline",
-        ];
-        const unshadowed = ["docs", "notes_api", "opencode", "needs_login", "offline"];
-        yield* setUserTools(configured, []);
-        const prompt = [
-          out("session.prompt", { sessionID: SESSION, id: PROMPT_ID, text: "<any>" }),
-          promptAccepted,
-        ];
-        const succeeded = event("session.execution.succeeded", { sessionID: SESSION });
-        const inventory = [
-          "browse",
-          "docs",
-          "docs.wiki",
-          "notes",
-          "notes_api",
-          "opencode",
-          "needs_login",
-          "offline",
-          "linkedin",
-          userMcpName("browse"),
-          userMcpName("docs"),
-          userMcpName("notes_api"),
-          userMcpName("opencode"),
-          {
-            name: userMcpName("needs_login"),
-            status: { status: "needs_auth" as const, error: "Sign in required" },
-          },
-          {
-            name: userMcpName("offline"),
-            status: { status: "failed" as const, error: "Connection refused" },
-          },
-        ];
-        const runtime = yield* openCode2ReplayRuntime(
-          [
-            ...opening,
-            out("session.get", { sessionID: SESSION }),
-            replyData("session.get", sessionInfo()),
-            ...noOpenRequests,
-            userToolRules(configured, []),
-            reply("session.update", null),
-            ...configured.flatMap((name) => addUserMcp(name)),
-            ...listMcp(inventory),
-            out("session.instructions.entry.put", {
-              sessionID: SESSION,
-              key: "t3-code",
-              value: "<any>",
-            }),
-            reply("session.instructions.entry.put", null),
-            // Only connected, unambiguous browse is shadowed; docs (longer docs.wiki), notes_api
-            // (shorter notes), opencode (built-in prefix), needs_login, and offline are left alone.
-            userToolRules(
-              configured,
-              [],
-              [],
-              [{ action: "browse_*", resource: "*", effect: "deny" }],
-            ),
-            reply("session.update", null),
-            ...prompt,
-            succeeded,
-            // Transient mcp.list error with unchanged config preserves the verified browse shadow.
-            ...configured.flatMap((name) => addUserMcp(name)),
-            out("mcp.list", { "location[directory]": WORK }),
-            reply("mcp.list", { status: 500, body: { message: "temporary error" } }),
-            ...prompt,
-            succeeded,
-            // Transient mcp.list error after browse's endpoint changes drops the unverified shadow.
-            ...addUserMcp("browse", "https://browse-v2.example/mcp"),
-            ...unshadowed.flatMap((name) => addUserMcp(name)),
-            out("mcp.list", { "location[directory]": WORK }),
-            reply("mcp.list", { status: 500, body: { message: "temporary error" } }),
-            userToolRules(configured, []),
-            reply("session.update", null),
-            ...prompt,
-            succeeded,
-            // Once mcp.list confirms the updated browse replacement is connected, shadowing resumes.
-            ...addUserMcp("browse", "https://browse-v2.example/mcp"),
-            ...unshadowed.flatMap((name) => addUserMcp(name)),
-            ...listMcp(inventory),
-            userToolRules(
-              configured,
-              [],
-              [],
-              [{ action: "browse_*", resource: "*", effect: "deny" }],
-            ),
-            reply("session.update", null),
-            ...prompt,
-            succeeded,
-            // Unload fails to clear persisted denies: keep shadowed browse alive and remove only unshadowed servers.
-            userToolRules(configured, []),
-            reply("session.update", { status: 500, body: { message: "busy" } }),
-            ...unshadowed.map(removeUserMcp),
-            ...unshadowed.map(() => reply("mcp.remove", null)),
-            // Shutdown retries clearing persisted denies and removes browse only after session.update succeeds.
-            userToolRules(configured, []),
-            reply("session.update", null),
-            removeUserMcp("browse"),
-            reply("mcp.remove", null),
-          ],
-          { external: true },
-        );
-        const thread = yield* runtime.resumeThread({
-          providerThread: providerThread(yield* DateTime.now),
-          threadId,
-          modelSelection: bigPickle,
-          runtimePolicy: policy(),
-        });
-        for (const servers of [configured, configured, configuredV2, configuredV2]) {
-          yield* setUserTools(servers, []);
-          const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
-          const started = yield* runtime.startTurn(turnInput(thread)).pipe(Effect.forkScoped);
-          yield* TestClock.adjust("250 millis");
-          yield* Fiber.join(started);
-          assert.equal((yield* Fiber.join(terminal))?.status, "completed");
-        }
-        yield* runtime.unloadThread!({ providerThread: thread });
-      }),
+  it.effect("hides the user's own OpenCode MCP server behind T3's connected copy", () =>
+    Effect.gen(function* () {
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
+      const configured = ["browse", "docs", "opencode", "offline"];
+      yield* setUserTools(configured, []);
+      const prompt = [
+        out("session.prompt", { sessionID: SESSION, id: PROMPT_ID, text: "<any>" }),
+        promptAccepted,
+      ];
+      const succeeded = event("session.execution.succeeded", { sessionID: SESSION });
+      const runtime = yield* openCode2ReplayRuntime(
+        [
+          ...opening,
+          out("session.get", { sessionID: SESSION }),
+          replyData("session.get", sessionInfo()),
+          ...noOpenRequests,
+          userToolRules(configured, []),
+          reply("session.update", null),
+          // Without a listing T3 cannot tell its copy connected, so both stay visible.
+          ...configured.flatMap((name) => addUserMcp(name)),
+          out("mcp.list", { "location[directory]": WORK }),
+          reply("mcp.list", { status: 500, body: { message: "busy" } }),
+          out("session.instructions.entry.put", {
+            sessionID: SESSION,
+            key: "t3-code",
+            value: "<any>",
+          }),
+          reply("session.instructions.entry.put", null),
+          ...prompt,
+          succeeded,
+          // Only browse is hidden: `docs_*` would also hide docs.wiki, `opencode_*` OpenCode's
+          // own actions, and offline's copy did not connect.
+          ...configured.flatMap((name) => addUserMcp(name)),
+          ...listMcp([
+            "browse",
+            "docs",
+            "docs.wiki",
+            "opencode",
+            "offline",
+            userMcpName("browse"),
+            userMcpName("docs"),
+            userMcpName("opencode"),
+            {
+              name: userMcpName("offline"),
+              status: { status: "failed" as const, error: "Connection refused" },
+            },
+          ]),
+          userToolRules(
+            configured,
+            [],
+            [],
+            [{ action: "browse_*", resource: "*", effect: "deny" }],
+          ),
+          reply("session.update", null),
+          ...prompt,
+          succeeded,
+          // Unloading gives the session its browse back before T3's copy goes.
+          userToolRules(configured, []),
+          reply("session.update", null),
+          ...configured.map(removeUserMcp),
+          ...configured.map(() => reply("mcp.remove", null)),
+        ],
+        { external: true },
+      );
+      const thread = yield* runtime.resumeThread({
+        providerThread: providerThread(yield* DateTime.now),
+        threadId,
+        modelSelection: bigPickle,
+        runtimePolicy: policy(),
+      });
+      for (let turn = 0; turn < 2; turn++) {
+        const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+        const started = yield* runtime.startTurn(turnInput(thread)).pipe(Effect.forkScoped);
+        yield* TestClock.adjust("250 millis");
+        yield* Fiber.join(started);
+        assert.equal((yield* Fiber.join(terminal))?.status, "completed");
+      }
+      yield* runtime.unloadThread!({ providerThread: thread });
+    }),
   );
 
   // regression: #16142 OpenCode 2 threads were missing T3 Code's MCP tools
