@@ -11926,8 +11926,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         providerThread: harness.providerThread,
         taskIds,
         awaited: true,
-      }).pipe(Effect.forkScoped);
-      yield* Effect.yieldNow;
+      }).pipe(Effect.forkScoped({ startImmediately: true }));
       for (const frame of unread) yield* Queue.offer(harness.sdkMessages, frame);
       assert.deepStrictEqual((yield* Fiber.join(wait)).matched, matched);
       yield* Queue.offer(harness.sdkMessages, turnOneResult);
