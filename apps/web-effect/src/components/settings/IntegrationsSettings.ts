@@ -8,7 +8,7 @@ import {
   EnvironmentConnectReachability,
   EnvironmentId,
 } from "@t3tools/contracts";
-import { msg } from "gt-i18n";
+import { mFallback, msg } from "gt-i18n";
 import { Check, Copy, Eye, type IconNode, Lock, PenLine, ShieldCheck, ShieldOff } from "lucide";
 import type { M } from "gt-i18n";
 import * as Effect from "effect/Effect";
@@ -125,6 +125,8 @@ const UseInAnotherAppMessage = UiSchema.TaggedEnum({
   PressedTurnOn: { publish: Schema.Boolean },
   CompletedTurnOn: { outcome: T3Connect.CloudLinkOutcome },
   TimedOutConnecting: {},
+  OpenedTunnel: {},
+  LostTunnel: {},
   PressedSignIn: {},
   OpenedSignIn: {},
   PressedManageTunnels: {},
@@ -712,12 +714,9 @@ export const UseInAnotherAppDialog = Html.component({
           ? undefined
           : {
               environmentId: model.environmentId,
-              // Polls while the tunnel starts or a check said it is offline; the server has no push.
-              pollSeconds:
-                model.connecting ||
-                (typeof model.check !== "string" && model.check.result?.status !== "reachable")
-                  ? 5
-                  : 30,
+              // Polls while the tunnel starts or is in use, so the URL goes away if the host turns
+              // its tunnel off; the server has no push.
+              pollSeconds: model.connecting || typeof model.check !== "string" ? 5 : 30,
             },
     },
   },
@@ -781,6 +780,22 @@ export const UseInAnotherAppDialog = Html.component({
             Stream.succeed(
               UseInAnotherAppMessage.RequestedAutoCheck({ prior: queries.link.value }),
             ),
+          )
+        : null,
+      // A tunnel that went away takes its check with it, so a new one is checked before it opens.
+      typeof model.check !== "string" &&
+      AsyncResult.isSuccess(queries.link) &&
+      (queries.link.value === null || !isManagedTunnelActive(queries.link.value, undefined))
+        ? Subscription.make(
+            "mcp-gate-lost-tunnel",
+            Stream.succeed(UseInAnotherAppMessage.LostTunnel()),
+          )
+        : null,
+      // An opened tunnel ends the attempt, so a tunnel turned off later offers Turn on again.
+      model.connecting && gateOf(model, queries, mFallback).kind === "open"
+        ? Subscription.make(
+            "mcp-gate-opened",
+            Stream.succeed(UseInAnotherAppMessage.OpenedTunnel()),
           )
         : null,
       // Stops showing Connecting once a started tunnel has had time to come up.
@@ -905,6 +920,9 @@ export const UseInAnotherAppDialog = Html.component({
         );
       },
       TimedOutConnecting: ($) => $.evolve({ connecting: false }),
+      OpenedTunnel: ($) => $.evolve({ connecting: false }),
+      LostTunnel: ($) =>
+        $.model.check === "running" ? $.model : $.evolve({ check: "idle", checkPrior: null }),
       // Clerk's sign-in is its own modal, so this dialog closes first.
       // Closing unmounts this dialog, which would cancel the sign-in before Clerk opens it, so
       // the dialog closes once the modal is up.
