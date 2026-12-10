@@ -34,6 +34,7 @@ import { toastManager } from "../ui/toast";
 import { incompleteListings } from "../device/DeviceSetup";
 import { DeviceHostEditor } from "./DeviceHostEditor";
 import {
+  deviceHostRemoved,
   updateDeviceHosts,
   groupDeviceHosts,
   type DeviceHostGroup,
@@ -628,6 +629,17 @@ export function DeviceSourcesSettings(props: {
           key={editing.host.id}
           host={editing.host}
           isNew={editing.original === null}
+          removed={
+            editing.original !== null &&
+            deviceHostRemoved(
+              members.flatMap((member) =>
+                member.settings && (!editing.only || editing.only.has(member.environmentId))
+                  ? [member.settings.deviceHosts ?? []]
+                  : [],
+              ),
+              editing.original,
+            )
+          }
           targets={targets}
           busy={busy}
           onSave={(host) => void saveSsh(host, false, editing.original ?? host, editing.only)}

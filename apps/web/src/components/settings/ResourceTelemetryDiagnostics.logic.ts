@@ -70,6 +70,17 @@ export function formatCpuPercent(value: number): string {
   return formatFixed(Number(value.toFixed(1)), 1);
 }
 
+export function formatDurationSeconds(value: number): string {
+  const rounded = Number(value.toFixed(2));
+  return formatFixed(rounded, Number.isInteger(rounded) ? 0 : 2);
+}
+
+export function formatDurationMicros(value: number): string {
+  if (value < 1_000) return `${Math.round(value)} µs`;
+  if (value < 1_000_000) return `${formatDurationSeconds(value / 1_000)} ms`;
+  return `${formatDurationSeconds(value / 1_000_000)} s`;
+}
+
 export function formatCpuTime(seconds: number, resolve: MessageResolver = m): string {
   const format = (value: number, digits: number) =>
     formatFixed(value, Number.isInteger(value) ? 0 : digits);

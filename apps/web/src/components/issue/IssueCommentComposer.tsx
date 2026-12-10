@@ -16,6 +16,7 @@ import { m } from "~/i18n/messages";
 import { TextFieldSpeechControls, useTextFieldSpeech } from "~/speech/useTextFieldSpeech";
 import { issueEnvironment, refreshIssueLists } from "~/state/issues";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { markdownProseDirection } from "~/textDirection";
 
 import {
   COMPOSER_PILL_SLOT_BUTTON_CLASS_NAME,
@@ -114,6 +115,7 @@ export function IssueCommentComposer({
             <Textarea
               unstyled
               ref={textareaRef}
+              dir={markdownProseDirection(body)}
               rows={2}
               aria-label={gt`Add a comment`}
               placeholder={blocked ?? gt`Leave a comment`}
