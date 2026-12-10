@@ -7,6 +7,7 @@ import {
   draftSupportedRuntimeModes,
 } from "./chat/runtimeModeConfig";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
+import { getCodexCliTerminalLabel, isCodexCliTerminalId } from "../lib/codexCli.logic";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
@@ -1243,9 +1244,12 @@ export default function ChatView(props: ChatViewProps) {
   const activeTerminalLabelsById = (() => {
     const labels = new Map<string, string>();
     for (const session of activeThreadKnownSessions) {
+      const terminalId = session.target.terminalId;
       labels.set(
-        session.target.terminalId,
-        resolveTerminalSessionLabel(session.target.terminalId, session.state.summary, messages),
+        terminalId,
+        isCodexCliTerminalId(terminalId)
+          ? getCodexCliTerminalLabel(terminalId, messages)
+          : resolveTerminalSessionLabel(terminalId, session.state.summary, messages),
       );
     }
     return labels;
@@ -2152,6 +2156,11 @@ export default function ChatView(props: ChatViewProps) {
   const closeTerminalShortcutLabel = shortcutLabelForCommand(
     keybindings,
     "terminal.close",
+    terminalShortcutLabelOptions,
+  );
+  const codexCliShortcutLabel = shortcutLabelForCommand(
+    keybindings,
+    "codexCli.open",
     terminalShortcutLabelOptions,
   );
 
@@ -4645,6 +4654,7 @@ export default function ChatView(props: ChatViewProps) {
             splitVerticalShortcutLabel={splitTerminalVerticalShortcutLabel ?? undefined}
             newShortcutLabel={newTerminalShortcutLabel ?? undefined}
             closeShortcutLabel={closeTerminalShortcutLabel ?? undefined}
+            codexCliShortcutLabel={codexCliShortcutLabel ?? undefined}
             keybindings={keybindings}
             onAddTerminalContext={addTerminalContextToDraftStable}
           />
