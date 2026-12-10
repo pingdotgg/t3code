@@ -28,6 +28,7 @@ import {
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
+import * as ActivationGuard from "../launchFence/ActivationGuard.ts";
 import {
   ensurePinnedRuntimeInstalled,
   findPosixLauncher,
@@ -239,6 +240,7 @@ export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function
     const current = yield* fs.readFileString(shimPath).pipe(Effect.option);
     const quoted = Option.isSome(current) ? windowsShimTarget(current.value) : undefined;
     if (quoted === undefined || !ownsTarget(quoted)) return Option.none<string>();
+    yield* ActivationGuard.checkForHome(input.baseDir);
     yield* remember(shimPath);
     yield* fs
       .writeFileString(shimPath, `@echo off\r\n"${input.targetEntryPath}" %*`)
@@ -252,6 +254,7 @@ export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function
 
   const launcher = yield* findPosixLauncher({ launchedAs: input.launchedAs, versionsDir });
   if (launcher === undefined) return Option.none<string>();
+  yield* ActivationGuard.checkForHome(input.baseDir);
   yield* remember(launcher);
   yield* writePosixLauncher({
     launcher,

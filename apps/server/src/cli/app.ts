@@ -5,6 +5,7 @@ import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 
 import {
+  AuthDiagnosticsReadScope,
   DESKTOP_APP_ACTIVATION_PROTOCOL_VERSION,
   DesktopAppActivationErrorCode,
   DesktopAppActivationResponse,
@@ -16,18 +17,27 @@ import {
   type DesktopAppControlAddress,
 } from "@t3tools/shared/desktopAppControl";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { Argument, Command } from "effect/cli";
 
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { expandHomePath, resolveBaseDir } from "../os-jank.ts";
-import { baseDirFlag } from "./config.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import { baseDirFlag, resolveCliAuthConfig } from "./config.ts";
 import { fenceStatusCommand } from "./fence.ts";
+import * as RunningServer from "./runningServer.ts";
 
 const CLI_RESPONSE_TIMEOUT_MS = 17_000;
 const MAX_RESPONSE_BYTES = 64 * 1024;
@@ -285,3 +295,35 @@ export const fenceCommand = Command.make("fence").pipe(
   Command.withDescription("Inspect the launch fence for this RuCode server."),
   Command.withSubcommands([fenceStatusCommand]),
 );
+
+export const readActivationStatus = Effect.fn("cli.app.readActivationStatus")(function* (
+  baseDir: string,
+  origin: string,
+) {
+  const config = yield* resolveCliAuthConfig({ baseDir: Option.some(baseDir) }, Option.none(), {
+    prepareDirectories: false,
+    quietLogs: true,
+  });
+  const fs = yield* FileSystem.FileSystem;
+  if (!(yield* fs.exists(config.dbPath))) {
+    return yield* Effect.fail("The running server's auth database is missing.");
+  }
+
+  // Use the live auth database without running the CLI's migrations or cleanup.
+  const auth = EnvironmentAuth.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        ServerEnvironment.layerIdentity,
+        ServerSecretStore.layer,
+        ManagedPolicy.layer,
+        NodeSqliteClient.layer({ filename: config.dbPath, writerWorker: true }),
+      ),
+    ),
+    Layer.provide(ServerConfig.layer(config)),
+  );
+  return yield* RunningServer.serverClient(origin, [AuthDiagnosticsReadScope]).pipe(
+    Effect.flatMap((client) => client.launchFence.status({ headers: {} })),
+    Effect.provide(auth),
+    Effect.scoped,
+  );
+});

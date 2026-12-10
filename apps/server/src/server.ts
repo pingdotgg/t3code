@@ -150,6 +150,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as GitManager from "./git/GitManager.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as Keybindings from "./keybindings.ts";
+import * as ActivationGuard from "./launchFence/ActivationGuard.ts";
 import * as LaunchFence from "./launchFence/LaunchFence.ts";
 import * as LaunchFenceStatusHttp from "./launchFence/LaunchFenceStatusHttp.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
@@ -815,8 +816,13 @@ const layerBootServiceControl = BootServiceControl.layer.pipe(
           cliVersion: packageJson.version,
         });
       }),
-    ).pipe(Layer.provide(ProcessRunner.layer), Layer.provide(FetchHttpClient.layer)),
+    ).pipe(
+      Layer.provide(ActivationGuard.layerInProcess),
+      Layer.provide(ProcessRunner.layer),
+      Layer.provide(FetchHttpClient.layer),
+    ),
   ),
+  Layer.provide(layerDispatchPair),
 );
 
 const layerClaudeSessionRegistry = ClaudeSessionRegistry.layer.pipe(

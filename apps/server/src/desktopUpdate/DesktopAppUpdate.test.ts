@@ -1,18 +1,28 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import type { DesktopUpdateState, DesktopUpdateStatusReport } from "@t3tools/contracts";
+import {
+  ServerSelfUpdateError,
+  type DesktopUpdateState,
+  type DesktopUpdateStatusReport,
+  type LaunchFenceHold,
+} from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
+import * as RestartGuard from "../dispatchPair/RestartGuard.ts";
+import * as LaunchFence from "../launchFence/LaunchFence.ts";
 import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
 import * as DesktopAppUpdate from "./DesktopAppUpdate.ts";
+
+const encodeServerSelfUpdateError = Schema.encodeEffect(ServerSelfUpdateError);
 
 function makeState(overrides: Partial<DesktopUpdateState> = {}): DesktopUpdateState {
   return {
@@ -63,7 +73,28 @@ interface HarnessOptions {
   readonly controlFd?: number | undefined;
   readonly reports?: (requestId: string) => readonly DesktopUpdateStatusReport[];
   readonly keepOpen?: boolean;
+  readonly fence?: LaunchFence.LaunchFenceValue;
+  readonly protectedWork?: RestartGuard.RestartGuard["Service"]["protectedWork"];
+  readonly onSubscribe?: Effect.Effect<void>;
 }
+
+const closedFence = { state: "closed" } as const;
+const expiredFence = { state: "stale" } as const;
+const unreadableFence = { state: "unreadable", reason: "the file is empty" } as const;
+const fenceRefusals = [
+  { outcome: "open", hold: null, reason: "no fence is held" },
+  { outcome: "expired", hold: expiredFence, reason: "the fence has expired" },
+  { outcome: "unreadable", hold: unreadableFence, reason: "the fence record cannot be read" },
+] as const;
+const preparedReport = (requestId: string) =>
+  report(requestId, makeState({ status: "downloaded", downloadedVersion: "1.2.4" }), {
+    outcome: "ready-to-install",
+  });
+const failedInstall = (requestId: string) =>
+  report(requestId, makeState({ status: "downloaded" }), {
+    outcome: "failed",
+    reason: "installer refused",
+  });
 
 const makeHarness = Effect.fn("test.make_desktop_app_update_harness")(function* (
   options: HarnessOptions = {},
@@ -71,6 +102,8 @@ const makeHarness = Effect.fn("test.make_desktop_app_update_harness")(function* 
   const fs = yield* FileSystem.FileSystem;
   const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-desktop-app-update-test-" });
   const requestIdDeferred = yield* Deferred.make<string>();
+  const requests: string[] = [];
+  const commits: string[] = [];
   const baseConfig = yield* ServerConfig.ServerConfig.pipe(
     Effect.provide(ServerConfig.layerTest(process.cwd(), baseDir)),
   );
@@ -92,24 +125,168 @@ const makeHarness = Effect.fn("test.make_desktop_app_update_harness")(function* 
   );
 
   const service = yield* DesktopAppUpdate.make().pipe(
+    Effect.provideService(
+      LaunchFence.LaunchFence,
+      options.fence ?? { enforced: false, read: Effect.succeed(null) },
+    ),
+    Effect.provideService(RestartGuard.RestartGuard, {
+      ...RestartGuard.idle,
+      protectedWork: options.protectedWork ?? RestartGuard.idle.protectedWork,
+    }),
     Effect.provide(
       Layer.mergeAll(
         DesktopTelemetryReceiver.layerTest({
           requestDesktopUpdate: (requestId) =>
-            Deferred.succeed(requestIdDeferred, requestId).pipe(Effect.asVoid),
-          desktopUpdates: Effect.succeed({
-            latest: Option.none<DesktopUpdateStatusReport>(),
-            changes,
-          }),
+            Effect.sync(() => requests.push(requestId)).pipe(
+              Effect.andThen(Deferred.succeed(requestIdDeferred, requestId)),
+              Effect.asVoid,
+            ),
+          commitDesktopUpdate: (requestId) => Effect.sync(() => void commits.push(requestId)),
+          desktopUpdates: (options.onSubscribe ?? Effect.void).pipe(
+            Effect.as({ latest: Option.none<DesktopUpdateStatusReport>(), changes }),
+          ),
         }),
         ServerConfig.layer(config),
       ),
     ),
   );
-  return { service };
+  return { service, requests, commits };
 });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("desktop app update", (it) => {
+  it.effect.each(fenceRefusals)(
+    "refuses prepare and commit with an $outcome enforced fence before requesting desktop work",
+    ({ hold, reason }) =>
+      Effect.gen(function* () {
+        const { service, requests, commits } = yield* makeHarness({
+          fence: { enforced: true, read: Effect.succeed(hold) },
+          reports: (requestId) => [preparedReport(requestId)],
+        });
+        for (const operation of [service.run(() => Effect.void), service.commit("prepared")]) {
+          const error = yield* operation.pipe(Effect.flip);
+          const encoded = yield* encodeServerSelfUpdateError(error);
+          expect(encoded._tag).toBe("ServerSelfUpdateError");
+          expect(encoded.reason).toContain(reason);
+          expect(encoded.launchFence).toEqual(hold ?? undefined);
+          if (hold === null) expect(encoded.cause).toEqual({ state: "open" });
+        }
+        expect(requests).toEqual([]);
+        expect(commits).toEqual([]);
+      }),
+  );
+
+  it.effect.each([
+    { work: { queuedRuns: 1, owedWakes: 2 }, reasons: ["queued runs 1", "owed wakes 2"] },
+    { work: { unreadable: true }, reasons: ["protected work could not be read"] },
+  ])("checks work after subscribing for commit and refuses for $reasons", ({ work, reasons }) =>
+    Effect.gen(function* () {
+      const quiet = yield* RestartGuard.idle.protectedWork;
+      let protectedWork = quiet;
+      let prepared = false;
+      const { service, requests, commits } = yield* makeHarness({
+        fence: { enforced: true, read: Effect.succeed(closedFence) },
+        protectedWork: Effect.sync(() => protectedWork),
+        onSubscribe: Effect.sync(() => {
+          if (prepared) protectedWork = { ...quiet, ...work };
+        }),
+        reports: (requestId) => [preparedReport(requestId), failedInstall(requestId)],
+      });
+      const token = (yield* service.run(() => Effect.void)).desktopUpdateToken ?? "missing";
+      prepared = true;
+      const accepted: string[] = [];
+      const commit = service.commit(token, () => Effect.sync(() => void accepted.push(token)));
+      const error = yield* commit.pipe(Effect.flip);
+      expect(error.launchFence).toEqual(closedFence);
+      for (const reason of reasons) expect(error.reason).toContain(reason);
+      expect(commits).toEqual([]);
+      expect(accepted).toEqual([]);
+
+      prepared = false;
+      protectedWork = quiet;
+      expect((yield* commit.pipe(Effect.flip)).reason).toBe("installer refused");
+      expect(commits).toEqual(requests);
+      expect(accepted).toEqual(requests);
+    }),
+  );
+
+  it.effect.each(fenceRefusals)(
+    "rereads the fence after subscribing for commit and refuses an $outcome fence",
+    ({ hold, reason }) =>
+      Effect.gen(function* () {
+        let currentFence: LaunchFenceHold | null = closedFence;
+        let prepared = false;
+        const { service, commits } = yield* makeHarness({
+          fence: { enforced: true, read: Effect.sync(() => currentFence) },
+          onSubscribe: Effect.sync(() => {
+            if (prepared) currentFence = hold;
+          }),
+          reports: (requestId) => [preparedReport(requestId), failedInstall(requestId)],
+        });
+        const token = (yield* service.run(() => Effect.void)).desktopUpdateToken ?? "missing";
+        prepared = true;
+        const error = yield* service.commit(token).pipe(Effect.flip);
+        expect(error.reason).toContain(reason);
+        expect(error.launchFence).toEqual(hold ?? undefined);
+        expect(commits).toEqual([]);
+      }),
+  );
+
+  it.effect("refuses desktop preparation when the closed fence has work owed", () =>
+    Effect.gen(function* () {
+      const quiet = yield* RestartGuard.idle.protectedWork;
+      const { service, requests } = yield* makeHarness({
+        fence: { enforced: true, read: Effect.succeed(closedFence) },
+        protectedWork: Effect.succeed({ ...quiet, owedWakes: 1 }),
+        reports: (requestId) => [preparedReport(requestId)],
+      });
+      const error = yield* service.run(() => Effect.void).pipe(Effect.flip);
+      expect(error.reason).toContain("owed wakes 1");
+      expect(error.launchFence).toEqual(closedFence);
+      expect(requests).toEqual([]);
+    }),
+  );
+
+  it.effect("allows explicit desktop staging with an open fence and still refuses commit", () =>
+    Effect.gen(function* () {
+      const { service, requests, commits } = yield* makeHarness({
+        fence: { enforced: true, read: Effect.succeed(null) },
+        reports: (requestId) => [preparedReport(requestId), failedInstall(requestId)],
+      });
+      const staged = yield* service.run(() => Effect.void, undefined, { stageOnly: true });
+      expect(staged).toEqual({
+        targetVersion: "1.2.4",
+        method: "desktop-app",
+        desktopUpdateToken: requests[0],
+      });
+      const error = yield* service.commit(staged.desktopUpdateToken ?? "missing").pipe(Effect.flip);
+      expect(error.reason).toContain("no fence is held");
+      expect(commits).toEqual([]);
+    }),
+  );
+
+  it.effect.each([
+    { enforced: true, hold: closedFence, unreadable: false },
+    { enforced: false, hold: unreadableFence, unreadable: true },
+  ])("passes through the prepared token when permitted (enforced $enforced)", (input) =>
+    Effect.gen(function* () {
+      const quiet = yield* RestartGuard.idle.protectedWork;
+      const { service, requests, commits } = yield* makeHarness({
+        fence: { enforced: input.enforced, read: Effect.succeed(input.hold) },
+        protectedWork: Effect.succeed({ ...quiet, unreadable: input.unreadable }),
+        reports: (requestId) => [preparedReport(requestId), failedInstall(requestId)],
+      });
+      const token = (yield* service.run(() => Effect.void)).desktopUpdateToken ?? "missing";
+      const accepted: string[] = [];
+      const error = yield* service
+        .commit(token, () => Effect.sync(() => void accepted.push(token)))
+        .pipe(Effect.flip);
+      expect(error.reason).toBe("installer refused");
+      expect(requests).toHaveLength(1);
+      expect(commits).toEqual(requests);
+      expect(accepted).toEqual(requests);
+    }),
+  );
+
   it.effect("collapses state reports into progress stages and succeeds on installing", () =>
     Effect.gen(function* () {
       const { service } = yield* makeHarness({

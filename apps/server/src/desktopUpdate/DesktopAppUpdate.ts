@@ -16,10 +16,56 @@ import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
+import * as RestartGuard from "../dispatchPair/RestartGuard.ts";
+import * as LaunchFence from "../launchFence/LaunchFence.ts";
 import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
 
 const DESKTOP_UPDATE_TIMEOUT = Duration.minutes(20);
 const DESKTOP_INSTALL_TIMEOUT = Duration.minutes(2);
+
+export const makeEnforcedUpdateCheck = Effect.gen(function* () {
+  const fence = yield* LaunchFence.LaunchFence;
+  if (!fence.enforced) return;
+  const guard = Option.getOrUndefined(yield* Effect.serviceOption(RestartGuard.RestartGuard));
+  const requireClosedFence = LaunchFence.requireValidClosedFence.pipe(
+    Effect.provideService(LaunchFence.LaunchFence, fence),
+    Effect.mapError(
+      (error) =>
+        new ServerSelfUpdateError({
+          reason: error.message,
+          ...(error.hold === undefined
+            ? { cause: { state: error.cause } }
+            : { launchFence: error.hold }),
+        }),
+    ),
+  );
+
+  return Effect.gen(function* () {
+    const work = yield* guard?.protectedWork ?? Effect.undefined;
+    const hold = yield* requireClosedFence;
+    if (work === undefined || work.unreadable) {
+      return yield* new ServerSelfUpdateError({
+        reason: "The server's protected work could not be read.",
+        launchFence: hold,
+      });
+    }
+    if (!RestartGuard.isQuiet(work)) {
+      const counts = [
+        `working threads ${work.workingThreads}`,
+        `running parts ${work.runningParts}`,
+        `queued runs ${work.queuedRuns}`,
+        `owed wakes ${work.owedWakes}`,
+        `due scheduled tasks ${work.scheduledTasksDue}`,
+        `pull request watches ${work.pullRequestWatches}`,
+        `held runs ${work.heldRuns}`,
+      ].join(", ");
+      return yield* new ServerSelfUpdateError({
+        reason: `This server still owes protected work (${counts}).`,
+        launchFence: hold,
+      });
+    }
+  });
+});
 
 function desktopUpdateProgressStage(
   state: DesktopUpdateState,
@@ -45,6 +91,7 @@ export class DesktopAppUpdate extends Context.Service<
         stage: ServerSelfUpdateProgressStage,
       ) => Effect.Effect<void, ServerSelfUpdateError>,
       trackSwitch?: DesktopTelemetryReceiver.DesktopTrackSwitch,
+      options?: { readonly stageOnly: true },
     ) => Effect.Effect<ServerSelfUpdateResult, ServerSelfUpdateError>;
     /** Success stops the server; returns only on installation failure or timeout. */
     readonly commit: (
@@ -58,6 +105,7 @@ export const make = Effect.fn("desktopUpdate.desktopAppUpdate.make")(function* (
   const config = yield* ServerConfig.ServerConfig;
   const random = yield* SecureRandom.SecureRandom;
   const receiver = yield* DesktopTelemetryReceiver.DesktopTelemetryReceiver;
+  const checkEnforcedUpdate = yield* makeEnforcedUpdateCheck;
   const inFlight = yield* Ref.make(false);
 
   const available = config.mode === "desktop" && config.desktopTelemetryControlFd !== undefined;
@@ -152,7 +200,7 @@ export const make = Effect.fn("desktopUpdate.desktopAppUpdate.make")(function* (
   });
 
   const run: DesktopAppUpdate["Service"]["run"] = Effect.fn("desktopUpdate.desktopAppUpdate.run")(
-    function* (reportProgress, trackSwitch) {
+    function* (reportProgress, trackSwitch, options) {
       if (!available) {
         return yield* failWith(
           "This server was not started by the RuCode desktop app, so it cannot drive a desktop update.",
@@ -173,6 +221,9 @@ export const make = Effect.fn("desktopUpdate.desktopAppUpdate.make")(function* (
             );
           // Subscribe before requesting to catch fast reports.
           const { changes } = yield* receiver.desktopUpdates;
+          if (options?.stageOnly !== true && checkEnforcedUpdate !== undefined) {
+            yield* checkEnforcedUpdate;
+          }
           yield* receiver
             .requestDesktopUpdate(requestId, trackSwitch)
             .pipe(
@@ -212,6 +263,7 @@ export const make = Effect.fn("desktopUpdate.desktopAppUpdate.make")(function* (
           onNone: () => changes,
           onSome: (report) => Stream.concat(Stream.make(report), changes),
         });
+        if (checkEnforcedUpdate !== undefined) yield* checkEnforcedUpdate;
         yield* Effect.uninterruptible(
           receiver.commitDesktopUpdate(requestId).pipe(
             Effect.mapError((error) => failWith("Could not reach the RuCode desktop app.", error)),
