@@ -63,6 +63,7 @@ import { resolveShortcutCommand, type ShortcutMatchContext } from "~/keybindings
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import {
   prepareDraftCheckout,
+  useFocusComposerAfterHandoff,
   usePullRequestDefaultMergeMethodResolver,
   writeHandoffToComposer,
 } from "./usePullRequestActions";
@@ -940,6 +941,7 @@ export function PullRequestDetailPanel({
   const [pendingAction, setPendingAction] = useState<PullRequestAction | null>(null);
   const actionPending = pendingAction !== null;
   const newThread = useNewThreadHandler();
+  const focusComposerAfterHandoff = useFocusComposerAfterHandoff();
   const { environments } = useEnvironments();
   const pickableEnvironments =
     context === "page"
@@ -1094,6 +1096,7 @@ export function PullRequestDetailPanel({
     if (session === null) return null;
     if (task === null) return session;
     writeHandoffToComposer(session.draftId, task);
+    if (opened === undefined) focusComposerAfterHandoff();
     return session;
   };
 

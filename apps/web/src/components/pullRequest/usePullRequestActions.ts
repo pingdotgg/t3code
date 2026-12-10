@@ -34,6 +34,8 @@ import { useProjects } from "~/state/entities";
 import { usePrimaryEnvironmentId } from "~/state/environments";
 
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
+import { useComposerHandleContext } from "~/composerHandleContext";
+import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { usePreparePullRequestThreadAction } from "~/state/sourceControlActions";
 import { trackPendingDraftCheckout } from "~/lib/draftWorkspaceDefaults";
@@ -372,6 +374,20 @@ export interface PullRequestThreadTask {
   reviewComments?: ReadonlyArray<ReviewCommentContext>;
 }
 
+/**
+ * A thread focuses its composer as it opens, before a handoff written after opening reaches the
+ * editor, so the caret is moved after the handoff once the composer shows it.
+ */
+export function useFocusComposerAfterHandoff() {
+  const composerRef = useComposerHandleContext();
+  // Thread entry leaves touch composers unfocused so the on-screen keyboard stays closed.
+  const isCoarsePointer = useMediaQuery({ pointer: "coarse" });
+  return () => {
+    if (isCoarsePointer) return;
+    window.requestAnimationFrame(() => composerRef?.current?.focusAtEnd());
+  };
+}
+
 export function writeHandoffToComposer(
   target: ScopedThreadRef | DraftId,
   task: PullRequestThreadTask,
@@ -454,6 +470,7 @@ export function usePullRequestHandoffs({
   detail: PullRequestHandoffDetail | null;
 }) {
   const newThread = useNewThreadHandler();
+  const focusComposerAfterHandoff = useFocusComposerAfterHandoff();
   const prepareThread = usePreparePullRequestThreadAction({
     environmentId,
     cwd: detail?.workspaceRoot ?? null,
@@ -481,6 +498,7 @@ export function usePullRequestHandoffs({
     if (session === null) return null;
     if (task === null) return session;
     writeHandoffToComposer(session.draftId, task);
+    if (opened === undefined) focusComposerAfterHandoff();
     return session;
   };
 
