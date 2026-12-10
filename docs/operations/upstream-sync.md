@@ -30,12 +30,26 @@ A row's Decision is one of three:
 - `adopt theirs, rebuild ours`: the same at merge time, because upstream's version is the base to
   build on. RuCode's feature is rebuilt on top of it afterwards, as follow-up work.
 
-`register.ts check` fails when a path RuCode changed matches no row, or matches rows that disagree
-with none keeping ours; put such a path under a `keep ours` row or make the rows agree. Without it
-a file nobody described would surface as a conflict in the middle of a merge with no recorded
-decision. Files that differ from upstream only by the RuCode rename are exempt, because the rebrand
-script re-applies that rename after every merge; counting them would force a catch-all row that
-defeats the check.
+`register.ts check` requires each fork-changed path to match a row. When matching rows disagree,
+put the path under a `keep ours` row or make the rows agree. This gives the merge a recorded
+decision before a conflict turns up. The coverage check skips files that differ from upstream
+only by the RuCode rename.
+
+An `adopt theirs` row can keep owning paths after RuCode rewrites them, so a sync would discard
+the fork's work even though coverage passed. The gate compares the pull request base with its
+head. A pull request that touches an adoption-owned path must update its row or add a reviewed
+exception naming an existing behavior check for the next sync. The gate exempts changes that
+only apply the RuCode rename because the rebrand script reapplies it after every merge. The
+`Upstream register` workflow runs `register.ts check` and `adoptionGate.ts` on every pull
+request. See the
+[Adoption exceptions table](rucode-features.md#adoption-exceptions).
+
+## Ready to sync
+
+Start a sync from a commit whose `adoptionGate.ts --json` report has status `pass`, whose
+`register.ts check` exits 0, and whose `vp run check:changed` passes. Run the checks from a clean
+checkout. The report's `head` names the exact commit checked. For each reviewed `exception` item,
+run the behavior checks named in the register on the merged result.
 
 ## Why one pinned commit
 
