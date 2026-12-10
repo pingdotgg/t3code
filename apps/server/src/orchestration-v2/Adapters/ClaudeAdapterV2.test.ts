@@ -16449,8 +16449,10 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         yield* harness.offerAndWait(frame);
       }
       yield* harness.until(() => !latestPending().includes(BG_TASK_ID));
-
       // The resumed subagent is working again, so its thread must not read as finished.
+      yield* harness.until(
+        () => latestSubagentStatus() === "running" || latestPending().includes(TASK_ID),
+      );
       assert.isTrue(
         latestSubagentStatus() === "running" || latestPending().includes(TASK_ID),
         `subagent status ${latestSubagentStatus()}, pending [${latestPending().join(", ")}]`,
