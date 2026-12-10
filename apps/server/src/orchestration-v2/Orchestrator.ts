@@ -15753,11 +15753,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly now: DateTime.Utc;
   }) {
     const { command, task, now } = input;
+    // Only ever ends a task nothing is running, so none of this is thread activity.
     const emitEvent = emit(input.events, command);
     yield* emitEvent({
       type: "subagent.updated",
       threadId: command.threadId,
       nodeId: task.id,
+      cleanup: true,
       occurredAt: now,
       payload: task,
     });
@@ -15767,6 +15769,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         type: "node.updated",
         threadId: command.threadId,
         nodeId: node.id,
+        cleanup: true,
         occurredAt: now,
         payload: { ...node, status: task.status, completedAt: task.completedAt },
       });
@@ -15776,6 +15779,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         type: "turn-item.updated",
         threadId: command.threadId,
         nodeId: task.id,
+        cleanup: true,
         occurredAt: now,
         payload: { ...item, status: task.status, completedAt: task.completedAt, updatedAt: now },
       });

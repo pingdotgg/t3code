@@ -458,6 +458,8 @@ it.effect.each([
         commandId: CommandId.make(`stop-orphan:${childState}`),
         threadId: parentThreadId,
       };
+      const parentBeforeStop = yield* orchestrator.getThreadProjection(parentThreadId);
+      yield* TestClock.adjust("1 day");
       yield* orchestrator.dispatch(
         type === "run.interrupt"
           ? { ...stop, type, runId: parent.runs.at(-1)!.id, holdQueue: true }
@@ -466,6 +468,14 @@ it.effect.each([
             : { ...stop, type },
       );
       const after = yield* orchestrator.getThreadProjection(parentThreadId);
+      // Stopping a task nothing is running is not activity on the thread.
+      if (type === "subagent.stop") {
+        assert.deepEqual(after.thread.updatedAt, parentBeforeStop.thread.updatedAt);
+        assert.deepEqual(
+          (yield* orchestrator.getThreadShell(parentThreadId))?.updatedAt,
+          parentBeforeStop.thread.updatedAt,
+        );
+      }
       // The Lineage stop of one subagent leaves the parent's watches alone.
       assert.lengthOf(
         (after.thread.pullRequests ?? []).filter((link) => link.watch !== undefined),
