@@ -352,6 +352,48 @@ describe("resolveInitialServerAuthGateState", () => {
     }
   });
 
+  it("drops a cached session the server revoked only when asked to revalidate", async () => {
+    const nextSession = sequence(
+      authenticatedSession(LOOPBACK_AUTH),
+      unauthenticatedSession(LOOPBACK_AUTH),
+    );
+    const testApi = await installAuthApi({ session: nextSession });
+    const { resolveInitialServerAuthGateState } = await import("./environments/primary");
+
+    await expect(resolveInitialServerAuthGateState()).resolves.toEqual({ status: "authenticated" });
+    await expect(resolveInitialServerAuthGateState()).resolves.toEqual({ status: "authenticated" });
+    expect(testApi.calls.session).toBe(1);
+
+    await expect(resolveInitialServerAuthGateState({ revalidate: true })).resolves.toEqual({
+      status: "requires-auth",
+      auth: LOOPBACK_AUTH,
+    });
+  });
+
+  it("keeps a cached session while the server is unreachable", async () => {
+    const testApi = await installAuthApi({ session: () => authenticatedSession(LOOPBACK_AUTH) });
+    let reachable = true;
+    __setPrimaryHttpRunnerForTests((effect) =>
+      reachable
+        ? testApi.run(effect)
+        : Promise.reject(
+            new HttpClientError.HttpClientError({
+              reason: new HttpClientError.TransportError({
+                request: HttpClientRequest.get("http://localhost:3773/api/auth/session"),
+                cause: new TypeError("Failed to fetch"),
+              }),
+            }),
+          ),
+    );
+    const { resolveInitialServerAuthGateState } = await import("./environments/primary");
+
+    await expect(resolveInitialServerAuthGateState()).resolves.toEqual({ status: "authenticated" });
+    reachable = false;
+    await expect(resolveInitialServerAuthGateState({ revalidate: true })).resolves.toEqual({
+      status: "authenticated",
+    });
+  });
+
   it("reports a rejected URL token without caching false success", async () => {
     const cause = new EnvironmentAuthInvalidError({
       code: "auth_invalid",
