@@ -8,6 +8,7 @@ import {
   ProviderInstanceId,
   ScheduledTaskId,
   type ScheduledTaskUpsertInput,
+  ScheduledTaskWebhookDeliveryId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
@@ -405,7 +406,10 @@ it.effect("rate-limits direct and repeated relay deliveries without recording a 
     const { task } = yield* service.upsert(taskInput("hook", { type: "webhook" }));
     const sql = yield* SqlClient.SqlClient;
     const request = delivery(task, "immediate");
-    const limited = { _tag: "rate_limited", outcome: "rate_limited" };
+    const limited = {
+      _tag: "rate_limited",
+      outcome: "rate_limited",
+    } satisfies ScheduledTaskService.WebhookTriggerResult;
     assert.deepEqual(yield* service.triggerWebhook({ ...request, hookId: "" }), {
       _tag: "not_found",
     });
@@ -430,7 +434,7 @@ it.effect("rate-limits direct and repeated relay deliveries without recording a 
     yield* Ref.set(fence, null);
     assert.deepEqual(yield* service.triggerWebhook(request), {
       _tag: "accepted",
-      deliveryId: "delivery:relay:immediate",
+      deliveryId: ScheduledTaskWebhookDeliveryId.make("delivery:relay:immediate"),
       outcome: "accepted",
     });
     yield* awaitRunCount(service, task.id, 1);
@@ -452,7 +456,7 @@ it.effect("defers an admitted immediate delivery waiting behind an in-flight lau
     for (const id of ["first", "second"]) {
       assert.deepEqual(yield* service.triggerWebhook(delivery(task, id)), {
         _tag: "accepted",
-        deliveryId: `delivery:relay:${id}`,
+        deliveryId: ScheduledTaskWebhookDeliveryId.make(`delivery:relay:${id}`),
         outcome: "accepted",
       });
       if (id === "first") yield* Deferred.await(started);
@@ -505,12 +509,12 @@ it.effect("keeps a coalesced window pending until release, then dispatches it on
     );
     assert.deepEqual(yield* service.triggerWebhook(delivery(task, "owner")), {
       _tag: "accepted",
-      deliveryId: "delivery:relay:owner",
+      deliveryId: ScheduledTaskWebhookDeliveryId.make("delivery:relay:owner"),
       outcome: "accepted",
     });
     assert.deepEqual(yield* service.triggerWebhook(delivery(task, "coalesced")), {
       _tag: "accepted",
-      deliveryId: "delivery:relay:coalesced",
+      deliveryId: ScheduledTaskWebhookDeliveryId.make("delivery:relay:coalesced"),
       outcome: "coalesced",
     });
     yield* Ref.set(fence, { state: "unreadable" });
@@ -554,7 +558,7 @@ it.effect("preserves a second pending window when a fence closes during the disp
         yield* service.triggerWebhook(delivery(task, id, JSON.stringify({ key: id }))),
         {
           _tag: "accepted",
-          deliveryId: `delivery:relay:${id}`,
+          deliveryId: ScheduledTaskWebhookDeliveryId.make(`delivery:relay:${id}`),
           outcome: "accepted",
         },
       );

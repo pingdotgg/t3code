@@ -10,6 +10,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, it } from "@effect/vitest";
 import { SERVER_EXIT_CODE_STATE_DIR_OWNED } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -1888,7 +1889,7 @@ process.send({ type: "ready", context });
       yield* Effect.acquireRelease(
         Effect.sync(() => {
           vi.useFakeTimers({
-            now: new Date("2026-01-01T00:00:00Z"),
+            now: DateTime.toEpochMillis(DateTime.makeUnsafe("2026-01-01T00:00:00Z")),
             toFake: ["Date", "performance", "setTimeout", "clearTimeout"],
           });
           spawnHook.current = (child) => {
