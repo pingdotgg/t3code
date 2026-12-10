@@ -1,6 +1,7 @@
 import type {
   ProviderUsageLimitsUpdate,
   ServerProvider,
+  ServerProviderUsageLimits,
   ServerSettingsError,
 } from "@t3tools/contracts";
 import type * as Effect from "effect/Effect";
@@ -13,6 +14,8 @@ export type ProviderUsageLimitsReport = ProviderUsageLimitsUpdate & {
   readonly authLabel?: string;
   /** A full reading replaces sparse windows and clears a previous probe failure. */
   readonly complete?: boolean;
+  /** Per-login readings, kept by a complete reading only. */
+  readonly accounts?: ServerProviderUsageLimits["accounts"];
 };
 
 export interface ManagedServerProvider {

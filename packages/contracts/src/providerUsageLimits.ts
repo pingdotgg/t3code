@@ -43,8 +43,7 @@ export const ServerProviderResetCredits = Schema.Struct({
 });
 export type ServerProviderResetCredits = typeof ServerProviderResetCredits.Type;
 
-/** Clear bars for unavailable accounts; retain last good bars after a failed probe. */
-export const ServerProviderUsageLimits = Schema.Struct({
+const usageLimitsFields = {
   checkedAt: IsoDateTime,
   windows: ForwardCompatibleArray(ServerProviderUsageWindow),
   /** A $0 monthly spend cap has no percentage, so it cannot be a window. */
@@ -63,6 +62,24 @@ export const ServerProviderUsageLimits = Schema.Struct({
       message: Schema.optional(TrimmedNonEmptyString),
     }),
   ),
+};
+
+/** One login behind a provider that reads several, such as the accounts saved in jcode. */
+export const ServerProviderUsageAccount = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  /** The driver whose usage pool the account joins, such as `claudeAgent` or `codex`. */
+  driver: ProviderDriverKind,
+  email: Schema.optional(TrimmedNonEmptyString),
+  plan: Schema.optional(TrimmedNonEmptyString),
+  usageLimits: Schema.Struct(usageLimitsFields),
+});
+export type ServerProviderUsageAccount = typeof ServerProviderUsageAccount.Type;
+
+/** Clear bars for unavailable accounts; retain last good bars after a failed probe. */
+export const ServerProviderUsageLimits = Schema.Struct({
+  ...usageLimitsFields,
+  /** Per-login readings behind `windows`, which then hold every account's windows labelled. */
+  accounts: Schema.optional(ForwardCompatibleArray(ServerProviderUsageAccount)),
 });
 export type ServerProviderUsageLimits = typeof ServerProviderUsageLimits.Type;
 

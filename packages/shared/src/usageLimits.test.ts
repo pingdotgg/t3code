@@ -402,6 +402,69 @@ describe("pools", () => {
     expect(collectLimitAccounts(input)).toHaveLength(1);
   });
 
+  it("pools each login a provider reads with that login's own driver", () => {
+    const claude = provider({
+      instanceId: ProviderInstanceId.make("claude"),
+      driver: ProviderDriverKind.make("claudeAgent"),
+      displayName: "Claude Code",
+      auth: { status: "authenticated", email: "me@example.com" },
+      usageLimits: { checkedAt: "2026-09-03T11:00:00.000Z", windows: [window] },
+    });
+    const jcode = provider({
+      instanceId: ProviderInstanceId.make("jcode"),
+      driver: ProviderDriverKind.make("acpRegistry"),
+      displayName: "Jcode",
+      usageLimits: {
+        checkedAt: "2026-09-03T11:30:00.000Z",
+        windows: [{ ...window, id: "anthropic:work:five_hour", label: "work Session" }],
+        accounts: [
+          {
+            id: "work",
+            driver: ProviderDriverKind.make("claudeAgent"),
+            email: "ME@example.com",
+            usageLimits: {
+              checkedAt: "2026-09-03T11:30:00.000Z",
+              windows: [{ ...window, usedPercent: 70 }],
+            },
+          },
+          {
+            id: "spare",
+            driver: ProviderDriverKind.make("claudeAgent"),
+            usageLimits: { checkedAt: "2026-09-03T11:30:00.000Z", windows: [window] },
+          },
+        ],
+      },
+    });
+    const input = new Map([
+      [
+        EnvironmentId.make("env-a"),
+        { entry: { target: { label: "Laptop" } }, serverConfig: { providers: [claude, jcode] } },
+      ],
+    ]);
+    const accounts = collectLimitAccounts(input);
+    // The same login read by both merges, with the fresher reading; nothing stays under jcode.
+    expect(
+      accounts.map(({ driver, displayName, limits }) => [
+        driver,
+        displayName,
+        limits.windows[0]?.usedPercent,
+      ]),
+    ).toEqual([
+      ["claudeAgent", "Claude Code", 70],
+      ["claudeAgent", "spare", 40],
+    ]);
+    expect(accounts[1]?.sourceLabel).toBe("Jcode");
+    expect(collectLimitPools(accounts, now).map((pool) => pool.driver)).toEqual(["claudeAgent"]);
+
+    // Hiding every login a provider reads leaves no row behind for it.
+    const hidden = { ...jcode, usageLimits: { ...jcode.usageLimits!, accounts: [] } };
+    input.set(EnvironmentId.make("env-a"), {
+      entry: { target: { label: "Laptop" } },
+      serverConfig: { providers: [hidden] },
+    });
+    expect(collectLimitAccounts(input)).toEqual([]);
+  });
+
   it("merges a local Antigravity login with its hub account by Google account fingerprint", () => {
     const antigravity = ProviderDriverKind.make("antigravity");
     const local = provider({
