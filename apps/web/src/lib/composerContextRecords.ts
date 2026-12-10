@@ -379,10 +379,17 @@ export function responseContextReference(record: ResponseContextRecord): Compose
 }
 
 function responseContextLabel(text: string): string {
-  const last = text.charCodeAt(RESPONSE_LABEL_MAX_CHARS - 1);
-  const end =
-    last >= 0xd800 && last <= 0xdbff ? RESPONSE_LABEL_MAX_CHARS - 1 : RESPONSE_LABEL_MAX_CHARS;
-  return sanitizeComposerContextLabel(text.slice(0, end), "response");
+  if (text.length <= RESPONSE_LABEL_MAX_CHARS) {
+    return sanitizeComposerContextLabel(text, "response");
+  }
+  const characters = Array.from(text);
+  let end = 0;
+  for (let units = 0; units + characters[end]!.length <= RESPONSE_LABEL_MAX_CHARS; end++) {
+    units += characters[end]!.length;
+  }
+  end = graphemeCutIndex(characters, end);
+  const label = trimCutPrefix(characters.slice(0, end).join(""), characters[end] ?? "");
+  return sanitizeComposerContextLabel(label, "response");
 }
 
 /** One record per response, so replying to it again reuses the same reference. */
