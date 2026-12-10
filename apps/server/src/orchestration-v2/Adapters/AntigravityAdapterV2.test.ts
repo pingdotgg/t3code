@@ -2021,6 +2021,8 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
     readonly initialToolCalls?: ReadonlyArray<EffectAcpSchema.SessionUpdate>;
     readonly skipInitialReply?: boolean;
     readonly skipInitialUsage?: boolean;
+    /** T3 serves this client read once `afterUpdates` of `initialToolCalls` are sent. */
+    readonly serveRead?: { readonly path: string; readonly afterUpdates: number };
     readonly runtimeMode?: "full-access" | "approval-required";
     readonly hasPendingReply?: () => Effect.Effect<boolean>;
     readonly onSteerPrompt?: (input: {
@@ -2057,6 +2059,14 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
   let sessionUpdate: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
   let requestPermission: Parameters<RuntimeService["handleRequestPermission"]>[0] | undefined;
+  let readTextFile: Parameters<RuntimeService["handleReadTextFile"]>[0] | undefined;
+  const serveRead = (path: string) =>
+    readTextFile === undefined
+      ? Effect.die("the adapter must serve client reads")
+      : readTextFile(
+          { sessionId: "mock-session-1", path },
+          { requestId: "test-read", method: "fs/read_text_file" },
+        );
   const send = (update: EffectAcpSchema.SessionUpdate) =>
     sessionUpdate === undefined
       ? Effect.die("the adapter must handle session updates")
@@ -2116,6 +2126,10 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
             Effect.sync(() => {
               requestPermission = handler;
             }).pipe(Effect.andThen(runtime.handleRequestPermission(handler))),
+          handleReadTextFile: (handler) =>
+            Effect.sync(() => {
+              readTextFile = handler;
+            }).pipe(Effect.andThen(runtime.handleReadTextFile(handler))),
           prompt: (payload, promptOptions) =>
             Effect.gen(function* () {
               prompts.push({ prompt: payload.prompt, released: promptOptions?.released });
@@ -2140,8 +2154,14 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
                 return { stopReason: "end_turn" as const };
               }
               if (options?.initialToolCalls !== undefined) {
-                for (const toolUpdate of options.initialToolCalls) {
+                for (const [index, toolUpdate] of options.initialToolCalls.entries()) {
+                  if (options.serveRead?.afterUpdates === index) {
+                    yield* serveRead(options.serveRead.path);
+                  }
                   yield* send(toolUpdate);
+                }
+                if (options.serveRead?.afterUpdates === options.initialToolCalls.length) {
+                  yield* serveRead(options.serveRead.path);
                 }
               } else {
                 yield* send(
@@ -4278,7 +4298,10 @@ describe("AntigravityAdapterV2 executed model", () => {
     },
     { sessionUpdate: "tool_call_update", toolCallId: "call_read", status: "completed" },
   ] as const;
-  const blankTurnTerminal = (initialToolCalls: ReadonlyArray<EffectAcpSchema.SessionUpdate>) =>
+  const blankTurnTerminal = (
+    initialToolCalls: ReadonlyArray<EffectAcpSchema.SessionUpdate>,
+    serveRead?: { readonly path: string; readonly afterUpdates: number },
+  ) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-blank-" });
@@ -4286,7 +4309,12 @@ describe("AntigravityAdapterV2 executed model", () => {
         {},
         undefined,
         undefined,
-        { profileDirectory: profile, skipInitialReply: true, initialToolCalls },
+        {
+          profileDirectory: profile,
+          skipInitialReply: true,
+          initialToolCalls,
+          ...(serveRead === undefined ? {} : { serveRead }),
+        },
       );
       yield* startTurn(1, false);
       const terminal = (yield* throughTerminal).at(-1);
@@ -4303,6 +4331,28 @@ describe("AntigravityAdapterV2 executed model", () => {
   it.effect("does not complete a turn whose answer after finished tools is whitespace", () =>
     Effect.gen(function* () {
       const terminal = yield* blankTurnTerminal([...finishedTool, blankReply]);
+      assert.equal(terminal?.status, "failed");
+      assert.equal(terminal?.failure?.code, "EMPTY_RESPONSE");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  // agy never completes a client read itself; T3 reports the read it served as completed.
+  it.effect.each([
+    { when: "after its announcement", afterUpdates: 1 },
+    { when: "before its announcement", afterUpdates: 0 },
+  ])("does not complete a whitespace answer after a client read served $when", ({ afterUpdates }) =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const file = path.join(process.cwd(), "package.json");
+      const read = {
+        sessionUpdate: "tool_call",
+        toolCallId: "call_view",
+        kind: "read",
+        title: "Running client_view_file",
+        status: "in_progress",
+        locations: [{ path: file }],
+      } as const;
+      const terminal = yield* blankTurnTerminal([read, blankReply], { path: file, afterUpdates });
       assert.equal(terminal?.status, "failed");
       assert.equal(terminal?.failure?.code, "EMPTY_RESPONSE");
     }).pipe(Effect.provide(layerSession)),

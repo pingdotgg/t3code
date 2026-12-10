@@ -266,11 +266,15 @@ export function makeAntigravityAcpAdapterFlavor(
             : Deferred.succeed(stopProfileMcpWait, undefined),
         ).pipe(Effect.andThen(runtime.cancel)),
         handleSessionUpdate: (handler) => {
-          projectUpdate = handler;
+          // Served-read completions are projected here too, so the reply tracker sees them.
+          const project: typeof handler = (update) => {
+            replies.observe(update);
+            return handler(update);
+          };
+          projectUpdate = project;
           return runtime.handleSessionUpdate((notification) => {
-            replies.observe(notification);
             const update = plans(reads.repair(notification));
-            return update === undefined ? Effect.void : updates.withPermit(handler(update));
+            return update === undefined ? Effect.void : updates.withPermit(project(update));
           });
         },
         start: () =>
