@@ -98,7 +98,8 @@ describe("HtmlRenderDocument", () => {
   it("restores form input when the page mounts again, as after a thread switch", async () => {
     // The page reports its fields on load and after every edit, including restored ones. Its
     // startup input event must not erase saved input, its note handler rebuilds a later field, a
-    // native pick fills a later field silently, and ticking "more" adds a field before itself.
+    // native pick fills a later field silently, ticking "more" adds a field before itself, and a
+    // form reset clears a field without an input event.
     const html = injectHtmlRenderBootstrap(`<!doctype html><html><body>
       <textarea name="note"></textarea>
       <input name="extra">
@@ -108,6 +109,7 @@ describe("HtmlRenderDocument", () => {
       <input name="choice" value="a">
       <div id="more-slot"></div>
       <input type="checkbox" name="more">
+      <form id="draft"><input name="draft"></form>
       <output id="echo"></output>
       <script>
         var note = document.querySelector("textarea");
@@ -143,13 +145,20 @@ describe("HtmlRenderDocument", () => {
             uncheckedPickChanges: uncheckedPickChanges,
             more: document.querySelector('input[name="more"]').checked,
             detail: detail() ? detail().value : null,
+            draft: document.querySelector('input[name="draft"]').value,
             echo: document.getElementById("echo").textContent
           }, "*");
         }
         document.addEventListener("input", report);
         document.addEventListener("change", report);
         window.addEventListener("message", function(event) {
-          if (event.source !== window.parent || event.data.type !== "edit") return;
+          if (event.source !== window.parent) return;
+          if (event.data.type === "reset") {
+            document.getElementById("draft").reset();
+            report();
+            return;
+          }
+          if (event.data.type !== "edit") return;
           note.value = "keep this";
           note.dispatchEvent(new Event("input", { bubbles: true }));
           extra().value = "two";
@@ -162,6 +171,9 @@ describe("HtmlRenderDocument", () => {
           more.dispatchEvent(new Event("change", { bubbles: true }));
           detail().value = "shown";
           detail().dispatchEvent(new Event("input", { bubbles: true }));
+          var draft = document.querySelector('input[name="draft"]');
+          draft.value = "typed";
+          draft.dispatchEvent(new Event("input", { bubbles: true }));
         });
         note.dispatchEvent(new Event("input", { bubbles: true }));
       </script></body></html>`);
@@ -187,8 +199,10 @@ describe("HtmlRenderDocument", () => {
       uncheckedPickChanges: 0,
       more: true,
       detail: "shown",
+      draft: "typed",
       echo: "keep this",
     };
+    const afterReset = { ...edited, draft: "" };
 
     {
       await using screen = await render(
@@ -205,6 +219,7 @@ describe("HtmlRenderDocument", () => {
           uncheckedPickChanges: 0,
           more: false,
           detail: null,
+          draft: "",
           echo: "",
         }),
       );
@@ -214,75 +229,18 @@ describe("HtmlRenderDocument", () => {
       // Native input runs microtasks between listeners, unlike a scripted dispatchEvent.
       await page.frameLocator(screen.getByTitle("Form")).getByLabelText("Pick b").click();
       await vi.waitFor(() => expect(fields).toEqual(edited));
+      // Last, since any later save would capture the cleared field even without the reset listener.
+      frame.contentWindow?.postMessage({ type: "reset" }, "*");
+      await vi.waitFor(() => expect(fields).toEqual(afterReset));
     }
 
     fields = undefined;
     await using _screen = await render(
       <HtmlRenderDocument src={src} title="Form" formStateKey="env:form" />,
     );
-    await vi.waitFor(() => expect(fields).toEqual(edited));
-  });
-
-  it("saves a form reset, which changes fields without input events", async () => {
-    // The marker sits outside the form, so restoring it proves a restore ran and shows the saved note.
-    const html = injectHtmlRenderBootstrap(`<!doctype html><html><body>
-      <form><input name="note"></form>
-      <input name="marker">
-      <script>
-        var note = document.querySelector('input[name="note"]');
-        var marker = document.querySelector('input[name="marker"]');
-        // Deferred like the bootstrap's own report, so the host has the snapshot before the test sees this.
-        function report() {
-          setTimeout(function() {
-            window.parent.postMessage({ type: "reset-fields", note: note.value, marker: marker.value }, "*");
-          });
-        }
-        document.addEventListener("input", report);
-        window.addEventListener("message", function(event) {
-          if (event.source !== window.parent || event.data.type !== "edit") return;
-          note.value = "typed";
-          note.dispatchEvent(new Event("input", { bubbles: true }));
-          marker.value = "restored";
-          marker.dispatchEvent(new Event("input", { bubbles: true }));
-          // A later task, so the reset lands after the bootstrap has saved the typed note.
-          setTimeout(function() {
-            document.querySelector("form").reset();
-            report();
-          });
-        });
-      </script></body></html>`);
-    const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
-    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
-    let fields: unknown;
-    const messages = new AbortController();
-    using _messages = { [Symbol.dispose]: () => messages.abort() };
-    window.addEventListener(
-      "message",
-      (event) => {
-        if (event.data?.type === "reset-fields") fields = event.data;
-      },
-      { signal: messages.signal },
-    );
-    const afterReset = { type: "reset-fields", note: "", marker: "restored" };
-
-    {
-      await using screen = await render(
-        <HtmlRenderDocument src={src} title="Reset" formStateKey="env:reset" />,
-      );
-      const frame = screen.getByTitle("Reset").element() as HTMLIFrameElement;
-      // Retry the edit until the page is listening; it is idempotent.
-      await vi.waitFor(() => {
-        frame.contentWindow?.postMessage({ type: "edit" }, "*");
-        expect(fields).toEqual(afterReset);
-      });
-    }
-
-    fields = undefined;
-    await using _screen = await render(
-      <HtmlRenderDocument src={src} title="Reset" formStateKey="env:reset" />,
-    );
     await vi.waitFor(() => expect(fields).toEqual(afterReset));
   });
+
   it("opens a clicked issue link beside the thread, as chat Markdown does", async () => {
     const issueUrl = "https://github.com/pingdotgg/t3code/issues/41939";
     const html = injectHtmlRenderBootstrap(
