@@ -154,10 +154,18 @@ const fontMimeBySignature = new Map([
   ["wOFF", fonts.woff],
   ["wOF2", fonts.woff2],
 ]);
+// Webfont generators still label data URL fonts with these older names.
 const legacyFonts: Record<string, string> = {
   "application/vnd.ms-opentype": "font/otf",
+  "application/x-font-opentype": "font/otf",
+  "font/opentype": "font/otf",
   "application/font-sfnt": "font/ttf",
+  "application/x-font-ttf": "font/ttf",
+  "application/x-font-truetype": "font/ttf",
+  "font/truetype": "font/ttf",
   "application/font-woff": "font/woff",
+  "application/x-font-woff": "font/woff",
+  "application/font-woff2": "font/woff2",
 };
 const audiovisual: Record<string, string> = {
   mp3: "audio/mpeg",
