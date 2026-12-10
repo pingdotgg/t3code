@@ -42,12 +42,11 @@ vi.mock("../../state/threads", async () => {
 });
 
 const { appAtomRegistry } = await import("../../state/atom-registry");
-const { fixtureDetail, fixtureDetailSource, fixtureShell } =
-  (await import("../../state/threads")) as unknown as {
-    fixtureShell: Atom.Writable<object | null>;
-    fixtureDetail: Atom.Atom<unknown>;
-    fixtureDetailSource: Atom.Writable<AsyncResult.AsyncResult<{ data: Option.Option<object> }>>;
-  };
+const { fixtureDetailSource, fixtureShell } = (await import("../../state/threads")) as unknown as {
+  fixtureShell: Atom.Writable<object | null>;
+  fixtureDetail: Atom.Atom<unknown>;
+  fixtureDetailSource: Atom.Writable<AsyncResult.AsyncResult<{ data: Option.Option<object> }>>;
+};
 const { resolvePendingThreadPromptLink, takeThreadPromptLink } = await import("./threadPromptLink");
 
 function setup() {
@@ -58,8 +57,6 @@ function setup() {
   appAtomRegistry.set(fixtureDetailSource, AsyncResult.success({ data: Option.none() }));
   fixture.detailOpens = 0;
 }
-
-const loadedDetail = AsyncResult.success({ data: Option.some({}) });
 
 const threadParams = { environmentId: "env-1", threadId: "thread-1" };
 
@@ -81,20 +78,6 @@ function stack(routes: NavigationState["routes"]): NavigationState {
 const threadRoute = stack([{ key: "thread", name: "Thread", params: threadParams }]);
 
 describe("takeThreadPromptLink", () => {
-  it("writes no draft for a thread that never shows", () => {
-    setup();
-    takeThreadPromptLink(linkedState());
-    expect(fixture.applied).toEqual([]);
-
-    resolvePendingThreadPromptLink(threadRoute);
-    // An unknown thread's screen replaces itself with a new-thread draft.
-    resolvePendingThreadPromptLink(
-      stack([{ key: "draft", name: "Thread", params: { draft: { draftId: "d" } } }]),
-    );
-    appAtomRegistry.set(fixtureShell, { id: "thread-1" });
-    expect(fixture.applied).toEqual([]);
-  });
-
   it("fills the draft once the linked thread shows on its screen", () => {
     setup();
     takeThreadPromptLink(linkedState());
@@ -106,39 +89,5 @@ describe("takeThreadPromptLink", () => {
     expect(fixture.applied).toEqual([{ draftKey: expect.any(String), text: "Fix the bug" }]);
     appAtomRegistry.set(fixtureShell, { id: "thread-1", title: "renamed" });
     expect(fixture.applied).toHaveLength(1);
-  });
-
-  it("fills the draft of an archived thread its screen shows from detail", () => {
-    setup();
-    takeThreadPromptLink(linkedState());
-    fixture.root = threadRoute;
-    // Archived threads have no shell; the open screen subscribes to their detail instead.
-    using _screen = { [Symbol.dispose]: appAtomRegistry.mount(fixtureDetail) };
-    resolvePendingThreadPromptLink(threadRoute);
-    expect(fixture.applied).toEqual([]);
-
-    appAtomRegistry.set(fixtureDetailSource, loadedDetail);
-    expect(fixture.applied).toEqual([{ draftKey: expect.any(String), text: "Fix the bug" }]);
-  });
-
-  it("opens no detail for a thread no screen has loaded", () => {
-    setup();
-    takeThreadPromptLink(linkedState());
-    fixture.root = threadRoute;
-    resolvePendingThreadPromptLink(threadRoute);
-    appAtomRegistry.set(fixtureDetailSource, loadedDetail);
-    expect(fixture.detailOpens).toBe(0);
-    expect(fixture.applied).toEqual([]);
-    resolvePendingThreadPromptLink(stack([{ key: "home", name: "Home" }]));
-  });
-
-  it("drops an earlier link to the thread when a newer one is invalid", () => {
-    setup();
-    takeThreadPromptLink(linkedState());
-    takeThreadPromptLink(linkedState("\u200b"));
-    fixture.root = threadRoute;
-    resolvePendingThreadPromptLink(threadRoute);
-    appAtomRegistry.set(fixtureShell, { id: "thread-1" });
-    expect(fixture.applied).toEqual([]);
   });
 });

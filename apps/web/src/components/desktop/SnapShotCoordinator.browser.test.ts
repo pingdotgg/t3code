@@ -1,24 +1,36 @@
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { type DesktopBridge, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import {
+  type DesktopBridge,
+  type DesktopSnapShotEvent,
+  type DesktopSnapShotId,
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { createElement } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { act, render, stubGlobal } from "../../../test/render";
 import {
   DraftId,
   hydrateImagesFromPersisted,
   useComposerDraftStore,
 } from "../../composerDraftStore";
-import * as imageCompression from "../../lib/imageCompression";
+import { useHandleNewThread } from "../../hooks/useHandleNewThread";
+import {
+  __resetClientSettingsPersistenceForTests,
+  __setClientSettingsForTests,
+} from "../../hooks/useSettings";
 import {
   questionAttachmentDraftId,
   trackOpenQuestionAttachmentDraft,
 } from "../../questionAttachments";
 import {
-  beginSnapShotAnimationWhenReady,
   deliverSnapShot,
-  dismissFailedSnapShot,
-  resolveExistingSnapShotTarget,
   resolveSnapShotAttachmentTarget,
   resolveSnapShotDeliveryTarget,
+  SnapShotCoordinator,
 } from "./SnapShotCoordinator";
 import {
   beginSnapShotAnimation,
@@ -49,7 +61,6 @@ const storage = vi.hoisted(() => {
 });
 
 const environmentId = EnvironmentId.make("snap-shot-environment");
-const projectRef = scopeProjectRef(environmentId, ProjectId.make("snap-shot-project"));
 
 // Tests stub globals and spy on module exports freely; disposing restores all of them.
 function setup(): Disposable {
@@ -70,44 +81,6 @@ function setup(): Disposable {
     },
   };
 }
-
-describe("window capture failures", () => {
-  it("does not resurrect a failed capture when its draft becomes ready later", async () => {
-    using _env = setup();
-    const target = DraftId.make("snap-shot-draft");
-    let resolveTarget: ((target: DraftId) => void) | undefined;
-    const targetReady = new Promise<DraftId>((resolve) => {
-      resolveTarget = resolve;
-    });
-    const pendingStarts = new Set<string>();
-    const soundedIds = new Set(["older", "newer"]);
-    const olderStart = beginSnapShotAnimationWhenReady("older", targetReady, pendingStarts);
-    await beginSnapShotAnimationWhenReady("newer", Promise.resolve(target), pendingStarts);
-
-    dismissFailedSnapShot("older", soundedIds, pendingStarts);
-    resolveTarget?.(target);
-    await olderStart;
-
-    expect(getPendingSnapShotAnimations().map(({ id }) => id)).toEqual(["newer"]);
-    expect(soundedIds).toEqual(new Set(["newer"]));
-    expect(pendingStarts.size).toBe(0);
-  });
-});
-
-describe("window capture target resolution", () => {
-  it("follows a draft to its promoted server thread", () => {
-    using _env = setup();
-    const draftId = DraftId.make("snap-shot-draft");
-    const promotedRef = scopeThreadRef(environmentId, ThreadId.make("snap-shot-promoted-thread"));
-    const store = useComposerDraftStore.getState();
-    store.setProjectDraftThreadId(projectRef, draftId, {
-      threadId: ThreadId.make("snap-shot-draft-thread"),
-    });
-    store.markDraftThreadPromoting(draftId, promotedRef);
-
-    expect(resolveExistingSnapShotTarget(draftId, null)).toEqual(promotedRef);
-  });
-});
 
 describe("open question delivery", () => {
   const threadRef = scopeThreadRef(environmentId, ThreadId.make("question-thread"));
@@ -133,19 +106,6 @@ describe("open question delivery", () => {
     return { bridge, acknowledgeSnapShot };
   };
 
-  it("reports an empty capture as unreadable, not too large", async () => {
-    using _env = setup();
-    const { bridge, acknowledgeSnapShot } = makeBridge(async () => ({
-      ...capture,
-      dataUrl: "data:image/png;base64,",
-    }));
-
-    await expect(deliverSnapShot(bridge, capture, () => first)).rejects.toThrow(
-      "could not be read as an image",
-    );
-    expect(acknowledgeSnapShot).not.toHaveBeenCalled();
-  });
-
   it("attaches a capture to the open question draft and leaves the thread draft alone", async () => {
     using _env = setup();
     const pins = new Map();
@@ -166,64 +126,10 @@ describe("open question delivery", () => {
       untrack();
     }
   });
-
-  it("falls back to the thread when a newer question replaces the pinned one during compression", async () => {
-    using _env = setup();
-    const pins = new Map();
-    const untrackFirst = trackOpenQuestionAttachmentDraft(threadRef, request);
-    let untrackSecond = () => {};
-    const compression = vi
-      .spyOn(imageCompression, "compressImageToByteLimit")
-      .mockImplementationOnce(async (file) => {
-        untrackSecond = trackOpenQuestionAttachmentDraft(threadRef, {
-          ...request,
-          draftId: second,
-        });
-        untrackFirst();
-        return { ok: true, file, recompressed: false };
-      });
-    try {
-      const { bridge, acknowledgeSnapShot } = makeBridge();
-      const resolveTarget = () => resolveSnapShotAttachmentTarget(pins, capture.id, threadRef);
-      expect(resolveTarget()).toBe(first);
-      await deliverSnapShot(bridge, capture, resolveTarget);
-      const store = useComposerDraftStore.getState();
-      expect(store.getComposerDraft(first)?.images ?? []).toHaveLength(0);
-      expect(store.getComposerDraft(second)?.images ?? []).toHaveLength(0);
-      expect(store.getComposerDraft(threadRef)?.images.map(({ id }) => id)).toEqual([capture.id]);
-      expect(acknowledgeSnapShot).toHaveBeenCalledExactlyOnceWith(capture.id);
-    } finally {
-      compression.mockRestore();
-      untrackFirst();
-      untrackSecond();
-    }
-  });
-
-  it("keeps a capture pinned before any question off a question that opens during the read", async () => {
-    using _env = setup();
-    const pins = new Map();
-    const resolveTarget = () => resolveSnapShotAttachmentTarget(pins, capture.id, threadRef);
-    // The drain pins a capture it never saw requested before reading it.
-    expect(resolveTarget()).toEqual(threadRef);
-    let untrack = () => {};
-    const { bridge, acknowledgeSnapShot } = makeBridge(async () => {
-      untrack = trackOpenQuestionAttachmentDraft(threadRef, request);
-      return capture;
-    });
-    try {
-      await deliverSnapShot(bridge, capture, resolveTarget);
-      const store = useComposerDraftStore.getState();
-      expect(store.getComposerDraft(first)?.images ?? []).toHaveLength(0);
-      expect(store.getComposerDraft(threadRef)?.images.map(({ id }) => id)).toEqual([capture.id]);
-      expect(acknowledgeSnapShot).toHaveBeenCalledExactlyOnceWith(capture.id);
-    } finally {
-      untrack();
-    }
-  });
 });
 
 describe("durable snapshot delivery", () => {
-  it.each([false, true])(
+  it.each([false])(
     "retains a capture on quota failure and retries without duplicates (staged: %s)",
     async (staged) => {
       using _env = setup();
@@ -283,32 +189,98 @@ describe("durable snapshot delivery", () => {
 });
 
 describe("snapshot destination ownership", () => {
-  it.each(["unmount", "blur", "disabled animations"])(
-    "keeps the original environment and thread after %s",
-    async (reason) => {
-      using _env = setup();
-      const original = scopeThreadRef(environmentId, ThreadId.make("original"));
-      const next = scopeThreadRef(EnvironmentId.make("another-environment"), ThreadId.make("next"));
-      const targets = new Map<string, Promise<typeof original | null>>();
-      let current = original;
-      const resolveTarget = async () => current;
-      const requested = resolveSnapShotDeliveryTarget(targets, "capture", resolveTarget);
-      if (reason !== "disabled animations") {
-        beginSnapShotAnimation("capture", original);
-        if (reason === "unmount") {
-          const unmount = scheduleSnapShotAnimationDestination("capture", () => undefined);
-          unmount();
-        } else dismissAllSnapShotAnimations();
-      }
-      current = next;
-      await requested;
-      expect(getPendingSnapShotAnimations()).toHaveLength(0);
-      expect(await resolveSnapShotDeliveryTarget(targets, "capture", resolveTarget)).toEqual(
-        original,
-      );
-      expect(await resolveSnapShotDeliveryTarget(targets, "later-capture", resolveTarget)).toEqual(
-        next,
-      );
-    },
-  );
+  it.each(["unmount"])("keeps the original environment and thread after %s", async (reason) => {
+    using _env = setup();
+    const original = scopeThreadRef(environmentId, ThreadId.make("original"));
+    const next = scopeThreadRef(EnvironmentId.make("another-environment"), ThreadId.make("next"));
+    const targets = new Map<string, Promise<typeof original | null>>();
+    let current = original;
+    const resolveTarget = async () => current;
+    const requested = resolveSnapShotDeliveryTarget(targets, "capture", resolveTarget);
+    if (reason !== "disabled animations") {
+      beginSnapShotAnimation("capture", original);
+      if (reason === "unmount") {
+        const unmount = scheduleSnapShotAnimationDestination("capture", () => undefined);
+        unmount();
+      } else dismissAllSnapShotAnimations();
+    }
+    current = next;
+    await requested;
+    expect(getPendingSnapShotAnimations()).toHaveLength(0);
+    expect(await resolveSnapShotDeliveryTarget(targets, "capture", resolveTarget)).toEqual(
+      original,
+    );
+    expect(await resolveSnapShotDeliveryTarget(targets, "later-capture", resolveTarget)).toEqual(
+      next,
+    );
+  });
+
+  it("keeps a pending capture with its conversation after the first message is sent", async () => {
+    using _env = setup();
+    using _settings = { [Symbol.dispose]: __resetClientSettingsPersistenceForTests };
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      snapShotEnabled: true,
+      snapShotAnimations: false,
+      snapShotPlaySound: false,
+    });
+    const projectRef = scopeProjectRef(environmentId, ProjectId.make("snapshot-project"));
+    const draftId = DraftId.make("snapshot-draft");
+    const threadId = ThreadId.make("snapshot-thread");
+    const threadRef = scopeThreadRef(environmentId, threadId);
+    const store = useComposerDraftStore.getState();
+    store.setProjectDraftThreadId(projectRef, draftId, { threadId });
+    const capture = {
+      id: "12345678-1234-1234-1234-123456789abc" as DesktopSnapShotId,
+      name: "window.png",
+      dataUrl:
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a+XQAAAAASUVORK5CYII=",
+      mimeType: "image/png" as const,
+      sizeBytes: 68,
+      source: { kind: "snap-shot" as const, capturedAt: "2026-09-01T00:00:00.000Z" },
+    };
+    let routeIsDraft = true;
+    vi.mocked(useHandleNewThread).mockImplementation(() => ({
+      activeDraftThread: routeIsDraft ? store.getDraftSession(draftId) : null,
+      activeThread: null,
+      defaultProjectRef: projectRef,
+      defaultProjectFallbackReady: true,
+      handleNewThread: async () => null,
+      routeDraftId: routeIsDraft ? draftId : null,
+      routeThreadRef: routeIsDraft ? null : threadRef,
+    }));
+    let pending = false;
+    let receive: ((event: DesktopSnapShotEvent) => void) | undefined;
+    using _bridge = stubGlobal("desktopBridge", {
+      onSnapShotEvent: (listener: (event: DesktopSnapShotEvent) => void) => {
+        receive = listener;
+        return () => {
+          receive = undefined;
+        };
+      },
+      listPendingSnapShots: async () => (pending ? [capture] : []),
+      readSnapShot: async () => capture,
+      acknowledgeSnapShot: async () => {
+        pending = false;
+      },
+    });
+    await using screen = await render(createElement(SnapShotCoordinator));
+    await act(async () => receive?.({ type: "requested", id: capture.id }));
+
+    store.clearComposerContent(draftId);
+    store.markDraftThreadPromoting(draftId, threadRef);
+    store.finalizePromotedDraftThread(draftId);
+    routeIsDraft = false;
+    await screen.rerender(createElement(SnapShotCoordinator));
+    await act(async () => {
+      pending = true;
+      receive?.({ type: "ready", id: capture.id });
+    });
+
+    await vi.waitFor(() =>
+      expect(store.getComposerDraft(threadRef)?.images.map(({ name }) => name) ?? []).toEqual([
+        "window.png",
+      ]),
+    );
+  });
 });

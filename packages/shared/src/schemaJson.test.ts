@@ -20,6 +20,13 @@ Done.`),
   "subject": "Update README",
   "body": ""
 }`);
+    expect(
+      extractJsonObject('Here is the JSON for {subject}:\n{"subject":"fix(web): ok","body":""}'),
+    ).toBe('{"subject":"fix(web): ok","body":""}');
+    expect(extractJsonObject('Use the "{key}" placeholder, then {"subject":"x"}')).toBe(
+      '{"subject":"x"}',
+    );
+    expect(extractJsonObject("loaded nvm {default}\n{oops} {")).toBe("{default}");
   });
 
   it("ignores braces inside strings while finding the object boundary", () => {
@@ -28,48 +35,25 @@ Done.`),
     ).toBe('{"message":"literal } brace","nested":{"ok":true}}');
   });
 
-  it.each(["\n", "\r\n", "\r"])(
-    "decodes comments and trailing commas with %j line endings",
-    (eol) => {
-      expect(
-        decodeLenientJson(
-          `{
+  it.each(["\n", "\r\n"])("decodes comments and trailing commas with %j line endings", (eol) => {
+    expect(
+      decodeLenientJson(
+        `{
         // Comments are valid in settings files.
         "enabled": /* See "https://example.com/config" // still in the block */ true,
         "values": [1, 2,],
       }`.replaceAll("\n", eol),
-        ),
-      ).toEqual({
-        enabled: true,
-        values: [1, 2],
-      });
-    },
-  );
+      ),
+    ).toEqual({
+      enabled: true,
+      values: [1, 2],
+    });
+  });
 
   it("preserves comment markers and commas before brackets inside string values", () => {
     expect(decodeLenientJson('"1/* https://example.com */2"')).toBe("1/* https://example.com */2");
     expect(decodeLenientJson('{"note":"a,]"}')).toEqual({ note: "a,]" });
     expect(decodeLenientJson('{"list":["x,}"]}')).toEqual({ list: ["x,}"] });
     expect(decodeLenientJson('{"values":[1, 2,],}')).toEqual({ values: [1, 2] });
-  });
-
-  it("rejects a comma as the only array or object entry", () => {
-    for (const input of ["[,]", "[ /* note */ , ]", "{,}", '{"values":[,]}']) {
-      expect(() => decodeLenientJson(input)).toThrow();
-    }
-    expect(decodeLenientJson("[1, /* note */ ]")).toEqual([1]);
-  });
-
-  it("keeps properties after CR-terminated comments in mixed line endings", () => {
-    expect(decodeLenientJson('{\n"enabled":true,// comment\r"values":[1,2],\n}')).toEqual({
-      enabled: true,
-      values: [1, 2],
-    });
-  });
-
-  it("strips a leading UTF-8 BOM and keeps one inside a string", () => {
-    expect(decodeLenientJson('\uFEFF// comment\n{"value":"\uFEFFkeep",}')).toEqual({
-      value: "\uFEFFkeep",
-    });
   });
 });

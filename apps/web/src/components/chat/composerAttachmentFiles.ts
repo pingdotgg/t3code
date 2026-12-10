@@ -2,9 +2,14 @@ import {
   type EnvironmentId,
   isProviderSendTurnSupportedImageMimeType,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  type ServerConfig,
 } from "@t3tools/contracts";
 import {
-  clampFileAttachmentUploadBytes,
+  isDirectUploadConnection,
+  type PreparedConnection,
+} from "@t3tools/client-runtime/connection";
+import {
+  directFileAttachmentUploadBytes,
   fileAttachmentTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
 import { msg } from "gt-react";
@@ -21,7 +26,22 @@ type ComposerAttachmentFileKind = "image" | "file" | "unsupported-image";
 interface FileAttachmentCapabilityState {
   readonly attachmentUploadsCapabilityKnown: boolean;
   readonly supportsAttachmentUploads: boolean;
+  /** From `environmentFileAttachmentBytes`, so it already reflects the route. */
   readonly maxFileAttachmentBytes: number | null;
+}
+
+/** The largest file this client may upload to the environment now; null when its server takes none. */
+export function environmentFileAttachmentBytes(
+  config: Pick<ServerConfig, "environment"> | null,
+  connection: Pick<PreparedConnection, "target" | "httpBaseUrl"> | null,
+): number | null {
+  const advertised = config?.environment.capabilities.fileAttachments;
+  return advertised === undefined
+    ? null
+    : directFileAttachmentUploadBytes(
+        advertised.maxUploadBytes,
+        isDirectUploadConnection(connection, advertised.tailscalePeer),
+      );
 }
 
 const IMAGE_MIME_TYPE_BY_EXTENSION = new Map([
@@ -202,7 +222,7 @@ export function fileAttachmentStagingLimit(input: FileAttachmentCapabilityState)
   if (!input.supportsAttachmentUploads || input.maxFileAttachmentBytes === null) {
     return null;
   }
-  return clampFileAttachmentUploadBytes(input.maxFileAttachmentBytes);
+  return input.maxFileAttachmentBytes;
 }
 
 export function fileAttachmentCapabilityBlockReason(
@@ -253,6 +273,24 @@ export function clipboardHtmlImageContent(html: string): "only-image" | "image-a
 function isPastedImageFile(file: File): boolean {
   const classification = classifyComposerAttachmentFile(file);
   return classification === "image" || classification === "unsupported-image";
+}
+
+/**
+ * macOS Universal Clipboard fetches a photo from the phone on demand, so a first paste can offer
+ * only an image Chromium cannot read yet: an item with no file, or an empty file.
+ */
+export function clipboardImageNotReady(input: {
+  readonly types: ReadonlyArray<string>;
+  readonly files: ReadonlyArray<File>;
+  readonly folders: ReadonlyArray<File>;
+  readonly unreadyImages: number;
+}): boolean {
+  // Text, HTML and links beside the image paste as usual.
+  if (input.types.some((type) => type !== "Files") || input.folders.length > 0) return false;
+  if (input.files.length === 0) return input.unreadyImages > 0;
+  return input.files.every(
+    (file) => file.size === 0 && classifyComposerAttachmentFile(file) === "image",
+  );
 }
 
 /** The images of a message copied with its text: they attach while the text pastes as text. */

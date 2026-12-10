@@ -57,6 +57,8 @@ const VIDEO_TAG_MAX_LINES = 8;
 // A tab after up to three spaces still reaches the fourth column.
 const INDENTED_CODE_PATTERN = /^(?: {4}| {0,3}\t)/u;
 const HTML_COMMENT_START_PATTERN = /^ {0,3}<!--/u;
+const HTML_PRE_START_PATTERN = /^ {0,3}<pre(?=[ \t>]|\r?$)/iu;
+const HTML_PRE_END_PATTERN = /<\/pre>/iu;
 const BARE_URL_PATTERN = /^<?(https?:\/\/\S+?)>?$/u;
 const IMAGE_EXTENSION_PATTERN = /\.(?:png|jpe?g|gif|webp|avif|heic|heif|svg)$/iu;
 // A destination unescapes backslashed ASCII punctuation and decodes character references
@@ -133,6 +135,8 @@ function codeSpanEnd(text: string, start: number): number {
 const CODE_SPAN_MAX_LINES = 16;
 // Only spaces and tabs make a Markdown blank line; a no-break space is paragraph text.
 const BLANK_LINE_PATTERN = /^[ \t]*\r?$/u;
+// An HTML tag, comment or autolink with a backtick before its `>`.
+const TAG_WITH_BACKTICK_PATTERN = /<[A-Za-z/!?][^<>`]*`[^<>]*>/u;
 
 /**
  * Whether a backtick run on an earlier line of `lines[index]`'s paragraph closes after that line
@@ -145,6 +149,14 @@ function mayStartInCodeSpan(lines: ReadonlyArray<string>, first: number, index: 
   while (start > earliest && !BLANK_LINE_PATTERN.test(lines[start - 1]!)) start -= 1;
   const before = lines.slice(start, index).join("\n");
   if (!before.includes("`")) return false;
+  // Raw HTML, autolinks and link destinations or titles consume their backticks, which the
+  // pairing below cannot see, so a backtick inside one is left to the parse.
+  if (TAG_WITH_BACKTICK_PATTERN.test(before)) return true;
+  const destination = markdownLinkDestinationScanner(before);
+  for (let at = before.indexOf("]("); at >= 0; at = before.indexOf("](", at + 2)) {
+    const link = destination(at + 1);
+    if (link !== null && before.slice(at + 1, link.end).includes("`")) return true;
+  }
   let end = index + 1;
   const latest = Math.min(lines.length, end + CODE_SPAN_MAX_LINES);
   while (end < latest && !BLANK_LINE_PATTERN.test(lines[end]!)) end += 1;
@@ -415,6 +427,7 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
     readonly itemIndent: number;
   } | null = null;
   let openComment = false;
+  let openPre = false;
 
   // Blank lines around a run are dropped, but never leading spaces: four of them open an
   // indented code block, so trimming a run would silently turn code into prose.
@@ -440,6 +453,11 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
   for (let index = 0; index < lines.length; lineStart += lines[index]!.length + 1, index += 1) {
     const line = lines[index]!;
     if (markdown.length === 0) markdownStart = lineStart;
+    if (openPre) {
+      openPre = !HTML_PRE_END_PATTERN.test(line);
+      markdown.push(line);
+      continue;
+    }
     if (openComment) {
       if (line.includes("-->")) {
         openComment = false;
@@ -473,19 +491,11 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
         }
       }
     }
-    // ```` ```npm test``` ```` is a code span, not an opener that would flip every later fence.
-    // A span that runs past this line is left an opener, so its lines stay out of media.
-    const isInlineCode =
-      openFence === null &&
-      fenceMatch?.[1]![0] === "`" &&
-      (fenceMatch[2]!.match(/`+/gu) ?? []).some((run) => run.length === fenceMatch[1]!.length);
-    // A backtick fence's info string cannot hold a backtick; on a list marker that is item text.
-    const isListText =
-      openFence === null &&
-      fenceMatch?.[1]![0] === "`" &&
-      fenceMatch[2]!.includes("`") &&
-      LIST_ITEM_PATTERN.test(line);
-    if (fenceMatch !== null && !isInlineCode && !isListText) {
+    // A backtick fence's info string cannot hold a backtick, so ```` ```npm test``` ```` is text,
+    // not an opener that would flip every later fence. Media in a span it opens is kept below.
+    const isText =
+      openFence === null && fenceMatch?.[1]![0] === "`" && fenceMatch[2]!.includes("`");
+    if (fenceMatch !== null && !isText) {
       const fence = fenceMatch[1]!;
       // A fence closes only on the same marker, at least as long as the one that opened it,
       // and with nothing after it: `~~~` cannot end a ``` block, and ```` ```ts ```` is an
@@ -518,6 +528,11 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
     }
     if (HTML_COMMENT_START_PATTERN.test(line)) {
       openComment = !line.includes("-->");
+      markdown.push(line);
+      continue;
+    }
+    if (HTML_PRE_START_PATTERN.test(index === 0 ? line.replace(/^\uFEFF/u, "") : line)) {
+      openPre = !HTML_PRE_END_PATTERN.test(line);
       markdown.push(line);
       continue;
     }
