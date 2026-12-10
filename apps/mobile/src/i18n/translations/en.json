@@ -13768,9 +13768,7 @@
   "aa23be4aee02bc11": "pull bar",
   "b2d40436b4a3798b": "gesture",
   "79fe996741d3d35a": "new thread",
-  "0094c66628b0a4a0": "Back",
   "2eb81788ba8a24d5": "New thread",
-  "fc5ab75e82a4486c": "Back to threads",
   "8ad516b50a2c64c7": "Lean left",
   "0128d4d78d50b4cb": "Straight up",
   "e59a48527a6297e9": "Lean right",
@@ -13897,5 +13895,10 @@
       "v": "v"
     },
     "% used by now"
-  ]
+  ],
+  "31443589e1570718": "Side chat",
+  "fecdabe6799fc04c": "Side chat",
+  "2ddf87b62aac164d": "Fork",
+  "4b322e3f114a36ef": "side chat",
+  "481b310236a86177": "fork"
 }

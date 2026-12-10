@@ -23225,7 +23225,6 @@
   "ac0e7f48d9a9bd7e": "Zurückstellen",
   "d49a2e7210b8429e": "Archivieren",
   "2eb81788ba8a24d5": "Neuer Thread",
-  "fc5ab75e82a4486c": "Zurück zu den Threads",
   "8ad516b50a2c64c7": "Nach links neigen",
   "0128d4d78d50b4cb": "Gerade nach oben",
   "e59a48527a6297e9": "Nach rechts neigen",
@@ -23299,5 +23298,7 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % verbraucht über ", ["accounts"], " Konten"],
   "39b83a62239554fc": "Richtung der Nutzungslimit-Balken auf Standard zurücksetzen",
   "1d28859f957f9a4b": "Verbraucht",
-  "4817dcff4ca87b3a": [["elapsed"], " % sollten jetzt verbraucht sein"]
+  "4817dcff4ca87b3a": [["elapsed"], " % sollten jetzt verbraucht sein"],
+  "fecdabe6799fc04c": "Nebenchat",
+  "2ddf87b62aac164d": "Forken"
 }

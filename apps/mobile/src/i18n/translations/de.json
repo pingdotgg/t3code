@@ -14025,9 +14025,7 @@
   "aa23be4aee02bc11": "Zieh-Leiste",
   "b2d40436b4a3798b": "Geste",
   "79fe996741d3d35a": "neuer Thread",
-  "0094c66628b0a4a0": "Zurück",
   "2eb81788ba8a24d5": "Neuer Thread",
-  "fc5ab75e82a4486c": "Zurück zu den Threads",
   "8ad516b50a2c64c7": "Nach links neigen",
   "0128d4d78d50b4cb": "Gerade nach oben",
   "e59a48527a6297e9": "Nach rechts neigen",
@@ -14154,5 +14152,10 @@
       "v": "v"
     },
     " % sollten jetzt verbraucht sein"
-  ]
+  ],
+  "31443589e1570718": "Nebenchat",
+  "fecdabe6799fc04c": "Nebenchat",
+  "2ddf87b62aac164d": "Forken",
+  "4b322e3f114a36ef": "nebenchat",
+  "481b310236a86177": "forken"
 }

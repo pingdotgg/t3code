@@ -13833,9 +13833,7 @@
   "aa23be4aee02bc11": "dragfält",
   "b2d40436b4a3798b": "gest",
   "79fe996741d3d35a": "ny tråd",
-  "0094c66628b0a4a0": "Tillbaka",
   "2eb81788ba8a24d5": "Ny tråd",
-  "fc5ab75e82a4486c": "Tillbaka till trådar",
   "8ad516b50a2c64c7": "Luta åt vänster",
   "0128d4d78d50b4cb": "Rakt upp",
   "e59a48527a6297e9": "Luta åt höger",
@@ -13962,5 +13960,10 @@
       "v": "v"
     },
     " % använt vid det här laget"
-  ]
+  ],
+  "31443589e1570718": "Sidochatt",
+  "fecdabe6799fc04c": "Sidochatt",
+  "2ddf87b62aac164d": "Forka",
+  "4b322e3f114a36ef": "sidochatt",
+  "481b310236a86177": "forka"
 }

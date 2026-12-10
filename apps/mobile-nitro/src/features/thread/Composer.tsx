@@ -16,6 +16,7 @@ import {
   wouldTextPasteExceedLimit,
   PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES,
 } from "@t3tools/client-runtime/text-paste";
+import { applySideChatPullPrefix } from "@t3tools/client-runtime/thread-pull-settings";
 import {
   type AssistantCitation,
   AuthOrchestrationOperateScope,
@@ -384,15 +385,18 @@ function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compac
   );
 }
 
-// Each mounted thread composer, so the queue sheet's Edit and quote actions can update its draft.
 const draftLoaders = new Map<string, (text: string) => void>();
 const citationInserters = new Map<string, (citation: AssistantCitation) => void>();
+const sideChatStarters = new Map<string, () => void>();
 
 const draftKeyOf = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
 
-/** Puts `text` in the thread's composer, if it is on screen. */
 export function loadComposerDraft(ref: ScopedThreadRef, text: string): void {
   draftLoaders.get(draftKeyOf(ref))?.(text);
+}
+
+export function startSideChatDraft(ref: ScopedThreadRef): void {
+  sideChatStarters.get(draftKeyOf(ref))?.();
 }
 
 /** Puts `text` in the thread's composer now if it is on screen, else its saved draft. */
@@ -979,6 +983,17 @@ export function Composer(props: {
   useLayoutEffect(() => {
     latestInsertCitation.current = insertCitation;
   });
+  const startSideChatInComposer = () => {
+    if (!editable || capturing || transcribing) return;
+    const current = draftRef.current;
+    const next = applySideChatPullPrefix(current);
+    if (next !== current) replaceDraft(next, next.length);
+    editor.current?.focus();
+  };
+  const latestStartSideChat = useRef(startSideChatInComposer);
+  useLayoutEffect(() => {
+    latestStartSideChat.current = startSideChatInComposer;
+  });
 
   // A citation chip opens AssistantCitationSheet; file/thread chips open their target.
   const openChip = (source: string, start: number, end: number) => {
@@ -1116,9 +1131,11 @@ export function Composer(props: {
         if (view === null) return;
         draftLoaders.set(composerKey, (text) => latestReplaceDraft.current(text));
         citationInserters.set(composerKey, (citation) => latestInsertCitation.current(citation));
+        sideChatStarters.set(composerKey, () => latestStartSideChat.current());
         return () => {
           draftLoaders.delete(composerKey);
           citationInserters.delete(composerKey);
+          sideChatStarters.delete(composerKey);
         };
       }}
       layout={{

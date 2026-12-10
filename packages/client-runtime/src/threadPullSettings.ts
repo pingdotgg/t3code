@@ -18,7 +18,8 @@ export const THREAD_PULL_ACTION_IDS = [
   "archive",
   "pin",
   "new-thread",
-  "back",
+  "side-chat",
+  "fork",
 ] as const;
 export const ThreadPullActionId = Schema.Literals(THREAD_PULL_ACTION_IDS);
 export type ThreadPullActionId = typeof ThreadPullActionId.Type;
@@ -53,10 +54,57 @@ export const DEFAULT_THREAD_PULL_SETTINGS: ThreadPullSettings = {
   snooze: DEFAULT_THREAD_PULL_SNOOZE,
 };
 
-const decodeSettings = Schema.decodeUnknownOption(ThreadPullSettings);
+const decodeEnabled = Schema.decodeUnknownOption(Schema.Boolean);
+const decodeAction = Schema.decodeUnknownOption(ThreadPullActionId);
+const decodeSnooze = Schema.decodeUnknownOption(SnoozePresetSetting);
 
 export function decodeThreadPullSettings(value: unknown): ThreadPullSettings {
-  return Option.getOrElse(decodeSettings(value ?? {}), () => DEFAULT_THREAD_PULL_SETTINGS);
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return DEFAULT_THREAD_PULL_SETTINGS;
+  }
+  const record = value as Record<string, unknown>;
+  const decoded = new Map<ThreadPullDirection, ThreadPullActionId>();
+  const used = new Set<ThreadPullActionId>();
+  for (const direction of THREAD_PULL_DIRECTIONS) {
+    const action = Option.getOrUndefined(decodeAction(record[direction]));
+    if (action !== undefined && !used.has(action)) {
+      decoded.set(direction, action);
+      used.add(action);
+    }
+  }
+  const pickFallback = (direction: ThreadPullDirection): ThreadPullActionId => {
+    const preferred = DEFAULT_THREAD_PULL_SETTINGS[direction];
+    if (!used.has(preferred)) {
+      used.add(preferred);
+      return preferred;
+    }
+    const fallback =
+      THREAD_PULL_DIRECTIONS.map((dir) => DEFAULT_THREAD_PULL_SETTINGS[dir]).find(
+        (action) => !used.has(action),
+      ) ?? THREAD_PULL_ACTION_IDS.find((action) => !used.has(action))!;
+    used.add(fallback);
+    return fallback;
+  };
+  return {
+    enabled: Option.getOrElse(
+      decodeEnabled(record.enabled),
+      () => DEFAULT_THREAD_PULL_SETTINGS.enabled,
+    ),
+    left: decoded.get("left") ?? pickFallback("left"),
+    up: decoded.get("up") ?? pickFallback("up"),
+    right: decoded.get("right") ?? pickFallback("right"),
+    snooze: Option.getOrElse(
+      decodeSnooze(record.snooze),
+      () => DEFAULT_THREAD_PULL_SETTINGS.snooze,
+    ),
+  };
+}
+
+export function applySideChatPullPrefix(draft: string): string {
+  const trimmed = draft.trimStart();
+  if (trimmed.length === 0) return "/side ";
+  if (/^\/[\w:-]+(?:\s|$)/u.test(trimmed)) return draft;
+  return `/side ${trimmed}`;
 }
 
 export function threadPullSlots(settings: ThreadPullSettings): ReadonlyArray<ThreadPullActionId> {
@@ -85,7 +133,8 @@ const THREAD_PULL_ACTION_NAMES = {
   archive: msg({ context: "verb, thread action" })`Archive`,
   pin: msg({ context: "verb, thread action" })`Pin`,
   "new-thread": msg({ context: "pull action setting: starts a new thread" })`New thread`,
-  back: msg({ context: "pull action setting: goes back to the thread list" })`Back to threads`,
+  "side-chat": msg({ context: "pull action setting: starts a side chat" })`Side chat`,
+  fork: msg({ context: "verb, thread action" })`Fork`,
 } satisfies Record<ThreadPullActionId, unknown>;
 
 export const THREAD_PULL_DIRECTION_NAMES = {

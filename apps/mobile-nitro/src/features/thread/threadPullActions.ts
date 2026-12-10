@@ -1,9 +1,15 @@
-import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
+import { resolveV2ItemSupport } from "@t3tools/client-runtime/state/item-support";
+import {
+  threadRuntimeCanArchive,
+  threadRuntimeIsActive,
+} from "@t3tools/client-runtime/state/models";
+import { deriveThreadRuntime } from "@t3tools/client-runtime/state/thread-execution";
 import {
   canSnooze,
   effectiveSnoozed,
   resolveSnoozePreset,
 } from "@t3tools/client-runtime/state/thread-settled";
+import { latestForkableAssistantTarget } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   threadPullSlots,
   type ThreadPullActionId,
@@ -12,13 +18,18 @@ import {
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { msg, type Msg } from "gt-i18n";
-import { Platform } from "nitro-ui-core";
+import type { StackNavigationProp } from "nitro-ui-navigation";
 
 import { openNewChatWithDraft } from "../../navigation/rootNavigation.ts";
+import type { DetailRoutes } from "../../routes.ts";
 import { beginNewChat, selectNewChatProject } from "../../state/newChat.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentServerConfigsAtom } from "../../state/threadList.ts";
-import { environmentProjects, environmentThreadShells } from "../../state/threads.ts";
+import {
+  environmentProjects,
+  environmentThreadDetails,
+  environmentThreadShells,
+} from "../../state/threads.ts";
 import {
   archiveThread,
   pinThread,
@@ -26,6 +37,9 @@ import {
   snoozeThread,
   unpinThread,
 } from "../home/threadListActions.ts";
+import { startSideChatDraft } from "./Composer.tsx";
+import { canOfferSideChat } from "./composerLocalCommands.ts";
+import { forkThreadFromRun, isForkingThread } from "./ForkButton.tsx";
 
 export type ThreadPullTone = "primary" | "success" | "warning" | "neutral";
 
@@ -72,10 +86,16 @@ const UNPIN: ThreadPullAction = {
   label: msg({ context: "verb, thread action" })`Unpin`,
   tone: "neutral",
 };
-const BACK: ThreadPullAction = {
-  id: "back",
-  icon: Platform.OS === "android" ? "arrow.left" : "chevron.left",
-  label: msg({ context: "short label under a button that goes back to the thread list" })`Back`,
+const SIDE_CHAT: ThreadPullAction = {
+  id: "side-chat",
+  icon: "bubble.left.and.bubble.right",
+  label: msg({ context: "short label under a button that starts a side chat" })`Side chat`,
+  tone: "neutral",
+};
+const FORK: ThreadPullAction = {
+  id: "fork",
+  icon: "arrow.triangle.branch",
+  label: msg({ context: "verb, thread action" })`Fork`,
   tone: "neutral",
 };
 
@@ -91,8 +111,10 @@ function threadPullAction(id: ThreadPullActionId, pinned: boolean): ThreadPullAc
       return ARCHIVE;
     case "pin":
       return pinned ? UNPIN : PIN;
-    case "back":
-      return BACK;
+    case "side-chat":
+      return SIDE_CHAT;
+    case "fork":
+      return FORK;
   }
 }
 
@@ -107,11 +129,33 @@ function liveThread(threadRef: ScopedThreadRef) {
   return appAtomRegistry.get(environmentThreadShells.threadShellAtom(threadRef));
 }
 
+function latestForkTarget(threadRef: ScopedThreadRef) {
+  const detail = appAtomRegistry.get(environmentThreadDetails.threadAtom(threadRef));
+  if (detail === null) return null;
+  if (threadRuntimeIsActive(deriveThreadRuntime(detail.projection))) return null;
+  const shell = liveThread(threadRef);
+  if (shell !== null && threadRuntimeIsActive(shell.runtime)) return null;
+  return latestForkableAssistantTarget(detail.projection.visibleTurnItems, (projectedItem) => {
+    const source =
+      projectedItem.sourceThreadId === threadRef.threadId
+        ? detail
+        : appAtomRegistry.get(
+            environmentThreadDetails.threadAtom({
+              environmentId: threadRef.environmentId,
+              threadId: projectedItem.sourceThreadId,
+            }),
+          );
+    return source === null
+      ? undefined
+      : resolveV2ItemSupport(source.projection, projectedItem.sourceItemId).providerSession
+          ?.capabilities;
+  });
+}
+
 export function threadPullEnabledMask(
   actions: ReadonlyArray<ThreadPullAction>,
   threadRef: ScopedThreadRef,
   snooze: SnoozePresetSetting,
-  canReturnToList: boolean,
 ): number {
   const thread = liveThread(threadRef);
   const now = new Date();
@@ -129,7 +173,8 @@ export function threadPullEnabledMask(
     archive:
       thread !== null && thread.archivedAt === null && threadRuntimeCanArchive(thread.runtime),
     pin: configLoaded && thread.archivedAt === null,
-    back: canReturnToList,
+    "side-chat": canOfferSideChat(threadRef),
+    fork: !isForkingThread(threadRef) && latestForkTarget(threadRef) !== null,
   };
   return actions.reduce(
     (mask, action, index) => (enabled[action.id] ? mask | (1 << index) : mask),
@@ -142,11 +187,8 @@ export function runThreadPullAction(
   threadRef: ScopedThreadRef,
   snooze: SnoozePresetSetting,
   onReturnToList: (() => void) | undefined,
+  navigation: Pick<StackNavigationProp<DetailRoutes>, "isFocused" | "push">,
 ): void {
-  if (id === "back") {
-    onReturnToList?.();
-    return;
-  }
   const thread = liveThread(threadRef);
   if (thread === null) return;
   switch (id) {
@@ -176,6 +218,21 @@ export function runThreadPullAction(
         selectNewChatProject(thread.environmentId, thread.projectId);
       }
       openNewChatWithDraft();
+      return;
+    }
+    case "side-chat":
+      if (canOfferSideChat(threadRef)) startSideChatDraft(threadRef);
+      return;
+    case "fork": {
+      const target = latestForkTarget(threadRef);
+      if (target !== null) {
+        void forkThreadFromRun({
+          threadRef,
+          sourceThreadId: target.sourceThreadId,
+          runId: target.runId,
+          navigation,
+        });
+      }
       return;
     }
   }

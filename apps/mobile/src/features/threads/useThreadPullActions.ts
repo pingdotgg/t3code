@@ -3,15 +3,15 @@ import {
   threadPullSlots,
   type ThreadPullActionId,
 } from "@t3tools/client-runtime/thread-pull-settings";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
-import { Platform } from "react-native";
 
 import type { PullAction } from "../../components/PullActionWheel";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentThreadShells } from "../../state/threads";
 import { useThreadListActions } from "../home/useThreadListActions";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
+import { useForkFromRun } from "./useForkFromRun";
 import { useThreadPullSettings } from "./useThreadPullSettings";
 
 export function useThreadPullActions(input: {
@@ -22,6 +22,9 @@ export function useThreadPullActions(input: {
   readonly canArchive: boolean;
   readonly canPin: boolean;
   readonly pinned: boolean;
+  readonly canSideChat: boolean;
+  readonly onStartSideChat: () => void;
+  readonly forkTarget: { readonly sourceThreadId: ThreadId; readonly runId: RunId } | null;
   readonly now: string;
   readonly onReturnToList: (() => void) | undefined;
 }): ReadonlyArray<PullAction> {
@@ -30,10 +33,10 @@ export function useThreadPullActions(input: {
   const { startNewTaskInThreadProject } = useAdaptiveWorkspaceLayout();
   const { archiveThread, pinThread, settleThread, snoozeThread, unpinThread } =
     useThreadListActions();
+  const { busy: forking, fork } = useForkFromRun();
   if (!settings.enabled) return [];
-  const { environmentId, threadId, onReturnToList } = input;
+  const { environmentId, threadId, onReturnToList, forkTarget } = input;
   const snooze = settings.snooze;
-  // Read when the pull lets go, so the actions don't change while a reply streams into the shell.
   const liveThread = () =>
     appAtomRegistry.get(environmentThreadShells.threadShellAtom({ environmentId, threadId }));
   const action = (id: ThreadPullActionId): PullAction => {
@@ -102,16 +105,32 @@ export function useThreadPullActions(input: {
             void (thread.pinnedAt == null ? pinThread(thread) : unpinThread(thread));
           },
         };
-      case "back":
+      case "side-chat":
         return {
           id,
-          icon: Platform.OS === "android" ? "arrow.left" : "chevron.left",
-          label: gt({
-            context: "short label under a button that goes back to the thread list",
-          })`Back`,
+          icon: "bubble.left.and.bubble.right",
+          label: gt({ context: "short label under a button that starts a side chat" })`Side chat`,
           tone: "neutral",
-          enabled: onReturnToList !== undefined,
-          run: () => onReturnToList?.(),
+          enabled: input.canSideChat,
+          run: () => input.onStartSideChat(),
+        };
+      case "fork":
+        return {
+          id,
+          icon: "arrow.triangle.branch",
+          label: gt({ context: "verb, thread action" })`Fork`,
+          tone: "neutral",
+          enabled: forkTarget !== null && !forking,
+          run: () => {
+            if (forkTarget === null) return;
+            const thread = liveThread();
+            void fork({
+              environmentId,
+              sourceThreadId: forkTarget.sourceThreadId,
+              runId: forkTarget.runId,
+              sourceTitle: thread?.title ?? gt`Thread`,
+            });
+          },
         };
     }
   };

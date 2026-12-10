@@ -15070,9 +15070,7 @@
   "aa23be4aee02bc11": "pasek pociągnięcia",
   "b2d40436b4a3798b": "gest",
   "79fe996741d3d35a": "nowy wątek",
-  "0094c66628b0a4a0": "Wstecz",
   "2eb81788ba8a24d5": "Nowy wątek",
-  "fc5ab75e82a4486c": "Wróć do wątków",
   "8ad516b50a2c64c7": "Przechyl w lewo",
   "0128d4d78d50b4cb": "Prosto w górę",
   "e59a48527a6297e9": "Przechyl w prawo",
@@ -15203,5 +15201,10 @@
       "v": "v"
     },
     "% wykorzystano do tej pory"
-  ]
+  ],
+  "31443589e1570718": "Czat boczny",
+  "fecdabe6799fc04c": "Czat boczny",
+  "2ddf87b62aac164d": "Forkuj",
+  "4b322e3f114a36ef": "czat boczny",
+  "481b310236a86177": "forkuj"
 }

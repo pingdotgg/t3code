@@ -22995,7 +22995,6 @@
   "ac0e7f48d9a9bd7e": "Snooza",
   "d49a2e7210b8429e": "Arkivera",
   "2eb81788ba8a24d5": "Ny tråd",
-  "fc5ab75e82a4486c": "Tillbaka till trådar",
   "8ad516b50a2c64c7": "Luta åt vänster",
   "0128d4d78d50b4cb": "Rakt upp",
   "e59a48527a6297e9": "Luta åt höger",
@@ -23069,5 +23068,7 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % använt över ", ["accounts"], " konton"],
   "39b83a62239554fc": "Återställ riktning för användningsgränsstaplar till standard",
   "1d28859f957f9a4b": "Använt",
-  "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"]
+  "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"],
+  "fecdabe6799fc04c": "Sidochatt",
+  "2ddf87b62aac164d": "Forka"
 }

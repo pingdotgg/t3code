@@ -9,9 +9,11 @@ import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { isLiquidGlassSupported, LiquidGlassView } from "nitro-ui-glass";
+import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { AnimationCurve, Text, View, type ViewRef } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
+import type { DetailRoutes } from "../../routes.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import {
@@ -145,6 +147,7 @@ export function ThreadPullBar(props: {
   readonly pinned: boolean;
 }) {
   const theme = useTheme();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const [view, setView] = useState(INITIAL_VIEW);
   const actions = threadPullBarActions(props.settings, props.pinned);
   const shown = actions[view.shown];
@@ -157,6 +160,7 @@ export function ThreadPullBar(props: {
     onReturnToList: props.onReturnToList,
     actions,
     snooze: props.settings.snooze,
+    navigation,
   });
   useLayoutEffect(() => {
     latest.current = {
@@ -164,6 +168,7 @@ export function ThreadPullBar(props: {
       onReturnToList: props.onReturnToList,
       actions,
       snooze: props.settings.snooze,
+      navigation,
     };
   });
   const accent = useRef<Animatable | null>(null);
@@ -184,7 +189,6 @@ export function ThreadPullBar(props: {
             latest.current.actions,
             latest.current.threadRef,
             latest.current.snooze,
-            latest.current.onReturnToList !== undefined,
           ),
         distance: (distance) => {
           animator?.stopAnimation(true);
@@ -217,6 +221,7 @@ export function ThreadPullBar(props: {
             latest.current.threadRef,
             latest.current.snooze,
             latest.current.onReturnToList,
+            latest.current.navigation,
           );
         },
       });

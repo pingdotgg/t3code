@@ -23162,7 +23162,6 @@
   "ac0e7f48d9a9bd7e": "Adiar",
   "d49a2e7210b8429e": "Arquivar",
   "2eb81788ba8a24d5": "Nova thread",
-  "fc5ab75e82a4486c": "Voltar às threads",
   "8ad516b50a2c64c7": "Inclinar à esquerda",
   "0128d4d78d50b4cb": "Para cima",
   "e59a48527a6297e9": "Inclinar à direita",
@@ -23236,5 +23235,7 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% usado em ", ["accounts"], " contas"],
   "39b83a62239554fc": "Redefinir a direção das barras de limite de uso para o padrão",
   "1d28859f957f9a4b": "Usado",
-  "4817dcff4ca87b3a": [["elapsed"], "% usado até agora"]
+  "4817dcff4ca87b3a": [["elapsed"], "% usado até agora"],
+  "fecdabe6799fc04c": "Chat paralelo",
+  "2ddf87b62aac164d": "Ramificar"
 }

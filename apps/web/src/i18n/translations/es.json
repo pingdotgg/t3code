@@ -23154,7 +23154,6 @@
   "ac0e7f48d9a9bd7e": "Posponer",
   "d49a2e7210b8429e": "Archivar",
   "2eb81788ba8a24d5": "Nuevo hilo",
-  "fc5ab75e82a4486c": "Volver a los hilos",
   "8ad516b50a2c64c7": "Inclinar a la izquierda",
   "0128d4d78d50b4cb": "Hacia arriba",
   "e59a48527a6297e9": "Inclinar a la derecha",
@@ -23228,5 +23227,7 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % usado entre ", ["accounts"], " cuentas"],
   "39b83a62239554fc": "Restablecer la dirección de las barras de límites de uso al valor predeterminado",
   "1d28859f957f9a4b": "Usado",
-  "4817dcff4ca87b3a": ["Debería haberse usado un ", ["elapsed"], "% a estas alturas"]
+  "4817dcff4ca87b3a": ["Debería haberse usado un ", ["elapsed"], "% a estas alturas"],
+  "fecdabe6799fc04c": "Chat lateral",
+  "2ddf87b62aac164d": "Bifurcar"
 }

@@ -227,7 +227,8 @@ class T3PullWheelView(
     "archivebox" -> R.drawable.t3_pull_archive
     "pin" -> R.drawable.t3_pull_pin
     "pin.slash" -> R.drawable.t3_pull_unpin
-    "arrow.left" -> R.drawable.t3_pull_back
+    "bubble.left.and.bubble.right" -> R.drawable.t3_pull_side_chat
+    "arrow.triangle.branch" -> R.drawable.t3_pull_fork
     else -> null
   }
 
