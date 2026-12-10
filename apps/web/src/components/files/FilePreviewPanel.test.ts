@@ -585,6 +585,75 @@ describe("document preview contents", () => {
     ]);
   });
 
+  it("keeps EPUB ruby readings apart from their base text in titles", async () => {
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        `<package><manifest>
+          <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+          <item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
+          <item id="b" href="b.xhtml" media-type="application/xhtml+xml"/>
+        </manifest><spine><itemref idref="a"/><itemref idref="b"/></spine></package>`,
+      )
+      .file(
+        "nav.xhtml",
+        `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>
+          <li><a href="a.xhtml">第一章 <ruby>漢字<rt>かんじ</rt></ruby>の話</a></li>
+        </ol></nav></body></html>`,
+      )
+      .file(
+        "a.xhtml",
+        '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>First.</p></body></html>',
+      )
+      .file(
+        "b.xhtml",
+        `<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>第二章 <ruby>東京<rt>とうきょう</rt></ruby>と<ruby>京都<rp>(</rp><rt>きょうと</rt><rp>)</rp></ruby></h1></body></html>`,
+      );
+    const book = await openEpub(archive);
+    expect(book.contents).toEqual([{ index: 0, title: "第一章 漢字(かんじ)の話" }]);
+    expect((await book.page(1)).title).toBe("第二章 東京(とうきょう)と京都(きょうと)");
+  });
+
+  it("names an EPUB chapter from the alt text of an image heading", async () => {
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        `<package><manifest>
+          <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+          <item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
+          <item id="b" href="b.xhtml" media-type="application/xhtml+xml"/>
+          <item id="img" href="prologue.png" media-type="image/png"/>
+        </manifest><spine><itemref idref="a"/><itemref idref="b"/></spine></package>`,
+      )
+      .file(
+        "nav.xhtml",
+        `<html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>
+          <li><a href="a.xhtml">One</a></li>
+        </ol></nav></body></html>`,
+      )
+      .file("a.xhtml", "<html><body><p>First.</p></body></html>")
+      .file(
+        "b.xhtml",
+        `<html xmlns="http://www.w3.org/1999/xhtml"><head><title></title></head><body>
+          <h1><img src="prologue.png" alt="Prologue"/></h1><p>It began at night.</p>
+        </body></html>`,
+      );
+    const book = await openEpub(archive);
+    // The chapter picker reads these three in order: the chapter's contents title, the page title
+    // of the open chapter, then "Chapter N". The second chapter is missing from the contents.
+    expect(book.contents).toEqual([{ index: 0, title: "One" }]);
+    expect(book.chapters[1]?.title).toBeUndefined();
+    expect((await book.page(1)).title).toBe("Prologue");
+  });
+
   it("keeps a line break in an EPUB contents label as a space", async () => {
     const archive = new JSZip()
       .file(

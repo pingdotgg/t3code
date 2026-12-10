@@ -7,6 +7,7 @@ import {
   find,
   previewImageSize,
   parseXml,
+  rubyText,
   text,
   type XmlNode,
 } from "./documentPreviewXml";
@@ -198,6 +199,7 @@ const shortTitle = (value: string) =>
 
 function navLabelText(node: XmlNode): string {
   if (node.name === "br") return " ";
+  if (node.name === "ruby") return rubyText(node, navLabelText);
   if (node.name === "img")
     return node.attrs.alt?.trim() ? node.attrs.alt : (node.attrs.title ?? "");
   return node.name === "#text" ? node.text : node.children.map(navLabelText).join("");
@@ -1025,7 +1027,7 @@ export async function openEpub(archive: JSZip) {
       if (body)
         for (const node of find(body, "style")) await addStyle(text(node), path, node.attrs.media);
       const title = [...(head ? find(head, "title") : []), ...find(body ?? root, "h1")]
-        .map((heading) => shortTitle(text(heading)))
+        .map((heading) => shortTitle(navLabelText(heading)))
         .find(Boolean);
       const content = body ?? html ?? root;
       let markup = "";
