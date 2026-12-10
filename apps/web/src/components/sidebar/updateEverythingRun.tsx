@@ -439,6 +439,8 @@ export function startDesktopUpdateLaunchNotice(): () => void {
       toastManager.add(
         stackedThreadToast({
           type: "error",
+          // It lands as the relaunched window takes focus, so the default 5s timer runs out unseen.
+          timeout: 0,
           title: m(msg("Update did not apply")),
           description: m(
             msg`T3 Code is still on ${{ current: APP_VERSION }}. Install ${{ version: notAppliedVersion }} again from the update button.`,
