@@ -278,7 +278,7 @@ const KEYBINDING_GROUPS = [
   },
   { id: "threads", title: msg("Threads"), prefixes: ["thread", "chat", "pullRequest"] },
   { id: "composer", title: msg("Composer"), prefixes: ["composer", "modelPicker"] },
-  { id: "terminal", title: msg("Terminal"), prefixes: ["terminal"] },
+  { id: "terminal", title: msg("Terminal"), prefixes: ["terminal", "codexCli"] },
   { id: "preview", title: msg("Preview & diff"), prefixes: ["preview", "diff"] },
   {
     id: "appearance",
@@ -507,6 +507,7 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
   "terminal.close": msg("Terminal: Close"),
   "terminal.previous": msg("Terminal: Previous"),
   "terminal.next": msg("Terminal: Next"),
+  "codexCli.open": msg("Codex CLI: Open"),
   "rightPanel.toggle": msg("Right Panel: Toggle"),
   "rightPanel.new": msg("Right Panel: New"),
   "threadPanel.toggle": msg("Thread Panel: Toggle"),
