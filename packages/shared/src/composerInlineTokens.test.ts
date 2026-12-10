@@ -231,7 +231,7 @@ describe("collectComposerInlineTokens", () => {
     expect(composerFileLinksToPlainText("See ([a.md](a.md))")).toBe("See (a.md)");
   });
 
-  it.each(['"', "'", "“”", "‘’", "«»", "»«", "„“", "‚‘"])(
+  it.each(['"', "'", "“”", "‘’", "«»", "»«", "„“", "‚‘", "‹›", "›‹"])(
     "keeps a file link chip wrapped in %s quotes",
     (quotes) => {
       const [open = "", close = open] = [...quotes];
