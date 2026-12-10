@@ -27,6 +27,14 @@ export const config: VercelConfig = {
         { key: "Cache-Control", value: "public, max-age=300" },
       ],
     },
+    // Apps on any origin fetch the "what's new" manifest after an update.
+    {
+      source: "/whats-new.json",
+      headers: [
+        { key: "Access-Control-Allow-Origin", value: "*" },
+        { key: "Cache-Control", value: "public, max-age=300" },
+      ],
+    },
   ],
   redirects: [
     {

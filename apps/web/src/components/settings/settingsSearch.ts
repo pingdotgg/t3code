@@ -1,4 +1,4 @@
-import { HOSTED_APP_CHANNEL } from "~/branding";
+import { HOSTED_APP_CHANNEL, WHATS_NEW_URL } from "~/branding";
 import { isElectron } from "~/env";
 import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/utils";
 import { STATIC_KEYBINDING_COMMANDS, type KeybindingCommand } from "@t3tools/contracts";
@@ -62,6 +62,8 @@ export interface SettingsSearchItem {
   readonly macOnly?: boolean;
   readonly windowsOnly?: boolean;
   readonly releaseChannelOnly?: boolean;
+  /** Shown only in builds that ship a "what's new" manifest URL. */
+  readonly whatsNewOnly?: boolean;
   readonly secretProvidersOnly?: boolean;
   /** Shown only where the Labs MCP gateway is on. */
   readonly mcpGatewayOnly?: boolean;
@@ -1066,6 +1068,13 @@ const SETTINGS_SEARCH_ITEMS = [
     desktopOnly: true,
   },
   {
+    id: "whats-new",
+    title: msg("What's new"),
+    to: "/settings/about",
+    whatsNewOnly: true,
+    searchTerms: [msg("release notes changelog highlights update new features")],
+  },
+  {
     id: "mobile-app",
     title: msg("Mobile app"),
     to: "/settings/about",
@@ -1818,6 +1827,7 @@ export function settingsForThisPlatform(
     (item) =>
       (isElectron || item.desktopOnly !== true) &&
       (!item.releaseChannelOnly || isElectron || HOSTED_APP_CHANNEL !== null) &&
+      (!item.whatsNewOnly || WHATS_NEW_URL !== null) &&
       (!item.macOnly || isMacPlatform(platform)) &&
       (!item.windowsOnly || isWindowsPlatform(platform)),
   );

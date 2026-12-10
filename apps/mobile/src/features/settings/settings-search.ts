@@ -209,6 +209,8 @@ const SETTINGS_SEARCH_TERMS = {
   ],
   SettingsAbout: [
     msg({ context: "settings search keyword" })`version`,
+    msg({ context: "settings search keyword" })`what's new`,
+    msg({ context: "settings search keyword" })`release notes`,
     msg({ context: "settings search keyword" })`diagnostics`,
     msg({ context: "settings search keyword" })`client storage`,
     msg({ context: "settings search keyword" })`cache`,

@@ -3,6 +3,7 @@
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Config from "effect/Config";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -333,11 +334,11 @@ export function readReleaseHighlights(response: typeof SummaryResponse.Type) {
 }
 
 /** The draft manifest entry for apps/marketing/src/whats-new; a maintainer adds media. */
-function formatWhatsNewDraft(version: string, response: typeof SummaryResponse.Type) {
+function formatWhatsNewDraft(version: string, date: string, response: typeof SummaryResponse.Type) {
   return Option.map(
     Option.flatMap(readResponseText(response), decodeWhatsNewDraft),
     ({ whatsNew }) =>
-      `${JSON.stringify({ version: version.replace(/^v/, ""), date: new Date().toISOString().slice(0, 10), ...whatsNew }, null, 2)}\n`,
+      `${JSON.stringify({ version: version.replace(/^v/, ""), date, ...whatsNew }, null, 2)}\n`,
   );
 }
 
@@ -422,7 +423,13 @@ const command = Command.make(
       const selected = response === undefined ? Option.some([]) : readReleaseHighlights(response);
       const fs = yield* FileSystem.FileSystem;
       const draft =
-        response === undefined || !stable ? Option.none() : formatWhatsNewDraft(version, response);
+        response === undefined || !stable
+          ? Option.none()
+          : formatWhatsNewDraft(
+              version,
+              DateTime.formatIso(yield* DateTime.now).slice(0, 10),
+              response,
+            );
       if (Option.isSome(draft) && Option.isSome(whatsNewOutput)) {
         yield* fs.writeFileString(whatsNewOutput.value, draft.value);
       }

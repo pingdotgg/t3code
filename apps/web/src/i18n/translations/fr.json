@@ -23321,5 +23321,15 @@
   "ca834f7ebabb9f37": [["label"], " : ", ["used"], " % utilisé sur ", ["accounts"], " comptes"],
   "39b83a62239554fc": "Réinitialiser le sens des barres de limite d’utilisation à la valeur par défaut",
   "1d28859f957f9a4b": "Utilisé",
-  "4817dcff4ca87b3a": [["elapsed"], " % utilisé à ce stade"]
+  "4817dcff4ca87b3a": [["elapsed"], " % utilisé à ce stade"],
+  "36982ef92d797e0a": ["Nouveautés de ", ["version"]],
+  "2236af9573418240": "Les versions précédentes sont sur la page des versions.",
+  "1b53218ff4514f86": "Voir toutes les versions",
+  "a28dff6e4d10f8e1": "Compris",
+  "54dbb5cd196c3ccd": "Impossible de charger les nouveautés",
+  "17242ba1118392cb": "Les points forts de la dernière version, affichés une fois après chaque mise à jour.",
+  "31312970482a9f6a": "Afficher après les mises à jour",
+  "a1852f3f79f996a0": "Voir",
+  "3921cceee05d5540": "Nouveautés",
+  "0058feed2286adbf": "notes de version journal des modifications changelog nouveautés mise à jour nouvelles fonctionnalités"
 }

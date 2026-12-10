@@ -14138,5 +14138,16 @@
   ],
   "7a101aceb8045610": [
     ["count", "plural", { "one": [["count"], " läuft"], "other": [["count"], " laufen"] }]
-  ]
+  ],
+  "3921cceee05d5540": "Neuigkeiten",
+  "9b1d435d5522ac3c": "Neueste Version",
+  "54dbb5cd196c3ccd": "Neuigkeiten konnten nicht geladen werden",
+  "31312970482a9f6a": "Nach Updates anzeigen",
+  "17242ba1118392cb": "Highlights der neuesten Version, einmal nach jedem Update angezeigt.",
+  "71a9877e6058b9ac": "neuigkeiten",
+  "a8345478860f1306": "versionshinweise",
+  "36982ef92d797e0a": ["Neu in ", ["version"]],
+  "0894d2387538b51b": "Ältere Versionen findest du auf der Release-Seite.",
+  "44ac77135f7c823e": "Alle Versionen ansehen",
+  "2236af9573418240": "Ältere Versionen findest du auf der Release-Seite."
 }

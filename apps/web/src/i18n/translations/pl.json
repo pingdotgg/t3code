@@ -24849,5 +24849,15 @@
   "ca834f7ebabb9f37": [["label"], ": wykorzystano ", ["used"], "% na ", ["accounts"], " kontach"],
   "39b83a62239554fc": "Zresetuj kierunek pasków limitów użycia do domyślnego",
   "1d28859f957f9a4b": "Wykorzystano",
-  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"]
+  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"],
+  "36982ef92d797e0a": ["Nowości w ", ["version"]],
+  "2236af9573418240": "Wcześniejsze wydania znajdziesz na stronie wydań.",
+  "1b53218ff4514f86": "Zobacz wszystkie wydania",
+  "a28dff6e4d10f8e1": "Rozumiem",
+  "54dbb5cd196c3ccd": "Nie udało się wczytać nowości",
+  "17242ba1118392cb": "Najważniejsze zmiany z najnowszego wydania, pokazywane raz po każdej aktualizacji.",
+  "31312970482a9f6a": "Pokazuj po aktualizacjach",
+  "a1852f3f79f996a0": "Zobacz",
+  "3921cceee05d5540": "Nowości",
+  "0058feed2286adbf": "informacje o wydaniu lista zmian changelog nowości aktualizacja nowe funkcje"
 }

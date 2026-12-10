@@ -22914,5 +22914,15 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% used across ", ["accounts"], " accounts"],
   "39b83a62239554fc": "Reset usage limit bar direction to default",
   "1d28859f957f9a4b": "Used",
-  "4817dcff4ca87b3a": [["elapsed"], "% used by now"]
+  "4817dcff4ca87b3a": [["elapsed"], "% used by now"],
+  "36982ef92d797e0a": ["What's new in ", ["version"]],
+  "2236af9573418240": "Earlier releases are on the releases page.",
+  "1b53218ff4514f86": "See all releases",
+  "a28dff6e4d10f8e1": "Got it",
+  "54dbb5cd196c3ccd": "Could not load what's new",
+  "17242ba1118392cb": "Highlights from the latest release, shown once after each update.",
+  "31312970482a9f6a": "Show after updates",
+  "a1852f3f79f996a0": "View",
+  "3921cceee05d5540": "What's new",
+  "0058feed2286adbf": "release notes changelog highlights update new features"
 }

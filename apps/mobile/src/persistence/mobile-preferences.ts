@@ -116,6 +116,17 @@ const PullRequestActivityVisibility = Schema.Struct({
 });
 export type PullRequestActivityVisibility = typeof PullRequestActivityVisibility.Type;
 
+/**
+ * The "what's new" sheet. Mobile has its own version line, so it remembers the newest manifest
+ * entry it showed and the app version it showed it on.
+ */
+const WhatsNewPreferences = Schema.Struct({
+  lastSeenAppVersion: Schema.optional(Schema.String),
+  lastSeenEntry: Schema.optional(Schema.String),
+});
+export type WhatsNewPreferences = typeof WhatsNewPreferences.Type;
+const isWhatsNewPreferences = Schema.is(WhatsNewPreferences);
+
 const isThreadListFilters = Schema.is(ThreadListFilters);
 const isPullRequestActivityVisibility = Schema.is(PullRequestActivityVisibility);
 const isWorkspaceSelections = Schema.is(WorkspaceSelections);
@@ -128,6 +139,9 @@ const isThreadProject = Schema.is(ThreadProject);
 
 export interface Preferences {
   readonly readAloud?: ReadAloudSettings;
+  readonly whatsNew?: WhatsNewPreferences;
+  /** Unset means on: the "what's new" sheet shows after updates. */
+  readonly whatsNewAfterUpdates?: boolean;
   readonly navigationTabOrder?: readonly string[];
   readonly hiddenNavigationTabs?: readonly string[];
   /** Whether pull requests or issues last held the tab bar slot they share. */
@@ -243,6 +257,8 @@ const isPullRequestMergeMethod = Schema.is(PullRequestMergeMethod);
 function sanitizePreferences(parsed: Preferences): Preferences {
   const preferences: {
     readAloud?: ReadAloudSettings;
+    whatsNew?: WhatsNewPreferences;
+    whatsNewAfterUpdates?: boolean;
     navigationTabOrder?: readonly string[];
     hiddenNavigationTabs?: readonly string[];
     sharedSlotTab?: "pullRequests" | "issues";
@@ -300,6 +316,10 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   } = {};
 
   if (isReadAloudSettings(parsed.readAloud)) preferences.readAloud = parsed.readAloud;
+  if (isWhatsNewPreferences(parsed.whatsNew)) preferences.whatsNew = parsed.whatsNew;
+  if (typeof parsed.whatsNewAfterUpdates === "boolean") {
+    preferences.whatsNewAfterUpdates = parsed.whatsNewAfterUpdates;
+  }
 
   if (Array.isArray(parsed.hiddenNavigationTabs)) {
     preferences.hiddenNavigationTabs = parsed.hiddenNavigationTabs.filter(

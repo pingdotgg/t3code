@@ -13946,5 +13946,16 @@
   ],
   "7a101aceb8045610": [
     ["count", "plural", { "one": [["count"], " körs"], "other": [["count"], " körs"] }]
-  ]
+  ],
+  "3921cceee05d5540": "Nyheter",
+  "9b1d435d5522ac3c": "Senaste versionen",
+  "54dbb5cd196c3ccd": "Det gick inte att läsa in nyheterna",
+  "31312970482a9f6a": "Visa efter uppdateringar",
+  "17242ba1118392cb": "Höjdpunkter från den senaste versionen, visas en gång efter varje uppdatering.",
+  "71a9877e6058b9ac": "nyheter",
+  "a8345478860f1306": "versionsinformation",
+  "36982ef92d797e0a": ["Nytt i ", ["version"]],
+  "0894d2387538b51b": "Tidigare versioner finns på versionssidan.",
+  "44ac77135f7c823e": "Visa alla versioner",
+  "2236af9573418240": "Tidigare versioner finns på versionssidan."
 }

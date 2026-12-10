@@ -23055,5 +23055,15 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % använt över ", ["accounts"], " konton"],
   "39b83a62239554fc": "Återställ riktning för användningsgränsstaplar till standard",
   "1d28859f957f9a4b": "Använt",
-  "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"]
+  "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"],
+  "36982ef92d797e0a": ["Nytt i ", ["version"]],
+  "2236af9573418240": "Tidigare versioner finns på versionssidan.",
+  "1b53218ff4514f86": "Visa alla versioner",
+  "a28dff6e4d10f8e1": "Uppfattat",
+  "54dbb5cd196c3ccd": "Det gick inte att läsa in nyheterna",
+  "17242ba1118392cb": "Höjdpunkter från den senaste versionen, visas en gång efter varje uppdatering.",
+  "31312970482a9f6a": "Visa efter uppdateringar",
+  "a1852f3f79f996a0": "Visa",
+  "3921cceee05d5540": "Nyheter",
+  "0058feed2286adbf": "versionsinformation ändringslogg changelog nyheter uppdatering nya funktioner"
 }

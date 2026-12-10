@@ -1,0 +1,91 @@
+import {
+  latestWhatsNewEntry,
+  parseWhatsNewManifest,
+  type WhatsNewEntry,
+  type WhatsNewManifest,
+  type WhatsNewSurface,
+} from "@t3tools/shared/whatsNew";
+import * as Option from "effect/Option";
+import { Atom } from "effect/reactivity";
+
+import { APP_VERSION } from "./branding";
+import { isElectron } from "./env";
+import { appAtomRegistry } from "./rpc/atomRegistry";
+
+export const WHATS_NEW_SURFACE: WhatsNewSurface = isElectron ? "desktop" : "web";
+
+const WHATS_NEW_LAST_SEEN_KEY = "t3:whats-new:last-seen:v1";
+export const WHATS_NEW_AFTER_UPDATES_KEY = "t3:whats-new:after-updates:v1";
+const MANIFEST_CACHE_KEY = "t3:whats-new:manifest:v1";
+
+export interface WhatsNewDialogRequest {
+  readonly entries: ReadonlyArray<WhatsNewEntry>;
+  readonly truncated: boolean;
+  readonly releasesUrl: string;
+}
+
+export const whatsNewDialogAtom = Atom.make<WhatsNewDialogRequest | null>(null).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("whats-new:dialog"),
+);
+
+export function openWhatsNewDialog(request: WhatsNewDialogRequest): void {
+  appAtomRegistry.set(whatsNewDialogAtom, request);
+}
+
+export function closeWhatsNewDialog(): void {
+  appAtomRegistry.set(whatsNewDialogAtom, null);
+}
+
+function readStorage(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStorage(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {}
+}
+
+export function readWhatsNewLastSeen(): string | null {
+  return readStorage(WHATS_NEW_LAST_SEEN_KEY);
+}
+
+export function markWhatsNewSeen(): void {
+  writeStorage(WHATS_NEW_LAST_SEEN_KEY, APP_VERSION);
+}
+
+function cachedManifest(url: string): WhatsNewManifest | undefined {
+  const text = readStorage(MANIFEST_CACHE_KEY);
+  return text === null ? undefined : Option.getOrUndefined(parseWhatsNewManifest(text, url));
+}
+
+let launchFetch: Promise<WhatsNewManifest | undefined> | undefined;
+
+/** One fetch per launch. A failure yields undefined, and the next launch tries again. */
+export function fetchWhatsNewManifest(url: string): Promise<WhatsNewManifest | undefined> {
+  launchFetch ??= fetch(url, { credentials: "omit" })
+    .then(async (response) => {
+      if (!response.ok) return undefined;
+      const text = await response.text();
+      const manifest = Option.getOrUndefined(parseWhatsNewManifest(text, url));
+      if (manifest) writeStorage(MANIFEST_CACHE_KEY, text);
+      return manifest;
+    })
+    .catch(() => undefined);
+  return launchFetch;
+}
+
+/** The latest release's entry, from the network or the last good copy. */
+export async function loadLatestWhatsNew(url: string): Promise<WhatsNewDialogRequest | undefined> {
+  const manifest = (await fetchWhatsNewManifest(url)) ?? cachedManifest(url);
+  const entry =
+    manifest && latestWhatsNewEntry(manifest, { current: APP_VERSION, surface: WHATS_NEW_SURFACE });
+  return manifest && entry
+    ? { entries: [entry], truncated: false, releasesUrl: manifest.releasesUrl }
+    : undefined;
+}

@@ -23214,5 +23214,15 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % usado entre ", ["accounts"], " cuentas"],
   "39b83a62239554fc": "Restablecer la dirección de las barras de límites de uso al valor predeterminado",
   "1d28859f957f9a4b": "Usado",
-  "4817dcff4ca87b3a": ["Debería haberse usado un ", ["elapsed"], "% a estas alturas"]
+  "4817dcff4ca87b3a": ["Debería haberse usado un ", ["elapsed"], "% a estas alturas"],
+  "36982ef92d797e0a": ["Novedades de ", ["version"]],
+  "2236af9573418240": "Las versiones anteriores están en la página de versiones.",
+  "1b53218ff4514f86": "Ver todas las versiones",
+  "a28dff6e4d10f8e1": "Entendido",
+  "54dbb5cd196c3ccd": "No se pudieron cargar las novedades",
+  "17242ba1118392cb": "Lo más destacado de la última versión, que se muestra una vez después de cada actualización.",
+  "31312970482a9f6a": "Mostrar después de actualizar",
+  "a1852f3f79f996a0": "Ver",
+  "3921cceee05d5540": "Novedades",
+  "0058feed2286adbf": "notas de la versión registro de cambios changelog novedades actualización nuevas funciones"
 }

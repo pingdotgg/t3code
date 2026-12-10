@@ -152,6 +152,10 @@
       "types": "./src/semver.ts",
       "import": "./src/semver.ts"
     },
+    "./whatsNew": {
+      "types": "./src/whatsNew.ts",
+      "import": "./src/whatsNew.ts"
+    },
     "./Net": {
       "types": "./src/Net.ts",
       "import": "./src/Net.ts"

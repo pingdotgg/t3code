@@ -552,6 +552,8 @@ jobs:
       T3CODE_CLERK_JWT_TEMPLATE: ${{ needs.relay_public_config.outputs.clerk_jwt_template }}
       T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: ${{ needs.relay_public_config.outputs.clerk_cli_oauth_client_id }}
       T3CODE_RELAY_URL: ${{ needs.relay_public_config.outputs.relay_url }}
+      # Official builds only: forks and source builds leave the "what's new" dialog off.
+      VITE_WHATS_NEW_URL: https://t3.codes/whats-new.json
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -979,15 +981,32 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: |
+          draft_args=()
+          # Older release refs predate the draft flag and would reject it.
+          if grep -q -- --whats-new-output scripts/generate-release-notes.ts; then
+            draft_args=(--whats-new-output "$RUNNER_TEMP/whats-new-draft.json")
+          fi
           node scripts/generate-release-notes.ts \
             --repository "${{ github.repository }}" \
             --tag "${{ needs.preflight.outputs.tag }}" \
             --ref "${{ needs.preflight.outputs.ref }}" \
             --previous-tag "${{ needs.preflight.outputs.previous_tag }}" \
             --version "${{ needs.preflight.outputs.version }}" \
-            --output release-notes.md
+            --output release-notes.md \
+            "${draft_args[@]}"
           if [[ -f release-notes.md ]]; then
             cat release-notes.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+          # Stable only: a draft for apps/marketing/src/whats-new/<version>.json. Add media, then commit.
+          if [[ -f "$RUNNER_TEMP/whats-new-draft.json" ]]; then
+            {
+              echo
+              echo "### Draft what's new entry"
+              echo
+              echo "\`\`\`json"
+              cat "$RUNNER_TEMP/whats-new-draft.json"
+              echo "\`\`\`"
+            } >> "$GITHUB_STEP_SUMMARY"
           fi
 
       # A preview release gets a warning instead of generated notes. Generated
@@ -1302,7 +1321,8 @@ jobs:
               --build-env "T3CODE_RELAY_CLIENT_OTLP_TRACES_DATASET=${T3CODE_RELAY_CLIENT_OTLP_TRACES_DATASET:-}" \
               --build-env "T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN=${T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN:-}" \
               --build-env "VITE_HOSTED_APP_URL=$router_url" \
-              --build-env "VITE_HOSTED_APP_CHANNEL=$channel_name"
+              --build-env "VITE_HOSTED_APP_CHANNEL=$channel_name" \
+              --build-env "VITE_WHATS_NEW_URL=https://t3.codes/whats-new.json"
           )"
           printf '%s\n' "$deployment_output"
           # Vercel can print lockfile warnings to stdout before the deployment URL.

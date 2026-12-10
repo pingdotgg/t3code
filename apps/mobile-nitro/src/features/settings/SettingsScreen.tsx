@@ -484,6 +484,8 @@ function settingsSections(input: {
           title: m(msg("About")),
           terms: [
             msg({ context: "settings search keyword" })`version`,
+            msg({ context: "settings search keyword" })`what's new`,
+            msg({ context: "settings search keyword" })`release notes`,
             msg({ context: "settings search keyword" })`client storage`,
             msg({ context: "settings search keyword" })`cache`,
             msg({ context: "settings search keyword" })`diagnostics`,
