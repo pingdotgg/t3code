@@ -23142,11 +23142,10 @@
   "d49a2e7210b8429e": "Archiver",
   "2eb81788ba8a24d5": "Nouveau fil",
   "fc5ab75e82a4486c": "Retour aux conversations",
-  "370c2e180d98aace": "Aucune",
   "8ad516b50a2c64c7": "Incliner à gauche",
   "0128d4d78d50b4cb": "Tout droit",
   "e59a48527a6297e9": "Incliner à droite",
-  "b69fdfdb9c6d0450": "Désactivé",
+  "fed89221ff09df66": "Désactivé",
   "2ed5acf5fdb9f854": [["label"], ", ", ["time"]],
   "9cbfb8fc9be6b579": ["Suivi des demandes de fusion ", ["references"]],
   "8aa9ad39cfb09049": "Le relais limite les mises à jour d'activité de l'agent provenant de cet environnement."

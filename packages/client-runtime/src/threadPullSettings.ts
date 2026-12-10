@@ -23,8 +23,8 @@ export const THREAD_PULL_ACTION_IDS = [
 export const ThreadPullActionId = Schema.Literals(THREAD_PULL_ACTION_IDS);
 export type ThreadPullActionId = typeof ThreadPullActionId.Type;
 
-export const ThreadPullSlot = Schema.NullOr(ThreadPullActionId);
-export type ThreadPullSlot = typeof ThreadPullSlot.Type;
+export const ThreadPullSlot = ThreadPullActionId;
+export type ThreadPullSlot = ThreadPullActionId;
 
 export const THREAD_PULL_DIRECTIONS = ["left", "up", "right"] as const;
 export type ThreadPullDirection = (typeof THREAD_PULL_DIRECTIONS)[number];
@@ -38,6 +38,7 @@ const DEFAULT_THREAD_PULL_SNOOZE: SnoozePresetSettingType = {
 };
 
 export const ThreadPullSettings = Schema.Struct({
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   left: ThreadPullSlot.pipe(Schema.withDecodingDefault(Effect.succeed("settle" as const))),
   up: ThreadPullSlot.pipe(Schema.withDecodingDefault(Effect.succeed("new-thread" as const))),
   right: ThreadPullSlot.pipe(Schema.withDecodingDefault(Effect.succeed("snooze" as const))),
@@ -48,6 +49,7 @@ export const ThreadPullSettings = Schema.Struct({
 export type ThreadPullSettings = typeof ThreadPullSettings.Type;
 
 export const DEFAULT_THREAD_PULL_SETTINGS: ThreadPullSettings = {
+  enabled: true,
   left: "settle",
   up: "new-thread",
   right: "snooze",
@@ -64,10 +66,6 @@ export function threadPullSlots(settings: ThreadPullSettings): ReadonlyArray<Thr
   return THREAD_PULL_DIRECTIONS.map((direction) => settings[direction]);
 }
 
-export function hasThreadPullActions(settings: ThreadPullSettings): boolean {
-  return THREAD_PULL_DIRECTIONS.some((direction) => settings[direction] !== null);
-}
-
 export function usesThreadPullSnooze(settings: ThreadPullSettings): boolean {
   return THREAD_PULL_DIRECTIONS.some((direction) => settings[direction] === "snooze");
 }
@@ -78,7 +76,6 @@ export function chooseThreadPullAction(
   action: ThreadPullSlot,
 ): ThreadPullSettings {
   const next = { ...settings, [direction]: action };
-  if (action === null) return next;
   for (const other of THREAD_PULL_DIRECTIONS) {
     if (other !== direction && settings[other] === action) next[other] = settings[direction];
   }
@@ -94,10 +91,6 @@ const THREAD_PULL_ACTION_NAMES = {
   back: msg({ context: "pull action setting: goes back to the thread list" })`Back to threads`,
 } satisfies Record<ThreadPullActionId, unknown>;
 
-const THREAD_PULL_NONE_NAME = msg({
-  context: "pull action setting: the direction has no action",
-})`None`;
-
 export const THREAD_PULL_DIRECTION_NAMES = {
   left: msg({
     context: "pull action setting: the direction to the left of straight up",
@@ -109,12 +102,14 @@ export const THREAD_PULL_DIRECTION_NAMES = {
 } satisfies Record<ThreadPullDirection, unknown>;
 
 export function threadPullSlotName(slot: ThreadPullSlot, resolve: M = mFallback): string {
-  return resolve(slot === null ? THREAD_PULL_NONE_NAME : THREAD_PULL_ACTION_NAMES[slot]);
+  return resolve(THREAD_PULL_ACTION_NAMES[slot]);
 }
 
 export function threadPullSummary(settings: ThreadPullSettings, resolve: M = mFallback): string {
-  if (!hasThreadPullActions(settings)) {
-    return resolve(msg({ context: "pull actions setting summary: every direction is None" })`Off`);
+  if (!settings.enabled) {
+    return resolve(
+      msg({ context: "pull actions setting summary: pull actions are disabled" })`Off`,
+    );
   }
   return threadPullSlots(settings)
     .map((slot) => threadPullSlotName(slot, resolve))

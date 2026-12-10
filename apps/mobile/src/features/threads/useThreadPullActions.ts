@@ -24,12 +24,13 @@ export function useThreadPullActions(input: {
   readonly pinned: boolean;
   readonly now: string;
   readonly onReturnToList: (() => void) | undefined;
-}): ReadonlyArray<PullAction | null> {
+}): ReadonlyArray<PullAction> {
   const gt = useGT();
   const settings = useThreadPullSettings();
   const { startNewTaskInThreadProject } = useAdaptiveWorkspaceLayout();
   const { archiveThread, pinThread, settleThread, snoozeThread, unpinThread } =
     useThreadListActions();
+  if (!settings.enabled) return [];
   const { environmentId, threadId, onReturnToList } = input;
   const snooze = settings.snooze;
   // Read when the pull lets go, so the actions don't change while a reply streams into the shell.
@@ -114,5 +115,5 @@ export function useThreadPullActions(input: {
         };
     }
   };
-  return threadPullSlots(settings).map((slot) => (slot === null ? null : action(slot)));
+  return threadPullSlots(settings).map(action);
 }

@@ -16,7 +16,6 @@ import { processColor, type ImageSourcePropType } from "react-native";
 import Animated, { interpolate, useAnimatedStyle } from "react-native-reanimated";
 
 import { PULL_THRESHOLD as THRESHOLD } from "@t3tools/client-runtime/pull-action-wheel";
-import { THREAD_PULL_DIRECTIONS } from "@t3tools/client-runtime/thread-pull-settings";
 import {
   PULL_STAGE_EMERGING,
   PULL_STAGE_OPEN,
@@ -118,22 +117,15 @@ export function PullActionComposeWheel(props: {
                 }),
               ]}
             >
-              {actions.map((action, index) =>
-                action === null ? (
-                  <Box
-                    key={THREAD_PULL_DIRECTIONS[index]}
-                    modifiers={[width(ITEM_WIDTH), height(ITEM_HEIGHT)]}
-                  />
-                ) : (
-                  <ToolbarItem
-                    key={action.id}
-                    view={view}
-                    palette={palette}
-                    action={action}
-                    index={index}
-                  />
-                ),
-              )}
+              {actions.map((action, index) => (
+                <ToolbarItem
+                  key={action.id}
+                  view={view}
+                  palette={palette}
+                  action={action}
+                  index={index}
+                />
+              ))}
             </HorizontalFloatingToolbar>
           </Box>
         </NativeThemeHost>

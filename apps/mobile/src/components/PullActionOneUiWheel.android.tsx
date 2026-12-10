@@ -76,16 +76,12 @@ export function PullActionOneUiWheel(props: {
     >
       <NativePullWheel
         icons={actions.map((action) =>
-          action === null ? "" : typeof action.icon === "string" ? action.icon : action.icon.ios,
+          typeof action.icon === "string" ? action.icon : action.icon.ios,
         )}
-        labels={actions.map((action) => action?.label ?? "")}
+        labels={actions.map((action) => action.label)}
         enabledMask={pullEnabledMask(actions)}
-        toneColors={actions.map((action) =>
-          action === null ? 0 : nativeColor(palette.tone[action.tone]),
-        )}
-        onToneColors={actions.map((action) =>
-          action === null ? 0 : nativeColor(palette.onFill[action.tone]),
-        )}
+        toneColors={actions.map((action) => nativeColor(palette.tone[action.tone]))}
+        onToneColors={actions.map((action) => nativeColor(palette.onFill[action.tone]))}
         containerColor={nativeColor(colors.containerColor)}
         indicatorColor={nativeColor(colors.indicatorColor)}
         selectedColor={nativeColor(colors.selectedColor)}

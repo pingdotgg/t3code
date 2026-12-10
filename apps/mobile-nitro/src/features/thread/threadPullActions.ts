@@ -99,10 +99,8 @@ function threadPullAction(id: ThreadPullActionId, pinned: boolean): ThreadPullAc
 export function threadPullBarActions(
   settings: ThreadPullSettings,
   pinned: boolean,
-): ReadonlyArray<ThreadPullAction | null> {
-  return threadPullSlots(settings).map((slot) =>
-    slot === null ? null : threadPullAction(slot, pinned),
-  );
+): ReadonlyArray<ThreadPullAction> {
+  return threadPullSlots(settings).map((slot) => threadPullAction(slot, pinned));
 }
 
 function liveThread(threadRef: ScopedThreadRef) {
@@ -110,7 +108,7 @@ function liveThread(threadRef: ScopedThreadRef) {
 }
 
 export function threadPullEnabledMask(
-  actions: ReadonlyArray<ThreadPullAction | null>,
+  actions: ReadonlyArray<ThreadPullAction>,
   threadRef: ScopedThreadRef,
   snooze: SnoozePresetSetting,
   canReturnToList: boolean,
@@ -134,7 +132,7 @@ export function threadPullEnabledMask(
     back: canReturnToList,
   };
   return actions.reduce(
-    (mask, action, index) => (action !== null && enabled[action.id] ? mask | (1 << index) : mask),
+    (mask, action, index) => (enabled[action.id] ? mask | (1 << index) : mask),
     0,
   );
 }

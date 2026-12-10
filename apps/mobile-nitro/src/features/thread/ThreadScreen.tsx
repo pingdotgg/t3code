@@ -148,7 +148,6 @@ import {
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow.tsx";
 import { MissingWorkspaceCard } from "./ThreadWorkspaceSheet.tsx";
 import { useCanMoveThreadWorkspace, useMissingWorkspace } from "./useThreadWorkspace.ts";
-import { hasThreadPullActions } from "@t3tools/client-runtime/thread-pull-settings";
 import { createPullController } from "./threadPull.ts";
 import { ThreadPullBar } from "./ThreadPullBar.tsx";
 import {
@@ -1275,10 +1274,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
   const canQuote = !isProviderSubagent && !handoffClosesComposer && canOperate;
   const showsPullBar =
-    !isProviderSubagent &&
-    !handoffClosesComposer &&
-    canOperate &&
-    hasThreadPullActions(pullSettings);
+    !isProviderSubagent && !handoffClosesComposer && canOperate && pullSettings.enabled;
   // Back would close the inspector's host thread, or empty the detail column beside the list.
   const returnToList =
     inspectorPreview !== undefined || splitExpanded ? undefined : () => navigation.goBack();

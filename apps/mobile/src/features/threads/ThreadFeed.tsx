@@ -503,7 +503,7 @@ export interface ThreadFeedProps {
   readonly onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
   readonly onCiteAssistantText?: (citation: AssistantCitation) => void;
   readonly onAttachPreviewFile?: AttachPreviewFile | undefined;
-  readonly pullActions?: ReadonlyArray<PullAction | null>;
+  readonly pullActions?: ReadonlyArray<PullAction>;
   readonly pullDefaultAction?: number;
 }
 
@@ -1344,7 +1344,7 @@ function ThreadFeedUndoNotice(props: { readonly bottom: number }) {
   return <ThreadUndoNotice visible={!panes.primarySidebarVisible} bottom={props.bottom} />;
 }
 
-const NO_PULL_ACTIONS: ReadonlyArray<PullAction | null> = [];
+const NO_PULL_ACTIONS: ReadonlyArray<PullAction> = [];
 
 function ThreadMediaVisibility(props: {
   readonly rowId: string;

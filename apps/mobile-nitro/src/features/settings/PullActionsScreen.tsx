@@ -9,17 +9,22 @@ import {
   threadPullSlotName,
   threadPullSnoozeChoices,
   usesThreadPullSnooze,
+  type ThreadPullActionId,
   type ThreadPullDirection,
-  type ThreadPullSlot,
 } from "@t3tools/client-runtime/thread-pull-settings";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
-import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
+import {
+  preferencesAtom,
+  preferencesLoadedAtom,
+  readPreferences,
+  savePreferences,
+} from "../../state/preferences.ts";
 import { environmentServerConfigsAtom } from "../../state/threadList.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
-import { MenuRow, SettingsPage } from "./controls.tsx";
+import { MenuRow, SettingsPage, ToggleRow } from "./controls.tsx";
 
 const DIRECTION_ICONS = {
   left: "arrow.up.left",
@@ -27,11 +32,10 @@ const DIRECTION_ICONS = {
   right: "arrow.up.right",
 } as const satisfies Record<ThreadPullDirection, string>;
 
-const SLOT_CHOICES: ReadonlyArray<ThreadPullSlot> = [...THREAD_PULL_ACTION_IDS, null];
-
 export function PullActionsScreen() {
   const m = useMessages();
   const settings = useAtomValue(preferencesAtom, (preferences) => preferences.threadPull);
+  const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
   const configs = useAtomValue(environmentServerConfigsAtom);
   const [now] = useState(() => new Date());
   const presets =
@@ -44,42 +48,52 @@ export function PullActionsScreen() {
   }));
   const chosenSnoozeId = snoozePresetId(settings.snooze);
   const chosenSnooze = snoozeChoices.find((choice) => choice.id === chosenSnoozeId);
-  const choose = (direction: ThreadPullDirection, slot: ThreadPullSlot) =>
+  const choose = (direction: ThreadPullDirection, action: ThreadPullActionId) =>
     void savePreferences({
-      threadPull: chooseThreadPullAction(readPreferences().threadPull, direction, slot),
+      threadPull: chooseThreadPullAction(readPreferences().threadPull, direction, action),
     });
   return (
     <SettingsPage>
-      <GroupedSection
-        title={m(
-          msg({ context: "settings section for the pull bar's three directions" })`Directions`,
-        )}
-        footer={m(
-          msg(
-            "Pull past the end of a thread, then lean toward an action and let go. Set every direction to None to turn the pull off.",
-          ),
-        )}
-      >
-        {THREAD_PULL_DIRECTIONS.map((direction) => (
-          <MenuRow
-            key={direction}
-            icon={DIRECTION_ICONS[direction]}
-            label={m(THREAD_PULL_DIRECTION_NAMES[direction])}
-            value={threadPullSlotName(settings[direction], m)}
-            items={SLOT_CHOICES.map((slot) => ({
-              id: slot ?? "none",
-              title: threadPullSlotName(slot, m),
-              group: "",
-              on: settings[direction] === slot,
-            }))}
-            onSelect={(id) => {
-              const slot = SLOT_CHOICES.find((choice) => (choice ?? "none") === id);
-              if (slot !== undefined) choose(direction, slot);
-            }}
-          />
-        ))}
+      <GroupedSection>
+        <ToggleRow
+          title={m(msg({ context: "settings toggle for pull actions" })`Pull actions`)}
+          value={settings.enabled}
+          disabled={!preferencesLoaded}
+          onChange={(enabled) =>
+            void savePreferences({
+              threadPull: { ...readPreferences().threadPull, enabled },
+            })
+          }
+        />
       </GroupedSection>
-      {usesThreadPullSnooze(settings) ? (
+      {settings.enabled ? (
+        <GroupedSection
+          title={m(
+            msg({ context: "settings section for the pull bar's three directions" })`Directions`,
+          )}
+          footer={m(msg("Pull past the end of a thread, then lean toward an action and let go."))}
+        >
+          {THREAD_PULL_DIRECTIONS.map((direction) => (
+            <MenuRow
+              key={direction}
+              icon={DIRECTION_ICONS[direction]}
+              label={m(THREAD_PULL_DIRECTION_NAMES[direction])}
+              value={threadPullSlotName(settings[direction], m)}
+              items={THREAD_PULL_ACTION_IDS.map((action) => ({
+                id: action,
+                title: threadPullSlotName(action, m),
+                group: "",
+                on: settings[direction] === action,
+              }))}
+              onSelect={(id) => {
+                const action = THREAD_PULL_ACTION_IDS.find((choice) => choice === id);
+                if (action !== undefined) choose(direction, action);
+              }}
+            />
+          ))}
+        </GroupedSection>
+      ) : null}
+      {settings.enabled && usesThreadPullSnooze(settings) ? (
         <GroupedSection>
           <MenuRow
             icon="clock"

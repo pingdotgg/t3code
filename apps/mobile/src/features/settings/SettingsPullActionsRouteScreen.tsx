@@ -11,7 +11,6 @@ import {
   usesThreadPullSnooze,
   type ThreadPullDirection,
   type ThreadPullSettings,
-  type ThreadPullSlot,
 } from "@t3tools/client-runtime/thread-pull-settings";
 import { snoozePresetId } from "@t3tools/client-runtime/state/thread-settled";
 import { AsyncResult } from "effect/reactivity";
@@ -27,14 +26,13 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
+import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 
 const DIRECTION_ICONS = {
   left: "arrow.up.left",
   up: "arrow.up",
   right: "arrow.up.right",
 } as const satisfies Record<ThreadPullDirection, string>;
-
-const SLOT_CHOICES: ReadonlyArray<ThreadPullSlot> = [...THREAD_PULL_ACTION_IDS, null];
 
 export function SettingsPullActionsRouteScreen() {
   const gt = useGT();
@@ -75,40 +73,52 @@ export function SettingsPullActionsRouteScreen() {
         contentContainerClassName="gap-6 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
-        <SettingsSection
-          title={gt({
-            context: "settings section for the pull bar's three directions",
-          })`Directions`}
-          footer={gt`Pull past the end of a thread, then lean toward an action and let go. Set every direction to None to turn the pull off.`}
-        >
-          {THREAD_PULL_DIRECTIONS.map((direction) => (
-            <Menu
-              key={direction}
-              title={m(THREAD_PULL_DIRECTION_NAMES[direction])}
-              actions={SLOT_CHOICES.map((slot) => ({
-                id: slot ?? "none",
-                title: threadPullSlotName(slot, m),
-                state: settings[direction] === slot ? ("on" as const) : ("off" as const),
-              }))}
-              onPressAction={({ nativeEvent }) => {
-                const slot = SLOT_CHOICES.find(
-                  (choice) => (choice ?? "none") === nativeEvent.event,
-                );
-                if (slot === undefined) return;
-                update((current) => chooseThreadPullAction(current, direction, slot));
-              }}
-            >
-              <SettingsRow
-                disabled={!ready}
-                icon={DIRECTION_ICONS[direction]}
-                label={m(THREAD_PULL_DIRECTION_NAMES[direction])}
-                valuePosition="trailing"
-                value={threadPullSlotName(settings[direction], m)}
-              />
-            </Menu>
-          ))}
+        <SettingsSection>
+          <SettingsSwitchRow
+            label={gt({ context: "settings toggle for pull actions" })`Pull actions`}
+            value={settings.enabled}
+            disabled={!ready}
+            onValueChange={(enabled) => {
+              update((current) => ({ ...current, enabled }));
+            }}
+          />
         </SettingsSection>
-        {usesThreadPullSnooze(settings) ? (
+        {settings.enabled ? (
+          <SettingsSection
+            title={gt({
+              context: "settings section for the pull bar's three directions",
+            })`Directions`}
+            footer={gt`Pull past the end of a thread, then lean toward an action and let go.`}
+          >
+            {THREAD_PULL_DIRECTIONS.map((direction) => (
+              <Menu
+                key={direction}
+                title={m(THREAD_PULL_DIRECTION_NAMES[direction])}
+                actions={THREAD_PULL_ACTION_IDS.map((action) => ({
+                  id: action,
+                  title: threadPullSlotName(action, m),
+                  state: settings[direction] === action ? ("on" as const) : ("off" as const),
+                }))}
+                onPressAction={({ nativeEvent }) => {
+                  const action = THREAD_PULL_ACTION_IDS.find(
+                    (choice) => choice === nativeEvent.event,
+                  );
+                  if (action === undefined) return;
+                  update((current) => chooseThreadPullAction(current, direction, action));
+                }}
+              >
+                <SettingsRow
+                  disabled={!ready}
+                  icon={DIRECTION_ICONS[direction]}
+                  label={m(THREAD_PULL_DIRECTION_NAMES[direction])}
+                  valuePosition="trailing"
+                  value={threadPullSlotName(settings[direction], m)}
+                />
+              </Menu>
+            ))}
+          </SettingsSection>
+        ) : null}
+        {settings.enabled && usesThreadPullSnooze(settings) ? (
           <SettingsSection>
             <Menu
               title={gt`Snooze until`}

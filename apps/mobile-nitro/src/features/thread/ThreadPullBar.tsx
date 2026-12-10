@@ -298,16 +298,9 @@ export function ThreadPullBar(props: {
             />
           </View>
           <View layout={{ flexDirection: "row" }}>
-            {actions.map((action, index) =>
-              action === null ? (
-                <View
-                  key={THREAD_PULL_DIRECTIONS[index]}
-                  layout={{ width: ITEM, height: BAR_HEIGHT }}
-                />
-              ) : (
-                <GlassItem key={action.id} view={view} action={action} index={index} />
-              ),
-            )}
+            {actions.map((action, index) => (
+              <GlassItem key={action.id} view={view} action={action} index={index} />
+            ))}
           </View>
         </View>
       ) : (
@@ -332,16 +325,9 @@ export function ThreadPullBar(props: {
             borderWidth: 1,
           }}
         >
-          {actions.map((action, index) =>
-            action === null ? (
-              <View
-                key={THREAD_PULL_DIRECTIONS[index]}
-                layout={{ width: TOOL_WIDTH, height: TOOL_HEIGHT }}
-              />
-            ) : (
-              <PlainItem key={action.id} view={view} action={action} index={index} />
-            ),
-          )}
+          {actions.map((action, index) => (
+            <PlainItem key={action.id} view={view} action={action} index={index} />
+          ))}
         </View>
       )}
     </View>

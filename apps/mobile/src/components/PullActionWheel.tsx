@@ -71,8 +71,8 @@ const SCRIM_FADE = 48;
 
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
-export function pullEnabledMask(actions: ReadonlyArray<PullAction | null>) {
-  return actions.reduce((mask, action, index) => (action?.enabled ? mask | (1 << index) : mask), 0);
+export function pullEnabledMask(actions: ReadonlyArray<PullAction>) {
+  return actions.reduce((mask, action, index) => (action.enabled ? mask | (1 << index) : mask), 0);
 }
 
 const readyHaptic =
@@ -84,11 +84,8 @@ const selectionHaptic =
     ? () => void Haptics.performAndroidHapticsAsync(Haptics.AndroidHaptics.Segment_Tick)
     : () => void Haptics.selectionAsync();
 
-export function usePullActionWheel(
-  actions: ReadonlyArray<PullAction | null>,
-  defaultIndex: number,
-) {
-  const enabled = actions.some((action) => action !== null);
+export function usePullActionWheel(actions: ReadonlyArray<PullAction>, defaultIndex: number) {
+  const enabled = actions.length > 0;
   const count = actions.length;
   const enabledMask = pullEnabledMask(actions);
   const choices = useDerivedValue(() => ({ count, defaultIndex, enabledMask }));
@@ -353,7 +350,7 @@ export function PullActionWheel(props: {
   const count = actions.length;
   const toneColors = useToneColors();
   const mutedColor = String(useResolveClassNames("text-border").color);
-  const colors = actions.map((action) => (action ? toneColors[action.tone] : mutedColor));
+  const colors = actions.map((action) => toneColors[action.tone]);
   const { halfWidth, width, arc } = wheelGeometry(count);
 
   const appearStyle = useAnimatedStyle(() => {
@@ -413,7 +410,6 @@ export function PullActionWheel(props: {
             ]}
           />
           {actions.map((action, index) => {
-            if (action === null) return null;
             const { x, y } = slot(index, count);
             return (
               <WheelButton

@@ -120,8 +120,9 @@ describe("decodePreferences", () => {
       microphones: [{ kind: "bluetooth", uid: "bt-1", name: "AirPods Pro" }, { kind: "builtIn" }],
       liveActivitiesEnabled: false,
       threadPull: {
+        enabled: false,
         left: "archive",
-        up: null,
+        up: "pin",
         right: "snooze",
         snooze: { kind: "after", minutes: 60 },
       },

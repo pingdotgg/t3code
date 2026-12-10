@@ -22880,11 +22880,10 @@
   "d49a2e7210b8429e": "Arkivera",
   "2eb81788ba8a24d5": "Ny tråd",
   "fc5ab75e82a4486c": "Tillbaka till trådar",
-  "370c2e180d98aace": "Ingen",
   "8ad516b50a2c64c7": "Luta åt vänster",
   "0128d4d78d50b4cb": "Rakt upp",
   "e59a48527a6297e9": "Luta åt höger",
-  "b69fdfdb9c6d0450": "Av",
+  "fed89221ff09df66": "Av",
   "2ed5acf5fdb9f854": [["label"], ", ", ["time"]],
   "9cbfb8fc9be6b579": ["Bevakar pull requests ", ["references"]],
   "8aa9ad39cfb09049": "Reläet begränsar uppdateringar av agentaktivitet från den här miljön."
