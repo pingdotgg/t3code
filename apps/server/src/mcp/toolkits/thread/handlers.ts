@@ -51,7 +51,7 @@ function cutQueuedText(text: string, limit: number) {
   return { text, truncated: false };
 }
 
-function queueEntry(
+export function queueEntry(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
   runId: RunId,
   limit: number,
