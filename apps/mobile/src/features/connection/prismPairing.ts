@@ -9,8 +9,8 @@ interface PrismPairingModule {
 
 export function installPrismPairing(): () => void {
   if (Platform.OS !== "android") return () => {};
-  const native = requireOptionalNativeModule<PrismPairingModule>("T3NativeControls");
-  if (!native?.getPrismPairingUrls) return () => {};
+  const native = requireOptionalNativeModule<PrismPairingModule>("PrismPairing");
+  if (!native) return () => {};
   let running = false;
   let disposed = false;
   const run = async () => {
