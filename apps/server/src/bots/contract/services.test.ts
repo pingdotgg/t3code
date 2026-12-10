@@ -1,6 +1,7 @@
 import {
   AuthOrchestrationOperateScope,
   AuthSettingsWriteScope,
+  BotDeletedError,
   BotId,
   IsoDateTime,
   ProviderInstanceId,
@@ -12,6 +13,7 @@ import {
   ProjectId,
   ThreadId,
   type CreateBotInput,
+  type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -30,10 +32,11 @@ import { expect, it } from "@effect/vitest";
 
 import * as Contract from "./services.ts";
 import * as BotDatabase from "../BotDatabase.ts";
+import * as ConversationPrompt from "../conversations/BotConversationPrompt.ts";
 import * as ServerConfig from "../../config.ts";
 import * as GitWorkflow from "../../git/GitWorkflowService.ts";
-import { ThreadLaunchService } from "../../orchestration-v2/ThreadLaunchService.ts";
-import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadLaunch from "../../orchestration-v2/ThreadLaunchService.ts";
+import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
@@ -60,7 +63,7 @@ const s1NextDue = DateTime.formatIso(
 const now = IsoDateTime.make("2026-07-01T12:00:00.000Z");
 const probe = { from: { kind: "template", templateId: "probe" } } as const;
 
-function layerForBots(baseDir: string) {
+function layerForBots(baseDir: string, launches: ThreadLaunch.ThreadLaunchInput[]) {
   const projects = new Map<string, Project>();
   const projectsLayer = Layer.mock(ProjectService.ProjectService)({
     getByWorkspaceRoot: (workspaceRoot) =>
@@ -81,9 +84,31 @@ function layerForBots(baseDir: string) {
         return { project, created: true };
       }),
   });
-  return Contract.layer.pipe(
-    Layer.provide(
-      Layer.merge(Layer.mock(ThreadLaunchService)({}), Layer.mock(ThreadManagementService)({})),
+  return Layer.merge(Contract.layer, ConversationPrompt.layer).pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        Layer.mock(ThreadLaunch.ThreadLaunchService)({
+          launch: (input) =>
+            Effect.sync(() => {
+              launches.push(input);
+              return { threadId: input.threadId!, resumed: false, projection: undefined as never };
+            }),
+        }),
+        Layer.mock(ThreadManagement.ThreadManagementService)({
+          getThreadShell: (id) =>
+            Effect.sync(() => {
+              const input = launches.find((launch) => launch.threadId === id);
+              return input === undefined
+                ? null
+                : ({
+                    id,
+                    projectId: input.projectId,
+                    deletedAt: null,
+                    worktreePath: null,
+                  } as OrchestrationV2ThreadShell);
+            }),
+        }),
+      ),
     ),
     Layer.provideMerge(
       ManagedProjectFolders.layer.pipe(
@@ -101,11 +126,14 @@ function layerForBots(baseDir: string) {
   );
 }
 
-const withBotServices = <A, E, R>(body: Effect.Effect<A, E, R>) =>
+const withBotServices = <A, E, R>(
+  body: Effect.Effect<A, E, R>,
+  launches: ThreadLaunch.ThreadLaunchInput[] = [],
+) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "dd780-bots-" });
-    return yield* body.pipe(Effect.provide(layerForBots(baseDir)));
+    return yield* body.pipe(Effect.provide(layerForBots(baseDir, launches)));
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 it.effect(
@@ -304,14 +332,9 @@ it.effect("imports a Template independently of its source and versions fresh fil
 it.effect("calls the remaining frozen server stubs through the service layer", () =>
   Effect.gen(function* () {
     const desk = yield* Contract.BuiltInDesk;
-    const conversations = yield* Contract.BotConversations;
     const guard = yield* Contract.BotThreadGuard;
 
     const stubs = {
-      // DD-783
-      isBotHomeProject: Effect.sync(() => Contract.isBotHomeProject(projectId)),
-      "BotConversations.open": conversations.open(botId),
-      "BotConversations.listForBot": conversations.listForBot(botId),
       // DD-785
       "BotThreadGuard.actingBot": guard.actingBot(threadId),
       "BotThreadGuard.check": guard.check(botId, threadId, "end"),
@@ -338,6 +361,76 @@ it.effect("calls the remaining frozen server stubs through the service layer", (
       expect(exit.cause.reasons, method).toEqual(Cause.die(BotNotImplementedError.stub).reasons);
     }
   }).pipe(withBotServices),
+);
+
+it.effect(
+  "S19 keeps one native Bot conversation and retains its home and memory after deletion",
+  () => {
+    const launches: ThreadLaunch.ThreadLaunchInput[] = [];
+    return Effect.gen(function* () {
+      const registry = yield* Contract.BotRegistry;
+      const conversations = yield* Contract.BotConversations;
+      const prompt = yield* ConversationPrompt.BotConversationPrompt;
+      const nativeThreads = yield* ThreadManagement.ThreadManagementService;
+      const { baseDir } = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const bot = yield* registry.create(probe, by);
+      const { homeDir, projectId } = yield* Contract.ensureBotHomeProject(bot.id, bot.name);
+      expect(homeDir).toBe(path.join(baseDir, "bots", bot.id));
+      expect(homeDir).not.toBe(baseDir);
+      expect(projectId).toBe(bot.homeProjectId);
+      expect(Contract.isBotHomeProject(projectId)).toBe(true);
+      expect(Contract.isBotHomeProject(ProjectId.make("plain-project"))).toBe(false);
+
+      const opened = yield* Effect.all([conversations.open(bot.id), conversations.open(bot.id)], {
+        concurrency: "unbounded",
+      });
+      const id = opened[0].threadId;
+      expect(opened).toEqual([
+        { threadId: id, created: true },
+        { threadId: id, created: false },
+      ]);
+      expect(yield* conversations.open(bot.id)).toEqual({ threadId: id, created: false });
+      expect(launches).toEqual([
+        expect.objectContaining({
+          threadId: id,
+          projectId,
+          workspaceStrategy: { type: "root" },
+        }),
+      ]);
+      expect(launches[0]?.initialMessage).toBeUndefined();
+      expect(yield* registry.list()).toMatchObject([{ conversationThreadId: id }]);
+      expect(yield* conversations.listForBot(bot.id)).toMatchObject([
+        { botId: bot.id, threadId: id, relation: "conversation" },
+      ]);
+
+      const memory = path.join(homeDir, "MEMORY.md");
+      const template = yield* (yield* Contract.TemplateLoader).load("probe");
+      const firstPrompt = yield* prompt(id, 1);
+      expect(firstPrompt).toContain(template.soul);
+      expect(firstPrompt).toContain(template.prompt);
+      expect(firstPrompt).toContain(memory);
+      expect(yield* prompt(id, 2)).toBeUndefined();
+      expect(yield* prompt(ThreadId.make("ordinary-thread"), 1)).toBeUndefined();
+      yield* fs.writeFileString(memory, "Remember this.");
+
+      yield* registry.setEnabled(bot.id, false);
+      yield* registry.remove(bot.id);
+      expect(yield* Effect.flip(conversations.open(bot.id))).toEqual(
+        new BotDeletedError({ botId: bot.id }),
+      );
+      expect(yield* Effect.flip(prompt(id, 2))).toEqual(new BotDeletedError({ botId: bot.id }));
+      expect(yield* fs.readFileString(memory)).toBe("Remember this.");
+      expect(yield* fs.exists(path.join(homeDir, "memory"))).toBe(true);
+      expect(yield* nativeThreads.getThreadShell(id)).toMatchObject({
+        id,
+        projectId,
+        deletedAt: null,
+      });
+      expect(yield* conversations.listForBot(bot.id)).toMatchObject([{ threadId: id }]);
+    }).pipe((effect) => withBotServices(effect, launches));
+  },
 );
 
 const runSource = { kind: "bot_run", botId, botRunId: runId } as const;

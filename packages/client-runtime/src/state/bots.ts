@@ -40,11 +40,25 @@ export function createBotEnvironmentAtoms<R, E>(
     label: "bots:remove",
     tag: WS_METHODS.botsRemove,
   });
+  const openConversation = createEnvironmentRpcCommand(runtime, {
+    label: "bots:open-conversation",
+    tag: WS_METHODS.botsOpenConversation,
+  });
   const importTemplate = createEnvironmentRpcCommand(runtime, {
     label: "bots:import-template",
     tag: WS_METHODS.botTemplatesImport,
     onSuccess: ({ environmentId }, registry) =>
       Effect.sync(() => registry.refresh(templates({ environmentId, input: {} }))),
   });
-  return { list, templates, template, create, update, setEnabled, remove, importTemplate };
+  return {
+    list,
+    templates,
+    template,
+    create,
+    update,
+    setEnabled,
+    remove,
+    importTemplate,
+    openConversation,
+  };
 }

@@ -1,0 +1,7 @@
+{
+  "id": "dd783-apps-web-src-components-chatview-tsx",
+  "upstreamPath": "apps/web/src/components/ChatView.tsx",
+  "summary": "Render deleted Bot conversations read-only.",
+  "reason": "Preserve the native transcript after Bot deletion and replace the composer with its read-only status.",
+  "exitCondition": "Remove when upstream exposes equivalent Bot conversation behavior."
+}

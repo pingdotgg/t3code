@@ -1,0 +1,7 @@
+{
+  "id": "dd783-apps-server-src-orchestration-v2-providerturnstartservice-ts",
+  "upstreamPath": "apps/server/src/orchestration-v2/ProviderTurnStartService.ts",
+  "summary": "Apply Bot conversation instructions at provider start.",
+  "reason": "Read the first-turn definition without sending a synthetic user message and preserve read-only history after deletion.",
+  "exitCondition": "Remove when upstream exposes equivalent Bot conversation behavior."
+}

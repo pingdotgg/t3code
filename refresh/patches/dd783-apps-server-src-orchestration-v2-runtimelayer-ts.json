@@ -1,0 +1,7 @@
+{
+  "id": "dd783-apps-server-src-orchestration-v2-runtimelayer-ts",
+  "upstreamPath": "apps/server/src/orchestration-v2/runtimeLayer.ts",
+  "summary": "Provide the Bot conversation prompt service.",
+  "reason": "Resolve Bot instructions at the native turn start boundary.",
+  "exitCondition": "Remove when upstream exposes equivalent Bot conversation behavior."
+}

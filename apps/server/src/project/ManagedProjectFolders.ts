@@ -1,4 +1,5 @@
 import {
+  botHomeProjectId,
   type BotId,
   CommandId,
   GitCommandError,
@@ -28,6 +29,8 @@ import * as ServerConfig from "../config.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProjectService from "./ProjectService.ts";
+
+export { isBotHomeProject } from "@t3tools/contracts";
 
 export class ScratchUnavailableError extends Schema.TaggedError<ScratchUnavailableError>()(
   "ScratchUnavailableError",
@@ -71,6 +74,9 @@ export class ScratchProjectError extends Schema.TaggedError<ScratchProjectError>
 /** Where No project threads keep their folders, whether or not this T3 home allows them. */
 export const scratchFolderRoot = (baseDir: string, path: Path.Path) =>
   path.resolve(baseDir, "scratch");
+
+export const botHomeDirectory = (baseDir: string, botId: BotId, path: Path.Path) =>
+  path.join(baseDir, "bots", botId);
 
 export type ScratchError = ScratchUnavailableError | ScratchFolderError | ScratchProjectError;
 
@@ -363,7 +369,7 @@ const make = Effect.gen(function* () {
   ) {
     const unavailable = () => new ScratchUnavailableError({ baseDir: config.baseDir });
     if (!/^[A-Za-z0-9_-]+$/.test(botId)) return yield* unavailable();
-    const homeDir = path.join(config.baseDir, "bots", botId);
+    const homeDir = botHomeDirectory(config.baseDir, botId, path);
     yield* scratchProbe.pipe(Effect.flatMap(Effect.fromResult));
     yield* fileSystem
       .makeDirectory(homeDir, { recursive: true })
@@ -390,7 +396,7 @@ const make = Effect.gen(function* () {
         ),
         Effect.mapError(unavailable),
       );
-    const projectId = ProjectId.make(`bot-home:${botId}`);
+    const projectId = botHomeProjectId(botId);
     const { project } = yield* projects
       .bootstrap({
         commandId: CommandId.make(`ensure-bot-home:${botId}`),

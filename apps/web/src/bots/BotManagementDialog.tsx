@@ -28,10 +28,17 @@ import { Switch } from "../components/ui/switch";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { useAtomCommand } from "../state/use-atom-command";
 import { BotAvatar } from "./BotAvatar";
+import { BotHome } from "./BotHome";
 import { BotSettingsForm } from "./BotSettingsForm";
 import { NewBotForm } from "./NewBotForm";
 import { botsMessages } from "./messages";
-import { botDialog, botEnvironment, closeBotDialog, openBotDialog } from "./state";
+import {
+  botDialog,
+  botEnvironment,
+  closeBotDialog,
+  openBotDialog,
+  useOpenBotConversation,
+} from "./state";
 
 export { openBotDialog } from "./state";
 
@@ -47,7 +54,8 @@ const tabs = [
 export function BotManagementDialog() {
   const m = useMessages();
   const state = useAtomValue(botDialog);
-  const environmentId = useAtomValue(primaryEnvironmentIdAtom);
+  const primaryEnvironmentId = useAtomValue(primaryEnvironmentIdAtom);
+  const environmentId = state?.environmentId ?? primaryEnvironmentId;
   const view = state?.view;
   const title =
     view === "activity"
@@ -64,16 +72,19 @@ export function BotManagementDialog() {
         if (!open) closeBotDialog();
       }}
     >
-      <DialogPopup className={view === "manage" ? "sm:max-w-3xl" : undefined}>
+      <DialogPopup
+        className={view === "manage" || view === "conversation" ? "sm:max-w-3xl" : undefined}
+      >
         <DialogHeader>
           <DialogTitle>{m(title)}</DialogTitle>
         </DialogHeader>
-        {environmentId && state?.view === "manage" && (
+        {environmentId && state && (state.view === "manage" || state.view === "conversation") && (
           <DialogPanel>
             <ManageBots
-              key={state.botId}
+              key={`${state.botId}:${state.tab}:${environmentId}`}
               environmentId={environmentId}
               initialBotId={state.botId}
+              initialTab={state.tab}
             />
           </DialogPanel>
         )}
@@ -95,9 +106,11 @@ export function BotManagementDialog() {
 function ManageBots({
   environmentId,
   initialBotId,
+  initialTab,
 }: {
   environmentId: EnvironmentId;
   initialBotId: BotId | undefined;
+  initialTab: "home" | undefined;
 }) {
   const m = useMessages();
   const query = useAtomValue(botEnvironment.list({ environmentId, input: {} }));
@@ -143,7 +156,12 @@ function ManageBots({
         </Button>
       </aside>
       {selected ? (
-        <BotDetails key={selected.id} bot={selected} environmentId={environmentId} />
+        <BotDetails
+          key={selected.id}
+          bot={selected}
+          environmentId={environmentId}
+          initialTab={initialTab}
+        />
       ) : (
         <p className="text-sm text-muted-foreground">
           {m(
@@ -159,16 +177,26 @@ function ManageBots({
   );
 }
 
-function BotDetails({ bot, environmentId }: { bot: Bot; environmentId: EnvironmentId }) {
+function BotDetails({
+  bot,
+  environmentId,
+  initialTab,
+}: {
+  bot: Bot;
+  environmentId: EnvironmentId;
+  initialTab: "home" | undefined;
+}) {
   const m = useMessages();
   const locale = useLocale();
   const canToggle = useAtomValue(botEnvironment.setEnabled.permissionAtom(environmentId));
   const canRemove = useAtomValue(botEnvironment.remove.permissionAtom(environmentId));
   const setEnabled = useAtomCommand(botEnvironment.setEnabled, { reportFailure: false });
   const remove = useAtomCommand(botEnvironment.remove, { reportFailure: false });
-  const [tab, setTab] = useState<"schedule" | "settings">("schedule");
+  const [tab, setTab] = useState<"schedule" | "settings" | "home">(initialTab ?? "schedule");
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
+  const conversation = useOpenBotConversation(environmentId);
+  const [opening, setOpening] = useState(false);
   const [error, setError] = useState<"enabled" | "failed" | null>(null);
   const enabled = bot.status === "enabled";
   const formatter = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
@@ -189,6 +217,18 @@ function BotDetails({ bot, environmentId }: { bot: Bot; environmentId: Environme
           <h3 className="truncate font-medium">{bot.name}</h3>
           <p className="truncate text-xs text-muted-foreground">{bot.modelSelection.model}</p>
         </div>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={!conversation.canOpen || opening}
+          onClick={async () => {
+            setOpening(true);
+            await conversation.open(bot.id, closeBotDialog);
+            setOpening(false);
+          }}
+        >
+          {m(botsMessages.openConversationButton)}
+        </Button>
         <label className="flex items-center gap-2 text-sm">
           <Switch
             aria-label={m(botsMessages.enabled)}
@@ -228,9 +268,9 @@ function BotDetails({ bot, environmentId }: { bot: Bot; environmentId: Environme
             size="xs"
             variant={id === tab ? "secondary" : "ghost"}
             aria-pressed={id === tab}
-            disabled={id === "runs" || id === "home"}
+            disabled={id === "runs"}
             onClick={() => {
-              if (id === "schedule" || id === "settings") setTab(id);
+              if (id !== "runs") setTab(id);
             }}
           >
             {m(label)}
@@ -261,6 +301,8 @@ function BotDetails({ bot, environmentId }: { bot: Bot; environmentId: Environme
         ) : (
           <p className="text-sm text-muted-foreground">{m(botsMessages.none)}</p>
         )
+      ) : tab === "home" ? (
+        <BotHome bot={bot} environmentId={environmentId} />
       ) : (
         <BotSettingsForm bot={bot} environmentId={environmentId} onNavigate={closeBotDialog} />
       )}

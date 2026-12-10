@@ -17,6 +17,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Sqlite from "./persistence/Sqlite.ts";
 import { checkpointRefForScopeOrdinal } from "./orchestration-v2/CheckpointService.ts";
 import {
+  BotId,
+  botHomeProjectId,
   DEFAULT_SERVER_SETTINGS,
   type WorktreeKeepWhen,
   type StorageCleanupSettings,
@@ -122,6 +124,12 @@ describe("V2 storage cleanup eligibility", () => {
   it("allows an idle worktree and rejects the project checkout", () => {
     expect(storageCleanupThreadIdle(candidate(), NOW_MS, DEFAULT_SERVER_SETTINGS)).toBe(true);
     expect(storageCleanupThreadIdle(shell(), NOW_MS, DEFAULT_SERVER_SETTINGS)).toBe(false);
+  });
+
+  it("S19 skips a Bot's home even if it is recorded as a worktree", () => {
+    const projectId = botHomeProjectId(BotId.make("probe"));
+    const home = shell({ projectId, worktreePath: "/refresh/bots/probe" });
+    expect(storageCleanupThreadIdle(home, NOW_MS, DEFAULT_SERVER_SETTINGS)).toBe(false);
   });
 
   it.each(["running"] as const)("retains a worktree while its thread is %s", (status) => {

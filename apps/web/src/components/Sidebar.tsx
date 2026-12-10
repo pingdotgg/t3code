@@ -307,6 +307,8 @@ import {
   SidebarSectionPlaceholder,
 } from "./sidebar/SidebarListMarkers";
 import { SidebarBotInbox, SidebarBotsSection } from "../bots/BotSidebarSections";
+import { primaryBotsAtom } from "../bots/state";
+import { isBotHomeProject } from "@t3tools/contracts";
 import { SidebarPluginsSection } from "../plugins/SidebarPluginsSection";
 
 declare module "@tanstack/react-router" {
@@ -583,7 +585,10 @@ function useSidebarThreads(input: {
     ...pinnedThreads,
     ...(projectFolders === null
       ? activeThreads
-      : projectFolders.flatMap((folder) => folder.threads)),
+      : [
+          ...projectFolders.flatMap((folder) => folder.threads),
+          ...activeThreads.filter((thread) => isBotHomeProject(thread.projectId)),
+        ]),
     ...visibleWorkingThreads,
     ...visibleSnoozedThreads,
     ...renderedSettledThreads,
@@ -819,18 +824,21 @@ function isOptimisticDropReleased(input: {
 // Build maps in a hook so the compiler can prove they are frozen and cache them.
 function useSidebarLookups() {
   const gt = useGT();
-  const projects = useProjects();
+  const allProjects = useProjects();
+  const projects = allProjects.filter((project) => !isBotHomeProject(project.id));
   const environments = useEnvironmentIdentities();
   const serverConfigs = useServerConfigs();
   const providerEntriesByEnvironment = useAtomValue(sidebarProviderEntriesAtom);
-  const projectGroups = useSidebarProjectGroups();
+  const projectGroups = useSidebarProjectGroups().filter(
+    (project) => !isBotHomeProject(project.id),
+  );
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const environmentLabelById = new Map(
     environments.map((environment) => [environment.environmentId, environment.label] as const),
   );
   const projectByKey = new Map(
-    projects.map((project) => [`${project.environmentId}:${project.id}`, project] as const),
+    allProjects.map((project) => [`${project.environmentId}:${project.id}`, project] as const),
   );
   const projectDisplayNameByKey = new Map(
     projectGroups.flatMap((group) =>
@@ -1157,7 +1165,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ),
         );
   const isSearchingThreads = threadSearchQuery.trim().length > 0;
-  const threads = useQuietThreadShells(isSearchingThreads);
+  const allThreads = useQuietThreadShells(isSearchingThreads);
+  const bots = useAtomValue(primaryBotsAtom);
+  const botEnvironmentId = usePrimaryEnvironmentId();
+  const botProjects = new Set(
+    bots?._tag === "Success" ? bots.value.map((bot) => bot.homeProjectId) : [],
+  );
+  const threads = allThreads.filter(
+    (thread) =>
+      thread.environmentId !== botEnvironmentId ||
+      !botProjects.has(thread.projectId) ||
+      thread.settledOverride === "settled",
+  );
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
   const listedThreads =
     promotingDraftThreadKeys.length === 0
@@ -3848,9 +3867,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     ];
                     for (const item of sidebarListItems) {
                       if (item.kind === "thread") {
+                        const thread = threadByKey.get(item.key)!;
                         // Folders draw active rows in their own place below.
-                        if (projectFolders !== null && item.section === "active") continue;
-                        items.push(renderThreadRow(threadByKey.get(item.key)!, item.section));
+                        if (
+                          projectFolders !== null &&
+                          item.section === "active" &&
+                          !isBotHomeProject(thread.projectId)
+                        )
+                          continue;
+                        items.push(renderThreadRow(thread, item.section));
                         continue;
                       }
                       if (projectFolders !== null && item.marker === "active-placeholder") {

@@ -1,0 +1,7 @@
+{
+  "id": "dd783-apps-web-src-components-chat-chatheader-tsx",
+  "upstreamPath": "apps/web/src/components/chat/ChatHeader.tsx",
+  "summary": "Display the Bot identity and home on its native conversation.",
+  "reason": "Give the user access to Bot management and the home tab from the conversation.",
+  "exitCondition": "Remove when upstream exposes equivalent Bot conversation behavior."
+}

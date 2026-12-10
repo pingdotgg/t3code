@@ -1,0 +1,7 @@
+{
+  "id": "dd783-apps-web-src-components-sidebar-tsx",
+  "upstreamPath": "apps/web/src/components/Sidebar.tsx",
+  "summary": "Hide Bot homes from the ordinary sidebar project list.",
+  "reason": "Open active Bot conversations through the Bot row and keep native Settled discovery.",
+  "exitCondition": "Remove when upstream exposes equivalent Bot conversation behavior."
+}

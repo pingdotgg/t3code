@@ -1,10 +1,13 @@
 import {
   Bot,
+  BotConversation,
+  BotDeletedError,
   BotId,
   BotNotFoundError,
   BotPatch,
   BotStillEnabledError,
   BotTemplateDetail,
+  BotThreadLink,
   BotValidationError,
   CreateBotInput,
   TemplateError,
@@ -2772,6 +2775,16 @@ export const BotManagementWsRpcs = [
     payload: Schema.Struct({ dir: Schema.String }),
     success: TemplateManifest,
     error: Schema.Union([TemplateError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.botsOpenConversation, {
+    payload: Schema.Struct({ botId: BotId }),
+    success: BotConversation,
+    error: Schema.Union([BotNotFoundError, BotDeletedError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.botsListThreads, {
+    payload: Schema.Struct({ botId: BotId }),
+    success: Schema.Array(BotThreadLink),
+    error: EnvironmentAuthorizationError,
   }),
 ] as const;
 

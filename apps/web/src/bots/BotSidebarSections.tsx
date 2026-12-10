@@ -13,7 +13,9 @@ import {
 } from "../components/ui/sidebar";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { BotAvatar } from "./BotAvatar";
-import { botEnvironment, openBotDialog, primaryBotsAtom } from "./state";
+import { isThreadRoutePathname } from "../threadRoutes";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { botEnvironment, openBotDialog, primaryBotsAtom, useOpenBotConversation } from "./state";
 import { botsMessages } from "./messages";
 
 export function SidebarBotInbox() {
@@ -49,6 +51,9 @@ export function SidebarBotsSection() {
   const m = useMessages();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const result = useAtomValue(primaryBotsAtom);
+  const environmentId = useAtomValue(primaryEnvironmentIdAtom);
+  const conversation = useOpenBotConversation(environmentId);
+  const pathname = useLocation({ select: (location) => location.pathname });
   const canCreateBot = useAtomValue(canCreateBotAtom);
   const bots = result ? AsyncResult.getOrElse(result, () => []) : [];
   return (
@@ -74,41 +79,52 @@ export function SidebarBotsSection() {
         </Button>
       </div>
       <SidebarMenu>
-        {bots.map((bot) => (
-          <SidebarMenuItem key={bot.id} className="flex items-center">
-            <SidebarMenuButton
-              onClick={() => {
-                if (isMobile) setOpenMobile(false);
-                openBotDialog("manage", { botId: bot.id });
-              }}
-            >
-              <BotAvatar avatar={bot.avatar} />
-              <span className="truncate">{bot.name}</span>
-              <span
-                className={
-                  bot.status === "enabled"
-                    ? "ms-auto size-1.5 rounded-full bg-success"
-                    : "ms-auto size-1.5 rounded-full bg-muted-foreground/45"
+        {bots.map((bot) => {
+          const ref =
+            environmentId && bot.conversationThreadId
+              ? scopeThreadRef(environmentId, bot.conversationThreadId)
+              : null;
+          const selected = ref !== null && isThreadRoutePathname(pathname, ref);
+          return (
+            <SidebarMenuItem key={bot.id} className="flex items-center">
+              <SidebarMenuButton
+                aria-current={selected ? "page" : undefined}
+                isActive={selected}
+                disabled={!conversation.canOpen}
+                onClick={() =>
+                  void conversation.open(bot.id, () => {
+                    if (isMobile) setOpenMobile(false);
+                  })
                 }
-                aria-hidden="true"
-              />
-              <span className="sr-only">
-                {m(bot.status === "enabled" ? botsMessages.enabled : botsMessages.disabled)}
-              </span>
-            </SidebarMenuButton>
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              aria-label={m(botsMessages.manageBot)}
-              onClick={() => {
-                if (isMobile) setOpenMobile(false);
-                openBotDialog("manage", { botId: bot.id });
-              }}
-            >
-              <EllipsisIcon />
-            </Button>
-          </SidebarMenuItem>
-        ))}
+              >
+                <BotAvatar avatar={bot.avatar} />
+                <span className="truncate">{bot.name}</span>
+                <span
+                  className={
+                    bot.status === "enabled"
+                      ? "ms-auto size-1.5 rounded-full bg-success"
+                      : "ms-auto size-1.5 rounded-full bg-muted-foreground/45"
+                  }
+                  aria-hidden="true"
+                />
+                <span className="sr-only">
+                  {m(bot.status === "enabled" ? botsMessages.enabled : botsMessages.disabled)}
+                </span>
+              </SidebarMenuButton>
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                aria-label={m(botsMessages.manageBot)}
+                onClick={() => {
+                  if (isMobile) setOpenMobile(false);
+                  openBotDialog("manage", { botId: bot.id });
+                }}
+              >
+                <EllipsisIcon />
+              </Button>
+            </SidebarMenuItem>
+          );
+        })}
       </SidebarMenu>
     </section>
   );

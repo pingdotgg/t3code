@@ -6,6 +6,7 @@ import {
   OrchestrationV2AppThreadJson,
   OrchestrationV2ProviderSessionJson,
   StorageCleanupReportEntry,
+  isBotHomeProject,
   trimAsciiWhitespace,
 } from "@t3tools/contracts";
 import * as Base64Url from "effect/encoding/Base64Url";
@@ -170,8 +171,12 @@ export function storageCleanupThreadIdle(
   now: number,
   settings: LimitRecoverySettings,
 ): boolean {
-  return thread.worktreePath !== null && threadIdle(thread, now, settings);
+  return isWorktreeCleanupCandidate(thread) && threadIdle(thread, now, settings);
 }
+
+const isWorktreeCleanupCandidate = (
+  thread: Pick<OrchestrationV2ThreadShell, "projectId" | "worktreePath">,
+) => thread.worktreePath !== null && !isBotHomeProject(thread.projectId);
 
 function threadIdle(
   thread: OrchestrationV2ThreadShell,
@@ -1451,11 +1456,11 @@ const make = Effect.gen(function* () {
         ),
       ),
       (thread) =>
-        thread.worktreePath === null
+        !isWorktreeCleanupCandidate(thread)
           ? Effect.succeed(false)
           : thread.branch !== null
             ? Effect.succeed(true)
-            : canonical(thread.worktreePath).pipe(
+            : canonical(thread.worktreePath!).pipe(
                 Effect.map(
                   (key) =>
                     scratchRoot !== null && pathKey(path.dirname(key)) === pathKey(scratchRoot),
@@ -1489,7 +1494,7 @@ const make = Effect.gen(function* () {
       }
       return false;
     });
-    const liveThreads = snapshot.threads.filter((thread) => thread.worktreePath !== null);
+    const liveThreads = snapshot.threads.filter(isWorktreeCleanupCandidate);
     const liveKeys = yield* Effect.forEach(liveThreads, (thread) =>
       canonical(thread.worktreePath!),
     );

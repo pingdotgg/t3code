@@ -1,4 +1,10 @@
-import { botManagementLayer, BotRegistry, TemplateLoader } from "./bots/contract/services.ts";
+import {
+  botConversationsLayer,
+  BotConversations,
+  botManagementLayer,
+  BotRegistry,
+  TemplateLoader,
+} from "./bots/contract/services.ts";
 import {
   AgentToolsListError,
   BotManagementWsRpcs,
@@ -1219,14 +1225,17 @@ const CoreServerWsRpcGroup = RpcGroup.make(
 const SplitWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isSplitWsRpc));
 const OtherWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isOtherWsRpc));
 const BotManagementWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isBotManagementRpc));
+const botWsLayer = Layer.merge(botManagementLayer, botConversationsLayer);
 
 const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
   Effect.gen(function* () {
     const bots = yield* BotRegistry;
     const templates = yield* TemplateLoader;
+    const conversations = yield* BotConversations;
     return {
       [WS_METHODS.botsList]: () => bots.list(),
-      [WS_METHODS.botsSubscribe]: () => bots.subscribe(),
+      [WS_METHODS.botsSubscribe]: () =>
+        Stream.merge(bots.subscribe(), conversations.changes.pipe(Stream.mapEffect(bots.list))),
       [WS_METHODS.botsCreate]: (input) => bots.create(input, { kind: "user" }),
       [WS_METHODS.botsUpdate]: ({ botId, patch }) => bots.update(botId, patch),
       [WS_METHODS.botsSetEnabled]: ({ botId, enabled }) => bots.setEnabled(botId, enabled),
@@ -1234,15 +1243,19 @@ const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
       [WS_METHODS.botTemplatesList]: () => templates.list(),
       [WS_METHODS.botTemplatesGet]: ({ templateId }) =>
         templates.load(templateId).pipe(
-          Effect.map(({ manifest, version }) => ({
+          Effect.map(({ manifest, version, soul, prompt }) => ({
             manifest,
             version,
+            soul,
+            prompt,
             source: isBuiltInBotTemplateId(templateId)
               ? ("built-in" as const)
               : ("imported" as const),
           })),
         ),
       [WS_METHODS.botTemplatesImport]: ({ dir }) => templates.importDir(dir),
+      [WS_METHODS.botsOpenConversation]: ({ botId }) => conversations.open(botId),
+      [WS_METHODS.botsListThreads]: ({ botId }) => conversations.listForBot(botId),
     };
   }),
 );
@@ -2036,7 +2049,7 @@ export const layerWsRpc = (
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
   reportProfiles: ServerBrowser.ProfileReporter,
   settingsClient: ServerSettings.SettingsClient,
-  botServices?: Context.Context<BotRegistry | TemplateLoader>,
+  botServices?: Context.Context<BotRegistry | TemplateLoader | BotConversations>,
 ) =>
   Layer.effectContext(
     Effect.gen(function* () {
@@ -4738,7 +4751,7 @@ export const layerWsRpc = (
   ).pipe(
     Layer.merge(
       layerBotManagementWsRpc.pipe(
-        Layer.provide(botServices ? Layer.succeedContext(botServices) : botManagementLayer),
+        Layer.provide(botServices ? Layer.succeedContext(botServices) : botWsLayer),
       ),
     ),
   );
@@ -4768,6 +4781,7 @@ export const layer = Layer.unwrap(
     const sql = yield* SqlClient.SqlClient;
     const botServices = Context.make(BotRegistry, yield* BotRegistry).pipe(
       Context.add(TemplateLoader, yield* TemplateLoader),
+      Context.add(BotConversations, yield* BotConversations),
     );
     return HttpRouter.add(
       "GET",
@@ -4935,4 +4949,4 @@ export const layer = Layer.unwrap(
       ),
     );
   }),
-).pipe(Layer.provide(NpmRelease.layer), Layer.provide(botManagementLayer));
+).pipe(Layer.provide(NpmRelease.layer), Layer.provide(botWsLayer));

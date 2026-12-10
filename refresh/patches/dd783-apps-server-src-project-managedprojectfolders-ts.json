@@ -1,0 +1,7 @@
+{
+  "id": "dd783-apps-server-src-project-managedprojectfolders-ts",
+  "upstreamPath": "apps/server/src/project/ManagedProjectFolders.ts",
+  "summary": "Identify Bot home projects through their managed project ID.",
+  "reason": "Keep Bot homes distinct from ordinary projects while preserving their stored identity.",
+  "exitCondition": "Remove when upstream exposes equivalent Bot conversation behavior."
+}

@@ -1,0 +1,7 @@
+{
+  "id": "dd783-apps-server-src-ws-ts",
+  "upstreamPath": "apps/server/src/ws.ts",
+  "summary": "Expose Bot conversation RPCs.",
+  "reason": "Share conversation creation and subscriptions across WebSocket sessions.",
+  "exitCondition": "Remove when upstream exposes equivalent Bot conversation behavior."
+}

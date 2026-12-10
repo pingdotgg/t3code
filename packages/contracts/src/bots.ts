@@ -135,6 +135,8 @@ export const BotTemplateDetail = Schema.Struct({
   manifest: TemplateManifest,
   version: TemplateVersion,
   source: Schema.Literals(["built-in", "imported"]),
+  soul: Schema.optionalKey(Schema.String),
+  prompt: Schema.optionalKey(Schema.String),
 });
 export const LoadedTemplate = Schema.Struct({
   manifest: TemplateManifest,
@@ -306,6 +308,21 @@ export const BotThreadAction = Schema.Literals(["send", "stop", "end"]);
 export type BotThreadAction = typeof BotThreadAction.Type;
 export const BotConversation = Schema.Struct({ threadId: ThreadId, created: Schema.Boolean });
 export type BotConversation = typeof BotConversation.Type;
+
+const botHomeProjectPrefix = "bot-home:";
+const botConversationThreadPrefix = "bot-conversation:";
+
+export const botHomeProjectId = (botId: BotId): ProjectId =>
+  ProjectId.make(`${botHomeProjectPrefix}${botId}`);
+
+export const isBotHomeProject = (projectId: ProjectId): boolean =>
+  projectId.startsWith(botHomeProjectPrefix);
+
+export const botConversationThreadId = (botId: BotId, ordinal: number): ThreadId =>
+  ThreadId.make(`${botConversationThreadPrefix}${botId}:${ordinal}`);
+
+export const isBotConversationThread = (threadId: ThreadId): boolean =>
+  threadId.startsWith(botConversationThreadPrefix);
 
 export interface PluginBotBus {
   publish(topic: string, payload: unknown, opts?: { dedupeKey?: string }): Promise<TopicMessage>;

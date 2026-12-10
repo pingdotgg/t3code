@@ -1,0 +1,7 @@
+{
+  "id": "dd783-apps-server-src-storagecleanup-ts",
+  "upstreamPath": "apps/server/src/storageCleanup.ts",
+  "summary": "Exclude Bot homes from worktree cleanup candidates.",
+  "reason": "Bot homes and their conversation history are durable after Bot removal.",
+  "exitCondition": "Remove when upstream exposes equivalent Bot conversation behavior."
+}

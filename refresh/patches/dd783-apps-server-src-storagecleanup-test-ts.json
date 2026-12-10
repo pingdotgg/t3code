@@ -1,0 +1,7 @@
+{
+  "id": "dd783-apps-server-src-storagecleanup-test-ts",
+  "upstreamPath": "apps/server/src/storageCleanup.test.ts",
+  "summary": "Cover Bot home cleanup exclusion.",
+  "reason": "Exercise the idle cleanup predicate with a Bot home recorded as a worktree.",
+  "exitCondition": "Remove when upstream exposes equivalent Bot conversation behavior."
+}

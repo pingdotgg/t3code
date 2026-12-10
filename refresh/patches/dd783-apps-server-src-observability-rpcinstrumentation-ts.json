@@ -1,0 +1,7 @@
+{
+  "id": "dd783-apps-server-src-observability-rpcinstrumentation-ts",
+  "upstreamPath": "apps/server/src/observability/RpcInstrumentation.ts",
+  "summary": "Classify Bot conversation RPCs.",
+  "reason": "Keep Bot conversation operations in the Bot RPC telemetry group.",
+  "exitCondition": "Remove when upstream exposes equivalent Bot conversation behavior."
+}

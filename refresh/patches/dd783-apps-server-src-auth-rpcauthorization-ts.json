@@ -1,0 +1,7 @@
+{
+  "id": "dd783-apps-server-src-auth-rpcauthorization-ts",
+  "upstreamPath": "apps/server/src/auth/RpcAuthorization.ts",
+  "summary": "Authorize the Bot conversation RPCs.",
+  "reason": "Bot conversation creation uses the orchestration operate scope and link listing uses read scope.",
+  "exitCondition": "Remove when upstream exposes equivalent Bot conversation behavior."
+}

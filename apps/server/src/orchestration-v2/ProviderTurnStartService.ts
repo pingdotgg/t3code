@@ -2,6 +2,7 @@ import { WORKSPACE_MISSING_ERROR_CODE, missingWorkspaceMessage } from "@t3tools/
 import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
+import { BotConversationPrompt } from "../bots/conversations/BotConversationPrompt.ts";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import {
   CommandId,
@@ -432,6 +433,7 @@ export const layer: Layer.Layer<
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+    const botConversationPrompt = yield* Effect.serviceOption(BotConversationPrompt);
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
     const restoreMissingWorktree = yield* makeRestoreMissingWorktree;
@@ -918,6 +920,22 @@ export const layer: Layer.Layer<
           });
         },
       );
+      const botPrompt = yield* Option.match(botConversationPrompt, {
+        onNone: () => Effect.undefined,
+        onSome: (prompt) => prompt(threadId, run.ordinal),
+      }).pipe(Effect.result);
+      if (botPrompt._tag === "Failure") {
+        yield* settleStartFailure({
+          signal: "bot-conversation-unavailable",
+          title: "Bot conversation unavailable",
+          error: botPrompt.failure,
+          message:
+            botPrompt.failure._tag === "BotDeletedError"
+              ? "This Bot was deleted. Its conversation is read-only."
+              : botPrompt.failure.message,
+        });
+        return;
+      }
       if (
         expandAssistantCitationsForProvider(providerMessage.text).length >
         PROVIDER_SEND_TURN_MAX_INPUT_CHARS
@@ -1440,13 +1458,17 @@ export const layer: Layer.Layer<
       });
       let effectiveHandoffs = handoffs;
       let resumeFellBack = false;
-      const messageText = withMessageSenderNote(
+      const senderMessage = withMessageSenderNote(
         providerMessage,
         projectComposerContextForProvider({
           text: providerMessage.text,
           records: providerMessage.context?.records ?? [],
         }),
       );
+      const messageText =
+        botPrompt.success === undefined
+          ? senderMessage
+          : `${botPrompt.success}\n\n${senderMessage}`;
       const slashCommand = isSlashCommandMessage(providerMessage);
       const goalDriver =
         session.driver === "codex" ||

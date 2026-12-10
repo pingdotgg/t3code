@@ -36,7 +36,6 @@ import {
   type PayloadInvalidError,
   type PluginBotBus,
   type PluginBots,
-  type ProjectId,
   type ReasonRequiredError,
   type RunStartReceipt,
   type TemplateError,
@@ -56,6 +55,7 @@ import * as ProcessRunner from "../../processRunner.ts";
 import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import * as BotDatabase from "../BotDatabase.ts";
 import * as TopicBusLive from "../bus/TopicBus.ts";
+import * as Conversations from "../conversations/BotConversations.ts";
 import * as Registry from "../registry/BotRegistry.ts";
 import * as Runs from "../run/BotRunService.ts";
 import * as Templates from "../templates/TemplateLoader.ts";
@@ -151,9 +151,7 @@ export const ensureBotHomeProject = Effect.fn("Bots.ensureBotHomeProject")(funct
   return yield* folders.ensureBotHomeProject(botId, displayName);
 });
 
-export function isBotHomeProject(_projectId: ProjectId): boolean {
-  return unsupported();
-}
+export { isBotHomeProject } from "../../project/ManagedProjectFolders.ts";
 
 export class BotConversations extends Context.Service<
   BotConversations,
@@ -162,8 +160,13 @@ export class BotConversations extends Context.Service<
       botId: BotId,
     ) => Effect.Effect<BotConversation, BotNotFoundError | BotDeletedError>;
     readonly listForBot: (botId: BotId) => Effect.Effect<readonly BotThreadLink[]>;
+    readonly changes: Stream.Stream<void>;
   }
 >()("t3/bots/contract/services/BotConversations") {}
+
+export const botConversationsLayer = Layer.effect(BotConversations, Conversations.make).pipe(
+  Layer.provide(BotDatabase.layer),
+);
 
 // DD-784 uses BotRunService for Schedule outcomes and recovery.
 
@@ -241,7 +244,7 @@ export const layer = Layer.mergeAll(
   Layer.effect(BotRunService, Runs.make).pipe(
     Layer.provide(Layer.merge(templateLoaderLayer, BotDatabase.layer)),
   ),
-  Layer.succeed(BotConversations, { open: notImplemented, listForBot: notImplemented }),
+  botConversationsLayer,
   Layer.succeed(BotThreadGuard, {
     actingBot: notImplemented,
     check: notImplemented,

@@ -15,7 +15,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { ChevronDownIcon } from "lucide-react";
 import {
   memo,
@@ -51,6 +51,10 @@ import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Button } from "../ui/button";
+import { BotAvatar } from "../../bots/BotAvatar";
+import { botsMessages } from "../../bots/messages";
+import { openBotDialog, useBotConversation } from "../../bots/state";
 
 interface ChatHeaderProps {
   activeThreadEnvironmentId: EnvironmentId;
@@ -92,6 +96,12 @@ export const ChatHeader = memo(function ChatHeader({
   onFindInThread,
 }: ChatHeaderProps) {
   const gt = useGT();
+  const m = useMessages();
+  const conversation = useBotConversation(
+    activeThreadEnvironmentId,
+    activeThreadId,
+    activeProject?.id,
+  );
   const projects = useProjects();
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const activeProjectName = activeProject
@@ -100,6 +110,16 @@ export const ChatHeader = memo(function ChatHeader({
       : resolveProjectDisplayTitle(activeProject, projects, projectGroupingSettings)
     : undefined;
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
+  const bot = conversation.bot;
+  const displayThreadTitle = bot?.name ?? activeThreadTitle;
+  const openBotTab = (tab?: "home") => {
+    if (!bot) return;
+    openBotDialog("manage", {
+      botId: bot.id,
+      environmentId: activeThreadEnvironmentId,
+      ...(tab ? { tab } : {}),
+    });
+  };
   const interfaceFont = useClientSettings((settings) => settings.fontFamilySans);
   const breadcrumbContainerRef = useRef<HTMLDivElement>(null);
   const [collapseParentTitle, setCollapseParentTitle] = useState(false);
@@ -282,7 +302,7 @@ export const ChatHeader = memo(function ChatHeader({
         ariaLabel={gt`Thread breadcrumb`}
         className="flex-1 overflow-clip [overflow-clip-margin:2px]"
       >
-        {activeProject ? (
+        {!conversation.isConversation && activeProject ? (
           <>
             <WorkspaceBreadcrumbItem className="shrink">
               <SharedTooltipTrigger
@@ -348,7 +368,10 @@ export const ChatHeader = memo(function ChatHeader({
             </WorkspaceBreadcrumbSeparator>
           </>
         ) : null}
-        <WorkspaceBreadcrumbItem current className="min-w-10 flex-1">
+        <WorkspaceBreadcrumbItem
+          current
+          className={conversation.isConversation ? "max-w-[44%] shrink-0" : "min-w-10 flex-1"}
+        >
           {renamingTitle !== null ? (
             <input
               autoFocus
@@ -376,17 +399,18 @@ export const ChatHeader = memo(function ChatHeader({
                 <button
                   ref={titleButtonRef}
                   type="button"
-                  aria-label={gt`Thread actions for ${{ title: activeThreadTitle }}`}
+                  aria-label={gt`Thread actions for ${{ title: displayThreadTitle }}`}
                   aria-haspopup="menu"
                   onClick={openMenuFromTitle}
                   onDoubleClick={canOperateThread ? handleTitleDoubleClick : undefined}
                   className="group/thread-title inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 />
               }
-              label={activeThreadTitle}
+              label={displayThreadTitle}
             >
-              <h2 className="min-w-0" dir={textDirection(activeThreadTitle)}>
-                <WorkspaceBreadcrumbText>{activeThreadTitle}</WorkspaceBreadcrumbText>
+              {bot && <BotAvatar avatar={bot.avatar} />}
+              <h2 className="min-w-0" dir={textDirection(displayThreadTitle)}>
+                <WorkspaceBreadcrumbText>{displayThreadTitle}</WorkspaceBreadcrumbText>
               </h2>
               <ChevronDownIcon
                 aria-hidden
@@ -408,6 +432,11 @@ export const ChatHeader = memo(function ChatHeader({
               <WorkspaceBreadcrumbText>{activeThreadTitle}</WorkspaceBreadcrumbText>
             </SharedTooltipTrigger>
           )}
+          {conversation.isConversation && (
+            <Badge variant="secondary" size="sm" className="hidden shrink-0 md:inline-flex">
+              {m(botsMessages.conversation)}
+            </Badge>
+          )}
           {renamingTitle === null && activeThreadLinkOrigin ? (
             <SharedTooltipTrigger
               render={<Badge variant="info" size="sm" />}
@@ -426,7 +455,38 @@ export const ChatHeader = memo(function ChatHeader({
             </SharedTooltipTrigger>
           ) : null}
         </WorkspaceBreadcrumbItem>
+        {conversation.isConversation && activeProjectCwd && (
+          <>
+            <WorkspaceBreadcrumbSeparator>
+              <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
+            </WorkspaceBreadcrumbSeparator>
+            <WorkspaceBreadcrumbItem className="min-w-0 shrink font-mono text-xs">
+              {bot ? (
+                <SharedTooltipTrigger
+                  label={activeProjectCwd}
+                  render={
+                    <button
+                      type="button"
+                      aria-label={activeProjectCwd}
+                      className="block min-w-0 overflow-hidden text-muted-foreground hover:text-foreground"
+                      onClick={() => openBotTab("home")}
+                    />
+                  }
+                >
+                  <MiddleTruncate value={activeProjectCwd} showTitle={false} />
+                </SharedTooltipTrigger>
+              ) : (
+                <WorkspaceBreadcrumbText>{activeProjectCwd}</WorkspaceBreadcrumbText>
+              )}
+            </WorkspaceBreadcrumbItem>
+          </>
+        )}
       </WorkspaceBreadcrumb>
+      {bot && (
+        <Button variant="ghost" size="xs" onClick={() => openBotTab()}>
+          {m(botsMessages.manageBot)}
+        </Button>
+      )}
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
     </div>
   );

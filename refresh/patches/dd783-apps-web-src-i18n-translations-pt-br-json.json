@@ -1,0 +1,7 @@
+{
+  "id": "dd783-apps-web-src-i18n-translations-pt-br-json",
+  "upstreamPath": "apps/web/src/i18n/translations/pt-BR.json",
+  "summary": "Translate Bot conversation and home controls.",
+  "reason": "Expose shared labels for opening conversations, viewing template definitions and reading retained conversations.",
+  "exitCondition": "Remove when upstream exposes equivalent Bot conversation behavior."
+}
