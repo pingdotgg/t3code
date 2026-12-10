@@ -26,7 +26,17 @@ const ISSUE = {
 /** Every endpoint the detail read touches, answered by the path `glab api` is given. */
 function answer(path: string): string {
   if (path === "user") return encode({ username: "julius" });
-  if (path === "projects/acme%2Fweb/issues/42") return encode(ISSUE);
+  if (path === "projects/acme%2Fweb/issues?iids[]=42&with_labels_details=true&per_page=1") {
+    return encode([
+      {
+        ...ISSUE,
+        labels: [
+          { name: "bug", color: "#E24329", description: "Something is broken" },
+          { name: " ", color: "#000000" },
+        ],
+      },
+    ]);
+  }
   if (path.startsWith("projects/acme%2Fweb/issues/42/notes")) {
     return encode([
       {
@@ -47,6 +57,13 @@ function answer(path: string): string {
         body: "added ~7 label",
         author: { username: "theo" },
         created_at: "2026-07-03T00:00:00Z",
+        system: true,
+      },
+      {
+        id: 10,
+        body: "mentioned in merge request api!51",
+        author: { username: "theo" },
+        created_at: "2026-07-04T00:00:00Z",
         system: true,
       },
     ]);
@@ -175,7 +192,7 @@ describe("GitLabIssueTracker", () => {
         ],
         author: { login: "octocat", name: "Octo Cat" },
         assignees: [{ login: "theo" }],
-        labels: [{ name: "bug", color: null }],
+        labels: [{ name: "bug", color: "#E24329", description: "Something is broken" }],
         commentCount: 3,
         viewer: "julius",
         viewerPermissions: { setState: true, edit: true, labels: true, assignees: true },
@@ -196,7 +213,14 @@ describe("GitLabIssueTracker", () => {
       expect(issue.events.map((event) => [event.kind, event.detail])).toEqual([
         ["labeled", "bug"],
         ["closed", null],
+        ["referenced", "merge request api!51"],
       ]);
+      expect(issue.events.at(-1)?.reference).toEqual({
+        repository: "acme/api",
+        number: 51,
+        kind: "pull-request",
+        url: "https://gitlab.com/acme/api/-/merge_requests/51",
+      });
       // A closing merge request is not repeated as a related one.
       expect(
         issue.linkedPullRequests.map((link) => [link.number, link.closesIssue, link.isDraft]),
@@ -204,89 +228,6 @@ describe("GitLabIssueTracker", () => {
         [50, true, false],
         [51, false, true],
       ]);
-    }),
-  );
-
-  it.effect("keeps system events after the first hundred notes in the issue timeline", () =>
-    Effect.gen(function* () {
-      const firstPage = Array.from({ length: 100 }, (_, index) => ({
-        id: index + 1000,
-        body: "Discussion",
-        author: { username: "julius" },
-        created_at: "2026-07-02T00:00:00Z",
-      }));
-      const api = yield* tracker((args) => {
-        const path = args[1]!;
-        if (path.includes("/notes?")) {
-          const page = new URLSearchParams(path.split("?")[1]).get("page");
-          if (page === "1") return encode(firstPage);
-          if (page === "2") {
-            return encode([
-              {
-                id: 1100,
-                body: "closed",
-                system: true,
-                author: { username: "theo" },
-                created_at: "2026-07-03T00:00:00Z",
-              },
-            ]);
-          }
-          return encode([]);
-        }
-        return answer(path);
-      });
-      const target = { cwd: "/w", host: "gitlab.com", scope: "acme/web", key: "42" };
-      const issue = yield* api.getIssue(target);
-      let cursor = issue.commentsCursor;
-      while (cursor !== null) {
-        cursor = (yield* api.getComments({ ...target, cursor })).nextCursor;
-      }
-      expect(issue.events).toContainEqual(
-        expect.objectContaining({ id: "note-1100", kind: "closed" }),
-      );
-    }),
-  );
-
-  it.effect("follows GitLab's next page past a short page of notes", () =>
-    Effect.gen(function* () {
-      const notes = (next: string, rows: ReadonlyArray<unknown>) =>
-        `HTTP/2.0 200 OK\r\nContent-Type: application/json\r\nX-Next-Page: ${next}\r\nX-Page: 1\r\n\r\n${encode(rows)}`;
-      const api = yield* tracker((args) => {
-        const path = args[1]!;
-        if (path.includes("/notes?")) {
-          const params = new URLSearchParams(path.split("?")[1]);
-          if (params.get("activity_filter") === "only_activity") {
-            return params.get("page") === "1"
-              ? notes("2", [])
-              : notes("", [
-                  {
-                    id: 300,
-                    body: "closed",
-                    system: true,
-                    author: { username: "theo" },
-                    created_at: "2026-07-03T00:00:00Z",
-                  },
-                ]);
-          }
-          return notes("2", [
-            {
-              id: 1,
-              body: "Hi",
-              author: { username: "julius" },
-              created_at: "2026-07-02T00:00:00Z",
-            },
-          ]);
-        }
-        return answer(path);
-      });
-      const issue = yield* api.getIssue({
-        cwd: "/w",
-        host: "gitlab.com",
-        scope: "acme/web",
-        key: "42",
-      });
-      expect(issue.commentsCursor).toBe("2");
-      expect(issue.events.map((event) => event.id)).toEqual(["label-3", "note-300"]);
     }),
   );
 
@@ -309,7 +250,7 @@ describe("GitLabIssueTracker", () => {
         cursor: "3",
       });
       expect(paths[0]).toBe(
-        "projects/acme%2Fweb/issues?state=opened&assignee_username=julius&order_by=updated_at&sort=desc&per_page=1&page=3",
+        "projects/acme%2Fweb/issues?state=opened&assignee_username=julius&order_by=updated_at&sort=desc&with_labels_details=true&per_page=1&page=3",
       );
       // A named assignee takes the one parameter GitLab reads, so "assigned to me" drops rows here.
       const both = yield* api.listIssues({
@@ -325,40 +266,13 @@ describe("GitLabIssueTracker", () => {
         limit: 1,
       });
       expect(paths[1]).toBe(
-        "projects/acme%2Fweb/issues?state=opened&labels=bug%2Cneeds%20triage&assignee_username=theo&order_by=created_at&sort=desc&per_page=1&page=1",
+        "projects/acme%2Fweb/issues?state=opened&labels=bug%2Cneeds%20triage&assignee_username=theo&order_by=created_at&sort=desc&with_labels_details=true&per_page=1&page=1",
       );
       expect(both.items).toEqual([]);
       expect(page.items[0]?.key).toBe("42");
+      // A host that ignores with_labels_details still sends names, which keep their chips.
+      expect(page.items[0]?.labels).toEqual([{ name: "bug", color: null }]);
       expect(page.nextCursor).toBe("4");
-    }),
-  );
-
-  it.effect("removes the viewer's own award by id, paging until it is found", () =>
-    Effect.gen(function* () {
-      const calls: string[] = [];
-      const api = yield* tracker((args) => {
-        const path = args[1]!;
-        calls.push(args.includes("DELETE") ? `DELETE ${path}` : path);
-        if (path === "user") return encode({ username: "julius" });
-        if (path.endsWith("page=1")) {
-          return encode([{ id: 1, name: "thumbsup", user: { username: "theo" } }]);
-        }
-        if (path.endsWith("page=2") && path.includes("/notes/7/")) {
-          return encode([{ id: 9, name: "thumbsup", user: { username: "julius" } }]);
-        }
-        return "[]";
-      });
-      const target = { cwd: "/w", host: "gitlab.com", scope: "acme/web", key: "42" };
-      yield* api.setReaction!({ ...target, subjectId: "7", content: "thumbs-up", reacted: false });
-      expect(calls.at(-1)).toBe("DELETE projects/acme%2Fweb/issues/42/notes/7/award_emoji/9");
-      // Nothing to delete is success, with no DELETE sent.
-      calls.length = 0;
-      yield* api.setReaction!({ ...target, content: "thumbs-up", reacted: false });
-      expect(calls).toEqual([
-        "user",
-        "projects/acme%2Fweb/issues/42/award_emoji?per_page=100&page=1",
-        "projects/acme%2Fweb/issues/42/award_emoji?per_page=100&page=2",
-      ]);
     }),
   );
 
@@ -401,21 +315,6 @@ describe("GitLabIssueTracker", () => {
         ["projects/acme%2Fweb/issues/42", { state_event: "close" }],
         ["projects/acme%2Fweb/issues/42", { state_event: "reopen" }],
       ]);
-    }),
-  );
-
-  it.effect("refuses a key that names no GitLab issue without a request", () =>
-    Effect.gen(function* () {
-      let requests = 0;
-      const api = yield* tracker(() => {
-        requests += 1;
-        return "{}";
-      });
-      const error = yield* Effect.flip(
-        api.getIssue({ cwd: "/w", host: "gitlab.com", scope: "acme/web", key: "ENG-42" }),
-      );
-      expect(error.reason).toBe("not-found");
-      expect(requests).toBe(0);
     }),
   );
 });

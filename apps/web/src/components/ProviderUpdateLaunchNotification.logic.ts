@@ -12,7 +12,7 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 
 import { m, type MessageResolver } from "../i18n/messages";
 
@@ -26,7 +26,6 @@ export type ProviderUpdateCandidate = ServerProvider & {
 export type ProviderSettingsUpdateCandidate = ServerProvider & {
   readonly versionAdvisory: NonNullable<ServerProvider["versionAdvisory"]> & {
     readonly canUpdate: true;
-    readonly updateCommand: string;
   };
 };
 
@@ -39,6 +38,7 @@ export interface ProviderUpdateSidebarPillView {
   readonly description: string;
   readonly dismissible?: boolean;
   readonly dismissAfterVisibleMs?: number;
+  readonly dismissKeys?: ReadonlyArray<string>;
 }
 
 interface ProviderUpdateSidebarPillOptions {
@@ -89,13 +89,8 @@ function getProviderUpdatedTitle(
   const providerName = PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver;
   const version = provider.installedVersion ?? provider.version;
   return version
-    ? resolve(
-        msg("{provider} updated: {version}", {
-          provider: providerName,
-          version: formatVersion(version),
-        }),
-      )
-    : resolve(msg("{provider} updated", { provider: providerName }));
+    ? resolve(msg`${{ provider: providerName }} updated: ${{ version: formatVersion(version) }}`)
+    : resolve(msg`${{ provider: providerName }} updated`);
 }
 
 // Only OpenCode reports an installed CLI apart from a running external server.
@@ -124,12 +119,9 @@ function getProviderFailedUpdateTitle(
   const attemptedVersion = provider.versionAdvisory?.latestVersion;
   return attemptedVersion
     ? resolve(
-        msg("{provider} {version} update failed", {
-          provider: providerName,
-          version: formatVersion(attemptedVersion),
-        }),
+        msg`${{ provider: providerName }} ${{ version: formatVersion(attemptedVersion) }} update failed`,
       )
-    : resolve(msg("{provider} update failed", { provider: providerName }));
+    : resolve(msg`${{ provider: providerName }} update failed`);
 }
 
 export function isProviderUpdateCandidate(
@@ -162,19 +154,15 @@ export function isProviderSettingsUpdateCandidate(
     provider.compatibilityAdvisory?.latestVersionStatus !== "broken" &&
     provider.compatibilityAdvisory?.latestVersionStatus !== "unsupported" &&
     provider.versionAdvisory?.status === "behind_latest" &&
-    provider.versionAdvisory.canUpdate === true &&
-    provider.versionAdvisory.updateCommand !== null
+    provider.versionAdvisory.canUpdate === true
   );
 }
 
-export function hasOneClickUpdateProviderCandidate(
+function hasOneClickUpdateProviderCandidate(
   candidate: ProviderUpdateCandidate,
   providers: ReadonlyArray<ServerProvider>,
 ): boolean {
-  if (
-    candidate.versionAdvisory.canUpdate !== true ||
-    candidate.versionAdvisory.updateCommand === null
-  ) {
+  if (candidate.versionAdvisory.canUpdate !== true) {
     return false;
   }
 
@@ -183,13 +171,14 @@ export function hasOneClickUpdateProviderCandidate(
     return false;
   }
 
-  const updateCommands = new Set<string>();
+  // A null command is an installer T3 Code runs itself, such as a managed runtime.
+  const updateCommands = new Set<string | null>();
   for (const provider of driverProviders) {
     if (!isProviderUpdateCandidate(provider)) {
       continue;
     }
     const advisory = provider.versionAdvisory;
-    if (!advisory || advisory.canUpdate !== true || advisory.updateCommand === null) {
+    if (!advisory || advisory.canUpdate !== true) {
       return false;
     }
     updateCommands.add(advisory.updateCommand);
@@ -216,13 +205,10 @@ function formatProviderList(
   );
   if (names.length <= 1) return names.join("");
   if (names.length === 2) {
-    return resolve(msg("{first} and {second}", { first: names[0], second: names[1] }));
+    return resolve(msg`${{ first: names[0] }} and ${{ second: names[1] }}`);
   }
   return resolve(
-    msg("{items}, and {last}", {
-      items: names.slice(0, -1).join(", "),
-      last: names[names.length - 1],
-    }),
+    msg`${{ items: names.slice(0, -1).join(", ") }}, and ${{ last: names[names.length - 1] }}`,
   );
 }
 
@@ -297,10 +283,13 @@ export function getProviderUpdateRunToastView(
         settled.length === 1
           ? resolve(msg("Provider updated"))
           : resolve(
-              msg(
-                "{count, plural, one {{count} providers updated} other {{count} providers updated}}",
+              msg`${plural(
                 { count: settled.length },
-              ),
+                {
+                  one: part`${{ count: settled.length }} providers updated`,
+                  other: part`${{ count: settled.length }} providers updated`,
+                },
+              )}`,
             ),
       description:
         successMessages.join("\n") || getProviderUpdatedDescription(settled.length, resolve),
@@ -311,13 +300,13 @@ export function getProviderUpdateRunToastView(
     title:
       failureLines.length < settled.length
         ? resolve(
-            msg(
-              "{total, plural, one {{failed} of {total} provider updates failed} other {{failed} of {total} provider updates failed}}",
+            msg`${plural(
+              { total: settled.length },
               {
-                failed: failureLines.length,
-                total: settled.length,
+                one: part`${{ failed: failureLines.length }} of ${{ total: settled.length }} provider updates failed`,
+                other: part`${{ failed: failureLines.length }} of ${{ total: settled.length }} provider updates failed`,
               },
-            ),
+            )}`,
           )
         : settled.length === 1
           ? resolve(msg("Provider update failed"))
@@ -355,6 +344,15 @@ function latestFinishedAtForProviders(providers: ReadonlyArray<ServerProvider>):
   }, null);
 }
 
+function terminalUpdateKey(provider: ServerProvider): string {
+  return `${provider.updateState?.status}:${provider.driver}:${provider.updateState?.finishedAt ?? "pending"}:${provider.updateState?.message ?? ""}`;
+}
+
+function terminalPillIdentity(providers: ReadonlyArray<ServerProvider>) {
+  const dismissKeys = providers.map(terminalUpdateKey).toSorted();
+  return { key: dismissKeys.join("|"), dismissKeys };
+}
+
 /** Use each driver's latest finished instance so an older default-instance result cannot hide it. */
 function latestTerminalProvidersByDriver(providers: ReadonlyArray<ServerProvider>) {
   const latestProviderByDriver = new Map<ProviderDriverKind, ServerProvider>();
@@ -388,31 +386,30 @@ export function getProviderUpdateSidebarPillView(
       tone: "loading",
       title:
         activeProviders.length === 1
-          ? resolve(msg("Updating {provider}", { provider: activeProviderName }))
+          ? resolve(msg`Updating ${{ provider: activeProviderName }}`)
           : resolve(
-              msg(
-                "{count, plural, one {Updating {count} providers} other {Updating {count} providers}}",
+              msg`${plural(
                 { count: activeProviders.length },
-              ),
+                {
+                  one: part`Updating ${{ count: activeProviders.length }} providers`,
+                  other: part`Updating ${{ count: activeProviders.length }} providers`,
+                },
+              )}`,
             ),
       description:
         activeProviders.length === 1
           ? resolve(
-              msg("{providers} update in progress.", {
-                providers: formatProviderList(activeProviders, resolve),
-              }),
+              msg`${{ providers: formatProviderList(activeProviders, resolve) }} update in progress.`,
             )
           : resolve(
-              msg("{providers} updates are in progress.", {
-                providers: formatProviderList(activeProviders, resolve),
-              }),
+              msg`${{ providers: formatProviderList(activeProviders, resolve) }} updates are in progress.`,
             ),
     };
   }
 
   const recentTerminalProviders = latestTerminalProvidersByDriver(
     providers.filter((provider) => isRecentTerminalProvider(provider, options?.visibleAfterIso)),
-  );
+  ).filter((provider) => !options?.dismissedKeys?.has(terminalUpdateKey(provider)));
   const terminalCandidates: ProviderUpdateSidebarPillView[] = [];
 
   const failedProviders = recentTerminalProviders.filter(
@@ -421,22 +418,19 @@ export function getProviderUpdateSidebarPillView(
   if (failedProviders.length > 0) {
     const failedProvider = failedProviders[0]!;
     terminalCandidates.push({
-      key: `failed:${failedProviders
-        .map(
-          (provider) =>
-            `${provider.driver}:${provider.updateState?.finishedAt ?? "pending"}:${provider.updateState?.message ?? ""}`,
-        )
-        .toSorted()
-        .join("|")}`,
+      ...terminalPillIdentity(failedProviders),
       tone: "error",
       title:
         failedProviders.length === 1
           ? getProviderFailedUpdateTitle(failedProvider, resolve)
           : resolve(
-              msg(
-                "{count, plural, one {{count} provider updates failed} other {{count} provider updates failed}}",
+              msg`${plural(
                 { count: failedProviders.length },
-              ),
+                {
+                  one: part`${{ count: failedProviders.length }} provider updates failed`,
+                  other: part`${{ count: failedProviders.length }} provider updates failed`,
+                },
+              )}`,
             ),
       description: getFailedProviderUpdateDescription(failedProviders, resolve),
       dismissible: true,
@@ -451,34 +445,27 @@ export function getProviderUpdateSidebarPillView(
     const unchangedProviderName =
       PROVIDER_DISPLAY_NAMES[unchangedProvider.driver] ?? unchangedProvider.driver;
     terminalCandidates.push({
-      key: `unchanged:${unchangedProviders
-        .map(
-          (provider) =>
-            `${provider.driver}:${provider.updateState?.finishedAt ?? "pending"}:${provider.updateState?.message ?? ""}`,
-        )
-        .toSorted()
-        .join("|")}`,
+      ...terminalPillIdentity(unchangedProviders),
       tone: "warning",
       title:
         unchangedProviders.length === 1
-          ? resolve(msg("{provider} still needs an update", { provider: unchangedProviderName }))
+          ? resolve(msg`${{ provider: unchangedProviderName }} still needs an update`)
           : resolve(
-              msg(
-                "{count, plural, one {{count} providers still need updates} other {{count} providers still need updates}}",
+              msg`${plural(
                 { count: unchangedProviders.length },
-              ),
+                {
+                  one: part`${{ count: unchangedProviders.length }} providers still need updates`,
+                  other: part`${{ count: unchangedProviders.length }} providers still need updates`,
+                },
+              )}`,
             ),
       description:
         unchangedProviders.length === 1
           ? resolve(
-              msg("{providers} still appears outdated. Review provider settings for details.", {
-                providers: formatProviderList(unchangedProviders, resolve),
-              }),
+              msg`${{ providers: formatProviderList(unchangedProviders, resolve) }} still appears outdated. Review provider settings for details.`,
             )
           : resolve(
-              msg("{providers} still appear outdated. Review provider settings for details.", {
-                providers: formatProviderList(unchangedProviders, resolve),
-              }),
+              msg`${{ providers: formatProviderList(unchangedProviders, resolve) }} still appear outdated. Review provider settings for details.`,
             ),
       dismissible: true,
     });
@@ -490,22 +477,19 @@ export function getProviderUpdateSidebarPillView(
   if (succeededProviders.length > 0) {
     const succeededProvider = succeededProviders[0]!;
     terminalCandidates.push({
-      key: `succeeded:${succeededProviders
-        .map(
-          (provider) =>
-            `${provider.driver}:${provider.updateState?.finishedAt ?? "pending"}:${provider.updateState?.message ?? ""}`,
-        )
-        .toSorted()
-        .join("|")}`,
+      ...terminalPillIdentity(succeededProviders),
       tone: "success",
       title:
         succeededProviders.length === 1
           ? getProviderUpdatedTitle(succeededProvider, resolve)
           : resolve(
-              msg(
-                "{count, plural, one {{count} providers updated} other {{count} providers updated}}",
+              msg`${plural(
                 { count: succeededProviders.length },
-              ),
+                {
+                  one: part`${{ count: succeededProviders.length }} providers updated`,
+                  other: part`${{ count: succeededProviders.length }} providers updated`,
+                },
+              )}`,
             ),
       description:
         [...new Set(succeededProviders.map(getProviderRestartNotice).filter(Boolean))].join("\n") ||
@@ -533,7 +517,7 @@ export function getProviderUpdateSidebarPillView(
         const rightFinishedAt = latestFinishedAtForProviders(rightProviders) ?? "";
         return rightFinishedAt.localeCompare(leftFinishedAt);
       })
-      .find((candidate) => !options?.dismissedKeys?.has(candidate.key)) ?? null
+      .at(0) ?? null
   );
 }
 
@@ -548,8 +532,6 @@ function getFailedProviderUpdateDescription(
     }
   }
   return resolve(
-    msg("{providers} failed to update. Check provider settings for details.", {
-      providers: formatProviderList(providers, resolve),
-    }),
+    msg`${{ providers: formatProviderList(providers, resolve) }} failed to update. Check provider settings for details.`,
   );
 }

@@ -86,6 +86,8 @@ export class ScratchProjectNotLoadedError extends Schema.TaggedError<ScratchProj
   }
 }
 
+const FILE_CACHE_IDLE_TTL_MS = 5 * 60_000;
+
 export function createProjectEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | SecureRandom.SecureRandom | R, E>,
   options: {
@@ -97,14 +99,18 @@ export function createProjectEnvironmentAtoms<R, E>(
   const fileScheduler = createAtomCommandScheduler();
   const optimisticFileFamily = Atom.family((key: string) =>
     Atom.make<OptimisticProjectFile | null>(null).pipe(
+      // A saved overlay outlives a closed preview as long as the stale read it covers.
+      Atom.setIdleTTL(FILE_CACHE_IDLE_TTL_MS),
       Atom.withLabel(`environment-data:projects:optimistic-file:${key}`),
     ),
   );
   const readFile = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:projects:read-file",
     tag: WS_METHODS.projectsReadFile,
-    staleTimeMs: 30_000,
-    idleTtlMs: 5 * 60_000,
+    // A file can change outside this client, so reopening it reads it again. The idle TTL only
+    // keeps the last contents on screen while that read runs.
+    staleTimeMs: 0,
+    idleTtlMs: FILE_CACHE_IDLE_TTL_MS,
     onAnswer: (target, _value, registry): Effect.Effect<void> =>
       Effect.sync(() => {
         const atom = optimisticFileFamily(
@@ -115,12 +121,10 @@ export function createProjectEnvironmentAtoms<R, E>(
           registry.set(atom, null);
       }),
     execute: (input) =>
-      fileMetadata.seedAfterRead(
-        request(WS_METHODS.projectsReadFile, input),
-        (result, isCurrent) =>
-          result.exists === false
-            ? Effect.void
-            : fileMetadata.rememberFile(input.cwd, result, isCurrent),
+      fileMetadata.seedAfterRead(request(WS_METHODS.projectsReadFile, input), (result, isCurrent) =>
+        result.exists === false
+          ? Effect.void
+          : fileMetadata.rememberFile(input.cwd, result, isCurrent),
       ),
   });
   const projectConcurrency = {
@@ -224,6 +228,15 @@ export function createProjectEnvironmentAtoms<R, E>(
       tag: WS_METHODS.projectsCreateNew,
       scheduler: projectScheduler,
       concurrency: { mode: "serial", key: ({ environmentId }) => environmentId },
+    }),
+    moveThreadWorkspace: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:threads:move-workspace",
+      tag: WS_METHODS.threadsMoveWorkspace,
+      scheduler: projectScheduler,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId, input }) => `${environmentId}:${input.threadId}`,
+      },
     }),
     createFromThread: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:projects:create-from-thread",

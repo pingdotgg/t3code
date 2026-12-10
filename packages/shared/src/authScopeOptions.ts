@@ -11,6 +11,7 @@ import {
   AuthPreviewOperateScope,
   AuthProvidersManageScope,
   AuthRelayReadScope,
+  AuthRelayConfigureScope,
   AuthRelayWriteScope,
   AuthSettingsWriteScope,
   AuthSourceControlWriteScope,
@@ -18,7 +19,7 @@ import {
   AuthTerminalReadScope,
 } from "@t3tools/contracts";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 export const AUTH_SCOPE_OPTIONS: ReadonlyArray<{
   readonly scope: AuthGrantScope;
@@ -103,7 +104,14 @@ export const AUTH_SCOPE_OPTIONS: ReadonlyArray<{
   {
     scope: AuthRelayWriteScope,
     title: msg("Manage relay"),
-    description: msg("Change managed tunnel connectivity."),
+    description: msg("Update relay preferences or unlink T3 Connect."),
+  },
+  {
+    scope: AuthRelayConfigureScope,
+    title: msg("Configure relay (admin)"),
+    description: msg(
+      "Set up or replace T3 Connect, including its trusted pairing credential issuer.",
+    ),
   },
 ];
 
@@ -116,7 +124,7 @@ export function sessionPermissionsUnavailableMessage(
     /** The environment answered that this session is not signed in; retrying will not change that. */
     readonly rejected: boolean;
   },
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   if (!input.connected)
     return resolve(msg("Connect to this environment to view this session’s permissions."));

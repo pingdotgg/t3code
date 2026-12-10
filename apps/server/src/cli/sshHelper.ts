@@ -62,43 +62,51 @@ const pickPort = Command.make("pick-port", {
   ),
 );
 
-const probe = (port: number, probeTimeoutMs: number) =>
-  new Promise<boolean>((resolve) => {
+export const probe = (port: number, probeTimeoutMs: number, host = "127.0.0.1") =>
+  new Promise<"ready" | "refused" | "not-ready">((resolve) => {
     const request = NodeHttp.get(
-      { hostname: "127.0.0.1", port, path: "/", timeout: probeTimeoutMs },
+      { hostname: host, port, path: "/", timeout: probeTimeoutMs },
       (response) => {
         response.resume();
         response.once("end", () => {
           const status = response.statusCode ?? 0;
-          resolve(status >= 200 && status < 300);
+          resolve(status >= 200 && status < 300 ? "ready" : "not-ready");
         });
+        response.once("close", () => resolve("not-ready"));
       },
     );
     request.once("timeout", () => {
       request.destroy();
-      resolve(false);
+      resolve("not-ready");
     });
-    request.once("error", () => resolve(false));
+    request.once("error", (error: NodeJS.ErrnoException) =>
+      resolve(error.code === "ECONNREFUSED" ? "refused" : "not-ready"),
+    );
   });
 
 const waitReady = Command.make("wait-ready", {
   port: Argument.Int("port"),
   timeoutMs: Argument.Int("timeout-ms"),
   probeTimeoutMs: Argument.Int("probe-timeout-ms"),
+  host: Argument.Literals("host", ["127.0.0.1", "::1"]).pipe(Argument.withDefault("127.0.0.1")),
 }).pipe(
-  Command.withHandler(({ port, timeoutMs, probeTimeoutMs }) =>
+  Command.withHandler(({ port, timeoutMs, probeTimeoutMs, host }) =>
     Effect.promise(async () => {
       const deadline = Date.now() + timeoutMs;
+      let refusedOnly = true;
       while (Date.now() < deadline) {
-        if (await probe(port, probeTimeoutMs)) return;
+        const result = await probe(port, probeTimeoutMs, host);
+        if (result === "ready") return;
+        refusedOnly &&= result === "refused";
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
-      process.exitCode = 1;
+      // The launcher reads 2 as "nothing listens on this port".
+      process.exitCode = refusedOnly ? 2 : 1;
     }),
   ),
 );
 
-/** Prints `<pid> <port>` for a live default-home server, or exits 1. */
+/** Prints `<pid> <port> <loopback host>` for a live default-home server, or exits 1. */
 const runtimePort = Command.make("runtime-port", {
   runtimeFile: Argument.String("runtime-file"),
 }).pipe(
@@ -118,12 +126,18 @@ const runtimePort = Command.make("runtime-port", {
           return;
         }
         const origin = new URL(String(runtime.origin ?? ""));
-        if (origin.protocol !== "http:" || !["127.0.0.1", "localhost"].includes(origin.hostname)) {
+        const host =
+          origin.hostname === "[::1]"
+            ? "::1"
+            : ["127.0.0.1", "localhost"].includes(origin.hostname)
+              ? "127.0.0.1"
+              : "";
+        if (origin.protocol !== "http:" || !host) {
           process.exitCode = 1;
           return;
         }
         process.kill(pid, 0);
-        process.stdout.write(`${pid} ${port}`);
+        process.stdout.write(`${pid} ${port} ${host}`);
       } catch {
         process.exitCode = 1;
       }

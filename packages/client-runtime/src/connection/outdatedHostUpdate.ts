@@ -24,7 +24,11 @@ import * as Socket from "effect/socket/Socket";
 
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 import { makeWsRpcProtocolClient, PING_TIMEOUT } from "../rpc/protocol.ts";
-import { isLegacyUpdateHandoffLoss, resolveServerUpdateProgressResult } from "../state/server.ts";
+import {
+  isLegacyUpdateHandoffLoss,
+  localizeServerSelfUpdateError,
+  resolveServerUpdateProgressResult,
+} from "../state/server.ts";
 import * as RelayEnvironmentDiscovery from "../relay/discovery.ts";
 import * as ConnectionResolver from "./resolver.ts";
 import * as EnvironmentRegistry from "./registry.ts";
@@ -87,19 +91,18 @@ export const updateOutdatedHost = Effect.fn("clientRuntime.connection.updateOutd
     const { entry, prepared, descriptor } = yield* reachOutdatedHost(environmentId);
     // Discovery still holds the old relay descriptor and would re-block the
     // environment from it, so replace that before clearing the block.
-    const switchBackOn = Effect.gen(function* () {
+    const clearBlock = Effect.gen(function* () {
       if (hasRelayRoute(entry)) {
         const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
         yield* discovery.refresh;
       }
       yield* registry.setCompatibility(environmentId, null);
-      yield* registry.setEnabled(environmentId, true);
     });
 
     // A host updated by hand is already compatible, and a bare socket would be
     // rejected with 426, so there is nothing to update.
     if (isCompatibleDescriptor(descriptor)) {
-      yield* switchBackOn;
+      yield* clearBlock;
       return { targetVersion: descriptor.serverVersion };
     }
 
@@ -112,9 +115,7 @@ export const updateOutdatedHost = Effect.fn("clientRuntime.connection.updateOutd
       return yield* new OutdatedHostUpdateError({
         environmentId,
         ...translatableMessage(
-          msg("Update T3 Code on {host} manually; it cannot update itself.", {
-            host: descriptor.label,
-          }),
+          msg`Update T3 Code on ${{ host: descriptor.label }} manually; it cannot update itself.`,
         ),
       });
     }
@@ -134,6 +135,7 @@ export const updateOutdatedHost = Effect.fn("clientRuntime.connection.updateOutd
               Layer.mergeAll(
                 Socket.layerWebSocket(prepared.socketUrl, {
                   openTimeout: SOCKET_OPEN_TIMEOUT,
+                  ...(prepared.socketHeaders ? { headers: prepared.socketHeaders } : {}),
                 }).pipe(
                   Layer.provide(Layer.succeed(Socket.WebSocketConstructor, webSocketConstructor)),
                 ),
@@ -206,7 +208,7 @@ export const updateOutdatedHost = Effect.fn("clientRuntime.connection.updateOutd
         }
         return updateResult;
       }),
-    );
+    ).pipe(Effect.mapError(localizeServerSelfUpdateError));
 
     yield* onStage("resuming");
     const pollUrls = [
@@ -237,14 +239,12 @@ export const updateOutdatedHost = Effect.fn("clientRuntime.connection.updateOutd
       return yield* new OutdatedHostUpdateError({
         environmentId,
         ...translatableMessage(
-          msg("{host} did not come back on a compatible T3 Code version.", {
-            host: descriptor.label,
-          }),
+          msg`${{ host: descriptor.label }} did not come back on a compatible T3 Code version.`,
         ),
       });
     }
 
-    yield* switchBackOn;
+    yield* clearBlock;
     return { ...result, targetVersion: resumed.value.serverVersion };
   },
 );

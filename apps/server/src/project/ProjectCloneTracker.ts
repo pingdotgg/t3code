@@ -32,6 +32,7 @@ import * as Stream from "effect/Stream";
 
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
 import type { ProjectConflictError } from "./ProjectService.ts";
+import { cutGraphemes } from "./WorktreeSetupTracker.ts";
 
 export class ProjectCloneTracker extends Context.Service<
   ProjectCloneTracker,
@@ -64,6 +65,7 @@ export interface ProjectCloneHooks {
   readonly onCloned: (input: {
     readonly projectId: ProjectId;
     readonly workspaceRoot: string;
+    readonly subdirectory: string | null;
   }) => Effect.Effect<void>;
 }
 
@@ -74,7 +76,8 @@ const DONE_RETENTION = "30 seconds";
 const STALL_AFTER = "20 seconds";
 
 function clampText(text: string, maxLength: number): string {
-  return text.length <= maxLength ? text : `${text.slice(0, maxLength - 1)}…`;
+  if (text.length <= maxLength) return text;
+  return `${cutGraphemes(text, maxLength - 1)}…`;
 }
 
 const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
@@ -89,6 +92,7 @@ interface TrackedClone {
     readonly destinationPath: string;
     readonly repository: SourceControlRepositoryInfo | null;
     readonly protocol: SourceControlCloneProtocol;
+    readonly subdirectory: string | null;
   };
 }
 
@@ -235,24 +239,32 @@ export const make = Effect.gen(function* () {
 
   /**
    * `onExit` records outcomes even on interruption; `matchCause` would be skipped.
-   * Mark the clone done before the post-clone hook so a late Cancel cannot remove it.
+   * After git succeeds the rest is uninterruptible: the post-clone hook settles the
+   * project's folder before "done" is published, and a late Cancel waits, sees
+   * "done" and keeps the checkout.
    */
   const runClone = (projectId: ProjectId, tracked: TrackedClone) =>
-    cloneWatchingForStall(projectId, tracked).pipe(
-      Effect.onExit((exit) =>
-        Exit.isSuccess(exit)
-          ? finish(projectId, "done", null)
-          : Cause.hasInterruptsOnly(exit.cause)
-            ? finish(projectId, "cancelled", null)
-            : finish(projectId, "failed", describeCloneFailure(exit.cause)),
+    Effect.uninterruptibleMask((restore) =>
+      restore(cloneWatchingForStall(projectId, tracked)).pipe(
+        Effect.onExit((exit) =>
+          Exit.isSuccess(exit)
+            ? Effect.void
+            : Cause.hasInterruptsOnly(exit.cause)
+              ? finish(projectId, "cancelled", null)
+              : finish(projectId, "failed", describeCloneFailure(exit.cause)),
+        ),
+        Effect.flatMap(() =>
+          tracked.hooks
+            .onCloned({
+              projectId,
+              workspaceRoot: tracked.input.destinationPath,
+              subdirectory: tracked.input.subdirectory,
+            })
+            .pipe(Effect.ignoreCause({ log: true })),
+        ),
+        Effect.andThen(finish(projectId, "done", null)),
       ),
-      Effect.flatMap(() =>
-        tracked.hooks
-          .onCloned({ projectId, workspaceRoot: tracked.input.destinationPath })
-          .pipe(Effect.ignoreCause({ log: true })),
-      ),
-      Effect.ignoreCause(),
-    );
+    ).pipe(Effect.ignoreCause());
 
   const launch = Effect.fn("ProjectCloneTracker.launch")(function* (projectId: ProjectId) {
     const current = yield* Ref.get(clones);
@@ -297,14 +309,19 @@ export const make = Effect.gen(function* () {
         endedAt: null,
         sequence: ++sequence,
       };
-      const claimed = yield* Ref.modify(clones, (current) => {
-        const conflict = Array.from(current.values()).some(
+      const claim = yield* Ref.modify(clones, (current) => {
+        const overlapping = Array.from(current.values()).filter(
           (tracked) =>
             tracked.snapshot.projectId === input.projectId ||
             tracked.input.destinationPath === prepared.destinationPath,
         );
-        if (conflict) return [false, current] as const;
+        // Only a running clone owns its destination; a failed or cancelled one
+        // left nothing behind, so a fresh start supersedes it.
+        if (overlapping.some((tracked) => tracked.snapshot.phase === "running")) {
+          return [null, current] as const;
+        }
         const next = new Map(current);
+        for (const stale of overlapping) next.delete(stale.snapshot.projectId);
         next.set(input.projectId, {
           snapshot,
           fiber: null,
@@ -314,16 +331,19 @@ export const make = Effect.gen(function* () {
             destinationPath: prepared.destinationPath,
             repository: prepared.repository,
             protocol: input.protocol ?? "auto",
+            subdirectory: input.subdirectory ?? null,
           },
         });
-        return [true, next] as const;
+        return [overlapping.map((stale) => stale.snapshot.projectId), next] as const;
       });
       const alreadyInProgress = new SourceControlRepositoryError({
         operation: "cloneRepository",
         provider: input.provider ?? SourceControlProviderKind.make("unknown"),
         detail: "A clone into this destination is already in progress.",
       });
-      if (!claimed) return yield* alreadyInProgress;
+      if (claim === null) return yield* alreadyInProgress;
+      // A superseded done entry's pending removal would otherwise delete the new claim.
+      yield* Effect.forEach(claim, clearRetention, { discard: true });
       // Finish or release the claim despite disconnects; a claim without a fiber cannot be cancelled or retried.
       const projectId = yield* Effect.uninterruptible(
         Effect.gen(function* () {

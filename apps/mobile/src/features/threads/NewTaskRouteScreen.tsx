@@ -1,25 +1,29 @@
 import { isDraftThreadRoute } from "./thread-route-state";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { msg, T, useGT, useMessages } from "gt-react-native";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { NavigationRow } from "../../components/ui/NavigationRow";
 import { AppBar } from "../../components/ui/AppBar";
 import {
   StackActions,
+  useFocusEffect,
   useIsFocused,
   useNavigation,
   type StaticScreenProps,
 } from "@react-navigation/native";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
+import {
+  groupIconFallbacks,
+  pickableProjectGroups,
+} from "@t3tools/client-runtime/state/project-grouping";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { cn } from "../../lib/cn";
@@ -148,7 +152,7 @@ function NewTaskHeader(props: {
           props.canAddProject
             ? [
                 {
-                  accessibilityLabel: gt("Add project"),
+                  accessibilityLabel: gt`Add project`,
                   icon: "plus",
                   onPress: () => navigation.dispatch(StackActions.push("AddProject")),
                 },
@@ -158,7 +162,7 @@ function NewTaskHeader(props: {
         search={{
           value: props.searchText,
           onChangeText: props.onSearchTextChange,
-          placeholder: gt("Search projects"),
+          placeholder: gt`Search projects`,
         }}
       />
     </>
@@ -186,20 +190,26 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
     : route.params?.draftId;
   const incomingShareSubtitle = incomingShare
     ? incomingShare.attachments.length === 0
-      ? gt("Choose a project for what you shared")
+      ? gt`Choose a project for what you shared`
       : incomingShare.attachments.length === 1
         ? incomingShare.attachments[0]?.type === "image"
-          ? gt("Choose a project for the image you shared")
-          : gt("Choose a project for the file you shared")
+          ? gt`Choose a project for the image you shared`
+          : gt`Choose a project for the file you shared`
         : incomingShare.attachments.every((attachment) => attachment.type === "image")
-          ? gt("{count, plural, other {Choose a project for the {count} images you shared}}", {
-              count: incomingShare.attachments.length,
-            })
-          : gt("{count, plural, other {Choose a project for the {count} files you shared}}", {
-              count: incomingShare.attachments.length,
-            })
+          ? gt`${plural(
+              { count: incomingShare.attachments.length },
+              {
+                other: part`Choose a project for the ${{ count: incomingShare.attachments.length }} images you shared`,
+              },
+            )}`
+          : gt`${plural(
+              { count: incomingShare.attachments.length },
+              {
+                other: part`Choose a project for the ${{ count: incomingShare.attachments.length }} files you shared`,
+              },
+            )}`
     : null;
-  const screenTitle = incomingShare ? gt("Start a task") : gt("Choose project");
+  const screenTitle = incomingShare ? gt`Start a task` : gt`Choose project`;
   const projectEmptyState = deriveProjectEmptyState(catalogState, m);
   const serverConfigs = useServerConfigs();
   const listScopes = pickableProjectGroups(projectScopes).filter(
@@ -235,20 +245,26 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
         })
       : null;
   const canStartScratch = scratchOption?.ready === true;
-  const scratchStartInFlightRef = useRef(false);
+  const pendingScratchRef = useRef<AbortController | null>(null);
+  const cancelPendingScratch = useCallback(() => {
+    pendingScratchRef.current?.abort();
+    pendingScratchRef.current = null;
+  }, []);
+  useFocusEffect(useCallback(() => cancelPendingScratch, [cancelPendingScratch]));
 
-  async function selectProject(project: EnvironmentProject): Promise<void> {
+  async function selectProject(project: EnvironmentProject, signal?: AbortSignal): Promise<void> {
     if (incomingShare?.destination && !reservedDestinationProject) {
       try {
         await releaseShareReservation(incomingShare.id, incomingShare.destination);
       } catch (error) {
+        if (signal?.aborted) return;
         Dialog.alert(
-          gt("Could not change project"),
-          errorDisplayMessage(error, m) ??
-            gt("The shared content reservation could not be updated."),
+          gt`Could not change project`,
+          errorDisplayMessage(error, m) ?? gt`The shared content reservation could not be updated.`,
         );
         return;
       }
+      if (signal?.aborted) return;
     }
     const root = navigation.getState()?.routeNames.includes("NewTaskProject")
       ? navigation
@@ -264,18 +280,17 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
     const retargeted =
       routeDraftId === undefined
         ? false
-        : await retargetSavedNewTaskDraft(routeDraftId, {
-            environmentId: project.environmentId,
-            projectId: project.id,
-          }).then(
+        : await retargetSavedNewTaskDraft(
+            routeDraftId,
+            { environmentId: project.environmentId, projectId: project.id },
+            signal,
+          ).then(
             (found) => found,
             () => null,
           );
+    if (signal?.aborted) return;
     if (retargeted === null) {
-      Dialog.alert(
-        gt("Could not change project"),
-        gt("Saved drafts could not be loaded. Try again."),
-      );
+      Dialog.alert(gt`Could not change project`, gt`Saved drafts could not be loaded. Try again.`);
       return;
     }
     const draftId = retargeted ? routeDraftId : undefined;
@@ -292,26 +307,32 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
     });
   }
 
+  function chooseProject(project: EnvironmentProject): void {
+    cancelPendingScratch();
+    void selectProject(project);
+  }
+
   async function startScratch(): Promise<void> {
-    if (!canStartScratch || !scratchOption || scratchStartInFlightRef.current) return;
+    if (!canStartScratch || !scratchOption || pendingScratchRef.current) return;
     const environmentId = scratchOption.environmentId;
-    scratchStartInFlightRef.current = true;
+    const request = new AbortController();
+    pendingScratchRef.current = request;
     const result = await openScratch({ environmentId, input: {} });
+    if (request.signal.aborted) return;
     if (result._tag === "Failure") {
-      scratchStartInFlightRef.current = false;
+      pendingScratchRef.current = null;
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         Dialog.alert(
-          gt("Could not start without a project"),
+          gt`Could not start without a project`,
           errorDisplayMessage(error, m) ??
-            gt("The folder for threads without a project could not be created."),
+            gt`The folder for threads without a project could not be created.`,
         );
       }
       return;
     }
-    // selectProject handles its own failures, so this never throws.
-    await selectProject(result.value);
-    scratchStartInFlightRef.current = false;
+    await selectProject(result.value, request.signal);
+    if (pendingScratchRef.current === request) pendingScratchRef.current = null;
   }
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- navigates to the incoming share's reserved destination draft once its project loads and the screen is focused
@@ -379,8 +400,8 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
               <View collapsable={false} className="overflow-hidden rounded-[28px] bg-grouped-card">
                 <NavigationRow
                   className="bg-grouped-card"
-                  title={gt("No project")}
-                  subtitle={gt("Start a task without a project")}
+                  title={gt`No project`}
+                  subtitle={gt`Start a task without a project`}
                   disabled={!canStartScratch}
                   onPress={() => void startScratch()}
                   leading={
@@ -397,7 +418,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
               <View collapsable={false} className="overflow-hidden rounded-[24px] bg-grouped-card">
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={gt("No project")}
+                  accessibilityLabel={gt`No project`}
                   disabled={!canStartScratch}
                   onPress={() => void startScratch()}
                   className={cn(
@@ -453,9 +474,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                   <View>
                     <Button
                       label={
-                        catalogState.hasReadyEnvironment
-                          ? gt("Add new project")
-                          : gt("Add environment")
+                        catalogState.hasReadyEnvironment ? gt`Add new project` : gt`Add environment`
                       }
                       tone="primary"
                       onPress={() =>
@@ -468,7 +487,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                   {canStartScratch ? (
                     <View>
                       <Button
-                        label={gt("Start without a project")}
+                        label={gt`Start without a project`}
                         tone="secondary"
                         onPress={() => void startScratch()}
                       />
@@ -478,7 +497,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
               ) : !catalogState.hasReadyEnvironment ? (
                 <View className="mt-1">
                   <Button
-                    label={gt("Add environment")}
+                    label={gt`Add environment`}
                     tone="primary"
                     onPress={() => navigation.navigate("ConnectionsNew")}
                   />
@@ -487,7 +506,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                 <>
                   <View className="mt-1">
                     <Button
-                      label={gt("Add new project")}
+                      label={gt`Add new project`}
                       tone="primary"
                       onPress={() => navigation.dispatch(StackActions.push("AddProject"))}
                     />
@@ -495,7 +514,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                   {canStartScratch ? (
                     <View>
                       <Button
-                        label={gt("Start without a project")}
+                        label={gt`Start without a project`}
                         tone="secondary"
                         onPress={() => void startScratch()}
                       />
@@ -537,15 +556,18 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                       title={scope.title}
                       subtitle={
                         hasMultipleProjects
-                          ? gt("{count, plural, other {{count} workspaces}}", {
-                              count: scope.projects.length,
-                            })
+                          ? gt`${plural(
+                              { count: scope.projects.length },
+                              {
+                                other: part`${{ count: scope.projects.length }} workspaces`,
+                              },
+                            )}`
                           : selectionTarget.workspaceRoot
                       }
                       subtitleNumberOfLines={1}
                       subtitleEllipsizeMode="middle"
                       disabled={reservedDestinationProject !== null}
-                      onPress={() => void selectProject(selectionTarget)}
+                      onPress={() => chooseProject(selectionTarget)}
                       leading={
                         <ProjectFavicon
                           environmentId={scope.representative.environmentId}
@@ -554,6 +576,10 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                           size={24}
                           projectTitle={scope.representative.title}
                           workspaceRoot={scope.representative.workspaceRoot}
+                          fallbackProjects={groupIconFallbacks(
+                            scope.projects,
+                            scope.representative,
+                          )}
                         />
                       }
                     />
@@ -568,7 +594,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                       accessibilityRole="button"
                       accessibilityLabel={scope.title}
                       disabled={reservedDestinationProject !== null}
-                      onPress={() => void selectProject(selectionTarget)}
+                      onPress={() => chooseProject(selectionTarget)}
                       className="flex-row items-center gap-3 bg-grouped-card px-4 py-3.5"
                     >
                       <View className="h-7 w-7 items-center justify-center">
@@ -579,6 +605,10 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                           size={20}
                           projectTitle={scope.representative.title}
                           workspaceRoot={scope.representative.workspaceRoot}
+                          fallbackProjects={groupIconFallbacks(
+                            scope.projects,
+                            scope.representative,
+                          )}
                         />
                       </View>
                       <View className="min-w-0 flex-1">
@@ -591,9 +621,12 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                           numberOfLines={1}
                         >
                           {hasMultipleProjects
-                            ? gt("{count, plural, other {{count} workspaces}}", {
-                                count: scope.projects.length,
-                              })
+                            ? gt`${plural(
+                                { count: scope.projects.length },
+                                {
+                                  other: part`${{ count: scope.projects.length }} workspaces`,
+                                },
+                              )}`
                             : selectionTarget.workspaceRoot}
                         </Text>
                       </View>

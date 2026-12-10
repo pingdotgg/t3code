@@ -7,13 +7,13 @@ import type {
 import { FileDiff } from "@pierre/diffs/react";
 import type { PullRequestReviewGuideExcerpt, PullRequestReviewPosition } from "@t3tools/contracts";
 import { ArrowUpRightIcon } from "lucide-react";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, Var, plural, part } from "gt-react";
 import { useState } from "react";
 
 import { useRenderedAppearance } from "~/hooks/useTheme";
 import {
   getRenderablePatch,
-  resolveDiffThemeName,
+  useDiffThemeName,
   resolveFileDiffPreviousPath,
 } from "~/lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
@@ -28,6 +28,7 @@ import { DiffCommentAnnotation } from "../../diffs/DiffCommentAnnotation";
 import { DIFF_VIEW_UNSAFE_CSS } from "../../diffs/StyledDiffCodeView";
 import { Button } from "../../ui/button";
 import {
+  explainUnanchoredReviewSelection,
   getReviewPositionAnchor,
   PendingReviewCommentCard,
   toViewerSide,
@@ -73,7 +74,7 @@ interface ExcerptAnnotation {
   readonly draft: boolean;
 }
 
-interface ExcerptDraft {
+export interface CommentDraft {
   readonly range: SelectedLineRange;
   readonly position: PullRequestReviewPosition;
   readonly startPosition?: PullRequestReviewPosition;
@@ -117,7 +118,7 @@ export function GuideExcerpt({
   onOpenFile: (path: string) => void;
 }) {
   // Keep selections outside ExcerptDiff to survive head reloads.
-  const [draft, setDraft] = useState<ExcerptDraft | null>(null);
+  const [draft, setDraft] = useState<CommentDraft | null>(null);
   const slice = excerptSlice(file, excerpt);
 
   return (
@@ -178,14 +179,15 @@ function ExcerptDiff({
   excerpt: PullRequestReviewGuideExcerpt;
   file: FileDiffMetadata;
   slice: ExcerptSlice;
-  draft: ExcerptDraft | null;
-  setDraft: (draft: ExcerptDraft | null) => void;
+  draft: CommentDraft | null;
+  setDraft: (draft: CommentDraft | null) => void;
   loadDiffFiles: FileDiffContentsLoader;
   notes: ReadonlyArray<ExcerptNoteMarker>;
   commenting: ExcerptCommenting | null;
   onOpenFile: (path: string) => void;
 }) {
   const resolvedTheme = useRenderedAppearance();
+  const diffThemeName = useDiffThemeName(resolvedTheme);
   const loadExcerptFiles = excerptLoader(excerpt, file, slice.rows, loadDiffFiles);
 
   const annotations = (() => {
@@ -234,43 +236,26 @@ function ExcerptDiff({
     return [...groups.values()];
   })();
 
-  const beginComment = (range: SelectedLineRange | null) => {
-    if (range === null) return;
-    const anchor = resolveDiffReviewAnchor(file, range, commenting?.rangeComments === true);
-    if (anchor === null) return;
-    setDraft({ range, ...anchor });
+  const beginComment = (range: SelectedLineRange | null, explainInvalidSelection = false) => {
+    const next = commentDraftFor(file, range, commenting);
+    if (next !== null) setDraft(next);
+    else if (explainInvalidSelection && range !== null) explainUnanchoredReviewSelection();
   };
   const gt = useGT();
   const interactive = commenting !== null && draft === null;
-  const onAskAgent = commenting?.onAskAgent ?? null;
-  const askAgent = (request: string) => {
-    if (draft === null || onAskAgent === null) return;
-    const comment = buildDiffReviewComment({
-      id: `pull-request-guide:${diffReviewSelectionId(excerpt.path, draft.range)}`,
-      sectionId: `pull-request-guide:${excerpt.path}`,
-      // oxlint-disable-next-line t3code/no-untranslated-copy -- context title sent to the agent
-      sectionTitle: "Review guide",
-      filePath: excerpt.path,
-      fileDiff: file,
-      range: draft.range,
-      text: request,
-    });
-    setDraft(null);
-    if (comment !== null) onAskAgent(comment, request);
-  };
 
   const options = {
     diffStyle: "unified" as const,
     lineDiffType: "none" as const,
     overflow: "scroll" as const,
-    theme: resolveDiffThemeName(resolvedTheme),
+    theme: diffThemeName,
     themeType: resolvedTheme,
     preferredHighlighter: PREFERRED_HIGHLIGHTER,
     unsafeCSS: EXCERPT_UNSAFE_CSS,
     enableGutterUtility: interactive,
     enableLineSelection: interactive,
-    onGutterUtilityClick: beginComment,
-    onLineSelectionEnd: beginComment,
+    onGutterUtilityClick: (range: SelectedLineRange | null) => beginComment(range),
+    onLineSelectionEnd: (range: SelectedLineRange | null) => beginComment(range, true),
     ...(loadExcerptFiles === null
       ? { hunkSeparators: "simple" as const }
       : { loadDiffFiles: loadExcerptFiles }),
@@ -303,40 +288,12 @@ function ExcerptDiff({
               />
             ))}
             {annotation.metadata.draft && draft !== null && commenting !== null ? (
-              <DiffCommentAnnotation
-                kind="draft"
-                rangeLabel={`${excerpt.path}:${getReviewPositionAnchor(draft.position).line}`}
-                text=""
-                completionScope={commenting.canComment ? commenting.completionScope : null}
-                placeholder={
-                  commenting.canComment
-                    ? gt("Add a comment…")
-                    : gt("Ask the agent about these lines…")
-                }
-                submitLabel={commenting.canComment ? gt("Add to review") : gt("Ask agent")}
-                {...(commenting.canComment && onAskAgent !== null
-                  ? {
-                      secondaryAction: {
-                        label: gt("Ask agent"),
-                        onAction: (text: string) => askAgent(text),
-                      },
-                    }
-                  : {})}
-                onCancel={() => setDraft(null)}
-                onComment={(body) => {
-                  if (!commenting.canComment) {
-                    askAgent(body);
-                    return;
-                  }
-                  commenting.onComment({
-                    path: excerpt.path,
-                    oldPath: previousPathOf(file, excerpt.path),
-                    position: draft.position,
-                    startPosition: draft.startPosition,
-                    body,
-                  });
-                  setDraft(null);
-                }}
+              <GuideCommentDraft
+                path={excerpt.path}
+                file={file}
+                draft={draft}
+                commenting={commenting}
+                onClose={() => setDraft(null)}
               />
             ) : null}
           </div>
@@ -345,25 +302,25 @@ function ExcerptDiff({
           <span className="flex items-center gap-2 text-xs text-muted-foreground">
             <span className="tabular-nums">
               {excerpt.side === "old"
-                ? gt(
-                    "{total, plural, one {removed code, showing {shown} of {total} diff lines} other {removed code, showing {shown} of {total} diff lines}}",
+                ? gt`${plural(
+                    { total: slice.total },
                     {
-                      shown: slice.shown,
-                      total: slice.total,
+                      one: part`removed code, showing ${{ shown: slice.shown }} of ${{ total: slice.total }} diff line`,
+                      other: part`removed code, showing ${{ shown: slice.shown }} of ${{ total: slice.total }} diff lines`,
                     },
-                  )
-                : gt(
-                    "{total, plural, one {showing {shown} of {total} diff lines} other {showing {shown} of {total} diff lines}}",
+                  )}`
+                : gt`${plural(
+                    { total: slice.total },
                     {
-                      shown: slice.shown,
-                      total: slice.total,
+                      one: part`showing ${{ shown: slice.shown }} of ${{ total: slice.total }} diff line`,
+                      other: part`showing ${{ shown: slice.shown }} of ${{ total: slice.total }} diff lines`,
                     },
-                  )}
+                  )}`}
             </span>
             <Button
               size="icon-xs"
               variant="ghost-muted"
-              aria-label={gt("Open {path} in Code", { path: excerpt.path })}
+              aria-label={gt`Open ${{ path: excerpt.path }} in Code`}
               onClick={() => onOpenFile(excerpt.path)}
             >
               <ArrowUpRightIcon aria-hidden />
@@ -378,4 +335,81 @@ function ExcerptDiff({
 function previousPathOf(file: FileDiffMetadata, path: string): string | null {
   const previous = resolveFileDiffPreviousPath(file);
   return previous === path ? null : previous;
+}
+
+export function commentDraftFor(
+  file: FileDiffMetadata,
+  range: SelectedLineRange | null,
+  commenting: ExcerptCommenting | null,
+): CommentDraft | null {
+  if (range === null || commenting === null) return null;
+  const anchor = resolveDiffReviewAnchor(file, range, commenting.rangeComments);
+  return anchor === null ? null : { range, ...anchor };
+}
+
+export function GuideCommentDraft({
+  path,
+  file,
+  draft,
+  commenting,
+  onClose,
+}: {
+  path: string;
+  file: FileDiffMetadata;
+  draft: CommentDraft;
+  commenting: ExcerptCommenting;
+  onClose: () => void;
+}) {
+  const gt = useGT();
+  const onAskAgent = commenting.onAskAgent;
+  const askAgent = (request: string) => {
+    if (onAskAgent === null) return;
+    const comment = buildDiffReviewComment({
+      id: `pull-request-guide:${diffReviewSelectionId(path, draft.range)}`,
+      sectionId: `pull-request-guide:${path}`,
+      // oxlint-disable-next-line t3code/no-untranslated-copy -- context title sent to the agent
+      sectionTitle: "Review guide",
+      filePath: path,
+      fileDiff: file,
+      range: draft.range,
+      text: request,
+    });
+    onClose();
+    if (comment !== null) onAskAgent(comment, request);
+  };
+  return (
+    <DiffCommentAnnotation
+      kind="draft"
+      rangeLabel={`${path}:${getReviewPositionAnchor(draft.position).line}`}
+      text=""
+      completionScope={commenting.canComment ? commenting.completionScope : null}
+      placeholder={
+        commenting.canComment ? gt`Add a comment…` : gt`Ask the agent about these lines…`
+      }
+      submitLabel={commenting.canComment ? gt`Add to review` : gt`Ask agent`}
+      {...(commenting.canComment && onAskAgent !== null
+        ? {
+            secondaryAction: {
+              label: gt`Ask agent`,
+              onAction: (text: string) => askAgent(text),
+            },
+          }
+        : {})}
+      onCancel={onClose}
+      onComment={(body) => {
+        if (!commenting.canComment) {
+          askAgent(body);
+          return;
+        }
+        commenting.onComment({
+          path,
+          oldPath: previousPathOf(file, path),
+          position: draft.position,
+          startPosition: draft.startPosition,
+          body,
+        });
+        onClose();
+      }}
+    />
+  );
 }

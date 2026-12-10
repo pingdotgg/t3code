@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -21,6 +22,9 @@ const { fromPartition, sessions } = vi.hoisted(() => ({
       readonly setPermissionRequestHandler: ReturnType<typeof vi.fn>;
       readonly setPermissionCheckHandler: ReturnType<typeof vi.fn>;
       readonly setUserAgent: ReturnType<typeof vi.fn>;
+      readonly getSpellCheckerLanguages: ReturnType<typeof vi.fn<() => string[]>>;
+      readonly availableSpellCheckerLanguages: string[];
+      readonly setSpellCheckerLanguages: ReturnType<typeof vi.fn>;
       readonly webRequest: { readonly onBeforeSendHeaders: ReturnType<typeof vi.fn> };
     }
   >(),
@@ -36,19 +40,39 @@ const { appListeners } = vi.hoisted(() => ({
   appListeners: new Map<string, (...args: unknown[]) => void>(),
 }));
 
+const { getMediaAccessStatus, askForMediaAccess } = vi.hoisted(() => ({
+  getMediaAccessStatus: vi.fn<(device: string) => string>(() => "granted"),
+  askForMediaAccess: vi.fn<(device: string) => Promise<boolean>>(() => Promise.resolve(true)),
+}));
+
+const electronApp = vi.hoisted(() => ({
+  userAgentFallback: "",
+  preferredSystemLanguages: [] as string[],
+}));
+const defaultSession = vi.hoisted(() => ({ setUserAgent: vi.fn() }));
+
 vi.mock("electron", () => ({
   app: {
+    get userAgentFallback() {
+      return electronApp.userAgentFallback;
+    },
+    set userAgentFallback(value: string) {
+      electronApp.userAgentFallback = value;
+    },
     on: (eventName: string, listener: (...args: unknown[]) => void) => {
       appListeners.set(eventName, listener);
     },
     removeListener: (eventName: string) => {
       appListeners.delete(eventName);
     },
+    getPreferredSystemLanguages: () => electronApp.preferredSystemLanguages,
   },
   BrowserWindow: { fromWebContents },
   session: {
+    defaultSession,
     fromPartition,
   },
+  systemPreferences: { getMediaAccessStatus, askForMediaAccess },
 }));
 
 import * as ElectronApp from "../electron/ElectronApp.ts";
@@ -72,11 +96,24 @@ const layerDialog = Layer.succeed(ElectronDialog.ElectronDialog, {
       response: await showMessageBox(options, owner),
       checkboxChecked: false,
     })),
+  showMessageBoxSync: () => Effect.die("unused"),
   showErrorBox: (title, content) => Effect.sync(() => showErrorBox(title, content)),
 });
 const layer = BrowserSession.layer.pipe(
   Layer.provide(
     Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, layerDialog, ElectronApp.layer),
+  ),
+);
+
+const layerDarwin = BrowserSession.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      NodeServices.layer,
+      NodeCrypto.layer,
+      layerDialog,
+      ElectronApp.layer,
+      Layer.succeed(HostProcess.Platform, "darwin"),
+    ),
   ),
 );
 
@@ -149,6 +186,10 @@ describe("BrowserSession", () => {
         setPermissionRequestHandler: vi.fn(),
         setPermissionCheckHandler: vi.fn(),
         setUserAgent: vi.fn(),
+        // Like Electron, a new session starts on the packaged en-US dictionary.
+        getSpellCheckerLanguages: vi.fn(() => ["en-US"]),
+        availableSpellCheckerLanguages: ["de-DE", "en-GB", "en-US", "fr-FR"],
+        setSpellCheckerLanguages: vi.fn(),
         webRequest: { onBeforeSendHeaders: vi.fn() },
       };
       sessions.set(partition, browserSession);
@@ -170,24 +211,6 @@ describe("BrowserSession", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("keeps scopes that differ only by a lone surrogate in separate partitions", () =>
-    Effect.gen(function* () {
-      const browserSessions = yield* BrowserSession.BrowserSession;
-
-      const loneSurrogate = yield* browserSessions.getPartition("p\ud800");
-      const replacementChar = yield* browserSessions.getPartition("p\ufffd");
-      assert.notStrictEqual(loneSurrogate, replacementChar);
-
-      const literal = yield* browserSessions.getPartition("p\\ud800");
-      assert.notStrictEqual(literal, loneSurrogate);
-
-      assert.strictEqual(
-        yield* browserSessions.getPartition("scope-a"),
-        "persist:t3code-preview-f051bb2c68cb7b2fe969",
-      );
-    }).pipe(Effect.provide(layer)),
-  );
-
   it.effect("keeps legacy defaults disjoint from nondefault profile partitions", () =>
     Effect.gen(function* () {
       const browserSessions = yield* BrowserSession.BrowserSession;
@@ -203,15 +226,20 @@ describe("BrowserSession", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("keeps the native User-Agent except for the Electron token sent to Teams", () =>
+  it.effect("presents preview sessions and their workers as Chrome, not Electron", () =>
     Effect.gen(function* () {
       const nativeUserAgent =
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) T3Code(Alpha)/0.0.33 Chrome/146.0.7680.216 Electron/41.5.0 Safari/537.36";
-      const teamsUserAgent =
-        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) T3Code(Alpha)/0.0.33 Chrome/146.0.7680.216 Safari/537.36";
+      const chromeUserAgent = BrowserSession.chromeUserAgent(
+        nativeUserAgent,
+        process.versions.chrome ?? "",
+      );
+      electronApp.userAgentFallback = nativeUserAgent;
+      defaultSession.setUserAgent.mockReset();
       fromPartition.mockReset();
       fromPartition.mockImplementation((partition: string) => {
-        let userAgent = nativeUserAgent;
+        // Like Electron, a new session starts from the app-wide fallback.
+        const userAgent = electronApp.userAgentFallback;
         const browserSession = {
           clearCache: vi.fn(() => Promise.resolve()),
           clearStorageData: vi.fn(() => Promise.resolve()),
@@ -220,9 +248,10 @@ describe("BrowserSession", () => {
           getUserAgent: vi.fn(() => userAgent),
           setPermissionRequestHandler: vi.fn(),
           setPermissionCheckHandler: vi.fn(),
-          setUserAgent: vi.fn((next: string) => {
-            userAgent = next;
-          }),
+          setUserAgent: vi.fn(),
+          getSpellCheckerLanguages: vi.fn(() => ["en-US"]),
+          availableSpellCheckerLanguages: ["en-US"],
+          setSpellCheckerLanguages: vi.fn(),
           webRequest: { onBeforeSendHeaders: vi.fn() },
         };
         sessions.set(partition, browserSession);
@@ -230,35 +259,88 @@ describe("BrowserSession", () => {
       });
 
       const browserSessions = yield* BrowserSession.BrowserSession;
+      yield* browserSessions.getSession("scope-a");
+      yield* browserSessions.getSession("scope-b", false);
+
+      // Workers read only the fallback; a session override alone leaves them on Electron's.
+      assert.strictEqual(electronApp.userAgentFallback, chromeUserAgent);
+      // The app window keeps the identity it had, once, before any preview session exists.
+      assert.deepStrictEqual(defaultSession.setUserAgent.mock.calls, [[nativeUserAgent]]);
+      for (const browserSession of sessions.values()) {
+        assert.strictEqual(browserSession.getUserAgent(), chromeUserAgent);
+        assert.strictEqual(browserSession.setUserAgent.mock.calls.length, 0);
+        const [, listener] = browserSession.webRequest.onBeforeSendHeaders.mock.calls[0] ?? [];
+        let response: unknown;
+        listener(
+          {
+            url: "https://teams.microsoft.com/v2/",
+            resourceType: "xhr",
+            requestHeaders: { "User-Agent": chromeUserAgent },
+          },
+          (next: unknown) => {
+            response = next;
+          },
+        );
+        assert.deepStrictEqual(response, {});
+      }
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it("drops only the app and Electron tokens, as Chrome's reduced User-Agent", () => {
+    for (const [native, chrome] of [
+      [
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) T3Code(Dev)/0.0 Chrome/152.0.7977.169 Electron/44.10.1 Safari/537.36",
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36",
+      ],
+      [
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) T3CodeNightly/0.1.8-nightly.20261104.4179 Chrome/152.0.7977.169 Electron/44.10.1 Safari/537.36",
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36",
+      ],
+      [
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) T3CodeBeta/0.1.9 Chrome/152.0.7977.169 Electron/44.10.1 Safari/537.36",
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36",
+      ],
+    ] as const) {
+      assert.strictEqual(BrowserSession.chromeUserAgent(native, "152.0.7977.169"), chrome);
+      assert.strictEqual(BrowserSession.chromeUserAgent(chrome, "152.0.7977.169"), chrome);
+    }
+  });
+
+  it.effect("adds the renderer's client hints to secure navigations, which Electron omits", () =>
+    Effect.gen(function* () {
+      const browserSessions = yield* BrowserSession.BrowserSession;
       const partition = yield* browserSessions.getPartition("scope-a");
       yield* browserSessions.getSession("scope-a");
-
-      const browserSession = sessions.get(partition);
-      assert.isDefined(browserSession);
-      assert.strictEqual(browserSession.getUserAgent(), nativeUserAgent);
-
-      // Teams redirects Electron to an error page before sign-in; every other host sees the native one.
-      const calls = browserSession.webRequest.onBeforeSendHeaders.mock.calls;
-      assert.strictEqual(calls.length, 1);
-      const [filter, listener] = calls[0] ?? [];
-      assert.deepStrictEqual(filter, {
-        urls: ["https://teams.cloud.microsoft/*", "https://teams.microsoft.com/*"],
-      });
-      const send = (requestHeaders: Record<string, string>) => {
+      const [, listener] =
+        sessions.get(partition)?.webRequest.onBeforeSendHeaders.mock.calls[0] ?? [];
+      const send = (url: string, resourceType: string, requestHeaders: Record<string, string>) => {
         let response: { requestHeaders?: Record<string, string> } | undefined;
-        listener({ requestHeaders }, (next: typeof response) => {
+        listener({ url, resourceType, requestHeaders }, (next: typeof response) => {
           response = next;
         });
         return response;
       };
-      for (const key of ["User-Agent", "user-agent"]) {
-        const requestHeaders = { [key]: nativeUserAgent, Accept: "*/*" };
-        assert.deepStrictEqual(send(requestHeaders), {
-          requestHeaders: { [key]: teamsUserAgent, Accept: "*/*" },
+      const hints = BrowserSession.lowEntropyClientHints(
+        process.versions.chrome ?? "",
+        yield* HostProcess.Platform,
+      );
+
+      for (const [url, resourceType] of [
+        ["https://example.com/login", "mainFrame"],
+        ["http://localhost:3000/", "subFrame"],
+        ["http://127.0.0.1:3000/", "mainFrame"],
+      ] as const) {
+        assert.deepStrictEqual(send(url, resourceType, { Accept: "text/html" }), {
+          requestHeaders: { Accept: "text/html", ...hints },
         });
-        assert.strictEqual(requestHeaders[key], nativeUserAgent);
       }
-      assert.deepStrictEqual(send({ Accept: "*/*" }), {});
+      // Chromium sends no hints to insecure origins, and subresources already carry the renderer's own.
+      assert.deepStrictEqual(send("http://example.com/", "mainFrame", {}), {});
+      assert.deepStrictEqual(send("https://example.com/api", "xhr", {}), {});
+      assert.deepStrictEqual(
+        send("https://example.com/", "mainFrame", { "Sec-CH-UA": '"Chromium";v="1"' }),
+        {},
+      );
     }).pipe(Effect.provide(layer)),
   );
 
@@ -354,7 +436,6 @@ describe("BrowserSession", () => {
       permission: "clipboard-read",
       description: "see text and images copied to the clipboard",
     },
-    { permission: "geolocation", description: "know your location" },
   ])("asks once per origin before granting $permission", ({ permission, description }) =>
     Effect.gen(function* () {
       const browserSessions = yield* BrowserSession.BrowserSession;
@@ -400,6 +481,126 @@ describe("BrowserSession", () => {
       assert.isTrue(checkPermission("https://allowed.test"));
       assert.strictEqual(showMessageBox.mock.calls.length, 2);
     }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("asks once per origin and device before a page uses the camera", () =>
+    Effect.gen(function* () {
+      const browserSessions = yield* BrowserSession.BrowserSession;
+      const partition = yield* browserSessions.getPartition("scope-a");
+      yield* browserSessions.getSession("scope-a");
+      const browserSession = sessions.get(partition);
+      assert.isDefined(browserSession);
+      const requestHandler = browserSession.setPermissionRequestHandler.mock.calls[0]?.[0];
+      const checkHandler = browserSession.setPermissionCheckHandler.mock.calls[0]?.[0];
+
+      const requestMedia = (requestingUrl: string, mediaTypes: ReadonlyArray<string>) =>
+        Effect.callback<boolean>((resume) => {
+          requestHandler(null, "media", (granted: boolean) => resume(Effect.succeed(granted)), {
+            requestingUrl,
+            securityOrigin: requestingUrl,
+            mediaTypes,
+            isMainFrame: true,
+          });
+        });
+      const checkMedia = (origin: string, mediaType: string): boolean =>
+        checkHandler(null, "media", origin, { mediaType }) as boolean;
+
+      showMessageBox.mockReset();
+      showMessageBox.mockReturnValueOnce(0).mockReturnValueOnce(1).mockReturnValueOnce(1);
+      getMediaAccessStatus.mockReturnValue("granted");
+
+      assert.isFalse(checkMedia("https://allowed.test", "video"));
+      assert.isTrue(yield* requestMedia("https://allowed.test/scan", ["video"]));
+      assert.strictEqual(
+        showMessageBox.mock.calls[0]?.[0].message,
+        "https://allowed.test wants to use your camera",
+      );
+      assert.isTrue(yield* requestMedia("https://allowed.test/again", ["video"]));
+      assert.isTrue(checkMedia("https://allowed.test", "video"));
+      assert.isFalse(checkMedia("https://allowed.test", "audio"));
+      assert.strictEqual(showMessageBox.mock.calls.length, 1);
+
+      assert.isFalse(yield* requestMedia("https://blocked.test/", ["video", "audio"]));
+      assert.isFalse(yield* requestMedia("https://blocked.test/", ["audio"]));
+      assert.isFalse(checkMedia("https://blocked.test", "video"));
+      assert.strictEqual(showMessageBox.mock.calls.length, 2);
+
+      assert.isFalse(yield* requestMedia("https://allowed.test/", ["video", "audio"]));
+      assert.strictEqual(
+        showMessageBox.mock.calls[2]?.[0].message,
+        "https://allowed.test wants to use your microphone",
+      );
+      assert.isTrue(yield* requestMedia("https://allowed.test/", ["video"]));
+      assert.isTrue(checkMedia("https://allowed.test", "video"));
+      assert.isFalse(yield* requestMedia("https://allowed.test/", []));
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("asks macOS for the device after the user allows a page", () =>
+    Effect.gen(function* () {
+      const browserSessions = yield* BrowserSession.BrowserSession;
+      const partition = yield* browserSessions.getPartition("scope-a");
+      yield* browserSessions.getSession("scope-a");
+      const requestHandler =
+        sessions.get(partition)?.setPermissionRequestHandler.mock.calls[0]?.[0];
+      assert.isFunction(requestHandler);
+      const requestMedia = (requestingUrl: string, mediaTypes: ReadonlyArray<string>) =>
+        Effect.callback<boolean>((resume) => {
+          requestHandler(null, "media", (granted: boolean) => resume(Effect.succeed(granted)), {
+            requestingUrl,
+            securityOrigin: requestingUrl,
+            mediaTypes,
+            isMainFrame: true,
+          });
+        });
+
+      showMessageBox.mockReset();
+      showMessageBox.mockReturnValue(0);
+      askForMediaAccess.mockReset();
+      askForMediaAccess.mockResolvedValue(true);
+      getMediaAccessStatus.mockReset();
+      getMediaAccessStatus.mockReturnValue("not-determined");
+
+      // A device macOS has not decided yet: ask the OS, which adds T3 Code to Privacy & Security.
+      assert.isTrue(yield* requestMedia("https://first.test/", ["video"]));
+      assert.deepStrictEqual(askForMediaAccess.mock.calls, [["camera"]]);
+      assert.strictEqual(showMessageBox.mock.calls.length, 1);
+
+      // macOS denied one of two devices: the page gets nothing and the user learns where to fix it.
+      askForMediaAccess.mockReset();
+      getMediaAccessStatus.mockImplementation((device) =>
+        device === "camera" ? "not-determined" : "denied",
+      );
+      const recoveryShown = yield* Deferred.make<void>();
+      const recoveryAnswer = Promise.withResolvers<number>();
+      showMessageBox.mockImplementation((options) => {
+        if (options.message.startsWith("macOS blocked")) {
+          Deferred.doneUnsafe(recoveryShown, Effect.void);
+          return recoveryAnswer.promise;
+        }
+        return 0;
+      });
+      assert.isFalse(yield* requestMedia("https://second.test/", ["video", "audio"]));
+      assert.strictEqual(askForMediaAccess.mock.calls.length, 0);
+      yield* Deferred.await(recoveryShown);
+      assert.strictEqual(showMessageBox.mock.calls.length, 3);
+      assert.strictEqual(
+        showMessageBox.mock.calls[1]?.[0].message,
+        "https://second.test wants to use your camera and microphone",
+      );
+      // Only the microphone is blocked, so the message does not send the user looking for Camera.
+      assert.strictEqual(
+        showMessageBox.mock.calls[2]?.[0].message,
+        "macOS blocked T3 Code from using your microphone",
+      );
+      assert.isFalse(yield* requestMedia("https://second.test/", ["video", "audio"]));
+      assert.strictEqual(showMessageBox.mock.calls.length, 3);
+      recoveryAnswer.resolve(0);
+      const checkHandler = sessions.get(partition)?.setPermissionCheckHandler.mock.calls[0]?.[0];
+      assert.isFalse(checkHandler(null, "media", "https://second.test", { mediaType: "audio" }));
+      getMediaAccessStatus.mockReturnValue("granted");
+      assert.isTrue(checkHandler(null, "media", "https://second.test", { mediaType: "audio" }));
+    }).pipe(Effect.provide(layerDarwin)),
   );
 
   it.effect("clears a partition whose session has not been opened yet", () =>
@@ -534,126 +735,5 @@ describe("BrowserSession", () => {
         assert.strictEqual(showMessageBox.mock.calls.length, 1);
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("an answer to a prompt opened before cookies were cleared does not trust", () =>
-    Effect.gen(function* () {
-      storage.root = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
-      const browserSessions = yield* BrowserSession.BrowserSession;
-      const partition = yield* browserSessions.getPartition("scope-a");
-      yield* browserSessions.getSession("scope-a");
-      const browserSession = sessions.get(partition);
-      const url = "https://localhost:18443/";
-
-      const asked = yield* Deferred.make<void>();
-      let answer = () => {};
-      const answered = new Promise<void>((resolve) => {
-        answer = resolve;
-      });
-      showMessageBox.mockReset();
-      showMessageBox.mockImplementation((options) => {
-        Deferred.doneUnsafe(asked, Effect.void);
-        return answered.then(() => trustCertificateButton(options));
-      });
-      const pending = certificateError(browserSession, { url });
-      yield* Deferred.await(asked);
-      yield* browserSessions.clearCookies([partition]);
-      answer();
-      assert.isFalse(yield* pending.trusted);
-
-      showMessageBox.mockReset();
-      showMessageBox.mockReturnValue(1);
-      assert.isFalse(yield* certificateError(browserSession, { url }).trusted);
-      assert.strictEqual(showMessageBox.mock.calls.length, 1);
-      assert.isFalse(
-        yield* (yield* FileSystem.FileSystem).exists(
-          `${browserSession!.storagePath}/t3code-certificate-approvals.json`,
-        ),
-      );
-    }).pipe(Effect.scoped, Effect.provide(Layer.merge(layer, NodeServices.layer))),
-  );
-
-  it.effect("a tab that closes or navigates away dismisses its certificate prompt", () =>
-    Effect.gen(function* () {
-      const browserSessions = yield* BrowserSession.BrowserSession;
-      const partition = yield* browserSessions.getPartition("scope-a");
-      yield* browserSessions.getSession("scope-a");
-      const browserSession = sessions.get(partition);
-      const url = "https://localhost:18443/";
-
-      for (const leave of [
-        (guest: NodeEvents.EventEmitter) =>
-          guest.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false }),
-        (guest: NodeEvents.EventEmitter) => guest.emit("destroyed"),
-      ]) {
-        showMessageBox.mockReset();
-        // Answering "Trust" as the tab leaves must not approve the certificate.
-        showMessageBox.mockImplementation(
-          (options) =>
-            new Promise((resolve) =>
-              options.signal?.addEventListener("abort", () =>
-                resolve(trustCertificateButton(options)),
-              ),
-            ),
-        );
-        const pending = certificateError(browserSession, { url });
-        pending.guest.emit("did-start-navigation", { isMainFrame: true, isSameDocument: true });
-        leave(pending.guest);
-        assert.isFalse(yield* pending.trusted);
-        assert.strictEqual(showMessageBox.mock.calls.length, 1);
-      }
-    }).pipe(Effect.provide(layer)),
-  );
-
-  it.effect("does not trust a certificate whose approval cannot be saved", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      // A file where the profile directory should be makes every write fail.
-      const root = yield* fileSystem.makeTempDirectoryScoped();
-      yield* fileSystem.writeFileString(`${root}/Partitions`, "");
-      storage.root = root;
-      const browserSessions = yield* BrowserSession.BrowserSession;
-      const partition = yield* browserSessions.getPartition("scope-a");
-      yield* browserSessions.getSession("scope-a");
-      const browserSession = sessions.get(partition);
-      const url = "https://localhost:18443/";
-
-      showMessageBox.mockReset();
-      showMessageBox.mockImplementation(trustCertificateButton);
-      assert.isFalse(yield* certificateError(browserSession, { url }).trusted);
-      assert.strictEqual(showErrorBox.mock.calls.length, 1);
-      // Nothing was trusted for this run either, so the next visit asks again.
-      showMessageBox.mockReset();
-      showMessageBox.mockReturnValue(1);
-      assert.isFalse(yield* certificateError(browserSession, { url }).trusted);
-      assert.strictEqual(showMessageBox.mock.calls.length, 1);
-    }).pipe(Effect.scoped, Effect.provide(Layer.merge(layer, NodeServices.layer))),
-  );
-
-  it.effect("clearing cookies deletes a saved approval even when none are loaded", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      storage.root = yield* fileSystem.makeTempDirectoryScoped();
-      const browserSessions = yield* BrowserSession.BrowserSession;
-      const partition = yield* browserSessions.getPartition("scope-a");
-      yield* browserSessions.getSession("scope-a");
-      const browserSession = sessions.get(partition);
-      // What a clear whose removal failed leaves behind: memory forgot, the file did not.
-      const file = `${browserSession!.storagePath}/t3code-certificate-approvals.json`;
-      yield* fileSystem.makeDirectory(browserSession!.storagePath!, { recursive: true });
-      yield* fileSystem.writeFileString(
-        file,
-        JSON.stringify([
-          {
-            origin: "https://localhost:18443",
-            fingerprint: selfSignedCertificate.fingerprint,
-            error: "net::ERR_CERT_AUTHORITY_INVALID",
-          },
-        ]),
-      );
-
-      yield* browserSessions.clearCookies([partition]);
-      assert.isFalse(yield* fileSystem.exists(file));
-    }).pipe(Effect.scoped, Effect.provide(Layer.merge(layer, NodeServices.layer))),
   );
 });

@@ -23,7 +23,15 @@ export type FloatingWorkingStatus =
       readonly unresponsive: boolean;
       readonly action: FloatingStatusAction | null;
     }
-  | { readonly kind: "goal"; readonly label: string; readonly accessibilityLabel: string }
+  | {
+      readonly kind: "goal";
+      readonly label: string;
+      readonly usage: string | null;
+      readonly objective: string;
+      readonly accessibilityLabel: string;
+      readonly onPress: () => void;
+      readonly actions: ReadonlyArray<FloatingStatusAction>;
+    }
   | { readonly kind: "extension"; readonly label: string; readonly onPress: () => void }
   | { readonly kind: "preparing"; readonly label: string }
   | {
@@ -77,15 +85,12 @@ export function connectionFloatingStatus(
       return unavailable(
         input.connectionError
           ? resolve(
-              msg("Failed to connect to {environmentLabel}: {connectionError}", {
-                environmentLabel,
-                connectionError: input.connectionError,
-              }),
+              msg`Failed to connect to ${{ environmentLabel }}: ${{ connectionError: input.connectionError }}`,
             )
-          : resolve(msg("Failed to connect to {environmentLabel}", { environmentLabel })),
+          : resolve(msg`Failed to connect to ${{ environmentLabel }}`),
       );
     case "available":
-      return unavailable(resolve(msg("{environmentLabel} is not connected", { environmentLabel })));
+      return unavailable(resolve(msg`${{ environmentLabel }} is not connected`));
     case "connecting":
     case "reconnecting":
     case "connected":
