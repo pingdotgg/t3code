@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { restorePastedMarkdownLinks } from "./markdown-clipboard";
+import { restorePastedMarkdownLinks, serializeTableElementToMarkdown } from "./markdown-clipboard";
 
 describe("restoring pasted Markdown links", () => {
   it.each([
@@ -32,5 +32,25 @@ describe("restoring pasted Markdown links", () => {
     },
   ])("keeps $case", ({ plain, html, expected }) => {
     expect(restorePastedMarkdownLinks(plain, html)).toBe(expected);
+  });
+});
+
+describe("copying a table as Markdown", () => {
+  it("keeps values under their headers when cells are merged", () => {
+    const host = document.createElement("div");
+    host.innerHTML =
+      '<table><thead><tr><th colspan="2">AB</th><th>C</th></tr></thead><tbody>' +
+      '<tr><td colspan="2">wide</td><td>c1</td></tr>' +
+      '<tr><td rowspan="2"><strong>tall</strong></td><td>b2</td><td>c2</td></tr>' +
+      "<tr><td>b3</td><td>c3</td></tr></tbody></table>";
+    expect(serializeTableElementToMarkdown(host.querySelector("table")!)).toBe(
+      [
+        "| AB |  | C |",
+        "| --- | --- | --- |",
+        "| wide |  | c1 |",
+        "| **tall** | b2 | c2 |",
+        "|  | b3 | c3 |",
+      ].join("\n"),
+    );
   });
 });
