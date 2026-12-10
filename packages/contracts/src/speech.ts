@@ -85,11 +85,13 @@ export class OpenRouterSignInError extends Schema.TaggedError<OpenRouterSignInEr
   }
 }
 
-/** An exact `author/model` slug with an optional `:variant` suffix such as `:free`. `openrouter/auto` is not a model. */
+/** An exact `author/model` slug, optionally with a model variant such as `:free`. Router shortcuts such as `:nitro` or `openrouter/auto` are not models. */
 export const CloudSpeechModelId = Schema.String.check(
   Schema.isMinLength(3),
   Schema.isMaxLength(160),
-  Schema.isPattern(/^(?!openrouter\/)[a-z\d][a-z\d.-]*\/[a-z\d][a-z\d._-]*(?::[a-z\d_-]+)?$/i),
+  Schema.isPattern(
+    /^(?!openrouter\/)[a-z\d][a-z\d.-]*\/[a-z\d][a-z\d._-]*(?::(?!(?:nitro|floor)$)[a-z\d_-]+)?$/i,
+  ),
 );
 export type CloudSpeechModelId = typeof CloudSpeechModelId.Type;
 /** The OpenRouter model dictation starts with; it is changed in voice settings afterwards. */

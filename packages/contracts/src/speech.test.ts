@@ -52,6 +52,7 @@ it.each([
   ["google/gemini-3.5-transcribe", true],
   ["x-ai/grok-stt-2.0", true],
   ["openrouter/auto", false],
+  ["openai/whisper:nitro", false],
   ["openai/whisper:", false],
   ["openai/whisper:free:free", false],
   ["whisper:free", false],
