@@ -49,13 +49,17 @@ const decodeAnnouncement = Schema.decodeUnknownOption(
 /** Older jcode builds list no extensions, so they keep plain ACP behaviour. */
 export const jcodeOffers = (
   initializeResult: AcpSchema.InitializeResponse,
-  extension: JcodeExtension,
+  // uncached_prompt_usage is announced by jcode but is a marker, not an opt-in.
+  extension: JcodeExtension | "uncached_prompt_usage",
 ) =>
   initializeResult.agentInfo?.name === "jcode" &&
   Option.exists(decodeAnnouncement(initializeResult.agentCapabilities?._meta), (meta) =>
     meta.jcode.extensions.includes(extension),
   );
 
+// Off: supportsNativeResume (its 2-minute idle release loses completions jcode reports after
+// session/close), providerCanRollbackConversation (jcode cannot truncate a session over ACP),
+// and canForkFromTurn (session/fork copies the whole session, and T3 always forks from a turn).
 const jcodeAcpCapabilities = {
   ...AcpProviderCapabilitiesV2,
   turns: {
@@ -64,6 +68,11 @@ const jcodeAcpCapabilities = {
     supportsActiveSteering: true,
     activeSteeringAcceptsAttachments: true,
     activeSteeringInterruptsTools: false,
+  },
+  // `t3_background_wait` marks tasks jcode reports through `_jcode/background_task`.
+  tools: {
+    ...AcpProviderCapabilitiesV2.tools,
+    supportsBackgroundWait: true,
   },
   subagents: {
     ...AcpProviderCapabilitiesV2.subagents,
@@ -480,6 +489,18 @@ export function makeJcodeAcpFlavor(options: {
     enablePostSettleContinuation: (initializeResult: AcpSchema.InitializeResponse) =>
       jcodeOffers(initializeResult, "background_tasks"),
     subagentsReportAfterPrompt: true,
+    // A build or test suite can run for a long time; the limit only ends a wait whose end
+    // report was lost, for example when the jcode daemon reloads under it.
+    awaitsReportedBackgroundTasks: { holdLimit: "2 hours" },
+    // A permission request after the prompt settles opens a run, so the user is asked.
+    wakeOnDetachedRequest: true,
+    // PromptResponse.usage covers this prompt's model calls; totalTokens = input + output +
+    // cachedRead + cachedWrite, so inputTokens leaves the cache out (jcode src/cli/acp/turn_state.rs).
+    // Older jcode passes OpenAI-family input through with the cache already in it, so only
+    // builds that announce the uncached_prompt_usage marker get the cache added back.
+    reportsPerTurnPromptUsage: true,
+    promptUsageInputExcludesCache: (initializeResult: AcpSchema.InitializeResponse) =>
+      jcodeOffers(initializeResult, "uncached_prompt_usage"),
     registerExtensions,
     extractSubagentUpdate,
   } satisfies Partial<AcpAdapterV2Flavor>;

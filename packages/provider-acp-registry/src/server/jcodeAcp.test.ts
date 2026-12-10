@@ -149,6 +149,25 @@ describe("jcode ACP extension", () => {
     assert.isFalse(flavor.enablePostSettleContinuation(initializeResult()));
   });
 
+  it("offers t3_background_wait with a hold limit and reads per-turn usage", () => {
+    const flavor = makeJcodeAcpFlavor({});
+    const { capabilities } = flavor;
+    // ProviderSessionManager offers t3_background_wait on this flag; the adapter marks tasks
+    // jcode reports through _jcode/background_task.
+    assert.isTrue(capabilities.tools.supportsBackgroundWait);
+    assert.deepEqual(flavor.awaitsReportedBackgroundTasks, { holdLimit: "2 hours" });
+    assert.isTrue(flavor.wakeOnDetachedRequest);
+    // T3 forks from a turn and jcode's session/fork copies the whole session.
+    assert.isFalse(capabilities.threads.canForkFromTurn);
+    // Left off: see the jcode flavor for why each one does not match jcode yet.
+    assert.isFalse(capabilities.turns.supportsNativeResume);
+    assert.isFalse(capabilities.checkpointing.providerCanRollbackConversation);
+    assert.isTrue(flavor.reportsPerTurnPromptUsage);
+    const excludesCache = flavor.promptUsageInputExcludesCache;
+    assert.isTrue(excludesCache(initializeResult(["usage", "uncached_prompt_usage"])));
+    assert.isFalse(excludesCache(initializeResult(["usage"])));
+  });
+
   it.effect("steers through _jcode/steer and treats no_active_turn as declined", () =>
     Effect.gen(function* () {
       const requests: Array<{ method: string; payload: unknown }> = [];
