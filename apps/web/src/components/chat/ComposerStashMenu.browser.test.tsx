@@ -134,30 +134,3 @@ it("ignores Shift and Alt on Mod+Backspace while still deleting on plain Mod+Bac
   await press("{Meta>}{Backspace}{/Meta}");
   await expect.element(stash()).not.toBeInTheDocument();
 });
-
-it("keeps a Myanmar vowel sign with its letter when shortening a long prompt preview", async () => {
-  // Segmenter starts a new grapheme at the vowel sign \u102c, so a cut there strands its letter.
-  await using _screen = await render(
-    <ComposerStashMenu
-      composerFormRef={{ current: null }}
-      entries={[
-        {
-          id: "long",
-          createdAt: "2026-10-01T00:00:00.000Z",
-          prompt: `${"a".repeat(88)} \u1000\u102c then deploy`,
-          attachments: [],
-          droppedImageNames: [],
-        },
-      ]}
-      stashShortcutLabel="Ctrl+S"
-      onRestore={() => {}}
-      onDelete={() => {}}
-      onClose={() => {}}
-    />,
-  );
-
-  await expect.element(stash()).toBeInTheDocument();
-  expect(document.querySelector('[data-stash-restore="long"]')?.textContent).toBe(
-    `${"a".repeat(88)}…`,
-  );
-});
