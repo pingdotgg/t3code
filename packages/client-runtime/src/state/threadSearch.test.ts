@@ -25,6 +25,24 @@ import {
 const envA = EnvironmentId.make("env-a");
 const envB = EnvironmentId.make("env-b");
 
+it("matches thread titles regardless of accents and case, like the server search", () => {
+  expect(threadTitleMatchesQuery("Résumé draft", "resume")).toBe(true);
+  expect(threadTitleMatchesQuery("Resume draft", " RÉSUMÉ ")).toBe(true);
+  expect(threadTitleMatchesQuery("Cafe\u0301 menu", "café")).toBe(true);
+  expect(threadTitleMatchesQuery("Anything", "")).toBe(true);
+  expect(threadTitleMatchesQuery("Résumé draft", "invoice")).toBe(false);
+
+  const toLocaleLowerCase = String.prototype.toLocaleLowerCase;
+  String.prototype.toLocaleLowerCase = function () {
+    return toLocaleLowerCase.call(this, "tr");
+  };
+  try {
+    expect(threadTitleMatchesQuery("İstanbul trip", "istanbul")).toBe(true);
+  } finally {
+    String.prototype.toLocaleLowerCase = toLocaleLowerCase;
+  }
+});
+
 it("merges successful environments, and reports a failure only when none answered", () => {
   const result: OrchestrationSearchThreadsResult = {
     matches: [

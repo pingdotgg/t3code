@@ -776,6 +776,7 @@ function TerminalSessionViewport({
         onLinkActivate: (text, event) => handleLinkActivate(text, event),
         canActivateLink: (text) => canActivateTerminalLink(text),
         validateLink: (text) => validateTerminalLink(text),
+        linkFolder: cwd,
         onLinkHover: (text, fallback) =>
           setHoveredLink(
             text !== null && !isTerminalUrl(text)
