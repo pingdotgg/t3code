@@ -116,7 +116,13 @@ const compactionPromptOrdinals = new Set(
 const openCompactionPromptOrdinals = new Set(
   (process.env.T3_ACP_OPEN_COMPACTION_PROMPT_ORDINALS ?? "").split(",").map(Number),
 );
-const failSetModeConfigOption = process.env.T3_ACP_FAIL_SET_MODE_CONFIG_OPTION === "1";
+const failSetModeConfigOption = process.env.T3_ACP_FAIL_SET_MODE_CONFIG_OPTION;
+let setModeConfigOptionFailures = 0;
+const modeConfigOptionFailureDetails = (value: unknown) => {
+  if (failSetModeConfigOption === "astral") return `${"x".repeat(510)}😀${"y".repeat(10)}`;
+  const detail = `unknown permission_mode: ${String(value)}`;
+  return failSetModeConfigOption === "long" ? `${detail}\n\t${"x".repeat(600)}` : detail;
+};
 const emitEmptyDefaultAgentOption = process.env.T3_ACP_EMIT_EMPTY_DEFAULT_AGENT_OPTION === "1";
 const promptResponseText = process.env.T3_ACP_PROMPT_RESPONSE_TEXT;
 const promptDelayMs = Number(process.env.T3_ACP_PROMPT_DELAY_MS ?? "0");
@@ -870,7 +876,27 @@ const program = Effect.gen(function* () {
         yield* Deferred.await(delayedLoadReplied);
         yield* Effect.sleep(100);
       }
-      if (failSetModeConfigOption && request.configId === "mode") {
+      if (
+        failSetModeConfigOption === "once" &&
+        request.configId === "mode" &&
+        setModeConfigOptionFailures === 0
+      ) {
+        setModeConfigOptionFailures += 1;
+        return yield* AcpError.AcpRequestError.internalError("Internal error", {
+          details: modeConfigOptionFailureDetails(request.value),
+        });
+      }
+      if (
+        (failSetModeConfigOption === "1" ||
+          failSetModeConfigOption === "long" ||
+          failSetModeConfigOption === "astral") &&
+        request.configId === "mode"
+      ) {
+        return yield* AcpError.AcpRequestError.internalError("Internal error", {
+          details: modeConfigOptionFailureDetails(request.value),
+        });
+      }
+      if (failSetModeConfigOption === "invalid-params" && request.configId === "mode") {
         return yield* AcpError.AcpRequestError.invalidParams(
           "Mock invalid params for session/set_config_option",
           {
