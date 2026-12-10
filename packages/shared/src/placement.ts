@@ -47,7 +47,7 @@ export interface PlacementEntryDecision {
   readonly reason: string;
   readonly session?: PlacementWindowReading;
   readonly weekly?: PlacementWindowReading;
-  /** Session windows to spare before the weekly reset; absent without `sessionShareOfWeekly`. */
+  /** Session windows to spare before the weekly reset; absent without a weekly reset time. */
   readonly weeklySlackSessions?: number;
   readonly runningThreads: number;
   /** A live run may stay on an entry that has too little headroom for a new run. */
@@ -490,8 +490,10 @@ function decideEntry(entry: PlacementEntry, input: PlacementRankInput): Placemen
     };
   }
   let weeklySlackSessions: number | undefined;
-  if (entry.sessionShareOfWeekly !== undefined && weekly !== undefined && weekly.resetsAt) {
-    const needed = (100 - weekly.usedPercent) / entry.sessionShareOfWeekly;
+  if (weekly !== undefined && weekly.resetsAt) {
+    // Without a known share, assume one session can spend the whole weekly window: the account
+    // is then preferred only in its last few sessions, while what is left would otherwise expire.
+    const needed = (100 - weekly.usedPercent) / (entry.sessionShareOfWeekly ?? 100);
     const left =
       usableHours(input.now, Date.parse(weekly.resetsAt), input.policy.activeHours) / SESSION_HOURS;
     weeklySlackSessions = Math.round((left - needed) * 10) / 10;
