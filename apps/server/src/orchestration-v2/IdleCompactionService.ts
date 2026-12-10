@@ -173,16 +173,20 @@ export const make = Effect.gen(function* () {
   const start = Effect.fn("IdleCompactionService.start")(function* () {
     // Keyed by thread: a newer completed run replaces the waiting timer.
     const timers = yield* FiberMap.make<ThreadId>();
+    // A message still queued when a run completed blocked that run's check. Removing or steering
+    // it is the last event, so it checks the completed run again.
+    const completedRuns = new Map<ThreadId, Parameters<typeof compactWhenDue>[1]>();
     yield* forkParked(
-      Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
-        event.type === "run.updated" &&
-        (event.payload.status === "completed" ||
-          // A message still queued when the run completed blocked that run's check; removing or
-          // steering it is the last event, so it re-arms the timer for the completed run.
-          (event.payload.status === "cancelled" && event.payload.startedAt === null))
-          ? FiberMap.run(timers, event.threadId, compactWhenDue(event.threadId, event.payload))
-          : Effect.void,
-      ),
+      Stream.runForEach(orchestrator.streamDomainEvents, (event) => {
+        if (event.type !== "run.updated") return Effect.void;
+        if (event.payload.status === "completed") completedRuns.set(event.threadId, event.payload);
+        else if (event.payload.status !== "cancelled" || event.payload.startedAt !== null)
+          return Effect.void;
+        const run = completedRuns.get(event.threadId);
+        return run === undefined
+          ? Effect.void
+          : FiberMap.run(timers, event.threadId, compactWhenDue(event.threadId, run));
+      }),
     );
   });
   return { start };
