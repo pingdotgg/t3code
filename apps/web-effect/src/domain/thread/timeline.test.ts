@@ -416,6 +416,20 @@ it("a running turn's last group stays live after its step succeeds, as apps/web"
   assert.strictEqual(failed.at(-1)?._tag, "Thinking");
 });
 
+it("a queued request that asks for a result waits for its own turn instead of steering, as apps/web (#50776)", () => {
+  const queued = (fields: Parameters<typeof run>[4]) =>
+    projectThreadSnapshot({
+      ...projection,
+      runs: [
+        run("run-1", 1, "preparing", "msg-user"),
+        run("run-2", 2, "queued", "msg-queued", fields),
+      ],
+    }).meta.queued[0]?.send;
+  assert.strictEqual(queued({}), "steer");
+  assert.strictEqual(queued({ outputSchema: { type: "object" } }), null);
+  assert.strictEqual(queued({ freshContext: true }), null);
+});
+
 it("a message that starts a fresh session is headed by a New session divider", () => {
   const rows = projectThreadSnapshot({
     ...projection,

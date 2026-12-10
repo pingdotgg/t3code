@@ -3706,12 +3706,12 @@ function gapAnchors(
 function queuedMessages(projection: OrchestrationV2ThreadProjection): Array<QueuedMessage> {
   const workflow = deriveThreadQueueWorkflowState(projection);
   const activeRunId = workflow.activeRun?.id ?? null;
-  return workflow.queuedRuns.map(({ run, text, attachments, context, message }) => {
+  return workflow.queuedRuns.map(({ run, text, attachments, context, message, startsOwnTurn }) => {
     const presentation = message ? resolveUserMessagePresentation(message) : null;
-    const fresh = run.freshContext === true;
+    // A fresh session or a requested result starts its own turn: it may skip compaction, not steer.
     const canSend =
       workflow.canSendNow ||
-      (workflow.canPromoteToSteer && (!fresh || workflow.promoteSkipsCompaction));
+      (workflow.canPromoteToSteer && (!startsOwnTurn || workflow.promoteSkipsCompaction));
     const sent = { text: message?.text ?? text, attachments };
     return {
       runId: run.id,
