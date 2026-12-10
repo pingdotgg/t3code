@@ -41,8 +41,6 @@ const DEFAULT_WORKER_THREADS = 256;
 const WINDOWS_WORKER_THREADS = 32;
 /** How long an idle lookup worker stays alive after its last lookup settles. */
 const DEFAULT_WORKER_IDLE_TIMEOUT_MS = 60_000;
-/** Grace period after closing an idle worker's stdin before forcing termination. */
-const IDLE_EXIT_GRACE_MS = 5_000;
 
 const workerThreadsForPlatform = (platform: NodeJS.Platform): number =>
   platform === "win32" ? WINDOWS_WORKER_THREADS : DEFAULT_WORKER_THREADS;
@@ -93,32 +91,17 @@ export const makeWorkerResolver = (host: {
     }
   };
 
+  // The worker ends once its input closes and it holds no lookups, which is the case here.
   const stopIdleWorker = () => {
     idleTimer = undefined;
-    if (worker === undefined || worker.asked.size > 0) return;
     const idle = worker;
+    if (idle === undefined || idle.asked.size > 0) return;
     worker = undefined;
-    if (idle.process.exitCode !== null || idle.process.signalCode !== null) return;
-    const killTimer = setTimeout(() => {
-      idle.process.kill();
-    }, IDLE_EXIT_GRACE_MS);
-    killTimer.unref();
-    const clearKillTimer = () => {
-      clearTimeout(killTimer);
-    };
-    idle.process.once("exit", clearKillTimer);
-    idle.process.once("error", clearKillTimer);
-    if (idle.process.stdin !== null && !idle.process.stdin.destroyed) {
-      idle.process.stdin.end();
-    } else {
-      idle.process.kill();
-    }
+    idle.process.stdin?.end();
   };
 
   const scheduleIdleShutdown = () => {
     clearIdleTimer();
-    if (worker === undefined || worker.asked.size > 0) return;
-    if (!Number.isFinite(idleTimeoutMs) || idleTimeoutMs < 0) return;
     idleTimer = setTimeout(stopIdleWorker, idleTimeoutMs);
     idleTimer.unref();
   };
