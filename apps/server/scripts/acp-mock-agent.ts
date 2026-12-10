@@ -120,6 +120,7 @@ const failSetModeConfigOption = process.env.T3_ACP_FAIL_SET_MODE_CONFIG_OPTION;
 let setModeConfigOptionFailures = 0;
 const modeConfigOptionFailureDetails = (value: unknown) => {
   if (failSetModeConfigOption === "astral") return `${"x".repeat(510)}😀${"y".repeat(10)}`;
+  if (failSetModeConfigOption === "bidi") return "denied\u202Egnp.exe\u202C\u200Bpayload";
   const detail = `unknown permission_mode: ${String(value)}`;
   return failSetModeConfigOption === "long" ? `${detail}\n\t${"x".repeat(600)}` : detail;
 };
@@ -889,7 +890,8 @@ const program = Effect.gen(function* () {
       if (
         (failSetModeConfigOption === "1" ||
           failSetModeConfigOption === "long" ||
-          failSetModeConfigOption === "astral") &&
+          failSetModeConfigOption === "astral" ||
+          failSetModeConfigOption === "bidi") &&
         request.configId === "mode"
       ) {
         return yield* AcpError.AcpRequestError.internalError("Internal error", {
