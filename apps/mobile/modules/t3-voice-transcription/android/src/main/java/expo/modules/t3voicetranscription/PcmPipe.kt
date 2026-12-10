@@ -19,6 +19,7 @@ internal class PcmPipe private constructor(
 ) : PcmOutput {
   private val closed = AtomicBoolean()
   private val reader = ParcelFileDescriptor.AutoCloseInputStream(verificationReader)
+
   override suspend fun write(buffer: ByteArray, count: Int) {
     try {
       withTimeout(5000) {
@@ -49,12 +50,15 @@ internal class PcmPipe private constructor(
       )
     }
   }
+
   override fun finish() = writer.close()
+
   override fun verifyConsumed() {
     requireCompleteAudio(reader.available() == 0) {
       "Speech recognition ended with unread recorded audio. No transcript was added. Retry dictation."
     }
   }
+
   override fun close() {
     if (!closed.compareAndSet(false, true)) return
     try {
@@ -67,6 +71,7 @@ internal class PcmPipe private constructor(
       }
     }
   }
+
   companion object {
     fun open(): PcmPipe {
       val ends = ParcelFileDescriptor.createPipe()
@@ -87,6 +92,7 @@ internal class PcmPipe private constructor(
         if (!retained) closeFailedPipe(sdkReader, ends)
       }
     }
+
     private fun closeFailedPipe(
       sdkReader: ParcelFileDescriptor?,
       ends: Array<ParcelFileDescriptor>

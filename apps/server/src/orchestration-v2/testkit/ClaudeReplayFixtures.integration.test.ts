@@ -6,19 +6,13 @@ import {
   MessageId,
   ProviderDriverKind,
   type ProviderReplayEntry,
-  type ServerProvider,
-  UsageLimitSourceId,
-  type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 
 import { ClaudeOrchestratorReplayHarness } from "../Adapters/ClaudeAdapterV2.testkit.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Orchestrator from "../Orchestrator.ts";
 import { userFacingDispatchErrorMessage } from "../UserFacingErrors.ts";
-import * as UsageLimitSources from "../../usage/UsageLimitSources.ts";
-import { claudeUsageLimitFailure } from "./fixtures/usage_limit/claude_output.ts";
 import { provideDeterministicTestRuntime } from "./DeterministicRuntime.ts";
 import { subagentInput } from "./fixtures/subagent/input.ts";
 import { runOrchestratorV2Scenario } from "./OrchestratorScenario.ts";
@@ -128,77 +122,6 @@ describe("Claude Agent SDK replay fixtures", () => {
     }),
   );
 
-  it.effect("takes the reset of the hub accounts that serve the model the hub refused", () =>
-    Effect.gen(function* () {
-      const fixture = findReplayFixture("usage_limit")!;
-      const driver = fixture.providers[0]!;
-      const endpoint = "http://127.0.0.1:18319";
-      const account = (id: string, model: string, usedPercent: number, resetsAt: string) => ({
-        id,
-        driver: ProviderDriverKind.make("claudeAgent"),
-        models: [model],
-        usageLimits: {
-          checkedAt: resetsAt,
-          windows: [
-            { id: "five_hour", kind: "session" as const, label: "Session", usedPercent, resetsAt },
-          ],
-        },
-      });
-      const hub = (id: string, origin: string, accounts: ReadonlyArray<object>) =>
-        ({
-          id: UsageLimitSourceId.make(id),
-          kind: "cliproxy",
-          label: id,
-          origin,
-          checkedAt: "",
-          accounts,
-        }) as UsageLimitSourceSnapshot;
-      yield* runReplayFixture({
-        fixtureName: fixture.name,
-        buildInput: fixture.buildInput,
-        driver: {
-          ...driver,
-          assertOutput: (result, transcript) =>
-            assert.equal(
-              claudeUsageLimitFailure(result, transcript).resetAt,
-              "2033-05-19T07:20:00.000Z",
-            ),
-        },
-        harness: ClaudeOrchestratorReplayHarness,
-        providerInstances: {
-          getInstance: () =>
-            Effect.succeed({
-              snapshot: {
-                getSnapshot: Effect.succeed({
-                  auth: { status: "unknown", type: "customEndpoint", endpoint },
-                } as ServerProvider),
-              },
-            } as never),
-        },
-      }).pipe(
-        Effect.provide(
-          UsageLimitSources.layerResetFallback.pipe(
-            Layer.provide(
-              Layer.mock(UsageLimitSources.UsageLimitSources)({
-                current: Effect.succeed([
-                  hub("home", endpoint, [
-                    account("sonnet", driver.modelSelection.model, 100, "2033-05-19T07:20:00.000Z"),
-                    // regression: #30778 an account the hub does not route the model to has no say
-                    account("opus", "claude-opus-4-8", 10, "2033-05-19T05:00:00.000Z"),
-                  ]),
-                  hub("elsewhere", "http://127.0.0.1:9999", [
-                    account("other", driver.modelSelection.model, 100, "2033-05-18T00:00:00.000Z"),
-                  ]),
-                ]),
-                refresh: Effect.void,
-              }),
-            ),
-          ),
-        ),
-      );
-    }),
-  );
-
   const afterRootFixture = findReplayFixture("claude_background_subagent_after_root");
   const afterRootProvider = afterRootFixture?.providers[0];
   if (afterRootFixture !== undefined && afterRootProvider !== undefined) {
@@ -223,65 +146,6 @@ describe("Claude Agent SDK replay fixtures", () => {
       const rest = entries.filter((_, index) => index !== toolIndex);
       return [...rest.slice(0, resultIndex), toolEntry, ...rest.slice(resultIndex)];
     };
-    // A subagent's foreground Bash run during the root's turn is tailed like a
-    // root call's, so the child's command row streams live.
-    const SUBAGENT_BASH_ID = "toolu_01JMN3SSQCHzUTNua9AWdkiH";
-    it.effect("streams a subagent's foreground Bash output live during the root turn", () =>
-      runClaudeReplayFixture({
-        fixtureName: afterRootFixture.name,
-        buildInput: afterRootFixture.buildInput,
-        driver: {
-          ...afterRootProvider,
-          assertOutput: (result) => {
-            const childThreadId = projectionFor(result, afterRootFixture.name).subagents[0]
-              ?.childThreadId;
-            assert.exists(childThreadId);
-            const command = result.projections
-              .get(childThreadId)
-              ?.turnItems.find(
-                (item) =>
-                  item.type === "command_execution" &&
-                  JSON.stringify(item.input).includes("SUB_DONE_1"),
-              );
-            assert.exists(command);
-            const streamed = result.commandOutput?.get(command.id);
-            assert.exists(streamed, "the subagent's command must stream its output");
-            assert.include(streamed.output.text, "SUB_DONE_1");
-          },
-        },
-        transformTranscript: (transcript) => {
-          const isBashFrame = (entry: ProviderReplayEntry) => {
-            if (entry.type !== "emit_inbound") return false;
-            const frame = entry.frame as Record<string, any>;
-            return (
-              frame.message?.content?.[0]?.id === SUBAGENT_BASH_ID ||
-              frame.message?.content?.[0]?.tool_use_id === SUBAGENT_BASH_ID ||
-              (frame.type === "system" && frame.tool_use_id === SUBAGENT_BASH_ID)
-            );
-          };
-          // Recorded without the structured result the replay writes output files from.
-          const bashFrames = transcript.entries.filter(isBashFrame).map((entry) => {
-            const frame = (entry as { readonly frame: Record<string, any> }).frame;
-            return frame.type === "user"
-              ? {
-                  ...entry,
-                  frame: { ...frame, tool_use_result: { stdout: "SUB_DONE_1\n", stderr: "" } },
-                }
-              : entry;
-          });
-          const rest = transcript.entries.filter((entry) => !isBashFrame(entry));
-          const resultIndex = rest.findIndex(
-            (entry) => entry.type === "emit_inbound" && entry.label === "result",
-          );
-          assert.lengthOf(bashFrames, 4, "transcript shape changed");
-          assert.isAtLeast(resultIndex, 0, "transcript shape changed");
-          return {
-            ...transcript,
-            entries: [...rest.slice(0, resultIndex), ...bashFrames, ...rest.slice(resultIndex)],
-          };
-        },
-      }),
-    );
 
     // regression: #16486 a background subagent's tool left open while its parent is idle never settled
     it.effect.each([

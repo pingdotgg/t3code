@@ -1,5 +1,6 @@
 import {
   assistantCitationsToPlainText,
+  collectAssistantCitations,
   splitsSurrogatePair,
 } from "@t3tools/shared/assistantCitations";
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
@@ -53,8 +54,8 @@ function resolveFinalAssistantTextForTurn(
     if (row.message.role === "user") {
       break;
     }
-    if (row.message.role === "assistant") {
-      finalAssistantText = row.message.text ?? null;
+    if (row.message.role === "assistant" && /\S/.test(row.message.text)) {
+      finalAssistantText = row.message.text;
     }
   }
   return finalAssistantText;
@@ -103,18 +104,41 @@ function markdownNodeText(node: Nodes): string {
 }
 
 /** Markdown as one line of the text it renders, without markup or link targets. */
-export function markdownPlainText(markdown: string, options?: { escapeHtml?: boolean }): string {
+export function markdownPlainText(
+  markdown: string,
+  options?: { escapeHtml?: boolean; singleTilde?: boolean },
+): string {
   return markdownNodeText(markdownTree(markdown, options)).replace(/\s+/g, " ").trim();
 }
 
 // The tooltip shows a few lines; bound parsing work for long messages and streaming responses.
-function markdownMinimapPreview(markdown: string | null, options?: { escapeHtml?: boolean }) {
+function markdownMinimapPreview(
+  markdown: string | null,
+  options?: { escapeHtml?: boolean; singleTilde?: boolean },
+) {
   if (markdown === null) return null;
   const compact = markdownPlainText(
     markdown.slice(0, splitsSurrogatePair(markdown, 1_500) ? 1_499 : 1_500),
     options,
   );
   return compact.length > 0 ? compact : null;
+}
+
+// Quote and chip text is literal, so Markdown sees each as a character the message lacks.
+function userMessagePreview(text: string) {
+  const hidden = new Map<string, string>();
+  let code = 0xe000;
+  const hide = (literal: string) => {
+    while (text.includes(String.fromCharCode(code))) code += 1;
+    hidden.set(String.fromCharCode(code), literal.replace(/\s+/g, " ").trim());
+    return String.fromCharCode(code++);
+  };
+  let markdown = replaceComposerContextReferences(text, (reference) => hide(reference.label));
+  for (const { source } of collectAssistantCitations(markdown))
+    markdown = markdown.replace(source, () => hide(assistantCitationsToPlainText(source)));
+  const preview = markdownMinimapPreview(markdown, { escapeHtml: true, singleTilde: false });
+  const line = preview?.replace(/[\uE000-\uF8FF]/g, (token) => hidden.get(token) ?? token);
+  return line ? line.slice(0, splitsSurrogatePair(line, 1_500) ? 1_499 : 1_500) : null;
 }
 
 export function resolveTimelineMinimapPreview(
@@ -124,15 +148,7 @@ export function resolveTimelineMinimapPreview(
     ? null
     : {
         ...item,
-        // Before markdown parsing, which would reduce a citation link to "Assistant quote".
-        userText: markdownMinimapPreview(
-          item.userText === null
-            ? null
-            : assistantCitationsToPlainText(
-                replaceComposerContextReferences(item.userText, (reference) => reference.label),
-              ),
-          { escapeHtml: true },
-        ),
+        userText: item.userText === null ? null : userMessagePreview(item.userText),
         assistantText: markdownMinimapPreview(item.assistantText),
       };
 }
