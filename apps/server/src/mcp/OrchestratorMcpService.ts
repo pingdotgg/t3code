@@ -31,6 +31,7 @@ import {
   orchestratorMcpThreadMovedTo,
   orchestratorMcpThreadReadOnly,
   type OrchestratorMcpCapabilitiesInput,
+  type OrchestratorMcpProjectModelsInput,
   type OrchestratorMcpCapabilitiesResult,
   type OrchestratorMcpModelOption,
   type OrchestratorMcpCreateThreadsInput,
@@ -231,7 +232,8 @@ type TerminalTaskStatus = Extract<
 export interface OrchestratorMcpServiceShape {
   readonly capabilities: (
     scope: McpInvocationScope,
-    input?: OrchestratorMcpCapabilitiesInput,
+    /** With `projectId`, that project's catalog instead of the calling thread's. */
+    input?: OrchestratorMcpCapabilitiesInput | OrchestratorMcpProjectModelsInput,
   ) => Effect.Effect<OrchestratorMcpCapabilitiesResult, OrchestratorMcpFailure>;
   readonly delegateTask: (
     scope: McpInvocationScope,
@@ -3192,18 +3194,21 @@ const make = Effect.gen(function* () {
 
     capabilities: Effect.fn("OrchestratorMcpService.capabilities")(function* (scope, input = {}) {
       const { parent, limits } = yield* loadCaller(scope, []);
-      const cwd = parent === undefined ? undefined : yield* parentWorkspaceCwd(parent);
+      const named = "projectId" in input ? yield* requireProject(input.projectId) : undefined;
+      const projectId = named?.id ?? parent?.thread.projectId;
+      const cwd =
+        named !== undefined
+          ? named.workspaceRoot
+          : parent === undefined
+            ? undefined
+            : yield* parentWorkspaceCwd(parent);
       const orchestrationCapableInstanceIds = yield* loadOrchestrationCapableInstanceIds();
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
       );
       const enabledForCaller = (provider: ServerProvider) =>
-        parent === undefined ||
-        resolveProjectProviderInstanceEnabled(
-          settings,
-          parent.thread.projectId,
-          provider.instanceId,
-        );
+        projectId === undefined ||
+        resolveProjectProviderInstanceEnabled(settings, projectId, provider.instanceId);
       const providerInstances = yield* Effect.serviceOption(
         ProviderInstanceRegistry.ProviderInstanceRegistry,
       );
