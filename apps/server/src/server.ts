@@ -60,6 +60,8 @@ import * as LocalSpeechSynthesis from "./speech/LocalSpeechSynthesis.ts";
 import * as MathSpeech from "./speech/MathSpeech.ts";
 import * as SpeechAligner from "./speech/SpeechAligner.ts";
 import * as SpeechService from "./speech/SpeechService.ts";
+import * as CodexCliInstallation from "./vanator/codexCli/codexCliInstallation.ts";
+import * as CodexCliSessions from "./vanator/codexCli/CodexCliSessions.ts";
 import * as DesktopActions from "./vanator/desktop/DesktopActions.ts";
 import * as DesktopRuntime from "./vanator/desktop/DesktopRuntime.ts";
 import * as NativeTrasher from "./vanator/files/NativeTrasher.ts";
@@ -1048,6 +1050,12 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.provide(
     Layer.mergeAll(DesktopPolicyService.layer, DesktopActions.layer, NativeTrasher.layer).pipe(
       Layer.provideMerge(DesktopRuntime.layer),
+      // Global Stop covers Codex CLI sessions, so the actions service holds them.
+      Layer.provideMerge(
+        CodexCliSessions.layer(
+          ProviderInstanceRegistryHydration.deriveProviderInstanceConfigMap,
+        ).pipe(Layer.provide(Layer.mergeAll(NetService.layer, CodexCliInstallation.layer))),
+      ),
     ),
   ),
   Layer.provide(ServerSelfUpdate.layer.pipe(Layer.provide(layerDesktopAppUpdate))),
