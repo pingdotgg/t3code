@@ -4920,7 +4920,9 @@ describe("OrchestratorMcpService thread lookup", () => {
   it.effect("does not name a deleted thread behind a native session id", () =>
     Effect.gen(function* () {
       const { send } = yield* failuresFor([deletedOwner]);
-      assert.equal(send.message, `Thread ${bareId} was not found.`);
+      assert.equal(send.code, "thread_not_found");
+      assert.isTrue(send.message.startsWith(`Thread ${bareId} was not found.`));
+      assert.notInclude(send.message, deletedOwner.id);
     }),
   );
 });
