@@ -507,17 +507,33 @@ export interface ProjectOverrideEntry {
   readonly projectId: ProjectId;
 }
 
+/** For a row that edits one field of an object setting, an override counts only when that field differs. */
+export function overrideChangesField(
+  override: unknown,
+  inherited: unknown,
+  field: string | undefined,
+): boolean {
+  if (field === undefined) return true;
+  const pick = (value: unknown) =>
+    typeof value === "object" && value !== null ? (value as Record<string, unknown>)[field] : value;
+  return !Equal.equals(pick(override), pick(inherited));
+}
+
 export function listProjectOverrides(
   environments: readonly ScopedSettingsEnvironment[],
   keys: readonly (keyof ServerSettings)[],
+  field?: string,
 ): readonly ProjectOverrideEntry[] {
   const scoped = keys.filter(isProjectScopedSettingKey);
   if (scoped.length === 0) return [];
   return environments.flatMap((environment) => {
-    const overrides = environment.serverConfig?.settings.projectSettingsOverrides;
-    if (!overrides) return [];
-    return Object.entries(overrides).flatMap(([projectId, entry]) =>
-      scoped.some((key) => Object.hasOwn(entry, key))
+    const settings = environment.serverConfig?.settings;
+    if (!settings) return [];
+    return Object.entries(settings.projectSettingsOverrides).flatMap(([projectId, entry]) =>
+      scoped.some(
+        (key) =>
+          Object.hasOwn(entry, key) && overrideChangesField(entry[key], settings[key], field),
+      )
         ? [{ environmentId: environment.environmentId, projectId: projectId as ProjectId }]
         : [],
     );
