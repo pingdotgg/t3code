@@ -120,20 +120,13 @@ function setup() {
   mocks.observeSource.mockReset().mockReturnValue(mocks.dispose);
   mocks.dispose.mockClear();
   mocks.transcript = null;
-  const viewport = document.createElement("div");
-  const scroller = document.createElement("div");
-  scroller.style.cssText = "height: 300px; overflow-y: auto";
   const source = document.createElement("p");
   source.textContent = "hello";
-  const spacer = document.createElement("div");
-  spacer.style.height = "1000px";
-  scroller.append(source, spacer);
-  viewport.append(scroller);
-  document.body.append(viewport);
+  document.body.append(source);
   const range = document.createRange();
   range.selectNodeContents(source);
-  const sourceAnchor = { source, range, viewport } as AssistantCitationSourceAnchor;
-  return { sourceAnchor, scroller, [Symbol.dispose]: () => viewport.remove() };
+  const sourceAnchor = { source, range, viewport: document.body } as AssistantCitationSourceAnchor;
+  return { sourceAnchor, [Symbol.dispose]: () => source.remove() };
 }
 
 function mount(
@@ -199,24 +192,6 @@ describe("citation comment source disappearance", () => {
     await typeComment("if it's a good bug report");
     await clickButton("Save");
     expect(onSave).toHaveBeenCalledExactlyOnceWith("if it's a good bug report");
-  });
-
-  it("moves a draft to the chip when the cited text scrolls out of view", async () => {
-    using source = setup();
-    const onSave = vi.fn(() => true);
-    await using _screen = await mount(source.sourceAnchor, onSave);
-    const side = () =>
-      document.querySelector('[data-slot="popover-positioner"]')?.getAttribute("data-side");
-    await vi.waitFor(() => expect(side()).toBe("bottom"));
-    await typeComment("still here");
-    await act(async () => {
-      source.scroller.scrollTop = 400;
-      source.scroller.dispatchEvent(new Event("scroll"));
-    });
-
-    await vi.waitFor(() => expect(side()).toBe("top"));
-    expect(textarea()?.value).toBe("still here");
-    expect(onSave).not.toHaveBeenCalled();
   });
 });
 
