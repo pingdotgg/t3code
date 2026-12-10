@@ -76,6 +76,8 @@ export function CustomSnoozeDialog() {
           onSubmit={(event) => {
             event.preventDefault();
             const unparsed = unparsedAmounts.current.has(amountInputRef.current?.value ?? "");
+            // Base UI redisplays the stored amount after blur, so drop it or a second submit reuses it.
+            if (unparsed) setAmount("");
             const snoozedUntil = unparsed ? null : resolveCustomSnooze(input, new Date());
             if (!snoozedUntil) {
               setError(
