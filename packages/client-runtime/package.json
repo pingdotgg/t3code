@@ -341,15 +341,13 @@
     "jszip": "3.10.1",
     "lucide": "0.564.0",
     "three": "0.180.0",
-    "unbash": "^5.0.0"
+    "unbash": "^5.0.0",
+    "unified": "catalog:"
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
     "@types/mdast": "^4.0.4",
     "@types/three": "0.180.0",
-    "remark-gfm": "catalog:",
-    "remark-parse": "catalog:",
-    "unified": "catalog:",
     "vite-plus": "catalog:"
   }
 }

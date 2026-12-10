@@ -12,6 +12,7 @@ import * as Option from "effect/Option";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { createSpacesDatabaseAtoms } from "./spacesDatabases.ts";
 import { createSpacesCommentAtoms } from "./spacesComments.ts";
+import { createSpacesAgentAtoms } from "./spacesAgent.ts";
 import { createSpacesPageAtoms } from "./spacesPages.ts";
 import { createSpacesLibraryAtoms, searchRequest, spacesFeature } from "./spacesLibrary.ts";
 import { EnvironmentSupervisor } from "../connection/supervisor.ts";
@@ -107,6 +108,10 @@ export function createSpacesEnvironmentAtoms<R, E>(
     libraryChanged,
     databases,
     ...library,
+    ...createSpacesAgentAtoms(runtime, {
+      ...(options ? { capabilityAtom: options.capabilityAtom } : {}),
+      pageLive: pages.pageLive,
+    }),
     /**
      * The page's current share link as last read or written here: undefined before the first
      * read, null once stopped. An expired link stays until the owner stops or replaces it.
