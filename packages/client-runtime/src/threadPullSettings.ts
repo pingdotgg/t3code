@@ -55,50 +55,10 @@ export const DEFAULT_THREAD_PULL_SETTINGS: ThreadPullSettings = {
   snooze: DEFAULT_THREAD_PULL_SNOOZE,
 };
 
-const decodeEnabled = Schema.decodeUnknownOption(Schema.Boolean);
-const decodeAction = Schema.decodeUnknownOption(ThreadPullActionId);
-const decodeSnooze = Schema.decodeUnknownOption(SnoozePresetSetting);
+const decodeSettings = Schema.decodeUnknownOption(ThreadPullSettings);
 
 export function decodeThreadPullSettings(value: unknown): ThreadPullSettings {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return DEFAULT_THREAD_PULL_SETTINGS;
-  }
-  const record = value as Record<string, unknown>;
-  const decoded = new Map<ThreadPullDirection, ThreadPullActionId>();
-  const used = new Set<ThreadPullActionId>();
-  for (const direction of THREAD_PULL_DIRECTIONS) {
-    const action = Option.getOrUndefined(decodeAction(record[direction]));
-    if (action !== undefined && !used.has(action)) {
-      decoded.set(direction, action);
-      used.add(action);
-    }
-  }
-  const pickFallback = (direction: ThreadPullDirection): ThreadPullActionId => {
-    const preferred = DEFAULT_THREAD_PULL_SETTINGS[direction];
-    if (!used.has(preferred)) {
-      used.add(preferred);
-      return preferred;
-    }
-    const fallback =
-      THREAD_PULL_DIRECTIONS.map((dir) => DEFAULT_THREAD_PULL_SETTINGS[dir]).find(
-        (action) => !used.has(action),
-      ) ?? THREAD_PULL_ACTION_IDS.find((action) => !used.has(action))!;
-    used.add(fallback);
-    return fallback;
-  };
-  return {
-    enabled: Option.getOrElse(
-      decodeEnabled(record.enabled),
-      () => DEFAULT_THREAD_PULL_SETTINGS.enabled,
-    ),
-    left: decoded.get("left") ?? pickFallback("left"),
-    up: decoded.get("up") ?? pickFallback("up"),
-    right: decoded.get("right") ?? pickFallback("right"),
-    snooze: Option.getOrElse(
-      decodeSnooze(record.snooze),
-      () => DEFAULT_THREAD_PULL_SETTINGS.snooze,
-    ),
-  };
+  return Option.getOrElse(decodeSettings(value ?? {}), () => DEFAULT_THREAD_PULL_SETTINGS);
 }
 
 export function applySideChatPullPrefix(draft: string): string {

@@ -22,21 +22,6 @@ describe("thread pull settings", () => {
     });
     expect(decodeThreadPullSettings({ left: null })).toEqual(DEFAULT_THREAD_PULL_SETTINGS);
     expect(decodeThreadPullSettings({ left: "teleport" })).toEqual(DEFAULT_THREAD_PULL_SETTINGS);
-    expect(
-      decodeThreadPullSettings({ enabled: false, left: "back", up: "archive", right: "pin" }),
-    ).toEqual({
-      ...DEFAULT_THREAD_PULL_SETTINGS,
-      enabled: false,
-      left: "settle",
-      up: "archive",
-      right: "pin",
-    });
-    expect(decodeThreadPullSettings({ left: "back", up: "settle", right: "pin" })).toEqual({
-      ...DEFAULT_THREAD_PULL_SETTINGS,
-      left: "new-thread",
-      up: "settle",
-      right: "pin",
-    });
   });
 
   it("swaps an action that another direction holds into this direction's old action", () => {
