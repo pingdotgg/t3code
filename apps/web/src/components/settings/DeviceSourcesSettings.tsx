@@ -646,6 +646,15 @@ export function DeviceSourcesSettings(props: {
           environmentId={editing.environmentId}
           host={editing.host}
           isNew={editing.isNew}
+          removed={
+            !editing.isNew &&
+            members.some((member) => member.settings) &&
+            !members.some((member) =>
+              (member.settings?.easDeviceHosts ?? []).some(
+                (candidate) => candidate.id === editing.host.id,
+              ),
+            )
+          }
           busy={busy}
           onSave={(host) => void saveEas(host, false, editing.isNew ? undefined : editing.host)}
           onClose={() => setEditing(null)}
