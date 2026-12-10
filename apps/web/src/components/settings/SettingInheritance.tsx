@@ -156,13 +156,21 @@ function settingValueForLayer(settings: ServerSettings, key: keyof ServerSetting
     : settings[key];
 }
 
+/** A row that edits one field of an object setting shows that field, not the whole object. */
+function pickSettingField(value: unknown, field: string | undefined): unknown {
+  return field !== undefined && typeof value === "object" && value !== null
+    ? (value as Record<string, unknown>)[field]
+    : value;
+}
+
 export function isEnvironmentSettingCustomized(
   settings: ServerSettings,
   key: keyof ServerSettings,
+  field?: string,
 ): boolean {
   return !Equal.equals(
-    settingValueForLayer(settings, key),
-    settingValueForLayer(DEFAULT_SERVER_SETTINGS, key),
+    pickSettingField(settingValueForLayer(settings, key), field),
+    pickSettingField(settingValueForLayer(DEFAULT_SERVER_SETTINGS, key), field),
   );
 }
 
@@ -174,11 +182,7 @@ export function settingInheritanceLayers(
   resolve: MessageResolver = m,
   field?: string,
 ): readonly InheritanceLayer[] {
-  // A row that edits one field of an object setting shows that field, not the whole object.
-  const pick = (value: unknown): unknown =>
-    field !== undefined && typeof value === "object" && value !== null
-      ? (value as Record<string, unknown>)[field]
-      : value;
+  const pick = (value: unknown): unknown => pickSettingField(value, field);
   const environmentValue = pick(settingValueForLayer(environmentSettings, key));
   const defaultValue = pick(settingValueForLayer(DEFAULT_SERVER_SETTINGS, key));
   const source = isProjectScopedSettingKey(key) ? target.sources[key] : "environment";
@@ -533,10 +537,13 @@ export function SettingInheritance({
                             {isProjectScopedSettingKey(key)
                               ? formatValue(
                                   key,
-                                  members.find(
-                                    (member) =>
-                                      member.target.environmentId === project.environmentId,
-                                  )?.overrides[project.projectId]?.[key],
+                                  pickSettingField(
+                                    members.find(
+                                      (member) =>
+                                        member.target.environmentId === project.environmentId,
+                                    )?.overrides[project.projectId]?.[key],
+                                    field,
+                                  ),
                                   messages,
                                 )
                               : null}

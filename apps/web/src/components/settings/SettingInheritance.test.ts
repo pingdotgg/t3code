@@ -82,6 +82,20 @@ describe("settingInheritanceLayers", () => {
       ["environment", "Off", true],
       ["built-in", "On", false],
     ]);
+    const modeOnly = {
+      ...DEFAULT_SERVER_SETTINGS,
+      sourceControlWritingStyle: {
+        ...settings.sourceControlWritingStyle,
+        followChangeRequestTemplates: true,
+      },
+    };
+    expect(
+      isEnvironmentSettingCustomized(
+        modeOnly,
+        "sourceControlWritingStyle",
+        "followChangeRequestTemplates",
+      ),
+    ).toBe(false);
   });
 });
 

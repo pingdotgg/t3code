@@ -485,7 +485,7 @@ export function SettingsRow({
         const environmentSettings = environmentSettingsById.get(candidate.environmentId);
         return (
           environmentSettings !== undefined &&
-          isEnvironmentSettingCustomized(environmentSettings, key)
+          isEnvironmentSettingCustomized(environmentSettings, key, settingField)
         );
       }),
     );
