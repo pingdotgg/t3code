@@ -654,8 +654,10 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
               const failedScope = connectionScope;
               connectionScope = null;
               if (failedScope) yield* Scope.close(failedScope, Exit.void);
-              if (enabled)
-                yield* provide(bootstrap(config, owner, "stop-agent")).pipe(Effect.ignore);
+              if (!enabled) return;
+              // Later hub refreshes would otherwise retry the failing agent startup.
+              wantsAgent = false;
+              yield* provide(bootstrap(config, owner, "stop-agent")).pipe(Effect.ignore);
             }),
           ),
         );
