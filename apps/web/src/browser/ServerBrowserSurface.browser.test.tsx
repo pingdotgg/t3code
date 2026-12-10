@@ -488,3 +488,28 @@ describe("ServerBrowserSurface frames", () => {
       .toHaveValue("other");
   });
 });
+
+describe("ServerBrowserSurface frame cap", () => {
+  it("keeps its stream connection, and the control it holds, when the panel grows", async () => {
+    setup();
+    using _timers = fakeTimers({ shouldAdvanceTime: true });
+    const { screen } = await renderSurface("you");
+    await using _screen = screen;
+    await act(() => vi.advanceTimersByTime(1_000));
+    expect(mocks.createClient).toHaveBeenCalledOnce();
+
+    // Created after the surface's observer, so it is told of the new size after the surface.
+    let observed = 0;
+    const observer = new ResizeObserver(() => observed++);
+    observer.observe(screen.container.querySelector("canvas")!.parentElement!);
+    await vi.waitFor(() => expect(observed).toBe(1));
+    screen.container.style.width = "800px";
+    screen.container.style.height = "600px";
+    await vi.waitFor(() => expect(observed).toBe(2));
+    observer.disconnect();
+    await act(() => vi.advanceTimersByTime(1_000));
+
+    expect(mocks.stopClient).not.toHaveBeenCalled();
+    expect(mocks.createClient).toHaveBeenCalledOnce();
+  });
+});
