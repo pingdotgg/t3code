@@ -1049,7 +1049,7 @@ const make = Effect.gen(function* () {
           run.status === "running" ||
           run.status === "starting" ||
           run.status === "waiting" ||
-          run.status === "queued" ||
+          (run.status === "queued" && run.queueHeld !== true) ||
           run.status === "preparing",
       );
       const base = {
