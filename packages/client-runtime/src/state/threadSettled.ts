@@ -230,10 +230,18 @@ export interface SnoozePresetOptions {
 }
 
 // toLocaleTimeString builds a new ICU formatter per call, which is slow on Hermes.
-let timeOfDayFormat: Intl.DateTimeFormat | undefined;
+let timeOfDayFormat:
+  | { readonly timeZone: string; readonly format: Intl.DateTimeFormat }
+  | undefined;
 function snoozeTimeOfDayLabel(date: Date): string {
-  timeOfDayFormat ??= new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
-  return timeOfDayFormat.format(date);
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  if (timeOfDayFormat?.timeZone !== timeZone) {
+    timeOfDayFormat = {
+      timeZone,
+      format: new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", timeZone }),
+    };
+  }
+  return timeOfDayFormat.format.format(date);
 }
 
 // Calendar-day advance instead of adding DAY_MS: fixed millisecond offsets
