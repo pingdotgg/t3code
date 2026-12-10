@@ -507,6 +507,7 @@ const sessionRules = (
   grants: ReadonlyArray<Rule>,
   mcpServerName: string | null,
   userTools: UserToolRules,
+  external: boolean,
 ): ReadonlyArray<Rule> => [
   ...(policy.runtimeMode === "full-access"
     ? [rule("*", "allow")]
@@ -535,6 +536,10 @@ const sessionRules = (
     resource: name,
     effect: "deny",
   })),
+  // A server T3 spawns is headless, so the OpenCode desktop browser can never attach. Denying it
+  // last removes its tools and Browser skill instead of leaving calls that all fail. An external
+  // server may be the desktop app's, with its browser attached.
+  ...(external ? [] : [rule("browser", "deny")]),
 ];
 
 const sameRules = (left: ReadonlyArray<Rule> | undefined, right: ReadonlyArray<Rule>) =>
@@ -4266,6 +4271,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             .filter((name) => !mcpServers.includes(name)),
           disabledSkills: tools?.disabledSkills ?? [],
         },
+        connection.external,
       );
     });
 
