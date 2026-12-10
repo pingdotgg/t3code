@@ -167,6 +167,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`new thread`,
     msg({ context: "settings search keyword" })`side chat`,
     msg({ context: "settings search keyword" })`fork`,
+    msg({ context: "settings search keyword" })`next thread`,
   ],
   SettingsArchive: [
     msg({ context: "settings search keyword" })`archive`,

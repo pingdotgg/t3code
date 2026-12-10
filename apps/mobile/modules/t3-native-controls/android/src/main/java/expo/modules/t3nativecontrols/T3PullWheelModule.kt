@@ -229,6 +229,7 @@ class T3PullWheelView(
     "pin.slash" -> R.drawable.t3_pull_unpin
     "bubble.left.and.bubble.right" -> R.drawable.t3_pull_side_chat
     "arrow.triangle.branch" -> R.drawable.t3_pull_fork
+    "arrow.forward.circle" -> R.drawable.t3_pull_next_thread
     else -> null
   }
 

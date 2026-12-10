@@ -20,6 +20,7 @@ export const THREAD_PULL_ACTION_IDS = [
   "new-thread",
   "side-chat",
   "fork",
+  "next-thread",
 ] as const;
 export const ThreadPullActionId = Schema.Literals(THREAD_PULL_ACTION_IDS);
 export type ThreadPullActionId = typeof ThreadPullActionId.Type;
@@ -135,6 +136,9 @@ const THREAD_PULL_ACTION_NAMES = {
   "new-thread": msg({ context: "pull action setting: starts a new thread" })`New thread`,
   "side-chat": msg({ context: "pull action setting: starts a side chat" })`Side chat`,
   fork: msg({ context: "verb, thread action" })`Fork`,
+  "next-thread": msg({
+    context: "pull action setting: opens the next thread that needs attention",
+  })`Next thread`,
 } satisfies Record<ThreadPullActionId, unknown>;
 
 export const THREAD_PULL_DIRECTION_NAMES = {

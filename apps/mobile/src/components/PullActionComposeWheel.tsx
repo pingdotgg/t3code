@@ -41,6 +41,7 @@ const ICONS: Partial<Record<string, ImageSourcePropType>> = {
   "pin.slash": require("../../assets/icons/pin-off.xml"),
   "bubble.left.and.bubble.right": require("../../assets/icons/messages.xml"),
   "arrow.triangle.branch": require("../../assets/icons/git-branch.xml"),
+  "arrow.forward.circle": require("../../assets/icons/arrow-right-circle.xml"),
 };
 
 const SPATIAL = spring({ dampingRatio: 0.8, stiffness: 380 });

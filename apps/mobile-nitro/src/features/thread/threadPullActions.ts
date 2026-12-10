@@ -1,9 +1,19 @@
+import {
+  buildBoringProjectFolderScopes,
+  buildHomeProjectScopes,
+  resolveHomeProjectFilterScope,
+  toProjectFolderGroups,
+} from "@t3tools/client-runtime/state/home-project-scopes";
 import { resolveV2ItemSupport } from "@t3tools/client-runtime/state/item-support";
 import {
   threadRuntimeCanArchive,
   threadRuntimeIsActive,
 } from "@t3tools/client-runtime/state/models";
 import { deriveThreadRuntime } from "@t3tools/client-runtime/state/thread-execution";
+import {
+  selectNextAttentionThread,
+  threadListInboxReturns,
+} from "@t3tools/client-runtime/state/thread-list";
 import {
   canSnooze,
   effectiveSnoozed,
@@ -20,11 +30,16 @@ import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { msg, type Msg } from "gt-i18n";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 
-import { openNewChatWithDraft } from "../../navigation/rootNavigation.ts";
+import { openAppLink, openNewChatWithDraft } from "../../navigation/rootNavigation.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { beginNewChat, selectNewChatProject } from "../../state/newChat.ts";
+import { readPreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { environmentServerConfigsAtom } from "../../state/threadList.ts";
+import {
+  environmentServerConfigsAtom,
+  threadListEnvironmentsAtom,
+  workspaceConnections,
+} from "../../state/threadList.ts";
 import {
   environmentProjects,
   environmentThreadDetails,
@@ -98,6 +113,12 @@ const FORK: ThreadPullAction = {
   label: msg({ context: "verb, thread action" })`Fork`,
   tone: "neutral",
 };
+const NEXT_THREAD: ThreadPullAction = {
+  id: "next-thread",
+  icon: "arrow.forward.circle",
+  label: msg({ context: "short label under a button that opens the next thread" })`Next`,
+  tone: "primary",
+};
 
 function threadPullAction(id: ThreadPullActionId, pinned: boolean): ThreadPullAction {
   switch (id) {
@@ -115,6 +136,8 @@ function threadPullAction(id: ThreadPullActionId, pinned: boolean): ThreadPullAc
       return SIDE_CHAT;
     case "fork":
       return FORK;
+    case "next-thread":
+      return NEXT_THREAD;
   }
 }
 
@@ -127,6 +150,55 @@ export function threadPullBarActions(
 
 function liveThread(threadRef: ScopedThreadRef) {
   return appAtomRegistry.get(environmentThreadShells.threadShellAtom(threadRef));
+}
+
+function nextAttentionThread(threadRef: ScopedThreadRef, now: string) {
+  const threads = appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
+  const projects = appAtomRegistry.get(environmentProjects.projectsAtom);
+  const preferences = readPreferences();
+  const listEnvironments = appAtomRegistry.get(threadListEnvironmentsAtom);
+  const environments = appAtomRegistry.get(workspaceConnections.environmentsAtom);
+  const savedFilters = preferences.threadListFilters;
+  const environmentId =
+    savedFilters.environmentId !== null &&
+    environments.some(
+      (environment) =>
+        environment.isEnabled && environment.environmentId === savedFilters.environmentId,
+    )
+      ? savedFilters.environmentId
+      : null;
+  const projectGroupingMode = preferences.projectGroupingMode;
+  const projectScopes = buildHomeProjectScopes({
+    projects,
+    environmentId,
+    projectGroupingMode,
+  });
+  const filterScope = resolveHomeProjectFilterScope(projectScopes, projects, {
+    selectedProjectKey: savedFilters.projectKey,
+    projectGroupingMode,
+  });
+  const scopedProjectKeys = filterScope
+    ? new Set(filterScope.projectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`))
+    : null;
+  const projectFolderGroups = preferences.boringSidebarEnabled
+    ? toProjectFolderGroups(
+        buildBoringProjectFolderScopes({ projectScopes, threads, filterScope }),
+        filterScope !== null,
+      )
+    : null;
+  return selectNextAttentionThread({
+    current: threadRef,
+    threads,
+    now,
+    environmentId,
+    scopedProjectKeys,
+    settlementEnvironmentIds: listEnvironments.settlementEnvironmentIds,
+    snoozeEnvironmentIds: listEnvironments.snoozeEnvironmentIds,
+    workingShelfEnabled: preferences.workingShelfEnabled,
+    isWorking: threadListInboxReturns.isWorking,
+    inboxReturnAt: threadListInboxReturns.returnedAt,
+    projectFolderGroups,
+  });
 }
 
 function latestForkTarget(threadRef: ScopedThreadRef) {
@@ -175,6 +247,9 @@ export function threadPullEnabledMask(
     pin: configLoaded && thread.archivedAt === null,
     "side-chat": canOfferSideChat(threadRef),
     fork: !isForkingThread(threadRef) && latestForkTarget(threadRef) !== null,
+    "next-thread":
+      actions.some((action) => action.id === "next-thread") &&
+      nextAttentionThread(threadRef, nowIso) !== null,
   };
   return actions.reduce(
     (mask, action, index) => (enabled[action.id] ? mask | (1 << index) : mask),
@@ -232,6 +307,13 @@ export function runThreadPullAction(
           runId: target.runId,
           navigation,
         });
+      }
+      return;
+    }
+    case "next-thread": {
+      const next = nextAttentionThread(threadRef, new Date().toISOString());
+      if (next !== null) {
+        openAppLink({ kind: "thread", environmentId: next.environmentId, threadId: next.id });
       }
       return;
     }
