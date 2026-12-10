@@ -338,6 +338,21 @@ describe("planThreadUndo snooze restoration", () => {
     expect(planThreadUndo("snooze", expired, { now: NOW })).toEqual([{ action: "unsnooze" }]);
   });
 
+  it("restores a pinned thread's active order before its pin when undoing settle", () => {
+    const pinned = {
+      pinnedAt: SNOOZED_AT,
+      pinOrderKey: "p1",
+      activeOrderKey: "a1",
+      unsettledAt: null,
+    };
+    // The server rejects active reorders on pinned threads, so the order must precede the pin.
+    expect(planThreadUndo("settle", pinned, { now: NOW })).toEqual([
+      { action: "unsettle", restoreUnsettledAt: null },
+      { action: "reorderActive", orderKey: "a1" },
+      { action: "pin", orderKey: "p1" },
+    ]);
+  });
+
   it("detects expired snooze restore rejections from server errors or elapsed deadlines", () => {
     expect(
       isExpiredSnoozeRestoreFailure(

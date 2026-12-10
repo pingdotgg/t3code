@@ -127,6 +127,7 @@ export function ttmlCaptions(root: XmlNode) {
   function captionText(node: XmlNode): string {
     if (node.name === "ttml:br") return "\n";
     if (node.name === "#text") return node.text.replace(/\s+/g, " ");
+    if (node.name !== "ttml:p" && node.name !== "ttml:span") return "";
     return node.children.map(captionText).join("");
   }
   function visit(node: XmlNode, start: number, end: number): number {
