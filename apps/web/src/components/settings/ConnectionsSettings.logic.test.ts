@@ -77,9 +77,9 @@ describe("selectQrEndpointOption", () => {
 });
 
 describe("resolveWslUnavailableDescription", () => {
-  it("names the administrator's policy when it blocks WSL", () => {
+  it("names the policy without claiming which policy state stopped WSL", () => {
     expect(resolveWslUnavailableDescription({ blockedByPolicy: true })).toBe(
-      "WSL is blocked by an administrator's policy, so Windows is running instead. Turn WSL off to clear this preference.",
+      "WSL is blocked by an administrator's policy or by a policy that couldn't be read, so Windows is running instead. Turn WSL off to clear this preference.",
     );
   });
 

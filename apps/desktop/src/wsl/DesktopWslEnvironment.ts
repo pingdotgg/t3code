@@ -1187,10 +1187,11 @@ export const makeWslAvailability = Effect.fn("DesktopWslEnvironment.makeWslAvail
     }
     // System32\wsl.exe is also an install stub on Windows without WSL, so check for its service.
     if (!(yield* wslServiceRegistered)) return { available: false, blockedByPolicy: false };
-    // A server in WSL reads Linux's policy, never this machine's, so a managed machine runs none.
+    // WSL reads the distro's policy, never this machine's, so a managed machine runs none unless
+    // the Windows policy opts in.
     return yield* (yield* DesktopManagedPolicy.DesktopManagedPolicy).read.pipe(
       Effect.map((found) =>
-        found === undefined
+        found === undefined || found.document.limits?.allowWsl === true
           ? { available: true, blockedByPolicy: false }
           : { available: false, blockedByPolicy: true },
       ),

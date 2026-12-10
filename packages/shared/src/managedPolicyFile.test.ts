@@ -239,6 +239,7 @@ describe("readManagedPolicy", () => {
               text("Settings", '{"enableAgentBrowserAccess": {"value": false, "locked": true}}'),
               text("UpdatesMode", "off"),
               dword("AllowNightly", 1),
+              dword("AllowWsl", 1),
               dword("Updates", 1),
               dword("Clients", 1),
               dword("AllowedDrivers", 1),
@@ -257,6 +258,7 @@ describe("readManagedPolicy", () => {
           limits: {
             maxRuntimeMode: "auto-accept-edits",
             telemetry: false,
+            allowWsl: true,
             updates: { mode: "off", allowNightly: true },
             clients: ["desktop", "local-browser", "remote"],
             providers: { allowedDrivers: ["codex", "claudeAgent", "UnknownDriver"] },
