@@ -48,6 +48,7 @@ import {
 const ANTIGRAVITY = ProviderDriverKind.make("antigravity");
 const CODEX = ProviderDriverKind.make("codex");
 const CLAUDE = ProviderDriverKind.make("claudeAgent");
+const KIRO = ProviderDriverKind.make("kiro");
 const hasBinaryPath = Schema.is(Schema.Struct({ binaryPath: Schema.String }));
 const decodeCodexSettings = Schema.decodeUnknownEffect(CodexSettings);
 const decodeAntigravitySettings = Schema.decodeUnknownEffect(AntigravitySettings);
@@ -504,7 +505,11 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
     const installer = driver ? installerRegistry.get(driver) : undefined;
     if (
       !driver ||
-      (driver !== ANTIGRAVITY && driver !== CODEX && driver !== CLAUDE && !installer)
+      (driver !== ANTIGRAVITY &&
+        driver !== CODEX &&
+        driver !== CLAUDE &&
+        driver !== KIRO &&
+        !installer)
     ) {
       return yield* new ProviderSetupError({
         instanceId,
@@ -565,6 +570,13 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
       return { driver, route: antigravityRoute(env), currentSettings };
     }
     const rawConfig = entry?.config;
+    if (driver === KIRO) {
+      const configuredBinary = hasBinaryPath(rawConfig) ? rawConfig.binaryPath.trim() : "";
+      if (refuseCustomExecutable && configuredBinary && configuredBinary !== "kiro-cli") {
+        return yield* customExecutable();
+      }
+      return { driver, route: vendorRoute("kiro", env), currentSettings };
+    }
     if (installer!.validateManagedConfig) {
       const validationError = installer!.validateManagedConfig(rawConfig);
       if (validationError !== null) {
@@ -680,6 +692,11 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
         yield* refreshDriverInstances(CLAUDE);
       }).pipe(Effect.ignore({ log: true })),
     ),
+    Effect.forkIn(scope),
+  );
+  yield* vendorInstallation.changes("kiro").pipe(
+    succeededOnce,
+    Stream.runForEach(() => refreshDriverInstances(KIRO).pipe(Effect.ignore({ log: true }))),
     Effect.forkIn(scope),
   );
   yield* vendorInstallation.changes("codex").pipe(

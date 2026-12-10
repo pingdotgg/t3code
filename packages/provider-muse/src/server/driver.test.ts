@@ -8,6 +8,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as Sink from "effect/Sink";
@@ -33,6 +34,7 @@ const layerTest = TestProviderHost.layer({
   Layer.provideMerge(IdAllocator.layer),
   Layer.provideMerge(McpProviderSessions.layer),
   Layer.provideMerge(ProviderLatestVersions.layer),
+  Layer.provideMerge(SecureRandom.layerWebCrypto),
   Layer.provideMerge(
     Layer.succeed(
       ProviderEventLoggers.ProviderEventLoggers,
@@ -140,7 +142,7 @@ it.layer(layerTest)("MuseDriver usage", (it) => {
           instanceId,
           displayName: "Muse test",
           enabled: true,
-          environment: [],
+          environment: [{ name: "META_API_KEY", value: "test-key", sensitive: true }],
           config: { ...MuseDriver.defaultConfig(), binaryPath: process.execPath },
         });
         yield* Stream.take(instance.snapshot.streamChanges, 1).pipe(Stream.runDrain);

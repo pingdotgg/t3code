@@ -44,6 +44,7 @@ import {
 } from "@t3tools/provider-core/server/snapshotSettings";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 import { FX_DRIVER_KIND } from "./acpSupport.ts";
+import { makeFxAuth } from "./auth.ts";
 
 const decodeFxSettings = Schema.decodeSync(FxSettings);
 
@@ -145,7 +146,7 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
     const canInstall = usesDefaultBinary && (managedInstallation?.supported ?? false);
     const stampIdentity = (provider: Parameters<typeof stampInstanceIdentity>[0]) => ({
       ...stampInstanceIdentity(provider),
-      setup: { canAuthenticate: false, canInstall },
+      setup: { canAuthenticate: true, canInstall },
     });
     const fxEnvForExecutable = (exec: FxManagedExecutable | undefined): NodeJS.ProcessEnv =>
       exec?.source === "managed" && !processEnv.FX_HOME?.trim()
@@ -286,6 +287,16 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
         ),
       );
 
+    const auth = yield* makeFxAuth({
+      instanceId,
+      settings: effectiveConfig,
+      cwd: host.paths.cwd,
+      runtime:
+        acquireRuntimeConfig ??
+        Effect.succeed({ binaryPath: effectiveConfig.binaryPath, environment: processEnv }),
+      onChanged: snapshot.refresh.pipe(Effect.ignore),
+    });
+
     return {
       instanceId,
       driverKind: FX_DRIVER_KIND,
@@ -319,6 +330,7 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
             ]).pipe(Effect.map(([machineSnapshot, skills]) => ({ ...machineSnapshot, skills }))),
       orchestrationAdapter,
       textGeneration: unsupportedTextGeneration,
+      auth,
     } satisfies ProviderInstance;
   }),
 };

@@ -19,6 +19,11 @@ const VENDOR_CLI_INSTALL_COMMANDS = {
     posix: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
     windows: "irm https://antigravity.google/cli/install.ps1 | iex",
   },
+  kiro: {
+    binary: "kiro-cli",
+    posix: "curl -fsSL https://cli.kiro.dev/install | bash",
+    windows: "irm 'https://cli.kiro.dev/install.ps1' | iex",
+  },
 } as const;
 
 export type VendorCliInstallDriver = keyof typeof VENDOR_CLI_INSTALL_COMMANDS;
@@ -68,6 +73,9 @@ function vendorCliInstallDirectory(
       return `${localAppData}\\Programs\\OpenAI\\Codex\\bin`;
     case "antigravity":
       return `${localAppData}\\agy\\bin`;
+    case "kiro":
+      // Kiro's MSI installs per machine and names this folder when it finishes.
+      return `${read("PROGRAMFILES") ?? "C:\\Program Files"}\\Kiro-Cli`;
   }
 }
 

@@ -4,12 +4,10 @@ Run [fx](https://fx.sh) in T3 Code using the fx login and backends configured on
 
 ## Set up and update
 
-1. Install fx on the server machine:
-   ```bash
-   curl -fsSL https://fx.sh/setup.sh | bash
-   ```
-2. Run `fx login` on that machine.
-3. Enable **fx** in **Settings → Providers** and refresh (set **Binary path** if `fx` isn't on `PATH`).
+1. Enable **fx** in **Settings → Providers** and click **Install** (or install fx yourself with `curl -fsSL https://fx.sh/setup.sh | bash` and set **Binary path** if `fx` isn't on `PATH`).
+2. Pick a backend under **Account** (Vercel AI Gateway, Google, Codex subscription, or Grok subscription) and click **Sign in**. API keys use `fx login vercel --api-key` or `fx login google --api-key` on the server.
+
+**Sign out** signs out of each account fx is signed in to; saved API keys stay.
 
 All fx instances on a machine share that machine's fx login.
 
@@ -17,7 +15,7 @@ All fx instances on a machine share that machine's fx login.
 
 ## Backends, models, skills, and MCP
 
-- **Backends**: fx supports Vercel AI Gateway, Google, Codex, Grok, and custom OpenAI-compatible endpoints. Each backend appears under its own heading in the model picker; switching backends applies per thread without changing your terminal's `fx provider` default. Signed-out backends show their login command (e.g. `fx login grok`).
+- **Backends**: fx supports Vercel AI Gateway, Google, Codex, Grok, and custom OpenAI-compatible endpoints. Each backend appears under its own heading in the model picker; switching backends applies per thread without changing your terminal's `fx provider` default. Signed-out backends say so in the model picker; sign in to them from **Settings → Providers**.
 - **Default model & effort**: **Default** uses fx's configured default for that project folder. **Effort** defaults to Medium.
 - **Skills & MCP**: Type `$` to invoke skills discovered by fx (case-insensitive deduplication; type exact case if two skills differ only in casing). MCP servers load from `~/.fx/mcp.json`.
 

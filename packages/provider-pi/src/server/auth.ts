@@ -1,0 +1,90 @@
+import { ProviderSetupError, type ProviderInstanceId } from "@t3tools/contracts";
+import * as CliLogin from "@t3tools/provider-core/server/cliLogin";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+
+/** Pi's account sign-ins (docs/subscriptions.md); API keys stay in Pi's own `/login`. */
+const PI_ACCOUNT_LOGINS = [
+  { id: "openai-codex", name: "ChatGPT plan (Codex)" },
+  { id: "openai", name: "ChatGPT plan" },
+  { id: "github-copilot", name: "GitHub Copilot" },
+  { id: "google-ai-ultra", name: "Google AI Ultra plan" },
+  { id: "kimi-coding", name: "Kimi Code" },
+  { id: "meta", name: "Meta Muse" },
+  { id: "xai", name: "SuperGrok or X Premium" },
+] as const;
+
+const PiAuthCheck = Schema.fromJsonString(
+  Schema.Struct({ status: Schema.String, authType: Schema.optional(Schema.String) }),
+);
+const decodePiAuthCheck = Schema.decodeUnknownOption(PiAuthCheck);
+
+export const makePiAuth = Effect.fn("makePiAuth")(function* (options: {
+  readonly instanceId: ProviderInstanceId;
+  readonly binaryPath: string;
+  readonly cwd: string;
+  readonly environment: NodeJS.ProcessEnv;
+  readonly home: string;
+  readonly onChanged: Effect.Effect<void>;
+}) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const path = yield* Path.Path;
+  const command = options.binaryPath || "pi";
+  const failure = (operation: string, detail: string) =>
+    new ProviderSetupError({ instanceId: options.instanceId, operation, detail });
+  const run = (args: ReadonlyArray<string>) =>
+    CliLogin.runCliCommand(command, args, options.environment).pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    );
+  const check = (provider: string) =>
+    run(["auth", "check", "--provider", provider, "--json", "--no-refresh"]).pipe(
+      Effect.map((result) =>
+        Option.flatMap(result, (output) => decodePiAuthCheck(output.stdout.trim())),
+      ),
+    );
+  const agentDir =
+    options.environment.PI_CODING_AGENT_DIR?.trim() || path.join(options.home, ".pi", "agent");
+  return yield* CliLogin.makeCliLoginAuth({
+    instanceId: options.instanceId,
+    credentialBinding: { owner: "provider", key: `pi:${agentDir}` },
+    runtime: Effect.succeed({ binaryPath: command, environment: options.environment }),
+    cwd: options.cwd,
+    methods: PI_ACCOUNT_LOGINS.map((login) => ({
+      id: login.id,
+      name: login.name,
+      description: null,
+      args: ["auth", "login", login.id],
+    })),
+    verify: (provider) =>
+      check(provider).pipe(
+        Effect.flatMap((result) =>
+          Option.exists(result, (check) => check.status === "ready")
+            ? Effect.void
+            : Effect.fail(failure("verify", "Pi did not save a sign-in for this account.")),
+        ),
+        Effect.ensuring(options.onChanged),
+      ),
+    // Removes account sign-ins only; API keys and environment variables stay.
+    logout: Effect.forEach(
+      PI_ACCOUNT_LOGINS,
+      (login) =>
+        check(login.id).pipe(
+          Effect.flatMap((result) =>
+            Option.exists(result, (check) => check.authType === "oauth")
+              ? run(["auth", "logout", login.id]).pipe(
+                  Effect.flatMap((output) =>
+                    Option.exists(output, (output) => output.code === 0)
+                      ? Effect.void
+                      : Effect.fail(failure("logout", `Pi could not sign out of ${login.name}.`)),
+                  ),
+                )
+              : Effect.void,
+          ),
+        ),
+      { discard: true },
+    ).pipe(Effect.ensuring(options.onChanged)),
+  });
+});

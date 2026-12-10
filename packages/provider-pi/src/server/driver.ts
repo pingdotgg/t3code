@@ -7,9 +7,12 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import { makePiAuth } from "./auth.ts";
 import { piUsageReader } from "./usage.ts";
 import { makePiTextGeneration } from "./textGeneration.ts";
 import { PiAdapterV2Driver, type PiAdapterV2DriverEnv } from "./adapter.ts";
@@ -56,7 +59,8 @@ export type PiDriverEnv =
   | FileSystem.FileSystem
   | HttpClient.HttpClient
   | ProviderLatestVersions.ProviderLatestVersions
-  | Path.Path;
+  | Path.Path
+  | SecureRandom.SecureRandom;
 
 const withInstanceIdentity =
   (input: {
@@ -72,6 +76,7 @@ const withInstanceIdentity =
     ...(input.displayName ? { displayName: input.displayName } : {}),
     ...(input.accentColor ? { accentColor: input.accentColor } : {}),
     continuation: { groupKey: input.continuationGroupKey },
+    setup: { canInstall: false, ...snapshot.setup, canAuthenticate: true },
   });
 
 export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, Path.Path> = {
@@ -193,6 +198,15 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, Path.Path> = {
       ),
     );
 
+    const auth = yield* makePiAuth({
+      instanceId,
+      binaryPath: effectiveConfig.binaryPath,
+      cwd: host.paths.cwd,
+      environment: processEnv,
+      home: yield* HostProcess.HomeDirectory,
+      onChanged: snapshot.refresh.pipe(Effect.ignore),
+    }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+
     return {
       instanceId,
       driverKind: DRIVER_KIND,
@@ -227,6 +241,7 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, Path.Path> = {
             ),
       orchestrationAdapter,
       textGeneration,
+      auth,
     } satisfies ProviderInstance;
   }),
 };

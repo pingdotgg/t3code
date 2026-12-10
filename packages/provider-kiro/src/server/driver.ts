@@ -14,7 +14,10 @@ import {
   type ProviderInstance,
 } from "@t3tools/provider-core/server/driver";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
-import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import {
+  mergeProviderInstanceEnvironment,
+  withVendorCliInstallPath,
+} from "@t3tools/provider-core/server/instanceEnvironment";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
 import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
@@ -118,7 +121,10 @@ export const KiroDriver: ProviderDriver<KiroSettings, KiroDriverEnv> = {
     }> = Effect.gen(function* () {
       const currentPlatform = yield* HostProcess.Platform;
       const hostEnv = yield* HostProcess.Environment;
-      const env = yield* mergeProviderInstanceEnvironment(environment, { ...hostEnv });
+      // A kiro-cli that Settings just installed is on the install script's folder, not this PATH.
+      const env = yield* withVendorCliInstallPath(
+        yield* mergeProviderInstanceEnvironment(environment, { ...hostEnv }),
+      );
       return { platform: currentPlatform, env };
     });
     const hasConfiguredApiKey: Effect.Effect<boolean> = readConfiguredProcessEnv.pipe(
@@ -170,7 +176,10 @@ export const KiroDriver: ProviderDriver<KiroSettings, KiroDriverEnv> = {
         accentColor,
         continuationGroupKey: continuationIdentity.continuationKey,
       })(draft),
-      setup: { canAuthenticate: true, canInstall: false },
+      setup: {
+        canAuthenticate: true,
+        canInstall: ["", "kiro-cli"].includes(config.binaryPath.trim()),
+      },
     });
     const effectiveConfig = {
       ...config,

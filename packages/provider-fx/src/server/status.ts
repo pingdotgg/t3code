@@ -51,12 +51,15 @@ const FX_MODEL_CAPABILITIES = createModelCapabilities({
   optionDescriptors: [FX_EFFORT_OPTION_DESCRIPTOR],
 });
 
-/** fx's built-in backends, in the order its `provider` option lists them. */
-const FX_BUILT_IN_BACKENDS = [
-  { id: "gateway", name: "Vercel AI Gateway", login: "fx login" },
-  { id: "google", name: "Google", login: "fx login google" },
-  { id: "codex", name: "Codex subscription", login: "fx login codex" },
-  { id: "grok", name: "Grok subscription", login: "fx login grok" },
+/**
+ * fx's built-in backends, in the order its `provider` option lists them. `account` is the name
+ * `fx login` and `fx logout` take for it.
+ */
+export const FX_BUILT_IN_BACKENDS = [
+  { id: "gateway", name: "Vercel AI Gateway", account: "vercel" },
+  { id: "google", name: "Google", account: "google" },
+  { id: "codex", name: "Codex subscription", account: "codex" },
+  { id: "grok", name: "Grok subscription", account: "grok" },
 ] as const;
 
 /** What `fx status` and `fx models` report for one backend. */
@@ -262,6 +265,28 @@ const readFxConfiguredBackends = Effect.fn("readFxConfiguredBackends")(function*
   );
 });
 
+const fxBackendEnvironment = (environment: NodeJS.ProcessEnv, backend: string) => ({
+  ...environment,
+  FX_PROVIDER: backend,
+  FX_MODEL: FX_DEFAULT_MODEL_SLUG,
+});
+
+/** The login method `fx status` names for one backend: `missing` when signed out. */
+export const readFxBackendAuth = Effect.fn("readFxBackendAuth")(function* (
+  settings: FxSettings,
+  environment: NodeJS.ProcessEnv,
+  backend: string,
+) {
+  const output = yield* readFxCli(
+    settings,
+    ["status", "--json"],
+    fxBackendEnvironment(environment, backend),
+  );
+  return Option.flatMap(output, decodeFxStatus).pipe(
+    Option.flatMap((status) => Option.fromNullishOr(nonEmptyTrimmed(status.auth))),
+  );
+});
+
 /**
  * `FX_PROVIDER` points `fx status` and `fx models` at one backend. fx
  * refuses a backend without a saved model unless `FX_MODEL` names one; any
@@ -270,9 +295,9 @@ const readFxConfiguredBackends = Effect.fn("readFxConfiguredBackends")(function*
 const probeFxBackend = Effect.fn("probeFxBackend")(function* (
   settings: FxSettings,
   environment: NodeJS.ProcessEnv,
-  backend: { readonly id: string; readonly name: string; readonly login?: string },
+  backend: { readonly id: string; readonly name: string; readonly account?: string },
 ) {
-  const env = { ...environment, FX_PROVIDER: backend.id, FX_MODEL: FX_DEFAULT_MODEL_SLUG };
+  const env = fxBackendEnvironment(environment, backend.id);
   const statusOutput = yield* runFxProbe(settings, ["status", "--json"], env);
   if (Option.isSome(statusOutput) && isUnknownFxBackend(statusOutput.value)) {
     return undefined;
@@ -296,9 +321,9 @@ const probeFxBackend = Effect.fn("probeFxBackend")(function* (
     name: backend.name,
     signedIn,
     signInHint:
-      backend.login === undefined
+      backend.account === undefined
         ? (nonEmptyTrimmed(status?.auth_help) ?? "fx has no credential for this backend.")
-        : `Signed out. Run \`${backend.login}\` on this machine.`,
+        : `Signed out. Sign in to ${backend.name} under Settings → Providers.`,
     models,
   } satisfies FxBackendProbe;
 });
@@ -385,7 +410,7 @@ export const checkFxProviderStatus = Effect.fn("checkFxProviderStatus")(function
       : statusAuth;
   const probe =
     auth.status === "unauthenticated"
-      ? { status: "error" as const, message: "Run `fx login` to sign in." }
+      ? { status: "error" as const, message: "Sign in to fx to continue." }
       : auth.status === "unknown"
         ? {
             status: "warning" as const,

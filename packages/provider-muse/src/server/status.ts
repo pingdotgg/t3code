@@ -1,10 +1,14 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
-import { ServerProviderModel } from "@t3tools/contracts";
+import { ServerProviderModel, type ServerProviderAuth } from "@t3tools/contracts";
 import { MuseSettings } from "../settings.ts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as Result from "effect/Result";
 import * as ChildProcess from "effect/process/ChildProcess";
 
@@ -36,6 +40,52 @@ const MUSE_PRESENTATION = {
 } as const;
 
 const FALLBACK_CAPABILITIES = museModelCapabilities();
+
+const MuseAuthFile = Schema.fromJsonString(
+  Schema.Struct({
+    providers: Schema.optional(
+      Schema.Struct({
+        meta: Schema.optional(
+          Schema.Struct({
+            access_token: Schema.optional(Schema.String),
+            api_key: Schema.optional(Schema.String),
+            user_email: Schema.optional(Schema.String),
+          }),
+        ),
+      }),
+    ),
+  }),
+);
+const decodeMuseAuthFile = Schema.decodeUnknownOption(MuseAuthFile);
+
+/**
+ * Muse's saved Meta login: an instance `META_API_KEY`, else the credential file `muse login`
+ * writes (`MUSE_AUTH_PATH`, else `$XDG_CONFIG_HOME/muse/auth.json`, else `~/.config`). macOS
+ * keeps the login in the Keychain, so a missing file there proves nothing.
+ */
+export const readMuseLogin = Effect.fn("readMuseLogin")(function* (
+  environment: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+): Effect.fn.Return<ServerProviderAuth, never, FileSystem.FileSystem | Path.Path> {
+  if (environment.META_API_KEY?.trim())
+    return { status: "authenticated", type: "apiKey", label: "META_API_KEY" };
+  const path = yield* Path.Path;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const home = environment.HOME?.trim();
+  const configHome =
+    environment.XDG_CONFIG_HOME?.trim() || (home ? path.join(home, ".config") : undefined);
+  const file =
+    environment.MUSE_AUTH_PATH?.trim() ||
+    (configHome ? path.join(configHome, "muse", "auth.json") : undefined);
+  const text = file
+    ? yield* fileSystem.readFileString(file).pipe(Effect.orElseSucceed(() => ""))
+    : "";
+  const meta = Option.getOrUndefined(decodeMuseAuthFile(text))?.providers?.meta;
+  const email = meta?.user_email?.trim();
+  if (meta?.access_token?.trim() || meta?.api_key?.trim())
+    return { status: "authenticated", ...(email ? { email } : {}) };
+  return { status: platform === "darwin" ? "unknown" : "unauthenticated" };
+});
 
 export const makePendingMuseProvider = Effect.fn("makePendingMuseProvider")(function* (
   settings: MuseSettings,
@@ -103,7 +153,7 @@ export const checkMuseProviderStatus = Effect.fn("checkMuseProviderStatus")(func
       status: "error",
       auth: { status: "unknown" },
       message: missing
-        ? "Muse Code CLI (`muse`) was not found. Install Muse Code and run `muse login` on this T3 server host."
+        ? "Muse Code CLI (`muse`) was not found. Install Muse Code on this T3 server host."
         : "Failed to execute Muse Code CLI. Check its binary path on this T3 server host.",
     });
   }
@@ -145,23 +195,25 @@ export const checkMuseProviderStatus = Effect.fn("checkMuseProviderStatus")(func
       status: "error",
       auth: { status: "unknown" },
       message:
-        "Muse Code SDK could not read the model catalog. Check your Muse installation and run `muse login` on this T3 server host.",
+        "Muse Code SDK could not read the model catalog. Check your Muse installation and sign-in on this T3 server host.",
     });
   }
   const models = catalog.success.value;
-  // MSP has no auth signal and serves cached models while logged out; failures surface on first turn.
+  // MSP has no auth signal and serves cached models while logged out, so read the saved login.
+  const auth = yield* readMuseLogin(museEnvironment, yield* HostProcess.Platform);
   return snapshot(
     {
       installed: true,
       version,
-      auth: { status: "unknown" },
-      ...(models.length > 0
-        ? { status: "ready" }
-        : {
-            status: "warning",
-            message:
-              "Muse Code returned no models. Run `muse login` on this T3 server host and refresh its status.",
-          }),
+      auth,
+      ...(auth.status === "unauthenticated"
+        ? { status: "warning", message: "Muse Code is not signed in. Sign in to continue." }
+        : models.length > 0
+          ? { status: "ready" }
+          : {
+              status: "warning",
+              message: "Muse Code returned no models. Sign in again, then refresh its status.",
+            }),
     },
     models,
   );
