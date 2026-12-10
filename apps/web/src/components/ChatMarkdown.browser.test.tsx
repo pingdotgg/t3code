@@ -1230,6 +1230,26 @@ describe("ChatMarkdown copy of file link labels", () => {
     };
     expect(label(link)).toBe(url);
   });
+
+  it("copies a destination with an unmatched parenthesis that parses back to the file", async () => {
+    setup();
+    const url = "file:///home/me/a(b/page.tsx";
+    await using screen = await renderText(`See <${url}> here`, {
+      className: "user-message-markdown",
+      lineBreaks: true,
+      parseRawHtml: false,
+      extensions: { userMessage: true, leadingWhitespace: true },
+    });
+    const copy = screen.container
+      .querySelector("[data-markdown-copy]")
+      ?.getAttribute("data-markdown-copy");
+    type Node = { tagName?: string; properties?: { href?: unknown }; children?: Node[] };
+    const hrefs = (node: Node): unknown[] =>
+      node.tagName === "a" ? [node.properties?.href] : (node.children ?? []).flatMap(hrefs);
+    expect(hrefs(markdownTree(copy ?? "", { singleTilde: false }) as Node)).toEqual([
+      "/home/me/a(b/page.tsx",
+    ]);
+  });
 });
 
 describe("ChatMarkdown copy of line breaks", () => {
