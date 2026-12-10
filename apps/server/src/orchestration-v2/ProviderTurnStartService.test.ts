@@ -2785,6 +2785,12 @@ effectIt.effect("fails the run without a retry when the provider needs sign-in",
         driver: ProviderDriverKind.make("antigravity"),
         providerSessionId: ProviderSessionId.make("new-provider-session"),
         requiresSignIn: true,
+        providerFailure: {
+          class: "permission_error",
+          message: "Google requires you to sign in again (invalid_grant / invalid_rapt).",
+          code: "invalid_rapt",
+          retryable: false,
+        },
       }),
     });
 
@@ -2797,8 +2803,10 @@ effectIt.effect("fails the run without a retry when the provider needs sign-in",
         type: "error",
         status: "failed",
         failure: {
-          class: "provider_error",
-          message: "Failed to open antigravity provider session new-provider-session.",
+          class: "permission_error",
+          message: "Google requires you to sign in again (invalid_grant / invalid_rapt).",
+          code: "invalid_rapt",
+          retryable: false,
         },
       },
     ]);

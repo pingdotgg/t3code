@@ -261,6 +261,23 @@ describe("watchAntigravityPromptOutcome", () => {
           retryable: false,
         }),
       );
+      assert.deepEqual(
+        yield* turn([
+          [USER_INPUT, input],
+          [
+            ERROR_MESSAGE,
+            errorPayload(
+              'HTTP 503 Service Unavailable\n\n{"error":{"code":503,"status":"UNAVAILABLE","message":"fixture-secret"}}',
+            ),
+          ],
+        ]),
+        reusable({
+          class: "provider_error",
+          message: "The Antigravity backend is unavailable (UNAVAILABLE). Retry the turn.",
+          code: "UNAVAILABLE",
+          retryable: true,
+        }),
+      );
       assert.deepInclude(
         (yield* turn([
           [USER_INPUT, input],
