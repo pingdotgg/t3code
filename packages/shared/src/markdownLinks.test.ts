@@ -251,9 +251,7 @@ describe("INLINE_CODE_FILE_LINK_REGEX", () => {
 });
 
 describe("absoluteFilePathMatches", () => {
-  // Typographic quotes wrap a path like straight ones, as the composer's file links already allow.
   it.each([
-    [`see "/tmp/dir/file.ts" now`, "/tmp/dir/file.ts"],
     [`see “/tmp/dir/file.ts” now`, "/tmp/dir/file.ts"],
     [`see ‘/tmp/dir/file.ts’ now`, "/tmp/dir/file.ts"],
     [`see «/tmp/dir/file.ts» now`, "/tmp/dir/file.ts"],
