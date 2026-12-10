@@ -213,6 +213,7 @@ private final class ScheduledTaskViewController: SettingsList {
     private var baseline: ScheduleDraft
     private let commandID = UUID().uuidString
     private var busy = false
+    private var webhookNotice: (text: String, expiry: Task<Void, Never>)?
     private var changed: Bool { draft != baseline }
     private var current: JSON? { draft.original.flatMap { list.task($0["id"]) } }
     private var webhook: WebhookAddress? {
@@ -260,10 +261,10 @@ private final class ScheduledTaskViewController: SettingsList {
     private func render() {
         let removed = draft.original != nil && current == nil
         let conflict = !removed && !draft.canReplace(current)
-        let canEdit = list.canOperate && !removed && !conflict && !list.unavailable && !busy
+        let canEdit = list.canOperate && !removed && !conflict && !list.unavailable
         isModalInPresentation = changed || busy
         navigationItem.backAction = changed || busy ? UIAction { [weak self] _ in self?.leave() } : nil
-        navigationItem.rightBarButtonItem?.isEnabled = canEdit && changed && draft.payload() != nil && project != nil
+        navigationItem.rightBarButtonItem?.isEnabled = canEdit && !busy && changed && draft.payload() != nil && project != nil
         tableView.isUserInteractionEnabled = !busy
         var next: [Section] = []
         if list.unavailable {
@@ -504,7 +505,8 @@ private final class ScheduledTaskViewController: SettingsList {
             })
             let note: String
             if let hook = webhook {
-                rows.append(Row(String(localized: "Copy webhook URL"), detail: hook.origin, symbol: "doc.on.doc", color: .systemBlue) { [weak self] in
+                rows.append(Row(webhookNotice?.text ?? String(localized: "Copy webhook URL"), detail: hook.origin,
+                                symbol: webhookNotice == nil ? "doc.on.doc" : "checkmark.circle.fill", color: .systemBlue) { [weak self] in
                     self?.copyWebhook(hook)
                 })
                 rows.append(Row(String(localized: "Rotate URL"), symbol: "arrow.triangle.2.circlepath", color: .systemRed) { [weak self] in
@@ -585,13 +587,15 @@ private final class ScheduledTaskViewController: SettingsList {
     }
 
     private func webhookFeedback(_ message: String) {
-        navigationItem.prompt = message
+        webhookNotice?.expiry.cancel()
+        webhookNotice = (message, Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            self?.webhookNotice = nil
+            self?.render()
+        })
+        render()
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         UIAccessibility.post(notification: .announcement, argument: message)
-        Task { [weak self] in
-            try? await Task.sleep(for: .seconds(3))
-            if self?.navigationItem.prompt == message { self?.navigationItem.prompt = nil }
-        }
     }
 
     private func pickDate(once: Bool) {
