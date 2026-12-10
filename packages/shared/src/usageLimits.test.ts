@@ -808,12 +808,13 @@ describe("pools", () => {
       now,
     );
     expect(untimed[0]?.windows[0]?.pace).toBe("on");
+    // a's last 10% fits before its reset and b's 30% before b's, so no quota is lost.
     expect(session).toMatchObject({
       id: "five_hour",
       remainingPercent: 40,
       usedPercent: 60,
-      pace: "under",
-      paceRemainingPercent: 30,
+      pace: "on",
+      paceRemainingPercent: 20,
     });
     expect(
       session?.resets.map((reset) => [reset.member.account.key, reset.restoresPercent]),
@@ -891,6 +892,63 @@ describe("pools", () => {
         );
         expect(pooled?.windows[0]).toMatchObject({ usedPercent: used, remainingPercent: left });
       }
+    }
+
+    // A hub that drains accounts in reset order leaves the later one untouched at even pace.
+    for (const { members, pace, floor } of [
+      {
+        members: [
+          [0, "2026-09-08T18:00:00.000Z"],
+          [50, "2026-09-05T06:00:00.000Z"],
+        ],
+        pace: "on",
+        floor: 25,
+      },
+      {
+        members: [
+          [60, "2026-09-10T00:00:00.000Z"],
+          [100, "2026-09-06T12:00:00.000Z"],
+        ],
+        pace: "ahead",
+        floor: 43,
+      },
+      {
+        members: [
+          [0, "2026-09-07T12:00:00.000Z"],
+          [0, "2026-09-04T00:00:00.000Z"],
+        ],
+        pace: "under",
+        floor: 7,
+      },
+      // A reset that already passed has refilled, whatever the last reading says.
+      {
+        members: [
+          [50, "2026-09-06T00:00:00.000Z"],
+          [100, "2026-09-02T12:00:00.000Z"],
+        ],
+        pace: "on",
+        floor: 36,
+      },
+    ] as const) {
+      const [pooled] = collectLimitPools(
+        members.map(([usedPercent, resetsAt], index) => ({
+          key: `drained-${index}`,
+          driver: claude,
+          displayName: `Drained ${index}`,
+          email: undefined,
+          plan: undefined,
+          accentColor: undefined,
+          environments: [],
+          sourceLabel: null,
+          redeem: null,
+          limits: {
+            checkedAt,
+            windows: [{ ...weekly, usedPercent, resetsAt }],
+          },
+        })),
+        now,
+      );
+      expect(pooled?.windows[0]).toMatchObject({ pace, paceRemainingPercent: floor });
     }
   });
 });

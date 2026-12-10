@@ -798,18 +798,23 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
         members.map((m) => m.window.usedPercent * weightOf.get(m)!).sort((a, b) => a - b),
       ) / totalWeight;
     // Judge pace only for windows with reset clocks; others add spend without elapsed time.
-    const timed = members.flatMap((m) => {
-      const share = elapsedShare(m.window, now);
-      return share === null
-        ? []
-        : [{ used: m.window.usedPercent, elapsed: share, weight: weightOf.get(m)! }];
-    });
-    const timedWeight = timed.reduce((sum, t) => sum + t.weight, 0);
-    const timedUsed = timed.reduce((sum, t) => sum + t.used * t.weight, 0) / timedWeight;
-    const meanElapsed =
-      timed.length > 0
-        ? timed.reduce((sum, t) => sum + t.elapsed * t.weight, 0) / timedWeight
-        : null;
+    const timedPace = poolPace(
+      members.flatMap((m) => {
+        const resetAt = resetMillis(m.window);
+        const minutes = m.window.windowDurationMins;
+        return resetAt === null || minutes === undefined || minutes <= 0
+          ? []
+          : [
+              {
+                usedPercent: m.window.usedPercent,
+                weight: weightOf.get(m)!,
+                resetAt,
+                durationMs: minutes * MINUTE,
+              },
+            ];
+      }),
+      now,
+    );
     const resets = members
       .flatMap((member) => {
         const at = resetMillis(member.window);
@@ -836,8 +841,8 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
       ),
       usedPercent: Math.round(usedPercent),
       remainingPercent: Math.round(100 - usedPercent),
-      pace: meanElapsed === null ? null : paceOfShares(timedUsed, meanElapsed),
-      paceRemainingPercent: meanElapsed === null ? null : Math.round((1 - meanElapsed) * 100),
+      pace: timedPace?.pace ?? null,
+      paceRemainingPercent: timedPace?.floorPercent ?? null,
       resets,
     };
   });
@@ -898,6 +903,51 @@ function paceOfShares(usedPercent: number, elapsed: number): LimitPace {
   if (gap > 5) return "ahead";
   if (gap < -5) return "under";
   return "on";
+}
+
+interface TimedShare {
+  readonly usedPercent: number;
+  readonly weight: number;
+  readonly resetAt: number;
+  readonly durationMs: number;
+}
+
+// Pooled quota is spendable from any member but expires at that member's reset. At the pool's
+// sustainable rate it is ahead when it would run dry before a refill and under when quota would
+// expire unspent. The floor is the least it can have left now; one member reduces to paceOf.
+function poolPace(shares: readonly TimedShare[], now: number) {
+  if (shares.length === 0) return null;
+  const totalWeight = shares.reduce((sum, share) => sum + share.weight, 0);
+  const timed = shares
+    .map((share) => {
+      // A passed reset already refilled the member, whatever its last reading says.
+      const behind =
+        share.resetAt > now ? 0 : Math.floor((now - share.resetAt) / share.durationMs) + 1;
+      const capacity = (share.weight * 100) / totalWeight;
+      const used = behind > 0 ? 0 : share.usedPercent;
+      return {
+        capacity,
+        remaining: (capacity * (100 - used)) / 100,
+        at: Math.min(share.resetAt + behind * share.durationMs, now + share.durationMs),
+        rate: capacity / share.durationMs,
+      };
+    })
+    .sort((left, right) => left.at - right.at);
+  const rate = timed.reduce((sum, share) => sum + share.rate, 0);
+  const left = timed.reduce((sum, share) => sum + share.remaining, 0);
+  let floor = 0;
+  let expiring = 0;
+  let refilled = 0;
+  let wastes = false;
+  for (const share of timed) {
+    const spendable = rate * (share.at - now);
+    floor = Math.max(floor, spendable - refilled);
+    expiring += share.remaining;
+    if (expiring - spendable > 5) wastes = true;
+    refilled += share.capacity;
+  }
+  const pace: LimitPace = left - floor < -5 ? "ahead" : wastes ? "under" : "on";
+  return { pace, floorPercent: Math.round(Math.min(100, floor)) };
 }
 
 /** One redeemable reset as clients offer it; `input` already names the chosen credit. */
