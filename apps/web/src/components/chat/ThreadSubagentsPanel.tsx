@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { LegendList } from "@legendapp/list/react";
+import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   sideThreadComposer,
@@ -48,6 +48,7 @@ import {
 import { createContext, Fragment, use, useRef, useState, type ReactNode } from "react";
 
 import { RelativeTime } from "~/components/RelativeTime";
+import { useLegendListRef } from "~/hooks/useLegendListRef";
 import { useSideThreadTrigger } from "~/hooks/useSideThreadTrigger";
 import { openSideThread } from "~/lib/sideChatPane";
 import { cn } from "~/lib/utils";
@@ -77,6 +78,7 @@ import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { useOpenThreadFamily } from "../ThreadRouteView";
 import { Button } from "../ui/button";
 import { MiddleTruncate } from "../ui/middle-truncate";
+import { getVirtualizedScrollFadeClassName } from "../ui/scroll-area";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
@@ -852,6 +854,16 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
   );
   const [stoppingId, setStoppingId] = useState<string | null>(null);
   const rowMemory = useRef(new Map<string, RowMemory>());
+  const listRef = useRef<LegendListRef | null>(null);
+  const [fadeTop, setFadeTop] = useState(false);
+  const [fadeBottom, setFadeBottom] = useState(false);
+  const updateScrollFade = () => {
+    const state = listRef.current?.getState();
+    if (!state) return;
+    setFadeTop(!state.isAtStart);
+    setFadeBottom(!state.isAtEnd);
+  };
+  const listCallbackRef = useLegendListRef(listRef, updateScrollFade);
 
   const currentThread = projection?.thread ?? currentShell?.source ?? null;
   const overview = deriveThreadSubagentsOverview({
@@ -968,6 +980,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
           {/* A long-running orchestrator can own thousands of subagents; only the rows in view
             are mounted. */}
           <LegendList<ThreadSubagentOverviewRow>
+            ref={listCallbackRef}
             data={overview.rows}
             keyExtractor={(row) => row.key}
             renderItem={({ item: row }) => <SubagentRowItem row={row} />}
@@ -991,7 +1004,11 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
             }
             estimatedItemSize={48}
             drawDistance={480}
-            className="min-h-0 flex-1 overscroll-contain p-1.5"
+            onScroll={updateScrollFade}
+            className={cn(
+              "min-h-0 flex-1 overscroll-contain p-1.5",
+              getVirtualizedScrollFadeClassName({ top: fadeTop, bottom: fadeBottom }),
+            )}
           />
 
           <footer className="flex items-center justify-between border-t border-border/60 px-2.5 py-1.5 text-2xs text-muted-foreground">
