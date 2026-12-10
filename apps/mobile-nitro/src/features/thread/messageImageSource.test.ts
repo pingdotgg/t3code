@@ -183,4 +183,12 @@ describe("data image URI decoding", () => {
     );
     expect(svg).toBe('<svg width="10" height="10"/>');
   });
+
+  it("keeps literal percent signs and colours in SVG data URIs, and drops a trailing fragment", () => {
+    expect(
+      decodeInlineSvgDataUrl(
+        `data:image/svg+xml,%3Csvg width='100%' fill='#f00'%3E%3C/svg%3E#icon`,
+      ),
+    ).toBe("<svg width='100%' fill='#f00'></svg>");
+  });
 });
