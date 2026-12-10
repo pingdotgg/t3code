@@ -44,6 +44,7 @@ import {
   formatThreadWatchEvent,
   makeThreadWatchReducer,
   openThreadStream,
+  resumingThreadStream,
   ThreadWatchError,
 } from "./threadWatch.ts";
 
@@ -1290,17 +1291,14 @@ const waitForStdoutClose = Effect.callback<void>((resume) => {
     resume(Effect.void);
     return;
   }
-  const onError = (error: NodeJS.ErrnoException) => {
-    if (error.code === "EPIPE") resume(Effect.void);
-  };
-  const onClose = () => {
+  const onEnd = () => {
     resume(Effect.void);
   };
-  process.stdout.on("error", onError);
-  process.stdout.on("close", onClose);
+  process.stdout.on("error", onEnd);
+  process.stdout.on("close", onEnd);
   return Effect.sync(() => {
-    process.stdout.off("error", onError);
-    process.stdout.off("close", onClose);
+    process.stdout.off("error", onEnd);
+    process.stdout.off("close", onEnd);
   });
 });
 
@@ -1323,7 +1321,16 @@ const watchThread = Effect.fn("cli.thread.watch")(function* (
           environmentAuth.revokeSession(session.sessionId).pipe(Effect.ignore({ log: true })),
       );
       const reduce = makeThreadWatchReducer(threadId);
-      const watchLoop = openThreadStream({ origin, token: issued.token, threadId }).pipe(
+      const watchLoop = resumingThreadStream(
+        (afterSequence) =>
+          openThreadStream({
+            origin,
+            token: issued.token,
+            threadId,
+            ...(afterSequence === undefined ? {} : { afterSequence }),
+          }),
+        (error) => error._tag === "RpcClientError",
+      ).pipe(
         Stream.map(reduce),
         Stream.takeUntil((step) => step.done),
         Stream.runForEach((step) =>

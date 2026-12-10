@@ -25,8 +25,11 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadStreamItem,
   type OrchestrationV2TurnItem,
+  type OrchestrationV2ProviderThread,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
+  ProviderThreadId,
   RunId,
   RuntimeRequestId,
   ThreadId,
@@ -39,10 +42,13 @@ import * as RelayClient from "@t3tools/shared/relayClient";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
 import * as FileSystem from "effect/FileSystem";
 import { Command } from "effect/cli";
@@ -169,6 +175,7 @@ import { threadCommand } from "./thread.ts";
 import {
   formatThreadWatchEvent,
   makeThreadWatchReducer,
+  resumingThreadStream,
   type ThreadWatchEvent,
 } from "./threadWatch.ts";
 
@@ -177,6 +184,12 @@ const authHooks = vi.hoisted(() => ({
   revokedSessionIds: [] as Array<string>,
   nextToken: "synthetic-watch-token",
 }));
+
+const setupAuthHooks = () => {
+  authHooks.issuedRequests.length = 0;
+  authHooks.revokedSessionIds.length = 0;
+  authHooks.nextToken = "synthetic-watch-token";
+};
 
 vi.mock("../auth/EnvironmentAuth.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../auth/EnvironmentAuth.ts")>();
@@ -793,19 +806,23 @@ it("emits active snapshot state once and skips stale historical interactive card
 
 it("handles error attachment, role mapping, node runId lookup, and interactive cards", () => {
   const reduce = makeThreadWatchReducer(threadId);
-  assert.deepStrictEqual(reduce(makeSnapshotItem(1)), { events: [], done: false });
-
   const failRun = makeRun({ id: RunId.make("run-fail"), status: "running", startedAt: t1 });
   const dynamicNode = makeNode({ id: NodeId.make("node-dyn"), runId: failRun.id });
+  assert.deepStrictEqual(
+    reduce(makeSnapshotItem(0, makeProjection({ runs: [failRun] }))).events.map(
+      (event) => event.type,
+    ),
+    ["run_started"],
+  );
 
   assert.deepStrictEqual(
-    reduce(makeStreamEventItem(2, { type: "node.updated", occurredAt: t1, payload: dynamicNode })),
+    reduce(makeStreamEventItem(1, { type: "node.updated", occurredAt: t1, payload: dynamicNode })),
     { events: [], done: false },
   );
   // auth_refresh and dynamic_tool_call are ignored; mcp-elicitation maps to user_input.
   assert.deepStrictEqual(
     reduce(
-      makeStreamEventItem(3, {
+      makeStreamEventItem(2, {
         type: "runtime-request.updated",
         occurredAt: t1,
         payload: makeRequest({ id: RuntimeRequestId.make("req-auth"), kind: "auth_refresh" }),
@@ -815,7 +832,7 @@ it("handles error attachment, role mapping, node runId lookup, and interactive c
   );
   assert.deepStrictEqual(
     reduce(
-      makeStreamEventItem(4, {
+      makeStreamEventItem(3, {
         type: "runtime-request.updated",
         occurredAt: t1,
         payload: makeRequest({ id: RuntimeRequestId.make("req-dyn"), kind: "dynamic_tool_call" }),
@@ -825,7 +842,7 @@ it("handles error attachment, role mapping, node runId lookup, and interactive c
   );
   assert.deepStrictEqual(
     reduce(
-      makeStreamEventItem(5, {
+      makeStreamEventItem(4, {
         type: "runtime-request.updated",
         occurredAt: t1,
         payload: makeRequest({
@@ -851,12 +868,12 @@ it("handles error attachment, role mapping, node runId lookup, and interactive c
     },
   );
 
-  // Error turn item attaches to run_finished.
+  // The root node's failed error item attaches to run_finished; a later subagent error does not.
   const failErrorItem: OrchestrationV2TurnItem = {
     id: TurnItemId.make("item-err"),
     threadId,
     runId: failRun.id,
-    nodeId: dynamicNode.id,
+    nodeId: failRun.rootNodeId,
     providerThreadId: null,
     providerTurnId: null,
     nativeItemRef: null,
@@ -875,12 +892,30 @@ it("handles error attachment, role mapping, node runId lookup, and interactive c
       retryable: false,
     },
   };
+  const subagentErrorItem: OrchestrationV2TurnItem = {
+    ...failErrorItem,
+    id: TurnItemId.make("item-err-subagent"),
+    nodeId: dynamicNode.id,
+    ordinal: 3,
+    updatedAt: t3,
+    failure: { ...failErrorItem.failure, message: "Subagent failed" },
+  };
+  assert.deepStrictEqual(
+    reduce(
+      makeStreamEventItem(5, {
+        type: "turn-item.updated",
+        occurredAt: t2,
+        payload: failErrorItem,
+      }),
+    ),
+    { events: [], done: false },
+  );
   assert.deepStrictEqual(
     reduce(
       makeStreamEventItem(6, {
         type: "turn-item.updated",
         occurredAt: t2,
-        payload: failErrorItem,
+        payload: subagentErrorItem,
       }),
     ),
     { events: [], done: false },
@@ -1051,6 +1086,222 @@ it("handles error attachment, role mapping, node runId lookup, and interactive c
     },
   );
 });
+
+it("finishes announced runs on a resnapshot and asks for background work that needs the user", () => {
+  const reduce = makeThreadWatchReducer(threadId);
+  const historyRun = makeRun({
+    id: RunId.make("run-history"),
+    status: "failed",
+    startedAt: t0,
+    completedAt: t0,
+  });
+  const activeRun = makeRun({
+    id: RunId.make("run-active"),
+    ordinal: 2,
+    status: "running",
+    startedAt: t1,
+  });
+  const queuedRun = makeRun({ id: RunId.make("run-queued"), ordinal: 3, status: "queued" });
+  const signInTask = {
+    taskId: "task-sign-in",
+    kind: "command" as const,
+    runId: activeRun.id,
+    awaited: true as const,
+    needsUserAction: true as const,
+    needsUserActionAt: DateTime.formatIso(t1),
+  };
+  const providerThread: OrchestrationV2ProviderThread = {
+    id: ProviderThreadId.make("provider-thread-1"),
+    driver: ProviderDriverKind.make("codex"),
+    providerInstanceId,
+    providerSessionId: null,
+    appThreadId: threadId,
+    ownerNodeId: null,
+    nativeThreadRef: null,
+    nativeConversationHeadRef: null,
+    status: "active",
+    firstRunOrdinal: 1,
+    lastRunOrdinal: 2,
+    handoffIds: [],
+    forkedFrom: null,
+    pendingBackgroundTasks: [signInTask, { taskId: "task-dev-server", kind: "command" }],
+    createdAt: t0,
+    updatedAt: t1,
+  };
+
+  assert.deepStrictEqual(
+    reduce(
+      makeSnapshotItem(
+        5,
+        makeProjection({
+          runs: [historyRun, activeRun, queuedRun],
+          providerThreads: [providerThread],
+        }),
+      ),
+    ).events.map((event) => [event.type, "runId" in event ? event.runId : null]),
+    [
+      ["run_started", activeRun.id],
+      ["waiting_for_input", activeRun.id],
+    ],
+  );
+
+  // A queued run cancelled before it started was never announced, so it never finishes.
+  assert.deepStrictEqual(
+    reduce(
+      makeStreamEventItem(6, {
+        type: "run.updated",
+        occurredAt: t2,
+        payload: { ...queuedRun, status: "cancelled", completedAt: t2 },
+      }),
+    ),
+    { events: [], done: false },
+  );
+
+  const rootError: OrchestrationV2TurnItem = {
+    id: TurnItemId.make("item-root-error"),
+    threadId,
+    runId: activeRun.id,
+    nodeId: activeRun.rootNodeId,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 4,
+    status: "failed",
+    title: "Error",
+    startedAt: t3,
+    completedAt: t3,
+    updatedAt: t3,
+    type: "error",
+    failure: { class: "provider_error", message: "Provider crashed", code: null, retryable: false },
+  };
+  // After a reconnect the server may answer with a fresh snapshot instead of a replay.
+  assert.deepStrictEqual(
+    reduce(
+      makeSnapshotItem(
+        9,
+        makeProjection({
+          runs: [
+            historyRun,
+            { ...activeRun, status: "failed", completedAt: t3 },
+            { ...queuedRun, status: "cancelled", completedAt: t2 },
+          ],
+          turnItems: [rootError],
+          providerThreads: [providerThread],
+        }),
+      ),
+    ),
+    {
+      events: [
+        {
+          type: "run_finished",
+          threadId,
+          runId: activeRun.id,
+          status: "failed",
+          error: "Provider crashed",
+          occurredAt: DateTime.formatIso(t3),
+        },
+      ],
+      done: false,
+    },
+  );
+
+  // The same task asking again later is a new wait.
+  assert.deepStrictEqual(
+    reduce(
+      makeStreamEventItem(10, {
+        type: "provider-thread.updated",
+        occurredAt: t3,
+        payload: {
+          ...providerThread,
+          pendingBackgroundTasks: [{ ...signInTask, needsUserActionAt: DateTime.formatIso(t3) }],
+        },
+      }),
+    ),
+    {
+      events: [
+        {
+          type: "waiting_for_input",
+          threadId,
+          runId: activeRun.id,
+          requestId: "task-sign-in",
+          kind: "user_input",
+          requestKind: "background_task",
+          occurredAt: DateTime.formatIso(t3),
+        },
+      ],
+      done: false,
+    },
+  );
+});
+
+it.effect("resumes a dropped stream from its last sequence and gives up after three tries", () =>
+  Effect.gen(function* () {
+    const dropped = { _tag: "Dropped" } as const;
+    const refused = { _tag: "Refused" } as const;
+    type TestStream = Stream.Stream<
+      OrchestrationV2ThreadStreamItem,
+      typeof dropped | typeof refused
+    >;
+    const opened: Array<number | undefined> = [];
+    const attempts: ReadonlyArray<TestStream> = [
+      Stream.concat(Stream.make(makeSnapshotItem(4)), Stream.fail(dropped)),
+      Stream.fail(dropped),
+      Stream.concat(
+        Stream.make(
+          makeStreamEventItem(7, {
+            type: "thread.deleted",
+            occurredAt: t1,
+            payload: makeThread(),
+          }),
+        ),
+        Stream.fail(dropped),
+      ),
+      Stream.fail(dropped),
+      Stream.fail(dropped),
+      Stream.fail(dropped),
+    ];
+    const fiber = yield* resumingThreadStream(
+      (afterSequence) => {
+        opened.push(afterSequence);
+        return attempts[opened.length - 1] ?? Stream.fail(refused);
+      },
+      (error) => error._tag === "Dropped",
+    ).pipe(
+      Stream.map((item) => item.kind),
+      Stream.runCollect,
+      Effect.flip,
+      Effect.forkChild({ startImmediately: true }),
+    );
+    // A delivered item resets the backoff, so the delays run 250ms, 500ms, then 250ms, 500ms, 1s.
+    for (const millis of [250, 500, 250, 500, 1000]) {
+      yield* TestClock.adjust(Duration.millis(millis));
+    }
+    assert.deepStrictEqual(yield* Fiber.join(fiber), dropped);
+    assert.deepStrictEqual(opened, [undefined, 4, 4, 7, 7, 7]);
+
+    const neverDelivered: Array<number | undefined> = [];
+    const initialFailure = yield* resumingThreadStream(
+      (afterSequence) => {
+        neverDelivered.push(afterSequence);
+        return Stream.fail(dropped);
+      },
+      () => true,
+    ).pipe(Stream.runCollect, Effect.flip);
+    assert.deepStrictEqual(initialFailure, dropped);
+    assert.deepStrictEqual(neverDelivered, [undefined]);
+
+    const notResumable: Array<number | undefined> = [];
+    yield* resumingThreadStream(
+      (afterSequence): TestStream => {
+        notResumable.push(afterSequence);
+        return Stream.concat(Stream.make(makeSnapshotItem(4)), Stream.fail(refused));
+      },
+      (error) => error._tag === "Dropped",
+    ).pipe(Stream.runCollect, Effect.flip);
+    assert.deepStrictEqual(notResumable, [undefined]);
+  }),
+);
 
 it("formats plain-text events onto single lines", () => {
   const events: ReadonlyArray<ThreadWatchEvent> = [
@@ -1224,6 +1475,7 @@ const startWatchTestServer = (input: {
   readonly storedEventsByThread: ReadonlyMap<ThreadId, ReadonlyArray<OrchestrationV2StoredEvent>>;
   readonly receivedAuthHeaders: Array<string | undefined>;
   readonly unauthorizedToken?: string;
+  readonly failingStreamThreadIds?: ReadonlySet<ThreadId>;
 }) =>
   Effect.gen(function* () {
     const configSources = Layer.mergeAll(
@@ -1284,12 +1536,25 @@ const startWatchTestServer = (input: {
             projection: makeProjection({ thread: makeThread(requestedThreadId) }),
           });
         },
-        streamStoredEventsFrom: (params) =>
-          Stream.fromIterable(
+        streamStoredEventsFrom: (params) => {
+          const events = Stream.fromIterable(
             params?.threadId === undefined
               ? []
               : (input.storedEventsByThread.get(params.threadId) ?? []),
-          ),
+          );
+          return params?.threadId !== undefined &&
+            input.failingStreamThreadIds?.has(params.threadId) === true
+            ? Stream.concat(
+                events,
+                Stream.fail(
+                  new Orchestrator.OrchestratorProjectionError({
+                    threadId: params.threadId,
+                    cause: new Error("Event store closed"),
+                  }),
+                ),
+              )
+            : events;
+        },
       }),
     );
 
@@ -1317,7 +1582,9 @@ it.live(
       const path = yield* Path.Path;
       const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-watch-cli-" });
 
+      setupAuthHooks();
       const missingThreadId = ThreadId.make("thread-missing");
+      const failingThreadId = ThreadId.make("thread-stream-fails");
       const notRunningError = yield* Command.runWith(threadCommand, { version: "0.0.0" })([
         "watch",
         threadId,
@@ -1355,9 +1622,13 @@ it.live(
 
       const receivedAuthHeaders: Array<string | undefined> = [];
       const origin = yield* startWatchTestServer({
-        storedEventsByThread: new Map([[threadId, events]]),
+        storedEventsByThread: new Map([
+          [threadId, events],
+          [failingThreadId, []],
+        ]),
         receivedAuthHeaders,
         unauthorizedToken: "unauthorized-watch-token",
+        failingStreamThreadIds: new Set([failingThreadId]),
       });
       const parsedOrigin = new URL(origin);
       yield* persistServerRuntimeState({
@@ -1372,10 +1643,6 @@ it.live(
         Command.runWith(threadCommand, { version: "0.0.0" })(args).pipe(
           Effect.provideService(HostProcess.WorkingDirectory, baseDir),
         );
-
-      authHooks.issuedRequests.length = 0;
-      authHooks.revokedSessionIds.length = 0;
-      authHooks.nextToken = "synthetic-watch-token";
 
       yield* runCli(["watch", threadId, "--json", "--base-dir", baseDir]);
       assert.strictEqual(receivedAuthHeaders[0], "Bearer synthetic-watch-token");
@@ -1421,6 +1688,23 @@ it.live(
         `Could not watch thread ${missingThreadId}`,
       );
 
+      // A failure after the snapshot names the stream, not a missing thread.
+      const streamError = yield* runCli([
+        "watch",
+        failingThreadId,
+        "--json",
+        "--base-dir",
+        baseDir,
+      ]).pipe(Effect.flip);
+      assert.strictEqual(streamError._tag, "ThreadWatchError");
+      if (streamError._tag === "ThreadWatchError") {
+        assert.strictEqual(streamError.reason, "stream_failed");
+      }
+      assert.include(
+        String((yield* TestConsole.errorLines).at(-1)),
+        `The watch stream for thread ${failingThreadId} failed: Failed while streaming`,
+      );
+
       authHooks.nextToken = "unauthorized-watch-token";
       const unauthorizedError = yield* runCli([
         "watch",
@@ -1433,7 +1717,7 @@ it.live(
       if (unauthorizedError._tag === "ThreadWatchError") {
         assert.strictEqual(unauthorizedError.reason, "unauthorized");
       }
-      assert.lengthOf(authHooks.revokedSessionIds, 4);
+      assert.lengthOf(authHooks.revokedSessionIds, 5);
     }).pipe(
       Effect.scoped,
       Effect.provide(
