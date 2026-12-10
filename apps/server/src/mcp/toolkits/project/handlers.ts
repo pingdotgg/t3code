@@ -686,11 +686,36 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             code: "invalid_request",
             message: "Every message needs a createdAt that is a date.",
           });
+        const { scratch } = input;
+        if (
+          scratch !== undefined &&
+          (input.projectId !== undefined ||
+            input.worktreePath !== undefined ||
+            input.bundle !== undefined ||
+            input.subagentBranches !== undefined)
+        )
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message:
+              "A No project thread brings its own folder; omit projectId, worktreePath, bundle and subagentBranches.",
+          });
+        const projectId =
+          scratch === undefined
+            ? input.projectId
+            : (yield* (yield* ManagedProjectFolders.ManagedProjectFolders).ensureScratchProject.pipe(
+                Effect.mapError(
+                  (error) =>
+                    new OrchestratorMcpFailure({ code: "invalid_request", message: error.message }),
+                ),
+              )).projectId;
         const projects = yield* access;
-        const project = yield* projects
-          .getById(input.projectId)
-          .pipe(Effect.mapError(unavailable), Effect.map(Option.getOrUndefined));
-        if (project === undefined)
+        const project =
+          projectId === undefined
+            ? undefined
+            : yield* projects
+                .getById(projectId)
+                .pipe(Effect.mapError(unavailable), Effect.map(Option.getOrUndefined));
+        if (projectId === undefined || project === undefined)
           return yield* new OrchestratorMcpFailure({
             code: "invalid_request",
             message: "The project was not found.",
@@ -740,23 +765,34 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           ServerConfig.ServerConfig | FileSystem.FileSystem | DocumentText.DocumentText
         >();
         const bundle = input.bundle;
+        const fenced = linkOrigin !== undefined && linkOriginIsFenced(linkOrigin);
+        const uploadOwner = McpInvocationContext.pendingUploadOwner(scope);
         const workspace =
-          bundle === undefined
-            ? undefined
-            : handoffs.applyBundle({
-                projectId: input.projectId,
-                repoRoot: project.workspaceRoot,
+          scratch?.folder !== undefined
+            ? handoffs.applyScratch({
+                scratchRoot: project.workspaceRoot,
                 handoffId: input.source.handoffId,
-                fenced: linkOrigin !== undefined && linkOriginIsFenced(linkOrigin),
-                bundle,
-                subagentBranches: input.subagentBranches,
-                uploadOwner: McpInvocationContext.pendingUploadOwner(scope),
-              });
+                fenced,
+                folder: scratch.folder,
+                uploadOwner,
+              })
+            : bundle === undefined
+              ? undefined
+              : handoffs.applyBundle({
+                  projectId,
+                  repoRoot: project.workspaceRoot,
+                  handoffId: input.source.handoffId,
+                  fenced,
+                  bundle,
+                  subagentBranches: input.subagentBranches,
+                  uploadOwner,
+                });
         // A moved thread keeps its group only where Thread groups is on.
-        const { group, ...moved } = input;
+        const { group, scratch: _scratch, ...moved } = input;
         return yield* imports
           .importThread({
             ...moved,
+            projectId,
             ...(scope.threadGroups === true && group !== undefined ? { group } : {}),
             ...(worktreePath === undefined ? {} : { worktreePath }),
             runtimeMode: offeredMode,
