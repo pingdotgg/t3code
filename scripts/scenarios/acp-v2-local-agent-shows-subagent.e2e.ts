@@ -2,10 +2,12 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 import { expect } from "e2e";
+import * as Effect from "effect/Effect";
 
 import { T3_HOME } from "../e2e.config.ts";
-import { makeState, runPromise, test, WEB } from "./t3.ts";
+import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 const CHILD_REPLY = "Found the regression.";
 // An ACP v2 agent that is not named claude-agent-acp and starts one subagent with the standard
@@ -44,66 +46,59 @@ test(
   async ({ t3, app, screen }) => {
     const project = await t3.project("demo");
     const script = NodePath.join(project, "..", "local-acp-agent.mjs");
-    const settingsPath = NodePath.join(T3_HOME, "userdata/settings.json");
-    const originalSettings = await NodeFSP.readFile(settingsPath, "utf8");
-    const settings = JSON.parse(originalSettings);
     await NodeFSP.writeFile(script, ACP);
-    settings.providerInstances["local-acp-v2"] = {
-      driver: "acpRegistry",
-      displayName: "Local ACP agent",
-      enabled: true,
-      config: { source: "local", commandPath: process.execPath, commandArgs: [script] },
-    };
-    try {
-      await NodeFSP.writeFile(settingsPath, JSON.stringify(settings));
-      const { cli } = makeState(T3_HOME);
-      // The watcher reloads settings asynchronously. Retry only before a thread was created.
-      let threadId: string | undefined;
-      for (let attempt = 0; attempt < 8 && threadId === undefined; attempt++) {
-        const started = await runPromise(
-          cli(
-            [
-              "thread",
-              "start",
-              project,
-              "Please look over the repo",
-              "--title",
-              "Local subagent",
-              "--provider",
-              "local-acp-v2",
-              "--model",
-              "default",
-              "--wait",
-              "--json",
-            ],
-            [0, 1],
-          ),
-        );
-        if (started.stdout.includes("threadId")) {
-          threadId = (JSON.parse(started.stdout) as { threadId: string }).threadId;
-        }
-      }
-      if (threadId === undefined) throw new Error("Could not start the local agent's turn.");
+    const instanceId = ProviderInstanceId.make("local-acp-v2");
+    await runPromise(
+      Effect.gen(function* () {
+        const client = yield* rpcClient(T3_HOME, app.baseUrl ?? "");
+        yield* client["server.updateSettings"]({
+          patch: {},
+          providerInstanceMutation: {
+            operation: "upsert",
+            instanceId,
+            instance: {
+              driver: ProviderDriverKind.make("acpRegistry"),
+              displayName: "Local ACP agent",
+              enabled: true,
+              config: { source: "local", commandPath: process.execPath, commandArgs: [script] },
+            },
+          },
+        });
+      }).pipe(Effect.scoped),
+    );
+    const { cli } = makeState(T3_HOME);
+    const started = await runPromise(
+      cli([
+        "thread",
+        "start",
+        project,
+        "Please look over the repo",
+        "--title",
+        "Local subagent",
+        "--provider",
+        instanceId,
+        "--model",
+        "default",
+        "--wait",
+        "--json",
+      ]),
+    );
+    const { threadId } = JSON.parse(started.stdout) as { threadId: string };
 
-      await t3.open({ threadId });
-      await screen
-        .getByText(/Worked for/)
-        .first()
-        .click();
-      await expect(screen.getByText(/Unsupported ACP update/)).toHaveCount(0);
-      const openSubagent = screen.getByRole("button", { name: /Open subagent/i }).first();
-      try {
-        await expect(openSubagent).toBeVisible({ timeout: 15_000 });
-      } finally {
-        await app.screenshot("parent-thread");
-      }
-      await openSubagent.click();
-      await expect(screen.getByText(CHILD_REPLY, { exact: true }).last()).toBeVisible({
-        timeout: 15_000,
-      });
-      await app.screenshot("subagent-thread");
+    await t3.open({ threadId });
+    await screen
+      .getByText(/Worked for/)
+      .first()
+      .click();
+    await expect(screen.getByText(/Unsupported ACP update/)).toHaveCount(0);
+    const openSubagent = screen.getByRole("button", { name: /Open subagent/i }).first();
+    try {
+      await expect(openSubagent).toBeVisible();
     } finally {
-      await NodeFSP.writeFile(settingsPath, originalSettings);
+      await app.screenshot("parent-thread");
     }
+    await openSubagent.click();
+    await expect(screen.getByText(CHILD_REPLY, { exact: true }).last()).toBeVisible();
+    await app.screenshot("subagent-thread");
   },
 );
