@@ -678,6 +678,60 @@ describe("ApnsDeliveries", () => {
     },
   );
 
+  it.effect.each([
+    { status: 503, reason: "ServiceUnavailable" },
+    { status: 429, reason: "TooManyRequests" },
+    { status: 500, reason: "InternalServerError" },
+  ])(
+    "fails signed push jobs on transient APNs $status so the queue redelivers them",
+    ({ status, reason }) => {
+      const attempts: Array<DeliveryAttempts.DeliveryAttemptInput> = [];
+      const waiting = { ...state, phase: "waiting_for_approval" as const };
+      const signed = signApnsDeliveryJob({
+        secret: config.apnsDeliveryJobSigningSecret,
+        payload: makeApnsDeliveryJobPayload({
+          kind: "push_notification",
+          userId: target.user_id,
+          deviceId: target.device_id,
+          token: "apns-device-token",
+          aggregate: null,
+          notification: {
+            title: "Thread",
+            body: "Approval: Project",
+            environmentId: "env",
+            threadId: "thread",
+            deepLink: "/",
+            phase: waiting.phase,
+            updatedAt: waiting.updatedAt,
+          },
+          createdAt: "1970-01-01T00:00:00.000Z",
+          expiresAt: "1970-01-01T00:10:00.000Z",
+          jobId: `job-push-transient-${status}`,
+        }),
+      });
+      const execute = (request: HttpClientRequest.HttpClientRequest) =>
+        Effect.succeed(HttpClientResponse.fromWeb(request, Response.json({ reason }, { status })));
+
+      return Effect.gen(function* () {
+        const deliveries = yield* ApnsDeliveries.ApnsDeliveries;
+        const exit = yield* Effect.exit(deliveries.processSignedJob(yield* signed));
+
+        expect(exit._tag).toBe("Failure");
+        expect(attempts.some((attempt) => attempt.apnsStatus !== undefined)).toBe(false);
+      }).pipe(
+        Effect.provide(
+          layerFor({
+            attempts,
+            currentTargets: [{ ...target, push_token: "apns-device-token" }],
+            config: signingConfig,
+            currentActivityStates: [waiting],
+            execute,
+          }),
+        ),
+      );
+    },
+  );
+
   it.effect("delivers to other devices without reordering a device's queued jobs", () =>
     Effect.gen(function* () {
       const attempts: Array<DeliveryAttempts.DeliveryAttemptInput> = [];
