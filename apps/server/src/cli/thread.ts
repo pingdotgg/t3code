@@ -4,6 +4,7 @@ import {
   ModelSelection,
   NonNegativeInt,
   OrchestratorMcpFailure,
+  OrchestratorMcpProviderCapability,
   OrchestratorMcpThreadListResult,
   OrchestratorMcpThreadPullRequest,
   OrchestratorMcpThreadReadResult,
@@ -192,6 +193,14 @@ const ProjectListResult = Schema.Struct({
     Schema.Struct({ id: ProjectId, title: Schema.String, workspaceRoot: Schema.String }),
   ),
   nextCursor: Schema.NullOr(Schema.Int),
+});
+
+const ModelListResult = Schema.Struct({
+  providers: Schema.Array(
+    OrchestratorMcpProviderCapability.mapFields(
+      Struct.omit(["runtimeModes", "canRunChildTask", "canRunCrossProviderChildTask"]),
+    ),
+  ),
 });
 
 const ThreadLaunchResult = Schema.Struct({
@@ -1433,6 +1442,63 @@ const threadConfigureCommand = Command.make("configure", {
   ),
 );
 
+const threadModelsCommand = Command.make("models", {
+  ...projectLocationFlags,
+  search: Flag.String("search").pipe(
+    Flag.withSchema(TrimmedNonEmptyString),
+    Flag.withDescription(
+      "Only models whose id or name matches, including ones a long list leaves out.",
+    ),
+    Flag.optional,
+  ),
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "List the providers, models, and options that `t3 thread start` accepts.",
+  ),
+  Command.withHandler((flags) =>
+    withThreadTools(
+      flags,
+      Effect.fn("cli.thread.models")(function* (tools) {
+        const { providers } = yield* tools.call(
+          "orchestrator_capabilities",
+          Option.match(flags.search, { onNone: () => ({}), onSome: (search) => ({ search }) }),
+          ModelListResult,
+        );
+        if (flags.json) {
+          return yield* printJson(providers);
+        }
+        for (const provider of providers) {
+          // A search still returns every provider; only the ones with a match are worth a line.
+          if (Option.isSome(flags.search) && provider.models.length === 0) continue;
+          const displayName =
+            provider.displayName?.toLowerCase() !== provider.providerInstanceId.toLowerCase() &&
+            provider.displayName;
+          const unavailable =
+            provider.constraints.length > 0 && `(unavailable: ${provider.constraints.join(" ")})`;
+          yield* Console.log(
+            [provider.providerInstanceId, displayName, unavailable].filter(Boolean).join("  "),
+          );
+          for (const model of provider.models) {
+            yield* Console.log(
+              [`  ${model.id}`, model.label, model.favorite && "(favorite)"]
+                .filter(Boolean)
+                .join("  "),
+            );
+            for (const option of model.options ?? []) {
+              const suffix = option.default === undefined ? "" : `  (default: ${option.default})`;
+              yield* Console.log(`    --option ${option.id}=${option.values.join("|")}${suffix}`);
+            }
+          }
+          if ((provider.omittedModels ?? 0) > 0) {
+            yield* Console.log(`  (${provider.omittedModels} more; --search <text> finds them)`);
+          }
+        }
+      }),
+    ).pipe(reportThreadErrors),
+  ),
+);
+
 export const threadCommand = Command.make("thread").pipe(
   Command.withDescription("Start, message, and read threads on the running server."),
   Command.withSubcommands([
@@ -1441,5 +1507,6 @@ export const threadCommand = Command.make("thread").pipe(
     threadSendCommand,
     threadShowCommand,
     threadConfigureCommand,
+    threadModelsCommand,
   ]),
 );
