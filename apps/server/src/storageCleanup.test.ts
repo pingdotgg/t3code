@@ -26,6 +26,7 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ServerConfig from "./config.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
+import { makeIsManagedWorktreePath } from "./worktreesDirectory.ts";
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
@@ -2802,6 +2803,80 @@ describe("storage cleanup reports and local file policies", () => {
       }),
     ),
   );
+  it.effect("only cleans up the checkout T3 created beside a bare repo's other worktrees", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const fixture = yield* cleanupFixture();
+        const { fs, command } = fixture;
+        const path = yield* Path.Path;
+        const git = yield* GitVcsDriver.GitVcsDriver;
+        const root = yield* fs.realPath(
+          yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-custom-bare-repo-" }),
+        );
+        const bare = `${root}/repo.git`;
+        const primary = `${root}/primary`;
+        const manual = `${root}/manual`;
+        yield* command(root, ["clone", "--bare", "--", fixture.repo, bare]);
+        yield* command(root, [`--git-dir=${bare}`, "worktree", "add", primary, "main"]);
+        yield* command(primary, ["worktree", "add", "-b", "manual", manual, "main"]);
+        fixture.setProjectRoots([primary]);
+
+        const { worktree } = yield* git.createWorktree(
+          { cwd: primary, refName: "main", newRefName: "t3-owned", path: null },
+          { projectWorktreesDirectory: root },
+        );
+        expect(path.dirname(worktree.path)).toBe(root);
+        const owned = shell({ branch: "t3-owned", worktreePath: worktree.path });
+        const others = [
+          shell({ id: ThreadId.make("manual-thread"), branch: "manual", worktreePath: manual }),
+          shell({ id: ThreadId.make("primary-thread"), branch: "main", worktreePath: primary }),
+        ];
+        fixture.setSettings({
+          projectSettingsOverrides: {
+            [owned.projectId]: { worktreesDirectory: root },
+          },
+        });
+        fixture.setThreads(others);
+        const whileConfigured = yield* fixture.service.runNow;
+        expect(whileConfigured.entries.find((entry) => entry.path === manual)?.outcome).toBe(
+          "kept",
+        );
+        expect(whileConfigured.entries.find((entry) => entry.path === primary)?.outcome).toBe(
+          "kept",
+        );
+
+        // Clearing the override leaves existing paths subject to their original ownership checks.
+        fixture.setSettings({ projectSettingsOverrides: {} });
+        fixture.setThreads([owned, ...others]);
+        const report = yield* fixture.service.runNow;
+        expect(report.entries.find((entry) => entry.path === worktree.path)?.outcome).toBe(
+          "removed",
+        );
+        expect(yield* fs.exists(worktree.path)).toBe(false);
+        expect(yield* fs.exists(manual)).toBe(true);
+        expect(yield* fs.exists(primary)).toBe(true);
+
+        const canRestore = yield* makeIsManagedWorktreePath.pipe(
+          Effect.provide(Settings.ServerSettingsService.layerTest()),
+        );
+        expect(yield* canRestore(worktree.path)).toBe(true);
+        yield* git.createWorktree({ cwd: primary, refName: "t3-owned", path: worktree.path });
+        expect(yield* fs.exists(`${worktree.path}/tracked.txt`)).toBe(true);
+
+        // Git assigns a fresh admin directory even when the manual checkout uses the old path and branch.
+        yield* command(primary, ["worktree", "remove", worktree.path]);
+        yield* command(primary, ["worktree", "add", worktree.path, "t3-owned"]);
+        expect(yield* canRestore(worktree.path)).toBe(false);
+        const replacement = yield* fixture.service.runNow;
+        expect(replacement.entries.find((entry) => entry.path === worktree.path)?.outcome).toBe(
+          "kept",
+        );
+        expect(yield* fs.exists(worktree.path)).toBe(true);
+      }),
+    ),
+  );
+
   it.effect.each([
     [
       "another thread starts using it",

@@ -66,7 +66,8 @@ import {
 } from "./VcsProcess.ts";
 import { makeWorktreeCheckoutCache } from "./worktreeCheckoutCache.ts";
 import { removeLinkedWorktree, WORKTREE_REMOVE_TIMEOUT_MS } from "./worktreeRemoval.ts";
-import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
+import { isFilesystemRoot, resolveWorktreesDirectory } from "../worktreesDirectory.ts";
+import { makeWorktreeOwnership } from "../worktreeOwnership.ts";
 import {
   parseRemoteNames,
   parseRemoteNamesInGitOrder,
@@ -1283,6 +1284,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const isServerInternalPath = yield* makeIsServerInternalPath;
   const digest = yield* Digest.Digest;
   const random = yield* SecureRandom.SecureRandom;
+  const worktreeOwnership = yield* makeWorktreeOwnership;
   const hostPlatform = yield* HostProcess.Platform;
   const serviceScope = yield* Effect.scope;
   // Keyed by worktree path: a refresh writes beside the index, so removal stops it first.
@@ -8919,22 +8921,31 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       });
     }
     const targetBranch = input.newRefName ?? input.refName;
+    const projectDirectory = input.path === null ? options?.projectWorktreesDirectory : undefined;
     const resolveWorktreePath = Effect.gen(function* () {
       if (input.path != null) return input.path;
       // Resolve sub/.. before taking the basename.
       const repoName = path.basename(path.resolve(input.cwd));
+      const setting = projectDirectory ?? options?.worktreesDirectory ?? "";
       const parentDir = resolveWorktreesDirectory(
-        options?.worktreesDirectory ?? "",
+        setting,
         worktreesDir,
         path,
         yield* HostProcess.HomeDirectory,
       );
-      if (parentDir === null) {
+      const physicalParent =
+        parentDir !== null && projectDirectory !== undefined
+          ? yield* fileSystem.realPath(parentDir).pipe(Effect.orElseSucceed(() => parentDir))
+          : parentDir;
+      if (
+        parentDir === null ||
+        (physicalParent !== null && isFilesystemRoot(physicalParent, path))
+      ) {
         return yield* new GitCommandError({
           operation: "GitVcsDriver.createWorktree",
           command: "git worktree add",
           cwd: input.cwd,
-          detail: `The worktree location "${options?.worktreesDirectory}" must be an absolute folder on this machine, not a drive root. Change it in Settings → Worktrees.`,
+          detail: `The worktree location "${setting}" must be an absolute folder on this machine, not a drive root. Change it in Settings → Worktrees.`,
         });
       }
       const identity = `${yield* resolveCommonDir}\0${targetBranch}`;
@@ -8945,7 +8956,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         if (Buffer.byteLength(prefix + character) > 23) break;
         prefix += character;
       }
-      const basePath = path.join(parentDir, repoName, `${prefix}-${Hex.encode(hash).slice(0, 16)}`);
+      const basePath = path.join(
+        projectDirectory === undefined ? path.join(parentDir, repoName) : parentDir,
+        `${prefix}-${Hex.encode(hash).slice(0, 16)}`,
+      );
       return basePath;
     });
     const newRefName = input.newRefName;
@@ -9040,6 +9054,35 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             worktreePath = `${basePath}-${suffix}`;
           }
         }
+        const previousOwner =
+          input.path === null ? null : yield* worktreeOwnership.read(worktreePath);
+        const commonDir =
+          projectDirectory !== undefined || previousOwner !== null
+            ? yield* resolveCommonDir
+            : null;
+        const recordOwnership =
+          commonDir !== null &&
+          (projectDirectory !== undefined || previousOwner?.startsWith(`${commonDir}\0`) === true)
+            ? Effect.gen(function* () {
+                const adminDir = yield* runGitStdout(
+                  "GitVcsDriver.createWorktree.recordOwnership",
+                  worktreePath,
+                  ["rev-parse", "--absolute-git-dir"],
+                );
+                yield* worktreeOwnership.record(
+                  worktreePath,
+                  adminDir.replace(/\r?\n$/, ""),
+                  commonDir,
+                );
+              }).pipe(
+                Effect.catch((cause) =>
+                  Effect.logWarning("could not record worktree ownership", {
+                    worktreePath,
+                    cause,
+                  }),
+                ),
+              )
+            : Effect.void;
         const stockCheckout = executeGitWithStableDiagnostics(
           "GitVcsDriver.createWorktree",
           input.cwd,
@@ -9116,17 +9159,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             fastCheckout ? checkoutCache.schedule(worktreePath, cacheGeneration) : Effect.void,
           ),
           Effect.andThen(
-            onWorktreeClaimed
-              ? Effect.uninterruptible(
-                  onWorktreeClaimed(worktreePath).pipe(
-                    Effect.andThen(
-                      Effect.sync(() => {
-                        claimed = true;
-                      }),
-                    ),
-                  ),
-                )
-              : Effect.void,
+            Effect.uninterruptible(
+              recordOwnership.pipe(
+                Effect.andThen(
+                  onWorktreeClaimed
+                    ? onWorktreeClaimed(worktreePath).pipe(
+                        Effect.tap(() =>
+                          Effect.sync(() => {
+                            claimed = true;
+                          }),
+                        ),
+                      )
+                    : Effect.void,
+                ),
+              ),
+            ),
           ),
         );
         return worktreePath;

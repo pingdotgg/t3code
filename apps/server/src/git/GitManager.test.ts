@@ -639,6 +639,7 @@ function preparePullRequestThread(
 }
 
 function makeManager(input?: {
+  baseDir?: string;
   providerScenario?: FakeProviderScenario;
   pullRequests?: Partial<PullRequestService.PullRequestService["Service"]>;
   sourceControlProvider?: SourceControlProvider["Service"];
@@ -665,9 +666,10 @@ function makeManager(input?: {
     input?.providerScenario,
   );
   const textGeneration = createTextGeneration(input?.textGeneration);
-  const layerServerConfig = ServerConfig.layerTest(process.cwd(), {
-    prefix: "t3-git-manager-test-",
-  });
+  const layerServerConfig = ServerConfig.layerTest(
+    process.cwd(),
+    input?.baseDir ?? { prefix: "t3-git-manager-test-" },
+  );
 
   const layerServerSettings = ServerSettings.ServerSettingsService.layerTest(input?.serverSettings);
 
@@ -720,7 +722,9 @@ function makeManager(input?: {
         ),
       )
     : GitVcsDriver.layer;
-  const layerVcsDriver = (watchesGitSpawns ? Layer.fresh(gitVcsDriver) : gitVcsDriver).pipe(
+  const layerVcsDriver = (
+    watchesGitSpawns || input?.baseDir !== undefined ? Layer.fresh(gitVcsDriver) : gitVcsDriver
+  ).pipe(
     Layer.provide(layerGitDriverSpawner),
     Layer.provideMerge(VcsProcess.layer),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -785,11 +789,11 @@ function makeManager(input?: {
     if (input?.seed !== undefined) {
       yield* input.seed.pipe(Effect.provideContext(stores), Effect.orDie);
     }
-    const manager = yield* GitManager.make.pipe(
-      Effect.provide(layerManager),
-      Effect.provideContext(stores),
-    );
-    return { manager, providerCalls };
+    return yield* Effect.gen(function* () {
+      const manager = yield* GitManager.make;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      return { manager, providerCalls, settings };
+    }).pipe(Effect.provide(layerManager), Effect.provideContext(stores));
   });
 }
 
@@ -803,6 +807,106 @@ const layerGitManagerTest = layerGitFixtureTemplates.pipe(
 );
 
 it.layer(layerGitManagerTest)("GitManager", (it) => {
+  it.effect("creates new worktrees in the project override or inherited machine directory", () =>
+    Effect.gen(function* () {
+      const repo = yield* makeTempDir("t3-override-project-");
+      const otherRepo = yield* makeTempDir("t3-inherited-project-");
+      yield* initRepo(repo);
+      yield* initRepo(otherRepo);
+      const root = yield* makeTempDir("t3-worktree-locations-");
+      const override = NodePath.join(root, "override");
+      const changed = NodePath.join(root, "changed");
+      const machine = NodePath.join(root, "machine");
+      const projectId = ProjectId.make("project-with-worktree-override");
+      const at = "2026-12-01T00:00:00.000Z";
+      const baseDir = NodePath.join(root, "host");
+      const { manager, settings } = yield* makeManager({
+        baseDir,
+        serverSettings: {
+          worktreesDirectory: machine,
+          projectSettingsOverrides: { [projectId]: { worktreesDirectory: override } },
+        },
+        seed: Effect.gen(function* () {
+          const store = yield* ProjectStore.ProjectStoreV2;
+          const projects = [
+            { projectId, workspaceRoot: repo },
+            {
+              projectId: ProjectId.make("project-inheriting-worktree-location"),
+              workspaceRoot: otherRepo,
+            },
+          ];
+          for (const [index, project] of projects.entries()) {
+            yield* store.apply({
+              sequence: index + 1,
+              eventId: EventId.make(`event:worktree-location:${project.projectId}`),
+              aggregateKind: "project",
+              aggregateId: project.projectId,
+              occurredAt: at,
+              commandId: null,
+              causationEventId: null,
+              correlationId: null,
+              metadata: {},
+              type: "project.created",
+              payload: {
+                ...project,
+                title: "Worktree settings",
+                defaultModelSelection: null,
+                scripts: [],
+                createdAt: at,
+                updatedAt: at,
+              },
+            });
+          }
+        }),
+      });
+      const create = (cwd: string, branch: string, path: string | null = null) =>
+        manager
+          .createWorktree({ cwd, refName: "main", newRefName: branch, path })
+          .pipe(Effect.map(({ worktree }) => worktree.path));
+      const first = yield* create(repo, "feature/first");
+      expect(NodePath.dirname(first)).toBe(override);
+      expect(NodePath.basename(first)).toMatch(/^feature-first-[0-9a-f]{16}$/);
+      const explicit = NodePath.join(root, "explicit");
+      expect(yield* create(repo, "explicit", explicit)).toBe(explicit);
+      expect(NodePath.dirname(yield* create(otherRepo, "second-project"))).toBe(
+        NodePath.join(machine, NodePath.basename(otherRepo)),
+      );
+
+      yield* settings.updateSettings({
+        projectSettingsOverrides: { [projectId]: { worktreesDirectory: changed } },
+      });
+      expect(NodePath.dirname(yield* create(repo, "feature/changed"))).toBe(changed);
+      expect((yield* runGit(first, ["branch", "--show-current"])).stdout.trim()).toBe(
+        "feature/first",
+      );
+
+      yield* settings.updateSettings({ projectSettingsOverrides: { [projectId]: null } });
+      expect(NodePath.dirname(yield* create(repo, "feature/inherited"))).toBe(
+        NodePath.join(machine, NodePath.basename(repo)),
+      );
+      expect((yield* runGit(first, ["branch", "--show-current"])).stdout.trim()).toBe(
+        "feature/first",
+      );
+
+      yield* runGit(repo, ["worktree", "remove", first]);
+      yield* makeDirectory(first);
+      yield* settings.updateSettings({
+        projectSettingsOverrides: { [projectId]: { worktreesDirectory: override } },
+      });
+      const collision = yield* manager.createWorktree({
+        cwd: repo,
+        refName: "feature/first",
+        path: null,
+      });
+      expect(collision.worktree.path).toBe(`${first}-2`);
+
+      yield* settings.updateSettings({ worktreesDirectory: "" });
+      expect(NodePath.dirname(yield* create(otherRepo, "built-in-default"))).toBe(
+        NodePath.join(baseDir, "worktrees", NodePath.basename(otherRepo)),
+      );
+    }),
+  );
+
   it.effect("status reports the listed PR whose head is the branch", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
