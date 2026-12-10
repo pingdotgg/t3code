@@ -34,10 +34,19 @@ const CHAT_MARKDOWN_IMAGE_SIZE_CLASS_NAME = cn(
   CHAT_MARKDOWN_MEDIA_BOUNDS_CLASS_NAME,
 );
 
+// A literal character reference would be decoded once the copy is pasted back.
+const CHARACTER_REFERENCE = /&(?=#?[A-Za-z0-9]+;)/g;
+
 export function markdownImageCopy(alt: string, src: string, title: string | undefined): string {
-  const escapedAlt = alt.replaceAll("\\", "\\\\").replaceAll("[", "\\[").replaceAll("]", "\\]");
+  const escapedAlt = alt
+    .replaceAll("\\", "\\\\")
+    .replaceAll("[", "\\[")
+    .replaceAll("]", "\\]")
+    .replace(CHARACTER_REFERENCE, "\\&");
   const titleSuffix =
-    title === undefined ? "" : ` "${title.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
+    title === undefined
+      ? ""
+      : ` "${title.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replace(CHARACTER_REFERENCE, "\\&")}"`;
   return `![${escapedAlt}](${markdownDestination(src)}${titleSuffix})`;
 }
 
