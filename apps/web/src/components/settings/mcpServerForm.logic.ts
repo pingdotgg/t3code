@@ -164,7 +164,7 @@ export function draftProblem(
 function variableOf(serverName: string, variable: McpVariableDraft): McpServerVariable {
   const name = variable.name.trim();
   const { savedAs } = variable;
-  if (savedAs === undefined || !variable.sensitive || variable.value.length > 0) {
+  if (savedAs === undefined || !keepsSavedValue(variable)) {
     return { name, value: variable.value, sensitive: variable.sensitive };
   }
   return {

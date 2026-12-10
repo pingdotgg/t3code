@@ -1,7 +1,7 @@
 import type { McpServerConfig } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { configOf, draftOf, draftProblem, keepsSavedValue } from "./mcpServerForm.logic";
+import { configOf, draftOf, draftProblem } from "./mcpServerForm.logic";
 
 const saved: McpServerConfig = {
   enabled: false,
@@ -36,7 +36,6 @@ describe("MCP server form", () => {
       ...draft,
       variables: draft.variables.map((variable) => ({ ...variable, sensitive: false })),
     };
-    expect(keepsSavedValue(unchecked.variables[0]!)).toBe(false);
     expect(configOf(unchecked, saved).transport).toHaveProperty("headers", [
       { name: "Authorization", value: "", sensitive: false },
     ]);
