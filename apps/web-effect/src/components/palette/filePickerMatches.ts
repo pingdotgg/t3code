@@ -7,6 +7,25 @@ const COMBINING_ACCENTS = /[̀-ͯ᪰-᫿᷀-᷿︠-︯]/g;
 
 const foldCharacter = (char: string) => char.normalize("NFD").replace(COMBINING_ACCENTS, "");
 
+// A letter and the marks or jamo that compose onto it (NFD が, 한) are one character.
+// Nothing below U+0300 composes onto the character before it.
+function composedCharacters(text: string): string[] {
+  const chars: string[] = [];
+  for (const char of text) {
+    const previous = chars.at(-1);
+    if (
+      previous !== undefined &&
+      char >= "\u0300" &&
+      (previous + char).normalize("NFC") !== previous.normalize("NFC") + char.normalize("NFC")
+    ) {
+      chars[chars.length - 1] = previous + char;
+    } else {
+      chars.push(char);
+    }
+  }
+  return chars;
+}
+
 /** apps/web's findMatchIndices: null when `value` does not hold the query as a subsequence. */
 function findMatchIndices(value: string, rawQueryChars: ReadonlyArray<string>): number[] | null {
   // Accents and normalization form never block a highlight.
@@ -30,9 +49,10 @@ function findMatchIndices(value: string, rawQueryChars: ReadonlyArray<string>): 
   let queryIndex = 0;
   let offset = 0;
   let highlighting = false;
-  for (const char of normalizedValue) {
+  for (const char of composedCharacters(normalizedValue)) {
     const folded = foldCharacter(char);
-    const [start, end] = sourceSpans[offset] ?? [offset, offset + char.length];
+    const start = sourceSpans[offset]?.[0] ?? offset;
+    const end = sourceSpans[offset + char.length - 1]?.[1] ?? offset + char.length;
     offset += char.length;
     // An accent has no match of its own; it joins the highlight of the letter before it.
     if (folded.length > 0 && queryIndex === queryChars.length) break;
@@ -62,7 +82,7 @@ function groupMatchRanges(indices: ReadonlyArray<number>): Array<MatchRange> {
  * name and in its path. A row the server matched some other way shows none.
  */
 export function fileMatchRanges(query: string) {
-  const queryChars = Array.from(
+  const queryChars = composedCharacters(
     normalizeSearchQuery(query, { trimLeadingPattern: PATH_QUERY_PREFIX_PATTERN }).replaceAll(
       /\s/g,
       "",
