@@ -110,6 +110,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           BRANCH: ${{ steps.merge.outputs.branch }}
           UPSTREAM_REF: ${{ inputs.upstream_ref || 'main' }}
           UPSTREAM_SHA: ${{ steps.fetch.outputs.upstream_sha }}
