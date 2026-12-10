@@ -5,6 +5,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import {
   CloudSpeechError,
+  OpenRouterSignInError,
   SPEECH_STREAM_PATH,
   SPEECH_SYNTHESIS_AUDIO_PATH,
   SpeechSynthesisError,
@@ -33,6 +34,7 @@ import { VoiceTranscriptionError } from "./transcription.ts";
 const INFERENCE_OR_DOWNLOAD_TIMEOUT_MS = 30 * 60_000;
 const isCloudSpeechError = Schema.is(CloudSpeechError);
 const isSpeechSynthesisError = Schema.is(SpeechSynthesisError);
+const isOpenRouterSignInError = Schema.is(OpenRouterSignInError);
 type EnvironmentApiClient<G extends "voice" | "auth"> = Effect.Success<
   ReturnType<typeof makeEnvironmentHttpApiGroupClient<G>>
 >;
@@ -165,7 +167,13 @@ export const finishOpenRouterSignIn = (prepared: PreparedConnection, state: stri
     path: (urls) => urls.finishOpenRouterSignIn(),
     run: ({ client, headers }) =>
       client.finishOpenRouterSignIn({ headers, payload: { state, code } }),
-  });
+  }).pipe(
+    Effect.mapError((error) =>
+      error._tag === "RemoteEnvironmentAuthFetchError" && isOpenRouterSignInError(error.cause)
+        ? error.cause
+        : error,
+    ),
+  );
 
 /** Where a started OpenRouter sign-in stands, such as signed in or expired. */
 export const getOpenRouterSignInStatus = (prepared: PreparedConnection, state: string) =>
