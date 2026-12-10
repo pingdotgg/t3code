@@ -2,6 +2,7 @@ import type { Blockquote, List, PhrasingContent, Root, RootContent } from "mdast
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
+import { spaceTableChunks } from "./markdownTable.ts";
 import {
   SpaceBlockId,
   spaceNestingAllowed,
@@ -33,6 +34,8 @@ export interface SpaceMarkdownOptions {
   readonly maxBlocks: number;
   readonly maxBlockBytes?: number;
   readonly maxDepth?: number;
+  /** Turn GFM tables into table blocks; off keeps them as Markdown code blocks. */
+  readonly tables?: boolean;
 }
 
 export interface SpaceMarkdownBlocks {
@@ -383,13 +386,28 @@ export function spaceBlocksFromMarkdown(
         case "thematicBreak":
           push("divider", {}, chain);
           break;
-        case "table":
-          emitCode(
-            source.slice(node.position?.start.offset, node.position?.end.offset),
-            "markdown",
-            chain,
-          );
+        case "table": {
+          const chunks =
+            options.tables === true
+              ? spaceTableChunks(
+                  node,
+                  (cell) => runsOf(cell.children),
+                  (rows) => fits("table", { headerRow: true, rows }),
+                )
+              : null;
+          if (chunks === null) {
+            emitCode(
+              source.slice(node.position?.start.offset, node.position?.end.offset),
+              "markdown",
+              chain,
+            );
+          } else {
+            for (const rows of chunks) {
+              if (push("table", { headerRow: true, rows }, chain) === null) break;
+            }
+          }
           break;
+        }
         case "html":
           emitTextOnly("paragraph", normalizeRuns([{ text: node.value.trim(), marks: [] }]), chain);
           break;

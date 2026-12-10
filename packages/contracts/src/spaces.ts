@@ -15,7 +15,10 @@ import {
   mutationInput,
   spaceBlockBase as blockBase,
 } from "./spacesCore.ts";
+import { SpaceBlock } from "./spacesBlockKinds.ts";
 import { SpaceListInput } from "./spacesCapability.ts";
+import { SPACE_BACKLINKS_LISTED } from "./spacesPageLinks.ts";
+import { SpacePageRestoreRevisionInput, SpacePageRestoreRevisionResult } from "./spacesHistory.ts";
 import {
   SpaceCommentDeleteInput,
   SpaceCommentEditInput,
@@ -70,6 +73,8 @@ export * from "./spacesDatabaseMutations.ts";
 export * from "./spacesDatabaseChanges.ts";
 export * from "./spacesBlockKinds.ts";
 export * from "./spacesSynced.ts";
+export * from "./spacesPageLinks.ts";
+export * from "./spacesHistory.ts";
 
 const textContent = { runs: SpaceRichText };
 export const SpaceKnownBlock = Schema.Union([
@@ -112,12 +117,6 @@ export const SpaceKnownBlock = Schema.Union([
 ]);
 export type SpaceKnownBlock = typeof SpaceKnownBlock.Type;
 
-// Decode the envelope without routing future payloads through a lossy known-type union.
-export const SpaceBlock = Schema.StructWithRest(
-  Schema.Struct({ ...blockBase, type: StableId, version: PositiveInt, content: Schema.Json }),
-  [Schema.Record(Schema.String, Schema.Json)],
-);
-export type SpaceBlock = typeof SpaceBlock.Type;
 export const SpaceBlockWindow = Schema.Struct({
   revision: NonNegativeInt,
   blocks: Schema.Array(SpaceBlock),
@@ -172,6 +171,16 @@ export const SpacePageSummary = Schema.Struct({
   updatedAt: IsoDateTime,
 });
 export type SpacePageSummary = typeof SpacePageSummary.Type;
+export const SpacePageBacklink = Schema.Struct({ page: SpacePageSummary, mentions: PositiveInt });
+export type SpacePageBacklink = typeof SpacePageBacklink.Type;
+export const SpacePageBacklinksResult = Schema.Struct({
+  pageId: SpacePageId,
+  /** Distinct live source pages, capped at SPACE_BACKLINKS_COUNT_MAX. */
+  total: NonNegativeInt,
+  /** Most recently edited first. */
+  items: Schema.Array(SpacePageBacklink).check(Schema.isMaxLength(SPACE_BACKLINKS_LISTED)),
+});
+export type SpacePageBacklinksResult = typeof SpacePageBacklinksResult.Type;
 
 export const SpaceBlockMutation = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("insert"), block: SpaceBlock }),
@@ -650,6 +659,10 @@ export const SpaceMutationRequest = Schema.Union([
   Schema.Struct({ operation: Schema.Literal("applyBlockBatch"), input: SpaceApplyBlockBatchInput }),
   Schema.Struct({ operation: Schema.Literal("unsyncBlocks"), input: SpaceUnsyncInput }),
   Schema.Struct({ operation: Schema.Literal("appendBlocks"), input: SpaceBlocksAppendInput }),
+  Schema.Struct({
+    operation: Schema.Literal("restoreRevision"),
+    input: SpacePageRestoreRevisionInput,
+  }),
   Schema.Struct({ operation: Schema.Literal("createDatabase"), input: SpaceDatabaseCreateInput }),
   Schema.Struct({ operation: Schema.Literal("updateDatabase"), input: SpaceDatabaseUpdateInput }),
   Schema.Struct({
@@ -717,6 +730,10 @@ export const SpaceMutationReceipt = Schema.Union([
   }),
   Schema.Struct({ operation: Schema.Literal("unsyncBlocks"), result: SpaceUnsyncResult }),
   Schema.Struct({ operation: Schema.Literal("appendBlocks"), result: SpaceBlocksAppendResult }),
+  Schema.Struct({
+    operation: Schema.Literal("restoreRevision"),
+    result: SpacePageRestoreRevisionResult,
+  }),
   Schema.Struct({ operation: Schema.Literal("createDatabase"), result: SpaceDatabaseCreateResult }),
   Schema.Struct({ operation: Schema.Literal("updateDatabase"), result: SpaceDatabaseUpdateResult }),
   Schema.Struct({

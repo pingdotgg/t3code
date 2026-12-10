@@ -381,5 +381,7 @@ export const execute = Effect.fn("SpacesService.execute")(function* (
     case "resolveCommentThread":
     case "reopenCommentThread":
       return yield* CommentWrites.execute(request, meta);
+    case "restoreRevision":
+      return yield* new C.SpaceValidationError({ reason: "invalid_input" });
   }
 });

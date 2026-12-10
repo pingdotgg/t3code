@@ -4,6 +4,7 @@ import {
   SpacePageId,
   type SpaceBlock,
   type SpaceMark,
+  type SpaceRichText,
 } from "@t2code/contracts/spaces";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -13,10 +14,15 @@ import {
   editSpaceMobileText,
   isKnownSpaceBlock,
   canEditSpaceBlock,
+  isSpaceBookmarkBlock,
+  isSpaceColumnBlock,
+  isSpaceColumnListBlock,
   isSpaceDatabaseBlock,
   isSpaceListItem,
   isSpaceSyncedBlock,
   isSpaceSyncedRef,
+  isSpaceTableBlock,
+  isSpaceTableOfContentsBlock,
   joinSpaceTextBlocks,
   spaceBlockHoldsChildren,
   spaceBlockRuns,
@@ -291,4 +297,88 @@ describe("shared Spaces editing", () => {
       expect(() => copySpaceBlocks([block], key, () => SpaceBlockId.make("copy"))).toThrow();
     },
   );
+
+  describe("table, table of contents, column and bookmark blocks", () => {
+    const base = { ...paragraph(""), content: {} };
+    const cell = (text: string, marks: readonly SpaceMark[] = []) => [{ text, marks }];
+    const table = (rows: SpaceRichText[][], extra: Record<string, number[]> = {}): SpaceBlock => ({
+      ...base,
+      type: "table",
+      content: { headerRow: true, rows, ...extra },
+    });
+
+    it("recognises each kind strictly and keeps them out of the known blocks", () => {
+      const blocks: SpaceBlock[] = [
+        table([[cell("a")]]),
+        { ...base, type: "table_of_contents" },
+        { ...base, type: "column_list" },
+        { ...base, type: "column" },
+        { ...base, type: "bookmark", content: { url: "https://example.com", title: "T" } },
+      ];
+      expect(blocks.map(isKnownSpaceBlock)).toEqual([false, false, false, false, false]);
+      expect([
+        isSpaceTableBlock(blocks[0]),
+        isSpaceTableOfContentsBlock(blocks[1]),
+        isSpaceColumnListBlock(blocks[2]),
+        isSpaceColumnBlock(blocks[3]),
+        isSpaceBookmarkBlock(blocks[4]),
+      ]).toEqual([true, true, true, true, true]);
+      expect(blocks.map(canEditSpaceBlock)).toEqual([true, true, true, true, true]);
+      expect(blocks.map(canEditSpaceBlockOnMobile)).toEqual([false, false, false, false, false]);
+    });
+
+    it("refuses unknown content keys, ragged tables and unsafe bookmarks", () => {
+      expect(
+        isSpaceTableOfContentsBlock({ ...base, type: "table_of_contents", content: { a: 1 } }),
+      ).toBe(false);
+      expect(isSpaceColumnListBlock({ ...base, type: "column_list", content: { a: 1 } })).toBe(
+        false,
+      );
+      expect(isSpaceColumnBlock({ ...base, type: "column", content: { a: 1 } })).toBe(false);
+      expect(isSpaceTableBlock(table([[cell("a")]], { widths: [1] }))).toBe(false);
+      expect(isSpaceTableBlock(table([[cell("a"), cell("b")], [cell("c")]]))).toBe(false);
+      expect(
+        isSpaceBookmarkBlock({
+          ...base,
+          type: "bookmark",
+          content: { url: "javascript:alert(1)" },
+        }),
+      ).toBe(false);
+      expect(canEditSpaceBlock(table([[cell("a")]], { widths: [1] }))).toBe(false);
+    });
+
+    it("makes a table with an unknown mark or an unsafe link read-only", () => {
+      expect(canEditSpaceBlock(table([[cell("a", [{ type: "future", version: 1 }])]]))).toBe(false);
+      expect(
+        canEditSpaceBlock(
+          table([[cell("a", [{ type: "link", version: 1, href: "javascript:alert(1)" }])]]),
+        ),
+      ).toBe(false);
+      expect(
+        canEditSpaceBlock(
+          table([[cell("a", [{ type: "link", version: 1, href: "https://example.com" }])]]),
+        ),
+      ).toBe(true);
+    });
+
+    it("holds children in columns only", () => {
+      expect(spaceBlockHoldsChildren({ ...base, type: "column_list" })).toBe(true);
+      expect(spaceBlockHoldsChildren({ ...base, type: "column" })).toBe(true);
+      expect(spaceBlockHoldsChildren(table([[cell("a")]]))).toBe(false);
+      expect(spaceBlockHoldsChildren({ ...base, type: "table_of_contents" })).toBe(false);
+    });
+
+    it("copies a table with remapped mentions in its cells", () => {
+      const mention: SpaceMark = {
+        type: "block_mention",
+        version: 1,
+        target: { ...key, blockId: SpaceBlockId.make("a") },
+      };
+      const copied = copySpaceBlocks([table([[cell("see", [mention])]])], key, () =>
+        SpaceBlockId.make("copy-1"),
+      );
+      expect(isSpaceTableBlock(copied[0])).toBe(true);
+      expect(JSON.stringify(copied[0]!.content)).toContain('"blockId":"copy-1"');
+    });
+  });
 });

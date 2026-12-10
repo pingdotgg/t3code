@@ -1,4 +1,6 @@
-import { SpacePageId, type SpaceBlock } from "@t2code/contracts/spaces";
+import { SpacePageId, spaceTableMarkdown, type SpaceBlock } from "@t2code/contracts/spaces";
+
+import { isSpaceTableBlock } from "./values.ts";
 
 const SAFE_LINK = /^(?:https?:|mailto:)/i;
 const LIST_TYPES: ReadonlySet<string> = new Set([
@@ -33,8 +35,11 @@ const record = (value: unknown): Record<string, unknown> | null =>
 const list = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
 
 function runsOf(block: SpaceBlock): Run[] {
-  const content = record(block.content);
-  return list(content?.runs).flatMap((raw): Run[] => {
+  return parseRuns(record(block.content)?.runs);
+}
+
+function parseRuns(value: unknown): Run[] {
+  return list(value).flatMap((raw): Run[] => {
     const run = record(raw);
     if (run === null || typeof run.text !== "string") return [];
     const marks = list(run.marks).flatMap((entry) => {
@@ -140,7 +145,7 @@ function linkDestination(href: string): string {
   return /[\s()<>]/.test(href) ? `<${href.replace(/[<>]/g, encodeURIComponent)}>` : href;
 }
 
-function renderInline(runs: readonly Run[]): string {
+function renderRuns(runs: readonly Run[]): string {
   const segments: { href: string | null; runs: Run[] }[] = [];
   for (const run of runs) {
     const last = segments.at(-1);
@@ -154,10 +159,11 @@ function renderInline(runs: readonly Run[]): string {
         ? text
         : `[${text}](${linkDestination(segment.href)})`;
     })
-    .join("")
-    .split("\n")
-    .map(escapeLineStarts)
-    .join("\\\n");
+    .join("");
+}
+
+function renderInline(runs: readonly Run[]): string {
+  return renderRuns(runs).split("\n").map(escapeLineStarts).join("\\\n");
 }
 
 const prefixLines = (text: string, prefix: string) =>
@@ -237,6 +243,23 @@ function renderItem(node: Node, number: number, options: SpaceMarkdownRenderOpti
   };
 }
 
+function renderBookmark(block: SpaceBlock): Chunk[] {
+  const url = contentString(block, "url");
+  if (url === "") return [];
+  const title = escapeText(oneLine(contentString(block, "title"))).trim();
+  const description = escapeLineStarts(
+    escapeText(oneLine(contentString(block, "description"))).trim(),
+  );
+  const link =
+    title === "" && !/[\s<>]/.test(url)
+      ? `<${url}>`
+      : `[${title === "" ? escapeText(url) : title}](${linkDestination(url)})`;
+  return [
+    { text: link, item: false },
+    ...(description === "" ? [] : [{ text: description, item: false }]),
+  ];
+}
+
 function renderNode(node: Node, number: number, options: SpaceMarkdownRenderOptions): Chunk[] {
   const { block } = node;
   const single = (text: string): Chunk[] => [{ text, item: false }];
@@ -296,6 +319,16 @@ function renderNode(node: Node, number: number, options: SpaceMarkdownRenderOpti
       return single(renderNodes(node.children, options));
     case "synced_ref":
       return single("[Synced block]");
+    case "table":
+      return isSpaceTableBlock(block)
+        ? single(spaceTableMarkdown(block.content, (cell) => renderRuns(parseRuns(cell))))
+        : [];
+    case "bookmark":
+      return renderBookmark(block);
+    case "column_list":
+      return node.children.flatMap((column) => renderNode(column, 0, options));
+    case "column":
+      return single(renderNodes(node.children, options));
     default:
       return [];
   }

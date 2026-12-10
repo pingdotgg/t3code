@@ -93,7 +93,8 @@ const OPERATIONS = C.SpaceMutationRequest.members
     (operation) =>
       !operation.endsWith("Comment") &&
       !operation.endsWith("CommentThread") &&
-      operation !== "appendBlocks",
+      operation !== "appendBlocks" &&
+      operation !== "restoreRevision",
   );
 
 export const advertiseReceiptLookup = (document: AdvertisedDocument): AdvertisedDocument =>

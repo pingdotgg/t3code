@@ -200,6 +200,12 @@ export const SpaceCapability = Schema.Struct({
       pageSessions: Schema.optionalKey(Schema.Literal(true)),
       agentAsk: Schema.optionalKey(Schema.Literal(true)),
       appendBlocks: Schema.optionalKey(Schema.Literal(true)),
+      tableOfContents: Schema.optionalKey(Schema.Literal(true)),
+      tables: Schema.optionalKey(Schema.Literal(true)),
+      columns: Schema.optionalKey(Schema.Literal(true)),
+      bookmarks: Schema.optionalKey(Schema.Literal(true)),
+      backlinks: Schema.optionalKey(Schema.Literal(true)),
+      pageHistory: Schema.optionalKey(Schema.Literal(true)),
     }),
   ),
 });

@@ -1,11 +1,16 @@
 import { Option, Schema } from "effect";
 import {
+  SpaceBookmarkBlock,
+  SpaceColumnBlock,
+  SpaceColumnListBlock,
   SpaceDatabaseBlock,
   SpaceKnownBlock,
   SpaceKnownMark,
   SpaceSyncedBlock,
   SpaceSyncedRefBlock,
   SpaceTabPaneBlock,
+  SpaceTableBlock,
+  SpaceTableOfContentsBlock,
   SpaceTabsBlock,
   SPACE_LIST_CONTAINER_TYPES,
   type SpaceBlock,
@@ -29,6 +34,19 @@ const decodeSyncedBlock = Schema.decodeUnknownOption(SpaceSyncedBlock, {
   onExcessProperty: "error",
 });
 const decodeSyncedRef = Schema.decodeUnknownOption(SpaceSyncedRefBlock, {
+  onExcessProperty: "error",
+});
+const decodeTableBlock = Schema.decodeUnknownOption(SpaceTableBlock, { onExcessProperty: "error" });
+const decodeTocBlock = Schema.decodeUnknownOption(SpaceTableOfContentsBlock, {
+  onExcessProperty: "error",
+});
+const decodeColumnListBlock = Schema.decodeUnknownOption(SpaceColumnListBlock, {
+  onExcessProperty: "error",
+});
+const decodeColumnBlock = Schema.decodeUnknownOption(SpaceColumnBlock, {
+  onExcessProperty: "error",
+});
+const decodeBookmarkBlock = Schema.decodeUnknownOption(SpaceBookmarkBlock, {
   onExcessProperty: "error",
 });
 const decodeKnownMark = Schema.decodeUnknownOption(SpaceKnownMark, { onExcessProperty: "error" });
@@ -61,15 +79,59 @@ export function isSpaceSyncedBlock(value: unknown): value is SpaceSyncedBlock {
 export function isSpaceSyncedRef(value: unknown): value is SpaceSyncedRefBlock {
   return Option.isSome(decodeSyncedRef(value));
 }
-function isSpaceContainerExtension(
-  value: unknown,
-): value is SpaceTabsBlock | SpaceTabPaneBlock | SpaceSyncedBlock {
-  return isSpaceTabsBlock(value) || isSpaceTabPaneBlock(value) || isSpaceSyncedBlock(value);
+// An empty Struct accepts any object, so unknown content fields are refused by hand.
+const emptyContent = (value: unknown) =>
+  typeof value === "object" &&
+  value !== null &&
+  "content" in value &&
+  typeof value.content === "object" &&
+  value.content !== null &&
+  Object.keys(value.content).length === 0;
+export function isSpaceTableBlock(value: unknown): value is SpaceTableBlock {
+  return Option.isSome(decodeTableBlock(value));
+}
+export function isSpaceTableOfContentsBlock(value: unknown): value is SpaceTableOfContentsBlock {
+  return Option.isSome(decodeTocBlock(value)) && emptyContent(value);
+}
+export function isSpaceColumnListBlock(value: unknown): value is SpaceColumnListBlock {
+  return Option.isSome(decodeColumnListBlock(value)) && emptyContent(value);
+}
+export function isSpaceColumnBlock(value: unknown): value is SpaceColumnBlock {
+  return Option.isSome(decodeColumnBlock(value)) && emptyContent(value);
+}
+export function isSpaceBookmarkBlock(value: unknown): value is SpaceBookmarkBlock {
+  return Option.isSome(decodeBookmarkBlock(value));
+}
+type SpaceContainerExtension =
+  | SpaceTabsBlock
+  | SpaceTabPaneBlock
+  | SpaceSyncedBlock
+  | SpaceColumnListBlock
+  | SpaceColumnBlock;
+function isSpaceContainerExtension(value: unknown): value is SpaceContainerExtension {
+  return (
+    isSpaceTabsBlock(value) ||
+    isSpaceTabPaneBlock(value) ||
+    isSpaceSyncedBlock(value) ||
+    isSpaceColumnListBlock(value) ||
+    isSpaceColumnBlock(value)
+  );
 }
 function isSpaceExtensionBlock(
   value: unknown,
-): value is SpaceTabsBlock | SpaceTabPaneBlock | SpaceSyncedBlock | SpaceSyncedRefBlock {
-  return isSpaceContainerExtension(value) || isSpaceSyncedRef(value);
+): value is
+  | SpaceContainerExtension
+  | SpaceSyncedRefBlock
+  | SpaceTableBlock
+  | SpaceTableOfContentsBlock
+  | SpaceBookmarkBlock {
+  return (
+    isSpaceContainerExtension(value) ||
+    isSpaceSyncedRef(value) ||
+    isSpaceTableBlock(value) ||
+    isSpaceTableOfContentsBlock(value) ||
+    isSpaceBookmarkBlock(value)
+  );
 }
 function isKnownSpaceMark(value: unknown): value is SpaceKnownMark {
   return Option.isSome(decodeKnownMark(value));
@@ -91,7 +153,7 @@ export function isSpaceListItem(block: SpaceBlock): boolean {
   return isKnownSpaceBlock(block) && SPACE_LIST_CONTAINER_TYPES.some((type) => type === block.type);
 }
 
-/** A list item, or a strictly decoded tabs, tab pane or synced block. */
+/** A list item, or a strictly decoded tabs, tab pane, synced block, column list or column. */
 export function spaceBlockHoldsChildren(block: SpaceBlock): boolean {
   return isSpaceListItem(block) || isSpaceContainerExtension(block);
 }
@@ -116,15 +178,18 @@ function hasSupportedRuns(runs: SpaceRichText, mobile: boolean): boolean {
 }
 
 export function canEditSpaceBlock(block: SpaceBlock): boolean {
-  if (isSpaceExtensionBlock(block)) return true;
-  if (!isKnownSpaceBlock(block)) return false;
-  const known: SpaceKnownBlock = block;
-  return (
-    (!("runs" in known.content) || hasSupportedRuns(known.content.runs, false)) &&
-    (!("caption" in known.content) ||
-      known.content.caption === undefined ||
-      hasSupportedRuns(known.content.caption, false))
-  );
+  if (isKnownSpaceBlock(block)) {
+    const known: SpaceKnownBlock = block;
+    return (
+      (!("runs" in known.content) || hasSupportedRuns(known.content.runs, false)) &&
+      (!("caption" in known.content) ||
+        known.content.caption === undefined ||
+        hasSupportedRuns(known.content.caption, false))
+    );
+  }
+  if (isSpaceTableBlock(block))
+    return block.content.rows.every((row) => row.every((cell) => hasSupportedRuns(cell, false)));
+  return isSpaceExtensionBlock(block);
 }
 
 export function canEditSpaceBlockOnMobile(block: SpaceBlock): boolean {
@@ -343,6 +408,14 @@ export function copySpaceBlocks(
         ...block,
         id: ids.get(block.id)!,
         parentId: block.parentId === null ? null : (ids.get(block.parentId) ?? block.parentId),
+        ...(isSpaceTableBlock(block)
+          ? {
+              content: {
+                ...block.content,
+                rows: block.content.rows.map((row) => row.map(remap)),
+              },
+            }
+          : {}),
       };
     if (!isKnownSpaceBlock(block)) throw new Error("Unknown block");
     const known: SpaceKnownBlock = block;

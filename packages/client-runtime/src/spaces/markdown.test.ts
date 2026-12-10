@@ -1,4 +1,10 @@
-import { SpaceBlockId, SpacePageId, type SpaceBlock } from "@t2code/contracts/spaces";
+import {
+  SpaceBlockId,
+  SpacePageId,
+  SpaceTableBlock,
+  type SpaceBlock,
+} from "@t2code/contracts/spaces";
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -380,6 +386,152 @@ describe("spaceBlocksToMarkdown", () => {
     expect(spaceBlocksToMarkdown([block("2", "paragraph", text("lone"), "01", "gone")])).toBe(
       "lone",
     );
+  });
+});
+
+const decodeTable = Schema.decodeUnknownSync(SpaceTableBlock);
+
+describe("Markdown tables", () => {
+  const tables = (markdown: string, options: Partial<SpaceMarkdownOptions> = {}) =>
+    parse(markdown, { tables: true, ...options }).blocks;
+  const cells = (block: SpaceBlock | undefined) =>
+    decodeTable(block).content.rows.map((row) =>
+      row.map((cell) => cell.map((piece) => piece.text).join("")),
+    );
+
+  it("turns a GFM table into a table block with a header row and inline marks", () => {
+    const blocks = tables(
+      "| Name | **Note** |\n| - | - |\n| a | [link](https://x.dev) |\n| `b` | |",
+    );
+    expect(blocks.map((block) => block.type)).toEqual(["table"]);
+    expect(blocks[0]!.content).toEqual({
+      headerRow: true,
+      rows: [
+        [[run("Name")], [run("Note", "bold")]],
+        [[run("a")], [run("link", { type: "link", version: 1, href: "https://x.dev" })]],
+        [[run("b", "code")], []],
+      ],
+    });
+  });
+
+  it("pads ragged rows to the header width and turns <br> into a line break", () => {
+    const blocks = tables("| a | b | c |\n| - | - | - |\n| 1 |\n| 1 | two<br>lines | 3 | 4 |");
+    expect(cells(blocks[0])).toEqual([
+      ["a", "b", "c"],
+      ["1", "", ""],
+      ["1", "two\nlines", "3"],
+    ]);
+  });
+
+  it("keeps the table as a code block without the option or beyond 20 columns", () => {
+    const wide = (count: number) =>
+      `${Array.from({ length: count }, (_, i) => `| c${i} `).join("")}|\n${Array.from({ length: count }, () => "| - ").join("")}|\n`;
+    expect(flat("| a |\n| - |\n| 1 |").map((block) => block.type)).toEqual(["code"]);
+    expect(tables(wide(21)).map((block) => block.type)).toEqual(["code"]);
+    expect(tables(wide(20)).map((block) => block.type)).toEqual(["table"]);
+  });
+
+  it("splits 150 rows into two tables that each repeat the header", () => {
+    const rows = Array.from({ length: 150 }, (_, i) => `| r${i} |`).join("\n");
+    const blocks = tables(`| head |\n| - |\n${rows}`);
+    expect(blocks.map((block) => block.type)).toEqual(["table", "table"]);
+    expect(cells(blocks[0])).toHaveLength(100);
+    expect(cells(blocks[1])).toHaveLength(52);
+    expect(cells(blocks[0])[0]).toEqual(["head"]);
+    expect(cells(blocks[1])[0]).toEqual(["head"]);
+    expect(cells(blocks[1])[1]).toEqual(["r99"]);
+    expect(cells(blocks[1]).at(-1)).toEqual(["r149"]);
+  });
+
+  it("splits by size and falls back when one row alone is too large", () => {
+    const body = Array.from({ length: 10 }, (_, i) => `| ${"x".repeat(200)}${i} |`).join("\n");
+    const split = tables(`| head |\n| - |\n${body}`, { maxBlockBytes: 2_048 });
+    expect(split.length).toBeGreaterThan(1);
+    expect(split.every((block) => block.type === "table")).toBe(true);
+    const huge = tables(`| head |\n| - |\n| ${"y".repeat(3_000)} |`, { maxBlockBytes: 2_048 });
+    expect(huge.every((block) => block.type === "code")).toBe(true);
+  });
+
+  it("exports tables, bookmarks, contents and columns", () => {
+    const block = (
+      id: string,
+      type: string,
+      content: SpaceBlock["content"],
+      order: string,
+      parentId: string | null = null,
+    ): SpaceBlock => ({
+      id: SpaceBlockId.make(id),
+      parentId: parentId === null ? null : SpaceBlockId.make(parentId),
+      order,
+      version: 1,
+      type,
+      content,
+    });
+    const markdown = spaceBlocksToMarkdown([
+      block(
+        "t",
+        "table",
+        {
+          headerRow: true,
+          rows: [
+            [[run("Name")], [run("Note", "bold")]],
+            [[run("a|b")], [run("two"), run("\nlines")]],
+          ],
+        },
+        "01",
+      ),
+      block("toc", "table_of_contents", {}, "02"),
+      block(
+        "bm",
+        "bookmark",
+        { url: "https://x.dev/a", title: "Site [1]", description: "About it" },
+        "03",
+      ),
+      block("bm2", "bookmark", { url: "https://x.dev/b" }, "04"),
+      block("cl", "column_list", {}, "05"),
+      block("c1", "column", {}, "01", "cl"),
+      block("c2", "column", {}, "02", "cl"),
+      block("p1", "paragraph", { runs: [run("left")] }, "01", "c1"),
+      block("p2", "paragraph", { runs: [run("right")] }, "01", "c2"),
+    ]);
+    expect(markdown).toBe(
+      [
+        "| Name | **Note** |\n| --- | --- |\n| a\\|b | two<br>lines |",
+        "[Site \\[1\\]](https://x.dev/a)",
+        "About it",
+        "<https://x.dev/b>",
+        "left",
+        "right",
+      ].join("\n\n"),
+    );
+  });
+
+  it("round-trips cells with a backslash before a pipe", () => {
+    const row = ["a|b", "back\\|slash", "ends\\", "*star*"];
+    const first = tables(
+      `| ${row.map(() => "h").join(" | ")} |\n| - | - | - | - |\n| x | x | x | x |`,
+    );
+    const content = decodeTable(first[0]).content;
+    const source = {
+      ...content,
+      rows: [content.rows[0]!, row.map((text) => [run(text)])],
+    };
+    const exported = spaceBlocksToMarkdown([{ ...first[0]!, content: source }]);
+    expect(cells(tables(exported)[0])).toEqual([["h", "h", "h", "h"], row]);
+  });
+
+  it("round-trips a table through export and import", () => {
+    const source = "| Name | Qty |\n| - | - |\n| apple | 3 |\n| pie \\| tart | 1 |";
+    const first = tables(source);
+    const exported = spaceBlocksToMarkdown(first);
+    const second = tables(exported);
+    expect(second.map((block) => block.type)).toEqual(["table"]);
+    expect(second[0]!.content).toEqual(first[0]!.content);
+    expect(cells(second[0])).toEqual([
+      ["Name", "Qty"],
+      ["apple", "3"],
+      ["pie | tart", "1"],
+    ]);
   });
 });
 
