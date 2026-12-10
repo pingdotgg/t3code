@@ -2182,14 +2182,12 @@ it.layer(
       expect(spawnInput).toBeDefined();
       if (!spawnInput) return;
 
-      expect(spawnInput.env.APPIMAGE).toBeUndefined();
-      expect(spawnInput.env.APPDIR).toBeUndefined();
-      expect(spawnInput.env.ARGV0).toBeUndefined();
-      expect(spawnInput.env.OWD).toBeUndefined();
+      for (const key of ["APPIMAGE", "APPDIR", "ARGV0", "OWD", "GSETTINGS_SCHEMA_DIR"]) {
+        expect(spawnInput.env).not.toHaveProperty(key);
+      }
       expect(spawnInput.env.PATH).toBe("/usr/local/bin:/usr/bin:/bin");
       expect(spawnInput.env.LD_LIBRARY_PATH).toBe("/home/user/.local/lib");
       expect(spawnInput.env.XDG_DATA_DIRS).toBe("/usr/local/share:/usr/share");
-      expect(spawnInput.env.GSETTINGS_SCHEMA_DIR).toBeUndefined();
       expect(spawnInput.env.TEST_TERMINAL_KEEP).toBe("keep-me");
     }),
   );
