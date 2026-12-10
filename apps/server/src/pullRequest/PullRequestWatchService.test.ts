@@ -295,6 +295,29 @@ describe("PullRequestWatchService", () => {
     }),
   );
 
+  it.effect("watches a PR linked before a repository rename on its existing link", () =>
+    Effect.gen(function* () {
+      // link_pull_request on the old name stores the old repository with the URL the host reports.
+      const linked = makeLink(9, {
+        repository: "t3tools/old-name",
+        url: "https://github.com/t3tools/new-name/pull/9",
+        source: "agent",
+        headBranch: "feature",
+      });
+      const harness = yield* makeHarness({ thread: makeThread([linked]) });
+      yield* harness.setWatching(true, { url: "https://github.com/t3tools/new-name/pull/9" });
+      expect(yield* Ref.get(harness.commands)).toMatchObject([
+        {
+          type: "thread.pull-request.watch",
+          host: "github.com",
+          repository: "t3tools/old-name",
+          number: 9,
+          watching: true,
+        },
+      ]);
+    }),
+  );
+
   it.effect("refuses a watch from a subagent thread, whose parent owns the pull request", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({

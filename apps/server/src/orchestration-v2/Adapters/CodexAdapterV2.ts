@@ -2143,6 +2143,7 @@ export const layerAppServerClientFactory: Layer.Layer<
               }),
           ),
         );
+        if (unit !== undefined) yield* agentScope.hold(unit, handle.pid);
         // Its shells carry each thread's T3CODE_THREAD_ID, so port discovery reads listeners' threads.
         yield* Effect.acquireRelease(Effect.sync(portDiscovery.trackAgent), (release) =>
           Effect.sync(release),
@@ -4608,11 +4609,16 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   (yield* Ref.get(completedFinalAnswerTextsByTurn)).get(update.turnId) ??
                   new Set<string>();
                 const firstFinalAnswerItemId = finalAnswerItemIds?.values().next().value;
+                // Non-OpenAI models leave every message untagged; only a tagged final answer can be a retry.
+                const taggedFinalAnswer =
+                  context.messagePhases.get(update.itemId) === "final_answer";
                 const duplicateCompletion =
                   update.completed &&
                   completedTexts.size > 0 &&
-                  (update.text.length === 0 || completedTexts.has(update.text));
+                  (update.text.length === 0 ||
+                    (taggedFinalAnswer && completedTexts.has(update.text)));
                 const deferredStreamingUpdate =
+                  taggedFinalAnswer &&
                   !update.completed &&
                   (completedTexts.size > 0 || firstFinalAnswerItemId !== update.itemId);
                 if (deferredStreamingUpdate || duplicateCompletion) {
@@ -6691,7 +6697,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const emitted =
               !finalAnswer ||
               completedTextsBefore.size === 0 ||
-              (text.length > 0 && !completedTextsBefore.has(text));
+              (text.length > 0 &&
+                (payload.item.phase !== "final_answer" || !completedTextsBefore.has(text)));
             const retried = context.retriedFinalAnswers;
             if (retried) {
               retried.delete(payload.item.id);
@@ -8634,11 +8641,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           };
           goalActivations.set(threadId, activation);
           yield* Effect.gen(function* () {
+            const goalBeforeStart = goalsByNativeThread.get(threadId);
             yield* applyThreadName(threadId, turnInput.appThread.title);
             yield* startNativeTurn(turnInput, yield* codexInput);
             if (activation.stopped) return;
             // A blocked update can land while the first turn starts; do not force active.
-            if (goalsByNativeThread.get(threadId)?.status === "blocked") return;
+            // A goal already blocked before `/goal resume` is the one the user asked to reactivate.
+            const goalAfterStart = goalsByNativeThread.get(threadId);
+            if (goalAfterStart !== goalBeforeStart && goalAfterStart?.status === "blocked") return;
             const { goal } = yield* client.request("thread/goal/set", {
               threadId,
               status: "active",

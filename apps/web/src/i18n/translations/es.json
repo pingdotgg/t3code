@@ -1,5 +1,6 @@
 {
   "58340a699c9ec941": "Chat lateral",
+  "80b5e637e4e2b99b": "Los comentarios deben estar vinculados a una línea dentro del diff.",
   "ee478f4526b4ca8f": "Hilo",
   "e059497cb4d3306a": ["Hilo en ", ["machine"]],
   "921d084f1108785b": "Máquina",
@@ -3891,7 +3892,6 @@
   "8596c2ed86e11334": "Respuesta no válida del flujo de voz.",
   "f821e2d5a7b9f13b": "La conexión de voz se cerró. Vuelve a grabar.",
   "08a665e9d68c0120": "No se pudo conectar con la transcripción en directo.",
-  "83d4b58f3b272668": "Las grabaciones de voz están limitadas a cinco minutos.",
   "e5dd1bc7e06d05c5": "No se pudo enviar el audio del micrófono.",
   "2aa7bc5b038bc9b2": "No se pudo terminar la transcripción en directo.",
   "35bce3e0c031e2f9": "Falló la compactación del contexto",
@@ -6399,6 +6399,9 @@
   "7d4bb884e519b298": "Los archivos se copian cuando termina la clonación. Las carpetas que git ignora por completo, como node_modules, se omiten.",
   "10da7d087cc8511f": "Cerrar",
   "68c3fc91482c027e": "Cerrar (Esc)",
+  "cfbdf75fdb0c8102": "Frontend personalizado",
+  "3fe91fa543770231": "Configurar…",
+  "a348c948219c6dbf": "Restaurar el frontend incluido",
   "9cf217639b7829ef": "Mostrar u ocultar la barra lateral principal",
   "5a5871ff4f304d82": ["Mostrar u ocultar la barra lateral principal (", ["shortcut"], ")"],
   "3d57efc5e941cd4b": "Hilos",
@@ -16631,6 +16634,7 @@
   "0b94a344e96fcd76": "Ya disponible localmente",
   "6f07262f55e55748": "Conectado",
   "d0ff3301635f91ab": "Mostrar error",
+  "2a2a42b92a143046": "Este host de dispositivos ya no existe.",
   "22ae7f418a124cfb": "Guardar host",
   "95ba87d3f22e9cdd": "La lista de dispositivos puede estar incompleta",
   "265a9156386708bf": "La lista de iOS puede estar incompleta",
@@ -20267,6 +20271,7 @@
   "2e487089c231536b": "Servicio",
   "c732b08a5fa8c3d7": "URL base",
   "3953d1cccd71ab7e": "Nombre (opcional)",
+  "ab87d14b862648c5": "Este generador de texto ya no existe.",
   "9d9bb2b3999c408b": [
     {
       "i": 1,

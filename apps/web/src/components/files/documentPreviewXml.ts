@@ -37,6 +37,7 @@ const namespacePrefixes: Record<string, string> = {
   "http://www.w3.org/ns/SMIL": "smil",
   "http://www.w3.org/ns/ttml": "ttml",
   "http://www.w3.org/2006/04/ttaf1": "ttml",
+  "http://www.w3.org/2006/10/ttaf1": "ttml",
   "http://www.idpf.org/2007/ops": "epub",
   "http://www.w3.org/XML/1998/namespace": "xml",
   "urn:oasis:names:tc:opendocument:xmlns:container": "",
@@ -146,7 +147,23 @@ export function text(node: XmlNode): string {
   if (node.name === "text:s") return " ".repeat(repeat(node.attrs["text:c"], 100));
   if (node.name === "text:tab") return "\t";
   if (node.name === "text:line-break") return "\n";
+  // An XHTML line break, as in an EPUB heading or contents label, also separates words.
+  if (node.name === "br") return "\n";
+  if (node.name === "ruby") return rubyText(node, text);
   return node.name === "#text" ? node.text : node.children.map(text).join("");
+}
+// A plain-text title cannot place an XHTML ruby reading above its base, so keep it in
+// brackets, as an <rp> fallback would, unless the book already gives <rp> brackets.
+export function rubyText(node: XmlNode, part: (node: XmlNode) => string): string {
+  const parts = node.children.filter((child) => child.name !== "#text" || child.text.trim());
+  return node.children
+    .map((child) => {
+      const value = part(child);
+      if (child.name !== "rt" || !value.trim()) return value;
+      const at = parts.indexOf(child);
+      return parts[at - 1]?.name === "rp" || parts[at + 1]?.name === "rp" ? value : `(${value})`;
+    })
+    .join("");
 }
 export function archivePath(base: string, href: string): string | null {
   if (/^(?:[a-z][a-z\d+.-]*:|\/|\\)/i.test(href)) return null;

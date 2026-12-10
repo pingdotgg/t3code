@@ -150,7 +150,14 @@ function revealThreadFindMatch(
   );
   const top = viewport.top + margin;
   const bottom = viewport.bottom - margin - contentInsetEndAdjustment;
-  const delta = rect.top < top ? rect.top - top : rect.bottom > bottom ? rect.bottom - bottom : 0;
+  // A match taller than the space above the composer aligns its top; aligning its bottom would
+  // push the top out and the next pass would scroll back, so the timeline would oscillate.
+  const delta =
+    rect.top < top
+      ? rect.top - top
+      : rect.bottom > bottom
+        ? Math.min(rect.bottom - bottom, rect.top - top)
+        : 0;
   // DOM text can precede settled row sizes; wait before measuring offscreen matches.
   if (
     Math.abs(delta) >= 1 &&
