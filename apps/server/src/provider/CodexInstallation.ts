@@ -181,6 +181,8 @@ export class CodexInstallation extends Context.Service<
 export interface CodexInstallationOptions {
   readonly baseDir: string;
   readonly releaseAsset?: CodexReleaseAsset | null;
+  /** Runs exactly `releaseAsset`: a Codex on PATH and the compatibility manifest do not apply. */
+  readonly pinnedOnly?: boolean;
   readonly validate?: (
     executable: CodexExecutable,
     expectedVersion: string,
@@ -312,7 +314,9 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
     return ModelManifest.providerCompatibility(yield* manifestService.current, DRIVER, version);
   });
   const isSupported = (version: string) =>
-    compatibility(version).pipe(Effect.map((advisory) => advisory?.status === "supported"));
+    options.pinnedOnly
+      ? Effect.succeed(version === asset?.version)
+      : compatibility(version).pipe(Effect.map((advisory) => advisory?.status === "supported"));
   // Forgets what the manifest withdrew after it was seen. Managed resolution
   // refuses a withdrawn install, so the pin replaces it rather than a re-check.
   const keptInstall = Effect.fn("CodexInstallation.keptInstall")(function* (
@@ -326,7 +330,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
   // npm names the latest stable release; its GitHub release lists the package
   // checksums, so an upstream update stays SHA-256 verified.
   const lookupUpstream = Effect.gen(function* () {
-    if (!asset) return null;
+    if (!asset || options.pinnedOnly) return null;
     const latest = yield* http
       .execute(HttpClientRequest.get(UPSTREAM_LATEST_URL))
       .pipe(Effect.flatMap(HttpClientResponse.filterStatusOk));
@@ -379,12 +383,13 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
     function* () {
       const active = yield* readRecord(activePath, ActiveRelease);
       const executable = yield* completedRelease(active.version);
-      const advisory = yield* compatibility(executable.version);
-      if (advisory?.status !== "supported")
+      if (!(yield* isSupported(executable.version))) {
+        const advisory = options.pinnedOnly ? undefined : yield* compatibility(executable.version);
         return yield* installationError(
           "resolve",
           advisory?.message ?? "Update the managed Codex installation to continue.",
         );
+      }
       return executable;
     },
     Effect.mapError(
@@ -482,6 +487,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
   });
   const resolveLocal = Effect.fn("CodexInstallation.resolveLocal")(
     function* () {
+      if (options.pinnedOnly) return null;
       const executablePath = yield* resolveCommandPath("codex", { env: environment }).pipe(
         Effect.provideService(HostProcess.Platform, platform),
         Effect.provideService(FileSystem.FileSystem, fs),
