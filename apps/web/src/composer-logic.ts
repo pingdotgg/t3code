@@ -15,6 +15,7 @@ import {
   isLineReferenceQuery,
   isPathWord,
 } from "@t3tools/shared/composerTrigger";
+import { SCRIPT_PUNCTUATION } from "@t3tools/shared/markdownLinks";
 import {
   splitPromptIntoComposerSegments,
   type ComposerPromptSegment,
@@ -282,6 +283,25 @@ export function collapseExpandedComposerCursor(
   return collapsedCursor;
 }
 
+// File chips also start right after full-width punctuation, as in `请看，@src`.
+const PATH_TRIGGER_PATTERN = new RegExp(
+  String.raw`(?:^|(?<=${SCRIPT_PUNCTUATION.source}))@(\S*)$`,
+  "u",
+);
+
+function detectComposerPathTrigger(token: string, tokenStart: number, cursor: number) {
+  const match = PATH_TRIGGER_PATTERN.exec(token);
+  if (!match) return null;
+  const query = match[1] ?? "";
+  if (isLineReferenceQuery(query)) return null;
+  return {
+    kind: "path" as const,
+    query,
+    rangeStart: tokenStart + match.index,
+    rangeEnd: cursor,
+  };
+}
+
 export function detectComposerTrigger(text: string, cursorInput: number): ComposerTrigger | null {
   const cursor = clampCursor(text, cursorInput);
   const tokenStart = tokenStartForCursor(text, cursor);
@@ -299,16 +319,7 @@ export function detectComposerTrigger(text: string, cursorInput: number): Compos
   if (pullRequestTrigger) return pullRequestTrigger;
   const skillTrigger = detectComposerSkillTrigger(token, tokenStart, cursor);
   if (skillTrigger !== undefined) return skillTrigger;
-  if (!token.startsWith("@") || isLineReferenceQuery(token.slice(1))) {
-    return null;
-  }
-
-  return {
-    kind: "path",
-    query: token.slice(1),
-    rangeStart: tokenStart,
-    rangeEnd: cursor,
-  };
+  return detectComposerPathTrigger(token, tokenStart, cursor);
 }
 
 export function pastedPathQueryLength(
