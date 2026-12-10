@@ -8,6 +8,9 @@ import * as NodePath from "node:path";
 const OLD_NAME = "T3 Code";
 const NEW_NAME = "J4 Code";
 const NEW_APP_ID = "de.digimondo.j4code";
+// "Written by T3 Code:" marks files the app may overwrite (e.g. ~/.t3/bin/t3). Renaming it would
+// make J4 Code leave a launcher T3 Code wrote pointing at the old app.
+const PRODUCT_NAME = /(?<!Written by )T3 Code/g;
 const T3_MARK_VIEWBOX = 'viewBox="15.5309 37 94.3941 56.96"';
 const T3_MARK_PATH_START = "M33.4509 93V47.56";
 const J4_MARK_VIEWBOX = 'viewBox="0 0 100 60"';
@@ -143,6 +146,15 @@ function rebrandMobile() {
     );
     return next.replaceAll(OLD_NAME, NEW_NAME);
   });
+  // Widgets build their tap links from a literal scheme, not the app config.
+  for (const widget of [
+    "apps/mobile/src/widgets/AgentActivity.tsx",
+    "apps/mobile/src/widgets/AgentActivityWidget.tsx",
+  ]) {
+    edit(widget, (text) =>
+      replaceOnce(text, /`t3code:\/\/\$\{/g, "`j4code://${", `${widget} tap link`),
+    );
+  }
   edit("apps/mobile/src/components/T3Wordmark.tsx", (text) =>
     replaceOnce(
       swapMark(text).replace('accessibilityLabel="T3"', 'accessibilityLabel="J4"'),
@@ -197,9 +209,9 @@ function rebrandDist() {
             `rebrand: the T3 mark is still in ${entryPath}; teach rebrand.ts to swap it`,
           );
         }
-        const count = text.split(OLD_NAME).length - 1;
+        const count = text.match(PRODUCT_NAME)?.length ?? 0;
         if (count === 0) continue;
-        NodeFS.writeFileSync(entryPath, text.replaceAll(OLD_NAME, NEW_NAME));
+        NodeFS.writeFileSync(entryPath, text.replace(PRODUCT_NAME, NEW_NAME));
         files += 1;
         matches += count;
       }
