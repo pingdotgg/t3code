@@ -215,16 +215,15 @@ function paint() {
   // Marks set apart after the last word, as in "Prêt ?", are not in its cue; the tint covers them,
   // but not across a line break, which may start a nested item.
   const tail = last && /^(?:[^\S\n]*[,.;:!?…])+/.exec(text.value.slice(last.end))?.[0].length;
-  const blockRange =
+  let blockRange =
     first && last && first.start < last.end
       ? range(text, first.start, last.end + (tail || 0))
       : null;
-  if (blockRange) addAroundMath(highlights.block, blockRange);
-  else {
-    const whole = document.createRange();
-    whole.selectNodeContents(block);
-    addAroundMath(highlights.block, whole);
+  if (!blockRange) {
+    blockRange = document.createRange();
+    blockRange.selectNodeContents(block);
   }
+  addAroundMath(highlights.block, blockRange);
   const wordRange = word ? range(text, word.start, word.end) : null;
   if (wordRange) highlights.word.add(wordRange);
   const formulaRange = formula && document.createRange();
