@@ -1108,6 +1108,36 @@ describe("pullCurrentBranch", () => {
     ).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("reuses the cached default branch across remote status reads", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { cwd, initialBranch } = yield* cloneBehindRemote;
+        yield* git(cwd, ["remote", "set-head", "origin", initialBranch]);
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        let defaultBranchReads = 0;
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (
+            ChildProcess.isStandardCommand(command) &&
+            command.args.includes("refs/remotes/origin/HEAD")
+          ) {
+            defaultBranchReads++;
+          }
+          return delegate.spawn(command);
+        });
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+
+        const first = yield* driver.statusDetailsRemote(cwd, { refreshUpstream: false });
+        const second = yield* driver.statusDetailsRemote(cwd, { refreshUpstream: false });
+
+        assert.equal(first.defaultBranch, initialBranch);
+        assert.equal(second.isDefaultBranch, true);
+        assert.equal(defaultBranchReads, 1);
+      }),
+    ).pipe(Effect.provide(layerTest)),
+  );
+
   const claimedFetchFallbacks = ["diverged", "interrupted", "upstream-only"] as const;
 
   it.effect.each(claimedFetchFallbacks)(
