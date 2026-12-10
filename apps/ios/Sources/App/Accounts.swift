@@ -467,6 +467,7 @@ final class PairViewController: UIViewController, UITextFieldDelegate {
         title = machine == nil ? String(localized: "Pair environment") : String(localized: "Add route")
         view.backgroundColor = .black
         method.selectedSegmentIndex = 0
+        method.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         method.addTarget(self, action: #selector(changeMethod), for: .valueChanged)
         // Changing secure entry on a focused field can discard the prefix on the next keystroke.
         for field in [link, code] {
@@ -562,8 +563,8 @@ final class PairViewController: UIViewController, UITextFieldDelegate {
         let value = (address.text ?? "") as NSString
         method.selectedSegmentIndex = 0
         changeMethod()
-        link.text = value.replacingCharacters(in: range, with: string)
-        update()
+        // Use the active input session. UIKit can clear text assigned to a secure field on its first key.
+        link.insertText(value.replacingCharacters(in: range, with: string))
         return false
     }
 
