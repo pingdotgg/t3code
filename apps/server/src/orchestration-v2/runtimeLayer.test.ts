@@ -11792,7 +11792,6 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
             branch: "t3/archived",
             worktreePath: "/tmp/archived-worktree",
             expectedWorktreePath: null,
-            expectedIdle: true,
           })
           .pipe(Effect.flip);
         assert.match(String(archivedError.cause), /Archived threads cannot be moved to a worktree/);

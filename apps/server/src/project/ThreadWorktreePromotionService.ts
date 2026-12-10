@@ -562,7 +562,7 @@ const make = Effect.gen(function* () {
 
         const createdTaskFolder = worktree.taskFolder;
         const removeCreatedWorktree = Effect.suspend(
-          (): Effect.Effect<unknown, GitCommandError | TaskFolderError> =>
+          (): Effect.Effect<boolean, GitCommandError | TaskFolderError> =>
             createdTaskFolder === null
               ? gitWorkflow
                   .removeWorktree({ cwd: projectCwd, path: worktreePath, force: true })
@@ -576,16 +576,18 @@ const make = Effect.gen(function* () {
                         }),
                       ),
                     ),
+                    Effect.as(true),
                   )
-              : taskFolders.remove({
-                  root: createdTaskFolder,
-                  force: true,
-                  forget: true,
-                  projectCommands: projectCommandsNow,
-                  deleteBranch: worktree.refName,
-                }),
+              : taskFolders
+                  .remove({
+                    root: createdTaskFolder,
+                    force: true,
+                    forget: true,
+                    projectCommands: projectCommandsNow,
+                    deleteBranch: worktree.refName,
+                  })
+                  .pipe(Effect.map(({ kept }) => kept.length === 0)),
         ).pipe(
-          Effect.as(true),
           Effect.catchCause((cause) =>
             Effect.logWarning("worktree promotion rollback cleanup failed", {
               threadId,
@@ -618,6 +620,13 @@ const make = Effect.gen(function* () {
                 caller.kind === "agent"
                   ? `Thread '${threadId}' was archived while the worktree was being created.`
                   : "Thread was archived while the worktree was being created.",
+              );
+            }
+            const projectNow = yield* loadProject(threadId, recheck.thread.projectId, caller);
+            if (projectNow.workspaceRoot !== projectCwd) {
+              return yield* failure(
+                "invalid_request",
+                "The project folder changed while the worktree was being created.",
               );
             }
             if (userRecheck !== null) {

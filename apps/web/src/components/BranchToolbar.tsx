@@ -312,7 +312,7 @@ const RunContextSelector = memo(function RunContextSelector({
     <>
       {icon}
       <ComposerContextLabel displayMode={displayMode}>
-        {isPromotingToWorktree && canPromoteWorkspace
+        {isPromotingToWorktree
           ? promotingLabel
           : (autoEnvironmentLabel ??
             (showEnvironmentIndicator ? (activeEnvironment?.label ?? gt`Run on`) : workspaceLabel))}
