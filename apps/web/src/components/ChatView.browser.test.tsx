@@ -15,6 +15,7 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { DraftId, readComposerDraftPrompt, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { setTheme } from "~/hooks/useTheme";
 import { getRouter } from "~/router";
 import {
   ENVIRONMENT_ID,
@@ -817,4 +818,52 @@ it("a delegated thread names its source by the environment's current name in bot
   await expect
     .element(page.getByText(/^From /), { timeout: 5_000 })
     .toHaveTextContent("From Render scenarios");
+});
+
+it("renders the VENATOR composer prompt outside editable state and submits only typed text", async () => {
+  const thread = threadWithHistory("thread-venator-prompt", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  setTheme("venator");
+  using _restoreTheme = {
+    [Symbol.dispose]: () => {
+      setTheme("system");
+    },
+  };
+  await page.viewport(360, 800);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using screen = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  const promptEl = screen.container.querySelector<HTMLElement>("[data-venator-composer-prompt]");
+  expect(promptEl).not.toBeNull();
+  expect(promptEl!.getAttribute("aria-hidden")).toBe("true");
+  expect(promptEl!.textContent).toContain("VENATOR");
+  expect(promptEl!.textContent).toContain("❯");
+  expect(promptEl!.closest('[data-testid="composer-editor"]')).toBeNull();
+  expect(promptEl!.scrollWidth).toBeLessThanOrEqual(promptEl!.clientWidth + 1);
+
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await insertText("Hello from Venator");
+  await userEvent.keyboard("{Enter}");
+
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({
+        type: "message.dispatch",
+        threadId: thread.id,
+        text: "Hello from Venator",
+      }),
+    ),
+  );
 });
