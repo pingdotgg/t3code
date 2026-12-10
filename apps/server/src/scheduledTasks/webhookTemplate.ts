@@ -65,11 +65,21 @@ const isFormBody = (request: WebhookRequest) =>
   (request.headers["content-type"] ?? "").split(";", 1)[0]!.trim().toLowerCase() ===
   "application/x-www-form-urlencoded";
 
+// Integers above 2^53, such as 64-bit IDs, would round to a neighbouring double; keep their exact digits.
+// TypeScript's lib does not yet type the reviver's source-text context (Node 22+).
+const keepUnsafeInteger = (_key: string, value: unknown, context?: { source?: string }) =>
+  typeof value === "number" &&
+  !Number.isSafeInteger(value) &&
+  context?.source !== undefined &&
+  /^-?\d+$/.test(context.source)
+    ? context.source
+    : value;
+
 function parseBody(request: WebhookRequest): unknown {
   if (isFormBody(request)) return paramsObject(parseParams(request.bodyText));
   // Senders mislabel content types; accept any parseable JSON body.
   try {
-    return JSON.parse(request.bodyText) as unknown;
+    return JSON.parse(request.bodyText, keepUnsafeInteger) as unknown;
   } catch {
     return undefined;
   }
