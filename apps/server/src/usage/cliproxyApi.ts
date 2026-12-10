@@ -9,6 +9,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as Option from "effect/Option";
@@ -20,6 +21,8 @@ import {
   HttpClientRequest,
   HttpClientResponse,
 } from "effect/http";
+
+import { retryAtFromHeader } from "@t3tools/source-control-core/server/SourceControlRateLimit";
 
 import { codexPlanLabel } from "../provider/CodexProvider.ts";
 import { codexRateLimitsToLimits } from "../provider/codexUsageLimits.ts";
@@ -54,7 +57,14 @@ const AuthFiles = Schema.Struct({ files: Schema.Array(AuthFile) });
 const AuthFileModels = Schema.Struct({
   models: Schema.Array(Schema.Struct({ id: Schema.String })),
 });
-const ApiResponse = Schema.Struct({ status_code: Schema.Number, body: Schema.String });
+const ApiResponse = Schema.Struct({
+  status_code: Schema.Number,
+  body: Schema.String,
+  // The provider's own headers, copied from Go's http.Header, so names are canonical.
+  header: Schema.optional(Schema.Record(Schema.String, Schema.Array(Schema.String))),
+});
+// The usage endpoints can answer 429 without a usable Retry-After.
+const RATE_LIMIT_FALLBACK = Duration.minutes(1);
 const CodexWindow = Schema.Struct({
   used_percent: Schema.Number,
   reset_at: Schema.optional(Schema.NullOr(Schema.Number)),
@@ -432,6 +442,11 @@ const HUB_PROVIDERS = new Map<string, HubProvider>([
 export const makeCliproxyApi = Effect.gen(function* () {
   const client = yield* HttpClient.HttpClient;
   const digest = yield* Digest.Digest;
+  // When each account's provider allows the next request, after it answered 429.
+  const retryAt = new Map<string, number>();
+  // An auth file can be given another login, which its provider has not rate-limited.
+  const accountKey = (hub: CliproxyHub, account: AuthFile) =>
+    [hub.url, account.auth_index, account.email, account.id_token?.chatgpt_account_id].join("\n");
 
   const management = Effect.fn("CliproxyApi.management")(function* (
     hub: CliproxyHub,
@@ -498,6 +513,15 @@ export const makeCliproxyApi = Effect.gen(function* () {
       ...(data === undefined ? {} : { data: yield* encodeJson(data) }),
     });
     const response = yield* decodeApiResponse(raw);
+    if (response.status_code === 429) {
+      const now = DateTime.toEpochMillis(yield* DateTime.now);
+      const asked = retryAtFromHeader(response.header?.["Retry-After"]?.[0], now);
+      const until =
+        asked !== undefined && asked > now ? asked : now + Duration.toMillis(RATE_LIMIT_FALLBACK);
+      const key = accountKey(hub, account);
+      // Sources that name one hub read it concurrently, so an earlier answer can arrive last.
+      if (until > (retryAt.get(key) ?? 0)) retryAt.set(key, until);
+    }
     if (response.status_code < 200 || response.status_code >= 300) {
       return yield* new UsageLimitSourceError({
         detail: `The provider refused the hub request (HTTP ${response.status_code}).`,
@@ -512,7 +536,17 @@ export const makeCliproxyApi = Effect.gen(function* () {
     provider: HubProvider,
   ) {
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
-    const call: HubCall = (url, data) => apiCall(hub, account, provider.header(account), url, data);
+    const key = accountKey(hub, account);
+    const call: HubCall = (url, data) =>
+      Effect.flatMap(DateTime.now, (now) =>
+        (retryAt.get(key) ?? 0) > DateTime.toEpochMillis(now)
+          ? Effect.fail(
+              new UsageLimitSourceError({
+                detail: "The provider asked the hub to wait before the next usage read.",
+              }),
+            )
+          : apiCall(hub, account, provider.header(account), url, data),
+      );
     const reading = yield* provider.read({ account, call, checkedAt }).pipe(
       Effect.catch((error) =>
         Effect.succeed({

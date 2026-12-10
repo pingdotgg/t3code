@@ -57,7 +57,11 @@ function fixture(
       project_id?: string;
       id_token?: { chatgpt_account_id: string; plan_type?: string; chatgpt_plan_type?: string };
     }>;
-    upstream?: (request: RequestBody) => { status: number; body: unknown };
+    upstream?: (request: RequestBody) => {
+      status: number;
+      body: unknown;
+      header?: Record<string, Array<string>>;
+    };
     cooldownStatus?: number;
     models?: (name: string) => Response;
   } = {},
@@ -116,7 +120,11 @@ function fixture(
       };
       return HttpClientResponse.fromWeb(
         request,
-        Response.json({ status_code: upstream.status, body: encodeJson(upstream.body) }),
+        Response.json({
+          status_code: upstream.status,
+          body: encodeJson(upstream.body),
+          ...(upstream.header ? { header: upstream.header } : {}),
+        }),
       );
     }),
   );
@@ -251,6 +259,52 @@ describe("CLIProxyAPI built-in management API", () => {
       });
       expect(result[1]?.usageLimits.windows[0]?.usedPercent).toBe(12);
       expect(encodeJson(result)).not.toContain("do-not-publish");
+    }),
+  );
+
+  it.effect.each([
+    { name: "delay-seconds", retryAfter: ["89"], waitSeconds: 89 },
+    { name: "an HTTP date", retryAfter: ["Thu, 01 Jan 2026 00:02:00 GMT"], waitSeconds: 120 },
+    { name: "no Retry-After", retryAfter: undefined, waitSeconds: 60 },
+    { name: "Retry-After 0", retryAfter: ["0"], waitSeconds: 60 },
+  ])("sends a rate-limited account no request until its wait passes: $name", (testCase) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-01-01T00:00:00Z"));
+      const test = fixture({
+        upstream: (request) =>
+          request.auth_index === "a"
+            ? {
+                status: 429,
+                body: {},
+                ...(testCase.retryAfter ? { header: { "Retry-After": testCase.retryAfter } } : {}),
+              }
+            : {
+                status: 200,
+                body: request.url?.endsWith("rate-limit-reset-credits")
+                  ? { credits: [] }
+                  : { rate_limit: { primary_window: { used_percent: 12 } } },
+              },
+      });
+      const api = yield* test.api;
+      const upstreamCalls = Effect.gen(function* () {
+        const start = test.requests.length;
+        const { accounts: result } = yield* api.readAccounts(config);
+        const calls = test.requests
+          .slice(start)
+          .flatMap(({ path, body }) =>
+            path.endsWith("/api-call") && body ? [body.auth_index] : [],
+          );
+        return { result, calledA: calls.includes("a"), calledB: calls.includes("b") };
+      });
+
+      expect((yield* upstreamCalls).calledA).toBe(true);
+      yield* TestClock.adjust(`${testCase.waitSeconds - 1} seconds`);
+      const waiting = yield* upstreamCalls;
+      expect(waiting).toMatchObject({ calledA: false, calledB: true });
+      expect(waiting.result[0]?.usageLimits.unavailable?.reason).toBe("probeFailed");
+      expect(waiting.result[1]?.usageLimits.windows[0]?.usedPercent).toBe(12);
+      yield* TestClock.adjust("1 second");
+      expect((yield* upstreamCalls).calledA).toBe(true);
     }),
   );
 
