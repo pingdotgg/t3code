@@ -95,6 +95,23 @@ it("ends every heading, list item, and table row as its own sentence", () => {
   expect(readAloudText(text, true)).toBe(
     "Next steps.\nRun the tests.\nPush the branch:\ncheck CI.\nFile, Change.\na.ts, Adds x.\nSee (the docs).",
   );
+  expect(readAloudText("- هل فشل الاختبار؟\n- ٹیسٹ ناکام ہوا۔", true)).toBe(
+    "هل فشل الاختبار؟\nٹیسٹ ناکام ہوا۔",
+  );
+});
+
+it("reads only cells within the table's header columns", () => {
+  const markdown = [
+    "| Type | Meaning |",
+    "| --- | --- |",
+    "| `string | null` | nullable value |",
+    "| a | b | extra |",
+    "| only |",
+    "| text | value |",
+  ].join("\n");
+  expect(readAloudText(markdown, true)).toBe(
+    "Type, Meaning.\n`string, null`.\na, b.\nonly.\ntext, value.",
+  );
 });
 
 it("keeps a space the reply has before a mark, dropping only the padding it does not", () => {
@@ -397,6 +414,8 @@ it("splits long replies without losing content or cutting surrogate pairs", () =
     "我修复了这个错误。测试全部通过。",
     "现在可以合并了。",
   ]);
+  const ar = "هل فشل الاختبار؟ هل كان المنفذ مشغولا الآن؟";
+  expect(splitReadAloudText(ar, 30)).toEqual(["هل فشل الاختبار؟", "هل كان المنفذ مشغولا الآن؟"]);
 });
 
 it("picks speech up from the start of a word's sentence, unless that runs too long", () => {
@@ -404,6 +423,11 @@ it("picks speech up from the start of a word's sentence, unless that runs too lo
   expect(readAloudSentenceStart(text, text.indexOf("terminal"))).toBe(text.indexOf("Streams"));
   expect(readAloudSentenceStart(text, text.indexOf("manifest"))).toBe(text.indexOf("Reads"));
   expect(readAloudSentenceStart(text, 2)).toBe(0);
+  for (const [spoken, word, sentence] of [
+    ["هل فشل الاختبار؟ نعم، كان المنفذ مشغولا.", "المنفذ", "نعم"],
+    ["ٹیسٹ ناکام ہوا۔ سرور دوبارہ شروع کریں۔", "دوبارہ", "سرور"],
+  ] as const)
+    expect(readAloudSentenceStart(spoken, spoken.indexOf(word))).toBe(spoken.indexOf(sentence));
   const long = `${"word ".repeat(100)}end`;
   expect(readAloudSentenceStart(long, long.indexOf("end"))).toBe(long.indexOf("end"));
 });

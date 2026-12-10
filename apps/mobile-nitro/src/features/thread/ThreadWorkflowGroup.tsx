@@ -5,6 +5,7 @@ import {
   type RuntimeSubagent,
   type SubagentWorkflowGroup,
 } from "@t3tools/client-runtime/state/subagentRuntime";
+import type { ThreadSubagentOverviewRow } from "@t3tools/client-runtime/state/thread-subagents";
 import {
   ThreadId,
   type EnvironmentId,
@@ -14,7 +15,7 @@ import {
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { msg } from "gt-i18n";
-import { useState, type ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
@@ -71,6 +72,8 @@ export function ThreadWorkflowGroup(props: {
   readonly group: SubagentWorkflowGroup;
   readonly onOpen: (threadId: ThreadId, title: string) => void;
   readonly stopButton?: ReactNode;
+  readonly memberDescendants?: ReadonlyMap<ThreadId, ReadonlyArray<ThreadSubagentOverviewRow>>;
+  readonly renderDescendant?: (row: ThreadSubagentOverviewRow) => ReactNode;
 }) {
   const { group } = props;
   const theme = useTheme();
@@ -207,19 +210,29 @@ export function ThreadWorkflowGroup(props: {
             color={theme.muted}
             layout={{ paddingLeft: 14, paddingRight: 14, paddingTop: 10, paddingBottom: 10 }}
           >
-            {m(msg("No agents in this turn."))}
+            {m(msg("No agents yet"))}
           </Text>
         </View>
       ) : (
-        open.members.map((member) => (
-          <WorkflowMemberRow
-            key={member.id}
-            environmentId={props.environmentId}
-            member={member}
-            provider={provider}
-            onOpen={props.onOpen}
-          />
-        ))
+        open.members.map((member) => {
+          const memberThreadId =
+            member.childThreadId === null ? null : ThreadId.make(member.childThreadId);
+          const descendants =
+            memberThreadId === null ? undefined : props.memberDescendants?.get(memberThreadId);
+          return (
+            <Fragment key={member.id}>
+              <WorkflowMemberRow
+                environmentId={props.environmentId}
+                member={member}
+                provider={provider}
+                onOpen={props.onOpen}
+              />
+              {descendants && props.renderDescendant
+                ? descendants.map((descendant) => props.renderDescendant!(descendant))
+                : null}
+            </Fragment>
+          );
+        })
       )}
     </View>
   );

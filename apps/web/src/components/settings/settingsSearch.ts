@@ -452,7 +452,6 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Environment identification"),
     to: "/settings/appearance",
     searchTerms: [msg("dev nightly latest channel artwork pill label hide none")],
-    targetId: "appearance-interface",
   },
   {
     id: "interface-font",
@@ -611,13 +610,6 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/labs",
     scope: "environment-defaults",
     searchTerms: [msg("beta share guest invite link teammate watch t3 connect tunnel")],
-  },
-  {
-    id: "linked-environments-beta",
-    title: msg("Linked environments"),
-    to: "/settings/labs",
-    scope: "environment-defaults",
-    searchTerms: [msg("beta link another machine vps peer agents work there delegate")],
   },
   {
     id: "workflows-beta",
@@ -855,6 +847,12 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "usage-limits-show-used",
+    title: msg("Show usage consumed"),
+    to: "/settings/general",
+    searchTerms: [msg("usage limits bars direction used remaining quota percent")],
+  },
+  {
     id: "time-format",
     title: msg("Time format"),
     to: "/settings/general",
@@ -887,10 +885,12 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "proactive-panels",
-    title: msg("Open pull requests and changes panels proactively"),
+    title: msg("Open subagents, pull requests, and changes panels proactively"),
     to: "/settings/diffs",
     searchTerms: [
-      msg("proactive automatically open diff pull request pr right panel agent completion"),
+      msg(
+        "proactive automatically open subagents agents diff pull request pr right panel agent completion",
+      ),
     ],
   },
   {

@@ -102,6 +102,52 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ["See “https://example.com/docs” for details", "https://example.com/docs"],
+    ["see ‘/tmp/dir/notes.md’ now", "/tmp/dir/notes.md"],
+    ["voir «https://example.com/docs» ici", "https://example.com/docs"],
+    ["More at https://example.com/docs… soon", "https://example.com/docs"],
+  ])("ends a link at a typographic quote or ellipsis in %j", (line, text) => {
+    expect(extractTerminalLinks(line).map((link) => link.text)).toEqual([text]);
+  });
+
+  it.each([
+    ["Edited /tmp/dir/a.ts—the handler", "/tmp/dir/a.ts—the", "/tmp/dir/a.ts"],
+    ["Edited ./src/a.ts–then ran tests", "./src/a.ts–then", "./src/a.ts"],
+    ["Failed at /tmp/dir/a.ts:12:5—see above", "/tmp/dir/a.ts:12:5—see", "/tmp/dir/a.ts:12:5"],
+  ])("reads a path that runs into a dash in %j without the dash", (line, text, fallback) => {
+    expect(extractTerminalLinks(line)).toMatchObject([
+      { kind: "path", text, fallback: { text: fallback } },
+    ]);
+  });
+
+  it("keeps a dash inside a file or folder name", () => {
+    expect(
+      extractTerminalLinks("open /tmp/draft—final.md and /tmp/a—b/c.ts").map((link) => [
+        link.text,
+        link.fallback,
+      ]),
+    ).toEqual([
+      ["/tmp/draft—final.md", undefined],
+      ["/tmp/a—b/c.ts", undefined],
+    ]);
+  });
+
+  it.each([
+    ["see ~/Docs/Theo’s/plan.md:3", "~/Docs/Theo’s/plan.md:3"],
+    ["See “https://example.com/Theo’s-page” here", "https://example.com/Theo’s-page"],
+    ["see docs/team’s-notes.md:3", "docs/team’s-notes.md:3"],
+    ["team’s.sh: line 3: foo: command not found", "team’s.sh:3"],
+    ["'team’s plan.md'  readme.md", "team’s plan.md"],
+    ["'team’s notes/plan.md'", "team’s notes/plan.md"],
+  ])("keeps a word-internal apostrophe in %j", (line, text) => {
+    expect(extractTerminalLinks(line).map((link) => link.text)).toEqual([text]);
+  });
+
+  it("finds no path in the tail of a scheme URL with an apostrophe", () => {
+    expect(extractTerminalLinks("at s3://bucket/Theo’s/key")).toEqual([]);
+  });
+
   it.each([["https://example.com/wiki/Dune_(2021)", "https://example.com/wiki/Dune_(2021)"]])(
     "trims only unbalanced closing delimiters from %s",
     (raw, text) => {

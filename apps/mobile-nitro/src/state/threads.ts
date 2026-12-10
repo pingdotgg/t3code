@@ -2,7 +2,8 @@ import {
   type ActiveTurnComposerAction,
   resolveComposerDispatchMode,
 } from "@t3tools/client-runtime/state/composer-dispatch";
-import { useAtomMount } from "@effect/atom-react";
+import { useAtomMount, useAtomValue } from "@effect/atom-react";
+import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { createEnvironmentProjectAtoms } from "@t3tools/client-runtime/state/projects";
 import {
   createSteadyShellAtoms,
@@ -15,6 +16,7 @@ import {
   createEnvironmentThreadStateAtoms,
   createThreadEnvironmentAtoms,
   createThreadFamilyAtoms,
+  resolveListedAncestorThreadRef,
 } from "@t3tools/client-runtime/state/threads";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -45,7 +47,10 @@ export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
   environmentThreads.stateAtom,
 );
 
-const threadFamilies = createThreadFamilyAtoms(connectionAtomRuntime, environmentShell.stateAtom);
+export const threadFamilies = createThreadFamilyAtoms(
+  connectionAtomRuntime,
+  environmentShell.stateAtom,
+);
 export const threadEnvironment = createThreadEnvironmentAtoms(
   connectionAtomRuntime,
   threadFamilies.snapshotAtom,
@@ -143,6 +148,31 @@ export function useThreadListOnScreen(visible: boolean) {
  */
 export function useLiveThreadRows() {
   useAtomMount(liveThreadRowView.mount);
+}
+
+const NULL_ROW_KEY_ATOM = Atom.make<string | null>(null).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("nitro:sidebar-row-thread-key:none"),
+);
+
+// Atom family keeps phone portrait unsubscribed and skips re-renders on unrelated shell updates.
+const sidebarRowThreadKeyAtom = Atom.family((openThreadKey: string) =>
+  Atom.make((get): string | null => {
+    const openThreadRef = parseScopedThreadKey(openThreadKey);
+    if (openThreadRef === null) return openThreadKey;
+    const rowRef = resolveListedAncestorThreadRef(
+      openThreadRef,
+      get(environmentThreadShells.quietThreadShellsAtom),
+    );
+    return scopedThreadKey(rowRef);
+  }),
+);
+
+/** An open subagent, side chat or delegated task has no row; its listed ancestor's row is selected. */
+export function useSidebarRowThreadKey(openThreadKey: string | null): string | null {
+  return useAtomValue(
+    openThreadKey === null ? NULL_ROW_KEY_ATOM : sidebarRowThreadKeyAtom(openThreadKey),
+  );
 }
 
 /** The threads that lists arrange; see `steadyShellsHoldingAtom`. Search reads the live rows. */

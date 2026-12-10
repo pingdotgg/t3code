@@ -31,18 +31,26 @@ import {
   visibleThreadPullRequests,
 } from "./threadPullRequests.ts";
 
+// Only a move to another host applies, as from Cursor Origin's web pages to its git host. A
+// same-host page route could cut a repository path that contains `src/branch/`.
+function gitHostUrlOf(repositoryUrl: string): string {
+  const gitHostUrl = sourceControlClients.repositoryUrlFromPage(repositoryUrl);
+  return gitHostUrl !== null && new URL(gitHostUrl).host !== new URL(repositoryUrl).host
+    ? gitHostUrl
+    : repositoryUrl;
+}
+
 /** The repository URL a change request, commit or page URL is in; else the value itself. */
 function repositoryUrlOf(value: string): string {
   const changeRequest = sourceControlClients.parseChangeRequestUrl(value);
-  if (changeRequest !== null) {
-    const { repositoryUrl } = changeRequest.link;
-    return sourceControlClients.repositoryUrlFromPage(repositoryUrl) ?? repositoryUrl;
-  }
+  if (changeRequest !== null) return gitHostUrlOf(changeRequest.link.repositoryUrl);
   const commit = sourceControlClients.parseCommitUrl(value);
   if (commit !== null) {
     const url = new URL(value);
     const depth = commit.link.repository.split("/").length;
-    return `${url.origin}/${url.pathname.split("/").filter(Boolean).slice(0, depth).join("/")}`;
+    return gitHostUrlOf(
+      `${url.origin}/${url.pathname.split("/").filter(Boolean).slice(0, depth).join("/")}`,
+    );
   }
   return sourceControlClients.repositoryUrlFromPage(value) ?? value;
 }
@@ -58,7 +66,7 @@ function isRepositoryRoot(kind: string, host: string, path: string, webUrl: stri
     ? sourceControlClients.parseChangeRequestUrl(changeRequestUrl)
     : null;
   return (
-    parsed !== null &&
+    parsed?.definition.kind === kind &&
     (parsed.link.repository === canonicalRepositoryPath(path) ||
       parsed.link.repositoryUrl === webUrl)
   );
@@ -99,7 +107,7 @@ export const promptLinkSourceControl: PromptLinkSourceControl = {
     const parsed = sourceControlClients.parseChangeRequestUrl(value);
     if (parsed === null) return null;
     const { definition, link } = parsed;
-    const repository = readRepository(link.repositoryUrl);
+    const repository = readRepository(value);
     if (repository === null) return null;
     const url = definition.changeRequestUrl({
       host: link.host,

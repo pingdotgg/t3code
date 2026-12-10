@@ -4,6 +4,7 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeUtil from "node:util";
 
 import { compareSemverVersions } from "@t3tools/shared/semver";
+import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -202,6 +203,21 @@ export const reclaimHomeFromSshServer = Effect.fn("DesktopHomeOwner.reclaimHomeF
     return true;
   },
 );
+
+/**
+ * Whether this app can own its T3 home: the lock frees within the release grace, or its owner is
+ * reclaimable from SSH. Reclaim is retried because an SSH server may record itself while we wait.
+ */
+export const awaitHomeAvailable = Effect.fn("DesktopHomeOwner.awaitHomeAvailable")(function* () {
+  const deadline =
+    (yield* Clock.currentTimeMillis) + Duration.toMillis(HOME_OWNERSHIP_RELEASE_GRACE);
+  while (yield* isHomeOwnershipLocked()) {
+    if (yield* reclaimHomeFromSshServer()) return true;
+    if ((yield* Clock.currentTimeMillis) >= deadline) return false;
+    yield* Effect.sleep(HOME_OWNERSHIP_RELEASE_POLL_INTERVAL);
+  }
+  return true;
+});
 
 export const homeOwnedMessage = (owner: Option.Option<HomeOwner>): string =>
   Option.match(owner, {

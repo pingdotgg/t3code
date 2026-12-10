@@ -19,6 +19,12 @@ const github = (path: string) => ({
   url: `https://github.com/${path}`,
 });
 
+const forgejoMounted = {
+  host: "forgejo.example.com",
+  path: "a/b/src/branch/owner/repo",
+  url: "https://forgejo.example.com/a/b/src/branch/owner/repo",
+};
+
 const tanstack = {
   host: "source.tanstack.com",
   path: "@TanStack/router",
@@ -93,6 +99,8 @@ describe("parseNewThreadLink", () => {
           "https://cursor.com/codebase/acme/app",
           "https://cursor.com/codebase/acme/app/tree/main",
           "https://cursor.com/codebase/acme/app/pull/42",
+          "https://cursor.com/codebase/acme/app/commit/0123456",
+          "https://cursor.com/codebase/acme/app/commit/0123456789abcdef0123456789abcdef01234567",
         ] as const
       ).map(
         (page) =>
@@ -105,6 +113,12 @@ describe("parseNewThreadLink", () => {
             },
           ] as const,
       ),
+      ...(
+        [
+          "https://forgejo.example.com/a/b/src/branch/owner/repo/commit/0123456789abcdef0123456789abcdef01234567",
+          "https://forgejo.example.com/a/b/src/branch/owner/repo/pulls/1",
+        ] as const
+      ).map((page) => [page, forgejoMounted] as const),
       [
         "https://gitlab.com/group/sub/project",
         {
@@ -114,6 +128,10 @@ describe("parseNewThreadLink", () => {
         },
       ],
       ["https://source.tanstack.com/@TanStack/router", tanstack],
+      [
+        "https://git.cafe/owner/repo",
+        { host: "git.cafe", path: "owner/repo", url: "https://git.cafe/owner/repo" },
+      ],
     ] as const) {
       const link = parse({ prompt: "x", repo });
       expect(link.ok && link.value.kind === "new" && link.value.repository).toEqual(repository);
@@ -138,10 +156,18 @@ describe("parseNewThreadLink", () => {
         },
       ],
       ["https://source.tanstack.com/TanStack/router/pull/42", { repository: tanstack, number: 42 }],
+      [
+        "https://forgejo.example.com/a/b/src/branch/owner/repo/pulls/1",
+        { repository: forgejoMounted, number: 1 },
+      ],
     ] as const) {
+      const route =
+        { "bitbucket.org": "pull-requests", "forgejo.example.com": "pulls" }[
+          pullRequest.repository.host
+        ] ?? "pull";
       const expected = {
         ...pullRequest,
-        url: `${pullRequest.repository.url}/${pullRequest.repository.host === "bitbucket.org" ? "pull-requests" : "pull"}/${pullRequest.number}`,
+        url: `${pullRequest.repository.url}/${route}/${pullRequest.number}`,
       };
       expect(parse({ pr })).toEqual({
         ok: true,
@@ -161,6 +187,8 @@ describe("parseNewThreadLink", () => {
       "https://github.com/a/b/c",
       "https://bitbucket.org/ws/web/downloads",
       "https://source.tanstack.com/@TanStack/router/settings",
+      "https://git.cafe/owner/repo/settings",
+      "https://git.cafe/owner/repo/commit/0123456",
       "https://source.tanstack.com/@TanStack/router.private",
       "https://bitbucket.example.test/projects/PROJ/repos/web/browse",
       "https://bitbucket.example.test/scm/proj/web.git",

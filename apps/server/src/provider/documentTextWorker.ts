@@ -56,6 +56,7 @@ const PPTX_DRAWING_PROPERTIES = new Map([
 ]);
 const MARKUP_COMPATIBILITY_NS = "http://schemas.openxmlformats.org/markup-compatibility/2006";
 const EPUB_TEXT_MEDIA_TYPES = new Set(["application/xhtml+xml", "image/svg+xml"]);
+const EPUB_OPS_NS = "http://www.idpf.org/2007/ops";
 const MATHML_NS = "http://www.w3.org/1998/Math/MathML";
 const SVG_NS = "http://www.w3.org/2000/svg";
 const ODF_DRAW_NS = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0";
@@ -374,6 +375,7 @@ function xml(
   const root: XmlNode = { name: "root", attrs: {}, children: [] };
   const stack = [root];
   const wordMergeTables = new WeakSet<XmlNode>();
+  const epubBranches = extension === ".epub" ? new WeakMap<XmlNode, XmlNode>() : undefined;
   let rootTagName: string | undefined;
   let nodes = 0;
   const openTags: SaxesTagPlain[] = [];
@@ -391,9 +393,11 @@ function xml(
       attrs: Object.fromEntries(
         Object.entries(tag.attributes).flatMap(([key, value]) => {
           const local = key.split(":").at(-1)!;
-          // A foreign attribute must not shadow an XHTML table span or a namespace declaration.
+          // A foreign attribute must not shadow an XHTML table span, a PowerPoint start number,
+          // or a namespace declaration.
           return (extension === ".epub" &&
             (local === "colspan" || local === "rowspan" || local === "xmlns")) ||
+            (extension === ".pptx" && local === "firstSlideNum") ||
             ((odf || xlsx || extension === ".docx") && local === "xmlns") ||
             (xlsx && name === "col")
             ? [[key, String(value)]]
@@ -520,6 +524,22 @@ function xml(
     openTags.pop();
     const node = stack.pop()!;
     const parent = stack.at(-1)!;
+    if (epubBranches && ["switch", "case", "default"].includes(node.name)) {
+      if (namespaceOf(tag.name, [...stack, node]) === EPUB_OPS_NS) {
+        if (node.name === "switch") {
+          const branch = epubBranches.get(node);
+          const visible = branch && node.children.includes(branch) ? branch : undefined;
+          node.children = visible?.children ?? [];
+          node.hasText = visible?.hasText === true;
+        } else if (parent.name === "switch" && epubBranches.get(parent)?.name !== "case") {
+          const required = tag.attributes["required-namespace"]?.trim();
+          const supported = required === MATHML_NS || required === SVG_NS;
+          if (node.name === "default" && !epubBranches.has(parent)) epubBranches.set(parent, node);
+          if (node.name === "case" && supported && !tag.attributes["required-modules"]?.trim())
+            epubBranches.set(parent, node);
+        }
+      }
+    }
     // SpreadsheetML cell values are simple text, even when CDATA splits the parser callbacks.
     if (xlsx && node.name === "v" && node.children.length > 1) {
       node.children = [node.children.filter((child) => typeof child === "string").join("")];
@@ -799,11 +819,12 @@ function xml(
       );
     }
   };
+  const ignoreIndentation = extension === ".docx" || extension === ".pptx";
   const text = (value: string) => {
     const node = stack.at(-1)!;
     if (node.odfSpanHidden) return;
-    // WordprocessingML text lives in <w:t>; whitespace between other elements is only indentation.
-    if (extension === ".docx" && node.name !== "t" && /^[\t\n\r ]*$/.test(value)) return;
+    // Keep whitespace in Word, DrawingML and math text runs (<w:t>, <a:t>, <m:t>).
+    if (ignoreIndentation && node.name !== "t" && /^[\t\n\r ]*$/.test(value)) return;
     node.children.push(value);
     if (value.trim() !== "") node.hasText = true;
   };
@@ -868,6 +889,12 @@ function slideRelationshipId(slide: XmlNode, inheritedAttributes: XmlNode["attrs
       return value;
   }
   return slide.attrs["r:id"] ?? slide.attrs.id;
+}
+
+function pptxFirstSlideNumber(value: string | undefined) {
+  if (value === undefined || !/^[\t\n\r ]*[+-]?[0-9]+[\t\n\r ]*$/u.test(value)) return 1;
+  const number = Number(value);
+  return number >= -2_147_483_648 && number <= 2_147_483_647 ? number : 1;
 }
 
 function retainCompatibilityFallback(parent: XmlNode, fallback: XmlNode): boolean {
@@ -1561,7 +1588,8 @@ const RTF_CODE_PAGES = new Map([
 type RtfDecoder = Pick<InstanceType<typeof TextDecoder>, "decode">;
 
 function rtfDecoder(label: string): RtfDecoder {
-  const decoder = new TextDecoder(label);
+  // Each decode reads a text fragment that can begin with a literal U+FEFF.
+  const decoder = new TextDecoder(label, { ignoreBOM: true });
   if (label !== MAC_CYRILLIC) return decoder;
   // Microsoft CP10007 uses these three characters where the WHATWG decoder uses Mac OS 9 mappings.
   return {
@@ -1618,6 +1646,7 @@ function rtfUnicodeDestination(
 }
 
 const RTF_NESTED_CELL_END = Symbol("rtf-nested-cell-end");
+const RTF_NON_WHITESPACE = /[\S\uFEFF]/u;
 
 function* rtf(source: string): Generator<TextPart, void> {
   // \nestcell ends a nested cell without a delimiter; space it only from adjacent text.
@@ -1634,7 +1663,8 @@ function* rtf(source: string): Generator<TextPart, void> {
     }
     const text = part.replaceAll("\0", "");
     if (text) {
-      if (afterNestedCell && /\S/u.test(last) && /\S/u.test(text[0]!)) yield " ";
+      if (afterNestedCell && RTF_NON_WHITESPACE.test(last) && RTF_NON_WHITESPACE.test(text[0]!))
+        yield " ";
       afterNestedCell = false;
       last = text.at(-1)!;
     }
@@ -2198,6 +2228,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       const [presentation] = children(read(presentationPath));
       const slideList = children(presentation).find((node) => node.name === "sldIdLst");
       const inheritedAttributes = { ...presentation?.attrs, ...slideList?.attrs };
+      const slideNumberOffset = pptxFirstSlideNumber(presentation?.attrs.firstSlideNum) - 1;
       let index = 0;
       for (const slide of children(slideList).filter((node) => node.name === "sldId")) {
         yield `\n\n## Slide ${++index}\n`;
@@ -2213,7 +2244,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           if (field.attrs.type === "slidenum")
             for (const run of children(field))
               if (run.name === "t" && run.children.join("") === "<number>")
-                run.children = [String(index)];
+                run.children = [String(index + slideNumberOffset)];
         yield* paragraphs(slidePart);
         endIfCut(slidePart);
         const slideRels = partRels(name);
@@ -2361,10 +2392,11 @@ export async function extractDocumentText(path: string, extension: string): Prom
         continue;
       }
       if (part === RTF_NOTE_END) {
-        const note = rtfNote!.trimEnd();
+        const content = rtfNote!;
+        const end = Math.max(content.trimEnd().length, content.lastIndexOf("\uFEFF") + 1);
         rtfNote = undefined;
-        if (!note) continue;
-        result += note;
+        if (end === 0) continue;
+        result += content.slice(0, end);
         part = "]";
       }
       if (part === CELL_START) {
@@ -2464,7 +2496,8 @@ export async function extractDocumentText(path: string, extension: string): Prom
         )
           raw = " " + raw;
       }
-      if (rtfNote === "" && /\S/u.test(raw.replaceAll("\0", ""))) result += takeRaw("[Note: ");
+      if (rtfNote === "" && RTF_NON_WHITESPACE.test(raw.replaceAll("\0", "")))
+        result += takeRaw("[Note: ");
       let value = takeRaw(raw);
       if (cellDepth) {
         value = value.replaceAll(/\s+/g, " ");
@@ -2485,7 +2518,7 @@ export async function extractDocumentText(path: string, extension: string): Prom
         midLine = endsMidLine(value) ?? midLine;
       }
       if (rtfNote === undefined) result += value;
-      else rtfNote += rtfNote === "" ? value.trimStart() : value;
+      else rtfNote += rtfNote === "" ? value.replace(/^[^\S\uFEFF]+/u, "") : value;
       if ([".epub", ".odt", ".ods", ".odp"].includes(extension)) {
         // Soft hyphens stay in the output but do not decide where a visible word ends.
         let end = value.length;
