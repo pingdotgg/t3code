@@ -9768,6 +9768,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           if (!maintenanceFirst) yield* Deferred.await(recorded);
         }).pipe(Effect.ensuring(Effect.sync(() => enqueueSpy.mockRestore())));
         if (maintenanceFirst) {
+          // Request times order the user queue ahead of the later notification lane.
+          yield* TestClock.adjust("1 millis");
           const key = { host: "github.com", repository: "pingdotgg/t3code", number: 17 };
           yield* orchestrator.dispatch({
             type: "thread.pull-request.watch",
@@ -9877,10 +9879,12 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         const retries = yield* retriesOf;
         assert.lengthOf(retries, stopped || decline ? 0 : 1);
         if (maintenanceFirst && !decline) {
+          const afterSequence = yield* orchestrator.getThreadEventSequence(threadId);
+          yield* write("retry:completed", { ...retries[0]!, status: "completed" });
           const starting = yield* eventSink
             .stream({
               threadId,
-              afterSequence: yield* orchestrator.getThreadEventSequence(threadId),
+              afterSequence,
             })
             .pipe(
               Stream.filter(
@@ -9890,11 +9894,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                   stored.event.payload.status === "starting",
               ),
               Stream.runHead,
-              Effect.forkScoped,
             );
-          yield* Effect.yieldNow;
-          yield* write("retry:completed", { ...retries[0]!, status: "completed" });
-          assert.isTrue(Option.isSome(yield* Fiber.join(starting)));
+          assert.isTrue(Option.isSome(starting));
           assert.isFalse((yield* runFor("queued"))?.queueHeld);
           assert.isUndefined((yield* runFor("queued"))?.queueHoldRecoveryOfRunId);
           const starts = yield* (yield* EffectOutbox.EffectOutboxV2).listByCommandId(
