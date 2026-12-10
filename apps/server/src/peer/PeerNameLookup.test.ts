@@ -113,6 +113,15 @@ it("keeps lookups of names that never answer within the limit, and known slow na
   expect(await healthy).toBe("127.0.0.1");
 });
 
+const isProcessAlive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 it("looks a name up at once while the names of every other peer, never seen before, are held", async () => {
   const resolver = heldResolver(PeerNameLookup.WORKER_CONCURRENT);
   const slow = slowNames(90);
@@ -123,11 +132,26 @@ it("looks a name up at once while the names of every other peer, never seen befo
   expect(await healthy).toBe("127.0.0.1");
 });
 
+it("caps the Windows lookup worker pool to avoid committing 2 GiB of thread stacks", () => {
+  const base = {
+    executable: process.execPath,
+    isExecutable: false,
+    environment: process.env,
+  };
+  const win = PeerNameLookup.makeWorkerResolver({ ...base, platform: "win32" });
+  const linux = PeerNameLookup.makeWorkerResolver({ ...base, platform: "linux" });
+  const darwin = PeerNameLookup.makeWorkerResolver({ ...base, platform: "darwin" });
+  expect(win.concurrent).toBe(16);
+  expect(linux.concurrent).toBe(128);
+  expect(darwin.concurrent).toBe(128);
+});
+
 it("resolves names in a worker process, which is started again after it ends", async () => {
   const resolver = PeerNameLookup.makeWorkerResolver({
     executable: process.execPath,
     isExecutable: false,
     environment: process.env,
+    platform: "win32",
   });
   try {
     const first = await resolver.lookup("localhost", { all: true });
@@ -135,11 +159,37 @@ it("resolves names in a worker process, which is started again after it ends", a
       expect.arrayContaining([expect.stringMatching(/^(127\.0\.0\.1|::1)$/)]),
     );
     resolver.close();
-    const again = await resolver.lookup("localhost", { all: true, family: 4 }).catch(() =>
-      // The first worker may end only now, taking this lookup with it; the next one starts anew.
-      resolver.lookup("localhost", { all: true, family: 4 }),
-    );
+    const again = await resolver.lookup("localhost", { all: true, family: 4 });
     expect(again.map((found) => found.family)).toContain(4);
+  } finally {
+    resolver.close();
+  }
+});
+
+it("stops the worker process when idle and starts a new one on the next lookup", async () => {
+  const resolver = PeerNameLookup.makeWorkerResolver({
+    executable: process.execPath,
+    isExecutable: false,
+    environment: process.env,
+    platform: "win32",
+    idleTimeoutMs: 50,
+  });
+  try {
+    expect(resolver.pid()).toBeUndefined();
+    const first = await resolver.lookup("localhost", { all: true });
+    expect(first.length).toBeGreaterThan(0);
+    const firstPid = resolver.pid();
+    expect(firstPid).toBeTypeOf("number");
+
+    await expect
+      .poll(() => resolver.pid() === undefined && !isProcessAlive(firstPid!), { timeout: 5_000 })
+      .toBe(true);
+
+    const second = await resolver.lookup("localhost", { all: true, family: 4 });
+    expect(second.map((found) => found.family)).toContain(4);
+    const secondPid = resolver.pid();
+    expect(secondPid).toBeTypeOf("number");
+    expect(secondPid).not.toBe(firstPid);
   } finally {
     resolver.close();
   }
