@@ -178,7 +178,7 @@ import {
   useEnvironmentSpeechInput,
   type VoiceInputPersistentDraft,
 } from "../../speech/useEnvironmentSpeechInput";
-import { ComposerSpeechButton, ComposerSpeechRecordingPill } from "./ComposerSpeechButton";
+import { ComposerSpeechControls, ComposerSpeechDownload } from "./ComposerSpeechButton";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { shortcutLabelForCommand, type ShortcutMatchContext } from "../../keybindings";
 import {
@@ -2228,6 +2228,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     disabled: dictationDisabled,
     label: activeThread?.title ?? null,
     presented: !hiddenThread,
+    readsActivity: false,
     persistentDraft: questionAttachmentTarget
       ? questionVoicePersistentDraft
       : {
@@ -2309,8 +2310,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         ? { draftKey: `${composerDraftTargetKey}\u0000answer`, draft: questionVoicePersistentDraft }
         : null;
   });
-  // A compact footer gives the dictation capsule the whole row beside the send button.
-  const dictationTakesFooter = isComposerFooterCompact && speechInput.state.phase !== "idle";
+  // A compact footer gives a dictation error or a model download the row beside the send button.
+  const dictationTakesFooter =
+    isComposerFooterCompact &&
+    (speechInput.state.phase === "error" || speechInput.download !== undefined);
   const submissionTarget = activePendingProgress ? "pending-user-input" : "provider-turn";
   const submissionBlocked = isComposerSubmissionBlocked({
     submissionTarget,
@@ -2346,44 +2349,24 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // The mic shares the send button's capsule. An error keeps its own capsule, and a pending
   // question's text Submit stays apart.
   const joinsSpeechControls = speechInput.state.phase !== "error" && pendingPrimaryAction === null;
-  // A first-use model download reports beside the mic, in the pill's own preparing layout.
   const speechDownload = speechInput.state.phase === "idle" ? (speechInput.download ?? null) : null;
   const speechControls = speechDownload ? (
-    <ComposerSpeechRecordingPill
+    <ComposerSpeechDownload
       joined={joinsSpeechControls}
-      state={{ ...speechInput.state, phase: "preparing" }}
       progress={speechDownload}
-      cancelShortcutLabel={null}
-      level={0}
-      onStart={() => {}}
-      onStop={() => {}}
       onCancel={() => void speechInput.setup.cancelDownload()}
-      onSkipPostProcessing={() => {}}
     />
   ) : speechInput.available ? (
-    <>
-      <ComposerSpeechRecordingPill
-        joined={joinsSpeechControls}
-        state={speechInput.state}
-        progress={null}
-        finishShortcutLabel={dictationShortcutLabel}
-        cancelShortcutLabel="Esc"
-        level={speechInput.level}
-        recordingStartedAt={speechInput.recordingStartedAt}
-        disabled={dictationDisabled}
-        onStart={() => void speechInput.start()}
-        onStop={() => void speechInput.stop()}
-        onCancel={() => speechInput.cancel()}
-        onSkipPostProcessing={() => speechInput.skipPostProcessing()}
-      />
-      <ComposerSpeechButton
-        joined={joinsSpeechControls}
-        state={speechInput.state}
-        shortcutLabel={dictationShortcutLabel}
-        disabled={dictationDisabled}
-        onStart={() => void speechInput.start()}
-      />
-    </>
+    <ComposerSpeechControls
+      joined={joinsSpeechControls}
+      state={speechInput.state}
+      shortcutLabel={dictationShortcutLabel}
+      disabled={dictationDisabled}
+      onStart={() => void speechInput.start()}
+      onStop={() => void speechInput.stop()}
+      onCancel={() => speechInput.cancel()}
+      onSkipPostProcessing={() => speechInput.skipPostProcessing()}
+    />
   ) : null;
 
   const resolveActiveComposerTrigger = (): {
@@ -4806,19 +4789,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               message={providerInputSubmissionError?.message ?? composerSubmissionError}
             />
 
-            {speechInput.preview ? (
-              // column-reverse pins the scroll to the bottom; the single inner div keeps the text in normal order.
-              <div
-                aria-label={gt`Live transcription`}
-                className="mx-3 mb-3 flex max-h-32 flex-col-reverse overflow-y-auto rounded-lg border border-border/60 bg-muted/30 px-3 py-2 text-sm leading-relaxed break-words whitespace-pre-wrap sm:mx-4"
-              >
-                <div>
-                  <span>{speechInput.preview.committed}</span>
-                  <span className="text-muted-foreground">{speechInput.preview.tentative}</span>
-                </div>
-              </div>
-            ) : null}
-
             {isComposerCollapsedMobile && speechInput.state.phase === "idle" ? null : (
               <div
                 data-chat-composer-footer="true"
@@ -4882,9 +4852,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     hideCompactToggle={dictationTakesFooter}
                     keepFullHistory={props.keepFullHistory}
                     onToggleKeepFullHistory={props.onToggleKeepFullHistory}
-                    speechActionExpanded={
-                      speechInput.state.phase !== "idle" || speechDownload !== null
-                    }
+                    speechActionExpanded={speechDownload !== null}
                     speechAction={joinsSpeechControls ? speechControls : null}
                   >
                     {joinsSpeechControls ? null : speechControls}

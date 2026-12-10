@@ -2,12 +2,11 @@ import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
 import { speechModelDownloadPercent } from "@t3tools/shared/speech";
 import { msg, useGT, useMessages } from "gt-react";
 import { MicIcon, XIcon } from "lucide-react";
-import { useEffect, useState, type PointerEvent, type ReactElement } from "react";
+import type { PointerEvent } from "react";
 
 import { VoiceInputErrorPill } from "./VoiceInputErrorPill";
-import { VoiceInputPill, VoiceWaveform } from "./VoiceInputPill";
+import { VoiceInputPill } from "./VoiceInputPill";
 import { m, type MessageResolver } from "~/i18n/messages";
-import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -53,56 +52,8 @@ export function resolveSpeechPresentation(
   }
 }
 
-function formatElapsed(seconds: number) {
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-}
-
-function RecordingStatus(props: {
-  level: number;
-  preparing: boolean;
-  recordingStartedAt?: number | null | undefined;
-  recordingLimitSeconds?: number | undefined;
-}) {
-  const { preparing, recordingStartedAt } = props;
-  const [elapsedSeconds, setElapsedSeconds] = useState(() =>
-    recordingStartedAt ? Math.max(0, Math.floor((Date.now() - recordingStartedAt) / 1_000)) : 0,
-  );
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns the timer displaying the native recording duration
-  useEffect(() => {
-    if (preparing) return;
-    const startedAt = recordingStartedAt ?? Date.now();
-    const timer = window.setInterval(
-      () => setElapsedSeconds(Math.floor((Date.now() - startedAt) / 1_000)),
-      250,
-    );
-    return () => window.clearInterval(timer);
-  }, [preparing, recordingStartedAt]);
-
-  return (
-    <>
-      <span
-        aria-hidden
-        className={cn(
-          "size-2 shrink-0 rounded-full",
-          preparing ? "bg-muted-foreground/40" : "bg-destructive",
-        )}
-      />
-      <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-        {formatElapsed(preparing ? 0 : elapsedSeconds)}
-        {props.recordingLimitSeconds !== undefined
-          ? ` / ${formatElapsed(props.recordingLimitSeconds)}`
-          : ""}
-      </span>
-      <div className="me-1.5 flex w-16 min-w-0 shrink grow">
-        <VoiceWaveform level={props.level} />
-      </div>
-    </>
-  );
-}
-
 /** The recording-stop square, the same shape as the composer's Interrupt glyph. */
-function StopGlyph(props: { className?: string }) {
+function StopGlyph() {
   return (
     <svg
       width="12"
@@ -110,91 +61,83 @@ function StopGlyph(props: { className?: string }) {
       viewBox="0 0 12 12"
       fill="currentColor"
       aria-hidden="true"
-      className={props.className}
+      className="size-3 text-destructive"
     >
       <rect x="2" y="2" width="8" height="8" rx="1.5" />
     </svg>
   );
 }
 
-function ShortcutTooltip(props: {
-  label: string;
-  shortcut?: string | null | undefined;
-  children: ReactElement;
-}) {
-  return (
-    <SharedTooltipTrigger
-      render={props.children}
-      label={
-        <>
-          {props.label}
-          {props.shortcut ? ` (${props.shortcut})` : ""}
-        </>
-      }
-    />
-  );
-}
-
-export function ComposerSpeechButton(props: {
+type SpeechControlsProps = {
   state: VoiceInputState;
-  shortcutLabel?: string | null;
-  disabled?: boolean;
+  shortcutLabel?: string | null | undefined;
+  disabled?: boolean | undefined;
   /** Compact matches the `xs` buttons beside text-field editors. */
-  size?: "default" | "compact";
+  size?: "default" | "compact" | undefined;
   /** Inside the capsule shared with the send button: round, so it nests in the capsule's end. */
-  joined?: boolean;
+  joined?: boolean | undefined;
   onStart(): void;
-}) {
-  const gt = useGT();
-  if (props.state.phase !== "idle") return null;
-  const label = gt`Start voice input`;
-
-  return (
-    <ShortcutTooltip label={label} shortcut={props.shortcutLabel}>
-      <Button
-        type="button"
-        size={props.joined ? "icon-sm-pill" : props.size === "compact" ? "icon-xs" : "icon-sm"}
-        variant="ghost"
-        aria-label={label}
-        disabled={props.disabled}
-        onPointerDown={keepFocus}
-        onClick={() => {
-          if (!props.disabled) props.onStart();
-        }}
-        className="shrink-0"
-      >
-        <MicIcon />
-      </Button>
-    </ShortcutTooltip>
-  );
-}
-
-export function ComposerSpeechRecordingPill(props: {
-  state: VoiceInputState;
-  progress: DownloadProgress;
-  finishShortcutLabel?: string | null;
-  cancelShortcutLabel?: string | null;
-  level: number;
-  recordingStartedAt?: number | null | undefined;
-  recordingLimitSeconds?: number | undefined;
-  /** Compact matches the `xs` buttons beside text-field editors. */
-  size?: "default" | "compact";
-  /**
-   * Renders the controls bare, for the capsule shared with the send button. Stop is quiet
-   * there because Send beside it is the primary action.
-   */
-  joined?: boolean;
-  onStart(): void;
-  disabled?: boolean;
   onStop(): void;
-  onCancel(): void;
-  onSkipPostProcessing(): void;
-}) {
+};
+
+/**
+ * The one dictation control: a mic that becomes Stop while it records and a spinner while
+ * dictation starts or the transcript is on its way. It never moves or grows.
+ */
+function ComposerSpeechButton(props: SpeechControlsProps) {
   const gt = useGT();
   const m = useMessages();
   const { phase } = props.state;
-  const compact = props.size === "compact";
-  if (phase === "error") {
+  if (phase === "error") return null;
+  const recording = phase === "recording";
+  const idle = phase === "idle";
+  const label = idle
+    ? gt`Start voice input`
+    : recording
+      ? gt`Stop voice input`
+      : (resolveSpeechPresentation(props.state, null, m).status ?? "");
+  const showsShortcut = (idle || recording) && props.shortcutLabel;
+
+  return (
+    <SharedTooltipTrigger
+      render={
+        <Button
+          type="button"
+          size={props.joined ? "icon-sm-pill" : props.size === "compact" ? "icon-xs" : "icon-sm"}
+          variant="ghost"
+          aria-label={label}
+          aria-busy={!idle && !recording ? true : undefined}
+          aria-disabled={!idle && !recording ? true : undefined}
+          disabled={idle && props.disabled}
+          onPointerDown={keepFocus}
+          onClick={() => {
+            if (recording) props.onStop();
+            else if (idle && !props.disabled) props.onStart();
+          }}
+          className="shrink-0"
+        />
+      }
+      label={
+        <>
+          <div>
+            {label}
+            {showsShortcut ? ` (${props.shortcutLabel})` : ""}
+          </div>
+          {recording ? <div>{gt`Esc discards the recording`}</div> : null}
+        </>
+      }
+    >
+      {idle ? <MicIcon /> : recording ? <StopGlyph /> : <Spinner aria-hidden size="sm" />}
+    </SharedTooltipTrigger>
+  );
+}
+
+/** Every dictation state for one editor: the mic, its error, and Skip while a transcript is cleaned up. */
+export function ComposerSpeechControls(
+  props: SpeechControlsProps & { onCancel(): void; onSkipPostProcessing(): void },
+) {
+  const gt = useGT();
+  if (props.state.phase === "error") {
     return (
       <VoiceInputErrorPill
         size={props.size}
@@ -202,66 +145,18 @@ export function ComposerSpeechRecordingPill(props: {
         errorAction={props.state.errorAction}
         errorCode={props.state.errorCode}
         disabled={props.disabled ?? false}
-        cancelShortcutLabel={props.cancelShortcutLabel ?? null}
+        cancelShortcutLabel="Esc"
         onRetry={props.onStart}
         onDismiss={props.onCancel}
       />
     );
   }
-  const presentation = resolveSpeechPresentation(props.state, props.progress, m);
-  if (!presentation.active) return null;
-  const recording = phase === "recording";
-  const starting = phase === "preparing" && props.progress === null;
-  const showRecordingLayout = starting || recording;
-  const trailing = showRecordingLayout || phase === "post-processing";
-
-  const controls = (
+  return (
     <>
-      <ShortcutTooltip label={gt`Cancel voice input`} shortcut={props.cancelShortcutLabel}>
+      {props.state.phase === "post-processing" ? (
         <Button
           type="button"
-          size={compact ? "icon-xs-pill" : "icon-sm-pill"}
-          variant="ghost"
-          aria-label={gt`Cancel voice input`}
-          onPointerDown={keepFocus}
-          onClick={props.onCancel}
-          className="shrink-0"
-        >
-          <XIcon />
-        </Button>
-      </ShortcutTooltip>
-      <div
-        className={cn(
-          "flex min-w-0 flex-1 items-center gap-2 overflow-hidden",
-          !trailing && "pe-2.5",
-        )}
-        role="status"
-        aria-live={recording ? "off" : "polite"}
-        aria-label={presentation.status ?? undefined}
-      >
-        {showRecordingLayout ? (
-          <>
-            {starting && <span className="sr-only">{presentation.status}</span>}
-            <RecordingStatus
-              preparing={starting}
-              level={starting ? 0 : props.level}
-              recordingStartedAt={props.recordingStartedAt}
-              recordingLimitSeconds={props.recordingLimitSeconds}
-            />
-          </>
-        ) : (
-          <>
-            <Spinner aria-hidden size="sm" tone="muted" className="shrink-0" />
-            <span className="min-w-0 truncate text-sm text-muted-foreground">
-              {presentation.status}
-            </span>
-          </>
-        )}
-      </div>
-      {phase === "post-processing" ? (
-        <Button
-          type="button"
-          size={compact ? "xs-pill" : "sm-pill"}
+          size={props.size === "compact" ? "xs-pill" : "sm-pill"}
           variant="ghost"
           onPointerDown={keepFocus}
           onClick={props.onSkipPostProcessing}
@@ -269,34 +164,53 @@ export function ComposerSpeechRecordingPill(props: {
         >
           {gt({ context: "verb, skips cleaning up the transcript" })`Skip`}
         </Button>
-      ) : showRecordingLayout ? (
-        <ShortcutTooltip label={gt`Stop voice input`} shortcut={props.finishShortcutLabel}>
-          <Button
-            type="button"
-            size={compact ? "icon-xs-pill" : "icon-sm-pill"}
-            variant={props.joined ? "ghost" : "default"}
-            aria-label={gt`Stop voice input`}
-            disabled={starting}
-            onPointerDown={keepFocus}
-            onClick={props.onStop}
-            className="shrink-0"
-          >
-            {starting ? (
-              <Spinner aria-hidden />
-            ) : (
-              <StopGlyph className={props.joined ? "size-3 text-destructive" : "size-3"} />
-            )}
-          </Button>
-        </ShortcutTooltip>
       ) : null}
+      <ComposerSpeechButton {...props} />
     </>
   );
+}
 
+/** A first-use model download, reported where the mic sits until dictation can start. */
+export function ComposerSpeechDownload(props: {
+  progress: NonNullable<DownloadProgress>;
+  /** Inside the capsule shared with the send button, which already draws the outline. */
+  joined?: boolean;
+  onCancel(): void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const { status } = resolveSpeechPresentation(
+    { phase: "preparing", error: null, errorAction: null },
+    props.progress,
+    m,
+  );
+  const content = (
+    <>
+      <SharedTooltipTrigger
+        render={
+          <Button
+            type="button"
+            size="icon-sm-pill"
+            variant="ghost"
+            aria-label={gt`Cancel download`}
+            onPointerDown={keepFocus}
+            onClick={props.onCancel}
+            className="shrink-0"
+          />
+        }
+        label={gt`Cancel download`}
+      >
+        <XIcon />
+      </SharedTooltipTrigger>
+      <div role="status" className="flex min-w-0 items-center gap-2 pe-2.5">
+        <Spinner aria-hidden size="sm" tone="muted" className="shrink-0" />
+        <span className="min-w-0 truncate text-sm text-muted-foreground">{status}</span>
+      </div>
+    </>
+  );
   return props.joined ? (
-    <div data-slot="voice-input-controls" className="flex min-w-0 flex-1 items-center gap-1.5">
-      {controls}
-    </div>
+    <div className="flex min-w-0 flex-1 items-center gap-1.5">{content}</div>
   ) : (
-    <VoiceInputPill size={props.size}>{controls}</VoiceInputPill>
+    <VoiceInputPill>{content}</VoiceInputPill>
   );
 }
