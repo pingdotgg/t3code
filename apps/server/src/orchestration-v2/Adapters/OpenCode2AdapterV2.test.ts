@@ -3843,7 +3843,10 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           reply("session.update", null),
           ...prompt,
           succeeded,
-          // Unloading gives the session its browse back before T3's copy goes.
+          // Until the session has its browse back, T3's copy stays: unload leaves the thread loaded.
+          userToolRules(configured, []),
+          reply("session.update", { status: 500, body: { message: "busy" } }),
+          // Shutdown retries, and removes T3's copies only once the session has browse back.
           userToolRules(configured, []),
           reply("session.update", null),
           ...configured.map(removeUserMcp),

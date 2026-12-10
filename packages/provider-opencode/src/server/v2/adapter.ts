@@ -4649,30 +4649,46 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     // User servers an unloaded thread failed to remove, retried at shutdown.
     const strandedUserMcp: Array<{ readonly name: string; readonly directory: string }> = [];
 
-    // Session rules persist in OpenCode, so a thread T3 lets go of shows the user's own servers again.
-    const clearShadowedMcp = (root: ThreadState) => {
-      if (root.shadowedMcp === undefined) return Effect.void;
+    /**
+     * Session rules persist in OpenCode, so a thread T3 lets go of shows the user's own servers
+     * again. Until every session takes that, T3's copies stay, or neither copy would be usable.
+     */
+    const clearShadowedMcp = Effect.fnUntraced(function* (root: ThreadState) {
+      const shadowed = root.shadowedMcp;
+      if (shadowed === undefined) return true;
       root.shadowedMcp = undefined;
-      return Effect.forEach(
+      const cleared = yield* Effect.forEach(
         sessionsOf(root),
         (session) =>
           writeRules(session, root.policy).pipe(
             Effect.timeout(REQUEST_REPLY_TIMEOUT),
-            Effect.ignore({ log: true }),
+            Effect.as(true),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Could not give an OpenCode session its MCP servers back.", {
+                sessionId: session.sessionId,
+                errorTag: causeErrorTag(cause),
+                reasonCount: cause.reasons.length,
+              }).pipe(Effect.as(false)),
+            ),
           ),
-        { concurrency: 8, discard: true },
+        { concurrency: 8 },
       );
-    };
+      if (cleared.every(Boolean)) return true;
+      root.shadowedMcp = shadowed;
+      return false;
+    });
 
     yield* Effect.addFinalizer(() =>
       Effect.gen(function* () {
-        const roots = [...threads.values()].filter((state) => state.subagent === undefined);
-        yield* Effect.forEach(roots, clearShadowedMcp, { concurrency: 8, discard: true });
+        const kept = new Set<ThreadState>();
+        for (const root of threads.values()) {
+          if (root.subagent === undefined && !(yield* clearShadowedMcp(root))) kept.add(root);
+        }
         yield* Effect.forEach(
           [
             ...[...threads.values()].flatMap((state) => [
               ...(state.mcp === undefined ? [] : [state.mcp]),
-              ...state.userMcp,
+              ...(kept.has(state) ? [] : state.userMcp),
             ]),
             ...strandedUserMcp,
           ],
@@ -5802,7 +5818,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         ) {
           return;
         }
-        yield* clearShadowedMcp(state);
+        // Stays loaded, so the next turn or shutdown retries.
+        if (!(yield* clearShadowedMcp(state))) return;
         threads.delete(nativeId);
         for (const [child, owner] of childOwners) {
           if (owner !== state) continue;
