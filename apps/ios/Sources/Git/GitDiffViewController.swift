@@ -30,7 +30,8 @@ final class GitDiffViewController: UITableViewController {
     var review: DiffReview?
     var onQuote: ((String) -> Void)?
     private var canQuote: Bool { review != nil || onQuote != nil }
-    var onComment: ((GitPatch, Int) -> Void)?
+    var comments: ReviewDiffComments?
+    private var canSelectLines: Bool { comments?.ranges ?? canQuote }
     var initialRow: ((GitPatch) -> Int?)?
     var workspace: WorkspaceFiles?
     var isWorkingTree = false
@@ -232,7 +233,7 @@ final class GitDiffViewController: UITableViewController {
 
     private func menuActions() -> [UIMenuElement] {
         var actions: [UIMenuElement] = []
-        if canQuote, onComment == nil, files.contains(where: { $0.lines.contains { $0.number != nil } }) {
+        if canSelectLines, files.contains(where: { $0.lines.contains { $0.number != nil } }) {
             actions.append(selectLines())
         }
         if canIgnoreWhitespace {
@@ -367,7 +368,7 @@ final class GitDiffViewController: UITableViewController {
     }
 
     private func canComment(at indexPath: IndexPath) -> Bool {
-        (onComment != nil || canQuote) && (files[indexPath.section].lines[indexPath.row].number ?? 0) > 0
+        (comments != nil || canQuote) && (files[indexPath.section].lines[indexPath.row].number ?? 0) > 0
     }
 
     override func tableView(_ tableView: UITableView, willSelectRowAt indexPath: IndexPath) -> IndexPath? {
@@ -384,8 +385,8 @@ final class GitDiffViewController: UITableViewController {
             prompt(String(localized: "Choose a line in the same file."))
             return
         }
-        if review != nil {
-            addReview(file, from: rangeStart.row, through: indexPath.row)
+        if comments != nil || review != nil {
+            comment(file, row: indexPath.row, through: rangeStart.row)
             return
         }
         if rangeStart == indexPath {
@@ -413,7 +414,7 @@ final class GitDiffViewController: UITableViewController {
     }
 
     private func beginSelection(at index: IndexPath?) {
-        guard task == nil, onComment == nil, canQuote else { return }
+        guard task == nil, canSelectLines else { return }
         rangeStart = index
         navigationItem.rightBarButtonItem = cancelRange
         if let index, let number = files[index.section].lines[index.row].number {
@@ -439,17 +440,23 @@ final class GitDiffViewController: UITableViewController {
         for row in rows {
             if let cell = tableView.cellForRow(at: row) { configureSelection(cell, at: row) }
         }
-        tableView.performBatchUpdates(nil)
+        UIView.performWithoutAnimation { tableView.performBatchUpdates(nil) }
         if let message { UIAccessibility.post(notification: .announcement, argument: message) }
     }
 
-    private func comment(_ file: GitPatch, row: Int) {
-        if let onComment {
-            onComment(file, row)
+    private func comment(_ file: GitPatch, row: Int, through start: Int? = nil) {
+        if let comments {
+            guard let draft = comments.draft(file, row: row, through: start) else {
+                let message = String(localized: "Choose a line in the same block of changes.")
+                if selectingLines { prompt(message) } else { reportFailure(RPCError(message)) }
+                return
+            }
+            endSelection()
+            comments.edit(self, draft)
             return
         }
         if review != nil {
-            addReview(file, from: row, through: row)
+            addReview(file, from: start ?? row, through: row)
             return
         }
         let line = file.lines[row]
@@ -541,7 +548,7 @@ final class GitDiffViewController: UITableViewController {
         let line = file.lines[indexPath.row]
         let allowComment = canComment(at: indexPath)
         if selectingLines { return nil }
-        let select = allowComment && onComment == nil ? selectLines(start: indexPath) : nil
+        let select = allowComment && canSelectLines ? selectLines(start: indexPath) : nil
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self, revision] _ in
             var actions = [
                 UIAction(title: String(localized: "Copy line"), image: UIImage(systemName: "doc.on.doc")) { _ in

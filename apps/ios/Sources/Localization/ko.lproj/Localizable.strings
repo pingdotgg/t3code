@@ -405,6 +405,7 @@
 "Copy address" = "주소 복사";
 "Copy All" = "모두 복사";
 "Copy as Markdown" = "Markdown으로 복사";
+"Copy new URL" = "새 URL 복사";
 "Copy quote" = "인용문 복사";
 "Copy webhook URL" = "웹훅 URL 복사";
 "Could not answer the request. Check the thread and try again." = "요청에 응답할 수 없습니다. 스레드를 확인한 후 다시 시도하세요.";
@@ -420,6 +421,7 @@
 "Create a link in Sharing & access on the other machine, then paste its code here." = "다른 기기의 ‘공유 및 액세스’에서 링크를 만든 후 여기에 코드를 붙여 넣으세요.";
 "Current branch %@" = "현재 브랜치 %@";
 "Delete thread…" = "스레드 삭제…";
+"Delivery unconfirmed" = "전달 여부 미확인";
 "Detached HEAD" = "분리된 HEAD";
 "Discard all messages in this draft?" = "이 초안의 모든 메시지를 버릴까요?";
 "Drag code" = "코드 드래그";
@@ -604,6 +606,7 @@
 "Edit from here?" = "여기서부터 편집할까요?";
 "Edit title and description" = "제목 및 설명 편집";
 "Editing queued message" = "대기 메시지 편집 중";
+"Edits on this device won’t be included." = "이 기기에서 수정한 내용은 반영되지 않습니다.";
 "Email address" = "이메일 주소";
 "Empty folder" = "빈 폴더";
 "Enable %@" = "%@ 사용";
@@ -685,6 +688,7 @@
 "Finish editing the current queued message first." = "먼저 대기 중인 메시지 편집을 마치세요.";
 "Finish editing the queued message first." = "먼저 대기 중인 메시지 편집을 마치세요.";
 "Finish guide" = "가이드 완료";
+"Finish or cancel pending sends before moving this thread." = "대기 중인 메시지 전송을 완료하거나 취소한 후 이 스레드를 이동하세요.";
 "Finish review" = "검토 완료";
 "First line %lld. Tap the last line." = "%lld번째 줄부터 선택합니다. 마지막 줄을 탭하세요.";
 "Fit to screen" = "화면에 맞추기";
@@ -810,6 +814,7 @@
 "Left" = "왼쪽";
 "Legal" = "법적 고지";
 "Light" = "라이트";
+"Limited link" = "제한된 연결";
 "Limits checked %@" = "한도 확인 %@";
 "Limits" = "한도";
 "Link" = "연결";
@@ -817,6 +822,7 @@
 "Link a machine" = "기기 연결";
 "Link current thread" = "현재 스레드 연결";
 "Link from %@?" = "%@에서 연결할까요?";
+"Link now. You’ll choose where to move this thread next." = "지금 연결하세요. 다음 단계에서 이 스레드를 옮길 곳을 선택합니다.";
 "Link removed from %@. The session on %@ may still be active." = "%1$@에서 연결을 해제했습니다. %2$@의 세션은 아직 활성 상태일 수 있습니다.";
 "Link request closed" = "연결 요청 종료";
 "Linked" = "연결됨";
@@ -862,6 +868,8 @@
 "Machine warning" = "머신 경고";
 "Machine warnings" = "머신 경고";
 "Machines" = "머신";
+"Make normal" = "일반 스레드로 바꾸기";
+"Make this a normal thread?" = "일반 스레드로 바꿀까요?";
 "Manage T3 Connect" = "T3 Connect 관리";
 "Mark as unviewed" = "미확인으로 표시";
 "Mark as viewed" = "확인함으로 표시";
@@ -970,8 +978,8 @@
 "No limit" = "제한 없음";
 "No lines" = "줄 없음";
 "No linked machines" = "연결된 기기 없음";
-"No linked machines. Link one on desktop or web." = "이 머신에는 연결된 머신이 없습니다. 데스크톱 또는 웹의 설정에서 연결하세요.";
 "No linked servers" = "연결된 서버가 없습니다";
+"No local drafts or recovery copies found." = "이 기기에 초안이나 복구용 사본이 없습니다.";
 "No longer available" = "더 이상 사용할 수 없음";
 "No matches" = "일치하는 항목이 없습니다";
 "No matching project for %@ on %@." = "%2$@에 %1$@와 일치하는 프로젝트가 없습니다.";
@@ -1307,6 +1315,7 @@
 "Review guest access and messages." = "게스트 접근 권한과 메시지를 검토하세요.";
 "Review guest messages (%lld)" = "게스트 메시지 검토 (%lld)";
 "Review guide" = "검토 가이드";
+"Review local work" = "기기에 저장된 작업 검토";
 "Review plan" = "계획 검토";
 "Review prompt" = "프롬프트 검토";
 "Review required" = "검토 필요";
@@ -1334,9 +1343,11 @@
 "Rotate device" = "기기 회전";
 "Rotate URL" = "URL 교체";
 "Rotate webhook URL?" = "웹훅 URL을 교체할까요?";
+"Rotating…" = "URL 교체 중…";
 "Routes" = "경로";
 "Row details" = "행 세부 정보";
 "Run %@" = "%@ 실행";
+"Run saved files" = "저장된 파일로 실행";
 "Run script" = "스크립트 실행";
 "Run tests" = "테스트 실행";
 "Run" = "실행";
@@ -1398,6 +1409,7 @@
 "Scheduled tasks" = "예약된 작업";
 "Script not sent" = "스크립트를 보내지 않았습니다";
 "Script not sent. Check the terminal and choose the script again." = "스크립트를 보내지 못했습니다. 터미널을 확인한 후 스크립트를 다시 선택하세요.";
+"Scripts use saved files" = "스크립트는 저장된 파일을 사용합니다";
 "Search" = "검색";
 "Search issues" = "이슈 검색";
 "Search models" = "모델 검색";
@@ -1416,6 +1428,7 @@
 "Select a thread" = "스레드 선택";
 "Select all" = "모두 선택";
 "Select all that apply" = "해당하는 항목을 모두 선택하세요";
+"Select an item to save a copy to Files. Messages waiting to send stay in the queue." = "항목을 선택해 파일 앱에 사본을 저장하세요. 전송 대기 중인 메시지는 대기열에 남습니다.";
 "Select at least %lld" = "%lld개 이상 선택하세요";
 "Select fewer lines to fit the context limit." = "컨텍스트 한도에 맞게 줄을 더 적게 선택하세요.";
 "Select lines" = "줄 선택";
@@ -1429,6 +1442,7 @@
 "Send feedback" = "의견 보내기";
 "Send feedback to OpenAI?" = "OpenAI에 의견을 보낼까요?";
 "Send now" = "지금 보내기";
+"Send Once" = "이번만 보내기";
 "Send unconfirmed · Check send" = "전송 미확인 · 전송 확인";
 "Send when connected" = "다시 연결되면 보내기";
 "Send" = "보내기";
@@ -1443,6 +1457,7 @@
 "Send to the T3 team" = "T3 팀에 보내기";
 "Send was not confirmed. Check the original thread before sending again." = "전송 여부가 확인되지 않았습니다. 다시 보내기 전에 원래 스레드를 확인하세요.";
 "Send was not confirmed. Tap Send to check and retry." = "전송 여부가 확인되지 않았습니다. ‘보내기’를 탭해 확인한 후 다시 시도하세요.";
+"Send without checkout protection?" = "체크아웃을 확인하지 않고 보낼까요?";
 "Sending feedback to OpenAI…" = "OpenAI에 의견을 보내는 중…";
 "Sending…" = "보내는 중…";
 "Sent by T3 Code" = "T3 Code에서 보냄";
@@ -1507,7 +1522,7 @@
 "Signature verification is on." = "서명 확인이 켜져 있습니다.";
 "Signed in" = "로그인됨";
 "Signing in…" = "로그인하는 중…";
-"Signing out removes T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, unsaved file edits and recovery copies." = "로그아웃하면 이 기기에서 T3 Connect 연결이 삭제됩니다. 직접 연결이 없는 기기의 초안, 저장하지 않은 파일 변경 사항, 복구용 사본은 영구적으로 삭제됩니다.";
+"Signing out removes T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, messages queued on this device, unsaved file edits and recovery copies." = "로그아웃하면 이 기기에서 T3 Connect 연결이 삭제됩니다. 직접 연결이 없는 기기의 초안, 이 기기에서 전송 대기 중인 메시지, 저장하지 않은 파일 변경 사항, 복구용 사본은 영구적으로 삭제됩니다.";
 "Signing out…" = "로그아웃 중…";
 "Site data" = "사이트 데이터";
 "Skills" = "스킬";
@@ -1586,7 +1601,7 @@
 "Switch to %@?" = "%@(으)로 전환할까요?";
 "Switched to %@" = "%@로 전환했습니다";
 "Switched to %@. The thread could not update. %@" = "%@로 전환했지만 스레드를 업데이트하지 못했습니다. %@";
-"Switching removes the previous account’s T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, unsaved file edits and recovery copies. Cancel to sign in again and keep your work." = "계정을 전환하면 이 기기에서 이전 계정의 T3 Connect 연결이 삭제됩니다. 직접 연결이 없는 기기의 초안, 저장하지 않은 파일 변경 사항, 복구용 사본은 영구적으로 삭제됩니다. 작업 내용을 유지하려면 ‘취소’를 탭하고 이전 계정으로 다시 로그인하세요.";
+"Switching removes the previous account’s T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, messages queued on this device, unsaved file edits and recovery copies. Cancel to sign in again and keep your work." = "계정을 전환하면 이 기기에서 이전 계정의 T3 Connect 연결이 삭제됩니다. 직접 연결이 없는 기기의 초안, 이 기기에서 전송 대기 중인 메시지, 저장하지 않은 파일 변경 사항, 복구용 사본은 영구적으로 삭제됩니다. 작업 내용을 유지하려면 ‘취소’를 탭하고 이전 계정으로 다시 로그인하세요.";
 "Syncing this chat…" = "이 채팅 동기화 중…";
 "System" = "시스템";
 "T3 Code (source only)" = "T3 Code(소스 코드만 해당)";
@@ -1627,6 +1642,8 @@
 "The changes are ready for review." = "변경 사항을 검토할 준비가 되었습니다.";
 "The chat changed. Check your feedback before sending." = "채팅이 변경되었습니다. 보내기 전에 의견을 확인하세요.";
 "The chat changed. Select the message again." = "스레드가 변경되었습니다. 되감을 메시지를 다시 선택하세요.";
+"The chat modes changed. Review your message before sending." = "채팅 모드가 변경되었습니다. 보내기 전에 메시지를 확인하세요.";
+"The checkout changed. Check each repository before running the script again." = "체크아웃이 변경되었습니다. 각 저장소를 확인한 후 스크립트를 다시 실행하세요.";
 "The connection changed. Check the thread and try again." = "연결이 변경되었습니다. 스레드를 확인한 후 다시 시도하세요.";
 "The conversation and code will move. This copy will become read-only." = "대화와 코드가 이동합니다. 이 사본은 읽기 전용이 됩니다.";
 "The conversation stays with the thread. Files stay in their current folder." = "대화는 스레드에 남고 파일은 현재 폴더에 그대로 유지됩니다.";
@@ -1640,6 +1657,7 @@
 "The file changed on the server. Your edits are still here." = "서버에서 파일이 변경되었습니다. 수정 내용은 여기에 그대로 있습니다.";
 "The guest loses access and the link stops working." = "게스트가 액세스 권한을 잃고 링크가 더 이상 작동하지 않습니다.";
 "The guest loses access. Waiting messages and their attachments will be removed." = "게스트의 접근 권한이 사라집니다. 대기 중인 메시지와 첨부 파일이 삭제됩니다.";
+"The host could not verify the original checkout. Check the folder and the branch before trying again." = "호스트에서 원래 체크아웃을 확인할 수 없습니다. 폴더와 브랜치를 확인한 후 다시 시도하세요.";
 "The host no longer has progress for this clone. Check the project folder." = "호스트에 이 복제의 진행 정보가 없습니다. 프로젝트 폴더를 확인하세요.";
 "The local server refused the connection. Start it on this machine and reload." = "로컬 서버에서 연결을 거부했습니다. 이 머신에서 서버를 시작한 후 페이지를 새로 고치세요.";
 "The model or its settings changed. Check the model before sending." = "모델이나 모델 설정이 변경되었습니다. 보내기 전에 모델을 확인하세요.";
@@ -1695,6 +1713,7 @@
 "These repositories kept their changes" = "다음 저장소의 변경 사항은 유지되었습니다";
 "Thinking" = "생각 중";
 "This account cannot be changed." = "이 계정은 변경할 수 없습니다.";
+"This agent can only change work started by %@. Making this a normal thread lets it work on other threads and use this machine’s links. This cannot be undone." = "이 에이전트는 %@에서 시작한 작업만 변경할 수 있습니다. 일반 스레드로 바꾸면 다른 스레드에서도 작업하고 이 기기의 연결을 사용할 수 있습니다. 이 작업은 되돌릴 수 없습니다.";
 "This agent is using %@ while memory is low." = "메모리가 부족한 상태에서 이 에이전트가 %@을(를) 사용 중입니다.";
 "This agent is using %@ while the CPU is overloaded." = "CPU 과부하 상태에서 이 에이전트가 %@을(를) 사용 중입니다.";
 "This app could not connect. Try Result or Static." = "앱에서 연결하지 못했습니다. ‘결과’ 또는 ‘정적’을 선택해 보세요.";
@@ -1716,7 +1735,7 @@
 "This connection is read-only." = "이 환경 연결은 읽기 전용입니다.";
 "This copy is read-only." = "이 사본은 읽기 전용입니다.";
 "This credit was already used." = "이미 사용한 크레딧입니다.";
-"This deletes the connection, drafts and recovery copies on this device. Your threads stay on the server." = "이 기기에서 연결, 초안, 복구용 사본을 삭제합니다. 스레드는 서버에 남습니다.";
+"This deletes the connection, drafts, queued messages and recovery copies on this device. Your threads stay on the server." = "이 기기에서 연결, 초안, 전송 대기 중인 메시지, 복구용 사본을 삭제합니다. 스레드는 서버에 남습니다.";
 "This device" = "이 기기";
 "This draft already has changes. Send or clear it before opening the prompt." = "초안에 변경 사항이 있습니다. 보내거나 지운 후 프롬프트를 여세요.";
 "This draft contains a NUL byte." = "이 초안에 NUL 바이트가 포함되어 있습니다.";
@@ -1739,8 +1758,10 @@
 "This link has no prompt." = "이 링크에는 프롬프트가 없습니다.";
 "This link will stop working." = "이 링크는 더 이상 작동하지 않습니다.";
 "This machine cannot accept one of the files. Deselect it or choose another machine." = "이 기기에서 받을 수 없는 파일이 있습니다. 해당 파일의 선택을 해제하거나 다른 기기를 선택하세요.";
+"This machine does not allow webhook tasks. Choose a different trigger or turn off the task to save." = "이 기기에서는 웹훅으로 작업을 실행할 수 없습니다. 저장하려면 다른 트리거를 선택하거나 작업을 끄세요.";
 "This machine has turned off local previews." = "이 머신에서는 로컬 미리보기가 꺼져 있습니다.";
 "This machine is already saved. In Settings, hold its name and choose Add route." = "이미 저장된 머신입니다. 설정에서 머신 이름을 길게 누르고 경로 추가를 선택하세요.";
+"This message contains references that can’t be restored here. Your draft is unchanged." = "이 메시지에는 여기서 복원할 수 없는 참조가 포함되어 있습니다. 초안은 변경되지 않았습니다.";
 "This message is no longer available." = "이 메시지는 더 이상 볼 수 없습니다.";
 "This page tried to leave the selected server." = "이 페이지에서 선택한 서버 밖으로 이동하려고 했습니다.";
 "This permanently deletes the thread, its side chats, scheduled tasks and terminal history." = "스레드와 관련 보조 채팅, 예약된 작업 및 터미널 기록을 영구적으로 삭제합니다.";
@@ -1759,6 +1780,7 @@
 "This server cannot verify the terminal process. Copy the command instead." = "이 서버에서는 터미널 프로세스를 확인할 수 없습니다. 명령을 복사하세요.";
 "This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "이 서버에서는 파일을 텍스트로 열 수 없습니다. 초안의 사본을 보관하려면 ‘파일 앱에 저장’을 선택하세요.";
 "This server can’t safely replace this file. Save a copy instead." = "이 서버에서는 이 파일을 안전하게 교체할 수 없습니다. 대신 복사본을 저장하세요.";
+"This server can’t verify the checkout. Update it to run scripts." = "이 서버에서는 체크아웃을 확인할 수 없습니다. 스크립트를 실행하려면 서버를 업데이트하세요.";
 "This server is no longer available to your account. Refresh the list and try again." = "이 계정에서 더 이상 이 서버를 사용할 수 없습니다. 목록을 새로 고친 후 다시 시도하세요.";
 "This server is offline. Start T3 Code on the host and try again." = "서버가 오프라인입니다. 호스트에서 T3 Code를 시작한 후 다시 시도하세요.";
 "This shared item could not be read." = "이 공유 항목을 읽을 수 없습니다.";
@@ -1861,12 +1883,14 @@
 "Update Draft" = "초안 업데이트";
 "Update queued message" = "대기열 메시지 업데이트";
 "Update saved view" = "저장된 보기 업데이트";
+"Update T3 Code on %@ to check the folder and branch. This message could run in a different checkout." = "폴더와 브랜치를 확인하려면 %@에서 T3 Code를 업데이트하세요. 이 메시지가 다른 체크아웃에서 실행될 수 있습니다.";
+"Update T3 Code on %@ to send safely." = "안전하게 보내려면 %@에서 T3 Code를 업데이트하세요.";
 "Update T3 Code on this machine to preview local servers." = "로컬 서버를 미리 보려면 이 머신에서 T3 Code를 업데이트하세요.";
 "Update the host to add a worktree." = "워크트리를 추가하려면 호스트를 업데이트하세요.";
 "Update the host to change queued messages." = "대기 중인 메시지를 변경하려면 호스트를 업데이트하세요.";
 "Update the host to resume this thread safely." = "이 스레드를 안전하게 재개하려면 호스트를 업데이트하세요.";
+"Update the host to rotate webhook URLs." = "웹훅 URL을 교체하려면 호스트를 업데이트하세요.";
 "Update the host to send queued messages." = "대기 중인 메시지를 보내려면 호스트를 업데이트하세요.";
-"Update the host to send without resuming the paused queue." = "대기열을 일시 중지한 채로 메시지를 보내려면 호스트를 업데이트하세요.";
 "Updated from the server." = "서버의 내용으로 업데이트했습니다.";
 "URL or localhost:port" = "URL 또는 localhost:포트";
 "URL rotated. Copy the new URL." = "URL을 교체했습니다. 새 URL을 복사하세요.";

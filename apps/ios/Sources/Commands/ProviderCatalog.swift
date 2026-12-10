@@ -124,6 +124,7 @@ struct ProviderCatalog: Equatable, Sendable {
     let projectSettingsFolded: Bool
     let guestSharingEnabled: Bool
     let previewTunnelEnabled: Bool
+    let webhookTasksAllowed: Bool
     let maxFileUploadBytes: Int?
     let supportsTriage: Bool
     let supportsGuardedTriage: Bool
@@ -133,6 +134,7 @@ struct ProviderCatalog: Equatable, Sendable {
     let supportsQueuePreconditions: Bool
     let supportsSingleQueuedStart: Bool
     let supportsQueueCheckout: Bool
+    let supportsDirectCheckout: Bool
     let supportsGuardedSteer: Bool
     let supportsThreadWorkspaceMoves: Bool
     let supportsProjectFromScratch: Bool
@@ -141,6 +143,7 @@ struct ProviderCatalog: Equatable, Sendable {
     let supportsThreadPullRequestWatch: Bool
     let supportsFreshContext: Bool
     let supportsHandoff: Bool
+    let supportsGuardedLink: Bool
     let supportsPeerLinkPairingCodes: Bool
     let secretSources: [SecretSource]
     let hiddenThreadTags: Set<String>
@@ -156,6 +159,7 @@ struct ProviderCatalog: Equatable, Sendable {
         let limits = config["managedPolicy"]["limits"]
         guestSharingEnabled = settings["guestSharingEnabled"].bool == true && limits["connect"].bool != false
         previewTunnelEnabled = settings["enablePreviewTunnel"].bool != false && limits["previewTunnel"].bool != false
+        webhookTasksAllowed = limits["webhookTasks"].bool != false
         let capabilities = config["environment"]["capabilities"]
         maxFileUploadBytes = capabilities["fileAttachments"]["maxUploadBytes"].int
         supportsTriage = capabilities["triage"].bool == true
@@ -167,6 +171,7 @@ struct ProviderCatalog: Equatable, Sendable {
         supportsQueuePreconditions = capabilities["queuePreconditions"].bool == true
         supportsSingleQueuedStart = capabilities["singleQueuedStart"].bool == true
         supportsQueueCheckout = capabilities["queueCheckoutPreconditions"].bool == true
+        supportsDirectCheckout = capabilities["directCheckoutPreconditions"].bool == true
         supportsGuardedSteer = capabilities["queuedSteerCheckout"].bool == true
         supportsThreadWorkspaceMoves = capabilities["threadWorkspaceMoves"].bool == true &&
             capabilities["threadWorkspaceMovePreconditions"].bool == true
@@ -181,6 +186,7 @@ struct ProviderCatalog: Equatable, Sendable {
         supportsThreadAutoSettle = capabilities["threadAutoSettleOptOut"].bool == true
         supportsHandoff = capabilities["peerLinks"].bool == true &&
             settings["linkedEnvironmentsEnabled"].bool == true
+        supportsGuardedLink = capabilities["peerLinkCreatePrecondition"].bool == true
         supportsPeerLinkPairingCodes = capabilities["peerLinkPairingCodes"].bool == true
         secretSources = SecretSource.configured(in: config)
         favorites = settings["favorites"].array ?? []

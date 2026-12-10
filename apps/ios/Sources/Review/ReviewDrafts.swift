@@ -100,6 +100,15 @@ struct ReviewDrafts {
     private let key: String
     private static func prefix(_ id: String) -> String { "reviewDrafts.\(Data(id.utf8).base64EncodedString())." }
 
+    private init(key: String) { self.key = key }
+
+    static func saved(environmentID: String) -> [PendingReview] {
+        let start = prefix(environmentID)
+        let keys = UserDefaults.standard.dictionaryRepresentation().keys.filter { $0.hasPrefix(start) }
+        return Set(keys.map { $0.hasSuffix(".summary") ? String($0.dropLast(".summary".count)) : $0 })
+            .sorted().map { Self(key: $0).current }.filter { !$0.summary.isEmpty || !$0.comments.isEmpty }
+    }
+
     init(environmentID: String, item: ReviewItem) {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys

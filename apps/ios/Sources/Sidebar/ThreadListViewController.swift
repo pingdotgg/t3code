@@ -13,6 +13,7 @@ class ThreadListViewController: UITableViewController {
     private var highlightingRow = false
     private var swipingRow = false
     var deferredRefresh = false
+    var pendingReveal: RecentChatID?
     private(set) var selecting = false
     private var selectionCount: Int?
     private lazy var selectionButton = UIBarButtonItem(menu: UIMenu(children: [
@@ -106,6 +107,7 @@ class ThreadListViewController: UITableViewController {
     func refresh() {}
 
     override func tableView(_ tableView: UITableView, didHighlightRowAt indexPath: IndexPath) {
+        pendingReveal = nil
         highlightingRow = true
     }
 
@@ -125,6 +127,10 @@ class ThreadListViewController: UITableViewController {
         if deferredRefresh { refresh() }
     }
 
+    override func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        pendingReveal = nil
+    }
+
     override func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
         if !decelerate && deferredRefresh { refresh() }
     }
@@ -135,6 +141,7 @@ class ThreadListViewController: UITableViewController {
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        pendingReveal = nil
         highlightingRow = false
         swipingRow = false
         preview?.cancel()
@@ -145,6 +152,35 @@ class ThreadListViewController: UITableViewController {
     func selectionActions() -> [UIMenuElement] { [] }
     func selectionModeChanged() {}
     func selectCurrent() {}
+    var allowsSelectionReveal: Bool { false }
+    var loadingRows: Bool { false }
+
+    func revealSelection(_ target: RecentChatID) {
+        pendingReveal = target
+        revealSelectionIfReady()
+    }
+
+    // Several machines can insert projects above the selected row during startup.
+    // Only a launch or an explicit jump through Recents can move the list.
+    func revealSelectionIfReady() {
+        guard let pendingReveal, viewIfLoaded?.window != nil,
+              let workspace = splitViewController as? WorkspaceController,
+              workspace.environment.id == pendingReveal.machine, workspace.displayMode != .automatic else { return }
+        guard !workspace.isCollapsed, workspace.displayMode == .oneBesideSecondary, allowsSelectionReveal,
+              !selecting, !interactingWithRows else { self.pendingReveal = nil; return }
+        guard let current = workspace.recentChatID else { return }
+        guard current == pendingReveal else { self.pendingReveal = nil; return }
+        selectCurrent()
+        guard let path = tableView.indexPathForSelectedRow, tableView.bounds.height > 0 else { return }
+        let frame = tableView.rectForRow(at: path)
+        let viewport = tableView.bounds.inset(by: tableView.adjustedContentInset)
+        if frame.minY < viewport.minY || frame.maxY > viewport.maxY {
+            self.pendingReveal = nil
+            tableView.scrollToRow(at: path, at: .middle, animated: false)
+        } else if !deferredRefresh, !loadingRows {
+            self.pendingReveal = nil
+        }
+    }
 
     func selectThreadsAction<Section, Row>(in source: UITableViewDiffableDataSource<Section, Row>, startingAt row: Row? = nil) -> UIAction {
         UIAction(title: String(localized: "Select threads"), image: UIImage(systemName: "checkmark.circle")) { [weak self, weak source] _ in
@@ -191,6 +227,7 @@ class ThreadListViewController: UITableViewController {
 
     func beginSelection(initial: IndexPath? = nil) {
         guard !selecting, initial.map({ canSelectThread(at: $0) }) != false else { return }
+        pendingReveal = nil
         selecting = true
         tableView.tableHeaderView?.endEditing(true)
         tableView.tableHeaderView?.isUserInteractionEnabled = false
@@ -248,6 +285,7 @@ class ThreadListViewController: UITableViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        revealSelectionIfReady()
         // Do this after the first inbox layout and outside gesture tracking.
         RunLoop.main.perform(inModes: [.default]) { [weak self] in
             MainActor.assumeIsolated {

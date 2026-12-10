@@ -302,15 +302,24 @@ extension ChatController {
     }
 
     func startSideChat(from id: String, submission: ComposerSubmission) async throws {
-        guard let commands = liveCommands, canCompose else { throw RPCSubscription.changed }
+        guard let commands = liveCommands, canCompose, threadID == id, workspace?.chat === self, isChatVisible
+        else { throw RPCSubscription.changed }
+        guard try queueCheckout() == submission.checkout else {
+            throw ComposerProblem("The workspace changed. Check it before sending.")
+        }
         try composer.validateSelection(submission.selection)
         let newID = try await commands.fork(threadID: id, sideChat: true)
         guard let created = try await family(newID).first(where: { $0.id == newID }) else { throw WorkspaceError.unavailable }
-        guard activeSubscription == commands.subscription, canCompose else { throw RPCSubscription.changed }
+        guard activeSubscription == commands.subscription, canCompose, threadID == id, workspace?.chat === self, isChatVisible
+        else { throw RPCSubscription.changed }
+        let checkout = created.queueCheckout(in: created.worktreePath ?? project.workspaceRoot)
+        guard try queueCheckout() == submission.checkout, checkout == submission.checkout else {
+            throw ComposerProblem("The workspace changed. Check it before sending.")
+        }
         try composer.validateSelection(submission.selection)
         try await commands.send(thread: created, text: submission.text, selection: submission.selection,
-                                attachments: submission.attachments, context: submission.context)
-        if view.window != nil { workspace?.open(created, linked: true) }
+                                attachments: submission.attachments, context: submission.context, checkout: .guarded(checkout))
+        if workspace?.chat === self, isChatVisible, threadID == id { workspace?.open(created, linked: true) }
     }
 
     func forkAction(_ item: TimelineItem, at index: Int) -> UIAction? {
@@ -364,9 +373,11 @@ extension ChatController {
         if item.isPreparationStep || item.isPreparationFailure || item.raw["type"] == "run_interrupt_result" {
             return setupRetryAction(for: runID)
         }
-        guard item.status == "failed", let previous = detail?.items.last(where: { $0.kind == .user && $0.runId == runID }) else { return nil }
+        guard let subscription = activeSubscription, let prompt = detail?.retryPrompt(for: item) else { return nil }
         return UIAction(title: String(localized: "Retry"), image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in
-            self?.composer.insert(previous.userInput, context: previous.raw["context"])
+            Task { [weak self] in
+                await self?.composer.retry(item, prompt: prompt, on: subscription)
+            }
         }
     }
 
@@ -422,34 +433,46 @@ extension ChatController {
     }
 
     enum CheckoutAction {
-        case send(JSON), queue(JSON?), resume(JSON?)
+        case send(JSON, active: JSON? = nil), queue(JSON?, active: JSON? = nil), resume(JSON?)
+
+        func original(in detail: ThreadDetail, directory: String) -> JSON {
+            let displayed = detail.thread.queueCheckout(in: directory)
+            let held = detail.queuedRuns.filter { $0["queueHeld"] == true }
+            let candidates: [JSON]
+            let fallback: JSON
+            switch self {
+            case let .send(submitted, active):
+                candidates = [active].compactMap { $0 }
+                fallback = submitted
+            case let .queue(run, active):
+                candidates = run == nil ? held : [run, active].compactMap { $0 }
+                fallback = displayed
+            case let .resume(run):
+                candidates = [run].compactMap { $0 } + held
+                fallback = displayed
+            }
+            // Steering must also match the checkout in which the active turn began.
+            return candidates.lazy.map { run in
+                run["expectedCheckout"] == .null ? run["resumeCheckout"] : run["expectedCheckout"]
+            }.first { $0["directory"].string != nil && $0 != fallback } ?? fallback
+        }
     }
 
     func showCheckoutChange(_ detail: ThreadDetail, _ action: CheckoutAction, directory: String, on subscription: RPCSubscription) {
         let thread = detail.thread
         guard workspace?.chat === self, isChatVisible, threadID == thread.id, activeSubscription == subscription else { return }
-        func original(_ run: JSON?, includeHeld: Bool) -> JSON {
-            let displayed = thread.queueCheckout(in: directory)
-            let held = includeHeld ? detail.queuedRuns.filter { $0["queueHeld"] == true } : []
-            return ([run].compactMap { $0 } + held).lazy.map { source in
-                source["expectedCheckout"] == .null ? source["resumeCheckout"] : source["expectedCheckout"]
-            }.first { $0["directory"].string != nil && $0 != displayed } ?? displayed
-        }
         let title: String
-        let origin: JSON
+        let origin = action.original(in: detail, directory: directory)
         let restore: String
         switch action {
-        case .send(let checkout):
+        case .send:
             title = String(localized: "Message not sent")
-            origin = checkout
             restore = String(localized: "Restore the original checkout, then try again.")
-        case .queue(let run):
+        case .queue:
             title = String(localized: "Queue paused")
-            origin = original(run, includeHeld: run == nil)
             restore = String(localized: "Restore the original checkout, then try again.")
-        case .resume(let run):
+        case .resume:
             title = String(localized: "Couldn’t resume this thread")
-            origin = original(run, includeHeld: true)
             restore = String(localized: "Restore the original checkout, then tap Resume.")
         }
         let originalFolder = origin["directory"].string ?? directory
@@ -487,6 +510,12 @@ extension ChatController {
             if available, let status {
                 if let branch = status["refName"].string {
                     current = String(localized: "Current branch \(visibleApprovalText(branch))")
+                    if branch == originalBranch {
+                        alert.title = [title, current].compactMap { $0 }.joined(separator: "\n")
+                        let check = String(localized: "The host could not verify the original checkout. Check the folder and the branch before trying again.")
+                        alert.message = [folder, moved, check].compactMap { $0 }.joined(separator: "\n\n")
+                        return
+                    }
                 } else if let isRepo = status["isRepo"].bool {
                     current = isRepo ? String(localized: "Detached HEAD") : String(localized: "No repository")
                 }
@@ -598,7 +627,8 @@ extension ChatController {
                         do {
                             try await commands.steerQueued(threadID: id, runID: runID, targetRunID: active, revision: revision)
                         } catch let error as RPCError where error.detail["rejected"] == true && error.detail["reason"] == "checkout" {
-                            chat.showCheckoutChange(fresh, .queue(run), directory: chat.cwd, on: subscription)
+                            chat.showCheckoutChange(fresh, .queue(run, active: skips ? nil : fresh.rewindRuns[active]),
+                                                    directory: chat.cwd, on: subscription)
                         }
                     }
                 })
@@ -760,6 +790,21 @@ private extension TimelineItem {
 }
 
 extension ThreadDetail {
+    func retryPrompt(for failure: TimelineItem) -> TimelineItem? {
+        guard !isCached, failure.status == "failed", failure.raw["threadId"].string == thread.id,
+              let runID = failure.runId, let node = failure.raw["nodeId"].string,
+              let end = items.firstIndex(of: failure) else { return nil }
+        // A Restart keeps its run ID. Its input belongs to a new root node.
+        let run = rewindRuns[runID]
+        let message = run?["rootNodeId"].string == node ? run?["userMessageId"].string : nil
+        return items[..<end].last { item in
+            guard item.kind == .user, item.sender == nil, item.runId == runID,
+                  item.raw["threadId"].string == thread.id, item.raw["nodeId"].string == node else { return false }
+            if let message { return item.raw["messageId"].string == message }
+            return item.raw["providerTurnId"] == .null
+        }
+    }
+
     var canMoveProject: Bool {
         !isCached && pendingRequests.isEmpty && !rewindRuns.values.contains {
             ThreadSummary.liveStatuses.contains($0["status"].string ?? "")

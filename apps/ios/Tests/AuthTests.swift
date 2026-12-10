@@ -110,6 +110,12 @@ final class AuthTests: XCTestCase {
 
         let first = open()
         let prompt = try await first.prepareAccount(other)
+        let affected = try await first.connectOnlyMachines(for: owner)
+        XCTAssertEqual(affected, [entries[0].environment])
+        do {
+            _ = try await first.connectOnlyMachines(for: other)
+            XCTFail("A different account must not see local work before a switch")
+        } catch ConnectError.signedOut {}
         try await first.cancelSwitch(XCTUnwrap(prompt))
         XCTAssertNil(UserDefaults.standard.object(forKey: store.pending))
         do {

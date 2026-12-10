@@ -8107,9 +8107,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       projection = yield* getProjectionWithPendingEvents(command.threadId, events);
     }
-    const modes = command.manualContinuationModes;
+    const requested = command.dispatchModes;
     if (
-      modes !== undefined &&
+      requested !== undefined &&
+      (command.createdBy !== "user" ||
+        command.queueCheckout === undefined ||
+        expected !== undefined ||
+        command.manualContinuationOfRunId !== undefined ||
+        command.restartContinuationOfRunId !== undefined ||
+        command.usageLimitContinuationOfRunId !== undefined ||
+        command.steerFollowUpOfRunId !== undefined ||
+        command.dispatchMode.type === "defer_start" ||
+        command.idleCompaction !== undefined ||
+        command.notification !== undefined ||
+        command.scheduledTaskId !== undefined ||
+        requested.expected.runtimeMode !== projection.thread.runtimeMode ||
+        requested.expected.interactionMode !== projection.thread.interactionMode)
+    ) {
+      return yield* new OrchestratorCommandRejectedError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Check the thread’s permissions and interaction mode before sending again.",
+      });
+    }
+    if (
+      command.manualContinuationModes !== undefined &&
       (command.manualContinuationOfRunId === undefined ||
         command.createdBy !== "user" ||
         expected === undefined ||
@@ -8152,35 +8174,36 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         return yield* checkoutRefusal(command);
       }
-      if (modes !== undefined) {
-        yield* refuseAboveDispatchModeLimit(command, command.threadId, modes);
-        // Use the ordinary mode changes, including provider detach. Each change sees the
-        // preceding events and the whole Resume commits under the same receipt.
-        const { commandId, threadId } = command;
-        const changes = [
-          ...(modes.runtimeMode === projection.thread.runtimeMode
-            ? []
-            : [{ type: "thread.runtime-mode.set" as const, runtimeMode: modes.runtimeMode }]),
-          ...(modes.interactionMode === projection.thread.interactionMode
-            ? []
-            : [
-                {
-                  type: "thread.interaction-mode.set" as const,
-                  interactionMode: modes.interactionMode,
-                },
-              ]),
-        ];
-        for (const change of changes) {
-          const before = (yield* Ref.get(events)).length;
-          yield* dispatchThreadMutation(
-            { ...change, commandId, threadId },
-            events,
-            effects,
-            projection.thread,
-          );
-          for (const event of (yield* Ref.get(events)).slice(before)) {
-            projection = applyToProjection(projection, event);
-          }
+    }
+    const modes = requested?.selected ?? command.manualContinuationModes;
+    if (modes !== undefined) {
+      yield* refuseAboveDispatchModeLimit(command, command.threadId, modes);
+      // Use the ordinary mode changes, including provider detach. Each change sees the
+      // preceding events and the message shares their receipt.
+      const { commandId, threadId } = command;
+      const changes = [
+        ...(modes.runtimeMode === projection.thread.runtimeMode
+          ? []
+          : [{ type: "thread.runtime-mode.set" as const, runtimeMode: modes.runtimeMode }]),
+        ...(modes.interactionMode === projection.thread.interactionMode
+          ? []
+          : [
+              {
+                type: "thread.interaction-mode.set" as const,
+                interactionMode: modes.interactionMode,
+              },
+            ]),
+      ];
+      for (const change of changes) {
+        const before = (yield* Ref.get(events)).length;
+        yield* dispatchThreadMutation(
+          { ...change, commandId, threadId },
+          events,
+          effects,
+          projection.thread,
+        );
+        for (const event of (yield* Ref.get(events)).slice(before)) {
+          projection = applyToProjection(projection, event);
         }
       }
     }

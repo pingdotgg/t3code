@@ -213,8 +213,11 @@ export class TaskFolders extends Context.Service<
     readonly inspect: (
       input: WorkspaceTaskFolderInput,
     ) => Effect.Effect<WorkspaceTaskFolderResult, TaskFolderError>;
-    /** The named branch of the project's registered checkout, or the first repository in a plain folder. */
-    readonly checkoutBranch: (taskFolder: TaskFolder) => Effect.Effect<string | null>;
+    /** Scripts can enter any registered checkout. Other callers need only the primary branch. */
+    readonly checkoutBranch: (
+      taskFolder: TaskFolder,
+      scope?: "primary" | "all",
+    ) => Effect.Effect<string | null>;
     /**
      * Removes nested checkouts before their parents. Teardown inspection must leave files in
      * place for the layout command. `forget` shrinks the record to what was kept. Otherwise
@@ -632,10 +635,21 @@ const make = Effect.gen(function* () {
     folder.projectIsWorktree
       ? { worktreePath: folder.projectPath, repositoryPath: folder.projectRoot }
       : folder.repositories[0];
-  const checkoutBranch = Effect.fn("TaskFolders.checkoutBranch")(function* (folder: TaskFolder) {
+  const checkoutBranch = Effect.fn("TaskFolders.checkoutBranch")(function* (
+    folder: TaskFolder,
+    scope: "primary" | "all" = "primary",
+  ) {
     const checkout = primaryCheckout(folder);
     if (!checkout || (!folder.projectIsWorktree && (yield* isRepository(folder.projectPath)))) {
       return null;
+    }
+    if (scope === "all") {
+      const checkouts = folder.projectIsWorktree
+        ? [checkout, ...folder.repositories]
+        : folder.repositories;
+      const branches = yield* Effect.forEach(checkouts, linkedBranch, { concurrency: 4 });
+      const first = branches[0];
+      return first && branches.every((branch) => branch === first) ? first : null;
     }
     return (yield* linkedBranch(checkout)) ?? null;
   });

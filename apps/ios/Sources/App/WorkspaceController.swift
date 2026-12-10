@@ -32,6 +32,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     }
     private var primaryNavigation = WorkspaceColumn()
     var inbox: MachinesViewController? { primaryNavigation.viewControllers.first as? MachinesViewController }
+    var threadList: ThreadListViewController { inbox ?? sidebar }
     private(set) var inboxDestination: ThreadDestination?
     private var incomingChat: ChatController?
     var changingWorkspace: String? {
@@ -110,6 +111,8 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     // Keep a few editors and their Undo history without retaining whole conversations.
     private var recentTools: [(project: String, tools: ThreadTools)] = []
     var recentFiles: [String: RecentFile] = [:]
+    var visibleRecentThreads = Set<RecentChatID>()
+    let webhookCopies = ScheduledTasksViewController.WebhookCopies()
 
     var retainedTools: [ThreadTools] {
         openChats.compactMap(\.threadTools) + recentTools.map(\.tools)
@@ -210,12 +213,16 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     var pendingThread: ThreadDestination?
     var projects: [Project] { snapshot.projects }
     private var disconnectReason: RPCClient.DisconnectReason?
+    var waitingForInitialShell: Bool {
+        disconnectReason == nil && shellError == nil && (!shellReady || (!sidebar.hasTagSettings && catalogError == nil))
+    }
     var requiresSignIn: Bool { disconnectReason == .signIn }
     var canReadAloud: Bool { !stopped && !requiresSignIn }
     var isReconnecting: Bool { disconnectReason == .reconnecting }
     private var pendingProject: String?
     private var pendingPin: (id: String, key: String)?
     private var restoredSelection = false
+    private var launchPreview: Task<ShellSnapshot?, Never>?
     private var repositoryLookup: Task<Void, Never>?
     private var pendingTool: ToolBookmark? {
         didSet {
@@ -226,6 +233,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     private var toolKey: String { "openTool/" + environment.id }
     private var selectionKey: String { "openThread/" + environment.id }
     private var savedThreadID: String? { UserDefaults.standard.string(forKey: selectionKey) }
+    var restoringThreadID: String? { restoredSelection ? nil : savedThreadID }
     private(set) var configuration: ChatCommands.Configuration?
     var catalog: ProviderCatalog? { configuration?.catalog }
     var hostPressure: HostPressure? { catalogReady && !stopped ? configuration?.pressure : nil }
@@ -235,12 +243,18 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     private(set) var socketID: Int?
     var connected: Bool { socketID != nil }
 
-    init(environment: SavedEnvironment) {
+    init(environment: SavedEnvironment, preparingLaunch: Bool = false) {
         self.environment = environment
         bookmarks = ReadingPositions(environmentID: environment.id)
         let rpc = RPCClient(environmentID: environment.id)
         self.rpc = rpc
-        data = WorkspaceData(rpc: rpc, environmentID: environment.id)
+        let data = WorkspaceData(rpc: rpc, environmentID: environment.id)
+        self.data = data
+        if preparingLaunch, environment.permissions.contains("orchestration:read"),
+           UserDefaults.standard.string(forKey: "openThread/" + environment.id) != nil,
+           SidebarTags.load(for: environment.id).hidden != nil {
+            launchPreview = Task.detached(priority: .userInitiated) { await data.shellPreview() }
+        }
         commands = ChatCommands(rpc: rpc)
         super.init(style: .doubleColumn)
         NotificationCenter.default.addObserver(self, selector: #selector(fileDraftChanged(_:)), name: FileEdits.didChange, object: nil)
@@ -266,12 +280,17 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     // Choose the saved conversation before UIKit draws the inbox. Never wait
     // for a connection, and let a live shell supersede the disk preview.
     func prepareForLaunch() async {
+        defer { launchPreview = nil }
         guard savedThreadID != nil, sidebar.hasTagSettings, !receivedShell,
-              environment.permissions.contains("orchestration:read"),
-              let saved = await data.shellPreview(), !Task.isCancelled, !stopped, !receivedShell else { return }
+              environment.permissions.contains("orchestration:read") else { return }
+        let preview: ShellSnapshot?
+        if let launchPreview { preview = await launchPreview.value }
+        else { preview = await data.shellPreview() }
+        guard let saved = preview, !Task.isCancelled, !stopped, !receivedShell else { return }
         receivedShell = true
         snapshot = saved
         sidebar.display(saved)
+        refreshThreadHistory()
     }
 
     override func viewIsAppearing(_ animated: Bool) {
@@ -366,7 +385,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
 
     // The list cannot see keyboard changes in the adjacent conversation.
     func updateListInset() {
-        let list: UIViewController = inbox ?? sidebar
+        let list = threadList
         var overlap: CGFloat = 0
         if !isCollapsed, let chat, chat.isChatVisible, let chatView = chat.viewIfLoaded {
             let keyboard = chatView.keyboardLayoutGuide.layoutFrame
@@ -406,7 +425,10 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     private func wireSidebar() {
         sidebar.onTagVisibilityChange = { [weak self] in
             self?.restoreIfNeeded()
-            if let self { sessions?.changed(self) }
+            if let self {
+                refreshThreadHistory()
+                sessions?.changed(self)
+            }
         }
         sidebar.onSelectMessage = { [weak self] thread, query in
             self?.open(thread)
@@ -460,6 +482,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     private func closeThread(_ id: String) {
         recentTools.removeAll { $0.tools.context?.target == .thread(id) }
         if chat?.threadID == id { showPlaceholder(); recordSelection(nil) }
+        sessions?.forgetThread(id, in: environment.id)
     }
 
     func deleteThread(_ id: String) async throws {
@@ -472,7 +495,6 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         recentText.removeAll { $0.id == id }
         bookmarks[id] = nil
         bookmarks[find: id] = nil
-        sessions?.forgetThread(id, in: environment.id)
         HomeShortcuts.removeThread(id, in: environment.id)
         sidebar.removeSearchResults([id])
         // Replies typed during deletion are still recoverable under local drafts.
@@ -935,14 +957,15 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
                     updateStatus()
                 }
             },
-            Task { [weak self, data] in
+            Task { [weak self, data, includePreview = launchPreview == nil] in
                 guard canRead else { return }
                 do {
-                    for try await value in await data.shell() {
+                    for try await value in await data.shell(includePreview: includePreview) {
                         guard !Task.isCancelled, let self else { return }
                         if value.isCached && receivedShell { continue }
                         let statusChanged = snapshot.isCached != value.isCached || snapshot.synchronizedSocketID != value.synchronizedSocketID
                         let projectsChanged = snapshot.projects != value.projects
+                        let historyChanged = projectsChanged || snapshot.searchRevision != value.searchRevision
                         receivedShell = true
                         snapshot = value
                         if let pendingPin, value.threads.contains(where: {
@@ -952,6 +975,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
                         sidebar.display(value)
                         if statusChanged { updateStatus() }
                         else {
+                            if historyChanged { refreshThreadHistory() }
                             (chat?.threadTools?.topViewController as? SourceFileViewController)?.refreshAgentActivity()
                             sessions?.changed(self)
                         }
@@ -1202,6 +1226,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         if requiresSignIn { ReadAloud.stop(in: environment.id) }
         let wasWritable = sidebar.canWrite
         sidebar.setOnline(shellReady)
+        refreshThreadHistory()
         updatePressure()
         (chat?.threadTools?.topViewController as? SourceFileViewController)?.refreshAgentActivity()
         updateWorkspaceButtons()
@@ -1260,6 +1285,8 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     func stop() {
         guard !stopped else { return }
         stopped = true
+        launchPreview?.cancel()
+        launchPreview = nil
         pendingTool = nil
         for tools in retainedTools { tools.localPreview?.stop() }
         ReadAloud.stop(in: environment.id)

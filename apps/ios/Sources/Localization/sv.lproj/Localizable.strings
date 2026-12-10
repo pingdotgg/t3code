@@ -405,6 +405,7 @@
 "Copy address" = "Kopiera adress";
 "Copy All" = "Kopiera allt";
 "Copy as Markdown" = "Kopiera som Markdown";
+"Copy new URL" = "Kopiera ny URL";
 "Copy quote" = "Kopiera citat";
 "Copy webhook URL" = "Kopiera webhook-URL";
 "Could not answer the request. Check the thread and try again." = "Det gick inte att besvara begäran. Kontrollera tråden och försök igen.";
@@ -420,6 +421,7 @@
 "Create a link in Sharing & access on the other machine, then paste its code here." = "Skapa en länk under Delning och åtkomst på den andra datorn och klistra sedan in koden här.";
 "Current branch %@" = "Aktuell gren %@";
 "Delete thread…" = "Radera tråd…";
+"Delivery unconfirmed" = "Leverans ej bekräftad";
 "Detached HEAD" = "Frikopplad HEAD";
 "Discard all messages in this draft?" = "Vill du kasta alla meddelanden i det här utkastet?";
 "Drag code" = "Dra kod";
@@ -604,6 +606,7 @@
 "Edit from here?" = "Redigera härifrån?";
 "Edit title and description" = "Redigera titel och beskrivning";
 "Editing queued message" = "Redigerar köat meddelande";
+"Edits on this device won’t be included." = "Ändringar på den här enheten tas inte med.";
 "Email address" = "E-postadress";
 "Empty folder" = "Tom mapp";
 "Enable %@" = "Aktivera %@";
@@ -685,6 +688,7 @@
 "Finish editing the current queued message first." = "Redigera klart det köade meddelandet först.";
 "Finish editing the queued message first." = "Redigera klart det köade meddelandet först.";
 "Finish guide" = "Avsluta guiden";
+"Finish or cancel pending sends before moving this thread." = "Slutför eller avbryt väntande sändningar innan du flyttar tråden.";
 "Finish review" = "Avsluta granskningen";
 "First line %lld. Tap the last line." = "Start på rad %lld. Tryck på den sista raden.";
 "Fit to screen" = "Anpassa till skärmen";
@@ -810,6 +814,7 @@
 "Left" = "Vänster";
 "Legal" = "Juridisk information";
 "Light" = "Ljust";
+"Limited link" = "Begränsad länk";
 "Limits checked %@" = "Gränser kontrollerade %@";
 "Limits" = "Gränser";
 "Link" = "Länka";
@@ -817,6 +822,7 @@
 "Link a machine" = "Länka en dator";
 "Link current thread" = "Länka aktuell tråd";
 "Link from %@?" = "Länka från %@?";
+"Link now. You’ll choose where to move this thread next." = "Länka nu. Sedan väljer du vart du vill flytta tråden.";
 "Link removed from %@. The session on %@ may still be active." = "Länken har tagits bort från %1$@. Sessionen på %2$@ kan fortfarande vara aktiv.";
 "Link request closed" = "Länkningsbegäran avslutad";
 "Linked" = "Länkad";
@@ -862,6 +868,8 @@
 "Machine warning" = "Datorvarning";
 "Machine warnings" = "Datorvarningar";
 "Machines" = "Datorer";
+"Make normal" = "Gör till vanlig tråd";
+"Make this a normal thread?" = "Göra det här till en vanlig tråd?";
 "Manage T3 Connect" = "Hantera T3 Connect";
 "Mark as unviewed" = "Markera som ej sedd";
 "Mark as viewed" = "Markera som sedd";
@@ -970,8 +978,8 @@
 "No limit" = "Ingen gräns";
 "No lines" = "Inga rader";
 "No linked machines" = "Inga länkade datorer";
-"No linked machines. Link one on desktop or web." = "Den här datorn har inga länkade datorer. Länka en i Inställningar på datorn eller webben.";
 "No linked servers" = "Inga länkade servrar";
+"No local drafts or recovery copies found." = "Inga lokala utkast eller säkerhetskopior hittades.";
 "No longer available" = "Inte längre tillgängligt";
 "No matches" = "Inga träffar";
 "No matching project for %@ on %@." = "Inget matchande projekt för %@ i %@.";
@@ -1307,6 +1315,7 @@
 "Review guest access and messages." = "Granska gäståtkomst och meddelanden.";
 "Review guest messages (%lld)" = "Granska gästmeddelanden (%lld)";
 "Review guide" = "Granskningsguide";
+"Review local work" = "Granska lokalt arbete";
 "Review plan" = "Granska plan";
 "Review prompt" = "Granska instruktionen";
 "Review required" = "Granskning krävs";
@@ -1334,9 +1343,11 @@
 "Rotate device" = "Rotera enhet";
 "Rotate URL" = "Byt URL";
 "Rotate webhook URL?" = "Byta webhook-URL?";
+"Rotating…" = "Byter URL…";
 "Routes" = "Rutter";
 "Row details" = "Radinformation";
 "Run %@" = "Kör %@";
+"Run saved files" = "Kör med sparade filer";
 "Run script" = "Kör skript";
 "Run tests" = "Kör tester";
 "Run" = "Körning";
@@ -1398,6 +1409,7 @@
 "Scheduled tasks" = "Schemalagda uppgifter";
 "Script not sent" = "Skriptet skickades inte";
 "Script not sent. Check the terminal and choose the script again." = "Skriptet skickades inte. Kontrollera terminalen och välj skriptet igen.";
+"Scripts use saved files" = "Skript använder sparade filer";
 "Search" = "Sök";
 "Search issues" = "Sök ärenden";
 "Search models" = "Sök modeller";
@@ -1416,6 +1428,7 @@
 "Select a thread" = "Välj en tråd";
 "Select all" = "Markera allt";
 "Select all that apply" = "Välj alla som passar";
+"Select an item to save a copy to Files. Messages waiting to send stay in the queue." = "Välj ett objekt för att spara en kopia i Filer. Meddelanden som väntar på att skickas ligger kvar i kön.";
 "Select at least %lld" = "Välj minst %lld";
 "Select fewer lines to fit the context limit." = "Markera färre rader för att hålla dig inom kontextgränsen.";
 "Select lines" = "Markera rader";
@@ -1429,6 +1442,7 @@
 "Send feedback" = "Skicka synpunkter";
 "Send feedback to OpenAI?" = "Skicka synpunkter till OpenAI?";
 "Send now" = "Skicka nu";
+"Send Once" = "Skicka bara den här gången";
 "Send unconfirmed · Check send" = "Ej bekräftat · Kontrollera sändning";
 "Send when connected" = "Skicka vid anslutning";
 "Send" = "Skicka";
@@ -1443,6 +1457,7 @@
 "Send to the T3 team" = "Skicka till T3-teamet";
 "Send was not confirmed. Check the original thread before sending again." = "Det gick inte att bekräfta att meddelandet skickades. Kontrollera den ursprungliga tråden innan du skickar igen.";
 "Send was not confirmed. Tap Send to check and retry." = "Det gick inte att bekräfta att meddelandet skickades. Tryck på ”Skicka” för att kontrollera och försöka igen.";
+"Send without checkout protection?" = "Skicka utan att kontrollera arbetskopian?";
 "Sending feedback to OpenAI…" = "Skickar synpunkter till OpenAI…";
 "Sending…" = "Skickar…";
 "Sent by T3 Code" = "Skickat av T3 Code";
@@ -1507,7 +1522,7 @@
 "Signature verification is on." = "Signaturverifiering är på.";
 "Signed in" = "Inloggad";
 "Signing in…" = "Loggar in…";
-"Signing out removes T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, unsaved file edits and recovery copies." = "Om du loggar ut tas T3 Connect-anslutningarna bort från den här enheten. För datorer utan direktanslutning raderas utkast, osparade filändringar och säkerhetskopior permanent.";
+"Signing out removes T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, messages queued on this device, unsaved file edits and recovery copies." = "Om du loggar ut tas T3 Connect-anslutningarna bort från den här enheten. För datorer utan direktanslutning raderas utkast, meddelanden som väntar på att skickas från den här enheten, osparade filändringar och säkerhetskopior permanent.";
 "Signing out…" = "Loggar ut…";
 "Site data" = "Webbplatsdata";
 "Skills" = "Färdigheter";
@@ -1586,7 +1601,7 @@
 "Switch to %@?" = "Byta till %@?";
 "Switched to %@" = "Växlade till %@";
 "Switched to %@. The thread could not update. %@" = "Växlade till %@. Tråden kunde inte uppdateras. %@";
-"Switching removes the previous account’s T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, unsaved file edits and recovery copies. Cancel to sign in again and keep your work." = "Om du byter konto tas det tidigare kontots T3 Connect-anslutningar bort från den här enheten. För datorer utan direktanslutning raderas utkast, osparade filändringar och säkerhetskopior permanent. Om du vill behålla ditt arbete trycker du på ”Avbryt” och loggar in på det tidigare kontot igen.";
+"Switching removes the previous account’s T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, messages queued on this device, unsaved file edits and recovery copies. Cancel to sign in again and keep your work." = "Om du byter konto tas det tidigare kontots T3 Connect-anslutningar bort från den här enheten. För datorer utan direktanslutning raderas utkast, meddelanden som väntar på att skickas från den här enheten, osparade filändringar och säkerhetskopior permanent. Om du vill behålla ditt arbete trycker du på ”Avbryt” och loggar in på det tidigare kontot igen.";
 "Syncing this chat…" = "Synkroniserar chatten…";
 "System" = "System";
 "T3 Code (source only)" = "T3 Code (endast källkod)";
@@ -1627,6 +1642,8 @@
 "The changes are ready for review." = "Ändringarna är redo för granskning.";
 "The chat changed. Check your feedback before sending." = "Chatten har ändrats. Kontrollera dina synpunkter innan du skickar dem.";
 "The chat changed. Select the message again." = "Tråden har ändrats. Välj ett meddelande för att spola tillbaka igen.";
+"The chat modes changed. Review your message before sending." = "Chattlägena har ändrats. Granska meddelandet innan du skickar det.";
+"The checkout changed. Check each repository before running the script again." = "Arbetskopian har ändrats. Kontrollera varje repo innan du kör skriptet igen.";
 "The connection changed. Check the thread and try again." = "Anslutningen har ändrats. Kontrollera tråden och försök igen.";
 "The conversation and code will move. This copy will become read-only." = "Samtalet och koden flyttas. Den här kopian blir skrivskyddad.";
 "The conversation stays with the thread. Files stay in their current folder." = "Konversationen följer med tråden. Filerna ligger kvar i sin nuvarande mapp.";
@@ -1640,6 +1657,7 @@
 "The file changed on the server. Your edits are still here." = "Filen har ändrats på servern. Dina ändringar finns kvar här.";
 "The guest loses access and the link stops working." = "Gästen förlorar åtkomsten och länken slutar fungera.";
 "The guest loses access. Waiting messages and their attachments will be removed." = "Gästen förlorar åtkomsten. Väntande meddelanden och bilagor tas bort.";
+"The host could not verify the original checkout. Check the folder and the branch before trying again." = "Värddatorn kunde inte kontrollera den ursprungliga arbetskopian. Kontrollera mappen och grenen innan du försöker igen.";
 "The host no longer has progress for this clone. Check the project folder." = "Värddatorn har inte längre status för kloningen. Kontrollera projektmappen.";
 "The local server refused the connection. Start it on this machine and reload." = "Den lokala servern nekade anslutningen. Starta servern på den här datorn och läs in sidan igen.";
 "The model or its settings changed. Check the model before sending." = "Modellen eller dess inställningar har ändrats. Kontrollera modellen innan du skickar.";
@@ -1695,6 +1713,7 @@
 "These repositories kept their changes" = "Ändringarna finns kvar i de här arkiven";
 "Thinking" = "Tänker";
 "This account cannot be changed." = "Det går inte att ändra det här kontot.";
+"This agent can only change work started by %@. Making this a normal thread lets it work on other threads and use this machine’s links. This cannot be undone." = "Agenten kan bara ändra det som %@ startade. Om du gör det här till en vanlig tråd kan agenten arbeta i andra trådar och använda den här datorns länkar. Det går inte att ångra.";
 "This agent is using %@ while memory is low." = "Agenten använder %@ trots att det är ont om minne.";
 "This agent is using %@ while the CPU is overloaded." = "Agenten använder %@ medan processorn är överbelastad.";
 "This app could not connect. Try Result or Static." = "Appen kunde inte ansluta. Prova ”Resultat” eller ”Statisk”.";
@@ -1716,7 +1735,7 @@
 "This connection is read-only." = "Miljöanslutningen är skrivskyddad.";
 "This copy is read-only." = "Den här kopian är skrivskyddad.";
 "This credit was already used." = "Krediten har redan lösts in.";
-"This deletes the connection, drafts and recovery copies on this device. Your threads stay on the server." = "Anslutningen, utkasten och säkerhetskopiorna raderas från den här enheten. Dina trådar finns kvar på servern.";
+"This deletes the connection, drafts, queued messages and recovery copies on this device. Your threads stay on the server." = "Anslutningen, utkasten, meddelandena i kön och säkerhetskopiorna raderas från den här enheten. Dina trådar finns kvar på servern.";
 "This device" = "Den här enheten";
 "This draft already has changes. Send or clear it before opening the prompt." = "Utkastet har ändringar. Skicka eller rensa det innan du öppnar instruktionen.";
 "This draft contains a NUL byte." = "Utkastet innehåller en nollbyte (NUL).";
@@ -1739,8 +1758,10 @@
 "This link has no prompt." = "Den här länken har ingen prompt.";
 "This link will stop working." = "Länken slutar fungera.";
 "This machine cannot accept one of the files. Deselect it or choose another machine." = "Den här datorn kan inte ta emot en av filerna. Avmarkera filen eller välj en annan dator.";
+"This machine does not allow webhook tasks. Choose a different trigger or turn off the task to save." = "Den här datorn tillåter inte uppgifter som startas av en webhook. Välj en annan utlösare eller stäng av uppgiften för att spara.";
 "This machine has turned off local previews." = "Lokala förhandsvisningar är avstängda på den här datorn.";
 "This machine is already saved. In Settings, hold its name and choose Add route." = "Den här datorn är redan sparad. Håll ned namnet i Inställningar och välj Lägg till rutt.";
+"This message contains references that can’t be restored here. Your draft is unchanged." = "Meddelandet innehåller referenser som inte kan återställas här. Ditt utkast är oförändrat.";
 "This message is no longer available." = "Det här meddelandet är inte längre tillgängligt.";
 "This page tried to leave the selected server." = "Sidan försökte lämna den valda servern.";
 "This permanently deletes the thread, its side chats, scheduled tasks and terminal history." = "Tråden, dess sidokonversationer, schemalagda uppgifter och terminalhistorik raderas permanent.";
@@ -1759,6 +1780,7 @@
 "This server cannot verify the terminal process. Copy the command instead." = "Servern kan inte verifiera terminalprocessen. Kopiera kommandot.";
 "This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "Den här servern kan inte öppna filen som text. Välj ”Spara i Filer” för att behålla en kopia av ditt utkast.";
 "This server can’t safely replace this file. Save a copy instead." = "Servern kan inte ersätta filen på ett säkert sätt. Spara en kopia i stället.";
+"This server can’t verify the checkout. Update it to run scripts." = "Den här servern kan inte kontrollera arbetskopian. Uppdatera servern för att köra skript.";
 "This server is no longer available to your account. Refresh the list and try again." = "Ditt konto har inte längre åtkomst till servern. Uppdatera listan och försök igen.";
 "This server is offline. Start T3 Code on the host and try again." = "Servern är offline. Starta T3 Code på värddatorn och försök igen.";
 "This shared item could not be read." = "Det gick inte att läsa det delade objektet.";
@@ -1861,12 +1883,14 @@
 "Update Draft" = "Uppdatera utkast";
 "Update queued message" = "Uppdatera köat meddelande";
 "Update saved view" = "Uppdatera sparad vy";
+"Update T3 Code on %@ to check the folder and branch. This message could run in a different checkout." = "Uppdatera T3 Code på %@ för att kontrollera mappen och grenen. Meddelandet kan köras i en annan arbetskopia.";
+"Update T3 Code on %@ to send safely." = "Uppdatera T3 Code på %@ för att skicka meddelanden säkert.";
 "Update T3 Code on this machine to preview local servers." = "Uppdatera T3 Code på den här datorn för att förhandsvisa lokala servrar.";
 "Update the host to add a worktree." = "Uppdatera värden för att lägga till en worktree.";
 "Update the host to change queued messages." = "Uppdatera värden för att ändra meddelanden i kön.";
 "Update the host to resume this thread safely." = "Uppdatera värden för att återuppta tråden på ett säkert sätt.";
+"Update the host to rotate webhook URLs." = "Uppdatera värddatorn för att byta webhook-URL:er.";
 "Update the host to send queued messages." = "Uppdatera värden för att skicka köade meddelanden.";
-"Update the host to send without resuming the paused queue." = "Uppdatera värden för att skicka meddelanden utan att återuppta kön.";
 "Updated from the server." = "Filen har uppdaterats från servern.";
 "URL or localhost:port" = "URL eller localhost:port";
 "URL rotated. Copy the new URL." = "URL:en har bytts ut. Kopiera den nya URL:en.";

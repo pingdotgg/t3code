@@ -132,8 +132,22 @@ extension PromptsTests {
         detail.requestItems = []
         detail.thread.raw["handoff"] = ["state": "pending", "handoffId": "m"]
         XCTAssertFalse(detail.canStartMove)
-        XCTAssertEqual(detail.prompts.first?.moveFields, ["threadId": "t"])
+        XCTAssertEqual(detail.prompts.first?.cancelMoveFields, ["threadId": "t", "handoffId": "m"])
         detail.thread.raw["handoff"]["state"] = "failed"
+        XCTAssertTrue(detail.canStartMove)
+        XCTAssertEqual(detail.prompts.first?.moveFields, ["threadId": "t"])
+    }
+
+    func testOnlyAnImportedThreadCanLiftItsLinkRestrictions() {
+        var detail = ThreadDetail(thread: ThreadSummary(id: "child", projectId: "p", title: "Work"))
+        detail.thread.raw["linkOrigin"] = ["sessionId": "link", "label": "Mac"]
+        XCTAssertFalse(detail.canStartMove)
+        XCTAssertTrue(detail.prompts.isEmpty)
+        detail.thread.id = "thread:import:work"
+        XCTAssertEqual(detail.prompts.map(\.kind), [.adopt])
+        XCTAssertFalse(detail.canStartMove)
+        detail.thread.raw["linkOrigin"]["adopted"] = true
+        XCTAssertTrue(detail.prompts.isEmpty)
         XCTAssertTrue(detail.canStartMove)
     }
 

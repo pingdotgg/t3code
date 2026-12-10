@@ -82,7 +82,7 @@ final class DiagnosticsViewController: SettingsList {
         render()
     }
 
-    private func render() {
+    private func render(copied: Bool = false) {
         let preview = [report.text, server].compactMap { $0 }.joined(separator: "\n\n")
         var rows = [Row(preview)]
         if report.canReadServer {
@@ -93,17 +93,16 @@ final class DiagnosticsViewController: SettingsList {
         }
         let help = String(localized: "For crash logs, open Settings → Privacy & Security → Analytics & Improvements → Analytics Data. Check each log for private information before sharing it.")
         sections = [Section(String(localized: "Report preview"), rows),
-                    Section(nil, request == nil ? actions(for: preview) : [], footer: help)]
-        navigationItem.prompt = nil
+                    Section(nil, request == nil ? actions(for: preview, copied: copied) : [], footer: help)]
     }
 
-    private func actions(for preview: String) -> [Row] {
+    private func actions(for preview: String, copied: Bool) -> [Row] {
         [
-            Row(String(localized: "Copy"), symbol: "doc.on.doc") { [weak self] in
+            Row(copied ? String(localized: "Copied") : String(localized: "Copy"),
+                symbol: copied ? "checkmark" : "doc.on.doc") { [weak self] in
                 UIPasteboard.general.string = preview
-                let copied = String(localized: "Copied")
-                self?.navigationItem.prompt = copied
-                UIAccessibility.post(notification: .announcement, argument: copied)
+                self?.render(copied: true)
+                UIAccessibility.post(notification: .announcement, argument: String(localized: "Copied"))
             },
             Row(String(localized: "Share…"), symbol: "square.and.arrow.up") { [weak self] in
                 guard let self else { return }

@@ -570,6 +570,11 @@ const make = Effect.gen(function* () {
             input.expectedLabel ?? input.expectedEnvironmentId,
           );
     const row = yield* readRow(peer.environmentId);
+    const alreadyLinked = new PeerLinkError({
+      reason: "pairing_rejected",
+      message: "This environment is already linked. Check the existing link before trying again.",
+    });
+    if (input.onlyIfUnlinked && Option.isSome(row)) return yield* alreadyLinked;
     const stored = Option.isSome(row) ? yield* toLink(row.value) : undefined;
     const current =
       stored !== undefined && DateTime.isGreaterThan(stored.expiresAt, yield* DateTime.now)
@@ -601,6 +606,8 @@ const make = Effect.gen(function* () {
         message: `${peer.label} runs a T3 Code version that cannot keep a linked agent's limits. Update it, then link again.`,
       });
     }
+    const urlsJson = yield* encodeUrls(origins).pipe(Effect.catch(failStorage));
+    const secretName = yield* newSecretName;
     const issued = yield* signIn(primary, input, `${LINK_CLIENT_NAME_PREFIX}${self.label}`);
     const now = yield* DateTime.now;
     const linked: PeerLink = {
@@ -615,15 +622,13 @@ const make = Effect.gen(function* () {
     };
     // The token goes under a name of its own before the row points at it,
     // so the row and its token are replaced together.
-    const secretName = yield* newSecretName;
-    yield* secrets
-      .set(secretName, new TextEncoder().encode(issued.access_token))
-      .pipe(Effect.catch(failStorage));
-    // A token no row names could never be removed.
     const previous = yield* Effect.gen(function* () {
-      const urlsJson = yield* encodeUrls(origins).pipe(Effect.catch(failStorage));
-      const previous = yield* readRow(peer.environmentId);
-      yield* sql`
+      yield* secrets
+        .set(secretName, new TextEncoder().encode(issued.access_token))
+        .pipe(Effect.catch(failStorage));
+      const previous = input.onlyIfUnlinked ? row : yield* readRow(peer.environmentId);
+      // Another client may have linked this peer while the sign-in was in flight.
+      const written = yield* sql`
         INSERT INTO peer_environment_links (
           environment_id, secret_name, label, urls_json, access, linked_at, expires_at,
           last_reached_at, last_error, fenced
@@ -642,9 +647,22 @@ const make = Effect.gen(function* () {
           expires_at = excluded.expires_at,
           last_reached_at = excluded.last_reached_at,
           last_error = NULL
+        WHERE ${input.onlyIfUnlinked ? 0 : 1}
+        RETURNING environment_id
       `.pipe(Effect.catch(failStorage));
+      if (written.length === 0) return yield* alreadyLinked;
       return previous;
-    }).pipe(Effect.onError(() => secrets.remove(secretName).pipe(Effect.ignore)));
+    }).pipe(
+      Effect.onError(() =>
+        secrets
+          .remove(secretName)
+          .pipe(
+            Effect.ignore,
+            Effect.andThen(revokeAtPeer(peer.environmentId, urlsJson, issued.access_token)),
+          ),
+      ),
+      Effect.uninterruptible,
+    );
     // Linking again replaces the old token. A racing link may leave its own
     // behind; it is unused either way.
     if (Option.isSome(previous) && previous.value.secret_name !== secretName) {

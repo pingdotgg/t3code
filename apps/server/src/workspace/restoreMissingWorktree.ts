@@ -1,10 +1,13 @@
 import {
+  TerminalCheckoutChangedError,
   ThreadId,
   type OrchestrationV2LinkOrigin,
   type OrchestrationV2Run,
+  type OrchestrationV2ThreadShell,
   type Project,
   type ProjectId,
   type TerminalCwdNotFoundError,
+  type TerminalWriteInput,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -27,7 +30,7 @@ import { isFilesystemRoot, makeIsManagedWorktreePath } from "../worktreesDirecto
 import { isWithinRoot } from "./KnownWorkspaces.ts";
 import { withWorkspaceLease } from "./workspaceLease.ts";
 import * as TaskFolders from "./TaskFolders.ts";
-import { TerminalCwdRecovery } from "../terminal/Manager.ts";
+import { TerminalCwdRecovery, TerminalManager } from "../terminal/Manager.ts";
 
 export class WorktreeRecreateError extends Schema.TaggedError<WorktreeRecreateError>()(
   "WorktreeRecreateError",
@@ -389,10 +392,11 @@ type RestoreError =
 export class ThreadWorktreeRestore extends Context.Service<
   ThreadWorktreeRestore,
   {
-    /** A queued reply must not recreate or switch a checkout to make it match. */
+    /** A guarded action must not recreate or switch a checkout to make it match. */
     readonly matchesCheckout: (
       thread: WorktreeThread,
       expected: NonNullable<OrchestrationV2Run["expectedCheckout"]>,
+      scope?: "primary" | "all",
     ) => Effect.Effect<boolean>;
     readonly restore: (thread: WorktreeThread) => Effect.Effect<void, RestoreError>;
     /** `restore` for a caller already holding the worktree's workspace lease. */
@@ -470,6 +474,7 @@ export const layerThreadWorktreeRestore = Layer.effect(
         function* (
           thread: WorktreeThread,
           expected: NonNullable<OrchestrationV2Run["expectedCheckout"]>,
+          scope: "primary" | "all" = "primary",
         ) {
           if (
             thread.projectId !== expected.projectId ||
@@ -500,7 +505,7 @@ export const layerThreadWorktreeRestore = Layer.effect(
                 folder.projectRoot === path.resolve(project.value.workspaceRoot) &&
                 folder.projectPath === directory &&
                 expected.branch !== null &&
-                (yield* taskFolders.checkoutBranch(folder)) === expected.branch
+                (yield* taskFolders.checkoutBranch(folder, scope)) === expected.branch
               );
             }
           }
@@ -595,4 +600,38 @@ export const makePrepareTerminalLaunch = Effect.fn(
     // The lease must cover the worktree root, even when the terminal opens in a subdirectory.
     return { input: { ...input, worktreePath }, recover };
   });
+});
+
+// Keep the lookup inside writeAuthorized so it also runs after a paste or shell startup wait.
+export const makeWriteTerminal = Effect.fn("restoreMissingWorktree.makeWriteTerminal")(function* <
+  LookupError,
+>(
+  getThreadShell: (
+    threadId: ThreadId,
+  ) => Effect.Effect<
+    (WorktreeThread & Pick<OrchestrationV2ThreadShell, "archivedAt" | "deletedAt">) | null,
+    LookupError
+  >,
+) {
+  const manager = yield* TerminalManager;
+  const restore = yield* ThreadWorktreeRestore;
+  return (input: TerminalWriteInput, viewerId: string) => {
+    const checkout = input.expectedCheckout;
+    if (!checkout) return manager.write(input, viewerId);
+    const canWrite = Effect.suspend(() => getThreadShell(ThreadId.make(input.threadId))).pipe(
+      Effect.flatMap((thread) =>
+        thread && thread.archivedAt === null && thread.deletedAt === null
+          ? restore.matchesCheckout(thread, checkout, "all")
+          : Effect.succeed(false),
+      ),
+      Effect.orElseSucceed(() => false),
+    );
+    return manager
+      .writeAuthorized(input, canWrite)
+      .pipe(
+        Effect.flatMap((written) =>
+          written ? Effect.void : Effect.fail(new TerminalCheckoutChangedError()),
+        ),
+      );
+  };
 });

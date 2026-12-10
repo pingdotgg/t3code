@@ -73,7 +73,7 @@ extension PromptSheet {
             stack.addArrangedSubview(promptLabel(String(localized: "Ask your workspace admin to increase your ChatGPT usage limit.")))
             stack.addArrangedSubview(promptButton(String(localized: "Copy request for admin")) { [weak self] in
                 UIPasteboard.general.string = LimitRecovery.adminRequest
-                self?.navigationItem.prompt = String(localized: "Request copied")
+                self?.showStatus(String(localized: "Request copied"))
             })
         } else if code == LimitRecovery.personal {
             stack.addArrangedSubview(promptLabel(String(localized: "Review Usage in ChatGPT settings.")))
@@ -106,7 +106,7 @@ extension PromptSheet {
 
     func showMove() {
         let item = prompt.item
-        let machine = item["label"].string ?? String(localized: "another machine")
+        let machine = item["label"].string.map(LinkedMachineAccess.label) ?? String(localized: "another machine")
         switch item["state"].string {
         case "departed":
             stack.addArrangedSubview(promptLabel(String(localized: "This copy is read-only.")))
@@ -131,59 +131,134 @@ extension PromptSheet {
         default: break
         }
 
-        guard enabled, let moveOptions else {
+        guard enabled, moveOptions != nil else {
             stack.addArrangedSubview(promptLabel(String(localized: "This thread cannot move right now.")))
             return
         }
         stack.addArrangedSubview(promptLabel(String(localized: "The destination gets this conversation, unpushed commits, and uncommitted changes. This copy becomes read-only.")))
         if let continuation = item["continuationPrompt"].string, !continuation.isEmpty {
             stack.addArrangedSubview(promptLabel(String(localized: "Instructions after the move"), style: .headline))
-            stack.addArrangedSubview(readableText(continuation))
+            stack.addArrangedSubview(readableText(visibleApprovalText(continuation)))
         }
         if item["type"] == "handoff_request" {
             stack.addArrangedSubview(promptButton(String(localized: "Decline move")) { [weak self] in self?.send(.cancelMove) })
         }
+        let destinations = UIStackView()
+        destinations.axis = .vertical
+        destinations.spacing = 12
+        stack.addArrangedSubview(destinations)
+        loadDestinations(into: destinations)
+    }
+
+    private func loadDestinations(into list: UIStackView, linked: String? = nil) {
+        guard let moveOptions else { return }
+        list.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let status = promptLabel(String(localized: "Loading linked machines…"), color: .secondaryLabel)
-        stack.addArrangedSubview(status)
-        Task { [weak self] in
+        list.addArrangedSubview(status)
+        Task { [weak self, weak list] in
+            guard let list else { return }
             do {
-                let options = try await moveOptions()
-                guard let self else { return }
-                status.text = options.isEmpty ? String(localized: "No linked machines. Link one on desktop or web.") : nil
-                status.isHidden = !options.isEmpty
-                for option in options { self.addDestination(option) }
+                var options = try await moveOptions()
+                guard let self, let source = requestWorkspace else { return }
+                if let linked {
+                    guard let index = options.firstIndex(where: { $0["environmentId"].string == linked }) else {
+                        throw EnvironmentAuthError.invalidResponse
+                    }
+                    let destination = options.remove(at: index)
+                    options.insert(destination, at: 0)
+                }
+                let choices = HandoffLink.choices(on: source, excluding: options)
+                if options.isEmpty && choices.isEmpty {
+                    status.text = String(localized: "No linked machines")
+                    return
+                }
+                status.removeFromSuperview()
+                for option in options { addDestination(option, to: list) }
+                guard !choices.isEmpty else { return }
+                list.addArrangedSubview(promptLabel(String(localized: "Link a machine"), style: .headline))
+                list.addArrangedSubview(promptLabel(String(localized: "Link now. You’ll choose where to move this thread next."),
+                                                   style: .footnote, color: .secondaryLabel))
+                for choice in choices { addLink(choice, to: list) }
             } catch {
-                status.text = error.localizedDescription
+                status.textColor = .systemOrange
+                status.text = (error as? HandoffProblem)?.localizedDescription ?? String(localized: "Could not load linked machines.")
+                list.addArrangedSubview(promptButton(String(localized: "Retry")) { [weak self, weak list] in
+                    if let list { self?.loadDestinations(into: list) }
+                })
             }
         }
     }
 
-    private func addDestination(_ option: JSON) {
-        guard let environment = option["environmentId"].string, let label = option["label"].string else { return }
+    private func addLink(_ choice: HandoffLink, to list: UIStackView) {
+        let suggested = prompt.item["environmentId"].string == choice.id
+        let button = promptButton(suggested ? String(localized: "\(choice.label) (suggested)") : choice.label) {}
+        button.configuration?.subtitle = choice.origin.absoluteString
+        button.configuration?.image = UIImage(systemName: "link")
+        button.configuration?.imagePadding = 8
+        let source = LinkedMachineAccess.label(machine)
+        button.menu = UIMenu(title: String(localized: "Access for agents on \(source)"), children: choice.levels.map { access in
+            UIAction(title: access.title, subtitle: access.detail, attributes: access == .full ? .destructive : []) {
+                [weak self, weak list] _ in
+                guard let self, let list else { return }
+                confirmLink(from: source, to: choice.label, at: choice.origin, access: access) { [weak self, weak list] in
+                    if let list { self?.link(choice, access: access, in: list) }
+                }
+            }
+        })
+        button.showsMenuAsPrimaryAction = true
+        list.addArrangedSubview(button)
+    }
+
+    private func link(_ choice: HandoffLink, access: PeerLinkAccess, in list: UIStackView) {
+        guard let linkMachine, !submitting else { return }
+        setSubmitting(true, message: String(localized: "Connecting…"))
+        Task {
+            do {
+                try await linkMachine(choice, access)
+                setSubmitting(false, message: String(localized: "Machine linked"))
+                loadDestinations(into: list, linked: choice.id)
+            } catch {
+                setSubmitting(false, message: (error as? HandoffProblem ?? .link).localizedDescription)
+                loadDestinations(into: list)
+            }
+        }
+    }
+
+    private func addDestination(_ option: JSON, to list: UIStackView) {
+        guard let environment = option["environmentId"].string, let name = option["label"].string else { return }
+        let label = LinkedMachineAccess.label(name)
         let title = prompt.item["environmentId"].string == environment ? String(localized: "\(label) (suggested)") : label
-        stack.addArrangedSubview(promptLabel(title, style: .headline))
-        if let reason = option["reason"].string { stack.addArrangedSubview(promptLabel(reason, color: .secondaryLabel)) }
+        list.addArrangedSubview(promptLabel(title, style: .headline))
+        if let reason = option["reason"].string { list.addArrangedSubview(promptLabel(visibleApprovalText(reason), color: .secondaryLabel)) }
+        let target = requestWorkspace?.sessions?.machine(environment)
+        let synced = target?.shellReady == true ? target?.projects ?? [] : []
         if option["projectSelectionRequired"] == true {
-            let choices = option["projectChoices"].array ?? []
+            var choices = (option["projectChoices"].array ?? []).compactMap(Project.init(wire:))
+            let listed = Set(choices.map(\.id))
+            choices += synced.filter { !listed.contains($0.id) && $0.raw["archivedAt"] == .null &&
+                !$0.isScratch(root: target?.catalog?.scratchWorkspaceRoot) }
             if choices.isEmpty {
-                stack.addArrangedSubview(promptLabel(String(localized: "Add a matching project on that machine first.")))
+                list.addArrangedSubview(promptLabel(String(localized: "Add a matching project on that machine first.")))
             }
             for project in choices {
-                guard let id = project["id"].string, let name = project["title"].string else { continue }
+                let name = LinkedMachineAccess.label(project.title)
+                let root = visibleApprovalText(project.workspaceRoot)
                 let button = promptButton(String(localized: "Move to \(name)")) { [weak self] in
-                    self?.confirmMove(label: label, project: name, environment: environment, id: id)
+                    self?.confirmMove(label: label, project: name, environment: environment, id: project.id)
                 }
-                button.configuration?.subtitle = project["workspaceRoot"].string
-                stack.addArrangedSubview(button)
+                button.configuration?.subtitle = root
+                list.addArrangedSubview(button)
             }
-        } else if option["reason"] == .null {
-            stack.addArrangedSubview(promptButton(String(localized: "Move here")) { [weak self] in
-                self?.confirmMove(label: label, project: nil, environment: environment, id: option["projectId"].string)
-            })
+        } else if option["reason"] == .null, let id = option["projectId"].string {
+            let project = synced.first { $0.id == id }.map { LinkedMachineAccess.label($0.title) }
+            let button = promptButton(project.map { String(localized: "Move to \($0)") } ?? String(localized: "Move here")) {
+                [weak self] in self?.confirmMove(label: label, project: project, environment: environment, id: id)
+            }
+            list.addArrangedSubview(button)
         }
     }
 
-    private func confirmMove(label: String, project: String?, environment: String, id: String?) {
+    private func confirmMove(label: String, project: String?, environment: String, id: String) {
         let destination = project.map { "\(label) · \($0)" } ?? label
         let alert = UIAlertController(title: String(localized: "Move this thread to \(destination)?"),
                                       message: String(localized: "The conversation and code will move. This copy will become read-only."),
@@ -193,5 +268,23 @@ extension PromptSheet {
             self?.send(.move(environment: environment, project: id))
         })
         present(alert, animated: true)
+    }
+
+    func showAdoption() {
+        let origin = prompt.item["label"].string.map(LinkedMachineAccess.label) ?? String(localized: "another machine")
+        let warning = String(localized: "This agent can only change work started by \(origin). Making this a normal thread lets it work on other threads and use this machine’s links. This cannot be undone.")
+        stack.addArrangedSubview(promptLabel(warning))
+        guard enabled else {
+            stack.addArrangedSubview(promptLabel(String(localized: "This connection cannot answer the request.")))
+            return
+        }
+        let action = String(localized: "Make normal")
+        stack.addArrangedSubview(promptButton(action) { [weak self] in
+            let alert = UIAlertController(title: String(localized: "Make this a normal thread?"),
+                                          message: warning, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+            alert.addAction(UIAlertAction(title: action, style: .destructive) { [weak self] _ in self?.send(.adopt) })
+            self?.present(alert, animated: true)
+        })
     }
 }

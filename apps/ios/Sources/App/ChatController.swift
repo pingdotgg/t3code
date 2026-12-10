@@ -41,16 +41,44 @@ final class ChatController: UIViewController {
         guard canWrite, let activeSubscription else { return nil }
         return ChatCommands(rpc: rpc, subscription: activeSubscription)
     }
-    func queueCheckout() throws -> JSON? {
-        guard let thread else { return nil }
+    private var sendWarning: OutputActions?
+
+    func queueCheckout() throws -> JSON {
         // The thread can sync before this socket has advertised checkout checks.
-        guard let workspace, workspace.catalogReady, let catalog = workspace.catalog else { throw RPCSubscription.changed }
-        if catalog.supportsQueueCheckout { return thread.queueCheckout(in: cwd) }
-        guard detail?.queuedRuns.contains(where: { $0["queueHeld"] == true }) != true else {
-            throw ComposerProblem("Update the host to send without resuming the paused queue.")
+        guard let thread, let workspace, workspace.catalogReady, let catalog = workspace.catalog else {
+            throw RPCSubscription.changed
         }
-        return nil
+        guard catalog.supportsDirectCheckout else {
+            throw ComposerProblem("Update T3 Code on \(visibleApprovalText(machineName)) to send safely.")
+        }
+        return thread.queueCheckout(in: cwd)
     }
+
+    private func replyCheckout(for submission: DraftSubmission) throws -> MessageCheckout? {
+        guard let thread else { return nil }
+        if let workspace, workspace.catalogReady, let catalog = workspace.catalog, !catalog.supportsDirectCheckout,
+           submission.delivery == .auto, !submission.message.freshContext, !thread.isRunning,
+           thread.matchesModes(submission.selection), detail?.offlineRepliesPaused == false,
+           detail?.queuedRuns.isEmpty == true, composer.pendingSend == nil {
+            return .legacy(catalog.supportsQueueCheckout ? thread.queueCheckout(in: cwd) : nil)
+        }
+        return .guarded(try queueCheckout())
+    }
+
+    private func confirmLegacySend() async throws {
+        let warning = OutputActions(self)
+        sendWarning = warning
+        defer { sendWarning = nil }
+        do {
+            try await warning.confirm(
+                String(localized: "Send without checkout protection?"),
+                detail: String(localized: "Update T3 Code on \(visibleApprovalText(machineName)) to check the folder and branch. This message could run in a different checkout."),
+                action: String(localized: "Send Once"))
+        } catch is CancellationError {
+            throw ComposerProblem("Not sent · Review message")
+        }
+    }
+
     private var canOperate: Bool {
         guard let workspace, workspace.canOperate else { return false }
         if let thread { return activeSubscription != nil && workspace.changingWorkspace != thread.id }
@@ -513,6 +541,7 @@ final class ChatController: UIViewController {
     }
 
     func stop() {
+        sendWarning?.cancel()
         timeline.detachReadingAloud()
         if subscription != nil { workspace?.rememberVisibleText(of: self) }
         timeline.closeOutput()
@@ -684,7 +713,8 @@ final class ChatController: UIViewController {
     private func send(_ submission: DraftSubmission) async throws {
         guard canCompose, canOperate else { throw WorkspaceError.readOnly }
         let commands = ChatCommands(rpc: rpc, subscription: activeSubscription)
-        let destination = thread?.queueCheckout(in: cwd)
+        let original = thread
+        let destination = original?.queueCheckout(in: cwd)
         let attempt: PendingSend
         let created: ThreadSummary?
         if let pending = composer.pendingSend,
@@ -701,7 +731,13 @@ final class ChatController: UIViewController {
                 return
             }
             try composer.validateSelection(submission.selection)
-            _ = try queueCheckout()
+            let checkout = try replyCheckout(for: submission)
+            if case .legacy? = checkout {
+                try await confirmLegacySend()
+                guard workspace?.chat === self, isChatVisible, canCompose, canOperate,
+                      activeSubscription == commands.subscription, composer.selection == submission.selection,
+                      try replyCheckout(for: submission) == checkout else { throw RPCSubscription.changed }
+            }
             let uploads = try await composer.upload(message.attachments)
             guard activeSubscription == commands.subscription else { throw RPCSubscription.changed }
             guard canCompose, canOperate else { throw WorkspaceError.readOnly }
@@ -711,8 +747,12 @@ final class ChatController: UIViewController {
                 : nil
             guard canCompose, canOperate else { throw WorkspaceError.readOnly }
             guard !workspaceMissing else { throw RPCError(String(localized: "Missing folder")) }
-            guard selectedWorkspace == submission.workspace, thread?.queueCheckout(in: cwd) == destination else {
+            guard selectedWorkspace == submission.workspace, threadID == original?.id,
+                  thread?.queueCheckout(in: cwd) == destination else {
                 throw ComposerProblem("The workspace changed. Check it before sending.")
+            }
+            guard thread?.runtimeMode == original?.runtimeMode, thread?.interactionMode == original?.interactionMode else {
+                throw ComposerProblem("The chat modes changed. Review your message before sending.")
             }
             // A reopened composer owns the saved draft and can reconcile any earlier attempt.
             if workspace?.hasReplacement(for: self) == true { throw CancellationError() }
@@ -721,17 +761,19 @@ final class ChatController: UIViewController {
                 try composer.validateLaunch(submission.selection)
             }
             try composer.validateSelection(submission.selection)
-            let checkout = try queueCheckout()
+            guard try replyCheckout(for: submission) == checkout else { throw RPCSubscription.changed }
             attempt = try composer.beginSend(message, threadID: threadID, workspace: target, selection: submission.selection)
-            if let thread {
+            if let thread, let checkout {
+                let active = submission.delivery == .queue ? nil : thread.activeRunId.flatMap { detail?.rewindRuns[$0] }
                 do {
                     try await commands.send(thread: thread, text: submission.text, selection: submission.selection,
                         attachments: uploads, context: context, delivery: submission.delivery, freshContext: message.freshContext,
-                        messageID: attempt.messageID, queueCheckout: checkout)
-                } catch let error as RPCError where error.detail["rejected"] == true && error.detail["reason"] == "checkout" {
+                        messageID: attempt.messageID, checkout: checkout)
+                } catch let error as RPCError where error.detail["rejected"] == true {
                     composer.rejectedSend(attempt)
-                    if let checkout, let detail, let subscription = commands.subscription {
-                        showCheckoutChange(detail, .send(checkout), directory: cwd, on: subscription)
+                    guard error.detail["reason"] == "checkout" else { throw error }
+                    if let destination, let detail, let subscription = commands.subscription {
+                        showCheckoutChange(detail, .send(destination, active: active), directory: cwd, on: subscription)
                     }
                     throw ComposerProblem("Not sent · Review message")
                 }
@@ -775,7 +817,8 @@ final class ChatController: UIViewController {
                   let thread, thread.id == id, thread.archivedAt == nil else { throw WorkspaceError.readOnly }
             guard let selection = composer.selection else { throw WorkspaceError.noModel }
             try composer.validateSelection(selection)
-            try await commands.send(thread: thread, text: text, selection: selection, delivery: .queue, queueCheckout: queueCheckout())
+            try await commands.send(thread: thread, text: text, selection: selection, delivery: .queue,
+                                    checkout: .guarded(queueCheckout()))
             timeline.followAfterSend()
         }
     }

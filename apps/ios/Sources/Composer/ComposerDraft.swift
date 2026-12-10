@@ -4,6 +4,7 @@ struct ComposerSubmission: Sendable {
     let text: String
     let attachments: [JSON]
     let selection: ChatSelection
+    let checkout: JSON
     var context: JSON?
 }
 
@@ -148,6 +149,18 @@ struct ComposerDraft: Codable, Equatable {
         let hint = modelHint?.matches(send.selection) == true ? modelHint : nil
         switchMessage(to: send.attempt.message, choice: followsThread ? nil : send.selection, hint: hint, savingAt: 0)
         return true
+    }
+
+    mutating func restoreForRetry(_ prompt: DraftMessage) throws {
+        guard edit == nil, pendingSend == nil else {
+            throw ComposerProblem("Check the previous send before changing this draft.")
+        }
+        guard !prompt.attachments.isEmpty || !prompt.text.allSatisfy(\.isWhitespace) else {
+            throw WorkspaceReadError.missingItem
+        }
+        try ComposerAttachment.validate(prompt.attachments)
+        // Keep the other draft's model and permissions with that draft. Retry follows the thread.
+        switchMessage(to: prompt, choice: nil, hint: nil, savingAt: 0)
     }
 
     private mutating func switchMessage(to message: DraftMessage, choice: ChatSelection?, hint: DraftModel?, savingAt index: Int) {

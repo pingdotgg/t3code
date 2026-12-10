@@ -12,6 +12,12 @@ final class ScheduledTasksViewController: SettingsList {
     private(set) var zone: String?
     private var groups: [[JSON]] = []
     fileprivate private(set) var webhooks: [String: WebhookAddress] = [:]
+    // The settings list can close between Copy and Rotate. Keep only revisions in the machine session.
+    final class WebhookCopies {
+        fileprivate var needsCopy = Set<String>()
+        fileprivate var copied: (id: String, revision: String, changeCount: Int)?
+    }
+    fileprivate let copies: WebhookCopies
     private var pending = Set<JSON>()
     private(set) var unavailable = false
     private var stream: Task<Void, Never>?
@@ -20,7 +26,9 @@ final class ScheduledTasksViewController: SettingsList {
         navigationController?.viewControllers.compactMap { $0 as? ScheduledTaskViewController }.last
     }
 
-    init(rpc: RPCClient, environment: SavedEnvironment, projects: [Project], catalog: ProviderCatalog?, workspace: WorkspaceData? = nil) {
+    init(rpc: RPCClient, environment: SavedEnvironment, projects: [Project], catalog: ProviderCatalog?,
+         workspace: WorkspaceData?, copies: WebhookCopies) {
+        self.copies = copies
         self.rpc = rpc
         self.environment = environment
         self.projects = projects
@@ -64,15 +72,16 @@ final class ScheduledTasksViewController: SettingsList {
                     guard await rpc.connectedSocketID == subscription.socketID else { continue }
                     guard let self, !Task.isCancelled else { return }
                     unavailable = false
-                    webhooks = [:]
+                    var addresses: [String: WebhookAddress] = [:]
                     let tasks: [JSON] = (snapshot["tasks"].array ?? []).compactMap { raw in
                         guard var fields = raw.object else { return nil }
                         if let hook = WebhookAddress(task: raw, environment: self.environment, subscription: subscription) {
-                            self.webhooks[hook.taskID] = hook
+                            addresses[hook.taskID] = hook
                         }
                         fields["webhook"] = nil
                         return .object(fields)
                     }
+                    updateWebhooks(addresses)
                     zone = snapshot["timeZone"].string
                     let grouped = Dictionary(grouping: tasks) { $0["projectId"].string ?? "" }
                     let names = Dictionary(uniqueKeysWithValues: projects.map { ($0.id, $0.title) })
@@ -113,16 +122,52 @@ final class ScheduledTasksViewController: SettingsList {
         groups.joined().first { $0["id"] == id }
     }
 
+    private func updateWebhooks(_ addresses: [String: WebhookAddress]) {
+        copies.needsCopy.formIntersection(addresses.values.compactMap(\.revision))
+        for (id, hook) in addresses {
+            if let previous = webhooks[id], previous.createdAt == hook.createdAt,
+               let revision = hook.revision, previous.url.lastPathComponent != hook.url.lastPathComponent {
+                copies.needsCopy.insert(revision)
+            }
+        }
+        if let copied = copies.copied, addresses[copied.id]?.revision != copied.revision {
+            // A reconnect can skip the snapshot that retired our copy. Never read clipboard contents.
+            if let revision = addresses[copied.id]?.revision { copies.needsCopy.insert(revision) }
+            if UIPasteboard.general.changeCount == copied.changeCount { UIPasteboard.general.items = [] }
+            copies.copied = nil
+        }
+        webhooks = addresses
+    }
+
+    fileprivate func copyAddress(_ hook: WebhookAddress) -> Int? {
+        let board = UIPasteboard.general
+        let before = board.changeCount
+        board.setItems([[UTType.plainText.identifier: hook.url.absoluteString]],
+                       options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(300)])
+        let count = board.changeCount
+        guard count != before else { return nil }
+        if let revision = hook.revision {
+            copies.needsCopy.remove(revision)
+            copies.copied = (hook.taskID, revision, count)
+        }
+        return count
+    }
+
     fileprivate func rotate(_ hook: WebhookAddress) async throws {
-        guard webhooks[hook.taskID] == hook else { throw RPCSubscription.changed }
+        guard webhooks[hook.taskID] == hook, let revision = hook.revision else { throw RPCSubscription.changed }
         do {
-            let result = try await rpc.call("scheduledTasks.rotateWebhookToken", ["id": .string(hook.taskID)],
-                                            whileActive: hook.subscription)
+            let input: JSON = ["id": .string(hook.taskID), "expectedRevision": .string(revision)]
+            let result = try await rpc.call("scheduledTasks.rotateWebhookToken", input, whileActive: hook.subscription)
             guard let next = WebhookAddress(task: result["task"], environment: environment, subscription: hook.subscription),
                   next.taskID == hook.taskID, next.createdAt == hook.createdAt,
+                  let nextRevision = next.revision, nextRevision != revision,
                   next.url.lastPathComponent != hook.url.lastPathComponent else { throw EnvironmentAuthError.invalidResponse }
             // A newer subscription snapshot wins even if this reply arrives last.
-            if webhooks[hook.taskID] == hook { webhooks[hook.taskID] = next }
+            if webhooks[hook.taskID] == hook {
+                var updated = webhooks
+                updated[hook.taskID] = next
+                updateWebhooks(updated)
+            }
         } catch {
             // The host may have retired the old URL before the connection failed.
             if webhooks[hook.taskID] == hook { subscribe() }
@@ -147,7 +192,8 @@ final class ScheduledTasksViewController: SettingsList {
         }
         if canOperate {
             let enabled = task["enabled"].bool == true
-            if enabled || task["blockedByPolicy"] == .null {
+            if enabled || (task["blockedByPolicy"] == .null &&
+                           (task["schedule"]["type"] != "webhook" || catalog?.webhookTasksAllowed != false)) {
                 let toggle = UIContextualAction(style: .normal, title: enabled ? String(localized: "Pause") : String(localized: "Resume")) { [weak self] _, _, done in
                     guard let self else { done(false); return }
                     perform(task, method: "scheduledTasks.setEnabled", input: ["id": id, "enabled": .bool(!enabled)], done: done)
@@ -212,12 +258,20 @@ private final class ScheduledTaskViewController: SettingsList {
     private var draft: ScheduleDraft
     private var baseline: ScheduleDraft
     private let commandID = UUID().uuidString
-    private var busy = false
-    private var webhookNotice: (text: String, expiry: Task<Void, Never>)?
+    private enum Operation { case mutation, rotation }
+    private var operation: Operation?
+    private var busy: Bool { operation != nil }
+    private var copyNotice: (changeCount: Int, expiry: Task<Void, Never>)?
     private var changed: Bool { draft != baseline }
     private var current: JSON? { draft.original.flatMap { list.task($0["id"]) } }
+    private var webhooksAllowed: Bool {
+        list.catalog?.webhookTasksAllowed != false && current?["blockedByPolicy"].string == nil
+    }
+    private var blockedWebhook: Bool {
+        draft.enabled && draft.schedule["type"] == "webhook" && !webhooksAllowed
+    }
     private var webhook: WebhookAddress? {
-        guard list.canOperate, !list.unavailable, draft.schedule["type"] == "webhook",
+        guard list.canOperate, !list.unavailable, !blockedWebhook, draft.schedule["type"] == "webhook",
               let current, draft.canReplace(current), let id = current["id"].string else { return nil }
         return list.webhooks[id]
     }
@@ -264,7 +318,7 @@ private final class ScheduledTaskViewController: SettingsList {
         let canEdit = list.canOperate && !removed && !conflict && !list.unavailable
         isModalInPresentation = changed || busy
         navigationItem.backAction = changed || busy ? UIAction { [weak self] _ in self?.leave() } : nil
-        navigationItem.rightBarButtonItem?.isEnabled = canEdit && !busy && changed && draft.payload() != nil && project != nil
+        navigationItem.rightBarButtonItem?.isEnabled = canEdit && !busy && changed && !blockedWebhook && draft.payload() != nil && project != nil
         tableView.isUserInteractionEnabled = !busy
         var next: [Section] = []
         if list.unavailable {
@@ -479,8 +533,9 @@ private final class ScheduledTaskViewController: SettingsList {
         let description = ScheduleDraft.description(schedule, zone: list.zone)
         let heading = String(localized: "Schedule")
         guard canEdit else { return Section(heading, [Row(description)]) }
-        let options = [("fixed_time", String(localized: "Time of day")), ("interval", String(localized: "Interval")),
-                       ("once", String(localized: "Once")), ("webhook", String(localized: "Webhook"))]
+        var options = [("fixed_time", String(localized: "Time of day")), ("interval", String(localized: "Interval")),
+                       ("once", String(localized: "Once"))]
+        if webhooksAllowed || type == "webhook" { options.append(("webhook", String(localized: "Webhook"))) }
         var rows = [menu(String(localized: "Trigger"), value: type, options: options, enabled: true) { [weak self] choice in
             guard let self, choice != type else { return }
             previousSchedules[type] = draft.schedule
@@ -493,6 +548,9 @@ private final class ScheduledTaskViewController: SettingsList {
             }
         }]
         if type == "webhook" {
+            if blockedWebhook {
+                return Section(heading, rows, footer: String(localized: "This machine does not allow webhook tasks. Choose a different trigger or turn off the task to save."))
+            }
             rows.append(Row(String(localized: "Webhook settings"), detail: String(localized: "Filters, repeated requests and delivery history"),
                             accessory: .disclosure) { [weak self] in
                 guard let self else { return }
@@ -505,13 +563,7 @@ private final class ScheduledTaskViewController: SettingsList {
             })
             let note: String
             if let hook = webhook {
-                rows.append(Row(webhookNotice?.text ?? String(localized: "Copy webhook URL"), detail: hook.origin,
-                                symbol: webhookNotice == nil ? "doc.on.doc" : "checkmark.circle.fill", color: .systemBlue) { [weak self] in
-                    self?.copyWebhook(hook)
-                })
-                rows.append(Row(String(localized: "Rotate URL"), symbol: "arrow.triangle.2.circlepath", color: .systemRed) { [weak self] in
-                    self?.confirmRotation(hook)
-                })
+                rows.append(contentsOf: webhookActions(hook))
                 note = hook.reachability
             } else {
                 note = current?["schedule"]["type"] == "webhook" ? String(localized: "Webhook URL unavailable.")
@@ -550,13 +602,38 @@ private final class ScheduledTaskViewController: SettingsList {
         return Section(heading, rows)
     }
 
+    private func webhookActions(_ hook: WebhookAddress) -> [Row] {
+        let needsCopy = hook.revision.map(list.copies.needsCopy.contains) == true
+        let copied = !needsCopy && copyNotice.map { $0.changeCount == UIPasteboard.general.changeCount } == true
+        let title = needsCopy ? String(localized: "Copy new URL") : copied ? String(localized: "Copied") : String(localized: "Copy webhook URL")
+        let symbol = needsCopy ? "exclamationmark.circle" : copied ? "checkmark.circle.fill" : "doc.on.doc"
+        let copy = Row(title, detail: hook.origin, symbol: symbol, color: needsCopy ? .systemOrange : .systemBlue) { [weak self] in
+            self?.copyWebhook(hook)
+        }
+        guard hook.revision != nil else {
+            return [copy, Row(String(localized: "Update the host to rotate webhook URLs."), color: .secondaryLabel)]
+        }
+        let rotating = operation == .rotation
+        let rotate = Row(rotating ? String(localized: "Rotating…") : String(localized: "Rotate URL"),
+                         symbol: "arrow.triangle.2.circlepath", color: rotating ? .secondaryLabel : .systemRed) { [weak self] in
+            self?.confirmRotation(hook)
+        }
+        return [copy, rotate]
+    }
+
     private func copyWebhook(_ hook: WebhookAddress) {
         Task { [weak self, rpc = list.rpc] in
             let socket = await rpc.connectedSocketID
             guard let self, !busy, navigationController?.topViewController === self, viewIfLoaded?.window != nil else { return }
-            guard socket == hook.subscription.socketID, webhook == hook else { webhookFailure(); return }
-            UIPasteboard.general.setItems([[UTType.plainText.identifier: hook.url.absoluteString]],
-                                          options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(300)])
+            guard socket == hook.subscription.socketID, webhook == hook,
+                  let count = list.copyAddress(hook) else { webhookFailure(); return }
+            copyNotice?.expiry.cancel()
+            copyNotice = (count, Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                self?.copyNotice = nil
+                self?.render()
+            })
+            render()
             webhookFeedback(String(localized: "Copied"))
         }
     }
@@ -568,10 +645,12 @@ private final class ScheduledTaskViewController: SettingsList {
         alert.addAction(UIAlertAction(title: String(localized: "Rotate"), style: .destructive) { [weak self] _ in
             guard let self, !busy, navigationController?.topViewController === self, viewIfLoaded?.window != nil else { return }
             guard webhook == hook else { webhookFailure(); return }
-            busy = true
+            copyNotice?.expiry.cancel()
+            copyNotice = nil
+            operation = .rotation
             render()
             Task {
-                defer { self.busy = false; self.render() }
+                defer { self.operation = nil; self.render() }
                 do {
                     try await self.list.rotate(hook)
                     self.webhookFeedback(String(localized: "URL rotated. Copy the new URL."))
@@ -587,13 +666,6 @@ private final class ScheduledTaskViewController: SettingsList {
     }
 
     private func webhookFeedback(_ message: String) {
-        webhookNotice?.expiry.cancel()
-        webhookNotice = (message, Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(3)) } catch { return }
-            self?.webhookNotice = nil
-            self?.render()
-        })
-        render()
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         UIAccessibility.post(notification: .announcement, argument: message)
     }
@@ -661,7 +733,7 @@ private final class ScheduledTaskViewController: SettingsList {
     }
 
     private func save() {
-        guard var payload = draft.payload(), project != nil else { return }
+        guard !blockedWebhook, var payload = draft.payload(), project != nil else { return }
         if draft.original != nil {
             guard let current else { return }
             var toggled = baseline
@@ -691,10 +763,10 @@ private final class ScheduledTaskViewController: SettingsList {
             failure(String(localized: "This task changed on another device. Reopen it before editing."))
             return
         }
-        busy = true
+        operation = .mutation
         render()
         Task {
-            defer { busy = false; render() }
+            defer { operation = nil; render() }
             do {
                 try await list.submit(method, input)
                 guard viewIfLoaded?.window != nil else { return }

@@ -213,7 +213,7 @@ final class ConnectViewController: UITableViewController {
 
     private func confirmSwitch(_ change: EnvironmentAuth.AccountSwitch) {
         let title = String(localized: "Switch T3 Connect accounts?")
-        let warning = String(localized: "Switching removes the previous account’s T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, unsaved file edits and recovery copies. Cancel to sign in again and keep your work.")
+        let warning = String(localized: "Switching removes the previous account’s T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, messages queued on this device, unsaved file edits and recovery copies. Cancel to sign in again and keep your work.")
         emptyState(title, retry: true)
         let alert = UIAlertController(title: title, message: [client.email, warning].compactMap { $0 }.joined(separator: "\n\n"),
                                       preferredStyle: .alert)
@@ -239,10 +239,13 @@ final class ConnectViewController: UITableViewController {
         guard let session = acceptedSession else { return }
         let alert = UIAlertController(
             title: String(localized: "Sign out of T3 Connect?"),
-            message: String(localized: "Signing out removes T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, unsaved file edits and recovery copies."),
+            message: String(localized: "Signing out removes T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, messages queued on this device, unsaved file edits and recovery copies."),
             preferredStyle: .alert
         )
         alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        alert.addAction(UIAlertAction(title: String(localized: "Review local work"), style: .default) { [weak self] _ in
+            self?.navigationController?.pushViewController(LocalWorkViewController(session: session), animated: true)
+        })
         alert.addAction(UIAlertAction(title: String(localized: "Sign Out"), style: .destructive) { [weak self] _ in
             let message = String(localized: "Signing out…")
             self?.run(message) { controller in

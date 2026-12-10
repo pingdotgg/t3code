@@ -35,7 +35,6 @@ struct ReviewChangesPage {
 
 final class ReviewChangesViewController: UITableViewController, UISearchResultsUpdating {
     var onQuote: ((String) -> Void)?
-    var onComment: ((UIViewController, GitPatch, Int) -> Void)?
     var comments: ReviewDiffComments?
     var onReview: (() -> Void)?
     private let environmentID: String
@@ -264,7 +263,7 @@ final class ReviewChangesViewController: UITableViewController, UISearchResultsU
             if viewed?.truncated == true { lines.append(String(localized: "Some viewed files may be missing.")) }
         }
         if truncated { lines.append(String(localized: "Some changes are only available in the browser.")) }
-        if comments != nil || onComment != nil { lines.append(String(localized: "Tap a line in a file to add a review comment.")) }
+        if comments != nil { lines.append(String(localized: "Tap a line in a file to add a review comment.")) }
         return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
 
@@ -307,13 +306,7 @@ final class ReviewChangesViewController: UITableViewController, UISearchResultsU
             return try await ReviewChangesPage.load(environmentID: environmentID, payload: payload).files.compactMap(\.patch)
         }
         diff.onQuote = onQuote
-        if let comments {
-            comments.attach(to: diff)
-        } else if let onComment {
-            diff.onComment = { [weak diff] file, row in
-                if let diff { onComment(diff, file, row) }
-            }
-        }
+        diff.comments = comments
         diff.navigationItem.leftItemsSupplementBackButton = true
         let controls = diff.navigationItem.leftBarButtonItems ?? []
         updateDiffMark = { [weak self, weak diff, path = file.path] in

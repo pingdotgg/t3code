@@ -308,6 +308,9 @@ final class AccountsViewController: UITableViewController {
             UIMenu(children: [
                 UIAction(title: String(localized: "Routes"), image: UIImage(systemName: "network")) { _ in self?.showRoutes(env) },
                 UIAction(title: String(localized: "Add route"), image: UIImage(systemName: "plus")) { _ in self?.addRoute(to: env) },
+                UIAction(title: String(localized: "Review local work"), image: UIImage(systemName: "doc.on.doc")) { _ in
+                    self?.reviewLocalWork(on: env)
+                },
                 UIAction(title: String(localized: "Remove"), image: UIImage(systemName: "trash"),
                          attributes: .destructive) { _ in self?.confirmRemoval(env) }
             ])
@@ -316,9 +319,12 @@ final class AccountsViewController: UITableViewController {
 
     private func confirmRemoval(_ env: SavedEnvironment) {
         let alert = UIAlertController(title: String(localized: "Remove \(machineName(env))?"),
-            message: String(localized: "This deletes the connection, drafts and recovery copies on this device. Your threads stay on the server."),
+            message: String(localized: "This deletes the connection, drafts, queued messages and recovery copies on this device. Your threads stay on the server."),
             preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        alert.addAction(UIAlertAction(title: String(localized: "Review local work"), style: .default) { [weak self] _ in
+            self?.reviewLocalWork(on: env)
+        })
         alert.addAction(UIAlertAction(title: String(localized: "Remove"), style: .destructive) { [weak self] _ in
             self?.performAction {
                 try await EnvironmentAuth.shared.remove(env.id)
@@ -327,6 +333,11 @@ final class AccountsViewController: UITableViewController {
             }
         })
         present(alert, animated: true)
+    }
+
+    private func reviewLocalWork(on machine: SavedEnvironment) {
+        let page = LocalWorkViewController(machine: machine, session: machine.isCloud ? ConnectClient.shared.session : nil)
+        navigationController?.pushViewController(page, animated: true)
     }
 }
 
@@ -447,7 +458,6 @@ final class PairViewController: UIViewController, UITextFieldDelegate {
     override func viewDidLoad() {
         super.viewDidLoad()
         title = machine == nil ? String(localized: "Pair environment") : String(localized: "Add route")
-        if let machine { navigationItem.prompt = machine.name + " · " + machine.address }
         view.backgroundColor = .black
         link.placeholder = String(localized: "Pairing link or server URL")
         link.text = incomingLink
@@ -477,6 +487,10 @@ final class PairViewController: UIViewController, UITextFieldDelegate {
         connect.configuration = config
         connect.addTarget(self, action: #selector(pair), for: .touchUpInside)
         let stack = UIStackView(arrangedSubviews: [link, code, destination, connect])
+        if let machine {
+            let target = visibleApprovalText(machine.name + " · " + machine.address)
+            stack.insertArrangedSubview(promptLabel(target, style: .headline), at: 0)
+        }
         stack.axis = .vertical
         stack.spacing = 16
         stack.translatesAutoresizingMaskIntoConstraints = false

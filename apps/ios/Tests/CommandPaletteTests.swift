@@ -141,7 +141,7 @@ final class CommandPaletteTests: XCTestCase {
         await fulfillment(of: [slow, fast], timeout: 2)
         search.cancel()
         gate.continuation.finish()
-        await search.value
+        _ = await search.value
         XCTAssertEqual(rows.map(\.hostID), ["B"])
         XCTAssertEqual(rows.map(\.target), [.message(hit, "rain")])
     }

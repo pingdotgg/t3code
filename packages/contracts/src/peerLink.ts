@@ -59,6 +59,8 @@ export const PeerLinkCreateInput = Schema.Struct({
   expectedEnvironmentId: Schema.optionalKey(EnvironmentId),
   /** What the user calls that environment, to name it when it cannot be reached. */
   expectedLabel: Schema.optionalKey(TrimmedNonEmptyString),
+  /** A new link only. Never replace another client's grant, even if it arrived during pairing. */
+  onlyIfUnlinked: Schema.optionalKey(Schema.Boolean),
 });
 export type PeerLinkCreateInput = typeof PeerLinkCreateInput.Type;
 

@@ -332,6 +332,7 @@ final class CommandPalette: UITableViewController {
     private var lookup: Task<Void, Never>?
     private var selection = 0
     private var restoringSelection: PaletteIndex.Row?
+    private var restoreError: Error?
     private var resultsReady = false
     private var submitWhenReady = false
     private var footerWidth: CGFloat = 0
@@ -409,7 +410,10 @@ final class CommandPalette: UITableViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         search.becomeFirstResponder()
-        if let prompt = navigationItem.prompt { UIAccessibility.post(notification: .announcement, argument: prompt) }
+        if let restoreError {
+            self.restoreError = nil
+            reportFailure(restoreError)
+        }
     }
 
     override func viewDidLayoutSubviews() {
@@ -421,11 +425,10 @@ final class CommandPalette: UITableViewController {
 
     func restore(_ query: String, error: Error) {
         search.text = query
-        navigationItem.prompt = error.localizedDescription
+        restoreError = error
     }
 
     @objc private func searchChanged() {
-        navigationItem.prompt = nil
         searchFor(search.text ?? "")
     }
 
@@ -447,8 +450,7 @@ final class CommandPalette: UITableViewController {
                     if self?.restoringSelection != nil {
                         if let self, submitWhenReady {
                             let message = String(localized: "That result is no longer available. Choose another.")
-                            navigationItem.prompt = message
-                            UIAccessibility.post(notification: .announcement, argument: message)
+                            reportFailure(RPCError(message))
                         }
                         self?.restoringSelection = nil
                         self?.highlight()

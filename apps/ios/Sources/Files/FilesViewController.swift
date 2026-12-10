@@ -398,9 +398,7 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
         performAction { [weak self] in
             guard let draft = try await FileEdits.shared.read(key) else { throw CocoaError(.fileReadNoSuchFile) }
             guard let self, viewIfLoaded?.window != nil else { return }
-            let current = draft.draftExport(using: nil)
-            let copies = [current] + draft.backupExports.filter { $0.bytes != current.bytes }
-            try await OutputActions(self).save(copies.map { ($0.filename(for: path), $0.bytes) }) { message in
+            try await OutputActions(self).save(draft.exportFiles(path: path)) { message in
                 guard self.viewIfLoaded?.window != nil else { return }
                 let alert = UIAlertController(title: message, message: nil, preferredStyle: .alert)
                 alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))

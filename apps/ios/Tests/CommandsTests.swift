@@ -129,7 +129,7 @@ final class CommandsTests: XCTestCase {
         XCTAssertEqual(launch["initialMessage"]["messageId"], launch["commandId"])
     }
 
-    func testDeliveryUsesServerRunAndPreservesPlanReference() {
+    func testDeliveryUsesServerRunAndPreservesPlanReference() throws {
         let turn = ChatTurn(messageID: "stable", text: "Follow up", selection: .init(instanceId: "work", model: "large"))
         let queue = turn.dispatch(threadID: "t", delivery: .queue)
         XCTAssertEqual(queue["dispatchMode"], ["type": "queue_after_active"])
@@ -137,7 +137,15 @@ final class CommandsTests: XCTestCase {
         let steer = turn.dispatch(threadID: "t", delivery: .steer)
         XCTAssertEqual(steer["deliveryIntent"], "steer")
         XCTAssertEqual(steer["dispatchMode"], ["type": "start_immediately"])
-        let plan = turn.dispatch(threadID: "t", delivery: .auto, planID: "plan")
+        let thread = ThreadSummary(id: "t", projectId: "p", title: "Plan", runtimeMode: "full-access", interactionMode: "plan")
+        let checkout = thread.queueCheckout(in: "/repo")
+        let plan = try turn.reply(to: thread, checkout: .guarded(checkout), delivery: .auto, planID: "plan")
+        XCTAssertEqual(plan["queueCheckout"], checkout)
+        XCTAssertEqual(plan["dispatchModes"], [
+            "expected": ["runtimeMode": "full-access", "interactionMode": "plan"],
+            "selected": ["runtimeMode": "approval-required", "interactionMode": "default"]
+        ])
+        XCTAssertThrowsError(try turn.reply(to: thread, checkout: .legacy(checkout), delivery: .auto))
         XCTAssertEqual(plan["sourcePlanRef"], ["threadId": "t", "planId": "plan"])
         XCTAssertEqual(plan["commandId"], "stable")
     }

@@ -13,6 +13,7 @@ import {
   TERMINAL_BRACKETED_PASTE_START,
   terminalSequenceEnd,
   terminalSequenceStateAfter,
+  TerminalCheckoutChangedError,
   TerminalCwdError,
   TerminalCwdNotDirectoryError,
   TerminalCwdNotFoundError,
@@ -250,7 +251,10 @@ export class TerminalManager extends Context.Service<
 
     /** Checks permission after any wait. Returns true only when input reaches the PTY. */
     readonly writeAuthorized: (
-      input: Pick<TerminalWriteInput, "threadId" | "terminalId" | "data" | "expectedPid">,
+      input: Pick<
+        TerminalWriteInput,
+        "threadId" | "terminalId" | "data" | "expectedPid" | "expectedCheckout"
+      >,
       canWrite: Effect.Effect<boolean>,
     ) => Effect.Effect<boolean, TerminalError>;
 
@@ -479,6 +483,7 @@ function snapshot(
     status: session.status,
     pid: session.pid,
     supportsConditionalWrites: true,
+    supportsCheckoutWrites: true,
     ...snapshotHistory(session, supportsSnapshotSequenceState),
     exitCode: session.exitCode,
     exitSignal: session.exitSignal,
@@ -570,6 +575,7 @@ function snapshotForAttach(
     status: session.status,
     pid: session.pid,
     supportsConditionalWrites: true,
+    supportsCheckoutWrites: true,
     history: delta,
     exitCode: session.exitCode,
     exitSignal: session.exitSignal,
@@ -4553,6 +4559,15 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     }
     const session = found.value;
     const process = session.process;
+    if (
+      input.expectedCheckout !== undefined &&
+      (canWrite === undefined ||
+        input.expectedPid === undefined ||
+        session.cwd !== input.expectedCheckout.directory ||
+        session.worktreePath !== input.expectedCheckout.worktreePath)
+    ) {
+      return yield* new TerminalCheckoutChangedError();
+    }
     if (
       input.expectedPid !== undefined &&
       (process?.pid !== input.expectedPid || session.status !== "running")

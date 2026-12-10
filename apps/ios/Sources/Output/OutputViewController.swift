@@ -180,11 +180,12 @@ private final class OutputViewController: UIViewController {
     private var download: Task<LocalAsset, Error>?
     var preparation: OutputPage.Preparation?
     private var page: OutputPage?
-    private var suspendedPage: OutputPage?
+    private var suspendedPage: (page: OutputPage, notice: String?)?
     private lazy var actions = OutputActions(self)
     weak var inlineOutput: InlineOutput?
     private let expand = UIButton(type: .system)
     private let bar = UIStackView()
+    private let notice = promptLabel("", style: .footnote)
     private var modeConstraints: [NSLayoutConstraint] = []
 
     init(
@@ -242,7 +243,7 @@ private final class OutputViewController: UIViewController {
     }
 
     private func discardSuspendedPage() {
-        suspendedPage?.stop()
+        suspendedPage?.page.stop()
         suspendedPage = nil
     }
 
@@ -299,6 +300,9 @@ private final class OutputViewController: UIViewController {
         bar.spacing = 4
         bar.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(bar)
+        notice.textAlignment = .center
+        notice.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(notice)
         addChild(body)
         body.view.clipsToBounds = true
         body.view.translatesAutoresizingMaskIntoConstraints = false
@@ -308,7 +312,10 @@ private final class OutputViewController: UIViewController {
         NSLayoutConstraint.activate([
             picker.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
             expand.heightAnchor.constraint(equalToConstant: 44),
-            body.view.topAnchor.constraint(equalTo: bar.bottomAnchor, constant: 8),
+            notice.topAnchor.constraint(equalTo: bar.bottomAnchor, constant: 4),
+            notice.leadingAnchor.constraint(equalTo: bar.leadingAnchor),
+            notice.trailingAnchor.constraint(equalTo: bar.trailingAnchor),
+            body.view.topAnchor.constraint(equalTo: notice.bottomAnchor, constant: 4),
             body.view.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
             body.view.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
         ])
@@ -355,7 +362,7 @@ private final class OutputViewController: UIViewController {
     private func displayText(_ value: String, partial: Bool = false) {
         let limit = 512 * 1024
         let clipped = partial || value.utf8.count > limit
-        navigationItem.prompt = clipped ? String(localized: "Showing the first 512 KB.") : nil
+        notice.text = clipped ? String(localized: "Showing the first 512 KB.") : nil
         text.text = clipped ? String(decoding: value.utf8.prefix(limit), as: UTF8.self) : value
         text.setContentOffset(.zero, animated: false)
         body.contentUnavailableConfiguration = nil
@@ -370,20 +377,21 @@ private final class OutputViewController: UIViewController {
         if mode != .interactive { preparation = nil }
         if mode == .preview { discardSuspendedPage() }
         if mode == .result || mode == .source, let page, page.suspendForText() {
-            suspendedPage = page
+            suspendedPage = (page, notice.text)
         } else {
             page?.stop()
         }
         page = nil
         text.findInteraction?.dismissFindNavigator()
         text.removeFromSuperview()
-        navigationItem.prompt = mode == .preview ? String(localized: "Static preview. Scripts are off.") : nil
+        notice.text = mode == .preview ? String(localized: "Static preview. Scripts are off.") : nil
         if mode == .interactive, let saved = suspendedPage {
             suspendedPage = nil
-            page = saved
+            notice.text = saved.notice
+            page = saved.page
             body.contentUnavailableConfiguration = nil
-            display(saved.web)
-            saved.resume(inline: inlineOutput?.fullscreen == false)
+            display(saved.page.web)
+            saved.page.resume(inline: inlineOutput?.fullscreen == false)
             return
         }
         if mode != .result || completedResult == nil { showLoading() }
@@ -452,7 +460,7 @@ private final class OutputViewController: UIViewController {
                     network = app.network
                 } catch {
                     try Task.checkCancellation()
-                    navigationItem.prompt = String(localized: "External sites are blocked.")
+                    notice.text = String(localized: "External sites are blocked.")
                 }
             }
             // Only the inline response has the document handshake. Source and export use the unchanged snapshot.
@@ -494,7 +502,7 @@ private final class OutputViewController: UIViewController {
         }
         page.onError = { [weak self, weak page] message in
             guard let self, let page else { return }
-            if suspendedPage === page { discardSuspendedPage(); return }
+            if suspendedPage?.page === page { discardSuspendedPage(); return }
             guard self.page === page else { return }
             page.stop()
             self.page = nil
@@ -555,7 +563,7 @@ private final class OutputViewController: UIViewController {
     private func showError(_ message: String) {
         preparation = nil
         inlineOutput?.didLoad()
-        navigationItem.prompt = nil
+        notice.text = nil
         var state = UIContentUnavailableConfiguration.empty()
         state.text = String(localized: "Couldn’t show output")
         state.secondaryText = message

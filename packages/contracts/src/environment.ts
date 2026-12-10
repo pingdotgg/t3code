@@ -147,6 +147,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   singleQueuedStart: Schema.optionalKey(Schema.Boolean),
   /** Guards queued starts and Resume against checkout changes. Older hosts need preserveHeldQueue. */
   queueCheckoutPreconditions: Schema.optionalKey(Schema.Boolean),
+  /** Checks direct sends and steering against the live checkout and applies dispatchModes atomically. */
+  directCheckoutPreconditions: Schema.optionalKey(Schema.Boolean),
   /** Checks the queued message's original checkout before it can join a running turn. */
   queuedSteerCheckout: Schema.optionalKey(Schema.Boolean),
   /** Serves `orchestration.forceStopThread`; hide Force stop where it is absent. */
@@ -214,6 +216,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
       in them. Absent on servers from before linking, which clients must not
       offer linking for. */
   peerLinks: Schema.optionalKey(Schema.Boolean),
+  /** Honors onlyIfUnlinked on peerLinks.link, including concurrent grants. */
+  peerLinkCreatePrecondition: Schema.optionalKey(Schema.Boolean),
   /** Server has the Thread groups beta and its `threadGroupsEnabled` setting. */
   threadGroups: Schema.optionalKey(Schema.Boolean),
   /** Server's `/mcp` narrows an OAuth client's modes from `T3-Mode-Limit`, so

@@ -79,7 +79,6 @@ final class LinkedAgentViewController: UIViewController {
         self.input = ["environmentId": .string(environment), "threadId": .string(thread)]
         super.init(nibName: nil, bundle: nil)
         title = label
-        navigationItem.prompt = String(localized: "Linked thread · Read only")
     }
 
     @available(*, unavailable)
@@ -95,9 +94,22 @@ final class LinkedAgentViewController: UIViewController {
         super.viewDidLoad()
         view.backgroundColor = .black
         addChild(timeline)
-        timeline.view.frame = view.bounds
-        timeline.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        timeline.view.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(timeline.view)
+        let notice = promptLabel(String(localized: "Linked thread · Read only"), style: .footnote)
+        notice.textAlignment = .center
+        notice.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(notice)
+        let safe = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            timeline.view.topAnchor.constraint(equalTo: view.topAnchor),
+            timeline.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            timeline.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            timeline.view.bottomAnchor.constraint(equalTo: notice.topAnchor, constant: -4),
+            notice.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 12),
+            notice.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -12),
+            notice.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -8),
+        ])
         timeline.didMove(toParent: self)
         setContentScrollView(timeline.scrollView, for: .top)
         timeline.onOpenAttachment = { [weak self] item, siblings in

@@ -121,8 +121,8 @@ final class WorkspaceRecoveryButton: UIButton {
         let folder = UIAction(title: title, image: UIImage(systemName: "folder")) { [weak chat, weak workspace] _ in
             guard let chat, let workspace, workspace.chat === chat, chat.isChatVisible else { return }
             let picker = NewProjectViewController(rpc: workspace.rpc, projects: [], permissions: workspace.environment.permissions,
-                                                  catalog: workspace.catalog, replacingFolder: move.directory) { confirm(.folder($0)) }
-            picker.navigationItem.prompt = visibleApprovalText(chat.machineName)
+                                                  catalog: workspace.catalog,
+                                                  replacingFolder: (move.directory, chat.machineName)) { confirm(.folder($0)) }
             chat.present(UINavigationController(rootViewController: picker), animated: true)
         }
         guard root != nil else { return [folder, retry] }

@@ -54,7 +54,7 @@ final class NewProjectViewController: UITableViewController, UITextFieldDelegate
     private var submitting = false
 
     init(rpc: RPCClient, projects: [Project], permissions: Set<String>, catalog: ProviderCatalog? = nil,
-         replacingFolder: String? = nil, onComplete: @escaping (String) -> Void) {
+         replacingFolder: (path: String, machine: String)? = nil, onComplete: @escaping (String) -> Void) {
         self.rpc = rpc
         self.projects = projects
         self.canBrowse = permissions.contains("filesystem:read")
@@ -69,7 +69,10 @@ final class NewProjectViewController: UITableViewController, UITextFieldDelegate
         modes = UISegmentedControl(items: choices)
         super.init(style: .plain)
         let base = catalog?.addProjectBaseDirectory ?? ""
-        path.text = replacingFolder.flatMap { HostFolder($0)?.parent } ?? HostFolder.asDirectory(HostFolder(base)?.path ?? "~/" + base)
+        if let replacingFolder {
+            navigationItem.setTitle(String(localized: "Choose folder"), machine: visibleApprovalText(replacingFolder.machine))
+        } else { title = String(localized: "Add project") }
+        path.text = replacingFolder.flatMap { HostFolder($0.path)?.parent } ?? HostFolder.asDirectory(HostFolder(base)?.path ?? "~/" + base)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -88,7 +91,6 @@ final class NewProjectViewController: UITableViewController, UITextFieldDelegate
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = choosingFolder ? String(localized: "Choose folder") : String(localized: "Add project")
         tableView.backgroundColor = .black
         tableView.keyboardDismissMode = .interactive
         navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak self] _ in
@@ -298,7 +300,7 @@ final class NewProjectViewController: UITableViewController, UITextFieldDelegate
         tableView.isUserInteractionEnabled = !value
         navigationItem.leftBarButtonItem?.isEnabled = !value
         navigationItem.rightBarButtonItem?.accessibilityHint = nil
-        navigationItem.prompt = nil
+        if mode == .clone { lookupButton.setTitle(String(localized: "Look up repository"), for: .normal) }
         navigationItem.title = String(localized: "Add project")
         let wasFollowing = cloneID != nil
         cloneID = nil
@@ -325,7 +327,7 @@ final class NewProjectViewController: UITableViewController, UITextFieldDelegate
         view.endEditing(true)
         setBusy(true)
         navigationItem.leftBarButtonItem?.isEnabled = true
-        navigationItem.prompt = String(localized: "Looking up repository…")
+        lookupButton.setTitle(String(localized: "Looking up repository…"), for: .normal)
         submission = Task {
             do {
                 let result = try await rpc.call("sourceControl.lookupRepository", [
@@ -424,7 +426,7 @@ final class NewProjectViewController: UITableViewController, UITextFieldDelegate
     private func followClone(_ id: String, path: String) {
         setBusy(true)
         cloneID = id
-        destination.text = path
+        destination.text = String(localized: "Cloning…") + "\n" + path
         destination.numberOfLines = 0
         destination.font = .preferredFont(forTextStyle: .body)
         destination.adjustsFontForContentSizeCategory = true
@@ -488,7 +490,7 @@ final class NewProjectViewController: UITableViewController, UITextFieldDelegate
         case .failed:
             setBusy(false)
             reportFailure(RPCError(clone.status))
-        case .running: navigationItem.prompt = clone.status
+        case .running: destination.text = clone.status + "\n" + clone.path
         }
     }
 

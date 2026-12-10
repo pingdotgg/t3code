@@ -1,7 +1,19 @@
 import Foundation
 
+enum HandoffProblem: LocalizedError {
+    case pendingSend, unavailable, link
+
+    var errorDescription: String? {
+        switch self {
+        case .pendingSend: String(localized: "Finish or cancel pending sends before moving this thread.")
+        case .unavailable: String(localized: "This thread cannot move right now.")
+        case .link: String(localized: "Could not link machine")
+        }
+    }
+}
+
 struct ThreadPrompt: Equatable, Sendable {
-    enum Kind: Sendable { case approval, questions, plan, feedback, handoff, usage, secret, link }
+    enum Kind: Sendable { case approval, questions, plan, feedback, handoff, adopt, usage, secret, link }
     struct Key: Hashable {
         let thread: String
         let id: String
@@ -24,6 +36,7 @@ struct ThreadPrompt: Equatable, Sendable {
         case .feedback: String(localized: "Feedback for the T3 team")
         case .secret: String(localized: "Secret request")
         case .link: String(localized: "Link a machine")
+        case .adopt: String(localized: "Limited link")
         case .handoff:
             switch item["state"].string {
             case "departed": String(localized: "Open moved thread")
@@ -43,6 +56,7 @@ struct ThreadPrompt: Equatable, Sendable {
         case .feedback: "text.bubble"
         case .secret: "lock"
         case .link: "link"
+        case .adopt: "lock"
         case .handoff: "arrow.right.arrow.left"
         case .usage: "gauge.with.dots.needle.100percent"
         }
@@ -61,7 +75,7 @@ struct ThreadPrompt: Equatable, Sendable {
             } else {
                 item["label"].string ?? item["hint"].string
             }
-        case .handoff: item["label"].string
+        case .handoff, .adopt: item["label"].string
         case .usage: item["usageLimitResetAt"].workspaceDate?.formatted(date: .abbreviated, time: .shortened)
         }
         return text.map { visibleApprovalText(String($0.prefix(120))).split(whereSeparator: \.isWhitespace).joined(separator: " ") }
@@ -75,8 +89,9 @@ struct ThreadPrompt: Equatable, Sendable {
         case feedback(send: Bool, includeConversation: Bool)
         case secret(SecretAnswer)
         case link(LinkRequestAnswer)
-        case move(environment: String, project: String?)
+        case move(environment: String, project: String)
         case cancelMove
+        case adopt
         case recovery(JSON)
     }
 }
@@ -101,6 +116,12 @@ extension ThreadPrompt {
     var moveFields: JSON {
         var fields: JSON = ["threadId": .string(threadID)]
         if item["type"] == "handoff_request" { fields["turnItemId"] = .string(id) }
+        return fields
+    }
+
+    var cancelMoveFields: JSON {
+        var fields = moveFields
+        if item["handoffId"].string == id { fields["handoffId"] = .string(id) }
         return fields
     }
 }
@@ -142,12 +163,16 @@ extension ThreadDetail {
             guard let id = item["id"].string, let card = ThreadPrompt.appRequest(item), card.pending,
                   item["requestFromOtherThread"] != true else { continue }
             result.append(ThreadPrompt(threadID: thread.id, id: id, kind: card.kind, request: .null,
-                                       item: item, actionable: card.kind != .handoff || canStartMove))
+                                       item: item, actionable: true))
         }
         let handoff = thread.raw["handoff"]
         if let id = handoff["handoffId"].string {
             result.append(ThreadPrompt(threadID: thread.id, id: id, kind: .handoff, request: .null,
                                        item: handoff, actionable: handoff["state"] == "pending" || handoff["state"] == "failed"))
+        } else if handoff == .null, thread.id.hasPrefix("thread:import:"), let origin = limitedLink,
+                  origin["sessionId"].string?.isEmpty == false {
+            result.append(ThreadPrompt(threadID: thread.id, id: thread.id, kind: .adopt, request: .null,
+                                       item: origin, actionable: true))
         }
         if !thread.isRunning,
            let id = plans.last(where: { $0["kind"].string == "proposed_plan" && $0["status"].string == "active" })?["id"].string,
@@ -159,6 +184,11 @@ extension ThreadDetail {
 
     var canStartMove: Bool {
         let move = thread.raw["handoff"]
-        return !isCached && thread.archivedAt == nil && (move == .null || move["state"] == "failed")
+        return !isCached && thread.archivedAt == nil && limitedLink == nil && (move == .null || move["state"] == "failed")
+    }
+
+    private var limitedLink: JSON? {
+        let origin = thread.raw["linkOrigin"]
+        return origin != .null && origin["access"] != "full-access" && origin["adopted"] != true ? origin : nil
     }
 }

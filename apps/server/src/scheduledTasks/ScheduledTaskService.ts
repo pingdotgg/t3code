@@ -1,3 +1,5 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Endpoint revisions are synchronous digests of stored random tokens.
+import * as NodeCrypto from "node:crypto";
 import {
   CommandId,
   MessageId,
@@ -432,6 +434,7 @@ function webhookEndpoint(
     path: webhookPath(row.task_id, row.webhook_token),
     url: base === null ? null : `${base}/${encodeURIComponent(row.task_id)}/${row.webhook_token}`,
     hasSecret: row.webhook_secret !== null,
+    revision: NodeCrypto.hash("sha256", row.webhook_token),
   };
 }
 
@@ -650,26 +653,24 @@ export const layer = Layer.effect(
       WHERE task_id = ${id}
     `.pipe(NodeSqliteClient.readOnly);
 
-    const findTask = Effect.fn("ScheduledTaskService.findTask")(function* (id: ScheduledTaskId) {
-      const rows = yield* getRows(id).pipe(
+    const findRow = (id: ScheduledTaskId) =>
+      getRows(id).pipe(
+        Effect.map((rows) => rows[0]),
         Effect.mapError((cause) =>
           taskError("Could not load schedule task.", { taskId: id, cause }),
         ),
       );
-      const row = rows[0];
+
+    const findTask = Effect.fn("ScheduledTaskService.findTask")(function* (id: ScheduledTaskId) {
+      const row = yield* findRow(id);
       if (row === undefined) return null;
       return withPolicy(yield* decodeRow(row, yield* readWebhookOrigin));
     });
 
     const findWebhookCredentials = (id: ScheduledTaskId) =>
-      getRows(id).pipe(
-        Effect.map((rows) =>
-          rows[0] === undefined
-            ? null
-            : { token: rows[0].webhook_token, secret: rows[0].webhook_secret },
-        ),
-        Effect.mapError((cause) =>
-          taskError("Could not load schedule task.", { taskId: id, cause }),
+      findRow(id).pipe(
+        Effect.map((row) =>
+          row === undefined ? null : { token: row.webhook_token, secret: row.webhook_secret },
         ),
       );
 
@@ -1983,18 +1984,29 @@ export const layer = Layer.effect(
     const rotateWebhookToken: ScheduledTaskService["Service"]["rotateWebhookToken"] = Effect.fn(
       "ScheduledTaskService.rotateWebhookToken",
     )(function* (input) {
-      const task = yield* loadTask(input.id);
-      if (task.schedule.type !== "webhook") {
+      const row = yield* findRow(input.id);
+      if (row === undefined) {
+        return yield* taskError("Schedule task not found.", { taskId: input.id });
+      }
+      const task = yield* decodeRow(row);
+      if (task.webhook === undefined || row.webhook_token === null) {
         return yield* taskError("Only webhook tasks have a URL token.", { taskId: input.id });
+      }
+      const stale = "The webhook URL changed. Reopen the task before rotating it.";
+      if (
+        input.expectedRevision !== undefined &&
+        input.expectedRevision !== task.webhook.revision
+      ) {
+        return yield* taskError(stale, { taskId: input.id });
       }
       const token = yield* newWebhookToken;
       const now = yield* localNow;
-      // Matching created_at keeps a rotation from landing on a task deleted
-      // and recreated under the same id since it was loaded.
+      // Another client can rotate the URL or switch to a timer after the check above.
       const updated = yield* sql<{ task_id: string }>`
           UPDATE scheduled_tasks
           SET webhook_token = ${token}, updated_at = ${iso(now)}
           WHERE task_id = ${input.id} AND created_at = ${task.createdAt}
+            AND webhook_token = ${row.webhook_token}
           RETURNING task_id
         `.pipe(
         Effect.mapError((cause) =>
@@ -2002,7 +2014,7 @@ export const layer = Layer.effect(
         ),
       );
       if (updated.length === 0) {
-        return yield* taskError("Schedule task was deleted or replaced.", { taskId: input.id });
+        return yield* taskError(stale, { taskId: input.id });
       }
       yield* notifyChanged;
       return { task: yield* loadTask(input.id) };
@@ -2394,12 +2406,7 @@ export const layer = Layer.effect(
         Effect.as({ _tag: "not_found" as const }),
       );
       if (Option.isNone(taskId)) return yield* notFound;
-      const rows = yield* getRows(taskId.value).pipe(
-        Effect.mapError((cause) =>
-          taskError("Could not load schedule task.", { taskId: taskId.value, cause }),
-        ),
-      );
-      const row = rows[0];
+      const row = yield* findRow(taskId.value);
       // A wrong token is indistinguishable from an unknown hook, so the URL
       // does not reveal which hooks exist.
       if (

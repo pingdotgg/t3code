@@ -948,23 +948,24 @@ it.live("selects every tracked repository up to eight and none beyond", () =>
   ),
 );
 
-it.live("checks a queued reply against the registered checkout inside a plain task folder", () =>
+it.live("checks the primary checkout for replies and all task checkouts for scripts", () =>
   withState((state) =>
     Effect.gen(function* () {
       const { fileSystem, path, tmp, run, repository } = yield* fixture;
       const api = yield* repository("shop/api");
+      const web = yield* repository("shop/web");
       state.workspaceRoot = path.join(tmp, "shop");
-      const { taskFolder, branch } = yield* create("feature", [{ path: api }]);
+      const { taskFolder, branch } = yield* create("feature", [{ path: api }, { path: web }]);
       const { projectPath: directory } = taskFolder;
       const checkout = taskFolder.repositories[0]!.worktreePath;
       const thread = { id: threadId, projectId, worktreePath: directory, branch };
       const restore = yield* ThreadWorktreeRestore;
-      const matches = restore.matchesCheckout(thread, {
-        projectId,
-        directory,
-        worktreePath: directory,
-        branch,
-      });
+      const expected = { projectId, directory, worktreePath: directory, branch };
+      const matches = restore.matchesCheckout(thread, expected);
+      const script = restore.matchesCheckout(thread, expected, "all");
+      assert.isTrue(yield* script);
+      yield* run(taskFolder.repositories[1]!.worktreePath, "switch", "-c", "sibling");
+      assert.isFalse(yield* script);
       assert.isTrue(yield* matches);
       yield* run(checkout, "switch", "-c", "other");
       assert.isFalse(yield* matches);

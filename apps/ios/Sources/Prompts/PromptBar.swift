@@ -89,7 +89,8 @@ final class PromptBar: UIView {
 
     func display(_ detail: ThreadDetail?) {
         let switched = self.detail?.thread.id != detail?.thread.id
-        if self.detail?.subscription != detail?.subscription, sheet?.prompt.kind == .secret || sheet?.prompt.kind == .link {
+        if self.detail?.subscription != detail?.subscription, let kind = sheet?.prompt.kind,
+           [.secret, .link, .handoff, .adopt].contains(kind) {
             closeSheet()
         }
         if switched {
@@ -263,9 +264,27 @@ final class PromptBar: UIView {
         switch prompt.kind {
         case .link: return host?.activeSubscription != nil && host?.environment.permissions.contains("access:write") == true
         case .secret: return canOperate && host?.activeSubscription != nil
+        case .handoff, .adopt: return canOperate && host?.activeSubscription != nil && commands != nil
         case .plan: return canOperate && onImplementPlan != nil
         default: return canOperate && commands != nil
         }
+    }
+
+    private func checkMove(_ prompt: ThreadPrompt, on source: WorkspaceController, subscription: RPCSubscription) throws {
+        guard prompt.kind == .handoff, prompt.actionable, canMove, isCurrent(prompt),
+              let host, host.workspace === source, host.threadID == prompt.threadID,
+              commands?.rpc === source.rpc, host.activeSubscription == subscription, source.canOperate,
+              source.catalogReady, source.catalog?.supportsHandoff == true,
+              let detail else {
+            throw HandoffProblem.unavailable
+        }
+        // While editing a queued reply, the composer and the saved outbox can hold different drafts.
+        guard detail.queuedRuns.isEmpty, !host.composer.sendBusy, host.composer.pendingSend == nil,
+              !host.composer.queuedForDelivery, source.offlineSends[host.draftID] == nil,
+              let saved = ComposerDrafts.readIfValid(host.draftID), saved.pendingSend == nil, saved.queue.isEmpty else {
+            throw HandoffProblem.pendingSend
+        }
+        if detail.thread.isRunning && prompt.item["type"] != "handoff_request" { throw HandoffProblem.unavailable }
     }
 
     private func present(_ prompt: ThreadPrompt) {
@@ -293,10 +312,23 @@ final class PromptBar: UIView {
             self?.dismissedMove = prompt.id
             self?.refresh()
         }
-        if prompt.kind == .handoff, let commands {
-            content.moveOptions = {
-                let result = try await commands.rpc.call("threadHandoff.options", ["threadId": .string(prompt.threadID)])
-                return result["options"].array ?? []
+        if prompt.kind == .handoff, let subscription, let source = host.workspace {
+            let validate = { [weak self, weak content, weak source] in
+                guard let self, let content, sheet === content, let source else { throw HandoffProblem.unavailable }
+                try checkMove(prompt, on: source, subscription: subscription)
+            }
+            content.moveOptions = { [weak source] in
+                guard let source else { throw HandoffProblem.unavailable }
+                try validate()
+                let result = try await source.rpc.call("threadHandoff.options", ["threadId": .string(prompt.threadID)],
+                                                       whileActive: subscription)
+                try validate()
+                guard let options = result["options"].array else { throw EnvironmentAuthError.invalidResponse }
+                return options
+            }
+            content.linkMachine = { [weak source] link, access in
+                guard let source else { throw HandoffProblem.unavailable }
+                try await link.create(on: source, access: access, subscription: subscription, validate: validate)
             }
         }
         if prompt.kind == .plan, let cwd = writableWorkspace?(), !cwd.isEmpty, let commands {
@@ -359,13 +391,24 @@ final class PromptBar: UIView {
                 "answer": send ? "send" : "decline", "includeConversation": .bool(send && include),
             ])
         case .move(let environment, let project):
-            guard canMove else { throw CancellationError() }
+            guard let subscription, let source = host?.workspace, source.environment.id != environment else {
+                throw HandoffProblem.unavailable
+            }
+            try checkMove(prompt, on: source, subscription: subscription)
             var fields = prompt.moveFields
             fields["environmentId"] = .string(environment)
-            if let project { fields["projectId"] = .string(project) }
-            _ = try await commands.rpc.call("threadHandoff.start", fields)
+            fields["projectId"] = .string(project)
+            _ = try await commands.rpc.call("threadHandoff.start", fields, whileActive: subscription)
         case .cancelMove:
-            _ = try await commands.rpc.call("threadHandoff.cancel", prompt.moveFields)
+            guard prompt.kind == .handoff, let subscription, host?.activeSubscription == subscription,
+                  host?.workspace?.rpc === commands.rpc else { throw RPCSubscription.changed }
+            _ = try await commands.rpc.call("threadHandoff.cancel", prompt.cancelMoveFields, whileActive: subscription)
+        case .adopt:
+            guard prompt.kind == .adopt, let subscription, host?.activeSubscription == subscription,
+                  let source = host?.workspace, source.rpc === commands.rpc, source.canOperate else {
+                throw RPCSubscription.changed
+            }
+            _ = try await commands.rpc.call("threadHandoff.adopt", ["threadId": .string(thread)], whileActive: subscription)
         case .recovery(let update):
             _ = try await commands.rpc.call("orchestration.dispatchCommand", [
                 "type": "thread.metadata.update", "threadId": .string(thread),

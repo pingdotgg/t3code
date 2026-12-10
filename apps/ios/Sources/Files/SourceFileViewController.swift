@@ -218,6 +218,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     private(set) var writing: Task<Void, Never>?
     private var nextWrite = ContinuousClock.now
     let exportResult = exportLabel()
+    private let readingStatus = promptLabel("", style: .footnote)
     private let notice = UIButton(type: .system)
     private lazy var noNotice = notice.heightAnchor.constraint(equalToConstant: 0)
     private var noticeAction: UIAction?
@@ -264,6 +265,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     }
     var readingLine: Int? { text.isEditable ? text.selectedLine : text.readingLine }
     var hasFileDraft: Bool { needsRecovery }
+    var hasUnsavedText: Bool { edit.map { document?.contains($0) != true } ?? false }
     var draftFileKey: FileEdits.Key? { needsRecovery ? editKey : nil }
     var editingFileID: String? { edit == nil ? nil : editKey.identity }
     weak var visibleKeys: SourceKeys? {
@@ -346,12 +348,15 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .black
-        // The nested tool bar can change height during a fold or when Save clears a prompt.
+        // The nested tool bar can change height during a fold.
         text.contentInsetAdjustmentBehavior = .never
         text.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(text)
-        exportResult.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(exportResult)
+        readingStatus.textAlignment = .center
+        let status = UIStackView(arrangedSubviews: [readingStatus, exportResult])
+        status.axis = .vertical
+        status.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(status)
         notice.translatesAutoresizingMaskIntoConstraints = false
         notice.isHidden = true
         notice.clipsToBounds = true
@@ -368,10 +373,10 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         }
         let safe = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
-            exportResult.topAnchor.constraint(equalTo: safe.topAnchor),
-            exportResult.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 16),
-            exportResult.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -16),
-            notice.topAnchor.constraint(equalTo: exportResult.bottomAnchor),
+            status.topAnchor.constraint(equalTo: safe.topAnchor),
+            status.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 16),
+            status.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -16),
+            notice.topAnchor.constraint(equalTo: status.bottomAnchor),
             notice.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
             notice.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
             noNotice,
@@ -579,7 +584,6 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         document = nil
         navigationItem.pinnedTrailingGroup = nil
         navigationItem.titleMenuProvider = { [weak self] _ in self?.fileMenu([]) }
-        navigationItem.prompt = nil
         if !keepingPosition { text.attributedText = nil }
         contentUnavailableConfiguration = UIContentUnavailableConfiguration.loading()
         request = Task { [weak self, files, path, editKey] in
@@ -595,6 +599,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             } catch {
                 guard let self, !Task.isCancelled else { return }
                 var message = UIContentUnavailableConfiguration.empty()
+                readingStatus.text = nil
                 message.image = UIImage(systemName: "doc")
                 message.text = String(localized: "Couldn’t open as text")
                 message.secondaryText = error.localizedDescription
@@ -807,8 +812,8 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         navigationItem.titleMenuProvider = { [weak self] _ in self?.fileMenu(actions) }
         (navigationController as? ThreadTools)?.updateCloseButton()
         setFileAction(editButton)
-        navigationItem.prompt = document.truncated ? String(localized: "Partial file. Open the full file from the menu.")
-            : serverCopy && copyLanguage == nil ? String(localized: "Read only") : nil
+        readingStatus.text = document.truncated ? String(localized: "Partial file. Open the full file from the menu.")
+            : editable == nil && copyLanguage == nil ? String(localized: "Read only") : nil
         updateFormatting()
     }
 
@@ -928,6 +933,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
 
     private func beginEditing(_ recovered: FileEdits.Draft?, offline: Bool = false) {
         render?.cancel()
+        readingStatus.text = nil
         let original = editable
         let contents = original?.text ?? ""
         let draft = recovered ?? .init(original: contents, text: contents, checkout: original?.writes.checkout)
@@ -938,7 +944,6 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             showNotice(offlineMessage)
             offlineNotice = true
         } else if recovered != nil {
-            // Removing a navigation prompt on the cover can leave the bar over line one.
             showNotice(recovered?.backup == nil ? String(localized: "Recovered unsaved edits")
                        : String(localized: "Opened local draft and recovery copies."), recovery: true)
         }
@@ -1282,7 +1287,6 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
 
     func textViewDidChange(_ textView: UITextView) {
         guard edit != nil, operation != .local else { return }
-        if navigationItem.prompt != nil { navigationItem.prompt = nil }
         exportResult.text = nil
         text.revealSelectionOnLayout()
         if dismissNoticeOnEdit { hideNotice() }

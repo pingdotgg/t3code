@@ -416,13 +416,35 @@ actor FileEdits {
         do {
             let draft = try JSONDecoder().decode(Draft.self, from: Data(contentsOf: file))
             // Opening an old draft identifies its root for future listings from either checkout.
-            if draft.path == nil || draft.cwd == nil {
+            if !key.cwd.isEmpty, draft.path == nil || draft.cwd == nil {
                 var pinned = key
                 pinned.stored = entry
                 try? await save(draft, for: pinned)
             }
             return draft
         } catch CocoaError.fileReadNoSuchFile { return nil }
+    }
+
+    func recoveryKeys(environment: String) -> [(cwd: String, path: String, key: Key)] {
+        entries(Self.digest(environment)).map { entry in
+            // A legacy copy can be exported by its stored name even when its checkout is unknown.
+            let cwd = entry.cwd ?? ""
+            var key = Key(environment: environment, cwd: cwd, path: entry.path)
+            key.stored = entry
+            return (cwd, entry.path, key)
+        }
+    }
+
+    func unsavedPath(environment: String, cwd: String) async -> String? {
+        let roots = [cwd] + (CheckoutPath(cwd)?.roots ?? [])
+        for entry in entries(Self.digest(environment)) {
+            guard let location = entry.located(in: roots), let path = location.path(in: cwd) else { continue }
+            var key = Key(environment: environment, cwd: location.cwd ?? cwd, path: location.path)
+            key.stored = location
+            // Successful writes can leave the original bytes available for recovery.
+            guard let draft = try? await read(key), draft.backup != nil, draft.matches(draft.text) else { return path }
+        }
+        return nil
     }
 
     func paths(environment: String, cwd: String) -> [String] {

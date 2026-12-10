@@ -28,10 +28,11 @@ extension RPCClient {
 struct TerminalScriptRun {
     let script: TerminalScript
     let socket: Int
+    let checkout: JSON
     private weak var source: ChatController?
     private let threadID: String
     private let directory: String
-    private let branch: String?
+    private var branch: String? { checkout["branch"].string }
 
     init?(_ script: TerminalScript, from chat: ChatController) {
         guard script.input != nil, let thread = chat.thread, let socket = chat.terminalSocket else { return nil }
@@ -40,15 +41,16 @@ struct TerminalScriptRun {
         source = chat
         threadID = thread.id
         directory = chat.cwd
-        branch = thread.branch
+        checkout = thread.queueCheckout(in: chat.cwd)
     }
 
     func isCurrent(in chat: ChatController?) -> Bool {
         guard let chat, source === chat, chat.terminalSocket == socket, chat.threadID == threadID,
-              chat.cwd.utf8.elementsEqual(directory.utf8), chat.thread?.branch == branch,
+              chat.cwd.utf8.elementsEqual(directory.utf8),
+              (chat.thread?.branch ?? "").utf8.elementsEqual((branch ?? "").utf8),
               let (project, catalog) = chat.scriptSource,
               let row = chat.workspace?.snapshot.threads.first(where: { $0.id == threadID }),
-              row.branch == branch else { return false }
+              (row.branch ?? "").utf8.elementsEqual((branch ?? "").utf8) else { return false }
         return script.isCurrent(in: project, catalog: catalog)
     }
 
@@ -62,7 +64,10 @@ struct TerminalScriptRun {
         let required = branch.map { String(localized: "Requires branch \(visibleApprovalText($0))") }
             ?? String(localized: "No saved branch")
         let current: String
-        if let name = status?["refName"].string {
+        if let status, matchesCheckout(status) {
+            // A sibling can change while the project's own branch stays put.
+            current = String(localized: "The checkout changed. Check each repository before running the script again.")
+        } else if let name = status?["refName"].string {
             current = String(localized: "Current branch \(visibleApprovalText(name))")
         } else if let isRepo = status?["isRepo"].bool, status?.object?["refName"] == .null {
             current = isRepo ? String(localized: "Detached HEAD") : String(localized: "No repository")
@@ -72,24 +77,88 @@ struct TerminalScriptRun {
         return [visibleApprovalText(script.label), required, current].joined(separator: "\n")
     }
 
-    fileprivate func start(from sender: UIViewController, reviewLines: Bool = true) {
-        guard let chat = source, sender.viewIfLoaded?.window != nil,
+    private typealias Draft = (directory: String, path: String)
+
+    private func unsavedFile(in chat: ChatController) async -> Draft? {
+        guard chat.environment.permissions.contains("filesystem:read") else { return nil }
+        // A live editor can be ahead of its recovery write.
+        if let file = chat.threadTools?.draftFile, file.hasUnsavedText, let location = file.restorationLocation { return location }
+        let environment = chat.environment.id
+        if let path = await FileEdits.shared.unsavedPath(environment: environment, cwd: directory) {
+            return (directory, path)
+        }
+        let inWorktree = checkout["worktreePath"] != .null
+        let tracked = chat.project.raw["trackedFolders"].array ?? []
+        guard inWorktree || !tracked.isEmpty,
+              !(await FileEdits.shared.recoveryKeys(environment: environment)).isEmpty else { return nil }
+        var folder: JSON = .null
+        if inWorktree {
+            let response = try? await chat.rpc.call("workspace.taskFolder", ["worktreePath": .string(directory)], on: socket)
+            folder = response?["taskFolder"] ?? .null
+            guard folder["projectId"].string == chat.project.id,
+                  folder["projectRoot"].string?.utf8.elementsEqual(chat.project.workspaceRoot.utf8) == true,
+                  folder["projectPath"].string?.utf8.elementsEqual(directory.utf8) == true else { return nil }
+        }
+        for repo in GitRepository.tracked(tracked, inWorktree: inWorktree, taskFolder: folder) {
+            if let path = await FileEdits.shared.unsavedPath(environment: environment, cwd: repo.path) {
+                return (repo.path, path)
+            }
+        }
+        return nil
+    }
+
+    private func resume(_ draft: Draft) {
+        guard let chat = source, isCurrent(in: chat), let workspace = chat.workspace,
+              workspace.availableActions(for: chat).contains(.files) else { return }
+        if let tools = chat.threadTools, let editor = tools.draftFile,
+           editor.resumeIfEditing(path: draft.path, cwd: draft.directory),
+           tools.revealEditor(editor, from: chat) { return }
+        if draft.directory.utf8.elementsEqual(directory.utf8) {
+            workspace.resumeEditor(path: draft.path, from: chat)
+        } else {
+            workspace.showTool(.files, from: chat, replacing: true) {
+                let files = FilesViewController(rpc: chat.rpc, environment: chat.environment, cwd: directory)
+                files.prepareSource(in: draft.directory, path: draft.path, line: nil, edit: true)
+                return files
+            }
+        }
+    }
+
+    fileprivate func start(from sender: UIViewController, confirmed: Bool = false) async {
+        guard let chat = source else { return }
+        let draft = confirmed ? nil : await unsavedFile(in: chat)
+        guard sender.viewIfLoaded?.window != nil,
               sender === chat ? chat.isChatVisible : chat.threadTools?.topViewController === sender else { return }
         guard isCurrent(in: chat), chat.threadTools?.isReviewingCommand != true else {
             sender.reportFailure(RPCError(String(localized: "This script changed. Choose it again.")))
             return
         }
         // With an interactive shell each line can reach a program started by a previous line.
-        if reviewLines, script.command.utf8.contains(10) {
+        let multiline = script.command.utf8.contains(10)
+        if !confirmed, draft != nil || multiline {
             let label = visibleApprovalText(script.label)
             let destination = visibleApprovalText("\(chat.machineName)\n\(directory)")
-            let warning = String(localized: "Each line can run a command or send input to a running program.")
-            let lines = script.command.replacingOccurrences(of: "\r\n", with: "\n")
-            let alert = UIAlertController(title: String(localized: "Run \(label)"),
-                                          message: "\(warning)\n\n\(destination)\n\n\(lines)", preferredStyle: .alert)
+            var details: [String] = []
+            if draft != nil { details.append(String(localized: "Edits on this device won’t be included.")) }
+            if multiline {
+                details.append(String(localized: "Each line can run a command or send input to a running program."))
+                details.append(destination)
+                details.append(script.command.replacingOccurrences(of: "\r\n", with: "\n"))
+            }
+            let title = draft == nil ? String(localized: "Run \(label)") : String(localized: "Scripts use saved files") + "\n" + label
+            let inPane = chat.workspace?.canShowInspector == true && !multiline
+            let alert = UIAlertController(title: title, message: details.joined(separator: "\n\n"),
+                                          preferredStyle: inPane ? .actionSheet : .alert)
+            if let item = sender.navigationItem.rightBarButtonItem { alert.popoverPresentationController?.sourceItem = item }
+            else { alert.popoverPresentationController?.sourceView = sender.navigationController?.navigationBar ?? sender.view }
+            if let draft {
+                let path = visibleApprovalText(draft.path)
+                alert.addAction(UIAlertAction(title: String(localized: "Resume editing \(path)"), style: .default) { _ in resume(draft) })
+            }
             alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-            alert.addAction(UIAlertAction(title: String(localized: "Run script"), style: .default) { [weak sender] _ in
-                if let sender { start(from: sender, reviewLines: false) }
+            let run = draft == nil ? String(localized: "Run script") : String(localized: "Run saved files")
+            alert.addAction(UIAlertAction(title: run, style: .default) { [weak sender] _ in
+                if let sender { Task { await start(from: sender, confirmed: true) } }
             })
             sender.present(alert, animated: true)
             return
@@ -121,7 +190,7 @@ extension ChatController {
             let subtitle = script.input == nil ? String(localized: "Use visible text and line breaks only.") : script.command
             return UIAction(title: label, subtitle: subtitle, image: UIImage(systemName: script.symbol),
                             attributes: enabled ? [] : .disabled) { [weak sender] _ in
-                if let sender { run?.start(from: sender) }
+                if let sender { Task { await run?.start(from: sender) } }
             }
         }
         if items.isEmpty {

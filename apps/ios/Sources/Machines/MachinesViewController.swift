@@ -143,7 +143,10 @@ final class MachinesViewController: ThreadListViewController {
     deinit { rendering?.cancel() }
 
     func configure(active: WorkspaceController, machines: [WorkspaceController]) {
-        if self.active !== active { toolbarActions = nil }
+        if self.active !== active {
+            toolbarActions = nil
+            pendingReveal = nil
+        }
         self.active = active
         pendingJump = nil
         let environments = machines.map(\.environment)
@@ -175,7 +178,10 @@ final class MachinesViewController: ThreadListViewController {
             if project == nil { filtersChanged(); return }
         }
         feed.update(filter(for: machine.environment.id))
-        if active === machine { selectCurrent() }
+        if active === machine {
+            selectCurrent()
+            revealSelectionIfReady()
+        }
     }
 
     override func viewDidLoad() {
@@ -301,6 +307,7 @@ final class MachinesViewController: ThreadListViewController {
     }
 
     private func filtersChanged() {
+        pendingReveal = nil
         endSelection()
         defaults.set(scope.rawValue, forKey: "inbox.scope")
         if scope == .snoozed { collapsed.remove(.snoozed) }
@@ -492,6 +499,7 @@ final class MachinesViewController: ThreadListViewController {
     }
 
     @objc func focusSearch() {
+        pendingReveal = nil
         searchOnAppear = !visible || viewIfLoaded?.window == nil
         guard !searchOnAppear else { return }
         endSelection()
@@ -500,6 +508,7 @@ final class MachinesViewController: ThreadListViewController {
     }
 
     func jumpToThread(at index: Int) {
+        pendingReveal = nil
         guard index >= 0 else { return }
         if visible { jump(index) }
         else {
@@ -525,6 +534,7 @@ final class MachinesViewController: ThreadListViewController {
 
     private func searchChanged(_ next: String, typing: Bool) {
         guard next != query else { return }
+        pendingReveal = nil
         query = next
         restoreTop = true
         updateAll(typing: typing)
@@ -560,6 +570,7 @@ final class MachinesViewController: ThreadListViewController {
     }
 
     private func apply(_ fresh: MachineInbox.Display, moved: Bool, changed: [MachineInbox.ID]) {
+        defer { revealSelectionIfReady() }
         var status: [String: String] = [:]
         for id in listedMachines { status[id] = feeds[id]?.notice }
         let loading = fresh.olderMachines.contains { feeds[$0]?.loadingOlder == true }
@@ -646,6 +657,12 @@ final class MachinesViewController: ThreadListViewController {
             if abs(target - tableView.contentOffset.y) > 0.5 { tableView.contentOffset.y = target }
         }
         restoreTop = false
+    }
+
+    override var allowsSelectionReveal: Bool { visible && !filtered && query.isEmpty && !search.isFirstResponder }
+
+    override var loadingRows: Bool {
+        rendering != nil || feeds.values.contains { $0.isRendering || $0.workspace?.waitingForInitialShell == true }
     }
 
     override func selectCurrent() {

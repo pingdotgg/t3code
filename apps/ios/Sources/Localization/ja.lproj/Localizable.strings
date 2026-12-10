@@ -405,6 +405,7 @@
 "Copy address" = "アドレスをコピー";
 "Copy All" = "すべてコピー";
 "Copy as Markdown" = "Markdown としてコピー";
+"Copy new URL" = "新しい URL をコピー";
 "Copy quote" = "引用をコピー";
 "Copy webhook URL" = "Webhook URL をコピー";
 "Could not answer the request. Check the thread and try again." = "リクエストに回答できませんでした。スレッドを確認して、もう一度お試しください。";
@@ -420,6 +421,7 @@
 "Create a link in Sharing & access on the other machine, then paste its code here." = "もう一方のマシンの「共有とアクセス」でリンクを作成し、そのコードをここに貼り付けてください。";
 "Current branch %@" = "現在のブランチ %@";
 "Delete thread…" = "スレッドを削除…";
+"Delivery unconfirmed" = "送信未確認";
 "Detached HEAD" = "HEAD が分離されています";
 "Discard all messages in this draft?" = "この下書きのすべてのメッセージを破棄しますか？";
 "Drag code" = "コードをドラッグ";
@@ -604,6 +606,7 @@
 "Edit from here?" = "ここから編集しますか？";
 "Edit title and description" = "タイトルと説明を編集";
 "Editing queued message" = "キュー内のメッセージを編集中";
+"Edits on this device won’t be included." = "このデバイスでの編集内容は反映されません。";
 "Email address" = "メールアドレス";
 "Empty folder" = "空のフォルダ";
 "Enable %@" = "%@ を有効にする";
@@ -685,6 +688,7 @@
 "Finish editing the current queued message first." = "まず、送信待ちのメッセージの編集を完了してください。";
 "Finish editing the queued message first." = "まず送信待ちのメッセージの編集を完了してください。";
 "Finish guide" = "ガイドを終了";
+"Finish or cancel pending sends before moving this thread." = "送信待ちのメッセージを送信するかキャンセルしてから、このスレッドを移動してください。";
 "Finish review" = "レビューを完了";
 "First line %lld. Tap the last line." = "開始行は %lld 行目です。最後の行をタップしてください。";
 "Fit to screen" = "画面に合わせる";
@@ -810,6 +814,7 @@
 "Left" = "左";
 "Legal" = "法的情報";
 "Light" = "ライト";
+"Limited link" = "制限付きリンク";
 "Limits checked %@" = "上限の確認日時 %@";
 "Limits" = "上限";
 "Link" = "リンク";
@@ -817,6 +822,7 @@
 "Link a machine" = "マシンをリンク";
 "Link current thread" = "現在のスレッドをリンク";
 "Link from %@?" = "%@ からリンクしますか？";
+"Link now. You’ll choose where to move this thread next." = "今すぐリンクします。その後、このスレッドの移動先を選びます。";
 "Link removed from %@. The session on %@ may still be active." = "%1$@ でリンクを解除しました。%2$@ のセッションはまだ有効な可能性があります。";
 "Link request closed" = "リンクリクエスト終了";
 "Linked" = "リンク済み";
@@ -862,6 +868,8 @@
 "Machine warning" = "マシンの警告";
 "Machine warnings" = "マシンの警告";
 "Machines" = "マシン";
+"Make normal" = "通常のスレッドにする";
+"Make this a normal thread?" = "通常のスレッドにしますか？";
 "Manage T3 Connect" = "T3 Connect を管理";
 "Mark as unviewed" = "未確認にする";
 "Mark as viewed" = "確認済みにする";
@@ -970,8 +978,8 @@
 "No limit" = "無制限";
 "No lines" = "行なし";
 "No linked machines" = "リンク済みのマシンはありません";
-"No linked machines. Link one on desktop or web." = "このマシンにはリンクされたマシンがありません。デスクトップまたは Web の設定でリンクしてください。";
 "No linked servers" = "リンクされたサーバーがありません";
+"No local drafts or recovery copies found." = "このデバイスに下書きやバックアップはありません。";
 "No longer available" = "利用できなくなりました";
 "No matches" = "一致するものはありません";
 "No matching project for %@ on %@." = "%2$@ に %1$@ と一致するプロジェクトがありません。";
@@ -1307,6 +1315,7 @@
 "Review guest access and messages." = "ゲストのアクセスとメッセージを確認します。";
 "Review guest messages (%lld)" = "ゲストのメッセージを確認（%lld）";
 "Review guide" = "レビューガイド";
+"Review local work" = "デバイス上の作業内容を確認";
 "Review plan" = "プランを確認";
 "Review prompt" = "プロンプトを確認";
 "Review required" = "レビューが必要";
@@ -1334,9 +1343,11 @@
 "Rotate device" = "デバイスを回転";
 "Rotate URL" = "URL を再生成";
 "Rotate webhook URL?" = "Webhook URL を再生成しますか？";
+"Rotating…" = "URL を再生成中…";
 "Routes" = "ルート";
 "Row details" = "行の詳細";
 "Run %@" = "%@ を実行";
+"Run saved files" = "保存済みのファイルで実行";
 "Run script" = "スクリプトを実行";
 "Run tests" = "テストを実行";
 "Run" = "実行";
@@ -1398,6 +1409,7 @@
 "Scheduled tasks" = "スケジュールタスク";
 "Script not sent" = "スクリプトは送信されませんでした";
 "Script not sent. Check the terminal and choose the script again." = "スクリプトは送信されませんでした。ターミナルを確認し、スクリプトを選び直してください。";
+"Scripts use saved files" = "スクリプトは保存済みのファイルを使用します";
 "Search" = "検索";
 "Search issues" = "Issue を検索";
 "Search models" = "モデルを検索";
@@ -1416,6 +1428,7 @@
 "Select a thread" = "スレッドを選択";
 "Select all" = "すべて選択";
 "Select all that apply" = "該当するものをすべて選択";
+"Select an item to save a copy to Files. Messages waiting to send stay in the queue." = "項目を選ぶと、コピーを「ファイル」に保存できます。送信待ちのメッセージはキューに残ります。";
 "Select at least %lld" = "%lld 個以上選択してください";
 "Select fewer lines to fit the context limit." = "コンテキストの上限に収まるように、選択する行を減らしてください。";
 "Select lines" = "行を選択";
@@ -1429,6 +1442,7 @@
 "Send feedback" = "フィードバックを送信";
 "Send feedback to OpenAI?" = "OpenAI にフィードバックを送信しますか？";
 "Send now" = "今すぐ送信";
+"Send Once" = "今回のみ送信";
 "Send unconfirmed · Check send" = "送信未確認 · 送信を確認";
 "Send when connected" = "再接続時に送信";
 "Send" = "送信";
@@ -1443,6 +1457,7 @@
 "Send to the T3 team" = "T3 チームに送信";
 "Send was not confirmed. Check the original thread before sending again." = "送信を確認できませんでした。再送する前に元のスレッドを確認してください。";
 "Send was not confirmed. Tap Send to check and retry." = "送信を確認できませんでした。「送信」をタップすると、送信状況を確認して再試行します。";
+"Send without checkout protection?" = "チェックアウトを確認せずに送信しますか？";
 "Sending feedback to OpenAI…" = "OpenAI にフィードバックを送信しています…";
 "Sending…" = "送信しています…";
 "Sent by T3 Code" = "T3 Code から送信";
@@ -1507,7 +1522,7 @@
 "Signature verification is on." = "署名検証はオンです。";
 "Signed in" = "サインイン済み";
 "Signing in…" = "サインインしています…";
-"Signing out removes T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, unsaved file edits and recovery copies." = "サインアウトすると、このデバイスから T3 Connect 接続が削除されます。直接接続がないマシンの下書き、ファイルの未保存の変更、バックアップは完全に削除されます。";
+"Signing out removes T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, messages queued on this device, unsaved file edits and recovery copies." = "サインアウトすると、このデバイスから T3 Connect 接続が削除されます。直接接続がないマシンの下書き、このデバイスで送信待ちのメッセージ、ファイルの未保存の変更、バックアップは完全に削除されます。";
 "Signing out…" = "サインアウトしています…";
 "Site data" = "サイトデータ";
 "Skills" = "スキル";
@@ -1586,7 +1601,7 @@
 "Switch to %@?" = "%@ に切り替えますか？";
 "Switched to %@" = "%@ に切り替えました";
 "Switched to %@. The thread could not update. %@" = "%@ に切り替えましたが、スレッドを更新できませんでした。%@";
-"Switching removes the previous account’s T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, unsaved file edits and recovery copies. Cancel to sign in again and keep your work." = "切り替えると、以前のアカウントの T3 Connect 接続がこのデバイスから削除されます。直接接続がないマシンの下書き、ファイルの未保存の変更、バックアップは完全に削除されます。作業内容を残すには、「キャンセル」をタップして以前のアカウントでサインインし直してください。";
+"Switching removes the previous account’s T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, messages queued on this device, unsaved file edits and recovery copies. Cancel to sign in again and keep your work." = "切り替えると、以前のアカウントの T3 Connect 接続がこのデバイスから削除されます。直接接続がないマシンの下書き、このデバイスで送信待ちのメッセージ、ファイルの未保存の変更、バックアップは完全に削除されます。作業内容を残すには、「キャンセル」をタップして以前のアカウントでサインインし直してください。";
 "Syncing this chat…" = "このチャットを同期中…";
 "System" = "システム";
 "T3 Code (source only)" = "T3 Code（ソースコードのみ）";
@@ -1627,6 +1642,8 @@
 "The changes are ready for review." = "変更をレビューできるようになりました。";
 "The chat changed. Check your feedback before sending." = "チャットが変更されました。送信前にフィードバックを確認してください。";
 "The chat changed. Select the message again." = "スレッドが変更されました。巻き戻すメッセージをもう一度選択してください。";
+"The chat modes changed. Review your message before sending." = "チャットのモードが変更されました。送信前にメッセージを確認してください。";
+"The checkout changed. Check each repository before running the script again." = "チェックアウトが変更されました。各リポジトリを確認してから、スクリプトを再実行してください。";
 "The connection changed. Check the thread and try again." = "接続が変わりました。スレッドを確認してから、もう一度お試しください。";
 "The conversation and code will move. This copy will become read-only." = "会話とコードを移動します。このコピーは読み取り専用になります。";
 "The conversation stays with the thread. Files stay in their current folder." = "会話はスレッドに残ります。ファイルは現在のフォルダーに残ります。";
@@ -1640,6 +1657,7 @@
 "The file changed on the server. Your edits are still here." = "サーバー上でファイルが変更されました。編集内容はここに残っています。";
 "The guest loses access and the link stops working." = "ゲストはアクセスできなくなり、リンクは使えなくなります。";
 "The guest loses access. Waiting messages and their attachments will be removed." = "ゲストのアクセスを取り消します。保留中のメッセージと添付ファイルは削除されます。";
+"The host could not verify the original checkout. Check the folder and the branch before trying again." = "ホストで元のチェックアウトを確認できませんでした。フォルダーとブランチを確認してから、もう一度お試しください。";
 "The host no longer has progress for this clone. Check the project folder." = "ホストにこのクローンの進捗情報がありません。プロジェクトフォルダを確認してください。";
 "The local server refused the connection. Start it on this machine and reload." = "ローカルサーバーが接続を拒否しました。このマシンでサーバーを起動し、ページを再読み込みしてください。";
 "The model or its settings changed. Check the model before sending." = "モデルまたはその設定が変更されました。送信前にモデルを確認してください。";
@@ -1695,6 +1713,7 @@
 "These repositories kept their changes" = "次のリポジトリには変更が残っています";
 "Thinking" = "思考中";
 "This account cannot be changed." = "このアカウントは変更できません。";
+"This agent can only change work started by %@. Making this a normal thread lets it work on other threads and use this machine’s links. This cannot be undone." = "このエージェントが変更できるのは、%@ が開始した作業だけです。通常のスレッドにすると、他のスレッドで作業したり、このマシンのリンクを使ったりできるようになります。この操作は取り消せません。";
 "This agent is using %@ while memory is low." = "メモリが不足している状態で、このエージェントは %@ を使用しています。";
 "This agent is using %@ while the CPU is overloaded." = "CPU に過負荷がかかっている状態で、このエージェントは %@ を使用しています。";
 "This app could not connect. Try Result or Static." = "このアプリは接続できませんでした。「結果」か「静的表示」をお試しください。";
@@ -1716,7 +1735,7 @@
 "This connection is read-only." = "この環境の接続は読み取り専用です。";
 "This copy is read-only." = "このコピーは読み取り専用です。";
 "This credit was already used." = "そのクレジットはすでに使用済みです。";
-"This deletes the connection, drafts and recovery copies on this device. Your threads stay on the server." = "このデバイスから接続、下書き、バックアップを削除します。スレッドはサーバーに残ります。";
+"This deletes the connection, drafts, queued messages and recovery copies on this device. Your threads stay on the server." = "このデバイスから接続、下書き、送信待ちのメッセージ、バックアップを削除します。スレッドはサーバーに残ります。";
 "This device" = "このデバイス";
 "This draft already has changes. Send or clear it before opening the prompt." = "下書きに変更があります。送信または消去してからプロンプトを開いてください。";
 "This draft contains a NUL byte." = "この下書きには NUL バイトが含まれています。";
@@ -1739,8 +1758,10 @@
 "This link has no prompt." = "このリンクにはプロンプトがありません。";
 "This link will stop working." = "このリンクは使えなくなります。";
 "This machine cannot accept one of the files. Deselect it or choose another machine." = "このマシンで受け取れないファイルがあります。そのファイルの選択を解除するか、別のマシンを選んでください。";
+"This machine does not allow webhook tasks. Choose a different trigger or turn off the task to save." = "このマシンでは Webhook でタスクを実行できません。保存するには、別のトリガーを選ぶか、タスクをオフにしてください。";
 "This machine has turned off local previews." = "このマシンではローカルプレビューが無効になっています。";
 "This machine is already saved. In Settings, hold its name and choose Add route." = "このマシンはすでに保存されています。設定でマシン名を長押しし、「ルートを追加」を選んでください。";
+"This message contains references that can’t be restored here. Your draft is unchanged." = "このメッセージには、ここでは復元できない参照が含まれています。下書きは変更されていません。";
 "This message is no longer available." = "このメッセージは利用できなくなりました。";
 "This page tried to leave the selected server." = "このページは選択したサーバーの外に移動しようとしました。";
 "This permanently deletes the thread, its side chats, scheduled tasks and terminal history." = "スレッド、サイドチャット、スケジュール済みのタスク、ターミナル履歴を完全に削除します。";
@@ -1759,6 +1780,7 @@
 "This server cannot verify the terminal process. Copy the command instead." = "このサーバーではターミナルのプロセスを確認できません。コマンドをコピーしてください。";
 "This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "このサーバーではファイルをテキストとして開けません。下書きのコピーを残すには、『「ファイル」に保存』を選んでください。";
 "This server can’t safely replace this file. Save a copy instead." = "このサーバーではこのファイルを安全に置き換えられません。代わりにコピーを保存してください。";
+"This server can’t verify the checkout. Update it to run scripts." = "このサーバーではチェックアウトを確認できません。スクリプトを実行するには、サーバーを更新してください。";
 "This server is no longer available to your account. Refresh the list and try again." = "このアカウントではこのサーバーを利用できません。リストを更新して再試行してください。";
 "This server is offline. Start T3 Code on the host and try again." = "このサーバーはオフラインです。ホストで T3 Code を起動して再試行してください。";
 "This shared item could not be read." = "この共有項目を読み取れませんでした。";
@@ -1861,12 +1883,14 @@
 "Update Draft" = "下書きを更新";
 "Update queued message" = "キュー内のメッセージを更新";
 "Update saved view" = "保存済みビューを更新";
+"Update T3 Code on %@ to check the folder and branch. This message could run in a different checkout." = "フォルダーとブランチを確認するには、%@ の T3 Code を更新してください。このメッセージは別のチェックアウトで実行される可能性があります。";
+"Update T3 Code on %@ to send safely." = "安全に送信するには、%@ の T3 Code を更新してください。";
 "Update T3 Code on this machine to preview local servers." = "ローカルサーバーをプレビューするには、このマシンの T3 Code を更新してください。";
 "Update the host to add a worktree." = "ワークツリーを追加するには、ホストを更新してください。";
 "Update the host to change queued messages." = "送信待ちのメッセージを変更するには、ホストを更新してください。";
 "Update the host to resume this thread safely." = "このスレッドを安全に再開するには、ホストを更新してください。";
+"Update the host to rotate webhook URLs." = "Webhook URL を再生成するには、ホストを更新してください。";
 "Update the host to send queued messages." = "送信待ちのメッセージを送るにはホストを更新してください。";
-"Update the host to send without resuming the paused queue." = "キューを一時停止したまま送信するには、ホストを更新してください。";
 "Updated from the server." = "サーバーの内容に更新しました。";
 "URL or localhost:port" = "URL または localhost:ポート";
 "URL rotated. Copy the new URL." = "URL を再生成しました。新しい URL をコピーしてください。";

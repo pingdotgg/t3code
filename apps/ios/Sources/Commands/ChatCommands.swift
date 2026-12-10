@@ -4,7 +4,16 @@ enum MessageDelivery: String, Codable, CaseIterable, Sendable {
     case auto, queue, steer, restart
 }
 
+enum MessageCheckout: Equatable, Sendable {
+    case guarded(JSON)
+    case legacy(JSON?)
+}
+
 extension ThreadSummary {
+    func matchesModes(_ selection: ChatSelection) -> Bool {
+        runtimeMode == selection.runtimeMode && interactionMode == selection.interactionMode
+    }
+
     func queueCheckout(in directory: String) -> JSON {
         ["projectId": .string(projectId), "directory": .string(directory),
          "branch": branch.map(JSON.string) ?? .null, "worktreePath": worktreePath.map(JSON.string) ?? .null]
@@ -79,6 +88,31 @@ struct ChatTurn: Sendable {
         return result
     }
 
+    func reply(to thread: ThreadSummary, checkout: MessageCheckout, delivery: MessageDelivery?,
+               planID: String? = nil, freshContext: Bool = false) throws -> JSON {
+        var payload: JSON
+        switch checkout {
+        case .guarded(let target):
+            payload = dispatch(threadID: thread.id, delivery: delivery, planID: planID, freshContext: freshContext)
+            payload["queueCheckout"] = target
+            payload["dispatchModes"] = [
+                "expected": ["runtimeMode": .string(thread.runtimeMode), "interactionMode": .string(thread.interactionMode)],
+                "selected": ["runtimeMode": .string(selection.runtimeMode), "interactionMode": .string(selection.interactionMode)]
+            ]
+        case .legacy(let target):
+            guard delivery == .auto, planID == nil, !freshContext, !thread.isRunning, thread.matchesModes(selection) else {
+                throw WorkspaceError.unavailable
+            }
+            // A turn can start while the warning is open. Never steer it on an older host.
+            payload = dispatch(threadID: thread.id, delivery: .queue)
+            if let target {
+                payload["queueCheckout"] = target
+                payload["preserveHeldQueue"] = true
+            }
+        }
+        return payload
+    }
+
     static func continuation(thread: ThreadSummary, directory: String, sequence: Int,
                              runID: String, messageID: String, selection: ChatSelection) throws -> JSON {
         guard let model = thread.modelSelection else { throw WorkspaceError.noModel }
@@ -86,7 +120,7 @@ struct ChatTurn: Sendable {
         var command = turn.dispatch(threadID: thread.id, delivery: nil)
         command["manualContinuationOfRunId"] = .string(runID)
         command["ifUnchangedSinceSequence"] = .number(Double(sequence))
-        if thread.runtimeMode != selection.runtimeMode || thread.interactionMode != selection.interactionMode {
+        if !thread.matchesModes(selection) {
             command["manualContinuationModes"] = [
                 "runtimeMode": .string(selection.runtimeMode), "interactionMode": .string(selection.interactionMode)
             ]
@@ -187,39 +221,16 @@ struct ChatCommands: Sendable {
     func send(thread: ThreadSummary, text: String, selection: ChatSelection,
               attachments: [JSON] = [], context: JSON? = nil, delivery: MessageDelivery? = .auto,
               freshContext: Bool = false, messageID: String = UUID().uuidString, planID: String? = nil,
-              queueCheckout: JSON? = nil) async throws {
+              checkout: MessageCheckout) async throws {
         let turn = ChatTurn(messageID: messageID, text: text, selection: selection, attachments: attachments, context: context)
-        try await applyModes(thread: thread, selection: selection, commandID: messageID)
-        var payload = turn.dispatch(threadID: thread.id, delivery: delivery, planID: planID, freshContext: freshContext)
-        if let queueCheckout {
-            payload["queueCheckout"] = queueCheckout
-            payload["preserveHeldQueue"] = true
-        }
+        let payload = try turn.reply(to: thread, checkout: checkout, delivery: delivery, planID: planID, freshContext: freshContext)
         _ = try await rpc.call("orchestration.dispatchCommand", payload, whileActive: subscription)
     }
 
-    func setSelection(thread: ThreadSummary, selection: ChatSelection) async throws {
-        try await applyModes(thread: thread, selection: selection, commandID: UUID().uuidString)
-        if thread.modelSelection != selection.modelSelection {
-            try await dispatch("thread.model-selection.set", thread.id, ["modelSelection": selection.modelSelection])
-        }
-    }
-
-    private func applyModes(thread: ThreadSummary, selection: ChatSelection, commandID: String) async throws {
-        if thread.runtimeMode != selection.runtimeMode {
-            try await dispatch("thread.runtime-mode.set", thread.id,
-                               ["runtimeMode": .string(selection.runtimeMode)], id: commandID + ":runtime")
-        }
-        if thread.interactionMode != selection.interactionMode {
-            try await dispatch("thread.interaction-mode.set", thread.id,
-                               ["interactionMode": .string(selection.interactionMode)], id: commandID + ":interaction")
-        }
-    }
-
-    func implementPlan(thread: ThreadSummary, planID: String, text: String, selection: ChatSelection, queueCheckout: JSON?) async throws {
+    func implementPlan(thread: ThreadSummary, planID: String, text: String, selection: ChatSelection, queueCheckout: JSON) async throws {
         var build = selection
         build.interactionMode = "default"
-        try await send(thread: thread, text: text, selection: build, planID: planID, queueCheckout: queueCheckout)
+        try await send(thread: thread, text: text, selection: build, planID: planID, checkout: .guarded(queueCheckout))
     }
 
     func stop(threadID: String) async throws {

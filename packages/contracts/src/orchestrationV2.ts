@@ -922,6 +922,11 @@ export const RunCheckout = Schema.Struct({
   worktreePath: OrchestrationV2AppThread.fields.worktreePath,
 });
 
+const ThreadModes = Schema.Struct({
+  runtimeMode: RuntimeMode,
+  interactionMode: ProviderInteractionMode,
+});
+
 export const OrchestrationV2Run = Schema.Struct({
   id: RunId,
   threadId: ThreadId,
@@ -1014,9 +1019,7 @@ export const OrchestrationV2RunAttempt = Schema.Struct({
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
   completedAt: Schema.NullOr(Schema.DateTimeUtc),
   /** The thread's modes when this attempt's turn started. A later change reaches only the next turn. */
-  startedModes: Schema.optional(
-    Schema.Struct({ runtimeMode: RuntimeMode, interactionMode: ProviderInteractionMode }),
-  ),
+  startedModes: Schema.optional(ThreadModes),
 });
 export type OrchestrationV2RunAttempt = typeof OrchestrationV2RunAttempt.Type;
 
@@ -4010,9 +4013,9 @@ export const OrchestrationV2Command = Schema.Union([
     queueCheckout: Schema.optional(RunCheckout),
     /** Explicit Resume can release a held queue. Bind it to the state the user reviewed. */
     ifUnchangedSinceSequence: Schema.optional(NonNegativeInt),
-    manualContinuationModes: Schema.optional(
-      Schema.Struct({ runtimeMode: RuntimeMode, interactionMode: ProviderInteractionMode }),
-    ),
+    manualContinuationModes: Schema.optional(ThreadModes),
+    /** Apply the selected modes with a guarded online send only if the prior modes still match. */
+    dispatchModes: Schema.optional(Schema.Struct({ expected: ThreadModes, selected: ThreadModes })),
     /** A saved reply can wait through provider output, but must not follow a change of target. */
     expectedThread: Schema.optional(
       Schema.Struct({

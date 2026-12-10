@@ -470,8 +470,7 @@ final class TerminalViewController: UIViewController {
         guard firstEvent["type"] == "snapshot", firstEvent["snapshot"]["status"] == "running",
               let tab = attached?.tab, tab.id == id, selection == id, tab.cwd.utf8.elementsEqual(cwd.utf8),
               tab.worktreePath == worktreePath, view.window != nil, command == nil, let writer,
-              run.isCurrent(in: activeChat), let project = activeChat?.project, writer.subscription.socketID == run.socket,
-              let input = run.script.input else {
+              run.isCurrent(in: activeChat), let project = activeChat?.project, writer.subscription.socketID == run.socket else {
             if notice.isHidden { show(String(localized: "Script not sent. Check the terminal and choose the script again.")) }
             return
         }
@@ -479,19 +478,24 @@ final class TerminalViewController: UIViewController {
             show(String(localized: "This server cannot verify the terminal process. Copy the command instead."))
             return
         }
-        // A shell can switch branches without changing the thread or the terminal's metadata.
-        let status = try? await rpc.checkoutStatus(in: cwd, project: project, worktreePath: worktreePath,
-                                                  whileActive: writer.subscription)
-        guard !Task.isCancelled, self.writer === writer else { return }
-        guard let status, run.matchesCheckout(status) else {
+        guard firstEvent["snapshot"]["supportsCheckoutWrites"].bool == true else {
+            show(String(localized: "This server can’t verify the checkout. Update it to run scripts."))
+            return
+        }
+        do {
+            try await writer.writeScript(run.script, checkout: run.checkout)
+        } catch {
+            guard !Task.isCancelled, self.writer === writer else { return }
+            guard (error as? RPCError)?.detail["_tag"] == "TerminalCheckoutChangedError" else {
+                show(error.localizedDescription, action: .retry)
+                return
+            }
+            // The host has already refused the write. This lookup only explains the refusal.
+            let status = try? await rpc.checkoutStatus(in: cwd, project: project, worktreePath: worktreePath,
+                                                      whileActive: writer.subscription)
+            guard !Task.isCancelled, self.writer === writer, selection == id else { return }
             showCheckoutWarning(run, status: status)
-            return
         }
-        guard view.window != nil, selection == id, run.isCurrent(in: activeChat) else {
-            show(String(localized: "Script not sent. Check the terminal and choose the script again."))
-            return
-        }
-        writer.write(input, as: .script)
     }
 
     private func showCheckoutWarning(_ run: TerminalScriptRun, status: JSON?) {

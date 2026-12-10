@@ -867,15 +867,55 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         try ComposerAttachment.validate(draft.attachments + attachments)
     }
 
-    func restoreMessage(_ text: String, attachments: [ComposerAttachment], context: JSON = .null) {
-        draft.attachments = attachments + draft.attachments
-        let restored = ComposerReference.decode(text, context: context)
+    func restoreMessage(_ restored: DraftMessage) {
+        draft.attachments = restored.attachments + draft.attachments
         draft.appendText(restored.text, references: restored.references, first: true)
         displayDraftText()
         editor.selectedRange = NSRange(location: restored.text.utf16.count, length: 0)
         textViewDidChange(editor)
         renderFiles()
         focus()
+    }
+
+    func retry(_ failure: TimelineItem, prompt: TimelineItem, on subscription: RPCSubscription) async {
+        guard let chat = parent as? ChatController, let id = threadID, let key = draftKey, !sendBusy else { return }
+        let identity = draftIdentity
+        let before = draft
+        func current() -> Bool {
+            chat.workspace?.chat === chat && chat.isChatVisible && chat.canCompose && chat.threadID == id &&
+                activeSubscription == subscription && draftIdentity == identity && draftKey == key &&
+                chat.detail?.retryPrompt(for: failure) === prompt
+        }
+        guard current() else { return }
+        guard draft.edit == nil else { error(String(localized: "Finish editing the queued message first.")); return }
+        guard draft.pendingSend == nil else { error(String(localized: "Check the previous send before changing this draft.")); return }
+        guard editor.markedTextRange == nil, ComposerDrafts.readIfValid(key) == before else {
+            error(String(localized: "The chat changed. Select the message again."))
+            return
+        }
+        sending.insert(key)
+        updateSend()
+        defer { sending.remove(key); updateSend() }
+        if !prompt.attachments.isEmpty || prompt.raw["textOmitted"] == true {
+            showNotice(String(localized: "Loading…"), color: .secondaryLabel)
+        }
+        var files: [ComposerAttachment] = []
+        do {
+            let recovered = try await ThreadRewind.loadPrompt(prompt, in: id, data: chat.data, rpc: chat.rpc)
+            files = recovered.attachments
+            let latest = await chat.data.liveThread(id, on: subscription)
+            try Task.checkCancellation()
+            guard current(), latest?.retryPrompt(for: failure) === prompt, !isRewinding, !importing,
+                  editor.markedTextRange == nil, draft == before, ComposerDrafts.readIfValid(key) == before else {
+                throw ComposerProblem("The chat changed. Select the message again.")
+            }
+            try draft.restoreForRetry(recovered)
+            showSwitchedDraft()
+            persist()
+        } catch {
+            files.forEach { $0.remove() }
+            if draftIdentity == identity, draftKey == key { self.error(error.localizedDescription) }
+        }
     }
 
     func setInteractionMode(_ mode: String) {
@@ -1716,6 +1756,9 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         let provider = provider
         let cwd = cwd
         let subscription = activeSubscription
+        let sideCheckout: JSON?
+        do { sideCheckout = side ? try (parent as? ChatController)?.queueCheckout() : nil }
+        catch { self.error(error.localizedDescription); return }
         let delivery = preferences.action(running: running && !side, supportsSteer: supportsSteer,
                                           redirectingApproval: redirectingApproval, override: intent)?.delivery ?? .auto
         guard validateReferences(in: (text, submitted.message.context)) else { return }
@@ -1735,12 +1778,12 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
                     text = commands.expandingSkill(in: text)
                 }
                 if side {
-                    guard let onSideChat else { throw WorkspaceError.unavailable }
+                    guard let onSideChat, let sideCheckout else { throw WorkspaceError.unavailable }
                     try validateSelection(selection)
                     let uploads = try await upload(submitted.attachments)
                     guard enabled, subscription == activeSubscription else { throw RPCSubscription.changed }
                     try await onSideChat(ComposerSubmission(text: text, attachments: uploads, selection: selection,
-                                                           context: submitted.message.context))
+                                                           checkout: sideCheckout, context: submitted.message.context))
                     try acknowledge(submitted.message, clearPending: false)
                 } else {
                     guard let onSubmit else { throw WorkspaceError.unavailable }

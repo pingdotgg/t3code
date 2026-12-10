@@ -405,6 +405,7 @@
 "Copy address" = "Копировать адрес";
 "Copy All" = "Копировать всё";
 "Copy as Markdown" = "Копировать как Markdown";
+"Copy new URL" = "Копировать новый URL";
 "Copy quote" = "Копировать цитату";
 "Copy webhook URL" = "Копировать URL вебхука";
 "Could not answer the request. Check the thread and try again." = "Не удалось ответить на запрос. Проверьте тред и повторите попытку.";
@@ -420,6 +421,7 @@
 "Create a link in Sharing & access on the other machine, then paste its code here." = "На другом компьютере создайте привязку в разделе «Общий доступ» и вставьте её код сюда.";
 "Current branch %@" = "Текущая ветка %@";
 "Delete thread…" = "Удалить ветку…";
+"Delivery unconfirmed" = "Доставка не подтверждена";
 "Detached HEAD" = "Отсоединённый HEAD";
 "Discard all messages in this draft?" = "Удалить все сообщения из этого черновика?";
 "Drag code" = "Перетащить код";
@@ -604,6 +606,7 @@
 "Edit from here?" = "Редактировать отсюда?";
 "Edit title and description" = "Изменить заголовок и описание";
 "Editing queued message" = "Редактирование сообщения в очереди";
+"Edits on this device won’t be included." = "Изменения на этом устройстве не будут учтены.";
 "Email address" = "Электронная почта";
 "Empty folder" = "Пустая папка";
 "Enable %@" = "Включить %@";
@@ -685,6 +688,7 @@
 "Finish editing the current queued message first." = "Сначала закончите редактирование сообщения в очереди.";
 "Finish editing the queued message first." = "Сначала закончите редактирование сообщения в очереди.";
 "Finish guide" = "Завершить просмотр гида";
+"Finish or cancel pending sends before moving this thread." = "Завершите или отмените отправку сообщений в очереди, прежде чем перемещать этот тред.";
 "Finish review" = "Завершить ревью";
 "First line %lld. Tap the last line." = "Начало на строке %lld. Нажмите на последнюю строку.";
 "Fit to screen" = "По размеру экрана";
@@ -810,6 +814,7 @@
 "Left" = "Влево";
 "Legal" = "Правовая информация";
 "Light" = "Светлое";
+"Limited link" = "Ограниченная связь";
 "Limits checked %@" = "Проверка лимитов %@";
 "Limits" = "Лимиты";
 "Link" = "Привязать";
@@ -817,6 +822,7 @@
 "Link a machine" = "Привязать компьютер";
 "Link current thread" = "Привязать текущий тред";
 "Link from %@?" = "Создать привязку с компьютера %@?";
+"Link now. You’ll choose where to move this thread next." = "Установите связь сейчас. Затем выберите, куда переместить этот тред.";
 "Link removed from %@. The session on %@ may still be active." = "Привязка удалена на компьютере %1$@. Сеанс на компьютере %2$@ может быть ещё активен.";
 "Link request closed" = "Запрос на привязку закрыт";
 "Linked" = "Привязан";
@@ -862,6 +868,8 @@
 "Machine warning" = "Предупреждение компьютера";
 "Machine warnings" = "Предупреждения компьютеров";
 "Machines" = "Машины";
+"Make normal" = "Сделать обычным";
+"Make this a normal thread?" = "Сделать этот тред обычным?";
 "Manage T3 Connect" = "Управление T3 Connect";
 "Mark as unviewed" = "Отметить как непросмотренный";
 "Mark as viewed" = "Отметить как просмотренный";
@@ -970,8 +978,8 @@
 "No limit" = "Без ограничений";
 "No lines" = "Нет строк";
 "No linked machines" = "Нет привязанных компьютеров";
-"No linked machines. Link one on desktop or web." = "У этой машины нет привязанных машин. Привяжите машину в Настройках на компьютере или в веб-версии.";
 "No linked servers" = "Нет привязанных серверов";
+"No local drafts or recovery copies found." = "На этом устройстве нет черновиков или резервных копий.";
 "No longer available" = "Больше недоступно";
 "No matches" = "Нет совпадений";
 "No matching project for %@ on %@." = "Нет подходящего проекта для %@ на %@.";
@@ -1307,6 +1315,7 @@
 "Review guest access and messages." = "Проверьте доступ и сообщения гостя.";
 "Review guest messages (%lld)" = "Проверить сообщения гостя (%lld)";
 "Review guide" = "Гид по ревью";
+"Review local work" = "Работа на устройстве";
 "Review plan" = "Проверить план";
 "Review prompt" = "Проверить запрос";
 "Review required" = "Требуется ревью";
@@ -1334,9 +1343,11 @@
 "Rotate device" = "Повернуть устройство";
 "Rotate URL" = "Сменить URL";
 "Rotate webhook URL?" = "Сменить URL вебхука?";
+"Rotating…" = "Смена URL…";
 "Routes" = "Маршруты";
 "Row details" = "Сведения в строке";
 "Run %@" = "Запустить %@";
+"Run saved files" = "Запустить версию с диска";
 "Run script" = "Запустить скрипт";
 "Run tests" = "Запустить тесты";
 "Run" = "Запуск";
@@ -1398,6 +1409,7 @@
 "Scheduled tasks" = "Запланированные задачи";
 "Script not sent" = "Скрипт не отправлен";
 "Script not sent. Check the terminal and choose the script again." = "Скрипт не отправлен. Проверьте терминал и выберите скрипт снова.";
+"Scripts use saved files" = "Скрипты используют сохранённые файлы";
 "Search" = "Поиск";
 "Search issues" = "Поиск issue";
 "Search models" = "Поиск моделей";
@@ -1416,6 +1428,7 @@
 "Select a thread" = "Выберите тред";
 "Select all" = "Выбрать все";
 "Select all that apply" = "Выберите все подходящие варианты";
+"Select an item to save a copy to Files. Messages waiting to send stay in the queue." = "Выберите объект, чтобы сохранить его копию в приложении «Файлы». Ожидающие отправки сообщения останутся в очереди.";
 "Select at least %lld" = "Выберите не менее %lld";
 "Select fewer lines to fit the context limit." = "Выберите меньше строк, чтобы уложиться в лимит контекста.";
 "Select lines" = "Выбрать строки";
@@ -1429,6 +1442,7 @@
 "Send feedback" = "Отправить отзыв";
 "Send feedback to OpenAI?" = "Отправить отзыв в OpenAI?";
 "Send now" = "Отправить сейчас";
+"Send Once" = "Отправить один раз";
 "Send unconfirmed · Check send" = "Нет подтверждения · Проверить отправку";
 "Send when connected" = "Отправить при подключении";
 "Send" = "Отправить";
@@ -1443,6 +1457,7 @@
 "Send to the T3 team" = "Отправить команде T3";
 "Send was not confirmed. Check the original thread before sending again." = "Нет подтверждения отправки. Перед повторной отправкой проверьте исходный тред.";
 "Send was not confirmed. Tap Send to check and retry." = "Нет подтверждения отправки. Нажмите «Отправить», чтобы проверить статус и при необходимости повторить отправку.";
+"Send without checkout protection?" = "Отправить без проверки рабочей копии?";
 "Sending feedback to OpenAI…" = "Отправка отзыва в OpenAI…";
 "Sending…" = "Отправка…";
 "Sent by T3 Code" = "Отправлено T3 Code";
@@ -1507,7 +1522,7 @@
 "Signature verification is on." = "Проверка подписи включена.";
 "Signed in" = "Вход выполнен";
 "Signing in…" = "Вход…";
-"Signing out removes T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, unsaved file edits and recovery copies." = "При выходе с этого устройства будут удалены подключения T3 Connect. Для компьютеров без прямого подключения черновики, несохранённые изменения в файлах и резервные копии будут удалены безвозвратно.";
+"Signing out removes T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, messages queued on this device, unsaved file edits and recovery copies." = "При выходе с этого устройства будут удалены подключения T3 Connect. Для компьютеров без прямого подключения черновики, сообщения в очереди на этом устройстве, несохранённые изменения в файлах и резервные копии будут удалены безвозвратно.";
 "Signing out…" = "Выход…";
 "Site data" = "Данные сайтов";
 "Skills" = "Навыки";
@@ -1586,7 +1601,7 @@
 "Switch to %@?" = "Переключиться на %@?";
 "Switched to %@" = "Переключено на %@";
 "Switched to %@. The thread could not update. %@" = "Переключено на %@. Не удалось обновить тред. %@";
-"Switching removes the previous account’s T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, unsaved file edits and recovery copies. Cancel to sign in again and keep your work." = "При смене аккаунта с этого устройства будут удалены подключения T3 Connect предыдущего аккаунта. Для компьютеров без прямого подключения черновики, несохранённые изменения в файлах и резервные копии будут удалены безвозвратно. Чтобы сохранить свою работу, нажмите «Отмена» и снова войдите в предыдущий аккаунт.";
+"Switching removes the previous account’s T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, messages queued on this device, unsaved file edits and recovery copies. Cancel to sign in again and keep your work." = "При смене аккаунта с этого устройства будут удалены подключения T3 Connect предыдущего аккаунта. Для компьютеров без прямого подключения черновики, сообщения в очереди на этом устройстве, несохранённые изменения в файлах и резервные копии будут удалены безвозвратно. Чтобы сохранить свою работу, нажмите «Отмена» и снова войдите в предыдущий аккаунт.";
 "Syncing this chat…" = "Синхронизация чата…";
 "System" = "Как в системе";
 "T3 Code (source only)" = "T3 Code (только исходный код)";
@@ -1627,6 +1642,8 @@
 "The changes are ready for review." = "Изменения готовы к проверке.";
 "The chat changed. Check your feedback before sending." = "Чат изменился. Проверьте отзыв перед отправкой.";
 "The chat changed. Select the message again." = "Тред изменился. Выберите сообщение, чтобы откатиться снова.";
+"The chat modes changed. Review your message before sending." = "Режимы чата изменились. Проверьте сообщение перед отправкой.";
+"The checkout changed. Check each repository before running the script again." = "Рабочая копия изменилась. Проверьте каждый репозиторий, прежде чем снова запускать скрипт.";
 "The connection changed. Check the thread and try again." = "Подключение изменилось. Проверьте тред и попробуйте ещё раз.";
 "The conversation and code will move. This copy will become read-only." = "Чат и код будут перенесены. Эта копия станет доступна только для чтения.";
 "The conversation stays with the thread. Files stay in their current folder." = "Переписка останется в треде. Файлы останутся в текущей папке.";
@@ -1640,6 +1657,7 @@
 "The file changed on the server. Your edits are still here." = "Файл изменился на сервере. Ваши правки остались здесь.";
 "The guest loses access and the link stops working." = "Гость потеряет доступ, а ссылка перестанет работать.";
 "The guest loses access. Waiting messages and their attachments will be removed." = "Гость потеряет доступ. Ожидающие сообщения и вложения будут удалены.";
+"The host could not verify the original checkout. Check the folder and the branch before trying again." = "Хост не смог проверить исходную рабочую копию. Проверьте папку и ветку и повторите попытку.";
 "The host no longer has progress for this clone. Check the project folder." = "На хосте больше нет данных о ходе клонирования. Проверьте папку проекта.";
 "The local server refused the connection. Start it on this machine and reload." = "Локальный сервер отклонил подключение. Запустите его на этой машине и перезагрузите страницу.";
 "The model or its settings changed. Check the model before sending." = "Модель или её настройки изменились. Проверьте модель перед отправкой.";
@@ -1695,6 +1713,7 @@
 "These repositories kept their changes" = "В этих репозиториях изменения сохранились";
 "Thinking" = "Думает";
 "This account cannot be changed." = "Этот аккаунт нельзя изменить.";
+"This agent can only change work started by %@. Making this a normal thread lets it work on other threads and use this machine’s links. This cannot be undone." = "Агент может менять только то, что запущено через %@. Если сделать тред обычным, агент сможет работать в других тредах и использовать связи этого компьютера. Это действие нельзя отменить.";
 "This agent is using %@ while memory is low." = "Этот агент использует %@ при нехватке памяти.";
 "This agent is using %@ while the CPU is overloaded." = "Использование ресурсов агентом при перегрузке процессора: %@.";
 "This app could not connect. Try Result or Static." = "Приложению не удалось подключиться. Выберите «Результат» или «Статика».";
@@ -1716,7 +1735,7 @@
 "This connection is read-only." = "Это подключение к окружению только для чтения.";
 "This copy is read-only." = "Эта копия доступна только для чтения.";
 "This credit was already used." = "Этот кредит уже использован.";
-"This deletes the connection, drafts and recovery copies on this device. Your threads stay on the server." = "Подключение, черновики и резервные копии будут удалены с этого устройства. Треды останутся на сервере.";
+"This deletes the connection, drafts, queued messages and recovery copies on this device. Your threads stay on the server." = "Подключение, черновики, сообщения в очереди и резервные копии будут удалены с этого устройства. Треды останутся на сервере.";
 "This device" = "Это устройство";
 "This draft already has changes. Send or clear it before opening the prompt." = "В черновике есть изменения. Отправьте или очистите его, прежде чем открывать запрос.";
 "This draft contains a NUL byte." = "В этом черновике есть нулевой байт (NUL).";
@@ -1739,8 +1758,10 @@
 "This link has no prompt." = "В этой ссылке нет промпта.";
 "This link will stop working." = "Эта ссылка перестанет работать.";
 "This machine cannot accept one of the files. Deselect it or choose another machine." = "Этот компьютер не может принять один из файлов. Снимите с него отметку или выберите другой компьютер.";
+"This machine does not allow webhook tasks. Choose a different trigger or turn off the task to save." = "На этом компьютере запрещён запуск задач по вебхуку. Чтобы сохранить изменения, выберите другой триггер или отключите задачу.";
 "This machine has turned off local previews." = "На этой машине отключён локальный предпросмотр.";
 "This machine is already saved. In Settings, hold its name and choose Add route." = "Эта машина уже сохранена. В настройках нажмите и удерживайте её название, затем выберите «Добавить маршрут».";
+"This message contains references that can’t be restored here. Your draft is unchanged." = "В сообщении есть ссылки, которые здесь нельзя восстановить. Черновик не изменён.";
 "This message is no longer available." = "Это сообщение больше недоступно.";
 "This page tried to leave the selected server." = "Страница попыталась перейти за пределы выбранного сервера.";
 "This permanently deletes the thread, its side chats, scheduled tasks and terminal history." = "Ветка, её боковые чаты, запланированные задачи и история терминала будут удалены навсегда.";
@@ -1759,6 +1780,7 @@
 "This server cannot verify the terminal process. Copy the command instead." = "Этот сервер не может проверить процесс терминала. Скопируйте команду.";
 "This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "Этот сервер не может открыть файл как текст. Чтобы сохранить копию черновика, выберите „Сохранить в «Файлы»“.";
 "This server can’t safely replace this file. Save a copy instead." = "Этот сервер не может безопасно заменить файл. Сохраните копию.";
+"This server can’t verify the checkout. Update it to run scripts." = "Сервер не может проверить рабочую копию. Обновите его, чтобы запускать скрипты.";
 "This server is no longer available to your account. Refresh the list and try again." = "Этот сервер больше не доступен для вашей учётной записи. Обновите список и попробуйте ещё раз.";
 "This server is offline. Start T3 Code on the host and try again." = "Сервер не в сети. Запустите T3 Code на хосте и попробуйте ещё раз.";
 "This shared item could not be read." = "Не удалось прочитать переданный объект.";
@@ -1861,12 +1883,14 @@
 "Update Draft" = "Обновить черновик";
 "Update queued message" = "Обновить сообщение в очереди";
 "Update saved view" = "Обновить сохранённое представление";
+"Update T3 Code on %@ to check the folder and branch. This message could run in a different checkout." = "Чтобы проверить папку и ветку, обновите T3 Code на компьютере %@. Команда из этого сообщения может быть выполнена в другой рабочей копии.";
+"Update T3 Code on %@ to send safely." = "Для безопасной отправки обновите T3 Code на компьютере %@.";
 "Update T3 Code on this machine to preview local servers." = "Обновите T3 Code на этой машине, чтобы просматривать страницы локальных серверов.";
 "Update the host to add a worktree." = "Обновите сервер, чтобы добавить рабочее дерево.";
 "Update the host to change queued messages." = "Обновите сервер, чтобы менять сообщения в очереди.";
 "Update the host to resume this thread safely." = "Обновите сервер, чтобы безопасно возобновить этот тред.";
+"Update the host to rotate webhook URLs." = "Обновите хост, чтобы менять URL вебхуков.";
 "Update the host to send queued messages." = "Обновите сервер, чтобы отправить сообщения из очереди.";
-"Update the host to send without resuming the paused queue." = "Обновите сервер, чтобы отправлять сообщения, не возобновляя очередь.";
 "Updated from the server." = "Файл обновлён с сервера.";
 "URL or localhost:port" = "URL или localhost:порт";
 "URL rotated. Copy the new URL." = "URL изменён. Скопируйте новый URL.";

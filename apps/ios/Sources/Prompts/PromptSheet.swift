@@ -11,11 +11,13 @@ final class PromptSheet: UIViewController, UITextViewDelegate {
     var openThread: ((String, String) -> Void)?
     var dismissFailedMove: (() -> Void)?
     var moveOptions: (() async throws -> [JSON])?
+    var linkMachine: ((HandoffLink, PeerLinkAccess) async throws -> Void)?
     weak var requestWorkspace: WorkspaceController?
     var clearPrivateInput: (() -> Void)?
     private let submit: (ThreadPrompt.Response) async throws -> Void
     let stack = UIStackView()
-    private var submitting = false
+    private let status = promptLabel("", style: .footnote)
+    private(set) var submitting = false
     private var planView: UITextView?
     private var renderedWidth: CGFloat = 0
     private var planRender: Task<Void, Never>?
@@ -51,17 +53,12 @@ final class PromptSheet: UIViewController, UITextViewDelegate {
         let scroll = UIScrollView()
         scroll.keyboardDismissMode = .interactive
         scroll.alwaysBounceVertical = true
-        scroll.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(scroll)
+        installContent(scroll)
         stack.axis = .vertical
         stack.spacing = 12
         stack.translatesAutoresizingMaskIntoConstraints = false
         scroll.addSubview(stack)
         NSLayoutConstraint.activate([
-            scroll.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
-            scroll.topAnchor.constraint(equalTo: view.topAnchor),
-            scroll.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
             stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 20),
             stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -20),
             stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 12),
@@ -73,6 +70,7 @@ final class PromptSheet: UIViewController, UITextViewDelegate {
         case .link: showLinkRequest(); return
         case .feedback: showFeedback(); return
         case .handoff: showMove(); return
+        case .adopt: showAdoption(); return
         case .usage: showRecovery(); return
         default: break
         }
@@ -89,6 +87,29 @@ final class PromptSheet: UIViewController, UITextViewDelegate {
             stack.addArrangedSubview(promptLabel(reason, color: .systemOrange))
         }
         if prompt.kind == .approval { showApproval() } else { showQuestions() }
+    }
+
+    private func installContent(_ content: UIScrollView) {
+        status.textAlignment = .center
+        status.isHidden = true
+        status.setContentHuggingPriority(.required, for: .vertical)
+        let body = UIStackView(arrangedSubviews: [status, content])
+        body.axis = .vertical
+        body.spacing = 8
+        body.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(body)
+        NSLayoutConstraint.activate([
+            body.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+            body.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
+            body.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            body.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+        ])
+    }
+
+    func showStatus(_ message: String?) {
+        status.text = message
+        status.isHidden = message == nil
+        if let message { UIAccessibility.post(notification: .announcement, argument: message) }
     }
 
     @objc private func clearInput() {
@@ -244,17 +265,15 @@ final class PromptSheet: UIViewController, UITextViewDelegate {
         reader.delegate = self
         reader.backgroundColor = .clear
         reader.textContainerInset = UIEdgeInsets(top: 10, left: 15, bottom: 32, right: 15)
-        reader.frame = view.bounds
-        reader.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        view.addSubview(reader)
+        installContent(reader)
         planView = reader
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (sheet: PromptSheet, _) in
             sheet.renderedWidth = 0
             sheet.view.setNeedsLayout()
         }
-        var actions = [UIAction(title: String(localized: "Copy plan"), image: UIImage(systemName: "doc.on.doc")) { _ in
+        var actions = [UIAction(title: String(localized: "Copy plan"), image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
             UIPasteboard.general.string = text
-            UIAccessibility.post(notification: .announcement, argument: String(localized: "Plan copied"))
+            self?.showStatus(String(localized: "Plan copied"))
         }]
         if savePlan != nil {
             actions.append(UIAction(title: String(localized: "Save to workspace…"), image: UIImage(systemName: "folder")) {
@@ -297,13 +316,11 @@ final class PromptSheet: UIViewController, UITextViewDelegate {
         alert.addAction(UIAlertAction(title: String(localized: "Save"), style: .default) { [weak self, weak alert] _ in
             guard let self, let path = alert?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !path.isEmpty else { return }
-            self.setSubmitting(true)
-            self.navigationItem.prompt = String(localized: "Saving…")
+            self.setSubmitting(true, message: String(localized: "Saving…"))
             Task {
                 do {
                     try await savePlan(path, markdown)
-                    self.setSubmitting(false)
-                    self.navigationItem.prompt = String(localized: "Saved \(path)")
+                    self.setSubmitting(false, message: String(localized: "Saved \(path)"))
                 } catch {
                     self.setSubmitting(false)
                     self.showError(error)
@@ -348,10 +365,10 @@ final class PromptSheet: UIViewController, UITextViewDelegate {
         }
     }
 
-    private func setSubmitting(_ busy: Bool) {
+    func setSubmitting(_ busy: Bool, message: String? = nil) {
         submitting = busy
         navigationController?.isModalInPresentation = busy
-        navigationItem.prompt = busy ? String(localized: "Sending…") : nil
+        showStatus(message ?? (busy ? String(localized: "Sending…") : nil))
         navigationItem.leftBarButtonItem?.isEnabled = !busy
         navigationItem.rightBarButtonItems?.forEach { $0.isEnabled = !busy }
         stack.isUserInteractionEnabled = !busy

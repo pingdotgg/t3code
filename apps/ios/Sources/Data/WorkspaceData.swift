@@ -46,7 +46,7 @@ actor WorkspaceData {
         await WorkspaceCache.shared.flushPending(cacheOwner)
     }
 
-    // Launch restoration and the first subscription share the same disk read.
+    // Concurrent readers on the same machine share the same disk read.
     func shellPreview() async -> ShellSnapshot? {
         guard shellState == nil else { return nil }
         if let previewRead { return await previewRead.value }
@@ -56,12 +56,12 @@ actor WorkspaceData {
         return await read.value
     }
 
-    func shell() -> AsyncThrowingStream<ShellSnapshot, Error> {
+    func shell(includePreview: Bool = true) -> AsyncThrowingStream<ShellSnapshot, Error> {
         let token = UUID()
         let stream = shellFeed.observe(token, initial: shellState?.snapshot) { [weak self] in
             Task { await self?.stopShell(token) }
         }
-        if shellState == nil {
+        if includePreview, shellState == nil {
             Task {
                 guard let saved = await shellPreview(), shellState == nil else { return }
                 shellFeed.observers[token]?.yield(saved)

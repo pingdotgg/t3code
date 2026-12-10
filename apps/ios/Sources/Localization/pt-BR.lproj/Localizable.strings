@@ -405,6 +405,7 @@
 "Copy address" = "Copiar endereço";
 "Copy All" = "Copiar tudo";
 "Copy as Markdown" = "Copiar como Markdown";
+"Copy new URL" = "Copiar nova URL";
 "Copy quote" = "Copiar citação";
 "Copy webhook URL" = "Copiar URL do webhook";
 "Could not answer the request. Check the thread and try again." = "Não foi possível responder à solicitação. Confira a thread e tente novamente.";
@@ -420,6 +421,7 @@
 "Create a link in Sharing & access on the other machine, then paste its code here." = "Na outra máquina, crie um vínculo em “Compartilhamento e acesso” e cole o código aqui.";
 "Current branch %@" = "Branch atual %@";
 "Delete thread…" = "Excluir conversa…";
+"Delivery unconfirmed" = "Entrega não confirmada";
 "Detached HEAD" = "HEAD destacado";
 "Discard all messages in this draft?" = "Descartar todas as mensagens deste rascunho?";
 "Drag code" = "Arrastar código";
@@ -604,6 +606,7 @@
 "Edit from here?" = "Editar a partir daqui?";
 "Edit title and description" = "Editar título e descrição";
 "Editing queued message" = "Editando mensagem da fila";
+"Edits on this device won’t be included." = "As alterações neste dispositivo não serão incluídas.";
 "Email address" = "Endereço de e-mail";
 "Empty folder" = "Pasta vazia";
 "Enable %@" = "Ativar %@";
@@ -685,6 +688,7 @@
 "Finish editing the current queued message first." = "Primeiro, termine de editar a mensagem da fila.";
 "Finish editing the queued message first." = "Primeiro, termine de editar a mensagem da fila.";
 "Finish guide" = "Concluir guia";
+"Finish or cancel pending sends before moving this thread." = "Conclua ou cancele os envios pendentes antes de mover esta thread.";
 "Finish review" = "Concluir revisão";
 "First line %lld. Tap the last line." = "Início na linha %lld. Toque na última linha.";
 "Fit to screen" = "Ajustar à tela";
@@ -810,6 +814,7 @@
 "Left" = "Esquerda";
 "Legal" = "Informações legais";
 "Light" = "Claro";
+"Limited link" = "Vínculo limitado";
 "Limits checked %@" = "Limites verificados %@";
 "Limits" = "Limites";
 "Link" = "Vincular";
@@ -817,6 +822,7 @@
 "Link a machine" = "Vincular uma máquina";
 "Link current thread" = "Vincular thread atual";
 "Link from %@?" = "Criar um vínculo a partir de %@?";
+"Link now. You’ll choose where to move this thread next." = "Vincule agora. Depois, escolha para onde mover esta thread.";
 "Link removed from %@. The session on %@ may still be active." = "Vínculo removido de %1$@. A sessão em %2$@ ainda pode estar ativa.";
 "Link request closed" = "Solicitação de vínculo encerrada";
 "Linked" = "Vinculada";
@@ -862,6 +868,8 @@
 "Machine warning" = "Aviso da máquina";
 "Machine warnings" = "Avisos das máquinas";
 "Machines" = "Máquinas";
+"Make normal" = "Tornar thread normal";
+"Make this a normal thread?" = "Tornar esta thread normal?";
 "Manage T3 Connect" = "Gerenciar o T3 Connect";
 "Mark as unviewed" = "Marcar como não visualizado";
 "Mark as viewed" = "Marcar como visualizado";
@@ -970,8 +978,8 @@
 "No limit" = "Sem limite";
 "No lines" = "Nenhuma linha";
 "No linked machines" = "Nenhuma máquina vinculada";
-"No linked machines. Link one on desktop or web." = "Esta máquina não tem máquinas vinculadas. Vincule uma em Configurações no desktop ou na web.";
 "No linked servers" = "Nenhum servidor vinculado";
+"No local drafts or recovery copies found." = "Não há rascunhos nem cópias de recuperação neste dispositivo.";
 "No longer available" = "Não está mais disponível";
 "No matches" = "Nenhum resultado";
 "No matching project for %@ on %@." = "Nenhum projeto para %@ em %@.";
@@ -1307,6 +1315,7 @@
 "Review guest access and messages." = "Revise o acesso e as mensagens do convidado.";
 "Review guest messages (%lld)" = "Revisar mensagens do convidado (%lld)";
 "Review guide" = "Guia de revisão";
+"Review local work" = "Revisar trabalho local";
 "Review plan" = "Revisar plano";
 "Review prompt" = "Revisar prompt";
 "Review required" = "Revisão necessária";
@@ -1334,9 +1343,11 @@
 "Rotate device" = "Girar dispositivo";
 "Rotate URL" = "Trocar URL";
 "Rotate webhook URL?" = "Trocar a URL do webhook?";
+"Rotating…" = "Trocando URL…";
 "Routes" = "Rotas";
 "Row details" = "Detalhes da linha";
 "Run %@" = "Executar %@";
+"Run saved files" = "Executar com arquivos salvos";
 "Run script" = "Executar script";
 "Run tests" = "Executar testes";
 "Run" = "Execução";
@@ -1398,6 +1409,7 @@
 "Scheduled tasks" = "Tarefas agendadas";
 "Script not sent" = "O script não foi enviado";
 "Script not sent. Check the terminal and choose the script again." = "O script não foi enviado. Verifique o terminal e selecione o script novamente.";
+"Scripts use saved files" = "Os scripts usam os arquivos salvos";
 "Search" = "Pesquisar";
 "Search issues" = "Pesquisar issues";
 "Search models" = "Buscar modelos";
@@ -1416,6 +1428,7 @@
 "Select a thread" = "Selecione uma thread";
 "Select all" = "Selecionar tudo";
 "Select all that apply" = "Selecione todas as opções aplicáveis";
+"Select an item to save a copy to Files. Messages waiting to send stay in the queue." = "Selecione um item para salvar uma cópia no app Arquivos. As mensagens que aguardam envio continuam na fila.";
 "Select at least %lld" = "Selecione pelo menos %lld";
 "Select fewer lines to fit the context limit." = "Selecione menos linhas para caber no limite de contexto.";
 "Select lines" = "Selecionar linhas";
@@ -1429,6 +1442,7 @@
 "Send feedback" = "Enviar feedback";
 "Send feedback to OpenAI?" = "Enviar feedback para a OpenAI?";
 "Send now" = "Enviar agora";
+"Send Once" = "Enviar só desta vez";
 "Send unconfirmed · Check send" = "Envio não confirmado · Verificar";
 "Send when connected" = "Enviar ao reconectar";
 "Send" = "Enviar";
@@ -1443,6 +1457,7 @@
 "Send to the T3 team" = "Enviar à equipe do T3";
 "Send was not confirmed. Check the original thread before sending again." = "O envio não foi confirmado. Confira a thread original antes de enviar de novo.";
 "Send was not confirmed. Tap Send to check and retry." = "O envio não foi confirmado. Toque em “Enviar” para verificar e tentar novamente.";
+"Send without checkout protection?" = "Enviar sem verificar o checkout?";
 "Sending feedback to OpenAI…" = "Enviando feedback para a OpenAI…";
 "Sending…" = "Enviando…";
 "Sent by T3 Code" = "Enviado pelo T3 Code";
@@ -1507,7 +1522,7 @@
 "Signature verification is on." = "A verificação de assinatura está ativada.";
 "Signed in" = "Sessão iniciada";
 "Signing in…" = "Entrando…";
-"Signing out removes T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, unsaved file edits and recovery copies." = "Sair da conta removerá deste dispositivo as conexões do T3 Connect. Para máquinas sem conexão direta, os rascunhos, as alterações não salvas nos arquivos e as cópias de recuperação serão excluídos permanentemente.";
+"Signing out removes T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, messages queued on this device, unsaved file edits and recovery copies." = "Sair da conta removerá deste dispositivo as conexões do T3 Connect. Para máquinas sem conexão direta, os rascunhos, as mensagens na fila de envio deste dispositivo, as alterações não salvas nos arquivos e as cópias de recuperação serão excluídos permanentemente.";
 "Signing out…" = "Saindo…";
 "Site data" = "Dados dos sites";
 "Skills" = "Skills";
@@ -1586,7 +1601,7 @@
 "Switch to %@?" = "Mudar para %@?";
 "Switched to %@" = "Mudou para %@";
 "Switched to %@. The thread could not update. %@" = "Mudou para %@. Não foi possível atualizar a thread. %@";
-"Switching removes the previous account’s T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, unsaved file edits and recovery copies. Cancel to sign in again and keep your work." = "A troca de conta removerá deste dispositivo as conexões do T3 Connect da conta anterior. Para máquinas sem conexão direta, os rascunhos, as alterações não salvas nos arquivos e as cópias de recuperação serão excluídos permanentemente. Para manter seu trabalho, toque em “Cancelar” e entre novamente na conta anterior.";
+"Switching removes the previous account’s T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, messages queued on this device, unsaved file edits and recovery copies. Cancel to sign in again and keep your work." = "A troca de conta removerá deste dispositivo as conexões do T3 Connect da conta anterior. Para máquinas sem conexão direta, os rascunhos, as mensagens na fila de envio deste dispositivo, as alterações não salvas nos arquivos e as cópias de recuperação serão excluídos permanentemente. Para manter seu trabalho, toque em “Cancelar” e entre novamente na conta anterior.";
 "Syncing this chat…" = "Sincronizando esta conversa…";
 "System" = "Sistema";
 "T3 Code (source only)" = "T3 Code (apenas código-fonte)";
@@ -1627,6 +1642,8 @@
 "The changes are ready for review." = "As alterações estão prontas para revisão.";
 "The chat changed. Check your feedback before sending." = "O chat mudou. Confira seu feedback antes de enviá-lo.";
 "The chat changed. Select the message again." = "A thread mudou. Selecione uma mensagem para voltar novamente.";
+"The chat modes changed. Review your message before sending." = "Os modos do chat mudaram. Revise a mensagem antes de enviar.";
+"The checkout changed. Check each repository before running the script again." = "O checkout mudou. Confira cada repositório antes de executar o script novamente.";
 "The connection changed. Check the thread and try again." = "A conexão mudou. Confira a thread e tente novamente.";
 "The conversation and code will move. This copy will become read-only." = "A conversa e o código serão movidos. Esta cópia ficará disponível apenas para leitura.";
 "The conversation stays with the thread. Files stay in their current folder." = "A conversa fica na thread. Os arquivos permanecem na pasta atual.";
@@ -1640,6 +1657,7 @@
 "The file changed on the server. Your edits are still here." = "O arquivo mudou no servidor. Suas alterações continuam aqui.";
 "The guest loses access and the link stops working." = "O convidado perde o acesso e o link deixa de funcionar.";
 "The guest loses access. Waiting messages and their attachments will be removed." = "O convidado perderá o acesso. As mensagens pendentes e seus anexos serão removidos.";
+"The host could not verify the original checkout. Check the folder and the branch before trying again." = "O host não conseguiu verificar o checkout original. Confira a pasta e a branch antes de tentar novamente.";
 "The host no longer has progress for this clone. Check the project folder." = "O host não tem mais dados de progresso desta clonagem. Verifique a pasta do projeto.";
 "The local server refused the connection. Start it on this machine and reload." = "O servidor local recusou a conexão. Inicie o servidor nesta máquina e recarregue a página.";
 "The model or its settings changed. Check the model before sending." = "O modelo ou suas configurações mudaram. Confira o modelo antes de enviar.";
@@ -1695,6 +1713,7 @@
 "These repositories kept their changes" = "Estes repositórios mantiveram as alterações";
 "Thinking" = "Pensando";
 "This account cannot be changed." = "Não é possível alterar esta conta.";
+"This agent can only change work started by %@. Making this a normal thread lets it work on other threads and use this machine’s links. This cannot be undone." = "Este agente só pode alterar o que %@ iniciou. Se você tornar esta thread normal, ele poderá trabalhar em outras threads e usar os vínculos desta máquina. Essa ação não pode ser desfeita.";
 "This agent is using %@ while memory is low." = "Este agente usa %@ e há pouca memória disponível.";
 "This agent is using %@ while the CPU is overloaded." = "Este agente usa %@ e a CPU está sobrecarregada.";
 "This app could not connect. Try Result or Static." = "O app não conseguiu se conectar. Tente “Resultado” ou “Estática”.";
@@ -1716,7 +1735,7 @@
 "This connection is read-only." = "Esta conexão com o ambiente é somente leitura.";
 "This copy is read-only." = "Esta cópia é somente leitura.";
 "This credit was already used." = "Esse crédito já foi resgatado.";
-"This deletes the connection, drafts and recovery copies on this device. Your threads stay on the server." = "A conexão, os rascunhos e as cópias de recuperação serão apagados deste dispositivo. Suas threads continuarão no servidor.";
+"This deletes the connection, drafts, queued messages and recovery copies on this device. Your threads stay on the server." = "A conexão, os rascunhos, as mensagens na fila de envio e as cópias de recuperação serão apagados deste dispositivo. Suas threads continuarão no servidor.";
 "This device" = "Este dispositivo";
 "This draft already has changes. Send or clear it before opening the prompt." = "O rascunho tem alterações. Envie ou limpe antes de abrir o prompt.";
 "This draft contains a NUL byte." = "Este rascunho contém um byte NUL.";
@@ -1739,8 +1758,10 @@
 "This link has no prompt." = "Este link não tem prompt.";
 "This link will stop working." = "Este link deixará de funcionar.";
 "This machine cannot accept one of the files. Deselect it or choose another machine." = "Esta máquina não aceita um dos arquivos. Desmarque o arquivo ou escolha outra máquina.";
+"This machine does not allow webhook tasks. Choose a different trigger or turn off the task to save." = "Esta máquina não permite tarefas acionadas por webhook. Para salvar, escolha outro gatilho ou desative a tarefa.";
 "This machine has turned off local previews." = "As prévias locais estão desativadas nesta máquina.";
 "This machine is already saved. In Settings, hold its name and choose Add route." = "Esta máquina já está salva. Nos Ajustes, mantenha o nome pressionado e escolha Adicionar rota.";
+"This message contains references that can’t be restored here. Your draft is unchanged." = "Esta mensagem contém referências que não podem ser restauradas aqui. Seu rascunho não foi alterado.";
 "This message is no longer available." = "Esta mensagem não está mais disponível.";
 "This page tried to leave the selected server." = "Esta página tentou sair do servidor selecionado.";
 "This permanently deletes the thread, its side chats, scheduled tasks and terminal history." = "Isso exclui permanentemente a conversa, os chats paralelos, as tarefas agendadas e o histórico do terminal.";
@@ -1759,6 +1780,7 @@
 "This server cannot verify the terminal process. Copy the command instead." = "Este servidor não consegue verificar o processo do terminal. Copie o comando.";
 "This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "Este servidor não consegue abrir o arquivo como texto. Use “Salvar em Arquivos” para manter uma cópia do seu rascunho.";
 "This server can’t safely replace this file. Save a copy instead." = "Este servidor não pode substituir este arquivo com segurança. Salve uma cópia.";
+"This server can’t verify the checkout. Update it to run scripts." = "Este servidor não consegue verificar o checkout. Atualize o servidor para executar scripts.";
 "This server is no longer available to your account. Refresh the list and try again." = "Sua conta não tem mais acesso a este servidor. Atualize a lista e tente novamente.";
 "This server is offline. Start T3 Code on the host and try again." = "O servidor está offline. Inicie o T3 Code no host e tente novamente.";
 "This shared item could not be read." = "Não foi possível ler este item compartilhado.";
@@ -1861,12 +1883,14 @@
 "Update Draft" = "Atualizar rascunho";
 "Update queued message" = "Atualizar mensagem na fila";
 "Update saved view" = "Atualizar visualização salva";
+"Update T3 Code on %@ to check the folder and branch. This message could run in a different checkout." = "Atualize o T3 Code em %@ para verificar a pasta e a branch. Esta mensagem pode ser executada em outro checkout.";
+"Update T3 Code on %@ to send safely." = "Atualize o T3 Code em %@ para enviar mensagens com segurança.";
 "Update T3 Code on this machine to preview local servers." = "Atualize o T3 Code nesta máquina para ver a prévia dos servidores locais.";
 "Update the host to add a worktree." = "Atualize o host para adicionar um worktree.";
 "Update the host to change queued messages." = "Atualize o host para alterar as mensagens na fila.";
 "Update the host to resume this thread safely." = "Atualize o host para retomar esta thread com segurança.";
+"Update the host to rotate webhook URLs." = "Atualize o host para trocar as URLs dos webhooks.";
 "Update the host to send queued messages." = "Atualize o host para enviar as mensagens na fila.";
-"Update the host to send without resuming the paused queue." = "Atualize o host para enviar mensagens sem retomar a fila pausada.";
 "Updated from the server." = "Arquivo atualizado a partir do servidor.";
 "URL or localhost:port" = "URL ou localhost:porta";
 "URL rotated. Copy the new URL." = "URL trocada. Copie a nova URL.";

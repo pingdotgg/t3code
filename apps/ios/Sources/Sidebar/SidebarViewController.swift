@@ -210,6 +210,7 @@ final class SidebarViewController: ThreadListViewController {
         source.canWrite = canWrite || canDraft
         searchHeader.onChange = { [weak self] text, typing in
             guard let self, filter.query != text else { return }
+            pendingReveal = nil
             filter.query = text
             restoreTop = true
             searchRemote(typing: typing)
@@ -380,7 +381,10 @@ final class SidebarViewController: ThreadListViewController {
             next.threads += (saved?.threads ?? []).filter { !listed.contains($0.id) && projects.contains($0.projectId) }
             preview = next
             refresh()
-            if let owner { owner.sessions?.changed(owner) }
+            if let owner {
+                owner.refreshThreadHistory()
+                owner.sessions?.changed(owner)
+            }
         }
     }
 
@@ -432,6 +436,7 @@ final class SidebarViewController: ThreadListViewController {
     }
 
     private func toggleHiddenThreads() {
+        pendingReveal = nil
         tagVisibility.revealed.toggle()
         restoreTop = true
         visibilityChanged()
@@ -490,6 +495,12 @@ final class SidebarViewController: ThreadListViewController {
         updateToolbar()
     }
 
+    override var allowsSelectionReveal: Bool {
+        visible && !filter.archived && filter.projectID == nil && filter.scope == .all && filter.query.isEmpty && !search.isFirstResponder
+    }
+
+    override var loadingRows: Bool { renderTask != nil || newerShell || owner?.waitingForInitialShell == true }
+
     override func selectCurrent() {
         guard isViewLoaded, !selecting else { return }
         let row = selectedDraft.map { SidebarList.Row.draft($0.id) } ?? selectedID.map(SidebarList.Row.thread)
@@ -542,6 +553,7 @@ final class SidebarViewController: ThreadListViewController {
     }
 
     @objc func focusSearch() {
+        pendingReveal = nil
         searchOnAppear = !visible || viewIfLoaded?.window == nil
         guard !searchOnAppear else { return }
         endSelection()
@@ -550,6 +562,7 @@ final class SidebarViewController: ThreadListViewController {
     }
 
     func jumpToThread(at index: Int) {
+        pendingReveal = nil
         jumpTask?.cancel()
         guard !waitingForTags else { return }
         if !visible, shell != nil {
@@ -654,6 +667,7 @@ final class SidebarViewController: ThreadListViewController {
     }
 
     private func apply(_ result: SidebarList, changed: [SidebarList.Row]) {
+        defer { revealSelectionIfReady() }
         if list.nextWake != result.nextWake {
             wake?.invalidate()
             wake = result.nextWake.map { date in
@@ -786,6 +800,7 @@ final class SidebarViewController: ThreadListViewController {
     }
 
     private func clearFilters() {
+        pendingReveal = nil
         filter.scope = .all
         filter.projectID = nil
         saveFilter()
@@ -811,6 +826,7 @@ final class SidebarViewController: ThreadListViewController {
         ]
         options += filter.menus(project: project) { [weak self] edit in
             guard let self else { return }
+            pendingReveal = nil
             let old = filter
             edit(&filter)
             saveFilter()

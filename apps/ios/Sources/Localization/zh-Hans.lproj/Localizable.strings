@@ -405,6 +405,7 @@
 "Copy address" = "复制地址";
 "Copy All" = "全部复制";
 "Copy as Markdown" = "复制为 Markdown";
+"Copy new URL" = "复制新 URL";
 "Copy quote" = "复制引文";
 "Copy webhook URL" = "复制 Webhook 地址";
 "Could not answer the request. Check the thread and try again." = "无法答复请求。请检查会话后重试。";
@@ -420,6 +421,7 @@
 "Create a link in Sharing & access on the other machine, then paste its code here." = "请在另一台机器的“共享与访问”中创建关联，然后将配对码粘贴到这里。";
 "Current branch %@" = "当前分支 %@";
 "Delete thread…" = "删除对话…";
+"Delivery unconfirmed" = "尚未确认送达";
 "Detached HEAD" = "HEAD 已分离";
 "Discard all messages in this draft?" = "要丢弃此草稿中的所有消息吗？";
 "Drag code" = "拖动代码";
@@ -604,6 +606,7 @@
 "Edit from here?" = "从这里开始编辑？";
 "Edit title and description" = "编辑标题和描述";
 "Editing queued message" = "正在编辑排队消息";
+"Edits on this device won’t be included." = "此次运行不会包含这台设备上的修改。";
 "Email address" = "电子邮箱";
 "Empty folder" = "空文件夹";
 "Enable %@" = "启用 %@";
@@ -685,6 +688,7 @@
 "Finish editing the current queued message first." = "请先完成对当前排队消息的编辑。";
 "Finish editing the queued message first." = "请先完成对排队消息的编辑。";
 "Finish guide" = "结束导览";
+"Finish or cancel pending sends before moving this thread." = "请先发送或取消待发消息，再移动此会话。";
 "Finish review" = "完成审查";
 "First line %lld. Tap the last line." = "起始行是第 %lld 行。请轻点最后一行。";
 "Fit to screen" = "适应屏幕";
@@ -810,6 +814,7 @@
 "Left" = "向左";
 "Legal" = "法律信息";
 "Light" = "浅色";
+"Limited link" = "受限关联";
 "Limits checked %@" = "限额检查时间 %@";
 "Limits" = "限额";
 "Link" = "关联";
@@ -817,6 +822,7 @@
 "Link a machine" = "关联机器";
 "Link current thread" = "关联当前会话";
 "Link from %@?" = "从 %@ 发起关联？";
+"Link now. You’ll choose where to move this thread next." = "先关联机器，然后选择要将此会话移到哪里。";
 "Link removed from %@. The session on %@ may still be active." = "已从 %1$@ 移除关联。%2$@ 上的会话可能仍在进行。";
 "Link request closed" = "关联请求已关闭";
 "Linked" = "已关联";
@@ -862,6 +868,8 @@
 "Machine warning" = "主机警告";
 "Machine warnings" = "主机警告";
 "Machines" = "机器";
+"Make normal" = "设为普通会话";
+"Make this a normal thread?" = "将此会话设为普通会话？";
 "Manage T3 Connect" = "管理 T3 Connect";
 "Mark as unviewed" = "标记为未查看";
 "Mark as viewed" = "标记为已查看";
@@ -970,8 +978,8 @@
 "No limit" = "不限";
 "No lines" = "没有任何行";
 "No linked machines" = "没有已关联的机器";
-"No linked machines. Link one on desktop or web." = "这台机器没有已关联的机器。请在桌面端或网页端的设置中关联一台。";
 "No linked servers" = "没有已关联的服务器";
+"No local drafts or recovery copies found." = "未找到本机草稿或恢复副本。";
 "No longer available" = "已不可用";
 "No matches" = "没有匹配结果";
 "No matching project for %@ on %@." = "在 %2$@ 上没有与 %1$@ 匹配的项目。";
@@ -1307,6 +1315,7 @@
 "Review guest access and messages." = "检查访客权限和消息。";
 "Review guest messages (%lld)" = "审核访客消息（%lld）";
 "Review guide" = "审查导览";
+"Review local work" = "查看本机工作内容";
 "Review plan" = "审核计划";
 "Review prompt" = "检查提示词";
 "Review required" = "需要审查";
@@ -1334,9 +1343,11 @@
 "Rotate device" = "旋转设备";
 "Rotate URL" = "更换 URL";
 "Rotate webhook URL?" = "更换 Webhook 地址？";
+"Rotating…" = "正在更换 URL…";
 "Routes" = "线路";
 "Row details" = "行详情";
 "Run %@" = "运行 %@";
+"Run saved files" = "使用已保存的文件运行";
 "Run script" = "运行脚本";
 "Run tests" = "运行测试";
 "Run" = "运行";
@@ -1398,6 +1409,7 @@
 "Scheduled tasks" = "定时任务";
 "Script not sent" = "未发送脚本";
 "Script not sent. Check the terminal and choose the script again." = "未发送脚本。请检查终端并重新选择脚本。";
+"Scripts use saved files" = "脚本使用已保存的文件";
 "Search" = "搜索";
 "Search issues" = "搜索 issue";
 "Search models" = "搜索模型";
@@ -1416,6 +1428,7 @@
 "Select a thread" = "选择一个会话";
 "Select all" = "全选";
 "Select all that apply" = "选择所有适用项";
+"Select an item to save a copy to Files. Messages waiting to send stay in the queue." = "选择一项即可将副本保存到“文件”App。待发消息会保留在队列中。";
 "Select at least %lld" = "请至少选择 %lld 项";
 "Select fewer lines to fit the context limit." = "请选择更少的行以符合上下文限制。";
 "Select lines" = "选择行";
@@ -1429,6 +1442,7 @@
 "Send feedback" = "发送反馈";
 "Send feedback to OpenAI?" = "向 OpenAI 发送反馈？";
 "Send now" = "立即发送";
+"Send Once" = "仅发送这一次";
 "Send unconfirmed · Check send" = "发送未确认 · 检查发送状态";
 "Send when connected" = "连接后发送";
 "Send" = "发送";
@@ -1443,6 +1457,7 @@
 "Send to the T3 team" = "发送给 T3 团队";
 "Send was not confirmed. Check the original thread before sending again." = "无法确认是否已发送。请先检查原会话，再决定是否重新发送。";
 "Send was not confirmed. Tap Send to check and retry." = "无法确认是否已发送。轻点“发送”即可检查并重试。";
+"Send without checkout protection?" = "不验证工作副本就发送吗？";
 "Sending feedback to OpenAI…" = "正在向 OpenAI 发送反馈…";
 "Sending…" = "正在发送…";
 "Sent by T3 Code" = "由 T3 Code 发送";
@@ -1507,7 +1522,7 @@
 "Signature verification is on." = "签名验证已开启。";
 "Signed in" = "已登录";
 "Signing in…" = "正在登录…";
-"Signing out removes T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, unsaved file edits and recovery copies." = "退出登录后，此设备将移除 T3 Connect 连接。没有直连的机器所对应的草稿、未保存的文件更改和恢复副本将被永久删除。";
+"Signing out removes T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, messages queued on this device, unsaved file edits and recovery copies." = "退出登录后，此设备将移除 T3 Connect 连接。没有直连的机器所对应的草稿、此设备上的待发消息、未保存的文件更改和恢复副本将被永久删除。";
 "Signing out…" = "正在退出…";
 "Site data" = "网站数据";
 "Skills" = "技能";
@@ -1586,7 +1601,7 @@
 "Switch to %@?" = "切换到 %@？";
 "Switched to %@" = "已切换到 %@";
 "Switched to %@. The thread could not update. %@" = "已切换到 %@，但无法更新会话。%@";
-"Switching removes the previous account’s T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, unsaved file edits and recovery copies. Cancel to sign in again and keep your work." = "切换后，此设备将移除上一个账户的 T3 Connect 连接。没有直连的机器所对应的草稿、未保存的文件更改和恢复副本将被永久删除。如需保留工作内容，请轻点“取消”，然后重新登录上一个账户。";
+"Switching removes the previous account’s T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, messages queued on this device, unsaved file edits and recovery copies. Cancel to sign in again and keep your work." = "切换后，此设备将移除上一个账户的 T3 Connect 连接。没有直连的机器所对应的草稿、此设备上的待发消息、未保存的文件更改和恢复副本将被永久删除。如需保留工作内容，请轻点“取消”，然后重新登录上一个账户。";
 "Syncing this chat…" = "正在同步此会话…";
 "System" = "跟随系统";
 "T3 Code (source only)" = "T3 Code（仅源代码）";
@@ -1627,6 +1642,8 @@
 "The changes are ready for review." = "更改已准备好，可以审查了。";
 "The chat changed. Check your feedback before sending." = "会话已更改。发送前请检查反馈内容。";
 "The chat changed. Select the message again." = "会话已更改。请选择一条消息重新回退。";
+"The chat modes changed. Review your message before sending." = "聊天模式已更改。请在发送前检查消息。";
+"The checkout changed. Check each repository before running the script again." = "工作副本已更改。请先检查每个仓库，再重新运行脚本。";
 "The connection changed. Check the thread and try again." = "连接已更改。请先查看会话，再重试。";
 "The conversation and code will move. This copy will become read-only." = "对话和代码将一起迁移。此副本将变为只读。";
 "The conversation stays with the thread. Files stay in their current folder." = "对话记录将随会话一起保留。文件仍留在当前文件夹中。";
@@ -1640,6 +1657,7 @@
 "The file changed on the server. Your edits are still here." = "服务器上的文件已更改。你的修改仍保留在这里。";
 "The guest loses access and the link stops working." = "访客将失去访问权限，链接将失效。";
 "The guest loses access. Waiting messages and their attachments will be removed." = "访客将失去访问权限。待处理的消息及其附件将被移除。";
+"The host could not verify the original checkout. Check the folder and the branch before trying again." = "主机无法验证原工作副本。请检查文件夹和分支后重试。";
 "The host no longer has progress for this clone. Check the project folder." = "主机已没有此次克隆的进度信息。请检查项目文件夹。";
 "The local server refused the connection. Start it on this machine and reload." = "本地服务器拒绝了连接。请在这台机器上启动服务器，然后重新加载页面。";
 "The model or its settings changed. Check the model before sending." = "模型或其设置已更改。请在发送前检查模型。";
@@ -1695,6 +1713,7 @@
 "These repositories kept their changes" = "以下仓库保留了更改";
 "Thinking" = "正在思考";
 "This account cannot be changed." = "无法更改此账户。";
+"This agent can only change work started by %@. Making this a normal thread lets it work on other threads and use this machine’s links. This cannot be undone." = "此智能体只能修改由 %@ 发起的工作。设为普通会话后，它就能在其他会话中工作，并使用这台机器的关联。此操作无法撤销。";
 "This agent is using %@ while memory is low." = "内存不足，此智能体正在使用 %@。";
 "This agent is using %@ while the CPU is overloaded." = "CPU 过载，此智能体正在使用 %@。";
 "This app could not connect. Try Result or Static." = "此应用无法连接。请尝试切换到“结果”或“静态”。";
@@ -1716,7 +1735,7 @@
 "This connection is read-only." = "此环境连接为只读。";
 "This copy is read-only." = "此副本为只读。";
 "This credit was already used." = "该重置额度已被使用。";
-"This deletes the connection, drafts and recovery copies on this device. Your threads stay on the server." = "这会删除此设备上的连接、草稿和恢复副本。会话将保留在服务器上。";
+"This deletes the connection, drafts, queued messages and recovery copies on this device. Your threads stay on the server." = "这会删除此设备上的连接、草稿、待发消息和恢复副本。会话将保留在服务器上。";
 "This device" = "本设备";
 "This draft already has changes. Send or clear it before opening the prompt." = "草稿已有更改。请先发送或清空草稿，再打开提示词。";
 "This draft contains a NUL byte." = "此草稿包含空字节（NUL）。";
@@ -1739,8 +1758,10 @@
 "This link has no prompt." = "此链接不包含提示词。";
 "This link will stop working." = "此链接将失效。";
 "This machine cannot accept one of the files. Deselect it or choose another machine." = "这台机器无法接收其中一个文件。请取消选择该文件或选择其他机器。";
+"This machine does not allow webhook tasks. Choose a different trigger or turn off the task to save." = "这台机器不允许通过 Webhook 触发任务。请选择其他触发条件或关闭任务后再保存。";
 "This machine has turned off local previews." = "这台机器已关闭本地预览。";
 "This machine is already saved. In Settings, hold its name and choose Add route." = "此机器已保存。在设置中长按机器名称，然后选择“添加线路”。";
+"This message contains references that can’t be restored here. Your draft is unchanged." = "此消息包含无法在这里恢复的引用。你的草稿未更改。";
 "This message is no longer available." = "这条消息已不可用。";
 "This page tried to leave the selected server." = "此页面尝试跳转到所选服务器之外的地址。";
 "This permanently deletes the thread, its side chats, scheduled tasks and terminal history." = "这将永久删除该对话及其分支聊天、定时任务和终端历史记录。";
@@ -1759,6 +1780,7 @@
 "This server cannot verify the terminal process. Copy the command instead." = "此服务器无法验证终端进程。请复制命令。";
 "This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "此服务器无法以文本形式打开该文件。请选择「保存到“文件”」以保留草稿副本。";
 "This server can’t safely replace this file. Save a copy instead." = "此服务器无法安全地替换该文件。请改为保存副本。";
+"This server can’t verify the checkout. Update it to run scripts." = "此服务器无法验证工作副本。请先更新服务器，再运行脚本。";
 "This server is no longer available to your account. Refresh the list and try again." = "你的账号已无法访问此服务器。请刷新列表后重试。";
 "This server is offline. Start T3 Code on the host and try again." = "此服务器已离线。请在主机上启动 T3 Code 后重试。";
 "This shared item could not be read." = "无法读取此共享项目。";
@@ -1861,12 +1883,14 @@
 "Update Draft" = "更新草稿";
 "Update queued message" = "更新排队消息";
 "Update saved view" = "更新已保存视图";
+"Update T3 Code on %@ to check the folder and branch. This message could run in a different checkout." = "请更新 %@ 上的 T3 Code 以检查文件夹和分支。此消息可能会在其他工作副本中执行。";
+"Update T3 Code on %@ to send safely." = "请更新 %@ 上的 T3 Code，以便安全发送消息。";
 "Update T3 Code on this machine to preview local servers." = "请在这台机器上更新 T3 Code，以预览本地服务器。";
 "Update the host to add a worktree." = "请更新主机以添加工作树。";
 "Update the host to change queued messages." = "请更新主机以更改队列中的消息。";
 "Update the host to resume this thread safely." = "请更新主机，以安全恢复此会话。";
+"Update the host to rotate webhook URLs." = "请更新主机以更换 Webhook 地址。";
 "Update the host to send queued messages." = "请更新主机以发送队列中的消息。";
-"Update the host to send without resuming the paused queue." = "如需在队列暂停时单独发送消息，请更新主机。";
 "Updated from the server." = "已从服务器更新文件。";
 "URL or localhost:port" = "网址或 localhost:端口";
 "URL rotated. Copy the new URL." = "已更换 URL。请复制新 URL。";

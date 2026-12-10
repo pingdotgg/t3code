@@ -1,3 +1,4 @@
+import Network
 import UIKit
 
 enum PeerLinkAccess: String, CaseIterable {
@@ -31,6 +32,35 @@ enum PeerLinkAccess: String, CaseIterable {
         guard self != .read else { return true }
         return permissions.contains("orchestration:operate") &&
             (self != .full || permissions.isSuperset(of: ["settings:write", "source-control:write"]))
+    }
+
+    // Only mint on the saved, active route. An address supplied by an agent cannot select a credential.
+    @MainActor func mint(on target: WorkspaceController, at origin: URL, validate: () throws -> Void) async throws -> String {
+        guard let socket = target.socketID, try PairingLink.origin(origin) == origin else { throw RPCSubscription.changed }
+        func checkRoute() throws {
+            try validate()
+            guard target.socketID == socket, canMint(on: target, at: origin) else { throw RPCSubscription.changed }
+        }
+        try checkRoute()
+        let body: JSON = ["label": "T3 Code link", "purpose": "peer-link", "access": .string(rawValue)]
+        do {
+            var request = try await EnvironmentAuth.shared.request(for: target.environment.id, path: "/api/auth/pairing-token", method: "POST")
+            try checkRoute()
+            guard let url = request.url, try PairingLink.origin(url) == origin else { throw RPCSubscription.changed }
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONEncoder().encode(body)
+            request.timeoutInterval = 8
+            let (data, response) = try await URLSession.signedAssets.data(for: request)
+            try checkRoute()
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                  let result = try? JSON(data: data), result["purpose"] == "peer-link",
+                  result["access"].string == rawValue,
+                  let code = result["credential"].string?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !code.isEmpty else { throw EnvironmentAuthError.invalidResponse }
+            return code
+        } catch {
+            throw PrivateRequestFailure.mint
+        }
     }
 }
 
@@ -76,30 +106,11 @@ enum LinkRequestAnswer {
             if let code {
                 credential = code.trimmingCharacters(in: .whitespacesAndNewlines)
             } else {
-                // A typed URL can claim any machine ID. Only mint on the active saved route
-                // and give the linking host that exact origin and the expected machine ID.
-                guard let id, let target = workspace.sessions?.machine(id), access.canMint(on: target, at: origin),
-                      let socket = target.socketID else { throw RPCSubscription.changed }
-                let body: JSON = ["label": "T3 Code link", "purpose": "peer-link", "access": .string(access.rawValue)]
-                do {
-                    var request = try await EnvironmentAuth.shared.request(for: id, path: "/api/auth/pairing-token", method: "POST")
-                    guard let url = request.url, try PairingLink.origin(url) == origin, isCurrent(),
-                          workspace.sessions?.machine(id) === target, target.socketID == socket else { throw CancellationError() }
-                    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                    request.httpBody = try JSONEncoder().encode(body)
-                    request.timeoutInterval = 8
-                    let (data, response) = try await URLSession.signedAssets.data(for: request)
-                    guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-                          let result = try? JSON(data: data), result["purpose"] == "peer-link",
-                          result["access"].string == access.rawValue, let value = result["credential"].string else {
-                        throw EnvironmentAuthError.invalidResponse
-                    }
-                    credential = value.trimmingCharacters(in: .whitespacesAndNewlines)
-                } catch {
-                    throw PrivateRequestFailure.mint
+                guard let id, let target = workspace.sessions?.machine(id) else { throw RPCSubscription.changed }
+                credential = try await access.mint(on: target, at: origin) {
+                    guard isCurrent(), workspace.environment.permissions.contains("access:write"),
+                          workspace.sessions?.machine(id) === target else { throw RPCSubscription.changed }
                 }
-                guard workspace.sessions?.machine(id) === target, target.socketID == socket,
-                      access.canMint(on: target, at: origin) else { throw RPCSubscription.changed }
             }
             guard !credential.isEmpty else { throw EnvironmentAuthError.missingCode }
             answer = ["type": "link", "urls": [.string(origin.absoluteString)],
@@ -113,6 +124,67 @@ enum LinkRequestAnswer {
             ], whileActive: subscription)
         } catch {
             throw PrivateRequestFailure.answer
+        }
+    }
+}
+
+@MainActor struct HandoffLink {
+    let id: String
+    let label: String
+    let origin: URL
+    let levels: [PeerLinkAccess]
+    private weak var target: WorkspaceController?
+    private let socket: Int
+
+    // PeerLinks accepts HTTP only on a tailnet. A shared 100.64/10 address alone is not enough.
+    private static func shareable(_ origin: URL) -> Bool {
+        if origin.scheme == "https" { return true }
+        guard origin.scheme == "http", let host = origin.host(percentEncoded: false) else { return false }
+        let name = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]."))
+        return name.hasSuffix(".ts.net") || IPv6Address(name)?.rawValue.starts(with: [0xfd, 0x7a, 0x11, 0x5c, 0xa1, 0xe0]) == true
+    }
+
+    static func choices(on source: WorkspaceController, excluding options: [JSON]) -> [Self] {
+        guard source.catalogReady, source.catalog?.supportsGuardedLink == true,
+              source.environment.permissions.contains("access:write"), let sessions = source.sessions else { return [] }
+        let linked = Set(options.compactMap { $0["environmentId"].string })
+        return sessions.machines.compactMap { machine in
+            let saved = machine.environment
+            guard saved.id != source.environment.id, !linked.contains(saved.id),
+                  let socket = machine.socketID, machine.catalog?.supportsHandoff == true,
+                  let origin = try? PairingLink.origin(saved.baseURL), shareable(origin) else { return nil }
+            let levels = PeerLinkAccess.allCases.filter { $0 != .read && $0.canMint(on: machine, at: origin) }
+            guard !levels.isEmpty else { return nil }
+            let label = LinkedMachineAccess.label(MachineInbox.name(saved, among: sessions.saved))
+            return Self(id: saved.id, label: label, origin: origin, levels: levels, target: machine, socket: socket)
+        }
+    }
+
+    func create(on source: WorkspaceController, access: PeerLinkAccess, subscription: RPCSubscription,
+                validate: () throws -> Void) async throws {
+        guard let target, levels.contains(access), access != .read else { throw HandoffProblem.link }
+        func check() throws {
+            try validate()
+            guard source.catalogReady, source.catalog?.supportsGuardedLink == true,
+                  source.environment.permissions.contains("access:write"), source.environment.id != id,
+                  source.sessions?.machine(id) === target, target.socketID == socket,
+                  target.catalog?.supportsHandoff == true, access.canMint(on: target, at: origin) else {
+                throw HandoffProblem.link
+            }
+        }
+        do {
+            let code = try await access.mint(on: target, at: origin, validate: check)
+            try check()
+            let result = try await source.rpc.call("peerLinks.link", [
+                "url": .string(origin.absoluteString), "pairingCode": .string(code), "access": .string(access.rawValue),
+                "expectedEnvironmentId": .string(id), "expectedLabel": .string(label), "onlyIfUnlinked": true,
+            ], whileActive: subscription)
+            guard result["environmentId"].string == id, result["access"].string == access.rawValue else {
+                throw HandoffProblem.link
+            }
+        } catch {
+            try validate()
+            throw HandoffProblem.link
         }
     }
 }
@@ -178,6 +250,20 @@ private struct LinkDestination {
 }
 
 extension PromptSheet {
+    func confirmLink(from source: String, to target: String?, at origin: URL, access: PeerLinkAccess,
+                     confirm: @escaping () -> Void) {
+        let title = target.map { String(localized: "Link \(source) to \(visibleApprovalText($0))?") }
+            ?? String(localized: "Link from \(source)?")
+        let message = [origin.absoluteString, access.title, access.detail,
+                       String(localized: "Revoke this link in Sharing & access on the other machine.")].joined(separator: "\n\n")
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        alert.addAction(UIAlertAction(title: String(localized: "Link"), style: access == .full ? .destructive : .default) {
+            _ in confirm()
+        })
+        present(alert, animated: true)
+    }
+
     func showLinkRequest() {
         let reason = prompt.item["reason"].string ?? ""
         if !reason.isEmpty { stack.addArrangedSubview(promptLabel(visibleApprovalText(reason))) }
@@ -392,18 +478,12 @@ private final class LinkRequestForm: UIStackView, UITextFieldDelegate {
 
     private func review() {
         guard let sheet, let origin, confirm.isEnabled else { return }
-        let title = target.map { String(localized: "Link \(source) to \(visibleApprovalText($0.label))?") }
-            ?? String(localized: "Link from \(source)?")
-        let message = [origin.absoluteString, access.title, access.detail,
-                       String(localized: "Revoke this link in Sharing & access on the other machine.")].joined(separator: "\n\n")
-        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-        alert.addAction(UIAlertAction(title: String(localized: "Link"), style: access == .full ? .destructive : .default) {
-            [weak self] _ in
-            guard let self, origin == self.origin else { return }
-            let entered = self.code.superview == nil ? nil : self.code.text ?? ""
-            self.sheet?.send(.link(.link(id: self.target?.id, origin: origin, access: self.access, code: entered)))
-        })
-        sheet.present(alert, animated: true)
+        let id = target?.id
+        let mode = access
+        sheet.confirmLink(from: source, to: target?.label, at: origin, access: mode) { [weak self] in
+            guard let self, origin == self.origin, id == target?.id, mode == access else { return }
+            let entered = code.superview == nil ? nil : code.text ?? ""
+            self.sheet?.send(.link(.link(id: id, origin: origin, access: mode, code: entered)))
+        }
     }
 }

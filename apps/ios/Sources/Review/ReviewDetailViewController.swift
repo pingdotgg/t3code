@@ -914,7 +914,7 @@ private extension ReviewDetailViewController {
         let diff = GitDiffViewController(title: location.label) { [files] in try await files.file(location.path) }
         diff.initialRow = location.row(in:)
         diff.onQuote = quoteAction
-        if head == access.head { comments()?.attach(to: diff) }
+        if head == access.head { diff.comments = comments() }
         if let url = item.url {
             let open = UIBarButtonItem(image: UIImage(systemName: "safari"), primaryAction: UIAction { _ in
                 UIApplication.shared.open(url)

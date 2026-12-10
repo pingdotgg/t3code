@@ -181,7 +181,7 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
         XCTAssertFalse(WorkspaceRoute.thread(ThreadDestination(id: "selection")).isLinked)
         XCTAssertFalse(WorkspaceRoute.recent(host: second.id, id: "shortcut").isLinked)
         for returnByLink in [true, false] {
-            root.visit(second, route: route, make: WorkspaceController.init(environment:))
+            root.visit(second, route: route) { WorkspaceController(environment: $0) }
             await layout(root)
             let child = try XCTUnwrap(root.openWorkspaces.last)
             XCTAssertTrue(child.parentMachine === root)

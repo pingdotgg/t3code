@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { RunCheckout } from "./orchestrationV2.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
 
 export const DEFAULT_TERMINAL_ID = "term-1";
@@ -303,10 +304,17 @@ export const TerminalWriteInput = Schema.Struct({
   reply: Schema.optionalKey(Schema.Boolean),
   // Reject the write if the process that owns the paste has gone.
   expectedPid: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
+  // Only send on a snapshot that advertises supportsCheckoutWrites. The script must fit one write.
+  expectedCheckout: Schema.optionalKey(RunCheckout),
 }).check(
   Schema.makeFilter(({ data, plainWrite }) => (plainWrite === "abort") === (data.length === 0)),
+  Schema.makeFilter(
+    ({ expectedCheckout, expectedPid, binary, reply, plainWrite, bracketedPaste }) =>
+      expectedCheckout === undefined ||
+      (expectedPid !== undefined && !binary && !reply && !plainWrite && !bracketedPaste),
+  ),
 );
-export type TerminalWriteInput = Schema.Codec.Encoded<typeof TerminalWriteInput>;
+export type TerminalWriteInput = typeof TerminalWriteInput.Type;
 
 /** Splits input into writes that fit `TerminalWriteInput`, never between a surrogate pair. */
 export function chunkTerminalWrite(data: string): ReadonlyArray<string> {
@@ -357,6 +365,7 @@ export const TerminalSessionSnapshot = Schema.Struct({
   status: TerminalSessionStatus,
   pid: Schema.NullOr(Schema.Int.check(Schema.isGreaterThan(0))),
   supportsConditionalWrites: Schema.optional(Schema.Boolean),
+  supportsCheckoutWrites: Schema.optional(Schema.Boolean),
   history: Schema.String,
   // Parser state of an unfinished prefix omitted after the replayable history.
   historySequenceState: Schema.optional(
@@ -643,6 +652,15 @@ export class TerminalProcessChangedError extends Schema.TaggedError<TerminalProc
   {},
 ) {}
 
+export class TerminalCheckoutChangedError extends Schema.TaggedError<TerminalCheckoutChangedError>()(
+  "TerminalCheckoutChangedError",
+  {},
+) {
+  override get message() {
+    return "Script not sent. The terminal checkout could not be verified.";
+  }
+}
+
 export const TerminalError = Schema.Union([
   TerminalCwdError,
   TerminalHistoryError,
@@ -651,6 +669,7 @@ export const TerminalError = Schema.Union([
   TerminalProviderEnvironmentError,
   TerminalNotRunningError,
   TerminalProcessChangedError,
+  TerminalCheckoutChangedError,
   TerminalWriteError,
   TerminalResizeError,
 ]);

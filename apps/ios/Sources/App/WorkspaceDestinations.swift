@@ -149,10 +149,28 @@ extension WorkspaceController {
         return SavedDraft.read(id, environmentID: environment.id, value: draft, file: file)
     }
 
-    // The header lays out during streaming. Check the shell and tag filters only on demand.
+    // Only show the clock once a saved ID resolves to a visible, openable thread.
+    // The header lays out during streaming, so keep the lookup off that path.
+    func refreshThreadHistory() {
+        guard let sessions else { return }
+        let ids = sessions.recentThreads.filter {
+            guard case .thread = $0.target else { return false }
+            return $0.machine == environment.id
+        }
+        let visible = Set(recentThreads(ids).map(\.id))
+        guard visible != visibleRecentThreads else { return }
+        visibleRecentThreads = visible
+        sessions.active?.visibleWorkspace.chat?.viewIfLoaded?.setNeedsLayout()
+    }
+
     var hasThreadHistory: Bool {
+        guard let sessions else { return false }
         let current = recentChatID
-        return sessions?.recentThreads.contains { $0 != current } == true
+        return sessions.recentThreads.contains { id in
+            guard id != current else { return false }
+            if case .draft = id.target { return true }
+            return sessions.machine(id.machine)?.visibleRecentThreads.contains(id) == true
+        }
     }
 
     private var otherThreads: [RecentChatID] {
@@ -304,12 +322,14 @@ extension WorkspaceController {
 
     private func showRecent(_ content: RecentChat.Content) {
         switch content {
-        case .thread(let thread): open(thread)
+        case .thread(let thread): guard let page = open(thread), page === chat else { return }
         case .draft(let preview, _):
             // The clock can beat the debounced update to the sidebar's draft index.
             ComposerDrafts.persist()
             openDraft(preview.id)
+            guard chat?.draftID == preview.id else { return }
         }
+        if let recentChatID { threadList.revealSelection(recentChatID) }
     }
 
     func showPalette() {
@@ -521,7 +541,8 @@ extension WorkspaceController {
     }
 
     func schedules() -> ScheduledTasksViewController {
-        let list = ScheduledTasksViewController(rpc: rpc, environment: environment, projects: projects, catalog: catalog, workspace: data)
+        let list = ScheduledTasksViewController(rpc: rpc, environment: environment, projects: projects,
+                                                catalog: catalog, workspace: data, copies: webhookCopies)
         list.onOpenThread = { [weak self, weak list] thread in self?.leaveTool(list?.navigationController) { self?.open(thread) } }
         return list
     }
@@ -637,6 +658,7 @@ extension WorkspaceController {
         guard let opened = open(target, linked: destination.linked) else { return }
         // Switching machines can land on a chat that was already selected there.
         sessions?.recordSelection(in: self)
+        if !fromList, !destination.linked, let recentChatID { threadList.revealSelection(recentChatID) }
         if let text = destination.text { prefill(text, in: opened) }
         if let search = destination.search { opened.find(search.query, messageID: search.messageID) }
         if let message = destination.citationMessageID { opened.showCitationMessage(message) }

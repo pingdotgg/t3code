@@ -134,11 +134,15 @@ extension FileEdits.Draft {
         exportCopies([(name, copy.bytes)], from: page)
     }
 
-    @MainActor func exportAll(path: String, using writes: FileWriteOptions?, damage: DamagedFile? = nil, from page: UIViewController) {
+    func exportFiles(path: String, using writes: FileWriteOptions? = nil, damage: DamagedFile? = nil) -> [(String, Data)] {
         let draft = draftExport(using: damage?.writes ?? writes)
         let copies = damage.map(repairExports) ?? backupExports
         let distinct = [draft] + copies.filter { $0.bytes != draft.bytes }
-        exportCopies(distinct.map { ($0.filename(for: path), $0.bytes) }, from: page)
+        return distinct.map { ($0.filename(for: path), $0.bytes) }
+    }
+
+    @MainActor func exportAll(path: String, using writes: FileWriteOptions?, damage: DamagedFile? = nil, from page: UIViewController) {
+        exportCopies(exportFiles(path: path, using: writes, damage: damage), from: page)
     }
 }
 

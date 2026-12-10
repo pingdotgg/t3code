@@ -12,6 +12,33 @@ struct RecentChatID: Hashable {
 
     let machine: String
     let target: Target
+
+    static let limit = 8
+    private static let key = "recentThreads"
+
+    static func load(from defaults: UserDefaults) -> [Self] {
+        let rows = defaults.array(forKey: key) as? [[String: String]] ?? []
+        var seen = Set<Self>()
+        return rows.prefix(limit).compactMap { row in
+            guard let machine = row["machine"], !machine.isEmpty, let thread = row["thread"], !thread.isEmpty else { return nil }
+            let id = Self(machine: machine, target: .thread(thread))
+            return seen.insert(id).inserted ? id : nil
+        }
+    }
+
+    // A local draft slot can be reused. Only server thread IDs survive a relaunch.
+    static func save(_ ids: [Self], to defaults: UserDefaults) {
+        let rows = ids.compactMap { id -> [String: String]? in
+            guard case .thread(let thread) = id.target else { return nil }
+            return ["machine": id.machine, "thread": thread]
+        }
+        if rows.isEmpty { defaults.removeObject(forKey: key) }
+        else { defaults.set(rows, forKey: key) }
+    }
+
+    static func remove(machine: String, from defaults: UserDefaults = .standard) {
+        save(load(from: defaults).filter { $0.machine != machine }, to: defaults)
+    }
 }
 
 /// A scene owns one connection and navigation stack per enabled machine.
@@ -30,7 +57,7 @@ final class WorkspaceSessions {
             widgets?.restartRefresh()
         }
     }
-    private(set) var recentThreads: [RecentChatID] = []
+    private(set) var recentThreads: [RecentChatID]
     // The first editor initializes UIKit's text input stack. It has no machine
     // or draft until a chat takes it, and is never reused after that.
     lazy var firstComposer: ComposerViewController? = ComposerViewController()
@@ -44,6 +71,7 @@ final class WorkspaceSessions {
         self.defaults = defaults
         disabled = Set(defaults.stringArray(forKey: "disabledEnvironments") ?? [])
         singleMachine = defaults.bool(forKey: "showOneMachine")
+        recentThreads = RecentChatID.load(from: defaults)
     }
 
     private func makeInbox() -> MachinesViewController {
@@ -68,11 +96,11 @@ final class WorkspaceSessions {
         defaults.string(forKey: "activeEnvironment").flatMap(machine) ?? machines.first
     }
 
-    func restore(_ saved: [SavedEnvironment]) {
+    func restore(_ saved: [SavedEnvironment], preparingLaunch: Bool = false) {
         self.saved = saved
         disabled.formIntersection(saved.map(\.id))
         restoreLastSelection()
-        reconcile()
+        reconcile(preparingLaunch: preparingLaunch)
     }
 
     // Older builds saved a second chat separately. Keep the last active thread
@@ -103,7 +131,7 @@ final class WorkspaceSessions {
         reconcile()
     }
 
-    private func reconcile(reconnect: String? = nil) {
+    private func reconcile(reconnect: String? = nil, preparingLaunch: Bool = false) {
         defaults.set(disabled.sorted(), forKey: "disabledEnvironments")
         var retained: [String: WorkspaceController] = [:]
         for old in machines {
@@ -122,14 +150,24 @@ final class WorkspaceSessions {
             active?.setInbox(nil)
             inbox = nil
         }
-        machines = saved.filter { isEnabled($0.id) }.map { environment in
-            if let existing = retained[environment.id] { return existing }
-            let controller = WorkspaceController(environment: environment)
+        func make(_ environment: SavedEnvironment, preparingLaunch: Bool = false) -> WorkspaceController {
+            let controller = WorkspaceController(environment: environment, preparingLaunch: preparingLaunch)
             controller.sessions = self
             configure?(controller)
             return controller
         }
-        recentThreads.removeAll { machine($0.machine) == nil }
+        let enabled = saved.filter { isEnabled($0.id) }
+        if preparingLaunch, machines.isEmpty {
+            // Start the preferred preview before building any other machine's split view.
+            let id = defaults.string(forKey: "activeEnvironment")
+            if let first = enabled.first(where: { $0.id == id }) ?? enabled.first {
+                retained[first.id] = make(first, preparingLaunch: true)
+            }
+        }
+        machines = enabled.map { retained[$0.id] ?? make($0) }
+        let count = recentThreads.count
+        recentThreads.removeAll { machine($0.machine)?.environment.permissions.contains("orchestration:read") != true }
+        if recentThreads.count != count { RecentChatID.save(recentThreads, to: defaults) }
         active?.visibleWorkspace.chat?.viewIfLoaded?.setNeedsLayout()
         for machine in machines {
             machine.updateRetryPriority()
@@ -153,7 +191,9 @@ final class WorkspaceSessions {
     }
 
     func forgetThread(_ id: String, in environmentID: String) {
-        recentThreads.removeAll { $0.machine == environmentID && $0.target == .thread(id) }
+        guard let index = recentThreads.firstIndex(of: .init(machine: environmentID, target: .thread(id))) else { return }
+        recentThreads.remove(at: index)
+        RecentChatID.save(recentThreads, to: defaults)
         active?.visibleWorkspace.chat?.viewIfLoaded?.setNeedsLayout()
     }
 
@@ -164,6 +204,8 @@ final class WorkspaceSessions {
         if let thread {
             let next = RecentChatID(machine: draft.machine, target: .thread(thread))
             if !recentThreads.contains(next) { recentThreads.insert(next, at: index) }
+            RecentChatID.save(recentThreads, to: defaults)
+            machine(draft.machine)?.refreshThreadHistory()
         }
         active?.visibleWorkspace.chat?.viewIfLoaded?.setNeedsLayout()
     }
@@ -183,14 +225,17 @@ final class WorkspaceSessions {
         guard let id else { return }
         recentThreads.removeAll { $0 == id }
         recentThreads.insert(id, at: 0)
-        if recentThreads.count > 8 {
+        if recentThreads.count > RecentChatID.limit {
             let removed = recentThreads.removeLast()
             if case .draft(let key) = removed.target { machine(removed.machine)?.recentFiles[key] = nil }
         }
+        RecentChatID.save(recentThreads, to: defaults)
+        workspace.refreshThreadHistory()
         workspace.chat?.viewIfLoaded?.setNeedsLayout()
     }
 
     func display(_ controller: WorkspaceController?) {
+        let restoring = active == nil ? controller?.restoringThreadID : nil
         if active !== controller {
             if let active {
                 active.visibleWorkspace.chat?.rememberFocus()
@@ -201,6 +246,9 @@ final class WorkspaceSessions {
         active = controller
         defaults.set(controller?.environment.id, forKey: "activeEnvironment")
         updateInbox()
+        if let controller, let restoring {
+            controller.threadList.revealSelection(.init(machine: controller.environment.id, target: .thread(restoring)))
+        }
     }
 
     private func updateInbox() {

@@ -55,21 +55,13 @@ import UIKit
         var files: [ComposerAttachment] = []
         do {
             try composer.validateRestore([])
-            let prompt: TimelineItem
-            if item.raw["textOmitted"] == true {
-                let raw = try await data.item(threadID: target.threadID, itemID: item.id)
-                guard let full = TimelineItem(wire: raw), full.kind == .user, raw["textOmitted"] != true
-                else { throw WorkspaceReadError.missingItem }
-                prompt = full
-            } else {
-                prompt = item
-            }
-            files = try await Self.download(prompt.attachments, rpc: commands.rpc)
+            let prompt = try await Self.loadPrompt(item, in: target.threadID, data: data, rpc: commands.rpc)
+            files = prompt.attachments
             try composer.validateRestore(files)
             let updates = await data.thread(target.threadID)
             let skipped = try await commands.rewind(item, target: target, catalog: catalog,
                                                    restoreFiles: restoreFiles, updates: updates)
-            composer.restoreMessage(prompt.userInput, attachments: files, context: prompt.raw["context"])
+            composer.restoreMessage(prompt)
             if !skipped.isEmpty {
                 show(String(localized: "These repositories kept their changes"), skipped.joined(separator: "\n"), from: host)
             }
@@ -79,18 +71,47 @@ import UIKit
         }
     }
 
-    @concurrent private static func download(_ attachments: [JSON], rpc: RPCClient) async throws -> [ComposerAttachment] {
+    @concurrent static func loadPrompt(_ item: TimelineItem, in threadID: String, data: WorkspaceData,
+                                       rpc: RPCClient) async throws -> DraftMessage {
+        let prompt: TimelineItem
+        if item.raw["textOmitted"] == true {
+            let raw = try await data.item(threadID: threadID, itemID: item.id)
+            guard let full = TimelineItem(wire: raw), full.kind == .user, full.id == item.id,
+                  raw["threadId"].string == threadID, full.runId == item.runId, raw["nodeId"] == item.raw["nodeId"],
+                  raw["messageId"] == item.raw["messageId"], raw["updatedAt"] == item.raw["updatedAt"],
+                  raw["textOmitted"] != true, raw["text"].string != nil, full.attachments == item.attachments,
+                  raw["context"] == item.raw["context"], full.sender == item.sender
+            else { throw WorkspaceReadError.missingItem }
+            prompt = full
+        } else {
+            prompt = item
+        }
+        let input = prompt.userInput
+        let restored = ComposerReference.decode(input, context: prompt.raw["context"])
+        if let records = prompt.raw["context"]["records"].array, !records.isEmpty {
+            let wire = ComposerReference.encode(restored.text, references: restored.references)
+            guard wire.text.utf8.elementsEqual(input.utf8), Set(wire.context?["records"].array ?? []) == Set(records) else {
+                throw ComposerProblem("This message contains references that can’t be restored here. Your draft is unchanged.")
+            }
+        }
         var files: [ComposerAttachment] = []
         do {
-            for attachment in attachments {
+            for attachment in prompt.attachments {
+                try Task.checkCancellation()
                 guard let id = attachment["id"].string else { throw WorkspaceReadError.missingItem }
                 let name = attachment["name"].string ?? String(localized: "Attachment")
                 let resource: JSON = ["_tag": "attachment", "attachmentId": .string(id)]
                 let asset = try await AttachmentPreview.download(
                     resource, name: name, mime: attachment["mimeType"].string, rpc: rpc)
-                files.append(try withExtendedLifetime(asset) { try ComposerAttachment.copy(from: asset.url, name: name) })
+                var file = try withExtendedLifetime(asset) { try ComposerAttachment.copy(from: asset.url, name: name) }
+                if attachment["source"]["_tag"] == "pasted-text" { file.pastedText = true }
+                files.append(file)
+                if let size = attachment["sizeBytes"].int, file.sizeBytes != size {
+                    throw ComposerProblem("Could not read \(name).")
+                }
             }
-            return files
+            return DraftMessage(text: restored.text, attachments: files, freshContext: prompt.raw["freshContext"] == true,
+                                references: restored.references)
         } catch {
             files.forEach { $0.remove() }
             throw error

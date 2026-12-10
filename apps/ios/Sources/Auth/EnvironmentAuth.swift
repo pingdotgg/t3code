@@ -244,6 +244,13 @@ actor EnvironmentAuth {
         guard !needsCloudRemoval, try read("connect-account") == account else { throw ConnectError.signedOut }
     }
 
+    func connectOnlyMachines(for session: ConnectSession) throws -> [SavedEnvironment] {
+        try requireAccount(session.account)
+        guard pendingSignOut != session.id else { throw ConnectError.signedOut }
+        let direct = Set(try sessions().filter { !$0.environment.isCloud }.map(\.environment.id))
+        return try selectedRoutes().filter { !direct.contains($0.id) }
+    }
+
     private func validate(_ change: AccountSwitch) throws {
         guard change.generation == cloudGeneration, pendingSignOut != change.session.id,
               try read("connect-account") == change.previous else {
@@ -310,6 +317,7 @@ actor EnvironmentAuth {
         ReadingPositions.remove(environmentID: id)
         await ReadAloudPreferences.removeHost(for: id)
         await HomeShortcuts.update(removing: id)
+        RecentChatID.remove(machine: id)
         UserDefaults.standard.removeObject(forKey: "openThread/" + id)
         UserDefaults.standard.removeObject(forKey: "openTool/" + id)
         try await FileEdits.shared.remove(environment: id)

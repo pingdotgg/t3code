@@ -1,7 +1,7 @@
 import UIKit
 
 final class SidebarProjects: UITableViewController, UISearchResultsUpdating {
-    enum Mode: Equatable { case filter, settings, review, move(includeScratch: Bool) }
+    enum Mode: Equatable { case filter, settings, review, move(includeScratch: Bool, machine: String) }
 
     static func filterAction(machine: String, projects: [Project], selectedID: String?,
                              present: @escaping (UINavigationController) -> Void,
@@ -42,10 +42,12 @@ final class SidebarProjects: UITableViewController, UISearchResultsUpdating {
         super.viewDidLoad()
         view.backgroundColor = .black
         tableView.keyboardDismissMode = .onDrag
-        title = switch mode {
-        case .filter: String(localized: "Filter by project")
-        case .settings: String(localized: "Project settings")
-        case .review, .move: String(localized: "Choose a project")
+        switch mode {
+        case .filter: title = String(localized: "Filter by project")
+        case .settings: title = String(localized: "Project settings")
+        case .review: title = String(localized: "Choose a project")
+        case .move(_, let machine):
+            navigationItem.setTitle(String(localized: "Choose a project"), machine: visibleApprovalText(machine))
         }
         navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak self] _ in
             self?.navigationController?.presentingViewController?.dismiss(animated: true)
@@ -72,7 +74,9 @@ final class SidebarProjects: UITableViewController, UISearchResultsUpdating {
     override func numberOfSections(in tableView: UITableView) -> Int { 2 }
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        section == 0 ? (mode == .filter || mode == .move(includeScratch: true) ? 1 : 0) : visible.count
+        guard section == 0 else { return visible.count }
+        if case .move(let scratch, _) = mode { return scratch ? 1 : 0 }
+        return mode == .filter ? 1 : 0
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {

@@ -93,8 +93,8 @@ extension WorkspaceController {
             else { presenter.reportFailure(RPCError(String(localized: "No projects yet"))) }
             return
         }
-        let picker = SidebarProjects(projects: choices, mode: .move(includeScratch: scratch), selectedID: nil)
-        picker.navigationItem.prompt = visibleApprovalText(moveMachineName)
+        let picker = SidebarProjects(projects: choices, mode: .move(includeScratch: scratch, machine: moveMachineName),
+                                     selectedID: nil)
         picker.onPick = pick
         presenter.present(UINavigationController(rootViewController: picker), animated: true)
     }
