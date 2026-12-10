@@ -312,6 +312,8 @@ describe("serializeRenderedMarkdownFragment", () => {
     [String.raw`C:\work\[id]\page.tsx`, "https://example.com"],
     ["C:/work/a]b", "https://example.com"],
     ["C:]", "https://example.com"],
+    ["Setup", "#setup"],
+    ["#setup", "#setup"],
   ] as const)("keeps the link label and destination: %s", (label, href) => {
     const anchor = new FakeElement("A", [], { href }).append(new FakeText(label));
     const container = new FakeElement("DIV").append(anchor);
