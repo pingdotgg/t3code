@@ -730,13 +730,43 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     }
 
     func insertTerminalContext(_ record: JSON) throws {
-        guard let key = draftKey, threadID != nil, !sendBusy, draft.pendingSend == nil, draft.edit == nil,
+        guard threadID != nil, record["kind"] == "terminal" else { throw ComposerProblem("Open a writable draft first.") }
+        try insertContext(record, checkout: nil)
+    }
+
+    func reviewInsertion(_ record: JSON, checkout: Data?) -> (String) throws -> Void {
+        { [weak self, draftIdentity, draftKey] note in
+            guard let self, draftIdentity == self.draftIdentity, self.draftKey == draftKey else {
+                throw ComposerProblem("The draft changed. Open the quote again.")
+            }
+            try insertContext(ComposerReference.commenting(record, with: note), checkout: checkout)
+        }
+    }
+
+    var reviewReferences: [ComposerReference]? {
+        guard let refs = draft.references, refs.contains(where: { $0.reviewCheckout != nil }),
+              !sendBusy, draft.pendingSend == nil, draft.edit == nil else { return nil }
+        return refs
+    }
+
+    func relocateReviews(_ updates: [Int: JSON], matching refs: [ComposerReference]) {
+        guard let key = draftKey, reviewReferences == refs, presentedViewController == nil,
               editor.isEditable, editor.markedTextRange == nil, ComposerDrafts.readIfValid(key) == draft,
-              record["kind"] == "terminal", let label = ComposerReference.label(record),
+              let selection = draft.replaceReferences(updates, selection: editor.selectedRange) else { return }
+        displayDraftText()
+        editor.selectedRange = selection
+        textViewDidChange(editor)
+        persist()
+    }
+
+    private func insertContext(_ record: JSON, checkout: Data?) throws {
+        guard let key = draftKey, !sendBusy, draft.pendingSend == nil, draft.edit == nil,
+              editor.isEditable, editor.markedTextRange == nil, ComposerDrafts.readIfValid(key) == draft,
+              let label = ComposerReference.label(record),
               let selection = Range(editor.selectedRange, in: draft.text) else {
             throw ComposerProblem("Open a writable draft first.")
         }
-        // Attaching output from another pane must not replace a selection in the composer.
+        // Attaching context from another pane must not replace a selection in the composer.
         let index = selection.upperBound
         let caret = index.utf16Offset(in: draft.text)
         let before = draft.text[..<index].last?.isWhitespace == false ? " " : ""
@@ -745,7 +775,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         var next = draft
         next.adjustReferences(replacing: NSRange(location: caret, length: 0), delta: insertion.utf16.count)
         next.text.insert(contentsOf: insertion, at: index)
-        next.references = ((next.references ?? []) + [ComposerReference(range: range, record: record)])
+        next.references = ((next.references ?? []) + [ComposerReference(range: range, record: record, reviewCheckout: checkout)])
             .sorted { $0.range.location < $1.range.location }
         let wire = next.message.wire
         guard let records = wire.context?["records"].array, records.contains(record),
@@ -1992,7 +2022,8 @@ extension ComposerViewController: UIGestureRecognizerDelegate {
               let position = editor.closestPosition(to: point) else { return nil }
         let offset = editor.offset(from: editor.beginningOfDocument, to: position)
         return references.first { ref in
-            guard ref.record["kind"] == "assistant-citation" || ref.record["kind"] == "terminal",
+            guard ref.record["kind"] == "assistant-citation" || ref.record["kind"] == "terminal" ||
+                    ComposerReference.isReview(ref.record),
                   offset >= ref.range.location, offset <= NSMaxRange(ref.range),
                   let start = editor.position(from: editor.beginningOfDocument, offset: ref.range.location),
                   let end = editor.position(from: start, offset: ref.range.length),
@@ -2005,7 +2036,7 @@ extension ComposerViewController: UIGestureRecognizerDelegate {
 
     @objc private func tapReference(_ tap: UITapGestureRecognizer) {
         guard presentedViewController == nil, let ref = reference(at: tap.location(in: editor)) else { return }
-        if let reader = TerminalContextViewController.reader(for: ref.record) {
+        if let reader = TerminalContextViewController.reader(for: ref.record, in: (parent as? ChatController)?.workspace) {
             present(reader, animated: true)
         } else {
             openQuote(ref)
@@ -2015,7 +2046,7 @@ extension ComposerViewController: UIGestureRecognizerDelegate {
     func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
         guard let ref = draft.references?.first(where: {
             NSLocationInRange(range.location, $0.range) && NSMaxRange(range) <= NSMaxRange($0.range)
-        }), ref.citation != nil else { return nil }
+        }), ref.citation != nil || ComposerReference.isReview(ref.record) else { return nil }
         let open = UIAction(title: String(localized: "Open quote"), image: UIImage(systemName: "text.quote")) { [weak self] _ in
             self?.openQuote(ref)
         }
@@ -2024,12 +2055,17 @@ extension ComposerViewController: UIGestureRecognizerDelegate {
 
     private func openQuote(_ reference: ComposerReference) {
         guard let key = draftKey, !sendBusy, editor.isEditable, editor.markedTextRange == nil,
-              presentedViewController == nil, draft.references?.contains(reference) == true,
-              let citation = reference.citation else { return }
-        let sheet = CitationViewController(citation: citation)
+              presentedViewController == nil, draft.references?.contains(reference) == true else { return }
+        let sheet: CitationViewController
+        if let citation = reference.citation {
+            sheet = CitationViewController(citation: citation)
+        } else if ComposerReference.isReview(reference.record) {
+            sheet = CitationViewController(review: reference.record)
+        } else { return }
         sheet.saveComment = { [weak self, draftIdentity, editingQueuedRunID] note in
             guard let self, self.draftIdentity == draftIdentity, draftKey == key,
-                  self.editingQueuedRunID == editingQueuedRunID, !sendBusy, editor.isEditable else {
+                  self.editingQueuedRunID == editingQueuedRunID, !sendBusy, editor.isEditable,
+                  editor.markedTextRange == nil, ComposerDrafts.readIfValid(key) == draft else {
                 throw ComposerProblem("The draft changed. Open the quote again.")
             }
             let range = try draft.setComment(note, for: reference)
@@ -2038,7 +2074,9 @@ extension ComposerViewController: UIGestureRecognizerDelegate {
             textViewDidChange(editor)
             persist()
         }
-        present(UINavigationController(rootViewController: sheet), animated: true)
+        let nav = UINavigationController(rootViewController: sheet)
+        (parent as? ChatController)?.workspace?.placeSheet(nav)
+        present(nav, animated: true)
     }
 }
 

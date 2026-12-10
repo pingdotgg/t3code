@@ -25,6 +25,12 @@ final class GitRepositoryPicker: UITableViewController {
     required init?(coder: NSCoder) { fatalError() }
     deinit { request?.cancel() }
 
+    static func checkoutWarning(required branch: String, current: String?) -> String {
+        let required = String(localized: "Requires branch \(visibleApprovalText(branch))")
+        let restore = String(localized: "Restore the original checkout, then try again.")
+        return [required, current, restore].compactMap { $0 }.joined(separator: "\n")
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         tableView.backgroundColor = .black
@@ -100,12 +106,28 @@ final class GitRepositoryPicker: UITableViewController {
                 else { load() }
             } catch {
                 guard let self, !Task.isCancelled else { return }
-                load()
-                if view.window != nil {
-                    let detail = (error as? RPCError)?.detail["detail"].string
-                    reportFailure(RPCError(detail ?? error.localizedDescription))
-                }
+                showAddFailure(error)
             }
         }
+    }
+
+    private func showAddFailure(_ error: Error) {
+        let failure = (error as? RPCError)?.detail
+        var message = UIContentUnavailableConfiguration.empty()
+        message.text = String(localized: "Couldn’t add repository")
+        if let checkout = failure?.object?["checkoutBranch"] {
+            let current = checkout.string.map { String(localized: "Current branch \(visibleApprovalText($0))") }
+            message.secondaryText = Self.checkoutWarning(required: branch, current: current)
+        } else {
+            message.secondaryText = failure?["detail"].string ?? error.localizedDescription
+        }
+        message.button.title = String(localized: "Open Changes")
+        message.buttonProperties.primaryAction = UIAction { [weak self] _ in
+            guard let self, let navigationController, navigationController.topViewController === self else { return }
+            navigationController.popViewController(animated: true)
+        }
+        message.secondaryButton.title = String(localized: "Try again")
+        message.secondaryButtonProperties.primaryAction = UIAction { [weak self] _ in self?.load() }
+        contentUnavailableConfiguration = message
     }
 }

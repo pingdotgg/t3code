@@ -57,17 +57,22 @@ struct TerminalScript {
 // A terminal ID can be reused. The host rotates the generation on restart or clear.
 struct TerminalRestoration: Codable, Equatable {
     let id: String
-    let generation: String
+    var generation: String
+    let pid: Int?
 
     init?(_ snapshot: JSON) {
         guard snapshot["status"] == "running", let id = snapshot["terminalId"].string, !id.isEmpty,
+              let pid = snapshot["pid"].int, pid > 0,
               let generation = snapshot["sessionGeneration"].string, !generation.isEmpty else { return nil }
         self.id = id
         self.generation = generation
+        self.pid = pid
     }
 
     func matches(_ tab: TerminalTab, cwd: String, worktreePath: String?) -> Bool {
-        guard tab.running, tab.id == id, tab.cwd.utf8.elementsEqual(cwd.utf8) else { return false }
+        // Older bookmarks only have the ID and generation.
+        guard tab.running, tab.id.utf8.elementsEqual(id.utf8), pid == nil || tab.pid == pid,
+              tab.cwd.utf8.elementsEqual(cwd.utf8) else { return false }
         if let worktreePath { return tab.worktreePath?.utf8.elementsEqual(worktreePath.utf8) == true }
         return tab.worktreePath == nil
     }
@@ -79,6 +84,7 @@ struct TerminalTab: Equatable {
     let cwd: String
     let worktreePath: String?
     let running: Bool
+    let pid: Int?
 
     init?(_ value: JSON, threadID: String) {
         guard value["threadId"].string == threadID,
@@ -95,6 +101,7 @@ struct TerminalTab: Equatable {
         self.cwd = cwd
         worktreePath = value["worktreePath"].string
         running = value["status"] == "running" || value["status"] == "starting"
+        pid = value["pid"].int
     }
 
     static func number(_ id: String) -> Int? {

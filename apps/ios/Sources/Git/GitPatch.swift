@@ -60,6 +60,7 @@ struct GitPatch: Sendable {
     var additions = 0
     var deletions = 0
     var isDeleted = false
+    var isPartial = false
 
     func comparison(at row: Int) -> WordComparison? {
         let line = lines[row]
@@ -77,10 +78,18 @@ struct GitPatch: Sendable {
         "\(location(for: line))\n> \(line.text)\n\n"
     }
 
-    func excerpt(from anchor: Int, through end: Int) -> (location: String, diff: String)? {
+    struct Excerpt {
+        let location: String
+        let diff: String
+        let startIndex: Int
+        let endIndex: Int
+        let rangeLabel: String
+    }
+
+    func excerpt(from anchor: Int, through end: Int) -> Excerpt? {
         guard lines.indices.contains(anchor), lines.indices.contains(end) else { return nil }
         let rows = lines[min(anchor, end)...max(anchor, end)]
-        guard rows.first?.number != nil, rows.last?.number != nil else { return nil }
+        guard let first = rows.first?.number, let last = rows.last?.number else { return nil }
         var diff = ""
         var remaining = 64_000
         // A selection can cross collapsed context. Start a new hunk instead of
@@ -114,8 +123,44 @@ struct GitPatch: Sendable {
         let after = span(rows.compactMap { $0.kind == .deletion ? nil : $0.number })
         let old = "\(previousPath ?? path):\(before)"
         let new = "\(path):\(after)"
-        if after.isEmpty { return (old + " (removed)", diff) }
-        return (rows.contains { $0.kind == .deletion } ? "\(old) → \(new)" : new, diff)
+        let location = after.isEmpty ? old + " (removed)" : rows.contains { $0.kind == .deletion } ? "\(old) → \(new)" : new
+        // Shared review offsets count numbered rows only, including unchanged context.
+        let start = lines[..<rows.startIndex].count { $0.number != nil }
+        let count = rows.count { $0.number != nil }
+        let marker = before.isEmpty ? "+" : after.isEmpty ? "-" : ""
+        let range = first > last ? "\(count) lines" : first == last ? "\(marker)\(first)" : "\(marker)\(first) to \(marker)\(last)"
+        return Excerpt(location: location, diff: diff, startIndex: start, endIndex: start + count - 1, rangeLabel: range)
+    }
+
+    // A reading position can use a nearby line. A comment needs one exact match,
+    // including the sign, whitespace and Unicode spelling of each complete row.
+    struct ReviewRows {
+        private var body = Data([10])
+        private var rows: [Int] = []
+
+        init(_ file: GitPatch) {
+            for (row, line) in file.lines.enumerated() where line.number != nil {
+                rows.append(row)
+                body.append(line.kind == .addition ? 43 : line.kind == .deletion ? 45 : 32)
+                body.append(contentsOf: line.text.utf8)
+                body.append(10)
+            }
+        }
+
+        func match(_ diff: String) -> ClosedRange<Int>? {
+            var selected = Data([10])
+            var count = 0
+            for line in diff.utf8.split(separator: 10) where line.first != 64 {
+                selected.append(contentsOf: line)
+                selected.append(10)
+                count += 1
+            }
+            guard count > 0, let found = body.range(of: selected),
+                  body.range(of: selected, options: .backwards) == found else { return nil }
+            let start = body[..<found.lowerBound].count { $0 == 10 }
+            guard rows.indices.contains(start + count - 1) else { return nil }
+            return rows[start]...rows[start + count - 1]
+        }
     }
 
     // Additions and deletions can share a line number. Follow the text if
@@ -134,7 +179,7 @@ struct GitPatch: Sendable {
         return nearest ?? sameNumber ?? lines.indices.last.map { min(row, $0) }
     }
 
-    static func parse(_ diff: String, folder: String = "", fallback: String = "") -> [GitPatch] {
+    static func parse(_ diff: String, folder: String = "", fallback: String = "", partial: Bool = false) -> [GitPatch] {
         var files: [GitPatch] = []
         var file = GitPatch(path: fallback)
         var old = 0
@@ -146,6 +191,7 @@ struct GitPatch: Sendable {
             guard !file.lines.isEmpty else { return }
             file.previousPath = file.previousPath.flatMap { $0 == file.path ? nil : prefix + $0 }
             file.path = prefix + file.path
+            file.isPartial = partial
             files.append(file)
         }
 

@@ -24,14 +24,22 @@ final class TerminalContextViewController: UITableViewController {
 
     required init?(coder: NSCoder) { nil }
 
-    static func reader(for record: JSON) -> UINavigationController? {
+    static func reader(for record: JSON, in workspace: WorkspaceController?) -> UINavigationController? {
         guard record["kind"] == "terminal", let text = record["text"].string,
               let label = ComposerReference.label(record) else { return nil }
-        let page = TerminalTextSelectionViewController(
-            text: text, font: .monospacedSystemFont(ofSize: max(14, ReadingPreferences().terminalSize), weight: .regular))
+        let font = UIFont.monospacedSystemFont(ofSize: max(14, ReadingPreferences().terminalSize), weight: .regular)
+        let page = TerminalTextSelectionViewController(text: text, font: font)
         page.loadViewIfNeeded()
         page.title = label
-        return UINavigationController(rootViewController: page)
+        let nav = HorizontalNavigation(rootViewController: page)
+        workspace?.placeSheet(nav, leading: workspace?.hasInspector == true)
+        let bounds = (text as NSString).boundingRect(with: CGSize(width: 320, height: 520),
+            options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font], context: nil)
+        let height = max(200, ceil(bounds.height) + 120)
+        nav.preferredContentSize = CGSize(width: 400, height: height)
+        nav.sheetPresentationController?.detents = [.custom { min(height, $0.maximumDetentValue) }, .large()]
+        nav.sheetPresentationController?.prefersGrabberVisible = true
+        return nav
     }
 
     override func viewDidLoad() {

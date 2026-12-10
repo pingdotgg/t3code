@@ -306,6 +306,7 @@
 "Choose a clone URL." = "Välj en URL för kloningen.";
 "Choose a current line" = "Välj en aktuell rad";
 "Choose a line in the same block of changes." = "Välj en rad i samma ändringsblock.";
+"Choose a line in the same file." = "Välj en rad i samma fil.";
 "Choose a model" = "Välj en modell";
 "Choose a new file in an existing workspace folder. If the server cannot create it, use Copy plan or Share." = "Ange ett nytt filnamn i en befintlig mapp i arbetsytan. Om servern inte kan skapa filen väljer du ”Kopiera plan” eller ”Dela”.";
 "Choose a project" = "Välj ett projekt";
@@ -408,6 +409,7 @@
 "Could not get a pairing code. Enter a code from that machine." = "Det gick inte att hämta en parkopplingskod. Ange en kod från den andra datorn.";
 "Could not load linked machines." = "Det gick inte att läsa in länkade datorer.";
 "Could not load linked machines. Close this request and try again." = "Det gick inte att läsa in länkade datorer. Stäng den här begäran och försök igen.";
+"Couldn’t add repository" = "Det gick inte att lägga till repot";
 "Couldn’t open this local server. Check the port and preview tunnel, then reload." = "Det gick inte att öppna den lokala servern. Kontrollera porten och tunneln för förhandsvisning och läs sedan in sidan igen.";
 "Couldn’t resume this thread" = "Tråden kunde inte återupptas";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "Skapa en länk under Delning och åtkomst på den andra datorn och klistra sedan in koden här.";
@@ -1287,6 +1289,7 @@
 "Review again" = "Granska igen";
 "Review approval" = "Granska begäran";
 "Review comment" = "Granskningskommentar";
+"Review comments can contain up to 16,000 characters." = "En granskningskommentar kan innehålla högst 16 000 tecken.";
 "Review copies" = "Granska kopior";
 "Review edit" = "Granska redigering";
 "Review feedback" = "Granska synpunkter";
@@ -1758,6 +1761,7 @@
 "This workspace is no longer open." = "Den här arbetsytan är stängd.";
 "Thread" = "Tråd";
 "Thread actions" = "Trådåtgärder";
+"Thread branch %@" = "Trådens gren %@";
 "Thread list" = "Trådlista";
 "Thread or prompt link" = "Länk till tråd eller prompt";
 "Thread settings" = "Trådinställningar";

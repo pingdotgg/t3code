@@ -306,6 +306,7 @@
 "Choose a clone URL." = "Wybierz adres URL do klonowania.";
 "Choose a current line" = "Wybierz aktualny wiersz";
 "Choose a line in the same block of changes." = "Wybierz wiersz w tym samym bloku zmian.";
+"Choose a line in the same file." = "Wybierz wiersz w tym samym pliku.";
 "Choose a model" = "Wybierz model";
 "Choose a new file in an existing workspace folder. If the server cannot create it, use Copy plan or Share." = "Podaj nową nazwę pliku w istniejącym folderze obszaru roboczego. Jeśli serwer nie może utworzyć pliku, wybierz „Kopiuj plan” lub „Udostępnij”.";
 "Choose a project" = "Wybierz projekt";
@@ -408,6 +409,7 @@
 "Could not get a pairing code. Enter a code from that machine." = "Nie udało się uzyskać kodu parowania. Wpisz kod z tamtego komputera.";
 "Could not load linked machines." = "Nie udało się wczytać połączonych komputerów.";
 "Could not load linked machines. Close this request and try again." = "Nie udało się wczytać połączonych komputerów. Zamknij tę prośbę i spróbuj ponownie.";
+"Couldn’t add repository" = "Nie można dodać repozytorium";
 "Couldn’t open this local server. Check the port and preview tunnel, then reload." = "Nie można otworzyć tego serwera lokalnego. Sprawdź port i tunel podglądu, a następnie odśwież stronę.";
 "Couldn’t resume this thread" = "Nie można wznowić tego wątku";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "Na drugim komputerze utwórz połączenie w sekcji „Udostępnianie i dostęp”, a następnie wklej tutaj jego kod.";
@@ -1287,6 +1289,7 @@
 "Review again" = "Sprawdź ponownie";
 "Review approval" = "Sprawdź prośbę o zatwierdzenie";
 "Review comment" = "Komentarz przeglądu";
+"Review comments can contain up to 16,000 characters." = "Komentarz przeglądu może mieć do 16 000 znaków.";
 "Review copies" = "Przejrzyj kopie";
 "Review edit" = "Sprawdź edycję";
 "Review feedback" = "Sprawdź opinię";
@@ -1758,6 +1761,7 @@
 "This workspace is no longer open." = "Ten obszar roboczy jest już zamknięty.";
 "Thread" = "Wątek";
 "Thread actions" = "Działania wątku";
+"Thread branch %@" = "Gałąź wątku %@";
 "Thread list" = "Lista wątków";
 "Thread or prompt link" = "Link do wątku lub promptu";
 "Thread settings" = "Ustawienia wątku";

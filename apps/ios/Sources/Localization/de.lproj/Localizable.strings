@@ -306,6 +306,7 @@
 "Choose a clone URL." = "Wähle eine URL zum Klonen.";
 "Choose a current line" = "Aktuelle Zeile auswählen";
 "Choose a line in the same block of changes." = "Wähle eine Zeile im selben Änderungsblock.";
+"Choose a line in the same file." = "Wähle eine Zeile in derselben Datei.";
 "Choose a model" = "Modell wählen";
 "Choose a new file in an existing workspace folder. If the server cannot create it, use Copy plan or Share." = "Gib einen neuen Dateinamen in einem vorhandenen Ordner des Arbeitsbereichs ein. Falls der Server die Datei nicht anlegen kann, wähle „Plan kopieren“ oder „Teilen“.";
 "Choose a project" = "Projekt auswählen";
@@ -408,6 +409,7 @@
 "Could not get a pairing code. Enter a code from that machine." = "Kopplungscode konnte nicht abgerufen werden. Gib einen Code von diesem Rechner ein.";
 "Could not load linked machines." = "Verknüpfte Rechner konnten nicht geladen werden.";
 "Could not load linked machines. Close this request and try again." = "Verknüpfte Rechner konnten nicht geladen werden. Schließe diese Anfrage und versuche es erneut.";
+"Couldn’t add repository" = "Repository konnte nicht hinzugefügt werden";
 "Couldn’t open this local server. Check the port and preview tunnel, then reload." = "Dieser lokale Server konnte nicht geöffnet werden. Prüfe den Port und den Vorschautunnel und lade die Seite neu.";
 "Couldn’t resume this thread" = "Thread konnte nicht fortgesetzt werden";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "Erstelle auf dem anderen Rechner unter „Freigabe & Zugriff“ eine Verknüpfung und füge den Code hier ein.";
@@ -1287,6 +1289,7 @@
 "Review again" = "Erneut prüfen";
 "Review approval" = "Anfrage prüfen";
 "Review comment" = "Review-Kommentar";
+"Review comments can contain up to 16,000 characters." = "Ein Review-Kommentar darf bis zu 16.000 Zeichen enthalten.";
 "Review copies" = "Kopien prüfen";
 "Review edit" = "Bearbeitung prüfen";
 "Review feedback" = "Rückmeldung prüfen";
@@ -1758,6 +1761,7 @@
 "This workspace is no longer open." = "Dieser Arbeitsbereich ist nicht mehr geöffnet.";
 "Thread" = "Thread";
 "Thread actions" = "Thread-Aktionen";
+"Thread branch %@" = "Branch des Threads %@";
 "Thread list" = "Thread-Liste";
 "Thread or prompt link" = "Link zu Thread oder Prompt";
 "Thread settings" = "Thread-Einstellungen";

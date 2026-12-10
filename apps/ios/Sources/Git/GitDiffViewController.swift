@@ -1,7 +1,9 @@
 import UIKit
 
 final class GitDiffViewController: UITableViewController {
+    var review: DiffReview?
     var onQuote: ((String) -> Void)?
+    private var canQuote: Bool { review != nil || onQuote != nil }
     var onComment: ((GitPatch, Int) -> Void)?
     var initialRow: ((GitPatch) -> Int?)?
     var workspace: WorkspaceFiles?
@@ -11,6 +13,7 @@ final class GitDiffViewController: UITableViewController {
     private var ignoreWhitespace = false
     private(set) var task: Task<Void, Never>?
     private var highlights: Task<Void, Never>?
+    private var reviewTask: Task<Void, Never>?
     private var files: [GitPatch] = []
     private var revision = 0
     private lazy var fonts = lineFonts()
@@ -42,6 +45,7 @@ final class GitDiffViewController: UITableViewController {
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
     deinit {
+        reviewTask?.cancel()
         task?.cancel()
         highlights?.cancel()
     }
@@ -111,6 +115,7 @@ final class GitDiffViewController: UITableViewController {
     }
 
     @objc func fetch() {
+        reviewTask?.cancel()
         revision &+= 1
         endSelection()
         if files.isEmpty { contentUnavailableConfiguration = UIContentUnavailableConfiguration.loading() }
@@ -129,6 +134,7 @@ final class GitDiffViewController: UITableViewController {
                 let previous = self.files
                 highlights?.cancel()
                 self.files = files
+                refreshComments()
                 tableView.reloadData()
                 if let anchor, previous.indices.contains(anchor.index.section),
                    previous[anchor.index.section].lines.indices.contains(anchor.index.row),
@@ -169,7 +175,7 @@ final class GitDiffViewController: UITableViewController {
 
     private func menuActions() -> [UIMenuElement] {
         var actions: [UIMenuElement] = []
-        if onQuote != nil, onComment == nil, files.contains(where: { $0.lines.contains { $0.number != nil } }) {
+        if canQuote, onComment == nil, files.contains(where: { $0.lines.contains { $0.number != nil } }) {
             actions.append(selectLines())
         }
         if canIgnoreWhitespace {
@@ -304,7 +310,7 @@ final class GitDiffViewController: UITableViewController {
     }
 
     private func canComment(at indexPath: IndexPath) -> Bool {
-        (onComment != nil || onQuote != nil) && (files[indexPath.section].lines[indexPath.row].number ?? 0) > 0
+        (onComment != nil || canQuote) && (files[indexPath.section].lines[indexPath.row].number ?? 0) > 0
     }
 
     override func tableView(_ tableView: UITableView, willSelectRowAt indexPath: IndexPath) -> IndexPath? {
@@ -318,7 +324,11 @@ final class GitDiffViewController: UITableViewController {
         if !selectingLines { comment(file, row: indexPath.row); return }
         guard let rangeStart else { beginSelection(at: indexPath); return }
         guard rangeStart.section == indexPath.section else {
-            prompt(String(localized: "Choose a line in the same block of changes."))
+            prompt(String(localized: "Choose a line in the same file."))
+            return
+        }
+        if review != nil {
+            addReview(file, from: rangeStart.row, through: indexPath.row)
             return
         }
         if rangeStart == indexPath {
@@ -346,7 +356,7 @@ final class GitDiffViewController: UITableViewController {
     }
 
     private func beginSelection(at index: IndexPath?) {
-        guard task == nil, onComment == nil, onQuote != nil else { return }
+        guard task == nil, onComment == nil, canQuote else { return }
         rangeStart = index
         navigationItem.rightBarButtonItem = cancelRange
         if let index, let number = files[index.section].lines[index.row].number {
@@ -381,8 +391,74 @@ final class GitDiffViewController: UITableViewController {
             onComment(file, row)
             return
         }
+        if review != nil {
+            addReview(file, from: row, through: row)
+            return
+        }
         let line = file.lines[row]
         addToMessage(title: file.location(for: line), preview: String(line.text), quote: file.quote(line))
+    }
+
+    private var reviewChat: ChatController? {
+        guard let checkout = review?.checkout, navigationController?.topViewController === self,
+              let chat = (navigationController as? ThreadTools)?.activeSource,
+              chat.canCompose, chat.thread?.archivedAt == nil, chat.environment.id == checkout.machine,
+              chat.cwd.utf8.elementsEqual(checkout.directory.utf8),
+              (chat.thread?.branch ?? "").utf8.elementsEqual((checkout.threadBranch ?? "").utf8) else { return nil }
+        return chat
+    }
+
+    private func refreshComments() {
+        guard isWorkingTree, let review, let chat = reviewChat, let refs = chat.composer.reviewReferences,
+              refs.contains(where: review.matches) else { return }
+        reviewTask = Task { [weak self, weak chat, files, rpc = chat.rpc] in
+            let updates = await review.relocated(refs, in: files)
+            guard !updates.isEmpty, !Task.isCancelled,
+                  let status = try? await rpc.call("vcs.refreshStatus", [
+                    "cwd": .string(review.checkout.repository), "localOnly": true,
+                  ]), review.checkout.matches(status), !Task.isCancelled,
+                  let self, let chat, reviewChat === chat else { return }
+            chat.composer.relocateReviews(updates, matching: refs)
+        }
+    }
+
+    private func addReview(_ file: GitPatch, from first: Int, through last: Int, immediately: Bool = false) {
+        guard let review, let chat = reviewChat, task == nil else { return }
+        guard let record = review.record(file, from: first, through: last) else {
+            let message = String(localized: "Select fewer lines to fit the context limit.")
+            if selectingLines { prompt(message) } else { reportFailure(RPCError(message)) }
+            return
+        }
+        endSelection()
+        reviewTask?.cancel()
+        reviewTask = Task { [weak self, weak chat] in
+            let origin = await review.origin(of: record, in: file)
+            guard !Task.isCancelled, let self, let chat, reviewChat === chat, presentedViewController == nil else { return }
+            presentReview(record, checkout: origin, in: chat, immediately: immediately)
+        }
+    }
+
+    private func presentReview(_ record: JSON, checkout: Data?, in chat: ChatController, immediately: Bool) {
+        let insert = chat.composer.reviewInsertion(record, checkout: checkout)
+        let finish = { [weak self, weak chat] in
+            guard let self, let chat, reviewChat === chat else { return }
+            (navigationController?.parent as? ToolPane)?.showThread()
+            chat.focusComposerIfVisible()
+        }
+        if immediately {
+            do { try insert(""); finish() }
+            catch { reportFailure(error) }
+            return
+        }
+        let sheet = CitationViewController(review: record, adding: true)
+        sheet.saveComment = { [weak self, weak chat, revision] note in
+            guard let self, let chat, self.revision == revision, reviewChat === chat else { throw WorkspaceError.unavailable }
+            try insert(note)
+        }
+        sheet.didSave = finish
+        let nav = UINavigationController(rootViewController: sheet)
+        (navigationController as? ThreadTools)?.placeSheet(nav)
+        present(nav, animated: true)
     }
 
     private func addToMessage(title: String, preview: String, quote: String) {
@@ -409,7 +485,7 @@ final class GitDiffViewController: UITableViewController {
         let allowComment = canComment(at: indexPath)
         if selectingLines { return nil }
         let select = allowComment && onComment == nil ? selectLines(start: indexPath) : nil
-        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self, revision] _ in
             var actions = [
                 UIAction(title: String(localized: "Copy line"), image: UIImage(systemName: "doc.on.doc")) { _ in
                     UIPasteboard.general.string = String(line.text)
@@ -419,6 +495,7 @@ final class GitDiffViewController: UITableViewController {
                 actions.insert(
                     UIAction(title: String(localized: "Add review comment"), image: UIImage(systemName: "bubble.left")) {
                         [weak self] _ in
+                        guard self?.revision == revision else { return }
                         self?.comment(file, row: indexPath.row)
                     }, at: 0)
             }
@@ -433,10 +510,12 @@ final class GitDiffViewController: UITableViewController {
                 UIAction(title: String(localized: "Copy path"), image: UIImage(systemName: "folder")) { _ in
                     UIPasteboard.general.string = file.path
                 })
-            if line.number != nil, let onQuote = self?.onQuote {
+            if line.number != nil, self?.canQuote == true {
                 actions.append(
-                    UIAction(title: String(localized: "Add to message"), image: UIImage(systemName: "text.bubble")) { _ in
-                        onQuote(file.quote(line))
+                    UIAction(title: String(localized: "Add to message"), image: UIImage(systemName: "text.bubble")) { [weak self] _ in
+                        guard let self, self.revision == revision else { return }
+                        if review != nil { addReview(file, from: indexPath.row, through: indexPath.row, immediately: true) }
+                        else { onQuote?(file.quote(line)) }
                     })
             }
             return UIMenu(children: actions)

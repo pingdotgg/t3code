@@ -306,6 +306,7 @@
 "Choose a clone URL." = "Elige una URL de clonación.";
 "Choose a current line" = "Elegir una línea vigente";
 "Choose a line in the same block of changes." = "Elige una línea del mismo bloque de cambios.";
+"Choose a line in the same file." = "Elige una línea del mismo archivo.";
 "Choose a model" = "Elige un modelo";
 "Choose a new file in an existing workspace folder. If the server cannot create it, use Copy plan or Share." = "Elige un nombre de archivo nuevo en una carpeta existente del espacio de trabajo. Si el servidor no puede crear el archivo, usa «Copiar plan» o «Compartir».";
 "Choose a project" = "Elige un proyecto";
@@ -408,6 +409,7 @@
 "Could not get a pairing code. Enter a code from that machine." = "No se pudo obtener un código de emparejamiento. Introduce un código de ese equipo.";
 "Could not load linked machines." = "No se pudieron cargar los equipos vinculados.";
 "Could not load linked machines. Close this request and try again." = "No se pudieron cargar los equipos vinculados. Cierra esta solicitud y vuelve a intentarlo.";
+"Couldn’t add repository" = "No se pudo añadir el repositorio";
 "Couldn’t open this local server. Check the port and preview tunnel, then reload." = "No se pudo abrir este servidor local. Comprueba el puerto y el túnel de vista previa y vuelve a cargar la página.";
 "Couldn’t resume this thread" = "No se pudo reanudar este hilo";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "Crea un vínculo en «Compartir y acceso» en el otro equipo y pega aquí el código.";
@@ -1287,6 +1289,7 @@
 "Review again" = "Revisar de nuevo";
 "Review approval" = "Revisar aprobación";
 "Review comment" = "Comentario de revisión";
+"Review comments can contain up to 16,000 characters." = "Los comentarios de revisión pueden tener hasta 16 000 caracteres.";
 "Review copies" = "Revisar copias";
 "Review edit" = "Revisar edición";
 "Review feedback" = "Revisar comentarios";
@@ -1758,6 +1761,7 @@
 "This workspace is no longer open." = "Este espacio de trabajo ya no está abierto.";
 "Thread" = "Hilo";
 "Thread actions" = "Acciones del hilo";
+"Thread branch %@" = "Rama del hilo %@";
 "Thread list" = "Lista de hilos";
 "Thread or prompt link" = "Enlace de hilo o prompt";
 "Thread settings" = "Ajustes del hilo";

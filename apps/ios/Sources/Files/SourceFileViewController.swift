@@ -244,7 +244,10 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     var editingFilePath: String? { edit == nil ? nil : path }
     var isTyping: Bool { text.isEditable && text.isFirstResponder }
     var recentFilePath: String { displayPath }
-    var restorationPath: String? { editKey.path(in: files.environment.id, cwd: files.cwd) }
+    var restorationLocation: (directory: String, path: String)? {
+        guard !serverCopy, let path = editKey.path(in: files.environment.id, cwd: files.cwd) else { return nil }
+        return (files.cwd, path)
+    }
     var readingLine: Int? { text.isEditable ? text.selectedLine : text.readingLine }
     var hasFileDraft: Bool { needsRecovery }
     var draftFileKey: FileEdits.Key? { needsRecovery ? editKey : nil }
@@ -1367,6 +1370,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         if operation != .sending, hasSavedCopies { button = copiesButton }
         else if operation != .sending, !canEditDraft { button = copyButton }
         else { button = saveButton }
+        let wasDone = showsDone
         showsDone = operation != .sending && !needsRecovery
         placeEditorAction(button)
         doneButton.isEnabled = !saving
@@ -1378,6 +1382,9 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             view.setNeedsLayout()
             search.updateEditing()
             notifyEditorChanged()
+        } else if wasDone != showsDone {
+            // A quit can follow the first edit or Undo without a background callback.
+            (navigationController as? ThreadTools)?.activeSource?.workspace?.rememberTool()
         }
         updateHistoryButtons()
     }

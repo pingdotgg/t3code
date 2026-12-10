@@ -62,6 +62,13 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         primaryNavigation.setViewControllers([root] + primaryNavigation.viewControllers.dropFirst(), animated: false)
     }
 
+    func releaseInbox() {
+        // The combined list is moving to the next window root. Avoid loading
+        // an outgoing machine's own list just to remove it in the same turn.
+        guard inbox != nil, primaryNavigation.viewControllers.count == 1 else { setInbox(nil); return }
+        primaryNavigation.setViewControllers([], animated: false)
+    }
+
     func composeFromList() {
         if inbox != nil { sessions?.compose() } else { sidebar.newThread() }
     }
@@ -140,8 +147,11 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     }
 
     private func displayColumns() {
-        guard let columns else { return }
-        columns.display(trailingWidth: canShowInspector ? geometry?.inspector : nil)
+        columns?.display(trailingWidth: canShowInspector ? geometry?.inspector : nil)
+        // A cold launch on the cover can finish syncing before the first wide layout.
+        if pendingTool != nil, canShowInspector {
+            Task { [weak self] in self?.restoreToolIfReady() }
+        }
     }
 
     func revealConversation() {
@@ -195,7 +205,13 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     private var pendingProject: String?
     private var pendingPin: (id: String, key: String)?
     private var restoredSelection = false
-    private var pendingTool: ToolBookmark?
+    private var repositoryLookup: Task<Void, Never>?
+    private var pendingTool: ToolBookmark? {
+        didSet {
+            repositoryLookup?.cancel()
+            repositoryLookup = nil
+        }
+    }
     private var toolKey: String { "openTool/" + environment.id }
     private var selectionKey: String { "openThread/" + environment.id }
     private var savedThreadID: String? { UserDefaults.standard.string(forKey: selectionKey) }
@@ -848,12 +864,13 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
 
     func closeInspector(completion: (() -> Void)? = nil) {
         guard let columns else { completion?(); return }
-        if !stopped { UserDefaults.standard.removeObject(forKey: toolKey) }
         (columns.inspector as? ThreadTools)?.localPreview?.stop()
         columns.detach()
         let pages = columns.main.viewControllers
         columns.main.setViewControllers([], animated: false)
         self.columns = nil
+        // A disappearing editor flushes its draft and can save a final bookmark during detach.
+        if !stopped { UserDefaults.standard.removeObject(forKey: toolKey) }
         secondaryNavigation.setViewControllers(pages, animated: false)
         secondaryNavigation.setNavigationBarHidden(false, animated: false)
         updateSidebar()
@@ -976,7 +993,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     private struct ToolBookmark: Codable {
         enum Page: Codable {
             case terminal(TerminalRestoration)
-            case source(path: String, line: Int?, dirty: Bool)
+            case source(directory: String, path: String, line: Int?, dirty: Bool)
             case files, changes
         }
         let threadID: String
@@ -994,7 +1011,9 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         case let terminal as TerminalViewController:
             page = terminal.restorableTerminal.map(ToolBookmark.Page.terminal)
         case let file as SourceFileViewController:
-            page = file.restorationPath.map { .source(path: $0, line: file.readingLine, dirty: file.hasFileDraft) }
+            page = file.restorationLocation.map {
+                .source(directory: $0.directory, path: $0.path, line: file.readingLine, dirty: file.hasFileDraft)
+            }
         case is FilesViewController: page = .files
         case is GitViewController: page = .changes
         default: page = nil
@@ -1010,22 +1029,54 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         restoreToolIfReady()
     }
 
-    func restoreToolIfReady() {
-        guard let saved = pendingTool, let chat, let thread = chat.thread, chat.activeSubscription != nil,
-              shellReady, viewIfLoaded?.window != nil else { return }
-        pendingTool = nil
-        guard canShowInspector, !hasInspector, chat.threadTools == nil, saved.threadID == thread.id,
+    func restoreToolIfReady(taskFolder: JSON? = nil) {
+        guard let saved = pendingTool, let chat, let thread = chat.thread, let subscription = chat.activeSubscription,
+              canShowInspector, viewIfLoaded?.window != nil, repositoryLookup == nil else { return }
+        guard !hasInspector, chat.threadTools == nil, saved.threadID == thread.id,
               savedThreadID == thread.id, thread.archivedAt == nil, thread.projectId == chat.project.id,
-              chat.project.raw["archivedAt"] == .null, saved.checkout == thread.queueCheckout(in: chat.cwd),
+              changingWorkspace != thread.id, chat.project.raw["archivedAt"] == .null,
+              saved.checkout == thread.queueCheckout(in: chat.cwd),
               saved.checkout["directory"].string?.utf8.elementsEqual(chat.cwd.utf8) == true,
-              presentedViewController == nil else { return }
+              presentedViewController == nil else { pendingTool = nil; return }
         let actions = availableActions(for: chat)
+        let cwd = chat.cwd
+        let inWorktree = !cwd.utf8.elementsEqual(chat.project.workspaceRoot.utf8)
+        // A diff can open a sibling worktree. Check current membership before reading the file.
+        if case .source(let directory, _, _, _) = saved.page, actions.contains(.files),
+           !directory.utf8.elementsEqual(cwd.utf8), inWorktree, taskFolder == nil {
+            repositoryLookup = Task { [weak self, rpc] in
+                let response = try? await rpc.call("workspace.taskFolder", ["worktreePath": .string(cwd)],
+                                                   whileActive: subscription)
+                guard let self, !Task.isCancelled else { return }
+                repositoryLookup = nil
+                guard self.chat?.activeSubscription == subscription else { restoreToolIfReady(); return }
+                restoreToolIfReady(taskFolder: response?["taskFolder"] ?? .null)
+            }
+            return
+        }
+        pendingTool = nil
         switch saved.page {
         case .terminal(let terminal) where actions.contains(.terminal) && environment.permissions.contains("terminal:read"):
             chat.terminal(restoring: terminal)
-        case .source(let path, let line, let dirty) where actions.contains(.files):
-            if dirty && environment.permissions.contains("filesystem:write") { resumeEditor(path: path, from: chat) }
-            else { chat.files(path: path, line: line) }
+        case .source(let directory, let path, let line, let dirty) where actions.contains(.files):
+            let edit = dirty && environment.permissions.contains("filesystem:write")
+            if directory.utf8.elementsEqual(cwd.utf8) {
+                if edit { resumeEditor(path: path, from: chat) }
+                else { chat.files(path: path, line: line) }
+                return
+            }
+            if inWorktree {
+                guard let taskFolder, taskFolder["projectId"].string == chat.project.id,
+                      taskFolder["projectPath"].string?.utf8.elementsEqual(cwd.utf8) == true else { return }
+            }
+            let repositories = GitRepository.tracked(chat.project.raw["trackedFolders"].array ?? [],
+                                                     inWorktree: inWorktree, taskFolder: taskFolder ?? .null)
+            guard repositories.contains(where: { $0.path.utf8.elementsEqual(directory.utf8) }) else { return }
+            showTool(.files, from: chat, replacing: true) {
+                let browser = FilesViewController(rpc: rpc, environment: environment, cwd: cwd)
+                browser.prepareSource(in: directory, path: path, line: line, edit: edit)
+                return browser
+            }
         case .files: runTool(.files, from: chat)
         case .changes: runTool(.changes, from: chat)
         default: break
@@ -1151,6 +1202,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     func stop() {
         guard !stopped else { return }
         stopped = true
+        pendingTool = nil
         for tools in retainedTools { tools.localPreview?.stop() }
         ReadAloud.stop(in: environment.id)
         stopOfflineSends()
@@ -1169,6 +1221,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     }
 
     func skipRestoration() {
+        pendingTool = nil
         restoredSelection = true
     }
 

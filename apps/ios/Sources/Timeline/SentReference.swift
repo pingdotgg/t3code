@@ -6,6 +6,7 @@ struct SentReference: Sendable {
         case thread(machine: String, id: String)
         case pullRequest(number: Int, title: String, url: URL)
         case terminal(JSON)
+        case review(JSON)
     }
 
     let label: String
@@ -37,6 +38,10 @@ struct SentReference: Sendable {
                   record["title"] == record["label"] else { return nil }
             target = .thread(machine: machine, id: thread)
         case "review-comment":
+            if ComposerReference.isReview(record) {
+                target = .review(record)
+                return
+            }
             let pull = record["pullRequest"]
             guard let number = pull["number"].int, number > 0, number <= 9_007_199_254_740_991,
                   label == "#\(number)", record["sectionId"].string == "pull-request:\(number)",
@@ -135,8 +140,14 @@ extension ChatController {
 
     func inspectReference(_ reference: SentReference) {
         guard workspace?.chat === self, isChatVisible, presentedViewController == nil else { return }
+        if case let .review(record) = reference.target {
+            let nav = UINavigationController(rootViewController: CitationViewController(review: record))
+            workspace?.placeSheet(nav)
+            present(nav, animated: true)
+            return
+        }
         if case let .terminal(record) = reference.target {
-            if let reader = TerminalContextViewController.reader(for: record) { present(reader, animated: true) }
+            if let reader = TerminalContextViewController.reader(for: record, in: workspace) { present(reader, animated: true) }
             return
         }
         // A linked child or older settled thread may be outside the current shell.
@@ -208,7 +219,7 @@ extension ChatController {
             return (owner, owner.shellReady ? name : name + " · " + offline)
         }
         switch reference.target {
-        case .terminal:
+        case .terminal, .review:
             return ReferenceDetails(message: reference.label)
         case .machine(let id):
             guard let (owner, name) = machine(id) else { return unavailable }

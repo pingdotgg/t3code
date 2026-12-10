@@ -28,7 +28,8 @@ final class BrowserTests: XCTestCase {
         let blocked = Data(("HTTP/1.1 302 Found\r\nLocation: " + otherPort + "\r\n\r\n").utf8)
         var next = LocalPreviewResponse(port: target.port)
         XCTAssertEqual(try next.receive(blocked), blocked)
-        XCTAssertFalse(target.allows(URL(string: otherPort)))
+        XCTAssertTrue(target.allows(target.url))
+        XCTAssertFalse(target.allows(URL(string: "http://\(LocalPreviewTarget.host):9000/login")))
         XCTAssertNil(target.navigationURL(otherPort))
     }
 

@@ -103,7 +103,9 @@ final class TerminalViewController: UIViewController {
             guard let self else { return }
             let controller = TerminalTextSelectionViewController(
                 text: text, font: .monospacedSystemFont(ofSize: max(14, surface.fontSize), weight: .regular))
-            present(UINavigationController(rootViewController: controller), animated: true)
+            let nav = HorizontalNavigation(rootViewController: controller)
+            (navigationController as? ThreadTools)?.placeSheet(nav)
+            present(nav, animated: true)
         }
         surface.onResize = { [weak self] _ in self?.sendSizeIfNeeded() }
         stack.axis = .vertical
@@ -313,7 +315,7 @@ final class TerminalViewController: UIViewController {
             let tab = TerminalTab(snapshot, threadID: sessions.threadID)
             let terminal = TerminalRestoration(snapshot)
             if let restoringTerminal {
-                guard let tab, terminal == restoringTerminal,
+                guard let tab, let terminal, terminal.generation == restoringTerminal.generation,
                       restoringTerminal.matches(tab, cwd: cwd, worktreePath: worktreePath) else {
                     restorationUnavailable()
                     return
@@ -329,6 +331,8 @@ final class TerminalViewController: UIViewController {
                 show(String(localized: "Could not start the terminal display."), action: .retry)
                 return
             }
+            // After the first verified snapshot, a restart or close is a normal live tab change.
+            restoringTerminal = nil
             surface.alpha = 1
             if let tab { attached = (tab, subscription, terminal) }
             stopped = snapshot["status"] == "exited" || snapshot["status"] == "error"
@@ -357,7 +361,13 @@ final class TerminalViewController: UIViewController {
         case "activity":
             surface.updateSharedGrid(event)
         case "cleared":
-            attached?.restoration = nil
+            guard selection == id, attached?.tab.id == id, attached?.subscription == subscription,
+                  event["threadId"].string == sessions.threadID, event["terminalId"].string == id else { return }
+            if let generation = event["sessionGeneration"].string, !generation.isEmpty {
+                attached?.restoration?.generation = generation
+            } else {
+                attached?.restoration = nil
+            }
             activeChat?.workspace?.rememberTool()
             _ = surface.reset(history: event["pendingControlSequence"].string ?? "")
             command?.hasOutput = surface.hasOutput
@@ -476,7 +486,9 @@ final class TerminalViewController: UIViewController {
             show(title + "\n" + message)
             return
         }
-        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        let inPane = chat.workspace?.canShowInspector == true
+        let alert = UIAlertController(title: title, message: message, preferredStyle: inPane ? .actionSheet : .alert)
+        alert.popoverPresentationController?.sourceItem = more
         let canOpen = chat.workspace?.availableActions(for: chat).contains(.changes) == true
         if canOpen {
             alert.addAction(UIAlertAction(title: String(localized: "Open Changes"), style: .default) { [weak self, weak chat] _ in
@@ -484,7 +496,8 @@ final class TerminalViewController: UIViewController {
                 chat.workspace?.runTool(.changes, from: chat)
             })
         }
-        alert.addAction(UIAlertAction(title: canOpen ? String(localized: "Cancel") : String(localized: "OK"), style: .cancel))
+        alert.addAction(UIAlertAction(title: canOpen ? String(localized: "Cancel") : String(localized: "OK"),
+                                      style: canOpen ? .cancel : .default))
         present(alert, animated: true)
     }
 

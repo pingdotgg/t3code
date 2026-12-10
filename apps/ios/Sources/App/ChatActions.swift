@@ -262,13 +262,6 @@ extension ChatController {
             let controller = GitViewController(rpc: rpc, environment: environment, cwd: cwd,
                                                threadID: threadID, checkpoints: detail?.checkpoints ?? [], project: project)
             controller.isRunning = thread?.isRunning == true
-            if canCompose {
-                controller.onQuote = { [weak tools = threadTools] text in
-                    guard let chat = tools?.activeSource, chat.canCompose else { return }
-                    if chat.isChatVisible { chat.insert(text) }
-                    else { chat.workspace?.closeTool(from: chat) { chat.insert(text) } }
-                }
-            }
             git = controller
             return controller
         }

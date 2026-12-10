@@ -27,7 +27,7 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
     private let call: Call
     private let cwd: String
     private let page: Page
-    private let quote: ((String) -> Void)?
+    private let quote: DiffReview.Checkout?
     var workspace: WorkspaceFiles?
     private var allRows: [Row] = []
     private var rows: [Row] = []
@@ -36,7 +36,7 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
     private var firstOpen = true
     var isWorkingTree: Bool { page == .workingTree }
 
-    init(call: @escaping Call, cwd: String, page: Page, title: String, quote: ((String) -> Void)?) {
+    init(call: @escaping Call, cwd: String, page: Page, title: String, quote: DiffReview.Checkout?) {
         self.call = call
         self.cwd = cwd
         self.page = page
@@ -199,7 +199,7 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
                 guard page == .workingTree else { return GitPatch.parse(text) }
                 let entries = try await Self.entries(call: call, cwd: cwd, page: page)
                 guard case .partial(let current) = entries.first else { return [] }
-                return GitPatch.parse(current)
+                return GitPatch.parse(current, partial: true)
             }
             configure(diff)
             navigationController?.pushViewController(diff, animated: true)
@@ -233,7 +233,7 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
                 if source["truncated"].bool == true {
                     text += "\n[" + String(localized: "The server returned a partial diff.") + "]"
                 }
-                return GitPatch.parse(text, fallback: file.path)
+                return GitPatch.parse(text, fallback: file.path, partial: source["truncated"] == true)
             }
         }
         configure(diff)
@@ -242,7 +242,15 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
 
     private func configure(_ diff: GitDiffViewController) {
         diff.isWorkingTree = isWorkingTree
-        diff.onQuote = quote
         diff.workspace = workspace
+        guard let quote else { return }
+        let sectionID: String
+        switch page {
+        case .workingTree: sectionID = "git:working-tree"
+        case .branch: sectionID = "git:branch-range"
+        case .commit(let sha): sectionID = "git:commit:\(sha)"
+        case .commits: return
+        }
+        diff.review = DiffReview(checkout: quote, sectionID: sectionID, title: title ?? "")
     }
 }

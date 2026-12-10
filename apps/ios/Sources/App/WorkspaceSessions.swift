@@ -196,7 +196,7 @@ final class WorkspaceSessions {
                 active.visibleWorkspace.chat?.rememberFocus()
                 recordSelection(in: active.visibleWorkspace)
             }
-            active?.setInbox(nil)
+            active?.releaseInbox()
         }
         active = controller
         defaults.set(controller?.environment.id, forKey: "activeEnvironment")

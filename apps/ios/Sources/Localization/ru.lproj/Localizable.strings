@@ -306,6 +306,7 @@
 "Choose a clone URL." = "Выберите URL для клонирования.";
 "Choose a current line" = "Выберите актуальную строку";
 "Choose a line in the same block of changes." = "Выберите строку в том же блоке изменений.";
+"Choose a line in the same file." = "Выберите строку в том же файле.";
 "Choose a model" = "Выберите модель";
 "Choose a new file in an existing workspace folder. If the server cannot create it, use Copy plan or Share." = "Укажите новое имя файла в существующей папке рабочей области. Если сервер не сможет создать файл, выберите «Копировать план» или «Поделиться».";
 "Choose a project" = "Выберите проект";
@@ -408,6 +409,7 @@
 "Could not get a pairing code. Enter a code from that machine." = "Не удалось получить код сопряжения. Введите код с того компьютера.";
 "Could not load linked machines." = "Не удалось загрузить список привязанных компьютеров.";
 "Could not load linked machines. Close this request and try again." = "Не удалось загрузить список привязанных компьютеров. Закройте этот запрос и повторите попытку.";
+"Couldn’t add repository" = "Не удалось добавить репозиторий";
 "Couldn’t open this local server. Check the port and preview tunnel, then reload." = "Не удалось открыть локальный сервер. Проверьте порт и туннель предпросмотра, затем перезагрузите страницу.";
 "Couldn’t resume this thread" = "Не удалось возобновить диалог";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "На другом компьютере создайте привязку в разделе «Общий доступ» и вставьте её код сюда.";
@@ -1287,6 +1289,7 @@
 "Review again" = "Проверить снова";
 "Review approval" = "Проверить запрос";
 "Review comment" = "Комментарий ревью";
+"Review comments can contain up to 16,000 characters." = "Комментарий ревью может содержать до 16 000 символов.";
 "Review copies" = "Просмотреть копии";
 "Review edit" = "Проверить правки";
 "Review feedback" = "Проверить отзыв";
@@ -1758,6 +1761,7 @@
 "This workspace is no longer open." = "Эта рабочая область закрыта.";
 "Thread" = "Тред";
 "Thread actions" = "Действия с тредом";
+"Thread branch %@" = "Ветка треда %@";
 "Thread list" = "Список тредов";
 "Thread or prompt link" = "Ссылка на тред или промпт";
 "Thread settings" = "Настройки треда";

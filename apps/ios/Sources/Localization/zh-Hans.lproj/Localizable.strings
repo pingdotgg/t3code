@@ -306,6 +306,7 @@
 "Choose a clone URL." = "请选择用于克隆的地址。";
 "Choose a current line" = "选择现有行";
 "Choose a line in the same block of changes." = "请选择同一差异块中的一行。";
+"Choose a line in the same file." = "请选择同一文件中的一行。";
 "Choose a model" = "选择模型";
 "Choose a new file in an existing workspace folder. If the server cannot create it, use Copy plan or Share." = "请在工作区已有的文件夹中指定新的文件名。如果服务器无法创建文件，请使用“复制计划”或“分享”。";
 "Choose a project" = "选择项目";
@@ -408,6 +409,7 @@
 "Could not get a pairing code. Enter a code from that machine." = "无法获取配对码。请输入从那台机器获取的配对码。";
 "Could not load linked machines." = "无法加载已关联的机器。";
 "Could not load linked machines. Close this request and try again." = "无法加载已关联的机器。请关闭此请求后重试。";
+"Couldn’t add repository" = "无法添加仓库";
 "Couldn’t open this local server. Check the port and preview tunnel, then reload." = "无法打开此本地服务器。请检查端口和预览隧道，然后重新加载页面。";
 "Couldn’t resume this thread" = "无法继续此对话";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "请在另一台机器的“共享与访问”中创建关联，然后将配对码粘贴到这里。";
@@ -1287,6 +1289,7 @@
 "Review again" = "重新检查";
 "Review approval" = "审核批准请求";
 "Review comment" = "审查评论";
+"Review comments can contain up to 16,000 characters." = "审查评论最多可包含 16,000 个字符。";
 "Review copies" = "查看副本";
 "Review edit" = "检查编辑内容";
 "Review feedback" = "检查反馈";
@@ -1758,6 +1761,7 @@
 "This workspace is no longer open." = "此工作区已关闭。";
 "Thread" = "会话";
 "Thread actions" = "会话操作";
+"Thread branch %@" = "会话分支 %@";
 "Thread list" = "线程列表";
 "Thread or prompt link" = "会话或提示词链接";
 "Thread settings" = "会话设置";

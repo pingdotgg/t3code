@@ -178,6 +178,7 @@
 "This removes the account from the model picker on %@. The folder and its sign-in stay on the server." = "This removes the account from the model picker on %@. The folder and its sign-in stay on the server.";
 "This stops every running agent in %@." = "This stops every running agent in %@.";
 "This thread will move to %@ when the turn ends." = "This thread will move to %@ when the turn ends.";
+"Thread branch %@" = "Thread branch %@";
 "Trust %@ on %@?" = "Trust %@ on %@?";
 "Turn %lld" = "Turn %lld";
 "Use %@" = "Use %@";

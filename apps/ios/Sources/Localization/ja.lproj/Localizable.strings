@@ -306,6 +306,7 @@
 "Choose a clone URL." = "クローンに使う URL を選択してください。";
 "Choose a current line" = "現在の行を選択";
 "Choose a line in the same block of changes." = "同じ変更ブロック内の行を選択してください。";
+"Choose a line in the same file." = "同じファイル内の行を選択してください。";
 "Choose a model" = "モデルを選択";
 "Choose a new file in an existing workspace folder. If the server cannot create it, use Copy plan or Share." = "ワークスペース内の既存のフォルダーに、新しいファイル名を指定してください。サーバーがファイルを作成できない場合は、「プランをコピー」または「共有」を使ってください。";
 "Choose a project" = "プロジェクトを選択";
@@ -408,6 +409,7 @@
 "Could not get a pairing code. Enter a code from that machine." = "ペアリングコードを取得できませんでした。リンク先のマシンで取得したコードを入力してください。";
 "Could not load linked machines." = "リンク済みのマシンを読み込めませんでした。";
 "Could not load linked machines. Close this request and try again." = "リンク済みのマシンを読み込めませんでした。このリクエストを閉じて、もう一度お試しください。";
+"Couldn’t add repository" = "リポジトリを追加できませんでした";
 "Couldn’t open this local server. Check the port and preview tunnel, then reload." = "このローカルサーバーを開けませんでした。ポートとプレビュー用トンネルを確認してから、ページを再読み込みしてください。";
 "Couldn’t resume this thread" = "このスレッドを再開できませんでした";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "もう一方のマシンの「共有とアクセス」でリンクを作成し、そのコードをここに貼り付けてください。";
@@ -1287,6 +1289,7 @@
 "Review again" = "再確認";
 "Review approval" = "承認リクエストを確認";
 "Review comment" = "レビューコメント";
+"Review comments can contain up to 16,000 characters." = "レビューコメントは16,000文字までです。";
 "Review copies" = "バックアップを確認";
 "Review edit" = "編集内容を確認";
 "Review feedback" = "フィードバックを確認";
@@ -1758,6 +1761,7 @@
 "This workspace is no longer open." = "このワークスペースは閉じています。";
 "Thread" = "スレッド";
 "Thread actions" = "スレッドの操作";
+"Thread branch %@" = "スレッドのブランチ %@";
 "Thread list" = "スレッド一覧";
 "Thread or prompt link" = "スレッドまたはプロンプトのリンク";
 "Thread settings" = "スレッドの設定";

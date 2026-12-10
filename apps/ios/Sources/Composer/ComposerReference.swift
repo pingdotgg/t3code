@@ -5,6 +5,18 @@ import Foundation
 struct ComposerReference: Codable, Equatable, Sendable {
     var range: NSRange
     let record: JSON
+    // Local provenance only. An imported or sent comment stays a snapshot.
+    var reviewCheckout: Data?
+
+    static func isReview(_ record: JSON) -> Bool {
+        guard record["kind"] == "review-comment", record["pullRequest"] == .null,
+              record["filePath"].string?.isEmpty == false, record["sectionId"].string?.isEmpty == false,
+              record["sectionTitle"].string != nil, record["rangeLabel"].string != nil,
+              let start = record["startIndex"].int, let end = record["endIndex"].int, start >= 0, end >= start,
+              let diff = record["diff"].string, !diff.isEmpty, diff.utf16.count <= 32_000,
+              let note = record["text"].string, note.utf16.count <= 16_000 else { return false }
+        return true
+    }
 
     var citation: AssistantCitation? {
         guard record["kind"] == "assistant-citation", let source = record["source"].string,
@@ -19,7 +31,7 @@ struct ComposerReference: Codable, Equatable, Sendable {
         switch record["kind"] {
         case "thread", "environment": return "@" + label
         case "terminal" where record["text"].string != nil: return label
-        case "review-comment" where record["pullRequest"]["number"].int != nil: return label
+        case "review-comment" where record["pullRequest"]["number"].int != nil || isReview(record): return label
         default: return nil
         }
     }
@@ -149,6 +161,23 @@ struct ComposerReference: Codable, Equatable, Sendable {
         ]
     }
 
+    static func commenting(_ record: JSON, with note: String) throws -> JSON {
+        guard note.utf16.count <= 16_000 else { throw ComposerProblem("Review comments can contain up to 16,000 characters.") }
+        var updated = record
+        updated["text"] = .string(note)
+        return updated
+    }
+
+    fileprivate static func reviewLabel(_ path: String, range: String) -> String {
+        let name = clean((path as NSString).lastPathComponent, fallback: "diff")
+        var budget = 199 - range.utf16.count
+        let prefix = name.prefix { character in
+            budget -= character.utf16.count
+            return budget >= 0
+        }
+        return "\(prefix.isEmpty ? "diff" : String(prefix)) \(range)"
+    }
+
     static func pullRequest(_ entry: JSON) -> JSON? {
         guard let number = entry["number"].int, number > 0, let url = ReviewItem.webURL(entry["url"]),
               let title = entry["title"].string, let head = entry["headBranch"].string,
@@ -176,35 +205,145 @@ struct ComposerReference: Codable, Equatable, Sendable {
     }
 }
 
+private extension GitPatch.Excerpt {
+    func apply(to record: inout JSON) {
+        record["startIndex"] = .number(Double(startIndex))
+        record["endIndex"] = .number(Double(endIndex))
+        record["rangeLabel"] = .string(rangeLabel)
+        record["diff"] = .string(diff)
+        record["label"] = .string(ComposerReference.reviewLabel(record["filePath"].string ?? "", range: rangeLabel))
+    }
+}
+
+struct DiffReview: Sendable {
+    struct Checkout: Sendable {
+        let machine: String
+        let directory: String
+        let threadBranch: String?
+        let repository: String
+        let branch: String?
+
+        // The wire path can be relative to the conversation or absolute in a sibling repository.
+        func path(_ file: String) -> String? {
+            if directory.utf8.elementsEqual(repository.utf8) { return file }
+            return CheckoutPath.relative(file, from: repository, in: directory)
+                ?? CheckoutPath.clipboardPaths(file, in: repository)?.full
+        }
+
+        var identity: Data? {
+            guard let branch else { return nil }
+            return Data([machine, directory, threadBranch ?? "", repository, branch].joined(separator: "\0").utf8)
+        }
+
+        func matches(_ status: JSON) -> Bool {
+            guard let branch, status["isRepo"] == true,
+                  status["refName"].string?.utf8.elementsEqual(branch.utf8) == true,
+                  let root = status["workingTree"]["rootPath"].string else { return false }
+            return root.utf8.elementsEqual(repository.utf8)
+        }
+    }
+
+    let checkout: Checkout
+    let sectionID: String
+    let title: String
+
+    func record(_ file: GitPatch, from first: Int, through last: Int) -> JSON? {
+        guard let path = checkout.path(file.path), !path.isEmpty, path.utf16.count <= 2048,
+              let excerpt = file.excerpt(from: first, through: last), excerpt.diff.utf16.count <= 32_000 else { return nil }
+        var record: JSON = [
+            "version": 1, "kind": "review-comment", "contextId": .string(UUID().uuidString),
+            "sectionId": .string(sectionID), "sectionTitle": .string(ThreadSearchQuery.trim(title)),
+            "filePath": .string(path), "text": "", "fenceLanguage": "diff",
+        ]
+        excerpt.apply(to: &record)
+        return record
+    }
+
+    func matches(_ ref: ComposerReference) -> Bool {
+        ref.reviewCheckout != nil && ref.reviewCheckout == checkout.identity && ref.record["sectionId"].string == sectionID
+    }
+
+    // If a duplicate later disappears, the remaining copy must not inherit its comment.
+    @concurrent func origin(of record: JSON, in file: GitPatch) async -> Data? {
+        guard sectionID == "git:working-tree", !file.isPartial, let key = checkout.identity,
+              let diff = record["diff"].string, GitPatch.ReviewRows(file).match(diff) != nil else { return nil }
+        return key
+    }
+
+    // A missing, duplicated or renamed selection keeps the snapshot the user approved.
+    @concurrent func relocated(_ references: [ComposerReference], in files: [GitPatch]) async -> [Int: JSON] {
+        var updates: [Int: JSON] = [:]
+        let candidates = references.enumerated().filter { matches($0.element) }
+        for group in Dictionary(grouping: files, by: { Data($0.path.utf8) }).values {
+            guard group.count == 1, let file = group.first, !file.isPartial, !Task.isCancelled,
+                  let path = checkout.path(file.path) else { continue }
+            let inFile = candidates.filter { $0.element.record["filePath"].string?.utf8.elementsEqual(path.utf8) == true }
+            guard !inFile.isEmpty else { continue }
+            let rows = GitPatch.ReviewRows(file)
+            for (index, ref) in inFile {
+                guard let diff = ref.record["diff"].string, let range = rows.match(diff),
+                      let excerpt = file.excerpt(from: range.lowerBound, through: range.upperBound),
+                      excerpt.diff.utf16.count <= 32_000 else { continue }
+                var record = ref.record
+                excerpt.apply(to: &record)
+                if record != ref.record { updates[index] = record }
+            }
+        }
+        return updates
+    }
+}
+
 extension ComposerDraft {
+    // Rewrite only the labels that moved. Keep the surrounding input, references and caret in place.
+    mutating func replaceReferences(_ updates: [Int: JSON], selection: NSRange) -> NSRange? {
+        guard var refs = references, !updates.isEmpty else { return nil }
+        var updated = text
+        var start = selection.location
+        var end = NSMaxRange(selection)
+        for index in updates.keys.sorted(by: >) {
+            guard refs.indices.contains(index), let record = updates[index], let label = ComposerReference.label(record),
+                  let span = Range(refs[index].range, in: updated),
+                  String(updated[span]) == ComposerReference.label(refs[index].record) else { return nil }
+            let range = refs[index].range
+            let delta = label.utf16.count - range.length
+            func moved(_ offset: Int) -> Int {
+                if offset >= NSMaxRange(range) { return offset + delta }
+                return min(offset, range.location + label.utf16.count)
+            }
+            start = moved(start)
+            end = moved(end)
+            updated.replaceSubrange(span, with: label)
+            refs[index] = ComposerReference(range: NSRange(location: range.location, length: label.utf16.count),
+                                             record: record, reviewCheckout: refs[index].reviewCheckout)
+            for i in refs.indices where i > index { refs[i].range.location += delta }
+        }
+        guard ComposerReference.encode(updated, references: refs).text.utf16.count <= Self.maxInputLength else { return nil }
+        text = updated
+        references = refs
+        return NSRange(location: start, length: end - start)
+    }
+
     mutating func setComment(_ comment: String, for reference: ComposerReference) throws -> NSRange {
-        guard var bindings = references, let index = bindings.firstIndex(of: reference),
-              let span = Range(reference.range, in: text), let citation = reference.citation,
-              citation.matchesLabel(String(text[span])) else {
+        guard let index = references?.firstIndex(of: reference) else {
             throw ComposerProblem("The draft changed. Open the quote again.")
         }
         let note = comment.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard note.utf16.count <= AssistantCitation.maxCommentLength else {
-            throw ComposerProblem("Quote comments can contain up to 8,000 characters.")
-        }
-        let source = citation.source(withComment: note)
-        guard let revised = AssistantCitation(source) else {
+        let record: JSON
+        if ComposerReference.isReview(reference.record) {
+            record = try ComposerReference.commenting(reference.record, with: note)
+        } else if let citation = reference.citation {
+            guard note.utf16.count <= AssistantCitation.maxCommentLength else {
+                throw ComposerProblem("Quote comments can contain up to 8,000 characters.")
+            }
+            let source = citation.source(withComment: note)
+            guard let revised = AssistantCitation(source) else {
+                throw ComposerProblem("This comment makes the message too long. Shorten the comment or draft.")
+            }
+            record = ["kind": "assistant-citation", "source": .string(source), "label": .string(revised.label)]
+        } else { throw ComposerProblem("The draft changed. Open the quote again.") }
+        guard let range = replaceReferences([index: record], selection: reference.range) else {
             throw ComposerProblem("This comment makes the message too long. Shorten the comment or draft.")
         }
-        let label = revised.label
-        let range = NSRange(location: reference.range.location, length: label.utf16.count)
-        let updated = text.replacingCharacters(in: span, with: label)
-        bindings[index] = ComposerReference(range: range, record: [
-            "kind": "assistant-citation", "source": .string(source), "label": .string(label)
-        ])
-        for i in bindings.indices where i > index {
-            bindings[i].range.location += range.length - reference.range.length
-        }
-        guard ComposerReference.encode(updated, references: bindings).text.utf16.count <= Self.maxInputLength else {
-            throw ComposerProblem("This comment makes the message too long. Shorten the comment or draft.")
-        }
-        text = updated
-        references = bindings
         return range
     }
 }

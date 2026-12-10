@@ -28,6 +28,7 @@ extension WorkspaceController {
         guard presentedViewController == nil else { reportFailure(WorkspaceError.unavailable); return }
         let next = make(target)
         guard next.parent == nil, next.parentMachine == nil else { reportFailure(WorkspaceError.unavailable); return }
+        next.setInbox(nil)
         next.parentMachine = self
         next.skipRestoration()
         next.modalPresentationStyle = .fullScreen

@@ -1,7 +1,6 @@
 import UIKit
 
 final class GitViewController: UITableViewController {
-    var onQuote: ((String) -> Void)?
     var isRunning = false {
         didSet { if oldValue != isRunning, isViewLoaded { render() } }
     }
@@ -289,7 +288,6 @@ final class GitViewController: UITableViewController {
                             child.title = repository.name
                             child.reviewProjectID = reviewProjectID
                             child.isRunning = isRunning
-                            if let quote = onQuote { child.onQuote = { quote(repository.path + "/" + $0) } }
                             navigationController?.pushViewController(child, animated: true)
                         }))
             }
@@ -318,11 +316,9 @@ final class GitViewController: UITableViewController {
             guard let self, self.cwd.utf8.elementsEqual(cwd.utf8), self.threadID == threadID,
                   let current = repositoryTarget, current.socket == target.socket else { throw RPCSubscription.changed }
             guard current.branch?.utf8.elementsEqual(branch.utf8) == true else {
-                let required = String(localized: "Requires branch \(visibleApprovalText(branch))")
-                let actual = current.branch.map { String(localized: "Current branch \(visibleApprovalText($0))") }
+                let recorded = current.branch.map { String(localized: "Thread branch \(visibleApprovalText($0))") }
                     ?? String(localized: "No saved branch")
-                let restore = String(localized: "Restore the original checkout, then try again.")
-                throw RPCError([required, actual, restore].joined(separator: "\n"))
+                throw RPCError(GitRepositoryPicker.checkoutWarning(required: branch, current: recorded))
             }
             let input: JSON = [
                 "threadId": .string(threadID), "repositoryPath": .string(repository.path),
@@ -385,11 +381,18 @@ final class GitViewController: UITableViewController {
         Row(title: title, detail: detail, symbol: symbol, action: { [weak self] in self?.openReview(page, title) })
     }
 
+    private func reviewCheckout(_ repository: String) -> DiffReview.Checkout? {
+        guard let chat = (navigationController as? ThreadTools)?.activeSource, chat.canCompose, chat.rpc === rpc,
+              chat.thread?.archivedAt == nil else { return nil }
+        return DiffReview.Checkout(machine: environment.id, directory: chat.cwd, threadBranch: chat.thread?.branch,
+                                   repository: repository, branch: branch)
+    }
+
     private func openReview(_ page: GitReviewViewController.Page, _ title: String, path: String? = nil) {
+        let root = local["workingTree"]["rootPath"].string ?? cwd
         let list = GitReviewViewController(call: { [rpc] in try await rpc.call($0, $1) },
-                                           cwd: cwd, page: page, title: title, quote: onQuote)
-        list.workspace = WorkspaceFiles(
-            rpc: rpc, environment: environment, cwd: local["workingTree"]["rootPath"].string ?? cwd)
+                                           cwd: cwd, page: page, title: title, quote: reviewCheckout(root))
+        list.workspace = WorkspaceFiles(rpc: rpc, environment: environment, cwd: root)
         let files = local["workingTree"]["files"].array
         let onlyPath = page == .workingTree && files?.count == 1 ? files?.first?["path"].string : nil
         let destination: UIViewController = (path ?? onlyPath).map { list.workingTreeFile($0) } ?? list
@@ -444,7 +447,9 @@ final class GitViewController: UITableViewController {
                     }
                     return patches
                 }
-                diff.onQuote = onQuote
+                if let checkout = reviewCheckout(cwd) {
+                    diff.review = DiffReview(checkout: checkout, sectionID: full ? "thread:\(turn)" : "turn:\(turn)", title: title)
+                }
                 if permissions.contains("filesystem:read") {
                     diff.workspace = WorkspaceFiles(rpc: rpc, environment: environment, cwd: cwd)
                 }

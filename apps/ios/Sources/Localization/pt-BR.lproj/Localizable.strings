@@ -306,6 +306,7 @@
 "Choose a clone URL." = "Escolha uma URL de clonagem.";
 "Choose a current line" = "Escolher uma linha atual";
 "Choose a line in the same block of changes." = "Escolha uma linha do mesmo bloco de alterações.";
+"Choose a line in the same file." = "Escolha uma linha do mesmo arquivo.";
 "Choose a model" = "Escolha um modelo";
 "Choose a new file in an existing workspace folder. If the server cannot create it, use Copy plan or Share." = "Escolha um novo nome de arquivo em uma pasta existente do workspace. Se o servidor não conseguir criar o arquivo, use “Copiar plano” ou “Compartilhar”.";
 "Choose a project" = "Escolha um projeto";
@@ -408,6 +409,7 @@
 "Could not get a pairing code. Enter a code from that machine." = "Não foi possível obter um código de pareamento. Digite um código gerado na outra máquina.";
 "Could not load linked machines." = "Não foi possível carregar as máquinas vinculadas.";
 "Could not load linked machines. Close this request and try again." = "Não foi possível carregar as máquinas vinculadas. Feche esta solicitação e tente novamente.";
+"Couldn’t add repository" = "Não foi possível adicionar o repositório";
 "Couldn’t open this local server. Check the port and preview tunnel, then reload." = "Não foi possível abrir este servidor local. Verifique a porta e o túnel de prévia e recarregue a página.";
 "Couldn’t resume this thread" = "Não foi possível retomar esta conversa";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "Na outra máquina, crie um vínculo em “Compartilhamento e acesso” e cole o código aqui.";
@@ -1287,6 +1289,7 @@
 "Review again" = "Revisar de novo";
 "Review approval" = "Revisar aprovação";
 "Review comment" = "Comentário de revisão";
+"Review comments can contain up to 16,000 characters." = "Os comentários de revisão podem ter até 16.000 caracteres.";
 "Review copies" = "Revisar cópias";
 "Review edit" = "Revisar edição";
 "Review feedback" = "Revisar comentário";
@@ -1758,6 +1761,7 @@
 "This workspace is no longer open." = "Este workspace foi fechado.";
 "Thread" = "Thread";
 "Thread actions" = "Ações da thread";
+"Thread branch %@" = "Branch da thread %@";
 "Thread list" = "Lista de conversas";
 "Thread or prompt link" = "Link de thread ou prompt";
 "Thread settings" = "Configurações da thread";
