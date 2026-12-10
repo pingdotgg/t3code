@@ -23,7 +23,7 @@ const decodeChildState = Schema.decodeUnknownOption(
 const decodeDelegation = Schema.decodeUnknownOption(
   Schema.Struct({
     messageId: Schema.String,
-    senderSessionId: Schema.optionalKey(Schema.String),
+    senderSessionId: Schema.optionalKey(Schema.NullOr(Schema.String)),
     content: Schema.Array(
       Schema.Struct({ type: Schema.String, text: Schema.optionalKey(Schema.String) }),
     ),

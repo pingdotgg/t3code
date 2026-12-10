@@ -3184,7 +3184,7 @@ describe("AcpRegistryAdapterV2", () => {
       }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
-  it.effect("links a child announced without state to its parent", () =>
+  it.effect("links a child announced without state or a named sender to its parent", () =>
     Effect.gen(function* () {
       const session = yield* openClaudeReplaySession(
         [
@@ -3197,6 +3197,7 @@ describe("AcpRegistryAdapterV2", () => {
           claudeFrames.update("child-1", {
             sessionUpdate: "session_message",
             messageId: "delegation-1",
+            senderSessionId: null,
             content: [{ type: "text", text: "Check the tests" }],
           }),
           claudeFrames.update("child-1", {
