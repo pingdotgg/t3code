@@ -186,6 +186,16 @@ extension ChatController {
         guard let (project, catalog) = scriptSource,
               let permissions = workspace?.environment.permissions,
               !permissions.isDisjoint(with: ["terminal:read", "terminal:operate"]) else { return nil }
+        if let page = threadTools?.terminal, let tab = page.unconfirmedScriptTab {
+            let check = UIAction(title: tab, subtitle: String(localized: "Delivery unconfirmed"),
+                                 image: UIImage(systemName: "exclamationmark.triangle")) { [weak self, weak page] _ in
+                guard let self, let page, threadTools?.terminal === page, page.unconfirmedScriptTab != nil else { return }
+                self.terminal()
+                page.revealUnconfirmedScript()
+            }
+            return UIMenu(title: String(localized: "Run script"), image: UIImage(systemName: "play"),
+                          options: terminal == nil ? [] : .displayInline, children: [check])
+        }
         let sender: UIViewController = terminal ?? self
         var items = catalog.scripts(for: project).compactMap { value -> UIAction? in
             guard let script = TerminalScript(value, project: project) else { return nil }

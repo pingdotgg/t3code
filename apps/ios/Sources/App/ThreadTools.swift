@@ -36,8 +36,10 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
     }
 
     var isReviewingCommand: Bool {
-        (stack(.terminal).first as? TerminalViewController)?.isReviewingCommand == true
+        terminal?.isReviewingCommand == true
     }
+
+    var terminal: TerminalViewController? { stack(.terminal).first as? TerminalViewController }
 
     // A returning thread can attach these tools to a new chat controller.
     var activeSource: ChatController? {
