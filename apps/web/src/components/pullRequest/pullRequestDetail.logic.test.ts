@@ -38,6 +38,7 @@ import {
   mergePullRequestThreadComments,
   orderPullRequestComments,
   pullRequestCheckoutCommand,
+  pullRequestLinkSubject,
   readPullRequestDetailSnapshot,
   resolveDisplayedPullRequestDetail,
   pullRequestReferenceHostTarget,
@@ -1207,5 +1208,27 @@ describe("shouldRefreshPullRequestActivityRead", () => {
         now,
       ),
     ).toBe(false);
+  });
+});
+
+describe("pullRequestLinkSubject", () => {
+  it("expands GitHub emoji shortcodes in a linked comment's excerpt, as the comment shows them", () => {
+    const url = "https://github.com/acme/app/pull/7#issuecomment-5";
+    const comment = {
+      url,
+      body: "Looks good :tada: but keep `:tada:` in code.",
+      author: null,
+      createdAt: "2026-12-01T00:00:00.000Z",
+      reviewState: null,
+    };
+    const subject = pullRequestLinkSubject(url, {
+      comments: [comment],
+      reviewThreads: [],
+      commits: [],
+    } as never);
+    expect(subject).toMatchObject({
+      kind: "comment",
+      excerpt: "Looks good 🎉 but keep :tada: in code.",
+    });
   });
 });
