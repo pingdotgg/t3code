@@ -22976,5 +22976,35 @@
   "763abfa9eb568546": "Stop desktop control",
   "99fa5eefe3d7909c": "Agents' clicks, scripts, and dialogs on these sites, and screenshots without consent, need your approval. One host per line, subdomains included. Common mail, payment, and sign-in sites are already covered.",
   "e76013dcc022f7a2": "Sensitive websites",
-  "2443ed803d8b744a": "browser sensitive websites origins domains hosts approval checkpoint"
+  "2443ed803d8b744a": "browser sensitive websites origins domains hosts approval checkpoint",
+  "3f53dba8bdc7f17d": "Open Codex CLI",
+  "891c1731734d2327": "Codex providers",
+  "6ae5338c4778a2c9": "New terminal options",
+  "bb51cc638d157ff8": "Codex CLI",
+  "ebf7c2877f5f2cd1": "Starting Codex CLI…",
+  "45f5fc751e0890b9": "The first time, sign in inside the Codex CLI.",
+  "180cac29b5a33746": ["Codex CLI ", ["number"]],
+  "ca94a7f0c49a17c5": "Turn on a Codex provider in Settings, then try again.",
+  "a40dba99f5aa8ecc": "VENATOR couldn't prepare the Codex CLI configuration, so it didn't start.",
+  "742f6c6429e7ab3b": "This folder can't be used for the Codex CLI.",
+  "5cd92dffacf0be68": "The Codex CLI failed to start. Check your Codex provider setup and try again.",
+  "37493cb25cf56eec": "VENATOR's delete guard couldn't be enabled for Codex, so the Codex CLI didn't start.",
+  "ce6b68a1b7ca0637": "Codex's Windows sandbox isn't ready, so the Codex CLI didn't start.",
+  "c1b175ceb53a9f4d": "The terminal for the Codex CLI couldn't be opened.",
+  "708465b8b57c7221": "The Codex CLI was stopped while starting.",
+  "5daa2feaf206cfd7": "Could not start the Codex CLI.",
+  "7719c6e737f5bd91": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " process could not be stopped."],
+        "other": [["count"], " processes could not be stopped."]
+      }
+    ]
+  ],
+  "fae999d8d57db215": "Could not open Codex CLI",
+  "da7465e3268f806e": "Codex CLI stopped with remaining processes",
+  "d1a23c1111a843c0": "Desktop control stopped with remaining processes",
+  "3cf12321d1c476b0": "Codex CLI: Open"
 }
