@@ -29,6 +29,9 @@ const RELATIVE_FILE_PATH_PATTERN =
 const RELATIVE_FILE_NAME_PATTERN =
   /^[\p{L}\p{M}\p{N}._$+()[\]-]+(?: +[\p{L}\p{M}\p{N}._$+()[\]-]+)*\.[\p{L}\p{M}\p{N}_-]+(?::\d+(?::\d+|-\d+)?)?$/u;
 
+// File names may also hold `&',!` and encoded `#%?` (`docs/R&D/notes.md`, `it's.md`); prose has no extension.
+const FILE_NAME_PUNCTUATION_PATTERN = /[&',!#%?]/g;
+
 const EXTERNAL_SCHEME_PATTERN = /^([A-Za-z][A-Za-z0-9+.-]*):(.*)$/;
 
 const POSITION_SUFFIX_PATTERN = /:\d+(?::\d+|-\d+)?$/;
@@ -461,7 +464,10 @@ function looksLikeFilePath(path: string, authoredPath: string): boolean {
   if (isWindowsAbsolutePath(path) || RELATIVE_PATH_PREFIX_PATTERN.test(path)) return true;
   if (path.startsWith("/")) return looksLikePosixFilesystemPath(authoredPath);
   if (EXTENSIONLESS_FILE_NAMES.has(path)) return true;
-  return RELATIVE_FILE_PATH_PATTERN.test(authoredPath) || RELATIVE_FILE_NAME_PATTERN.test(path);
+  return (
+    RELATIVE_FILE_PATH_PATTERN.test(authoredPath.replace(FILE_NAME_PUNCTUATION_PATTERN, "_")) ||
+    RELATIVE_FILE_NAME_PATTERN.test(path.replace(FILE_NAME_PUNCTUATION_PATTERN, "_"))
+  );
 }
 
 function hasExternalScheme(path: string): boolean {

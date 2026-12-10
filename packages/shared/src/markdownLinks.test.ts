@@ -52,9 +52,21 @@ describe("parseMarkdownFileLink", () => {
     ["app/(marketing)/page.tsx:12", "app/(marketing)/page.tsx"],
     ["pages/posts/%5Bid%5D.tsx", "pages/posts/[id].tsx"],
     ["~\\@work\\notes.md", "~/@work/notes.md"],
+    ["docs/R&D/notes.md", "docs/R&D/notes.md"],
+    ["it's.md", "it's.md"],
+    ["a,b.md", "a,b.md"],
+    ["hi!.md", "hi!.md"],
+    ["odd/C%23.md", "odd/C#.md"],
   ])("recognizes %s as a file", (href, path) => {
     expect(parseMarkdownFileLink(href)?.path).toBe(path);
   });
+
+  it.each(["Q&A", "foo&bar", "Hello, world!", "me@example.com", "?a=1&b=2"])(
+    "leaves %s as a non-file",
+    (href) => {
+      expect(parseMarkdownFileLink(href)).toBeNull();
+    },
+  );
 
   it.each(["pages/posts/[id].tsx", "docs/My File (draft).md"])(
     "reads back the composer's link to %s",
