@@ -102,6 +102,8 @@ import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { RemoveT3ConnectEnvironmentDialog } from "../clerk/RemoveT3ConnectEnvironmentDialog";
 import { authEnvironment } from "~/state/auth";
 import { environmentCatalog } from "~/connection/catalog";
+import { signOutGatewayRoute } from "~/connection/onboarding";
+import { gatewayRoute } from "@t3tools/client-runtime/connection";
 import {
   readEnvironmentScope,
   useEnvironmentScope,
@@ -282,6 +284,7 @@ function ConnectionsSettingsContent({
   const primaryEnvironment = usePrimaryEnvironment();
   const peerLinkHosts = usePeerLinkHosts();
   const removeEnvironment = useAtomCommand(environmentCatalog.remove, { reportFailure: false });
+  const signOutGateway = useAtomCommand(signOutGatewayRoute, { reportFailure: false });
   const setEnvironmentEnabled = useAtomCommand(environmentCatalog.setEnabled, {
     reportFailure: false,
   });
@@ -760,10 +763,86 @@ function ConnectionsSettingsContent({
     }
   };
 
+  /**
+   * Ends a gateway environment's sign-in on this device and, when the host can be told, there.
+   * False when it failed. `then` names what the person did, for the notice about the host.
+   */
+  const signOutSavedBackend = async (
+    environment: EnvironmentPresentation,
+    then: "signed-out" | "removed",
+  ) => {
+    const result = await signOutGateway({
+      environmentId: environment.environmentId,
+      removing: then === "removed",
+    });
+    if (result._tag === "Failure") {
+      if (isAtomCommandInterrupted(result)) return false;
+      // Removal goes on regardless, as it does for any environment: it clears what it can
+      // itself. What is not known is whether the host heard, so that is what is said.
+      if (then === "removed") {
+        toastManager.add({
+          type: "warning",
+          title: gt`Removed from this device`,
+          description: gt`${{ environment: environment.label }} may still list this session. Revoke it there in Settings > Sharing & access.`,
+        });
+        return true;
+      }
+      const error = squashAtomCommandFailure(result);
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Could not sign out`,
+          description:
+            (error instanceof Error ? thrownErrorMessage(error, resolveMessage) : null) ??
+            gt`Try again.`,
+        }),
+      );
+      return false;
+    }
+    if (!result.value.signInRemoved) {
+      toastManager.add({
+        type: "warning",
+        title: gt`The company sign-in is still on this device`,
+        description: gt`It could not be removed now. T3 Code tries again when it next starts.`,
+      });
+    }
+    if (!result.value.revoked) {
+      toastManager.add({
+        type: "warning",
+        title: then === "removed" ? gt`Removed from this device` : gt`Signed out on this device`,
+        description: gt`${{ environment: environment.label }} may still list this session. Revoke it there in Settings > Sharing & access.`,
+      });
+    } else if (then === "signed-out" && result.value.signInRemoved) {
+      toastManager.add({
+        type: "success",
+        title: gt`Signed out`,
+        description: gt`${{ environment: environment.label }} is switched off. Sign in to use it again.`,
+      });
+    }
+    return true;
+  };
+  const handleSignOutSavedBackend = async (environment: EnvironmentPresentation) => {
+    const confirmed = await requestConfirmDialog(
+      gt`Sign out of ${{ environment: environment.label }}?
+This switches it off and removes its sign-in, credentials, and cached threads from this device. This does not sign you out of your company account.`,
+    );
+    if (confirmed === true) await signOutSavedBackend(environment, "signed-out");
+  };
+
   const removeSavedBackend = async (environment: EnvironmentPresentation) => {
     const environmentId = environment.environmentId;
     setRemovingSavedEnvironmentId(environmentId);
     setSavedBackendError(null);
+    // Removing a signed-in gateway environment signs it out first, so the host hears of it.
+    const gateway = gatewayRoute(environment.entry)?.gateway;
+    if (
+      gateway !== undefined &&
+      gateway.signedOut !== true &&
+      !(await signOutSavedBackend(environment, "removed"))
+    ) {
+      setRemovingSavedEnvironmentId(null);
+      return;
+    }
     const result = await removeEnvironment(environmentId);
     setRemovingSavedEnvironmentId(null);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
@@ -1910,6 +1989,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                   onSetEnabled={handleSetSavedBackendEnabled}
                   onSetPinned={handleSetEnvironmentPinned}
                   onRemove={handleRemoveSavedBackend}
+                  onSignOut={handleSignOutSavedBackend}
                   onAddRoute={openAddRoute}
                 />
               ) : null
@@ -1947,6 +2027,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                     onSetEnabled={handleSetSavedBackendEnabled}
                     onSetPinned={handleSetEnvironmentPinned}
                     onRemove={handleRemoveSavedBackend}
+                    onSignOut={handleSignOutSavedBackend}
                     onAddRoute={openAddRoute}
                   />
                 </Fragment>

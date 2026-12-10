@@ -65,6 +65,12 @@ export const SET_SNAP_SHOT_ANIMATION_DESTINATION_CHANNEL =
   "desktop:set-snap-shot-animation-destination";
 export const DISMISS_SNAP_SHOT_ANIMATION_CHANNEL = "desktop:dismiss-snap-shot-animation";
 export const ACKNOWLEDGE_SNAP_SHOT_CHANNEL = "desktop:acknowledge-snap-shot";
+export const GATEWAY_PROFILE_BEGIN_CHANNEL = "desktop:gateway-profile-begin";
+export const GATEWAY_PROFILE_PRESENT_CHANNEL = "desktop:gateway-profile-present";
+export const GATEWAY_PROFILE_DISCARD_CHANNEL = "desktop:gateway-profile-discard";
+export const GATEWAY_PROFILE_LIST_CHANNEL = "desktop:gateway-profile-list";
+export const GATEWAY_HTTP_CHANNEL = "desktop:gateway-http";
+export const GATEWAY_SOCKET_CHANNEL = "desktop:gateway-socket";
 export const GET_CONNECTION_CATALOG_CHANNEL = "desktop:get-connection-catalog";
 export const SET_CONNECTION_CATALOG_CHANNEL = "desktop:set-connection-catalog";
 export const DISCOVER_SSH_HOSTS_CHANNEL = "desktop:discover-ssh-hosts";

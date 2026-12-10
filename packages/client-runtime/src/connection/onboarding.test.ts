@@ -815,6 +815,7 @@ describe("pairing directly over T3 Connect", () => {
         Layer.provide(
           Layer.mergeAll(
             layerClientPresentation,
+            Layer.mock(Persistence.EnvironmentCacheStore)({}),
             RpcHttp.layerRemoteHttpClient(fetchFn),
             Layer.mock(EnvironmentRegistry.EnvironmentRegistry)({
               entries,

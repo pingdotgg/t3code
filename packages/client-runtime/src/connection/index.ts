@@ -4,6 +4,18 @@ export * as Connectivity from "./connectivity.ts";
 export * as CredentialStore from "./credentialStore.ts";
 export { type ConnectionDriverProgress, type EnvironmentConnectionLease } from "./driver.ts";
 export * from "./errors.ts";
+export {
+  GatewayAccess,
+  gatewayFetch,
+  type GatewayPlatform,
+  gatewayProfileIdFor,
+  type GatewayRecovery,
+  gatewayRecovery,
+  gatewayRecoveryText,
+  gatewayRoute,
+  gatewayWebSocketConstructor,
+  normalizeGatewayOrigin,
+} from "./gateway.ts";
 export * from "./pullRequestRoutingPermissions.ts";
 export * from "./hostFreeze.ts";
 export * as Connection from "./layer.ts";

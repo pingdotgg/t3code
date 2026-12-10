@@ -26,7 +26,11 @@ import * as NetService from "@t3tools/shared/Net";
 
 import { loopbackBindAddress } from "../auth/utils.ts";
 
-type PolicyDocument = { readonly document: ManagedPolicyDocument | undefined };
+type PolicyDocument = {
+  readonly document: ManagedPolicyDocument | undefined;
+  /** Only its mode matters here: required proxy sign-in is the one way in. */
+  readonly proxySignIn?: { readonly mode: "optional" | "required" } | undefined;
+};
 
 export class ManagedPolicyRefusedError extends Schema.TaggedError<ManagedPolicyRefusedError>()(
   "ManagedPolicyRefusedError",
@@ -72,9 +76,28 @@ export function allowsAuthPolicy(policy: PolicyDocument, authPolicy: ServerAuthP
 export const allowsRemoteClients = (policy: PolicyDocument) =>
   allowsAuthPolicy(policy, "remote-reachable");
 
-/** T3 Connect is a way for remote clients in, so a policy without `remote` turns it off too. */
-export const allowsConnect = (policy: PolicyDocument) =>
+/**
+ * What the managed limits alone say about T3 Connect. It is a way for remote clients in, so a
+ * policy without `remote` turns it off too.
+ */
+export const limitsAllowConnect = (policy: PolicyDocument) =>
   policy.document?.limits?.connect !== false && allowsRemoteClients(policy);
+
+/** Required proxy sign-in turns T3 Connect off as well: it admits nobody the gateway did not sign in. */
+export const allowsConnect = (policy: PolicyDocument) =>
+  limitsAllowConnect(policy) && !requiresProxySignIn(policy);
+
+/** Whether only sessions issued through the identity gateway are accepted. */
+export const requiresProxySignIn = (policy: PolicyDocument) =>
+  policy.proxySignIn?.mode === "required";
+
+/** The refusal for every other way in while proxy sign-in is required. */
+export const refuseWithoutProxySignIn = (policy: PolicyDocument, action: string) =>
+  new ManagedPolicyRefusedError({
+    organization: policy.document?.organization ?? "Your organization",
+    action,
+    detail: "because this environment only accepts sign-in through the organization's gateway",
+  });
 
 const refuse = (policy: PolicyDocument, action: string, detail?: string) =>
   new ManagedPolicyRefusedError({

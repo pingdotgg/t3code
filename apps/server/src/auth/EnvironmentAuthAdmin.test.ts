@@ -12,6 +12,7 @@ import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
 import * as SessionStore from "./SessionStore.ts";
 import * as PairingGrantStore from "./PairingGrantStore.ts";
+import * as ProxyIdentity from "./ProxyIdentity.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 
 const layerServerConfig = (
@@ -44,6 +45,17 @@ const layerEnvironmentAuth = (
     Layer.provideMerge(SqlitePersistence.layerMemory),
     Layer.provide(ServerEnvironment.layerIdentity),
     Layer.provide(layerServerConfig(overrides)),
+  );
+
+/** Builds auth again over the same database, as a restart under `policy` would. */
+const restartWithPolicy = (policy: ManagedPolicyDocument) =>
+  EnvironmentAuth.make.pipe(
+    Effect.provide(
+      Layer.mergeAll(ProxyIdentity.layer, ServerEnvironment.layerIdentity).pipe(
+        Layer.provideMerge(ManagedPolicy.layerTest(policy)),
+        Layer.provideMerge(layerServerConfig()),
+      ),
+    ),
   );
 
 const desktopAndLocalOnly: ManagedPolicyDocument = {
@@ -87,11 +99,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         yield* environmentAuth.createPairingLink({ subject: "one-time-token" });
         yield* environmentAuth.issuePairingCredential({ access: "auto" });
 
-        yield* EnvironmentAuth.make.pipe(
-          Effect.provide(
-            Layer.merge(ManagedPolicy.layerTest(desktopAndLocalOnly), layerServerConfig()),
-          ),
-        );
+        yield* restartWithPolicy(desktopAndLocalOnly);
 
         const remaining = (yield* sessions.listActive()).map((session) => session.sessionId);
         assert.notInclude(remaining, phone.sessionId);
@@ -108,18 +116,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         const phone = yield* sessions.issue({ subject: "one-time-token" });
         const connect = yield* sessions.issue({ subject: "cloud-connect" });
 
-        yield* EnvironmentAuth.make.pipe(
-          Effect.provide(
-            Layer.merge(
-              ManagedPolicy.layerTest({
-                schemaVersion: 1,
-                organization: "Example Corp",
-                limits: { connect: false },
-              }),
-              layerServerConfig(),
-            ),
-          ),
-        );
+        yield* restartWithPolicy({
+          schemaVersion: 1,
+          organization: "Example Corp",
+          limits: { connect: false },
+        });
 
         const remaining = (yield* sessions.listActive()).map((session) => session.sessionId);
         assert.include(remaining, phone.sessionId);

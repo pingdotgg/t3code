@@ -24,6 +24,7 @@ import {
   connectionErrorText,
   connectionStatusText,
   environmentMcpUrl,
+  gatewayRoute,
   localEnvironmentMcpUrl,
   type ConnectionCatalogEntry,
 } from "@t3tools/client-runtime/connection";
@@ -66,6 +67,7 @@ import { useManagedTunnelUsage } from "~/cloud/managedRelayState";
 import { useT3ConnectAccountPage } from "../clerk/T3ConnectAccountPages";
 import { TunnelLimitAlert, TunnelUsageMeter, TunnelUsageMeterSkeleton } from "../cloud/TunnelUsage";
 import { environmentCatalog } from "~/connection/catalog";
+import { useGatewayRecovery } from "~/connection/useGatewayRecovery";
 import { isLoopbackHostname } from "~/environments/primary/target";
 import { readEnvironmentScope } from "~/state/session";
 import { type EnvironmentPresentation, useRelayEnvironmentDiscovery } from "~/state/environments";
@@ -88,6 +90,7 @@ type SavedBackendListRowProps = {
   onSetEnabled: (environmentId: EnvironmentId, enabled: boolean) => void;
   onSetPinned: (environmentId: EnvironmentId, pinned: boolean) => void;
   onRemove: (environment: EnvironmentPresentation) => void;
+  onSignOut: (environment: EnvironmentPresentation) => void;
   onAddRoute: (environment: EnvironmentPresentation) => void;
   /** The map's details open on a machine's routes; the list keeps them folded. */
   initialRoutesOpen?: boolean;
@@ -166,6 +169,7 @@ export function SavedBackendListRow({
   onSetEnabled,
   onSetPinned,
   onRemove,
+  onSignOut,
   onAddRoute,
   initialRoutesOpen = false,
 }: SavedBackendListRowProps) {
@@ -233,7 +237,11 @@ export function SavedBackendListRow({
     state: connectionState,
     relayOnly,
   } = useConnectionDiagnosis(environment);
-  const diagnosis = resumingServerUpdate ? null : currentDiagnosis;
+  // The action says what is wrong and fixes it, so it stands in for the diagnosis.
+  const recovery = useGatewayRecovery(environment);
+  const gateway = gatewayRoute(environment.entry)?.gateway;
+  const canSignOut = gateway !== undefined && gateway.signedOut !== true;
+  const diagnosis = resumingServerUpdate || recovery !== null ? null : currentDiagnosis;
   const prepared = usePreparedConnection(environmentId);
   const connectedTarget = isConnected && prepared._tag === "Some" ? prepared.value.target : null;
   const mcpUrl = environmentMcpUrl({
@@ -249,7 +257,13 @@ export function SavedBackendListRow({
   const subtitleText = [
     environmentTransportLabel(environment, connectedTarget, messages),
     // The headline below names the failure in full.
-    diagnosis ? null : resumingServerUpdate ? gt`Restarting` : status.text,
+    recovery !== null
+      ? recovery.status
+      : diagnosis
+        ? null
+        : resumingServerUpdate
+          ? gt`Restarting`
+          : status.text,
     enabled && versionMismatch ? serverVersion : null,
   ]
     .filter((value): value is string => value !== null)
@@ -294,6 +308,7 @@ export function SavedBackendListRow({
                       status.tone === "error" &&
                       !resumingServerUpdate &&
                       !diagnosis &&
+                      recovery === null &&
                       "text-destructive",
                   )}
                 />
@@ -305,6 +320,21 @@ export function SavedBackendListRow({
               {statusTooltip}
             </TooltipPopup>
           </Tooltip>
+          {recovery !== null ? (
+            <>
+              <span aria-hidden className="shrink-0">
+                ·
+              </span>
+              <button
+                type="button"
+                disabled={recovery.running}
+                onClick={() => void recovery.run()}
+                className="shrink-0 rounded-sm text-foreground underline-offset-2 outline-none hover:underline focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60"
+              >
+                {recovery.button}
+              </button>
+            </>
+          ) : null}
           <span aria-hidden className="shrink-0">
             ·
           </span>
@@ -522,6 +552,11 @@ export function SavedBackendListRow({
             </MenuItem>
           ) : null}
           <MenuSeparator />
+          {canSignOut ? (
+            <MenuItem onClick={() => onSignOut(environment)}>
+              <T>Sign out…</T>
+            </MenuItem>
+          ) : null}
           <MenuItem variant="destructive" onClick={() => onRemove(environment)}>
             {isRemoving ? gt`Removing…` : gt`Remove from this device…`}
           </MenuItem>

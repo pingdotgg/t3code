@@ -1,3 +1,4 @@
+import { gatewayProfileIdFor } from "@t3tools/client-runtime/connection";
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   AuthPreviewOperateScope,
@@ -121,9 +122,14 @@ export function startElectronBrowserHost(): () => void {
     }),
     preview.onOpenLink(openLinkInPreview),
     preview.onTunnelAccessRequest(({ requestId, environmentId }) => {
-      void readPreviewTunnelUrl(environmentId).then((url) =>
-        preview.resolveTunnelAccess(requestId, url),
-      );
+      void readPreviewTunnelUrl(environmentId).then((url) => {
+        // The main process opens the tunnel and must be told which sign-in it rides.
+        const profileId = url === null ? undefined : gatewayProfileIdFor(url);
+        return preview.resolveTunnelAccess(
+          requestId,
+          profileId === undefined ? url : `${url}#${profileId}`,
+        );
+      });
     }),
   ];
   return () => {

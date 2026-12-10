@@ -3,6 +3,7 @@ import { msg } from "gt-i18n";
 import {
   EnvironmentHttpApi,
   EnvironmentHttpCommonError,
+  EnvironmentProxySignInError,
   type EnvironmentAuthInvalidError,
   type EnvironmentConnectApprovalPendingError,
   type EnvironmentInternalError,
@@ -20,7 +21,9 @@ import * as Schema from "effect/Schema";
 import { FetchHttpClient, HttpClient, HttpClientError } from "effect/http";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
-const isEnvironmentHttpCommonError = Schema.is(EnvironmentHttpCommonError);
+const isEnvironmentHttpCommonError = Schema.is(
+  Schema.Union([EnvironmentHttpCommonError, EnvironmentProxySignInError]),
+);
 
 export class RemoteEnvironmentAuthFetchError extends Schema.TaggedError<RemoteEnvironmentAuthFetchError>()(
   "RemoteEnvironmentAuthFetchError",
@@ -86,6 +89,7 @@ export type RemoteEnvironmentRequestError =
   | EnvironmentResourceNotFoundError
   | EnvironmentInternalError
   | EnvironmentConnectApprovalPendingError
+  | EnvironmentProxySignInError
   | RemoteEnvironmentAuthFetchError
   | RemoteEnvironmentAuthInvalidJsonError
   | RemoteEnvironmentAuthUndeclaredStatusError

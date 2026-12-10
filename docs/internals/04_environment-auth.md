@@ -41,6 +41,45 @@ model.
   Stored grants are never expanded when scopes split. Auth responses preserve legacy `scopes`
   alongside exact `permissions` so older clients and servers stay compatible.
 
+## Proxy sign-in
+
+A managed policy can make the server trust the identity gateway in front of it
+([`ProxyIdentity`](../../apps/server/src/auth/ProxyIdentity.ts),
+[`proxySignIn.ts`](../../apps/server/src/policy/proxySignIn.ts)). The gateway identifies a
+person; this server decides whether they may use this machine.
+
+- **An assertion is never a credential.** Only an explicit `POST /api/auth/proxy-session` with a
+  DPoP proof issues a session. Session reads and every other route enroll nobody, so a gateway
+  login alone opens nothing.
+- **The identity is checked on every request.** A proxy session works only while the request
+  carries the gateway's assertion for the same person, socket upgrades and asset links included.
+  The session row is not enough on its own: a stolen token off the gateway's path is useless.
+- **Two clocks.** The lease bounds use between verifications of the gateway's sign-in, never
+  outlasts the assertion it came from, and is the only thing renewal moves, earlier as well as
+  later. The resume deadline is fixed at issuance. An open socket sees no further requests, so
+  it ends with the lease, and it never follows a newer session for the same device key, which
+  may belong to someone else.
+- **Assertions are parsed here, not by a JWT library.** A load balancer pads its base64url
+  segments and signs the padded text, which Effect's `jose` (and most parsers) reject. The
+  signature check itself still goes through Effect's `Signature` service.
+- **Settings are fingerprinted per person.** Provider, origin, subject and scopes are hashed into
+  each session. Server startup revokes any session whose fingerprint no longer matches, so a
+  changed or removed assignment, another provider, or no trust at all never leaves a session
+  behind. Only the server does: a `t3` command builds auth from its own shell, which may not
+  carry the server's proxy settings, so building auth there revokes nothing.
+- **Proxy tokens carry their own claims version.** A build from before proxy sign-in would check
+  such a token against the session row alone. It refuses the version instead, so a downgrade
+  ends proxy sessions rather than serving them without the gateway's check.
+- **Required mode is one gate, plus the ways around it.** `EnvironmentAuth` refuses every session
+  without a proxy binding. The rest is closed where it is issued: pairing links, bootstrap
+  exchange, CLI tokens, outside-agent sign-in, T3 Connect (`allowsConnect`), webhook tasks
+  (`deniedBy`), and asset links no session is bound to. Guest links go with T3 Connect, which
+  serves them. In-process agent credentials are not sessions and are unaffected.
+- **Not covered.** Attachment upload URLs and speech stream tokens stay capability URLs minted
+  over an authenticated session; they are not bound to the person. A bound link's media stream
+  stops with its session, but a plain file already being sent when the session ends is sent to
+  its end: it is one bounded read the platform owns, with no stream to cut.
+
 ## Non-standard principals
 
 - **Guest links are not sessions.** [GuestShareService](../../apps/server/src/guest/GuestShareService.ts)
@@ -162,3 +201,5 @@ also serves the files that page loads (styles, scripts, images, media, fonts and
 the page's own folder and the folders below it. It serves no hidden file, and no file that a link
 in that folder points to outside it. Because `filesystem:read` is checked only at mint time, an
 issued URL remains valid until it expires even if the session or grant is revoked.
+A link a proxy session minted is the exception: it is served only while that session is live and
+the request carries the gateway's assertion for its person.

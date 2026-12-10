@@ -28,6 +28,7 @@ import { vi } from "vite-plus/test";
 
 import * as AssetSigner from "./AssetSigner.ts";
 import * as WorkspacePreviewRevisions from "./WorkspacePreviewRevisions.ts";
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -35,7 +36,13 @@ import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { assetFileResponse, layerAssetRoute } from "../http.ts";
-import { ASSET_ROUTE_PREFIX, issueAssetUrl, readMcpAppHtml, resolveAsset } from "./AssetAccess.ts";
+import {
+  ASSET_ROUTE_PREFIX,
+  readAssetSessionBinding,
+  issueAssetUrl,
+  readMcpAppHtml,
+  resolveAsset,
+} from "./AssetAccess.ts";
 import * as NativeAppIconResolver from "./NativeAppIconResolver.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
@@ -51,6 +58,14 @@ import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import { sourceControlMediaResponse } from "./sourceControlMediaResponse.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+
+// The route asks auth whether a link may be served; these tests cover what it serves.
+const layerAssetLinksOpen = Layer.mock(EnvironmentAuth.EnvironmentAuth)({
+  admitAssetRequest: () => Effect.succeed(true),
+  // "session-ended" stands for a session that is revoked while its link is being served.
+  awaitAssetSessionEnd: (boundSessionId) =>
+    boundSessionId === "session-ended" ? Effect.void : Effect.never,
+});
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof NodeFSP>();
@@ -205,6 +220,41 @@ describe("AssetAccess", () => {
         resource: { ...resource, itemId: oversizedScreenshotItem.id },
       }).pipe(Effect.flip);
       expect(oversized._tag).toBe("AssetWorkspaceAssetNotFoundError");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("resolves a link bound to a proxy session only for that session", () =>
+    Effect.gen(function* () {
+      const result = yield* issueAssetUrl({
+        resource: {
+          _tag: "tool-output-image",
+          threadId: screenshotItem.threadId,
+          itemId: screenshotItem.id,
+          index: 0,
+        },
+        boundSessionId: "session-alice",
+      });
+      const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
+      const separator = suffix.indexOf("/");
+      const token = suffix.slice(0, separator);
+      const fileName = suffix.slice(separator + 1);
+      expect(yield* readAssetSessionBinding(token)).toEqual({ boundSessionId: "session-alice" });
+      expect(yield* resolveAsset(token, fileName, "session-alice")).toMatchObject({
+        kind: "bytes",
+      });
+      // Not without the session the caller admitted, and not for another one.
+      expect(yield* resolveAsset(token, fileName)).toBeNull();
+      expect(yield* resolveAsset(token, fileName, "session-bob")).toBeNull();
+      // Cutting the session off, or swapping it, breaks the signature: no unbound link is left.
+      const [payload, signature] = token.split(".");
+      // An unsigned form is refused before any session would be looked up for it.
+      expect(yield* readAssetSessionBinding(`${payload}.${signature}`)).toBeNull();
+      expect(yield* readAssetSessionBinding(`${payload}.${signature}.session-bob`)).toBeNull();
+      expect(yield* resolveAsset(`${payload}.${signature}`, fileName)).toBeNull();
+      expect(
+        yield* resolveAsset(`${payload}.${signature}.session-bob`, fileName, "session-bob"),
+      ).toBeNull();
+      expect(yield* resolveAsset(`${payload}.${signature}.`, fileName)).toBeNull();
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -1895,6 +1945,7 @@ describe("AssetAccess", () => {
         const shared = yield* Layer.build(
           Layer.mergeAll(
             layerTest,
+            layerAssetLinksOpen,
             Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
             Layer.succeed(Clock.Clock, clock),
           ),
@@ -1937,6 +1988,93 @@ describe("AssetAccess", () => {
         expect(unchanged.headers.get("etag")).toBe(etag);
         expect(unchanged.headers.get("vary")).toBe("Accept-Encoding");
         expect(yield* Effect.promise(() => unchanged.text())).toBe("");
+
+        // A link bound to a proxy session is asked for again on every use, so it cannot be
+        // replayed from a browser cache after that session ends.
+        expect(initial.headers.get("cache-control")).toBe("private, max-age=3600");
+        const bound = yield* issueAssetUrl({
+          resource: {
+            _tag: "tool-output-image",
+            threadId: screenshotItem.threadId,
+            itemId: screenshotItem.id,
+            index: 0,
+          },
+          boundSessionId: "session-alice",
+        }).pipe(Effect.provide(shared));
+        const boundUrl = `http://localhost${bound.relativeUrl}`;
+        const served = yield* Effect.promise(() => handler(new Request(boundUrl)));
+        expect(served.status).toBe(200);
+        expect(served.headers.get("cache-control")).toBe("private, no-cache");
+        const revalidated = yield* Effect.promise(() =>
+          handler(new Request(boundUrl, { headers: { "if-none-match": etag! } })),
+        );
+        expect(revalidated.status).toBe(304);
+        expect(revalidated.headers.get("cache-control")).toBe("private, no-cache");
+
+        // A response that already forbids storing, such as an MCP app page carrying its
+        // document proof, is not loosened to "ask again".
+        const proofPage = yield* Effect.gen(function* () {
+          const config = yield* ServerConfig.ServerConfig;
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const attachmentId = "thread-1-00000000-0000-4000-8000-000000000041-html";
+          yield* fs.makeDirectory(config.attachmentsDir, { recursive: true });
+          yield* fs.writeFileString(
+            path.join(config.attachmentsDir, `${attachmentId}.html`),
+            "<!doctype html><p>app</p>",
+          );
+          return yield* issueAssetUrl({
+            resource: {
+              _tag: "attachment",
+              attachmentId,
+              disposition: "inline",
+              renderIntent: "mcp-app",
+              mcpAppDocumentId: "00000000-0000-4000-8000-000000000001",
+            },
+            boundSessionId: "session-alice",
+          });
+        }).pipe(Effect.provide(shared));
+        const page = yield* Effect.promise(() =>
+          handler(new Request(`http://localhost${proofPage.relativeUrl}`)),
+        );
+        expect(page.status).toBe(200);
+        expect(page.headers.get("cache-control")).toBe("private, no-store");
+
+        // Media streams for as long as it plays. A bound stream stops when its session ends
+        // instead of running on to the end of the file.
+        const clip = yield* Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-bound-media-" });
+          const filePath = path.join(root, "recording.mp4");
+          yield* fs.writeFileString(filePath, "frames ".repeat(4_096));
+          const issue = (boundSessionId: string) =>
+            issueAssetUrl({
+              resource: {
+                _tag: "media-file",
+                threadId: ThreadId.make("thread-1"),
+                path: filePath,
+              },
+              workspaceRoot: root,
+              boundSessionId,
+            });
+          return { live: yield* issue("session-alice"), ended: yield* issue("session-ended") };
+        }).pipe(Effect.provide(shared));
+        const received = (relativeUrl: string) =>
+          Effect.promise(async () => {
+            const media = await handler(new Request(`http://localhost${relativeUrl}`));
+            const bytes = await media.arrayBuffer().then(
+              (buffer) => buffer.byteLength,
+              () => 0,
+            );
+            return [media.status, bytes, media.headers.get("content-length")] as const;
+          });
+        // The length a player seeks by is still announced.
+        expect(yield* received(clip.live.relativeUrl)).toEqual([200, 7 * 4_096, "28672"]);
+        // The same answer, started and then cut short. A refusal would be short too.
+        const [status, bytes, length] = yield* received(clip.ended.relativeUrl);
+        expect([status, length]).toEqual([200, "28672"]);
+        expect(bytes).toBeLessThan(7 * 4_096);
       }),
     ),
   );
@@ -1950,6 +2088,7 @@ describe("AssetAccess", () => {
           const shared = yield* Layer.build(
             Layer.mergeAll(
               layerTest,
+              layerAssetLinksOpen,
               Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
               Layer.succeed(Clock.Clock, clock),
             ),

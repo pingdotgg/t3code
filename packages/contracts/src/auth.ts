@@ -3,6 +3,7 @@ import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
 
 import {
   AuthSessionId,
+  EnvironmentId,
   ForwardCompatibleArray,
   ClientSurface,
   ClientWebDeployment,
@@ -250,6 +251,25 @@ export const AuthAccessTokenResult = Schema.Struct({
 });
 export type AuthAccessTokenResult = typeof AuthAccessTokenResult.Type;
 
+/** A device asks for a session as the person its identity gateway signed in. */
+export const AuthProxySessionRequest = Schema.Struct({
+  /** The machine the device means to reach, so a session is never issued for another one. */
+  environmentId: EnvironmentId,
+  /** Shown in Sharing & access. It never decides what the session may do. */
+  client: Schema.optionalKey(AuthClientPresentationMetadata),
+});
+export type AuthProxySessionRequest = typeof AuthProxySessionRequest.Type;
+
+export const AuthProxySessionResult = Schema.Struct({
+  ...AuthAccessTokenResult.fields,
+  sessionId: AuthSessionId,
+  /** Opaque and local to this environment: the same person gets the same value on each device. */
+  principalId: TrimmedNonEmptyString,
+  /** Renewal at `/oauth/token` works until then; afterwards the person signs in again. */
+  resumeUntil: Schema.DateTimeUtc,
+});
+export type AuthProxySessionResult = typeof AuthProxySessionResult.Type;
+
 export const AuthWebSocketTicketResult = Schema.Struct({
   ticket: Schema.RedactedFromValue(TrimmedNonEmptyString),
   expiresAt: Schema.DateTimeUtc,
@@ -388,6 +408,16 @@ export const AuthConnectDevice = Schema.Struct({
 });
 export type AuthConnectDevice = typeof AuthConnectDevice.Type;
 
+/** Set on a session a person got by signing in through the identity gateway. */
+export const AuthClientSessionProxySignIn = Schema.Struct({
+  principalId: TrimmedNonEmptyString,
+  /** The email or name the gateway signed, for display only. */
+  label: Schema.optionalKey(TrimmedNonEmptyString),
+  /** When this device's access ends unless it renews through the gateway. */
+  accessUntil: Schema.DateTimeUtc,
+});
+export type AuthClientSessionProxySignIn = typeof AuthClientSessionProxySignIn.Type;
+
 export const AuthClientSession = Schema.Struct({
   sessionId: AuthSessionId,
   subject: TrimmedNonEmptyString,
@@ -399,6 +429,8 @@ export const AuthClientSession = Schema.Struct({
   lastConnectedAt: Schema.NullOr(Schema.DateTimeUtc),
   connected: Schema.Boolean,
   current: Schema.Boolean,
+  /** Older servers never send it. */
+  proxySignIn: Schema.optionalKey(AuthClientSessionProxySignIn),
 });
 export type AuthClientSession = typeof AuthClientSession.Type;
 

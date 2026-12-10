@@ -130,6 +130,8 @@ export interface ServerClientSessionRecord {
   readonly lastConnectedAt: string | null;
   readonly connected: boolean;
   readonly current: boolean;
+  /** Set on a session a person got by signing in through the company gateway. */
+  readonly proxySignIn?: { readonly who: string; readonly accessUntil: string };
 }
 
 type ServerAuthGateState =

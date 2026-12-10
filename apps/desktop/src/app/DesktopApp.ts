@@ -13,6 +13,11 @@ import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
 import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
+import * as GatewayProfiles from "../environmentSignIn/GatewayProfiles.ts";
+import {
+  GATEWAY_NATIVE_PATH,
+  serveGatewayNativeLoad,
+} from "../environmentSignIn/GatewayTransport.ts";
 import { installDesktopIpcHandlers } from "../ipc/DesktopIpcHandlers.ts";
 import * as DesktopAppActivation from "./DesktopAppActivation.ts";
 import * as DesktopAppIdentity from "./DesktopAppIdentity.ts";
@@ -211,8 +216,13 @@ const startLocalBackend = Effect.gen(function* () {
   const settings = yield* desktopSettings.get;
   const electronProtocol = yield* ElectronProtocol.ElectronProtocol;
   const frontend = yield* DesktopCustomFrontend.DesktopCustomFrontend;
+  const gatewayProfiles = yield* GatewayProfiles.GatewayProfiles;
   yield* electronProtocol.registerDesktopProtocol({
     custom: frontend.current,
+    gateway: {
+      prefix: GATEWAY_NATIVE_PATH,
+      serve: (request) => serveGatewayNativeLoad(request, gatewayProfiles),
+    },
     scheme: ElectronProtocol.getDesktopScheme(environment.isDevelopment),
     ...(environment.isDevelopment
       ? { targetOrigin: Option.getOrThrow(environment.devServerUrl) }

@@ -24,7 +24,7 @@ import {
   mapRemoteDpopEnvironmentError,
   mapRemoteEnvironmentError,
 } from "../connection/errors.ts";
-import { DpopConnectionCredential } from "../connection/catalog.ts";
+import { DpopConnectionCredential, ProxyConnectionCredential } from "../connection/catalog.ts";
 import * as ConnectionCredentialStore from "../connection/credentialStore.ts";
 import {
   ConnectionBlockedError,
@@ -136,6 +136,38 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
     }) => Effect.Effect<void, ConnectionAttemptError>;
   }
 >()("@t3tools/client-runtime/authorization/service/RemoteEnvironmentAuthorization") {}
+
+type DirectDpopCredential = DpopConnectionCredential | ProxyConnectionCredential;
+
+const renewsAt = (credential: DirectDpopCredential) =>
+  credential._tag === "ProxyConnectionCredential"
+    ? credential.renewAtEpochMs
+    : credential.expiresAtEpochMs - DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS;
+
+/**
+ * A proxy session's token as saved. It renews a minute before it expires, or once four fifths
+ * of a shorter lease have passed, so a brief lease is not spent renewing.
+ */
+export const proxyCredential = (input: {
+  readonly accessToken: string;
+  readonly issuedAtEpochMs: number;
+  readonly expiresInSeconds: number;
+  readonly resumeUntilEpochMs: number;
+  readonly sessionId: string;
+  readonly principalId: string;
+}) => {
+  const lifetimeMs = input.expiresInSeconds * 1_000;
+  return new ProxyConnectionCredential({
+    accessToken: input.accessToken,
+    expiresAtEpochMs: input.issuedAtEpochMs + lifetimeMs,
+    renewAtEpochMs:
+      input.issuedAtEpochMs +
+      Math.max(lifetimeMs - DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS, lifetimeMs * 0.8),
+    resumeUntilEpochMs: input.resumeUntilEpochMs,
+    sessionId: input.sessionId,
+    principalId: input.principalId,
+  });
+};
 
 const CACHED_ENDPOINT_SOCKET_TIMEOUT_MS = 3_000;
 const DPOP_AUTHORIZATION_TIMEOUT_MS = 30_000;
@@ -587,16 +619,22 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       connection.connectionId,
       Effect.gen(function* () {
         const stored = yield* credentials.get(connection.connectionId);
-        if (Option.isNone(stored) || stored.value._tag !== "DpopConnectionCredential") {
+        if (Option.isNone(stored) || stored.value._tag === "BearerConnectionCredential") {
           return yield* credentialMissingError(connection.connectionId);
         }
         const current = stored.value;
         const now = yield* Clock.currentTimeMillis;
-        if (
-          current.accessToken !== rejectedAccessToken &&
-          current.expiresAtEpochMs - DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS > now
-        ) {
+        if (current.accessToken !== rejectedAccessToken && renewsAt(current) > now) {
           return current;
+        }
+        // Past this the host refuses the renewal, so nothing is sent and the person signs in.
+        if (current._tag === "ProxyConnectionCredential" && current.resumeUntilEpochMs <= now) {
+          return yield* new ConnectionBlockedError({
+            reason: "authentication",
+            ...translatableDetail(msg("This sign-in has ended. Sign in again.")),
+            hop: "device",
+            failureCause: "proxy_sign_in_required",
+          });
         }
         const proof = yield* signer
           .createProof({
@@ -618,10 +656,19 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           Effect.provideService(HttpClient.HttpClient, httpClient),
           Effect.withSpan("environment.authorization.directRenewal"),
         );
-        const renewed = new DpopConnectionCredential({
-          accessToken: access.access_token,
-          expiresAtEpochMs: (yield* Clock.currentTimeMillis) + access.expires_in * 1_000,
-        });
+        const renewedAt = yield* Clock.currentTimeMillis;
+        const renewed =
+          current._tag === "ProxyConnectionCredential"
+            ? proxyCredential({
+                ...current,
+                accessToken: access.access_token,
+                issuedAtEpochMs: renewedAt,
+                expiresInSeconds: access.expires_in,
+              })
+            : new DpopConnectionCredential({
+                accessToken: access.access_token,
+                expiresAtEpochMs: renewedAt + access.expires_in * 1_000,
+              });
         yield* credentials.put(connection.connectionId, renewed);
         return renewed;
       }),
@@ -630,7 +677,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
 
   const directHttpAuthorization = (
     connection: DirectDpopConnection,
-    credential: DpopConnectionCredential,
+    credential: DirectDpopCredential,
   ) =>
     ({
       _tag: "Dpop",
@@ -649,7 +696,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         connectionMethod: "direct",
       });
       const connection = { connectionId: input.connectionId, httpBaseUrl: input.httpBaseUrl };
-      const openSocket = (credential: DpopConnectionCredential) =>
+      const openSocket = (credential: DirectDpopCredential) =>
         resolveRemoteDpopWebSocketConnectionUrl({
           wsBaseUrl: input.wsBaseUrl,
           httpBaseUrl: input.httpBaseUrl,
@@ -815,29 +862,73 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     renewDpopBeforeExpiry: Effect.fnUntraced(function* (input) {
       const direct = input.directConnection;
       let expiresAtEpochMs = input.expiresAtEpochMs;
+      let renewAtEpochMs = expiresAtEpochMs - DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS;
+      let retrying = false;
+      // A direct credential carries its own schedule, which a short proxy lease puts seconds
+      // away. It is read before the first wait, or that wait could outlast the lease.
+      if (direct !== undefined) {
+        const saved = yield* credentials.get(direct.connectionId).pipe(Effect.option);
+        if (Option.isSome(saved) && Option.isSome(saved.value)) {
+          const credential = saved.value.value;
+          if (credential._tag !== "BearerConnectionCredential") {
+            expiresAtEpochMs = credential.expiresAtEpochMs;
+            renewAtEpochMs = renewsAt(credential);
+          }
+        }
+      }
       let now = yield* Clock.currentTimeMillis;
       // Past expiry the server has closed a T3 Connect socket. A direct socket stays open for
       // its session's whole renewal window, so it keeps retrying until a blocked credential.
       while (direct !== undefined || now < expiresAtEpochMs) {
-        // getDpopToken reuses a cached token until it is within the skew of expiry.
-        // The floor spaces out retries and keeps a wall-clock jump from spinning.
-        const floor = now < expiresAtEpochMs ? 5_000 : DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS;
-        yield* Effect.sleep(
-          Math.max(floor, expiresAtEpochMs - DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS - now),
-        );
+        // Both token reads reuse what is saved until it is due for renewal. The floor spaces
+        // out retries and keeps a wall-clock jump from spinning. A direct credential's renewal
+        // that is still ahead runs on time, and a failed one is retried while the lease can
+        // still be saved: within half of what is left of it.
+        const left = expiresAtEpochMs - now;
+        const floor =
+          direct === undefined
+            ? left > 0
+              ? 5_000
+              : DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS
+            : retrying
+              ? left > 0
+                ? Math.min(5_000, Math.max(1_000, left / 2))
+                : DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS
+              : renewAtEpochMs > now
+                ? 0
+                : 1_000;
+        yield* Effect.sleep(Math.max(floor, renewAtEpochMs - now));
         const renewed = yield* (
           direct === undefined
             ? getDpopToken({ expectedEnvironmentId: input.expectedEnvironmentId }).pipe(
-                Effect.map(({ token }) => token.expiresAtEpochMs),
+                Effect.map(({ token }) => ({
+                  expiresAtEpochMs: token.expiresAtEpochMs,
+                  renewAtEpochMs: token.expiresAtEpochMs - DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS,
+                })),
               )
-            : directDpopToken(direct).pipe(Effect.map((credential) => credential.expiresAtEpochMs))
+            : directDpopToken(direct).pipe(
+                Effect.map((credential) => ({
+                  expiresAtEpochMs: credential.expiresAtEpochMs,
+                  // A proxy session with a short lease renews sooner than a minute before.
+                  renewAtEpochMs: renewsAt(credential),
+                })),
+              )
         ).pipe(
           Effect.withSpan("environment.authorization.renewSocket"),
           withRelayClientTracing,
+          Effect.asSome,
           // A relay blip retries until expiry; a blocked credential ends the loop.
-          Effect.catchTags({ ConnectionTransientError: () => Effect.succeed(expiresAtEpochMs) }),
+          Effect.catchTags({ ConnectionTransientError: () => Effect.succeedNone }),
         );
-        expiresAtEpochMs = Math.max(expiresAtEpochMs, renewed);
+        retrying = Option.isNone(renewed);
+        // A proxy session's renewal can shorten its lease, so a direct credential's schedule is
+        // taken as saved. A T3 Connect token only ever moves later.
+        if (
+          Option.isSome(renewed) &&
+          (direct !== undefined || renewed.value.expiresAtEpochMs >= expiresAtEpochMs)
+        ) {
+          ({ expiresAtEpochMs, renewAtEpochMs } = renewed.value);
+        }
         now = yield* Clock.currentTimeMillis;
       }
     }),

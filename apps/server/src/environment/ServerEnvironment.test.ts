@@ -19,11 +19,13 @@ import {
   RELAY_URL_SECRET,
 } from "../cloud/config.ts";
 import * as ServerConfig from "../config.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ServerEnvironment from "./ServerEnvironment.ts";
 
 const layerServerEnvironment = (baseDir: string) =>
   ServerEnvironment.layer.pipe(
+    Layer.provide(ManagedPolicy.layerTest()),
     Layer.provide(ServerSecretStore.layer),
     Layer.provide(ServerSettings.layerTest()),
     Layer.provide(ServerConfig.layerTest(process.cwd(), baseDir)),
@@ -101,6 +103,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
         }).pipe(
           Effect.provide(
             ServerEnvironment.layer.pipe(
+              Layer.provide(ManagedPolicy.layerTest()),
               Layer.provide(layerEmptySecretStore),
               Layer.provide(ServerSettings.layerTest()),
               Layer.provide(ServerConfig.layer({ ...config, mode })),
@@ -143,6 +146,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
         }).pipe(
           Effect.provide(
             ServerEnvironment.layer.pipe(
+              Layer.provide(ManagedPolicy.layerTest()),
               Layer.provide(layerEmptySecretStore),
               Layer.provide(ServerSettings.layerTest()),
               Layer.provide(
@@ -318,6 +322,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
       }).pipe(
         Effect.provide(
           ServerEnvironment.layer.pipe(
+            Layer.provide(ManagedPolicy.layerTest()),
             Layer.provideMerge(ServerSettings.layerTest()),
             Layer.provide(ServerSecretStore.layer),
             Layer.provide(ServerConfig.layerTest(process.cwd(), baseDir)),
@@ -335,6 +340,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
       });
       const layerTest = Layer.mergeAll(
         ServerEnvironment.layer.pipe(
+          Layer.provide(ManagedPolicy.layerTest()),
           Layer.provide(ServerSecretStore.layer),
           Layer.provide(ServerSettings.layerTest()),
         ),

@@ -11,6 +11,8 @@ import type {
 import { exposeClerkBridge } from "@clerk/electron/preload";
 import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
 
+import { makeGatewayTransportBridge } from "./environmentSignIn/gatewayBridge.ts";
+
 import * as IpcChannels from "./ipc/channels.ts";
 import { mergeLegacyLocalStorage } from "./legacyLocalStorageMerge.ts";
 
@@ -199,6 +201,17 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   dismissSnapShotAnimation: (id) =>
     ipcRenderer.invoke(IpcChannels.DISMISS_SNAP_SHOT_ANIMATION_CHANNEL, id),
   acknowledgeSnapShot: (id) => ipcRenderer.invoke(IpcChannels.ACKNOWLEDGE_SNAP_SHOT_CHANNEL, id),
+  gateway: {
+    begin: (origin) => ipcRenderer.invoke(IpcChannels.GATEWAY_PROFILE_BEGIN_CHANNEL, origin),
+    present: (profileId, returnUrl) =>
+      ipcRenderer.invoke(IpcChannels.GATEWAY_PROFILE_PRESENT_CHANNEL, { profileId, returnUrl }),
+    discard: (profileId) =>
+      ipcRenderer.invoke(IpcChannels.GATEWAY_PROFILE_DISCARD_CHANNEL, profileId),
+    list: () => ipcRenderer.invoke(IpcChannels.GATEWAY_PROFILE_LIST_CHANNEL),
+    ...makeGatewayTransportBridge((channel, message, ports) =>
+      ipcRenderer.postMessage(channel, message, ports),
+    ),
+  },
   getConnectionCatalog: () => ipcRenderer.invoke(IpcChannels.GET_CONNECTION_CATALOG_CHANNEL),
   setConnectionCatalog: (catalog, sshTunnelClaim) =>
     ipcRenderer.invoke(

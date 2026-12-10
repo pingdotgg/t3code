@@ -161,9 +161,14 @@ export class EnvironmentCacheStore extends Context.Service<
 >()("@t3tools/client-runtime/platform/persistence/EnvironmentCacheStore") {}
 
 export class EnvironmentOwnedDataCleanup extends Context.Reference<{
-  readonly clear: (environmentId: EnvironmentId) => Effect.Effect<void>;
+  /**
+   * Clears what the app itself keeps for an environment, such as drafts and queued changes.
+   * False when some of it could not be cleared. Removal goes on regardless; handing the
+   * environment to another person does not.
+   */
+  readonly clear: (environmentId: EnvironmentId) => Effect.Effect<boolean>;
 }>("@t3tools/client-runtime/platform/persistence/EnvironmentOwnedDataCleanup", {
   defaultValue: () => ({
-    clear: () => Effect.void,
+    clear: () => Effect.succeed(true),
   }),
 }) {}

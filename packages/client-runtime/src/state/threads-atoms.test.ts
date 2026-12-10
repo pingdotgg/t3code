@@ -126,6 +126,7 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
     disconnect: Effect.void,
     retryNow: Effect.void,
   });
+  let restarts = 0;
   const environmentRegistry = EnvironmentRegistry.EnvironmentRegistry.of({
     entries: yield* SubscriptionRef.make<ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>>(
       new Map(),
@@ -140,6 +141,9 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
     removeRoute: () => Effect.die("Unexpected route removal"),
     reorderRoutes: () => Effect.die("Unexpected route reorder"),
     followServerLabel: () => Effect.succeedNone,
+    markGatewaySignedOut: () => Effect.void,
+    restart: (_environmentId, whileStopped) => whileStopped,
+    restarts: () => Effect.sync(() => restarts),
     removeRelayEnvironments: () => Effect.die("Unexpected environment removal"),
     retryNow: () => Effect.void,
     setEnabled: () => Effect.die("Unexpected environment toggle"),
@@ -240,6 +244,8 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
     entries: environmentRegistry.entries,
     loadEarlier: () => historyController.loadEarlier(TARGET.environmentId, THREAD_ID),
     counts: () => ({ httpLoads, diskLoads, opened, active }),
+    /** The environment was restarted, as it is when its stored data is cleared. */
+    restarted: () => void (restarts += 1),
   };
 });
 
@@ -294,6 +300,27 @@ describe("createEnvironmentThreadStateAtoms", () => {
       const next = yield* Queue.take(h.subscriptions);
       expect(next.afterSequence).toBe(8);
       expect(h.counts()).toEqual({ httpLoads: 0, diskLoads: 1, opened: 2, active: 1 });
+      remount();
+      yield* Deferred.await(next.closed);
+    }),
+  );
+
+  it.effect("drops what it held for a resume once the environment has been restarted", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const unmount = h.registry.mount(h.stateAtom);
+      const first = yield* Queue.take(h.subscriptions);
+      yield* Queue.offer(first.events, { kind: "synchronized" });
+      yield* observeState(h.registry, h.stateAtom, (state) => state.status === "live");
+      unmount();
+      yield* Deferred.await(first.closed);
+
+      // Its stored data was cleared for someone else. The thread in memory is not theirs to
+      // resume: the next mount starts over from what is stored, not from sequence 7.
+      h.restarted();
+      const remount = h.registry.mount(h.stateAtom);
+      const next = yield* Queue.take(h.subscriptions);
+      expect(h.counts().diskLoads).toBe(2);
       remount();
       yield* Deferred.await(next.closed);
     }),

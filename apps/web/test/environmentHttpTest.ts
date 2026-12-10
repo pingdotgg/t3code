@@ -102,6 +102,8 @@ export async function installEnvironmentHttpTest(scenario: EnvironmentHttpTestSc
               }),
             )
             .handle("token", () => unexpectedEndpoint("auth.token"))
+            .handle("proxySession", () => unexpectedEndpoint("auth.proxySession"))
+            .handle("revokeProxySession", () => unexpectedEndpoint("auth.revokeProxySession"))
             .handle("webSocketTicket", () => unexpectedEndpoint("auth.webSocketTicket"))
             .handle("webSocketTicketFor", () => unexpectedEndpoint("auth.webSocketTicketFor"))
             .handle(

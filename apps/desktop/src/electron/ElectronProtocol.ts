@@ -59,6 +59,11 @@ export type DesktopProtocolRegistrationInput = {
   readonly scheme: string;
   readonly clerkFrontendApiHostname: string | undefined;
   readonly custom: () => CustomFrontendSource | undefined;
+  /** Answers the paths under `prefix` in place of the frontend. */
+  readonly gateway: {
+    readonly prefix: string;
+    readonly serve: (request: Request) => Promise<Response>;
+  };
 } & ({ readonly assetDirectory: string } | { readonly targetOrigin: URL });
 
 export class ElectronProtocol extends Context.Service<
@@ -216,6 +221,10 @@ export const make = Effect.gen(function* () {
         Effect.try({
           try: () => {
             Electron.protocol.handle(input.scheme, async (request) => {
+              const { host, pathname } = new URL(request.url);
+              if (host === DESKTOP_HOST && pathname.startsWith(input.gateway.prefix)) {
+                return input.gateway.serve(request);
+              }
               const custom = input.custom();
               const source = custom ?? input;
               const response = await runPromise(

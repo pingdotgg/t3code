@@ -147,6 +147,13 @@ function headline(
       return resolve(msg`${{ host }}'s tunnel refused the connection`);
     case "timeout":
       return resolve(msg`${{ host }} did not answer in time`);
+    case "gateway_sign_in_required":
+    case "proxy_sign_in_required":
+      return resolve(msg`Your company sign-in for ${{ host }} ended`);
+    case "proxy_access_denied":
+      return resolve(msg`Access denied for this account on ${{ host }}`);
+    case "proxy_required":
+      return resolve(msg`${{ host }} only accepts your company sign-in`);
     case "unknown":
     case null:
       break;
@@ -290,6 +297,14 @@ function steps(
     case "timeout":
     case "unknown":
       return [resolve(msg`Make sure ${{ host }} is awake and online.`), checkHost];
+    case "gateway_sign_in_required":
+    case "proxy_sign_in_required":
+    case "proxy_required":
+      return [resolve(msg`Sign in again to reach ${{ host }}.`)];
+    case "proxy_access_denied":
+      return [
+        resolve(msg("Switch to an account that has access, or ask your administrator for it.")),
+      ];
     case null:
       break;
   }

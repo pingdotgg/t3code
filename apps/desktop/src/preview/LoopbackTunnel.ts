@@ -30,6 +30,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as Socket from "effect/socket/Socket";
 
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
+import * as GatewayProfiles from "../environmentSignIn/GatewayProfiles.ts";
 import { PREVIEW_TUNNEL_ACCESS_REQUEST_CHANNEL } from "../ipc/channels.ts";
 
 const ACCESS_TIMEOUT = "15 seconds";
@@ -157,10 +158,26 @@ const dialDestination = Effect.fn("LoopbackTunnel.dialDestination")(function* (
   }
   const url = new URL(tunnelUrl);
   url.searchParams.set("port", String(port));
+  // A tunnel to a machine behind a company gateway upgrades through the gateway, which lets
+  // it in only with that machine's sign-in.
+  const profiles = Option.getOrUndefined(
+    yield* Effect.serviceOption(GatewayProfiles.GatewayProfiles),
+  );
+  // The app window names the sign-in profile of the route it uses, as the address's fragment.
+  // It is never guessed here: a second sign-in for the same origin may be under way.
+  const profileId = url.hash.slice(1);
+  url.hash = "";
+  const use = profileId === "" ? undefined : profiles?.use(profileId, url.href);
+  const cookie = yield* Effect.promise(
+    async () => (await use?.cookieHeader().catch(() => undefined)) ?? undefined,
+  );
   const tunnel = yield* Effect.acquireRelease(
     Effect.sync(() => {
       // Closing before the handshake finishes emits an error after Socket's listeners are gone.
-      const tunnel = new NodeWS.WebSocket(url).on("error", () => undefined);
+      const tunnel = new NodeWS.WebSocket(
+        url,
+        cookie === undefined ? {} : { headers: { cookie } },
+      ).on("error", () => undefined);
       if (onPortRefused) {
         tunnel.on("unexpected-response", (_request, response) => {
           if (response.headers[PORT_REFUSED_HEADER] !== undefined) onPortRefused();
@@ -172,6 +189,13 @@ const dialDestination = Effect.fn("LoopbackTunnel.dialDestination")(function* (
     }),
     (tunnel) => Effect.sync(() => tunnel.close()),
   );
+  // The sign-in it came in on is gone: so is the tunnel, at once if that already happened.
+  if (use !== undefined) {
+    yield* Effect.acquireRelease(
+      Effect.sync(() => use.onDiscard(() => tunnel.terminate())),
+      (stopWaiting) => Effect.sync(stopWaiting),
+    );
+  }
   const socket = yield* Socket.fromWebSocket(Effect.succeed(tunnel), {
     openTimeout: CONNECT_TIMEOUT,
   });

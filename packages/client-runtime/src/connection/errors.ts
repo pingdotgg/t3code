@@ -37,13 +37,22 @@ export function credentialMissingError(connectionId: string): ConnectionBlockedE
   });
 }
 
+// What an organization's sign-in refuses. Pairing again fixes none of them.
+const SIGN_IN_REFUSALS: ReadonlySet<string | undefined> = new Set([
+  "gateway_sign_in_required",
+  "proxy_sign_in_required",
+  "proxy_access_denied",
+  "proxy_required",
+]);
+
 /** The host itself answered and refused this device's credential, which pairing again fixes. */
 export function isHostCredentialRefusal(error: ConnectionAttemptError): boolean {
   return (
     error._tag === "ConnectionBlockedError" &&
     error.hop === "server" &&
     (error.reason === "authentication" || error.reason === "permission") &&
-    error.failureCause !== "clock_skew"
+    error.failureCause !== "clock_skew" &&
+    !SIGN_IN_REFUSALS.has(error.failureCause)
   );
 }
 
@@ -366,8 +375,82 @@ export function mapRemoteEnvironmentError(
         hop: "server",
         via,
       });
-    case "RemoteEnvironmentAuthInvalidJsonError":
+    case "EnvironmentProxySignInRequiredError":
+      return new ConnectionBlockedError({
+        reason: "authentication",
+        ...translatableDetail(
+          error.code === "session_ended"
+            ? msg("This sign-in has ended. Sign in again.")
+            : msg("Sign in through your organization to reach this environment."),
+        ),
+        traceId: error.traceId,
+        hop: "server",
+        via,
+        failureCause: "proxy_sign_in_required",
+      });
+    case "EnvironmentProxyAccessError":
+      return new ConnectionBlockedError({
+        reason: "permission",
+        ...translatableDetail(
+          error.code === "proxy_required"
+            ? msg("This environment only accepts sign-in through your organization.")
+            : msg(
+                "Your organization's sign-in does not give this account access to this environment.",
+              ),
+        ),
+        traceId: error.traceId,
+        hop: "server",
+        via,
+        failureCause: error.code,
+      });
+    case "EnvironmentProxyVerifierUnavailableError":
+      return new ConnectionTransientError({
+        reason: "remote-unavailable",
+        ...translatableDetail(
+          msg("The environment could not verify your organization's sign-in right now."),
+        ),
+        traceId: error.traceId,
+        hop: "server",
+        via,
+      });
+    case "EnvironmentRateLimitedError":
+      return new ConnectionTransientError({
+        reason: "remote-unavailable",
+        ...translatableDetail(msg("Too many sign-in attempts. Try again shortly.")),
+        traceId: error.traceId,
+        hop: "server",
+        via,
+      });
+    case "EnvironmentMismatchError":
+      return new ConnectionBlockedError({
+        reason: "configuration",
+        ...translatableDetail(
+          msg("This address reaches a different environment than the one requested."),
+        ),
+        traceId: error.traceId,
+        hop: "server",
+        via,
+      });
     case "RemoteEnvironmentAuthUndeclaredStatusError":
+      // Only a gateway route stops at a redirect, and there it is the gateway asking for its
+      // own sign-in. Every other route follows redirects and never reports one.
+      if (error.status >= 300 && error.status < 400) {
+        return new ConnectionBlockedError({
+          reason: "authentication",
+          ...translatableDetail(msg("Your organization's sign-in is needed again.")),
+          hop: "server",
+          via,
+          failureCause: "gateway_sign_in_required",
+          httpStatus: error.status,
+        });
+      }
+      return new ConnectionTransientError({
+        reason: "remote-unavailable",
+        ...detailFromError(error),
+        hop: "server",
+        via,
+      });
+    case "RemoteEnvironmentAuthInvalidJsonError":
       return new ConnectionTransientError({
         reason: "remote-unavailable",
         ...detailFromError(error),

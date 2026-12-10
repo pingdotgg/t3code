@@ -41,6 +41,7 @@ import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
 import { cast, pipe } from "effect/Function";
 import {
+  HttpBody,
   HttpClient,
   HttpClientResponse,
   HttpEffect,
@@ -55,7 +56,12 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import { OtlpTracer, OtlpSerialization } from "effect/observability";
 
 import * as ServerConfig from "./config.ts";
-import { ASSET_ROUTE_PREFIX, readMcpAppHtml, resolveAsset } from "./assets/AssetAccess.ts";
+import {
+  ASSET_ROUTE_PREFIX,
+  readAssetSessionBinding,
+  readMcpAppHtml,
+  resolveAsset,
+} from "./assets/AssetAccess.ts";
 import { sourceControlMediaResponse } from "./assets/sourceControlMediaResponse.ts";
 import { statMediaFile, streamMediaFile, type OpenMediaFile } from "./assets/MediaFile.ts";
 import {
@@ -716,67 +722,108 @@ export const layerAssetRoute = HttpRouter.add(
       return HttpServerResponse.text("Not Found", { status: 404 });
     }
 
-    const asset = yield* resolveAsset(
-      suffix.slice(0, separatorIndex),
-      suffix.slice(separatorIndex + 1),
-    );
-    if (!asset) {
+    // A link a proxy session minted serves only that person, and where proxy sign-in is
+    // required no other link is served. The signature is checked before any session is looked
+    // up, and a refusal reads as a missing file either way.
+    const token = suffix.slice(0, separatorIndex);
+    const link = yield* readAssetSessionBinding(token);
+    const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+    if (link === null || !(yield* serverAuth.admitAssetRequest(request, link.boundSessionId))) {
       return HttpServerResponse.text("Not Found", { status: 404 });
     }
-    if (asset.kind === "bytes") {
-      const digest = yield* Digest.Digest;
-      const hash = yield* digest.digestHex(Digest.sha256, asset.bytes);
-      const etag = `W/"b-${hash.slice(0, 32)}"`;
-      const headers = {
-        "cache-control": "private, max-age=3600",
-        "x-content-type-options": "nosniff",
-        etag,
-      };
-      if (matchesIfNoneMatch(request.headers["if-none-match"], etag)) {
-        return HttpServerResponse.empty({
-          status: 304,
-          headers: { ...headers, vary: "Accept-Encoding" },
-        });
+    const response = yield* Effect.gen(function* () {
+      const asset = yield* resolveAsset(
+        token,
+        suffix.slice(separatorIndex + 1),
+        link.boundSessionId,
+      );
+      if (!asset) {
+        return HttpServerResponse.text("Not Found", { status: 404 });
       }
-      return bytesOrHeadResponse(
-        asset.bytes,
-        headers,
+      if (asset.kind === "bytes") {
+        const digest = yield* Digest.Digest;
+        const hash = yield* digest.digestHex(Digest.sha256, asset.bytes);
+        const etag = `W/"b-${hash.slice(0, 32)}"`;
+        const headers = {
+          "cache-control": "private, max-age=3600",
+          "x-content-type-options": "nosniff",
+          etag,
+        };
+        if (matchesIfNoneMatch(request.headers["if-none-match"], etag)) {
+          return HttpServerResponse.empty({
+            status: 304,
+            headers: { ...headers, vary: "Accept-Encoding" },
+          });
+        }
+        return bytesOrHeadResponse(
+          asset.bytes,
+          headers,
+          request.method === "HEAD" ? "HEAD" : "GET",
+          asset.mimeType,
+        );
+      }
+      if (asset.kind === "source-control-media") {
+        return yield* sourceControlMediaResponse(asset, request.headers).pipe(
+          Effect.tapError((cause) =>
+            // The URL can carry a token in its query string, and the error keeps the request it
+            // failed on; the host and the failure kind are enough to diagnose.
+            Effect.logWarning("Failed to fetch source control media.", {
+              host: URL.canParse(asset.url) ? new URL(asset.url).host : undefined,
+              reason: cause.reason._tag,
+            }),
+          ),
+          Effect.orElseSucceed(() =>
+            HttpServerResponse.empty({
+              status: 502,
+              headers: {
+                "cache-control": "private, no-store",
+                "x-content-type-options": "nosniff",
+              },
+            }),
+          ),
+        );
+      }
+      return yield* assetFileResponse(
+        { ...asset, forwardHtmlEscape: url.value.searchParams.has(HTML_RENDER_FULLSCREEN_PARAM) },
+        request.method === "GET" ? request.headers.range : undefined,
+        request.headers["if-range"],
         request.method === "HEAD" ? "HEAD" : "GET",
-        asset.mimeType,
-      );
-    }
-    if (asset.kind === "source-control-media") {
-      return yield* sourceControlMediaResponse(asset, request.headers).pipe(
-        Effect.tapError((cause) =>
-          // The URL can carry a token in its query string, and the error keeps the request it
-          // failed on; the host and the failure kind are enough to diagnose.
-          Effect.logWarning("Failed to fetch source control media.", {
-            host: URL.canParse(asset.url) ? new URL(asset.url).host : undefined,
-            reason: cause.reason._tag,
-          }),
-        ),
+        request.headers.origin === undefined &&
+          (request.headers["sec-fetch-mode"] ?? "navigate") === "navigate" &&
+          (request.headers["sec-fetch-dest"] ?? "iframe") === "iframe",
+        {
+          ifNoneMatch: request.headers["if-none-match"],
+          ifModifiedSince: request.headers["if-modified-since"],
+        },
+      ).pipe(
         Effect.orElseSucceed(() =>
-          HttpServerResponse.empty({
-            status: 502,
-            headers: { "cache-control": "private, no-store", "x-content-type-options": "nosniff" },
-          }),
+          HttpServerResponse.text("Internal Server Error", { status: 500 }),
         ),
       );
-    }
-    return yield* assetFileResponse(
-      { ...asset, forwardHtmlEscape: url.value.searchParams.has(HTML_RENDER_FULLSCREEN_PARAM) },
-      request.method === "GET" ? request.headers.range : undefined,
-      request.headers["if-range"],
-      request.method === "HEAD" ? "HEAD" : "GET",
-      request.headers.origin === undefined &&
-        (request.headers["sec-fetch-mode"] ?? "navigate") === "navigate" &&
-        (request.headers["sec-fetch-dest"] ?? "iframe") === "iframe",
-      {
-        ifNoneMatch: request.headers["if-none-match"],
-        ifModifiedSince: request.headers["if-modified-since"],
-      },
-    ).pipe(
-      Effect.orElseSucceed(() => HttpServerResponse.text("Internal Server Error", { status: 500 })),
+    });
+    const boundSessionId = link.boundSessionId;
+    if (boundSessionId === undefined) return response;
+    // A bound link ends with its session, so a browser may keep the bytes but must ask again
+    // before reusing them. That request is admitted, or refused, like any other. A response
+    // that already forbids storing, such as a page carrying a document proof, stays that way.
+    const served = /\bno-store\b/i.test(response.headers["cache-control"] ?? "")
+      ? response
+      : HttpServerResponse.setHeader(response, "cache-control", "private, no-cache");
+    // Media streams for as long as it plays, so it stops when the session does.
+    const body = served.body;
+    if (body._tag !== "Stream") return served;
+    // `setBody` rewrites the type and length from the body, which for media carries neither:
+    // both are plain headers there. The response's own headers go back on.
+    return HttpServerResponse.setHeaders(
+      HttpServerResponse.setBody(
+        served,
+        HttpBody.stream(
+          Stream.interruptWhen(body.stream, serverAuth.awaitAssetSessionEnd(boundSessionId)),
+          body.contentType,
+          body.contentLength,
+        ),
+      ),
+      served.headers,
     );
   }),
   SIGNED_URL_ROUTE_OPTIONS,

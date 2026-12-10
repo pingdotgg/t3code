@@ -204,6 +204,8 @@ interface ThreadResumeSnapshot {
 interface ThreadResumeCache {
   snapshot: ThreadResumeSnapshot | undefined;
   owner: object | undefined;
+  /** The environment's restart count the snapshot was held under. See `registry.restarts`. */
+  restarts?: number;
 }
 
 function matchesThreadSnapshot(
@@ -267,6 +269,20 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   );
   const wakeups = yield* Effect.serviceOption(ConnectionWakeups.ConnectionWakeups);
   const environmentId = supervisor.target.environmentId;
+  // A restart clears what this device stored for the environment, as for a hand-over to
+  // another person. A thread held in memory from before it is not theirs to resume.
+  const restarts = yield* Effect.serviceOption(EnvironmentRegistry.EnvironmentRegistry).pipe(
+    Effect.flatMap(
+      Option.match({
+        onNone: () => Effect.succeed(0),
+        onSome: (registry) => registry.restarts(environmentId),
+      }),
+    ),
+  );
+  if (resumeCache !== undefined && resumeCache.restarts !== restarts) {
+    if (resumeCache.restarts !== undefined) resumeCache.snapshot = undefined;
+    resumeCache.restarts = restarts;
+  }
   const candidate = resumeCache?.snapshot;
   const retained =
     candidate &&

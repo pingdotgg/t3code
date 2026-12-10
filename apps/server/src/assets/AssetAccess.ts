@@ -649,6 +649,11 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
   readonly projectFaviconPath?: string;
   /** Where a cloned project's checkout stands, while the clone tracker still knows it. */
   readonly projectCheckout?: "pending" | "cloned";
+  /**
+   * The proxy session asking. Its link then serves only requests the identity gateway signed
+   * for the same person, and only while that session is live.
+   */
+  readonly boundSessionId?: string;
 }) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -1001,12 +1006,17 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
   }
   const encodedPayload = base64UrlEncode(encodeAssetClaims(claims));
   const signer = yield* AssetSigner.AssetSigner;
+  // One signature covers the claims and the session they are bound to, so a link with its
+  // session cut off no longer verifies.
   const signature = yield* signer
-    .sign(encodedPayload)
+    .sign(signedAssetPayload(encodedPayload, input.boundSessionId))
     .pipe(
       Effect.mapError((cause) => new AssetSigningKeyLoadError({ resource: input.resource, cause })),
     );
-  const token = `${encodedPayload}.${signature}`;
+  const token =
+    input.boundSessionId === undefined
+      ? `${encodedPayload}.${signature}`
+      : `${encodedPayload}.${signature}.${input.boundSessionId}`;
   const mcpAppDocumentProof =
     claims.kind === "attachment" && claims.mcpAppDocumentId !== undefined
       ? yield* signer
@@ -1027,18 +1037,50 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
   };
 });
 
+/** What a link's signature covers: its claims alone, or its claims and the session bound to it. */
+const signedAssetPayload = (encodedPayload: string, boundSessionId: string | undefined) =>
+  boundSessionId === undefined
+    ? encodedPayload
+    : `asset-session:${boundSessionId}:${encodedPayload}`;
+
+/**
+ * The proxy session a link is bound to, once its signature checks out. Null for a token this
+ * server did not sign, so nothing is looked up on its behalf.
+ */
+export const readAssetSessionBinding = Effect.fn("AssetAccess.readAssetSessionBinding")(function* (
+  token: string,
+) {
+  const [encodedPayload, signature, boundSessionId, extra] = token.split(".");
+  if (!encodedPayload || !signature || boundSessionId === "" || extra !== undefined) return null;
+  const signer = yield* AssetSigner.AssetSigner;
+  const verified = yield* signer
+    .verify(signedAssetPayload(encodedPayload, boundSessionId), signature)
+    .pipe(Effect.orElseSucceed(() => false));
+  return verified ? { boundSessionId } : null;
+});
+
+/**
+ * The file a link serves. A token bound to a proxy session resolves only for
+ * `admittedSessionId`, the session the caller admitted this request for.
+ */
 export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
   token: string,
   relativePath: string,
+  admittedSessionId?: string,
 ) {
-  const [encodedPayload, signature] = token.split(".");
-  if (!encodedPayload || !signature) return null;
+  const [encodedPayload, signature, boundSessionId, extra] = token.split(".");
+  if (!encodedPayload || !signature || extra !== undefined) return null;
+  if (boundSessionId === "" || boundSessionId !== admittedSessionId) return null;
 
   const signer = yield* AssetSigner.AssetSigner;
-  const verified = yield* signer.verify(encodedPayload, signature).pipe(
-    Effect.tapError((cause) => Effect.logError("Failed to load the asset signing key.", { cause })),
-    Effect.orElseSucceed(() => false),
-  );
+  const verified = yield* signer
+    .verify(signedAssetPayload(encodedPayload, admittedSessionId), signature)
+    .pipe(
+      Effect.tapError((cause) =>
+        Effect.logError("Failed to load the asset signing key.", { cause }),
+      ),
+      Effect.orElseSucceed(() => false),
+    );
   if (!verified) return null;
 
   const claims = decodeClaims(encodedPayload);

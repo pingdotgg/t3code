@@ -14,13 +14,16 @@ import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import {
   BearerConnectionCredential,
+  BearerConnectionProfile,
   type ConnectionCatalogEntry,
   SshConnectionProfile,
   type ConnectionCredential,
   type ConnectionProfile,
 } from "./catalog.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
+import { GatewayAccess, type GatewayPlatform } from "./gateway.ts";
 import {
+  BearerConnectionTarget,
   ConnectionTransientError,
   PrimaryConnectionTarget,
   SshConnectionTarget,
@@ -62,6 +65,10 @@ const makeDependencies = Effect.fn("TestConnectionResolver.makeDependencies")((o
   readonly primaryBearerToken?: string;
   readonly prepareSsh?: ClientCapabilities.SshEnvironmentGateway["Service"]["prepare"];
   readonly descriptorProtocolVersion?: number | null | undefined;
+  /** Answers in place of the environment, as something in front of it does. */
+  readonly intercept?: () => Response | undefined;
+  readonly authorizeDirectDpop?: RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"]["authorizeDirectDpop"];
+  readonly rememberCheckedDescriptor?: RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"]["rememberCheckedDescriptor"];
 }) => {
   const profiles = new Map(
     (options?.profiles ?? []).map((profile) => [profile.connectionId, profile]),
@@ -108,9 +115,9 @@ const makeDependencies = Effect.fn("TestConnectionResolver.makeDependencies")((o
           },
         })),
     authorizeDpopHttp: () => Effect.die("unused"),
-    authorizeDirectDpop: () => Effect.die("unused"),
+    authorizeDirectDpop: options?.authorizeDirectDpop ?? (() => Effect.die("unused")),
     authorizeDirectDpopHttp: () => Effect.die("unused"),
-    rememberCheckedDescriptor: () => Effect.void,
+    rememberCheckedDescriptor: options?.rememberCheckedDescriptor ?? (() => Effect.void),
     renewDpopBeforeExpiry: () => Effect.die("unused"),
   });
   const ssh = ClientCapabilities.SshEnvironmentGateway.of({
@@ -133,18 +140,19 @@ const makeDependencies = Effect.fn("TestConnectionResolver.makeDependencies")((o
   const layerDependencies = Layer.mergeAll(
     RpcHttp.layerRemoteHttpClient((() =>
       Promise.resolve(
-        Response.json({
-          environmentId: ENVIRONMENT_ID,
-          label: "Compatible environment",
-          platform: { os: "linux", arch: "x64" },
-          serverVersion: "0.0.0-test",
-          ...(options?.descriptorProtocolVersion === undefined
-            ? { orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION }
-            : options.descriptorProtocolVersion === null
-              ? {}
-              : { orchestrationProtocolVersion: options.descriptorProtocolVersion }),
-          capabilities: { repositoryIdentity: true },
-        }),
+        options?.intercept?.() ??
+          Response.json({
+            environmentId: ENVIRONMENT_ID,
+            label: "Compatible environment",
+            platform: { os: "linux", arch: "x64" },
+            serverVersion: "0.0.0-test",
+            ...(options?.descriptorProtocolVersion === undefined
+              ? { orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION }
+              : options.descriptorProtocolVersion === null
+                ? {}
+                : { orchestrationProtocolVersion: options.descriptorProtocolVersion }),
+            capabilities: { repositoryIdentity: true },
+          }),
       )) satisfies typeof fetch),
     Layer.succeed(
       ConnectionProfileStore.ConnectionProfileStore,
@@ -171,6 +179,83 @@ const makeDependencies = Effect.fn("TestConnectionResolver.makeDependencies")((o
 });
 
 describe("ConnectionResolver", () => {
+  it.effect(
+    "blocks a gateway route for sign-in when the gateway answers in the machine's place",
+    () => {
+      const connectionId = "bearer:environment-1:https://box.corp.example";
+      const target = new BearerConnectionTarget({
+        environmentId: ENVIRONMENT_ID,
+        label: "Dev box",
+        connectionId,
+      });
+      const profile = new BearerConnectionProfile({
+        connectionId,
+        environmentId: ENVIRONMENT_ID,
+        label: "Dev box",
+        httpBaseUrl: "https://box.corp.example/",
+        wsBaseUrl: "wss://box.corp.example/",
+        gateway: { profileId: "profile-1", grant: "proxy" },
+      });
+      let answer: Response | undefined;
+      const remembered: Array<string> = [];
+      const authorized: Array<string> = [];
+      return Effect.gen(function* () {
+        const broker = yield* ConnectionResolver.ConnectionResolver.pipe(
+          Effect.provide(
+            yield* makeDependencies({
+              intercept: () => answer?.clone(),
+              credentials: [[connectionId, new BearerConnectionCredential({ token: "paired" })]],
+              rememberCheckedDescriptor: (httpBaseUrl) =>
+                Effect.sync(() => void remembered.push(httpBaseUrl)),
+              authorizeBearer: (input) =>
+                Effect.sync(() => {
+                  authorized.push(input.httpBaseUrl);
+                  return {
+                    environmentId: input.expectedEnvironmentId,
+                    label: "Dev box",
+                    httpBaseUrl: input.httpBaseUrl,
+                    socketUrl: "wss://box.corp.example/ws?wsTicket=bearer",
+                    httpAuthorization: { _tag: "Bearer" as const, token: input.bearerToken },
+                  };
+                }),
+            }),
+          ),
+        );
+        const prepare = broker
+          .prepare(catalogEntry(target, Option.some(profile)))
+          .pipe(Effect.provideService(GatewayAccess, Option.some({} as GatewayPlatform)));
+
+        // A redirect to its login, the login page itself, and its own refusal.
+        for (const gatewayAnswer of [
+          new Response(null, { status: 302 }),
+          new Response("<html>Sign in</html>", { headers: { "content-type": "text/html" } }),
+          new Response("Forbidden", { status: 403 }),
+        ]) {
+          answer = gatewayAnswer;
+          expect(yield* Effect.flip(prepare)).toMatchObject({
+            _tag: "ConnectionBlockedError",
+            reason: "authentication",
+            failureCause: "gateway_sign_in_required",
+          });
+        }
+        // No T3 credential went out while the gateway stood in the way.
+        expect(authorized).toEqual([]);
+
+        // Signed in, the machine answers for itself and its answer is not asked for twice.
+        answer = undefined;
+        yield* prepare;
+        expect([remembered, authorized]).toEqual([
+          ["https://box.corp.example/"],
+          ["https://box.corp.example/"],
+        ]);
+        // A platform that cannot pass a gateway says so, and asks the address nothing.
+        expect(
+          yield* Effect.flip(broker.prepare(catalogEntry(target, Option.some(profile)))),
+        ).toMatchObject({ reason: "unsupported" });
+      });
+    },
+  );
+
   it.effect("blocks an old host during discovery before opening orchestration RPC", () =>
     Effect.gen(function* () {
       const layerBroker = yield* makeDependencies({ descriptorProtocolVersion: null });

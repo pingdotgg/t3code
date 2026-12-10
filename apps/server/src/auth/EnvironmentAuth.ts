@@ -14,7 +14,9 @@ import {
   type AuthEnvironmentScope,
   type AuthPairingLink,
   type AuthPairingCredentialResult,
-  type AuthSessionId,
+  type AuthProxySessionRequest,
+  type AuthProxySessionResult,
+  AuthSessionId,
   type AuthSessionState,
   authScopeResponse,
   type ServerAuthDescriptor,
@@ -29,6 +31,7 @@ import {
 } from "@t3tools/contracts";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import { encodeOAuthScope } from "@t3tools/shared/oauthScope";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
@@ -46,10 +49,11 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerConfig from "../config.ts";
 import * as EnvironmentAuthPolicy from "./EnvironmentAuthPolicy.ts";
 import * as PairingGrantStore from "./PairingGrantStore.ts";
+import * as ProxyIdentity from "./ProxyIdentity.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
 import * as SessionStore from "./SessionStore.ts";
 import { REUSABLE_DEV_SESSION_EXPIRES_AT, resolveReusableDevAuth } from "./ReusableDevAuth.ts";
-import { verifyRequestDpopProof } from "./dpop.ts";
+import { checkRequestDpopProof, verifyRequestDpopProof } from "./dpop.ts";
 import { DESKTOP_RENDERER_ORIGINS } from "../httpCors.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
@@ -64,6 +68,15 @@ const DEFAULT_SESSION_SUBJECT = "cli-issued-session";
 export const INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT = "administrative-bootstrap";
 /** Sessions and pairing links T3 Connect minted for a device signed in to the linked account. */
 export const CLOUD_CONNECT_SUBJECT = "cloud-connect";
+/** Sessions a person got by signing in through the organization's identity gateway. */
+const PROXY_SIGN_IN_SUBJECT = "proxy-sign-in";
+// New proxy sessions per minute. Each sign-in on a device needs one, so the per-person limit
+// only slows a client that loops. Requests through a remote gateway all arrive from its
+// address, so the per-source limit is a budget for everyone behind it, checked before any
+// signature work; the per-person limit is the one that tells clients apart.
+const PROXY_SESSIONS_PER_PRINCIPAL = 10;
+const PROXY_SESSIONS_PER_SOURCE = 120;
+const PROXY_SESSION_RATE_WINDOW = Duration.minutes(1);
 
 export interface IssuedPairingLink {
   readonly id: string;
@@ -121,6 +134,8 @@ export interface AuthenticatedSession {
   readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
   readonly proofKeyThumbprint?: string;
   readonly expiresAt?: DateTime.DateTime;
+  /** Set when a person got this session by signing in through the identity gateway. */
+  readonly proxy?: SessionStore.ProxySessionBinding;
 }
 
 const serverAuthInternalErrorContext = {
@@ -425,9 +440,34 @@ export class ServerAuthInvalidCredentialError extends Schema.TaggedError<ServerA
   }
 }
 
+/**
+ * The identity gateway's sign-in decided this request: it is missing or expired, names someone
+ * who may not use this machine, could not be verified, or the session it backed is over. Also
+ * `proxy_required`, for a credential the gateway did not issue where only those are accepted.
+ */
+export class ServerAuthProxyError extends Schema.TaggedError<ServerAuthProxyError>()(
+  "ServerAuthProxyError",
+  {
+    code: Schema.Literals([
+      "proxy_sign_in_required",
+      "session_ended",
+      "proxy_access_denied",
+      "proxy_required",
+      "proxy_verifier_unavailable",
+    ]),
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    return `Proxy sign-in refused the request (${this.code}).`;
+  }
+}
+
+// A proxy refusal is a credential refusal to every caller that does not tell them apart.
 export const ServerAuthCredentialError = Schema.Union([
   ServerAuthMissingCredentialError,
   ServerAuthInvalidCredentialError,
+  ServerAuthProxyError,
 ]);
 export type ServerAuthCredentialError = typeof ServerAuthCredentialError.Type;
 export const isServerAuthCredentialError = Schema.is(ServerAuthCredentialError);
@@ -440,6 +480,17 @@ export const serverAuthCredentialFailureReason = (
   error: ServerAuthCredentialError,
 ): EnvironmentAuthCredentialFailureReasonType | undefined =>
   error._tag === "ServerAuthInvalidCredentialError" ? error.credentialFailureReason : undefined;
+
+const toProxyError = (error: ProxyIdentity.ProxyIdentityError) =>
+  new ServerAuthProxyError({
+    code:
+      error._tag === "ProxyAssertionRequiredError"
+        ? "proxy_sign_in_required"
+        : error._tag === "ProxyVerifierUnavailableError"
+          ? "proxy_verifier_unavailable"
+          : "proxy_access_denied",
+    cause: error,
+  });
 
 export const serverAuthDpopFailureReason = (
   error: ServerAuthCredentialError,
@@ -498,6 +549,30 @@ export class ServerAuthMcpApprovalCodeError extends Schema.TaggedError<ServerAut
   }
 }
 
+export class ServerAuthProxySessionRequestError extends Schema.TaggedError<ServerAuthProxySessionRequestError>()(
+  "ServerAuthProxySessionRequestError",
+  {
+    reason: Schema.Literals([
+      "conflicting_credential",
+      "environment_mismatch",
+      "not_a_proxy_session",
+    ]),
+  },
+) {
+  override get message(): string {
+    return `The proxy session request is invalid (${this.reason}).`;
+  }
+}
+
+export class ServerAuthRateLimitedError extends Schema.TaggedError<ServerAuthRateLimitedError>()(
+  "ServerAuthRateLimitedError",
+  { retryAfterSeconds: Schema.Int },
+) {
+  override get message(): string {
+    return "Too many sign-in attempts.";
+  }
+}
+
 export class ServerAuthForbiddenOperationError extends Schema.TaggedError<ServerAuthForbiddenOperationError>()(
   "ServerAuthForbiddenOperationError",
   {},
@@ -525,7 +600,7 @@ export class EnvironmentAuth extends Context.Service<
         readonly cookieName?: string;
         readonly expireNormalCookie?: boolean;
       },
-      ServerAuthInvalidCredentialError | ServerAuthInternalError
+      ServerAuthInvalidCredentialError | ServerAuthProxyError | ServerAuthInternalError
     >;
     readonly exchangeBootstrapCredentialForAccessToken: (
       credential: string,
@@ -537,18 +612,58 @@ export class EnvironmentAuth extends Context.Service<
     ) => Effect.Effect<
       AuthAccessTokenResult,
       | ServerAuthInvalidCredentialError
+      | ServerAuthProxyError
       | ServerAuthInvalidRequestError
       | ServerAuthConnectApprovalPendingError
       | ServerAuthInternalError
     >;
+    /**
+     * Renews the session `accessToken` belongs to. A proxy session renews only while `request`
+     * still carries the gateway's sign-in for the same person.
+     */
     readonly renewAccessToken: (
       accessToken: string,
       proofKeyThumbprint: string,
       consumeProof: Effect.Effect<void, ServerAuthInvalidCredentialError | ServerAuthInternalError>,
+      request: HttpServerRequest.HttpServerRequest,
     ) => Effect.Effect<
       AuthAccessTokenResult,
-      ServerAuthInvalidCredentialError | ServerAuthInternalError
+      ServerAuthInvalidCredentialError | ServerAuthProxyError | ServerAuthInternalError
     >;
+    /**
+     * Issues a device-bound session to the person the identity gateway signed in on `request`,
+     * with the scopes they are assigned. The request's DPoP proof is the device's key.
+     */
+    readonly createProxySession: (
+      request: HttpServerRequest.HttpServerRequest,
+      input: AuthProxySessionRequest,
+      requestMetadata: AuthClientMetadata,
+    ) => Effect.Effect<
+      AuthProxySessionResult,
+      | ServerAuthProxyError
+      | ServerAuthProxySessionRequestError
+      | ServerAuthRateLimitedError
+      | ServerAuthInvalidCredentialError
+      | ServerAuthInternalError
+    >;
+    /**
+     * Whether a signed asset link may be served on `request`. A link a proxy session minted
+     * needs that session live and the gateway's sign-in for the same person; where proxy
+     * sign-in is required, a link no session is bound to is refused.
+     */
+    readonly admitAssetRequest: (
+      request: HttpServerRequest.HttpServerRequest,
+      boundSessionId: string | undefined,
+    ) => Effect.Effect<boolean>;
+    /**
+     * Completes when the proxy session a served asset link is bound to is revoked or its lease
+     * ends unrenewed, so a transfer still in progress stops with it.
+     */
+    readonly awaitAssetSessionEnd: (boundSessionId: string) => Effect.Effect<void>;
+    /** Ends the caller's own proxy session. Other sessions go through `revokeClientSession`. */
+    readonly revokeOwnProxySession: (
+      session: Pick<AuthenticatedSession, "sessionId" | "proxy">,
+    ) => Effect.Effect<void, ServerAuthProxySessionRequestError | ServerAuthInternalError>;
     readonly createPairingLink: (input?: {
       readonly ttl?: Duration.Duration;
       readonly label?: string;
@@ -613,7 +728,10 @@ export class EnvironmentAuth extends Context.Service<
       readonly subject?: string;
       readonly scopes?: ReadonlyArray<AuthEnvironmentScope>;
       readonly label?: string;
-    }) => Effect.Effect<IssuedBearerSession, ServerAuthInternalError>;
+    }) => Effect.Effect<
+      IssuedBearerSession,
+      ServerAuthInternalError | ManagedLimits.ManagedPolicyRefusedError
+    >;
     readonly listSessions: () => Effect.Effect<
       ReadonlyArray<AuthClientSession>,
       ServerAuthInternalError
@@ -643,7 +761,7 @@ export class EnvironmentAuth extends Context.Service<
       use: AuthWebSocketTicketUse,
     ) => Effect.Effect<AuthenticatedSession, ServerAuthCredentialError | ServerAuthInternalError>;
     readonly issueWebSocketTicket: (
-      session: Pick<AuthenticatedSession, "sessionId" | "proofKeyThumbprint">,
+      session: Pick<AuthenticatedSession, "sessionId" | "proofKeyThumbprint" | "proxy">,
       input?: { readonly use?: AuthWebSocketTicketUse },
     ) => Effect.Effect<AuthWebSocketTicketResult, ServerAuthInternalError>;
     readonly issueStartupPairingUrl: (
@@ -755,6 +873,12 @@ const sessionCredentialFailureReason = (
 };
 
 const toSessionVerificationError = (cause: SessionStore.SessionCredentialError) => {
+  if (cause._tag === "ProxySessionEndedError") {
+    return new ServerAuthProxyError({ code: "session_ended", cause });
+  }
+  if (cause._tag === "SessionProxyBindingMismatchError") {
+    return new ServerAuthProxyError({ code: "proxy_access_denied", cause });
+  }
   if (!SessionStore.isSessionCredentialInvalidError(cause)) {
     return new ServerAuthSessionCredentialValidationError({ cause });
   }
@@ -767,8 +891,11 @@ const toSessionVerificationError = (cause: SessionStore.SessionCredentialError) 
 
 const mapSessionVerificationErrors = <A, R>(
   effect: Effect.Effect<A, SessionStore.SessionCredentialError, R>,
-): Effect.Effect<A, ServerAuthInvalidCredentialError | ServerAuthInternalError, R> =>
-  effect.pipe(Effect.mapError(toSessionVerificationError));
+): Effect.Effect<
+  A,
+  ServerAuthInvalidCredentialError | ServerAuthProxyError | ServerAuthInternalError,
+  R
+> => effect.pipe(Effect.mapError(toSessionVerificationError));
 
 export function parseBearerToken(request: HttpServerRequest.HttpServerRequest): string | null {
   const header = request.headers["authorization"];
@@ -860,12 +987,83 @@ export const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
   const devAuth = resolveReusableDevAuth(config);
+  const proxyIdentity = yield* ProxyIdentity.ProxyIdentity;
+  const proxyRequired = ManagedLimits.requiresProxySignIn(managedPolicy);
+  const environmentId = yield* (yield* ServerEnvironment.ServerEnvironmentIdentity)
+    .getEnvironmentId;
+
+  // The local record of who signed in, was refused, renewed and was cut off. Only opaque ids
+  // and reason codes: never an assertion, a proof, a cookie or a raw identity claim.
+  const auditProxySignIn = (event: string, fields: Readonly<Record<string, unknown>> = {}) =>
+    Effect.logInfo("Proxy sign-in event.", {
+      event,
+      environmentId,
+      provider: proxyIdentity.trust?.provider.kind,
+      ...fields,
+    });
+
+  type AdmittedSession = {
+    readonly sessionId: AuthSessionId;
+    readonly proxy?: SessionStore.ProxySessionBinding;
+  };
+
+  /**
+   * Whether this request may use `session`. A proxy session needs the gateway's sign-in for the
+   * same person on every request; where proxy sign-in is required, no other session gets in.
+   * Follow it with `confirmProxySessionLive` once every other check on the request is done.
+   */
+  const matchProxyIdentity = <S extends AdmittedSession>(
+    request: HttpServerRequest.HttpServerRequest,
+    session: S,
+  ): Effect.Effect<S, ServerAuthProxyError> => {
+    const binding = session.proxy;
+    if (binding === undefined) {
+      return proxyRequired
+        ? Effect.fail(new ServerAuthProxyError({ code: "proxy_required" }))
+        : Effect.succeed(session);
+    }
+    return proxyIdentity.identify(request).pipe(
+      Effect.mapError(toProxyError),
+      Effect.filterOrFail(
+        (principal) => principal.principalId === binding.principalId,
+        () => new ServerAuthProxyError({ code: "proxy_access_denied" }),
+      ),
+      Effect.as(session),
+    );
+  };
+
+  /**
+   * Reads a proxy session once more, as the last step before its request goes through. Checking
+   * the sign-in can wait on a key fetch and checking a proof writes to the database; the lease
+   * may have run out or a revoke landed in that time.
+   */
+  const confirmProxySessionLive = <S extends AdmittedSession>(
+    session: S,
+  ): Effect.Effect<S, ServerAuthInvalidCredentialError> =>
+    session.proxy === undefined
+      ? Effect.succeed(session)
+      : sessions.liveProxyBinding(session.sessionId).pipe(
+          Effect.filterOrFail(
+            Option.isSome,
+            () =>
+              new ServerAuthInvalidCredentialError({
+                diagnostic: "The proxy session ended while its request was checked.",
+                credentialFailureReason: "session_expired",
+              }),
+          ),
+          Effect.as(session),
+        );
+
+  const admitSession = <S extends AdmittedSession>(
+    request: HttpServerRequest.HttpServerRequest,
+    session: S,
+  ) => matchProxyIdentity(request, session).pipe(Effect.flatMap(confirmProxySessionLive));
 
   const authenticateToken = (
     token: string,
   ): Effect.Effect<
     AuthenticatedSession,
-    ServerAuthInvalidCredentialError | ServerAuthInternalError
+    ServerAuthInvalidCredentialError | ServerAuthProxyError | ServerAuthInternalError
   > =>
     sessions.verify(token).pipe(
       Effect.tapError((cause) =>
@@ -886,6 +1084,7 @@ export const make = Effect.gen(function* () {
         scopes: session.scopes,
         ...(session.proofKeyThumbprint ? { proofKeyThumbprint: session.proofKeyThumbprint } : {}),
         ...(session.expiresAt ? { expiresAt: session.expiresAt } : {}),
+        ...(session.proxy ? { proxy: session.proxy } : {}),
       })),
     );
 
@@ -931,6 +1130,7 @@ export const make = Effect.gen(function* () {
       );
     }
     return authenticateToken(credential.token).pipe(
+      Effect.flatMap((session) => matchProxyIdentity(request, session)),
       Effect.flatMap((session) => {
         if (session.proofKeyThumbprint) {
           if (!dpopToken || dpopToken !== credential.token) {
@@ -961,6 +1161,7 @@ export const make = Effect.gen(function* () {
         }
         return Effect.succeed(session);
       }),
+      Effect.flatMap(confirmProxySessionLive),
     );
   };
 
@@ -1012,6 +1213,8 @@ export const make = Effect.gen(function* () {
   const createBrowserSession: EnvironmentAuth["Service"]["createBrowserSession"] = Effect.fn(
     "EnvironmentAuth.createBrowserSession",
   )(function* (credential, requestMetadata, previousSessionToken) {
+    // First, so a reusable dev credential gets the same answer as any other here.
+    if (proxyRequired) return yield* new ServerAuthProxyError({ code: "proxy_required" });
     if (devAuth?.matches(credential)) {
       return yield* sessions.verify(credential).pipe(
         mapSessionVerificationErrors,
@@ -1094,6 +1297,7 @@ export const make = Effect.gen(function* () {
   ): Effect.Effect<
     ResolvedBootstrapGrant,
     | ServerAuthInvalidCredentialError
+    | ServerAuthProxyError
     | ServerAuthInternalError
     | ServerAuthScopeNotGrantedError
     | ServerAuthConnectApprovalPendingError
@@ -1154,22 +1358,191 @@ export const make = Effect.gen(function* () {
 
   const renewAccessToken: EnvironmentAuth["Service"]["renewAccessToken"] = Effect.fn(
     "EnvironmentAuth.renewAccessToken",
-  )(function* (accessToken, proofKeyThumbprint, consumeProof) {
+  )(function* (accessToken, proofKeyThumbprint, consumeProof, request) {
     const session = yield* sessions
       .renew(accessToken, {
         proofKeyThumbprint,
         ttl: RENEWABLE_ACCESS_TOKEN_TTL,
         renewalWindow: RENEWABLE_SESSION_WINDOW,
         consumeProof,
+        identifyProxy: proxyIdentity.identify(request),
       })
       .pipe(
         Effect.mapError((cause) =>
           isServerAuthCredentialError(cause) || isServerAuthInternalError(cause)
             ? cause
-            : toSessionVerificationError(cause),
+            : ProxyIdentity.isProxyIdentityError(cause)
+              ? toProxyError(cause)
+              : toSessionVerificationError(cause),
+        ),
+        Effect.tapError((error) =>
+          error._tag === "ServerAuthProxyError"
+            ? auditProxySignIn("renewal_failed", { reason: error.code })
+            : Effect.void,
         ),
       );
+    // A paired session's token renewed where only the gateway's sessions are accepted.
+    if (proxyRequired && session.resumeUntil === undefined) {
+      return yield* new ServerAuthProxyError({ code: "proxy_required" });
+    }
     return yield* toAccessTokenResult(session);
+  });
+
+  const proxySessionAttempts = new Map<
+    string,
+    { readonly since: number; readonly count: number }
+  >();
+  /** Counts one attempt for `key`; the seconds to wait when it is over `limit` this window. */
+  const takeProxySessionSlot = (key: string, limit: number, now: number): number | undefined => {
+    const window = Duration.toMillis(PROXY_SESSION_RATE_WINDOW);
+    if (proxySessionAttempts.size > 1_000) {
+      for (const [stale, attempt] of proxySessionAttempts) {
+        if (now - attempt.since >= window) proxySessionAttempts.delete(stale);
+      }
+    }
+    const current = proxySessionAttempts.get(key);
+    const attempt =
+      current === undefined || now - current.since >= window
+        ? { since: now, count: 1 }
+        : { since: current.since, count: current.count + 1 };
+    proxySessionAttempts.set(key, attempt);
+    return attempt.count > limit
+      ? Math.max(1, Math.ceil((attempt.since + window - now) / 1_000))
+      : undefined;
+  };
+
+  const createProxySession: EnvironmentAuth["Service"]["createProxySession"] = Effect.fn(
+    "EnvironmentAuth.createProxySession",
+  )(
+    function* (request, input, requestMetadata) {
+      const trust = proxyIdentity.trust;
+      if (trust === undefined) {
+        return yield* new ServerAuthProxyError({ code: "proxy_access_denied" });
+      }
+      // With a T3 credential sent along it would be unclear which of the two asked.
+      if (
+        request.headers.authorization !== undefined ||
+        resolveRequestCredential(request) !== undefined
+      ) {
+        return yield* new ServerAuthProxySessionRequestError({ reason: "conflicting_credential" });
+      }
+      if (input.environmentId !== environmentId) {
+        return yield* new ServerAuthProxySessionRequestError({ reason: "environment_mismatch" });
+      }
+      // Only the gateway's own address: the DPoP proof below is checked against this URL.
+      if (!Option.exists(requestUrl(request), (url) => url.origin === trust.publicOrigin)) {
+        return yield* new ServerAuthProxyError({ code: "proxy_access_denied" });
+      }
+      const revocationsAtStart = yield* Ref.get(otherSessionRevocations);
+      const now = yield* Clock.currentTimeMillis;
+      const sourceWait = takeProxySessionSlot(
+        `source:${requestMetadata.ipAddress ?? "unknown"}`,
+        PROXY_SESSIONS_PER_SOURCE,
+        now,
+      );
+      if (sourceWait !== undefined) {
+        return yield* new ServerAuthRateLimitedError({ retryAfterSeconds: sourceWait });
+      }
+      const principal = yield* proxyIdentity.identify(request).pipe(Effect.mapError(toProxyError));
+      // Sampled again: verifying may have run past the end of this person's window.
+      const principalWait = takeProxySessionSlot(
+        `principal:${principal.principalId}`,
+        PROXY_SESSIONS_PER_PRINCIPAL,
+        yield* Clock.currentTimeMillis,
+      );
+      if (principalWait !== undefined) {
+        return yield* new ServerAuthRateLimitedError({ retryAfterSeconds: principalWait });
+      }
+      const proof = yield* checkRequestDpopProof({ request }).pipe(
+        Effect.provideService(ServerSecretStore.ServerSecretStore, secretStore),
+        Effect.provideService(Digest.Digest, digest),
+      );
+      const session = yield* issueUnlessOthersRevokedSince(
+        revocationsAtStart,
+        proof.consume.pipe(
+          Effect.andThen(
+            sessions
+              .issue({
+                method: "dpop-access-token",
+                subject: PROXY_SIGN_IN_SUBJECT,
+                scopes: principal.scopes,
+                proofKeyThumbprint: proof.thumbprint,
+                proxy: principal,
+                client: requestMetadata,
+              })
+              .pipe(
+                // Waiting for the lock or recording the proof can outlast the assertion. Nothing
+                // is issued then, and the device asks again with a fresh one.
+                Effect.mapError((cause) =>
+                  cause._tag === "ProxyAssertionRequiredError"
+                    ? toProxyError(cause)
+                    : new ServerAuthAuthenticatedAccessTokenIssueError({ cause }),
+                ),
+              ),
+          ),
+        ),
+      );
+      yield* auditProxySignIn("session_issued", {
+        sessionId: session.sessionId,
+        principalId: principal.principalId,
+      });
+      return {
+        ...(yield* toAccessTokenResult(session)),
+        sessionId: session.sessionId,
+        principalId: principal.principalId,
+        resumeUntil: session.resumeUntil ?? DateTime.toUtc(session.expiresAt),
+      } satisfies AuthProxySessionResult;
+    },
+    Effect.tapError((error) =>
+      auditProxySignIn("session_rejected", {
+        reason:
+          error._tag === "ServerAuthProxyError"
+            ? error.code
+            : error._tag === "ServerAuthProxySessionRequestError"
+              ? error.reason
+              : error._tag === "ServerAuthRateLimitedError"
+                ? "rate_limited"
+                : error._tag === "ServerAuthInvalidCredentialError"
+                  ? "invalid_proof"
+                  : "internal_error",
+      }),
+    ),
+  );
+
+  const admitAssetRequest: EnvironmentAuth["Service"]["admitAssetRequest"] = Effect.fn(
+    "EnvironmentAuth.admitAssetRequest",
+  )(function* (request, boundSessionId) {
+    if (boundSessionId === undefined) return !proxyRequired;
+    const sessionId = AuthSessionId.make(boundSessionId);
+    const binding = yield* sessions.liveProxyBinding(sessionId);
+    if (Option.isNone(binding)) return false;
+    return yield* admitSession(request, { sessionId, proxy: binding.value }).pipe(
+      Effect.as(true),
+      Effect.orElseSucceed(() => false),
+    );
+  });
+
+  // Untraced: a span here would stay open for as long as the transfer runs.
+  const awaitAssetSessionEnd: EnvironmentAuth["Service"]["awaitAssetSessionEnd"] = (
+    boundSessionId,
+  ) => sessions.awaitInvalidation(AuthSessionId.make(boundSessionId)).pipe(Effect.ignore);
+
+  const revokeOwnProxySession: EnvironmentAuth["Service"]["revokeOwnProxySession"] = Effect.fn(
+    "EnvironmentAuth.revokeOwnProxySession",
+  )(function* (session) {
+    if (session.proxy === undefined) {
+      return yield* new ServerAuthProxySessionRequestError({ reason: "not_a_proxy_session" });
+    }
+    const revoked = yield* sessions
+      .revoke(session.sessionId)
+      .pipe(Effect.mapError((cause) => new ServerAuthSessionRevocationError({ cause })));
+    // A second sign-out that raced the first finds nothing left to end.
+    if (!revoked) return;
+    yield* auditProxySignIn("session_revoked", {
+      sessionId: session.sessionId,
+      principalId: session.proxy.principalId,
+      reason: "signed_out",
+    });
   });
 
   const exchangeBootstrapCredentialForAccessToken: EnvironmentAuth["Service"]["exchangeBootstrapCredentialForAccessToken"] =
@@ -1237,6 +1610,8 @@ export const make = Effect.gen(function* () {
           (exchange) =>
             input?.proofKeyThumbprint ? connectTrustLock.withPermits(1)(exchange) : exchange,
         );
+      // Refused before the credential is read, so a pairing code is never spent here.
+      if (proxyRequired) return Effect.fail(new ServerAuthProxyError({ code: "proxy_required" }));
       return Ref.get(otherSessionRevocations).pipe(
         Effect.flatMap(exchangeSince),
         Effect.withSpan("EnvironmentAuth.exchangeBootstrapCredentialForAccessToken"),
@@ -1279,6 +1654,9 @@ export const make = Effect.gen(function* () {
   const createPairingLink: EnvironmentAuth["Service"]["createPairingLink"] = Effect.fn(
     "EnvironmentAuth.createPairingLink",
   )(function* (input) {
+    if (proxyRequired) {
+      return yield* ManagedLimits.refuseWithoutProxySignIn(managedPolicy, "pairing links");
+    }
     // The startup link is for a browser on this machine; every other link lets a device pair.
     if (input?.purpose !== "startup" && !ManagedLimits.allowsRemoteClients(managedPolicy)) {
       return yield* ManagedLimits.refuseRemoteClients(
@@ -1411,6 +1789,14 @@ export const make = Effect.gen(function* () {
     });
 
   const issueSession: EnvironmentAuth["Service"]["issueSession"] = (input) =>
+    // The server would refuse the token on every route, so say why here instead.
+    (proxyRequired
+      ? Effect.fail(ManagedLimits.refuseWithoutProxySignIn(managedPolicy, "issued access tokens"))
+      : Effect.void
+    ).pipe(Effect.andThen(issueSessionUnguarded(input)));
+  const issueSessionUnguarded = (
+    input: Parameters<EnvironmentAuth["Service"]["issueSession"]>[0],
+  ) =>
     sessions
       .issue({
         subject: input?.subject ?? DEFAULT_SESSION_SUBJECT,
@@ -1446,11 +1832,27 @@ export const make = Effect.gen(function* () {
       Effect.withSpan("EnvironmentAuth.listSessions"),
     );
 
-  const revokeSession: EnvironmentAuth["Service"]["revokeSession"] = (sessionId) =>
-    sessions.revoke(sessionId).pipe(
-      Effect.mapError((cause) => new ServerAuthSessionRevocationError({ cause })),
-      Effect.withSpan("EnvironmentAuth.revokeSession"),
-    );
+  const proxyBindingOf = (sessionId: AuthSessionId) =>
+    sessions
+      .proxyBindingOf(sessionId)
+      .pipe(Effect.mapError((cause) => new ServerAuthSessionRevocationError({ cause })));
+
+  const revokeSession: EnvironmentAuth["Service"]["revokeSession"] = Effect.fn(
+    "EnvironmentAuth.revokeSession",
+  )(function* (sessionId) {
+    const proxy = yield* proxyBindingOf(sessionId);
+    const revoked = yield* sessions
+      .revoke(sessionId)
+      .pipe(Effect.mapError((cause) => new ServerAuthSessionRevocationError({ cause })));
+    if (revoked && Option.isSome(proxy)) {
+      yield* auditProxySignIn("session_revoked", {
+        sessionId,
+        principalId: proxy.value.principalId,
+        reason: "revoked",
+      });
+    }
+    return revoked;
+  });
 
   const revokeOtherSessionsExcept = (sessionId: AuthSessionId) =>
     sessions.revokeAllExcept(sessionId).pipe(
@@ -1484,6 +1886,13 @@ export const make = Effect.gen(function* () {
 
   const issueStartupPairingCredential: EnvironmentAuth["Service"]["issueStartupPairingCredential"] =
     () => {
+      if (proxyRequired) {
+        return Effect.fail(
+          new ServerAuthPairingLinkCreationError({
+            cause: ManagedLimits.refuseWithoutProxySignIn(managedPolicy, "pairing links"),
+          }),
+        );
+      }
       // Unguarded: startup already refused auth policies the managed policy leaves out.
       const fallback = issuePairingLink({
         scopes: AuthAdministrativeClientScopes,
@@ -1532,6 +1941,12 @@ export const make = Effect.gen(function* () {
   const revokeClient: EnvironmentAuth["Service"]["revokeClient"] = Effect.fn(
     "EnvironmentAuth.revokeClient",
   )(function* (sessionId) {
+    // A proxy session's key is no trusted device: only that session goes, and the person can
+    // sign in again while they stay assigned. Read from the stored binding, so a session whose
+    // lease has lapsed is still told apart from a device.
+    if (Option.isSome(yield* proxyBindingOf(sessionId))) {
+      return yield* revokeSession(sessionId);
+    }
     // A T3 Connect device would otherwise mint itself a new session right away.
     return yield* Option.match(yield* proofKeyOf(sessionId), {
       onNone: () => revokeSession(sessionId),
@@ -1592,13 +2007,18 @@ export const make = Effect.gen(function* () {
   const issueWebSocketTicket: EnvironmentAuth["Service"]["issueWebSocketTicket"] = (
     session,
     input,
-  ) =>
-    sessions
+  ) => {
+    // The bare ticket route serves clients older than ticket uses, with a ticket good for
+    // either route and bound to no key. No such client holds a proxy session, so one asking
+    // there gets the RPC ticket.
+    const use = input?.use ?? (session.proxy === undefined ? undefined : "rpc");
+    return sessions
       .issueWebSocketToken(session.sessionId, {
-        ...(input?.use ? { audience: input.use } : {}),
-        ...(input?.use === "rpc" && session.proofKeyThumbprint
+        ...(use === undefined ? {} : { audience: use }),
+        ...(use === "rpc" && session.proofKeyThumbprint
           ? { proofKeyThumbprint: session.proofKeyThumbprint }
           : {}),
+        proxy: session.proxy !== undefined,
       })
       .pipe(
         Effect.mapError((cause) => new ServerAuthWebSocketTokenIssueError({ cause })),
@@ -1611,6 +2031,7 @@ export const make = Effect.gen(function* () {
         ),
         Effect.withSpan("EnvironmentAuth.issueWebSocketTicket"),
       );
+  };
 
   const authenticateHttpRequest: EnvironmentAuth["Service"]["authenticateHttpRequest"] = (
     request,
@@ -1626,12 +2047,22 @@ export const make = Effect.gen(function* () {
         ).pipe(Effect.orDie);
         const websocketTicket = query.wsTicket && Redacted.value(query.wsTicket);
         if (websocketTicket && websocketTicket.trim().length > 0) {
-          const session = yield* sessions
-            .verifyWebSocketToken(websocketTicket)
-            .pipe(mapSessionVerificationErrors, Effect.flatMap(rejectMcpClientAudience));
+          const session = yield* sessions.verifyWebSocketToken(websocketTicket).pipe(
+            mapSessionVerificationErrors,
+            Effect.flatMap(rejectMcpClientAudience),
+            // The upgrade crosses the gateway too, so it carries the same signed identity.
+            Effect.flatMap((verified) => matchProxyIdentity(request, verified)),
+          );
           if (session.audience !== undefined && session.audience !== use) {
             return yield* new ServerAuthInvalidCredentialError({
               diagnostic: `WebSocket ticket was issued for the ${session.audience} route.`,
+            });
+          }
+          // A proxy session is its device's alone, so its RPC socket always proves the key.
+          if (session.proxy !== undefined && use === "rpc" && !session.proofKeyThumbprint) {
+            return yield* new ServerAuthInvalidCredentialError({
+              diagnostic: "A proxy session's RPC ticket must be bound to its device key.",
+              dpopFailureReason: "invalid_proof",
             });
           }
           if (session.proofKeyThumbprint) {
@@ -1655,6 +2086,7 @@ export const make = Effect.gen(function* () {
               Effect.provideService(Digest.Digest, digest),
             );
           }
+          yield* confirmProxySessionLive(session);
           return {
             sessionId: session.sessionId,
             subject: session.subject,
@@ -1664,6 +2096,7 @@ export const make = Effect.gen(function* () {
               ? { proofKeyThumbprint: session.proofKeyThumbprint }
               : {}),
             ...(session.expiresAt ? { expiresAt: session.expiresAt } : {}),
+            ...(session.proxy ? { proxy: session.proxy } : {}),
           };
         }
       }
@@ -1700,6 +2133,8 @@ export const make = Effect.gen(function* () {
     if (token === null) return Effect.fail(new ServerAuthMissingCredentialError({}));
     return sessions.verify(token).pipe(
       mapSessionVerificationErrors,
+      // Outside agents hold bearer sessions, which required proxy sign-in does not accept.
+      Effect.flatMap((session) => admitSession(request, session)),
       Effect.flatMap(
         Effect.fnUntraced(function* (session) {
           if (session.subject !== MCP_CLIENT_SUBJECT || session.method !== "bearer-access-token") {
@@ -1745,6 +2180,13 @@ export const make = Effect.gen(function* () {
   });
 
   const issueMcpClientSession: EnvironmentAuth["Service"]["issueMcpClientSession"] = (input) => {
+    if (proxyRequired) {
+      return Effect.fail(
+        new ServerAuthInvalidCredentialError({
+          diagnostic: "Outside agents cannot sign in where proxy sign-in is required.",
+        }),
+      );
+    }
     const issue = sessions
       .issue({
         subject: MCP_CLIENT_SUBJECT,
@@ -1782,6 +2224,8 @@ export const make = Effect.gen(function* () {
       Effect.catchTags({
         ServerAuthInvalidCredentialError: () =>
           Effect.fail(new ServerAuthMcpApprovalCodeError({ reason: "unknown_or_used" })),
+        ServerAuthProxyError: () =>
+          Effect.fail(new ServerAuthMcpApprovalCodeError({ reason: "unknown_or_used" })),
         ServerAuthConnectApprovalPendingError: () =>
           Effect.fail(new ServerAuthMcpApprovalCodeError({ reason: "unknown_or_used" })),
         ServerAuthScopeNotGrantedError: () =>
@@ -1799,7 +2243,6 @@ export const make = Effect.gen(function* () {
     sessions,
     pairingLinks: bootstrapCredentials,
   });
-
   return EnvironmentAuth.of({
     getDescriptor: Effect.fn("EnvironmentAuth.getDescriptor")(function () {
       return Effect.succeed(descriptor);
@@ -1808,6 +2251,10 @@ export const make = Effect.gen(function* () {
     createBrowserSession,
     exchangeBootstrapCredentialForAccessToken,
     renewAccessToken,
+    createProxySession,
+    revokeOwnProxySession,
+    admitAssetRequest,
+    awaitAssetSessionEnd,
     createPairingLink,
     issueConnectCredential,
     approveConnectDevice,
@@ -1869,7 +2316,9 @@ const revokePairedClientsThePolicyDisallows = Effect.fn(
   const remoteAllowed = ManagedLimits.allowsRemoteClients(policy);
   const disallowed = new Set<string>();
   if (!remoteAllowed) disallowed.add(LINK_PAIRED_SUBJECTS.link);
-  if (!ManagedLimits.allowsConnect(policy)) disallowed.add(LINK_PAIRED_SUBJECTS.connect);
+  // The limits alone, which a `t3` command reads the same as the server. What required proxy
+  // sign-in ends is the server's to end, in `makeServing`.
+  if (!ManagedLimits.limitsAllowConnect(policy)) disallowed.add(LINK_PAIRED_SUBJECTS.connect);
   if (disallowed.size === 0) return;
   const sessions = (yield* stores.sessions.listActive()).filter(
     (session) =>
@@ -1898,15 +2347,67 @@ const revokePairedClientsThePolicyDisallows = Effect.fn(
   }
 });
 
-export const layer = Layer.effect(EnvironmentAuth, make).pipe(
-  Layer.provideMerge(PairingGrantStore.layer),
-  Layer.provideMerge(SessionStore.layer),
-  Layer.provideMerge(EnvironmentAuthPolicy.layer),
-);
+/**
+ * Auth as the running server builds it: first it ends what its proxy sign-in settings no longer
+ * allow, which a restart never brings back. Only the server does this. A `t3` command builds
+ * auth too, from a shell that may carry other proxy settings than the server's, or none.
+ */
+export const makeServing = Effect.gen(function* () {
+  const sessions = yield* SessionStore.SessionStore;
+  const proxyIdentity = yield* ProxyIdentity.ProxyIdentity;
+  // Where sign-in is required, every session that did not come through it and every unused
+  // link goes.
+  if (ManagedLimits.requiresProxySignIn(yield* ManagedPolicy.ManagedPolicy)) {
+    const pairingLinks = yield* PairingGrantStore.PairingGrantStore;
+    const others = (yield* sessions.listActive()).filter(
+      (session) => session.proxySignIn === undefined,
+    );
+    yield* Effect.forEach(others, (session) => sessions.revoke(session.sessionId), {
+      discard: true,
+    });
+    // Every unspent link and every trusted T3 Connect device. A link whose device was already
+    // approved is not listed and cannot be revoked while the device is trusted, and a later
+    // return to optional sign-in must not find one waiting.
+    const devices = yield* pairingLinks.revokeConnectDevicesExcept(null);
+    if (others.length > 0 || devices > 0) {
+      yield* Effect.logInfo("Revoked what did not come through the required sign-in.", {
+        sessions: others.length,
+        connectDevices: devices,
+      });
+    }
+  }
+  // So does every proxy session issued under other settings: another provider or origin, a
+  // changed or removed assignment, or no trust at all.
+  const revokedSessions = yield* sessions
+    .revokeProxySessionsUnless((binding) =>
+      proxyIdentity.stillAssigned(binding.principalId, binding.policyFingerprint),
+    )
+    .pipe(Effect.mapError((cause) => new ServerAuthSessionRevocationError({ cause })));
+  if (revokedSessions > 0) {
+    yield* Effect.logInfo("Proxy sign-in event.", {
+      event: "policy_reconciled",
+      environmentId: yield* (yield* ServerEnvironment.ServerEnvironmentIdentity).getEnvironmentId,
+      provider: proxyIdentity.trust?.provider.kind,
+      revokedSessions,
+    });
+  }
+  return yield* make;
+});
+
+const layerOf = <E, R>(build: Effect.Effect<EnvironmentAuth["Service"], E, R>) =>
+  Layer.effect(EnvironmentAuth, build).pipe(
+    Layer.provide(ProxyIdentity.layer),
+    Layer.provideMerge(PairingGrantStore.layer),
+    Layer.provideMerge(SessionStore.layer),
+    Layer.provideMerge(EnvironmentAuthPolicy.layer),
+  );
+
+export const layer = layerOf(makeServing);
 
 const layerStorage = Layer.mergeAll(ServerSecretStore.layer, SqlitePersistence.layerCliConfig);
 
-export const layerRuntime = layer.pipe(
+/** Auth for `t3` commands, which edit the database beside a server that may be running. */
+export const layerRuntime = layerOf(make).pipe(
   Layer.provideMerge(ManagedPolicy.layer),
   Layer.provideMerge(layerStorage),
   Layer.provideMerge(ServerEnvironment.layerIdentity),

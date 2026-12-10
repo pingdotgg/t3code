@@ -42,6 +42,12 @@ import * as WorktreeMcpService from "../../WorktreeMcpService.ts";
 import * as WorktreeHandlers from "./handlers.ts";
 import { WorktreeToolkit } from "./tools.ts";
 
+// A summary names only the proxy sign-in mode, which is no document setting.
+const documentLimits = ({
+  proxySignIn: _proxySignIn,
+  ...limits
+}: NonNullable<ManagedPolicySummary["limits"]>) => limits;
+
 const threadId = ThreadId.make("thread:handoff");
 
 interface Modes {
@@ -158,7 +164,9 @@ const handoffFrom = <A, E>(
           : {
               schemaVersion: 1,
               organization: managedPolicy.organization,
-              ...(managedPolicy.limits === undefined ? {} : { limits: managedPolicy.limits }),
+              ...(managedPolicy.limits === undefined
+                ? {}
+                : { limits: documentLimits(managedPolicy.limits) }),
             },
       ),
     ),

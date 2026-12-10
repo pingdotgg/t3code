@@ -347,7 +347,10 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
   });
   const ownedDataCleanup = Persistence.EnvironmentOwnedDataCleanup.of({
     clear: (environmentId) =>
-      Ref.update(ownedDataClears, (environmentIds) => [...environmentIds, environmentId]),
+      Effect.as(
+        Ref.update(ownedDataClears, (environmentIds) => [...environmentIds, environmentId]),
+        true,
+      ),
   });
   const networkStatus = yield* SubscriptionRef.make<"unknown" | "offline" | "online">("online");
   const connectivity = Connectivity.Connectivity.of({
@@ -1120,6 +1123,136 @@ describe("EnvironmentRegistry", () => {
         expect((yield* Ref.get(harness.storedDisabled)).has(RELAY_TARGET.environmentId)).toBe(
           false,
         );
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("restarts a service around work that needs it stopped", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness([RELAY_TARGET]);
+
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        yield* registry.start;
+        const connected = awaitConnectionState(
+          registry,
+          RELAY_TARGET.environmentId,
+          (state) => state.phase === "connected",
+        );
+        yield* connected;
+
+        // Whoever follows the environment moves to the new service with it, and has ended
+        // what it ran on the old one, saving included, before the work runs.
+        const followerEnded = yield* Ref.make(0);
+        const followed = yield* Ref.make<ReadonlyArray<unknown>>([]);
+        const firstService = yield* Deferred.make<void>();
+        const secondService = yield* Deferred.make<void>();
+        yield* registry
+          .followStream(
+            RELAY_TARGET.environmentId,
+            Stream.fromEffect(EnvironmentSupervisor.EnvironmentSupervisor).pipe(
+              Stream.concat(Stream.never),
+              Stream.ensuring(Ref.update(followerEnded, (ended) => ended + 1)),
+            ),
+          )
+          .pipe(
+            Stream.runForEach((supervisor) =>
+              Ref.updateAndGet(followed, (seen) => [...seen, supervisor]).pipe(
+                Effect.flatMap((seen) =>
+                  Deferred.succeed(seen.length === 1 ? firstService : secondService, undefined),
+                ),
+              ),
+            ),
+            Effect.forkScoped,
+          );
+        yield* Deferred.await(firstService);
+
+        // The old service has released its session, finalizers and all, before the work
+        // runs, so nothing of it can write after a clearing done here.
+        const during = yield* Ref.make<ReadonlyArray<number>>([]);
+        yield* registry.restart(
+          RELAY_TARGET.environmentId,
+          Effect.all([Ref.get(harness.releasedSessions), Ref.get(followerEnded)]).pipe(
+            Effect.flatMap((seen) => Ref.set(during, seen)),
+          ),
+        );
+        expect(yield* Ref.get(during)).toEqual([1, 1]);
+        yield* Deferred.await(secondService);
+        const [before, after] = yield* Ref.get(followed);
+        expect(before).not.toBe(after);
+
+        // A new service takes over, also when the work failed.
+        yield* connected;
+        expect(
+          yield* registry
+            .restart(RELAY_TARGET.environmentId, Effect.fail("not cleared" as const))
+            .pipe(Effect.flip),
+        ).toBe("not cleared");
+        yield* connected;
+        expect(yield* Ref.get(harness.releasedSessions)).toBe(2);
+
+        // Nothing starts following while the work runs. A follower that arrives then waits,
+        // and follows the service that comes after.
+        const working = yield* Deferred.make<void>();
+        const finishWork = yield* Deferred.make<void>();
+        const lateStarted = yield* Deferred.make<void>();
+        const lateSeen = yield* Ref.make<ReadonlyArray<unknown>>([]);
+        const slow = yield* registry
+          .restart(
+            RELAY_TARGET.environmentId,
+            Deferred.succeed(working, undefined).pipe(Effect.andThen(Deferred.await(finishWork))),
+          )
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(working);
+        yield* registry
+          .followStream(
+            RELAY_TARGET.environmentId,
+            Stream.fromEffect(EnvironmentSupervisor.EnvironmentSupervisor).pipe(
+              Stream.tap((supervisor) =>
+                Ref.update(lateSeen, (seen) => [...seen, supervisor]).pipe(
+                  Effect.andThen(Deferred.succeed(lateStarted, undefined)),
+                ),
+              ),
+              Stream.concat(Stream.never),
+            ),
+          )
+          .pipe(Stream.runDrain, Effect.forkScoped({ startImmediately: true }));
+        expect(yield* Ref.get(lateSeen)).toEqual([]);
+        yield* Deferred.succeed(finishWork, undefined);
+        yield* Fiber.join(slow);
+        yield* Deferred.await(lateStarted);
+        const [late, ...more] = yield* Ref.get(lateSeen);
+        expect(more).toEqual([]);
+        expect(late).toBe(
+          yield* registry.run(
+            RELAY_TARGET.environmentId,
+            EnvironmentSupervisor.EnvironmentSupervisor,
+          ),
+        );
+
+        // A follower that will not end could still write what the work clears, so the work
+        // is not run at all.
+        const stuck = yield* Deferred.make<void>();
+        const following = yield* Deferred.make<void>();
+        yield* registry
+          .followStream(
+            RELAY_TARGET.environmentId,
+            Stream.fromEffect(Deferred.succeed(following, undefined)).pipe(
+              Stream.concat(Stream.never),
+              Stream.ensuring(Deferred.await(stuck)),
+            ),
+          )
+          .pipe(Stream.runDrain, Effect.forkScoped);
+        yield* Deferred.await(following);
+        const ran = yield* Ref.make(false);
+        yield* Effect.gen(function* () {
+          const refused = yield* registry
+            .restart(RELAY_TARGET.environmentId, Ref.set(ran, true))
+            .pipe(Effect.flip, Effect.forkScoped({ startImmediately: true }));
+          yield* TestClock.adjust("10 seconds");
+          expect((yield* Fiber.join(refused))._tag).toBe("ConnectionBlockedError");
+          expect(yield* Ref.get(ran)).toBe(false);
+        }).pipe(Effect.ensuring(Deferred.succeed(stuck, undefined)));
       }).pipe(Effect.provide(harness.layer));
     }),
   );

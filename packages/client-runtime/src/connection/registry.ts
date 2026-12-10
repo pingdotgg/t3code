@@ -57,6 +57,7 @@ import {
   mergeLearnedRoutes,
   routesAfterRemoving,
   routesAfterSignOut,
+  routeAfterGatewaySignOut,
   routesWithLabel,
   upsertRoute,
   type ReportedEndpoint,
@@ -167,6 +168,25 @@ export class EnvironmentRegistry extends Context.Service<
       | PlatformEnvironmentRemovalError
       | ConnectionBlockedError
     >;
+    /** Marks an environment's gateway routes as signed out. The addresses stay saved. */
+    readonly markGatewaySignedOut: (
+      environmentId: EnvironmentId,
+    ) => Effect.Effect<void, Persistence.ConnectionPersistenceError | ConnectionAttemptError>;
+    /**
+     * Has every follower let go of an environment's service, ends it, runs `whileStopped`, and
+     * starts a new service whether or not that worked. What `whileStopped` clears stays
+     * cleared: nothing is left to write it back. Fails, without running it, if a follower
+     * has not ended in time.
+     */
+    readonly restart: <E, R>(
+      environmentId: EnvironmentId,
+      whileStopped: Effect.Effect<void, E, R>,
+    ) => Effect.Effect<void, E | ConnectionBlockedError, R>;
+    /**
+     * How many times an environment has been restarted. What is kept in memory across
+     * services, such as a thread held for a quick resume, is dropped when this has moved.
+     */
+    readonly restarts: (environmentId: EnvironmentId) => Effect.Effect<number>;
     /** Applies the name a connected server reports for itself, without reconnecting. */
     readonly followServerLabel: (
       environmentId: EnvironmentId,
@@ -472,15 +492,35 @@ export const make = Effect.gen(function* () {
       ),
     );
 
+  // Environments whose service is being replaced, and how many followers each still has on a
+  // supervisor. A follower's stream holds state that saves itself as it ends, so a restart
+  // has them all let go before it runs the work it wraps.
+  const restarting = yield* SubscriptionRef.make<ReadonlySet<EnvironmentId>>(new Set());
+  const following = yield* SubscriptionRef.make<ReadonlyMap<EnvironmentId, number>>(new Map());
+  const countFollower = (environmentId: EnvironmentId, by: 1 | -1) =>
+    SubscriptionRef.update(following, (current) =>
+      new Map(current).set(environmentId, (current.get(environmentId) ?? 0) + by),
+    );
+
   const followStream: EnvironmentRegistry["Service"]["followStream"] = <A, E, R>(
     environmentId: EnvironmentId,
     stream: Stream.Stream<A, E, R>,
   ) =>
-    Stream.concat(
-      Stream.fromEffect(SubscriptionRef.get(entries)),
-      SubscriptionRef.changes(entries),
+    Stream.zipLatest(
+      Stream.concat(
+        Stream.fromEffect(SubscriptionRef.get(entries)),
+        SubscriptionRef.changes(entries),
+      ),
+      Stream.concat(
+        Stream.fromEffect(SubscriptionRef.get(restarting)),
+        SubscriptionRef.changes(restarting),
+      ),
     ).pipe(
-      Stream.map((current) => Option.fromUndefinedOr(current.get(environmentId))),
+      Stream.map(([current, stopped]) =>
+        stopped.has(environmentId)
+          ? Option.none<ConnectionCatalogEntry>()
+          : Option.fromUndefinedOr(current.get(environmentId)),
+      ),
       Stream.changesWith(
         (previous, current) => Option.getOrNull(previous) === Option.getOrNull(current),
       ),
@@ -496,8 +536,60 @@ export const make = Effect.gen(function* () {
       Stream.switchMap(
         Option.match({
           onNone: () => Stream.empty,
-          onSome: (supervisor) =>
-            Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          onSome: (acquired) => {
+            let counted = false;
+            const count = (by: 1 | -1) =>
+              Effect.uninterruptible(
+                Effect.andThen(
+                  Effect.sync(() => void (counted = by === 1)),
+                  countFollower(environmentId, by),
+                ),
+              );
+            // Counted first, then checked: a restart marks first, then waits for zero. So one
+            // of the two always sees the other, and nothing starts while a restart's work runs.
+            // The supervisor is checked too: one held from before a restart that has since
+            // finished is no longer the environment's, and is not followed.
+            const admitted = Effect.gen(function* () {
+              let supervisor = acquired;
+              while (true) {
+                yield* count(1);
+                const stopped = (yield* SubscriptionRef.get(restarting)).has(environmentId);
+                const current = (yield* SubscriptionRef.get(serviceScopes)).get(environmentId);
+                if (!stopped && current?.supervisor === supervisor) {
+                  return Option.some(supervisor);
+                }
+                yield* count(-1);
+                // Wait a restart out, then follow the service that replaced this one.
+                yield* SubscriptionRef.changes(restarting).pipe(
+                  Stream.filter((marked) => !marked.has(environmentId)),
+                  Stream.runHead,
+                );
+                const next = yield* Effect.option(acquireSupervisor(environmentId));
+                if (Option.isNone(next)) return next;
+                supervisor = next.value;
+              }
+            });
+            return Stream.unwrap(
+              Effect.map(
+                admitted,
+                Option.match({
+                  onNone: () => Stream.empty,
+                  onSome: (supervisor) =>
+                    Stream.provideService(
+                      stream,
+                      EnvironmentSupervisor.EnvironmentSupervisor,
+                      supervisor,
+                    ),
+                }),
+              ),
+            ).pipe(
+              // Outermost, so it runs after every finalizer of the stream: zero means all
+              // that followed the supervisor has ended.
+              Stream.ensuring(
+                Effect.suspend(() => (counted ? countFollower(environmentId, -1) : Effect.void)),
+              ),
+            );
+          },
         }),
       ),
     );
@@ -1120,6 +1212,86 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  const markGatewaySignedOut = Effect.fn("EnvironmentRegistry.markGatewaySignedOut")(function* (
+    environmentId: EnvironmentId,
+  ) {
+    yield* withLeaseLock(
+      environmentId,
+      Effect.gen(function* () {
+        const entry = (yield* SubscriptionRef.get(entries)).get(environmentId);
+        if (entry === undefined) return;
+        const routes = connectionRoutes(entry);
+        const signedOut = routes.map(routeAfterGatewaySignOut);
+        // Routes are saved as targets; the mark lives on the profile, which is saved apart.
+        for (const [index, route] of signedOut.entries()) {
+          const profile = Option.getOrUndefined(route.profile);
+          if (profile !== undefined && route !== routes[index]) yield* profiles.put(profile);
+        }
+        yield* replaceRoutesLocked(entry, signedOut);
+      }).pipe(Effect.uninterruptible),
+    );
+  });
+
+  const restartCounts = new Map<EnvironmentId, number>();
+  const restarts = Effect.fn("EnvironmentRegistry.restarts")((environmentId: EnvironmentId) =>
+    Effect.sync(() => restartCounts.get(environmentId) ?? 0),
+  );
+  const FOLLOWERS_LET_GO_WITHIN = "10 seconds";
+  const restart = <E, R>(environmentId: EnvironmentId, whileStopped: Effect.Effect<void, E, R>) =>
+    Effect.acquireUseRelease(
+      SubscriptionRef.update(restarting, (current) => new Set(current).add(environmentId)),
+      () =>
+        // Not under the lease lock: a follower may need it to end.
+        SubscriptionRef.changes(following).pipe(
+          Stream.filter((current) => (current.get(environmentId) ?? 0) === 0),
+          Stream.runHead,
+          Effect.timeoutOption(FOLLOWERS_LET_GO_WITHIN),
+          // One that has not ended could still write what the work is about to clear, so the
+          // work does not run. The caller can try again.
+          Effect.flatMap((letGo) =>
+            Option.isSome(letGo)
+              ? Effect.void
+              : Effect.logWarning("Followers of an environment did not end before its restart.", {
+                  environmentId,
+                }).pipe(
+                  Effect.andThen(
+                    Effect.fail(
+                      new ConnectionBlockedError({
+                        reason: "configuration",
+                        ...translatableDetail(
+                          msg(
+                            "Could not clear what this device stored for this environment. Try again.",
+                          ),
+                        ),
+                        hop: "device",
+                      }),
+                    ),
+                  ),
+                ),
+          ),
+          Effect.andThen(
+            withLeaseLock(
+              environmentId,
+              Effect.gen(function* () {
+                const entry = (yield* SubscriptionRef.get(entries)).get(environmentId);
+                if (entry === undefined) return yield* whileStopped;
+                // Closing the scope runs its finalizers, which is where pending work is saved.
+                yield* closeServiceScope(environmentId);
+                restartCounts.set(environmentId, (restartCounts.get(environmentId) ?? 0) + 1);
+                return yield* whileStopped.pipe(Effect.ensuring(createServiceScope(entry)));
+              }).pipe(Effect.uninterruptible),
+            ),
+          ),
+        ),
+      // Followers come back to the new service, also when the work failed.
+      () =>
+        SubscriptionRef.update(restarting, (current) => {
+          const next = new Set(current);
+          next.delete(environmentId);
+          return next;
+        }),
+    ).pipe(Effect.withSpan("EnvironmentRegistry.restart"));
+
   const followServerLabel = Effect.fn("EnvironmentRegistry.followServerLabel")(function* (
     environmentId: EnvironmentId,
     reported: string,
@@ -1373,6 +1545,9 @@ export const make = Effect.gen(function* () {
     removeRoute,
     reorderRoutes,
     followServerLabel,
+    markGatewaySignedOut,
+    restart,
+    restarts,
     removeRelayEnvironments,
     retryNow,
     setEnabled,

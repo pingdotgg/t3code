@@ -29,6 +29,11 @@ import type {
   ServerAuthInternalError,
   ServerAuthInvalidCredentialError,
 } from "./EnvironmentAuth.ts";
+import {
+  ProxyAssertionRequiredError,
+  type ProxyIdentityError,
+  type ProxyPrincipal,
+} from "./ProxyIdentity.ts";
 import * as PayloadSigner from "./PayloadSigner.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
 import {
@@ -51,6 +56,14 @@ export interface IssuedSession {
   readonly expiresAt: DateTime.DateTime;
   readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
   readonly proofKeyThumbprint?: string;
+  /** Set on a proxy session: renewal works until then, and no renewal moves it. */
+  readonly resumeUntil?: DateTime.Utc;
+}
+
+/** Who a proxy session belongs to and what it was issued under. */
+export interface ProxySessionBinding {
+  readonly principalId: string;
+  readonly policyFingerprint: string;
 }
 
 export interface VerifiedSession {
@@ -65,6 +78,8 @@ export interface VerifiedSession {
   readonly runtimeModeCeiling?: RuntimeMode;
   /** An MCP client that is another T3 Code environment's peer link. */
   readonly peerLink?: true;
+  /** Set when a person got this session by signing in through the identity gateway. */
+  readonly proxy?: ProxySessionBinding;
 }
 
 export interface VerifiedWebSocketTicket extends VerifiedSession {
@@ -247,6 +262,31 @@ export class WebSocketSessionRevokedError extends Schema.TaggedError<WebSocketSe
   }
 }
 
+/** A proxy session that was revoked or ran past its resume deadline: only a new sign-in helps. */
+export class ProxySessionEndedError extends Schema.TaggedError<ProxySessionEndedError>()(
+  "ProxySessionEndedError",
+  {
+    sessionId: AuthSessionId,
+    reason: Schema.Literals(["revoked", "resume_deadline"]),
+  },
+) {
+  override get message(): string {
+    return "This sign-in has ended.";
+  }
+}
+
+/** The gateway signed in someone other than the person this proxy session belongs to. */
+export class SessionProxyBindingMismatchError extends Schema.TaggedError<SessionProxyBindingMismatchError>()(
+  "SessionProxyBindingMismatchError",
+  {
+    sessionId: AuthSessionId,
+  },
+) {
+  override get message(): string {
+    return "The signed-in person does not match this session.";
+  }
+}
+
 export const SessionCredentialInvalidError = Schema.Union([
   MalformedSessionTokenError,
   InvalidSessionTokenSignatureError,
@@ -255,6 +295,8 @@ export const SessionCredentialInvalidError = Schema.Union([
   UnknownSessionTokenError,
   SessionTokenRevokedError,
   SessionTokenNotRenewableError,
+  ProxySessionEndedError,
+  SessionProxyBindingMismatchError,
   InvalidSessionExpirationClaimError,
   MalformedWebSocketTokenError,
   InvalidWebSocketTokenSignatureError,
@@ -416,8 +458,20 @@ export class SessionStore extends Context.Service<
       readonly replaceSessionId?: AuthSessionId;
       /** Keeps the session alive this long past each renewal; `ttl` then bounds only the token. */
       readonly renewalWindow?: Duration.Duration;
-    }) => Effect.Effect<IssuedSession, SessionCredentialInternalError>;
-    /** Trades a renewable token, even an expired one, for a fresh token on the same session. */
+      /**
+       * Issues a proxy session for this person. Its token lasts one lease, never past the
+       * gateway's assertion, and the session can be resumed for a fixed window from now.
+       */
+      readonly proxy?: ProxyPrincipal;
+    }) => Effect.Effect<
+      IssuedSession,
+      SessionCredentialInternalError | ProxyAssertionRequiredError
+    >;
+    /**
+     * Trades a renewable token, even an expired one, for a fresh token on the same session.
+     * A proxy session renews only for the person `identifyProxy` finds on the request, and only
+     * inside its fixed resume window; a paired session never reads `identifyProxy`.
+     */
     readonly renew: (
       token: string,
       input: {
@@ -428,10 +482,14 @@ export class SessionStore extends Context.Service<
           void,
           ServerAuthInvalidCredentialError | ServerAuthInternalError
         >;
+        readonly identifyProxy: Effect.Effect<ProxyPrincipal, ProxyIdentityError>;
       },
     ) => Effect.Effect<
       IssuedSession,
-      SessionCredentialError | ServerAuthInvalidCredentialError | ServerAuthInternalError
+      | SessionCredentialError
+      | ServerAuthInvalidCredentialError
+      | ServerAuthInternalError
+      | ProxyIdentityError
     >;
     readonly verify: (token: string) => Effect.Effect<VerifiedSession, SessionCredentialError>;
     /**
@@ -449,6 +507,8 @@ export class SessionStore extends Context.Service<
         readonly ttl?: Duration.Duration;
         readonly audience?: AuthWebSocketTicketUse;
         readonly proofKeyThumbprint?: string;
+        /** Whether the session is a proxy session. */
+        readonly proxy?: boolean;
       },
     ) => Effect.Effect<
       {
@@ -465,7 +525,10 @@ export class SessionStore extends Context.Service<
       SessionCredentialInternalError
     >;
     readonly streamChanges: Stream.Stream<SessionCredentialChange>;
-    /** Completes when a live socket's session is revoked or expires without a renewal for its DPoP key. */
+    /**
+     * Completes when a live socket's session is revoked or expires without a renewal for its
+     * DPoP key. A proxy session expires with its lease, which only its own renewal moves.
+     */
     readonly awaitInvalidation: (
       sessionId: AuthSessionId,
       proofKeyThumbprint?: string,
@@ -476,6 +539,18 @@ export class SessionStore extends Context.Service<
     readonly revokeAllExcept: (
       sessionId: AuthSessionId,
     ) => Effect.Effect<number, SessionCredentialInternalError>;
+    /** Revokes every live proxy session `keep` turns down, and returns how many. */
+    readonly revokeProxySessionsUnless: (
+      keep: (binding: ProxySessionBinding) => boolean,
+    ) => Effect.Effect<number, SessionCredentialInternalError>;
+    /** The binding of a proxy session that is unrevoked and inside its lease, else none. */
+    readonly liveProxyBinding: (
+      sessionId: AuthSessionId,
+    ) => Effect.Effect<Option.Option<ProxySessionBinding>>;
+    /** A session's proxy binding whatever state it is in, or none when it is not a proxy session. */
+    readonly proxyBindingOf: (
+      sessionId: AuthSessionId,
+    ) => Effect.Effect<Option.Option<ProxySessionBinding>, SessionCredentialInternalError>;
     readonly proofKeyThumbprintOf: (
       sessionId: AuthSessionId,
     ) => Effect.Effect<Option.Option<string>, SessionCredentialInternalError>;
@@ -491,9 +566,57 @@ export class SessionStore extends Context.Service<
 const SIGNING_SECRET_NAME = "server-signing-key";
 const DEFAULT_SESSION_TTL = Duration.days(30);
 const DEFAULT_WEBSOCKET_TOKEN_TTL = Duration.minutes(5);
+// How long a proxy session is usable after the gateway's sign-in was last verified. An open
+// socket sees no further requests, so this is also how long it outlives a company sign-out.
+const PROXY_LEASE = Duration.minutes(5);
+// How long the same device session can be resumed before the person signs in again. Fixed at
+// issuance; renewal never moves it.
+const PROXY_RESUME_WINDOW = Duration.hours(12);
+
+/** The earliest of a fresh lease, the gateway assertion's expiry, and the resume deadline. */
+const proxyLeaseUntil = (
+  now: DateTime.Utc,
+  assertionExpiresAt: DateTime.Utc,
+  resumeUntil: DateTime.Utc,
+) =>
+  DateTime.min(
+    DateTime.min(
+      DateTime.add(now, { milliseconds: Duration.toMillis(PROXY_LEASE) }),
+      assertionExpiresAt,
+    ),
+    resumeUntil,
+  );
+
+/** When access through a session ends unless it is renewed: its lease, or its own expiry. */
+const accessDeadline = (row: AuthSessions.AuthSessionRecord) =>
+  row.proxy === null ? row.expiresAt : DateTime.min(row.proxy.leaseUntil, row.expiresAt);
+
+const proxySessionEnded = (row: AuthSessions.AuthSessionRecord, now: DateTime.Utc) =>
+  row.revokedAt !== null
+    ? new ProxySessionEndedError({ sessionId: row.sessionId, reason: "revoked" })
+    : DateTime.isLessThanOrEqualTo(row.expiresAt, now)
+      ? new ProxySessionEndedError({ sessionId: row.sessionId, reason: "resume_deadline" })
+      : undefined;
+
+const toProxySignIn = (proxy: AuthSessions.AuthSessionProxyBinding | null) =>
+  proxy === null
+    ? {}
+    : {
+        proxySignIn: {
+          principalId: proxy.principalId,
+          ...(proxy.label === null ? {} : { label: proxy.label }),
+          accessUntil: proxy.leaseUntil,
+        },
+      };
+
+// A proxy session's token and tickets carry a version of their own. A build from before proxy
+// sign-in knows no such version and refuses them, where the versions it does know would let it
+// accept them without the gateway's check after a downgrade.
+const PROXY_SESSION_CLAIMS_VERSION = 3;
+const PROXY_TICKET_CLAIMS_VERSION = 2;
 
 const SessionClaims = Schema.Struct({
-  v: Schema.Literals([1, 2]),
+  v: Schema.Literals([1, 2, PROXY_SESSION_CLAIMS_VERSION]),
   kind: Schema.Literal("session"),
   sid: AuthSessionId,
   sub: Schema.String,
@@ -505,13 +628,15 @@ const SessionClaims = Schema.Struct({
   plk: Schema.optionalKey(Schema.Literal(1)),
   /** Signed, so only sessions issued as renewable can renew. */
   rnw: Schema.optionalKey(Schema.Literal(1)),
+  /** Signed, so a proxy session renews only through the gateway, never as a paired one. */
+  prx: Schema.optionalKey(Schema.Literal(1)),
   iat: Schema.Number,
   exp: Schema.Number,
 });
 type SessionClaims = typeof SessionClaims.Type;
 
 const WebSocketClaims = Schema.Struct({
-  v: Schema.Literal(1),
+  v: Schema.Literals([1, PROXY_TICKET_CLAIMS_VERSION]),
   kind: Schema.Literal("websocket"),
   sid: AuthSessionId,
   aud: Schema.optionalKey(AuthWebSocketTicketUse),
@@ -566,6 +691,9 @@ const make = Effect.gen(function* () {
   );
   const connectedSessionsRef = yield* Ref.make(new Map<AuthSessionId, number>());
   const changesPubSub = yield* PubSub.unbounded<SessionCredentialChange>();
+  // A proxy lease that moved. Published with the write itself, so a stream waiting on the old
+  // deadline hears of it even when the rest of the renewal fails.
+  const leaseChangesPubSub = yield* PubSub.unbounded<AuthSessionId>();
   // Newest session per DPoP key. A live socket moves to it at expiry, so a
   // client that renews its short-lived token keeps its socket.
   const latestSessionByProofKey = new Map<string, AuthSessionId>();
@@ -642,6 +770,7 @@ const make = Effect.gen(function* () {
         expiresAt: row.value.expiresAt,
         lastConnectedAt: row.value.lastConnectedAt,
         connected,
+        ...toProxySignIn(row.value.proxy),
       }),
     );
   });
@@ -732,14 +861,33 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError((cause) => new SessionCredentialIssueError({ cause }))),
       );
       const issuedAt = yield* DateTime.now;
-      const expiresAt = DateTime.add(issuedAt, {
-        milliseconds: Duration.toMillis(input?.ttl ?? DEFAULT_SESSION_TTL),
+      // Checked at the instant the lease is measured from, so none is ever stored already over.
+      if (input?.proxy && DateTime.isLessThanOrEqualTo(input.proxy.expiresAt, issuedAt)) {
+        return yield* new ProxyAssertionRequiredError({ reason: "expired" });
+      }
+      const resumeUntil = DateTime.add(issuedAt, {
+        milliseconds: Duration.toMillis(PROXY_RESUME_WINDOW),
       });
-      const sessionExpiresAt = input?.renewalWindow
-        ? DateTime.add(issuedAt, { milliseconds: Duration.toMillis(input.renewalWindow) })
-        : expiresAt;
+      const expiresAt = input?.proxy
+        ? proxyLeaseUntil(issuedAt, input.proxy.expiresAt, resumeUntil)
+        : DateTime.add(issuedAt, {
+            milliseconds: Duration.toMillis(input?.ttl ?? DEFAULT_SESSION_TTL),
+          });
+      const sessionExpiresAt = input?.proxy
+        ? resumeUntil
+        : input?.renewalWindow
+          ? DateTime.add(issuedAt, { milliseconds: Duration.toMillis(input.renewalWindow) })
+          : expiresAt;
+      const proxy = input?.proxy
+        ? {
+            principalId: input.proxy.principalId,
+            label: input.proxy.label ?? null,
+            policyFingerprint: input.proxy.policyFingerprint,
+            leaseUntil: expiresAt,
+          }
+        : null;
       const claims: SessionClaims = {
-        v: 1,
+        v: input?.proxy ? PROXY_SESSION_CLAIMS_VERSION : 1,
         kind: "session",
         sid: sessionId,
         sub: input?.subject ?? "browser",
@@ -748,7 +896,8 @@ const make = Effect.gen(function* () {
         ...(input?.proofKeyThumbprint ? { jkt: input.proofKeyThumbprint } : {}),
         ...(input?.runtimeModeCeiling ? { rtc: input.runtimeModeCeiling } : {}),
         ...(input?.peerLink === true ? { plk: 1 as const } : {}),
-        ...(input?.renewalWindow ? { rnw: 1 as const } : {}),
+        ...(input?.renewalWindow && !input.proxy ? { rnw: 1 as const } : {}),
+        ...(input?.proxy ? { prx: 1 as const } : {}),
         iat: issuedAt.epochMilliseconds,
         exp: expiresAt.epochMilliseconds,
       };
@@ -771,6 +920,7 @@ const make = Effect.gen(function* () {
         issuedAt,
         expiresAt: sessionExpiresAt,
         ...(claims.jkt ? { proofKeyThumbprint: claims.jkt } : {}),
+        ...(proxy === null ? {} : { proxy }),
       } satisfies AuthSessions.CreateAuthSessionInput;
       const replacedSessionIds = yield* (
         input?.replaceSessionId !== undefined || input?.replaceActiveForSubjectAndMethod
@@ -808,6 +958,7 @@ const make = Effect.gen(function* () {
           expiresAt: sessionExpiresAt,
           lastConnectedAt: null,
           connected: false,
+          ...toProxySignIn(proxy),
         }),
       );
 
@@ -819,6 +970,7 @@ const make = Effect.gen(function* () {
         expiresAt: expiresAt,
         scopes: claims.scopes,
         ...(claims.jkt ? { proofKeyThumbprint: claims.jkt } : {}),
+        ...(proxy === null ? {} : { resumeUntil }),
       } satisfies IssuedSession;
     },
   );
@@ -896,6 +1048,24 @@ const make = Effect.gen(function* () {
       if (Option.isNone(row)) {
         return yield* new UnknownSessionTokenError({ sessionId: claims.sid });
       }
+      // A proxy token without its binding row would pass as an ordinary session.
+      if ((claims.prx === 1) !== (row.value.proxy !== null)) {
+        return yield* new UnknownSessionTokenError({ sessionId: claims.sid });
+      }
+      if (row.value.proxy !== null) {
+        const ended = proxySessionEnded(row.value, observedAt);
+        if (ended !== undefined) return yield* ended;
+        if (
+          claims.exp <= observedAt.epochMilliseconds ||
+          DateTime.isLessThanOrEqualTo(row.value.proxy.leaseUntil, observedAt)
+        ) {
+          return yield* new SessionTokenExpiredError({
+            sessionId: claims.sid,
+            expiresAt: expiresAt.value,
+            observedAt,
+          });
+        }
+      }
       if (row.value.revokedAt !== null) {
         return yield* new SessionTokenRevokedError({
           sessionId: claims.sid,
@@ -928,6 +1098,14 @@ const make = Effect.gen(function* () {
         ...(claims.jkt ? { proofKeyThumbprint: claims.jkt } : {}),
         ...(claims.rtc ? { runtimeModeCeiling: claims.rtc } : {}),
         ...(claims.plk === 1 ? { peerLink: true as const } : {}),
+        ...(row.value.proxy === null
+          ? {}
+          : {
+              proxy: {
+                principalId: row.value.proxy.principalId,
+                policyFingerprint: row.value.proxy.policyFingerprint,
+              },
+            }),
       } satisfies VerifiedSession;
     },
   );
@@ -975,7 +1153,7 @@ const make = Effect.gen(function* () {
         Effect.mapError((cause) => new InvalidSessionTokenPayloadError({ cause })),
       );
       // The token's own expiry is ignored here: the session row's expiry is the renewal window.
-      if (claims.rnw !== 1 || claims.jkt !== input.proofKeyThumbprint) {
+      if ((claims.rnw !== 1 && claims.prx !== 1) || claims.jkt !== input.proofKeyThumbprint) {
         return yield* new SessionTokenNotRenewableError({ sessionId: claims.sid });
       }
       const row = yield* authSessions
@@ -988,13 +1166,20 @@ const make = Effect.gen(function* () {
       if (Option.isNone(row)) {
         return yield* new UnknownSessionTokenError({ sessionId: claims.sid });
       }
+      if ((claims.prx === 1) !== (row.value.proxy !== null)) {
+        return yield* new SessionTokenNotRenewableError({ sessionId: claims.sid });
+      }
+      const now = yield* DateTime.now;
+      if (row.value.proxy !== null) {
+        const ended = proxySessionEnded(row.value, now);
+        if (ended !== undefined) return yield* ended;
+      }
       if (row.value.revokedAt !== null) {
         return yield* new SessionTokenRevokedError({
           sessionId: claims.sid,
           revokedAt: row.value.revokedAt,
         });
       }
-      const now = yield* DateTime.now;
       if (row.value.expiresAt.epochMilliseconds <= now.epochMilliseconds) {
         return yield* new SessionTokenExpiredError({
           sessionId: claims.sid,
@@ -1002,22 +1187,63 @@ const make = Effect.gen(function* () {
           observedAt: now,
         });
       }
+      // Checked before the proof is spent, so a refused renewal can be retried after sign-in.
+      const principal = row.value.proxy === null ? undefined : yield* input.identifyProxy;
+      if (
+        row.value.proxy !== null &&
+        (principal?.principalId !== row.value.proxy.principalId ||
+          principal.policyFingerprint !== row.value.proxy.policyFingerprint)
+      ) {
+        return yield* new SessionProxyBindingMismatchError({ sessionId: claims.sid });
+      }
       yield* input.consumeProof;
-      const expiresAt = DateTime.add(now, { milliseconds: Duration.toMillis(input.ttl) });
-      const extended = yield* authSessions
-        .extend({
+      // Verifying the gateway's sign-in can take seconds, so a proxy lease is timed from here:
+      // the resume deadline must still hold when the lease is written.
+      const leaseFrom = principal === undefined ? now : yield* DateTime.now;
+      if (principal !== undefined && DateTime.isLessThanOrEqualTo(row.value.expiresAt, leaseFrom)) {
+        return yield* new ProxySessionEndedError({
           sessionId: claims.sid,
-          expiresAt: DateTime.add(now, { milliseconds: Duration.toMillis(input.renewalWindow) }),
-          now,
-        })
-        .pipe(
-          Effect.mapError(
-            (cause) => new SessionCredentialIssueError({ sessionId: claims.sid, cause }),
-          ),
-        );
+          reason: "resume_deadline",
+        });
+      }
+      // The assertion can run out during the same wait. A lease written then would already be
+      // over and would cut a still-live one short, so the caller renews with a fresh assertion.
+      if (principal !== undefined && DateTime.isLessThanOrEqualTo(principal.expiresAt, leaseFrom)) {
+        return yield* new ProxyAssertionRequiredError({ reason: "expired" });
+      }
+      const expiresAt =
+        principal === undefined
+          ? DateTime.add(now, { milliseconds: Duration.toMillis(input.ttl) })
+          : proxyLeaseUntil(leaseFrom, principal.expiresAt, row.value.expiresAt);
+      const extended = yield* (
+        principal === undefined
+          ? authSessions.extend({
+              sessionId: claims.sid,
+              expiresAt: DateTime.add(now, {
+                milliseconds: Duration.toMillis(input.renewalWindow),
+              }),
+              now,
+            })
+          : // Only the lease moves. The resume deadline stays where issuance put it.
+            authSessions
+              .extendProxyLease({ sessionId: claims.sid, leaseUntil: expiresAt, now: leaseFrom })
+              .pipe(
+                Effect.tap((moved) =>
+                  moved ? PubSub.publish(leaseChangesPubSub, claims.sid) : Effect.void,
+                ),
+                // The write and its notice go together, whatever interrupts the renewal.
+                Effect.uninterruptible,
+              )
+      ).pipe(
+        Effect.mapError(
+          (cause) => new SessionCredentialIssueError({ sessionId: claims.sid, cause }),
+        ),
+      );
       // A revoke can land between the read above and the update.
       if (!extended) {
-        return yield* new SessionTokenNotRenewableError({ sessionId: claims.sid });
+        return yield* principal === undefined
+          ? new SessionTokenNotRenewableError({ sessionId: claims.sid })
+          : new ProxySessionEndedError({ sessionId: claims.sid, reason: "revoked" });
       }
       const renewedToken = yield* signClaims({
         ...claims,
@@ -1038,6 +1264,7 @@ const make = Effect.gen(function* () {
         expiresAt,
         scopes: row.value.scopes,
         proofKeyThumbprint: input.proofKeyThumbprint,
+        ...(principal === undefined ? {} : { resumeUntil: row.value.expiresAt }),
       } satisfies IssuedSession;
     },
   );
@@ -1051,7 +1278,7 @@ const make = Effect.gen(function* () {
       milliseconds: Duration.toMillis(input?.ttl ?? DEFAULT_WEBSOCKET_TOKEN_TTL),
     });
     const claims: WebSocketClaims = {
-      v: 1,
+      v: input?.proxy === true ? PROXY_TICKET_CLAIMS_VERSION : 1,
       kind: "websocket",
       sid: sessionId,
       ...(input?.audience ? { aud: input.audience } : {}),
@@ -1138,17 +1365,33 @@ const make = Effect.gen(function* () {
         observedAt,
       });
     }
+    // A ticket minted just before a proxy lease ran out must not open a socket after it.
+    if (DateTime.isLessThanOrEqualTo(accessDeadline(row.value), observedAt)) {
+      return yield* new WebSocketSessionExpiredError({
+        sessionId: claims.sid,
+        expiresAt: accessDeadline(row.value),
+        observedAt,
+      });
+    }
 
     return {
       sessionId: row.value.sessionId,
       token,
       method: row.value.method,
       client: toClientMetadata(row.value.client),
-      expiresAt: row.value.expiresAt,
+      expiresAt: accessDeadline(row.value),
       subject: row.value.subject,
       scopes: row.value.scopes,
       ...(claims.aud ? { audience: claims.aud } : {}),
       ...(claims.jkt ? { proofKeyThumbprint: claims.jkt } : {}),
+      ...(row.value.proxy === null
+        ? {}
+        : {
+            proxy: {
+              principalId: row.value.proxy.principalId,
+              policyFingerprint: row.value.proxy.policyFingerprint,
+            },
+          }),
     } satisfies VerifiedWebSocketTicket;
   });
 
@@ -1172,6 +1415,7 @@ const make = Effect.gen(function* () {
           expiresAt: row.expiresAt,
           lastConnectedAt: row.lastConnectedAt,
           connected: connectedSessions.has(row.sessionId),
+          ...toProxySignIn(row.proxy),
         }),
       );
     },
@@ -1254,6 +1498,56 @@ const make = Effect.gen(function* () {
     return revokedSessionIds.length;
   });
 
+  const revokeProxySessionsUnless: SessionStore["Service"]["revokeProxySessionsUnless"] = Effect.fn(
+    "SessionStore.revokeProxySessionsUnless",
+  )(function* (keep) {
+    const rows = yield* authSessions
+      .listActive({ now: yield* DateTime.now })
+      .pipe(Effect.mapError((cause) => new ActiveSessionsListError({ cause })));
+    const stale = rows.filter((row) => row.proxy !== null && !keep(row.proxy));
+    yield* Effect.forEach(stale, (row) => revoke(row.sessionId), { discard: true });
+    return stale.length;
+  });
+
+  const proxyBindingOf: SessionStore["Service"]["proxyBindingOf"] = (sessionId) =>
+    authSessions.getById({ sessionId }).pipe(
+      Effect.map(
+        Option.flatMap((row) =>
+          row.proxy === null
+            ? Option.none<ProxySessionBinding>()
+            : Option.some<ProxySessionBinding>({
+                principalId: row.proxy.principalId,
+                policyFingerprint: row.proxy.policyFingerprint,
+              }),
+        ),
+      ),
+      Effect.mapError((cause) => new SessionCredentialVerificationError({ sessionId, cause })),
+      Effect.withSpan("SessionStore.proxyBindingOf"),
+    );
+
+  const liveProxyBinding: SessionStore["Service"]["liveProxyBinding"] = Effect.fn(
+    "SessionStore.liveProxyBinding",
+  )(
+    function* (sessionId) {
+      const row = Option.getOrUndefined(yield* authSessions.getById({ sessionId }));
+      const now = yield* DateTime.now;
+      if (
+        row === undefined ||
+        row.proxy === null ||
+        row.revokedAt !== null ||
+        DateTime.isLessThanOrEqualTo(accessDeadline(row), now)
+      ) {
+        return Option.none<ProxySessionBinding>();
+      }
+      return Option.some<ProxySessionBinding>({
+        principalId: row.proxy.principalId,
+        policyFingerprint: row.proxy.policyFingerprint,
+      });
+    },
+    // A read that fails serves nothing.
+    Effect.orElseSucceed(() => Option.none<ProxySessionBinding>()),
+  );
+
   const awaitInvalidation = Effect.fn(function* (
     sessionId: AuthSessionId,
     proofKeyThumbprint?: string,
@@ -1286,7 +1580,9 @@ const make = Effect.gen(function* () {
           );
         // Revoking any session the socket has used closes it. Events only wake this loop
         // and the rows decide: revocations are written before they are published, and
-        // clientRemoved also reports an expired session losing its last socket.
+        // clientRemoved also reports an expired session losing its last socket. A moved proxy
+        // lease wakes it too, since a renewal can end one earlier than the deadline waited on.
+        const leaseChanges = yield* PubSub.subscribe(leaseChangesPubSub);
         const chain = [sessionId];
         const nextRemoval = Effect.gen(function* () {
           while (true) {
@@ -1294,6 +1590,12 @@ const make = Effect.gen(function* () {
             if (change.type === "clientRemoved" && chain.includes(change.sessionId)) return;
           }
         });
+        const nextLeaseChange = Effect.gen(function* () {
+          while (true) {
+            if (chain.includes(yield* PubSub.take(leaseChanges))) return;
+          }
+        });
+        const nextChange = Effect.raceFirst(nextRemoval, nextLeaseChange);
         let current = original.value;
         while (true) {
           const rows = yield* Effect.forEach(chain, readRow);
@@ -1302,20 +1604,23 @@ const make = Effect.gen(function* () {
           const currentRow = rows.at(-1);
           if (currentRow !== undefined && Option.isSome(currentRow)) current = currentRow.value;
           const now = yield* DateTime.now;
-          const remaining = current.expiresAt.epochMilliseconds - now.epochMilliseconds;
+          const remaining = accessDeadline(current).epochMilliseconds - now.epochMilliseconds;
           if (remaining > 0) {
-            yield* Effect.raceFirst(nextRemoval, Effect.sleep(Duration.millis(remaining)));
+            yield* Effect.raceFirst(nextChange, Effect.sleep(Duration.millis(remaining)));
             continue;
           }
           // A renewal can land between the read above and the clock sample.
           const latest = yield* readRow(current.sessionId);
           if (
             Option.isSome(latest) &&
-            latest.value.expiresAt.epochMilliseconds > current.expiresAt.epochMilliseconds
+            DateTime.isGreaterThan(accessDeadline(latest.value), accessDeadline(current))
           ) {
             current = latest.value;
             continue;
           }
+          // A proxy session ends with its lease: another session for the same device key was
+          // issued to whoever signed in then, which need not be the person this socket serves.
+          if (current.proxy !== null) return;
           const successorId =
             renewalKey === undefined ? undefined : latestSessionByProofKey.get(renewalKey);
           if (successorId === undefined || successorId === current.sessionId) return;
@@ -1351,6 +1656,9 @@ const make = Effect.gen(function* () {
     },
     revoke,
     revokeAllExcept,
+    revokeProxySessionsUnless,
+    liveProxyBinding,
+    proxyBindingOf,
     proofKeyThumbprintOf,
     revokeByProofKey,
     markConnected,

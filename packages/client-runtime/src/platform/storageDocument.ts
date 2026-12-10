@@ -1,13 +1,19 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import {
+  BearerConnectionProfile,
   type ConnectionRegistration,
   ConnectionCredential,
   ConnectionProfile,
 } from "../connection/catalog.ts";
-import { type ConnectionTarget, PersistedConnectionTarget } from "../connection/model.ts";
+import {
+  BearerConnectionTarget,
+  type ConnectionTarget,
+  PersistedConnectionTarget,
+} from "../connection/model.ts";
 import * as TokenStore from "../authorization/tokenStore.ts";
 import { StoredPullRequestRoutingPermission } from "../connection/pullRequestRoutingPermissions.ts";
 
@@ -17,7 +23,21 @@ export const StoredConnectionCredential = Schema.Struct({
 });
 export type StoredConnectionCredential = typeof StoredConnectionCredential.Type;
 
-export const ConnectionCatalogDocument = Schema.Struct({
+/**
+ * A route through a company gateway, stored apart from the others. A build from before gateway
+ * routes ignores the key it does not know, where a gateway profile or a proxy credential among
+ * the others would connect around the gateway or fail the whole document.
+ */
+const StoredGatewayRoute = Schema.Struct({
+  schemaVersion: Schema.Literal(1),
+  /** Where the route sits among `targets`, so the catalog keeps its order across a reload. */
+  index: Schema.Number,
+  target: BearerConnectionTarget,
+  profile: BearerConnectionProfile,
+  credential: Schema.optionalKey(ConnectionCredential),
+});
+
+const catalogFields = {
   schemaVersion: Schema.Literal(1),
   targets: Schema.Array(PersistedConnectionTarget),
   profiles: Schema.Array(ConnectionProfile),
@@ -34,7 +54,90 @@ export const ConnectionCatalogDocument = Schema.Struct({
   pinnedEnvironmentIds: Schema.Array(EnvironmentId).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed([])),
   ),
-});
+};
+
+const LoadedConnectionCatalogDocument = Schema.Struct(catalogFields);
+
+const isGatewayProfile = (
+  profile: typeof ConnectionProfile.Encoded,
+): profile is typeof BearerConnectionProfile.Encoded =>
+  profile._tag === "BearerConnectionProfile" && profile.gateway !== undefined;
+
+/**
+ * The catalog as clients hold it. Gateway routes sit among the others here, not on disk. The
+ * two shapes are joined as plain data, so each route is decoded once, by the catalog it joins.
+ */
+const StoredConnectionCatalogDocument = Schema.toEncoded(
+  Schema.Struct({
+    ...catalogFields,
+    gatewayRoutes: Schema.optionalKey(Schema.Array(StoredGatewayRoute)),
+  }),
+);
+type StoredCatalog = typeof StoredConnectionCatalogDocument.Type;
+type LoadedCatalog = typeof LoadedConnectionCatalogDocument.Encoded;
+
+export const ConnectionCatalogDocument = StoredConnectionCatalogDocument.pipe(
+  Schema.decodeTo(
+    LoadedConnectionCatalogDocument,
+    SchemaTransformation.transform({
+      decode: ({ gatewayRoutes = [], ...stored }): LoadedCatalog => {
+        const targets = [...stored.targets];
+        for (const route of [...gatewayRoutes].sort((a, b) => a.index - b.index)) {
+          targets.splice(Math.min(route.index, targets.length), 0, route.target);
+        }
+        return {
+          ...stored,
+          targets,
+          profiles: [...stored.profiles, ...gatewayRoutes.map((route) => route.profile)],
+          credentials: [
+            ...stored.credentials,
+            ...gatewayRoutes.flatMap((route) =>
+              route.credential === undefined
+                ? []
+                : [{ connectionId: route.profile.connectionId, credential: route.credential }],
+            ),
+          ],
+        };
+      },
+      encode: (loaded): StoredCatalog => {
+        const gatewayProfiles = new Map(
+          loaded.profiles
+            .filter(isGatewayProfile)
+            .map((profile) => [profile.connectionId, profile]),
+        );
+        if (gatewayProfiles.size === 0) return loaded;
+        const apart = (connectionId: string) => gatewayProfiles.has(connectionId);
+        return {
+          ...loaded,
+          targets: loaded.targets.filter(
+            (target) => target._tag !== "BearerConnectionTarget" || !apart(target.connectionId),
+          ),
+          profiles: loaded.profiles.filter((profile) => !apart(profile.connectionId)),
+          credentials: loaded.credentials.filter((stored) => !apart(stored.connectionId)),
+          gatewayRoutes: loaded.targets.flatMap((target, index) => {
+            const profile =
+              target._tag === "BearerConnectionTarget"
+                ? gatewayProfiles.get(target.connectionId)
+                : undefined;
+            if (profile === undefined || target._tag !== "BearerConnectionTarget") return [];
+            const credential = loaded.credentials.find(
+              (stored) => stored.connectionId === target.connectionId,
+            )?.credential;
+            return [
+              {
+                schemaVersion: 1 as const,
+                index,
+                target,
+                profile,
+                ...(credential === undefined ? {} : { credential }),
+              },
+            ];
+          }),
+        };
+      },
+    }),
+  ),
+);
 export type ConnectionCatalogDocument = typeof ConnectionCatalogDocument.Type;
 
 export const EMPTY_CONNECTION_CATALOG_DOCUMENT: ConnectionCatalogDocument = Object.freeze({
