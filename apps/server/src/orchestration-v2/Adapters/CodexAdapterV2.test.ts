@@ -13030,13 +13030,16 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       { name: "sends no goal message for a goal that ended during the start", ends: true },
       { name: "pauses the goal again after a failed pause, on the next end", pauseFails: "end" },
       { name: "pauses the goal again after a failed pause, on the next turn", pauseFails: "turn" },
+      // A failed start makes the next turn load the same thread again.
+      { name: "pauses the goal again after a failed pause and a reload", pauseFails: "reload" },
     ] as const)("after a restart, $name", ({ readFails, ends, pauseFails }) =>
       Effect.gen(function* () {
         const restartText = "Continue where you left off.";
         const goalMessage = `${restartText}\n\nThis thread's goal was not paused or changed, and it is still active. Do not call create_goal. For context, the goal is: ${objective}`;
         const unsupported = readFails === "goals feature is disabled";
+        const reloads = pauseFails === "reload";
         const text =
-          pauseFails === "turn"
+          pauseFails === "turn" || reloads
             ? "What is the status?"
             : ends || unsupported || pauseFails !== undefined
               ? undefined
@@ -13090,7 +13093,10 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             },
           ] satisfies Array<CodexReplay.CodexAppServerReplayEntry>;
         const turnId =
-          4 + (readFails === undefined ? 1 : unsupported ? 1 : 2) + (pauseFails ? 2 : 0);
+          4 +
+          (readFails === undefined ? 1 : unsupported ? 1 : 2) +
+          (pauseFails ? 2 : 0) +
+          (reloads ? 1 : 0);
         const continuesGoal = text === goalMessage;
         const transcript = makeCodexReplayTranscript({
           scenario: `goal-restart-load-${readFails ?? ""}-${ends === true}-${pauseFails ?? ""}`,
@@ -13139,7 +13145,19 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                     { threadId: nativeThreadId, status: "paused" },
                     "Internal error",
                   ),
-                  ...pause(6),
+                  ...(reloads
+                    ? request(
+                        6,
+                        "thread/resume",
+                        {
+                          threadId: nativeThreadId,
+                          excludeTurns: true,
+                          config: CodexAdapterV2.CODEX_THREAD_CONFIG,
+                        },
+                        { thread: { id: nativeThreadId, updatedAt: 1782622450 } },
+                      )
+                    : []),
+                  ...pause(reloads ? 7 : 6),
                 ]
               : []),
             ...(pauseFails === "end"
@@ -13236,6 +13254,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           if (pauseFails === "end") {
             yield* harness.runtime.endRestartLoad!({ providerThread, runId });
           } else {
+            if (reloads) yield* harness.runtime.resumeThread({ providerThread });
             yield* harness.runtime.startTurn(
               makeCodexTestTurnInput({
                 threadId: harness.threadId,
