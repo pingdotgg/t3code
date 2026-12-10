@@ -114,6 +114,7 @@ function item(
   text: string,
   kind: "user_message" | "assistant_message" | "proposed_plan" = "assistant_message",
   owner = threadId,
+  createdBy: "user" | "agent" = "user",
 ): Extract<
   OrchestrationV2TurnItem,
   { type: "user_message" | "assistant_message" | "proposed_plan" }
@@ -144,7 +145,7 @@ function item(
       text,
       inputIntent: "turn_start",
       attachments: [],
-      createdBy: "user",
+      createdBy,
       creationSource: "web",
     };
   return { ...base, type: kind, messageId: MessageId.make(id), text, streaming: false };
@@ -557,6 +558,70 @@ describe("V2 thread find", () => {
 });
 
 describe("V2 history materialization", () => {
+  it.effect("pages earlier prompt candidates without reading intervening payloads", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const rolledBackRun = RunId.make("run:discarded");
+      yield* commit([run(threadId, rolledBackRun, 2, "rolled_back")]);
+      yield* putItems([
+        item("only-agent", 0, "Agent input", "user_message", threadId, "agent"),
+        ...Array.from({ length: 10 }, (_, index) =>
+          item(`typed:${index}`, index + 2, `Typed ${index}`, "user_message"),
+        ),
+        { ...item("discarded", 12, "Discarded input", "user_message"), runId: rolledBackRun },
+        ...Array.from({ length: 100 }, (_, index) => ({
+          ...item(`reply:${index}`, index + 13, "Intervening reply"),
+          runId: rolledBackRun,
+        })),
+      ]);
+      const before = (sourceItemId: string, ordinal: number) =>
+        encodeThreadHistoryCursor({
+          snapshotSequence: 0,
+          sourceThreadId: threadId,
+          sourceItemId,
+          position: ordinal,
+          ordinal,
+        });
+      const payloadReads: string[][] = [];
+      let runItemScans = 0;
+      const page = (cursor: string) =>
+        projection.getThreadHistoryPage(threadId, cursor, undefined, false, "prompts").pipe(
+          Effect.provideService(Statement.CurrentTransformer, (statement) => {
+            const [query, params] = statement.compile();
+            if (
+              query.includes("INDEXED BY orchestration_v2_projection_turn_items_thread_run_idx")
+            ) {
+              runItemScans += 1;
+            }
+            if (query.includes("SELECT item.thread_id, item.turn_item_id, item.payload_json")) {
+              const sources = JSON.parse(String(params[0])) as Array<{ id: string }>;
+              payloadReads.push(sources.map(({ id }) => id));
+            }
+            return Effect.succeed(statement);
+          }),
+        );
+
+      const newest = yield* page(before("reply:99", 112));
+      assert.deepEqual(
+        newest.items.map((row) => row.sourceItemId),
+        Array.from({ length: 8 }, (_, index) => `typed:${index + 2}`),
+      );
+      assert.isNotNull(newest.nextCursor);
+      const oldest = yield* page(newest.nextCursor!);
+      assert.deepEqual(
+        oldest.items.map((row) => row.sourceItemId),
+        ["typed:0", "typed:1"],
+      );
+      assert.isNull(oldest.nextCursor);
+      const empty = yield* page(before("typed:0", 2));
+      assert.deepEqual(empty.items, []);
+      assert.isNull(empty.nextCursor);
+      assert.equal(runItemScans, 0);
+      assert.lengthOf(payloadReads, 2);
+      assert.isTrue(payloadReads.flat().every((id) => id.startsWith("typed:")));
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect(
     "combines history pages through a match's message identity without skipping intervening turns",
     () =>

@@ -344,7 +344,9 @@ import { useEnvironmentShellHasSnapshot } from "../state/shell";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
 import {
   buildComposerPromptHistoryEntries,
+  prependComposerPromptHistoryEntries,
   type ComposerPromptHistory,
+  type ComposerPromptHistoryEntry,
 } from "./chat/composerPromptHistory";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
@@ -521,15 +523,38 @@ const DismissedFallbackWindowSchema = Schema.NullOr(Schema.String);
 
 const ignoreComposerFocus = () => {};
 
+interface PromptHistoryCache {
+  readonly threadKey: string;
+  readonly anchor: string;
+  readonly rollbackKey: string;
+  readonly cursor: string | null;
+  readonly entries: ReadonlyArray<ComposerPromptHistoryEntry>;
+}
+
 function createPromptHistoryReader(input: {
   readonly threadRef: ScopedThreadRef | null;
   readonly entries: ReadonlyArray<TimelineEntry>;
   readonly renderedRows: ReturnType<typeof useQuietThreadVisibleTurnItems>;
 }) {
   const { threadRef, entries, renderedRows } = input;
-  return (): ComposerPromptHistory => {
-    const history =
-      threadRef && appAtomRegistry.get(environmentThreadDetails.historyAtom(threadRef));
+  const threadKey = threadRef && scopedThreadKey(threadRef);
+  const getHistory = () =>
+    threadRef && appAtomRegistry.get(environmentThreadDetails.historyAtom(threadRef));
+  const historyCursor = (history: ReturnType<typeof getHistory>) =>
+    history?.gaps?.at(-1)?.cursor ?? (history?.hasMoreHistory ? history.historyCursor : null);
+  const getRollbackKey = () => {
+    const thread =
+      threadRef && appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(threadRef));
+    return (thread?.projection.runs ?? EMPTY_RUNS)
+      .filter((run) => run.status === "rolled_back")
+      .map((run) => run.id)
+      .join("\u0000");
+  };
+  return (
+    cache: { current: PromptHistoryCache | null },
+    currentThreadKey: { readonly current: string | null },
+  ): ComposerPromptHistory => {
+    const history = getHistory();
     const rows =
       threadRef &&
       appAtomRegistry.get(environmentThreadDetails.quietVisibleTurnItemsAtom(threadRef));
@@ -544,37 +569,71 @@ function createPromptHistoryReader(input: {
               entry.kind === "message" && entry.projectedItem === undefined ? [entry.message] : [],
             ),
           });
-    // Recall stops at the newest gap until it has loaded the prompts inside it.
+    // Prompts on the far side of a gap are ordered by the history lookup.
     const gap = history?.gaps?.at(-1);
-    const cursor = gap?.cursor ?? (history?.hasMoreHistory ? history.historyCursor : null);
+    const anchor = historyCursor(history);
+    const rollbackKey = anchor === null ? "" : getRollbackKey();
+    const previous = cache.current;
+    const cached =
+      previous?.threadKey === threadKey &&
+      previous.anchor === anchor &&
+      previous.rollbackKey === rollbackKey
+        ? previous
+        : null;
+    const cursor = cached === null ? anchor : cached.cursor;
     return {
-      entries: buildComposerPromptHistoryEntries(
-        currentEntries.flatMap((entry) =>
-          entry.kind === "message" &&
-          (gap === undefined ||
-            entry.projectedItem === undefined ||
-            entry.projectedItem.item.ordinal >= gap.ordinal)
-            ? [entry.message]
-            : [],
+      entries: prependComposerPromptHistoryEntries(
+        cached?.entries ?? [],
+        buildComposerPromptHistoryEntries(
+          currentEntries.flatMap((entry) =>
+            entry.kind === "message" &&
+            (gap === undefined ||
+              entry.projectedItem === undefined ||
+              entry.projectedItem.item.ordinal >= gap.ordinal)
+              ? [entry.message]
+              : [],
+          ),
         ),
       ),
       earlier:
-        threadRef && cursor !== null
+        threadRef && threadKey !== null && anchor !== null && cursor !== null
           ? {
               cursor,
               load: async () => {
-                await runAtomCommand(
+                const result = await runAtomCommand(
                   appAtomRegistry,
-                  threadEnvironment.loadEarlierHistory,
+                  threadEnvironment.loadPromptHistory,
                   {
                     environmentId: threadRef.environmentId,
-                    input: {
-                      threadId: threadRef.threadId,
-                      ...(gap === undefined ? {} : { gapSeamItemId: gap.seamItemId }),
-                    },
+                    input: { threadId: threadRef.threadId, cursor },
                   },
                   { reportFailure: false },
                 );
+                if (
+                  result._tag !== "Success" ||
+                  currentThreadKey.current !== threadKey ||
+                  cache.current !== previous ||
+                  historyCursor(getHistory()) !== anchor ||
+                  getRollbackKey() !== rollbackKey
+                )
+                  return;
+                const { items, nextCursor, hasMoreHistory } = result.value;
+                const page = deriveTimelineEntriesFromVisibleTurnItems({
+                  visibleTurnItems: items,
+                  optimisticMessages: [],
+                });
+                cache.current = {
+                  threadKey,
+                  anchor,
+                  rollbackKey,
+                  cursor: hasMoreHistory ? nextCursor : null,
+                  entries: prependComposerPromptHistoryEntries(
+                    buildComposerPromptHistoryEntries(
+                      page.flatMap((entry) => (entry.kind === "message" ? [entry.message] : [])),
+                    ),
+                    cached?.entries ?? [],
+                  ),
+                };
               },
             }
           : null,
@@ -603,6 +662,7 @@ export default function ChatView(props: ChatViewProps) {
   const routeThreadRef = scopeThreadRef(environmentId, threadId);
   const routeThreadKey = scopedThreadKey(routeThreadRef);
   const currentRouteThreadKeyRef = useRef<string | null>(routeThreadKey);
+  const promptHistoryCache = useRef<PromptHistoryCache | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed route thread key to a ref that async handlers check before applying results
   useLayoutEffect(() => {
     currentRouteThreadKeyRef.current = routeThreadKey;
@@ -1902,11 +1962,14 @@ export default function ChatView(props: ChatViewProps) {
       }) as const,
   );
   const timelineEntries = isServerThread ? serverTimelineEntries : draftTimelineEntries;
-  const readPromptHistory = createPromptHistoryReader({
+  const promptHistoryReader = createPromptHistoryReader({
     threadRef: isServerThread ? routeThreadDetailRef : null,
     entries: timelineEntries,
     renderedRows: serverVisibleTurnItems,
   });
+  const readPromptHistory = useStableCallback(() =>
+    promptHistoryReader(promptHistoryCache, currentRouteThreadKeyRef),
+  );
   const timelineMessages = timelineEntries.flatMap((entry) =>
     entry.kind === "message" ? [entry.message] : [],
   );

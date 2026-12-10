@@ -1,6 +1,7 @@
 import { CommandId, type ModelSelection, type RunId, type ThreadId } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import type { HttpClient } from "effect/http";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import {
@@ -79,6 +80,7 @@ import { connectionProjectionPhase } from "../connection/model.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
+import { fetchEnvironmentThreadPromptHistory } from "./threadHistoryHttp.ts";
 import { bumpMcpGatewayRevision } from "./mcpGatewayRevision.ts";
 
 export type LoadEarlierThreadHistoryInput = {
@@ -134,7 +136,10 @@ function applySnooze(
 }
 
 export function createThreadEnvironmentAtoms<R, E>(
-  runtime: Atom.AtomRuntime<EnvironmentRegistry | SecureRandom.SecureRandom | R, E>,
+  runtime: Atom.AtomRuntime<
+    EnvironmentRegistry | SecureRandom.SecureRandom | HttpClient.HttpClient | R,
+    E
+  >,
   snapshotAtom: (environmentId: EnvironmentId) => Atom.Atom<OrchestrationV2ShellSnapshot | null>,
   /** Offline settle and snooze are sent once this reports a synchronized shell. */
   shellStatusAtom: (environmentId: EnvironmentId) => Atom.Atom<EnvironmentShellStatus>,
@@ -551,6 +556,10 @@ export function createThreadEnvironmentAtoms<R, E>(
         key: ({ environmentId, input }) =>
           `history:${JSON.stringify([environmentId, input.threadId])}`,
       },
+    }),
+    loadPromptHistory: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:load-prompt-history",
+      execute: fetchEnvironmentThreadPromptHistory,
     }),
     uploadFeedback: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:commands:thread:upload-feedback",

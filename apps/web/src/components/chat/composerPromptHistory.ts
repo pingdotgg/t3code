@@ -35,7 +35,7 @@ export interface ComposerPromptHistoryMentions {
 
 const NO_MENTIONS: ComposerPromptHistoryMentions = { threadContexts: [], environmentContexts: [] };
 
-interface ComposerPromptHistoryEntry {
+export interface ComposerPromptHistoryEntry {
   readonly id: string;
   readonly prompt: string;
   readonly mentions: ComposerPromptHistoryMentions;
@@ -208,6 +208,14 @@ export function buildComposerPromptHistoryEntries(
     entries.push(entry);
   }
   return entries;
+}
+
+export function prependComposerPromptHistoryEntries(
+  older: ReadonlyArray<ComposerPromptHistoryEntry>,
+  newer: ReadonlyArray<ComposerPromptHistoryEntry>,
+): ReadonlyArray<ComposerPromptHistoryEntry> {
+  if (older.length === 0) return newer;
+  return [...(older.at(-1)?.prompt === newer[0]?.prompt ? older.slice(0, -1) : older), ...newer];
 }
 
 function recall(entry: ComposerPromptHistoryEntry): ComposerPromptHistoryStep {

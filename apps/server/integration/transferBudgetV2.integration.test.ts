@@ -116,7 +116,7 @@ const CLIENT_HISTORY_OPT_INS = {
 } satisfies Required<
   Omit<
     typeof EnvironmentOrchestrationThreadHistoryQuery.Type,
-    "cursor" | "throughEntryId" | "view" | "detach"
+    "cursor" | "throughEntryId" | "view" | "detach" | "prompts"
   >
 >;
 const CLIENT_SHELL_OPT_INS = {
@@ -554,6 +554,19 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
             CLIENT_HISTORY_QUERY,
             false,
           );
+          const promptHistory = yield* get(
+            `${longTurnPath}/history?cursor=${encodeURIComponent(cursor)}&prompts=1&compactIds=1&deferWork=1`,
+          );
+          const promptPage = yield* decodeHistoryPage(decoded(promptHistory));
+          assert.deepEqual(
+            promptPage.items.map(({ item }) =>
+              item.type === "user_message" ? item.text : item.type,
+            ),
+            Array.from({ length: 4 }, (_, index) => `Continue the feature work, step ${index}.`),
+          );
+          assert.isFalse(promptPage.hasMoreHistory);
+          assert.isBelow(promptPage.items.length, longTurnRunningHistoryPage.rows);
+          assert.isBelow(promptHistory.decodedBody.byteLength, 16_384);
 
           // Once it finishes, its work stays on the server until a group is expanded.
           yield* sink.write({ events: finishLongTurn! });

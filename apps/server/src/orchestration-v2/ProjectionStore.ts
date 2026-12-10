@@ -672,7 +672,7 @@ export interface ProjectionStoreV2Shape {
     cursor: string,
     throughEntryId?: string,
     conversationOnly?: boolean,
-    workMode?: "deferred" | "deferred-turns" | "work" | "detached" | "detached-turns",
+    workMode?: "deferred" | "deferred-turns" | "work" | "detached" | "detached-turns" | "prompts",
   ) => Effect.Effect<OrchestrationV2ThreadHistoryPage, ProjectionStoreV2Error>;
   readonly getTimelinePage: (
     threadId: ThreadId,
@@ -8966,6 +8966,212 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       readonly canonicalPosition: number;
     };
 
+    type HistoryMaterializationRow = Pick<
+      TimelineIndexRow,
+      "sourceThreadId" | "sourceItemId" | "visibility" | "synthetic"
+    > & {
+      readonly canonicalPosition: number;
+      readonly item: Partial<Pick<TimelineIndexItem, "deferredWork" | "type" | "messageId">>;
+    };
+    const encodeHistorySources = (rows: ReadonlyArray<HistoryMaterializationRow>) =>
+      encodeTimelineSources(
+        rows.flatMap((row) =>
+          row.synthetic ? [] : [{ threadId: row.sourceThreadId, id: row.sourceItemId }],
+        ),
+      );
+    const materializeHistoryRows = Effect.fn("ProjectionStore.materializeHistoryRows")(function* (
+      threadId: ThreadId,
+      rows: ReadonlyArray<HistoryMaterializationRow>,
+    ) {
+      if (rows.length === 0) return [];
+      const sources = yield* encodeHistorySources(rows);
+      const payloads = yield* sql<{
+        thread_id: string;
+        turn_item_id: string;
+        payload_json: string;
+      }>`
+        SELECT item.thread_id, item.turn_item_id, item.payload_json
+        FROM orchestration_v2_projection_turn_items item JOIN json_each(${sources}) wanted
+        ON item.thread_id = json_extract(wanted.value, '$.threadId')
+          AND item.turn_item_id = json_extract(wanted.value, '$.id')`;
+      const byIdentity = new Map(
+        payloads.map((row) => [`${row.thread_id}:${row.turn_item_id}`, row.payload_json]),
+      );
+      // A jump can materialize thousands of rows, so decode the batch without a fiber step per row.
+      return yield* Effect.try({
+        try: () =>
+          rows.map((row): OrchestrationV2ProjectedTurnItem => {
+            const payload = byIdentity.get(`${row.sourceThreadId}:${row.sourceItemId}`);
+            if (row.synthetic === undefined && payload === undefined)
+              throw new ProjectionStoreReadError({ threadId });
+            const item = row.synthetic ?? decodeTurnItemPayloadSync(payload);
+            return {
+              position: row.canonicalPosition,
+              visibility: row.visibility,
+              sourceThreadId: row.sourceThreadId,
+              sourceItemId: row.sourceItemId,
+              item: projectTurnItemForWire(
+                row.item.deferredWork === undefined
+                  ? item
+                  : { ...item, deferredWork: row.item.deferredWork },
+              ),
+            };
+          }),
+        catch: (cause) =>
+          isProjectionStoreReadError(cause)
+            ? cause
+            : new ProjectionStoreReadError({ threadId, cause }),
+      });
+    });
+
+    const materializeBoundedHistoryRows = Effect.fn(
+      "ProjectionStore.materializeBoundedHistoryRows",
+    )(function* (
+      threadId: ThreadId,
+      candidates: ReadonlyArray<HistoryMaterializationRow>,
+      maxEncodedBytes: number,
+      isDeferredTurnWork = false,
+    ) {
+      const projectedBytes = new WeakMap<OrchestrationV2ProjectedTurnItem, number>();
+      const loaded: OrchestrationV2ProjectedTurnItem[] = [];
+      if (candidates.length === 0) return { items: loaded, projectedBytes };
+      const sources = yield* encodeHistorySources(candidates);
+      const candidateMessageIds = isDeferredTurnWork
+        ? [
+            ...new Set(
+              candidates.flatMap((row) =>
+                row.item.type === "assistant_message" &&
+                row.sourceThreadId === threadId &&
+                row.item.messageId !== undefined
+                  ? [String(row.item.messageId)]
+                  : [],
+              ),
+            ),
+          ]
+        : [];
+      const [sizes, messageSizes] = yield* Effect.all([
+        sql<{
+          thread_id: string;
+          turn_item_id: string;
+          bytes: number;
+          subagent_id: string | null;
+          subagent_bytes: number;
+        }>`
+          SELECT
+            item.thread_id,
+            item.turn_item_id,
+            octet_length(item.payload_json) AS bytes,
+            CASE
+              WHEN item.type = 'subagent' AND item.thread_id = ${threadId}
+                THEN json_extract(item.payload_json, '$.subagentId')
+            END AS subagent_id,
+            CASE
+              WHEN item.type = 'subagent' AND item.thread_id = ${threadId}
+                THEN COALESCE((
+                  SELECT octet_length(sub.payload_json)
+                  FROM orchestration_v2_projection_subagents AS sub
+                  WHERE sub.thread_id = ${threadId}
+                    AND sub.subagent_id = json_extract(item.payload_json, '$.subagentId')
+                ), 0)
+              ELSE 0
+            END AS subagent_bytes
+          FROM json_each(${sources}) AS wanted
+          CROSS JOIN orchestration_v2_projection_turn_items AS item
+            ON item.turn_item_id = json_extract(wanted.value, '$.id')
+            AND item.thread_id = json_extract(wanted.value, '$.threadId')`,
+        candidateMessageIds.length === 0
+          ? Effect.succeed([] as ReadonlyArray<{ message_id: string; bytes: number }>)
+          : sql<{ message_id: string; bytes: number }>`
+              SELECT message.message_id, octet_length(message.payload_json) AS bytes
+              FROM json_each(${encodeIdList(candidateMessageIds)}) AS wanted
+              CROSS JOIN orchestration_v2_projection_messages AS message
+                ON message.message_id = wanted.value
+              WHERE message.thread_id = ${threadId}`,
+      ]);
+      const rawSizes = new Map<string, number>();
+      const rawSubagentIdByItemKey = new Map<string, string>();
+      const rawSubagentSizes = new Map<string, number>();
+      for (const row of sizes) {
+        const key = `${row.thread_id}:${row.turn_item_id}`;
+        rawSizes.set(key, row.bytes);
+        if (row.subagent_id !== null) {
+          rawSubagentIdByItemKey.set(key, row.subagent_id);
+          rawSubagentSizes.set(row.subagent_id, row.subagent_bytes);
+        }
+      }
+      const rawMessageSizes = new Map(messageSizes.map((row) => [row.message_id, row.bytes]));
+      const countedRawMessageIds = new Set<string>();
+      const countedWireMessageIds = new Set<string>();
+      const countedRawSubagentIds = new Set<string>();
+      const countedWireSubagentIds = new Set<string>();
+      let wireBytes = 0;
+      let exhaustedBudget = false;
+      let end = candidates.length;
+      while (end > 0 && !exhaustedBudget) {
+        const remainingBytes = maxEncodedBytes - wireBytes;
+        let start = end;
+        let rawBytes = 0;
+        while (start > 0) {
+          const row = candidates[start - 1]!;
+          const itemKey = `${row.sourceThreadId}:${row.sourceItemId}`;
+          const messageId =
+            isDeferredTurnWork &&
+            row.item.type === "assistant_message" &&
+            row.sourceThreadId === threadId &&
+            row.item.messageId !== undefined
+              ? String(row.item.messageId)
+              : null;
+          const messageBytes =
+            messageId !== null && !countedRawMessageIds.has(messageId)
+              ? (rawMessageSizes.get(messageId) ?? 0)
+              : 0;
+          const subagentId = rawSubagentIdByItemKey.get(itemKey) ?? null;
+          const subagentBytes =
+            subagentId !== null && !countedRawSubagentIds.has(subagentId)
+              ? (rawSubagentSizes.get(subagentId) ?? 0)
+              : 0;
+          const bytes = (rawSizes.get(itemKey) ?? 0) + messageBytes + subagentBytes;
+          if (start < end && rawBytes + bytes > remainingBytes) break;
+          rawBytes += bytes;
+          if (messageId !== null) countedRawMessageIds.add(messageId);
+          if (subagentId !== null) countedRawSubagentIds.add(subagentId);
+          start -= 1;
+        }
+        const batch = yield* materializeHistoryRows(threadId, candidates.slice(start, end));
+        for (const row of batch.reverse()) {
+          const messageId =
+            isDeferredTurnWork &&
+            row.item.type === "assistant_message" &&
+            row.sourceThreadId === threadId
+              ? String(row.item.messageId)
+              : null;
+          const messageBytes =
+            messageId !== null && !countedWireMessageIds.has(messageId)
+              ? (rawMessageSizes.get(messageId) ?? 0)
+              : 0;
+          if (messageId !== null) countedWireMessageIds.add(messageId);
+          const subagentId =
+            row.item.type === "subagent" && row.sourceThreadId === threadId
+              ? String(row.item.subagentId)
+              : null;
+          const subagentBytes =
+            subagentId !== null && !countedWireSubagentIds.has(subagentId)
+              ? (rawSubagentSizes.get(subagentId) ?? 0)
+              : 0;
+          if (subagentId !== null) countedWireSubagentIds.add(subagentId);
+          const bytes = projectedRowEncodedBytes(row) + messageBytes + subagentBytes;
+          projectedBytes.set(row, bytes);
+          wireBytes += bytes;
+          // Keep the first excluded row so the selector knows to emit a continuation.
+          exhaustedBudget = loaded.length > 0 && wireBytes > maxEncodedBytes;
+          loaded.push(row);
+          if (exhaustedBudget) break;
+        }
+        end = start;
+      }
+      return { items: loaded.reverse(), projectedBytes };
+    });
+
     /** True when a visible human user message (optionally turn-starting only) sits before the ordinal. */
     const olderUserMessage = (local: LocalTimeline, ordinal: number, turnStartsOnly: boolean) =>
       sql<{
@@ -9601,202 +9807,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 (row) => row.canonicalPosition < end && isThreadHistoryUserTurn(row.item),
               ) ||
                 (yield* olderUserTurn));
-            const encodeSources = (rows: ReadonlyArray<IndexedTimelineRow>) =>
-              encodeTimelineSources(
-                rows.flatMap((row) =>
-                  row.synthetic ? [] : [{ threadId: row.sourceThreadId, id: row.sourceItemId }],
-                ),
-              );
-            const materialize = Effect.fn("ProjectionStore.materializeHistoryRows")(function* (
-              rows: ReadonlyArray<IndexedTimelineRow>,
-            ) {
-              if (rows.length === 0) return [];
-              const sources = yield* encodeSources(rows);
-              const payloads = yield* sql<{
-                thread_id: string;
-                turn_item_id: string;
-                payload_json: string;
-              }>`
-          SELECT item.thread_id, item.turn_item_id, item.payload_json
-          FROM orchestration_v2_projection_turn_items item JOIN json_each(${sources}) wanted
-          ON item.thread_id = json_extract(wanted.value, '$.threadId')
-            AND item.turn_item_id = json_extract(wanted.value, '$.id')`;
-              const byIdentity = new Map(
-                payloads.map((row) => [`${row.thread_id}:${row.turn_item_id}`, row.payload_json]),
-              );
-              // One synchronous pass: a jump materializes thousands of rows, and a fiber
-              // step per row costs more than decoding it.
-              return yield* Effect.try({
-                try: () =>
-                  rows.map((row) => {
-                    const payload = byIdentity.get(`${row.sourceThreadId}:${row.sourceItemId}`);
-                    if (row.synthetic === undefined && payload === undefined)
-                      throw new ProjectionStoreReadError({ threadId });
-                    const item = row.synthetic ?? decodeTurnItemPayloadSync(payload);
-                    return {
-                      position: row.canonicalPosition,
-                      visibility: row.visibility,
-                      sourceThreadId: row.sourceThreadId,
-                      sourceItemId: row.sourceItemId,
-                      item: projectTurnItemForWire(
-                        row.item.deferredWork === undefined
-                          ? item
-                          : { ...item, deferredWork: row.item.deferredWork },
-                      ),
-                    };
-                  }),
-                catch: (cause) =>
-                  isProjectionStoreReadError(cause)
-                    ? cause
-                    : new ProjectionStoreReadError({ threadId, cause }),
-              });
-            });
             const candidates = hasUserTurns
               ? page.items.filter((row) => isConversationHistoryItem(row.item))
               : page.items;
-            const projectedBytes = new WeakMap<OrchestrationV2ProjectedTurnItem, number>();
-            const materializeBounded = Effect.gen(function* () {
-              if (candidates.length === 0) return [];
-              const sources = yield* encodeSources(candidates);
-              const candidateMessageIds = isDeferredTurnWork
-                ? [
-                    ...new Set(
-                      candidates.flatMap((row) =>
-                        row.item.type === "assistant_message" &&
-                        row.sourceThreadId === threadId &&
-                        row.item.messageId !== undefined
-                          ? [String(row.item.messageId)]
-                          : [],
-                      ),
-                    ),
-                  ]
-                : [];
-              const [sizes, messageSizes] = yield* Effect.all([
-                sql<{
-                  thread_id: string;
-                  turn_item_id: string;
-                  bytes: number;
-                  subagent_id: string | null;
-                  subagent_bytes: number;
-                }>`
-                  SELECT
-                    item.thread_id,
-                    item.turn_item_id,
-                    octet_length(item.payload_json) AS bytes,
-                    CASE
-                      WHEN item.type = 'subagent' AND item.thread_id = ${threadId}
-                        THEN json_extract(item.payload_json, '$.subagentId')
-                    END AS subagent_id,
-                    CASE
-                      WHEN item.type = 'subagent' AND item.thread_id = ${threadId}
-                        THEN COALESCE((
-                          SELECT octet_length(sub.payload_json)
-                          FROM orchestration_v2_projection_subagents AS sub
-                          WHERE sub.thread_id = ${threadId}
-                            AND sub.subagent_id = json_extract(item.payload_json, '$.subagentId')
-                        ), 0)
-                      ELSE 0
-                    END AS subagent_bytes
-                  FROM json_each(${sources}) AS wanted
-                  CROSS JOIN orchestration_v2_projection_turn_items AS item
-                    ON item.turn_item_id = json_extract(wanted.value, '$.id')
-                    AND item.thread_id = json_extract(wanted.value, '$.threadId')`,
-                candidateMessageIds.length === 0
-                  ? Effect.succeed([] as ReadonlyArray<{ message_id: string; bytes: number }>)
-                  : sql<{ message_id: string; bytes: number }>`
-                      SELECT message.message_id, octet_length(message.payload_json) AS bytes
-                      FROM json_each(${encodeIdList(candidateMessageIds)}) AS wanted
-                      CROSS JOIN orchestration_v2_projection_messages AS message
-                        ON message.message_id = wanted.value
-                      WHERE message.thread_id = ${threadId}`,
-              ]);
-              const rawSizes = new Map<string, number>();
-              const rawSubagentIdByItemKey = new Map<string, string>();
-              const rawSubagentSizes = new Map<string, number>();
-              for (const row of sizes) {
-                const key = `${row.thread_id}:${row.turn_item_id}`;
-                rawSizes.set(key, row.bytes);
-                if (row.subagent_id !== null) {
-                  rawSubagentIdByItemKey.set(key, row.subagent_id);
-                  rawSubagentSizes.set(row.subagent_id, row.subagent_bytes);
-                }
-              }
-              const rawMessageSizes = new Map(
-                messageSizes.map((row) => [row.message_id, row.bytes]),
-              );
-              const loaded: OrchestrationV2ProjectedTurnItem[] = [];
-              const countedRawMessageIds = new Set<string>();
-              const countedWireMessageIds = new Set<string>();
-              const countedRawSubagentIds = new Set<string>();
-              const countedWireSubagentIds = new Set<string>();
-              let wireBytes = 0;
-              let exhaustedBudget = false;
-              let end = candidates.length;
-              while (end > 0 && !exhaustedBudget) {
-                const remainingBytes = policy.maxEncodedBytes - wireBytes;
-                let start = end;
-                let rawBytes = 0;
-                while (start > 0) {
-                  const row = candidates[start - 1]!;
-                  const itemKey = `${row.sourceThreadId}:${row.sourceItemId}`;
-                  const messageId =
-                    isDeferredTurnWork &&
-                    row.item.type === "assistant_message" &&
-                    row.sourceThreadId === threadId &&
-                    row.item.messageId !== undefined
-                      ? String(row.item.messageId)
-                      : null;
-                  const messageBytes =
-                    messageId !== null && !countedRawMessageIds.has(messageId)
-                      ? (rawMessageSizes.get(messageId) ?? 0)
-                      : 0;
-                  const subagentId = rawSubagentIdByItemKey.get(itemKey) ?? null;
-                  const subagentBytes =
-                    subagentId !== null && !countedRawSubagentIds.has(subagentId)
-                      ? (rawSubagentSizes.get(subagentId) ?? 0)
-                      : 0;
-                  const bytes = (rawSizes.get(itemKey) ?? 0) + messageBytes + subagentBytes;
-                  if (start < end && rawBytes + bytes > remainingBytes) break;
-                  rawBytes += bytes;
-                  if (messageId !== null) countedRawMessageIds.add(messageId);
-                  if (subagentId !== null) countedRawSubagentIds.add(subagentId);
-                  start -= 1;
-                }
-                const batch = yield* materialize(candidates.slice(start, end));
-                for (const row of batch.reverse()) {
-                  const messageId =
-                    isDeferredTurnWork &&
-                    row.item.type === "assistant_message" &&
-                    row.sourceThreadId === threadId
-                      ? String(row.item.messageId)
-                      : null;
-                  const messageBytes =
-                    messageId !== null && !countedWireMessageIds.has(messageId)
-                      ? (rawMessageSizes.get(messageId) ?? 0)
-                      : 0;
-                  if (messageId !== null) countedWireMessageIds.add(messageId);
-                  const subagentId =
-                    row.item.type === "subagent" && row.sourceThreadId === threadId
-                      ? String(row.item.subagentId)
-                      : null;
-                  const subagentBytes =
-                    subagentId !== null && !countedWireSubagentIds.has(subagentId)
-                      ? (rawSubagentSizes.get(subagentId) ?? 0)
-                      : 0;
-                  if (subagentId !== null) countedWireSubagentIds.add(subagentId);
-                  const bytes = projectedRowEncodedBytes(row) + messageBytes + subagentBytes;
-                  projectedBytes.set(row, bytes);
-                  wireBytes += bytes;
-                  // Keep the first excluded row so the selector knows to emit a continuation.
-                  exhaustedBudget = loaded.length > 0 && wireBytes > policy.maxEncodedBytes;
-                  loaded.push(row);
-                  if (exhaustedBudget) break;
-                }
-                end = start;
-              }
-              return loaded.reverse();
-            });
-            const items = yield* materializeBounded;
+            const { items, projectedBytes } = yield* materializeBoundedHistoryRows(
+              threadId,
+              candidates,
+              policy.maxEncodedBytes,
+              isDeferredTurnWork,
+            );
             const beforeStart = items[0]?.position ?? page.items[0]?.canonicalPosition;
             const beforePage =
               beforeStart === undefined
@@ -9836,7 +9855,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             const requests =
               workMode === "work"
                 ? []
-                : yield* materialize(
+                : yield* materializeHistoryRows(
+                    threadId,
                     missingInterruptRequests(
                       bounded.items.some((row) => row.item.type === "run_interrupt_result")
                         ? yield* interruptRequests
@@ -10020,14 +10040,127 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       (effect, threadId) => effect.pipe(Effect.mapError(controlReadError(threadId))),
     );
 
+    const readPromptHistoryPage = Effect.fn("ProjectionStore.readPromptHistoryPage")(
+      function* (threadId: ThreadId, encodedCursor: string) {
+        const cursor = yield* Effect.try({
+          try: () => decodeThreadHistoryCursor(encodedCursor),
+          catch: (cause) => new ProjectionStoreReadError({ threadId, cause }),
+        });
+        const pageSize = 8;
+        const { thread } = yield* getThreadRecords(threadId, []);
+        if (thread.deletedAt !== null)
+          return yield* new ProjectionStoreThreadNotFoundError({ threadId });
+        const ordinal =
+          inheritedRunFork(thread) !== null || cursor.st !== threadId
+            ? undefined
+            : (cursor.o ??
+              (yield* sql<{ ordinal: number }>`
+                SELECT ordinal FROM orchestration_v2_projection_turn_items
+                WHERE turn_item_id = ${cursor.si} AND thread_id = ${threadId}`)[0]?.ordinal);
+        const candidates =
+          ordinal === undefined
+            ? yield* Effect.gen(function* () {
+                const index = yield* readSnapshotTimelineIndex(threadId, false);
+                const end = findCursorEndIndex(
+                  index.visible.map((row, position) => ({ ...row, position })),
+                  cursor,
+                );
+                const rows = [];
+                for (let position = end - 1; position >= 0 && rows.length <= pageSize; position--) {
+                  const row = index.visible[position]!;
+                  if (row.item.type === "user_message" && row.item.createdBy !== "agent") {
+                    rows.push({ ...row, canonicalPosition: position });
+                  }
+                }
+                return rows.toReversed();
+              })
+            : (yield* sql<{ id: TurnItemId }>`
+                SELECT item.turn_item_id AS id FROM orchestration_v2_projection_turn_items AS item
+                  INDEXED BY orchestration_v2_projection_turn_items_prompt_history_idx
+                WHERE item.thread_id = ${threadId} AND item.type = 'user_message'
+                  AND json_valid(item.payload_json)
+                  AND json_extract(item.payload_json, '$.createdBy') IS NOT 'agent'
+                  AND (item.ordinal, item.turn_item_id) ${cursor.inclusive ? sql`<=` : sql`<`}
+                    (${ordinal}, ${cursor.si})
+                  AND NOT EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_runs AS run
+                    WHERE run.run_id = item.run_id AND run.thread_id = item.thread_id
+                      AND (run.status = 'rolled_back' OR (
+                        json_extract(item.payload_json, '$.inputIntent') = 'queued_turn'
+                        AND (run.status = 'queued' OR (
+                          run.status = 'cancelled' AND json_extract(run.payload_json, '$.startedAt') IS NULL
+                        ))
+                      ))
+                  )
+                ORDER BY item.ordinal DESC, item.turn_item_id DESC LIMIT ${pageSize + 1}`)
+                .toReversed()
+                .map((row, position) => ({
+                  sourceThreadId: threadId,
+                  sourceItemId: row.id,
+                  visibility: "local" as const,
+                  canonicalPosition: position,
+                  item: {},
+                }));
+        const snapshotSequence = yield* latestThreadEventSequence(threadId, [threadId]);
+        const policy = {
+          ...OLDER_THREAD_HISTORY_PAGE_POLICY,
+          maxItems: pageSize,
+          maxTurnItems: pageSize,
+        };
+        const { items, projectedBytes } = yield* materializeBoundedHistoryRows(
+          threadId,
+          candidates,
+          policy.maxEncodedBytes,
+        );
+        const page = selectRecentTimelineWindow({
+          items,
+          snapshotSequence,
+          policy,
+          rowEncodedBytes: (row) => projectedBytes.get(row) ?? projectedRowEncodedBytes(row),
+        });
+        const answerRuns = page.items.flatMap(({ item }) =>
+          item.type === "user_message" &&
+          item.runId !== null &&
+          item.messageId.startsWith("async-answer:")
+            ? [item.runId]
+            : [],
+        );
+        const foldedAnswers =
+          answerRuns.length === 0
+            ? new Set<string>()
+            : new Set(
+                (yield* sql<{ id: string }>`
+                  SELECT run_id || ':async-answer:' || json_extract(payload_json, '$.questionAnswer.requestId') AS id
+                  FROM orchestration_v2_projection_turn_items
+                  WHERE type = 'user_input_request' AND run_id IN ${sql.in(answerRuns)}
+                    AND json_extract(payload_json, '$.questionAnswer.requestId') IS NOT NULL`).map(
+                  (row) => row.id,
+                ),
+              );
+        return {
+          ...page,
+          snapshotSequence,
+          items: page.items.filter(
+            ({ item }) =>
+              item.type === "user_message" &&
+              !(item.inputIntent === "queued_turn" && item.status === "pending") &&
+              !foldedAnswers.has(`${item.runId}:${item.messageId}`),
+          ),
+        };
+      },
+      (effect, threadId) =>
+        sql.withTransaction(effect).pipe(Effect.mapError(controlReadError(threadId))),
+    );
+
     const getThreadHistoryPage: ProjectionStoreV2Shape["getThreadHistoryPage"] = (
       threadId,
       cursor,
       throughEntryId,
       conversationOnly,
       mode,
-    ) =>
-      (mode === "detached" || mode === "detached-turns") && throughEntryId !== undefined
+    ) => {
+      if (mode === "prompts") return readPromptHistoryPage(threadId, cursor);
+      return (mode === "detached" || mode === "detached-turns") && throughEntryId !== undefined
         ? Effect.gen(function* () {
             const around = yield* readDetachedHistoryPage(
               threadId,
@@ -10048,6 +10181,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             );
           })
         : readThreadHistoryPage(threadId, cursor, throughEntryId, conversationOnly, mode);
+    };
 
     /**
      * The rows `getTimelinePage` matches, cut after the first `limit + 1`, with their positions
