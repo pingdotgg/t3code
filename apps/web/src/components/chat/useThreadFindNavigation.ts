@@ -150,7 +150,8 @@ function revealThreadFindMatch(
   );
   const top = viewport.top + margin;
   const bottom = viewport.bottom - margin - contentInsetEndAdjustment;
-  // A match taller than the space above the composer keeps its top in view, not flipping edges.
+  // A match taller than the space above the composer aligns its top; aligning its bottom would
+  // push the top out and the next pass would scroll back, so the timeline would oscillate.
   const delta =
     rect.top < top
       ? rect.top - top
