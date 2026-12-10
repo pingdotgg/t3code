@@ -51,7 +51,7 @@ import { startThreadOutbox } from "./state/threadOutbox.ts";
 import { t3Platform } from "./platform/native.ts";
 import { androidSymbolIcons } from "./ui/icons/androidSymbols.ts";
 import { buildAndroidChromeConfigJson, useTheme } from "./ui/theme.ts";
-import { installComposeTab, setAlertButtonTitles, setAndroidNavigationStyle } from "./ui/uikit.ts";
+import { installComposeTab, setNativeButtonTitles, setAndroidNavigationStyle } from "./ui/uikit.ts";
 
 const Tabs = createBottomTabNavigator<TabRoutes>();
 const RootStack = createStackNavigator<RootRoutes>();
@@ -233,6 +233,9 @@ function TabsScreen() {
   const composeTitle = m(msg("New chat"));
   const cancelTitle = m(msg("Cancel"));
   const okTitle = m(msg("OK"));
+  const showTitle = m(msg("Show secret"));
+  const hideTitle = m(msg("Hide secret"));
+  const closeTitle = m(msg("Close"));
 
   // The compose button floats beside the native tab bar (T3UIKit), like apps/mobile's. Installing
   // it decides whether the system tab bar shows, which has to be settled before UIKit first lays
@@ -250,7 +253,10 @@ function TabsScreen() {
     });
   }, [composeTitle, visibleTabsKey]);
 
-  useEffect(() => setAlertButtonTitles(cancelTitle, okTitle), [cancelTitle, okTitle]);
+  useEffect(
+    () => setNativeButtonTitles(cancelTitle, okTitle, showTitle, hideTitle, closeTitle),
+    [cancelTitle, okTitle, showTitle, hideTitle, closeTitle],
+  );
 
   return (
     <>

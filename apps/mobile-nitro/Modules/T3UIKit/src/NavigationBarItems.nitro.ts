@@ -83,6 +83,10 @@ export declare class NavigationBarItems extends View {
   statusColor: string;
   /** The status symbol's and spinner's color as a CSS string; "" uses `statusColor`. */
   statusIconColor: string;
+  /** In the app's language: the ellipsis buttons, the keyboard dismiss button and the status hint. */
+  moreActionsLabel: string;
+  dismissKeyboardLabel: string;
+  statusHint: string;
   setOnTitleMenuSelected(listener: ((id: string) => void) | undefined): void;
   setOnSearchTextChanged(listener: ((text: string) => void) | undefined): void;
   setOnFilterSelected(listener: ((id: string) => void) | undefined): void;

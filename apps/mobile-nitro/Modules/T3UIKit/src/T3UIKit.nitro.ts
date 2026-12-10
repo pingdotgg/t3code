@@ -128,8 +128,14 @@ export declare class T3UIKit extends HybridObject {
     onPress: () => void,
   ): void;
 
-  /** The app's language for the native alerts' own Cancel and OK buttons. */
-  setAlertButtonTitles(cancel: string, ok: string): void;
+  /** The app's language for buttons UIKit draws itself: alert Cancel/OK, secret Show/Hide, sheet Close. */
+  setNativeButtonTitles(
+    cancel: string,
+    ok: string,
+    show: string,
+    hide: string,
+    close: string,
+  ): void;
 
   /** Hides the floating tab bar while a tab has a screen pushed, like apps/mobile on a phone. */
   setComposeTabHidden(hidden: boolean): void;

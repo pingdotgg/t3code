@@ -39,6 +39,12 @@ private constructor(
       host.contentRise = value.toFloat()
     }
 
+  override var scrollToEndLabel: String
+    get() = host.scrollToEndLabel
+    set(value) {
+      host.scrollToEndLabel = value
+    }
+
   init {
     nativeState.bind(this)
   }
@@ -76,6 +82,12 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
       if (field == value) return
       field = value
       applyInsetsToChildren()
+    }
+
+  var scrollToEndLabel: String
+    get() = scrollToEndButton.contentDescription?.toString().orEmpty()
+    set(value) {
+      scrollToEndButton.contentDescription = value
     }
 
   init {
@@ -122,7 +134,6 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
       elevation = 6f * density
       alpha = 0f
       visibility = View.GONE
-      contentDescription = "Scroll to bottom"
       val iconRes = context.resources.getIdentifier("ic_t3_arrow_down", "drawable", context.packageName)
       if (iconRes != 0) {
         val drawable = context.resources.getDrawable(iconRes, context.theme)?.mutate()

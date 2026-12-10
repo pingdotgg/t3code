@@ -19,6 +19,9 @@ interface NativeProps extends SharedViewProps {
   statusSymbol?: string;
   statusColor?: string;
   statusIconColor?: string;
+  moreActionsLabel?: string;
+  dismissKeyboardLabel?: string;
+  statusHint?: string;
   searchPlaceholder?: string;
   filters?: NavigationFilter[];
   actions?: NavigationAction[];
@@ -91,6 +94,15 @@ const NativeNavigationBar = registerView("NavigationBarItems", () => new Navigat
   },
   statusIconColor: (view, value) => {
     view.statusIconColor = value ?? "";
+  },
+  moreActionsLabel: (view, value) => {
+    view.moreActionsLabel = value ?? "";
+  },
+  dismissKeyboardLabel: (view, value) => {
+    view.dismissKeyboardLabel = value ?? "";
+  },
+  statusHint: (view, value) => {
+    view.statusHint = value ?? "";
   },
 });
 
@@ -290,6 +302,9 @@ export function NavigationBar(props: {
       statusSymbol={title?.status?.syncing ? "arrow.triangle.2.circlepath" : ""}
       statusColor={title?.status?.syncing ? theme.primaryText : theme.muted}
       statusIconColor={title?.status?.syncing ? theme.primaryText : theme.iconMuted}
+      moreActionsLabel={m(msg("More actions"))}
+      dismissKeyboardLabel={m(msg("Dismiss keyboard"))}
+      statusHint={m(msg("Opens environment settings"))}
       ref={(view) => {
         if (view === null) return;
         view.setOnSearchTextChanged(onSearch);

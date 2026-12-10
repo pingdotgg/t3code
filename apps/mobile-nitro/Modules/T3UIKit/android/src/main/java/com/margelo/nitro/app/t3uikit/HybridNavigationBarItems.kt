@@ -14,6 +14,7 @@ import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
+import android.widget.ActionMenuView
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.BaseAdapter
@@ -134,6 +135,16 @@ private constructor(
   override var statusSymbol: String = ""
   override var statusColor: String = ""
   override var statusIconColor: String = ""
+
+  override var moreActionsLabel: String = ""
+    set(value) {
+      if (field != value) {
+        field = value
+        dirty = true
+      }
+    }
+  override var dismissKeyboardLabel: String = ""
+  override var statusHint: String = ""
 
   private var onTitleMenuSelected: Callback<(id: String) -> Unit>? = null
   private var onSearchTextChanged: Callback<(text: String) -> Unit>? = null
@@ -486,6 +497,20 @@ private constructor(
     return row
   }
 
+  // The framework labels the overflow button from its own resources in the device language and
+  // exposes no setter; the button is the menu view's child that draws `overflowIcon`.
+  private fun labelOverflowButton(toolbar: Toolbar) {
+    if (moreActionsLabel.isEmpty()) return
+    val icon = toolbar.overflowIcon ?: return
+    for (i in 0 until toolbar.childCount) {
+      val menuView = toolbar.getChildAt(i) as? ActionMenuView ?: continue
+      for (j in 0 until menuView.childCount) {
+        val button = menuView.getChildAt(j) as? ImageView ?: continue
+        if (button.drawable === icon) button.contentDescription = moreActionsLabel
+      }
+    }
+  }
+
   private fun styleToolbar(toolbar: Toolbar, palette: AndroidNavigationChrome.Palette) {
     toolbar.setBackgroundColor(palette.headerBg)
     toolbar.setTitleTextColor(palette.headerFg)
@@ -630,6 +655,7 @@ private constructor(
       }
     }
     styleToolbar(toolbar, palette)
+    labelOverflowButton(toolbar)
 
     val iconTint = palette.headerFg
     val filterCustomized = isFilterCustomized()
@@ -737,6 +763,7 @@ private constructor(
       }
       item.setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
     }
+    labelOverflowButton(toolbar)
 
     toolbar.setOnMenuItemClickListener { item ->
       val id = item.itemId

@@ -63,10 +63,18 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
   /// Set from JS so the app's chosen language, not the system's, labels these buttons.
   nonisolated(unsafe) static var cancelTitle = "Cancel"
   nonisolated(unsafe) static var okTitle = "OK"
+  nonisolated(unsafe) static var showTitle = "Show secret"
+  nonisolated(unsafe) static var hideTitle = "Hide secret"
+  nonisolated(unsafe) static var closeTitle = "Close"
 
-  func setAlertButtonTitles(cancel: String, ok: String) throws {
+  func setNativeButtonTitles(
+    cancel: String, ok: String, show: String, hide: String, close: String
+  ) throws {
     Self.cancelTitle = cancel
     Self.okTitle = ok
+    Self.showTitle = show
+    Self.hideTitle = hide
+    Self.closeTitle = close
   }
 
   func setComposeTabHidden(hidden: Bool) throws {
@@ -367,14 +375,14 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
             guard field.secure else { return }
             let reveal = UIButton(type: .system)
             reveal.setImage(UIImage(systemName: "eye"), for: .normal)
-            reveal.accessibilityLabel = "Show"
+            reveal.accessibilityLabel = Self.showTitle
             reveal.addAction(
               UIAction { [weak textField, weak reveal] _ in
                 guard let textField else { return }
                 textField.isSecureTextEntry.toggle()
                 let masked = textField.isSecureTextEntry
                 reveal?.setImage(UIImage(systemName: masked ? "eye" : "eye.slash"), for: .normal)
-                reveal?.accessibilityLabel = masked ? "Show" : "Hide"
+                reveal?.accessibilityLabel = masked ? Self.showTitle : Self.hideTitle
               }, for: .primaryActionTriggered)
             textField.rightView = reveal
             textField.rightViewMode = .always
@@ -636,6 +644,7 @@ private final class DatePickerController: UIViewController,
     navigationItem.leftBarButtonItem = UIBarButtonItem(
       systemItem: .cancel,
       primaryAction: UIAction { [weak self] _ in self?.finish(nil) })
+    navigationItem.leftBarButtonItem?.accessibilityLabel = HybridT3UIKit.cancelTitle
     navigationItem.rightBarButtonItem = UIBarButtonItem(
       title: confirmTitle, style: .done, target: self, action: #selector(confirm))
   }
@@ -718,6 +727,8 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
     root.navigationItem.leftBarButtonItem = UIBarButtonItem(
       systemItem: onConfirm == nil ? .close : .cancel,
       primaryAction: UIAction { [weak self] _ in self?.dismiss() })
+    root.navigationItem.leftBarButtonItem?.accessibilityLabel =
+      onConfirm == nil ? HybridT3UIKit.closeTitle : HybridT3UIKit.cancelTitle
     root.navigationItem.rightBarButtonItem = onConfirm.map { onConfirm in
       let done = UIBarButtonItem(
         systemItem: .done,
