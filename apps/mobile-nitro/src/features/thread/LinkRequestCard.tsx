@@ -593,6 +593,8 @@ function LinkPairingWait(props: {
   const theme = useTheme();
   const m = useMessages();
   const notice = linkPairingNotice(props.pairing, props.machine, m);
+  const disabledTarget =
+    props.pairing.kind === "unavailable" && props.pairing.reason === "disabled";
   const warn = props.pairing.kind === "unavailable";
   return (
     <View layout={{ gap: 8 }}>
@@ -619,7 +621,11 @@ function LinkPairingWait(props: {
       </View>
       {notice.reconnect ? (
         <Button
-          label={m(msg("Reconnect"))}
+          label={
+            disabledTarget
+              ? m(msg({ context: "switch an environment on" })`Turn on`)
+              : m(msg("Reconnect"))
+          }
           tone="secondary"
           fullWidth
           disabled={props.disabled}

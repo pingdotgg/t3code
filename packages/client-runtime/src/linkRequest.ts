@@ -359,7 +359,7 @@ export function linkPairingNotice(
     case "disabled":
       return {
         title: resolve(msg`${{ target }} is turned off in this app.`),
-        detail: resolve(msg("Turn it back on and the pairing code is created for you.")),
+        detail: resolve(msg("Turn it on to link without a pairing code.")),
         reconnect: true,
       };
     case "connecting":
@@ -379,9 +379,7 @@ export function linkPairingNotice(
     case "offline":
       return {
         title: resolve(msg`${{ target }} is not online in T3 Code.`),
-        detail: resolve(
-          msg("Start T3 Code there, then reconnect. The pairing code is created for you."),
-        ),
+        detail: resolve(msg("Start T3 Code there, then reconnect to link without a pairing code.")),
         reconnect: true,
       };
   }

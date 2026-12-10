@@ -443,9 +443,7 @@ function LinkRequestSheet(props: {
                 />
                 {pairing.kind === "manual" && pairing.denied ? (
                   <Text className="font-sans text-xs text-foreground-muted">
-                    <T>
-                      Your session on <Var>{targetName}</Var> cannot create pairing codes.
-                    </T>
+                    {gt`Your session on ${{ targetName }} cannot create pairing codes.`}
                   </Text>
                 ) : null}
                 <Text className="font-sans text-xs text-foreground-muted">
@@ -532,6 +530,8 @@ function LinkPairingWait(props: {
   const m = useMessages();
   const retry = useRetryEnvironment();
   const notice = linkPairingNotice(props.pairing, props.machine, m);
+  const disabledTarget =
+    props.pairing.kind === "unavailable" && props.pairing.reason === "disabled";
   return (
     <View className="gap-2">
       <View
@@ -565,7 +565,9 @@ function LinkPairingWait(props: {
       </View>
       {notice.reconnect ? (
         <Button
-          label={gt`Reconnect`}
+          label={
+            disabledTarget ? gt({ context: "switch an environment on" })`Turn on` : gt`Reconnect`
+          }
           tone="secondary"
           disabled={props.disabled}
           onPress={() => void retry(props.machine.environmentId)}
