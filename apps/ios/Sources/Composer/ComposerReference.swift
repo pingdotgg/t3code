@@ -30,6 +30,10 @@ struct ComposerReference: Codable, Equatable, Sendable {
         return record["attachmentId"].string
     }
 
+    var opensInComposer: Bool {
+        attachmentID != nil || record["kind"] == "assistant-citation" || record["kind"] == "terminal" || Self.isReview(record)
+    }
+
     var reviewNotePreview: String? {
         guard Self.isReview(record), let note = record["text"].string else { return nil }
         let preview = note.prefix(200).split(whereSeparator: \.isWhitespace).joined(separator: " ")

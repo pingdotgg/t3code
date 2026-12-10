@@ -327,7 +327,7 @@ struct ComposerDraft: Codable, Equatable {
         return selection
     }
 
-    // Editing a label turns it back into ordinary text. Edits before it move the binding.
+    // Edits before a label move its binding. Replacing the label drops it.
     mutating func adjustReferences(replacing range: NSRange, delta: Int) {
         guard let references else { return }
         let next = references.compactMap { ref -> ComposerReference? in
@@ -382,9 +382,23 @@ extension ComposerDraft {
         }
     }
 
+    // Treat a tappable label as one item. A caret inside it types after it.
+    func referenceEditRange(_ range: NSRange) -> NSRange? {
+        guard let refs = references else { return nil }
+        var replacement: NSRange?
+        for ref in refs where ref.opensInComposer {
+            if NSIntersectionRange(ref.range, range).length > 0 {
+                replacement = NSUnionRange(replacement ?? range, ref.range)
+            } else if range.length == 0, ref.range.location < range.location, range.location < NSMaxRange(ref.range) {
+                replacement = NSRange(location: NSMaxRange(ref.range), length: 0)
+            }
+        }
+        return replacement
+    }
+
     // A file can have several labels. Only deleting its last label detaches it.
     // A photo still has its own thumbnail, even after its inline label is cut.
-    mutating func replaceAttachmentText(_ range: NSRange, with value: String) {
+    mutating func replaceReferenceText(_ range: NSRange, with value: String) {
         let old = Set(references?.compactMap(\.attachmentID) ?? [])
         text = (text as NSString).replacingCharacters(in: range, with: value)
         adjustReferences(replacing: range, delta: value.utf16.count - range.length)
@@ -417,7 +431,7 @@ extension ComposerDraft {
                 value += label
             }
             if text[span.upperBound...].first?.isWhitespace != true { value += " " }
-            next.replaceAttachmentText(range, with: value)
+            next.replaceReferenceText(range, with: value)
             next.references = ((next.references ?? []) + added).sorted { $0.range.location < $1.range.location }
             let wire = next.message.wire
             guard let bound = wire.context?["records"].array, records.allSatisfy(bound.contains) else {

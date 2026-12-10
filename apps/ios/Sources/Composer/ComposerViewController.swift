@@ -572,7 +572,9 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         guard latest.pendingSend?.messageID == draft.pendingSend?.messageID else { throw CancellationError() }
         draft = latest
         draft.acknowledge(submitted)
-        if !submitted.attachments.isEmpty { editor.undoManager?.removeAllActions(withTarget: editor) }
+        if !submitted.attachments.isEmpty || submitted.references != nil {
+            editor.undoManager?.removeAllActions(withTarget: editor)
+        }
         if clearPending { draft.pendingSend = nil }
         save()
         persist()
@@ -618,7 +620,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
                 var next = draft
                 let caret = try next.attach(files, at: insertion, selection: editor.selectedRange)
                 retained = Set(files.map(\.id))
-                applyAttachmentEdit(next, selection: caret)
+                applyReferenceEdit(next, selection: caret)
             } catch { self.error(error.localizedDescription) }
         }
     }
@@ -700,17 +702,12 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     }
 
     func insertCitation(_ source: String) {
-        guard !isRewinding, !savingEdit else { return }
+        guard !isRewinding, !savingEdit, editor.markedTextRange == nil, let citation = AssistantCitation(source) else { return }
         focus()
-        let range = editor.selectedRange
-        guard let span = Range(range, in: draft.text) else { return }
-        let separator = draft.text[..<span.lowerBound].last?.isWhitespace == false ? " " : ""
-        let marker = separator + source + " "
-        guard draft.message.wire.text.utf16.count - range.length + marker.utf16.count <= ComposerDraft.maxInputLength else {
-            error(String(localized: "This quote would make the message too long. Shorten the draft or select less text."))
-            return
-        }
-        insert(marker, context: .null)
+        let range = draft.referenceEditRange(editor.selectedRange) ?? editor.selectedRange
+        let record: JSON = ["kind": "assistant-citation", "source": .string(source), "label": .string(citation.label)]
+        do { try insertReference(record, replacing: range) }
+        catch { self.error(error.localizedDescription) }
     }
 
     func insert(_ text: String) {
@@ -728,16 +725,6 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
             textViewDidChange(editor)
         }
         if draft.text != editor.text { textViewDidChange(editor) }
-    }
-
-    func insert(_ text: String, context: JSON) {
-        guard !savingEdit, !isRewinding else { return }
-        let insertion = ComposerReference.decode(text, context: context)
-        guard let references = insertion.references else { insert(text); return }
-        focus()
-        let offset = editor.selectedRange.location
-        insert(insertion.text)
-        bind(references, at: offset)
     }
 
     func insertTerminalContext(_ record: JSON) throws {
@@ -772,36 +759,45 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
 
     private func insertContext(_ record: JSON, origin: DiffReview.Origin?) throws {
         guard let key = draftKey, !sendBusy, draft.pendingSend == nil, draft.edit == nil,
-              editor.isEditable, editor.markedTextRange == nil, ComposerDrafts.readIfValid(key) == draft,
-              let label = ComposerReference.label(record),
-              let selection = Range(editor.selectedRange, in: draft.text) else {
+              editor.isEditable, editor.markedTextRange == nil, ComposerDrafts.readIfValid(key) == draft else {
             throw ComposerProblem("Open a writable draft first.")
         }
         // Attaching context from another pane must not replace a selection in the composer.
-        let index = selection.upperBound
-        let caret = index.utf16Offset(in: draft.text)
-        let before = draft.text[..<index].last?.isWhitespace == false ? " " : ""
-        let insertion = before + label + " "
-        let range = NSRange(location: caret + before.utf16.count, length: label.utf16.count)
+        let caret = NSRange(location: NSMaxRange(editor.selectedRange), length: 0)
+        try insertReference(record, replacing: caret, origin: origin)
+    }
+
+    private func insertReference(_ record: JSON, replacing range: NSRange, origin: DiffReview.Origin? = nil) throws {
+        guard let span = Range(range, in: draft.text), let label = ComposerReference.label(record) else {
+            throw ComposerProblem("Open a writable draft first.")
+        }
+        let before = draft.text[..<span.lowerBound].last?.isWhitespace == false ? " " : ""
+        let after = draft.text[span.upperBound...].first?.isWhitespace == true ? "" : " "
+        let position = NSRange(location: range.location + before.utf16.count, length: label.utf16.count)
         var next = draft
-        next.adjustReferences(replacing: NSRange(location: caret, length: 0), delta: insertion.utf16.count)
-        next.text.insert(contentsOf: insertion, at: index)
-        let ref = ComposerReference(range: range, record: record, reviewCheckout: origin?.checkout, reviewContext: origin?.context)
+        next.replaceReferenceText(range, with: before + label + after)
+        let ref = ComposerReference(range: position, record: record, reviewCheckout: origin?.checkout, reviewContext: origin?.context)
         next.references = ((next.references ?? []) + [ref]).sorted { $0.range.location < $1.range.location }
         let wire = next.message.wire
-        guard let records = wire.context?["records"].array, records.contains(record),
-              (draft.references?.count ?? 0) + 1 == next.references?.count else {
-            throw ComposerProblem("Place the cursor outside a reference or code block.")
+        if record["kind"] == "assistant-citation" {
+            let blocks = ComposerTrigger.fences(next.text[...], excluding: next.references?.map(\.range) ?? []).closed
+            guard let start = Range(position, in: next.text)?.lowerBound, !blocks.contains(where: { $0.contains(start) }) else {
+                throw ComposerProblem("Place the cursor outside a reference or code block.")
+            }
+            guard wire.text.utf16.count <= ComposerDraft.maxInputLength else {
+                throw ComposerProblem("This quote would make the message too long. Shorten the draft or select less text.")
+            }
+        } else {
+            guard let records = wire.context?["records"].array, records.contains(record),
+                  (draft.references?.count ?? 0) + 1 == next.references?.count else {
+                throw ComposerProblem("Place the cursor outside a reference or code block.")
+            }
+            guard records.count <= 200 else { throw ComposerProblem("Remove some references before sending.") }
+            guard wire.text.utf16.count <= ComposerDraft.maxInputLength else {
+                throw ComposerProblem("Messages can contain up to 120,000 characters.")
+            }
         }
-        guard records.count <= 200 else { throw ComposerProblem("Remove some references before sending.") }
-        guard wire.text.utf16.count <= ComposerDraft.maxInputLength else {
-            throw ComposerProblem("Messages can contain up to 120,000 characters.")
-        }
-        draft = next
-        displayDraftText()
-        editor.selectedRange = NSRange(location: NSMaxRange(range) + 1, length: 0)
-        textViewDidChange(editor)
-        persist()
+        applyReferenceEdit(next, selection: NSRange(location: NSMaxRange(position) + after.utf16.count, length: 0))
     }
 
     func prefill(_ text: String, selection: ChatSelection? = nil) throws {
@@ -1271,7 +1267,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         suggest(force: true)
     }
 
-    private func applyAttachmentEdit(_ next: ComposerDraft, selection: NSRange) {
+    private func applyReferenceEdit(_ next: ComposerDraft, selection: NSRange) {
         let old = draft.message
         let queued = draft.edit?.files
         let previous = editor.selectedRange
@@ -1288,7 +1284,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
             restored.references = old.references
             restored.attachments = old.attachments
             if let queued { restored.edit?.files = queued }
-            applyAttachmentEdit(restored, selection: previous)
+            applyReferenceEdit(restored, selection: previous)
         }
         draft = next
         if editor.text != draft.text || old.references != draft.references {
@@ -1303,26 +1299,17 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
             undo?.enableUndoRegistration()
             if editor.isFirstResponder { editor.scrollRangeToVisible(selection) }
         }
-        renderFiles()
+        if old.attachments != next.attachments || queued != next.edit?.files { renderFiles() }
         textViewDidChange(editor)
         persist()
     }
 
     func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
-        guard !restoringText, let refs = draft.references, editor.markedTextRange == nil,
-              Range(range, in: draft.text) != nil else { return true }
-        var replacement: NSRange?
-        for ref in refs where ref.attachmentID != nil {
-            if NSIntersectionRange(ref.range, range).length > 0 {
-                replacement = NSUnionRange(replacement ?? range, ref.range)
-            } else if range.length == 0, ref.range.location < range.location, range.location < NSMaxRange(ref.range) {
-                replacement = NSRange(location: NSMaxRange(ref.range), length: 0)
-            }
-        }
-        guard let replacement else { return true }
+        guard !restoringText, editor.markedTextRange == nil, let replacement = draft.referenceEditRange(range),
+              Range(replacement, in: draft.text) != nil else { return true }
         var next = draft
-        next.replaceAttachmentText(replacement, with: text)
-        applyAttachmentEdit(next, selection: NSRange(location: replacement.location + text.utf16.count, length: 0))
+        next.replaceReferenceText(replacement, with: text)
+        applyReferenceEdit(next, selection: NSRange(location: replacement.location + text.utf16.count, length: 0))
         return false
     }
 
@@ -1381,7 +1368,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
                     }
                 }
                 next.edit?.files.removeAll { $0["id"] == file["id"] }
-                applyAttachmentEdit(next, selection: caret)
+                applyReferenceEdit(next, selection: caret)
             }
         })
         files.show(draft.attachments, open: { [weak self] in self?.preview($0) }) { [weak self] file in
@@ -1390,7 +1377,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
             var next = draft
             next.attachments.removeAll { $0.id == file.id }
             let caret = next.removeReferences(to: file.id.uuidString, selection: editor.selectedRange)
-            applyAttachmentEdit(next, selection: caret)
+            applyReferenceEdit(next, selection: caret)
         }
         surface.includeVisibleRows()
     }
@@ -2361,8 +2348,7 @@ extension ComposerViewController: UIGestureRecognizerDelegate {
               let position = editor.closestPosition(to: point) else { return nil }
         let offset = editor.offset(from: editor.beginningOfDocument, to: position)
         return references.first { ref in
-            guard ref.attachmentID != nil || ref.record["kind"] == "assistant-citation" || ref.record["kind"] == "terminal" ||
-                    ComposerReference.isReview(ref.record),
+            guard ref.opensInComposer,
                   offset >= ref.range.location, offset <= NSMaxRange(ref.range),
                   let start = editor.position(from: editor.beginningOfDocument, offset: ref.range.location),
                   let end = editor.position(from: start, offset: ref.range.length),
@@ -2418,11 +2404,9 @@ extension ComposerViewController: UIGestureRecognizerDelegate {
                   editor.markedTextRange == nil, ComposerDrafts.readIfValid(key) == draft else {
                 throw reference.changedDraft
             }
-            let range = try draft.setComment(note, for: reference)
-            displayDraftText()
-            editor.selectedRange = NSRange(location: NSMaxRange(range), length: 0)
-            textViewDidChange(editor)
-            persist()
+            var next = draft
+            let range = try next.setComment(note, for: reference)
+            applyReferenceEdit(next, selection: NSRange(location: NSMaxRange(range), length: 0))
         }
         let nav = UINavigationController(rootViewController: sheet)
         (parent as? ChatController)?.workspace?.placeSheet(nav)
