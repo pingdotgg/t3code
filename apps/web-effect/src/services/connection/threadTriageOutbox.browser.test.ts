@@ -2,6 +2,9 @@ import { Persistence, ThreadTriageOutboxStore } from "@t3tools/client-runtime/pl
 import { EnvironmentId } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 
 import { layerStorage } from "./platform.ts";
 
@@ -53,4 +56,15 @@ it.live(
       yield* (yield* Persistence.EnvironmentOwnedDataCleanup).clear(EnvironmentId.make("studio"));
       assert.deepStrictEqual(yield* store.update((stored) => stored), []);
     }).pipe(Effect.provide(layerStorage), Effect.scoped),
+);
+
+it.live("another tab's offline settle reaches this tab, as in apps/web", () =>
+  Effect.gen(function* () {
+    const store = yield* ThreadTriageOutboxStore;
+    const changed = yield* store.changes.pipe(Stream.runHead, Effect.forkScoped);
+    yield* Effect.yieldNow;
+    window.dispatchEvent(new StorageEvent("storage", { key: "unrelated" }));
+    window.dispatchEvent(new StorageEvent("storage", { key: KEY }));
+    assert.isTrue(Option.isSome(yield* Fiber.join(changed)));
+  }).pipe(Effect.provide(layerStorage), Effect.scoped),
 );
