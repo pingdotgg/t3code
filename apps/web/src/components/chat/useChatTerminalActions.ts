@@ -19,7 +19,7 @@ import {
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
-import { projectScriptTerminalInput } from "@t3tools/shared/projectScripts";
+import { projectScriptCwd, projectScriptTerminalInput } from "@t3tools/shared/projectScripts";
 import { type SetStateAction } from "react";
 import {
   isAtomCommandInterrupted,
@@ -53,6 +53,11 @@ import {
 } from "../ChatView.logic";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { previewEnvironment } from "../../state/preview";
+import { readEnvironmentProviders } from "../../state/environments";
+import { serverEnvironment } from "../../state/server";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { resolveDefaultCodexCliInstanceId } from "../../lib/codexCli.logic";
+import { launchCodexCliSession } from "../../state/codexCliSessions";
 import { readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { ChatShortcutCommands } from "./useChatShortcuts";
@@ -458,6 +463,31 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
       if (terminalFocusOwner === "right-panel") return void addTerminalSurface();
       openTerminalIfClosed();
       createNewTerminal();
+    },
+    "codexCli.open": ({ event }) => {
+      if (event.repeat || !activeThread || !activeProject || !activeThreadRef) return false;
+      if (!appAtomRegistry.get(serverEnvironment.openCodexCli.permissionAtom(environmentId))) {
+        return false;
+      }
+      const preferredInstanceId =
+        activeThread.runtime?.providerInstanceId ?? activeThread.modelSelection.instanceId;
+      const providerInstanceId = resolveDefaultCodexCliInstanceId(
+        readEnvironmentProviders(environmentId) ?? [],
+        preferredInstanceId,
+      );
+      if (!providerInstanceId) return false;
+      const worktreePath = activeThread.worktreePath;
+      const cwd = projectScriptCwd({
+        project: { cwd: activeProject.workspaceRoot },
+        worktreePath,
+      });
+      launchCodexCliSession({
+        threadRef: activeThreadRef,
+        cwd,
+        worktreePath,
+        providerInstanceId,
+        knownTerminalIds: [...activeServerOrderedTerminalIds],
+      });
     },
   } satisfies ChatShortcutCommands;
   return {
