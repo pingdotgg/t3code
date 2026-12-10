@@ -2661,6 +2661,83 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("reads only a stopped bounded patch when untracked files are over budget", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* writeTextFile(cwd, "README.md", "# tracked change\n");
+        const untracked = Array.from({ length: 5001 }, (_, index) => `u-${index}.txt\0`).join("");
+        const chunk = new TextEncoder().encode(`+${"x".repeat(1023)}`);
+        const patchChunks = 1024;
+        let emittedPatchChunks = 0;
+        let patchKilled = false;
+        let numstatReads = 0;
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (ChildProcess.isStandardCommand(command)) {
+            if (command.args.includes("--numstat")) numstatReads += 1;
+            if (command.args.includes("ls-files") && command.args.includes("--others")) {
+              return Effect.succeed(makeSuccessfulHandle(untracked));
+            }
+            if (command.args.includes("--patch")) {
+              return Effect.succeed(
+                ChildProcessSpawner.makeHandle({
+                  ...makeSuccessfulHandle(""),
+                  // Like Git, it fails on the signal once killed and writes until then.
+                  exitCode: Effect.suspend(() =>
+                    patchKilled
+                      ? Effect.fail(
+                          PlatformError.systemError({
+                            _tag: "Unknown",
+                            module: "ChildProcess",
+                            method: "exitCode",
+                          }),
+                        )
+                      : Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+                  ),
+                  kill: () =>
+                    Effect.sync(() => {
+                      patchKilled = true;
+                    }),
+                  // One chunk per pull, like a pipe, until killed or out of output.
+                  stdout: Stream.fromEffectRepeat(
+                    Effect.sync(() => {
+                      emittedPatchChunks += 1;
+                      return chunk;
+                    }),
+                  ).pipe(Stream.takeWhile(() => !patchKilled && emittedPatchChunks <= patchChunks)),
+                }),
+              );
+            }
+          }
+          return delegate.spawn(command);
+        });
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provide(layerServerConfig),
+        );
+
+        const preview = yield* driver.getReviewDiffPreview({
+          cwd,
+          metadataOnly: true,
+          sourceKind: "working-tree",
+        });
+
+        // The file list stays honestly unknown, with the bounded patch in its place.
+        const source = preview.sources.find((source) => source.kind === "working-tree")!;
+        assert.isUndefined(source.files);
+        assert.isUndefined(source.patchesDeferred);
+        assert.isTrue(source.truncated);
+        assert.isUndefined(preview.incomplete);
+        assert.isAbove(source.diff.length, 0);
+        assert.isAtMost(source.diff.length, 120_000 + 64);
+        // Statistics the partial preview drops are not read, and Git stops at the cap.
+        assert.equal(numstatReads, 0);
+        assert.isTrue(patchKilled);
+        assert.isBelow(emittedPatchChunks, patchChunks);
+      }),
+    );
+
     it.effect(
       "returns an incomplete selected tracked preview while untracked discovery is held",
       () =>
