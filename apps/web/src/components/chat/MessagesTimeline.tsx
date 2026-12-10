@@ -1,5 +1,6 @@
 import { readAloudController } from "../../speech/readAloud";
 import { setReadAloudRevealer } from "../../speech/readAloudHighlight";
+import { setApprovalRevealer } from "./approvalReveal";
 import { readAloudSourceAt } from "../../speech/readAloudHighlight";
 import { toastReadAloudError } from "./ReadAloudButton";
 import { T, useGT, useMessages, Var } from "gt-react";
@@ -769,6 +770,31 @@ const ConversationTimeline = memo(function ConversationTimeline({
         return true;
       }),
     [rows, routeThreadKey, listRef],
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Lends the Activity panel a way back to an approval that virtualization unmounted.
+  useEffect(
+    () =>
+      setApprovalRevealer((requestId) => {
+        const index = rows.findIndex((row) =>
+          (row.kind === "work"
+            ? row.groupedEntries
+            : row.kind === "work-live"
+              ? [row.entry]
+              : []
+          ).some((entry) => {
+            const item = entry.projectedItem?.item;
+            return item?.type === "approval_request" && item.requestId === requestId;
+          }),
+        );
+        if (index === -1) return false;
+        void listRef.current?.scrollToIndex({
+          index,
+          animated: false,
+          viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
+        });
+        return true;
+      }),
+    [rows, listRef],
   );
   // Read aloud reads only finished replies, as the reply's own button does.
   const readableText = (messageId: string) => {
