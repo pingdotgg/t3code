@@ -34,6 +34,7 @@ import {
   groupSidebarThreadsByProject,
   threadGroupDestinations,
   withoutRemovedCheckout,
+  sortScopedProjectsForSidebar,
 } from "./Sidebar.logic";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
@@ -1110,5 +1111,34 @@ describe("resolveScopedNewThreadProjectRef", () => {
         viewed: { environmentId: "env-remote", projectId: "api-remote" },
       }),
     ).toBe(remote);
+  });
+});
+
+describe("sortScopedProjectsForSidebar", () => {
+  it("orders projects by when they were added under created_at, not by their newest thread", () => {
+    const project = (id: string, createdAt: string) => ({
+      id,
+      title: id,
+      environmentId: "env-1",
+      createdAt,
+      updatedAt: createdAt,
+    });
+    const projects = [
+      project("project-first", "2026-03-01T10:00:00.000Z"),
+      project("project-second", "2026-03-02T10:00:00.000Z"),
+    ];
+    const threads = [
+      {
+        environmentId: "env-1",
+        projectId: "project-first",
+        archivedAt: null,
+        createdAt: "2026-03-09T10:00:00.000Z",
+        updatedAt: "2026-03-09T10:00:00.000Z",
+      },
+    ];
+
+    expect(
+      sortScopedProjectsForSidebar(projects, threads, "created_at").map((entry) => entry.id),
+    ).toEqual(["project-second", "project-first"]);
   });
 });
