@@ -450,9 +450,13 @@ describe("CLIProxyAPI built-in management API", () => {
         ).toHaveLength(2);
 
         // Once Retry-After elapses, claude-a retries; a 2nd consecutive 429 without Retry-After backs off 20m.
-        // Meanwhile claude-b hits its 1st 429 without Retry-After and backs off 10m.
+        // Meanwhile claude-b hits a 429 with an invalid non-HTTP date Retry-After and falls back to 10m.
         claudeAResponse = { status: 429, header: null, body: {} };
-        claudeBResponse = { status: 429, header: null, body: {} };
+        claudeBResponse = {
+          status: 429,
+          header: { "Retry-After": ["2026-12-10T10:00:00.000Z"] },
+          body: {},
+        };
         yield* TestClock.adjust("1 minute");
         yield* api.readAccounts(config);
         expect(callsFor("ca")).toBe(2);

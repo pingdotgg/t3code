@@ -91,15 +91,52 @@ function readRetryAfterHeader(
   return undefined;
 }
 
-// Retry-After is either delay-seconds or an HTTP date (RFC 9110 §10.2.3).
+// RFC 9110 §5.6.7 IMF-fixdate, e.g. "Thu, 10 Dec 2026 09:05:00 GMT".
+const HTTP_DATE_PATTERN =
+  /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\d{2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4}) ([01]\d|2[0-3]):([0-5]\d):([0-5]\d) GMT$/;
+const HTTP_DATE_MONTHS: Readonly<Record<string, number>> = {
+  Jan: 1,
+  Feb: 2,
+  Mar: 3,
+  Apr: 4,
+  May: 5,
+  Jun: 6,
+  Jul: 7,
+  Aug: 8,
+  Sep: 9,
+  Oct: 10,
+  Nov: 11,
+  Dec: 12,
+};
+
+function parseHttpDateMillis(value: string): number | undefined {
+  const match = HTTP_DATE_PATTERN.exec(value);
+  if (!match) return undefined;
+  const day = Number(match[1]);
+  const month = HTTP_DATE_MONTHS[match[2]!];
+  const year = Number(match[3]);
+  const parsed = DateTime.make(value);
+  if (Option.isNone(parsed)) return undefined;
+  const parts = DateTime.toPartsUtc(parsed.value);
+  if (parts.year !== year || parts.month !== month || parts.day !== day) return undefined;
+  return DateTime.toEpochMillis(parsed.value);
+}
+
+// Retry-After is either delay-seconds or an HTTP-date (RFC 9110 §10.2.3).
 function parseRetryAfterMillis(
   header: Readonly<Record<string, unknown>> | null | undefined,
   nowMillis: number,
 ): number | undefined {
   const raw = readRetryAfterHeader(header)?.trim();
   if (!raw) return undefined;
-  const millis = /^\d+$/.test(raw) ? Number(raw) * 1000 : Date.parse(raw) - nowMillis;
-  if (!Number.isFinite(millis) || millis <= 0) return undefined;
+  let millis: number | undefined;
+  if (/^\d+$/.test(raw)) {
+    millis = Number(raw) * 1000;
+  } else {
+    const retryAt = parseHttpDateMillis(raw);
+    millis = retryAt === undefined ? undefined : retryAt - nowMillis;
+  }
+  if (millis === undefined || !Number.isFinite(millis) || millis <= 0) return undefined;
   return Math.min(millis, MAX_RATE_LIMIT_COOLDOWN_MS);
 }
 
@@ -609,21 +646,26 @@ export const makeCliproxyApi = Effect.gen(function* () {
     const reading = yield* provider.read({ account, call, checkedAt }).pipe(
       Effect.tap(() =>
         Effect.sync(() => {
-          rateLimitCooldowns.delete(key);
+          if (rateLimitCooldowns.get(key) === activeCooldown) rateLimitCooldowns.delete(key);
         }),
       ),
       Effect.catch((error) =>
         Effect.gen(function* () {
           if (isHubRateLimitError(error)) {
             const failedAtMillis = DateTime.toEpochMillis(yield* DateTime.now);
-            const streak = (rateLimitCooldowns.get(key)?.streak ?? 0) + 1;
+            const existing = rateLimitCooldowns.get(key);
+            const streak = (existing?.streak ?? 0) + 1;
             const waitMillis = error.retryAfterMillis ?? defaultRateLimitCooldownMillis(streak);
+            const nextUntilMillis = failedAtMillis + waitMillis;
             rateLimitCooldowns.set(key, {
-              untilMillis: failedAtMillis + waitMillis,
+              untilMillis:
+                existing && existing.untilMillis > nextUntilMillis
+                  ? existing.untilMillis
+                  : nextUntilMillis,
               streak,
               message: error.detail,
             });
-          } else {
+          } else if (rateLimitCooldowns.get(key) === activeCooldown) {
             rateLimitCooldowns.delete(key);
           }
           return {
