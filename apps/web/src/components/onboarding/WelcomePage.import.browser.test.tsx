@@ -18,6 +18,7 @@ import { expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
 import { act, render } from "../../../test/render";
+import { toastManager } from "../ui/toast";
 
 type SessionResult = AsyncResult.AsyncResult<AuthSessionState, Error>;
 type Project = { id: ProjectId; environmentId: EnvironmentId; workspaceRoot: string };
@@ -431,13 +432,14 @@ it("imports a project past the server's per-call batch without warning about it"
   state.importThreads
     .mockResolvedValueOnce(AsyncResult.success({ importedCount: 100, skippedCount: 5 }))
     .mockResolvedValueOnce(AsyncResult.success({ importedCount: 5, skippedCount: 0 }));
+  using toast = vi.spyOn(toastManager, "add");
   await using _screen = await mountWelcome();
   await click("Import 1 project and start");
   await vi.waitFor(() => expect(state.onDone).toHaveBeenCalledOnce());
 
   expect(state.importThreads).toHaveBeenCalledTimes(2);
-  expect(state.onDone.mock.calls[0]?.[1]).toBeFalsy();
-  expect(state.onDone.mock.calls[0]?.[2]).toBe(105);
+  expect(toast).toHaveBeenCalledWith({ type: "success", title: "Imported 105 threads" });
+  expect(toast).not.toHaveBeenCalledWith(expect.objectContaining({ type: "warning" }));
 });
 
 it("waits for a ready agent to start, and Start without an agent still finishes setup", async () => {
