@@ -3155,12 +3155,17 @@ function shiftClaudeBackgroundWaitFrames(
   else framesAhead.set(key, ahead);
 }
 
+const decodeClaudeBackgroundWaitInput = Schema.decodeUnknownOption(
+  Schema.Struct({ taskIds: Schema.Array(Schema.String) }),
+);
+
 function claudeBackgroundWaitKeys(message: SDKAssistantMessage): ReadonlyArray<string> {
   return message.message.content.flatMap((block) => {
     if (block.type !== "tool_use" || block.name !== CLAUDE_BACKGROUND_WAIT_TOOL) return [];
-    const taskIds: unknown = Predicate.isObject(block.input) ? block.input.taskIds : undefined;
-    if (!Array.isArray(taskIds) || !taskIds.every(Predicate.isString)) return [];
-    return [claudeBackgroundWaitKey(taskIds)];
+    return Option.match(decodeClaudeBackgroundWaitInput(block.input), {
+      onNone: () => [],
+      onSome: ({ taskIds }) => [claudeBackgroundWaitKey(taskIds)],
+    });
   });
 }
 
