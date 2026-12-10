@@ -189,7 +189,7 @@ it.layer(layerTest)("FxDriver usage limits", (it) => {
         // Initial health check populates auth/workspaceId; explicit refreshUsage populates limits.
         const first = yield* instance.snapshot.refresh;
         assert.equal(first.auth.workspaceId, "team-a");
-        yield* instance.snapshot.refreshUsage ?? Effect.void;
+        yield* instance.snapshot.refreshUsage?.() ?? Effect.void;
         const withLimits = yield* instance.snapshot.getSnapshot;
         assert.equal(withLimits.usageLimits?.windows[0]?.usedPercent, 25);
 
@@ -205,7 +205,7 @@ it.layer(layerTest)("FxDriver usage limits", (it) => {
         const afterSwitch = yield* instance.snapshot.refresh;
         assert.equal(afterSwitch.auth.workspaceId, "team-b");
         assert.isUndefined(afterSwitch.usageLimits);
-        yield* instance.snapshot.refreshUsage ?? Effect.void;
+        yield* instance.snapshot.refreshUsage?.() ?? Effect.void;
         const teamBLimits = yield* instance.snapshot.getSnapshot;
         assert.equal(teamBLimits.usageLimits?.windows[0]?.usedPercent, 70);
       }),

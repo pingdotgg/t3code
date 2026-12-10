@@ -329,7 +329,7 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
               current.auth.status === "authenticated" &&
               (current.usageLimits === undefined || cached.needsBackgroundRefresh)
             ) {
-              yield* snapshot.refreshUsage ?? Effect.void;
+              yield* snapshot.refreshUsage?.() ?? Effect.void;
             }
             const shouldRerun = yield* Ref.modify(autoUsageRefreshStateRef, (state) => {
               if (state.ownerToken !== token) return [false, state] as const;

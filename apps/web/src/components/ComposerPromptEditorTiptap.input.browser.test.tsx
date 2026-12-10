@@ -215,6 +215,31 @@ it.each([{ mark: "italic", key: "i", marker: "*" }])(
   },
 );
 
+it.each([
+  ["a software keyboard", "Unidentified", ""],
+  ["a hardware keyboard", "Enter", "Enter"],
+])("gives ProseMirror's replayed Enter the key code of %s's real keydown", async (_, key, code) => {
+  const seen: string[] = [];
+  await using screen = await mountEditor("first", true, [], undefined, (commandKey, event) => {
+    if (commandKey === "Enter") seen.push(event.code);
+    return true;
+  });
+  const { view } = screen.editor;
+  // Chrome on Android: ProseMirror ignores the real keydown and replays Enter from the DOM change.
+  const replayed = Object.assign(new Event("keydown", { bubbles: true, cancelable: true }), {
+    key: "Enter",
+    code: "Enter",
+    keyCode: 13,
+  });
+
+  await act(async () => {
+    view.dom.dispatchEvent(new KeyboardEvent("keydown", { key, code, bubbles: true }));
+    view.someProp("handleKeyDown", (handler) => handler(view, replayed as KeyboardEvent));
+  });
+
+  expect(seen.at(-1)).toBe(code);
+});
+
 it.each([["e", false, false]])(
   "leaves Mod+%s to an app command bound to it instead of formatting (composer command: %s, declined capture command: %s)",
   async (key, composerClaimsKey, declinedCapture) => {

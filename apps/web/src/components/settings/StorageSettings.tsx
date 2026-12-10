@@ -22,6 +22,7 @@ import { AnimatedHeight } from "../AnimatedHeight";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { m, type MessageResolver } from "../../i18n/messages";
 
 import { Input } from "../ui/input";
@@ -325,6 +326,7 @@ function CleanupResults({
   environmentLabel: string;
 }) {
   const gt = useGT();
+  const locale = useFormattingLocale();
   return (
     <>
       {report.entries.map((entry, index) => {
@@ -386,8 +388,8 @@ function CleanupResults({
                       ? gt`${plural(
                           { count: entry.files },
                           {
-                            one: part`${{ formatted: entry.files.toLocaleString() }} file`,
-                            other: part`${{ formatted: entry.files.toLocaleString() }} files`,
+                            one: part`${{ formatted: entry.files.toLocaleString(locale) }} file`,
+                            other: part`${{ formatted: entry.files.toLocaleString(locale) }} files`,
                           },
                         )}`
                       : null,
@@ -406,8 +408,8 @@ function CleanupResults({
           {gt`${plural(
             { omitted: report.omittedCount },
             {
-              one: part`${{ environment: environmentLabel }}: ${{ count: report.omittedCount.toLocaleString() }} more result.`,
-              other: part`${{ environment: environmentLabel }}: ${{ count: report.omittedCount.toLocaleString() }} more results.`,
+              one: part`${{ environment: environmentLabel }}: ${{ count: report.omittedCount.toLocaleString(locale) }} more result.`,
+              other: part`${{ environment: environmentLabel }}: ${{ count: report.omittedCount.toLocaleString(locale) }} more results.`,
             },
           )}`}
         </p>

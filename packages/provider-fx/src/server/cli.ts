@@ -6,6 +6,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 
 import {
   AUTH_PROBE_TIMEOUT_MS,
+  type CommandResult,
   nonEmptyTrimmed,
   resolveProviderProbeTimeoutMs,
   spawnAndCollect,
@@ -51,8 +52,8 @@ export const runFxCli = Effect.fn("runFxCli")(function* (
   );
 });
 
-/** Stdout of a successful run, or none. Never opens an ACP session, which fx would save. */
-export const readFxCli = (
+/** Never opens an ACP session, which fx would save. */
+export const runFxProbe = (
   settings: FxSettings,
   args: ReadonlyArray<string>,
   environment: NodeJS.ProcessEnv,
@@ -60,7 +61,17 @@ export const readFxCli = (
 ) =>
   runFxCli(settings, args, environment, cwd).pipe(
     Effect.timeoutOption(resolveProviderProbeTimeoutMs("fx", AUTH_PROBE_TIMEOUT_MS, environment)),
+    Effect.orElseSucceed(() => Option.none<CommandResult>()),
+  );
+
+/** Stdout of a successful run, or none. Never opens an ACP session, which fx would save. */
+export const readFxCli = (
+  settings: FxSettings,
+  args: ReadonlyArray<string>,
+  environment: NodeJS.ProcessEnv,
+  cwd?: string,
+) =>
+  runFxProbe(settings, args, environment, cwd).pipe(
     Effect.map(Option.filter((output) => output.code === 0)),
     Effect.map(Option.map((output) => output.stdout)),
-    Effect.orElseSucceed(() => Option.none<string>()),
   );

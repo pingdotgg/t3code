@@ -23,9 +23,10 @@ import {
   type FxModelChoice,
   fxModelSlug,
 } from "./acpSupport.ts";
-import { fxBackendEnv, normalizeFxBackendStatus, readFxCli, runFxCli } from "./cli.ts";
+import { fxBackendEnv, normalizeFxBackendStatus, readFxCli, runFxCli, runFxProbe } from "./cli.ts";
 import {
   buildServerProvider,
+  type CommandResult,
   isCommandMissingCause,
   nonEmptyTrimmed,
   parseCliVersionResult,
@@ -50,6 +51,7 @@ const FX_MODEL_CAPABILITIES = createModelCapabilities({
 /** fx's built-in backends, in the order its `provider` option lists them. */
 const FX_BUILT_IN_BACKENDS = [
   { id: "gateway", name: "Vercel AI Gateway", login: "fx login" },
+  { id: "google", name: "Google", login: "fx login google" },
   { id: "codex", name: "Codex subscription", login: "fx login codex" },
   { id: "grok", name: "Grok subscription", login: "fx login grok" },
 ] as const;
@@ -152,6 +154,10 @@ export const buildInitialFxProviderSnapshot = (
     }),
   );
 
+// Older fx releases reject newer built-in backends with "unknown configured provider".
+const isUnknownFxBackend = (output: CommandResult) =>
+  output.code !== 0 &&
+  /unknown (?:configured )?provider/i.test(`${output.stdout}\n${output.stderr}`);
 /**
  * `fx status --json`: `auth` names the login method, `missing` when signed
  * out. `model_source` names a backend other than the gateway, by its label
@@ -228,8 +234,15 @@ const probeFxBackend = Effect.fn("probeFxBackend")(function* (
   backend: { readonly id: string; readonly name: string; readonly login?: string },
 ) {
   const env = fxBackendEnv(environment, backend.id);
+  const statusOutput = yield* runFxProbe(settings, ["status", "--json"], env);
+  if (Option.isSome(statusOutput) && isUnknownFxBackend(statusOutput.value)) {
+    return undefined;
+  }
   const status = Option.getOrUndefined(
-    Option.flatMap(yield* readFxCli(settings, ["status", "--json"], env), decodeFxStatus),
+    Option.flatMap(
+      Option.filter(statusOutput, (output) => output.code === 0),
+      (output) => decodeFxStatus(output.stdout),
+    ),
   );
   const { signedIn, team } = normalizeFxBackendStatus(backend.id, status?.auth, status?.team);
   const models =
@@ -309,14 +322,14 @@ export const checkFxProviderStatus = Effect.fn("checkFxProviderStatus")(function
       decodeFxStatus,
     ),
   );
-  const backends = yield* Effect.forEach(
+  const backends = (yield* Effect.forEach(
     [
       ...FX_BUILT_IN_BACKENDS,
       ...(yield* readFxConfiguredBackends(environment)).map((id) => ({ id, name: id })),
     ],
     (backend) => probeFxBackend(settings, probeEnvironment, backend),
     { concurrency: "unbounded" },
-  );
+  )).filter((backend) => backend !== undefined);
   const defaultModel = nonEmptyTrimmed(status?.model);
   const defaultBackend = backends.find(
     (backend) => backend.id === fxStatusBackend(status?.model_source),
