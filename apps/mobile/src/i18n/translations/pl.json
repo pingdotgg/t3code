@@ -11003,8 +11003,6 @@
   "1c86fec6cd534e04": ["Przesuń ", ["item"], " dalej"],
   "7a9aecbb0df4bf6b": ["Przenieś ", ["item"], " do: ", ["line"]],
   "2c1b72057929c0eb": ["Usuń: ", ["item"]],
-  "1c1929d5704758d3": "Powiązane środowiska",
-  "c7bf5f50c9f01bd4": "Pozwól agentom na maszynie pracować na Twoich innych maszynach, a ich agentom na niej. Włącz to dla każdej maszyny. Gdy wyłączone, nic nowego nie startuje przez łącze; działające zadania się kończą.",
   "eaa192350a5a77de": "Szybki checkout worktree",
   "852caba091be79ab": "Na Macu klonuj nowe worktree z checkoutu zapisanego w pamięci podręcznej w folderze domowym T3 zamiast zapisywać każdy plik. Używa normalnego checkoutu Gita, gdy się nie da. Wyłączenie usuwa pamięć podręczną.",
   "053874d81eaeaa89": "Limity użycia",

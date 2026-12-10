@@ -93,6 +93,7 @@ import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { StatusDot } from "../ui/status-dot";
 import { AuthOrchestrationOperateScope, clampManagedRuntimeMode } from "@t3tools/contracts";
 import { resolvePastedPath } from "@t3tools/shared/path";
+import { markdownProseDirection } from "~/textDirection";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { ManagedNotice } from "../ManagedPolicy";
 import { readEnvironmentScope } from "~/state/session";
@@ -1879,6 +1880,7 @@ function ScheduledTaskEditorForm({
               id="scheduled-task-prompt"
               className="max-h-40 overflow-y-auto"
               placeholder={gt`What should the agent do each time this runs?`}
+              dir={markdownProseDirection(draft.prompt)}
               value={draft.prompt}
               onChange={(event) =>
                 setDraft((current) => ({ ...current, prompt: event.target.value }))
