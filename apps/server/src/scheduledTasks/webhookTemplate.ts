@@ -143,14 +143,12 @@ export function webhookExpressionResolver(
     switch (root) {
       case "request":
         return segments.length === 0 ? formatWebhookRequest(request) : undefined;
-      case "body": {
+      case "body":
         if (segments.length === 0) return request.bodyText;
-        if (!isFormBody(request)) return lookup(parsedBody(), segments);
         // Form field names are flat, so a dotted or `[]` name is one field, as in `query`.
-        const fields = parsedBody() as Record<string, string>;
-        const name = segments.join(".");
-        return Object.hasOwn(fields, name) ? fields[name] : undefined;
-      }
+        if (isFormBody(request))
+          return parseParams(request.bodyText).get(segments.join(".")) ?? undefined;
+        return lookup(parsedBody(), segments);
       case "headers": {
         if (segments.length === 0) return redactHeaders(request.headers);
         const name = segments.join(".").toLowerCase();
