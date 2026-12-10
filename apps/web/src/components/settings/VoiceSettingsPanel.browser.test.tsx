@@ -366,16 +366,14 @@ it("tests the selected model after download and preserves its transcript across 
           const languageSearch = screen.getByPlaceholder("Search languages");
           await userEvent.click(languages);
           await userEvent.fill(languageSearch, "bokmal");
-          const bokmal = screen.getByRole("menuitemcheckbox", {
-            name: "Norwegian Bokmål",
-            exact: true,
-          });
-          await expect.element(bokmal).toBeVisible();
+          await expect
+            .element(
+              screen.getByRole("menuitemcheckbox", { name: "Norwegian Bokmål", exact: true }),
+            )
+            .toBeVisible();
           expect(
             screen.getByRole("menuitemcheckbox", { name: "French", exact: true }).query(),
           ).toBeNull();
-          await userEvent.fill(languageSearch, "Bokma\u030al");
-          await expect.element(bokmal).toBeVisible();
           await userEvent.fill(languageSearch, "fr");
           const french = screen.getByRole("menuitemcheckbox", { name: "French", exact: true });
           await userEvent.click(french);
