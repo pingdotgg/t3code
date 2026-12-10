@@ -2,6 +2,7 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import { assert, describe, it } from "@effect/vitest";
 import {
   ContextHandoffId,
+  NodeId,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
@@ -116,7 +117,7 @@ describe("handoff budget", () => {
     assert.equal(decodeHandoff(projected).id, handoff.id);
     assert.deepEqual(handoff.history?.messages, messages);
   });
-  it("carries command outcomes as attributed activity and excludes reasoning", () => {
+  it("carries command outcomes, reports and tool calls as attributed activity and excludes reasoning", () => {
     const base = {
       id: TurnItemId.make("item:command"),
       threadId,
@@ -170,6 +171,41 @@ describe("handoff budget", () => {
       }),
     );
     assert.equal(historyResponseItems([command!], "Activity")[1]?.type, "message");
+
+    const report = historicalMessage({
+      ...base,
+      type: "notification",
+      source: { kind: "command" },
+      outcome: "completed",
+      summary: 'Command "Build the renders" finished',
+      detail: "Wrote 12 renders to out/",
+    });
+    assert.equal(report?.role, "user");
+    assert.equal(report?.text, 'Command "Build the renders" finished\n\nWrote 12 renders to out/');
+    assert.equal(
+      historicalMessage({
+        ...base,
+        type: "subagent",
+        subagentId: NodeId.make("node:subagent"),
+        origin: "provider_native",
+        driver: ProviderDriverKind.make("opencode"),
+        providerInstanceId: ProviderInstanceId.make("opencode"),
+        childThreadId: null,
+        prompt: "Draft the welcome emails",
+        result: "Three drafts, each with a subject line",
+      })?.text,
+      "Subagent task: Draft the welcome emails\nResult: Three drafts, each with a subject line",
+    );
+    const tool = historicalMessage({
+      ...base,
+      type: "dynamic_tool",
+      toolName: "Read",
+      input: { path: "/repo/build.py" },
+      output: { content: [{ type: "image", data: "A".repeat(10_000) }] },
+    });
+    assert.include(tool!.text, 'Tool: Read\nInput: {"path":"/repo/build.py"}\nOutput: {"content"');
+    assert.isBelow(tool!.text.length, 2_200);
+    assert.isTrue(tool!.text.endsWith("[truncated]"));
   });
 
   it("omits oversized multilingual items whole, preserves original constraints and recent work", () => {

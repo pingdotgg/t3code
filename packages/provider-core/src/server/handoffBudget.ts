@@ -150,6 +150,14 @@ export function limitCommandOutput(item: OrchestrationV2TurnItem): Orchestration
   return { ...item, output: `[truncated]\n${tail}` };
 }
 
+// Tool payloads are arbitrary JSON, often with inline images; a head is enough to say what ran.
+const toolText = (value: unknown) => {
+  const text = typeof value === "string" ? value : (JSON.stringify(value) ?? "");
+  return text.length <= HANDOFF_COMMAND_OUTPUT_CHARS
+    ? text
+    : `${text.slice(0, HANDOFF_COMMAND_OUTPUT_CHARS).replace(/[\uD800-\uDBFF]$/u, "")}\n[truncated]`;
+};
+
 export function historicalMessage(
   item: OrchestrationV2TurnItem,
 ): OrchestrationV2HistoricalMessage | null {
@@ -180,11 +188,31 @@ export function historicalMessage(
     case "proposed_plan":
       text = item.markdown;
       break;
+    // The provider took these as user turns; a subagent's or background task's report is in `detail`.
+    case "notification":
+      text = item.detail?.trim() ? `${item.summary}\n\n${item.detail}` : item.summary;
+      break;
+    case "subagent":
+      text = [
+        `Subagent task: ${toolText(item.prompt)}`,
+        `Result: ${item.result ?? item.progress ?? "none reported"}`,
+      ].join("\n");
+      break;
+    case "dynamic_tool":
+      text = [
+        `Tool: ${item.toolName ?? "unknown"}`,
+        `Input: ${toolText(item.input)}`,
+        ...(item.output === undefined ? [] : [`Output: ${toolText(item.output)}`]),
+      ].join("\n");
+      break;
+    case "web_search":
+      text = `Web search: ${item.patterns?.join(", ") || "unknown query"}`;
+      break;
     default:
       return null;
   }
   return {
-    role: item.type === "user_message" ? "user" : "assistant",
+    role: item.type === "user_message" || item.type === "notification" ? "user" : "assistant",
     text,
     threadId: item.threadId,
     runId: item.runId,
@@ -240,7 +268,13 @@ export function historyCost(
 }
 
 const MAX_LISTED_OMITTED_ITEMS = 20;
-const CONVERSATION_KINDS = new Set(["user_message", "assistant_message", "proposed_plan", "error"]);
+const CONVERSATION_KINDS = new Set([
+  "user_message",
+  "assistant_message",
+  "notification",
+  "proposed_plan",
+  "error",
+]);
 
 export function selectHistory(input: {
   readonly messages: ReadonlyArray<OrchestrationV2HistoricalMessage>;
