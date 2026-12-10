@@ -367,7 +367,8 @@ const make = Effect.gen(function* () {
       Array.isArray(servers) && typeof servers[0] === "string" ? servers[0] : resource.origin;
     const issuer = parseCredentialDestination(issuerText);
     if (issuer === undefined) return null;
-    const issuerPath = issuer.pathname === "/" ? "" : issuer.pathname;
+    // RFC 8414 §3.1 drops an issuer path's trailing slash before inserting the well-known part.
+    const issuerPath = issuer.pathname.replace(/\/+$/, "");
     const authServer =
       (yield* metadata(`${issuer.origin}/.well-known/oauth-authorization-server${issuerPath}`)) ??
       (yield* metadata(`${issuer.origin}/.well-known/openid-configuration${issuerPath}`)) ??
