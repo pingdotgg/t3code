@@ -66,7 +66,7 @@ function EnvironmentProviders(props: {
   const m = useMessages();
   const canManage = useEnvironmentScope(props.target.environmentId, AuthProvidersManageScope);
   const accounts = props.providers.filter(canManageProvider);
-  // Claude has no in-app sign-in; each account is its own instance on a signed-in config folder.
+  // Claude on an older server has no in-app sign-in; each account is its own instance on a signed-in config folder.
   const claudeAccounts = props.providers.filter(
     (provider) => provider.driver === CLAUDE_DRIVER && !canManageProvider(provider),
   );
@@ -403,7 +403,7 @@ function ProviderAccountSummary(props: {
   const [revealed, setRevealed] = useState(false);
   const content = (
     <View layout={{ gap: 4, paddingLeft: 18, paddingRight: 18, paddingTop: 14, paddingBottom: 14 }}>
-      <Text fontSize={17} color={theme.foreground} numberOfLines={1}>
+      <Text fontSize={17} color={theme.foreground} numberOfLines={1} iosRenderer="core-text">
         {props.name}
       </Text>
       <Text fontSize={14} color={theme.secondary} numberOfLines={0} lineHeight={19}>

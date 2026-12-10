@@ -417,7 +417,11 @@ describe("ssh tunnel scripts", () => {
     { condition: "responses take over a second", reconnectResponseMs: 2_500 },
     // ssh closes the forwarded connection when nothing listens on the remote port.
     { condition: "server is gone", reconnectResponseMs: 0, serverGone: true },
-  ])("connects and reuses a tunnel whose $condition", ({ reconnectResponseMs, serverGone }) =>
+    // A live ssh whose forward gets no answer is a server that is only slow...
+    { condition: "server outlasts the probe", reconnectResponseMs: 60_000 },
+    // ...unless the system slept, when ssh can hold a connection it has not found dead yet.
+    { condition: "ssh connection died in sleep", reconnectResponseMs: 60_000, resumed: true },
+  ])("reconnects to a tunnel whose $condition", ({ reconnectResponseMs, serverGone, resumed }) =>
     Effect.gen(function* () {
       const RESPONSE_MS = 2_500;
       const tunnelSpawned = yield* Deferred.make<void>();
@@ -481,6 +485,7 @@ describe("ssh tunnel scripts", () => {
         if (Result.isFailure(result)) return;
 
         connected = true;
+        if (resumed) yield* manager.markTunnelsUnverified;
         const reconnect = yield* Effect.forkChild(manager.ensureEnvironment(result.success.target));
         yield* Deferred.await(reconnectProbed);
         yield* TestClock.adjust(Duration.seconds(60));
@@ -488,7 +493,8 @@ describe("ssh tunnel scripts", () => {
           Fiber.join(reconnect).pipe(Effect.map((environment) => environment.httpBaseUrl)),
           Deferred.await(forwardReplaced).pipe(Effect.as("replaced the forward")),
         );
-        assert.equal(outcome, serverGone ? "replaced the forward" : result.success.httpBaseUrl);
+        const replaced = serverGone || resumed;
+        assert.equal(outcome, replaced ? "replaced the forward" : result.success.httpBaseUrl);
       }).pipe(Effect.provide(layer), Effect.scoped);
     }),
   );
@@ -946,14 +952,16 @@ const server = http.createServer((request, response) => {
   }
   response.end("ok");
 });
-server.listen(Number(flag("--port") ?? 0), "127.0.0.1", () => {
+const host = args.includes("--host") ? flag("--host") : "127.0.0.1";
+server.listen(Number(flag("--port") ?? 0), host, () => {
   const port = server.address().port;
   const base = flag("--base-dir");
   if (base) {
+    const origin = "http://" + (host.includes(":") ? "[" + host + "]" : host) + ":" + port;
     fs.mkdirSync(path.join(base, "userdata"), { recursive: true });
     fs.writeFileSync(
       path.join(base, "userdata", "server-runtime.json"),
-      JSON.stringify({ version: 1, pid: process.pid, port, origin: "http://127.0.0.1:" + port }),
+      JSON.stringify({ version: 1, pid: process.pid, port, origin }),
     );
   }
   console.log(port);
@@ -1054,6 +1062,53 @@ server.listen(Number(flag("--port") ?? 0), "127.0.0.1", () => {
       assert.equal(second.remoteServerKind, "managed");
       assert.notEqual(newPid, stuckPid);
       assert.isFalse(yield* isRunning(stuckPid), "the stuck server was left running");
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.live("adopts a running server bound to IPv6 loopback", () =>
+    Effect.gen(function* () {
+      const { home, fakeServer, sshAsLocalShell } = yield* prepare("an unrelated process");
+      const realSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const external = yield* realSpawner.spawn(
+        ChildProcess.make("node", [
+          fakeServer,
+          "--host",
+          "::1",
+          "--port",
+          "0",
+          "--base-dir",
+          `${home}/.t3`,
+        ]),
+      );
+      const externalPort = Number(
+        Option.getOrThrow(
+          yield* external.stdout.pipe(Stream.decodeText(), Stream.splitLines, Stream.runHead),
+        ),
+      );
+
+      const result = yield* SshTunnel.launchOrReuseRemoteServer(target, undefined, {
+        nodeScriptPath: fakeServer,
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, sshAsLocalShell));
+      if (result.remoteServerKind === "managed") {
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            try {
+              process.kill(
+                Number(
+                  JSON.parse(
+                    NodeFS.readFileSync(`${home}/.t3/userdata/server-runtime.json`, "utf8"),
+                  ).pid,
+                ),
+                "SIGKILL",
+              );
+            } catch {}
+          }),
+        );
+      }
+
+      assert.equal(result.remoteServerKind, "external");
+      assert.equal(result.remotePort, externalPort);
+      assert.equal(result.remoteHost, "::1");
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 

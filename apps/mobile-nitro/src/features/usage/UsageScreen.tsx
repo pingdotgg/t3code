@@ -304,6 +304,7 @@ export function UsageScreen() {
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
         title={{ text: m(msg({ context: "screen title" })`Usage`) }}
+        railCompose
         {...(showEnvironmentFilter ? { filters: environmentFilter } : {})}
       />
       <List
@@ -410,7 +411,7 @@ function UsageSummary(props: { readonly merged: MergedUsage; readonly metric: Us
       <Text fontSize={36} fontWeight="bold" color={theme.foreground}>
         {metric === "cost"
           ? `${formatUsd(merged.costUsd, locale)}*`
-          : formatTokens(merged.totalTokens)}
+          : formatTokens(merged.totalTokens, locale)}
       </Text>
       <Text fontSize={14} color={theme.secondary}>
         {metric === "cost"
@@ -443,7 +444,7 @@ function ChartCard(props: {
   const axisLabel = (index: number, day: string) =>
     props.isPast24Hours
       ? formatHourShort(props.days[index] ?? "", props.timeZone)
-      : formatDayShort(day);
+      : formatDayShort(day, locale);
 
   const chartDays = buildChartDays(props.days, props.daily, props.metric);
   const scrubbed =
@@ -466,9 +467,9 @@ function ChartCard(props: {
               <Text fontSize={36} fontWeight="bold" color={theme.foreground}>
                 {props.metric === "cost"
                   ? formatUsd(scrubbed.total, locale)
-                  : formatTokens(scrubbed.total)}
+                  : formatTokens(scrubbed.total, locale)}
               </Text>
-              <Text fontSize={14} color={theme.secondary} numberOfLines={1}>
+              <Text fontSize={14} color={theme.secondary} numberOfLines={1} iosRenderer="label">
                 {scrubbed.values.length > 0
                   ? scrubbed.values
                       .map(
@@ -476,7 +477,7 @@ function ChartCard(props: {
                           `${PROVIDER_LABEL[entry.provider]} ${
                             props.metric === "cost"
                               ? formatUsd(entry.value, locale)
-                              : formatTokens(entry.value)
+                              : formatTokens(entry.value, locale)
                           }`,
                       )
                       .join(" · ")
@@ -488,7 +489,13 @@ function ChartCard(props: {
           )}
         </View>
         {props.progressLabel === null ? null : (
-          <Text fontSize={14} color={theme.working} numberOfLines={1} layout={{ maxWidth: 180 }}>
+          <Text
+            fontSize={14}
+            color={theme.working}
+            numberOfLines={1}
+            iosRenderer="label"
+            layout={{ maxWidth: 180 }}
+          >
             {props.progressLabel}
           </Text>
         )}
@@ -584,14 +591,14 @@ function ProviderSection(props: {
                 <Text fontSize={18} color={theme.foreground}>
                   {metric === "cost"
                     ? formatUsd(provider.costUsd, locale)
-                    : formatTokens(provider.totalTokens)}
+                    : formatTokens(provider.totalTokens, locale)}
                 </Text>
               </View>
               <ShareBar share={share} color={colors[provider.provider]} />
               <Text fontSize={14} color={theme.secondary}>
                 {metric === "cost"
                   ? m(
-                      msg`${{ share: formatPercent(share, undefined, locale) }} of cost · ${{ tokens: formatTokens(provider.totalTokens) }} tokens`,
+                      msg`${{ share: formatPercent(share, undefined, locale) }} of cost · ${{ tokens: formatTokens(provider.totalTokens, locale) }} tokens`,
                     )
                   : m(
                       msg`${{ share: formatPercent(share, undefined, locale) }} of tokens · ${{ cost: formatUsd(provider.costUsd, locale) }}`,
@@ -639,10 +646,10 @@ function TotalsSection(props: { readonly merged: MergedUsage; readonly isPast24H
   const cells = [
     {
       label: m(msg("Processed tokens")),
-      value: formatTokens(merged.totalTokens),
+      value: formatTokens(merged.totalTokens, locale),
       detail: props.isPast24Hours
-        ? m(msg`${{ tokens: formatTokens(periodAverage) }} per active hour`)
-        : m(msg`${{ tokens: formatTokens(periodAverage) }} per active day`),
+        ? m(msg`${{ tokens: formatTokens(periodAverage, locale) }} per active hour`)
+        : m(msg`${{ tokens: formatTokens(periodAverage, locale) }} per active day`),
     },
     {
       label: m(msg("Cache savings")),
@@ -650,7 +657,12 @@ function TotalsSection(props: { readonly merged: MergedUsage; readonly isPast24H
       detail:
         merged.costUsd > 0
           ? m(
-              msg`${{ ratio: (merged.costQuality.cacheSavingsUsd / merged.costUsd).toFixed(1) }}x the raw cost`,
+              msg`${{
+                ratio: new Intl.NumberFormat(locale, {
+                  minimumFractionDigits: 1,
+                  maximumFractionDigits: 1,
+                }).format(merged.costQuality.cacheSavingsUsd / merged.costUsd),
+              }}x the raw cost`,
             )
           : m(
               msg({
@@ -660,18 +672,18 @@ function TotalsSection(props: { readonly merged: MergedUsage; readonly isPast24H
     },
     {
       label: m(msg("Cached input")),
-      value: formatTokens(merged.cachedInputTokens),
+      value: formatTokens(merged.cachedInputTokens, locale),
       detail: m(msg`${{ share: formatPercent(cachedShare, undefined, locale) }} of observed input`),
     },
     {
       label: m(msg("Uncached input")),
-      value: formatTokens(merged.uncachedInputTokens),
-      detail: m(msg`${{ tokens: formatTokens(merged.cacheCreationTokens) }} cache writes`),
+      value: formatTokens(merged.uncachedInputTokens, locale),
+      detail: m(msg`${{ tokens: formatTokens(merged.cacheCreationTokens, locale) }} cache writes`),
     },
     {
       label: m(msg({ context: "output tokens" })`Output`),
-      value: formatTokens(merged.outputTokens),
-      detail: m(msg`incl. ${{ tokens: formatTokens(merged.reasoningTokens) }} reasoning`),
+      value: formatTokens(merged.outputTokens, locale),
+      detail: m(msg`incl. ${{ tokens: formatTokens(merged.reasoningTokens, locale) }} reasoning`),
     },
     {
       label: m(msg({ context: "share of usage records with no known price" })`Unpriced`),
@@ -835,9 +847,11 @@ function ModelsSection(props: { readonly merged: MergedUsage; readonly metric: U
                   msg`${{ share: formatPercent(model.tokenShare, undefined, locale) }} of tokens · ${{ cost: formatUsd(model.costUsd, locale) }}`,
                 )
             : unknown
-              ? m(msg`no known rates · ${{ tokens: formatTokens(model.totalTokens) }} tokens`)
+              ? m(
+                  msg`no known rates · ${{ tokens: formatTokens(model.totalTokens, locale) }} tokens`,
+                )
               : m(
-                  msg`${{ share: formatPercent(model.costShare, undefined, locale) }} of cost · ${{ tokens: formatTokens(model.totalTokens) }} tokens`,
+                  msg`${{ share: formatPercent(model.costShare, undefined, locale) }} of cost · ${{ tokens: formatTokens(model.totalTokens, locale) }} tokens`,
                 );
         return (
           <View key={`${model.provider}:${model.model}`}>
@@ -845,16 +859,16 @@ function ModelsSection(props: { readonly merged: MergedUsage; readonly metric: U
             <View layout={{ flexDirection: "row", alignItems: "center", gap: 12, padding: 16 }}>
               <Dot color={colors[model.provider]} size={10} />
               <View layout={{ flex: 1, gap: 2 }}>
-                <Text fontSize={16} color={theme.foreground} numberOfLines={1}>
+                <Text fontSize={16} color={theme.foreground} numberOfLines={1} iosRenderer="label">
                   {model.model}
                 </Text>
-                <Text fontSize={14} color={theme.secondary} numberOfLines={1}>
+                <Text fontSize={14} color={theme.secondary} numberOfLines={1} iosRenderer="label">
                   {detail}
                 </Text>
               </View>
               <Text fontSize={16} color={theme.foreground}>
                 {metric === "tokens"
-                  ? formatTokens(model.totalTokens)
+                  ? formatTokens(model.totalTokens, locale)
                   : unknown
                     ? m(msg({ context: "model with no known price" })`Unpriced`)
                     : formatUsd(model.costUsd, locale)}

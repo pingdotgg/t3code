@@ -20,6 +20,7 @@ import {
   type AssistantCitation,
   AuthOrchestrationOperateScope,
   type ChatAttachment,
+  type ComposerContextRecord,
   type OrchestrationMessageContext,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type ScopedThreadRef,
@@ -124,6 +125,7 @@ import {
 } from "./AssistantCitationSheet.tsx";
 import { CompactBeforeSendControl, useCompactBeforeSend } from "./CompactBeforeSend.tsx";
 import { composerChips } from "./composerChips.ts";
+import { nextComposerTextSize } from "./composerTextSize.logic.ts";
 import {
   ComposerCommandMenu,
   type ComposerMenuEdit,
@@ -370,6 +372,7 @@ function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compac
           fontSize={13}
           color={theme.foreground}
           numberOfLines={1}
+          iosRenderer="core-text"
           ellipsizeMode="tail"
           layout={{ flexShrink: 1 }}
         >
@@ -559,6 +562,11 @@ export function Composer(props: {
   const clearDraft = () => {
     replaceDraft("");
     clearComposerDraft(composerKey);
+  };
+  // Restore records before replacing the draft so chip sync resolves them instead of marking them unavailable.
+  const restoreDraft = (text: string, records: ReadonlyArray<ComposerContextRecord>) => {
+    restoreComposerDraft(composerKey, text, records);
+    replaceDraft(text);
   };
 
   const latestMenuEdit = useRef<ComposerMenuEdit>(() => {});
@@ -781,8 +789,7 @@ export function Composer(props: {
       }
       setError(failure);
       if (restoreText) {
-        replaceDraft(text);
-        restoreComposerDraft(composerKey, text, records);
+        restoreDraft(text, records);
       }
       restoreDraftAttachments(composerKey, environmentId, sending);
     };
@@ -834,8 +841,7 @@ export function Composer(props: {
       }
       if (!declined) {
         release();
-        replaceDraft(text);
-        restoreComposerDraft(composerKey, text, records);
+        restoreDraft(text, records);
         restoreDraftAttachments(composerKey, environmentId, sending);
         return;
       }
@@ -860,6 +866,7 @@ export function Composer(props: {
       ...(controls ? { canSteer: controls.canSteer } : {}),
       ...(freshContext ? { freshContext: true } : {}),
       ...(compactFirst ? { compactFirst: true } : {}),
+      modelSelection: picks.selection,
     });
     const failure =
       result === null
@@ -1139,7 +1146,13 @@ export function Composer(props: {
           }}
         >
           <Icon name="pencil" size={12} color={theme.muted} />
-          <Text fontSize={12} color={theme.muted} numberOfLines={1} layout={{ flex: 1 }}>
+          <Text
+            fontSize={12}
+            color={theme.muted}
+            numberOfLines={1}
+            iosRenderer="core-text"
+            layout={{ flex: 1 }}
+          >
             {m(msg("Editing queued message"))}
           </Text>
           <Pressable
@@ -1343,35 +1356,12 @@ export function Composer(props: {
                     onPasteText={(text, state) => void pasteText(text, state)}
                     onChipPress={openChip}
                     onContentSizeChange={(width, height, viewWidth) =>
-                      setTextSize((size) => {
-                        // A slot too narrow for a word wraps whatever is typed (it is unlaid-out,
-                        // or squeezed by the controls), so its height says nothing about the draft.
-                        const measurable = viewWidth >= MIN_MEASURABLE_WIDTH;
-                        // A draft's own line breaks need the room whatever the slot measures.
-                        const multiline =
-                          (measurable && height > LINE_HEIGHT * 1.5) ||
-                          draftRef.current.includes("\n");
-                        // A draft that fits the inline slot again collapses; measuring against
-                        // that slot keeps the wider row from bouncing it back and forth.
-                        const next = size.expanded
-                          ? {
-                              height,
-                              expanded:
-                                draftRef.current !== "" &&
-                                (multiline || width === 0 || width > size.inlineWidth - 8),
-                              inlineWidth: size.inlineWidth,
-                            }
-                          : {
-                              height: measurable ? height : LINE_HEIGHT,
-                              expanded: draftRef.current !== "" && multiline,
-                              inlineWidth: measurable ? viewWidth : size.inlineWidth,
-                            };
-                        return next.height === size.height &&
-                          next.expanded === size.expanded &&
-                          next.inlineWidth === size.inlineWidth
-                          ? size
-                          : next;
-                      })
+                      setTextSize((size) =>
+                        nextComposerTextSize(size, { width, height, viewWidth }, draftRef.current, {
+                          lineHeight: LINE_HEIGHT,
+                          minMeasurableWidth: MIN_MEASURABLE_WIDTH,
+                        }),
+                      )
                     }
                     layout={{
                       flex: 1,
