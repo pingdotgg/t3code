@@ -559,6 +559,82 @@ function killClaudeDescendant(row: ClaudeProcessRow) {
   } catch {}
 }
 
+const MACOS_APP_BUNDLE_EXECUTABLE = /^\/(?:.+\/)?[^/]+\.app\/Contents\/MacOS\/.+/i;
+
+function parseMarkedMacOsPsPids(psEnvOutput: string, marker: string): ReadonlySet<number> {
+  return new Set(
+    psEnvOutput.split("\n").flatMap((line) => {
+      const [pid, ...words] = line.trim().split(/\s+/);
+      return words.includes(marker) ? [Number(pid)] : [];
+    }),
+  );
+}
+
+function parsePsExecutablePaths(psCommOutput: string): ReadonlyMap<number, string> {
+  const executables = new Map<number, string>();
+  for (const line of psCommOutput.split("\n")) {
+    const match = /^\s*(\d+)\s+(.+)$/.exec(line.trimEnd());
+    if (match) executables.set(Number(match[1]), match[2]!);
+  }
+  return executables;
+}
+
+function findProcessRootInTable(
+  row: ClaudeProcessRow,
+  byPid: ReadonlyMap<number, ClaudeProcessRow>,
+): ClaudeProcessRow {
+  let current = row;
+  const seen = new Set<number>([current.pid]);
+  while (current.ppid !== 1) {
+    const parent = byPid.get(current.ppid);
+    if (parent === undefined || seen.has(parent.pid)) break;
+    seen.add(parent.pid);
+    current = parent;
+  }
+  return current;
+}
+
+/**
+ * Selects macOS processes carrying `marker` in `ps -E` output, excluding LaunchServices-launched
+ * `.app` bundles (`ppid === 1` with an executable under `.app/Contents/MacOS/`) and their
+ * descendants in `rows`.
+ */
+export function selectMarkedMacOsDescendants<E = never, R = never>(
+  rows: ReadonlyArray<ClaudeProcessRow>,
+  psEnvOutput: string,
+  readExecutables: (pids: ReadonlyArray<number>) => Effect.Effect<string, E, R>,
+  marker: string,
+): Effect.Effect<ReadonlyArray<ClaudeProcessRow>, E, R> {
+  const marked = parseMarkedMacOsPsPids(psEnvOutput, marker);
+  if (marked.size === 0) return Effect.succeed([]);
+  const byPid = new Map(rows.map((row) => [row.pid, row] as const));
+  const candidates: Array<{ readonly row: ClaudeProcessRow; readonly root: ClaudeProcessRow }> = [];
+  const launchdRoots = new Set<number>();
+  for (const row of rows) {
+    if (!marked.has(row.pid)) continue;
+    const root = findProcessRootInTable(row, byPid);
+    candidates.push({ row, root });
+    if (root.ppid === 1) launchdRoots.add(root.pid);
+  }
+  if (launchdRoots.size === 0) {
+    return Effect.succeed(candidates.map(({ row }) => row));
+  }
+  // `comm` reports only the executable path, never argv or env, so a CLI job passing
+  // a `.app` path as an argument is still stopped while LaunchServices apps are spared.
+  return readExecutables([...launchdRoots]).pipe(
+    Effect.map((psCommOutput) => {
+      const executables = parsePsExecutablePaths(psCommOutput);
+      return candidates.flatMap(({ row, root }) => {
+        if (root.ppid !== 1) return [row];
+        const executable = executables.get(root.pid);
+        return executable !== undefined && MACOS_APP_BUNDLE_EXECUTABLE.test(executable)
+          ? []
+          : [row];
+      });
+    }),
+  );
+}
+
 function indexClaudeProcessTable(rows: ReadonlyArray<ClaudeProcessRow>) {
   return {
     byPid: new Map(rows.map((row) => [row.pid, row] as const)),
@@ -1814,15 +1890,22 @@ export const layerQueryRunner: Layer.Layer<
           maxOutputBytes: 8 * 1024 * 1024,
         })
         .pipe(
-          Effect.map((result) => {
-            const marked = new Set(
-              result.stdout.split("\n").flatMap((line) => {
-                const [pid, ...words] = line.trim().split(/\s+/);
-                return words.includes(marker) ? [Number(pid)] : [];
-              }),
-            );
-            return rows.filter((row) => marked.has(row.pid));
-          }),
+          Effect.flatMap((result) =>
+            selectMarkedMacOsDescendants(
+              rows,
+              result.stdout,
+              (pids) =>
+                processRunner
+                  .run({
+                    command: "ps",
+                    args: ["-ww", "-o", "pid=,comm=", "-p", pids.join(",")],
+                    timeout: "5 seconds",
+                    maxOutputBytes: 8 * 1024 * 1024,
+                  })
+                  .pipe(Effect.map((comm) => comm.stdout)),
+              marker,
+            ),
+          ),
           Effect.orElseSucceed(() => []),
         );
     };
