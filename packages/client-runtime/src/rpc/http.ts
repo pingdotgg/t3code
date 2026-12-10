@@ -101,7 +101,6 @@ export const layerRemoteHttpClient = (
 
 const remoteApiBaseUrl = (httpBaseUrl: string): string => {
   const url = new URL(httpBaseUrl);
-  url.pathname = "/";
   url.search = "";
   url.hash = "";
   return url.toString();
@@ -121,7 +120,7 @@ const buildGroupClient = <Group extends EnvironmentHttpApiGroup>(
 ) => HttpApiClient.group(EnvironmentHttpApi, { httpClient, group, baseUrl });
 
 // Building either compiles a codec per endpoint, which on a phone costs more than the request.
-// Both are reused per origin: the API registers no client middleware, so the context a group
+// Both are reused per base URL: the API registers no client middleware, so the context a group
 // client captures when built is never read.
 const groupClients = new WeakMap<HttpClient.HttpClient, Map<string, unknown>>();
 const urlBuilders = new Map<string, HttpApiClient.UrlBuilder<typeof EnvironmentHttpApi>>();
