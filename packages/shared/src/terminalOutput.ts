@@ -1176,10 +1176,10 @@ export function terminalOutputSpans(
 
 // Colours and the cursor, erase and mode controls a saved transcript cannot replay, plus
 // charset designations (`tput sgr0` emits ESC ( B) and cursor save/restore and keypad modes.
-const CSI_PATTERN = new RegExp(`${ESC}(?:\\[[0-?]*[ -/]*[@-~]|[ -/]+[0-~]|[78=>])`, "gu");
+const PLAIN_TEXT_ESCAPES = new RegExp(`${ESC}(?:\\[[0-?]*[ -/]*[@-~]|[ -/]+[0-~]|[78=>])`, "gu");
 
 export function terminalOutputPlainText(text: string): string {
-  return text.replace(CSI_PATTERN, "");
+  return text.replace(PLAIN_TEXT_ESCAPES, "");
 }
 
 // tqdm redraws a progress bar after a carriage return; JupyterLab shows only what the last

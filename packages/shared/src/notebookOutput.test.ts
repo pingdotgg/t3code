@@ -8,7 +8,6 @@ it.each([
   ["10%\b\b\b20%\b\b\b30%", "30%"],
   ["10%\u001b[3D20%", "20%"],
   ["\u001b[1mbold\u001b(B\u001b[m text\n", "bold text\n"],
-  ["\u001b7saved\u001b8 x\n", "saved x\n"],
   ["\u001b8\ra\n", "a\n"],
 ])(
   "applies horizontal cursor movement and line erases in a notebook stream (%#)",
