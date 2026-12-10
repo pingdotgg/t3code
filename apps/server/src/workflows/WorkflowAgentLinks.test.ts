@@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as WorkflowAgentLinks from "./WorkflowAgentLinks.ts";
 
@@ -19,24 +20,27 @@ interface Call {
 }
 
 /** The other environment, played by the test: each tool answers from a list, in order. */
-const peer = (answers: Record<string, ReadonlyArray<unknown>>) => {
+const peer = (answers: Record<string, ReadonlyArray<unknown>>, disabled?: string) => {
   const calls: Array<Call> = [];
   const left = new Map(Object.entries(answers).map(([tool, list]) => [tool, [...list]]));
-  const layer = Layer.succeed(
-    PeerMcpClient.PeerMcpClient,
-    PeerMcpClient.PeerMcpClient.of({
-      call: (input) =>
-        Effect.suspend(() => {
-          calls.push({
-            environmentId: input.environmentId,
-            tool: input.tool,
-            arguments: input.arguments,
-            runtimeMode: input.limits.runtimeMode,
-          });
-          const answer = left.get(input.tool)?.shift();
-          return isFailure(answer) ? Effect.fail(answer) : Effect.succeed(answer as never);
-        }),
-    }),
+  const layer = Layer.merge(
+    Layer.succeed(
+      PeerMcpClient.PeerMcpClient,
+      PeerMcpClient.PeerMcpClient.of({
+        call: (input) =>
+          Effect.suspend(() => {
+            calls.push({
+              environmentId: input.environmentId,
+              tool: input.tool,
+              arguments: input.arguments,
+              runtimeMode: input.limits.runtimeMode,
+            });
+            const answer = left.get(input.tool)?.shift();
+            return isFailure(answer) ? Effect.fail(answer) : Effect.succeed(answer as never);
+          }),
+      }),
+    ),
+    Layer.mock(PeerLinks.PeerLinks)({ disabled }),
   );
   return { calls, layer };
 };
@@ -155,6 +159,20 @@ it.effect("registers a folder that is not a project there yet", () =>
         ],
       );
     }
+  }),
+);
+
+it.effect("does not start anything while a policy turns links off", () =>
+  Effect.gen(function* () {
+    const there = peer({}, "Example Corp turned linked environments off.");
+    const error = yield* Effect.provide(
+      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+        links.start(input, "env-b", "workflow:k", EnvironmentId.make("env-a")),
+      ),
+      there.layer,
+    ).pipe(Effect.flip);
+    assert.match(error.reason, /Example Corp/);
+    assert.deepStrictEqual(there.calls, []);
   }),
 );
 
