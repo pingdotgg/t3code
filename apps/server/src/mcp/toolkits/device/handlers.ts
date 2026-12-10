@@ -28,12 +28,14 @@ function agentDeviceTargetArgs(device: DeviceSummary): ReadonlyArray<string> {
     : ["--platform", "android", "--serial", device.id];
 }
 
+const plainWord = /^[a-zA-Z0-9_./:-]+$/;
+
 const shellWord = (value: string) =>
-  /^[a-zA-Z0-9_./:-]+$/.test(value) ? value : "'" + value.replaceAll("'", "'\"'\"'") + "'";
+  plainWord.test(value) ? value : "'" + value.replaceAll("'", "'\"'\"'") + "'";
 
 // PowerShell reads a quoted first word as a string, not a command, unless it follows `&`.
 const commandWord = (value: string, platform: NodeJS.Platform) =>
-  platform === "win32" && !/^[a-zA-Z0-9_./:-]+$/.test(value)
+  platform === "win32" && !plainWord.test(value)
     ? "& '" + value.replaceAll("'", "''") + "'"
     : shellWord(value);
 
