@@ -256,3 +256,38 @@ export const relayHostRequests = pgTable(
     index("idx_relay_host_requests_expires").on(table.expiresAt),
   ],
 );
+
+// Experimental (`spacetime_tunnels`): the SpacetimeDB databases the relay made for a linked host.
+// The control database carries the relay's requests to the host. The relay owns every database and
+// keeps no tokens; `host_identity` is public and lets the host into each tunnel database.
+export const relaySpacetimeHosts = pgTable(
+  "relay_spacetime_hosts",
+  {
+    userId: varchar("user_id", { length: 191 }).notNull(),
+    environmentId: varchar("environment_id", { length: 191 }).notNull(),
+    server: text("server").notNull(),
+    controlDatabase: varchar("control_database", { length: 64 }).notNull(),
+    hostIdentity: varchar("host_identity", { length: 66 }).notNull(),
+    createdAt: varchar("created_at", { length: 64 }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.environmentId] })],
+);
+
+// One tunnel database per host and client proof key. A client's identity in it expires at
+// `allowed_until`; the cron deletes databases nobody can sign in to any more.
+export const relaySpacetimeTunnels = pgTable(
+  "relay_spacetime_tunnels",
+  {
+    userId: varchar("user_id", { length: 191 }).notNull(),
+    environmentId: varchar("environment_id", { length: 191 }).notNull(),
+    clientProofKeyThumbprint: varchar("client_proof_key_thumbprint", { length: 128 }).notNull(),
+    database: varchar("database", { length: 64 }).notNull(),
+    allowedUntil: varchar("allowed_until", { length: 64 }).notNull(),
+    createdAt: varchar("created_at", { length: 64 }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.environmentId, table.clientProofKeyThumbprint] }),
+    uniqueIndex("idx_relay_spacetime_tunnels_database").on(table.database),
+    index("idx_relay_spacetime_tunnels_allowed_until").on(table.allowedUntil),
+  ],
+);

@@ -23,6 +23,7 @@ import * as RelayDb from "../db.ts";
 import * as EnvironmentCredentials from "./EnvironmentCredentials.ts";
 import * as EnvironmentLinks from "./EnvironmentLinks.ts";
 import * as ManagedEndpointProvider from "./ManagedEndpointProvider.ts";
+import * as SpacetimeTunnels from "./SpacetimeTunnels.ts";
 import * as RelayConfiguration from "../Config.ts";
 
 export class EnvironmentLinkProofExpired extends Schema.TaggedError<EnvironmentLinkProofExpired>()(
@@ -146,6 +147,7 @@ const make = Effect.gen(function* () {
   const transactions = yield* RelayDb.RelayTransactions;
   const credentials = yield* EnvironmentCredentials.EnvironmentCredentials;
   const managedEndpointProvider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
+  const spacetimeTunnels = yield* SpacetimeTunnels.current;
   const proofReplay = yield* DpopProofs.DpopProofReplay;
   const relayTokens = yield* RelayTokens.RelayTokens;
   const config = yield* RelayConfiguration.RelayConfiguration;
@@ -345,13 +347,36 @@ const make = Effect.gen(function* () {
             Effect.ignore,
           );
       }
-      const provisioned = input.request.managedTunnelsEnabled
-        ? yield* managedEndpointProvider.provision({
-            userId: input.userId,
-            environmentId: verified.environmentId,
-            origin: verified.origin,
-          })
-        : null;
+      // A host opts in to Spacetime tunnels by signing that provider; others get Cloudflare's.
+      const spacetime =
+        input.request.managedTunnelsEnabled &&
+        verified.endpoint.providerKind === "spacetime_tunnel" &&
+        spacetimeTunnels.enabled;
+      const hostKey = { userId: input.userId, environmentId: verified.environmentId };
+      if (!spacetime) {
+        yield* spacetimeTunnels.removeHost(hostKey).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Could not delete the environment's Spacetime tunnels", {
+              environmentId: verified.environmentId,
+              error: error.message,
+            }),
+          ),
+        );
+      }
+      const provisioned = !input.request.managedTunnelsEnabled
+        ? null
+        : spacetime
+          ? yield* spacetimeTunnels.provisionHost(hostKey).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ManagedEndpointProvider.ManagedEndpointProvisioningFailed({
+                    ...hostKey,
+                    stage: "ensure-tunnel",
+                    cause,
+                  }),
+              ),
+            )
+          : yield* managedEndpointProvider.provision({ ...hostKey, origin: verified.origin });
       const endpoint = provisioned?.endpoint ?? verified.endpoint;
       // Only advertised managed endpoints need secure URLs; publish-only links route out of band.
       if (input.request.managedTunnelsEnabled && !isSecureManagedEndpoint(endpoint)) {

@@ -12,4 +12,5 @@ import {
 
 export default {
   identity: __t.identity(),
+  until: __t.option(__t.timestamp()),
 };

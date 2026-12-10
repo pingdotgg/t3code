@@ -73,6 +73,7 @@ import * as EnvironmentPublishSignatures from "./environments/EnvironmentPublish
 import * as ManagedEndpointProvider from "./environments/ManagedEndpointProvider.ts";
 import * as ManagedEndpointReaper from "./environments/ManagedEndpointReaper.ts";
 import * as ManagedTunnelLimits from "./environments/ManagedTunnelLimits.ts";
+import * as SpacetimeTunnels from "./environments/SpacetimeTunnels.ts";
 import * as T3ChatAccounts from "./t3chat/T3ChatAccounts.ts";
 import * as MobileRegistrations from "./agentActivity/MobileRegistrations.ts";
 import * as HookForwarder from "./hooks/HookForwarder.ts";
@@ -591,6 +592,19 @@ export const layer = Api.make(
                 : Effect.logWarning("Failed to clean up inactive managed tunnels", { cause }),
             ),
           ),
+          SpacetimeTunnels.current.pipe(
+            Effect.flatMap((spacetime) => spacetime.sweep),
+            Effect.tap((result) =>
+              result.deleted > 0
+                ? Effect.logInfo("Deleted expired Spacetime tunnels", result)
+                : Effect.void,
+            ),
+            Effect.catch((error) =>
+              Effect.logWarning("Failed to delete expired Spacetime tunnels", {
+                error: error.message,
+              }),
+            ),
+          ),
           AgentActivityPublisher.AgentActivityPublisher.pipe(
             Effect.flatMap((publisher) => publisher.endIdleLiveActivities),
             Effect.catchCause((cause) =>
@@ -600,7 +614,7 @@ export const layer = Api.make(
             ),
           ),
         ],
-        { concurrency: 4, discard: true },
+        { concurrency: 5, discard: true },
       ).pipe(
         Effect.withSpan("relay.cron.prune_expired_state"),
         Observability.withSchemaErrorSpanAttributes,

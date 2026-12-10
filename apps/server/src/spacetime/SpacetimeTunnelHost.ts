@@ -76,7 +76,7 @@ const reconnectBackoff = Schedule.exponential("1 second").pipe(
 // Node's own WebSocket drops a custom `Host`; the `ws` one sends it. Effect drops its listeners
 // before closing a socket that is still connecting, and `ws` then emits an `error` nobody handles,
 // which would exit the server.
-const layerLoopbackWebSocket = Layer.effect(
+export const layerLoopbackWebSocket = Layer.effect(
   Socket.WebSocketConstructor,
   Effect.gen(function* () {
     const make = yield* Socket.WebSocketConstructor;

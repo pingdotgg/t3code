@@ -15,6 +15,10 @@
       "types": "./src/files.ts",
       "import": "./src/files.ts"
     },
+    "./http": {
+      "types": "./src/http.ts",
+      "import": "./src/http.ts"
+    },
     "./protocol": {
       "types": "./src/protocol.ts",
       "import": "./src/protocol.ts"

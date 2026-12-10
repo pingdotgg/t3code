@@ -48,6 +48,7 @@ import { FetchHttpClient } from "effect/http";
 import { APP_VERSION } from "../branding";
 import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAuth";
 import * as PrimaryEnvironmentHttpLayer from "../environments/primary/httpLayer";
+import { rememberSpacetimeTunnelAccess } from "../spacetimeTunnels";
 import {
   readPrimaryEnvironmentTarget,
   type PrimaryEnvironmentTarget,
@@ -500,6 +501,9 @@ const layerCapabilities = Layer.effectContext(
       Context.add(ClientCapabilities.PrimaryEnvironmentAuth, primaryAuth),
       Context.add(ClientCapabilities.RelayDeviceIdentity, identity),
       Context.add(ClientCapabilities.ClientPresentation, presentation),
+      Context.add(ClientCapabilities.SpacetimeTunnelAccess, {
+        remember: (access) => Effect.sync(() => rememberSpacetimeTunnelAccess(access)),
+      }),
       Context.add(ClientCapabilities.SshEnvironmentGateway, ssh),
     );
   }),

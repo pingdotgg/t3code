@@ -149,3 +149,24 @@ export const tunnelDatabase = (hostname: string): string | undefined =>
   hostname.endsWith(TUNNEL_HOST_SUFFIX) && hostname.length > TUNNEL_HOST_SUFFIX.length
     ? hostname.slice(0, -TUNNEL_HOST_SUFFIX.length)
     : undefined;
+
+/**
+ * The control channel. The relay sends a host requests through the host's control database, each
+ * as one `requestHead` frame whose data is the whole body, and the host posts its reply back to
+ * the relay at `CONTROL_REPLY_PATH/<id>`, the id coming from the `CONTROL_REPLY_HEADER` header.
+ */
+export const CONTROL_REPLY_PATH = "/v1/spacetime-tunnels/replies";
+export const CONTROL_REPLY_HEADER = "x-t3-relay-reply";
+
+export const ControlReply = Schema.fromJsonString(
+  Schema.Struct({
+    status: Schema.Int,
+    contentType: Schema.optional(Schema.String),
+    body: Schema.String,
+  }),
+);
+export type ControlReply = typeof ControlReply.Type;
+
+/** Asks the host to serve a tunnel database; the host answers once it is listening there. */
+export const SERVE_TUNNEL_PATH = "/api/t3-connect/spacetime/serve";
+export const ServeTunnelRequest = Schema.fromJsonString(Schema.Struct({ database: Schema.String }));

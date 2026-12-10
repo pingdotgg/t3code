@@ -27,5 +27,6 @@ export type Owner = __Infer<typeof Owner>;
 
 export const Peer = __t.object("Peer", {
   identity: __t.identity(),
+  until: __t.option(__t.timestamp()),
 });
 export type Peer = __Infer<typeof Peer>;

@@ -1,6 +1,6 @@
 import { installTunnelTransport } from "@t3tools/spacetime-tunnel/client";
 import { loadableAssetUrl, makeStubTunnelFiles } from "@t3tools/spacetime-tunnel/files";
-import { readTunnelAccess } from "@t3tools/spacetime-tunnel/protocol";
+import { readTunnelAccess, tunnelDatabase } from "@t3tools/spacetime-tunnel/protocol";
 import * as Schema from "effect/Schema";
 
 import { getLocalStorageItem, setLocalStorageItem } from "./hooks/useLocalStorage";
@@ -21,6 +21,15 @@ export function startSpacetimeTunnels() {
   if (Object.keys(readSaved()).length > 0) install();
 }
 
+const save = (database: string, access: { readonly server: string; readonly token: string }) => {
+  setLocalStorageItem(
+    STORAGE_KEY,
+    { ...readSaved(), [database]: { server: access.server, token: access.token } },
+    SavedTunnels,
+  );
+  install();
+};
+
 /** Saves the SpacetimeDB access in a `t3 pair --spacetime` link, so its tunnel origin connects. */
 export function rememberSpacetimeTunnelLink(input: string) {
   let url: URL;
@@ -30,13 +39,17 @@ export function rememberSpacetimeTunnelLink(input: string) {
     return;
   }
   const tunnel = readTunnelAccess(url);
-  if (tunnel === undefined) return;
-  setLocalStorageItem(
-    STORAGE_KEY,
-    { ...readSaved(), [tunnel.database]: { server: tunnel.server, token: tunnel.token } },
-    SavedTunnels,
-  );
-  install();
+  if (tunnel !== undefined) save(tunnel.database, tunnel);
+}
+
+/** Saves the access T3 Connect gave this device for a host's tunnel database. */
+export function rememberSpacetimeTunnelAccess(input: {
+  readonly httpBaseUrl: string;
+  readonly server: string;
+  readonly token: string;
+}) {
+  const database = tunnelDatabase(new URL(input.httpBaseUrl).hostname);
+  if (database !== undefined) save(database, input);
 }
 
 /** Images, videos and downloads from a tunnel origin, which the browser cannot load itself. */
