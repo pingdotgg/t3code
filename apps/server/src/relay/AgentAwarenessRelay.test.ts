@@ -239,6 +239,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
     hasUnsettledCheckpointCapture: unused,
     awaitActiveSteerDelivery: unused,
     getThreadProjection: unused,
+    getSubagentUsageTurns: unused,
     getCheckpointContext: unused,
     getThreadSnapshot: unused,
     getThreadTranscript: unused,

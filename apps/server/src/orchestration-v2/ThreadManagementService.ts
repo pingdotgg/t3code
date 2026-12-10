@@ -460,6 +460,7 @@ export interface ThreadManagementServiceShape {
   readonly getThreadProjection: (
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationV2ThreadProjection, Orchestrator.OrchestratorV2Error>;
+  readonly getSubagentUsageTurns: Orchestrator.OrchestratorV2["Service"]["getSubagentUsageTurns"];
   readonly getCheckpointContext: Orchestrator.OrchestratorV2["Service"]["getCheckpointContext"];
   readonly getThreadSnapshot: Orchestrator.OrchestratorV2["Service"]["getThreadSnapshot"];
   readonly getThreadTranscript: (
@@ -2178,6 +2179,7 @@ const make = Effect.gen(function* () {
     hasUnsettledCheckpointCapture: orchestrator.hasUnsettledCheckpointCapture,
     awaitActiveSteerDelivery: orchestrator.awaitActiveSteerDelivery,
     getThreadProjection,
+    getSubagentUsageTurns: orchestrator.getSubagentUsageTurns,
     getCheckpointContext,
     getThreadSnapshot,
     getThreadTranscript,

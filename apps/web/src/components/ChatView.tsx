@@ -4622,6 +4622,8 @@ export default function ChatView(props: ChatViewProps) {
                     providers: providerStatuses,
                     sources: serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,
                     contextWindow: activeContextWindow,
+                    totalsProjection: serverProjection,
+                    totalsModel: activeUsageModel ?? null,
                   }}
                   taskList={detailsTaskList}
                 />

@@ -33,6 +33,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { UsageAccessDialog } from "../usage/UsageAccessDialog";
 import { formatContextWindowCompactionMessage } from "./compaction.logic";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
+import type { keptProviderTurns } from "@t3tools/client-runtime/state/context-window";
 import {
   nextPoolReset,
   poolSources,
@@ -52,6 +53,9 @@ export interface ThreadDetailsUsageInput {
   readonly providers: readonly ServerProvider[];
   readonly sources: UsageLimitSourceSnapshots;
   readonly contextWindow: ContextWindowSnapshot | null;
+  /** The thread's provider turns, which the spend card sums when it is shown. */
+  readonly totalsProjection?: Parameters<typeof keptProviderTurns>[0] | null;
+  readonly totalsModel?: string | null;
 }
 
 export type UsageTone = "error" | "warning" | null;

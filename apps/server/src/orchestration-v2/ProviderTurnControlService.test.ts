@@ -156,6 +156,7 @@ function layerProjectionStore(
       getThreadsWithPullRequests: () => Effect.die("unused getThreadsWithPullRequests"),
       getThreadWorktreePaths: () => Effect.die("unused getThreadWorktreePaths"),
       getThreadProjection: () => Effect.die("control effects must not load transcript"),
+      getSubagentUsageTurns: () => Effect.die("unused getSubagentUsageTurns"),
       getTurnStartContext: () => Effect.die("unused"),
       getTurnStartHistory: () => Effect.die("unused"),
       getProviderSwitchHistory: () => Effect.die("unused"),

@@ -302,6 +302,7 @@ import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import { commandFeatureUsage, featureUsage } from "./telemetry/FeatureUsage.ts";
 import type { TelemetryOwner } from "./telemetry/Identify.ts";
+import { subagentThreadSpend } from "./usage/threadSpend.ts";
 import * as UsageService from "./usage/UsageService.ts";
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
 import * as TriageService from "./triage/TriageService.ts";
@@ -2826,6 +2827,28 @@ export const layerWsRpc = (
               ...(input.compactIds === true ? { idTable: true as const } : {}),
             })),
           ),
+        [ORCHESTRATION_V2_WS_METHODS.getThreadSpend]: Effect.fn(
+          "ws.orchestrationV2.getThreadSpend",
+        )(
+          function* (input) {
+            const subagents = (yield* threadManagement.getSubagentUsageTurns(input.threadId)).map(
+              subagentThreadSpend,
+            );
+            const models = new Set(input.models ?? []);
+            for (const subagent of subagents) {
+              for (const entry of subagent.models) models.add(entry.model);
+            }
+            const { pricingStatus, rates } = yield* usage.modelRates([...models]);
+            return { pricingStatus, subagents, rates };
+          },
+          Effect.mapError(
+            (cause) =>
+              new OrchestrationV2GetShellSnapshotError({
+                message: "Failed to load thread spend",
+                cause,
+              }),
+          ),
+        ),
         [ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata]: (input) =>
           threadManagement.getThreadLinkMetadata(input.threadIds).pipe(
             Effect.mapError(

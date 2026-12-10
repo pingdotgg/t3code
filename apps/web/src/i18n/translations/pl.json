@@ -24856,5 +24856,41 @@
   "ca834f7ebabb9f37": [["label"], ": wykorzystano ", ["used"], "% na ", ["accounts"], " kontach"],
   "39b83a62239554fc": "Zresetuj kierunek pasków limitów użycia do domyślnego",
   "1d28859f957f9a4b": "Wykorzystano",
-  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"]
+  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"],
+  "1a24cd2729b6153c": "Nowe dane wejściowe",
+  "22f63046417b9c30": "Podział kosztów według typu tokenów",
+  "a814aef79f26f583": "Brak tokenów wejściowych",
+  "236ded5f6bcf6492": [
+    ["hitPercent"],
+    "% tokenów wejściowych pochodziło z pamięci podręcznej promptu"
+  ],
+  "6b4cc511a8604484": [
+    ["cached"],
+    " z pamięci podręcznej spośród ",
+    ["input"],
+    " tokenów wejściowych."
+  ],
+  "44a1e9fddec2ba15": "Pamięć podręczna promptu jest aktywna",
+  "1f839f490c98699b": "Pamięć podręczna promptu wygasła",
+  "0a14e9f08256c2cc": "Odpowiedź teraz odczyta kontekst z pamięci podręcznej za ułamek ceny.",
+  "bcc0e4ea2546fc24": "Następna wiadomość wyśle cały kontekst ponownie po pełnej cenie wejścia.",
+  "f08f8283d845532b": "Aktywna",
+  "74dee61f208a04b1": "Wygasła",
+  "034c7e16b16c6e4f": "Ten agent",
+  "44188d7bce7a4e29": "Wbudowane subagenty",
+  "3da6cfb265a58ad8": "Subagenty i kompaktowanie uruchomione przez dostawcę w turach tego wątku. Dostawca podaje tylko sumy tokenów, więc są wyceniane według średniej stawki tego wątku.",
+  "6818112d6dff6750": "Wydatki według agenta",
+  "b81fa3d255c8ca70": "Niektóre tury nie zgłosiły użycia, więc sumy mogą być zaniżone.",
+  "3f5a81da8d17d7cd": ["Brak ceny katalogowej dla ", ["models"], ", liczone jako 0 USD."],
+  "5f7b3ab8db174476": "Wydatki wątku",
+  "acf8fb6ec46124f5": [["tokens"], " tokenów · ", ["turns"], " tura"],
+  "ae4b1502a65b3600": [["tokens"], " tokenów · ", ["turns"], " tur"],
+  "3345a3d097ec13a3": "Ceny katalogowe są teraz niedostępne.",
+  "120eb06b162f0b8e": "Ten wątek",
+  "3c9011feeda5c687": "Wydatki według modelu",
+  "d16f28388fff6534": "Szacunek na podstawie cen katalogowych",
+  "36c9ca86260e6b3a": "Liczba tokenów razy publiczne ceny LiteLLM. To nie jest Twój rachunek.",
+  "3c9c17289712bd11": "Wydatki",
+  "4c3d63ed4e44850c": "Szacowane wydatki (częściowe)",
+  "1d116fb9df4b8ebd": "Szacowane wydatki"
 }
