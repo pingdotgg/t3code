@@ -2,6 +2,7 @@ import { Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { resolveMarkedText } from "@t3tools/client-runtime/errors";
 import type { RelayClientDeviceRecord } from "@t3tools/contracts/relay";
+import type { TimestampFormat } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
@@ -11,6 +12,8 @@ import { Smartphone } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
+import { resolveHour12 } from "../../lib/time.ts";
+import { LiveClientSettings } from "../../queries/LiveClientSettings.ts";
 import { Badge, Button, Empty, LucideIcon, Skeleton } from "../../ui/index.ts";
 import {
   cloudAuthSubscription,
@@ -20,11 +23,6 @@ import {
 import { ProfilePage, ProfileRefreshButton, ProfileRow } from "./profilePage.ts";
 
 // Port of apps/web/src/components/clerk/MobileClientsUserProfilePage.tsx and its .logic.ts.
-
-const updatedAtFormatter = new Intl.DateTimeFormat(undefined, {
-  dateStyle: "medium",
-  timeStyle: "short",
-});
 
 const NOTIFICATION_PREFERENCES = [
   ["notifyOnApproval", msg("approvals")],
@@ -57,11 +55,21 @@ function notificationDetail(device: RelayClientDeviceRecord, m: M): string {
     : m(msg("Push notifications are enabled, but no alert types are selected."));
 }
 
-function updatedAtLabel(updatedAt: string, m: M): string {
+/** apps/web's mobileClientUpdatedAtLabel: the app language, and the clock format Settings picks. */
+export function updatedAtLabel(
+  updatedAt: string,
+  locale: string | undefined,
+  timestampFormat: TimestampFormat,
+  m: M,
+): string {
   const date = new Date(updatedAt);
-  return Number.isNaN(date.getTime())
-    ? m(msg("Update time unavailable"))
-    : m(msg`Updated ${{ date: updatedAtFormatter.format(date) }}`);
+  if (Number.isNaN(date.getTime())) return m(msg("Update time unavailable"));
+  const formatted = new Intl.DateTimeFormat(locale, {
+    dateStyle: "medium",
+    timeStyle: "short",
+    hour12: resolveHour12(timestampFormat),
+  }).format(date);
+  return m(msg`Updated ${{ date: formatted }}`);
 }
 
 const MobileClientsUserProfilePageMessage = UiSchema.TaggedEnum({
@@ -78,7 +86,12 @@ const StatusBadge = (h: H, enabled: boolean, label: string, m: M) =>
       : m(msg({ context: "a setting is off" })`${{ label }}: Off`),
   );
 
-const DeviceRow = (h: H, device: RelayClientDeviceRecord, m: M) =>
+const DeviceRow = (
+  h: H,
+  device: RelayClientDeviceRecord,
+  m: M,
+  updatedAt: (iso: string) => string,
+) =>
   ProfileRow(
     h,
     device.deviceId,
@@ -99,7 +112,7 @@ const DeviceRow = (h: H, device: RelayClientDeviceRecord, m: M) =>
             ),
           h.p
             .class("shrink-0 text-2xs leading-4 text-muted-foreground/75")
-            .children(updatedAtLabel(device.updatedAt, m)),
+            .children(updatedAt(device.updatedAt)),
         ),
       h.div
         .class("mt-2 flex flex-wrap gap-1.5")
@@ -153,6 +166,7 @@ export const MobileClientsUserProfilePage = Html.component({
       query: GetRelayDevices,
       args: ({ model }) => (model.accountId === null ? undefined : { accountId: model.accountId }),
     },
+    client: { query: LiveClientSettings, args: () => ({}) },
   },
 })
   .make({
@@ -176,6 +190,12 @@ export const MobileClientsUserProfilePage = Html.component({
       const devices = loaded ?? [];
       const isInitialLoad = model.accountId === null || (loaded === null && failure === null);
       const refresh = MobileClientsUserProfilePageMessage.PressedRefresh();
+      const timestampFormat = Option.match(AsyncResult.value(h.queries.client), {
+        onNone: () => "locale" as const,
+        onSome: (settings) => settings.timestampFormat,
+      });
+      const updatedAt = (iso: string) =>
+        updatedAtLabel(iso, h.reads.i18n.locale, timestampFormat, m);
       return ProfilePage(h, {
         title: m(msg("Mobile clients")),
         description: m(msg("Mobile devices that get notifications from your environments.")),
@@ -210,7 +230,9 @@ export const MobileClientsUserProfilePage = Html.component({
             : failure !== null && loaded === null
               ? null
               : devices.length > 0
-                ? h.ul.class("border-t").children(devices.map((device) => DeviceRow(h, device, m)))
+                ? h.ul
+                    .class("border-t")
+                    .children(devices.map((device) => DeviceRow(h, device, m, updatedAt)))
                 : // apps/web puts the tile beside the header, where Empty's gap-4 spaces them.
                   h.div.class("border-t [&_[data-slot=empty-media]]:mb-4!").children(
                     Empty(h, {
@@ -228,4 +250,10 @@ export const MobileClientsUserProfilePage = Html.component({
       });
     },
   })
-  .pipe(Component.provide([GetRelayDevices.layer, RefreshRelayDiscovery.layer]));
+  .pipe(
+    Component.provide([
+      GetRelayDevices.layer,
+      RefreshRelayDiscovery.layer,
+      LiveClientSettings.layer,
+    ]),
+  );
