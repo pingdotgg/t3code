@@ -949,9 +949,9 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     }
 
     func includeJumpButton(_ button: UIButton, history: UIAction) -> UIView {
-        let index = UIButton(configuration: .plain(), primaryAction: history)
-        index.configuration?.title = nil
-        index.configuration?.contentInsets = .zero
+        let index = UIButton(type: .system)
+        index.setImage(history.image, for: .normal)
+        index.addAction(history, for: .touchUpInside)
         index.tintColor = .label
         index.accessibilityLabel = history.title
         index.accessibilityIdentifier = "timeline.history"
