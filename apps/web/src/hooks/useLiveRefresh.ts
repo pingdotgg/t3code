@@ -55,7 +55,9 @@ const noteInteraction = () => {
 
 function watchInteraction(resume: () => void): () => void {
   if (interactionWatchers.size === 0) {
-    lastInteractedAt = Date.now();
+    // Keep the clock across gaps with no live view: restarting it would make a view that appears
+    // while the user is away look active, so their return would not count as one.
+    if (lastInteractedAt === 0) lastInteractedAt = Date.now();
     for (const event of INTERACTION_EVENTS) {
       document.addEventListener(event, noteInteraction, { passive: true });
     }

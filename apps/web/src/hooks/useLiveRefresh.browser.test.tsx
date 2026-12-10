@@ -67,9 +67,10 @@ describe("useLiveRefresh", () => {
     const late = vi.fn();
     // The interaction clock starts when the first view mounts.
     using _timers = fakeTimers({ now: 1_000_000 });
+    // Switching panels hides the only live view in the same commit that shows the new one.
     const views = (lateEnabled: boolean) => (
       <>
-        <Probe refresh={vi.fn()} viewKey="present" intervalMs={null} />
+        <Probe refresh={vi.fn()} viewKey="present" intervalMs={null} enabled={!lateEnabled} />
         <Probe refresh={late} viewKey="late" intervalMs={null} enabled={lateEnabled} />
       </>
     );
