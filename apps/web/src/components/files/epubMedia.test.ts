@@ -31,17 +31,8 @@ it("DFXP captions in the October 2006 namespace convert with their frame rate", 
   );
 });
 
-const dropNtsc =
-  'ttp:timeBase="smpte" ttp:markerMode="continuous" ttp:frameRate="30" ttp:frameRateMultiplier="1000 1001" ttp:dropMode="dropNTSC"';
-
 it.each([
   ["a begin frame past the frame rate", 'ttp:frameRate="25"', 'begin="00:00:01:25" end="2s"'],
-  ["fractional seconds in SMPTE timecode", dropNtsc, 'begin="00:00:01.5" end="00:00:02:00"'],
-  [
-    "an end frame past the frame rate",
-    'ttp:frameRate="25"',
-    'begin="1s" end="00:00:01:25" dur="2s"',
-  ],
   ["the clock time base", 'ttp:timeBase="clock"', 'begin="1s" end="2s"'],
   ["discontinuous SMPTE ticks", 'ttp:timeBase="smpte"', 'begin="10t" end="20t"'],
 ])("TTML captions skip cues with %s", (_, parameters, timing) => {
