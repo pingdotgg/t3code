@@ -3143,6 +3143,33 @@ const make = Effect.gen(function* () {
         yield* fs.remove(file, { force: true });
     }
   });
+  const cleanStaleTempPacks = Effect.fn("StorageCleanup.cleanStaleTempPacks")(function* (
+    repoDir: string,
+    now: number,
+  ) {
+    const objectsDir = path.join(repoDir, "objects");
+    for (const [directory, pattern] of [
+      [objectsDir, /^\.t3-pack-/],
+      [path.join(objectsDir, "pack"), /^tmp_(?:pack|idx|rev|bitmap)_/],
+    ] as const) {
+      const entries = yield* fs
+        .readDirectory(directory)
+        .pipe(Effect.orElseSucceed((): string[] => []));
+      for (const entry of entries.filter((name) => pattern.test(name))) {
+        const target = path.join(directory, entry);
+        const info = yield* fs.lstat(target).pipe(Effect.orElseSucceed(() => null));
+        if (info === null || !Option.exists(info.mtime, (time) => time.getTime() < now - HOUR_MS))
+          continue;
+        yield* fs
+          .remove(target, { recursive: true, force: true })
+          .pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("stale checkpoint temp pack removal failed", { cause }),
+            ),
+          );
+      }
+    }
+  });
   const checkpointHoldLookupRoots = () =>
     sql<{ readonly cwd: string }>`
       SELECT DISTINCT cwd FROM (
@@ -3525,6 +3552,7 @@ const make = Effect.gen(function* () {
       if (incompleteRestores.has(repoDir)) continue;
       yield* Effect.gen(function* () {
         yield* releasePromisorPacks(repoDir, now);
+        yield* cleanStaleTempPacks(repoDir, now);
         yield* git.execute({
           operation: "StorageCleanup.maintainCheckpointRepository",
           cwd: repoDir,

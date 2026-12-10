@@ -2501,6 +2501,80 @@ describe("checkpoint ref cleanup", () => {
       }).pipe(Effect.provide(Sqlite.layerMemory)),
     ),
   );
+
+  it.live("removes a shadow's temporary packs once they are an hour old", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, fs, repo, shadowStoreFor } = yield* checkpointCleanupFixture();
+        const store = yield* shadowStoreFor(`${repo}/.git`);
+        yield* store.addRefs([]);
+        const objects = store.shadow.objectsDir;
+        const stale = [
+          `${objects}/pack/tmp_pack_stale`,
+          `${objects}/pack/tmp_idx_stale`,
+          `${objects}/.t3-pack-stale`,
+        ];
+        const fresh = [`${objects}/pack/tmp_pack_fresh`, `${objects}/.t3-pack-fresh`];
+        for (const staging of [`${objects}/.t3-pack-stale`, `${objects}/.t3-pack-fresh`]) {
+          yield* fs.makeDirectory(staging);
+          yield* fs.writeFileString(`${staging}/tmp_pack_inner`, "half a pack");
+          yield* fs.chmod(`${staging}/tmp_pack_inner`, 0o444);
+        }
+        for (const file of [...stale.slice(0, 2), fresh[0]!]) {
+          yield* fs.writeFileString(file, "half a pack");
+          yield* fs.chmod(file, 0o444);
+        }
+        const twoHoursAgo = DateTime.toDateUtc(
+          DateTime.makeUnsafe((yield* Clock.currentTimeMillis) - 2 * 60 * 60 * 1_000),
+        );
+        for (const target of stale) yield* fs.utimes(target, twoHoursAgo, twoHoursAgo);
+        yield* service.runNow;
+        expect(yield* Effect.forEach([...stale, ...fresh], (target) => fs.exists(target))).toEqual([
+          false,
+          false,
+          false,
+          true,
+          true,
+        ]);
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
+
+  it.live("ages a shadow's temporary pack links by the link, not by what it names", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, fs, repo, shadowStoreFor } = yield* checkpointCleanupFixture();
+        const store = yield* shadowStoreFor(`${repo}/.git`);
+        yield* store.addRefs([]);
+        const objects = store.shadow.objectsDir;
+        const outside = yield* fs.makeTempDirectoryScoped();
+        yield* fs.writeFileString(`${outside}/external`, "outside data");
+        const twoHoursAgo = DateTime.toDateUtc(
+          DateTime.makeUnsafe((yield* Clock.currentTimeMillis) - 2 * 60 * 60 * 1_000),
+        );
+        yield* fs.utimes(outside, twoHoursAgo, twoHoursAgo);
+        const dangling = `${objects}/pack/tmp_pack_dangling`;
+        const staleLink = `${objects}/.t3-pack-linked`;
+        const freshLink = `${objects}/pack/tmp_idx_linked`;
+        yield* fs.symlink(`${outside}/missing`, dangling);
+        yield* fs.symlink(outside, staleLink);
+        yield* fs.symlink(outside, freshLink);
+        for (const link of [dangling, staleLink]) {
+          yield* Effect.sync(() => NodeFS.lutimesSync(link, twoHoursAgo, twoHoursAgo));
+        }
+        yield* service.runNow;
+        expect(
+          yield* Effect.forEach([dangling, staleLink, freshLink], (link) =>
+            fs.lstat(link).pipe(
+              Effect.as(true),
+              Effect.orElseSucceed(() => false),
+            ),
+          ),
+        ).toEqual([false, false, true]);
+        expect(yield* fs.readFileString(`${outside}/external`)).toBe("outside data");
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
 });
 
 it.live("removes config sections of deleted branches and keeps live and unborn ones", () =>

@@ -1,10 +1,15 @@
-import { VcsCheckpointStorageError } from "@t3tools/contracts";
+import { VcsCheckpointStorageError, type VcsError } from "@t3tools/contracts";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
+import * as Cause from "effect/Cause";
 import * as Digest from "effect/crypto/Digest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import type * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
 import * as Schedule from "effect/Schedule";
+import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
 import { gitBool } from "./checkpointCaptureIndex.ts";
@@ -17,11 +22,14 @@ export interface CheckpointShadowRepo {
 }
 
 const OBJECT_LIST_MAX_OUTPUT_BYTES = 256 * 1024 * 1024;
+const PACK_OBJECTS_TIMEOUT_MS = 120_000;
 // Git reports the empty tree present even when nothing stores it, so write it explicitly.
 const EMPTY_TREES = new Set([
   "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
   "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321",
 ]);
+
+type CopyError = VcsError | PlatformError.PlatformError;
 
 export const shadowRepoFor = Effect.fnUntraced(function* (
   digest: Digest.Digest["Service"],
@@ -67,12 +75,15 @@ export const make = (options: {
   readonly path: Path.Path;
   readonly platform: NodeJS.Platform;
   readonly durableWrite: ReadonlyArray<string>;
+  readonly scope: Scope.Scope;
 }) => {
-  const { execute, fileSystem, path, platform, durableWrite } = options;
+  const { execute, fileSystem, path, platform, durableWrite, scope } = options;
   const ready = new Set<string>();
   const partialClones = new Set<string>();
   const partialSources = new Map<string, boolean>();
   const locks = new Map<string, Semaphore.Semaphore>();
+  const seededTrees = new Map<string, string>();
+  const coldSeeds = new Map<string, Deferred.Deferred<string, CopyError>>();
 
   const renameUnlessPresent = (from: string, to: string) =>
     fileSystem
@@ -227,6 +238,63 @@ export const make = (options: {
     );
   });
 
+  const publish = (from: string, to: string) =>
+    fileSystem.link(from, to).pipe(
+      Effect.catchIf(
+        (cause) => cause.reason._tag === "PermissionDenied" || cause.reason._tag === "Unknown",
+        () =>
+          Effect.flatMap(fileSystem.exists(to), (exists) =>
+            exists ? Effect.void : fileSystem.rename(from, to),
+          ),
+      ),
+      Effect.catchIf(
+        (cause) => cause.reason._tag === "AlreadyExists",
+        () => Effect.void,
+      ),
+    );
+
+  const seedOnce = Effect.fnUntraced(function* (
+    repoDir: string,
+    tree: string,
+    seed: Effect.Effect<void, CopyError>,
+    cacheTree: boolean,
+  ) {
+    while (true) {
+      const claim = yield* Effect.uninterruptible(
+        Effect.gen(function* () {
+          const active = coldSeeds.get(repoDir);
+          if (active !== undefined) return { _tag: "wait", done: active } as const;
+          const base = cacheTree ? seededTrees.get(repoDir) : undefined;
+          if (base !== undefined) return { _tag: "cached", base } as const;
+          const done = Deferred.makeUnsafe<string, CopyError>();
+          coldSeeds.set(repoDir, done);
+          const fiber = yield* Effect.forkIn(Effect.as(seed, tree), scope).pipe(
+            Effect.onError((cause) =>
+              Effect.sync(() => {
+                if (coldSeeds.get(repoDir) === done) coldSeeds.delete(repoDir);
+                Deferred.doneUnsafe(done, Effect.failCause(cause));
+              }),
+            ),
+          );
+          fiber.addObserver((exit) => {
+            if (cacheTree && Exit.isSuccess(exit)) seededTrees.set(repoDir, tree);
+            if (coldSeeds.get(repoDir) === done) coldSeeds.delete(repoDir);
+            Deferred.doneUnsafe(done, exit);
+          });
+          return { _tag: "lead", done } as const;
+        }),
+      );
+      if (claim._tag === "cached") return { _tag: "waited", base: claim.base } as const;
+      if (claim._tag === "lead") {
+        yield* Deferred.await(claim.done);
+        return { _tag: "seeded" } as const;
+      }
+      const exit = yield* Effect.exit(Deferred.await(claim.done));
+      if (Exit.isSuccess(exit)) return { _tag: "waited", base: exit.value } as const;
+      if (Cause.hasInterruptsOnly(exit.cause)) return yield* Effect.failCause(exit.cause);
+    }
+  });
+
   // Only a partial clone may lack objects its own trees name; anywhere else that is corruption.
   const isPartialClone = Effect.fnUntraced(function* (
     repo: CheckpointShadowRepo,
@@ -274,20 +342,51 @@ export const make = (options: {
           args: [...gitDirArgs(repo.repoDir), ...args],
           ...input,
         });
-      const pack = (objects: Iterable<string>) =>
-        run(
-          [
-            ...durableWrite,
-            "-c",
-            "pack.compression=1",
-            "pack-objects",
-            "--window=0",
-            "--depth=0",
-            "-q",
-            path.join(repo.objectsDir, "pack", "pack"),
-          ],
-          { env: borrowing, stdin: `${[...objects].join("\n")}\n` },
-        ).pipe(Effect.map((packed) => packed.stdout.trim()));
+      const pack = (objects: Iterable<string>, promisor = false) =>
+        Effect.acquireUseRelease(
+          fileSystem.makeTempDirectory({ directory: repo.objectsDir, prefix: ".t3-pack-" }),
+          Effect.fnUntraced(function* (staging) {
+            const hash = (yield* run(
+              [
+                ...durableWrite,
+                "-c",
+                "pack.compression=1",
+                "pack-objects",
+                "--window=0",
+                "--depth=0",
+                "-q",
+                path.join(staging, "pack"),
+              ],
+              {
+                env: borrowing,
+                stdin: `${[...objects].join("\n")}\n`,
+                timeoutMs: PACK_OBJECTS_TIMEOUT_MS,
+              },
+            )).stdout.trim();
+            if (hash === "") return;
+            const name = `pack-${hash}`;
+            if (promisor) {
+              yield* Effect.scoped(
+                Effect.flatMap(
+                  fileSystem.open(path.join(staging, `${name}.promisor`), { flag: "w" }),
+                  (file) => file.sync,
+                ),
+              );
+            }
+            const written = new Set(yield* fileSystem.readDirectory(staging));
+            const packDir = path.join(repo.objectsDir, "pack");
+            yield* fileSystem.makeDirectory(packDir, { recursive: true });
+            yield* Effect.forEach(
+              [".promisor", ".pack", ".rev", ".idx"]
+                .map((extension) => `${name}${extension}`)
+                .filter((file) => written.has(file)),
+              (file) => publish(path.join(staging, file), path.join(packDir, file)),
+              { discard: true },
+            ).pipe(Effect.uninterruptible);
+          }),
+          (staging) =>
+            fileSystem.remove(staging, { recursive: true, force: true }).pipe(Effect.ignore),
+        );
       const listObjects = (args: ReadonlyArray<string>, stdin: string, env = borrowing) =>
         run(args, {
           env,
@@ -337,24 +436,18 @@ export const make = (options: {
         );
       });
       const lineage = (yield* run(
-        ["rev-list", "--no-walk=unsorted", "--format=%H %P", commit, `${commit}^@`],
+        ["rev-list", "--no-walk=unsorted", "--format=%H %T %P", commit, `${commit}^@`],
         { env: borrowing },
       )).stdout
         .split("\n")
         .filter((line) => line !== "" && !line.startsWith("commit "))
         .map((line) => line.split(" ").filter((oid) => oid !== ""));
-      const parentsOf = new Map(lineage.map(([oid = "", ...parents]) => [oid, parents]));
-      const parents = lineage[0]?.slice(1) ?? [];
+      const parentsOf = new Map(lineage.map(([oid = "", , ...parents]) => [oid, parents]));
+      const [, tree = "", ...parents] = lineage[0] ?? [];
       const grandparents = new Set(parents.flatMap((parent) => parentsOf.get(parent) ?? []));
 
       const partialClone = yield* isPartialClone(repo, operation);
-      const newest = yield* run(
-        ["for-each-ref", "--count=1", "--sort=-committerdate", "--format=%(tree)", "refs/t3/"],
-        { allowNonZeroExit: true },
-      );
-      let base: string | undefined =
-        newest.exitCode === 0 && newest.stdout.trim() !== "" ? newest.stdout.trim() : undefined;
-      while (true) {
+      const copy = Effect.fnUntraced(function* (base: string | undefined) {
         const listed = yield* run(
           [
             "rev-list",
@@ -371,10 +464,7 @@ export const make = (options: {
             outputMode: "error",
           },
         );
-        if (listed.exitCode !== 0) {
-          base = undefined;
-          continue;
-        }
+        if (listed.exitCode !== 0) return false;
         const candidates = new Set([commit, ...parents]);
         const promised = new Set<string>();
         for (const line of listed.stdout.split("\n")) {
@@ -396,10 +486,7 @@ export const make = (options: {
             .map((line) => line.slice(0, -" missing".length)),
         );
         // Objects under a base the shadow does not hold itself may be missing too.
-        if (base !== undefined && missing.has(base)) {
-          base = undefined;
-          continue;
-        }
+        if (base !== undefined && missing.has(base)) return false;
         if ([...candidates, base].some((oid) => oid !== undefined && EMPTY_TREES.has(oid))) {
           yield* run([...durableWrite, "hash-object", "-w", "-t", "tree", "--stdin"], {
             stdin: "",
@@ -410,14 +497,7 @@ export const make = (options: {
           promised.size === 0 ? new Set<string>() : yield* promisorObjects(candidates, promised);
         if (promisor.size > 0) {
           yield* markPartialClone(repo, operation);
-          const marker = path.join(
-            repo.objectsDir,
-            "pack",
-            `pack-${yield* pack(promisor)}.promisor`,
-          );
-          yield* Effect.scoped(
-            Effect.flatMap(fileSystem.open(marker, { flag: "w" }), (file) => file.sync),
-          );
+          yield* pack(promisor, true);
         }
         const copied = [...candidates].filter((oid) => missing.has(oid) && !promisor.has(oid));
         if (copied.length > 0) yield* pack(copied);
@@ -427,7 +507,33 @@ export const make = (options: {
           ),
         );
         if (boundary.length > 0) yield* addShallow(repo, boundary);
-        return;
+        return true;
+      });
+      const copyFull = Effect.asVoid(copy(undefined));
+      const copyOnto = (base: string) =>
+        copy(base).pipe(
+          Effect.tap((copied) =>
+            Effect.sync(() => {
+              if (copied && !partialClone) seededTrees.set(repo.repoDir, tree);
+              else if (seededTrees.get(repo.repoDir) === base) seededTrees.delete(repo.repoDir);
+            }),
+          ),
+        );
+      const newestRefTree = run(
+        ["for-each-ref", "--count=1", "--sort=-committerdate", "--format=%(tree)", "refs/t3/"],
+        { allowNonZeroExit: true },
+      ).pipe(
+        Effect.map((newest) =>
+          newest.exitCode === 0 && newest.stdout.trim() !== "" ? newest.stdout.trim() : undefined,
+        ),
+      );
+      const cached = partialClone ? undefined : seededTrees.get(repo.repoDir);
+      if (cached !== undefined && (yield* copyOnto(cached))) return;
+      const refTree = coldSeeds.has(repo.repoDir) ? undefined : yield* newestRefTree;
+      if (refTree !== undefined && refTree !== cached && (yield* copyOnto(refTree))) return;
+      while (true) {
+        const seeded = yield* seedOnce(repo.repoDir, tree, copyFull, !partialClone);
+        if (seeded._tag === "seeded" || (yield* copyOnto(seeded.base))) return;
       }
     },
     (effect, repo, _commit, operation) =>

@@ -2156,6 +2156,7 @@ it.effect.each(["committed", "unborn"] as const)(
         path,
         platform: yield* HostProcess.Platform,
         durableWrite: [],
+        scope: yield* Effect.scope,
       }).ensure(checkpoints, cwd, "checkpoint-test");
       const commands = yield* captureRecordingGitCommands(cwd, checkpointRef);
 

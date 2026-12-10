@@ -786,6 +786,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   const digest = yield* Digest.Digest;
   const { checkpointReposDir } = yield* ServerConfig.ServerConfig;
   const hostPlatform = yield* HostProcess.Platform;
+  const serviceScope = yield* Effect.scope;
   // Returns stdout, or null when there is no work tree. A non-repository exits 128 like a broken
   // one, so only Git's message (pinned to the C locale) or a missing cwd tells them apart.
   const probeWorkTree = Effect.fn("GitVcsDriver.probeWorkTree")(function* (
@@ -1285,6 +1286,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     path,
     platform: hostPlatform,
     durableWrite,
+    scope: serviceScope,
   });
 
   // Checkpoints must handle existing paths beyond Windows MAX_PATH, even when
