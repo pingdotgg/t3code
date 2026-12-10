@@ -994,7 +994,7 @@ describe("VcsStatusBroadcaster", () => {
         const release = yield* Deferred.make<void>();
         const started = new Set<string>();
         const reads = new Set<string>();
-        const delayedUpdates: Array<number | undefined> = [];
+        const delayedUpdates: Array<readonly [number | undefined, number | undefined]> = [];
         const fresh = yield* Deferred.make<void>();
         state.currentRemoteStatus = { ...baseRemoteStatus, behindCount: 1 };
         state.beforeRemoteStatusAt = (cwd) =>
@@ -1014,7 +1014,7 @@ describe("VcsStatusBroadcaster", () => {
             Stream.runForEach((event) => {
               if (event._tag === "snapshot") return Queue.offer(ready, undefined);
               if (event._tag === "remoteUpdated" && cwd === delayed) {
-                delayedUpdates.push(event.remote?.aheadCount);
+                delayedUpdates.push([event.remote?.aheadCount, event.remote?.refsRevision]);
                 if (event.remote?.aheadCount === 1) return Deferred.succeed(fresh, undefined);
               }
               return Effect.void;
@@ -1025,6 +1025,7 @@ describe("VcsStatusBroadcaster", () => {
         yield* Effect.forEach(active, subscribe);
         yield* TestClock.adjust("30 seconds");
         yield* Effect.forEach(active, () => Queue.take(entered));
+        state.refsGeneration = 2;
         yield* subscribe(delayed);
         const enabledAlias = yield* subscribe(alias);
         yield* subscribe(control);
@@ -1035,14 +1036,18 @@ describe("VcsStatusBroadcaster", () => {
         yield* svc.refreshLocalStatus(delayed);
         yield* Deferred.await(fresh);
         assert.equal((yield* svc.getStatus({ cwd: delayed })).aheadCount, 1);
-        assert.deepEqual(delayedUpdates, [1]);
+        assert.deepEqual(delayedUpdates, [[1, undefined]]);
         yield* Fiber.interrupt(enabledAlias);
         yield* Deferred.succeed(release, undefined);
         assert.equal(yield* Queue.take(entered), control);
         assert.isFalse(started.has(delayed));
         yield* TestClock.adjust("1 millis");
         assert.equal((yield* svc.getStatus({ cwd: delayed })).aheadCount, 1);
-        assert.deepEqual(delayedUpdates, [1]);
+        assert.equal((yield* svc.getStatus({ cwd: delayed })).refsRevision, 2);
+        assert.deepEqual(delayedUpdates, [
+          [1, undefined],
+          [1, 2],
+        ]);
       }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
     },
   );

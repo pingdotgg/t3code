@@ -582,11 +582,25 @@ export const make = Effect.gen(function* () {
     ) {
       const [changed, value] = yield* Ref.modify(cacheRef, (cache) => {
         const previous = cache.get(cwd) ?? { local: null, remote: null };
+        let next = remote?.branch === previous.local?.value.refName ? remote : null;
         if (options?.observedRemote !== undefined && previous.remote !== options.observedRemote) {
-          return [[false, previous.remote?.value ?? null], cache] as const;
+          // A turn can publish newer divergence while a fetch independently advances refs.
+          const current = previous.remote;
+          const refsRevision = next?.value?.refsRevision;
+          if (
+            !current?.value ||
+            current.branch === null ||
+            current.branch !== next?.branch ||
+            refsRevision === undefined ||
+            (current.value.refsRevision !== undefined && refsRevision <= current.value.refsRevision)
+          ) {
+            return [[false, current?.value ?? null], cache] as const;
+          }
+          const value = { ...current.value, refsRevision };
+          next = { ...current, value, fingerprint: fingerprintStatusPart(value) };
+        } else {
+          upstreamReads.delete(cwd);
         }
-        upstreamReads.delete(cwd);
-        const next = remote?.branch === previous.local?.value.refName ? remote : null;
         return [
           [previous.remote?.fingerprint !== next?.fingerprint, next?.value ?? null],
           retainCachedStatus(cache, cwd, { ...previous, remote: next }),
