@@ -31,6 +31,7 @@ import Migration0025 from "./Migrations/025_PageTemplates.ts";
 import Migration0026 from "./Migrations/026_FormLinks.ts";
 import Migration0027 from "./Migrations/027_RevisionActors.ts";
 import Migration0028 from "./Migrations/028_PageSessions.ts";
+import Migration0029 from "./Migrations/029_AgentRequests.ts";
 import * as SpacesSql from "./SpacesSql.ts";
 
 const APPLICATION_ID = 0x53504143;
@@ -63,6 +64,7 @@ const migrationEntries = [
   [26, "FormLinks", Migration0026],
   [27, "RevisionActors", Migration0027],
   [28, "PageSessions", Migration0028],
+  [29, "AgentRequests", Migration0029],
 ] as const;
 
 export class SpacesDatabaseMismatchError extends Schema.TaggedError<SpacesDatabaseMismatchError>()(

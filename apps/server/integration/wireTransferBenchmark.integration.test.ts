@@ -158,6 +158,7 @@ import * as SourceControlDiscovery from "../src/sourceControl/SourceControlDisco
 import * as SourceControlRepositoryService from "../src/sourceControl/SourceControlRepositoryService.ts";
 import * as SourceControlSignIn from "../src/sourceControl/SourceControlSignIn.ts";
 import * as CommentDispatchService from "../src/spaces/CommentDispatchService.ts";
+import * as SpaceAgentService from "../src/spaces/agent/SpaceAgentService.ts";
 import * as PageSharingMock from "../src/spaces/PageSharing.testkit.ts";
 import * as SpacesService from "../src/spaces/SpacesService.ts";
 import * as StorageCleanup from "../src/storageCleanup.ts";
@@ -1300,9 +1301,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(ProcessDiagnostics.ProcessDiagnostics)({}),
         Layer.mock(ProcessResourceMonitor.ProcessResourceMonitor)({}),
         Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({}),
-        Layer.mock(ProjectService.ProjectService)({
-          getShell: () => Effect.succeedNone,
-        }),
+        Layer.mock(ProjectService.ProjectService)({ getShell: () => Effect.succeedNone }),
         Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({}),
         Layer.mock(ProviderAuthService.ProviderAuthService)({}),
         Layer.mock(ProviderInstallation.ProviderInstallation)({}),
@@ -1344,6 +1343,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(SpacesService.SpacesService)({ getCapability: () => Effect.succeed(null) }),
         PageSharingMock.layer,
         Layer.mock(CommentDispatchService.CommentDispatchService)({}),
+        Layer.mock(SpaceAgentService.SpaceAgentService)({}),
         Layer.mock(StorageCleanup.StorageCleanup)({}),
         Layer.mock(DatabaseStorage.DatabaseStorage)({}),
         Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),

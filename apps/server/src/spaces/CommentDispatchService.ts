@@ -13,15 +13,11 @@ import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
-import * as Project from "../project/ProjectService.ts";
-import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { forkParked } from "../serverActivation.ts";
-import * as ServerSettings from "../serverSettings.ts";
 import { dispatchStatusOf, isTerminalDispatchRun } from "./comments/dispatchStatus.ts";
 import { commentDispatchMessage } from "./comments/dispatchMessage.ts";
-import { resolveCommentLaunch } from "./comments/launchDefaults.ts";
+import { deliveryFailure, makeAgentDelivery } from "./agent/delivery.ts";
 import * as SpacesService from "./SpacesService.ts";
 
 export class CommentDispatchService extends Context.Service<
@@ -36,19 +32,11 @@ export class CommentDispatchService extends Context.Service<
   }
 >()("t2/spaces/CommentDispatchService") {}
 
-const failure = (reason: C.SpaceCommentError["reason"], id?: C.SpaceCommentId) =>
-  new C.SpaceCommentError(id === undefined ? { reason } : { reason, id });
-
 export const make = Effect.gen(function* () {
   const spaces = yield* SpacesService.SpacesService;
   const threadManagement = yield* ThreadManagement.ThreadManagementService;
-  const threadLaunch = yield* ThreadLaunch.ThreadLaunchService;
   const engine = yield* Orchestrator.OrchestratorV2;
-  const launchContext = yield* Effect.context<
-    | Project.ProjectService
-    | ServerSettings.ServerSettingsService
-    | ProviderRegistry.ProviderRegistry
-  >();
+  const { sendExisting, startNew } = yield* makeAgentDelivery;
   const tracked = new Set<OrchestrationV2Run["id"]>();
 
   const observeRun = Effect.fn("CommentDispatchService.observeRun")(function* (
@@ -73,78 +61,6 @@ export const make = Effect.gen(function* () {
     yield* Effect.forEach(runs, observeRun, { discard: true });
   });
 
-  type Delivery = {
-    readonly commandId: CommandId;
-    readonly messageId: MessageId;
-    readonly text: string;
-    readonly context: OrchestrationMessageContext | undefined;
-    readonly createdBy: "user";
-    readonly creationSource: "web" | "mobile";
-  };
-  const reason = (error: { readonly _tag: string }) =>
-    error._tag === "ThreadManagementThreadArchivedError"
-      ? failure("thread_archived")
-      : error._tag === "ThreadManagementThreadNotFoundError"
-        ? failure("thread_not_found")
-        : failure("dispatch_failed");
-
-  const sendExisting = Effect.fn("CommentDispatchService.sendExisting")(function* (
-    threadId: ThreadId,
-    delivery: Delivery,
-  ) {
-    const shell = yield* threadManagement.getThreadShell(threadId).pipe(Effect.mapError(reason));
-    if (shell === null || shell.deletedAt !== null) return yield* failure("thread_not_found");
-    if (shell.archivedAt !== null) return yield* failure("thread_archived");
-    const result = yield* threadManagement
-      .sendToThread({
-        projectId: shell.projectId,
-        commandId: delivery.commandId,
-        threadId,
-        messageId: delivery.messageId,
-        text: delivery.text,
-        attachments: [],
-        ...(delivery.context === undefined ? {} : { context: delivery.context }),
-        mode: "queue",
-        createdBy: delivery.createdBy,
-        creationSource: delivery.creationSource,
-      })
-      .pipe(Effect.mapError(reason));
-    return { projectId: shell.projectId, threadId, run: result.run };
-  });
-
-  const startNew = Effect.fn("CommentDispatchService.startNew")(function* (
-    projectId: ProjectId,
-    threadId: ThreadId,
-    delivery: Delivery & { readonly title: string },
-  ) {
-    const defaults = yield* resolveCommentLaunch(projectId).pipe(
-      Effect.provideContext(launchContext),
-    );
-    const launched = yield* threadLaunch
-      .launch({
-        commandId: delivery.commandId,
-        threadId,
-        projectId,
-        title: delivery.title,
-        ...defaults,
-        workspaceStrategy: { type: "root" },
-        initialMessage: {
-          messageId: delivery.messageId,
-          text: delivery.text,
-          attachments: [],
-          ...(delivery.context === undefined ? {} : { context: delivery.context }),
-        },
-        createdBy: delivery.createdBy,
-        creationSource: delivery.creationSource,
-      })
-      .pipe(Effect.mapError(reason));
-    const run = launched.projection.runs.find(
-      (candidate) => candidate.userMessageId === delivery.messageId,
-    );
-    if (run === undefined) return yield* failure("dispatch_failed");
-    return { projectId, threadId, run };
-  });
-
   const dispatch = Effect.fn("CommentDispatchService.dispatch")(function* (
     input: C.SpaceCommentDispatchInput,
   ) {
@@ -160,7 +76,7 @@ export const make = Effect.gen(function* () {
 
     if (comment.dispatch !== undefined) {
       if (comment.dispatch.threadId !== wanted)
-        return yield* failure("already_dispatched", commentId);
+        return yield* deliveryFailure("already_dispatched", commentId);
       const stored = yield* spaces.recordCommentDispatch({
         environmentId: input.environmentId,
         commentId,

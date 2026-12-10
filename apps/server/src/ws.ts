@@ -174,6 +174,7 @@ import * as SpacePageShareService from "./spaces/PageShareService.ts";
 import * as SpacePageShareService from "./spaces/PageShareService.ts";
 import * as SpacesRpc from "./spaces/Rpc.ts";
 import * as CommentDispatchService from "./spaces/CommentDispatchService.ts";
+import * as SpaceAgentService from "./spaces/agent/SpaceAgentService.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as DefectReporter from "./observability/DefectReporter.ts";

@@ -29,6 +29,7 @@ import * as AllPagesOps from "./service/AllPages.ts";
 import * as TemplateOps from "./service/Templates.ts";
 import * as RevisionOps from "./service/Revisions.ts";
 import * as PageSessionOps from "./service/PageSessionOps.ts";
+import * as AgentAskOps from "./service/AgentAsks.ts";
 import * as ListOps from "./service/Lists.ts";
 import * as DatabaseChangeOps from "./service/DatabaseChanges.ts";
 import * as PageChangeOps from "./service/PageChanges.ts";
@@ -213,6 +214,23 @@ export class SpacesService extends Context.Service<
     readonly recordPageReferences: (
       input: PageSessionOps.RecordPageReferencesInput,
     ) => Effect.Effect<void, C.SpaceServiceError>;
+    /** The live page (and block) an Ask agent request targets, and the session an earlier send of the same request used. */
+    readonly prepareAgentAsk: (input: AgentAskOps.PrepareAgentAskInput) => Effect.Effect<
+      {
+        readonly page: {
+          readonly id: C.SpacePageId;
+          readonly spaceId: C.SpaceId;
+          readonly title: string;
+        };
+        readonly resolvedBlockId: C.SpaceBlockId | undefined;
+        readonly existing: AgentAskOps.AskSession | undefined;
+      },
+      C.SpaceServiceError
+    >;
+    /** Stores the session an Ask agent request went to; the same request replays the stored row. */
+    readonly recordAgentAsk: (
+      input: AgentAskOps.RecordAgentAskInput,
+    ) => Effect.Effect<AgentAskOps.AskSession, C.SpaceServiceError>;
     readonly setPageTemplate: (input: unknown) => Effect.Effect<{}, C.SpaceServiceError>;
     readonly listTemplates: (
       input: unknown,
@@ -438,6 +456,7 @@ const make = Effect.fn("SpacesService.make")(function* (
   const templates = TemplateOps.make(runtime);
   const revisions = RevisionOps.make(runtime);
   const pageSessions = PageSessionOps.make(runtime);
+  const agentAsks = AgentAskOps.make(runtime);
   const reads = ReadOps.make(runtime);
   const synced = SyncedOps.make(runtime);
   const comments = CommentOps.make(runtime);
@@ -494,6 +513,8 @@ const make = Effect.fn("SpacesService.make")(function* (
     listPageRevisions: revisions.listPageRevisions,
     listPageSessions: pageSessions.listPageSessions,
     recordPageReferences: pageSessions.recordPageReferences,
+    prepareAgentAsk: agentAsks.prepareAgentAsk,
+    recordAgentAsk: agentAsks.recordAgentAsk,
     setPageTemplate: templates.setPageTemplate,
     listTemplates: templates.listTemplates,
     updatePage: mutations.updatePage,

@@ -1,3 +1,10 @@
+import {
+  CommandId,
+  MessageId,
+  type OrchestrationMessageContext,
+  ThreadId,
+} from "@t2code/contracts";
+import * as C from "@t2code/contracts/spaces";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -7,6 +14,8 @@ import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import { forkParked } from "../../serverActivation.ts";
 import * as SpacesService from "../SpacesService.ts";
+import { agentAskMessage } from "./askMessage.ts";
+import { makeAgentDelivery } from "./delivery.ts";
 import { pageReferencesOf } from "./pageReferences.ts";
 
 const SEEN_MESSAGES_MAX = 512;
@@ -14,15 +23,20 @@ const SEEN_MESSAGES_MAX = 512;
 export class SpaceAgentService extends Context.Service<
   SpaceAgentService,
   {
+    /** Sends a request about a page, a block or a selection to a session; the same request id is the same send. */
+    readonly ask: (
+      input: C.SpaceAgentAskInput,
+    ) => Effect.Effect<C.SpaceAgentAskResult, C.SpaceServiceError>;
     /** Notes the sessions that referenced a page; started once with the server. */
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
   }
 >()("t2/spaces/agent/SpaceAgentService") {}
 
-const make = Effect.gen(function* () {
+export const make = Effect.gen(function* () {
   const spaces = yield* SpacesService.SpacesService;
   const engine = yield* Orchestrator.OrchestratorV2;
   const identity = yield* ServerEnvironment.ServerEnvironmentIdentity;
+  const { sendExisting, startNew } = yield* makeAgentDelivery;
   const seen = new Set<string>();
   const firstSight = (messageId: string) => {
     if (seen.has(messageId)) return false;
@@ -60,7 +74,68 @@ const make = Effect.gen(function* () {
     );
   });
 
-  return { start };
+  const ask = Effect.fn("SpaceAgentService.ask")(function* (input: C.SpaceAgentAskInput) {
+    const { requestId, environmentId, pageId } = input;
+    const newThreadId = ThreadId.make(`space-ask-thread:${requestId}`);
+    const { page, resolvedBlockId, existing } = yield* spaces.prepareAgentAsk({
+      environmentId,
+      requestId,
+      pageId,
+      ...(input.target.kind === "new" ? { threadId: newThreadId } : {}),
+      ...(input.blockId === undefined ? {} : { blockId: input.blockId }),
+    });
+    if (existing !== undefined) return { status: "sent" as const, ...existing };
+
+    const captured = yield* spaces
+      .captureContextSnapshot({
+        environmentId,
+        contextId: `ask-${requestId}`,
+        target:
+          resolvedBlockId === undefined
+            ? { kind: "page", pageId }
+            : { kind: "block", blockId: resolvedBlockId },
+      })
+      .pipe(Effect.orElseSucceed(() => undefined));
+    const delivery = {
+      commandId: CommandId.make(`space-ask:${requestId}`),
+      messageId: MessageId.make(`space-ask-message:${requestId}`),
+      text: agentAskMessage({
+        mode: input.mode,
+        pageTitle: page.title,
+        environmentId,
+        pageId,
+        blockId: resolvedBlockId,
+        quote: input.quote,
+        prompt: input.prompt,
+        action: input.action,
+        language: input.language,
+      }),
+      context:
+        captured?.status === "captured"
+          ? ({ version: 1, records: [captured.record] } satisfies OrchestrationMessageContext)
+          : undefined,
+      createdBy: "user",
+      creationSource: input.creationSource,
+    } as const;
+    const pageName = page.title || "Untitled page";
+    const sent = yield* input.target.kind === "thread"
+      ? sendExisting(input.target.threadId, delivery)
+      : startNew(input.target.projectId, newThreadId, {
+          ...delivery,
+          title: `${input.action === "draft" ? "Draft" : "Ask about"} ${pageName}`,
+        });
+    const recorded = yield* spaces.recordAgentAsk({
+      environmentId,
+      requestId,
+      pageId,
+      projectId: sent.projectId,
+      threadId: sent.threadId,
+      runId: sent.run.id,
+    });
+    return { status: "sent" as const, ...recorded };
+  });
+
+  return { ask, start };
 });
 
 export const layer = Layer.effect(SpaceAgentService, make);

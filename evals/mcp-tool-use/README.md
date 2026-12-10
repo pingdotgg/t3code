@@ -51,6 +51,10 @@ pnpm mcp-tool-use --model gpt-6.3-astra --cases mcp-tool-use/cases/pull-request-
 
 `cases/spaces-pages.ndjson` checks `t2_spaces_pages_duplicate`: one duplicate call with `includeSubpages` set to what the user asked for, never a hand-built copy, and two controls (a blank new page, copying a few blocks of text) that must not use it. Source: Spaces round 3, B2.
 
+## Spaces ask cases
+
+`cases/spaces-ask.ndjson` checks the message Ask agent and Draft with agent send to a session (`agentAskMessage`): improving a block edits only the target and leaves no comment, a just-ask question changes nothing, summarize adds a block, a draft fills the existing page without creating another, and translate rewrites in place. Prompts are copied from the function's output. Source: Spaces round 3, C1 and C6.
+
 ## Device manager cases
 
 `cases/device-manager.ndjson` ports nine mechanisms from the [device-routing investigation described in #25661](https://github.com/pingdotgg/t3code/pull/25661) and adds seven cases from t3dotgg’s 2026-10-26 fleet device investigation, and two from [#36192](https://github.com/pingdotgg/t3code/issues/36192). All prompts, files, hosts and prior turns are authored Acme data; the fleet cases cite finding ids without carrying source transcripts or identifiers.
