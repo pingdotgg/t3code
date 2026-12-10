@@ -21,6 +21,20 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import { readCaller, unavailable } from "../../threadAccess.ts";
 import { EnvironmentToolkit } from "./tools.ts";
 
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+// Keep whole grapheme clusters within the code point limit so a flag or joined emoji is never cut.
+function cutInstructions(text: string, limit: number) {
+  let kept = "";
+  let count = 0;
+  for (const { segment } of graphemes.segment(text)) {
+    count += Array.from(segment).length;
+    if (count > limit) return { text: kept, truncated: true };
+    kept += segment;
+  }
+  return { text: kept, truncated: false };
+}
+
 export function preferences(settings: ServerSettings) {
   const {
     defaultThreadEnvMode,
@@ -29,7 +43,7 @@ export function preferences(settings: ServerSettings) {
     backgroundActivity,
     sourceControlWritingStyle,
   } = settings;
-  const characters = Array.from(sourceControlWritingStyle.customInstructions);
+  const instructions = cutInstructions(sourceControlWritingStyle.customInstructions, 4000);
   return {
     defaultThreadEnvMode,
     newWorktreesStartFromOrigin,
@@ -37,8 +51,8 @@ export function preferences(settings: ServerSettings) {
     backgroundActivity: { profile: backgroundActivity.profile },
     sourceControlWritingStyle: {
       ...sourceControlWritingStyle,
-      customInstructions: characters.slice(0, 4000).join(""),
-      truncated: characters.length > 4000,
+      customInstructions: instructions.text,
+      truncated: instructions.truncated,
     },
   };
 }
