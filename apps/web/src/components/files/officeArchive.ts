@@ -244,19 +244,21 @@ function wordDocuments(
   return { documents, truncated };
 }
 
+const isSpreadsheetTag = (uri: string) =>
+  !uri ||
+  uri === "http://schemas.openxmlformats.org/spreadsheetml/2006/main" ||
+  uri === "http://purl.oclc.org/ooxml/spreadsheetml/main";
+
 function omitPhoneticRuns(xml: string, maxDepth = Infinity) {
   if (!xml.includes("rPh")) return xml;
   const parser = xmlParser();
-  let [kept, offset, depth, runDepth] = ["", 0, 0, 0];
+  let kept = "";
+  let offset = 0;
+  let depth = 0;
+  let runDepth = 0;
   parser.on("opentag", (tag) => {
     if (++depth > maxDepth) throw new PreviewError({ code: "workbook-xml-nesting" });
-    if (runDepth || tag.local !== "rPh") return;
-    if (
-      tag.uri &&
-      tag.uri !== "http://schemas.openxmlformats.org/spreadsheetml/2006/main" &&
-      tag.uri !== "http://purl.oclc.org/ooxml/spreadsheetml/main"
-    )
-      return;
+    if (runDepth || tag.local !== "rPh" || !isSpreadsheetTag(tag.uri)) return;
     runDepth = depth;
     kept += xml.slice(offset, xml.lastIndexOf("<", parser.position - 1));
   });
@@ -319,10 +321,6 @@ function boundedWorksheet(
     if (col > 16384 || line > 1048576) throw new PreviewError({ code: "workbook-dimensions" });
     return { col, line };
   };
-  const isSpreadsheetTag = (uri: string) =>
-    !uri ||
-    uri === "http://schemas.openxmlformats.org/spreadsheetml/2006/main" ||
-    uri === "http://purl.oclc.org/ooxml/spreadsheetml/main";
   parser.on("opentag", (tag) => {
     depth++;
     if (depth > 64) throw new PreviewError({ code: "workbook-xml-nesting" });
