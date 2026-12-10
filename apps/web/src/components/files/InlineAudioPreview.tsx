@@ -1,7 +1,7 @@
 import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
 import { use, useEffect, useRef, useState } from "react";
 
-import { useAssetUrlRefresh, useAssetUrlState } from "~/assets/assetUrls";
+import { useAssetUrlState } from "~/assets/assetUrls";
 
 import { WorkspaceMutationIdContext } from "../chat/ChatMarkdownMedia";
 
@@ -23,18 +23,17 @@ export function InlineAudioPreview(props: {
   const threadWorkspaceMutationId = use(WorkspaceMutationIdContext);
   const workspaceMutationId = props.workspaceMutationId ?? threadWorkspaceMutationId;
   const resource = props.resource;
-  const workspaceFile =
-    resource?._tag === "media-file" ||
-    resource?._tag === "workspace-file" ||
-    resource?._tag === "draft-workspace-file";
   const asset = useAssetUrlState(
     visible ? (props.environmentId ?? null) : null,
     visible ? (resource ?? null) : null,
-    workspaceFile ? workspaceMutationId : undefined,
-  );
-  const refreshAssetUrl = useAssetUrlRefresh(
-    visible ? (props.environmentId ?? null) : null,
-    visible ? (resource ?? null) : null,
+    // Its own revision, so opening the file preview still re-mints and the chip sees a file
+    // replaced outside a turn.
+    workspaceMutationId !== undefined &&
+      (resource?._tag === "media-file" ||
+        resource?._tag === "workspace-file" ||
+        resource?._tag === "draft-workspace-file")
+      ? JSON.stringify(["inline-audio", workspaceMutationId])
+      : undefined,
   );
   const fileRevision = asset._tag === "Success" ? asset.fileRevision : undefined;
   // A replaced file gets a new revision; it goes in the URL since two mints in the same
@@ -78,8 +77,6 @@ export function InlineAudioPreview(props: {
         onOpen={props.onOpen}
         onRetry={() => setFailedSrc(null)}
         onError={() => setFailedSrc(src ?? null)}
-        // The file may be replaced outside any turn, so a stopped player re-checks it before a replay.
-        onPause={workspaceFile ? () => void refreshAssetUrl().catch(() => undefined) : undefined}
       />
     </span>
   );
