@@ -322,7 +322,7 @@ export const AdvancedFold = <M, C extends View.Children<M>>(
           fold
             .panel(
               h.div.class(
-                "border-t border-border [&>*:not(:first-child)]:border-t [&>*:not(:first-child)]:border-border",
+                "border-t border-border [&>*:not(:first-child)]:border-t [&>*:not(:first-child)]:border-border [&_[data-slot=settings-row]]:rounded-none",
               ),
             )
             ?.children(options.children) ?? null,
