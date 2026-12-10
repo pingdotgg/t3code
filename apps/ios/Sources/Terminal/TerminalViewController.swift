@@ -299,10 +299,14 @@ final class TerminalViewController: UIViewController {
                     first = false
                 }
             } catch {
-                if !Task.isCancelled {
-                    self?.pendingScript = nil
-                    self?.writer = nil
-                    self?.show(error.localizedDescription, action: .retry)
+                guard !Task.isCancelled, let self else { return }
+                pendingScript = nil
+                if (error as? RPCError)?.detail["_tag"] == "TerminalSessionLookupError" {
+                    // A host restart can remove the shell before the next metadata snapshot arrives.
+                    restorationUnavailable()
+                } else {
+                    writer = nil
+                    show(error.localizedDescription, action: .retry)
                 }
             }
         }
