@@ -4,6 +4,7 @@ import { collectComposerInlineTokens } from "@t3tools/shared/composerInlineToken
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import { fileDisplayName } from "@t3tools/shared/path";
 import { composerContextEditorTokens, composerSkillLabels } from "../lib/composerContext";
+import { composerLineDirections, composerUniformDirection } from "../lib/composerTextDirection";
 import { DEFAULT_COMPOSER_ENTER_BEHAVIOR } from "../lib/composerEnterBehavior";
 import { useComposerModelTokens } from "./useComposerModelTokens";
 import { requireNativeView } from "expo";
@@ -85,6 +86,8 @@ interface NativeComposerEditorProps extends ViewProps {
   readonly clipboardFragment: string;
   readonly themeJson: string;
   readonly placeholder: string;
+  // Empty keeps native first-strong per paragraph, which reads "Plantur، سيروم" as LTR.
+  readonly writingDirection: "ltr" | "rtl" | "";
   readonly fontFamily: string;
   readonly fontSize: number;
   readonly lineHeight: number;
@@ -328,6 +331,7 @@ export function ComposerEditor({
         clipboardFragment={props.clipboardFragment ?? ""}
         themeJson={themeJson}
         placeholder={props.placeholder ?? ""}
+        writingDirection={composerUniformDirection(composerLineDirections(props.value))}
         fontFamily={
           typeof resolvedTextStyle.fontFamily === "string"
             ? resolvedTextStyle.fontFamily
