@@ -47,9 +47,12 @@ const access = async (path: string, mode: number, cwd: string | undefined) => {
     await NodeFSP.access(path, mode);
     if (mode !== NodeFS.constants.X_OK) return undefined;
     // X_OK passes on a searchable directory, which Linux execve refuses with EACCES.
-    if ((await NodeFSP.stat(path)).isDirectory()) {
+    const stats = await NodeFSP.stat(path);
+    if (stats.isDirectory()) {
       return Object.assign(new Error(`access '${path}'`), { code: "EACCES" });
     }
+    // Opening a FIFO would wait for a writer.
+    if (!stats.isFile()) return undefined;
     const interpreter = await shebangInterpreter(path);
     if (interpreter === undefined) return undefined;
     const resolved =
