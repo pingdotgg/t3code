@@ -37,7 +37,13 @@ import {
   isIndefiniteSnooze,
   isThreadWokeUnseen,
   snoozeWakeLabel,
+  canSnooze,
 } from "@t3tools/client-runtime/state/thread-settled";
+import {
+  THREAD_PULL_DEFAULT_ACTION,
+  THREAD_PULL_SNOOZE,
+  useThreadPullActions,
+} from "./useThreadPullActions";
 import type { WorktreeSetupCardProps } from "./worktree-setup-card";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
 import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
@@ -322,6 +328,7 @@ export interface ThreadDetailScreenProps {
   readonly layoutVariant?: LayoutVariant;
   readonly usesAutomaticContentInsets?: boolean;
   readonly onHeaderMaterialVisibilityChange?: (visible: boolean) => void;
+  readonly onReturnToList?: () => void;
   readonly onOpenConnectionEditor: () => void;
   readonly onChangeDraftMessage: (value: string) => void;
   readonly onPickDraftMedia: (source: ComposerMediaSource) => Promise<void>;
@@ -738,6 +745,15 @@ function ThreadDetailBody(
       snoozedUntil,
     });
   const settled = configLoaded && props.selectedThread.settledOverride === "settled";
+  const pullActions = useThreadPullActions({
+    environmentId: props.environmentId,
+    threadId: props.selectedThread.id,
+    canSettle: configLoaded && !settled,
+    canSnooze: configLoaded && !snoozed && canSnooze(props.selectedThread, { now: lifecycleNow }),
+    now: lifecycleNow,
+    snooze: THREAD_PULL_SNOOZE,
+    onReturnToList: props.onReturnToList,
+  });
   const wokeAt = configLoaded ? threadWokeAt(props.selectedThread, { now: lifecycleNow }) : null;
   const woke = isThreadWokeUnseen({
     wokeAt,
@@ -1760,6 +1776,8 @@ function ThreadDetailBody(
                         : undefined
                     }
                     onUseArtifactTemplate={handleUseArtifactTemplate}
+                    pullActions={props.canOperateThread ? pullActions : undefined}
+                    pullDefaultAction={THREAD_PULL_DEFAULT_ACTION}
                   />
                 </McpServerIconsProvider>
               </ColumnWidth>

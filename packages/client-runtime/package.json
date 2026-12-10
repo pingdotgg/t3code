@@ -12,6 +12,10 @@
       "types": "./src/searchQueryHistory.ts",
       "default": "./src/searchQueryHistory.ts"
     },
+    "./pull-action-wheel": {
+      "types": "./src/pullActionWheel.ts",
+      "default": "./src/pullActionWheel.ts"
+    },
     "./pull-request-diff-fold": {
       "types": "./src/pullRequestDiffFold.ts",
       "default": "./src/pullRequestDiffFold.ts"

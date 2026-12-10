@@ -435,6 +435,8 @@ export function Composer(props: {
   readonly workspaceMissing?: boolean;
   /** Shown above the draft, like apps/mobile's new-task context controls. */
   readonly accessory?: React.ReactNode;
+  /** Positioned against the composer's whole block, e.g. a bar floating above it. */
+  readonly overlay?: React.ReactNode;
   readonly onFocusChange?: (focused: boolean) => void;
   /** An existing thread's run: Stop, Resume, the send-mode menu and approvals a send declines. */
   readonly run?: {
@@ -1422,6 +1424,7 @@ export function Composer(props: {
           {m(msg("This connection cannot control this task. You can still edit your draft."))}
         </Text>
       ) : null}
+      {props.overlay}
     </View>
   );
 }

@@ -360,7 +360,7 @@ export async function confirmDeleteThread(thread: Thread) {
   return confirmed && executeAction("delete", live);
 }
 
-export async function settleThread(input: Thread) {
+export async function settleThread(input: Thread, onStarted?: () => void) {
   const thread = liveThread(input);
   const key = threadKey(thread);
   const plan = ThreadUndo.planThreadUndo("settle", thread);
@@ -371,6 +371,7 @@ export async function settleThread(input: Thread) {
       ThreadUndo.invalidate("pin", key);
       ThreadUndo.invalidate("snooze", key);
       claim = ThreadUndo.begin("settle", key);
+      onStarted?.();
     },
   });
   if (claim) {
@@ -436,7 +437,7 @@ export async function chooseCustomSnooze(): Promise<string | undefined> {
 
 const snoozesInFlight = new Set<string>();
 
-export async function snoozeThread(input: Thread, snoozedUntil: string) {
+export async function snoozeThread(input: Thread, snoozedUntil: string, onStarted?: () => void) {
   const thread = liveThread(input);
   const title = m(msg("Could not snooze thread"));
   if (!checkPermission(thread, title, true)) return false;
@@ -475,6 +476,7 @@ export async function snoozeThread(input: Thread, snoozedUntil: string) {
     ThreadUndo.invalidate("pin", key);
     ThreadUndo.invalidate("settle", key);
     const claim = ThreadUndo.begin("snooze", key);
+    onStarted?.();
     const result = await runAtomCommand(
       appAtomRegistry,
       threadEnvironment.snooze,

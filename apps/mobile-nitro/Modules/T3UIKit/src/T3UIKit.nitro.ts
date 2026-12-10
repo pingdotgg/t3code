@@ -269,6 +269,8 @@ export declare class T3UIKit extends HybridObject {
 
   /** A light impact haptic, like apps/mobile's on list actions. */
   impactHaptic(): void;
+  /** A selection tick, like apps/mobile's selectionAsync (Android: a segment tick). */
+  selectionHaptic(): void;
 
   /** Whether frame hitch recording is on; it persists across launches. */
   isHitchRecording(): boolean;
