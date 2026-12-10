@@ -42,6 +42,16 @@ describe("thread title context", () => {
     ]);
     expect(result.message).not.toContain("Delegated task");
     expect(result.message).not.toContain("/compact");
+    expect(
+      formatThreadTitleContext([
+        {
+          role: "user",
+          text: "Audit the reconnect backoff",
+          createdBy: "agent",
+          creationSource: "provider",
+        },
+      ]).message,
+    ).toBe("USER:\nAudit the reconnect backoff");
     expect(result.message.length).toBeLessThanOrEqual(8_000);
     expect(result.message).toContain("USER:\nReview QR sharing");
     expect(result.message).toContain(

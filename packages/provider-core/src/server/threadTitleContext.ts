@@ -17,7 +17,7 @@ export type ThreadTitleMessage = {
 
 const isAutomatedNotice = (message: ThreadTitleMessage) =>
   isCompactionCommandMessage(message) ||
-  (message.role === "user" && message.createdBy === "agent" && message.creationSource !== "mcp");
+  (message.role === "user" && message.createdBy === "agent" && message.creationSource === "server");
 
 const MAX_CONTEXT = 8_000;
 const MAX_MESSAGE = 2_000;
