@@ -303,8 +303,8 @@ const make = Effect.gen(function* () {
                 );
                 if (changed.length === 0 && stored.length === thread.messages.length) return true;
                 if (runs.length > 0) {
-                  // Turns run here move the thread past the capped transcript window, so
-                  // positions stop lining up. Only a message the thread lacks failed.
+                  // Turns run here shift positions against a capped transcript window, so match
+                  // by content: only a transcript message the thread lacks counts as skipped.
                   const unmatched = new Map<string, number>();
                   for (const { role, text } of stored) {
                     const key = `${role}:${text}`;
