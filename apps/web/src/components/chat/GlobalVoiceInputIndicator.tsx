@@ -149,7 +149,6 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
         render={
           <button
             type="button"
-            aria-label={threadLabel}
             disabled={!target.open}
             onClick={() => target.open?.()}
             className={`${overlayButtonClassName} px-2.5`}
@@ -157,6 +156,7 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
         }
         label={threadLabel}
       >
+        <span className="sr-only">{threadLabel}</span>
         <VoiceDotScope level={level} live={recording} />
       </SharedTooltipTrigger>
       {recording ? (
