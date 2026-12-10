@@ -1,5 +1,6 @@
-import { REFRESH_BOTS_MCP_TOOL, type RefreshBotsRequest } from "@t3tools/contracts";
+import { BotProbeReport, REFRESH_BOTS_MCP_TOOL, type RefreshBotsRequest } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -116,16 +117,37 @@ const emitCommand = Command.make("emit", {
 );
 
 // DD-786 Run the probe.
+export const printProbeReport = Effect.fn("cli.bot.printProbeReport")(function* (
+  report: BotProbeReport,
+) {
+  for (const check of report.checks) {
+    yield* Console.log(
+      `${check.passed ? "PASS" : "FAIL"} ${check.name}${check.detail ? ` (${check.detail})` : ""}`,
+    );
+  }
+  const failures = report.checks.filter((check) => !check.passed);
+  if (failures.length > 0) {
+    return yield* new ThreadUsageError({
+      detail: `Probe failed: ${failures.map(({ name }) => name).join(", ")}.`,
+    });
+  }
+});
+
 const probeCommand = Command.make("probe", {
   baseDir: baseDirFlag,
   timeout: Flag.Int("timeout").pipe(Flag.optional, Flag.withDescription("Timeout in minutes.")),
 }).pipe(
   Command.withDescription("Check the Bot lifecycle on a running Refresh server."),
   Command.withHandler(({ baseDir, timeout }) =>
-    callBot(baseDir, {
-      action: "probe",
-      ...(Option.isSome(timeout) ? { timeoutMinutes: timeout.value } : {}),
-    }).pipe(reportThreadErrors),
+    withThreadTools({ baseDir, json: true, clientLabel: "refresh bot probe" }, (tools) =>
+      tools
+        .call(
+          REFRESH_BOTS_MCP_TOOL,
+          { action: "probe", ...(Option.isSome(timeout) ? { timeoutMinutes: timeout.value } : {}) },
+          Schema.Struct({ result: BotProbeReport }),
+        )
+        .pipe(Effect.flatMap(({ result }) => printProbeReport(result))),
+    ).pipe(reportThreadErrors),
   ),
 );
 

@@ -263,6 +263,29 @@ export const ActivityItem = Schema.Struct({
   undone: Schema.NullOr(ActivityUndo),
 });
 export type ActivityItem = typeof ActivityItem.Type;
+export const ActivitySummary = Schema.Struct({
+  id: TopicMessage.fields.id,
+  seq: TopicMessage.fields.seq,
+  topic: TopicMessage.fields.topic,
+  source: TopicMessage.fields.source,
+  createdAt: TopicMessage.fields.createdAt,
+  summary: Schema.String,
+  undoable: Schema.Boolean,
+  undone: Schema.NullOr(ActivityUndo),
+});
+export type ActivitySummary = typeof ActivitySummary.Type;
+
+export const BotProbeReport = Schema.Struct({
+  checks: Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      passed: Schema.Boolean,
+      detail: Schema.optionalKey(Schema.String),
+    }),
+  ),
+});
+export type BotProbeReport = typeof BotProbeReport.Type;
+
 const AdoptInbox = Schema.Struct({ kind: Schema.Literal("adopted") });
 const RejectInbox = Schema.Struct({ kind: Schema.Literal("rejected"), reason: Schema.String });
 export const DecideInboxInput = Schema.Union([AdoptInbox, RejectInbox]);

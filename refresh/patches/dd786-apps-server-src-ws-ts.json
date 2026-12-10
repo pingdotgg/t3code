@@ -1,0 +1,7 @@
+{
+  "id": "dd786-apps-server-src-ws-ts",
+  "upstreamPath": "apps/server/src/ws.ts",
+  "summary": "Serve the Activity view and undo through the shared BuiltInDesk service.",
+  "reason": "Web and desktop clients need paged summaries, detail on demand and updates after commit.",
+  "exitCondition": "Remove when upstream supplies the Activity RPC handlers on a shared service."
+}

@@ -1,0 +1,7 @@
+{
+  "id": "dd786-packages-client-runtime-src-rpc-client-ts",
+  "upstreamPath": "packages/client-runtime/src/rpc/client.ts",
+  "summary": "Recognize Activity revisions as a subscription.",
+  "reason": "The shared Web and desktop connection needs to receive updates without polling.",
+  "exitCondition": "Remove when upstream recognizes the Activity subscription."
+}

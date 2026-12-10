@@ -19,6 +19,7 @@ import {
 } from "../components/ui/alert-dialog";
 import {
   Dialog,
+  DialogDescription,
   DialogHeader,
   DialogPanel,
   DialogPopup,
@@ -29,6 +30,7 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../components/ui/menu";
 import { Switch } from "../components/ui/switch";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { useAtomCommand } from "../state/use-atom-command";
+import { BotActivityView } from "./BotActivityView";
 import { BotAvatar } from "./BotAvatar";
 import { BotHome } from "./BotHome";
 import { BotRunList } from "./BotRunList";
@@ -76,10 +78,17 @@ export function BotManagementDialog() {
       }}
     >
       <DialogPopup
-        className={view === "manage" || view === "conversation" ? "sm:max-w-3xl" : undefined}
+        className={
+          view === "manage" || view === "conversation" || view === "activity"
+            ? "sm:max-w-3xl"
+            : undefined
+        }
       >
         <DialogHeader>
           <DialogTitle>{m(title)}</DialogTitle>
+          {view === "activity" && (
+            <DialogDescription>{m(botsMessages.activityDescription)}</DialogDescription>
+          )}
         </DialogHeader>
         {environmentId && state && (state.view === "manage" || state.view === "conversation") && (
           <DialogPanel>
@@ -100,7 +109,11 @@ export function BotManagementDialog() {
             onCreate={(bot) => openBotDialog("manage", { botId: bot.id })}
           />
         )}
-        {view === "activity" && <div data-bot-activity />}
+        {environmentId && view === "activity" && (
+          <DialogPanel>
+            <BotActivityView key={environmentId} environmentId={environmentId} />
+          </DialogPanel>
+        )}
       </DialogPopup>
     </Dialog>
   );
@@ -147,7 +160,11 @@ function ManageBots({
         >
           {m(botsMessages.newBot)}
         </Button>
-        <Button size="sm" variant="ghost" onClick={() => openBotDialog("activity")}>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => openBotDialog("activity", { environmentId })}
+        >
           {m(botsMessages.activity)}
         </Button>
         <Button

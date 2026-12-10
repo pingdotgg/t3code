@@ -581,5 +581,16 @@ export const make = Effect.gen(function* () {
     ),
   );
 
-  return { trigger, start, finish, get, listForBot, subscribe };
+  const awaitOutcome = Effect.fn("BotRunService.awaitOutcome")(function* (id: BotRunId) {
+    const subscription = yield* PubSub.subscribe(changes);
+    const current = yield* get(id);
+    if (current.outcome.status !== "running") return current;
+    yield* Stream.fromSubscription(subscription).pipe(
+      Stream.filter((run) => run.id === id && run.outcome.status !== "running"),
+      Stream.runHead,
+    );
+    return yield* get(id);
+  }, Effect.scoped);
+
+  return { trigger, start, finish, get, listForBot, subscribe, awaitOutcome };
 });

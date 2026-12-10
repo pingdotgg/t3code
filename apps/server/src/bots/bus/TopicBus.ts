@@ -37,7 +37,7 @@ const decodeSource = Schema.decodeSync(sourceCodec);
 const decodeAllowedTopics = Schema.decodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 const decodePayload = Schema.decodeSync(Schema.fromJsonString(Schema.Json));
 
-interface MessageRow {
+export interface MessageRow {
   readonly seq: number;
   readonly id: string;
   readonly topic: string;
@@ -47,7 +47,7 @@ interface MessageRow {
   readonly created_at: string;
 }
 
-const toMessage = (row: MessageRow) => ({
+export const toMessage = (row: MessageRow) => ({
   id: row.id,
   seq: row.seq,
   topic: row.topic,
@@ -71,7 +71,22 @@ const sourceKey = (source: MessageSource) => {
   }
 };
 
-const encodePayload = (topic: string, payload: unknown) => {
+export const readBySource = Effect.fn("TopicBus.readBySource")(function* (
+  topic: string,
+  source: MessageSource,
+  limit: number,
+  dedupeKey?: string,
+) {
+  const sql = yield* BotDatabase;
+  const rows = yield* sql<MessageRow>`
+    SELECT * FROM topic_messages WHERE source_key = ${sourceKey(source)} AND topic = ${topic}
+      ${dedupeKey === undefined ? sql`` : sql`AND dedupe_key = ${dedupeKey}`}
+    ORDER BY seq LIMIT ${limit}
+  `.pipe(Effect.orDie);
+  return rows.map(toMessage);
+});
+
+const encodePayload = (topic: string, payload: unknown, wrapsMessage: boolean) => {
   if (!isJson(payload)) {
     throw new PayloadInvalidError({ message: "The topic payload must be JSON." });
   }
@@ -82,7 +97,7 @@ const encodePayload = (topic: string, payload: unknown) => {
     throw new PayloadInvalidError({ message: `Invalid payload for ${topic}.` });
   }
   const json = stableStringify(payload);
-  if (Buffer.byteLength(json, "utf8") > payloadLimit) {
+  if (!wrapsMessage && Buffer.byteLength(json, "utf8") > payloadLimit) {
     throw new PayloadInvalidError({ message: "The topic payload exceeds 64 KB." });
   }
   return json;
@@ -137,8 +152,12 @@ export const make = Effect.gen(function* () {
       return yield* new TopicNotAllowedError({ topic });
     }
 
+    // Host notifications can wrap an original payload that already occupies the full limit.
+    const wrapsMessage =
+      source.kind === "host" &&
+      (topic === "refresh.activity.undone" || topic === "refresh.inbox.decided");
     const payload = yield* Effect.try({
-      try: () => encodePayload(topic, input.payload),
+      try: () => encodePayload(topic, input.payload, wrapsMessage),
       catch: (error) =>
         isPayloadError(error)
           ? error
@@ -232,5 +251,25 @@ export const make = Effect.gen(function* () {
       }),
     );
 
-  return { emit, read, subscribe };
+  const activityRevision = () =>
+    Stream.unwrap(
+      Effect.map(PubSub.subscribe(committed), (subscription) =>
+        Stream.concat(Stream.make(undefined), Stream.fromSubscription(subscription)).pipe(
+          Stream.mapEffect(() =>
+            sql<{ readonly seq: number }>`
+              SELECT MAX(
+                COALESCE((SELECT MAX(seq) FROM topic_messages WHERE topic = 'refresh.activity'), 0),
+                COALESCE((SELECT MAX(seq) FROM topic_messages WHERE topic = 'refresh.activity.undone'), 0)
+              ) AS seq
+            `.pipe(
+              Effect.orDie,
+              Effect.map(([row]) => row!.seq),
+            ),
+          ),
+          Stream.changes,
+        ),
+      ),
+    );
+
+  return { emit, read, subscribe, activityRevision };
 });

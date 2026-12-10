@@ -5,11 +5,16 @@ import {
   type RefreshBotsRequest,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import type * as FileSystem from "effect/FileSystem";
+import type * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import { BotDatabase } from "../../../bots/BotDatabase.ts";
 import * as TopicBusLive from "../../../bots/bus/TopicBus.ts";
 import * as BotServices from "../../../bots/contract/services.ts";
+import * as Desk from "../../../bots/desk/BuiltInDesk.ts";
+import * as BotProbe from "../../../bots/run/BotProbe.ts";
+import type { ManagedProjectFolders } from "../../../project/ManagedProjectFolders.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { BotsToolkit } from "./tools.ts";
@@ -114,14 +119,35 @@ export const layer = McpToolAccess.toLayer(
   BotsToolkit,
   Effect.gen(function* () {
     const services = yield* Effect.context<
-      BotServices.BotRegistry | BotServices.BotRunService | BotServices.TopicBus | BotDatabase
+      | BotServices.BotRegistry
+      | BotServices.BotRunService
+      | BotServices.TopicBus
+      | BotDatabase
+      | ManagedProjectFolders
+      | FileSystem.FileSystem
+      | Path.Path
     >();
-    const list = (request: RefreshBotsRequest) =>
-      request.action === "list"
-        ? BotServices.BotRegistry.use((registry) =>
+    const list = (request: RefreshBotsRequest) => {
+      switch (request.action) {
+        case "list":
+          return BotServices.BotRegistry.use((registry) =>
             registry.list().pipe(Effect.flatMap(result)),
-          ).pipe(Effect.provide(services))
-        : unavailable(request);
+          ).pipe(Effect.provide(services));
+        case "listActivity":
+          return Desk.make.pipe(
+            Effect.flatMap((desk) =>
+              desk.listActivity(request.filter, {
+                ...request.page,
+                limit: Math.min(100, request.page.limit),
+              }),
+            ),
+            Effect.flatMap(result),
+            Effect.provide(services),
+          );
+        default:
+          return unavailable(request);
+      }
+    };
     return {
       [REFRESH_BOTS_MCP_TOOL]: McpToolAccess.either(
         ({ action }) => action === "list" || action === "listActivity" || action === "listInbox",
@@ -134,7 +160,12 @@ export const layer = McpToolAccess.toLayer(
               : runReceipt(request).pipe(Effect.provide(services)),
           ),
           McpToolAccess.writesOwnerWork("operate Refresh Bots", (request) =>
-            Effect.provide(trigger(request), services),
+            request.action === "probe"
+              ? BotProbe.run(request.timeoutMinutes).pipe(
+                  Effect.flatMap(result),
+                  Effect.provide(services),
+                )
+              : trigger(request).pipe(Effect.provide(services)),
           ),
         ),
       ),
@@ -148,6 +179,5 @@ export const layer = McpToolAccess.toLayer(
 // DD-784 extends trigger waiting and Schedule recovery through BotRunService.
 // DD-785 guards existing thread tools; no extra refresh_bots action.
 
-// DD-786 listActivity and probe.
 // DD-787 listInbox.
 // DD-788 plugin callers use ctx.bus and ctx.bots.

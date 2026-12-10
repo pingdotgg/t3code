@@ -3,6 +3,7 @@ import {
   type AlreadyDecidedError,
   type AlreadyUndoneError,
   type ActivityItem,
+  type ActivitySummary,
   type Bot,
   type BotBusyError,
   type BotConversation,
@@ -56,6 +57,7 @@ import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import * as BotDatabase from "../BotDatabase.ts";
 import * as TopicBusLive from "../bus/TopicBus.ts";
 import * as Conversations from "../conversations/BotConversations.ts";
+import * as Desk from "../desk/BuiltInDesk.ts";
 import * as Registry from "../registry/BotRegistry.ts";
 import * as Runs from "../run/BotRunService.ts";
 import * as Templates from "../templates/TemplateLoader.ts";
@@ -111,6 +113,7 @@ export class TopicBus extends Context.Service<
     >;
     readonly read: (topic: string, page: TopicPage) => Effect.Effect<readonly TopicMessage[]>;
     readonly subscribe: (topic: string) => Stream.Stream<TopicMessage>;
+    readonly activityRevision: () => Stream.Stream<number>;
   }
 >()("t3/bots/contract/services/TopicBus") {}
 
@@ -137,6 +140,8 @@ export class BotRunService extends Context.Service<
     readonly get: (id: BotRunId) => Effect.Effect<BotRun, BotRunNotFoundError>;
     readonly listForBot: (botId: BotId, page: BotRunPage) => Effect.Effect<readonly BotRun[]>;
     readonly subscribe: (botId?: BotId) => Stream.Stream<BotRun>;
+    // DD-786
+    readonly awaitOutcome: (id: BotRunId) => Effect.Effect<BotRun, BotRunNotFoundError>;
   }
 >()("t3/bots/contract/services/BotRunService") {}
 
@@ -198,6 +203,12 @@ export class BuiltInDesk extends Context.Service<
     readonly undo: (
       messageId: string,
     ) => Effect.Effect<ActivityItem, NotUndoableError | AlreadyUndoneError>;
+    readonly listActivitySummaries: (
+      filter: DeskFilter,
+      page: DeskPage,
+    ) => Effect.Effect<readonly ActivitySummary[]>;
+    readonly getActivity: (messageId: string) => Effect.Effect<ActivityItem | null>;
+    readonly activityRevision: () => Stream.Stream<number>;
     // DD-787
     readonly listInbox: (state: InboxState, page: DeskPage) => Effect.Effect<readonly InboxItem[]>;
     readonly decide: (
@@ -240,6 +251,16 @@ export const botRunLayer = Layer.effect(BotRunService, Runs.make).pipe(
   Layer.provide(Layer.merge(botManagementLayer, BotDatabase.layer)),
 );
 
+export const builtInDeskLayer = Layer.provide(
+  Desk.layer(BuiltInDesk, {
+    listInbox: notImplemented,
+    decide: notImplemented,
+    pendingInboxCount: notImplementedStream,
+    sourceOf: notImplemented,
+  }),
+  topicBusLayer,
+);
+
 export const layer = Layer.mergeAll(
   botManagementLayer,
   topicBusLayer,
@@ -251,12 +272,5 @@ export const layer = Layer.mergeAll(
     recordLaunched: notImplemented,
     handTo: notImplemented,
   }),
-  Layer.succeed(BuiltInDesk, {
-    listActivity: notImplemented,
-    undo: notImplemented,
-    listInbox: notImplemented,
-    decide: notImplemented,
-    pendingInboxCount: notImplementedStream,
-    sourceOf: notImplemented,
-  }),
+  builtInDeskLayer,
 );

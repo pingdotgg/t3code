@@ -1,0 +1,7 @@
+{
+  "id": "dd786-apps-server-src-auth-rpcauthorization-ts",
+  "upstreamPath": "apps/server/src/auth/RpcAuthorization.ts",
+  "summary": "Authorize Activity list, detail, updates and undo.",
+  "reason": "The action log contains workflow data and only operators can request undo.",
+  "exitCondition": "Remove when upstream provides equivalent Activity scopes."
+}

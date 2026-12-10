@@ -3,9 +3,11 @@ import {
   BotConversations,
   botManagementLayer,
   BotRegistry,
-  TemplateLoader,
   botRunLayer,
   BotRunService,
+  builtInDeskLayer,
+  BuiltInDesk,
+  TemplateLoader,
 } from "./bots/contract/services.ts";
 import {
   AgentToolsListError,
@@ -1230,7 +1232,12 @@ const CoreServerWsRpcGroup = RpcGroup.make(
 const SplitWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isSplitWsRpc));
 const OtherWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isOtherWsRpc));
 const BotManagementWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isBotManagementRpc));
-const botWsLayer = Layer.mergeAll(botManagementLayer, botConversationsLayer, botRunLayer);
+const botWsLayer = Layer.mergeAll(
+  botManagementLayer,
+  botConversationsLayer,
+  botRunLayer,
+  builtInDeskLayer,
+);
 
 const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
   Effect.gen(function* () {
@@ -1238,6 +1245,7 @@ const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
     const templates = yield* TemplateLoader;
     const conversations = yield* BotConversations;
     const runs = yield* BotRunService;
+    const desk = yield* BuiltInDesk;
     return {
       [WS_METHODS.botsList]: () => bots.list(),
       [WS_METHODS.botsSubscribe]: () =>
@@ -1271,6 +1279,11 @@ const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
         runs.trigger(botId, { kind: "manual", by: "user" }),
       [WS_METHODS.botRunsGet]: ({ runId }) => runs.get(runId),
       [WS_METHODS.botRunsList]: ({ botId, page }) => runs.listForBot(botId, page),
+      [WS_METHODS.botActivityList]: ({ filter, page }) =>
+        desk.listActivitySummaries(filter, { ...page, limit: Math.min(200, page.limit) }),
+      [WS_METHODS.botActivityGet]: ({ messageId }) => desk.getActivity(messageId),
+      [WS_METHODS.botActivitySubscribe]: () => desk.activityRevision(),
+      [WS_METHODS.botActivityUndo]: ({ messageId }) => desk.undo(messageId),
     };
   }),
 );
@@ -2064,7 +2077,9 @@ export const layerWsRpc = (
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
   reportProfiles: ServerBrowser.ProfileReporter,
   settingsClient: ServerSettings.SettingsClient,
-  botServices?: Context.Context<BotRegistry | TemplateLoader | BotConversations | BotRunService>,
+  botServices?: Context.Context<
+    BotRegistry | TemplateLoader | BotConversations | BotRunService | BuiltInDesk
+  >,
 ) =>
   Layer.effectContext(
     Effect.gen(function* () {
@@ -4798,6 +4813,7 @@ export const layer = Layer.unwrap(
       Context.add(TemplateLoader, yield* TemplateLoader),
       Context.add(BotConversations, yield* BotConversations),
       Context.add(BotRunService, yield* BotRunService),
+      Context.add(BuiltInDesk, yield* BuiltInDesk),
     );
     return HttpRouter.add(
       "GET",

@@ -1,0 +1,7 @@
+{
+  "id": "dd786-apps-web-src-i18n-translations-zh-json",
+  "upstreamPath": "apps/web/src/i18n/translations/zh.json",
+  "summary": "Translate the Activity log controls and undo feedback.",
+  "reason": "Refresh exposes the Activity log inside the Bots dialog.",
+  "exitCondition": "Remove when upstream supplies the Activity log copy in this locale."
+}

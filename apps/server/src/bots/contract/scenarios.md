@@ -15,6 +15,8 @@
 | DD-787 | S14、S22                                   | BuiltInDesk、Inbox 和来源路由                                |
 | DD-788 | S16、S10（插件读取与订阅）                 | 插件激活上下文                                               |
 
+DD-786 的 S13 覆盖并发撤销、分页筛选和提交后的订阅通知。S17 的服务夹具使用真实消息总线与裁决表，分别验证全项通过和单独缺少记忆记录的输出。CLI 入口验证忙碌的 Probe 会报告失败项并以 1 退出。真实插件订阅接线由 DD-788 提供。
+
 DD-780 在 `services.test.ts` 验证 S1 的定义、启停和实时列表，S2 的停用门槛、Run 历史与主目录保留，以及 S15 的引用名校验和 SQLite、日志读回。S15 的实际 Run 回执和 Agent 环境由 DD-782 的 Run 接线验收。
 
 DD-782 在 `run/BotRunService.test.ts` 验证 S3、S4、S5、S6、S11 及 S17 的触发、成功收尾和拒收。S18 的运行列表按 `threadState` 读取会话状态：`opened` 可使用 `threadId` 打开会话，`not_started` 显示「未开线程」，`deleted` 保留原线程 ID 并显示「线程已删除」。

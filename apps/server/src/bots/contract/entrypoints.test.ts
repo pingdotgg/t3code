@@ -2,7 +2,7 @@
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
-import { BotNotImplementedError, REFRESH_BOTS_MCP_TOOL } from "@t3tools/contracts";
+import { DEFAULT_TEXT_GENERATION_MODEL, REFRESH_BOTS_MCP_TOOL } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
 
 import { mcpClient, withHost } from "../../plugins/host/host.testkit.ts";
@@ -64,15 +64,6 @@ it("provisions an independent Bot database and exposes the CLI and MCP stubs on 
       });
     }
 
-    const commands = [{ name: ["probe"], args: ["--timeout", "1"] }];
-    for (const { name, args } of commands) {
-      expect(await cli("bot", ...name, "--help")).toContain(`refresh bot ${name.join(" ")}`);
-      await expect(cli("bot", ...name, ...args)).rejects.toMatchObject({
-        code: 1,
-        stderr: expect.stringContaining(BotNotImplementedError.stub.message),
-      });
-    }
-
     expect(await cli("bot", "emit", "--help")).toContain("refresh bot emit");
     {
       using writer = new NodeSqlite.DatabaseSync(NodePath.join(stateDir, "..", "bots.sqlite"));
@@ -130,6 +121,45 @@ it("provisions an independent Bot database and exposes the CLI and MCP stubs on 
     expect(bots.prepare("SELECT status, finish_summary FROM bot_runs").get()).toEqual({
       status: "running",
       finish_summary: "Fixture",
+    });
+  });
+});
+
+it("S13 reads activity through MCP and S17 exits 1 when a Probe Run is already active", async () => {
+  await withHost("0.1.0", [], async ({ stateDir, origin, cli, outsideMcpAuthorization }) => {
+    const mcp = await mcpClient(new URL("/mcp", origin).href, await outsideMcpAuthorization());
+    const payload = { summary: "Read a label", basis: "Fixture" };
+    await cli("bot", "emit", "refresh.activity", JSON.stringify(payload), "--dedupe", "activity");
+    const listed = await mcp("tools/call", {
+      name: REFRESH_BOTS_MCP_TOOL,
+      arguments: { action: "listActivity", filter: { sourceKind: "user" }, page: { limit: 1 } },
+    });
+    expect(listed.result).toMatchObject({
+      structuredContent: { result: [{ message: { payload }, undone: null }] },
+    });
+
+    {
+      using writer = new NodeSqlite.DatabaseSync(NodePath.join(stateDir, "..", "bots.sqlite"));
+      writer
+        .prepare(`
+          INSERT INTO bots (id, name, avatar_json, home_project_id, model_selection_json,
+            credential_refs_json, allowed_topics_json, source_json, status, created_by_json)
+          VALUES ('probe-fixture', 'Probe', '{"shape":"blob","color":"orange","eyes":"dot"}',
+            'probe-project', ?, '[]', '["refresh.activity","refresh.inbox"]',
+            '{"kind":"template","templateId":"probe"}', 'disabled', '{"kind":"user"}')
+        `)
+        .run(JSON.stringify({ instanceId: "codex", model: DEFAULT_TEXT_GENERATION_MODEL }));
+      writer.exec(`
+        INSERT INTO bot_runs (id, bot_id, trigger_json, started_at, status)
+        VALUES ('probe-run', 'probe-fixture', '{"kind":"manual","by":"user"}',
+          '2026-12-09T00:00:00.000Z', 'running');
+      `);
+    }
+    expect(await cli("bot", "probe", "--help")).toContain("refresh bot probe");
+    await expect(cli("bot", "probe", "--timeout", "1")).rejects.toMatchObject({
+      code: 1,
+      stdout: expect.stringContaining("FAIL Run succeeded"),
+      stderr: expect.stringContaining("Probe failed: Run succeeded."),
     });
   });
 });

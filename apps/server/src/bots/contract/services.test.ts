@@ -14,8 +14,10 @@ import {
   ThreadId,
   type CreateBotInput,
   type OrchestrationV2ThreadShell,
+  type BotRun,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -31,6 +33,8 @@ import * as Stream from "effect/Stream";
 import { expect, it } from "@effect/vitest";
 
 import * as Contract from "./services.ts";
+import * as BotProbe from "../run/BotProbe.ts";
+import { printProbeReport } from "../../cli/bot.ts";
 import * as BotDatabase from "../BotDatabase.ts";
 import * as ConversationPrompt from "../conversations/BotConversationPrompt.ts";
 import * as ServerConfig from "../../config.ts";
@@ -340,9 +344,6 @@ it.effect("calls the remaining frozen server stubs through the service layer", (
       "BotThreadGuard.check": guard.check(botId, threadId, "end"),
       "BotThreadGuard.recordLaunched": guard.recordLaunched(botId, threadId),
       "BotThreadGuard.handTo": guard.handTo(botId, threadId, by),
-      // DD-786
-      "BuiltInDesk.listActivity": desk.listActivity({}, page),
-      "BuiltInDesk.undo": desk.undo("message"),
       // DD-787
       "BuiltInDesk.listInbox": desk.listInbox("pending", page),
       "BuiltInDesk.decide": desk.decide("message", { kind: "adopted" }),
@@ -448,6 +449,179 @@ const seedRun = Effect.fn("TopicBusTest.seedRun")(function* (allowedTopics: read
       '2026-12-09T00:00:00.000Z', 'running')
   `;
 });
+
+// DD-786
+it.effect("S13 atomically marks activity undone and publishes exactly one original message", () =>
+  Effect.gen(function* () {
+    const bus = yield* Contract.TopicBus;
+    const desk = yield* Contract.BuiltInDesk;
+    yield* seedRun(["refresh.activity"]);
+    const undoneTopic = "refresh.activity.undone";
+    const record = (payload: unknown, dedupeKey: string) =>
+      bus.emit(runSource, { topic: "refresh.activity", payload, dedupeKey });
+    const first = yield* record(
+      {
+        summary: "Changed a label",
+        basis: "Requested by owner",
+        undo: { hint: "Restore the old label" },
+      },
+      "undoable",
+    );
+    const second = yield* bus.emit(
+      { kind: "thread", threadId },
+      {
+        topic: "refresh.activity",
+        payload: { summary: "Read a label", basis: "Requested by owner" },
+      },
+    );
+    yield* bus.emit(by, { topic: "example.topic", payload: 1 });
+    expect(yield* desk.listActivity({ botId, sourceKind: "bot_run" }, page)).toEqual([
+      { message: first.message, undone: null },
+    ]);
+    expect(yield* desk.listActivity({}, { beforeSeq: second.message.seq, limit: 10 })).toEqual([
+      { message: first.message, undone: null },
+    ]);
+    expect(yield* desk.listActivity({ topic: "example.topic" }, page)).toEqual([]);
+    expect(yield* desk.listActivity({}, page)).toEqual([{ message: second.message, undone: null }]);
+
+    const subscriber = yield* bus
+      .subscribe(undoneTopic)
+      .pipe(Stream.runHead, Effect.forkChild({ startImmediately: true }));
+    const attempts = yield* Effect.all(
+      [Effect.result(desk.undo(first.message.id)), Effect.result(desk.undo(first.message.id))],
+      { concurrency: "unbounded" },
+    );
+    expect(attempts.filter(({ _tag }) => _tag === "Failure")).toEqual([
+      expect.objectContaining({ failure: expect.objectContaining({ _tag: "AlreadyUndoneError" }) }),
+    ]);
+    const applied = attempts.find((attempt) => attempt._tag === "Success");
+    expect(applied?.success).toMatchObject({ undone: { by: "user" }, message: first.message });
+    expect(yield* desk.getActivity(first.message.id)).toEqual(applied?.success);
+    expect(yield* Effect.flip(desk.undo(second.message.id))).toMatchObject({
+      _tag: "NotUndoableError",
+    });
+    const notifications = yield* bus.read(undoneTopic, { limit: 10 });
+    expect(notifications).toEqual([
+      expect.objectContaining({
+        source: { kind: "host" },
+        dedupeKey: first.message.id,
+        payload: applied?.success,
+      }),
+    ]);
+    expect(yield* Fiber.join(subscriber)).toEqual(Option.some(notifications[0]));
+  }).pipe(withBotServices),
+);
+
+it.effect("S17 evaluates all probe steps and names an independently failed memory check", () =>
+  Effect.gen(function* () {
+    const sql = yield* BotDatabase.BotDatabase;
+    const bus = yield* Contract.TopicBus;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+    const activeRun = (id: BotRun["id"], botId: BotId): BotRun => ({
+      id,
+      botId,
+      trigger: { kind: "manual", by: "user" },
+      input: null,
+      threadId,
+      templateVersion: null,
+      startedAt: now,
+      startReceivedAt: now,
+      finishReceivedAt: null,
+      endedAt: null,
+      outcome: { status: "running" },
+      outputCount: 0,
+    });
+    const runFixture = (id: BotRun["id"], appendMemory: boolean) => {
+      const provider = Layer.mock(Contract.BotRunService)({
+        trigger: (botId) =>
+          Effect.gen(function* () {
+            yield* sql`
+            INSERT INTO bot_runs (id, bot_id, trigger_json, started_at, status)
+            VALUES (${id}, ${botId}, '{"kind":"manual","by":"user"}', ${now}, 'running')
+          `.pipe(Effect.orDie);
+            return activeRun(id, botId);
+          }),
+        awaitOutcome: (id) =>
+          Effect.gen(function* () {
+            const [row] = yield* sql<{ bot_id: BotId }>`
+            SELECT bot_id FROM bot_runs WHERE id = ${id}
+          `;
+            const botId = row!.bot_id;
+            const source = { kind: "bot_run", botRunId: id, botId } as const;
+            const { homeDir } = yield* folders.ensureBotHomeProject(botId, "Probe");
+            if (appendMemory) {
+              yield* fs.writeFileString(
+                path.join(homeDir, "MEMORY.md"),
+                `2026-07-01 refresh probe ${id}\n`,
+                {
+                  flag: "a",
+                },
+              );
+            }
+            const message = {
+              topic: "refresh.activity",
+              dedupeKey: id,
+              payload: { summary: "Probe fixture", basis: "Test", undo: { hint: "Fixture only" } },
+            };
+            const first = yield* bus.emit(source, message);
+            const replayed = yield* bus.emit(source, message);
+            yield* bus.emit(source, {
+              topic: "refresh.inbox",
+              dedupeKey: id,
+              payload: {
+                title: "Probe fixture",
+                detail: "Test",
+                basis: "Test",
+                proposedAction: "None",
+              },
+            });
+            yield* sql`UPDATE bot_runs SET status = 'succeeded' WHERE id = ${id}`;
+            return {
+              ...activeRun(id, botId),
+              outcome: {
+                status: "succeeded" as const,
+                summary: `refresh-probe ${id} ${first.message.id} ${replayed.message.id} ${replayed.duplicate}`,
+              },
+              endedAt: now,
+            };
+          }).pipe(Effect.orDie),
+      });
+      return BotProbe.run(1).pipe(Effect.provide(provider));
+    };
+
+    const output: string[] = [];
+    const print = (report: Parameters<typeof printProbeReport>[0]) =>
+      printProbeReport(report).pipe(
+        Effect.provideService(Console.Console, {
+          ...console,
+          log: (line: unknown) => {
+            output.push(String(line));
+          },
+        }),
+      );
+    expect(
+      yield* Effect.exit(print(yield* runFixture(BotRunId.make("passing"), true))),
+    ).toMatchObject({ _tag: "Success" });
+    expect(output).toEqual([
+      "PASS Run succeeded",
+      "PASS REFRESH_BOT_RUN_ID",
+      "PASS MEMORY.md appended one dated entry",
+      "PASS refresh.activity has one Run message",
+      "PASS refresh.inbox has one Run message",
+      "PASS Repeated emit persisted one message",
+      "PASS Activity undo emitted one notification",
+      "PASS Emit after Run end was rejected",
+    ]);
+    output.length = 0;
+    const failure = yield* Effect.flip(print(yield* runFixture(BotRunId.make("failing"), false)));
+    expect(failure.message).toContain("MEMORY.md appended one dated entry");
+    expect(output.filter((line) => line.startsWith("FAIL "))).toEqual([
+      "FAIL MEMORY.md appended one dated entry",
+    ]);
+  }).pipe(withBotServices),
+);
 
 // DD-781
 it.effect(

@@ -1,0 +1,7 @@
+{
+  "id": "dd786-packages-contracts-src-rpc-ts",
+  "upstreamPath": "packages/contracts/src/rpc.ts",
+  "summary": "Declare Activity list, detail, subscription and undo RPCs.",
+  "reason": "Host and clients share the registered Activity wire contracts.",
+  "exitCondition": "Remove when upstream supplies equivalent Activity wire contracts."
+}

@@ -1,0 +1,7 @@
+{
+  "id": "dd786-apps-server-src-observability-rpcinstrumentation-ts",
+  "upstreamPath": "apps/server/src/observability/RpcInstrumentation.ts",
+  "summary": "Attribute Activity requests to their own RPC group.",
+  "reason": "Refresh Activity traffic should be identifiable alongside existing Bot requests.",
+  "exitCondition": "Remove when upstream classifies the Activity RPCs."
+}

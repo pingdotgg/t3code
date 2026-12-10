@@ -17,6 +17,12 @@ import {
   BotRunId,
   BotRunNotFoundError,
   BotRunPage,
+  ActivityItem,
+  ActivitySummary,
+  AlreadyUndoneError,
+  DeskFilter,
+  DeskPage,
+  NotUndoableError,
 } from "./bots.ts";
 import {
   OrchestrationV2SearchThreadError,
@@ -556,6 +562,8 @@ export const BOT_WS_METHODS = {
   botsHandTo: "bots.handTo",
   botActivityList: "botActivity.list",
   botActivityUndo: "botActivity.undo",
+  botActivityGet: "botActivity.get",
+  botActivitySubscribe: "botActivity.subscribe",
   botInboxList: "botInbox.list",
   botInboxDecide: "botInbox.decide",
   botInboxPendingCount: "botInbox.pendingCount",
@@ -2790,6 +2798,27 @@ export const BotManagementWsRpcs = [
     payload: Schema.Struct({ botId: BotId }),
     success: Schema.Array(BotThreadLink),
     error: EnvironmentAuthorizationError,
+  }),
+  Rpc.make(WS_METHODS.botActivityList, {
+    payload: Schema.Struct({ filter: DeskFilter, page: DeskPage }),
+    success: Schema.Array(ActivitySummary),
+    error: EnvironmentAuthorizationError,
+  }),
+  Rpc.make(WS_METHODS.botActivityGet, {
+    payload: Schema.Struct({ messageId: Schema.String }),
+    success: Schema.NullOr(ActivityItem),
+    error: EnvironmentAuthorizationError,
+  }),
+  Rpc.make(WS_METHODS.botActivitySubscribe, {
+    payload: Schema.Struct({}),
+    success: Schema.Number,
+    error: EnvironmentAuthorizationError,
+    stream: true,
+  }),
+  Rpc.make(WS_METHODS.botActivityUndo, {
+    payload: Schema.Struct({ messageId: Schema.String }),
+    success: ActivityItem,
+    error: Schema.Union([NotUndoableError, AlreadyUndoneError, EnvironmentAuthorizationError]),
   }),
 ] as const;
 

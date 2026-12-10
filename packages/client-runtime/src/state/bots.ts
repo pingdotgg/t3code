@@ -58,6 +58,24 @@ export function createBotEnvironmentAtoms<R, E>(
     label: "bots:run-now",
     tag: WS_METHODS.botRunsTrigger,
   });
+  const activityRevision = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+    label: "environment-data:bots:activity-revision",
+    tag: WS_METHODS.botActivitySubscribe,
+  });
+  const activityList = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:bots:activity",
+    tag: WS_METHODS.botActivityList,
+    refreshTrigger: ({ environmentId }) => activityRevision({ environmentId, input: {} }),
+  });
+  const activityGet = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:bots:activity-detail",
+    tag: WS_METHODS.botActivityGet,
+    refreshTrigger: ({ environmentId }) => activityRevision({ environmentId, input: {} }),
+  });
+  const activityUndo = createEnvironmentRpcCommand(runtime, {
+    label: "bots:activity-undo",
+    tag: WS_METHODS.botActivityUndo,
+  });
   return {
     list,
     templates,
@@ -70,5 +88,8 @@ export function createBotEnvironmentAtoms<R, E>(
     openConversation,
     runs,
     runNow,
+    activityList,
+    activityGet,
+    activityUndo,
   };
 }
