@@ -53,6 +53,10 @@ describe("countProjectMonogramGraphemes", () => {
     );
   });
 
+  it("counts Burmese vowel and tone signs with their letter", () => {
+    expect(countProjectMonogramGraphemes("ကားခါ", segmenter)).toBe(2);
+  });
+
   it("still counts separate letters", () => {
     expect(countProjectMonogramGraphemes("\u0C95\u0C95\u0C95", segmenter)).toBe(3);
     expect(countProjectMonogramGraphemes("ABC", segmenter)).toBe(3);

@@ -42,10 +42,19 @@ const CONJUNCT_CLUSTER = new RegExp(
   "gu",
 );
 
+// UAX #29 excludes these vowel and tone signs from SpacingMark, though they belong to the letter.
+const EXCLUDED_SPACING_MARKS =
+  /[\u102B\u102C\u1038\u1062-\u1064\u1067-\u106D\u1083\u1087-\u108C\u108F\u109A-\u109C\u1A61\u1A63\u1A64\uAA7B\uAA7D\u{11720}\u{11721}]/gu;
+
 // ICU splits some conjuncts (Kannada, Gurmukhi, Sinhala, older Tai Tham) across graphemes.
 export function countProjectMonogramGraphemes(text: string, segmenter: Intl.Segmenter): number {
   return Array.from(
-    segmenter.segment(text.replace(taiThamStack, "$1").replace(CONJUNCT_CLUSTER, "$1")),
+    segmenter.segment(
+      text
+        .replace(taiThamStack, "$1")
+        .replace(CONJUNCT_CLUSTER, "$1")
+        .replace(EXCLUDED_SPACING_MARKS, ""),
+    ),
   ).length;
 }
 
