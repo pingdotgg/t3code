@@ -41,7 +41,7 @@ describe("resolvePreviewMiniPlayerFrame", () => {
     expect(frame).toEqual({ x: 100, y: PREVIEW_MINI_PLAYER_EDGE_GAP, width: 602, height: 376 });
   });
 
-  it("fits a default-size player between the find bar and the composer", () => {
+  it("fits a default-size or resized player between the find bar and the composer", () => {
     const frame = (position: { x: number; y: number } | null, findBarBottom = 100) =>
       resolvePreviewMiniPlayerFrame({
         width: null,
