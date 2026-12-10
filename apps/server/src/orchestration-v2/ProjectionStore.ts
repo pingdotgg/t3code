@@ -219,7 +219,13 @@ export type ProjectionRecoveryKind =
   | "restart-continuations"
   | "subagent-results"
   | "delegated-completions"
-  | "unread-steers";
+  | "unread-steers"
+  // Runs a restart would cut off: preparing, starting, or running.
+  | "running-work"
+  // Native background work that outlives its run.
+  | "background-work"
+  // Runs waiting on an approval, question, or secret.
+  | "waiting-work";
 
 export type ProjectionLimitRecoveryCandidate = Pick<
   OrchestrationV2ThreadShell,
@@ -6231,6 +6237,22 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND CASE WHEN json_valid(item.payload_json)
                     THEN json_extract(item.payload_json, '$.inputIntent') IN ('steer', 'promoted_queued_to_steer')
                     ELSE 0 END
+              `;
+            case "running-work":
+              return sql`
+                SELECT thread_id FROM orchestration_v2_projection_runs
+                WHERE status IN ('preparing', 'starting', 'running')
+              `;
+            case "background-work":
+              return sql`
+                SELECT thread_id FROM orchestration_v2_projection_provider_threads
+                WHERE CASE WHEN json_valid(payload_json)
+                  THEN json_array_length(payload_json, '$.pendingBackgroundTasks') > 0
+                  ELSE 0 END
+              `;
+            case "waiting-work":
+              return sql`
+                SELECT thread_id FROM orchestration_v2_projection_runs WHERE status = 'waiting'
               `;
             case "delegated-completions":
               return sql`

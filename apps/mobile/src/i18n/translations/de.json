@@ -14137,6 +14137,16 @@
     " % sollten jetzt verbraucht sein"
   ],
   "7a101aceb8045610": [
-    ["count", "plural", { "one": [["count"], " läuft"], "other": [["count"], " laufen"] }]
-  ]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " läuft"],
+        "other": [["count"], " laufen"]
+      }
+    ]
+  ],
+  "488894c9b68517b1": "Automatische Updates",
+  "da7f101b5fff35ed": "Nur Hintergrunddienste und die Desktop-App können sich selbst aktualisieren.",
+  "3b34619a08bb00fa": "Updates installieren, wenn nichts läuft und die App 10 Minuten lang nicht benutzt wurde."
 }

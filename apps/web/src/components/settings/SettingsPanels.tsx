@@ -628,6 +628,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.enableProviderUpdateChecks !== DEFAULT_UNIFIED_SETTINGS.enableProviderUpdateChecks
       ? [gt`Provider update checks`]
       : []),
+    ...(settings.automaticUpdates !== DEFAULT_UNIFIED_SETTINGS.automaticUpdates
+      ? [gt`Automatic updates`]
+      : []),
     ...(settings.continueThreadsAfterServerUpdate !==
     DEFAULT_UNIFIED_SETTINGS.continueThreadsAfterServerUpdate
       ? [gt`Continue threads after restarts`]
@@ -764,6 +767,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       snoozePresets: DEFAULT_UNIFIED_SETTINGS.snoozePresets,
       responseStreamingMode: DEFAULT_UNIFIED_SETTINGS.responseStreamingMode,
       enableProviderUpdateChecks: DEFAULT_UNIFIED_SETTINGS.enableProviderUpdateChecks,
+      automaticUpdates: DEFAULT_UNIFIED_SETTINGS.automaticUpdates,
       continueThreadsAfterServerUpdate: DEFAULT_UNIFIED_SETTINGS.continueThreadsAfterServerUpdate,
       backgroundActivity: DEFAULT_UNIFIED_SETTINGS.backgroundActivity,
       keepAwakeWhileAgentsWork: DEFAULT_UNIFIED_SETTINGS.keepAwakeWhileAgentsWork,
@@ -2393,10 +2397,46 @@ export function MaintenanceSettingsPanel() {
   const environmentId = environment?.environmentId ?? null;
   const isEnvironmentScope = scope.environmentIds.length === 1 && environmentId !== null;
   const hasServerTargets = connectedEnvironments.length > 0;
+  const supportsAutomaticUpdates =
+    hasServerTargets &&
+    connectedEnvironments.every(
+      (target) => target.serverConfig?.environment.capabilities.automaticUpdates === true,
+    );
 
   return (
     <SettingsPageContainer>
       <SettingsSection id="updates" title={gt`Updates`}>
+        <SettingsRow
+          serverScoped
+          settingKeys={["automaticUpdates"]}
+          {...setting("automatic-updates")}
+          description={gt`Download updates in the background and install them when nothing is running and the app has not been used for 10 minutes. Interrupted threads continue afterwards.`}
+          status={
+            !supportsAutomaticUpdates
+              ? gt`Only background services and the desktop app can update themselves.`
+              : undefined
+          }
+          resetAction={
+            supportsAutomaticUpdates &&
+            settings.automaticUpdates !== DEFAULT_UNIFIED_SETTINGS.automaticUpdates ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset automatic updates to default`}
+                onClick={() =>
+                  updateSettings({ automaticUpdates: DEFAULT_UNIFIED_SETTINGS.automaticUpdates })
+                }
+              />
+            ) : null
+          }
+          control={
+            <ScopedSwitch
+              settingKeys={["automaticUpdates"]}
+              checked={settings.automaticUpdates}
+              disabled={!supportsAutomaticUpdates}
+              onCheckedChange={(checked) => updateSettings({ automaticUpdates: Boolean(checked) })}
+              aria-label={gt`Automatic updates`}
+            />
+          }
+        />
         <SettingsRow
           serverScoped
           settingKeys={["enableProviderUpdateChecks"]}

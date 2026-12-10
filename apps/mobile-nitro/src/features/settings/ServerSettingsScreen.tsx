@@ -892,6 +892,7 @@ function MaintenanceSections(props: {
   readonly toggle: (
     key:
       | "enableProviderUpdateChecks"
+      | "automaticUpdates"
       | "continueThreadsAfterServerUpdate"
       | "keepAwakeWhileAgentsWork",
     title: string,
@@ -900,6 +901,11 @@ function MaintenanceSections(props: {
   readonly onOpenEnvironment: (environmentId: SettingsTarget["environmentId"]) => void;
 }) {
   const m = useMessages();
+  const supportsAutomaticUpdates =
+    props.targets.length > 0 &&
+    props.targets.every(
+      (target) => target.serverConfig.environment.capabilities.automaticUpdates === true,
+    );
   return (
     <>
       {props.projectSelected ? null : (
@@ -925,6 +931,17 @@ function MaintenanceSections(props: {
               "Check installed provider CLIs for newer versions and fetch model catalog updates. When off, new models may not appear.",
             ),
           ),
+        )}
+        {props.toggle(
+          "automaticUpdates",
+          m(msg("Automatic updates")),
+          supportsAutomaticUpdates
+            ? m(
+                msg(
+                  "Install updates when nothing is running and the app has not been used for 10 minutes.",
+                ),
+              )
+            : m(msg("Only background services and the desktop app can update themselves.")),
         )}
         {props.toggle(
           "continueThreadsAfterServerUpdate",

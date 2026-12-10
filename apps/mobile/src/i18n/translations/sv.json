@@ -13945,6 +13945,16 @@
     " % använt vid det här laget"
   ],
   "7a101aceb8045610": [
-    ["count", "plural", { "one": [["count"], " körs"], "other": [["count"], " körs"] }]
-  ]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " körs"],
+        "other": [["count"], " körs"]
+      }
+    ]
+  ],
+  "488894c9b68517b1": "Automatiska uppdateringar",
+  "da7f101b5fff35ed": "Endast bakgrundstjänster och skrivbordsappen kan uppdatera sig själva.",
+  "3b34619a08bb00fa": "Installerar uppdateringar när inget körs och appen inte har använts på 10 minuter."
 }

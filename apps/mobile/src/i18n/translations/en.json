@@ -13880,6 +13880,16 @@
     "% used by now"
   ],
   "7a101aceb8045610": [
-    ["count", "plural", { "one": [["count"], " running"], "other": [["count"], " running"] }]
-  ]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " running"],
+        "other": [["count"], " running"]
+      }
+    ]
+  ],
+  "488894c9b68517b1": "Automatic updates",
+  "da7f101b5fff35ed": "Only background services and the desktop app can update themselves.",
+  "3b34619a08bb00fa": "Install updates when nothing is running and the app has not been used for 10 minutes."
 }

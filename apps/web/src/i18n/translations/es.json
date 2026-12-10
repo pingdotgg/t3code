@@ -23214,5 +23214,11 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % usado entre ", ["accounts"], " cuentas"],
   "39b83a62239554fc": "Restablecer la dirección de las barras de límites de uso al valor predeterminado",
   "1d28859f957f9a4b": "Usado",
-  "4817dcff4ca87b3a": ["Debería haberse usado un ", ["elapsed"], "% a estas alturas"]
+  "4817dcff4ca87b3a": ["Debería haberse usado un ", ["elapsed"], "% a estas alturas"],
+  "488894c9b68517b1": "Actualizaciones automáticas",
+  "f15db006554159e9": "Restablecer las actualizaciones automáticas al valor predeterminado",
+  "da7f101b5fff35ed": "Solo los servicios en segundo plano y la app de escritorio pueden actualizarse solos.",
+  "87431a7d42c18a70": "Descarga las actualizaciones en segundo plano y las instala cuando no hay nada en ejecución y la app no se ha usado durante 10 minutos. Los hilos interrumpidos continúan después.",
+  "b70a451d295a71b9": "auto actualización automática segundo plano instalar reiniciar inactivo servidor app escritorio",
+  "47aad580579c1d43": ["T3 Code se actualizó de ", ["from"], " a ", ["to"]]
 }

@@ -14086,7 +14086,13 @@
     [
       "count",
       "plural",
-      { "one": [["count"], " em execução"], "other": [["count"], " em execução"] }
+      {
+        "one": [["count"], " em execução"],
+        "other": [["count"], " em execução"]
+      }
     ]
-  ]
+  ],
+  "488894c9b68517b1": "Atualizações automáticas",
+  "da7f101b5fff35ed": "Somente serviços em segundo plano e o app para desktop podem se atualizar sozinhos.",
+  "3b34619a08bb00fa": "Instala atualizações quando nada está em execução e o app não é usado há 10 minutos."
 }

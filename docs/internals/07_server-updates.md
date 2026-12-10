@@ -42,3 +42,12 @@ backend.
 - Cap consecutive crash recoveries per unfinished turn so a crashing turn cannot loop forever.
 - Never auto-continue a turn that is archived, settled, snoozed, user-stopped, or waiting on a
   blocking user action (approval, question, or secret).
+
+## Automatic updates
+
+[`UpdateReadiness`](../../apps/server/src/updates/UpdateReadiness.ts) is the one answer to "may an update interrupt this server now". It reads each blocker from its owner (runs, workflows, schedules, terminals, recordings, devices, client and OS idle time) and treats a failed read as a blocker. Anything that replaces code under running work (the [`AutoUpdater`](../../apps/server/src/updates/AutoUpdater.ts), future harness updaters) asks it instead of keeping its own rules.
+
+- Download any time; restart only when ready, and check again immediately before the point of no return (the launcher handoff or the desktop commit). Readiness never takes a lock or queues writes: a gate that held work back during the handoff lost terminal writes queued behind it.
+- Updates go through the same paths as a manual one (`ServerSelfUpdate`, the launcher trial, desktop prepare/commit), so rollback and the outcome on the ready payload are unchanged. A target the launcher rolled back or failed is recorded under `runtime/` and never retried automatically.
+- A deadline relaxes only the soft blockers. Running turns, recordings, and questions a user may be answering always block, so a machine that is never idle still updates without cutting off work.
+- Planned restarts keep their inputs: the scheduler runs fixed-time slots that came due between the handoff marker and boot, and the server asks T3 Connect to hold webhooks for a bounded time before it hands off.

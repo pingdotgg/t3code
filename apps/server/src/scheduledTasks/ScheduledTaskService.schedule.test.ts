@@ -388,6 +388,24 @@ it.effect("a fixed-time slot missed while the server was off shows on the task",
 
     expect(yield* Ref.get(launches)).toBe(3);
     expect(recovered?.nextRunAt).toBe(DateTime.formatIso(DateTime.toUtc(at(9, 0, 6))));
+
+    // An update restart that spans the next slot and ends 30 minutes past it still runs it.
+    yield* TestClock.setTime(DateTime.toEpochMillis(at(9, 30, 6)));
+    const [afterUpdate] = yield* withServer(
+      Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        yield* TestClock.adjust("6 seconds");
+        return (yield* service.list()).tasks;
+      }),
+    ).pipe(
+      Effect.provideService(ScheduledTaskService.UpdateRestartWindow, {
+        fromMs: DateTime.toEpochMillis(at(8, 55, 6)),
+        toMs: DateTime.toEpochMillis(at(9, 30, 6)),
+      }),
+    );
+
+    expect(yield* Ref.get(launches)).toBe(4);
+    expect(afterUpdate?.nextRunAt).toBe(DateTime.formatIso(DateTime.toUtc(at(9, 0, 7))));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 

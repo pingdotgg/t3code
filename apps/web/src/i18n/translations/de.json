@@ -23285,5 +23285,11 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % verbraucht über ", ["accounts"], " Konten"],
   "39b83a62239554fc": "Richtung der Nutzungslimit-Balken auf Standard zurücksetzen",
   "1d28859f957f9a4b": "Verbraucht",
-  "4817dcff4ca87b3a": [["elapsed"], " % sollten jetzt verbraucht sein"]
+  "4817dcff4ca87b3a": [["elapsed"], " % sollten jetzt verbraucht sein"],
+  "488894c9b68517b1": "Automatische Updates",
+  "f15db006554159e9": "Automatische Updates auf Standard zurücksetzen",
+  "da7f101b5fff35ed": "Nur Hintergrunddienste und die Desktop-App können sich selbst aktualisieren.",
+  "87431a7d42c18a70": "Updates im Hintergrund herunterladen und installieren, wenn nichts läuft und die App 10 Minuten lang nicht benutzt wurde. Unterbrochene Threads laufen danach weiter.",
+  "b70a451d295a71b9": "auto update automatisch hintergrund installieren neustart leerlauf server desktop app",
+  "47aad580579c1d43": ["T3 Code wurde von ", ["from"], " auf ", ["to"], " aktualisiert"]
 }

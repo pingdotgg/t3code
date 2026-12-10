@@ -154,6 +154,14 @@ export class ScheduledTaskWebhookOrigin extends Context.Reference<Effect.Effect<
   },
 ) {}
 
+/**
+ * When this process started after an update restart: from when the old server handed off to
+ * when this one booted. Fixed-time slots due in that gap run late instead of counting as missed.
+ */
+export class UpdateRestartWindow extends Context.Reference<
+  { readonly fromMs: number; readonly toMs: number } | undefined
+>("t3/scheduledTasks/UpdateRestartWindow", { defaultValue: () => undefined }) {}
+
 class WebhookDeliverySkipped extends Schema.TaggedError<WebhookDeliverySkipped>()(
   "WebhookDeliverySkipped",
   { reason: Schema.String },
@@ -517,6 +525,17 @@ export const listDueTasks = Effect.fn("ScheduledTaskService.listDueTasks")(funct
   return tasks;
 });
 
+/** When the next enabled scheduled task is due, if any; automatic updates wait for it. */
+export const nextDueAt = Effect.fn("ScheduledTaskService.nextDueAt")(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const [row] = yield* sql<{ next_run_at: string | null }>`
+    SELECT MIN(next_run_at) AS next_run_at FROM scheduled_tasks
+    WHERE enabled = 1 AND next_run_at IS NOT NULL
+  `.pipe(NodeSqliteClient.readOnly);
+  const value = row?.next_run_at ?? null;
+  return value === null ? Option.none<DateTime.Utc>() : DateTime.make(value);
+});
+
 export const layer = Layer.effect(
   ScheduledTaskService,
   Effect.gen(function* () {
@@ -531,6 +550,7 @@ export const layer = Layer.effect(
     const secretRequests = yield* SecretRequests.SecretRequests;
     const scheduler = yield* Scheduler.Scheduler;
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
+    const updateRestartWindow = yield* UpdateRestartWindow;
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
     // A folder that is not a Git repository, Scratch included, cannot hold a worktree.
     // Checked at fire time too: rows saved before this fallback, or whose folder has
@@ -1488,10 +1508,16 @@ export const layer = Layer.effect(
           due,
           ({ task, dueAt }) =>
             Effect.suspend(() => {
+              const dueAtMs = DateTime.toEpochMillis(dueAt);
+              const dueDuringUpdateRestart =
+                updateRestartWindow !== undefined &&
+                dueAtMs >= updateRestartWindow.fromMs &&
+                dueAtMs <= updateRestartWindow.toMs;
               // A missed slot does not skip a later one the server is back in time for.
-              const slot = isMissedFixedTimeRun(task.schedule, dueAt, now)
-                ? currentFixedTimeSlot(task.schedule, now)
-                : dueAt;
+              const slot =
+                isMissedFixedTimeRun(task.schedule, dueAt, now) && !dueDuringUpdateRestart
+                  ? currentFixedTimeSlot(task.schedule, now)
+                  : dueAt;
               return slot === null
                 ? rescheduleMissedRun(
                     task,

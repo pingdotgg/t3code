@@ -15196,5 +15196,8 @@
         "other": [["count"], " działa"]
       }
     ]
-  ]
+  ],
+  "488894c9b68517b1": "Automatyczne aktualizacje",
+  "da7f101b5fff35ed": "Tylko usługi w tle i aplikacja desktopowa mogą aktualizować się same.",
+  "3b34619a08bb00fa": "Instaluje aktualizacje, gdy nic nie działa, a aplikacja nie była używana przez 10 minut."
 }

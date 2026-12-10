@@ -23222,5 +23222,11 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% usado em ", ["accounts"], " contas"],
   "39b83a62239554fc": "Redefinir a direção das barras de limite de uso para o padrão",
   "1d28859f957f9a4b": "Usado",
-  "4817dcff4ca87b3a": [["elapsed"], "% usado até agora"]
+  "4817dcff4ca87b3a": [["elapsed"], "% usado até agora"],
+  "488894c9b68517b1": "Atualizações automáticas",
+  "f15db006554159e9": "Redefinir atualizações automáticas para o padrão",
+  "da7f101b5fff35ed": "Somente serviços em segundo plano e o app para desktop podem se atualizar sozinhos.",
+  "87431a7d42c18a70": "Baixa atualizações em segundo plano e as instala quando nada está em execução e o app não é usado há 10 minutos. Threads interrompidos continuam depois.",
+  "b70a451d295a71b9": "auto atualização automática segundo plano instalar reiniciar ocioso servidor app desktop",
+  "47aad580579c1d43": ["T3 Code foi atualizado de ", ["from"], " para ", ["to"]]
 }

@@ -420,6 +420,9 @@ export const make = Effect.gen(function* () {
   const lastCheckFailedRef = yield* Ref.make(false);
   const lastLoggedDownloadMilestoneRef = yield* Ref.make(-1);
   const notAppliedVersionRef = yield* Ref.make(Option.none<string>());
+  const appliedUpdateRef = yield* Ref.make(
+    Option.none<{ readonly fromVersion: string; readonly toVersion: string }>(),
+  );
   const downloadedFileRef = yield* Ref.make(Option.none<string>());
   // The release a track switch's database check cleared. A build crosses to another track only
   // through such a switch, and never below that release: version order alone cannot tell whether
@@ -877,6 +880,12 @@ export const make = Effect.gen(function* () {
       Option.fromNullishOr(resolveNotAppliedInstallVersion(value, environment.appVersion)),
     );
     if (Option.isNone(record) || Option.isNone(version)) {
+      if (Option.isSome(record) && record.value.targetVersion === environment.appVersion) {
+        yield* Ref.set(
+          appliedUpdateRef,
+          Option.some({ fromVersion: record.value.fromVersion, toVersion: environment.appVersion }),
+        );
+      }
       yield* removeInstallRecord;
       return { version, pendingMs: 0 };
     }
@@ -899,8 +908,12 @@ export const make = Effect.gen(function* () {
     );
 
   const baseUpdateState = (channel: DesktopUpdateChannel, disabledReason: Option.Option<string>) =>
-    Ref.get(notAppliedVersionRef).pipe(
-      Effect.map((notAppliedVersion) => ({
+    Effect.zip(Ref.get(notAppliedVersionRef), Ref.get(appliedUpdateRef)).pipe(
+      Effect.map(([notAppliedVersion, appliedUpdate]) => ({
+        ...Option.match(appliedUpdate, {
+          onNone: () => ({}),
+          onSome: (update) => ({ appliedUpdate: update }),
+        }),
         ...createBaseUpdateState(channel, disabledReason, environment),
         // Callers fall back to the channel's reason only when nothing else turns updates off.
         ...(Option.isSome(disabledReason) &&

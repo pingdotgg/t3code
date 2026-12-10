@@ -207,6 +207,7 @@ it.effect.each([
       Layer.mock(ServiceLauncherClient.ServiceLauncherClient)({
         managed: false,
         protocol: undefined,
+        lastOutcome: undefined,
         prepareTrial: () => Effect.undefined,
       }),
       Layer.mock(GitVcsDriver.GitVcsDriver)({}),

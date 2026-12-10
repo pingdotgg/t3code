@@ -24849,5 +24849,11 @@
   "ca834f7ebabb9f37": [["label"], ": wykorzystano ", ["used"], "% na ", ["accounts"], " kontach"],
   "39b83a62239554fc": "Zresetuj kierunek pasków limitów użycia do domyślnego",
   "1d28859f957f9a4b": "Wykorzystano",
-  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"]
+  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"],
+  "488894c9b68517b1": "Automatyczne aktualizacje",
+  "f15db006554159e9": "Przywróć domyślne ustawienie automatycznych aktualizacji",
+  "da7f101b5fff35ed": "Tylko usługi w tle i aplikacja desktopowa mogą aktualizować się same.",
+  "87431a7d42c18a70": "Pobiera aktualizacje w tle i instaluje je, gdy nic nie działa, a aplikacja nie była używana przez 10 minut. Przerwane wątki są potem kontynuowane.",
+  "b70a451d295a71b9": "auto automatyczna aktualizacja tło instalacja restart bezczynność serwer aplikacja desktopowa",
+  "47aad580579c1d43": ["T3 Code zaktualizowano z ", ["from"], " do ", ["to"]]
 }

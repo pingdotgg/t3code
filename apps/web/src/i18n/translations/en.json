@@ -22914,5 +22914,11 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% used across ", ["accounts"], " accounts"],
   "39b83a62239554fc": "Reset usage limit bar direction to default",
   "1d28859f957f9a4b": "Used",
-  "4817dcff4ca87b3a": [["elapsed"], "% used by now"]
+  "4817dcff4ca87b3a": [["elapsed"], "% used by now"],
+  "488894c9b68517b1": "Automatic updates",
+  "f15db006554159e9": "Reset automatic updates to default",
+  "da7f101b5fff35ed": "Only background services and the desktop app can update themselves.",
+  "87431a7d42c18a70": "Download updates in the background and install them when nothing is running and the app has not been used for 10 minutes. Interrupted threads continue afterwards.",
+  "b70a451d295a71b9": "auto update background install restart idle server desktop app",
+  "47aad580579c1d43": ["T3 Code updated from ", ["from"], " to ", ["to"]]
 }
