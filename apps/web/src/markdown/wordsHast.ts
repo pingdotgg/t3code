@@ -700,6 +700,8 @@ function keepListNumbers(list: Element, source: string) {
   }
 }
 
+const unbalanced = (url: string) => url.split("(").length < url.split(")").length;
+
 /** What the chat's remark plugins add that Words does not. */
 const link = (href: string, label: string, properties: Element["properties"] = {}): Element => ({
   type: "element",
@@ -805,6 +807,28 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
         children: [{ type: "text", value: "Footnotes" }],
       });
     } else if (tagName === "a" && typeof props.href === "string") {
+      const label = child.children.length === 1 ? child.children[0] : undefined;
+      const start = child.position?.start.offset;
+      const end = child.position?.end.offset;
+      // GFM ends a bare URL only at whitespace; in prose a curly quote or guillemet ends it too.
+      if (
+        label?.type === "text" &&
+        start !== undefined &&
+        walk.source.slice(start, end) === label.value
+      ) {
+        let kept = label.value.split(/[“”‘’«»„‟‹›]/u, 1)[0]!;
+        while (/[.,;:!?…]$/u.test(kept) || (kept.endsWith(")") && unbalanced(kept))) {
+          kept = kept.slice(0, -1);
+        }
+        const rest = label.value.slice(kept.length);
+        // Words percent-encodes the href, so the cut part is matched in that form.
+        const encodedRest = encodeURI(rest);
+        if (/[“”‘’«»„‟‹›…]/u.test(rest) && props.href.endsWith(encodedRest)) {
+          props.href = props.href.slice(0, -encodedRest.length);
+          label.value = kept;
+          children.splice(index + 1, 0, { type: "text", value: rest });
+        }
+      }
       // remarkNormalizeLinksAndTagInlineCode: a Windows drive path links as a file URL.
       const path = windowsPath(props.href);
       props.href = path ? `file:///${path.replaceAll("\\", "/")}` : normalizeUri(props.href);
