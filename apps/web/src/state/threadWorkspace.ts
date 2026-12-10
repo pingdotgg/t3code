@@ -1,3 +1,4 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type {
   EnvironmentId,
   ScopedThreadRef,
@@ -5,7 +6,12 @@ import type {
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
-import { dispatchCommandPalette, isCommandPaletteMounted } from "../commandPaletteStore";
+import {
+  dispatchCommandPalette,
+  isCommandPaletteMounted,
+  useCommandPaletteStore,
+} from "../commandPaletteStore";
+import { registerThreadOverlay } from "../components/chat/threadOverlayRetention";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { projectEnvironment } from "./projects";
 import { serverEnvironment } from "./server";
@@ -19,10 +25,29 @@ export const canMoveThreadWorkspaceAtom = Atom.family((environmentId: Environmen
   ),
 );
 
-export const threadWorkspaceDialogAtom = Atom.make<{
+export interface ThreadWorkspaceDialogRequest {
   readonly thread: ScopedThreadRef;
   readonly mode: "project" | "scratch";
-} | null>(null).pipe(Atom.keepAlive);
+}
+
+export const threadWorkspaceDialogAtom = Atom.make<ThreadWorkspaceDialogRequest | null>(null).pipe(
+  Atom.keepAlive,
+);
+
+registerThreadOverlay((threadKey) => {
+  const current = appAtomRegistry.get(threadWorkspaceDialogAtom);
+  if (current !== null && scopedThreadKey(current.thread) !== threadKey) {
+    appAtomRegistry.set(threadWorkspaceDialogAtom, null);
+  }
+  const palette = useCommandPaletteStore.getState();
+  if (
+    palette.open &&
+    palette.openIntent?.kind === "change-workspace-folder" &&
+    scopedThreadKey(palette.openIntent.target.thread) !== threadKey
+  ) {
+    dispatchCommandPalette({ _tag: "SetOpen", open: false });
+  }
+});
 
 export function openThreadWorkspaceDialog(
   thread: ScopedThreadRef,
@@ -35,6 +60,13 @@ export function openThreadWorkspaceDialog(
     return;
   }
   appAtomRegistry.set(threadWorkspaceDialogAtom, { thread, mode });
+}
+
+/** Closes the dialog only while it still shows `request`, so a late move result spares a newer one. */
+export function closeThreadWorkspaceDialog(request: ThreadWorkspaceDialogRequest) {
+  if (appAtomRegistry.get(threadWorkspaceDialogAtom) === request) {
+    appAtomRegistry.set(threadWorkspaceDialogAtom, null);
+  }
 }
 
 export function readCanMoveThreadWorkspace(environmentId: EnvironmentId) {
