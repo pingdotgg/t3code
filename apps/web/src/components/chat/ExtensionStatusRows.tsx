@@ -65,7 +65,7 @@ function statusValue(key: string, text: string) {
             />
           </span>
           <strong className="font-semibold text-foreground">{usage[1]}%</strong>
-          <Badge size="sm" variant="secondary">
+          <Badge variant="outline">
             {usage[2]}
           </Badge>
         </span>
