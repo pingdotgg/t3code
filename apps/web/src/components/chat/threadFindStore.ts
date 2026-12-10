@@ -8,6 +8,7 @@ import {
   findMessagePhrase,
   findSearchTokenRanges,
   isMessageWordAt,
+  isMessageWordStartAt,
   messageSearchTokens,
 } from "@t3tools/shared/paletteSearch";
 import { create } from "zustand";
@@ -206,8 +207,9 @@ export function findForMessageMatch(
   const shown =
     (messageSearchTokens(query).exact ? findSearchTokenRanges(snippet, query)[0] : undefined) ??
     findMessagePhrase(snippet, query) ??
-    // A whole word first, as search ranked it: "Café", not "Cafe" in "Cafeteria" or "decafe".
+    // As search ranked it: a whole word ("Café"), then a word start ("Cafeteria"), then "decafe".
     words.find((range) => isMessageWordAt(snippet, range)) ??
+    words.find((range) => isMessageWordStartAt(snippet, range)) ??
     words[0];
   if (!shown)
     return { query: word, ...(messageId ? { start: { entryId: messageId, occurrence: 0 } } : {}) };
