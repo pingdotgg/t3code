@@ -21,21 +21,20 @@ workflow_changes = "push"
 ignore = [".github/**", "docs/custom-fork.md"]
 
 [[patch]]
-id = "account-fallback"
-summary = "Move sends and usage-limited threads to another account with usage left"
+id = "usage-windows"
+summary = "Read usage windows per model and count 99.5% as spent, as placement ranks them"
 paths = [
-  "apps/server/src/orchestration-v2/**",
   "apps/server/src/serverSettings*.ts",
   "packages/contracts/src/settings.ts",
   "packages/shared/src/serverSettings.ts",
   "packages/shared/src/usageLimits*.ts",
   "apps/web/src/components/chat/ComposerUsageLimits.tsx",
 ]
-tests = ["apps/server/src/orchestration-v2/*.test.ts", "packages/shared/src/usageLimits.test.ts"]
+tests = ["packages/shared/src/usageLimits.test.ts"]
 
 [[patch]]
 id = "placement-profiles"
-summary = "Schedule tagged threads across profile accounts, in step with Prism's placement"
+summary = "Schedule tagged threads across profile accounts and linked machines"
 paths = [
   "apps/server/src/placement/**",
   "apps/server/src/mcp/**",
@@ -74,9 +73,54 @@ summary = "Build the Prism Android app: its own package, the Netbird CA and pair
 paths = [
   "apps/mobile/app.config.ts",
   "apps/mobile/plugins/prism-netbird-ca.crt",
-  "apps/mobile/plugins/withAndroidNetworkSecurityConfig.cjs",
-  "apps/mobile/modules/t3-native-controls/android/**",
+  "apps/mobile/plugins/withPrismAndroid.cjs",
+  "apps/mobile/modules/prism-pairing/**",
   "apps/mobile/src/App.tsx",
   "apps/mobile/src/features/connection/prismPairing.ts",
 ]
 tests = []
+
+[[patch]]
+id = "public-share"
+summary = "Share a thread's local server publicly through NetBird"
+paths = [
+  "apps/server/src/preview/PublicShare.ts",
+  "apps/server/src/server.ts",
+  "apps/server/src/auth/RpcAuthorization.ts",
+  "apps/server/src/observability/RpcInstrumentation.ts",
+  "apps/server/src/environment/ServerEnvironment.ts",
+  "packages/contracts/src/preview.ts",
+  "packages/contracts/src/rpc.ts",
+  "packages/contracts/src/clientRpcPermissions.ts",
+  "packages/contracts/src/environment.ts",
+  "apps/web/src/components/chat/ThreadServersPanel.tsx",
+]
+tests = []
+
+[[patch]]
+id = "ssh-clone"
+summary = "Clone a missing project onto another machine over SSH, from the machine picker or a move"
+paths = [
+  "apps/web/src/lib/addProjectToMachine*.ts",
+  "apps/web/src/components/BranchToolbar*.ts",
+  "apps/web/src/components/BranchToolbar*.tsx",
+  "apps/web/src/components/chat/useDraftEnvironmentRouting*",
+  "apps/web/src/components/chat/useHandoffProject.tsx",
+  "apps/mobile/src/features/threads/useHandoffProject.tsx",
+]
+tests = [
+  "apps/web/src/lib/addProjectToMachine.test.ts",
+  "apps/web/src/components/chat/useDraftEnvironmentRouting.browser.test.tsx",
+]
+
+[[patch]]
+id = "handoff"
+summary = "Move a running thread to a linked machine when its turn ends, with its queued messages"
+paths = [
+  "apps/server/src/peer/handoff/**",
+  "apps/server/src/orchestration-v2/ThreadImportService*.ts",
+]
+tests = [
+  "apps/server/src/peer/handoff/ThreadHandoff.test.ts",
+  "apps/server/src/orchestration-v2/ThreadImportService.test.ts",
+]

@@ -1,5 +1,10 @@
+import type { EnvironmentId, SshDeviceHostConfig } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { updateDeviceHosts } from "./deviceHostsSettings.logic";
+import {
+  deviceHostRemoved,
+  groupDeviceHosts,
+  updateDeviceHosts,
+} from "./deviceHostsSettings.logic";
 
 describe("device host changes across environments", () => {
   const shared = {
@@ -25,5 +30,36 @@ describe("device host changes across environments", () => {
     );
     expect(saved).toEqual([[edited], [local, edited]]);
     expect(saved.map((hosts) => updateDeviceHosts(hosts, edited, true))).toEqual([[], [local]]);
+  });
+
+  it("groups hosts by full SSH destination, not by target alone", () => {
+    const tunnel = { ...shared, id: "tunnel", label: "Mac mini (tunnel)", port: 2222 };
+    const environment = (id: string, hosts: ReadonlyArray<SshDeviceHostConfig>) => ({
+      environmentId: id as EnvironmentId,
+      label: id,
+      hosts,
+    });
+    const groups = groupDeviceHosts([
+      environment("a", [shared, tunnel]),
+      environment("b", [shared, tunnel]),
+    ]);
+    expect(groups?.map((group) => [group.host.id, group.members.length])).toEqual([
+      ["shared", 2],
+      ["tunnel", 2],
+    ]);
+    expect(
+      groupDeviceHosts([
+        environment("a", [shared]),
+        environment("b", [{ ...shared, id: "renamed", label: "Studio" }]),
+      ]),
+    ).toBeNull();
+  });
+
+  it("reports an edited host as removed only when no loaded list still holds it", () => {
+    const moved = { ...shared, id: "re-added" };
+    expect(deviceHostRemoved([[local], [shared]], shared)).toBe(false);
+    expect(deviceHostRemoved([[moved]], shared)).toBe(false);
+    expect(deviceHostRemoved([[local], []], shared)).toBe(true);
+    expect(deviceHostRemoved([], shared)).toBe(false);
   });
 });

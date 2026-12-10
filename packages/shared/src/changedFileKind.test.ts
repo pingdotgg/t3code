@@ -4,7 +4,13 @@ import { classifyChangedFile } from "./changedFileKind.ts";
 
 describe("classifyChangedFile", () => {
   it.each([
+    ["App.xcworkspace/xcshareddata/swiftpm/Package.resolved", "generated"],
+    ["gen/user_pb.d.ts", "generated"],
+    ["proto/user_pb2_grpc.pyi", "generated"],
+    ["src/types.pyi", "code"],
     ["src/contest.py", "code"],
+    ["polls/Tests.py", "tests"],
+    ["polls/contests.py", "code"],
     ["test/fixtures/pr.json", "mocks"],
     ["src/MockTransport.ts", "mocks"],
     ["pnpm-lock.yaml", "generated"],

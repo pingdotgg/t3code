@@ -5,11 +5,11 @@ import {
   type ModelSelection,
   type OrchestrationV2ThreadShell,
   type PlacementPolicy,
-  type PlacementProfileDecision,
 } from "@t3tools/contracts";
 import {
   PLACEMENT_LIMIT_WAIT_MS,
   placementAcceptsNewWork,
+  type PlacementProfileDecision,
   placementWaitsForReset,
   sameEntry,
 } from "@t3tools/shared/placement";

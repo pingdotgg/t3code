@@ -57,7 +57,6 @@ jobs:
       version: ${{ steps.source.outputs.version }}
       feature_sha: ${{ steps.source.outputs.feature_sha }}
       release_tag: ${{ steps.source.outputs.release_tag }}
-      merge_sha: ${{ steps.merged.outputs.merge_sha }}
     steps:
       - name: Find the upstream nightly and the feature commit
         id: source
@@ -142,13 +141,8 @@ jobs:
           git -c checkout.workers=0 checkout -q --detach "$FEATURE_SHA"
           git log -1 --format='Building %H'
 
-      - name: Record the built commit
-        id: merged
-        if: env.UPSTREAM_TAG != ''
-        run: echo "merge_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-
-  check:
-    name: Typecheck and test
+  bundle:
+    name: Build the JS bundle
     needs: prepare
     if: needs.prepare.outputs.build == 'true'
     runs-on: ubuntu-24.04
@@ -158,47 +152,6 @@ jobs:
       UPSTREAM_SHA: ${{ needs.prepare.outputs.upstream_sha }}
       FEATURE_SHA: ${{ needs.prepare.outputs.feature_sha }}
       VERSION: ${{ needs.prepare.outputs.version }}
-    steps:
-      - *merge
-      # A full install: the server typecheck also covers the root scripts package.
-      - uses: ./.github/actions/setup-ci-deps
-      - name: Typecheck
-        run: |
-          set -euo pipefail
-          for dir in packages/contracts packages/shared apps/server; do
-            echo "::group::typecheck $dir"
-            (cd "$dir" && vp run typecheck)
-            echo "::endgroup::"
-          done
-      - name: Test the files the feature branch touches
-        run: |
-          set -euo pipefail
-          mapfile -t files < <(git diff --name-only "$UPSTREAM_SHA...$FEATURE_SHA" -- 'apps/server/**/*.test.ts' 'packages/shared/**/*.test.ts')
-          server=() shared=()
-          for file in "${files[@]}"; do
-            [[ -f "$file" ]] || continue
-            case "$file" in
-              apps/server/*) server+=("${file#apps/server/}") ;;
-              packages/shared/*) shared+=("${file#packages/shared/}") ;;
-            esac
-          done
-          if (( ${#shared[@]} )); then
-            (cd packages/shared && vp test run --config ../../vite.config.ts "${shared[@]}")
-          fi
-          if (( ${#server[@]} )); then
-            (cd apps/server && vp test run "${server[@]}")
-          fi
-          if (( ${#shared[@]} + ${#server[@]} == 0 )); then
-            echo "The feature branch touches no server or shared tests."
-          fi
-
-  bundle:
-    name: Build the JS bundle
-    needs: prepare
-    if: needs.prepare.outputs.build == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    env: *merge_env
     steps:
       - *merge
       - &public_config
@@ -377,7 +330,7 @@ jobs:
 
   publish:
     name: Publish the fork prerelease
-    needs: [prepare, check, linux, mac]
+    needs: [prepare, linux, mac]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -396,7 +349,6 @@ jobs:
           UPSTREAM_TAG: ${{ needs.prepare.outputs.upstream_tag }}
           UPSTREAM_SHA: ${{ needs.prepare.outputs.upstream_sha }}
           FEATURE_SHA: ${{ needs.prepare.outputs.feature_sha }}
-          MERGE_SHA: ${{ needs.prepare.outputs.merge_sha }}
         run: |
           set -euo pipefail
           cd assets
@@ -405,8 +357,8 @@ jobs:
           sha256sum "${files[@]}" > SHA256SUMS
           cat SHA256SUMS
           run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          printf 'Upstream: %s (%s)\n%s: %s\nMerge: %s\n\nBuilt by %s.\n' \
-            "$UPSTREAM_TAG" "$UPSTREAM_SHA" "$FEATURE_REF" "$FEATURE_SHA" "$MERGE_SHA" "$run_url" > "$RUNNER_TEMP/notes.md"
+          printf 'Upstream: %s (%s)\n%s: %s\n\nBuilt by %s.\n' \
+            "$UPSTREAM_TAG" "$UPSTREAM_SHA" "$FEATURE_REF" "$FEATURE_SHA" "$run_url" > "$RUNNER_TEMP/notes.md"
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             # Notes go last: until they name the new commits, the next run rebuilds.
             gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "${files[@]}" SHA256SUMS

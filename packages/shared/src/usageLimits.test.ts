@@ -20,6 +20,7 @@ import {
   exhaustedUsageWindow,
   paceOf,
   paceRemainingPercent,
+  usageLimitDisplayPercent,
   resolveNewThreadModelSelection,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
@@ -63,7 +64,6 @@ describe("new thread model fallback", () => {
   const selection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-sol" };
   const fallback = { instanceId: ProviderInstanceId.make("claude"), model: "claude-fable-5-1" };
   const limited = provider({
-    auth: { status: "authenticated", email: "quota@example.com", workspaceId: "workspace_a" },
     usageLimits: {
       checkedAt: "2026-09-03T11:00:00.000Z",
       windows: [{ ...window, usedPercent: 100 }],
@@ -113,148 +113,6 @@ describe("new thread model fallback", () => {
       }).selection,
     ).toEqual(selection);
   });
-  describe("without a usable configured fallback", () => {
-    const limits = (usedPercent: number) => ({
-      checkedAt: limited.checkedAt,
-      windows: [{ ...window, usedPercent }],
-    });
-    const model = (slug: string, isDefault = false) => ({
-      slug,
-      name: slug,
-      isCustom: false,
-      isDefault,
-      capabilities: null,
-    });
-    const codexAccount = (id: string, usedPercent: number) =>
-      provider({
-        instanceId: ProviderInstanceId.make(id),
-        models: [model("gpt-6.1-luna", true), model(selection.model)],
-        usageLimits: limits(usedPercent),
-      });
-    const claude = provider({
-      instanceId: fallback.instanceId,
-      driver: ProviderDriverKind.make("claudeAgent"),
-      models: [model("claude-sonnet-5-5"), model("claude-opus-5-5", true)],
-      usageLimits: limits(0),
-    });
-    const resolve = (providers: ServerProvider[], fallbackToAvailableAccounts = true) =>
-      resolveNewThreadModelSelection({
-        defaultSelection: { ...selection, options: [{ id: "reasoningEffort", value: "high" }] },
-        fallbackSelection: null,
-        providers: [limited, ...providers],
-        settings: {
-          ...DEFAULT_SERVER_SETTINGS,
-          fallbackToAvailableAccounts,
-          providerInstances: Object.fromEntries(
-            providers.map((entry) => [
-              entry.instanceId,
-              { driver: entry.driver, enabled: true, config: {} },
-            ]),
-          ),
-        },
-        now,
-      }).selection;
-
-    it.each([
-      [
-        "another account of the same provider with the most headroom, keeping model and options",
-        [claude, codexAccount("codex_a", 90), codexAccount("codex_b", 20)],
-        {
-          instanceId: ProviderInstanceId.make("codex_b"),
-          model: selection.model,
-          options: [{ id: "reasoningEffort", value: "high" }],
-        },
-      ],
-      [
-        "a distinct login instead of another instance sharing the exhausted account",
-        [
-          {
-            ...codexAccount("codex_duplicate", 0),
-            auth: {
-              status: "authenticated",
-              email: "QUOTA@example.com",
-              workspaceId: "workspace_a",
-            },
-          },
-          codexAccount("codex_other", 20),
-        ],
-        { instanceId: ProviderInstanceId.make("codex_other"), model: selection.model },
-      ],
-      [
-        "a different workspace on the same login",
-        [
-          {
-            ...codexAccount("codex_workspace", 0),
-            auth: {
-              status: "authenticated",
-              email: "quota@example.com",
-              workspaceId: "workspace_b",
-            },
-          },
-          codexAccount("codex_other", 20),
-        ],
-        { instanceId: ProviderInstanceId.make("codex_workspace"), model: selection.model },
-      ],
-      [
-        "the requested model before a same-provider default with more headroom",
-        [
-          { ...codexAccount("codex_other", 0), models: [model("gpt-6.1-luna", true)] },
-          codexAccount("codex_same", 80),
-        ],
-        {
-          instanceId: ProviderInstanceId.make("codex_same"),
-          model: selection.model,
-          options: [{ id: "reasoningEffort", value: "high" }],
-        },
-      ],
-      [
-        "an account whose stored window already reset",
-        [
-          {
-            ...codexAccount("codex_reset", 100),
-            usageLimits: {
-              ...limits(100),
-              windows: [{ ...window, usedPercent: 100, resetsAt: "2026-09-03T11:00:00.000Z" }],
-            },
-          },
-          codexAccount("codex_partial", 20),
-        ],
-        { instanceId: ProviderInstanceId.make("codex_reset"), model: selection.model },
-      ],
-      [
-        "headroom for the candidate model instead of unrelated pools",
-        [
-          {
-            ...codexAccount("codex_model", 0),
-            usageLimits: {
-              ...limits(0),
-              windows: [
-                { ...window, usedPercent: 0, modelIds: [selection.model] },
-                { ...window, id: "other", usedPercent: 100, modelIds: ["gpt-6.1-luna"] },
-              ],
-            },
-          },
-          codexAccount("codex_partial", 20),
-        ],
-        { instanceId: ProviderInstanceId.make("codex_model"), model: selection.model },
-      ],
-      [
-        "another provider's default model when every same-provider account is spent",
-        [codexAccount("codex_a", 100), claude],
-        { instanceId: claude.instanceId, model: "claude-opus-5-5" },
-      ],
-      [
-        "nothing when no other account reports limits",
-        [{ ...claude, usageLimits: undefined }],
-        selection,
-      ],
-    ] as const)("switches to %s", (_name, providers, expected) => {
-      expect(resolve([...providers])).toMatchObject(expected);
-    });
-    it("stays on the default while the setting is off", () => {
-      expect(resolve([codexAccount("codex_a", 0), claude], false)).toMatchObject(selection);
-    });
-  });
   it.each([undefined])("treats an unknown reset as exhausted: %s", (resetsAt) => {
     expect(
       exhaustedUsageWindow(
@@ -278,6 +136,8 @@ describe("new thread model fallback", () => {
     ["codex", ["individual"], "gpt-5.5", true, undefined, undefined],
     ["antigravity", ["3p-5h"], "gemini-4-carbon", false, undefined, undefined],
     ["antigravity", ["3p-5h"], "claude-opus-5-5", true, undefined, undefined],
+    ["antigravity", ["3p-5h"], "antigravity-default", false, undefined, undefined],
+    ["antigravity", ["gemini-5h"], "antigravity-default", true, undefined, undefined],
     ["opencode", ["go_weekly"], "opencode/big-pickle", false, undefined, undefined],
     ["opencode", ["go_weekly"], "opencode-go/big-pickle", true, undefined, undefined],
     ["opencode", ["budget_model"], "opencode/other", false, ["opencode/limited"], undefined],
@@ -302,6 +162,16 @@ describe("new thread model fallback", () => {
           providers: [
             provider({
               driver: ProviderDriverKind.make(driver),
+              // Antigravity's saved default is an alias of the model the instance advertises.
+              models: [
+                {
+                  slug: "gemini-4-carbon",
+                  name: "Gemini 4 Carbon",
+                  isCustom: false,
+                  aliases: ["antigravity-default"],
+                  capabilities: null,
+                },
+              ],
               usageLimits: {
                 checkedAt: limited.checkedAt,
                 windows: ids.map((id) => ({
@@ -322,6 +192,13 @@ describe("new thread model fallback", () => {
 });
 
 describe("pace", () => {
+  it("shows consumed quota and elapsed pace when used display is selected", () => {
+    expect(usageLimitDisplayPercent(80, false)).toBe(80);
+    expect(usageLimitDisplayPercent(80, true)).toBe(20);
+    expect(usageLimitDisplayPercent(40, true)).toBe(60);
+    expect(usageLimitDisplayPercent(100, true)).toBe(0);
+    expect(usageLimitDisplayPercent(0, true)).toBe(100);
+  });
   it("places the clock three fifths through a five-hour window with two hours left", () => {
     expect(elapsedShare(window, now)).toBeCloseTo(0.6);
     expect(paceRemainingPercent(window, now)).toBe(40);
@@ -1207,6 +1084,80 @@ describe("pooled account columns", () => {
     expect.soft(claude?.windows.map((row) => row.remainingPercent)).toEqual([40, 1, 70]);
     expect.soft(cursor?.windows.map((row) => row.remainingPercent)).toEqual([60, 0, 80]);
     expect(accounts).toEqual(snapshot);
+  });
+
+  it.each([false, true])("groups Antigravity model families (unnamed: %s)", (unnamed) => {
+    const firstId = unnamed ? "alpha" : "gemini";
+    const firstLabel = unnamed ? "Antigravity" : "Gemini Models";
+    const secondId = unnamed ? "beta" : "3p";
+    const secondLabel = unnamed ? "Antigravity" : "Claude and GPT models";
+    const antigravity = ProviderDriverKind.make("antigravity");
+    const interleaved = [
+      {
+        id: `${firstId}-weekly`,
+        kind: "weekly" as const,
+        label: `${firstLabel} · Weekly`,
+        usedPercent: 55,
+        windowDurationMins: 10_080,
+      },
+      {
+        id: `${secondId}-5h`,
+        kind: "session" as const,
+        label: `${secondLabel} · 5-hour`,
+        usedPercent: 10,
+        windowDurationMins: 300,
+      },
+      {
+        id: `${firstId}-5h`,
+        kind: "session" as const,
+        label: `${firstLabel} · 5-hour`,
+        usedPercent: 80,
+        windowDurationMins: 300,
+      },
+      {
+        id: `${secondId}-weekly`,
+        kind: "weekly" as const,
+        label: `${secondLabel} · Weekly`,
+        usedPercent: 25,
+        windowDurationMins: 10_080,
+      },
+    ];
+    const [pool] = collectLimitPools(
+      [
+        {
+          key: "antigravity:a@example.com",
+          driver: antigravity,
+          displayName: "Antigravity",
+          email: "a@example.com",
+          plan: undefined,
+          accentColor: undefined,
+          environments: [{ environmentId: EnvironmentId.make("env-a"), label: "Laptop" }],
+          sourceLabel: null,
+          redeem: null,
+          limits: { checkedAt: "2026-09-03T11:00:00.000Z", windows: interleaved },
+        },
+      ],
+      now,
+    );
+    expect(pool?.windows.map((row) => row.id)).toEqual([
+      `${firstId}-5h`,
+      `${firstId}-weekly`,
+      `${secondId}-5h`,
+      `${secondId}-weekly`,
+    ]);
+
+    const agyInstance = provider({
+      driver: antigravity,
+      instanceId: ProviderInstanceId.make("antigravity"),
+      usageLimits: { checkedAt: "2026-09-03T11:00:00.000Z", windows: interleaved },
+    });
+    const report = collectProviderUsageLimits(agyInstance.instanceId, [agyInstance], [], now);
+    expect(report?.accounts[0]?.limits.windows.map((row) => row.id)).toEqual([
+      `${firstId}-5h`,
+      `${firstId}-weekly`,
+      `${secondId}-5h`,
+      `${secondId}-weekly`,
+    ]);
   });
 });
 

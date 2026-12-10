@@ -80,12 +80,14 @@ export interface AutoPlacementMigrationDeps<Thread extends MigrationThreadShell>
     ref: ScopedThreadRef,
   ) => Promise<Result<ReadonlyArray<ThreadHandoffOption>>>;
   readonly canRunThread: (thread: Thread, option: ThreadHandoffOption) => boolean;
-  readonly readResources: (
-    environmentIds: ReadonlyArray<EnvironmentId>,
-  ) => Promise<
+  readonly readResources: (environmentIds: ReadonlyArray<EnvironmentId>) => Promise<
     ReadonlyMap<
       EnvironmentId,
-      { readonly resources: HostResourcesSnapshot | null; readonly receivedAt: number }
+      {
+        readonly resources: HostResourcesSnapshot | null;
+        readonly receivedAt: number;
+        readonly alwaysOn?: boolean | undefined;
+      }
     >
   >;
   /** Starts T3's thread move as Auto machine selection's, so the thread stays Auto-placed. */
