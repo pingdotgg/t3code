@@ -99,26 +99,24 @@ const recordTwentyEvents = Effect.gen(function* () {
   }
 });
 
+const testIngest = {
+  T3CODE_TELEMETRY_KEY: "phc_test_key",
+  T3CODE_TELEMETRY_HOST: "http://localhost",
+};
+
 const analyticsLayerWith = (
   client: HttpClient.HttpClient,
   policy?: ManagedPolicyDocument,
-  telemetryEnv: { readonly T3CODE_TELEMETRY_ENABLED?: boolean } = {
+  telemetryEnv: Readonly<Record<string, string | boolean>> = {
     T3CODE_TELEMETRY_ENABLED: true,
+    ...testIngest,
   },
 ) =>
   AnalyticsService.layer.pipe(
     Layer.provideMerge(
       ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "t3-telemetry-retry-" }),
     ),
-    Layer.provide(
-      ConfigProvider.layer(
-        ConfigProvider.fromUnknown({
-          ...telemetryEnv,
-          T3CODE_TELEMETRY_KEY: "phc_test_key",
-          T3CODE_TELEMETRY_HOST: "http://localhost",
-        }),
-      ),
-    ),
+    Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown(telemetryEnv))),
     Layer.provide(
       Layer.mergeAll(
         Layer.succeed(HostProcess.Platform, "win32"),
@@ -239,6 +237,29 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
       assert.notEqual(anonymous?.distinct_id, linked?.distinct_id);
       assert.isUndefined(anonymous?.properties.installId);
       assert.isUndefined(anonymous?.properties.serverOs);
+    }),
+  );
+
+  it.effect("sends nothing unless both an ingest and an opt-in are configured", () =>
+    Effect.gen(function* () {
+      const withoutIngest = yield* sendFor(
+        1,
+        respondWithStatus(204),
+        recordTwentyEvents,
+        undefined,
+        {
+          T3CODE_TELEMETRY_ENABLED: true,
+        },
+      );
+      assert.deepEqual(withoutIngest, []);
+      const withoutOptIn = yield* sendFor(
+        1,
+        respondWithStatus(204),
+        recordTwentyEvents,
+        undefined,
+        testIngest,
+      );
+      assert.deepEqual(withoutOptIn, []);
     }),
   );
 
