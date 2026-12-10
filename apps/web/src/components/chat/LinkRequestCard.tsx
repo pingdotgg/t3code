@@ -231,8 +231,9 @@ function LinkRequestDialog(props: {
     Option.isSome(connected) &&
     mayMint &&
     !mintFailed.has(targetId);
-  // An address the agent gave is already filled in; only one the user must type is asked for.
-  const asksAddress = needsAddress && item.url === undefined;
+  // An address the agent gave is already filled in; the user is asked only for a missing or unusable one.
+  const asksAddress =
+    needsAddress && (item.url === undefined || originOf(item.url.trim()) === undefined);
   const useExisting = target.kind === "machine" && target.linked;
   // A named machine with an address it answers at has nothing to choose before access.
   const steps: ReadonlyArray<LinkStep> =
