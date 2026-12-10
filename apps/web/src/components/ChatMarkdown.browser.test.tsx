@@ -269,6 +269,9 @@ it("reads from a clicked block or a selected point only while that reply is read
 
   const part = screen.getByText("part").element().firstChild;
   expect(part && readAloudSourceAt("reply", markdown, part, 2)).toBe(markdown.indexOf("part"));
+  // A list item's source range must not pull a later word back to the item's start.
+  const item = screen.getByText("Second item").element().firstChild;
+  expect(item && readAloudSourceAt("reply", markdown, item, 7)).toBe(markdown.lastIndexOf("item"));
   // Cells hold no whitespace between them; a cell's word must not run into its neighbors.
   const cell = screen.getByText("Edit", { exact: true }).element().firstChild;
   expect(cell && readAloudSourceAt("reply", markdown, cell, 0)).toBe(markdown.indexOf("Edit"));
@@ -1044,5 +1047,22 @@ describe("ChatMarkdown copy of line breaks", () => {
 
       expect(chatMarkdownClipboardPayload(selection)?.text).toBe("first line\nsecond line");
     },
+  );
+});
+
+it("reads a list item's word from its text, not from a formula's TeX beside it", async () => {
+  settingsOverrides.mathRenderingEnabled = true;
+  const markdown = "- alpha $x$ x";
+  await using _screen = await render(
+    <div ref={readAloudHighlightRoot("reply")}>
+      <ChatMarkdown cwd={undefined} text={markdown} />
+    </div>,
+  );
+  const item = document.querySelector("li")!;
+  const last = [...item.childNodes].findLast(
+    (node) => node instanceof Text && node.data.includes("x"),
+  );
+  expect(last && readAloudSourceAt("reply", markdown, last, (last as Text).data.indexOf("x"))).toBe(
+    markdown.lastIndexOf("x"),
   );
 });

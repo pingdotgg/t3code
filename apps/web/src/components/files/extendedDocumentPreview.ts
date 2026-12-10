@@ -783,6 +783,10 @@ const RTF_CHARACTERS = new Map([
 const RTF_UNDERLINE_WORD =
   /^(?:ul|uld|uldash|uldashd|uldashdd|uldb|ulhair|ulhwave|ulldash|ulth|ulthd|ulthdash|ulthdashd|ulthdashdd|ulthldash|ululdbwave|ulw|ulwave)$/;
 
+const RTF_MAC_CYRILLIC = "x-mac-cyrillic";
+
+// Code page decoders set ignoreBOM: each decode reads a text fragment that can begin with a
+// literal U+FEFF.
 const rtfCodePageLabel = (codePage: number) =>
   (
     {
@@ -795,6 +799,7 @@ const rtfCodePageLabel = (codePage: number) =>
       950: "big5",
       874: "windows-874",
       10000: "macintosh",
+      10007: RTF_MAC_CYRILLIC,
       54936: "gb18030",
     } as Record<number, string>
   )[codePage] ?? `windows-${codePage}`;
@@ -868,8 +873,13 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   let encodedLength = 0;
   const decodeBytes = () => {
     if (!encodedLength) return;
+    const decoder = fonts.get(state.font) ?? state.decoder;
+    const text = decoder.decode(encoded.subarray(0, encodedLength));
+    // Microsoft CP10007 and the browser's Mac Cyrillic decoder differ at three byte values.
     run += escape(
-      (fonts.get(state.font) ?? state.decoder).decode(encoded.subarray(0, encodedLength)),
+      decoder.encoding === RTF_MAC_CYRILLIC
+        ? text.replaceAll("Ґ", "¢").replaceAll("ґ", "∂").replaceAll("€", "¤")
+        : text,
     );
     encodedLength = 0;
   };
@@ -1011,6 +1021,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
             0: "windows-1252",
             1: state.decoder.encoding,
             77: "macintosh",
+            89: RTF_MAC_CYRILLIC,
             128: "shift_jis",
             129: "euc-kr",
             134: "gbk",
@@ -1027,7 +1038,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
             255: "ibm866",
           } as Record<number, string>
         )[arg];
-        if (label) fonts.set(state.font, new TextDecoder(label));
+        if (label) fonts.set(state.font, new TextDecoder(label, { ignoreBOM: true }));
       } else if (word === "fontfile") state.fontFile = true;
       else if (word === "upr") {
         const body = unicodeBody(i);
@@ -1038,7 +1049,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         }
       } else if (word === "cpg" && state.fontTable && !state.fontFile) {
         try {
-          fonts.set(state.font, new TextDecoder(rtfCodePageLabel(arg)));
+          fonts.set(state.font, new TextDecoder(rtfCodePageLabel(arg), { ignoreBOM: true }));
         } catch {
           // An unknown font code page leaves the font on its \fcharset.
         }
@@ -1071,7 +1082,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       else if (word === "mac") state.decoder = new TextDecoder("macintosh");
       else if (word === "ansicpg") {
         try {
-          state.decoder = new TextDecoder(rtfCodePageLabel(arg));
+          state.decoder = new TextDecoder(rtfCodePageLabel(arg), { ignoreBOM: true });
         } catch {
           throw new PreviewError({ code: "rtf-code-page" });
         }

@@ -10,6 +10,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
@@ -276,6 +277,16 @@ describe("merged pull request cleanup", () => {
 
   it("removes a squash-merged worktree when the pull request names its exact head", () => {
     expect(storageCleanupPullRequestMerged(pullRequest(), squashed)).toBe(true);
+  });
+
+  it("removes a squash-merged fork pull request T3 checked out under its own branch name", () => {
+    expect(
+      storageCleanupPullRequestMerged(pullRequest({ headRef: "contributor/fix" }), {
+        ...squashed,
+        branch: "t3code/pr-7/contributor/fix",
+        checkedOut: true,
+      }),
+    ).toBe(true);
   });
 
   it.each([
@@ -691,6 +702,7 @@ const runCleanupTest = <A, E>(
     | ServerConfig.ServerConfig
     | GitVcsDriver.GitVcsDriver
     | Path.Path
+    | ChildProcessSpawner.ChildProcessSpawner
     | Scope.Scope
   >,
 ) => effect.pipe(Effect.provide(cleanupTestLayer));
@@ -2253,6 +2265,57 @@ describe("orphan worktree reports", () => {
           ).toBe("true");
         }),
       ),
+  );
+
+  it.live("uses the worktree-path index and tolerates malformed payloads", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        let query = "";
+        const fixture = yield* cleanupFixture(
+          undefined,
+          new Proxy(sql, {
+            apply(target, thisArg, args) {
+              const text = args[0].join("");
+              if (text.includes("SELECT DISTINCT") && text.includes('AS "worktreePath"'))
+                query = text;
+              return Reflect.apply(target, thisArg, args);
+            },
+          }),
+        );
+        const timestamp = DateTime.formatIso(at(0));
+        for (const [id, payload] of [
+          ["referenced", JSON.stringify({ worktreePath: fixture.worktree })],
+          ["malformed", "{not-json"],
+        ] as const) {
+          yield* sql`
+            INSERT INTO orchestration_v2_projection_threads
+              (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+               created_at, updated_at, archived_at, payload_json)
+            VALUES (${id}, 'project-1', ${id}, 'codex', 'full-access', 'default',
+                    ${timestamp}, ${timestamp}, ${timestamp}, ${payload})
+          `;
+        }
+        fixture.setThreads([]);
+        yield* fixture.fs.utimes(fixture.worktree, 1, 1);
+        const orphan = `${fixture.config.worktreesDir}/repository/orphan`;
+        yield* fixture.fs.makeDirectory(orphan, { recursive: true });
+        yield* fixture.fs.utimes(orphan, 1, 1);
+        const report = yield* fixture.service.runNow;
+        expect(report.counts.failed).toBe(0);
+        expect(
+          report.entries
+            .filter((entry) => entry.kind === "worktree" && entry.threadId === null)
+            .map((entry) => entry.path),
+        ).toEqual([orphan]);
+        const plan = yield* sql.unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`);
+        const details = plan.map((row) => row.detail).join("\n");
+        expect(details).toContain(
+          "USING COVERING INDEX orchestration_v2_projection_threads_worktree_path_idx",
+        );
+        expect(details).not.toContain("TEMP B-TREE");
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
   );
 
   it.live.each([
