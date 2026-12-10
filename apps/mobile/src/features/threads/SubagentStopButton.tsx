@@ -92,7 +92,7 @@ export function SubagentStopButton(props: {
               : gt`Stop agent ${{ label }}`
         }
         accessibilityState={{ disabled: busy }}
-        className="size-[44px] shrink-0 items-center justify-center active:opacity-70"
+        className="size-[44px] shrink-0 android:size-[48px] items-center justify-center active:opacity-70"
         disabled={busy}
         onPress={() => {
           if (busy) return;

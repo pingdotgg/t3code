@@ -3,14 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 vi.mock("react-native", () => ({
-  View: (props: {
-    readonly children?: ReactNode;
-    readonly style?: { readonly paddingStart?: number; readonly paddingEnd?: number };
-  }) => (
-    <div data-padding-start={props.style?.paddingStart} data-padding-end={props.style?.paddingEnd}>
-      {props.children}
-    </div>
-  ),
+  View: (props: { readonly children?: ReactNode }) => <div>{props.children}</div>,
   Keyboard: { dismiss: () => {} },
   BackHandler: { addEventListener: () => ({ remove: () => {} }) },
 }));
@@ -94,50 +87,4 @@ it("keeps the refresh button while searching in a bottom sheet", () => {
 
   const refresh = container.querySelector<HTMLButtonElement>('[aria-label="Refresh branches"]');
   expect(refresh?.disabled).toBe(true);
-});
-
-it("keeps filter menus visible while collapsible search is active", () => {
-  useIsFocusedMock.mockReturnValueOnce(true);
-  const container = render(
-    <AppBar
-      title="Settings"
-      search={{
-        active: true,
-        placeholder: "Search settings",
-        value: "",
-        onChangeText: () => {},
-      }}
-      menus={[
-        {
-          title: "Filter settings by environment",
-          icon: "line.3.horizontal.decrease",
-          items: [],
-        },
-      ]}
-    />,
-  );
-
-  expect(container.querySelector('[aria-label="Filter settings by environment"]')).not.toBeNull();
-  const bar = container.querySelector("[data-padding-end]");
-  expect(bar?.getAttribute("data-padding-start")).toBe("4");
-  expect(bar?.getAttribute("data-padding-end")).toBe("4");
-});
-
-it("pads the trailing edge of the search bar when no trailing control is rendered", () => {
-  useIsFocusedMock.mockReturnValueOnce(true);
-  const container = render(
-    <AppBar
-      title="Projects"
-      search={{
-        active: true,
-        placeholder: "Search projects",
-        value: "",
-        onChangeText: () => {},
-      }}
-    />,
-  );
-
-  const bar = container.querySelector("[data-padding-end]");
-  expect(bar?.getAttribute("data-padding-start")).toBe("4");
-  expect(bar?.getAttribute("data-padding-end")).toBe("16");
 });

@@ -107,6 +107,7 @@ export function SegmentedControl<Value extends string | number>(
     <View collapsable={false} className={props.className}>
       {/* Measure natural single-line widths off-flow so long labels borrow slack from short ones. */}
       <View
+        key={optionsKey}
         aria-hidden
         pointerEvents="none"
         importantForAccessibility="no-hide-descendants"
