@@ -424,6 +424,22 @@ it("completes accepted imports when permission is revoked after the final server
   expect(state.onDone).toHaveBeenCalledOnce();
 });
 
+it("imports a project past the server's per-call batch without warning about it", async () => {
+  using _now = setup();
+  appAtomRegistry.set(candidatesAtom(), [candidate("/projects/first", { threadCount: 105 })]);
+  // The server imports at most 100 sessions per call and reports the rest as skipped.
+  state.importThreads
+    .mockResolvedValueOnce(AsyncResult.success({ importedCount: 100, skippedCount: 5 }))
+    .mockResolvedValueOnce(AsyncResult.success({ importedCount: 5, skippedCount: 0 }));
+  await using _screen = await mountWelcome();
+  await click("Import 1 project and start");
+  await vi.waitFor(() => expect(state.onDone).toHaveBeenCalledOnce());
+
+  expect(state.importThreads).toHaveBeenCalledTimes(2);
+  expect(state.onDone.mock.calls[0]?.[1]).toBeFalsy();
+  expect(state.onDone.mock.calls[0]?.[2]).toBe(105);
+});
+
 it("waits for a ready agent to start, and Start without an agent still finishes setup", async () => {
   using _now = setup();
   appAtomRegistry.set(state.providers as Atom.Writable<ReadonlyArray<ServerProvider>>, []);
