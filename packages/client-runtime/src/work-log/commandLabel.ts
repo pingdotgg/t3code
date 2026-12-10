@@ -2141,8 +2141,9 @@ export function commandHighlightLanguage(command: string): "powershell" | "shell
 }
 
 function isPowerShellScript(command: string): boolean {
+  const callOperator = /^&(?!>)\s*\S/u;
   let rest: string | null = command.trim();
-  if (/^&(?!>)\s*\S/u.test(rest)) return true;
+  if (callOperator.test(rest)) return true;
   for (let segment = 0; rest && segment < MAX_COMMAND_SEGMENTS; segment += 1) {
     const { firstCommand, remainingCommand } = splitFirstShellCommand(rest);
     const statement = firstCommand.trim();
@@ -2150,6 +2151,14 @@ function isPowerShellScript(command: string): boolean {
       /^\$(?:env|global|local|script):/iu.test(statement) ||
       /^\$[A-Za-z_]\w*\s+=/u.test(statement) ||
       isPowerShellCmdlet(statement.match(/^\S+/u)?.[0] ?? "")
+    ) {
+      return true;
+    }
+    if (
+      remainingCommand &&
+      callOperator.test(remainingCommand) &&
+      // Bash case fallthrough `;&` / `;;&` leaves `&` directly after `;`.
+      !rest.endsWith(`;${remainingCommand}`)
     ) {
       return true;
     }
