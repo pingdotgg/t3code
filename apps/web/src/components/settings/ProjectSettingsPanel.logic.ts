@@ -22,7 +22,7 @@ export function scopeProjectSettingsGroup(
       (member) => member.environmentId === group.environmentId && member.id === group.id,
     ) ?? members[0]!;
   const displayName =
-    members.length === group.memberProjects.length
+    members.length === group.memberProjects.length || group.isScratch
       ? group.displayName
       : deriveProjectGroupLabel({ groupKey: group.projectKey, representative, members });
   return { ...group, ...representative, displayName, memberProjects: members };

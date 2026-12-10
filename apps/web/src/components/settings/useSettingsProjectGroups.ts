@@ -20,6 +20,7 @@ export function useSettingsProjectGroups() {
   return buildSidebarProjectSnapshots(
     {
       projects,
+      groupScratchProjects: true,
       settings: { sidebarProjectGroupingMode, sidebarProjectGroupingOverrides },
       primaryEnvironmentId,
       resolveEnvironmentLabel: (id) => labels.get(id) ?? null,
