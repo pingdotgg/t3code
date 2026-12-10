@@ -252,6 +252,8 @@ export function inlineCodeFilePathCandidate(codeText: string): string | null {
     // Markdown destinations accept `patches/`. Inline code still needs a
     // file-shaped final segment, so a trailing slash stays plain code.
     if (withoutPosition.endsWith("/")) return null;
+    // Link destinations allow `&',!%` in names, but in code they are `!dist/a.js`, `a.ts,b.ts`, `make&&./run.sh`.
+    if (/[&',!%]/.test(withoutPosition)) return null;
     const firstSegment = withoutPosition.split("/")[0] ?? withoutPosition;
     if (looksLikeHostname(firstSegment, hasPosition)) return null;
     const basename =

@@ -32,6 +32,9 @@ describe("inlineCodeFilePathCandidate", () => {
     ["origin/main", null],
     ["z-ai/glm-5.3", null],
     ["docker/Dockerfile", "docker/Dockerfile"],
+    ["!dist/index.js", null],
+    ["src/a.ts,src/b.ts", null],
+    ["make&&./run.sh", null],
     // regression: #30757 an agent's shortened path is not a file
     ["/tmp/claude-1000/...", null],
     // regression: #37740 absolute paths with spaces are files, commands are not
