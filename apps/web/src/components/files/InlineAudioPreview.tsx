@@ -21,7 +21,16 @@ export function InlineAudioPreview(props: {
     visible ? (props.environmentId ?? null) : null,
     visible ? (props.resource ?? null) : null,
   );
-  const src = visible ? (asset._tag === "Success" ? asset.url : props.src) : undefined;
+  const fileRevision = asset._tag === "Success" ? asset.fileRevision : undefined;
+  // A replaced file gets a new revision; it goes in the URL since two mints in the same
+  // millisecond sign identical URLs.
+  const src = !visible
+    ? undefined
+    : asset._tag !== "Success"
+      ? props.src
+      : fileRevision === undefined
+        ? asset.url
+        : `${asset.url}${asset.url.includes("?") ? "&" : "?"}file-revision=${encodeURIComponent(fileRevision)}`;
   const failed = asset._tag === "Failure" || (src !== undefined && failedSrc === src);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- IntersectionObserver defers loading the audio until the element scrolls into view
@@ -47,7 +56,7 @@ export function InlineAudioPreview(props: {
         src={src ?? ""}
         revision={
           props.resource
-            ? JSON.stringify([props.environmentId, props.resource])
+            ? JSON.stringify([props.environmentId, props.resource, fileRevision ?? null])
             : (props.src ?? null)
         }
         failed={failed}
