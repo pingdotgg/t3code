@@ -23341,8 +23341,5 @@
     " sans T3 Connect, associez cet itinéraire avec un code d’association de ",
     ["host"],
     "."
-  ],
-  "b41622fbcf5655b6": "trouvée automatiquement · connexion via T3 Connect",
-  "fc6cba0f6d41c3fe": "Associez cette adresse avec un code d’association de l’hôte pour qu’elle fonctionne sans T3 Connect.",
-  "637f67477279f25c": "Associer avec un code"
+  ]
 }

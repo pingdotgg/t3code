@@ -23070,8 +23070,5 @@
     " utan T3 Connect, parkoppla med en parkopplingskod från ",
     ["host"],
     "."
-  ],
-  "b41622fbcf5655b6": "hittad automatiskt · loggar in via T3 Connect",
-  "fc6cba0f6d41c3fe": "Parkoppla adressen med en parkopplingskod från värden så att den fungerar utan T3 Connect.",
-  "637f67477279f25c": "Parkoppla med kod"
+  ]
 }

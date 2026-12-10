@@ -402,8 +402,7 @@ export function SavedBackendListRow({
           {routesOpen && (
             <EnvironmentRoutesList
               environment={environment}
-              connectNotLinked={connectNotLinked}
-              onAddRoute={(address) => onAddRoute(environment, address)}
+              onAddRoute={() => onAddRoute(environment)}
             />
           )}
           {permissionsOpen && (

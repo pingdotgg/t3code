@@ -23234,8 +23234,5 @@
     " sin T3 Connect, emparéjala con un código de emparejamiento de ",
     ["host"],
     "."
-  ],
-  "b41622fbcf5655b6": "encontrada automáticamente · inicia sesión mediante T3 Connect",
-  "fc6cba0f6d41c3fe": "Empareja esta dirección con un código de emparejamiento del host para que funcione sin T3 Connect.",
-  "637f67477279f25c": "Emparejar con código"
+  ]
 }

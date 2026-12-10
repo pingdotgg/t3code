@@ -23305,8 +23305,5 @@
     " zu verbinden, kopple diese Route mit einem Kopplungscode von ",
     ["host"],
     "."
-  ],
-  "b41622fbcf5655b6": "automatisch gefunden · meldet sich über T3 Connect an",
-  "fc6cba0f6d41c3fe": "Kopple diese Adresse mit einem Kopplungscode vom Host, damit sie ohne T3 Connect funktioniert.",
-  "637f67477279f25c": "Mit Code koppeln"
+  ]
 }

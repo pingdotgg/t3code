@@ -494,39 +494,6 @@ describe("ConnectionDriver", () => {
     );
 
     it.effect(
-      "keeps the preferred found route's not_linked refusal even when it answers after the head start",
-      () =>
-        Effect.gen(function* () {
-          const fiber = yield* ConnectionDriver.connectOverRoutes(
-            reorderedEntry,
-            (route) => {
-              if (route.target._tag === "RelayConnectionTarget") {
-                return Effect.succeed<ConnectionDriver.RouteCheck>("unchecked");
-              }
-              return route === tailscaleRoute
-                ? Effect.sleep("600 millis").pipe(
-                    Effect.as<ConnectionDriver.RouteCheck>("answered"),
-                  )
-                : Effect.sleep("650 millis").pipe(
-                    Effect.as<ConnectionDriver.RouteCheck>("answered"),
-                  );
-            },
-            () => Effect.fail(notLinked),
-          ).pipe(Effect.scoped, Effect.flip, Effect.forkChild);
-
-          yield* TestClock.adjust("700 millis");
-
-          const exit = fiber.pollUnsafe();
-          expect(exit && Exit.isSuccess(exit) ? exit.value : undefined).toMatchObject({
-            _tag: "ConnectionBlockedError",
-            hop: "relay",
-            failureCause: "not_linked",
-            routeId: connectionRouteId(tailscaleRoute.target),
-          });
-        }),
-    );
-
-    it.effect(
       "does not let a silent relay-learned LAN route hide an answered Tailscale not_linked refusal",
       () =>
         Effect.gen(function* () {

@@ -14139,7 +14139,6 @@
     },
     " % sollten jetzt verbraucht sein"
   ],
-  "b41622fbcf5655b6": "automatisch gefunden · meldet sich über T3 Connect an",
   "6160e62bb521822d": [
     ["route"],
     " meldet sich über T3 Connect an, und ",
@@ -14152,8 +14151,5 @@
     " zu verbinden, kopple diese Route mit einem Kopplungscode von ",
     ["host"],
     "."
-  ],
-  "684cc0fade117c43": "Automatisch gefunden, meldet sich über T3 Connect an",
-  "e0afb63128ce90fa": [["address"], " · automatisch gefunden · meldet sich über T3 Connect an"],
-  "3815750eef90e60b": "Mit Code koppeln"
+  ]
 }

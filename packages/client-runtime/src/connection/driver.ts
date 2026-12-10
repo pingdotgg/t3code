@@ -99,31 +99,9 @@ function withAttemptedRouteId(
   routeId: string,
 ): ConnectionAttemptError {
   if (error.routeId === routeId) return error;
-  const shared = {
-    detail: error.detail,
-    ...(error.i18nMessage !== undefined ? { i18nMessage: error.i18nMessage } : {}),
-    ...(error.traceId !== undefined ? { traceId: error.traceId } : {}),
-    ...(error.hop !== undefined ? { hop: error.hop } : {}),
-    ...(error.via !== undefined ? { via: error.via } : {}),
-    routeId,
-    ...(error.failureCause !== undefined ? { failureCause: error.failureCause } : {}),
-    ...(error.httpStatus !== undefined ? { httpStatus: error.httpStatus } : {}),
-  };
   return error._tag === "ConnectionBlockedError"
-    ? new ConnectionBlockedError({
-        ...shared,
-        reason: error.reason,
-        ...(error.serverUpdateRequired !== undefined
-          ? { serverUpdateRequired: error.serverUpdateRequired }
-          : {}),
-      })
-    : new ConnectionTransientError({
-        ...shared,
-        reason: error.reason,
-        ...(error.verificationCode !== undefined
-          ? { verificationCode: error.verificationCode }
-          : {}),
-      });
+    ? new ConnectionBlockedError({ ...error, routeId })
+    : new ConnectionTransientError({ ...error, routeId });
 }
 
 export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(function* <R>(

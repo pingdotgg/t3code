@@ -22929,8 +22929,5 @@
     " without T3 Connect, pair it with a pairing code from ",
     ["host"],
     "."
-  ],
-  "b41622fbcf5655b6": "found automatically · signs in via T3 Connect",
-  "fc6cba0f6d41c3fe": "Pair this address with a pairing code from the host so it works without T3 Connect.",
-  "637f67477279f25c": "Pair with code"
+  ]
 }
