@@ -23221,5 +23221,21 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % usado entre ", ["accounts"], " cuentas"],
   "39b83a62239554fc": "Restablecer la dirección de las barras de límites de uso al valor predeterminado",
   "1d28859f957f9a4b": "Usado",
-  "4817dcff4ca87b3a": ["Debería haberse usado un ", ["elapsed"], "% a estas alturas"]
+  "4817dcff4ca87b3a": ["Debería haberse usado un ", ["elapsed"], "% a estas alturas"],
+  "d44807aa018015f6": "Ocultar campos vacíos",
+  "5d9d578e05d2b87d": "Mostrar campos vacíos",
+  "522c822cc68c109d": "Ningún campo coincide.",
+  "ace870cb4b7a0e82": "Ninguno",
+  "e038a4649ba43844": "Ver valor",
+  "4ecc084e027a5dcf": "Pestañas de la issue",
+  "5bcb0845647ace96": "Resumen",
+  "994feacc7a5582e9": "Propiedades",
+  "5c505b7d68a53725": ["Desfijar ", ["field"]],
+  "f784365da907c45f": "Propiedades de la issue",
+  "0b6a46698142d8eb": "Buscar propiedades de la issue",
+  "db7755640229e47d": "Buscar campos por nombre o ID",
+  "6066e550af466e1a": [["shown"], " de ", ["total"]],
+  "3908c0698b8fb492": ["Fijar ", ["field"]],
+  "1576ca9943828f5c": "Sí",
+  "8d237c21512045de": "No"
 }

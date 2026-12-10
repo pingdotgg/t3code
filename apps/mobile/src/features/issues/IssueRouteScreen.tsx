@@ -1,3 +1,7 @@
+import { useIssuePropertyPins } from "./useIssuePropertyPins";
+import { IssuePropertiesView, IssuePropertyRow } from "./IssuePropertiesView";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
+import { pinnedIssueProperties } from "@t3tools/client-runtime/issue-properties";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { issueEventSentence } from "@t3tools/client-runtime/issue-presentation";
@@ -17,7 +21,7 @@ import type {
 import { AsyncResult } from "effect/reactivity";
 import { T, useGT, useMessages, Var, plural, part } from "gt-react-native";
 import { useContext, useState } from "react";
-import { Platform, Pressable, Share, View } from "react-native";
+import { Keyboard, Platform, Pressable, Share, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
 
@@ -605,7 +609,57 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
       : layout.usesSplitView
         ? CHAT_CONTENT_MAX_WIDTH
         : undefined;
+  const pins = useIssuePropertyPins(detail);
+  const [selectedTab, setSelectedTab] = useState<"overview" | "properties">("overview");
+  const properties = detail?.properties;
+  // A server from before properties sends none, and the screen shows only the overview.
+  const tab = properties === undefined ? "overview" : selectedTab;
+  const pinned = properties === undefined ? [] : pinnedIssueProperties(properties, pins.ids);
   const url = issue?.url;
+  const refreshControl = (
+    <RefreshControl
+      refreshing={pullRefresh.refreshing}
+      onRefresh={() =>
+        void pager.refresh(registry, () =>
+          pullRefresh.onRefresh(async () =>
+            issueEnvironment.oweDetailRefresh(registry, detailAtom),
+          ),
+        )
+      }
+    />
+  );
+  const issueHeader = issue ? (
+    <View className="gap-5">
+      <IssueIdentity
+        issue={issue}
+        access={access}
+        busy={busy === "state"}
+        onMove={moveTo}
+        onEditLabels={() => navigation.navigate("IssueLabels", identity)}
+        onEditAssignees={() => navigation.navigate("IssueAssignees", identity)}
+      />
+      {mutationError || olderCommentsError || (detail && detailQuery.error) ? (
+        <Text selectable className="text-sm text-danger-foreground">
+          {mutationError ?? olderCommentsError ?? detailQuery.error}
+        </Text>
+      ) : null}
+      {properties === undefined ? null : (
+        <SegmentedControl
+          options={[
+            { value: "overview", label: gt`Overview` },
+            { value: "properties", label: gt({ context: "issue tab" })`Properties` },
+          ]}
+          selected={tab}
+          onSelect={(next) => {
+            Keyboard.dismiss();
+            setSelectedTab(next);
+          }}
+          role="tab"
+          size="compact"
+        />
+      )}
+    </View>
+  ) : null;
   return (
     <PullRequestMarkdownRepository
       params={{
@@ -678,131 +732,131 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
           {!usesNativeWorkspaceColumns ? (
             <NativeLayoutObserver onChange={setScreenMetrics} />
           ) : null}
-          {/* Not a bare marker: Android wraps a refreshable scroll view, which the marker rejects. */}
-          <NativeScrollView
-            className="flex-1"
-            contentInsetAdjustmentBehavior="automatic"
-            keyboardShouldPersistTaps="handled"
-            keyboardDismissMode="interactive"
-            refreshControl={
-              <RefreshControl
-                refreshing={pullRefresh.refreshing}
-                onRefresh={() =>
-                  void pager.refresh(registry, () =>
-                    pullRefresh.onRefresh(async () =>
-                      issueEnvironment.oweDetailRefresh(registry, detailAtom),
-                    ),
-                  )
-                }
-              />
-            }
-            contentContainerStyle={{
-              paddingHorizontal: 16,
-              paddingTop: 8,
-              paddingBottom: showComposer ? composerHeight + 16 : 24,
-            }}
-          >
-            {!issue ? (
-              detailQuery.error && !detailQuery.isPending ? (
-                <EmptyState
-                  title={gt`Couldn't load this issue`}
-                  detail={detailQuery.error}
-                  variant="plain"
-                />
-              ) : (
-                <AppActivityIndicator className="my-12" colorClassName="accent-icon" />
-              )
-            ) : (
-              <View className="gap-5">
-                <IssueIdentity
-                  issue={issue}
-                  access={access}
-                  busy={busy === "state"}
-                  onMove={moveTo}
-                  onEditLabels={() => navigation.navigate("IssueLabels", identity)}
-                  onEditAssignees={() => navigation.navigate("IssueAssignees", identity)}
-                />
-                {mutationError || olderCommentsError || (detail && detailQuery.error) ? (
-                  <Text selectable className="text-sm text-danger-foreground">
-                    {mutationError ?? olderCommentsError ?? detailQuery.error}
-                  </Text>
-                ) : null}
-                {!detail ? (
-                  detailQuery.error && !detailQuery.isPending ? (
-                    <EmptyState
-                      title={gt`Couldn't load this issue`}
-                      detail={detailQuery.error}
-                      variant="plain"
-                    />
-                  ) : (
-                    <IssueLoadingBody />
-                  )
+          {tab === "properties" && properties !== undefined ? (
+            <IssuePropertiesView
+              header={issueHeader}
+              refreshControl={refreshControl}
+              properties={properties}
+              pins={pins.ids}
+              ready={pins.ready}
+              onTogglePin={pins.toggle}
+            />
+          ) : (
+            <NativeScrollView
+              className="flex-1"
+              contentInsetAdjustmentBehavior="automatic"
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="interactive"
+              refreshControl={refreshControl}
+              contentContainerStyle={{
+                paddingHorizontal: 16,
+                paddingTop: 8,
+                paddingBottom: showComposer ? composerHeight + 16 : 24,
+              }}
+            >
+              {!issue ? (
+                detailQuery.error && !detailQuery.isPending ? (
+                  <EmptyState
+                    title={gt`Couldn't load this issue`}
+                    detail={detailQuery.error}
+                    variant="plain"
+                  />
                 ) : (
-                  <>
-                    <PullRequestDescription
-                      markdown={detail.body}
-                      footer={
-                        detail.reactions !== undefined ? (
-                          <IssueReactions
-                            params={params}
-                            reactions={detail.reactions}
-                            canReact={access?.react === true}
+                  <AppActivityIndicator className="my-12" colorClassName="accent-icon" />
+                )
+              ) : (
+                <View className="gap-5">
+                  {issueHeader}
+                  {!detail ? (
+                    detailQuery.error && !detailQuery.isPending ? (
+                      <EmptyState
+                        title={gt`Couldn't load this issue`}
+                        detail={detailQuery.error}
+                        variant="plain"
+                      />
+                    ) : (
+                      <IssueLoadingBody />
+                    )
+                  ) : (
+                    <>
+                      {pinned.length > 0 ? (
+                        <View accessibilityLabel={gt`Pinned properties`} className="gap-1">
+                          {pinned.map((property) => (
+                            <IssuePropertyRow
+                              key={property.id}
+                              property={property}
+                              pinned
+                              disabled={!pins.ready}
+                              onTogglePin={pins.toggle}
+                            />
+                          ))}
+                        </View>
+                      ) : null}
+                      <PullRequestDescription
+                        markdown={detail.body}
+                        footer={
+                          detail.reactions !== undefined ? (
+                            <IssueReactions
+                              params={params}
+                              reactions={detail.reactions}
+                              canReact={access?.react === true}
+                            />
+                          ) : undefined
+                        }
+                      />
+                      {detail.linkedPullRequests.length > 0 ? (
+                        <LinkedPullRequests params={params} links={detail.linkedPullRequests} />
+                      ) : null}
+                      <LinkedThreads params={params} host={detail.host} />
+                      <WorkflowRunsAbout
+                        environmentId={issueTarget(params).environmentId}
+                        item={{
+                          subject: detail.url,
+                          issue: {
+                            ...issueTarget(params).input,
+                            host: params.host ?? detail.host,
+                          },
+                        }}
+                      />
+                      <View className="gap-3">
+                        <PullRequestSectionHeading>
+                          {detail.commentCount > 0
+                            ? gt`${plural(
+                                { count: detail.commentCount },
+                                {
+                                  one: part`Activity · ${{ count: detail.commentCount }} comment`,
+                                  other: part`Activity · ${{ count: detail.commentCount }} comments`,
+                                },
+                              )}`
+                            : gt`Activity`}
+                        </PullRequestSectionHeading>
+                        {nextCursor !== null ? (
+                          <Button
+                            label={loadingOlder ? gt`Loading…` : gt`Load older comments`}
+                            disabled={busy !== null || !canLoadOlder}
+                            onPress={() => void loadOlder()}
                           />
-                        ) : undefined
-                      }
-                    />
-                    {detail.linkedPullRequests.length > 0 ? (
-                      <LinkedPullRequests params={params} links={detail.linkedPullRequests} />
-                    ) : null}
-                    <LinkedThreads params={params} host={detail.host} />
-                    <WorkflowRunsAbout
-                      environmentId={issueTarget(params).environmentId}
-                      item={{
-                        subject: detail.url,
-                        issue: {
-                          ...issueTarget(params).input,
-                          host: params.host ?? detail.host,
-                        },
-                      }}
-                    />
-                    <View className="gap-3">
-                      <PullRequestSectionHeading>
-                        {detail.commentCount > 0
-                          ? gt`${plural(
-                              { count: detail.commentCount },
-                              {
-                                one: part`Activity · ${{ count: detail.commentCount }} comment`,
-                                other: part`Activity · ${{ count: detail.commentCount }} comments`,
-                              },
-                            )}`
-                          : gt`Activity`}
-                      </PullRequestSectionHeading>
-                      {nextCursor !== null ? (
-                        <Button
-                          label={loadingOlder ? gt`Loading…` : gt`Load older comments`}
-                          disabled={busy !== null || !canLoadOlder}
-                          onPress={() => void loadOlder()}
-                        />
-                      ) : null}
-                      {detail.commentsUnavailable ? (
-                        <Text className="text-sm text-foreground-muted">
-                          <T>Comments could not be loaded.</T>
-                        </Text>
-                      ) : timeline.length === 0 ? (
-                        <Text className="text-sm text-foreground-muted">
-                          <T>Nothing has happened here yet.</T>
-                        </Text>
-                      ) : null}
-                      {timeline.map((item) => (
-                        <View key={item.key}>{item.content}</View>
-                      ))}
-                    </View>
-                  </>
-                )}
-              </View>
-            )}
-          </NativeScrollView>
-          {showComposer ? (
+                        ) : null}
+                        {detail.commentsUnavailable ? (
+                          <Text className="text-sm text-foreground-muted">
+                            <T>Comments could not be loaded.</T>
+                          </Text>
+                        ) : timeline.length === 0 ? (
+                          <Text className="text-sm text-foreground-muted">
+                            <T>Nothing has happened here yet.</T>
+                          </Text>
+                        ) : null}
+                        {timeline.map((item) => (
+                          <View key={item.key}>{item.content}</View>
+                        ))}
+                      </View>
+                    </>
+                  )}
+                </View>
+              )}
+            </NativeScrollView>
+          )}
+          {showComposer && tab === "overview" ? (
             <KeyboardStickyView
               // On the unfolded Duo the sidebar's search shares the keyboard; follow it only for ours.
               enabled={deviceType !== "duo-unfolded" || composerFocused}

@@ -23229,5 +23229,21 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% usado em ", ["accounts"], " contas"],
   "39b83a62239554fc": "Redefinir a direção das barras de limite de uso para o padrão",
   "1d28859f957f9a4b": "Usado",
-  "4817dcff4ca87b3a": [["elapsed"], "% usado até agora"]
+  "4817dcff4ca87b3a": [["elapsed"], "% usado até agora"],
+  "d44807aa018015f6": "Ocultar campos vazios",
+  "5d9d578e05d2b87d": "Mostrar campos vazios",
+  "522c822cc68c109d": "Nenhum campo corresponde.",
+  "ace870cb4b7a0e82": "Nenhum",
+  "e038a4649ba43844": "Ver valor",
+  "4ecc084e027a5dcf": "Abas da issue",
+  "5bcb0845647ace96": "Resumo",
+  "994feacc7a5582e9": "Propriedades",
+  "5c505b7d68a53725": ["Desafixar ", ["field"]],
+  "f784365da907c45f": "Propriedades da issue",
+  "0b6a46698142d8eb": "Pesquisar propriedades da issue",
+  "db7755640229e47d": "Pesquisar campos por nome ou ID",
+  "6066e550af466e1a": [["shown"], " de ", ["total"]],
+  "3908c0698b8fb492": ["Fixar ", ["field"]],
+  "1576ca9943828f5c": "Sim",
+  "8d237c21512045de": "Não"
 }

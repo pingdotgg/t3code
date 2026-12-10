@@ -23328,5 +23328,21 @@
   "ca834f7ebabb9f37": [["label"], " : ", ["used"], " % utilisé sur ", ["accounts"], " comptes"],
   "39b83a62239554fc": "Réinitialiser le sens des barres de limite d’utilisation à la valeur par défaut",
   "1d28859f957f9a4b": "Utilisé",
-  "4817dcff4ca87b3a": [["elapsed"], " % utilisé à ce stade"]
+  "4817dcff4ca87b3a": [["elapsed"], " % utilisé à ce stade"],
+  "d44807aa018015f6": "Masquer les champs vides",
+  "5d9d578e05d2b87d": "Afficher les champs vides",
+  "522c822cc68c109d": "Aucun champ ne correspond.",
+  "ace870cb4b7a0e82": "Aucun",
+  "e038a4649ba43844": "Afficher la valeur",
+  "4ecc084e027a5dcf": "Onglets du ticket",
+  "5bcb0845647ace96": "Résumé",
+  "994feacc7a5582e9": "Propriétés",
+  "5c505b7d68a53725": ["Désépingler ", ["field"]],
+  "f784365da907c45f": "Propriétés du ticket",
+  "0b6a46698142d8eb": "Rechercher dans les propriétés du ticket",
+  "db7755640229e47d": "Rechercher des champs par nom ou ID",
+  "6066e550af466e1a": [["shown"], " sur ", ["total"]],
+  "3908c0698b8fb492": ["Épingler ", ["field"]],
+  "1576ca9943828f5c": "Oui",
+  "8d237c21512045de": "Non"
 }

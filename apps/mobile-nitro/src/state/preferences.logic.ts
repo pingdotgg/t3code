@@ -1,3 +1,4 @@
+import { IssuePropertyPins } from "@t3tools/client-runtime/issue-properties";
 import { HostPressureDismissal } from "@t3tools/client-runtime/host-pressure-dismissals";
 import {
   PullRequestListControls,
@@ -264,6 +265,7 @@ const Preferences = Schema.Struct({
   pullRequestMergeMethod: Schema.NullOr(PullRequestMergeMethod),
   pullRequestSavedViews: Schema.Array(PullRequestSavedView),
   issueSavedViews: Schema.Array(IssueSavedView),
+  issuePropertyPins: IssuePropertyPins,
   workingShelfEnabled: Schema.Boolean,
   boringSidebarEnabled: Schema.Boolean,
   useLastProjectForNewThreads: Schema.Boolean,
@@ -318,6 +320,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   pullRequestMergeMethod: null,
   pullRequestSavedViews: [],
   issueSavedViews: [],
+  issuePropertyPins: {},
   workingShelfEnabled: true,
   boringSidebarEnabled: false,
   useLastProjectForNewThreads: true,
@@ -438,6 +441,11 @@ export function decodePreferences(raw: string | undefined): Preferences {
     issueSavedViews: Array.isArray(record.issueSavedViews)
       ? record.issueSavedViews.filter(Schema.is(IssueSavedView))
       : DEFAULT_PREFERENCES.issueSavedViews,
+    issuePropertyPins: fieldOr(
+      IssuePropertyPins,
+      record.issuePropertyPins,
+      DEFAULT_PREFERENCES.issuePropertyPins,
+    ),
     workingShelfEnabled: fieldOr(
       Schema.Boolean,
       record.workingShelfEnabled,

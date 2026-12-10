@@ -15187,5 +15187,25 @@
       "v": "v"
     },
     "% wykorzystano do tej pory"
-  ]
+  ],
+  "1576ca9943828f5c": "Tak",
+  "8d237c21512045de": "Nie",
+  "fc5d65d34f6852e1": "Ukryj wartość",
+  "8bbf3a28bb574fcb": "Pokaż wartość",
+  "5c505b7d68a53725": ["Odepnij ", ["field"]],
+  "3908c0698b8fb492": ["Przypnij ", ["field"]],
+  "0b6a46698142d8eb": "Szukaj właściwości zgłoszenia",
+  "db7755640229e47d": "Szukaj pól według nazwy lub identyfikatora",
+  "6066e550af466e1a": [["shown"], " z ", ["total"]],
+  "929418d385ae69e4": "Ukryj puste pola",
+  "63b4320578fb4006": "Pokaż puste pola",
+  "ace870cb4b7a0e82": "Brak",
+  "522c822cc68c109d": "Brak pasujących pól.",
+  "994feacc7a5582e9": "Właściwości",
+  "3ac11174aac9355c": "Przypięte właściwości",
+  "98bd746e02036a41": "Brak",
+  "b3b87fb870e58948": "Odepnij",
+  "107ff5d9c23c6c12": "Przypnij",
+  "491c0c817ff59d80": "Właściwości",
+  "e6030e506edf8f27": "Brak pasujących pól."
 }
