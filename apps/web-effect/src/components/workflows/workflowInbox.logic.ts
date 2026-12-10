@@ -14,6 +14,7 @@ import {
   type WorkflowRunSubject,
   type WorkflowRunsSnapshot,
 } from "@t3tools/contracts";
+import { parseUrl } from "@t3tools/shared/url";
 import * as Schema from "effect/Schema";
 
 // apps/web's workflowInbox.logic, with the row a Model keeps.
@@ -63,7 +64,7 @@ const itemOf = (run: WorkflowRun | null): WorkflowInboxRow["item"] => {
   if (subject.kind === "pullRequest") return "pr";
   if (subject.kind === "issue") return "issue";
   // Only the address's path, so a query or fragment naming a pull request does not count.
-  const path = subject.url === null ? "" : (URL.parse(subject.url)?.pathname ?? "");
+  const path = subject.url === null ? "" : (parseUrl(subject.url)?.pathname ?? "");
   if (/\/pulls?\/\d+/.test(path)) return "pr";
   if (/\/issues\/\d+/.test(path)) return "issue";
   return "other";
