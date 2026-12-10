@@ -105,6 +105,11 @@ describe("findForMessageMatch", () => {
     expect(
       findForMessageMatch({ snippet: "Check autoresume before résumés" }, "resume").query,
     ).toBe("résumé");
+    // The snippet can end before the longest word ("configuración" further on), which find
+    // cannot match unaccented.
+    const cut = "Please fix the sidebar…";
+    expect(findForMessageMatch({ snippet: cut }, "fix configuracion").query).toBe("fix");
+    expect(findForMessageMatch({ snippet: cut }, "fix sidebar").query).toBe("sidebar");
   });
 
   it("starts at the snippet's hit, which the message can hold earlier too", () => {
