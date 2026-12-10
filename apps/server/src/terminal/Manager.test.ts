@@ -954,6 +954,59 @@ it.layer(
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
+  const savedScript = (input: TerminalOpenInput, expectedPid: number) => ({
+    threadId: input.threadId,
+    terminalId: input.terminalId,
+    data: "run-tests\r",
+    expectedPid,
+    expectedCheckout: {
+      projectId: ProjectId.make("project"),
+      directory: input.cwd,
+      worktreePath: null,
+      branch: "main",
+    },
+  });
+
+  it.effect("keeps a saved script out of a shell reading terminal reports during startup", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager(5, {
+        canonicalInput: () => Effect.succeed(false),
+      });
+      const input = openInput();
+      const queried = yield* Deferred.make<void>();
+      const stop = yield* manager.attachStream(
+        input,
+        (event) =>
+          event.type === "output"
+            ? Deferred.succeed(queried, undefined).pipe(Effect.asVoid)
+            : Effect.void,
+        undefined,
+        "phone",
+      );
+      yield* Effect.addFinalizer(() => Effect.sync(stop));
+      const shell = ptyAdapter.processes[0]!;
+      shell.onKill = () => shell.emitExit({ exitCode: 0, signal: 0 });
+      shell.emitData("\x1b[>0q\x1b[6n");
+      yield* Deferred.await(queried);
+      const script = savedScript(input, shell.pid);
+      const pending = yield* manager
+        .writeAuthorized(script, Effect.succeed(true))
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* TestClock.adjust("2 seconds");
+      expect(shell.writes).toEqual([]);
+
+      const data = "\x1bP>|libghostty\x1b\\\x1b[1;1R";
+      yield* manager.write(
+        { threadId: input.threadId, terminalId: input.terminalId, data, reply: true },
+        "phone",
+      );
+      shell.emitData("$ ");
+      yield* TestClock.adjust("1 second");
+      expect(yield* Fiber.join(pending)).toBe(true);
+      expect(shell.writes).toEqual([data, script.data]);
+    }).pipe(Effect.provide([TestClock.layer(), layerWithHostPlatform("linux")])),
+  );
+
   it.effect("does not append a saved script to input typed while its shell starts", () =>
     Effect.gen(function* () {
       const ready = yield* Deferred.make<boolean>();
@@ -966,20 +1019,7 @@ it.layer(
       shell.onKill = () => shell.emitExit({ exitCode: 0, signal: 0 });
       const target = { threadId: input.threadId, terminalId: input.terminalId };
       const pending = yield* manager
-        .writeAuthorized(
-          {
-            ...target,
-            data: "run-tests\r",
-            expectedPid: shell.pid,
-            expectedCheckout: {
-              projectId: ProjectId.make("project"),
-              directory: input.cwd,
-              worktreePath: null,
-              branch: "main",
-            },
-          },
-          Effect.succeed(true),
-        )
+        .writeAuthorized(savedScript(input, shell.pid), Effect.succeed(true))
         .pipe(Effect.forkScoped({ startImmediately: true }));
       yield* manager.write({ ...target, data: "echo " });
       yield* Deferred.succeed(ready, false);

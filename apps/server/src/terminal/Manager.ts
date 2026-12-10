@@ -360,8 +360,8 @@ interface TerminalSessionState {
   pendingHistoryControlSequence: string;
   /** Recent queries history omits, by output sequence, for a viewer that missed them. */
   omittedQueries: Array<{ readonly sequence: number; readonly data: string }>;
-  /** Unanswered queries from this shell, or null once non-reply input rules out a saved script. */
-  startupQueries: string | null;
+  /** Unanswered queries from a fresh shell, or null once a saved script is unsafe. */
+  startupQueries: string[] | null;
   pendingProcessEvents: Array<PendingProcessEvent | undefined>;
   pendingProcessEventIndex: number;
   processEventDrainRunning: boolean;
@@ -664,9 +664,38 @@ function advanceEventSequence(session: TerminalSessionState): {
   return { updatedAt, sequence: session.eventSequence };
 }
 
-function recordOmittedQueries(session: TerminalSessionState, sequence: number, data: string) {
-  if (session.startupQueries !== null && data.length <= MAX_OMITTED_QUERIES_LENGTH) {
-    session.startupQueries = (session.startupQueries + data).slice(-MAX_OMITTED_QUERIES_LENGTH);
+// Ghostty can answer a single palette or termcap query with several reports. Keep one
+// key per requested value, independent of how the renderer groups them into writes.
+function startupQueryKeys(raw: string): string[] {
+  const query = stripStringTerminator(raw);
+  if (query.startsWith("\x1bP+q")) {
+    return query
+      .slice(4)
+      .toUpperCase()
+      .split(";")
+      .map((name) => "\x1bP+q" + name);
+  }
+  if (query.startsWith("\x1b]4;")) {
+    return Array.from(query.matchAll(/;(\d{1,3});\?/g), (match) => "\x1b]4;" + match[1] + ";?");
+  }
+  if (query === "\x1bZ") return ["\x1b[c"];
+  return [query.replace(/^\x1b\[([=>]?)0([cq])$/, "\x1b[$1$2")];
+}
+
+function recordOmittedQueries(
+  session: TerminalSessionState,
+  sequence: number,
+  omitted: readonly string[],
+) {
+  const data = omitted.join("");
+  if (session.startupQueries !== null) {
+    if (data.length > MAX_OMITTED_QUERIES_LENGTH) session.startupQueries = null;
+    else {
+      session.startupQueries.push(...omitted.flatMap(startupQueryKeys));
+      if (session.startupQueries.join("").length > MAX_OMITTED_QUERIES_LENGTH) {
+        session.startupQueries = null;
+      }
+    }
   }
   const queries = [...session.omittedQueries, { sequence, data }];
   let length = queries.reduce((total, query) => total + query.data.length, 0);
@@ -674,23 +703,57 @@ function recordOmittedQueries(session: TerminalSessionState, sequence: number, d
   session.omittedQueries = queries;
 }
 
-// Some clients send unmarked replies. Only a complete answer to an outstanding query can
-// precede a script, regardless of the client's reply flag. Each query allows one answer.
-function consumeStartupReply(queries: string, data: string): string | null {
-  if (!queries || !data.startsWith("\x1b")) return null;
-  let query: string | RegExp;
-  if (/^\x1b\[\d{1,5};\d{1,5}R$/.test(data)) query = "\x1b[6n";
-  else if (data === "\x1b[0n") query = "\x1b[5n";
-  else if (/^\x1b\[\?\d{1,5}(?:;\d{1,5}){0,64}c$/.test(data)) query = /\x1b(?:\[0?c|Z)/;
-  else if (/^\x1b\[>\d{1,5};\d{1,5};\d{1,5}c$/.test(data)) query = /\x1b\[>0?c/;
-  else if (/^\x1b\[\?\d{1,5}u$/.test(data)) query = "\x1b[?u";
-  else if (/^\x1b\[\??\d{1,5};[0-4]\$y$/.test(data)) query = data.slice(0, -4) + "$p";
-  else if (/^\x1b\]1[012];rgb:[\da-f]{4}\/[\da-f]{4}\/[\da-f]{4}(?:\x07|\x1b\\)$/i.test(data)) {
-    const prefix = data.slice(0, 5) + "?";
-    query = prefix + (queries.includes(prefix + "\x07") ? "\x07" : "\x1b\\");
-  } else return null;
-  const remaining = queries.replace(query, "");
-  return remaining === queries ? null : remaining;
+const STARTUP_REPLIES = new Map([
+  ["\x1b[5n", /^\x1b\[0n$/],
+  ["\x1b[6n", /^\x1b\[\d{1,5};\d{1,5}R$/],
+  ["\x1b[?6n", /^\x1b\[\?\d{1,5};\d{1,5};\d{1,5}R$/],
+  ["\x1b[c", /^\x1b\[\?\d{1,5}(?:;\d{1,5}){0,64}c$/],
+  ["\x1b[>c", /^\x1b\[>\d{1,5};\d{1,5};\d{1,5}c$/],
+  ["\x1b[=c", /^\x1bP!\|[\da-fA-F]{8}\x1b\\$/],
+  ["\x1b[>q", /^\x1bP>\|libghostty\x1b\\$/],
+  ["\x1b[?u", /^\x1b\[\?\d{1,5}u$/],
+  ["\x1bP$qm", /^\x1bP1\$r\d[\d;:]*m\x1b\\$/],
+  ["\x1bP$q q", /^\x1bP1\$r[0-6] q\x1b\\$/],
+  ["\x1bP$qr", /^\x1bP1\$r\d{1,5};\d{1,5}r\x1b\\$/],
+]);
+
+function queryForStartupReply(data: string): string | undefined {
+  for (const [query, reply] of STARTUP_REPLIES) {
+    if (reply.test(data)) return query;
+  }
+  if (/^\x1b\[\??\d{1,5};[0-4]\$y$/.test(data)) return data.slice(0, -4) + "$p";
+  if (/^\x1b\[[4689];\d{1,5};\d{1,5}t$/.test(data)) return "\x1b[1" + data[2] + "t";
+  const termcap = /^\x1bP1\+r((?:[\da-fA-F]{2})+)=(?:[\da-fA-F]{2})+\x1b\\$/.exec(data);
+  if (termcap) return "\x1bP+q" + termcap[1]!.toUpperCase();
+  const color =
+    /^(\x1b\](?:4;\d{1,3}|1[012]);)rgb:(?:[\da-f]{4}\/){2}[\da-f]{4}(?:\x07|\x1b\\)$/i.exec(data);
+  return color ? color[1] + "?" : undefined;
+}
+
+// Some clients send unmarked replies. Trust only complete answers to outstanding queries,
+// regardless of the reply flag. A single unrelated byte disqualifies the whole write.
+function consumeStartupReplies(queries: string[], data: string): boolean {
+  if (!queries.length || !data.startsWith("\x1b")) return false;
+  for (const report of data.split(/(?=\x1b(?!\\))/)) {
+    const query = queryForStartupReply(report);
+    const index = query === undefined ? -1 : queries.indexOf(query);
+    if (index < 0) return false;
+    queries.splice(index, 1);
+  }
+  return true;
+}
+
+// A shell can read raw while waiting for a report. Size and termcap queries are optional:
+// web can omit the size, and Ghostty silently skips unsupported capabilities.
+function waitingForStartupReply(session: TerminalSessionState): boolean {
+  return (
+    session.startupQueries?.some(
+      (query) =>
+        STARTUP_REPLIES.has(query) ||
+        /^\x1b\[\??\d{1,5}\$p$/.test(query) ||
+        /^\x1b\](?:4;\d{1,3}|1[012]);\?$/.test(query),
+    ) ?? false
+  );
 }
 
 /**
@@ -1499,7 +1562,7 @@ function isControlSequenceCancel(codePoint: number): boolean {
 }
 
 function shouldStripCsiSequence(body: string, finalByte: string): boolean {
-  if (finalByte === "n") {
+  if (finalByte === "n" || (finalByte === "t" && /^1[4689]$/.test(body))) {
     return true;
   }
   if (finalByte === "R" && /^[0-9;?]*$/.test(body)) {
@@ -2509,18 +2572,18 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     });
     yield* Effect.gen(function* () {
       let firstWake = true;
-      let lastRawQueries = "";
       while (session.process === process && session.status === "running") {
         if (exited) return;
         const next = Deferred.makeUnsafe<void>();
         changed = next;
-        const queries = session.startupQueries;
-        if ((yield* canonicalInput(process)) !== true) {
-          // An rc file can briefly read raw to get a terminal reply. Confirm once after
-          // the next output or idle interval, even if the renderer never answers.
-          const pending = session.startupQueries || queries;
-          if (!pending || pending === lastRawQueries) return;
-          lastRawQueries = pending;
+        const inputCount = session.inputCount;
+        if (
+          !waitingForStartupReply(session) &&
+          (yield* canonicalInput(process)) !== true &&
+          (session.startupQueries === null || inputCount === session.inputCount) &&
+          !waitingForStartupReply(session)
+        ) {
+          return;
         }
         yield* Deferred.await(next).pipe(Effect.timeoutOption("1 second"));
         // Check the first prompt immediately. Throttle subsequent output from startup scripts.
@@ -3250,7 +3313,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           }
           const eventStamp = advanceEventSequence(session);
           if (omitted.length > 0) {
-            recordOmittedQueries(session, eventStamp.sequence, omitted.join(""));
+            recordOmittedQueries(session, eventStamp.sequence, omitted);
           }
           recordOutputDelta(
             session,
@@ -3583,7 +3646,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             };
             yield* modifyManagerState((state) => {
               session.process = ptyProcess;
-              session.startupQueries = "";
+              session.startupQueries = [];
               session.shell = spawnResult.shell;
               session.pid = processPid;
               session.status = "running";
@@ -4690,9 +4753,12 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     // Ordinary keystrokes must still reach a startup prompt while a script waits for the shell.
     const script = input.expectedCheckout !== undefined;
     if (script && session.startupQueries === null) return yield* new TerminalProcessChangedError();
-    if (!script && session.startupQueries !== null) {
-      session.startupQueries =
-        phase || input.binary ? null : consumeStartupReply(session.startupQueries, input.data);
+    if (
+      !script &&
+      session.startupQueries !== null &&
+      (phase || input.binary || !consumeStartupReplies(session.startupQueries, input.data))
+    ) {
+      session.startupQueries = null;
     }
     const reply = input.reply || (!script && session.startupQueries !== null);
     if (!reply && canonicalLineBytes !== undefined) {
@@ -4718,7 +4784,17 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       if (script && !overlong && raw !== true) {
         // Otherwise the kernel can echo the script before the shell echoes it again.
         // A shell without a line editor can still accept a short command.
-        yield* Deferred.await(raw).pipe(Effect.timeoutOption(shortScriptWait));
+        const inputCount = session.inputCount;
+        const ready = yield* Deferred.await(raw).pipe(Effect.timeoutOption(shortScriptWait));
+        // A late report can arrive just before the fallback. Give the shell time to leave
+        // its startup read and draw the prompt, then refuse if it still needs the report.
+        if (
+          Option.isNone(ready) &&
+          session.startupQueries !== null &&
+          (inputCount !== session.inputCount || waitingForStartupReply(session))
+        ) {
+          yield* Deferred.await(raw).pipe(Effect.timeoutOption("3 seconds"));
+        }
       }
       if (overlong && raw !== true) {
         // A split write's first chunk stays cancellable even when it happens to end a line.
@@ -4769,7 +4845,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       if (
         session.process !== process ||
         session.status !== "running" ||
-        (script && session.startupQueries === null)
+        (script && (session.startupQueries === null || waitingForStartupReply(session)))
       ) {
         return yield* new TerminalProcessChangedError();
       }
