@@ -552,3 +552,43 @@ it("keeps a remote base the user picked when the draft switches to Auto balance"
   await screen.getByRole("button", { name: "Auto balance" }).click();
   expect(store.getDraftSession(draftId)?.branch).toBe("origin/release/next");
 });
+
+it("keeps a remote base the user picked when Auto balance moves the draft to another machine", async () => {
+  const { b, draftId, input, store } = fanoutSetup();
+  resources.projects = resources.projects.map((project) => ({
+    ...project,
+    defaultThreadEnvMode: "worktree" as const,
+  }));
+  resources.refs = [
+    { name: "main", current: true, isDefault: true, worktreePath: null },
+    {
+      name: "origin/release/next",
+      isRemote: true,
+      current: false,
+      isDefault: false,
+      worktreePath: null,
+    },
+  ];
+  // Worktree mode is the project's default; only the base was picked by hand.
+  store.setDraftThreadContext(draftId, {
+    envMode: "worktree",
+    branch: "origin/release/next",
+    environmentSelection: "auto",
+    loadBalancedEnvironmentId: null,
+  });
+  resources.pickedEnvironmentId = b;
+  await using screen = await render(
+    <Harness input={{ ...input, draftThread: store.getDraftSession(draftId) }} />,
+  );
+  await expect.element(screen.getByText(b)).toBeInTheDocument();
+  await expect
+    .poll(() => store.getDraftSession(draftId))
+    .toMatchObject({ environmentId: b, envMode: "worktree", branch: "origin/release/next" });
+  // The destination's refs and default workspace settle after the move.
+  await vi.waitFor(() => expect(resources.beforeRefs).toHaveBeenCalled());
+  await act(async () => {});
+  expect(store.getDraftSession(draftId)).toMatchObject({
+    envMode: "worktree",
+    branch: "origin/release/next",
+  });
+});

@@ -335,8 +335,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     const draft = getDraftSession(draftId);
     if (!draft) return;
     const projectRef = scopeProjectRef(target.environmentId, target.projectId);
-    // Only a workspace the user chose is sure to stay a worktree on the destination.
-    const base = draft.workspaceExplicit ? worktreeBase(draft) : null;
+    const base = worktreeBase(draft);
     carryFanoutSelections(draft, target.environmentId);
     setDraftThreadContext(draftId, {
       projectRef,
@@ -345,30 +344,36 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       ...(base === null ? {} : { branch: base }),
     });
     if (changesProject(draft, projectRef)) {
-      if (base !== null) {
-        void readWorktreeBaseStable(projectRef, base).then((resolved) => {
-          const current = getDraftSession(draftId);
-          if (
-            resolved === base ||
-            current?.environmentId !== projectRef.environmentId ||
-            current.projectId !== projectRef.projectId ||
-            current.environmentSelection !== "auto" ||
-            worktreeBase(current) !== base
-          )
-            return;
-          setDraftThreadContext(draftId, { environmentSelection: "auto", branch: resolved });
-        });
-      }
       const current = { envMode: draft.envMode, startFromOrigin: draft.startFromOrigin };
+      const workspace = readDestinationWorkspace(draft, projectRef);
       trackPendingWorkspaceDefault(
         draftId,
         projectRef,
         current,
-        readDestinationWorkspace(draft, projectRef).then((workspace) => ({
-          ...current,
-          ...workspace,
-        })),
+        workspace.then((resolved) => ({ ...current, ...resolved })),
       );
+      if (base !== null) {
+        // The base stays only while the destination keeps the draft a worktree and has the branch.
+        void Promise.all([workspace, readWorktreeBaseStable(projectRef, base)]).then(
+          ([resolvedWorkspace, resolvedBase]) => {
+            const latest = getDraftSession(draftId);
+            if (
+              latest?.environmentId !== projectRef.environmentId ||
+              latest.projectId !== projectRef.projectId ||
+              latest.environmentSelection !== "auto" ||
+              latest.worktreePath !== null ||
+              latest.branch !== base
+            )
+              return;
+            const branch =
+              (resolvedWorkspace.envMode ?? draft.envMode) !== "worktree"
+                ? null
+                : (resolvedBase ?? base);
+            if (branch !== base)
+              setDraftThreadContext(draftId, { environmentSelection: "auto", branch });
+          },
+        );
+      }
     }
   }, [
     needsLoadBalancing,
