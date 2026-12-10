@@ -120,10 +120,10 @@ type EnvironmentDraftRow = {
 
 function makeEnvironmentDraftRow(
   variable: ProviderInstanceEnvironmentVariable,
-  index: number,
+  occurrence: number,
 ): EnvironmentDraftRow {
   return {
-    id: `${index}:${variable.name}`,
+    id: `${occurrence}:${variable.name}`,
     name: variable.name,
     value: variable.value,
     sensitive: variable.sensitive,
@@ -140,8 +140,14 @@ function environmentRowBlocksPublish(row: EnvironmentDraftRow): boolean {
   );
 }
 
+// Keyed by name, not position, so removing a variable elsewhere doesn't remount the rows below it.
 const toEnvironmentDraftRows = (environment: ReadonlyArray<ProviderInstanceEnvironmentVariable>) =>
-  environment.map(makeEnvironmentDraftRow);
+  environment.map((variable, index) =>
+    makeEnvironmentDraftRow(
+      variable,
+      environment.slice(0, index).filter((earlier) => earlier.name === variable.name).length,
+    ),
+  );
 
 function environmentValuesEqual(
   left: ProviderInstanceEnvironmentVariable["value"],

@@ -93,4 +93,30 @@ describe("ProviderEnvironmentSection external settings writes", () => {
       .element(screen.getByRole("textbox", { name: "Environment variable name 2" }))
       .toHaveValue("UNPUBLISHED_ONE");
   });
+
+  it("keeps a half-typed value in its row when a variable above it is removed elsewhere", async () => {
+    const onChange = vi.fn();
+    const environment = [
+      { name: "ALPHA", value: "1", sensitive: false },
+      { name: "BETA", value: "2", sensitive: false },
+      { name: "GAMMA", value: "3", sensitive: false },
+    ];
+    await using screen = await render(
+      <ProviderEnvironmentSection environment={environment} onChange={onChange} />,
+    );
+
+    await userEvent.type(screen.getByLabelText("Environment variable value 2"), "X");
+    await screen.rerender(
+      <ProviderEnvironmentSection environment={environment.slice(1)} onChange={onChange} />,
+    );
+
+    const beta = screen.getByLabelText("Environment variable value 1");
+    await expect.element(beta).toHaveValue("2X");
+    await expect.element(beta).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(onChange).toHaveBeenLastCalledWith([
+      { name: "BETA", value: "2X", sensitive: false, valueRedacted: false },
+      { name: "GAMMA", value: "3", sensitive: false },
+    ]);
+  });
 });
