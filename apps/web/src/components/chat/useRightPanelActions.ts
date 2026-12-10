@@ -2,6 +2,7 @@ import { msg } from "gt-react";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
+import type { ActivityPanelActions } from "../activity/ActivityPanel";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { ThreadPreviewState } from "../../previewStateStore";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
@@ -9,6 +10,7 @@ import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import {
   type DeviceServiceState,
+  type RunId,
   type ScopedThreadRef,
   type PreviewSessionSnapshot,
   type ServerSettings,
@@ -70,6 +72,8 @@ interface RightPanelActionsInput {
   readonly rightPanelOpen: boolean;
   readonly canMaximizeRightPanel: boolean;
   readonly rightPanelMaximized: boolean;
+  /** The panel covers the conversation as a sheet on narrow layouts. */
+  readonly rightPanelSheet: boolean;
   readonly supportsPullRequests: boolean;
   readonly pullRequestsSurfaceAvailable: boolean;
   readonly subagentsSurfaceAvailable: boolean;
@@ -110,6 +114,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     rightPanelOpen,
     canMaximizeRightPanel,
     rightPanelMaximized,
+    rightPanelSheet,
     supportsPullRequests,
     pullRequestsSurfaceAvailable,
     subagentsSurfaceAvailable,
@@ -182,6 +187,24 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     useRightPanelStore.getState().open(activeThreadRef, "subagents");
   };
   const addSubagentsSurfaceStable = useStableCallback(addSubagentsSurface);
+  const addActivitySurface = () => {
+    if (!activeThreadRef || !isServerThread) return;
+    useRightPanelStore.getState().open(activeThreadRef, "activity");
+  };
+  const addActivitySurfaceStable = useStableCallback(addActivitySurface);
+  const openActivityTurnDiff = (
+    runId: RunId,
+    filePath: string | null,
+    repositoryPath: string | null,
+  ) => {
+    if (!activeThreadRef) return;
+    const diffStore = useDiffPanelStore.getState();
+    if (filePath === null) diffStore.selectTurnRepository(activeThreadRef, runId, repositoryPath);
+    else diffStore.selectTurn(activeThreadRef, runId, filePath);
+    useRightPanelStore.getState().open(activeThreadRef, "diff");
+    onDiffPanelOpen?.();
+  };
+  const openActivityTurnDiffStable = useStableCallback(openActivityTurnDiff);
   const addDeviceSurface = () => {
     if (!activeThreadRef) return;
     if (needsDeviceSetup(readLoadedDeviceState(activeThreadRef.environmentId), serverSettings)) {
@@ -217,6 +240,18 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     }
   };
   const closePreviewPanelStable = useStableCallback(closePreviewPanel);
+  const revealPendingApproval = (requestId: string) => {
+    if (!activeThreadRef) return;
+    // The approval's actions live in the conversation, which a sheet or a maximized panel covers.
+    if (rightPanelSheet) closePreviewPanel();
+    else if (rightPanelMaximized)
+      useRightPanelStore.getState().setMaximized(activeThreadRef, false);
+    requestWorkspaceFocus({
+      area: "conversation",
+      selector: `[data-v2-item-type="approval_request"][data-request-id="${CSS.escape(requestId)}"] button`,
+    });
+  };
+  const revealPendingApprovalStable = useStableCallback(revealPendingApproval);
   const togglePreviewPanel = () => {
     if (!activeThreadRef || !browserAvailable) return;
     if (previewPanelOpen) {
@@ -349,6 +384,12 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     useRightPanelStore.getState().open(activeThreadRef, "diff");
     onDiffPanelOpen?.();
   });
+  const activityActions: ActivityPanelActions = {
+    onOpenTurnDiff: openActivityTurnDiffStable,
+    onOpenToolDiff: isServerThread ? onOpenToolDiffStable : undefined,
+    onOpenAllChanges: diffAvailable ? addDiffSurfaceStable : undefined,
+    onRevealApproval: revealPendingApprovalStable,
+  };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the preview action bus to toggle the preview panel
   useEffect(
     () =>
@@ -372,6 +413,8 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   return {
     shortcuts,
     activateRightPanelSurfaceStable,
+    activityActions,
+    addActivitySurfaceStable,
     addDeviceSurfaceStable,
     addDiffSurfaceStable,
     addFilesSurfaceStable,
