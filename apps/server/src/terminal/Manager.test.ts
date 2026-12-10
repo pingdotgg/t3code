@@ -954,6 +954,42 @@ it.layer(
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
+  it.effect("does not append a saved script to input typed while its shell starts", () =>
+    Effect.gen(function* () {
+      const ready = yield* Deferred.make<boolean>();
+      const { manager, ptyAdapter } = yield* createManager(5, {
+        canonicalInput: () => Deferred.await(ready),
+      });
+      const input = openInput();
+      yield* manager.open(input);
+      const shell = ptyAdapter.processes[0]!;
+      shell.onKill = () => shell.emitExit({ exitCode: 0, signal: 0 });
+      const target = { threadId: input.threadId, terminalId: input.terminalId };
+      const pending = yield* manager
+        .writeAuthorized(
+          {
+            ...target,
+            data: "run-tests\r",
+            expectedPid: shell.pid,
+            expectedCheckout: {
+              projectId: ProjectId.make("project"),
+              directory: input.cwd,
+              worktreePath: null,
+              branch: "main",
+            },
+          },
+          Effect.succeed(true),
+        )
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* manager.write({ ...target, data: "echo " });
+      yield* Deferred.succeed(ready, false);
+      expect((yield* Fiber.join(pending).pipe(Effect.flip))._tag).toBe(
+        "TerminalProcessChangedError",
+      );
+      expect(shell.writes).toEqual(["echo "]);
+    }).pipe(Effect.provide([TestClock.layer(), layerWithHostPlatform("linux")])),
+  );
+
   it.effect.each(["raw", "close", "deadline"] as const)(
     "holds a new shell's overlong command until its terminal leaves canonical mode (%s)",
     (outcome) =>

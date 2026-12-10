@@ -2482,12 +2482,15 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       wake();
     });
     yield* Effect.gen(function* () {
+      let firstWake = true;
       while (!exited && session.process === process && session.status === "running") {
         const next = Deferred.makeUnsafe<void>();
         changed = next;
         if ((yield* canonicalInput(process)) !== true) return;
         yield* Deferred.await(next).pipe(Effect.timeoutOption("1 second"));
-        if (!exited) yield* Effect.sleep(rawInputProbeSpacing);
+        // Check the first prompt immediately. Throttle subsequent output from startup scripts.
+        if (!exited && !firstWake) yield* Effect.sleep(rawInputProbeSpacing);
+        firstWake = false;
       }
     }).pipe(
       Effect.timeoutOption(rawInputWait),
@@ -4647,8 +4650,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       return releasePaste(process);
     }
 
-    // A command can reach a new shell before its line editor reads raw. Only a line the kernel
-    // would cut waits for that, so a startup prompt can still be answered.
+    // Ordinary keystrokes must still reach a startup prompt while a script waits for the shell.
+    const freshScript = input.expectedCheckout !== undefined && session.inputCount === 0;
     if (!input.reply && canonicalLineBytes !== undefined) {
       // Input after a held line that has no Enter yet continues that line, so it keeps its place.
       let held = heldLines.get(process);
@@ -4669,6 +4672,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       const raw =
         firstInputs.get(process) ??
         (overlong || !watchedInputs.has(process) ? yield* watchRawInput(session, process) : true);
+      if (freshScript && !overlong && raw !== true) {
+        // Otherwise the kernel can echo the script before the shell echoes it again.
+        // A shell without a line editor can still accept a short command.
+        yield* Deferred.await(raw).pipe(Effect.timeoutOption(rawInputProbeSpacing));
+      }
       if (overlong && raw !== true) {
         // A split write's first chunk stays cancellable even when it happens to end a line.
         const line =
@@ -4715,7 +4723,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       }
       if (canWrite === undefined) break;
       if (!(yield* canWrite)) return false;
-      if (session.process !== process || session.status !== "running") {
+      if (
+        session.process !== process ||
+        session.status !== "running" ||
+        (freshScript && session.inputCount !== 0)
+      ) {
         return yield* new TerminalProcessChangedError();
       }
       if (!activePastes.has(process)) break;
