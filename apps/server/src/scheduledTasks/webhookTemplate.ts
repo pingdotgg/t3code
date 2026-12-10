@@ -65,14 +65,22 @@ const isFormBody = (request: WebhookRequest) =>
   (request.headers["content-type"] ?? "").split(";", 1)[0]!.trim().toLowerCase() ===
   "application/x-www-form-urlencoded";
 
-// Integers above 2^53, such as 64-bit IDs, would round to a neighbouring double; keep their exact digits.
-// TypeScript's lib does not yet type the reviver's source-text context (Node 22+).
+// TypeScript's lib does not yet type JSON.rawJSON or the reviver's source-text context (Node 22+).
+const RawJson = JSON as unknown as {
+  rawJSON(text: string): { readonly rawJSON: string };
+  isRawJSON(value: unknown): value is { readonly rawJSON: string };
+};
+export const isWebhookRawNumber = (value: unknown): value is { readonly rawJSON: string } =>
+  RawJson.isRawJSON(value);
+
+// Integers above 2^53, such as 64-bit IDs, would round to a neighbouring double; keep their exact
+// digits as raw JSON, so they still print as numbers inside an object or list placeholder.
 const keepUnsafeInteger = (_key: string, value: unknown, context?: { source?: string }) =>
   typeof value === "number" &&
   !Number.isSafeInteger(value) &&
   context?.source !== undefined &&
   /^-?\d+$/.test(context.source)
-    ? context.source
+    ? RawJson.rawJSON(context.source)
     : value;
 
 function parseBody(request: WebhookRequest): unknown {
