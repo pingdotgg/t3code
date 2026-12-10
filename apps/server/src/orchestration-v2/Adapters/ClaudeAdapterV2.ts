@@ -834,7 +834,7 @@ export const ClaudeProviderCapabilitiesV2 = {
     supportsApplyPatchApproval: false,
     approvalsHaveNativeRequestIds: true,
     approvalCallbacksAreLiveOnly: true,
-    approvalsCanOriginateFromSubagents: false,
+    approvalsCanOriginateFromSubagents: true,
   },
   planning: {
     emitsPlanUpdated: true,
@@ -7139,6 +7139,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         // Keyed by agent and tool use: workflow members reuse tool use ids, and a repeated
         // callback must not open a second card.
         const childToolRequests = new Map<string, ClaudeChildToolRequest>();
+        // Stops sent and not rejected, counted for the process or the launch each was sent to. A
+        // process needs this because `stopping` waits for the CLI to confirm. A relaunch is a new
+        // launch, so it asks again.
+        const unrejectedStops = new WeakMap<
+          ClaudeLiveQueryContext | ActiveClaudeSubagent["launch"],
+          number
+        >();
         const mcpElicitationSessionGrants = yield* Ref.make(new Set<string>());
         // Background local_bash tasks can trigger wake turns on the query stream with no active provider turn.
         const lastTurnRouteByNativeThread = yield* Ref.make(
@@ -7228,7 +7235,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               }));
             },
           );
-          return owners.length === 1 ? owners[0] : undefined;
+          // A stopped agent still counts as an owner until Claude ends it, so a second agent
+          // under the same id never looks like the only one.
+          const owner = owners.length === 1 ? owners[0] : undefined;
+          return owner !== undefined && unrejectedStops.has(owner.subagent.launch)
+            ? undefined
+            : owner;
         };
 
         // Read from the registry in one step, so an answer checks the same state a withdrawal
@@ -7238,6 +7250,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           return (
             live !== null &&
             !live.stopping &&
+            !unrejectedStops.has(live) &&
             resolveToolRequestChild(live, request.agentId)?.run === request.run
           );
         };
@@ -7248,6 +7261,28 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             if (!ownsToolRequest(request)) Deferred.doneUnsafe(request.withdrawn, Exit.void);
           }
         });
+        // Wraps each Stop sent to a process, a subagent or a workflow. Claude can take its time to
+        // confirm, or to take the call at all, so the target's requests close first and stay closed.
+        // A rejected Stop takes back only itself: the closed requests stay closed, and the agent may
+        // ask again once no other Stop for the target is pending or accepted.
+        const closingToolRequests =
+          (target: ClaudeLiveQueryContext | ActiveClaudeSubagent) =>
+          <A, E, R>(stop: Effect.Effect<A, E, R>) => {
+            const stopped = "launch" in target ? target.launch : target;
+            return Effect.suspend(() => {
+              unrejectedStops.set(stopped, (unrejectedStops.get(stopped) ?? 0) + 1);
+              return withdrawOrphanedChildRequests;
+            }).pipe(
+              Effect.andThen(stop),
+              Effect.tapError(() =>
+                Effect.sync(() => {
+                  const others = (unrejectedStops.get(stopped) ?? 1) - 1;
+                  if (others > 0) unrejectedStops.set(stopped, others);
+                  else unrejectedStops.delete(stopped);
+                }),
+              ),
+            );
+          };
         const pendingSubagentLaunchesByToolUseId = new Map<string, PendingClaudeSubagentLaunch>();
         const settledTurnByNativeThread = new Map<string, ActiveClaudeTurnContext>();
         const subagentStopOutcomes = new Map<
@@ -9748,8 +9783,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             return [true, new Map(current).set(input.taskId, subagent)] as const;
           });
           if (!accepted) return;
-          yield* withdrawOrphanedChildRequests;
           if (input.nativeOutcome !== undefined) appliedSubagentOutcomes.add(input.nativeOutcome);
+          yield* withdrawOrphanedChildRequests;
           if (existingSubagent !== undefined && input.status !== "running") {
             const openCalls = [...subagentToolCalls.values()].filter(
               (toolCall) => toolCall.threadId === existingSubagent.childThreadId,
@@ -16460,7 +16495,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               next.add(turnInput.providerTurnId);
               return next;
             });
-            if (!(yield* Deferred.isDone(existing.closed))) {
+            // Stop ends this process and its subagents with it. An answer must not reach one
+            // while the CLI takes its time to confirm, so their requests close before the write.
+            // Only a failed write is a rejection; a write that timed out may have arrived.
+            yield* Effect.gen(function* () {
+              if (yield* Deferred.isDone(existing.closed)) return;
               yield* existing.query.interrupt.pipe(
                 Effect.timeoutOption("10 seconds"),
                 // Teardown can close the CLI between the check and the write.
@@ -16471,7 +16510,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 ),
               );
               yield* existing.query.close.pipe(Effect.ignore);
-            }
+            }).pipe(closingToolRequests(existing));
             const closed = yield* Deferred.await(existing.closed).pipe(
               Effect.timeoutOption(CLAUDE_STOP_CONFIRM_TIMEOUT_MS),
             );
@@ -16774,6 +16813,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
 
           existing.stopping = true;
+          // The close below can take its full timeout; the subagents' requests close now.
+          yield* withdrawOrphanedChildRequests;
           yield* existing.query.close.pipe(Effect.ignore);
           const closed = yield* Deferred.await(existing.closed).pipe(
             Effect.timeoutOption("10 seconds"),
@@ -17243,6 +17284,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }
             workflowStopRequestedAt.set(taskId, DateTime.toEpochMillis(yield* DateTime.now));
             yield* liveQuery.query.stopTask(taskId).pipe(
+              closingToolRequests(task),
               Effect.mapError(
                 (cause) =>
                   new ProviderAdapter.ProviderAdapterProtocolError({
@@ -17349,6 +17391,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               return recorded.confirmedOutcome;
             }
             const confirmedOutcome = yield* existing.query.stopTask(input.nativeTaskId).pipe(
+              closingToolRequests(subagent),
               Effect.andThen(Deferred.await(outcome)),
               Effect.timeout("2 seconds"),
               Effect.mapError(

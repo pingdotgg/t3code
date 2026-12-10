@@ -5102,6 +5102,20 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         Queue.take(harness.runtimeRequestReceipts),
         Fiber.join(answer).pipe(Effect.as(undefined)),
       );
+      if (pending !== undefined) {
+        // The card follows its request, and callers read it.
+        const requestId = pending.runtimeRequest.id;
+        yield* harness.until(() =>
+          harness.events.some(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              (event.turnItem.type === "approval_request" ||
+                event.turnItem.type === "user_input_request") &&
+              event.turnItem.requestId === requestId &&
+              event.turnItem.status === "waiting",
+          ),
+        );
+      }
       return { answer, pending };
     });
     const artifactsOf = (harness: Harness, requestId: string) => ({
@@ -5291,9 +5305,16 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       "the subagent ends",
       "a later turn launches it again",
       "its query exits",
+      "Stop is sent and Claude has not confirmed it",
+      "its own Stop is sent and Claude has not confirmed it",
     ] as const)("closes a pending approval when %s", (ending) =>
       Effect.gen(function* () {
-        const harness = yield* makeWakeHarness;
+        const stopSent = yield* Deferred.make<void>();
+        const unconfirmed = Effect.andThen(Deferred.succeed(stopSent, undefined), Effect.never);
+        const harness = yield* makeWakeHarnessWithOptions({
+          interrupt: unconfirmed,
+          stopTask: () => unconfirmed,
+        });
         yield* startTurn(harness, 1);
         yield* harness.offerAndWait(childStarted);
         // A question asked during the turn stays open past it, so it belongs to no turn.
@@ -5324,8 +5345,28 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           yield* harness.offerAndWait(
             taskFrame("task_started", 13, { tool_use_id: "toolu-approval-send", prompt: "Go on" }),
           );
-        } else {
+        } else if (ending === "its query exits") {
           yield* Queue.shutdown(harness.sdkMessages);
+        } else if (ending === "its own Stop is sent and Claude has not confirmed it") {
+          yield* harness.runtime.stopSubagent!({
+            providerThread: harness.providerThread,
+            nativeTaskId: CHILD_TASK_ID,
+          }).pipe(Effect.exit, Effect.forkScoped);
+          yield* Deferred.await(stopSent);
+        } else {
+          // Stop of any turn ends the process, and with it a subagent an earlier turn launched.
+          const stopped = yield* startTurn(harness, 2);
+          const idAllocator = yield* IdAllocator.IdAllocatorV2;
+          yield* harness.runtime
+            .interruptTurn({
+              providerThread: harness.providerThread,
+              providerTurnId: idAllocator.derive.providerTurn({
+                driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+                nativeTurnId: `turn:${stopped.attemptId}`,
+              }),
+            })
+            .pipe(Effect.forkScoped);
+          yield* Deferred.await(stopSent);
         }
         // Nobody cancelled: other agents keep running, so Claude is not told to stop.
         const denial = yield* Fiber.join(answer);
@@ -5430,10 +5471,17 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         yield* denied(harness, canUseTool, { agentID: "member-b" });
         yield* denied(harness, canUseTool, { agentID: "member-b2" });
         yield* harness.offerAndWait(progress(24, [settledA, retriedB]));
-        assert.isDefined((yield* ask(harness, canUseTool, { agentID: "member-b2" })).pending);
+        const b2 = yield* ask(harness, canUseTool, { agentID: "member-b2" });
+        assert.isDefined(b2.pending);
         // Nor does it come back with the member once another one held the slot.
         const replaced = { ...retriedB, agentId: "member-b3", state: undefined };
         yield* harness.offerAndWait(progress(25, [settledA, replaced]));
+        assert.equal((yield* Fiber.join(b2.answer))?.behavior, "deny");
+        const withdrawn = (yield* Queue.take(harness.runtimeRequestReceipts)).runtimeRequest;
+        assert.deepEqual(
+          [withdrawn.id, withdrawn.status],
+          [b2.pending?.runtimeRequest.id, "cancelled"],
+        );
         yield* harness.offerAndWait(progress(26, [settledA, { ...retriedB, state: undefined }]));
         yield* denied(harness, canUseTool, { agentID: "member-b2" });
       }).pipe(Effect.scoped, Effect.provide(adapterLayer)),
