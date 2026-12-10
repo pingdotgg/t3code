@@ -235,6 +235,8 @@ const serveBox = (
   captured: Ref.Ref<ReadonlyArray<CapturedTurn>>,
   projects: ReadonlyArray<Project> = [projectAt("project:box", boxRepo)],
   descriptor = box,
+  // The project ensureScratchProject finds there.
+  scratchProjectId?: ProjectId,
 ) =>
   Effect.gen(function* () {
     const core = yield* Layer.mergeAll(
@@ -280,6 +282,14 @@ const serveBox = (
           listWorktreePaths: () => Effect.succeed([]),
         }),
       ),
+      Layer.provide(
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          namedProjectsRoot: "/p",
+          ...(scratchProjectId === undefined
+            ? {}
+            : { ensureScratchProject: Effect.succeed({ projectId: scratchProjectId }) }),
+        }),
+      ),
       Layer.provide(unusedServices),
       Layer.provide(layerCore),
       Layer.provide(layerUploads),
@@ -306,6 +316,8 @@ const makeLaptop = (
   taskFolder?: TaskFolder,
   // Runs after each settle reads a thread's turns, before it acts on them.
   afterSettleReadsTurns?: Effect.Effect<void>,
+  // The laptop's No project.
+  scratchProjectId?: ProjectId,
 ) =>
   Effect.gen(function* () {
     const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
@@ -408,6 +420,12 @@ const makeLaptop = (
       ),
       Layer.provide(
         layerProjects(laptopProjects).pipe(Layer.provideMerge(RepositoryIdentityResolver.layer)),
+      ),
+      Layer.provide(
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          namedProjectsRoot: "/p",
+          isScratchProject: (id) => Effect.succeed(id === scratchProjectId),
+        }),
       ),
       Layer.provide(
         Layer.succeed(ServerEnvironment.ServerEnvironment, {
@@ -867,6 +885,104 @@ it.live("a thread outside git does not arrive without its files", () =>
       expect(there.thread.autoPlaced).toBeUndefined();
       const cwd = there.thread.worktreePath ?? boxFolder;
       expect(yield* fileSystem.exists(path.join(cwd, "notes.md"))).toBe(true);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a No project thread moves with its folder's files and checkouts", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { root, origin } = yield* makeRepos;
+      const laptopScratch = path.join(root, "laptop-scratch");
+      const boxScratch = path.join(root, "box-scratch");
+      const name = "2026-12-10-try-the-app-1a2b3c4d";
+      const folder = path.join(laptopScratch, name);
+      yield* fileSystem.makeDirectory(path.join(folder, "data"), { recursive: true });
+      yield* fileSystem.makeDirectory(path.join(folder, ".venv"));
+      yield* fileSystem.makeDirectory(boxScratch);
+      yield* fileSystem.writeFileString(path.join(folder, "data", "notes.md"), "# findings\n");
+      yield* fileSystem.writeFileString(path.join(folder, ".venv", "pyvenv.cfg"), "home = /x\n");
+      // A checkout the agent cloned into its folder, with an unpushed commit and edits on top.
+      const checkout = path.join(folder, "ref", "app");
+      yield* git(root, ["clone", "--quiet", origin, checkout]);
+      yield* git(checkout, ["checkout", "--quiet", "-b", "try"]);
+      yield* fileSystem.writeFileString(
+        path.join(checkout, "app.ts"),
+        "export const version = 2;\n",
+      );
+      yield* git(checkout, ["commit", "--quiet", "-am", "unpushed try"]);
+      yield* fileSystem.writeFileString(
+        path.join(checkout, "app.ts"),
+        "export const version = 3;\n",
+      );
+
+      const laptopProject = {
+        ...projectAt("project:laptop-scratch", laptopScratch),
+        title: "No project",
+      };
+      const boxProject = { ...projectAt("project:box-scratch", boxScratch), title: "No project" };
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(
+        boxScratch,
+        path.join(root, "box-state"),
+        turns,
+        [boxProject],
+        box,
+        boxProject.id,
+      );
+      const a = yield* makeLaptop(
+        folder,
+        turns,
+        undefined,
+        undefined,
+        undefined,
+        [laptopProject],
+        undefined,
+        undefined,
+        laptopProject.id,
+      );
+      yield* linkTo(a.links, b, "full-access");
+      yield* a.orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:create:scratch"),
+        threadId,
+        projectId: laptopProject.id,
+        title: "Try the app",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: folder,
+      });
+
+      // No project to pick there: the thread goes to the No project.
+      expect(yield* a.handoff.options(threadId)).toEqual([
+        { environmentId: box.environmentId, label: "Box", projectId: null, reason: null },
+      ]);
+      yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+      expect(moved?.state).toBe("departed");
+      if (moved?.state !== "departed") return;
+
+      const there = (yield* b.orchestrator.getThreadProjection(moved.threadId)).thread;
+      const landed = path.join(boxScratch, name);
+      expect(there.projectId).toBe(boxProject.id);
+      expect(there.worktreePath).toBe(landed);
+      expect(yield* fileSystem.readFileString(path.join(landed, "data", "notes.md"))).toBe(
+        "# findings\n",
+      );
+      expect(yield* fileSystem.exists(path.join(landed, ".venv"))).toBe(false);
+      const app = path.join(landed, "ref", "app");
+      expect((yield* git(app, ["branch", "--show-current"])).trim()).toBe("try");
+      expect((yield* git(app, ["log", "-1", "--format=%s"])).trim()).toBe("unpushed try");
+      expect(yield* fileSystem.readFileString(path.join(app, "app.ts"))).toBe(
+        "export const version = 3;\n",
+      );
+      expect((yield* git(app, ["status", "--porcelain"])).trim()).toBe("M app.ts");
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
