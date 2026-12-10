@@ -11,7 +11,7 @@ fork-only: never include it in a pull request to another repository.
 | ------------------------------------- | --------------------------------------------------------- |
 | `feat/github-copilot-provider-stable` | On `v0.1.15`, the latest stable, rebuilt on 2026-12-08.   |
 | sensslen's branch                     | `5664dbe203`, carried squashed as the provider commit.    |
-| `@microsoft/copilot-sdk`              | Pinned 2.0.10, built for Copilot 1.0.123. Protocol 4.     |
+| `@microsoft/copilot-sdk`              | Pinned 2.0.11, built for Copilot 1.0.124. Protocol 4.     |
 | Copilot engine                        | The installed CLI. Nothing is shipped in the app anymore. |
 
 Refresh these with `node scripts/fork-check.ts status`.
