@@ -2769,12 +2769,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (yield* cancelStaleQuestionWakes(projection)) {
         projection = yield* readCommandProjection(threadId, recentRuns);
       }
+      // A thread waiting to move runs only the wakes of the work it waits out.
+      const isWake = (current: typeof projection, run: OrchestrationV2Run) => {
+        const message = current.messages.find((candidate) => candidate.id === run.userMessageId);
+        return message?.notification !== undefined || message?.delegatedCompletion !== undefined;
+      };
+      const nextStartable = (current: typeof projection) =>
+        current.thread.handoff?.state === "pending"
+          ? queuedRunsInDeliveryOrder(current).find(
+              (run) => run.queueHeld !== true && isWake(current, run),
+            )
+          : nextQueuedRun(current);
       let storedQueuedRun =
         options?.queuedRunId === undefined
-          ? nextQueuedRun(projection)
+          ? nextStartable(projection)
           : projection.runs.find(
               (run) => run.id === options.queuedRunId && run.status === "queued",
             );
+      if (
+        projection.thread.handoff?.state === "pending" &&
+        (storedQueuedRun === undefined || !isWake(projection, storedQueuedRun))
+      ) {
+        storedQueuedRun = nextStartable(projection);
+      }
       while (
         storedQueuedRun !== undefined &&
         isStalePullRequestWatchWake(projection, storedQueuedRun)
@@ -2783,7 +2800,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           queuedRunCancellationEvents(projection, storedQueuedRun, yield* DateTime.now),
         );
         projection = yield* readCommandProjection(threadId, recentRuns);
-        storedQueuedRun = nextQueuedRun(projection);
+        storedQueuedRun = nextStartable(projection);
       }
       // A wake that outlived some of its pull requests tells only the current ones.
       const currentWake =
@@ -2806,20 +2823,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const runId = storedQueuedRun.id;
         projection = yield* readCommandProjection(threadId, recentRuns);
         storedQueuedRun = projection.runs.find((run) => run.id === runId);
-      }
-      if (projection.thread.handoff?.state === "pending") {
-        const isWake = (run: OrchestrationV2Run) => {
-          const message = projection.messages.find(
-            (candidate) => candidate.id === run.userMessageId,
-          );
-          return message?.notification !== undefined || message?.delegatedCompletion !== undefined;
-        };
-        storedQueuedRun =
-          storedQueuedRun !== undefined && isWake(storedQueuedRun)
-            ? storedQueuedRun
-            : queuedRunsInDeliveryOrder(projection).find(
-                (run) => run.queueHeld !== true && isWake(run),
-              );
       }
       if (storedQueuedRun === undefined) {
         return;
