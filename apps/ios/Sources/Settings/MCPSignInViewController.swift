@@ -49,7 +49,7 @@ extension ChatController {
         guard let workspace, workspace.environment.permissions.contains("providers:manage"),
               notice.thread == threadID else { return nil }
         if workspace.mcpSignIns.includes(notice) {
-            return .init(title: String(localized: "\(notice.name) · Signed in"), icon: "checkmark.circle", enabled: false)
+            return .init(title: String(localized: "\(notice.name) · Signed in"), icon: "checkmark.circle", disclosure: .collapsed)
         }
         return .init(title: String(localized: "Sign in to \(notice.name)"), icon: "person.crop.circle",
                      enabled: activeSubscription != nil, action: true)
@@ -233,7 +233,7 @@ private final class MCPSignInViewController: UIViewController {
                 _ = try currentChat(on: subscription)
                 guard let date = reply["signedInAt"].workspaceDate else { throw WorkspaceError.unavailable }
                 chat.workspace?.mcpSignIns.record(target, at: date)
-                chat.timeline.refreshReplyActions()
+                chat.timeline.refreshSignInNotices()
                 close()
             } catch {
                 guard !Task.isCancelled else { return }

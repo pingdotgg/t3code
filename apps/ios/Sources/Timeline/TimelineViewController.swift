@@ -563,6 +563,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
 
     private func height(for row: TimelineRow) -> CGFloat {
         let item = row.body(in: items)
+        if item?.kind == .system, header(for: row)?.disclosure == .collapsed { return metrics.actionHeight }
         let text = item.flatMap { texts[$0.id] ?? resumeText[$0.id] }
         let extra = extraHeight(row)
         // Reverting a tall row to its estimate during a cache miss would clamp
@@ -929,6 +930,15 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         }
     }
 
+    func refreshSignInNotices() {
+        guard isViewLoaded, viewport != .zero else { return }
+        // A sign-in can also resolve older notices outside the current viewport.
+        refresh(measured: rows.indices.filter { index in
+            guard let item = rows[index].body(in: items), item.kind == .system else { return false }
+            return item.raw["mcpSignIn"] != .null
+        })
+    }
+
     func refreshReplyActions() {
         guard isViewLoaded else { return }
         for case let cell as TimelineCell in list.visibleCells {
@@ -1054,9 +1064,19 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         (cell as? TimelineCell)?.setDisplayed(false)
     }
 
+    private func header(for row: TimelineRow) -> TimelineRow.Header? {
+        if let item = row.body(in: items), item.kind == .system, let notice = MCPSignInNotice(item),
+           var header = signInHeader?(notice) {
+            if row.expanded, header.disclosure == .collapsed { header.disclosure = .expanded }
+            return header
+        }
+        return row.header(in: items, loading: loading != nil && loading == row.id.request, cwd: cwd)
+    }
+
     private func configure(_ cell: TimelineCell, at index: Int) {
         let row = rows[index]
-        let item = row.body(in: items)
+        var header = header(for: row)
+        let item = header?.disclosure == .collapsed ? nil : row.body(in: items)
         cell.openURL = onOpenURL
         cell.openReference = onOpenReference
         cell.fileMenu = fileMenu
@@ -1074,10 +1094,6 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         cell.cite = onCite
         cell.activate = { [weak self] in self?.activate(row.id) }
         let text = item.flatMap { texts[$0.id] }
-        var header = row.header(in: items, loading: loading != nil && loading == row.id.request, cwd: cwd)
-        if let item, item.kind == .system, let notice = MCPSignInNotice(item) {
-            header = signInHeader?(notice) ?? header
-        }
         if row.id.request != nil { header?.enabled = loading == nil && !isCached }
         cell.openSender = nil
         if let sender = item?.sender, let source = sender.source {
@@ -1131,7 +1147,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         }
         let row = rows[index]
         let item = items[row.range.lowerBound]
-        let disclosure = row.header(in: items, loading: false)?.disclosure
+        let disclosure = header(for: row)?.disclosure
         if disclosure == .details {
             if item.raw["type"] == "subagent" { onSelectItem?(item) }
             else { showDetails(item) }
@@ -1355,7 +1371,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         let code = cell?.code(at: point, in: collectionView)
         let editor = code.flatMap { source in SourceFileViewController.insertionAction(from: collectionView) { source } }
         let terminal = code.flatMap { ChatController.terminalInsertion(from: collectionView, code: $0) }
-        let selectable = row.body(in: items) != nil
+        let selectable = row.body(in: items) != nil && header(for: row)?.disclosure != .collapsed
         let spokenStart = canReadAloud && item.kind == .assistant ? cell?.wordStart(at: point, in: collectionView) : nil
         let title = item.createdAt?.formatted(date: .abbreviated, time: .shortened) ?? ""
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
@@ -1485,7 +1501,8 @@ extension TimelineViewController {
         let row = rows[index]
         var changed = false
         if case .group = row.id { changed = open.insert(row.id).inserted }
-        if let item = items[row.range].first(where: { $0.id == id }), [.user, .tool, .reasoning].contains(item.kind) {
+        if let item = items[row.range].first(where: { $0.id == id }),
+           [.user, .tool, .reasoning].contains(item.kind) || header(for: row)?.disclosure == .collapsed {
             changed = open.insert(.item(item.id)).inserted || changed
         }
         if changed { rebuild() }
