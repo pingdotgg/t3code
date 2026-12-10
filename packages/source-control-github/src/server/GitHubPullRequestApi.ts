@@ -1391,7 +1391,7 @@ export const make = Effect.gen(function* () {
         host: input.host,
         operation: input.operation,
         path: input.path,
-        allowReserve: input.allowReserve,
+        ...(input.allowReserve === undefined ? {} : { allowReserve: input.allowReserve }),
       })
       .pipe(
         Effect.flatMap((response) =>
