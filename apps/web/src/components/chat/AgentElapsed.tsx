@@ -55,12 +55,13 @@ export function AgentElapsed({
   agent: Pick<RuntimeSubagent, "status" | "startedAt" | "completedAt">;
   compact?: boolean;
 }) {
-  const m = useMessages();
-  const decimal = new Intl.NumberFormat(useFormattingLocale(), { maximumFractionDigits: 1 });
-  const format = compact ? formatCompactElapsedSeconds : formatElapsedSeconds;
-  const live = isOrchestrationV2WorkActive(agent.status);
   const { status, startedAt, completedAt } = agent;
-  if (deriveSubagentElapsedMs(agent, 0) === null) {
+  const m = useMessages();
+  const locale = useFormattingLocale();
+  const decimal = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
+  const format = compact ? formatCompactElapsedSeconds : formatElapsedSeconds;
+  const live = isOrchestrationV2WorkActive(status);
+  if (deriveSubagentElapsedMs({ status, startedAt, completedAt }, 0) === null) {
     return null;
   }
   return (
