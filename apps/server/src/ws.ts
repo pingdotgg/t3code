@@ -4039,6 +4039,17 @@ export const layerWsRpc = (
                 }),
             ),
           ),
+        [WS_METHODS.subscribeProjectFile]: (input) =>
+          workspaceFileSystem.watchFile(input).pipe(
+            Stream.mapError(
+              (cause) =>
+                new ProjectReadFileError({
+                  ...input,
+                  ...projectFileFailureContext(cause),
+                  cause,
+                }),
+            ),
+          ),
         [WS_METHODS.projectsWriteFile]: (input) =>
           workspaceFileSystem.writeFile(input).pipe(
             Effect.mapError(

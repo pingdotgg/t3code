@@ -498,8 +498,12 @@ export const ProjectReadFileInput = Schema.Struct({
   allowMissing: Schema.optional(Schema.Boolean),
   includeInvalidUtf8: Schema.optional(Schema.Boolean),
   includeCheckout: Schema.optional(Schema.Boolean),
+  includeWatchVersion: Schema.optional(Schema.Boolean),
 });
 export type ProjectReadFileInput = typeof ProjectReadFileInput.Type;
+
+export const ProjectFileWatchInput = Schema.Struct(projectFilePath);
+export type ProjectFileWatchInput = typeof ProjectFileWatchInput.Type;
 
 export const ProjectReadFileResult = Schema.Struct({
   relativePath: Schema.NonEmptyString,
@@ -516,6 +520,8 @@ export const ProjectReadFileResult = Schema.Struct({
   supportsFileExchange: Schema.optional(Schema.Boolean),
   checkout: Schema.optional(Schema.Union([FileCheckout, Schema.Literal("unavailable")])),
   supportsCreateOnly: Schema.optional(Schema.Boolean),
+  // Compare with the first subscription value to catch saves between reading and watching.
+  watchVersion: Schema.optional(FileSha256),
   // Opt-in repair only. These are the complete bytes, including any BOM, and contents is empty.
   invalidUtf8Base64: Schema.optional(Schema.NonEmptyString),
 });
@@ -537,6 +543,7 @@ export const ProjectFileOperation = Schema.Literals([
   "open",
   "stat",
   "read",
+  "watch",
   "close",
   "make-directory",
   "write-file",

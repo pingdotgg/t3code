@@ -9,6 +9,7 @@ import type {
   FilesystemEntryMetadata,
   FilesystemGetMetadataInput,
   FilesystemGetMetadataResult,
+  ProjectFileWatchInput,
   ProjectReadFileInput,
   ProjectReadFileResult,
   ProjectWriteFileInput,
@@ -17,13 +18,16 @@ import type {
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isNetworkPath } from "@t3tools/shared/path";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -73,6 +77,7 @@ export class WorkspaceFileSystemOperationError extends Schema.TaggedError<Worksp
       "open",
       "stat",
       "read",
+      "watch",
       "close",
       "make-directory",
       "write-file",
@@ -157,6 +162,12 @@ export class WorkspaceFileSystem extends Context.Service<
       ProjectReadFileResult,
       WorkspaceFileSystemError | WorkspacePaths.WorkspacePathOutsideRootError
     >;
+    readonly watchFile: (
+      input: ProjectFileWatchInput,
+    ) => Stream.Stream<
+      string | null,
+      WorkspaceFileSystemError | WorkspacePaths.WorkspacePathOutsideRootError
+    >;
     /** Writes inside a known workspace only. */
     readonly writeFile: (
       input: ProjectWriteFileInput,
@@ -210,6 +221,13 @@ async function matchesFileVersion(filePath: string, stat: NodeFS.BigIntStats) {
     current.mtimeNs === stat.mtimeNs &&
     current.ctimeNs === stat.ctimeNs
   );
+}
+
+// This only invalidates a reader. Saving still checks the bytes and checkout.
+function watchVersion(stat: NodeFS.BigIntStats) {
+  return NodeCrypto.createHash("sha256")
+    .update(`${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`)
+    .digest("hex");
 }
 
 const checkoutProbe = <A>(read: () => Promise<A>) =>
@@ -814,6 +832,8 @@ export const make = Effect.gen(function* () {
     return {
       relativePath: target.relativePath,
       realTargetPath: resolved.exists ? resolved.realTargetPath : null,
+      // The file can disappear between the initial read and the subscription.
+      watchPath: resolved.realTargetPath,
       workspacePath: target.absolutePath,
       outsideRoot,
     };
@@ -831,6 +851,66 @@ export const make = Effect.gen(function* () {
       });
     }
   });
+
+  const watchFile: WorkspaceFileSystem["Service"]["watchFile"] = Effect.fn(
+    "WorkspaceFileSystem.watchFile",
+  )(function* (input: ProjectFileWatchInput) {
+    const target = yield* resolveReadTarget({ ...input, allowMissing: true });
+    const file = target.watchPath;
+    const requested = target.workspacePath;
+    if (!file || !requested || target.outsideRoot || isNetworkPath(file)) {
+      return Stream.make(null);
+    }
+    yield* assertReadable(input, file);
+    const name = path.basename(file);
+    const watchError = (cause: unknown) =>
+      new WorkspaceFileSystemOperationError({
+        workspaceRoot: input.cwd,
+        relativePath: input.relativePath,
+        resolvedPath: file,
+        operationPath: file,
+        operation: "watch",
+        cause,
+      });
+    // Editors replace the inode. Watch the parent and discard unrelated filenames
+    // before they can queue work, including in busy build directories.
+    return Stream.callback<void, WorkspaceFileSystemOperationError>(
+      (queue) =>
+        Effect.acquireRelease(
+          Effect.try({
+            try: () => {
+              const watcher = NodeFS.watch(path.dirname(file), (_, entry) => {
+                if (entry === name || entry === null) Queue.offerUnsafe(queue, undefined);
+              });
+              watcher.on("error", (cause) =>
+                Queue.failCauseUnsafe(queue, Cause.fail(watchError(cause))),
+              );
+              watcher.on("close", () => Queue.endUnsafe(queue));
+              Queue.offerUnsafe(queue, undefined);
+              return watcher;
+            },
+            catch: watchError,
+          }),
+          (watcher) => Effect.sync(() => watcher.close()),
+        ),
+      { bufferSize: 1, strategy: "sliding" },
+    ).pipe(
+      Stream.debounce("100 millis"),
+      Stream.mapEffect(() =>
+        Effect.tryPromise({
+          try: async () => {
+            // Never report a version for a link or directory that has since moved.
+            if ((await realpathWithFallback(requested).catch(changedPathAsNull)) !== file)
+              return null;
+            const stat = await NodeFSP.lstat(file, { bigint: true }).catch(changedPathAsNull);
+            return stat?.isFile() ? watchVersion(stat) : null;
+          },
+          catch: watchError,
+        }),
+      ),
+      Stream.changes,
+    );
+  }, Stream.unwrap);
 
   const readFile: WorkspaceFileSystem["Service"]["readFile"] = Effect.fn(
     "WorkspaceFileSystem.readFile",
@@ -931,6 +1011,9 @@ export const make = Effect.gen(function* () {
                   hasExtendedAttributes(handle.fd).catch(() => true),
                 ))));
           const capabilities = {
+            ...(input.includeWatchVersion && savePath && !isNetworkPath(realTargetPath)
+              ? { watchVersion: watchVersion(stat) }
+              : {}),
             ...(savePath && input.includeCheckout
               ? { checkout: yield* readCheckout(realTargetPath, savePath, stat) }
               : {}),
@@ -1274,7 +1357,7 @@ export const make = Effect.gen(function* () {
     return { relativePath: target.relativePath };
   });
 
-  return WorkspaceFileSystem.of({ getMetadata, readFile, writeFile });
+  return WorkspaceFileSystem.of({ getMetadata, readFile, watchFile, writeFile });
 });
 
 export const layer = Layer.effect(WorkspaceFileSystem, make).pipe(Layer.provide(VcsProcess.layer));

@@ -11,6 +11,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
+import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
@@ -205,6 +206,40 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
   });
 
   describe("readFile", () => {
+    it.effect("keeps a reader current across replacements before and after the watch starts", () =>
+      Effect.gen(function* () {
+        const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const input = { cwd, relativePath: "source", includeWatchVersion: true };
+        yield* writeTextFile(cwd, "source", "one");
+        const original = yield* files.readFile(input);
+        yield* writeTextFile(cwd, "next", "two");
+        yield* fs.rename(path.join(cwd, "next"), path.join(cwd, "source"));
+
+        const seen: string[] = [];
+        yield* files.watchFile(input).pipe(
+          Stream.take(3),
+          Stream.runForEach((version) =>
+            Effect.gen(function* () {
+              const current = yield* files.readFile(input);
+              expect(version).toBe(current.watchVersion);
+              expect(version).not.toBe(original.watchVersion);
+              seen.push(current.contents);
+              if (seen.length === 1) {
+                yield* writeTextFile(cwd, "next", "new");
+                yield* fs.rename(path.join(cwd, "next"), path.join(cwd, "source"));
+              } else if (seen.length === 2) {
+                yield* writeTextFile(cwd, "source", "edited in place");
+              }
+            }),
+          ),
+        );
+        expect(seen).toEqual(["two", "new", "edited in place"]);
+      }),
+    );
+
     it.effect("reads UTF-8 files relative to the workspace root", () =>
       Effect.gen(function* () {
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
