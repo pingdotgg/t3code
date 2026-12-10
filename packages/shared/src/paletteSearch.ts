@@ -801,6 +801,16 @@ export function findMessagePhrase(text: string, query: string): SearchRange | nu
   return messagePhraseFinder(query)(text, lowerInPlace(text), () => foldInPlace(text));
 }
 
+/** Whether `range` of `text` is a whole word, as message search ranks a hit. */
+export function isMessageWordAt(text: string, range: SearchRange): boolean {
+  return startsWordAt(text, range.start) && makeWordEndCheck(text)(range.end);
+}
+
+/** Whether `range` of `text` starts a word, as message search ranks a prefix hit. */
+export function isMessageWordStartAt(text: string, range: SearchRange): boolean {
+  return startsWordAt(text, range.start);
+}
+
 // Words written together, as typed, rank above the same words apart, as in
 // titles; words near each other rank above words far apart.
 const MESSAGE_PHRASE_BONUS = 0.25;

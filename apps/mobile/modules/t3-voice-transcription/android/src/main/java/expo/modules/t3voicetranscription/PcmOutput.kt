@@ -15,7 +15,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 internal interface PcmOutput : AutoCloseable {
   suspend fun write(buffer: ByteArray, count: Int)
+
   fun finish()
+
   fun verifyConsumed()
 }
 

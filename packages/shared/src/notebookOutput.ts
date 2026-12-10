@@ -4,20 +4,20 @@ import {
   terminalOutputReplayLineEdits,
 } from "./terminalOutput.ts";
 
-const ERASE_IN_LINE = /(?:\u001b\0*\[|\u009b)[\d;\0]*K/u;
+const LINE_EDIT = /(?:\u001b\0*\[|\u009b)[\d;\0]*[CDGK]|\u0008/u;
 
 export function notebookStreamText(
   text: string,
   stripControls: (text: string) => string = terminalOutputPlainText,
 ): string {
-  if (!ERASE_IN_LINE.test(text)) return terminalOutputCollapseRedraws(stripControls(text));
+  if (!LINE_EDIT.test(text)) return terminalOutputCollapseRedraws(stripControls(text));
 
-  // Replay horizontal commands on lines with erases. Other cursor commands stay
+  // Replay horizontal edits: erases, backspaces and column moves. Other cursor commands stay
   // out of the replay so a saved stream cannot overwrite previous rows.
   const lines = text.split(/(\r?\n)/u);
   for (let index = 0; index < lines.length; index += 2) {
     const line = lines[index]!;
-    lines[index] = ERASE_IN_LINE.test(line)
+    lines[index] = LINE_EDIT.test(line)
       ? (terminalOutputReplayLineEdits(line) ?? stripControls(line))
       : stripControls(line);
   }
