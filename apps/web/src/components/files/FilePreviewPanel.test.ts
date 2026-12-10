@@ -880,6 +880,35 @@ describe("document preview contents", () => {
     expect((await book.page(1)).title).toBe("Chapter Two The Storm");
   });
 
+  it("cuts long EPUB titles before a flag or joined emoji that crosses the limit", async () => {
+    const flagged = `${"a".repeat(118)}🇯🇵 tail`;
+    const family = `${"b".repeat(117)}👨‍👩‍👧 tail`;
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        `<package><manifest>
+          <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+          <item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
+          <item id="b" href="b.xhtml" media-type="application/xhtml+xml"/>
+        </manifest><spine><itemref idref="a"/><itemref idref="b"/></spine></package>`,
+      )
+      .file(
+        "nav.xhtml",
+        `<html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>
+          <li><a href="a.xhtml">${flagged}</a></li>
+        </ol></nav></body></html>`,
+      )
+      .file("a.xhtml", "<html><body><p>First.</p></body></html>")
+      .file("b.xhtml", `<html><body><h1>${family}</h1></body></html>`);
+    const book = await openEpub(archive);
+    expect(book.contents).toEqual([{ index: 0, title: "a".repeat(118) }]);
+    expect((await book.page(1)).title).toBe("b".repeat(117));
+  });
+
   it("applies an EPUB stylesheet imported with a supports() condition", async () => {
     const archive = new JSZip()
       .file(
@@ -1049,6 +1078,57 @@ describe("document preview contents", () => {
     expect(src).toBeDefined();
     expect(page.assets).toContain(src);
     expect(page.html).toContain('alt="Map"');
+    for (const url of page.assets) URL.revokeObjectURL(url);
+  });
+
+  it("keeps EPUB audio and video sources given as data URLs", async () => {
+    const wav = Buffer.from("524946462400000057415645", "hex").toString("base64");
+    const mp4 = Buffer.from("000000106674797069736f6d00000000", "hex").toString("base64");
+    const m4a = Buffer.from("00000010667479704d34412000000000", "hex").toString("base64");
+    const ogg = Buffer.from("4f67675300020000", "hex").toString("base64");
+    const webm = Buffer.from("1a45dfa39f42868101", "hex").toString("base64");
+    const mp3 = Buffer.from("49443303000000000000", "hex").toString("base64");
+    const mp3Frame = Buffer.from("fffb9000", "hex").toString("base64");
+    const webp = Buffer.from("524946462400000057454250", "hex").toString("base64");
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>',
+      )
+      .file(
+        "one.xhtml",
+        `<html><body>
+          <audio id="direct" src="data:audio/wav;base64,${wav}"></audio>
+          <audio id="source"><source src="data:audio/x-wav;base64,${wav}" type="audio/x-wav"/><source src='data:audio/ogg; codecs="opus";base64,${ogg}'/><source src="data:audio/webm;base64,${webm}"/><source src="data:audio/mp3;base64,${mp3}"/><source src="data:audio/mpeg;base64,${mp3Frame}"/><source src="data:audio/x-m4a;base64,${m4a}"/><source src="data:audio/wav;base64,${webp}"/><source src="data:audio/wav;base64,${mp4}"/><source src="data:text/html;base64,PGI+eDwvYj4="/><source src="data:audio/wav,RIFF0000WAVE"/></audio>
+          <video id="clip" src="data:video/mp4;codecs=avc1.42E01E%2Cmp4a.40.2;base64,${mp4}"><source src="data:video/webm;base64,${webm}"/></video>
+        </body></html>`,
+      );
+    const page = await (await openEpub(archive)).page(0);
+    expect(page.assets).toHaveLength(9);
+    expect(page.html).toContain(`<audio id="direct" src="${page.assets[0]}" controls></audio>`);
+    expect(page.html).toContain(`<source type="audio/x-wav" src="${page.assets[1]}">`);
+    expect(page.html).toContain(
+      `<video id="clip" src="${page.assets[7]}" controls playsinline><source src="${page.assets[8]}"></video>`,
+    );
+    expect(page.html.match(/<source\b/g)).toHaveLength(7);
+    const types = await Promise.all(
+      page.assets.map(async (url) => (await fetch(url)).headers.get("Content-Type")),
+    );
+    expect(types).toEqual([
+      "audio/wav",
+      "audio/wav",
+      "audio/ogg",
+      "audio/webm",
+      "audio/mpeg",
+      "audio/mpeg",
+      "audio/mp4",
+      "video/mp4",
+      "video/webm",
+    ]);
     for (const url of page.assets) URL.revokeObjectURL(url);
   });
 
