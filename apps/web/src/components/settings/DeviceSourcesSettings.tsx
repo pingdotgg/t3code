@@ -55,6 +55,7 @@ import {
   updateSimlockDeviceHosts,
   type SimlockTokenEntry,
 } from "./simlockDeviceHostsSettings.logic";
+import { deviceHostConnectionKey } from "./deviceHostConnectionChecks";
 import { useHostConnectionChecks } from "./useHostConnectionChecks";
 
 const deviceHostStatesAtom = environmentAtomList("web-device-host-states", (environmentId) =>
@@ -623,6 +624,19 @@ export function DeviceSourcesSettings(props: {
           key={editing.host.id}
           host={editing.host}
           isNew={editing.original === null}
+          removed={
+            editing.original !== null &&
+            members.length > 0 &&
+            !members.some(
+              (member) =>
+                (!editing.only || editing.only.has(member.environmentId)) &&
+                (member.settings?.deviceHosts ?? []).some(
+                  (host) =>
+                    host.id === editing.host.id ||
+                    deviceHostConnectionKey(host) === deviceHostConnectionKey(editing.host),
+                ),
+            )
+          }
           targets={targets}
           busy={busy}
           onSave={(host) => void saveSsh(host, false, editing.original ?? host, editing.only)}
