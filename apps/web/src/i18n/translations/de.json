@@ -23843,5 +23843,13 @@
   "db7510b9fd01d062": "Überschreibungen",
   "4b0d04596075e4c8": "Jedes Repository verwendet das Standardkonto. Füge eine Überschreibung hinzu, um für einen Besitzer oder ein Repository eine andere Anmeldung zu verwenden.",
   "1c62629150f90c20": "Alle Repositorys dieses Besitzers",
-  "d474542c17ada902": "Überschreibung hinzufügen"
+  "d474542c17ada902": "Überschreibung hinzufügen",
+  "688fefe633059e3b": "Genehmigungen",
+  "1bdc3bbdc8c4156a": "Ausstehende Befehls- und Tool-Genehmigungen für diesen Thread prüfen.",
+  "3522482a4c0254c3": "Keine ausstehenden Genehmigungen für diesen Thread.",
+  "882dd1aee28939f2": "Genehmigungsbereich öffnen",
+  "acfc90c26bddb665": "Genehmigungen im rechten Bereich anzeigen",
+  "b267a237fd59811f": "Öffnet einen eigenen Tab „Genehmigungen“ im rechten Bereich, sobald ein Befehl oder Tool deine Genehmigung erfordert, anstatt die Steuerelemente direkt in der Zeitleiste einzublenden.",
+  "6e891178988c6dbd": "Genehmigungen im rechten Bereich auf Standard zurücksetzen",
+  "7898d627cbee5c5a": "genehmigungen rechter bereich seitenleiste befehl genehmigung berechtigungen automatisch öffnen"
 }

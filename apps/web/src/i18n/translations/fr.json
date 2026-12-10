@@ -23880,5 +23880,13 @@
   "db7510b9fd01d062": "Remplacements",
   "4b0d04596075e4c8": "Chaque dépôt utilise le compte par défaut. Ajoutez un remplacement pour utiliser un autre identifiant pour un propriétaire ou un dépôt.",
   "1c62629150f90c20": "Tous les dépôts de ce propriétaire",
-  "d474542c17ada902": "Ajouter un remplacement"
+  "d474542c17ada902": "Ajouter un remplacement",
+  "688fefe633059e3b": "Approbations",
+  "1bdc3bbdc8c4156a": "Examiner les approbations de commandes et d'outils en attente pour ce fil.",
+  "3522482a4c0254c3": "Aucune approbation en attente pour ce fil.",
+  "882dd1aee28939f2": "Ouvrir le panneau Approbations",
+  "acfc90c26bddb665": "Afficher les approbations dans le panneau de droite",
+  "b267a237fd59811f": "Ouvre un onglet Approbations dédié dans le panneau de droite lorsqu'une commande ou un outil requiert votre approbation, plutôt que d'afficher les contrôles directement dans le fil.",
+  "6e891178988c6dbd": "Réinitialiser l'affichage des approbations dans le panneau de droite",
+  "7898d627cbee5c5a": "approbations panneau droite barre latérale commande approbation permissions ouverture automatique"
 }
