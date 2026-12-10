@@ -88,7 +88,7 @@ export const make = Effect.gen(function* () {
   const tokenRef = yield* Ref.make(Option.none<CachedBearerToken>());
   const mutex = yield* Semaphore.make(1);
 
-  const readOrRefreshBearerToken = Effect.fn("desktop.localEnvironmentAuth.getBearerToken")(
+  const readOrRefreshBearerToken = Effect.fn("desktop.localEnvironmentAuth.readBearerToken")(
     function* (rejectedToken?: string) {
       return yield* mutex.withPermits(1)(
         Effect.gen(function* () {
@@ -172,9 +172,7 @@ export const make = Effect.gen(function* () {
   );
 
   const getBearerToken = readOrRefreshBearerToken();
-  const refreshBearerToken = Effect.fn("desktop.localEnvironmentAuth.refreshBearerToken")(
-    (rejectedToken: string) => readOrRefreshBearerToken(rejectedToken),
-  );
+  const refreshBearerToken = (rejectedToken: string) => readOrRefreshBearerToken(rejectedToken);
 
   return DesktopLocalEnvironmentAuth.of({ getBearerToken, refreshBearerToken });
 });

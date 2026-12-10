@@ -1,54 +1,11 @@
-let cachedToken: string | null = null;
-let inFlight: Promise<string> | null = null;
-let inFlightRejected: string | undefined;
-
-function loadDesktopPrimaryBearerToken(rejectedToken?: string): Promise<string | null> {
-  if (typeof window === "undefined" || !window.desktopBridge) {
-    return Promise.resolve(null);
-  }
-  if (cachedToken !== null && cachedToken !== rejectedToken) {
-    return Promise.resolve(cachedToken);
-  }
-  if (inFlight !== null && (rejectedToken === undefined || inFlightRejected === rejectedToken)) {
-    return inFlight;
-  }
-  if (cachedToken === rejectedToken) {
-    cachedToken = null;
-  }
-  inFlightRejected = rejectedToken;
-  const req = (
-    rejectedToken === undefined
-      ? window.desktopBridge.getLocalEnvironmentBearerToken()
-      : window.desktopBridge.getLocalEnvironmentBearerToken({ rejectedToken })
-  ).then(
-    (token) => {
-      if (inFlight === req) {
-        inFlight = null;
-        cachedToken = token;
-      }
-      return token;
-    },
-    (error) => {
-      if (inFlight === req) {
-        inFlight = null;
-      }
-      throw error;
-    },
-  );
-  inFlight = req;
-  return req;
-}
-
+// The desktop main process caches the token, refreshes it before expiry and deduplicates
+// refreshes, so the renderer asks it every time instead of keeping a copy that could go stale.
 export function readDesktopPrimaryBearerToken(): Promise<string | null> {
-  return loadDesktopPrimaryBearerToken();
+  const bridge = typeof window === "undefined" ? undefined : window.desktopBridge;
+  return bridge ? bridge.getLocalEnvironmentBearerToken() : Promise.resolve(null);
 }
 
 export function refreshDesktopPrimaryBearerToken(rejectedToken: string): Promise<string | null> {
-  return loadDesktopPrimaryBearerToken(rejectedToken);
-}
-
-export function __resetDesktopPrimaryAuthForTests(): void {
-  cachedToken = null;
-  inFlight = null;
-  inFlightRejected = undefined;
+  const bridge = typeof window === "undefined" ? undefined : window.desktopBridge;
+  return bridge ? bridge.getLocalEnvironmentBearerToken({ rejectedToken }) : Promise.resolve(null);
 }
