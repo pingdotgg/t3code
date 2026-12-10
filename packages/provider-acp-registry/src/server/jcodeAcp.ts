@@ -56,17 +56,11 @@ export const jcodeOffers = (
     meta.jcode.extensions.includes(extension),
   );
 
-// supportsNativeResume stays off: it cuts the idle release to 2 minutes, and jcode loses a
-// background completion that arrives after session/close. providerCanRollbackConversation
-// stays off: jcode cannot truncate a session over ACP, so rollback replays the kept turns.
+// Off: supportsNativeResume (its 2-minute idle release loses completions jcode reports after
+// session/close), providerCanRollbackConversation (jcode cannot truncate a session over ACP),
+// and canForkFromTurn (session/fork copies the whole session, and T3 always forks from a turn).
 const jcodeAcpCapabilities = {
   ...AcpProviderCapabilitiesV2,
-  // session/fork copies the source session's whole history (jcode's `/split`), so it forks
-  // the head only. Forking from an earlier turn keeps the portable fallback.
-  threads: {
-    ...AcpProviderCapabilitiesV2.threads,
-    canForkThread: true,
-  },
   turns: {
     ...AcpProviderCapabilitiesV2.turns,
     // Withdrawn per session when jcode does not list `steer`.
@@ -494,9 +488,14 @@ export function makeJcodeAcpFlavor(options: {
     enablePostSettleContinuation: (initializeResult: AcpSchema.InitializeResponse) =>
       jcodeOffers(initializeResult, "background_tasks"),
     subagentsReportAfterPrompt: true,
-    awaitsReportedBackgroundTasks: true,
+    // A build or test suite can run for a long time; the limit only ends a wait whose end
+    // report was lost, for example when the jcode daemon reloads under it.
+    awaitsReportedBackgroundTasks: { holdLimit: "2 hours" },
+    // A permission request after the prompt settles opens a run, so the user is asked.
+    wakeOnDetachedRequest: true,
     // PromptResponse.usage covers this prompt's model calls; totalTokens = input + output +
     // cachedRead + cachedWrite, so inputTokens leaves the cache out (jcode src/cli/acp/turn_state.rs).
+    // Relies on jcode normalising OpenAI-family usage, whose input already counts cached tokens.
     reportsPerTurnPromptUsage: true,
     promptUsageInputExcludesCache: true,
     registerExtensions,

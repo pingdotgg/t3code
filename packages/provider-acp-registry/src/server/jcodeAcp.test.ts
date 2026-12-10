@@ -149,15 +149,15 @@ describe("jcode ACP extension", () => {
     assert.isFalse(flavor.enablePostSettleContinuation(initializeResult()));
   });
 
-  it("offers t3_background_wait, forks the session head and reads per-turn usage", () => {
+  it("offers t3_background_wait with a hold limit and reads per-turn usage", () => {
     const flavor = makeJcodeAcpFlavor({});
     const { capabilities } = flavor;
     // ProviderSessionManager offers t3_background_wait on this flag; the adapter marks tasks
     // jcode reports through _jcode/background_task.
     assert.isTrue(capabilities.tools.supportsBackgroundWait);
-    assert.isTrue(flavor.awaitsReportedBackgroundTasks);
-    // session/fork copies the whole source session, so only a fork of the head is native.
-    assert.isTrue(capabilities.threads.canForkThread);
+    assert.deepEqual(flavor.awaitsReportedBackgroundTasks, { holdLimit: "2 hours" });
+    assert.isTrue(flavor.wakeOnDetachedRequest);
+    // T3 forks from a turn and jcode's session/fork copies the whole session.
     assert.isFalse(capabilities.threads.canForkFromTurn);
     // Left off: see the jcode flavor for why each one does not match jcode yet.
     assert.isFalse(capabilities.turns.supportsNativeResume);

@@ -56,8 +56,10 @@ Jcode swarm workers and Claude Code subagents open as child threads. A worker ke
 its progress after your turn ends, and its full transcript appears in its thread once it finishes
 or waits for instructions; a Claude Code subagent shows its prompt and result but not its inner
 tool calls. Background commands don't keep the turn running unless Jcode waits on them with
-`t3_background_wait`; the thread then stays Working until they end. Otherwise Jcode may reply on
-its own in a new turn when one finishes. The usage limits view shows the accounts saved with
+`t3_background_wait`; the thread then stays Working until they end, for at most two hours, and a
+message you send meanwhile ends the wait and starts at once. Otherwise Jcode may reply on its own
+in a new turn when one finishes. A permission request Jcode sends after its turn ends opens a new
+run, so T3 Code asks you. The usage limits view shows the accounts saved with
 `jcode login` and the Claude Code login, and a usage-limit error shows when the limit resets.
 Older Jcode builds keep the plain ACP behavior.
 

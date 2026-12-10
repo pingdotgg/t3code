@@ -3428,6 +3428,77 @@ describe("AcpRegistryAdapterV2", () => {
       }).pipe(Effect.provide(layerTest), Effect.scoped),
     );
 
+    it.live("opens a run for a permission request jcode sends after the prompt settles", () =>
+      Effect.gen(function* () {
+        const gate = makeProviderReplayGate(["wake"]);
+        const session = yield* openClaudeReplaySession(
+          [
+            ...jcodeOpen({
+              loadSession: true,
+              _meta: { jcode: { extensionVersion: 1, extensions } },
+            }),
+            request("session/prompt"),
+            reply("session/prompt", { result: { stopReason: "end_turn" } }),
+            {
+              type: "emit_inbound",
+              label: "wake",
+              frame: {
+                kind: "request",
+                method: "session/request_permission",
+                params: {
+                  sessionId: CLAUDE_ROOT_SESSION,
+                  toolCall: {
+                    toolCallId: "call_late",
+                    title: "bash",
+                    kind: "execute",
+                    status: "pending",
+                  },
+                  options: [
+                    { optionId: "allow_once", name: "Allow", kind: "allow_once" },
+                    { optionId: "allow_always", name: "Always allow", kind: "allow_always" },
+                    { optionId: "reject_once", name: "Reject", kind: "reject_once" },
+                  ],
+                },
+              },
+            },
+            claudeMarker("permission asked"),
+            {
+              type: "expect_outbound",
+              frame: {
+                kind: "response",
+                method: "session/request_permission",
+                result: { outcome: { outcome: "selected", optionId: "allow_once" } },
+              },
+            },
+            claudeFrames.closeRequest,
+            claudeFrames.closed,
+          ],
+          gate,
+          true,
+          { source: "local", commandPath: "jcode" },
+        );
+        yield* session.runtime.startTurn(session.turnInput(1));
+        assert.equal((yield* session.terminal).status, "completed");
+        gate.release("wake");
+        yield* session.throughMarker("permission asked");
+        yield* Queue.take(session.offered);
+        assert.lengthOf(session.offers, 1, "the request opens a run instead of failing");
+        yield* session.offers[0]!.dispatchIfCurrent!(Effect.void);
+        yield* session.runtime.startTurn(session.turnInput(2, { continuation: true }));
+        const events = yield* session.until(
+          (event) =>
+            event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending",
+        );
+        const asked = events.at(-1);
+        if (asked?.type !== "runtime_request.updated") throw new Error("Missing approval");
+        yield* session.runtime.respondToRuntimeRequest({
+          requestId: asked.runtimeRequest.id,
+          decision: "accept",
+        });
+        assert.equal((yield* session.terminal).status, "completed");
+      }).pipe(Effect.provide(layerTest), Effect.scoped),
+    );
+
     describe("t3_background_wait", () => {
       const task = (taskId: string, status: string, label?: string) =>
         jcodeNote(
@@ -3610,6 +3681,126 @@ describe("AcpRegistryAdapterV2", () => {
           const terminal = yield* session.terminal;
           assert.equal(terminal.status, "failed");
           assert.equal(terminal.failure?.class, "transport_error");
+        }).pipe(Effect.provide(layerTest), Effect.scoped),
+      );
+
+      it.live("releases the turn when the awaited task fails", () =>
+        Effect.gen(function* () {
+          const gate = makeProviderReplayGate(["settle", "finish"]);
+          const session = yield* openClaudeReplaySession(
+            [
+              ...heldTurn("bg_5"),
+              task("bg_5", "failed", "finish"),
+              claudeFrames.closeRequest,
+              claudeFrames.closed,
+            ],
+            gate,
+            true,
+            { source: "local", commandPath: "jcode" },
+          );
+          yield* session.runtime.startTurn(session.turnInput(1));
+          yield* session.throughMarker("working");
+          assert.deepEqual(yield* wait(session, ["bg_5"]), { matched: ["bg_5"] });
+          yield* settleHeld(session, gate);
+          gate.release("finish");
+          assert.equal((yield* session.terminal).status, "completed");
+        }).pipe(Effect.provide(layerTest), Effect.scoped),
+      );
+
+      it.live("matches nothing for a jcode without background_tasks", () =>
+        Effect.gen(function* () {
+          const session = yield* openClaudeReplaySession(
+            [
+              ...jcodeOpen({
+                loadSession: true,
+                _meta: { jcode: { extensionVersion: 1, extensions: ["steer", "subagents"] } },
+              }),
+              request("session/prompt"),
+              task("bg_6", "running"),
+              claudeMarker("working"),
+              reply("session/prompt", { result: { stopReason: "end_turn" } }),
+              claudeFrames.closeRequest,
+              claudeFrames.closed,
+            ],
+            undefined,
+            true,
+            { source: "local", commandPath: "jcode" },
+          );
+          yield* session.runtime.startTurn(session.turnInput(1));
+          yield* session.throughMarker("working");
+          assert.deepEqual(yield* wait(session, ["bg_6"]), { matched: [] });
+          assert.equal((yield* session.terminal).status, "completed");
+        }).pipe(Effect.provide(layerTest), Effect.scoped),
+      );
+
+      it.live("matches nothing with no turn open, so the next turn is not held", () =>
+        Effect.gen(function* () {
+          const gate = makeProviderReplayGate(["between"]);
+          const session = yield* openClaudeReplaySession(
+            [
+              ...jcodeOpen({
+                loadSession: true,
+                _meta: { jcode: { extensionVersion: 1, extensions } },
+              }),
+              request("session/prompt"),
+              reply("session/prompt", { result: { stopReason: "end_turn" } }),
+              task("bg_7", "running", "between"),
+              claudeMarker("between turns"),
+              request("session/prompt"),
+              reply("session/prompt", { result: { stopReason: "end_turn" } }),
+              claudeFrames.closeRequest,
+              claudeFrames.closed,
+            ],
+            gate,
+            true,
+            { source: "local", commandPath: "jcode" },
+          );
+          yield* session.runtime.startTurn(session.turnInput(1));
+          assert.equal((yield* session.terminal).status, "completed");
+          gate.release("between");
+          yield* session.throughMarker("between turns");
+          assert.deepEqual(yield* wait(session, ["bg_7"]), { matched: [] });
+          yield* session.runtime.startTurn(session.turnInput(2));
+          assert.equal((yield* session.terminal).status, "completed");
+        }).pipe(Effect.provide(layerTest), Effect.scoped),
+      );
+
+      it.live("ends a turn held only by a wait when jcode declines a user's message", () =>
+        Effect.gen(function* () {
+          const gate = makeProviderReplayGate(["settle"]);
+          const session = yield* openClaudeReplaySession(
+            [
+              ...heldTurn("bg_8"),
+              request("_jcode/steer"),
+              reply("_jcode/steer", {
+                error: {
+                  code: -32000,
+                  message: "No running turn to steer; send it with session/prompt",
+                  data: { jcode: { kind: "no_active_turn" } },
+                },
+              }),
+              claudeFrames.closeRequest,
+              claudeFrames.closed,
+            ],
+            gate,
+            true,
+            { source: "local", commandPath: "jcode" },
+          );
+          yield* session.runtime.startTurn(session.turnInput(1));
+          const working = yield* session.throughMarker("working");
+          yield* wait(session, ["bg_8"]);
+          yield* settleHeld(session, gate);
+          const declined = yield* Effect.exit(steer(session, 1, runningTurnId(working), "held"));
+          assert.isTrue(
+            Exit.isFailure(declined) &&
+              Option.exists(
+                Exit.findErrorOption(declined),
+                (error) => error._tag === "ProviderAdapterSteerDeclinedError",
+              ),
+            "the message runs as the next turn",
+          );
+          // bg_8 still runs: the declined message must not queue behind it.
+          assert.equal((yield* session.terminal).status, "completed");
         }).pipe(Effect.provide(layerTest), Effect.scoped),
       );
     });
