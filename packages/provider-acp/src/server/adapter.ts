@@ -9198,7 +9198,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         ? undefined
                         : {
                             output: agentTerminal.output.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS),
-                            truncated: false,
+                            truncated:
+                              agentTerminal.output.length > MAX_AGENT_TERMINAL_OUTPUT_CHARS,
                             exitStatus: agentTerminal.exitStatus,
                           };
                     });
