@@ -16,6 +16,7 @@ import { msg, T, useGT, useMessages } from "gt-react";
 import { m as resolveMessage } from "../i18n/messages";
 import { FolderGit2Icon, FolderGitIcon, FolderIcon, PlusIcon, ScaleIcon } from "lucide-react";
 import {
+  Fragment,
   type Ref,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
@@ -26,8 +27,18 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 
+import { useAtomValue } from "@effect/atom-react";
 import { useComposerDraftStore, type DraftId } from "../composerDraftStore";
+import {
+  handleHighlightedPinKeyDown,
+  isPinnedSectionBoundary,
+  useSetEnvironmentPinned,
+} from "../hooks/useEnvironmentPin";
+import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
+import { shortcutLabelForCommand } from "../keybindings";
+import { primaryServerKeybindingsAtom } from "../state/server";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
+import { ProjectPinButton } from "./ProjectPinButton";
 import { useProject, useThreadShellsForProjectRefs } from "../state/entities";
 import {
   ADD_TO_MACHINE_LABEL_CLASS,
@@ -73,13 +84,13 @@ import {
   MenuTrigger,
 } from "./ui/menu";
 import { Separator } from "./ui/separator";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import { MiddleTruncate } from "./ui/middle-truncate";
 import { ComposerSurface } from "./chat/ComposerSurface";
 import { useComposerMenuProps } from "./chat/composerEventScope";
 import { cn } from "~/lib/utils";
 
 import { observeResize } from "~/lib/observeResize";
+import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 const isClipboardApiUnavailableError = Schema.is(ClipboardApiUnavailableError);
 const isClipboardWriteError = Schema.is(ClipboardWriteError);
@@ -206,7 +217,16 @@ const RunContextSelector = memo(function RunContextSelector({
 }: RunContextSelectorProps) {
   const gt = useGT();
   const m = useMessages();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const setEnvironmentPinned = useSetEnvironmentPinned();
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const pinShortcutLabel = shortcutLabelForCommand(keybindings, "thread.pin");
   const composerFloatingLayerProps = useComposerMenuProps();
+  const orderedEnvironments = useOrderWhileOpen(
+    availableEnvironments ?? [],
+    (env) => env.environmentId,
+    menuOpen,
+  );
   const activeEnvironment =
     availableEnvironments?.find((env) => env.environmentId === environmentId) ?? null;
   // A folder no worktree can come from runs threads in place, whatever mode was requested.
@@ -238,41 +258,39 @@ const RunContextSelector = memo(function RunContextSelector({
     }
   };
   const workspaceIcon = (
-    <Tooltip>
-      <TooltipTrigger render={<span className="inline-flex shrink-0" />}>
-        <WorkspaceIcon className={isPanel ? THREAD_DETAILS_PANEL_ICON_CLASS : "size-3 shrink-0"} />
-      </TooltipTrigger>
-      <TooltipPopup>
-        {isPanel
+    <SharedTooltipTrigger
+      render={<span className="inline-flex shrink-0" />}
+      label={
+        isPanel
           ? forceNewWorktree
-            ? gt("Each model starts in its own worktree.")
+            ? gt`Each model starts in its own worktree.`
             : (workspacePath ?? workspaceLabel)
-          : workspaceLabel}
-      </TooltipPopup>
-    </Tooltip>
+          : workspaceLabel
+      }
+    >
+      <WorkspaceIcon className={isPanel ? THREAD_DETAILS_PANEL_ICON_CLASS : "size-3 shrink-0"} />
+    </SharedTooltipTrigger>
   );
   const environmentIcon = (
-    <Tooltip>
-      <TooltipTrigger render={<span className="inline-flex shrink-0" />}>
-        {autoEnvironmentLabel ? (
-          <ScaleIcon
-            className={isPanel ? THREAD_DETAILS_PANEL_ICON_CLASS : "size-3 shrink-0"}
-            aria-hidden="true"
-          />
-        ) : (
-          <EnvironmentMachineIcon
-            kind={activeEnvironment?.machine ?? "server"}
-            // Wide machine glyphs need a little more box to match the square row icons.
-            className={
-              isPanel ? cn(THREAD_DETAILS_PANEL_ICON_CLASS, "-mx-px size-4.5") : "size-3 shrink-0"
-            }
-          />
-        )}
-      </TooltipTrigger>
-      <TooltipPopup>
-        {autoEnvironmentLabel ?? activeEnvironment?.label ?? gt("Run on")}
-      </TooltipPopup>
-    </Tooltip>
+    <SharedTooltipTrigger
+      render={<span className="inline-flex shrink-0" />}
+      label={autoEnvironmentLabel ?? activeEnvironment?.label ?? gt`Run on`}
+    >
+      {autoEnvironmentLabel ? (
+        <ScaleIcon
+          className={isPanel ? THREAD_DETAILS_PANEL_ICON_CLASS : "size-3 shrink-0"}
+          aria-hidden="true"
+        />
+      ) : (
+        <EnvironmentMachineIcon
+          kind={activeEnvironment?.machine ?? "server"}
+          // Wide machine glyphs need a little more box to match the square row icons.
+          className={
+            isPanel ? cn(THREAD_DETAILS_PANEL_ICON_CLASS, "-mx-px size-4.5") : "size-3 shrink-0"
+          }
+        />
+      )}
+    </SharedTooltipTrigger>
   );
   const icon = showEnvironmentIndicator ? environmentIcon : workspaceIcon;
   const triggerContent = (
@@ -280,7 +298,7 @@ const RunContextSelector = memo(function RunContextSelector({
       {icon}
       <ComposerContextLabel displayMode={displayMode}>
         {autoEnvironmentLabel ??
-          (showEnvironmentIndicator ? (activeEnvironment?.label ?? gt("Run on")) : workspaceLabel)}
+          (showEnvironmentIndicator ? (activeEnvironment?.label ?? gt`Run on`) : workspaceLabel)}
       </ComposerContextLabel>
       {/* Trailing in the panel, so every row label starts on the same edge. */}
       {isPanel && showEnvironmentIndicator ? workspaceIcon : null}
@@ -298,11 +316,11 @@ const RunContextSelector = memo(function RunContextSelector({
         onContextMenu={handleContextMenu}
         aria-label={
           isPanel
-            ? gt("Run context: {context}", {
+            ? gt`Run context: ${{
                 context: [autoEnvironmentLabel ?? activeEnvironment?.label, workspaceLabel]
                   .filter(Boolean)
                   .join(", "),
-              })
+              }}`
             : undefined
         }
         data-composer-context-control
@@ -313,7 +331,7 @@ const RunContextSelector = memo(function RunContextSelector({
   }
 
   return (
-    <Menu>
+    <Menu open={menuOpen} onOpenChange={setMenuOpen}>
       <MenuTrigger
         render={isPanel ? <ThreadDetailsControl part="select" /> : <ComposerControl size="xs" />}
         className={isPanel ? undefined : "min-w-0 max-w-[48%] flex-initial justify-start"}
@@ -327,11 +345,11 @@ const RunContextSelector = memo(function RunContextSelector({
         }
         aria-label={
           isPanel
-            ? gt("Run context: {context}", {
+            ? gt`Run context: ${{
                 context: [autoEnvironmentLabel ?? activeEnvironment?.label, workspaceLabel]
                   .filter(Boolean)
                   .join(", "),
-              })
+              }}`
             : undefined
         }
         data-composer-context-control
@@ -351,6 +369,15 @@ const RunContextSelector = memo(function RunContextSelector({
             : previousWorktreeLabel
               ? "w-[min(21rem,calc(100vw-2rem))]"
               : undefined
+        }
+        onKeyDown={(event) =>
+          handleHighlightedPinKeyDown(
+            event,
+            keybindings,
+            orderedEnvironments,
+            (env) => env.environmentId,
+            (env) => setEnvironmentPinned(env.environmentId, !env.pinned),
+          )
         }
         {...(!isPanel ? composerFloatingLayerProps : {})}
       >
@@ -381,26 +408,42 @@ const RunContextSelector = memo(function RunContextSelector({
                     <span className="flex min-w-0 items-center gap-1.5">
                       <ScaleIcon className="size-3" aria-hidden="true" />
                       <span className="min-w-0 truncate">
-                        {autoEnvironmentLabel ?? gt("Auto balance")}
+                        {autoEnvironmentLabel ?? gt`Auto balance`}
                       </span>
                     </span>
                   </MenuRadioItem>
                 )}
-                {availableEnvironments.map((env) => (
-                  <MenuRadioItem
-                    key={env.environmentId}
-                    disabled={
-                      envLocked || (!onEnvironmentChange && env.environmentId !== environmentId)
-                    }
-                    value={env.environmentId}
-                    closeOnClick
-                  >
-                    <span className="flex min-w-0 items-center gap-1.5">
-                      <EnvironmentMachineIcon kind={env.machine} className="size-3" />
-                      <span className="min-w-0 truncate">{env.label}</span>
-                    </span>
-                  </MenuRadioItem>
-                ))}
+                {orderedEnvironments.map((env, index) => {
+                  const showPinnedBreak = isPinnedSectionBoundary(
+                    orderedEnvironments,
+                    index,
+                    (candidate) => candidate.pinned === true,
+                  );
+                  return (
+                    <Fragment key={env.environmentId}>
+                      {showPinnedBreak ? <MenuSeparator /> : null}
+                      <MenuRadioItem
+                        data-pin-item-id={env.environmentId}
+                        disabled={
+                          envLocked || (!onEnvironmentChange && env.environmentId !== environmentId)
+                        }
+                        value={env.environmentId}
+                        closeOnClick
+                      >
+                        <span className="flex w-full min-w-0 items-center gap-1.5">
+                          <EnvironmentMachineIcon kind={env.machine} className="size-3 shrink-0" />
+                          <span className="min-w-0 flex-1 truncate">{env.label}</span>
+                          <ProjectPinButton
+                            name={env.label}
+                            pinned={env.pinned === true}
+                            shortcutLabel={pinShortcutLabel}
+                            onToggle={() => setEnvironmentPinned(env.environmentId, !env.pinned)}
+                          />
+                        </span>
+                      </MenuRadioItem>
+                    </Fragment>
+                  );
+                })}
               </MenuRadioGroup>
               {addTargets.length > 0 ? (
                 <MenuSub>
@@ -778,6 +821,7 @@ export const BranchToolbar = memo(function BranchToolbar({
         {panelSection !== "workspace" ? (
           <BranchToolbarBranchSelector
             displayMode="panel"
+            forceNewWorktree={forceNewWorktree}
             className="w-full"
             environmentId={environmentId}
             threadId={threadId}
@@ -886,9 +930,7 @@ export const BranchToolbar = memo(function BranchToolbar({
             {plainProjectBaseBranch === ""
               ? m(msg("Each repository starts from its own default branch"))
               : m(
-                  msg("Repositories start from {branch} where they have it", {
-                    branch: plainProjectBaseBranch,
-                  }),
+                  msg`Repositories start from ${{ branch: plainProjectBaseBranch }} where they have it`,
                 )}
           </span>
         ) : null

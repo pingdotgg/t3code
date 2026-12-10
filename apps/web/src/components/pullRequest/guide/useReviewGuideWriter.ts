@@ -34,7 +34,8 @@ export function useReviewGuideWriter({
   });
   const [starting, setStarting] = useState(false);
   const data = query.data;
-  const running = starting || data?.run?._tag === "Running";
+  // A failed read keeps the last good answer, whose Running run can no longer be confirmed.
+  const running = starting || (query.error === null && data?.run?._tag === "Running");
 
   // A run reported by the server is watched where its answer lands (state/pullRequests.ts).
   const write = async () => {

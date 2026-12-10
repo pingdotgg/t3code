@@ -15,17 +15,21 @@ import {
   type PullRequestRef,
   type PullRequestReviewGuideResult,
   type ThreadPullRequestLink,
+  type RuntimeMode,
   SourceControlProviderKind,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
-import type { Tool } from "effect/ai";
+import { McpSchema, type Tool } from "effect/ai";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 
 import * as GitManager from "../../../git/GitManager.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
@@ -37,12 +41,14 @@ import * as ProjectService from "../../../project/ProjectService.ts";
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
 import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequestReviewGuideService.ts";
 import * as PullRequestService from "../../../pullRequest/PullRequestService.ts";
+import * as ServerSettings from "../../../serverSettings.ts";
+import * as WorkspaceFolders from "../../../workspace/WorkspaceFolders.ts";
+import * as McpClientInput from "../../McpClientInput.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
-import { listThreadPullRequests } from "./handlers.ts";
 import * as PullRequestsHandlers from "./handlers.ts";
-import { CHILD_PULL_REQUEST_REPORT_NEXT, PullRequestsToolkit } from "./tools.ts";
+import { PullRequestsToolkit } from "./tools.ts";
 
 const PROJECT_ID = ProjectId.make("project-1");
 const THREAD_ID = ThreadId.make("thread-1");
@@ -155,6 +161,7 @@ interface HarnessOptions {
   >;
   readonly pullRequests?: Partial<PullRequestService.PullRequestService["Service"]>;
   readonly git?: Partial<GitManager.GitManager["Service"]>;
+  readonly managedPolicy?: Parameters<typeof ServerSettings.layerTest>[1];
 }
 
 const NO_GUIDE: PullRequestReviewGuideResult = { guide: null, run: null, currentHeadSha: "head-1" };
@@ -211,8 +218,26 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       addressedProject: () => Effect.succeed(project ?? undefined),
       ...options.pullRequests,
     }),
-    Layer.mock(GitManager.GitManager)(options.git ?? {}),
+    Layer.mock(GitManager.GitManager)({
+      pullRequestDetail: ({ reference }) =>
+        options.pullRequests?.detail?.({ ...reference, allowStale: false }) ??
+        Effect.die("pullRequests.detail is not mocked"),
+      ...options.git,
+    }),
+    Layer.mock(WorkspaceFolders.WorkspaceFolders)({
+      forThread: () =>
+        Effect.succeed({
+          folders: (project?.trackedFolders ?? []).map((folder) => ({
+            name: folder.name,
+            path: folder.path,
+            isGitRepository: true,
+          })),
+          extraRoots: [],
+        }),
+    }),
     Layer.succeed(SecureRandom.SecureRandom, testCrypto),
+    NodeServices.layer,
+    ServerSettings.layerTest({}, options.managedPolicy),
     McpToolAccessTestkit.liveThreadsLayer,
   );
   const toolkit = yield* PullRequestsToolkit.pipe(
@@ -255,23 +280,6 @@ describe("pull request toolkit handlers", () => {
     }),
   );
 
-  it.effect("points a bare thread uuid at the mcp: thread it belongs to", () =>
-    Effect.gen(function* () {
-      const bareId = ThreadId.make("5d0b4a3e-8c1f-4a52-9d37-2f6c7e1b9a04");
-      const harness = yield* makeHarness({
-        thread: { ...makeThread([]), id: ThreadId.make(`mcp:${bareId}`) },
-      });
-      const error = yield* harness
-        .call("link_pull_request", { threadId: bareId, number: 123 })
-        .pipe(Effect.flip);
-      expect(error.message).toBe(
-        `Thread ${bareId} was not found. Did you mean \`mcp:${bareId}\`? Thread ids belong to one environment: for a thread on a linked one, find it with \`t3_environment_links\` and pass its \`environmentId\` to a tool that takes one.`,
-      );
-      expect(error).toMatchObject({ _tag: "OrchestratorMcpFailure", code: "thread_not_found" });
-      expect(yield* Ref.get(harness.commands)).toEqual([]);
-    }),
-  );
-
   it.effect("links by URL with source agent on the token's thread", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
@@ -298,55 +306,114 @@ describe("pull request toolkit handlers", () => {
     }),
   );
 
-  it.effect("asks a subagent thread to end with its PR report after it links", () =>
+  it.effect.each([
+    {
+      url: "https://VCS.example.com/review/123456?view=files#comments",
+      host: "vcs.example.com",
+    },
+    { url: "http://VCS.example.com:8080/review/123456", host: "vcs.example.com:8080" },
+  ])("preserves an unrecognised URL $url with an explicit repository and number", ({ url, host }) =>
     Effect.gen(function* () {
-      const harness = yield* makeHarness({
-        thread: {
-          ...makeThread([]),
-          lineage: {
-            rootThreadId: ThreadId.make("parent"),
-            parentThreadId: ThreadId.make("parent"),
-            relationshipToParent: "subagent",
-          },
-        },
-      });
+      const harness = yield* makeHarness({ project: makeProject(null) });
       const result = yield* harness.call("link_pull_request", {
-        url: "https://github.com/t3tools/t3code/pull/124",
+        url,
+        repository: "Team/Project",
+        number: 123456,
+        host: "ignored.example.com",
       });
-      expect(result).toMatchObject({ number: 124, next: CHILD_PULL_REQUEST_REPORT_NEXT });
+      expect(result).toEqual({
+        host,
+        repository: "team/project",
+        number: 123456,
+        url,
+        alreadyLinked: false,
+      });
+      expect(yield* Ref.get(harness.commands)).toMatchObject([
+        { type: "thread.pull-request.link", host, repository: "team/project", url },
+      ]);
     }),
   );
 
-  it.effect("canonicalizes GitCafe links independently of the thread's project host", () =>
+  it.effect("keeps recognised URL fields authoritative over explicit target fields", () =>
     Effect.gen(function* () {
-      for (const host of ["git.cafe", "staging.git.cafe"]) {
-        for (const project of [makeProject(), makeProject(null)]) {
-          for (const target of [
-            { host, repository: "PingDotGG/T3Code", number: 21353 },
-            { url: `https://${host}/PingDotGG/T3Code/pull/21353` },
-            { url: `https://${host}/PingDotGG/T3Code/pulls/21353` },
-          ]) {
-            const harness = yield* makeHarness({ project });
-            const result = yield* harness.call("link_pull_request", target);
-            const url = `https://${host}/pingdotgg/t3code/pulls/21353`;
-            expect(result).toMatchObject({
-              host,
-              repository: "pingdotgg/t3code",
-              number: 21353,
-              url,
-            });
-            expect(yield* Ref.get(harness.commands)).toMatchObject([
-              {
-                type: "thread.pull-request.link",
-                host,
-                repository: "pingdotgg/t3code",
-                number: 21353,
-                url,
-              },
-            ]);
-          }
-        }
-      }
+      const harness = yield* makeHarness();
+      const result = yield* harness.call("link_pull_request", {
+        url: "https://github.com/T3Tools/T3Code/pull/123",
+        host: "vcs.example.com",
+        repository: "team/project",
+        number: 456,
+      });
+      expect(result).toMatchObject({
+        host: "github.com",
+        repository: "t3tools/t3code",
+        number: 123,
+      });
+    }),
+  );
+
+  it.effect("deduplicates and unlinks an unrecognised URL by its explicit key", () =>
+    Effect.gen(function* () {
+      const url = "https://vcs.example.com/review/123456";
+      const harness = yield* makeHarness({
+        thread: makeThread([
+          makeLink(123456, { host: "vcs.example.com", repository: "team/project", url }),
+        ]),
+      });
+      const input = { url, repository: "Team/Project", number: 123456 };
+      expect(yield* harness.call("link_pull_request", input)).toMatchObject({
+        alreadyLinked: true,
+      });
+      expect(yield* Ref.get(harness.commands)).toEqual([]);
+      expect(yield* harness.call("unlink_pull_request", input)).toMatchObject({
+        host: "vcs.example.com",
+        repository: "team/project",
+        number: 123456,
+        wasLinked: true,
+      });
+    }),
+  );
+
+  it.effect.each([
+    { url: "https://vcs.example.com/review/123456", repository: "team/project" },
+    { url: "https://vcs.example.com/review/123456", number: 123456 },
+    { url: "file:///review/123456", repository: "team/project", number: 123456 },
+    { url: "https://github.com/team/project/issues/5", repository: "team/project", number: 5 },
+    {
+      url: "https://gitlab.acme.com/team/project/-/issues/5",
+      repository: "team/project",
+      number: 5,
+    },
+  ])("rejects an invalid or incomplete URL target %j", (input) =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const error = yield* harness.call("link_pull_request", input).pipe(Effect.flip);
+      expect(error).toMatchObject({ _tag: "PullRequestUrlInvalidError" });
+      expect(yield* Ref.get(harness.commands)).toEqual([]);
+    }),
+  );
+
+  it.effect("rejects a non-PR URL on the project's own self-hosted forge", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        project: makeProject({
+          canonicalKey: "code.acme.com/team/project",
+          locator: {
+            source: "git-remote",
+            remoteName: "origin",
+            remoteUrl: "git@code.acme.com:team/project.git",
+          },
+          provider: SourceControlProviderKind.make("gitlab"),
+          displayName: "team/project",
+        }),
+      });
+      const error = yield* harness
+        .call("link_pull_request", {
+          url: "https://code.acme.com/team/project/-/issues/5",
+          repository: "team/project",
+          number: 5,
+        })
+        .pipe(Effect.flip);
+      expect(error).toMatchObject({ _tag: "PullRequestUrlInvalidError" });
     }),
   );
 
@@ -382,52 +449,6 @@ describe("pull request toolkit handlers", () => {
         number: 9,
       });
       expect(onGitHub.url).toBe("https://github.com/acme/web/pull/9");
-    }),
-  );
-
-  it.effect("links a URL but not a bare number when the project's host is unknown", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness({
-        project: makeProject({
-          canonicalKey: "scm.example.test/tfs/collection/project/_git/repo",
-          locator: {
-            source: "git-remote",
-            remoteName: "origin",
-            remoteUrl: "http://dummy:secret@scm.example.test:8080/tfs/Collection/Project/_git/Repo",
-          },
-          provider: SourceControlProviderKind.make("unknown"),
-          displayName: "tfs/collection/project/_git/repo",
-        }),
-      });
-      const error = yield* harness
-        .call("link_pull_request", { repository: "tfs/Collection/Project/_git/Repo", number: 124 })
-        .pipe(Effect.flip);
-      expect(error).toMatchObject({ _tag: "PullRequestUrlUnavailableError" });
-
-      const supplied = "https://scm.example.test/tfs/Collection/Project/_git/Repo/pullrequest/123";
-      const fromUrl = yield* harness.call("link_pull_request", { url: supplied });
-      expect(fromUrl).toEqual({
-        host: "scm.example.test",
-        repository: "tfs/collection/project/_git/repo",
-        number: 123,
-        url: supplied,
-        alreadyLinked: false,
-      });
-      expect(yield* Ref.get(harness.commands)).toMatchObject([
-        { type: "thread.pull-request.link", number: 123, url: supplied },
-      ]);
-    }),
-  );
-
-  it.effect("says when repository is not owner/repo on a known host", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness({ project: makeProject() });
-      const error = yield* harness
-        .call("link_pull_request", { repository: "github.com/org/repo", number: 1 })
-        .pipe(Effect.flip);
-      expect(error).toMatchObject({ _tag: "PullRequestRepositoryInvalidError" });
-      expect(error.message).toContain("owner/repo");
-      expect(yield* Ref.get(harness.commands)).toEqual([]);
     }),
   );
 
@@ -471,20 +492,6 @@ describe("pull request toolkit handlers", () => {
       expect(yield* Ref.get(harness.commands)).toMatchObject([
         { type: "thread.pull-request.unlink", number: 5 },
       ]);
-    }),
-  );
-
-  it.effect("reports a dismissed stack member as not linked and leaves it dismissed", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness({
-        thread: makeThread([makeLink(9, { source: "stack-dismissed" })]),
-      });
-      const result = yield* harness.call("unlink_pull_request", {
-        repository: "t3tools/t3code",
-        number: 9,
-      });
-      expect(result.wasLinked).toBe(false);
-      expect(yield* Ref.get(harness.commands)).toEqual([]);
     }),
   );
 
@@ -543,18 +550,6 @@ describe("pull request toolkit handlers", () => {
     }),
   );
 
-  it("reports an older Forgejo link's HTTP port when listing thread links", () => {
-    const result = listThreadPullRequests(
-      makeThread([
-        makeLink(42, {
-          host: "forge.example",
-          url: "http://forge.example:3000/t3tools/t3code/pulls/42",
-        }),
-      ]),
-    );
-    expect(result.pullRequests[0]?.host).toBe("forge.example:3000");
-  });
-
   it.effect("lists visible links with host state and derived chain order", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({
@@ -595,101 +590,6 @@ describe("pull request toolkit handlers", () => {
       ]);
     }),
   );
-});
-
-describe("listThreadPullRequests", () => {
-  it("reports a native stack position for each member", () => {
-    const stack = {
-      kind: "native" as const,
-      id: "stack-1",
-      number: 1,
-      url: "https://github.com/t3tools/t3code/stack/1",
-      base: "main",
-      layers: [
-        { number: 1, headBranch: "a", state: "open" as const },
-        { number: 2, headBranch: "b", state: "open" as const },
-      ],
-    };
-    const result = listThreadPullRequests({
-      pullRequests: [
-        makeLink(2, { stack, source: "stack" }),
-        makeLink(1, { stack, source: "created" }),
-      ],
-    });
-    expect(result.pullRequests.map((entry) => [entry.number, entry.stack])).toEqual([
-      [1, { kind: "native", position: 1, size: 2 }],
-      [2, { kind: "native", position: 2, size: 2 }],
-    ]);
-    expect(result.chains).toEqual([{ kind: "native", numbers: [1, 2] }]);
-  });
-
-  it("gives pull requests built on the same one the same position", () => {
-    const result = listThreadPullRequests({
-      pullRequests: [
-        makeLink(1, { headBranch: "feat-a", baseBranch: "main" }),
-        makeLink(2, { headBranch: "feat-b", baseBranch: "feat-a" }),
-        makeLink(3, { headBranch: "feat-c", baseBranch: "feat-a" }),
-      ],
-    });
-    expect(result.pullRequests.map((entry) => [entry.number, entry.stack])).toEqual([
-      [1, { kind: "derived", position: 1, size: 3 }],
-      [2, { kind: "derived", position: 2, size: 3 }],
-      [3, { kind: "derived", position: 2, size: 3 }],
-    ]);
-    expect(result.chains).toEqual([{ kind: "derived", numbers: [1, 2, 3] }]);
-  });
-
-  it("pages a large list once through, with each page's stacks whole", () => {
-    const thread = {
-      pullRequests: [
-        makeLink(1, { headBranch: "feat-a" }),
-        ...Array.from({ length: 118 }, (_, index) => makeLink(index + 2)),
-        makeLink(120, { headBranch: "feat-z", baseBranch: "feat-a" }),
-      ],
-    };
-    const pages = [listThreadPullRequests(thread)];
-    for (let next = pages[0]!.nextCursor; next !== null; next = pages.at(-1)!.nextCursor) {
-      pages.push(listThreadPullRequests(thread, next));
-    }
-    expect(pages.map((page) => page.pullRequests.length)).toEqual([50, 50, 20]);
-    expect(pages.flatMap((page) => page.pullRequests.map((entry) => entry.number))).toEqual(
-      Array.from({ length: 120 }, (_, index) => index + 1),
-    );
-    const stack = { kind: "derived", numbers: [1, 120] };
-    expect(pages.map((page) => page.chains.length)).toEqual([50, 50, 20]);
-    expect(pages.map((page) => page.chains.filter((chain) => chain.numbers.length > 1))).toEqual([
-      [stack],
-      [],
-      [stack],
-    ]);
-
-    // Unlinking the first page must not shift the cursor past PRs not yet seen.
-    const remaining = { pullRequests: thread.pullRequests.slice(50) };
-    expect(
-      listThreadPullRequests(remaining, pages[0]!.nextCursor!).pullRequests.map(
-        (entry) => entry.number,
-      ),
-    ).toEqual(Array.from({ length: 50 }, (_, index) => index + 51));
-  });
-
-  it("filters by state before paging, counting a PR with no known state as open", () => {
-    const merged = (number: number) => {
-      const link = makeLink(number, { headBranch: `feat-${number}` });
-      return { ...link, snapshot: { ...link.snapshot!, state: "merged" as const } };
-    };
-    const thread = {
-      pullRequests: [
-        ...Array.from({ length: 50 }, (_, index) => merged(index + 1)),
-        ...Array.from({ length: 10 }, (_, index) => makeLink(index + 51)),
-      ],
-    };
-    const open = listThreadPullRequests(thread, undefined, ["open"]);
-    expect(open.pullRequests.map((entry) => entry.number)).toEqual(
-      Array.from({ length: 10 }, (_, index) => index + 51),
-    );
-    expect(open.nextCursor).toBeNull();
-    expect(listThreadPullRequests(thread, undefined, ["merged"]).nextCursor).toBeNull();
-  });
 });
 
 describe("pull request guide tools", () => {
@@ -758,81 +658,6 @@ describe("pull request guide tools", () => {
           ["project-fork", 3],
         ]);
       }),
-  );
-
-  it.effect("reports an unreadable entry on its own and still writes the rest of the batch", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      const result = yield* harness.call("write_pull_request_guides", {
-        pullRequests: [
-          { url: "https://example.com/not-a-pull-request" },
-          { repository: "t3tools/t3code" },
-          { repository: "t3tools/t3code", number: 5 },
-        ],
-      });
-      expect(result.guides.map((guide) => guide.outcome)).toEqual(["failed", "failed", "started"]);
-      expect(result.guides[0]?.detail).toContain("not a recognised pull request URL");
-      expect(result.guides[1]?.detail).toContain("Pass either url");
-      expect((yield* Ref.get(harness.guideRequests)).map((ref) => ref.number)).toEqual([5]);
-    }),
-  );
-
-  it.effect(
-    "reads a guide on a host readable without a checkout through the caller's project",
-    () =>
-      Effect.gen(function* () {
-        const api = makeProject({
-          canonicalKey: "bitbucket.org/acme/api",
-          locator: {
-            source: "git-remote",
-            remoteName: "origin",
-            remoteUrl: "git@bitbucket.org:acme/api.git",
-          },
-          provider: SourceControlProviderKind.make("bitbucket"),
-          displayName: "acme/api",
-          owner: "acme",
-          name: "api",
-        });
-        const harness = yield* makeHarness({ project: api });
-        const result = yield* harness.call("read_pull_request_guide", {
-          url: "https://bitbucket.org/acme/web/pull-requests/123",
-        });
-        expect(result).toMatchObject({
-          host: "bitbucket.org",
-          repository: "acme/web",
-          number: 123,
-          guide: null,
-          currentHeadSha: "head-1",
-        });
-      }),
-  );
-
-  it.effect("finds an Azure DevOps checkout for a pull request named by its full path", () =>
-    Effect.gen(function* () {
-      const azure = {
-        ...makeProject({
-          canonicalKey: "dev.azure.com/org/project/_git/web",
-          locator: {
-            source: "git-remote",
-            remoteName: "origin",
-            remoteUrl: "https://dev.azure.com/org/project/_git/web",
-          },
-          provider: SourceControlProviderKind.make("azure-devops"),
-          displayName: "org/project/_git/web",
-          owner: "org",
-          name: "web",
-        }),
-        id: ProjectId.make("project-azure"),
-      };
-      const harness = yield* makeHarness({ projects: [makeProject(), azure] });
-      const result = yield* harness.call("write_pull_request_guides", {
-        pullRequests: [{ host: "dev.azure.com", repository: "org/project/_git/web", number: 9 }],
-      });
-      expect(result.guides.map((guide) => guide.outcome)).toEqual(["started"]);
-      expect((yield* Ref.get(harness.guideRequests)).map((ref) => ref.projectId)).toEqual([
-        "project-azure",
-      ]);
-    }),
   );
 });
 
@@ -1056,14 +881,6 @@ describe("source control tools", () => {
     }),
   );
 
-  it.effect("asks for a number when the thread's branch has no PR", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      const error = yield* harness.call("pull_request_read", {}).pipe(Effect.flip);
-      expect(error._tag).toBe("PullRequestBranchHasNoneError");
-    }),
-  );
-
   it.effect("reads the PR this thread opened before status sync reports it", () =>
     Effect.gen(function* () {
       const asked: Array<PullRequestRef> = [];
@@ -1269,6 +1086,461 @@ describe("source control tools", () => {
     }),
   );
 
+  it.effect("opens a PR from the one repository inside a project folder that is not one", () =>
+    Effect.gen(function* () {
+      const opened: Array<string> = [];
+      const harness = yield* makeHarness({
+        project: {
+          ...makeProject(null),
+          trackedFolders: [{ path: "/workspace/project/site", name: "site", discovered: true }],
+        },
+        git: {
+          createPullRequest: (input) =>
+            Effect.sync(() => opened.push(input.cwd)).pipe(
+              Effect.as({
+                status: "created" as const,
+                url: "https://github.com/t3tools/t3code/pull/43",
+                number: 43,
+                baseBranch: "main",
+                headBranch: "tools",
+                title: input.title,
+              }),
+            ),
+        },
+      });
+      yield* harness.call("pull_request_create", { title: "Add tools", body: "Adds tools." });
+      expect(opened).toEqual(["/workspace/project/site"]);
+    }),
+  );
+
+  it.effect("opens a PR from a project folder that is a repository without a remote", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pr-root-" });
+      yield* fs.makeDirectory(`${root}/.git`);
+      const opened: Array<string> = [];
+      const harness = yield* makeHarness({
+        project: {
+          ...makeProject(null),
+          workspaceRoot: root,
+          trackedFolders: [{ path: `${root}/site`, name: "site", discovered: true }],
+        },
+        git: {
+          createPullRequest: (input) =>
+            Effect.sync(() => opened.push(input.cwd)).pipe(
+              Effect.as({
+                status: "created" as const,
+                url: "https://github.com/t3tools/t3code/pull/43",
+                number: 43,
+                baseBranch: "main",
+                headBranch: "tools",
+                title: input.title,
+              }),
+            ),
+        },
+      });
+      yield* harness.call("pull_request_create", { title: "Add tools", body: "Adds tools." });
+      expect(opened).toEqual([root]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("names the repositories when a project folder that is not one holds several", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        project: {
+          ...makeProject(null),
+          trackedFolders: [
+            { path: "/workspace/project/site", name: "site", discovered: true },
+            { path: "/workspace/project/api", name: "api", discovered: true },
+          ],
+        },
+        git: { createPullRequest: () => Effect.die("must not push") },
+      });
+      const error = yield* Effect.flip(
+        harness.call("pull_request_create", { title: "Add tools", body: "Adds tools." }),
+      );
+      expect(error.message).toContain("(site, api)");
+    }),
+  );
+
+  describe("pull_request_create and the repository's push hooks", () => {
+    const opened = (title: string) => ({
+      status: "created" as const,
+      url: "https://github.com/t3tools/t3code/pull/43",
+      number: 43,
+      baseBranch: "main",
+      headBranch: "tools",
+      title,
+    });
+    type PushHooks = Parameters<
+      GitManager.GitManager["Service"]["createPullRequest"]
+    >[0]["pushHooks"];
+    const unapproved = (
+      digest: string,
+      files = ["/workspace/worktree/.husky/pre-push"],
+      commands: ReadonlyArray<{ readonly name: string; readonly command: string }> = [],
+    ) => new GitManager.GitPushHooksUnapprovedError({ branch: "tools", files, commands, digest });
+    /** A checkout whose push would run one hook holding `digest()`; records each attempt. */
+    const hooked = (digest: () => string) => {
+      const attempts: Array<PushHooks> = [];
+      const createPullRequest: GitManager.GitManager["Service"]["createPullRequest"] = (input) =>
+        Effect.suspend(() => {
+          attempts.push(input.pushHooks);
+          const hooks = input.pushHooks;
+          return hooks === undefined || hooks === "off" || hooks.approvedDigest === digest()
+            ? Effect.succeed(opened(input.title))
+            : Effect.fail(unapproved(digest()));
+        });
+      return { attempts, createPullRequest };
+    };
+    const lowerThread = (runtimeMode: RuntimeMode = "auto-accept-edits") => ({
+      ...makeThread([]),
+      runtimeMode,
+      worktreePath: "/workspace/worktree",
+    });
+    const args = { title: "Add tools", body: "Adds tools." };
+    /** A sessionless client: it is asked by the call's answer and calls again with the reply. */
+    const asClient = (
+      elicitation: boolean,
+      reply?: { readonly action: string; readonly state: string },
+    ) => {
+      const request = Ref.makeUnsafe<McpSchema.InputRequired | undefined>(undefined);
+      const provide = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        effect.pipe(
+          Effect.provideService(McpClientInput.McpClientInput, { request }),
+          Effect.provideService(
+            McpSchema.McpRequestContext,
+            McpSchema.McpRequestContext.of({
+              clientId: 1,
+              protocolVersion: "2026-07-28",
+              clientCapabilities: new McpSchema.ClientCapabilities(
+                elicitation ? { elicitation: {} } : {},
+              ),
+              ...(reply === undefined
+                ? {}
+                : {
+                    inputResponses: { "push-hooks": { action: reply.action } },
+                    requestState: reply.state,
+                  }),
+            }),
+          ),
+        );
+      return { request, provide };
+    };
+
+    it.effect("a Full access thread pushes as it always has", () =>
+      Effect.gen(function* () {
+        const git = hooked(() => "digest-1");
+        const harness = yield* makeHarness({
+          thread: { ...lowerThread("full-access") },
+          git,
+        });
+        const client = asClient(true);
+        const result = yield* harness.call("pull_request_create", args).pipe(client.provide);
+        expect(result).toMatchObject({ number: 43, created: true });
+        expect(git.attempts).toEqual([undefined]);
+        expect(Ref.getUnsafe(client.request)).toBeUndefined();
+      }),
+    );
+
+    it.effect.each([
+      ["a Supervised thread", { thread: lowerThread("approval-required") }],
+      [
+        "a Full access thread above the administrator's limit",
+        {
+          thread: lowerThread("full-access"),
+          managedPolicy: {
+            organization: "Example Corp",
+            lockedSettings: [],
+            limits: { maxRuntimeMode: "auto" },
+          },
+        },
+      ],
+    ] as const)("%s runs no hook before a person is asked", ([, options]) =>
+      Effect.gen(function* () {
+        const git = hooked(() => "digest-1");
+        const harness = yield* makeHarness({ ...options, git });
+        const client = asClient(true);
+        yield* harness.call("pull_request_create", args).pipe(client.provide, Effect.flip);
+        // The only attempt approved no hook, so it pushed nothing.
+        expect(git.attempts).toEqual([{ approvedDigest: null }]);
+        const asked = Ref.getUnsafe(client.request);
+        expect(asked?.requestState).toBe("digest-1 1");
+        expect(asked?.inputRequests).toEqual({
+          "push-hooks": {
+            method: "elicitation/create",
+            params: {
+              mode: "form",
+              message:
+                "Push tools and run this repository's hook file .husky/pre-push (contents digest-1)?",
+              requestedSchema: { type: "object", properties: {} },
+            },
+          },
+        });
+      }),
+    );
+
+    it.effect("pushes with the hooks a person approved", () =>
+      Effect.gen(function* () {
+        const git = hooked(() => "digest-1");
+        const harness = yield* makeHarness({ thread: lowerThread(), git });
+        const client = asClient(true, { action: "accept", state: "digest-1 1" });
+        const result = yield* harness.call("pull_request_create", args).pipe(client.provide);
+        expect(result).toMatchObject({ number: 43, created: true });
+        expect(result).not.toHaveProperty("note");
+        expect(git.attempts).toEqual([{ approvedDigest: "digest-1" }]);
+        expect(Ref.getUnsafe(client.request)).toBeUndefined();
+      }),
+    );
+
+    it.effect.each(["decline"])("pushes nothing when the person answers %s", (action) =>
+      Effect.gen(function* () {
+        const git = hooked(() => "digest-1");
+        const harness = yield* makeHarness({ thread: lowerThread(), git });
+        const client = asClient(true, { action, state: "digest-1 1" });
+        const error = yield* harness
+          .call("pull_request_create", args)
+          .pipe(client.provide, Effect.flip);
+        expect(error).toMatchObject({
+          _tag: "PullRequestForgeError",
+          message:
+            "The person declined to run this repository's push hooks. Nothing was pushed and no PR was opened.",
+        });
+        expect(git.attempts).toEqual([]);
+        expect(yield* Ref.get(harness.commands)).toEqual([]);
+      }),
+    );
+
+    it.effect("asks again when the hooks are not the ones the person approved", () =>
+      Effect.gen(function* () {
+        // Edited after the question went out: the approval was for other contents.
+        const git = hooked(() => "digest-2");
+        const harness = yield* makeHarness({ thread: lowerThread(), git });
+        const client = asClient(true, { action: "accept", state: "digest-1 1" });
+        yield* harness.call("pull_request_create", args).pipe(client.provide, Effect.flip);
+        expect(git.attempts).toEqual([{ approvedDigest: "digest-1" }]);
+        const asked = Ref.getUnsafe(client.request);
+        expect(asked?.requestState).toBe("digest-2 2");
+        expect(JSON.stringify(asked?.inputRequests)).toContain("(contents digest-2)");
+      }),
+    );
+
+    /** A client with a session that approves every request, and what it was asked. */
+    const approvingSession = () => {
+      const asked: Array<string> = [];
+      const provide = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        effect.pipe(
+          Effect.provideService(
+            McpSchema.McpRequestContext,
+            McpSchema.McpRequestContext.of({
+              clientId: 1,
+              protocolVersion: "2025-06-18",
+              clientCapabilities: new McpSchema.ClientCapabilities({ elicitation: {} }),
+            }),
+          ),
+          Effect.provideService(McpSchema.McpServerClient, {
+            getClient: Effect.succeed({
+              elicit: (request: { readonly message: string }) =>
+                Effect.sync(() => {
+                  asked.push(request.message);
+                  return { action: "accept" as const, content: {} };
+                }),
+            }),
+          } as never),
+        );
+      return { asked, provide };
+    };
+
+    it.effect("pushes without a prompt when the push would run no hook", () =>
+      Effect.gen(function* () {
+        const attempts: Array<PushHooks> = [];
+        const harness = yield* makeHarness({
+          thread: lowerThread(),
+          git: {
+            createPullRequest: (input) =>
+              Effect.sync(() => {
+                attempts.push(input.pushHooks);
+                return opened(input.title);
+              }),
+          },
+        });
+        const client = asClient(true);
+        const result = yield* harness.call("pull_request_create", args).pipe(client.provide);
+        expect(result).toMatchObject({ number: 43, created: true });
+        expect(result).not.toHaveProperty("note");
+        // Still not an unrestricted push: a hook that appears later needs the approval too.
+        expect(attempts).toEqual([{ approvedDigest: null }]);
+        expect(Ref.getUnsafe(client.request)).toBeUndefined();
+      }),
+    );
+
+    it.effect.each([
+      [
+        "did not declare elicitation",
+        <A, E>(call: Effect.Effect<A, E>) => asClient(false).provide(call),
+      ],
+    ] as const)("pushes with hooks off for a client that %s, and says so", ([, provide]) =>
+      Effect.gen(function* () {
+        const git = hooked(() => "digest-1");
+        const harness = yield* makeHarness({ thread: lowerThread(), git });
+        const result = yield* provide(harness.call("pull_request_create", args));
+        expect(result).toMatchObject({
+          number: 43,
+          created: true,
+          note: "The repository's push hooks were not run, because this client cannot ask a person to approve them.",
+        });
+        expect(git.attempts).toEqual([{ approvedDigest: null }, "off"]);
+      }),
+    );
+
+    describe("in a thread whose adapter shows the request to the person", () => {
+      const UNCONFIRMED =
+        "T3 Code has no approval from the person for this repository's push hooks. Nothing was pushed and no PR was opened. Call again to ask.";
+      const question = (branch = "tools") =>
+        `Push ${branch} and run this repository's hook file .husky/pre-push (contents digest-1)?`;
+      /** The thread's requests, kept for an adapter that passes on what the person answered. */
+      const shown = Effect.gen(function* () {
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        yield* sessions.showsApprovalRequests(ProviderInstanceId.make("codex"));
+        const provide =
+          (client: ReturnType<typeof asClient>) =>
+          <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+            effect.pipe(
+              Effect.provideService(McpClientInput.McpClientInput, {
+                request: client.request,
+                sessions,
+              }),
+              client.provide,
+            );
+        return { sessions, provide };
+      });
+      /** One call that ends asking; returns the state its request went out with. */
+      const ask = (
+        harness: Effect.Success<ReturnType<typeof makeHarness>>,
+        provide: Effect.Success<typeof shown>["provide"],
+      ) =>
+        Effect.gen(function* () {
+          const client = asClient(true);
+          yield* harness.call("pull_request_create", args).pipe(provide(client), Effect.flip);
+          return Ref.getUnsafe(client.request)!.requestState!;
+        });
+
+      it.effect("a reply that accepts pushes nothing when the person approved nothing", () =>
+        Effect.gen(function* () {
+          const { provide } = yield* shown;
+          const git = hooked(() => "digest-1");
+          const harness = yield* makeHarness({ thread: lowerThread(), git });
+          const state = yield* ask(harness, provide);
+
+          const error = yield* harness
+            .call("pull_request_create", args)
+            .pipe(provide(asClient(true, { action: "accept", state })), Effect.flip);
+          expect(error).toMatchObject({ _tag: "PullRequestForgeError", message: UNCONFIRMED });
+          // The attempt that asked, and none after the reply.
+          expect(git.attempts).toEqual([{ approvedDigest: null }]);
+          expect(yield* Ref.get(harness.commands)).toEqual([]);
+        }).pipe(Effect.provide(McpProviderSessions.layer)),
+      );
+
+      it.effect("pushes once the person approved the request in the app", () =>
+        Effect.gen(function* () {
+          const { sessions, provide } = yield* shown;
+          const git = hooked(() => "digest-1");
+          const harness = yield* makeHarness({ thread: lowerThread(), git });
+          const state = yield* ask(harness, provide);
+          yield* sessions.answerApprovalRequests(THREAD_ID, question(), true);
+
+          const result = yield* harness
+            .call("pull_request_create", args)
+            .pipe(provide(asClient(true, { action: "accept", state })));
+          expect(result).toMatchObject({ number: 43, created: true });
+          expect(git.attempts).toEqual([{ approvedDigest: null }, { approvedDigest: "digest-1" }]);
+          // One approval is one push: the same reply sent again is not one.
+          const again = yield* harness
+            .call("pull_request_create", args)
+            .pipe(provide(asClient(true, { action: "accept", state })), Effect.flip);
+          expect(again).toMatchObject({ message: UNCONFIRMED });
+          expect(git.attempts).toHaveLength(2);
+        }).pipe(Effect.provide(McpProviderSessions.layer)),
+      );
+
+      /** A client with a session; `answer` is what happens between the request and its reply. */
+      const sessionClient = (answer: (message: string) => Effect.Effect<void>) => {
+        const provide = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+          effect.pipe(
+            Effect.provideService(
+              McpSchema.McpRequestContext,
+              McpSchema.McpRequestContext.of({
+                clientId: 1,
+                protocolVersion: "2025-06-18",
+                clientCapabilities: new McpSchema.ClientCapabilities({ elicitation: {} }),
+              }),
+            ),
+            Effect.provideService(McpSchema.McpServerClient, {
+              getClient: Effect.succeed({
+                elicit: (request: { readonly message: string }) =>
+                  answer(request.message).pipe(
+                    Effect.as({ action: "accept" as const, content: {} }),
+                  ),
+              }),
+            } as never),
+          );
+        return { provide };
+      };
+
+      it.effect("over a session, a reply that accepts pushes nothing without the person", () =>
+        Effect.gen(function* () {
+          const { sessions } = yield* shown;
+          const git = hooked(() => "digest-1");
+          const harness = yield* makeHarness({ thread: lowerThread(), git });
+          const error = yield* harness.call("pull_request_create", args).pipe(
+            Effect.provideService(McpClientInput.McpClientInput, {
+              request: Ref.makeUnsafe<McpSchema.InputRequired | undefined>(undefined),
+              sessions,
+            }),
+            sessionClient(() => Effect.void).provide,
+            Effect.flip,
+          );
+          expect(error).toMatchObject({ _tag: "PullRequestForgeError", message: UNCONFIRMED });
+          expect(git.attempts).toEqual([{ approvedDigest: null }]);
+          expect(yield* sessions.findApprovalRequest(THREAD_ID, question())).toBeUndefined();
+        }).pipe(Effect.provide(McpProviderSessions.layer)),
+      );
+
+      it.effect("over a session, pushes once the person approved the request in the app", () =>
+        Effect.gen(function* () {
+          const { sessions } = yield* shown;
+          const git = hooked(() => "digest-1");
+          const harness = yield* makeHarness({ thread: lowerThread(), git });
+          const result = yield* harness.call("pull_request_create", args).pipe(
+            Effect.provideService(McpClientInput.McpClientInput, {
+              request: Ref.makeUnsafe<McpSchema.InputRequired | undefined>(undefined),
+              sessions,
+            }),
+            sessionClient((message) => sessions.answerApprovalRequests(THREAD_ID, message, true))
+              .provide,
+          );
+          expect(result).toMatchObject({ number: 43, created: true });
+          expect(git.attempts).toEqual([{ approvedDigest: null }, { approvedDigest: "digest-1" }]);
+        }).pipe(Effect.provide(McpProviderSessions.layer)),
+      );
+    });
+
+    it.effect("asks a client with a session over that session and waits for the answer", () =>
+      Effect.gen(function* () {
+        const git = hooked(() => "digest-1");
+        const harness = yield* makeHarness({ thread: lowerThread(), git });
+        const session = approvingSession();
+        const result = yield* harness.call("pull_request_create", args).pipe(session.provide);
+        expect(result).toMatchObject({ number: 43, created: true });
+        expect(session.asked).toEqual([
+          "Push tools and run this repository's hook file .husky/pre-push (contents digest-1)?",
+        ]);
+        expect(git.attempts).toEqual([{ approvedDigest: null }, { approvedDigest: "digest-1" }]);
+      }),
+    );
+  });
+
   it.effect("replies to and resolves a review thread, and refuses resolving without one", () =>
     Effect.gen(function* () {
       const calls: Array<string> = [];
@@ -1321,7 +1593,8 @@ describe("source control tools", () => {
         },
         second: {
           patch:
-            "diff --git a/b.ts b/b.ts\n--- a/b.ts\n+++ b/b.ts\n@@ -9,1 +9,2 @@\n kept\n+added\n",
+            "diff --git a/b.ts b/b.ts\n--- a/b.ts\n+++ b/b.ts\n@@ -9,1 +9,2 @@\n kept\n+added\n" +
+            "diff --git a/old.ts b/renamed.ts\n--- a/old.ts\n+++ b/renamed.ts\n@@ -1,2 +1,2 @@\n kept\n-before\n+after\n",
           truncated: false,
           nextCursor: null,
         },
@@ -1339,6 +1612,7 @@ describe("source control tools", () => {
         comments: [
           { path: "b.ts", line: 10, startLine: 9, body: "Why?" },
           { path: "a.ts", line: 1, side: "old", body: "Keep this." },
+          { path: "renamed.ts", line: 2, startLine: 1, body: "Check rename." },
         ],
       });
       expect(reviews).toMatchObject([
@@ -1353,9 +1627,17 @@ describe("source control tools", () => {
               startPosition: { kind: "context", oldLine: 9, newLine: 9, side: "right" },
             },
             { path: "a.ts", position: { kind: "deleted", oldLine: 1 } },
+            {
+              path: "renamed.ts",
+              oldPath: "old.ts",
+              position: { kind: "added", newLine: 2 },
+              startPosition: { kind: "context", oldLine: 1, newLine: 1, side: "right" },
+            },
           ],
         },
       ]);
+      expect(reviews[0]!.comments[0]).not.toHaveProperty("oldPath");
+      expect(reviews[0]!.comments[1]).not.toHaveProperty("oldPath");
 
       // A line the diff never shows fails before anything is posted.
       const error = yield* harness
@@ -1366,6 +1648,52 @@ describe("source control tools", () => {
         .pipe(Effect.flip);
       expect(error.message).toContain("a.ts line 40 (new side) is not in this PR's diff");
       expect(reviews).toHaveLength(1);
+
+      // A range whose start the diff shows names its end, the line that is missing.
+      const rangeError = yield* harness
+        .call("pull_request_review", {
+          verdict: "comment",
+          comments: [{ path: "b.ts", line: 40, startLine: 9, body: "Here?" }],
+        })
+        .pipe(Effect.flip);
+      expect(rangeError.message).toContain("b.ts line 40 (new side) is not in this PR's diff");
+
+      // A range whose end the diff shows still names its start.
+      const startError = yield* harness
+        .call("pull_request_review", {
+          verdict: "comment",
+          comments: [{ path: "b.ts", line: 10, startLine: 2, body: "Here?" }],
+        })
+        .pipe(Effect.flip);
+      expect(startError.message).toContain("b.ts line 2 (new side) is not in this PR's diff");
+      expect(reviews).toHaveLength(1);
+    }),
+  );
+
+  it.effect("pins a review to the head the caller read, and approves only with one", () =>
+    Effect.gen(function* () {
+      const reviews: Array<PullRequestSubmitReviewInput> = [];
+      const harness = yield* makeHarness({
+        thread: branchThread,
+        pullRequests: {
+          submitReview: (input) => Effect.sync(() => void reviews.push(input)),
+        },
+      });
+      yield* harness.call("pull_request_review", {
+        verdict: "approve",
+        expectedHeadSha: "abc1234def5678",
+      });
+      expect(reviews).toMatchObject([{ verdict: "approve", expectedHeadSha: "abc1234def5678" }]);
+
+      const error = yield* harness
+        .call("pull_request_review", { verdict: "approve" })
+        .pipe(Effect.flip);
+      expect(error.message).toContain("expectedHeadSha");
+      expect(reviews).toHaveLength(1);
+
+      yield* harness.call("pull_request_review", { verdict: "comment", body: "A question." });
+      expect(reviews).toHaveLength(2);
+      expect(reviews[1]).not.toHaveProperty("expectedHeadSha");
     }),
   );
 

@@ -1,4 +1,4 @@
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
@@ -55,10 +55,14 @@ export function useForceStopThread(environmentId: EnvironmentId) {
         type: "info",
         title: m(msg("Turn stopped; the agent process kept running")),
         description: m(
-          msg(
-            "{others, plural, =0 {It is shared with other working threads. Stop those to free it.} one {It is shared with {others} working thread. Stop those to free it.} other {It is shared with {others} working threads. Stop those to free it.}}",
+          msg`${plural(
             { others },
-          ),
+            {
+              "=0": "It is shared with other working threads. Stop those to free it.",
+              one: part`It is shared with ${{ others }} working thread. Stop that thread to free it.`,
+              other: part`It is shared with ${{ others }} working threads. Stop those to free it.`,
+            },
+          )}`,
         ),
       });
     }

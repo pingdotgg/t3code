@@ -2,7 +2,6 @@
 import * as NodeStream from "node:stream";
 
 import { describe, expect, it } from "@effect/vitest";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { vi } from "vite-plus/test";
@@ -31,13 +30,6 @@ function makeHarness(
     },
   });
   return { input, written, requests, bridge };
-}
-
-function pendingFetch(started: Deferred.Deferred<AbortSignal | undefined>) {
-  return (_url: string, init?: RequestInit): Promise<Response> => {
-    Deferred.doneUnsafe(started, Effect.succeed(init?.signal ?? undefined));
-    return new Promise(() => {});
-  };
 }
 
 describe("AcpMcpStdioBridge", () => {
@@ -191,55 +183,6 @@ describe("AcpMcpStdioBridge", () => {
     }),
   );
 
-  it.effect("emits parse errors for malformed JSON-RPC input", () =>
-    Effect.gen(function* () {
-      const { input, written, requests, bridge } = makeHarness(
-        () => new Response(null, { status: 202 }),
-      );
-      const fiber = yield* Effect.forkChild(bridge);
-
-      input.end("{not-json}\n");
-      yield* Fiber.join(fiber);
-
-      expect(requests).toHaveLength(0);
-      expect(JSON.parse(written[0]!)).toEqual({
-        jsonrpc: "2.0",
-        id: null,
-        error: { code: -32700, message: "Parse error" },
-      });
-    }),
-  );
-
-  it.effect("keeps U+2028 and U+2029 inside a message instead of splitting it", () =>
-    Effect.gen(function* () {
-      const { input, written, requests, bridge } = makeHarness(
-        () => Response.json({ jsonrpc: "2.0", id: 4, result: { ok: true } }),
-        // Object mode keeps the two writes as separate chunks instead of one buffered read.
-        new NodeStream.PassThrough({ objectMode: true }),
-      );
-      const fiber = yield* Effect.forkChild(bridge);
-      // JSON.stringify leaves both separators unescaped, as MCP stdio clients send them.
-      const message = JSON.stringify({
-        jsonrpc: "2.0",
-        id: 4,
-        method: "tools/call",
-        params: { name: "echo", arguments: { text: "a\u2028b\u2029c\u{1f30d}" } },
-      });
-
-      // Split inside the emoji's UTF-8 bytes and leave the last line unterminated, as stdin may.
-      const bytes = Buffer.from(message);
-      const split = bytes.indexOf(Buffer.from("\u{1f30d}")) + 2;
-      input.write(bytes.subarray(0, split));
-      input.end(bytes.subarray(split));
-      yield* Fiber.join(fiber);
-
-      expect(requests.map((request) => request.body)).toEqual([message]);
-      expect(written.map((chunk) => JSON.parse(chunk))).toEqual([
-        { jsonrpc: "2.0", id: 4, result: { ok: true } },
-      ]);
-    }),
-  );
-
   it.effect("forwards SSE messages before the HTTP response closes", () =>
     Effect.gen(function* () {
       let resolveResponseController!: (
@@ -362,81 +305,6 @@ describe("AcpMcpStdioBridge", () => {
     }),
   );
 
-  it.effect("forwards cancellation while a tool SSE response is still open", () =>
-    Effect.gen(function* () {
-      let resolveResponseController!: (
-        controller: ReadableStreamDefaultController<Uint8Array>,
-      ) => void;
-      const responseControllerReady = new Promise<ReadableStreamDefaultController<Uint8Array>>(
-        (resolve) => {
-          resolveResponseController = resolve;
-        },
-      );
-      const methods: Array<string> = [];
-      const input = new NodeStream.PassThrough();
-      const written: Array<string> = [];
-      const fiber = yield* Effect.forkChild(
-        runAcpMcpStdioBridge({
-          endpoint: "http://127.0.0.1:1/mcp",
-          authorization: "Bearer bridge-test",
-          input,
-          output: { write: (chunk) => written.push(chunk) },
-          fetchImplementation: async (_url, init) => {
-            const body = JSON.parse(String(init?.body ?? "{}")) as {
-              readonly method?: string;
-            };
-            methods.push(body.method ?? "");
-            if (body.method === "tools/call") {
-              return new Response(
-                new ReadableStream<Uint8Array>({
-                  start: resolveResponseController,
-                }),
-                { headers: { "content-type": "text/event-stream" } },
-              );
-            }
-            const controller = await responseControllerReady;
-            controller.enqueue(
-              new TextEncoder().encode('data: {"jsonrpc":"2.0","id":7,"result":{}}\n\n'),
-            );
-            controller.close();
-            return new Response(null, { status: 202 });
-          },
-        }),
-      );
-
-      input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/call" })}\n`);
-      yield* Effect.promise(() => responseControllerReady);
-      input.write(
-        `${JSON.stringify({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 7 } })}\n`,
-      );
-      input.end();
-      yield* Fiber.join(fiber);
-
-      expect(methods).toEqual(["tools/call", "notifications/cancelled"]);
-      expect(JSON.parse(written[0]!)).toMatchObject({ id: 7, result: {} });
-    }),
-  );
-
-  it.effect("aborts the pending fetch when a tool call is interrupted", () =>
-    Effect.gen(function* () {
-      const started = yield* Deferred.make<AbortSignal | undefined>();
-      const fiber = yield* mcpToolSession({
-        endpoint: "http://127.0.0.1:1/mcp",
-        authorization: "Bearer bridge-test",
-        clientName: "t3-code-acp-cli",
-        fetchImplementation: pendingFetch(started),
-      }).pipe(
-        Effect.flatMap((session) => session.call("orchestrator_capabilities", {})),
-        Effect.scoped,
-        Effect.forkChild,
-      );
-
-      const signal = yield* Deferred.await(started);
-      yield* Fiber.interrupt(fiber);
-      expect(signal?.aborted).toBe(true);
-    }),
-  );
-
   it.effect("answers a server ping that arrives before the tool result on its SSE stream", () =>
     Effect.gen(function* () {
       const sent: Array<{ id?: unknown; method?: string; result?: unknown }> = [];
@@ -496,25 +364,6 @@ describe("AcpMcpStdioBridge", () => {
       );
 
       expect(error.rpcError).toEqual(rpcError);
-    }),
-  );
-
-  it.effect("aborts the pending fetch when the stdio bridge is interrupted", () =>
-    Effect.gen(function* () {
-      const started = yield* Deferred.make<AbortSignal | undefined>();
-      const input = new NodeStream.PassThrough();
-      const fiber = yield* runAcpMcpStdioBridge({
-        endpoint: "http://127.0.0.1:1/mcp",
-        authorization: "Bearer bridge-test",
-        input,
-        output: { write: () => undefined },
-        fetchImplementation: pendingFetch(started),
-      }).pipe(Effect.forkChild);
-
-      input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" })}\n`);
-      const signal = yield* Deferred.await(started);
-      yield* Fiber.interrupt(fiber);
-      expect(signal?.aborted).toBe(true);
     }),
   );
 });

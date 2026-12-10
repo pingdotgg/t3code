@@ -60,14 +60,14 @@ export function WorkspacePaneDivider(props: WorkspacePaneDividerProps) {
       <Pressable
         className="relative z-[100] -mx-[22px] w-[44px] self-stretch justify-center"
         accessibilityActions={[
-          { name: "increment", label: gt("Make pane wider") },
-          { name: "decrement", label: gt("Make pane narrower") },
+          { name: "increment", label: gt`Make pane wider` },
+          { name: "decrement", label: gt`Make pane narrower` },
         ]}
         accessibilityLabel={props.accessibilityLabel}
         accessibilityRole="adjustable"
         accessibilityValue={{
           now: Math.round(props.currentWidth),
-          text: gt("{width} points wide", { width: Math.round(props.currentWidth) }),
+          text: gt`${{ width: Math.round(props.currentWidth) }} points wide`,
         }}
         onAccessibilityAction={handleAccessibilityAction}
       >

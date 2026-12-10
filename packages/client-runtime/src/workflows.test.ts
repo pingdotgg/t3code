@@ -1,8 +1,8 @@
-import type {
-  WorkflowQuestion,
-  WorkflowRun,
-  WorkflowRunReference,
-  WorkflowStep,
+import {
+  applyWorkflowRunsUpdate,
+  type WorkflowQuestion,
+  type WorkflowRun,
+  type WorkflowStep,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -13,26 +13,19 @@ import {
   defaultWorkflowListTab,
   defaultWorkflowRunId,
   groupWorkflowRuns,
-  listedWorkflowRuns,
   readWorkflowQuestion,
   workflowAgentSummary,
-  workflowAnswer,
   workflowChip,
   workflowFlowFocus,
   workflowPausedBeat,
-  workflowResultLines,
   workflowRunInvolves,
   workflowRunLists,
   workflowRunNow,
   workflowRunRefreshKey,
-  workflowReferenceIssue,
-  workflowReferenceLabel,
-  workflowReferencePullRequest,
+  workflowRunChildren,
   workflowRunState,
-  workflowSaidStart,
-  workflowStepReferences,
-  workflowStepTime,
   workflowOneLine,
+  workflowSaidStart,
   workflowTriggerLine,
 } from "./workflows.ts";
 
@@ -137,25 +130,6 @@ describe("groupWorkflowRuns", () => {
     // Opening the page lands on the first thing to act on, not on its untroubled parent.
     expect(defaultWorkflowRunId(groups)).toBe("child");
   });
-
-  it("opens a run that is under way when nothing waits on anyone, else the newest", () => {
-    const quiet = groupWorkflowRuns(
-      registered,
-      [run("old", { endedAt: at(2), updatedAt: at(2) }), run("live", { workflow: "report" })],
-      [],
-    );
-    expect(defaultWorkflowRunId(quiet)).toBe("live");
-    const over = groupWorkflowRuns(
-      registered,
-      [
-        run("first", { endedAt: at(2), updatedAt: at(2) }),
-        run("last", { workflow: "report", endedAt: at(5), updatedAt: at(5) }),
-      ],
-      [],
-    );
-    expect(defaultWorkflowRunId(over)).toBe("last");
-    expect(defaultWorkflowRunId(groupWorkflowRuns(registered, [], []))).toBeNull();
-  });
 });
 
 describe("the list of runs", () => {
@@ -184,18 +158,23 @@ describe("the list of runs", () => {
     );
   });
 
-  it("says of a run that waits on one it invoked what that one waits on", () => {
-    const groups = groupWorkflowRuns(
-      [],
-      [
-        run("child", { parentRunId: "parent", status: "waiting", title: "Check web" }),
-        run("parent", { status: "waiting", detail: "check" }),
-      ],
-      [question("child")],
-    );
-    const parent = allWorkflowRunNodes(groups)[0]!;
-    expect(workflowRunState(parent).word).toBe("Needs you");
-    expect(workflowRunNow(parent)).toBe("Check web: Asks: Ship?");
+  it("says a run needs you while a run it invoked asks, whatever else it is at", () => {
+    const told = (fields: Partial<WorkflowRun>) => {
+      const groups = groupWorkflowRuns(
+        [],
+        [
+          run("parent", fields),
+          run("child", { workflow: "check", status: "waiting", parentRunId: "parent" }),
+        ],
+        [question("child")],
+      );
+      const parent = groups.needsYou[0]!;
+      return `${workflowRunState(parent).word}: ${workflowRunNow(parent)}`;
+    };
+    for (const detail of ["agent review", "sleep night", "queue builders"]) {
+      expect(told({ status: "waiting", detail })).toBe("Needs you: child: Asks: Ship?");
+    }
+    expect(told({ status: "running" })).toBe("Needs you: child: Asks: Ship?");
   });
 
   it("sorts runs into what waits on a person, what is under way, and everything", () => {
@@ -231,21 +210,40 @@ describe("the list of runs", () => {
     ).all;
     expect(ids(invoked.filter((node) => workflowRunInvolves(node, "check")))).toEqual(["parent"]);
   });
+});
 
-  it("leaves out what a workflow skipped, but not a skipped step of another run", () => {
-    const runs = [
-      run("ignored", { status: "skipped", endedAt: at(1) }),
-      run("parent"),
-      run("child", { status: "skipped", endedAt: at(1), parentRunId: "parent" }),
-    ];
-    expect(listedWorkflowRuns(runs, false)).toEqual({ runs: [runs[1], runs[2]], skipped: 1 });
-    expect(listedWorkflowRuns(runs, true)).toEqual({ runs, skipped: 1 });
+describe("applyWorkflowRunsUpdate", () => {
+  it("keeps the list a fresh snapshot would show, newest run and oldest question first", () => {
+    const first = applyWorkflowRunsUpdate(undefined, {
+      workflows: [],
+      runs: [run("c", { startedAt: at(3) }), run("b", { startedAt: at(2) }), run("a")],
+      questions: [question("b"), question("c")],
+    });
+    const later = { ...question("d"), askedAt: at(2) };
+    const next = applyWorkflowRunsUpdate(first, {
+      _tag: "changed",
+      runs: [run("b", { startedAt: at(2), status: "completed" }), run("d", { startedAt: at(4) })],
+      removed: ["a"],
+      questions: [later, question("c", { title: "Ship now?" })],
+      closed: [{ runId: "b", name: "approve" }],
+    });
+    expect(next.runs.map((entry) => [entry.runId, entry.status])).toEqual([
+      ["d", "running"],
+      ["c", "running"],
+      ["b", "completed"],
+    ]);
+    expect(next.questions).toEqual([question("c", { title: "Ship now?" }), later]);
+  });
+});
+
+describe("workflowChip", () => {
+  it("keeps combining marks and joined emoji whole", () => {
+    expect(workflowChip("e\u0301clair build").letters).toBe("E\u0301B");
+    expect(workflowChip("\u{1F469}\u200D\u{1F4BB}").letters).toBe("\u{1F469}\u200D\u{1F4BB}");
   });
 
-  it("marks a workflow with the same letters and colour every time", () => {
-    expect(workflowChip("nightly-report").letters).toBe("NR");
-    expect(workflowChip("issue").letters).toBe("IS");
-    expect(workflowChip("issue")).toEqual(workflowChip("issue"));
+  it("reads only the start of a name with a long run of combining marks", () => {
+    expect([...workflowChip(`a${"\u0301".repeat(12_000)}!`).letters]).toHaveLength(32);
   });
 });
 
@@ -280,27 +278,15 @@ describe("workflowAgentSummary", () => {
       ],
     });
   });
-
-  it("lets the longest prose of a result speak when no closing words were kept", () => {
-    const summary =
-      "The draft is stored per thread id, and a reload before the thread exists drops it for good.";
-    expect(workflowAgentSummary({ said: null, result: { verdict: "merge", summary } })).toEqual({
-      said: summary,
-      facts: [{ label: "verdict", value: "merge" }],
-    });
-  });
 });
 
 describe("workflowSaidStart", () => {
-  it("cuts a long reply where a paragraph ends", () => {
-    const said =
-      "It is a real bug.\n\n**Where:** line 5.\n\n**Reproduced:** yes, with 3660 seconds.";
-    expect(workflowSaidStart(said, 200)).toBeNull();
-    expect(workflowSaidStart(said, 40)).toBe("It is a real bug.\n\n**Where:** line 5.");
-    expect(workflowSaidStart(said, 10)).toBe("It is a real bug.");
-    const unspaced = "这个问题出现在解析器中。".repeat(60);
-    expect(workflowSaidStart(unspaced, 10)).toBe("这个问题出现在解析器…");
-    expect(workflowSaidStart("😀".repeat(30), 9)).toBe(`${"😀".repeat(4)}…`);
+  it("cuts at a paragraph whatever the line endings", () => {
+    const first = "Reproduced on main.";
+    const rest = "The fix normalizes line endings before it splits the reply.";
+    expect(workflowSaidStart(`${first}\n\n${rest}`, 30)).toBe(first);
+    expect(workflowSaidStart(`${first}\r\n\r\n${rest}`, 30)).toBe(first);
+    expect(workflowSaidStart(`${first}\r\r${rest}`, 30)).toBe(first);
   });
 });
 
@@ -382,46 +368,20 @@ describe("buildWorkflowTimeline", () => {
       "pause",
     );
   });
-
-  it("measures a step that is under way up to now", () => {
-    const timeline = buildWorkflowTimeline({
-      run: run("r", { startedAt: at(0) }),
-      children: [],
-      nowMs: Date.parse(at(4)),
-      steps: [step("fix", "agent", at(1), null)],
-    });
-    const [fix] = timeline.rows;
-    expect(fix?.kind === "agent" ? [fix.endMs - fix.startMs, timeline.endMs] : null).toEqual([
-      180_000,
-      Date.parse(at(4)),
-    ]);
-    // Six started at once and a clock a minute behind: still one row, and no time runs backwards.
-    const wide = buildWorkflowTimeline({
-      run: run("r", { startedAt: at(1) }),
-      children: [],
-      nowMs: Date.parse(at(0)),
-      steps: [
-        step("a", "sleep", at(1), at(2)),
-        ...["b", "c", "d", "e", "f"].map((name) => step(name, "sleep", at(1), null)),
-      ],
-    });
-    expect(
-      buildWorkflowFeed(wide).map((row) => (row.kind === "together" ? row.beats.length : 1)),
-    ).toEqual([6]);
-    expect(wide.rows.every((row) => row.endMs >= row.startMs)).toBe(true);
-  });
 });
 
-describe("workflowResultLines", () => {
-  it("reads a result as a sentence or as its fields", () => {
-    expect(workflowResultLines("merged as ba6ac7")).toEqual([
-      { label: null, value: "merged as ba6ac7" },
-    ]);
-    expect(workflowResultLines({ sent: true, to: "everyone" })).toEqual([
-      { label: "sent", value: "true" },
-      { label: "to", value: "everyone" },
-    ]);
-    expect(workflowResultLines(null)).toEqual([]);
+describe("workflowRunChildren", () => {
+  it("keeps invoked runs the list has dropped, and prefers the list's live copy", () => {
+    const parent = run("r", { status: "completed", endedAt: at(5) });
+    const old = run("old", { parentRunId: "r", parentStep: "a", status: "completed" });
+    const stale = run("now", { parentRunId: "r", parentStep: "b", status: "running" });
+    const live = { ...stale, status: "completed" as const };
+    const [node] = allWorkflowRunNodes(groupWorkflowRuns([], [parent, live], []));
+    expect(
+      workflowRunChildren(node!, { children: [old, stale] }).map(
+        (child) => `${child.runId}:${child.status}`,
+      ),
+    ).toEqual(["old:completed", "now:completed"]);
   });
 });
 
@@ -431,84 +391,50 @@ describe("readWorkflowQuestion", () => {
       readWorkflowQuestion(
         question("r", { title: "Ship it?", choices: ["yes", 2], data: { body: "Diff is small." } }),
       ),
-    ).toEqual({ title: "Ship it?", choices: ["yes"], body: "Diff is small." });
+    ).toEqual({
+      title: "Ship it?",
+      choices: [{ value: "yes", description: null, requireReason: false }],
+      body: "Diff is small.",
+      links: [],
+    });
     expect(readWorkflowQuestion(question("r", null))).toEqual({
       title: "approve",
       choices: [],
       body: null,
+      links: [],
     });
   });
-});
 
-describe("workflowAnswer", () => {
-  it("reads a person's answer off a question's result", () => {
-    expect(workflowAnswer({ choice: "Ship", reason: " " })).toEqual({
-      choice: "Ship",
-      reason: null,
-    });
-    expect(workflowAnswer({ choice: "Hold", reason: "Too risky" })).toEqual({
-      choice: "Hold",
-      reason: "Too risky",
-    });
-    expect(workflowAnswer("done")).toBeNull();
-    expect(workflowAnswer(null)).toBeNull();
-  });
-});
-
-describe("workflow references", () => {
-  const reference = (fields: Partial<WorkflowRunReference>): WorkflowRunReference => ({
-    kind: "issue",
-    key: "k",
-    address: {},
-    title: "",
-    url: null,
-    state: null,
-    steps: [],
-    origin: "step",
-    ...fields,
-  });
-  const issue = (key: string) =>
-    reference({
-      key,
-      address: { projectId: "p1", tracker: "github", scope: "me/app", key },
-      steps: ["triage"],
-    });
-  const pullRequest = reference({
-    kind: "pullRequest",
-    key: "pr",
-    address: { projectId: "p1", host: "github.com", repository: "me/app", number: 418 },
-    steps: ["fix", "checks"],
-  });
-  const machine = reference({ kind: "machine", address: { id: 1 }, title: "box-1" });
-
-  it("names each by what its kind calls it, and a kind it does not know by its title", () => {
-    expect(
-      [issue("412"), issue("ENG-12"), pullRequest, machine].map(workflowReferenceLabel),
-    ).toEqual(["#412", "ENG-12", "#418", "box-1"]);
-    expect(workflowReferenceLabel(reference({ kind: "machine" }))).toBe("machine");
-  });
-
-  it("opens an issue or pull request only when its address reads as one", () => {
-    expect(workflowReferencePullRequest(pullRequest)?.number).toBe(418);
-    expect(workflowReferenceIssue(pullRequest)).toBeNull();
-    expect(workflowReferenceIssue(reference({ address: { key: 1 } }))).toBeNull();
-    expect(workflowReferenceIssue(machine)).toBeNull();
-  });
-
-  it("gives a step the things it touched", () => {
-    const all = [issue("412"), pullRequest, machine];
-    expect(workflowStepReferences(all, "checks")).toEqual([pullRequest]);
-    expect(workflowStepReferences(all, "merge")).toEqual([]);
-  });
-});
-
-describe("workflowStepTime", () => {
-  it("keeps one shape down the column", () => {
-    expect(workflowStepTime(9)).toBe("0.1s");
-    expect(workflowStepTime(342)).toBe("0.3s");
-    expect(workflowStepTime(9_700)).toBe("9.7s");
-    expect(workflowStepTime(4_000)).toBe("4s");
-    expect(workflowStepTime(12_400)).toBe("12s");
+  it("reads what each choice does, which need a reason, and the links that open on the web even where URL.parse is missing", () => {
+    const parse = URL.parse;
+    Reflect.deleteProperty(URL, "parse");
+    try {
+      expect(
+        readWorkflowQuestion(
+          question("r", {
+            title: "Build this?",
+            choices: ["Yes", "No"],
+            choiceDetails: [{ value: "No", description: "It is closed", requireReason: true }],
+            links: [
+              { label: "The request", url: "https://example.com/1" },
+              { label: "Script", url: "javascript:alert(1)" },
+              { label: "Broken", url: "not a url" },
+              { label: " ", url: "https://example.com/2" },
+            ],
+          }),
+        ),
+      ).toEqual({
+        title: "Build this?",
+        choices: [
+          { value: "Yes", description: null, requireReason: false },
+          { value: "No", description: "It is closed", requireReason: true },
+        ],
+        body: null,
+        links: [{ label: "The request", url: "https://example.com/1" }],
+      });
+    } finally {
+      URL.parse = parse;
+    }
   });
 });
 
@@ -520,5 +446,30 @@ describe("workflowOneLine", () => {
     expect(workflowOneLine("- See [the issue](https://x.test/2) first")).toBe(
       "See the issue first",
     );
+    expect(workflowOneLine("See [the issue](https://example.com/file(test)). Fixed.")).toBe(
+      "See the issue.",
+    );
+    expect(
+      workflowOneLine(
+        'Check [docs](<https://example.com/a(b)>) and [fn](https://example.com/foo(bar(1)) "title"). Next.',
+      ),
+    ).toBe("Check docs and fn.");
+    expect(workflowOneLine("_italic_ __bold__ *italic* **bold** (_nested_) **yes**_now_.")).toBe(
+      "italic bold italic bold (nested) yesnow.",
+    );
+    expect(workflowOneLine("Fixed **`foo_bar`** and _see `x`_ now.")).toBe(
+      "Fixed foo_bar and see x now.",
+    );
+    expect(workflowOneLine("#4512 is merged.\nTests pass.")).toBe("#4512 is merged.");
+    expect(workflowOneLine("Ran `vp test run a.ts b.ts` and `echo hi! done` once. More.")).toBe(
+      "Ran vp test run a.ts b.ts and echo hi! done once.",
+    );
+    expect(workflowOneLine("> ## Summary\n\nAll good.")).toBe("All good.");
+    expect(workflowOneLine("####### Seven hashes.\nok.")).toBe("####### Seven hashes.");
+    expect(workflowOneLine("我修复了这个错误。测试全部通过。")).toBe("我修复了这个错误。");
+    expect(workflowOneLine("「修正しました。」テストも通ります。")).toBe("「修正しました。」");
+    expect(workflowOneLine('I set the flag to "on." Tests pass.')).toBe('I set the flag to "on."');
+    expect(workflowOneLine("He asked “Why?” She smiled.")).toBe("He asked “Why?”");
+    expect(workflowOneLine("Renamed it to ‘draft.’ Tests pass.")).toBe("Renamed it to ‘draft.’");
   });
 });

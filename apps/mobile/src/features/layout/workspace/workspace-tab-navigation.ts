@@ -39,6 +39,50 @@ export function rememberedSettingsPage(selections: WorkspaceSelections): Setting
     : DEFAULT_SETTINGS_PAGE;
 }
 
+/**
+ * Whether a remembered chat is reopened. Shells leave idle subagents and older settled chats out,
+ * so a missing row does not say the chat is gone; a removal the shell applied does. A chat
+ * reopened without a row closes itself when its detail says it was archived or deleted.
+ */
+export function rememberedThreadReopens(input: {
+  readonly listed: boolean;
+  readonly removed: boolean;
+}) {
+  return input.listed || !input.removed;
+}
+
+function showsThread(route: RouteLike, thread: ThreadSelection) {
+  return (
+    route.name === "Thread" &&
+    stringParam(route.params, "environmentId") === thread.environmentId &&
+    stringParam(route.params, "threadId") === thread.threadId
+  );
+}
+
+/**
+ * The remembered chat, when opening a tab put it on screen. A chat that was on screen and stays
+ * is "unchanged": opening its tab again is no choice of that chat, so it keeps what it was.
+ */
+export function threadReopenedByTab(
+  previous: readonly RouteLike[],
+  next: readonly RouteLike[],
+  selections: WorkspaceSelections,
+) {
+  const thread = selections.threads;
+  if (!thread || !next.some((route) => showsThread(route, thread))) return undefined;
+  return previous.some((route) => showsThread(route, thread)) ? "unchanged" : thread;
+}
+
+/**
+ * Whether the user opened something from the chat: a page or a sheet on its route, or a subagent
+ * beside it, which lives in the route's `inspector` param. A chat that is not on screen says no.
+ */
+export function threadHasPageOpened(routes: readonly RouteLike[], thread: ThreadSelection) {
+  const index = routes.findLastIndex((route) => showsThread(route, thread));
+  const params = routes[index]?.params as { readonly inspector?: unknown } | undefined;
+  return index >= 0 && (index < routes.length - 1 || params?.inspector !== undefined);
+}
+
 /** Whether a remembered chat, pull request or issue can still be opened. */
 export interface WorkspaceSelectionCheck {
   readonly thread: (selection: ThreadSelection) => boolean;
@@ -208,12 +252,7 @@ function detailRoute(
     const thread = selections.threads;
     if (!thread || !check.thread(thread)) return undefined;
     return (
-      state.routes.find(
-        (route) =>
-          route.name === "Thread" &&
-          stringParam(route.params, "environmentId") === thread.environmentId &&
-          stringParam(route.params, "threadId") === thread.threadId,
-      ) ?? {
+      state.routes.find((route) => showsThread(route, thread)) ?? {
         key: thread.key,
         name: "Thread",
         params: { environmentId: thread.environmentId, threadId: thread.threadId },
@@ -246,10 +285,10 @@ function detailRoute(
 }
 
 /**
- * The root stack for opening a workspace tab. With columns the detail column must show
- * something, so the tab reopens the page it last showed (Settings falls back to its default);
- * without columns the tab opens on its list. Routes already on screen keep their keys, and
- * `overlays` (open sheets) stay on top.
+ * The root stack for opening a workspace tab: its list and, with columns, the page it last showed
+ * (Settings falls back to its default). A phone hides its tabs inside a chat, so Chats opened
+ * `fromAnotherTab` returns to the chat this launch last showed. Routes on screen keep their keys,
+ * and `overlays` (open sheets) stay on top.
  */
 export function workspaceTabNavigationState<
   State extends { readonly routes: readonly RouteLike[] },
@@ -259,6 +298,7 @@ export function workspaceTabNavigationState<
   selections: WorkspaceSelections,
   options: {
     readonly columns: boolean;
+    readonly fromAnotherTab?: boolean;
     readonly check: WorkspaceSelectionCheck;
     readonly overlays?: readonly RouteLike[];
     readonly seedPullRequest?: (identity: Omit<PullRequestSelection, "key">) => object;
@@ -270,7 +310,7 @@ export function workspaceTabNavigationState<
     const settings = settingsNavigationState(
       state,
       page,
-      undefined,
+      page && state.routes.find((route) => route.name === page)?.params,
       page === selections.settings ? selections.settingsKey : undefined,
     );
     const [home, list, current] = settings.routes;
@@ -282,8 +322,16 @@ export function workspaceTabNavigationState<
     return { ...settings, index: routes.length - 1, routes };
   }
   const home = state.routes.find((route) => route.name === "Home") ?? { name: "Home" };
+  const returnsToChat =
+    !options.columns &&
+    tab === "threads" &&
+    options.fromAnotherTab === true &&
+    // Backing out of a draft discards it. A chat saved by an earlier launch has no route key:
+    // this launch never showed it.
+    selections.threadsDraft === undefined &&
+    selections.threads?.key !== undefined;
   const detail =
-    options.columns && (tab === "threads" || tab === "pullRequests")
+    (options.columns && (tab === "threads" || tab === "pullRequests")) || returnsToChat
       ? detailRoute(state, tab, selections, options.check, options.seedPullRequest)
       : undefined;
   const routes = [keyed(home), ...(detail ? [keyedPage(detail)] : []), ...overlays];
