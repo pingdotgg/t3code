@@ -4132,6 +4132,8 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     runId: RunId,
+    // Cancels only while the queued message text still has this revision.
+    expectedRevision: Schema.optional(Schema.String),
   }),
   Schema.Struct({
     type: Schema.Literal("queued-run.edit"),

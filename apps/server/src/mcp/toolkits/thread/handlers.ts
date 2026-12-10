@@ -27,7 +27,10 @@ import type * as ThreadManagement from "../../../orchestration-v2/ThreadManageme
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
-import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
+import {
+  queuedRunsInDeliveryOrder,
+  queuedTextRevision,
+} from "../../../orchestration-v2/QueuedRunOrder.ts";
 import { rejectionText } from "../../../orchestration-v2/runOutput.ts";
 import { ThreadToolkit } from "./tools.ts";
 
@@ -59,7 +62,11 @@ export function queueEntry(
   const run = projection.runs.find((run) => run.id === runId && run.status === "queued");
   const message = projection.messages.find((message) => message.id === run?.userMessageId);
   if (run === undefined || message === undefined) return undefined;
-  return { queuedRunId: run.id, ...cutQueuedText(message.text, limit) };
+  return {
+    queuedRunId: run.id,
+    ...cutQueuedText(message.text, limit),
+    revision: queuedTextRevision(message.text),
+  };
 }
 const dispatch = Effect.fn("mcp.dispatchThreadCommand")(function* (
   threadId: ThreadId | undefined,
@@ -439,6 +446,9 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               ...common,
               type: "queued-run.cancel",
               runId,
+              ...(input.expectedRevision === undefined
+                ? {}
+                : { expectedRevision: input.expectedRevision }),
             }));
         }
       }),
