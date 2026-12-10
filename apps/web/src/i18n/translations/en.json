@@ -17440,16 +17440,6 @@
     },
     ". Turning it off stops every guest link."
   ],
-  "bff0033ea41eb38e": [
-    "Let agents here work on your other machines, and theirs here. Turn it on for each machine, then link them in",
-    " ",
-    {
-      "t": "Link",
-      "i": 1,
-      "c": "Connections"
-    },
-    ". While off, nothing new starts over a link; running tasks finish."
-  ],
   "ce6a3933a976ac7e": [
     "Let the Device panel lease simulators and emulators from your own",
     " ",
@@ -20852,7 +20842,6 @@
   "c5fe746ec731243f": "accessibility a11y screen reader nvda jaws voiceover orca narrator speech announce read aloud messages activity steps",
   "6a6e92b79568d715": "accessibility a11y screen reader nvda jaws voiceover orca narrator window title tab title alt tab taskbar thread status order working approval",
   "88a0f175a2ee5030": "beta share guest invite link teammate watch t3 connect tunnel",
-  "5100b41c18d510a4": "beta link another machine vps peer agents work there delegate",
   "250a9fc4b7e8bbda": "beta workflow durable runs automation steps schedule webhook folder",
   "ad9c3407cab83d7a": "workflow history retention delete old skipped runs webhook",
   "7e4e0b984dd8e00d": "beta tab autocomplete predict next message claude codex ghost text",
@@ -23533,5 +23522,8 @@
     ]
   ],
   "ab87d14b862648c5": "This text generator no longer exists.",
-  "2bebb2c9c65ced7b": "T3 Code cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex CLI subscription login to see limits here."
+  "2bebb2c9c65ced7b": "T3 Code cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex CLI subscription login to see limits here.",
+  "cfbdf75fdb0c8102": "Custom frontend",
+  "3fe91fa543770231": "Configure…",
+  "a348c948219c6dbf": "Restore bundled frontend"
 }
