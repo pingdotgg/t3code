@@ -194,35 +194,7 @@ function isAgentBusyPromptError(error: EffectAcpErrors.AcpError): boolean {
   );
 }
 
-// JSON-RPC leaves `data` open; the ACP SDKs put the agent's reason behind a
-// generic message there. It is only read to explain a skipped option.
 const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
-const ACP_ERROR_DETAIL_MAX_CHARS = 512;
-
-function sanitizeAcpErrorDetail(detail: string): string | undefined {
-  // Bidi controls and invisible format characters (Cf) can reorder or hide
-  // text; ZWNJ (U+200C) and ZWJ (U+200D) stay because scripts and emoji use them.
-  const normalized = detail
-    .replace(
-      /[\p{Cc}\p{Zl}\p{Zp}\u061C\u00AD\u200B\u200E\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]+/gu,
-      " ",
-    )
-    .trim();
-  if (normalized.length === 0) return undefined;
-  if (normalized.length <= ACP_ERROR_DETAIL_MAX_CHARS) return normalized;
-  let end = ACP_ERROR_DETAIL_MAX_CHARS - 1;
-  const last = normalized.charCodeAt(end - 1);
-  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
-  return `${normalized.slice(0, end)}…`;
-}
-
-function acpRequestErrorDescription(error: EffectAcpErrors.AcpRequestError): string {
-  const rawDetails = unknownRecord(error.data)?.details;
-  const details = typeof rawDetails === "string" ? sanitizeAcpErrorDetail(rawDetails) : undefined;
-  return details === undefined || error.errorMessage.includes(details)
-    ? error.errorMessage
-    : `${error.errorMessage}: ${details}`;
-}
 
 type AcpAppContextEntry = NonNullable<
   ProviderAdapter.ProviderAdapterV2TurnInput["appContext"]
@@ -10334,7 +10306,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   return Effect.logWarning("ACP session rejected a configuration option value", {
                     optionId: selection.id,
                     value: selection.value,
-                    detail: acpRequestErrorDescription(error),
+                    code: error.code,
                   });
                 },
               }),

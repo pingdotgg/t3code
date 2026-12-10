@@ -2869,14 +2869,7 @@ describe("AcpAdapterV2", () => {
               String(message[0]).includes("ACP session rejected a configuration option value"),
           );
         assert.isDefined(warning);
-        const fields = warning?.[1] as { optionId?: string; value?: string; detail?: string };
-        assert.equal(fields.optionId, "mode");
-        assert.equal(fields.value, "architect");
-        const detail = String(fields.detail);
-        assert.include(detail, "unknown permission_mode: architect");
-        assert.notMatch(detail, /[\n\t\u202E]/);
-        assert.isTrue(detail.endsWith("…"));
-        assert.isAtMost(detail.length, 512 + "Internal error: ".length);
+        assert.deepEqual(warning?.[1], { optionId: "mode", value: "architect", code: -32603 });
 
         const providerThread = yield* runtime.ensureThread({
           threadId,
