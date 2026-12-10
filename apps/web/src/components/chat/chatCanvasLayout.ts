@@ -83,7 +83,7 @@ export function resolveChatCanvasLayout({
             ...container,
             height: Math.max(GAP * 2 + 1, container.height - composerHeight * lift),
           },
-          obstacles: findBar ? { detailsCard: findBar, composer: null } : undefined,
+          obstacles: { detailsCard: findBar, composer: null },
         });
       }
     }
