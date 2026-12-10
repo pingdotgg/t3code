@@ -31,10 +31,20 @@ function backtracksSafely(pattern: string) {
 // Provider patterns are ripgrep regexes; JavaScript reads most of them the same way. Every
 // matched line is known to match, so when the case-sensitive form misses one the search
 // was case-insensitive. A pattern JavaScript can't parse just goes unhighlighted.
-function patternMatchers(pattern: string | undefined): ReadonlyArray<RegExp> {
+function patternMatchers(
+  pattern: string | undefined,
+  lines: ReadonlyArray<string>,
+): ReadonlyArray<RegExp> {
   if (!pattern?.trim() || !backtracksSafely(pattern)) return [];
   try {
-    return [new RegExp(pattern, "g"), new RegExp(pattern, "gi")];
+    const caseSensitive = new RegExp(pattern, "g");
+    const ignoreCase = new RegExp(pattern, "gi");
+    const ignoredCase = lines.some(
+      (text) =>
+        matchRanges(text, [caseSensitive]).length === 0 &&
+        matchRanges(text, [ignoreCase]).length > 0,
+    );
+    return [ignoredCase ? ignoreCase : caseSensitive];
   } catch {
     return [];
   }
@@ -89,7 +99,12 @@ export function FileSearchResults(props: {
     );
   }
 
-  const matchers = patternMatchers(props.pattern);
+  const matchers = patternMatchers(
+    props.pattern,
+    props.results.flatMap((result) =>
+      result.line === undefined ? [] : [result.preview?.trim() ?? ""],
+    ),
+  );
   return (
     <div
       className={cn("divide-y divide-border/60", fileToolResultFrameClassName, resultsClassName)}
