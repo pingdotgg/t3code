@@ -25,6 +25,7 @@ import { ProviderEventLoggers } from "@t3tools/provider-core/server/ProviderEven
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 import * as PortScanner from "../../preview/PortScanner.ts";
+import * as ProcessRunner from "../../processRunner.ts";
 import {
   ClaudeAgentSdkQueryRunner,
   type ClaudeAgentSdkQueryOpenInput,
@@ -32,6 +33,7 @@ import {
   makeClaudeDescendantPoll,
   selectMarkedMacOsDescendants,
   spawnClaudeProcessGroup,
+  stopClaudeJobsOnMacOs,
 } from "./ClaudeAdapterV2.ts";
 
 vi.mock("@anthropic-ai/claude-agent-sdk", { spy: true });
@@ -424,14 +426,17 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
     }),
   );
 
-  // A Bash call's shell leads its own group and exits at once, so its `nohup … &` job is
-  // re-parented, in the dead shell's group, before a poll records it.
+  // This fixture's shell calls `setpgrp`: it leads its own group, stays in the session the CLI
+  // leads, and exits at once, so its `/bin/sleep` job is re-parented before a poll records it.
+  // macOS hides that job's environment, so only the session ties it to the CLI. A real Bash
+  // call's shell may not stay in that session. The CLI writes to the FIFO after the shell exits.
   it.effect("stops a job the CLI detached before a poll saw it when the session closes", () =>
     Effect.gen(function* () {
       const cli = fakeClaudeCli(
         [
           'dir=$(dirname "$0")',
-          `perl -e 'setpgrp(0, 0); exec @ARGV' sh -c 'sleep 600 > "$1/alive" & echo $! > "$1/leftover.pid"' sh "$dir"`,
+          `perl -e 'setpgrp(0, 0); exec @ARGV' sh -c 'exec > "$1/alive"; /bin/sleep 600 & echo $! > "$1/leftover.pid"' sh "$dir"`,
+          'echo detached > "$dir/alive"',
           "cat > /dev/null",
         ].join("\n"),
       );
@@ -446,12 +451,11 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
         }),
       );
       const alive = NodeFS.createReadStream(NodePath.join(dir, "alive"));
-      const leftoverStarted = new Promise<void>((resolve) => alive.once("open", () => resolve()));
+      const detached = new Promise<void>((resolve) => alive.once("data", () => resolve()));
       const leftoverStopped = new Promise<void>((resolve) => alive.once("close", () => resolve()));
-      alive.resume();
 
       const session = yield* openFakeCli(cli).pipe(Effect.provide(realQueryRunner));
-      yield* Effect.promise(() => leftoverStarted);
+      yield* Effect.promise(() => detached);
       yield* session.close;
       yield* Effect.promise(() => leftoverStopped);
     }),
@@ -490,6 +494,38 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
         assert.deepStrictEqual(
           (yield* tracker.leftovers).tracked.map((row) => row.pid),
           [1300],
+        );
+      });
+    },
+  );
+
+  it.effect(
+    "lists a job beside the CLI only if the close read it as the same process, with its finer start",
+    () => {
+      const cli = processRow(1000, 10, 0);
+      const detached = { ...processRow(1300, 1, 1), startTimeMicros: 1_000_001 };
+      const tables = [
+        [cli, detached, processRow(1400, 1, 1)],
+        [cli, detached, processRow(1400, 1, 1), processRow(1600, 1, 1)],
+        // After the CLI exited, a `ps` fallback with whole seconds only. Another process took pid
+        // 1400 a second after its job started, and 1500 is new.
+        [
+          processRow(1300, 1, 1),
+          processRow(1400, 1, 2),
+          processRow(1500, 1, 2),
+          processRow(1600, 1, 1),
+        ],
+      ];
+      const tracker = makeClaudeDescendantPoll(Effect.sync(() => tables.shift() ?? [])).track(1000);
+      return Effect.gen(function* () {
+        // Only the close's read is kept: 1600 ran beside the CLI in a later read that was not one.
+        yield* tracker.closing;
+        yield* tracker.refresh;
+        const { startedSince, besideCli } = yield* tracker.leftovers;
+        // The close's finer start time outlasts the fallback, so the signal can require it.
+        assert.deepStrictEqual(
+          startedSince.filter((row) => besideCli.has(row.pid)),
+          [detached],
         );
       });
     },
@@ -569,6 +605,46 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
         unknown.map((row) => row.pid),
         [6001],
       );
+
+      // The macOS close judges every row in its helper, by marker, session and group. The helper
+      // gets none of the spared rows, so no rule of it stops one, even a row beside the CLI.
+      const reachHelper = (comm: string) => {
+        const reached: Array<number> = [];
+        const output = (stdout: string) => ({
+          stdout,
+          stderr: "",
+          code: null,
+          timedOut: false,
+          stdoutTruncated: false,
+          stderrTruncated: false,
+          stdoutInvalidUtf8: false,
+          stderrInvalidUtf8: false,
+        });
+        const runner = ProcessRunner.ProcessRunner.of({
+          run: ({ command, args }) =>
+            Effect.sync(() => {
+              if (command === "ps") return output(comm);
+              reached.push(...rows.flatMap(({ pid }) => (args.includes(String(pid)) ? [pid] : [])));
+              return output("");
+            }),
+        });
+        const beside = new Set(rows.map((row) => row.pid));
+        return stopClaudeJobsOnMacOs(rows, beside, marker, 1000).pipe(
+          Effect.provideService(ProcessRunner.ProcessRunner, runner),
+          Effect.as(reached),
+        );
+      };
+      assert.deepStrictEqual(
+        yield* reachHelper(
+          [
+            " 4728 /Applications/My App.app/Contents/MacOS/My App",
+            " 5100 /usr/local/bin/node",
+            " 7000 /bin/sleep",
+          ].join("\n"),
+        ),
+        [5100, 6001, 7000],
+      );
+      assert.deepStrictEqual(yield* reachHelper(""), [6001]);
     }),
   );
 
