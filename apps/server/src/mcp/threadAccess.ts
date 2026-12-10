@@ -139,15 +139,17 @@ export const dispatchFailure = (
   error._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
   error._tag === "OrchestratorProviderSelectionBusyError"
     ? new OrchestratorMcpFailure({ code: "invalid_request", message: error.message })
-    : (error._tag === "OrchestratorDispatchError" ||
-          error._tag === "OrchestratorCommandRejectedError") &&
-        typeof error.cause === "string" &&
-        error.cause.length > 0
-      ? new OrchestratorMcpFailure({
-          code: "orchestration_error",
-          message: Array.from(error.cause).slice(0, 1000).join(""),
-        })
-      : unavailable();
+    : error._tag === "OrchestratorSteerBlockedByQuestionError"
+      ? new OrchestratorMcpFailure({ code: "thread_not_sendable", message: error.message })
+      : (error._tag === "OrchestratorDispatchError" ||
+            error._tag === "OrchestratorCommandRejectedError") &&
+          typeof error.cause === "string" &&
+          error.cause.length > 0
+        ? new OrchestratorMcpFailure({
+            code: "orchestration_error",
+            message: Array.from(error.cause).slice(0, 1000).join(""),
+          })
+        : unavailable();
 
 export interface CallerLimits {
   readonly runtimeMode: RuntimeMode;
@@ -200,9 +202,21 @@ export const loadCaller = Effect.fn("mcp.loadCaller")(function* () {
   } satisfies Caller;
 });
 
+// A peer link's approved access, not the caller's own modes, refused a target running above it.
+const refusedByLinkAccess = (
+  client: McpInvocationContext.McpClientCaller | undefined,
+  target: Pick<OrchestrationV2ThreadShell, "runtimeMode">,
+) =>
+  client?.linked === true &&
+  client.access !== "read-only" &&
+  isRuntimeModeAbove(target.runtimeMode, client.access) &&
+  (client.narrowedTo === undefined ||
+    isRuntimeModeAbove(client.narrowedTo.runtimeMode, client.access));
+
 export const assertTargetWithinLimits = (
   limits: CallerLimits,
   target: Pick<OrchestrationV2ThreadShell, "id" | "runtimeMode" | "interactionMode">,
+  client?: McpInvocationContext.McpClientCaller,
 ) =>
   resolveRuntimeMode(limits.runtimeMode, target.runtimeMode).pipe(
     Effect.andThen(resolveInteractionMode(limits.interactionMode, target.interactionMode)),
@@ -211,7 +225,9 @@ export const assertTargetWithinLimits = (
       (error) =>
         new OrchestratorMcpFailure({
           code: error.code,
-          message: `Thread "${target.id}" runs in ${target.runtimeMode}/${target.interactionMode}, above this caller's ${limits.runtimeMode}/${limits.interactionMode} limit. For linked calls, this limit is also capped by the link's approved access. This call does not create an approval request. Have the user act directly in the target thread through an authorized client.`,
+          message: refusedByLinkAccess(client, target)
+            ? `Thread "${target.id}" runs in ${target.runtimeMode}/${target.interactionMode}, above the environment link's approved ${limits.runtimeMode} access, not the caller's own mode. Link the environments again with broader access to allow this. This call does not create an approval request. Have the user act directly in the target thread through an authorized client.`
+            : `Thread "${target.id}" runs in ${target.runtimeMode}/${target.interactionMode}, above this caller's ${limits.runtimeMode}/${limits.interactionMode} limit. For linked calls, this limit is also capped by the link's approved access. This call does not create an approval request. Have the user act directly in the target thread through an authorized client.`,
         }),
     ),
   );

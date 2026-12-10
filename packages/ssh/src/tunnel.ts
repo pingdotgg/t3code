@@ -91,13 +91,13 @@ const REMOTE_UPDATE_WAIT_MS =
 // last poll adds a reuse probe.
 const REMOTE_OWNER_WAIT_MS =
   REMOTE_READY_TIMEOUT_MS + REMOTE_REUSE_READY_TIMEOUT_MS + SSH_READY_PROBE_TIMEOUT_MS;
-// A launch holds the home lock through up to two reuse probes, readiness, two
+// A launch holds the home lock through up to two reuse probes, readiness, three
 // server exit waits, the runtime record wait, the update wait, and the owner
 // wait; each probe may overrun its deadline by one request.
 const REMOTE_LAUNCH_LOCK_WAIT_SECONDS = Math.ceil(
   (REMOTE_READY_TIMEOUT_MS +
     2 * REMOTE_REUSE_READY_TIMEOUT_MS +
-    2 * REMOTE_PID_EXIT_WAIT_MS +
+    3 * REMOTE_PID_EXIT_WAIT_MS +
     REMOTE_RUNTIME_RECORD_WAIT_SECONDS * 1000 +
     4 * SSH_READY_PROBE_TIMEOUT_MS +
     REMOTE_UPDATE_WAIT_MS +
@@ -196,6 +196,11 @@ export interface SshEnvironmentManagerShape {
   ) => Effect.Effect<void, SshEnvironmentEffectError, SshEnvironmentEffectContext>;
   /** Closes every tunnel, as the manager's scope finalizer does. */
   readonly closeAllTunnels: Effect.Effect<void>;
+  /**
+   * After a system sleep, an open tunnel's ssh may hold a dead connection it has not noticed
+   * yet. Until each open tunnel answers a probe again, one that does not is replaced.
+   */
+  readonly markTunnelsUnverified: Effect.Effect<void>;
 }
 
 const RemoteLaunchResult = Schema.Struct({
@@ -636,6 +641,7 @@ const REMOTE_ENSURE_T3_HOME_SCRIPT = `if [ -L "$HOME/.t3" ] && [ ! -e "$HOME/.t3
   (cd "$HOME" && mkdir -p "$(readlink .t3)")
 fi`;
 
+// The desktop app on the host also takes .launch.lock while it takes the home back from a managed server (DesktopHomeOwner.ts).
 const REMOTE_LAUNCH_SCRIPT = `set -eu
 @@T3_NODE_ENV_SCRIPT@@
 STATE_KEY="$1"
@@ -967,6 +973,11 @@ elif [ -n "$REMOTE_PORT" ] && managed_server_running "$REMOTE_PID"; then
     REMOTE_MANAGED=""
   elif managed_server_stopping; then
     wait_for_pid_exit "$REMOTE_PID"
+    # A server already in its teardown ignores another SIGTERM and has no exit deadline.
+    if managed_server_running "$REMOTE_PID"; then
+      kill -9 "$REMOTE_PID" 2>/dev/null || true
+      wait_for_pid_exit "$REMOTE_PID"
+    fi
     if managed_server_running "$REMOTE_PID"; then
       printf 'The previous remote T3 server (PID %s) is still shutting down. Retry once it has exited.\\n' "$REMOTE_PID" >&2
       exit 1
@@ -1919,6 +1930,11 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
 
   yield* Scope.addFinalizer(managerScope, closeAllTunnels);
 
+  const unverifiedTunnels = new WeakSet<SshTunnelEntry>();
+  const markTunnelsUnverified = Effect.sync(() => {
+    for (const entry of tunnels.values()) unverifiedTunnels.add(entry);
+  });
+
   const promptForPassword = Effect.fn("ssh/tunnel.promptForPassword")(function* (
     target: DesktopSshEnvironmentTarget,
     attempt: number,
@@ -2220,6 +2236,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
         Exit.isFailure(readinessExit) &&
         !answered &&
         sshRunning &&
+        !unverifiedTunnels.has(entry) &&
         (yield* (yield* NetService.NetService).hasListenerOnHost(entry.localPort, "127.0.0.1"));
       if (keepSlowForward) {
         yield* Effect.logWarning("ssh.environment.tunnel.existing.slow", {
@@ -2231,6 +2248,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
         return entry;
       }
       if (Exit.isSuccess(readinessExit)) {
+        unverifiedTunnels.delete(entry);
         yield* Effect.logDebug("ssh.environment.tunnel.reused", {
           ...sshTargetLogFields(resolvedTarget),
           key,
@@ -2401,6 +2419,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     finishTunnelClaim,
     disconnectEnvironment,
     closeAllTunnels,
+    markTunnelsUnverified,
   });
 });
 
