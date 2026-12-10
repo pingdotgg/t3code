@@ -1150,55 +1150,92 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     return !contentIndexPending;
   });
 
-  // Best effort: a listing that fails or is cut short only leaves those files unexcluded, so
-  // large repositories keep the git fallback instead of waiting on the index.
+  // None when a size is unknown or too many files are oversized: git grep would read those whole,
+  // so the search waits for the index instead.
   const listOversizedGitGrepPaths = Effect.fn("WorkspaceSearchIndex.listOversizedGitGrepPaths")(
     function* () {
-      const listRecords = (args: ReadonlyArray<string>) =>
-        vcsProcess
-          .run({
-            operation: "WorkspaceSearchIndex.gitGrepSizeCheck",
-            command: "git",
-            args: ["-c", "core.quotePath=false", "-c", "core.fsmonitor=false", ...args, "--", "."],
-            cwd,
-            allowNonZeroExit: true,
-            timeoutMs: 10_000,
-            maxOutputBytes: 16 * 1024 * 1024,
-            outputMode: "truncate",
-          })
-          .pipe(
-            Effect.map((output) => {
-              if (output.exitCode !== 0) return [];
-              const records = output.stdout.split("\0");
-              // The last record of a truncated listing may be cut mid-path.
-              if (output.stdoutTruncated) records.pop();
-              return records.filter((record) => record.length > 0);
-            }),
-            Effect.orElseSucceed((): Array<string> => []),
-          );
+      // Records are parsed as they stream, so the listing's size is not bounded by an output cap.
+      const listRecords = (args: ReadonlyArray<string>, keep: (record: string) => string | null) =>
+        Effect.suspend(() => {
+          const kept: string[] = [];
+          let pending = Buffer.alloc(0);
+          return vcsProcess
+            .run({
+              operation: "WorkspaceSearchIndex.gitGrepSizeCheck",
+              command: "git",
+              args: [
+                "-c",
+                "core.quotePath=false",
+                "-c",
+                "core.fsmonitor=false",
+                ...args,
+                "--",
+                ".",
+              ],
+              cwd,
+              allowNonZeroExit: true,
+              maxOutputBytes: 0,
+              appendTruncationMarker: false,
+              outputMode: "truncate",
+              onStdoutChunk: (chunk) => {
+                const buffer = Buffer.concat([pending, chunk]);
+                let start = 0;
+                for (let end = buffer.indexOf(0); end !== -1; end = buffer.indexOf(0, start)) {
+                  const record = keep(buffer.toString("utf8", start, end));
+                  if (record !== null) kept.push(record);
+                  start = end + 1;
+                }
+                pending = buffer.subarray(start);
+              },
+            })
+            .pipe(
+              Effect.map(({ exitCode }) => (exitCode === 0 ? Option.some(kept) : Option.none())),
+              Effect.orElseSucceed(() => Option.none<Array<string>>()),
+            );
+        });
+      const nonEmpty = (record: string) => (record.length > 0 ? record : null);
       // Git grep reads tracked files from the working tree, so HEAD sizes cover only unchanged
       // files; staged, modified and untracked ones are measured on disk.
       const [tracked, staged, working] = yield* Effect.all(
         [
-          listRecords(["ls-tree", "-r", "-l", "-z", "HEAD"]),
-          listRecords(["diff", "--cached", "--name-only", "--relative", "--no-renames", "-z"]),
-          listRecords(["ls-files", "--others", "--modified", "--exclude-standard", "-z"]),
+          listRecords(["ls-tree", "-r", "-l", "-z", "HEAD"], (entry) => {
+            const tab = entry.indexOf("\t");
+            if (tab === -1) return null;
+            const [, type, , size] = entry.slice(0, tab).split(/ +/);
+            return type === "blob" && Number(size) > GIT_GREP_MAX_FILE_BYTES
+              ? entry.slice(tab + 1)
+              : null;
+          }),
+          listRecords(
+            ["diff", "--cached", "--name-only", "--relative", "--no-renames", "-z"],
+            nonEmpty,
+          ),
+          listRecords(["ls-files", "--others", "--modified", "--exclude-standard", "-z"], nonEmpty),
         ],
         { concurrency: "unbounded" },
       );
+      if (Option.isNone(staged) || Option.isNone(working))
+        return Option.none<ReadonlySet<string>>();
+      // Before the first commit there is no HEAD, and every file is staged or untracked.
+      const hasHead = Option.isSome(tracked)
+        ? true
+        : yield* vcsProcess
+            .run({
+              operation: "WorkspaceSearchIndex.gitGrepSizeCheck",
+              command: "git",
+              args: ["rev-parse", "--verify", "--quiet", "HEAD"],
+              cwd,
+              allowNonZeroExit: true,
+            })
+            .pipe(
+              Effect.map(({ exitCode }) => exitCode !== 1),
+              Effect.orElseSucceed(() => true),
+            );
+      if (Option.isNone(tracked) && hasHead) return Option.none<ReadonlySet<string>>();
 
-      const oversized = new Set<string>();
-      for (const entry of tracked) {
-        const tab = entry.indexOf("\t");
-        if (tab === -1) continue;
-        const [, type, , size] = entry.slice(0, tab).split(/ +/);
-        if (type === "blob" && Number(size) > GIT_GREP_MAX_FILE_BYTES) {
-          oversized.add(entry.slice(tab + 1));
-        }
-      }
-
+      const oversized = new Set(Option.getOrElse(tracked, (): Array<string> => []));
       // Git's standard excludes leave out the paths a `.ignore` re-includes; those are grepped too.
-      const candidatePaths = new Set([...staged, ...working, ...reincludedPaths]);
+      const candidatePaths = new Set([...staged.value, ...working.value, ...reincludedPaths]);
       yield* Effect.forEach(
         candidatePaths,
         (relativePath) =>
@@ -1216,7 +1253,11 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
           ),
         { concurrency: GIT_GREP_STAT_CONCURRENCY, discard: true },
       );
-      return new Set([...oversized].slice(0, GIT_GREP_MAX_EXCLUDED_OVERSIZED_PATHS));
+      // Every excluded path is a command-line argument.
+      if (oversized.size > GIT_GREP_MAX_EXCLUDED_OVERSIZED_PATHS) {
+        return Option.none<ReadonlySet<string>>();
+      }
+      return Option.some<ReadonlySet<string>>(oversized);
     },
   );
 
@@ -1325,6 +1366,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     // The index may have finished while this search waited for the permit.
     if (yield* isContentIndexReady()) return Option.none();
     const oversizedPaths = yield* listOversizedGitGrepPaths();
+    if (Option.isNone(oversizedPaths)) return Option.none();
     const options = {
       ignoreCase: !input.caseSensitive,
       maxMatchesPerFile: CONTENT_SEARCH_MAX_MATCHES_PER_FILE + 1,
@@ -1336,13 +1378,13 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     };
     let regexMode = input.useRegex;
     let regexFallbackError: string | undefined;
-    let result = yield* runGitGrep(input.query, { ...options, regexMode }, oversizedPaths);
+    let result = yield* runGitGrep(input.query, { ...options, regexMode }, oversizedPaths.value);
     if (regexMode && Option.isSome(result) && result.value.exitCode === 128) {
       if (/USE_LIBPCRE|Perl-compatible/i.test(result.value.stderr)) return Option.none();
       // fff searches an invalid pattern as a literal and reports why.
       regexFallbackError = result.value.stderr.trim().split("\n")[0] || "Invalid regex";
       regexMode = false;
-      result = yield* runGitGrep(input.query, { ...options, regexMode }, oversizedPaths);
+      result = yield* runGitGrep(input.query, { ...options, regexMode }, oversizedPaths.value);
     }
     if (Option.isNone(result) || result.value.exitCode > 1) return Option.none();
 
@@ -1354,7 +1396,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       const ranges = yield* runGitGrep(
         input.query,
         { ...options, regexMode, onlyMatching: true },
-        oversizedPaths,
+        oversizedPaths.value,
       );
       // Without ranges, whole-word filtering would drop every hit and report no matches.
       if (Option.isNone(ranges) || ranges.value.exitCode > 1) return Option.none();

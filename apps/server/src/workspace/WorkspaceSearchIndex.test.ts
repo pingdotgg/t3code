@@ -332,6 +332,14 @@ it.live("answers content searches with git grep while a slow content index build
       yield* fileSystem.remove(path.join(cwd, newlinePath));
     }
 
+    // Past the exclusion cap, git would read the rest whole, so the search waits for the index.
+    yield* fileSystem.makeDirectory(path.join(cwd, "many"));
+    for (let index = 0; index <= 256; index += 1) {
+      yield* fileSystem.link(path.join(cwd, "oversized.txt"), path.join(cwd, `many/${index}.txt`));
+    }
+    expect((yield* Effect.flip(search({})))._tag).toBe("WorkspaceSearchIndexScanTimedOut");
+    yield* fileSystem.remove(path.join(cwd, "many"), { recursive: true });
+
     isWarmupComplete = true;
     yield* search({});
     expect(grep).toHaveBeenCalledTimes(3);
