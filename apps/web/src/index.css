@@ -139,8 +139,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --workspace-controls-left: calc(env(safe-area-inset-left) + var(--workspace-controls-left-inset));
   --workspace-controls-right: calc(env(safe-area-inset-right) + 0.75rem);
   --workspace-native-controls-inset: 0px;
-  /* Where a thread pop-out's title starts on macOS: just after the window buttons. */
-  --workspace-popout-title-left: calc(var(--desktop-window-controls-inset, 90px) - 0.75rem);
   --workspace-titlebar-scroll-fade-height: 1.5rem;
   --chat-content-max-width: 46rem;
   --html-preview-max-width: var(--chat-content-max-width);

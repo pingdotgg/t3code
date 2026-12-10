@@ -3989,6 +3989,7 @@ export default function ChatView(props: ChatViewProps) {
     <div
       ref={setWorkspaceLayoutElement}
       className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background"
+      data-popout-window-buttons={popoutClearsWindowButtons ? "" : undefined}
     >
       {embedded ? null : (
         <DeviceSetupDialogHost threadKey={activeThreadKey} threadRef={activeThreadRef} />
@@ -4021,9 +4022,6 @@ export default function ChatView(props: ChatViewProps) {
                     reserveTitleBarControlInset &&
                       !inlineRightPanelOwnsTitleBar &&
                       "wco:pr-(--workspace-native-controls-inset)",
-                    // A pop-out has no sidebar, so its title starts right after the window buttons.
-                    popoutClearsWindowButtons &&
-                      "pl-(--workspace-popout-title-left) sm:pl-(--workspace-popout-title-left)",
                   )
                 : "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center pl-(--workspace-gutter-start) pr-(--workspace-gutter-end)",
               COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
