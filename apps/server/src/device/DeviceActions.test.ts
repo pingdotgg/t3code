@@ -152,14 +152,13 @@ describe("readDeviceDetail", () => {
         return { code: 1 };
       });
       const detail = yield* readDeviceDetail(ready, "android", "emulator-5554");
-      const { networkEnabled, ...settings } = detail.settings;
-      expect(settings).toEqual({
+      expect(detail.settings).toEqual({
         appearance: "dark",
         textSize: "small",
         reduceMotion: true,
+        networkEnabled: true,
       });
       expect(detail.foregroundApp).toEqual({ id: "com.example.app" });
-      expect(networkEnabled).toBe(true);
     }),
   );
 });
