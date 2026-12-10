@@ -20,7 +20,7 @@ afterAll(() => {
 const { createClerkBridgeMock, requestSingleInstanceLockMock, storageAdapter, storageMock } =
   vi.hoisted(() => ({
     createClerkBridgeMock: vi.fn(),
-    requestSingleInstanceLockMock: vi.fn(() => true),
+    requestSingleInstanceLockMock: vi.fn((_additionalData?: Record<string, unknown>) => true),
     storageAdapter: {
       getItem: vi.fn(),
       setItem: vi.fn(),
@@ -57,6 +57,9 @@ const layerDesktopClerk = (
   platform: NodeJS.Platform = "darwin",
   fileSystemLayer: Layer.Layer<FileSystem.FileSystem> = FileSystem.layerNoop({
     exists: () => Effect.succeed(false),
+    makeDirectory: () => Effect.void,
+    writeFileString: () => Effect.void,
+    remove: () => Effect.void,
   }),
   shell: ElectronShell.ElectronShell["Service"] = {
     openExternal: () => Effect.succeed(true),
@@ -66,11 +69,20 @@ const layerDesktopClerk = (
   },
   listeners = new Map<string, (...args: unknown[]) => void>(),
   stateDir = clerkStateDir,
+  options: {
+    readonly appVersion?: string;
+    readonly appDataDirectory?: string;
+  } = {},
 ) => {
+  const appVersion = options.appVersion ?? "0.1.15";
+  const branding = DesktopEnvironment.resolveDesktopAppBranding({ isDevelopment, appVersion });
   const environment = DesktopEnvironment.DesktopEnvironment.of({
     stateDir,
     isDevelopment,
-    appDataDirectory: "/tmp/app-data",
+    appVersion,
+    branding,
+    displayName: branding.displayName,
+    appDataDirectory: options.appDataDirectory ?? "/tmp/app-data",
     platform,
   } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]);
 
@@ -79,10 +91,11 @@ const layerDesktopClerk = (
       Effect.sync(() => {
         events.push(`setPath:${name}:${value}`);
       }),
-    requestSingleInstanceLock: Effect.sync(() => {
-      events.push("requestSingleInstanceLock");
-      return requestSingleInstanceLockMock();
-    }),
+    requestSingleInstanceLock: (additionalData?: Record<string, unknown>) =>
+      Effect.sync(() => {
+        events.push("requestSingleInstanceLock");
+        return requestSingleInstanceLockMock(additionalData);
+      }),
     quit: Effect.sync(() => {
       events.push("quit");
     }),
@@ -287,6 +300,41 @@ describe("DesktopClerk", () => {
         assert.equal(createClerkBridgeMock.mock.calls.length, 0);
         assert.equal(storageMock.mock.calls.length, 0);
       }),
+  );
+
+  it.effect("records instance-owner.json while holding the lock and removes it on release", () =>
+    Effect.gen(function* () {
+      const appDataDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-clerk-owner-"));
+      const ownerPath = NodePath.join(appDataDir, "t3code-v2", "instance-owner.json");
+      storageMock.mockReturnValue(storageAdapter);
+      createClerkBridgeMock.mockReturnValue({ cleanup: vi.fn(), isPrimaryInstance: true });
+      try {
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            yield* Layer.build(
+              layerDesktopClerk(
+                false,
+                [],
+                "darwin",
+                DesktopPreReadyFileSystem.layer,
+                undefined,
+                undefined,
+                clerkStateDir,
+                { appVersion: "0.1.15", appDataDirectory: appDataDir },
+              ),
+            );
+            assert.deepEqual(JSON.parse(NodeFS.readFileSync(ownerPath, "utf8")), {
+              pid: process.pid,
+              stageLabel: "Beta",
+              displayName: "T3 Code (Beta)",
+            });
+          }),
+        );
+        assert.isFalse(NodeFS.existsSync(ownerPath));
+      } finally {
+        NodeFS.rmSync(appDataDir, { recursive: true, force: true });
+      }
+    }),
   );
 });
 

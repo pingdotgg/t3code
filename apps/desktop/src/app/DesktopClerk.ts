@@ -3,6 +3,7 @@ import * as NodeURL from "node:url";
 import { storage } from "@clerk/electron/storage";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -85,6 +86,47 @@ export const desktopClerkFrontendApiHostname = resolveDesktopClerkFrontendApiHos
     : __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__,
 );
 
+const INSTANCE_OWNER_FILE = "instance-owner.json";
+
+const SingleInstanceOwner = Schema.Struct({
+  pid: Schema.Int,
+  stageLabel: Schema.Literals(["Dev", "Beta", "Nightly"]),
+  displayName: Schema.String,
+});
+const SingleInstanceOwnerJson = Schema.fromJsonString(SingleInstanceOwner);
+const decodeSingleInstanceOwner = Schema.decodeUnknownOption(SingleInstanceOwnerJson);
+const encodeSingleInstanceOwner = Schema.encodeUnknownOption(SingleInstanceOwnerJson);
+
+const acquireInstanceOwnerRecord = Effect.fn("desktop.clerk.acquireInstanceOwnerRecord")(function* (
+  userDataPath: string,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const environment = yield* DesktopEnvironment.DesktopEnvironment;
+  const ownerPath = path.join(userDataPath, INSTANCE_OWNER_FILE);
+  const encoded = encodeSingleInstanceOwner({
+    pid: process.pid,
+    stageLabel: environment.branding.stageLabel,
+    displayName: environment.displayName,
+  });
+  if (Option.isNone(encoded)) return;
+  yield* Effect.acquireRelease(
+    fileSystem
+      .makeDirectory(userDataPath, { recursive: true })
+      .pipe(Effect.andThen(fileSystem.writeFileString(ownerPath, encoded.value)), Effect.ignore),
+    () =>
+      fileSystem.readFileString(ownerPath).pipe(
+        Effect.option,
+        Effect.map(Option.flatMap(decodeSingleInstanceOwner)),
+        Effect.flatMap((owner) =>
+          Option.isSome(owner) && owner.value.pid === process.pid
+            ? fileSystem.remove(ownerPath, { force: true }).pipe(Effect.ignore)
+            : Effect.void,
+        ),
+      ),
+  );
+});
+
 function createDesktopClerkBridge(tokenDirectory: string, isDevelopment: boolean) {
   return createClerkBridge({
     storage: storage({ path: tokenDirectory }),
@@ -109,10 +151,11 @@ export const make = Effect.gen(function* () {
   yield* electronApp.setPath("userData", userDataPath);
 
   // Clerk skips the profile lock on macOS. Interrupt before runtime construction because quit is asynchronous.
-  if (!(yield* electronApp.requestSingleInstanceLock)) {
+  if (!(yield* electronApp.requestSingleInstanceLock())) {
     yield* electronApp.quit;
     return yield* Effect.interrupt;
   }
+  yield* acquireInstanceOwnerRecord(userDataPath);
   // Chromium opens these caches at the first event-loop turn, before ready.
   yield* DesktopUserData.clearStaleGpuCaches({
     userDataPath,
