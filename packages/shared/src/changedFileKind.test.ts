@@ -4,6 +4,11 @@ import { classifyChangedFile } from "./changedFileKind.ts";
 
 describe("classifyChangedFile", () => {
   it.each([
+    ["App.xcworkspace/xcshareddata/swiftpm/Package.resolved", "generated"],
+    ["gen/user_pb.d.ts", "generated"],
+    ["proto/user_pb2_grpc.pyi", "generated"],
+    ["lib/models/user.freezed.dart", "generated"],
+    ["src/types.pyi", "code"],
     ["src/contest.py", "code"],
     ["polls/Tests.py", "tests"],
     ["polls/contests.py", "code"],

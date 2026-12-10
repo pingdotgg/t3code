@@ -20,6 +20,9 @@ describe("commandProgramName", () => {
     ['cmd /s /c ""C:\\Program Files\\Git\\cmd\\git.exe" status"', "git.exe"],
     // one quoted pair cannot be told from an inline script: the first word is the program
     ['cmd /c "C:\\Python312\\python scripts\\build.bat"', "python"],
+    // cmd reads a payload attached to /c or /k
+    ['cmd /c"npm test"', "npm"],
+    ["cmd.exe /s /Kgit status", "git"],
     // POSIX shells read `\` as an escape, not a path separator
     ["bash -c 'my\\tool --version'", "mytool"],
     // fish option values: separate, attached, and long, before the script
@@ -100,6 +103,15 @@ describe("commandProgramName", () => {
     expect(commandProgramName(command)).toBe(program);
   });
 
+  it.each([
+    ["! git diff --quiet", "git"],
+    ["bash -c '! grep -q x f && npm test'", "grep"],
+    // negation flips which branch runs, so a later branch must not supply the label
+    ["! true || npm test", null],
+  ])("labels a pipeline negated with `!` by its own program: %s", (command, program) => {
+    expect(commandProgramName(command)).toBe(program);
+  });
+
   it.each(["command -v git", "command -v rg || exit 1"])(
     "does not treat shell lookup and commandless wrapper forms as executions: %s",
     (command) => {
@@ -173,6 +185,7 @@ describe("commandDisplayText with Windows shell wrappers", () => {
       "Get-Date -Format 'yyyy-MM-dd HH:mm:ss'",
     ],
     ['cmd.exe /c "npm test"', "npm test"],
+    ['cmd.exe /c"npm test"', "npm test"],
     ["pwsh -NoProfile -Command -", "pwsh -NoProfile -Command -"],
   ])("shows %j as %j", (input, expected) => {
     expect(commandDisplayText(input)).toBe(expected);

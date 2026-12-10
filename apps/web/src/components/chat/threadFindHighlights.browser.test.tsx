@@ -39,6 +39,29 @@ describe("collectThreadFindRanges", () => {
       collectThreadFindRanges(container, "first needle").map((match) => match.range.toString()),
     ).toEqual(["first\r\nneedle"]);
   });
+
+  it("skips text only screen readers get, such as the footnotes label", () => {
+    const container = row(
+      '<p>Release notes</p><section class="footnotes"><h2 class="sr-only">Footnotes</h2><ol><li><p>More notes</p></li></ol></section>',
+    );
+    expect(
+      collectThreadFindRanges(container, "notes").map((match) => [
+        match.occurrence,
+        match.range.toString(),
+        match.range.startContainer.parentElement?.tagName,
+      ]),
+    ).toEqual([
+      [0, "notes", "P"],
+      [1, "notes", "P"],
+    ]);
+  });
+
+  it("finds a search snippet's phrase across the message's repeated spaces", () => {
+    const container = row('<span class="whitespace-pre-wrap">Please deploy  Café today</span>');
+    expect(
+      collectThreadFindRanges(container, "deploy Café").map((match) => match.range.toString()),
+    ).toEqual(["deploy  Café"]);
+  });
 });
 
 it("reads collapsed spaces as shown for file find and highlights the original text", () => {
