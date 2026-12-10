@@ -936,6 +936,37 @@ function officeWorkerReply(
   return response;
 }
 
+it("keeps a notebook HTML output image whose data URL says image/jpg", async () => {
+  const canvas = new OffscreenCanvas(2, 3);
+  canvas.getContext("2d");
+  const jpeg = new Uint8Array(
+    await (await canvas.convertToBlob({ type: "image/jpeg" })).arrayBuffer(),
+  );
+  const html = `<p>chart</p><img src="data:image/jpg;base64,${btoa(String.fromCharCode(...jpeg))}">`;
+  const bytes = new TextEncoder().encode(
+    JSON.stringify({
+      nbformat: 4,
+      cells: [{ cell_type: "code", source: "show()", outputs: [{ data: { "text/html": html } }] }],
+    }),
+  ).buffer;
+  const worker = new Worker(new URL("./officePreview.worker.ts", import.meta.url), {
+    type: "module",
+  });
+  try {
+    const result = await officeWorkerReply(worker, { type: "open", kind: "ipynb", bytes }, [bytes]);
+    if (result.type !== "notebook") throw new Error("Expected notebook");
+    const output = result.cells[0]!.outputs[0]!;
+    expect(output.kind).toBe("html");
+    const rendered = new DOMParser().parseFromString(
+      sanitizeDocumentHtml(output.text),
+      "text/html",
+    );
+    expect(rendered.images).toHaveLength(1);
+  } finally {
+    worker.terminate();
+  }
+});
+
 it.each(["epub", "odt", "ipynb", "html", "encoded-html", "wrapped-jpeg-html", "unquoted"] as const)(
   "bounds %s image pixels before returning browser markup",
   async (kind) => {
