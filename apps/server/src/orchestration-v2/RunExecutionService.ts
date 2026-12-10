@@ -1291,7 +1291,8 @@ export const layer: Layer.Layer<
         const rootTerminalSeen = yield* Ref.make(false);
         const rootRunFinalized = yield* Ref.make(false);
         const providerThreadOwnerLost = yield* Ref.make(false);
-        const pendingBackgroundProviderTurns = new Set<ProviderTurnId>();
+        // The value is false for a hold that only keeps this run reading.
+        const pendingBackgroundProviderTurns = new Map<ProviderTurnId, boolean>();
         const activeChildProviderTurns = yield* Ref.make<ReadonlySet<ProviderTurnId>>(new Set());
         const activeChildSubagents = yield* Ref.make<ReadonlyMap<NodeId, ThreadId>>(new Map());
         const activeBackgroundTurnItems = yield* Ref.make<
@@ -1654,7 +1655,8 @@ export const layer: Layer.Layer<
             }
           }
         });
-        const agentTurnsSettled = Effect.gen(function* () {
+        // Preview focus follows agent activity, so it passes over holds that are not activity.
+        const agentTurnsSettled = Effect.fnUntraced(function* (activityOnly: boolean) {
           if (!(yield* Ref.get(rootTerminalSeen))) {
             return false;
           }
@@ -1666,8 +1668,8 @@ export const layer: Layer.Layer<
           ) {
             return true;
           }
-          if (pendingBackgroundProviderTurns.size > 0) {
-            return false;
+          for (const isActivity of pendingBackgroundProviderTurns.values()) {
+            if (isActivity || !activityOnly) return false;
           }
           const childProviderTurns = yield* Ref.get(activeChildProviderTurns);
           if (childProviderTurns.size > 0) {
@@ -1692,7 +1694,7 @@ export const layer: Layer.Layer<
             .pipe(Effect.catchCause(() => Effect.succeed(false)));
         });
         const shouldStopProviderEventIngestion = Effect.gen(function* () {
-          if (!(yield* agentTurnsSettled)) {
+          if (!(yield* agentTurnsSettled(false))) {
             return false;
           }
           const terminal = yield* Ref.get(terminalEvent);
@@ -1791,7 +1793,7 @@ export const layer: Layer.Layer<
               activeChildProviderTurns,
               (current) => new Set([...current].filter((id) => routing.ownedProviderTurns.has(id))),
             );
-            for (const id of pendingBackgroundProviderTurns) {
+            for (const id of pendingBackgroundProviderTurns.keys()) {
               if (!routing.ownedProviderTurns.has(id)) {
                 pendingBackgroundProviderTurns.delete(id);
               }
@@ -2031,7 +2033,10 @@ export const layer: Layer.Layer<
           }
           if (event.type === "background_work.updated") {
             if (event.pending) {
-              pendingBackgroundProviderTurns.add(event.providerTurnId);
+              pendingBackgroundProviderTurns.set(
+                event.providerTurnId,
+                event.ingestionOnly !== true,
+              );
             } else {
               pendingBackgroundProviderTurns.delete(event.providerTurnId);
             }
@@ -2051,7 +2056,7 @@ export const layer: Layer.Layer<
                     yield* ingestEvent(yield* routeEvent(event));
                   }),
             Effect.gen(function* () {
-              if (yield* agentTurnsSettled) yield* endPreviewActivity;
+              if (yield* agentTurnsSettled(true)) yield* endPreviewActivity;
               return yield* shouldStopProviderEventIngestion;
             }),
             // A streamed snapshot the filter will hold back writes nothing, so it stays out of
