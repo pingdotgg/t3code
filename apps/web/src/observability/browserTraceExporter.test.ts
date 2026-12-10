@@ -32,6 +32,7 @@ const setup = Effect.fnUntraced(function* (respond: (attempt: number) => Effect.
       update = listener;
       return () => {};
     },
+    subscribePageHidden: () => () => {},
   }).pipe(
     Effect.provideService(HttpClient.HttpClient, http),
     Effect.provide(OtlpSerialization.layerJson),

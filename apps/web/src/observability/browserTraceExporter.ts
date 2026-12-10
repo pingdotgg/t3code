@@ -11,7 +11,7 @@ import * as Exit from "effect/Exit";
 import * as Latch from "effect/Latch";
 import * as Option from "effect/Option";
 import * as Tracer from "effect/Tracer";
-import { HttpClient, HttpClientRequest } from "effect/http";
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { OtlpExporter, OtlpTracer } from "effect/observability";
 
 const MAX_PENDING = 512;
@@ -30,6 +30,7 @@ export const makeBrowserTraceExporter = Effect.fnUntraced(function* (options: {
   readonly resource: Parameters<typeof OtlpTracer.make>[0]["resource"];
   readonly exportIntervalMs: number;
   readonly subscribe: (update: (policy: UploadPolicy | null) => void) => () => void;
+  readonly subscribePageHidden: (update: (hidden: boolean) => void) => () => void;
 }) {
   const clock = yield* Clock.Clock;
   const connected = yield* Latch.make();
@@ -46,12 +47,16 @@ export const makeBrowserTraceExporter = Effect.fnUntraced(function* (options: {
   });
   yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
 
+  // An unloading page runs no timers or stream callbacks, so its last upload must start
+  // synchronously in the pagehide handler, uncompressed and with fetch keepalive.
+  let pageHidden = false;
+
   const whenReady = Effect.gen(function* () {
     while (true) {
       yield* connected.await;
       if (policy === null) continue;
       const remaining = readyAt - clock.currentTimeMillisUnsafe();
-      if (remaining <= 0) return policy;
+      if (remaining <= 0 || pageHidden) return policy;
       yield* Effect.sleep(remaining);
     }
   });
@@ -61,11 +66,21 @@ export const makeBrowserTraceExporter = Effect.fnUntraced(function* (options: {
     HttpClient.mapRequestEffect(
       Effect.fnUntraced(function* (request: HttpClientRequest.HttpClientRequest) {
         const current = yield* whenReady;
-        if (!current.gzip || typeof CompressionStream === "undefined") return request;
+        if (!current.gzip || pageHidden || typeof CompressionStream === "undefined") return request;
         const compressed = yield* HttpClientRequest.compressBody(request, "gzip");
         // Recovery may have started during compression, even against a server without gzip.
         return (yield* whenReady).gzip ? compressed : request;
       }),
+    ),
+    HttpClient.transform((response) =>
+      pageHidden
+        ? Effect.flatMap(Effect.serviceOption(FetchHttpClient.RequestInit), (init) =>
+            Effect.provideService(response, FetchHttpClient.RequestInit, {
+              ...Option.getOrUndefined(init),
+              keepalive: true,
+            }),
+          )
+        : response,
     ),
   );
   const otlp = yield* OtlpTracer.make({
@@ -104,6 +119,12 @@ export const makeBrowserTraceExporter = Effect.fnUntraced(function* (options: {
       while (important.length + routine.length > 0) yield* drainBatch;
     }).pipe(Effect.interruptible, Effect.timeoutOption("3 seconds")),
   );
+  const runFork = Effect.runForkWith(yield* Effect.context());
+  const unsubscribePageHidden = options.subscribePageHidden((hidden) => {
+    pageHidden = hidden;
+    if (hidden && policy !== null && !closed) runFork(drainBatch);
+  });
+  yield* Effect.addFinalizer(() => Effect.sync(unsubscribePageHidden));
   yield* Effect.forkScoped(
     Effect.forever(
       Effect.gen(function* () {
