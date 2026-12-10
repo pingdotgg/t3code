@@ -224,6 +224,18 @@ describe("collectComposerInlineTokens", () => {
     ]);
   });
 
+  it("keeps a skill chip inside bold, italic or strikethrough markers", () => {
+    expect(collectComposerInlineTokens("Look **at $review** now")).toEqual([
+      { type: "skill", value: "review", source: "$review", start: 10, end: 17 },
+    ]);
+    expect(collectComposerInlineTokens("*$review is new* now")).toEqual([
+      { type: "skill", value: "review", source: "$review", start: 1, end: 8 },
+    ]);
+    expect(collectComposerInlineTokens("~~$review~~ now")).toEqual([
+      { type: "skill", value: "review", source: "$review", start: 2, end: 9 },
+    ]);
+  });
+
   it("keeps a file link chip wrapped in parentheses", () => {
     expect(collectComposerInlineTokens("See ([a.md](a.md)) ")).toEqual([
       { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 5, end: 17 },
