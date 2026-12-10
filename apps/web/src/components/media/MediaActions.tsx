@@ -108,8 +108,32 @@ export function useMediaActions(source: MediaActionSource) {
   const copyImage = async () => {
     assertCanReadMedia();
     const desktop = typeof window === "undefined" ? undefined : window.desktopBridge;
+    const directSrc = source.copyImageSrc ?? source.src;
     if (desktop) {
-      const png = await readMediaPng(source.copyImageSrc ?? (await actionUrl()));
+      if (
+        !source.copyImageSrc &&
+        source.asset &&
+        source.reference?.kind === "file" &&
+        desktop.writeClipboardImageFile
+      ) {
+        const copied = await desktop
+          .writeClipboardImageFile({
+            environmentId: source.asset.environmentId,
+            path: source.reference.path,
+          })
+          .catch(() => false);
+        if (copied) return;
+      }
+      if (directSrc) {
+        try {
+          const png = await readMediaPng(directSrc);
+          await desktop.writeClipboardPng(new Uint8Array(await png.arrayBuffer()));
+          return;
+        } catch (error) {
+          if (source.copyImageSrc || !source.asset) throw error;
+        }
+      }
+      const png = await readMediaPng(await actionUrl());
       await desktop.writeClipboardPng(new Uint8Array(await png.arrayBuffer()));
       return;
     }
@@ -119,8 +143,11 @@ export function useMediaActions(source: MediaActionSource) {
       );
     }
     // Start the clipboard write in the user gesture; fetching/decoding may finish later.
-    const png = source.copyImageSrc
-      ? readMediaPng(source.copyImageSrc)
+    const png = directSrc
+      ? readMediaPng(directSrc).catch((error) => {
+          if (source.copyImageSrc || !source.asset) throw error;
+          return actionUrl().then(readMediaPng);
+        })
       : actionUrl().then(readMediaPng);
     await focusedClipboard().write([new ClipboardItem({ "image/png": png })]);
   };
@@ -162,9 +189,10 @@ export function MediaActions({
       const isImage = source.kind === "image";
       const unavailable = !canReadMedia || (source.src === null && source.asset === undefined);
       const canCopyImage =
-        typeof navigator !== "undefined" &&
-        Boolean(focusedClipboard()?.write) &&
-        typeof ClipboardItem !== "undefined";
+        Boolean(typeof window !== "undefined" && window.desktopBridge?.writeClipboardPng) ||
+        (typeof navigator !== "undefined" &&
+          Boolean(focusedClipboard()?.write) &&
+          typeof ClipboardItem !== "undefined");
       const items: ContextMenuItem<MediaActionId>[] = [];
       if (reference?.kind === "file") {
         items.push({ id: "copy-full-path", label: m(msg("Copy full path")) });

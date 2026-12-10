@@ -158,6 +158,27 @@ it("copies through the desktop main process, which works while the window is unf
   expect(state.clipboard).not.toHaveBeenCalled();
 });
 
+it("copies local host PNG files directly from disk without fetching through the renderer", async () => {
+  state.sessions.set(environmentId, {
+    authenticated: true,
+    scopes: ["filesystem:read"],
+  });
+  const writeClipboardImageFile = vi.fn().mockResolvedValue(true);
+  const writeClipboardPng = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("window", { desktopBridge: { writeClipboardImageFile, writeClipboardPng } });
+  const { copyImage } = useMediaActions(hostSource("workspace-file"));
+
+  await copyImage();
+
+  expect(writeClipboardImageFile).toHaveBeenCalledWith({
+    environmentId,
+    path: "/repo/image.png",
+  });
+  expect(state.mint).not.toHaveBeenCalled();
+  expect(state.png).not.toHaveBeenCalled();
+  expect(writeClipboardPng).not.toHaveBeenCalled();
+});
+
 it.each(["workspace-file"] as const)(
   "disables denied %s byte actions and prevents imperative requests",
   async (_tag) => {

@@ -1239,7 +1239,15 @@ export interface DesktopBridge {
   /** Reads http(s) media in the main process, outside renderer CORS and CSP; null on network failure. */
   readMedia: (url: string) => Promise<DesktopMediaRead | null>;
   /** Writes a PNG from the main process; the renderer's clipboard rejects writes while the window is unfocused. */
-  writeClipboardPng: (png: Uint8Array) => Promise<void>;
+  writeClipboardPng: (
+    png: Uint8Array,
+    options?: { readonly text?: string; readonly html?: string },
+  ) => Promise<void>;
+  /** Copies a local PNG file directly from disk in the main process; returns false when unsupported or non-PNG. */
+  writeClipboardImageFile: (input: {
+    readonly environmentId: EnvironmentId;
+    readonly path: string;
+  }) => Promise<boolean>;
   openSystemSettings: (pane: SystemSettingsPane) => Promise<boolean>;
   checkSystemPermission: (pane: SystemSettingsPane) => Promise<boolean>;
   probeRemoteEditors: () => Promise<readonly EditorId[]>;
