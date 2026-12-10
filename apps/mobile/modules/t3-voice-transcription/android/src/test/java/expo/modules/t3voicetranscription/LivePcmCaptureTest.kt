@@ -164,6 +164,111 @@ class LivePcmCaptureTest {
     }
   }
 
+  @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+  @Test fun longDictationWithSlowWritesKeepsUpWithTheMicrophone() = runTest {
+    // A live microphone yields 100 ms of audio every 100 ms; each engine write costs 5 ms.
+    // Pacing each chunk from the previous write fell 5 ms behind per chunk and overflowed
+    // the queue after a few minutes ("Speech recognition fell behind capture.").
+    val chunkCount = 3000
+    val source = object : PcmCaptureSource {
+      override val capacityBytes = 32000
+      var remaining = chunkCount
+      override fun start() = Unit
+      override suspend fun read(buffer: ByteArray, blocking: Boolean): Int {
+        if (remaining == 0) return 0
+        kotlinx.coroutines.delay(100)
+        remaining--
+        return 3200
+      }
+      override fun stop() = Unit
+      override fun release() = Unit
+    }
+    var written = 0L
+    var lastWrite = -1000L
+    var shortestGap = Long.MAX_VALUE
+    val output = object : PcmOutput {
+      override suspend fun write(buffer: ByteArray, count: Int) {
+        val now = testScheduler.currentTime
+        shortestGap = minOf(shortestGap, now - lastWrite)
+        lastWrite = now
+        kotlinx.coroutines.delay(5)
+        written += count
+      }
+      override fun finish() = Unit
+      override fun verifyConsumed() = Unit
+      override fun close() = Unit
+    }
+    val file = File.createTempFile("live-capture-test-", ".pcm")
+    val capture = LivePcmCapture(source, file, output, testScheduler.timeSource)
+    try {
+      capture.start(this, chunkCount / 10.0) {}
+      capture.awaitFinished()
+      assertEquals(chunkCount * 3200L, written)
+      assertTrue("never faster than 4/3 real time", shortestGap >= 75)
+      assertTrue("finished near live", testScheduler.currentTime <= chunkCount * 100L + 1000)
+    } finally {
+      capture.cancel()
+      file.delete()
+    }
+  }
+
+  @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+  @Test fun speechEngineSlowerThanRealTimeGetsTheWholeBacklog() = runTest {
+    // The engine reads each 100 ms chunk in 125 ms (0.8x real time), so a minute of audio
+    // piles up during a 5-minute dictation. A fixed queue overflowed with
+    // "Speech recognition fell behind capture."; the backlog must reach the engine instead,
+    // and recognition must be allowed to finish it about 75 s after the 5-minute cap.
+    val chunkCount = 3000
+    val source = object : PcmCaptureSource {
+      override val capacityBytes = 32000
+      var remaining = chunkCount
+      override fun start() = Unit
+      override suspend fun read(buffer: ByteArray, blocking: Boolean): Int {
+        if (remaining == 0) return 0
+        kotlinx.coroutines.delay(100)
+        remaining--
+        return 3200
+      }
+      override fun stop() = Unit
+      override fun release() = Unit
+    }
+    var written = 0L
+    var lastWrite = -1000L
+    var shortestGap = Long.MAX_VALUE
+    val output = object : PcmOutput {
+      override suspend fun write(buffer: ByteArray, count: Int) {
+        val now = testScheduler.currentTime
+        shortestGap = minOf(shortestGap, now - lastWrite)
+        lastWrite = now
+        kotlinx.coroutines.delay(125)
+        written += count
+      }
+      override fun finish() = Unit
+      override fun verifyConsumed() = Unit
+      override fun close() = Unit
+    }
+    val file = File.createTempFile("live-capture-test-", ".pcm")
+    val capture = LivePcmCapture(source, file, output, testScheduler.timeSource)
+    try {
+      capture.start(this, chunkCount / 10.0) {}
+      val text = collectGoogleVoiceTranscript(
+        livePcmResponses(capture, output) {
+          flow {
+            capture.awaitFinished()
+            emit(SpeechRecognizerResponse.FinalTextResponse("Done.", emptyList()))
+            emit(SpeechRecognizerResponse.CompletedResponse)
+          }
+        }
+      )
+      assertEquals("Done.", text)
+      assertEquals(chunkCount * 3200L, written)
+      assertTrue("never faster than 4/3 real time", shortestGap >= 75)
+    } finally {
+      capture.cancel()
+      file.delete()
+    }
+  }
+
   @Test fun cancellationWaitsForCaptureAndFeederCleanup() = runTest {
     for (phase in listOf("prepared", "reading", "writing")) {
       val source = Source()
