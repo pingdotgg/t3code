@@ -966,68 +966,86 @@ describe("VcsStatusBroadcaster", () => {
     }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
   });
 
-  it.effect("drops the queued auto-pull when only its ineligible checkout alias remains", () => {
-    const active = Array.from({ length: 4 }, (_, i) => `/writer-${i}`);
-    const delayed = "/queued-disable";
-    const control = "/queued-control";
-    const alias = "/enabled-alias";
-    const allowed = new Set([...active, alias, control]);
-    const state: Parameters<typeof layerTestFor>[0] = {
-      currentLocalStatus: { ...baseLocalStatus, isDefaultRef: true, refName: "main" },
-      currentRemoteStatus: baseRemoteStatus,
-      localStatusCalls: 0,
-      remoteStatusCalls: 0,
-      localInvalidationCalls: 0,
-      remoteInvalidationCalls: 0,
-      autoPullEnabled: (cwd) => allowed.has(cwd),
-      fileSystem: FileSystem.makeNoop({
-        realPath: (cwd) => Effect.succeed(cwd === alias ? delayed : cwd),
-      }),
-    };
-    return Effect.gen(function* () {
-      const svc = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
-      yield* Effect.forEach([...active, delayed, control], (cwd) => svc.getStatus({ cwd }));
-      const ready = yield* Queue.unbounded<void>();
-      const entered = yield* Queue.unbounded<string>();
-      const release = yield* Deferred.make<void>();
-      const started = new Set<string>();
-      const reads = new Set<string>();
-      state.currentRemoteStatus = { ...baseRemoteStatus, behindCount: 1 };
-      state.beforeRemoteStatusAt = (cwd) =>
-        Effect.sync(() => {
-          reads.add(cwd);
-        });
-      state.pullCurrentBranch = (cwd) =>
-        Effect.sync(() => {
-          started.add(cwd);
-        }).pipe(
-          Effect.andThen(Queue.offer(entered, cwd)),
-          Effect.andThen(Deferred.await(release)),
-          Effect.as({ status: "pulled" as const, refName: "main", upstreamRef: "origin/main" }),
-        );
-      const subscribe = (cwd: string) =>
-        svc.streamStatus({ cwd }).pipe(
-          Stream.runForEach((event) =>
-            event._tag === "snapshot" ? Queue.offer(ready, undefined) : Effect.void,
-          ),
-          Effect.forkScoped,
-          Effect.tap(() => Queue.take(ready)),
-        );
-      yield* Effect.forEach(active, subscribe);
-      yield* TestClock.adjust("30 seconds");
-      yield* Effect.forEach(active, () => Queue.take(entered));
-      yield* subscribe(delayed);
-      const enabledAlias = yield* subscribe(alias);
-      yield* subscribe(control);
-      yield* TestClock.adjust("30 seconds");
-      assert.isTrue(reads.has(delayed) && reads.has(control));
-      assert.deepEqual([...started].sort(), active);
-      yield* Fiber.interrupt(enabledAlias);
-      yield* Deferred.succeed(release, undefined);
-      assert.equal(yield* Queue.take(entered), control);
-      assert.isFalse(started.has(delayed));
-    }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
-  });
+  it.effect(
+    "retains fresh divergence when a queued auto-pull loses its eligible checkout alias",
+    () => {
+      const active = Array.from({ length: 4 }, (_, i) => `/writer-${i}`);
+      const delayed = "/queued-disable";
+      const control = "/queued-control";
+      const alias = "/enabled-alias";
+      const allowed = new Set([...active, alias, control]);
+      const state: Parameters<typeof layerTestFor>[0] = {
+        currentLocalStatus: { ...baseLocalStatus, isDefaultRef: true, refName: "main" },
+        currentRemoteStatus: baseRemoteStatus,
+        localStatusCalls: 0,
+        remoteStatusCalls: 0,
+        localInvalidationCalls: 0,
+        remoteInvalidationCalls: 0,
+        autoPullEnabled: (cwd) => allowed.has(cwd),
+        fileSystem: FileSystem.makeNoop({
+          realPath: (cwd) => Effect.succeed(cwd === alias ? delayed : cwd),
+        }),
+      };
+      return Effect.gen(function* () {
+        const svc = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+        yield* Effect.forEach([...active, delayed, control], (cwd) => svc.getStatus({ cwd }));
+        const ready = yield* Queue.unbounded<void>();
+        const entered = yield* Queue.unbounded<string>();
+        const release = yield* Deferred.make<void>();
+        const started = new Set<string>();
+        const reads = new Set<string>();
+        const delayedUpdates: Array<number | undefined> = [];
+        const fresh = yield* Deferred.make<void>();
+        state.currentRemoteStatus = { ...baseRemoteStatus, behindCount: 1 };
+        state.beforeRemoteStatusAt = (cwd) =>
+          Effect.sync(() => {
+            reads.add(cwd);
+          });
+        state.pullCurrentBranch = (cwd) =>
+          Effect.sync(() => {
+            started.add(cwd);
+          }).pipe(
+            Effect.andThen(Queue.offer(entered, cwd)),
+            Effect.andThen(Deferred.await(release)),
+            Effect.as({ status: "pulled" as const, refName: "main", upstreamRef: "origin/main" }),
+          );
+        const subscribe = (cwd: string) =>
+          svc.streamStatus({ cwd }).pipe(
+            Stream.runForEach((event) => {
+              if (event._tag === "snapshot") return Queue.offer(ready, undefined);
+              if (event._tag === "remoteUpdated" && cwd === delayed) {
+                delayedUpdates.push(event.remote?.aheadCount);
+                if (event.remote?.aheadCount === 1) return Deferred.succeed(fresh, undefined);
+              }
+              return Effect.void;
+            }),
+            Effect.forkScoped,
+            Effect.tap(() => Queue.take(ready)),
+          );
+        yield* Effect.forEach(active, subscribe);
+        yield* TestClock.adjust("30 seconds");
+        yield* Effect.forEach(active, () => Queue.take(entered));
+        yield* subscribe(delayed);
+        const enabledAlias = yield* subscribe(alias);
+        yield* subscribe(control);
+        yield* TestClock.adjust("30 seconds");
+        assert.isTrue(reads.has(delayed) && reads.has(control));
+        assert.deepEqual([...started].sort(), active);
+        state.currentDivergence = { aheadCount: 1, behindCount: 1 };
+        yield* svc.refreshLocalStatus(delayed);
+        yield* Deferred.await(fresh);
+        assert.equal((yield* svc.getStatus({ cwd: delayed })).aheadCount, 1);
+        assert.deepEqual(delayedUpdates, [1]);
+        yield* Fiber.interrupt(enabledAlias);
+        yield* Deferred.succeed(release, undefined);
+        assert.equal(yield* Queue.take(entered), control);
+        assert.isFalse(started.has(delayed));
+        yield* TestClock.adjust("1 millis");
+        assert.equal((yield* svc.getStatus({ cwd: delayed })).aheadCount, 1);
+        assert.deepEqual(delayedUpdates, [1]);
+      }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
+    },
+  );
 
   it.effect("a remote poll that moves no ref does not re-read local status", () => {
     const state: Parameters<typeof layerTestFor>[0] = {

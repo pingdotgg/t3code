@@ -575,10 +575,17 @@ export const make = Effect.gen(function* () {
   );
 
   const updateCachedRemoteStatus = Effect.fn("VcsStatusBroadcaster.updateCachedRemoteStatus")(
-    function* (cwd: string, remote: CachedRemoteStatus | null, options?: { publish?: boolean }) {
-      upstreamReads.delete(cwd);
+    function* (
+      cwd: string,
+      remote: CachedRemoteStatus | null,
+      options?: { publish?: boolean; observedRemote?: CachedRemoteStatus | null },
+    ) {
       const [changed, value] = yield* Ref.modify(cacheRef, (cache) => {
         const previous = cache.get(cwd) ?? { local: null, remote: null };
+        if (options?.observedRemote !== undefined && previous.remote !== options.observedRemote) {
+          return [[false, previous.remote?.value ?? null], cache] as const;
+        }
+        upstreamReads.delete(cwd);
         const next = remote?.branch === previous.local?.value.refName ? remote : null;
         return [
           [previous.remote?.fingerprint !== next?.fingerprint, next?.value ?? null],
@@ -795,6 +802,7 @@ export const make = Effect.gen(function* () {
           : null,
       inputStamp,
       refreshedLocal,
+      observedRemote: latest?.remote ?? null,
     };
   });
 
@@ -803,6 +811,7 @@ export const make = Effect.gen(function* () {
     remoteRead: CachedRemoteStatus | null,
     policyCwds: ReadonlyArray<string>,
     liveDemand?: Ref.Ref<ReadonlyMap<string, number>>,
+    observedRemote?: CachedRemoteStatus | null,
   ) {
     const background = liveDemand !== undefined;
     const remote = remoteRead?.value ?? null;
@@ -853,10 +862,12 @@ export const make = Effect.gen(function* () {
         Effect.gen(function* () {
           yield* workflow.invalidateStatus(cwd);
           yield* refreshLocalStatusCore(cwd);
-          const { remote: refreshedRemote } = yield* readRemoteStatus(cwd, {
-            refreshUpstream: false,
+          const { remote: refreshedRemote, observedRemote: observedAfterPull } =
+            yield* readRemoteStatus(cwd, { refreshUpstream: false });
+          yield* updateCachedRemoteStatus(cwd, refreshedRemote, {
+            publish: true,
+            ...(background ? { observedRemote: observedAfterPull } : {}),
           });
-          yield* updateCachedRemoteStatus(cwd, refreshedRemote, { publish: true });
           return yield* getStatusParts(cwd);
         }),
       );
@@ -873,7 +884,10 @@ export const make = Effect.gen(function* () {
           return yield* read(
             Effect.gen(function* () {
               yield* refreshLocalStatusCore(cwd);
-              yield* updateCachedRemoteStatus(cwd, remoteRead, { publish: true });
+              yield* updateCachedRemoteStatus(cwd, remoteRead, {
+                publish: true,
+                ...(observedRemote === undefined ? {} : { observedRemote }),
+              });
               return yield* getStatusParts(cwd);
             }),
           );
@@ -895,6 +909,7 @@ export const make = Effect.gen(function* () {
       remote: remoteRead,
       inputStamp,
       refreshedLocal,
+      observedRemote,
     }: Effect.Success<ReturnType<typeof readRemoteStatus>>,
     options?: RemoteRefreshOptions,
   ) {
@@ -908,6 +923,7 @@ export const make = Effect.gen(function* () {
             remoteRead,
             options?.policyCwds ?? [cwd],
             options?.backgroundDemand,
+            background ? observedRemote : undefined,
           );
     if (pulled !== null) {
       if (inputsAtLocalRead !== undefined) yield* Ref.set(inputsAtLocalRead, null);
@@ -922,7 +938,10 @@ export const make = Effect.gen(function* () {
         if (!refreshedLocal) yield* refreshLocalStatusCore(cwd);
         yield* Ref.set(inputsAtLocalRead, inputStamp);
       }
-      return yield* updateCachedRemoteStatus(cwd, remoteRead, { publish: true });
+      return yield* updateCachedRemoteStatus(cwd, remoteRead, {
+        publish: true,
+        ...(background ? { observedRemote } : {}),
+      });
     });
     return yield* background ? backgroundRemotePolls.withPermit(finish) : finish;
   });
