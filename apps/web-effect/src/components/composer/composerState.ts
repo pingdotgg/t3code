@@ -586,6 +586,8 @@ export const ComposerModel = Schema.Struct({
   holdingRestoreKey: Schema.Boolean,
   /** Focus is in the composer; on a phone, a composer without it rests as one row. */
   composerFocused: Schema.Boolean,
+  /** Focus is in the prompt itself, where a question's option keys take Option (Alt). */
+  promptFocused: Schema.Boolean,
   /** apps/web's isMobileViewport: the window is narrower than the `sm` breakpoint. */
   mobileViewport: Schema.Boolean,
   /**
@@ -1042,6 +1044,7 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   PressedHistoryKey: { direction: Schema.Literals(["back", "forward"]) },
   ReceivedEarlierPrompts: {},
   LeftPrompt: {},
+  FocusedPrompt: {},
   /** Focus came into the composer from outside it. */
   FocusedComposer: {},
   /** Focus went from the composer to somewhere outside it. */

@@ -37,6 +37,8 @@ import {
   formatComposerContextReference,
   threadContextRecord,
 } from "@t3tools/shared/composerContextReferences";
+import { isMacPlatform } from "@t3tools/shared/keybindings";
+import { currentPlatform } from "./lib/keybindings.ts";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { EMPTY_SHELL_STATE, EnvironmentShells } from "@t3tools/client-runtime/state/shell";
 import { AppNoDeps } from "./components/App.ts";
@@ -1471,6 +1473,43 @@ it.effect("a digit key picks the open question's option, unless typed into a fie
     yield* play.press("2");
     yield* play.expect(e2e).toHaveAttribute("aria-pressed", "true");
     yield* play.expect(HtmlLocator.role("button", { name: "Submit" })).toExist();
+  }).pipe(Effect.provide(composerLayers({}))),
+);
+
+it.effect("in the answer box, Option (Alt) and a digit picks the question's option", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, {
+      ...threadComposerProps,
+      pendingQuestion: {
+        requestId: RuntimeRequestId.make("req-1"),
+        dismissible: false,
+        canRespond: true,
+        questions: [
+          {
+            id: "tests",
+            header: "Tests",
+            question: "Which suites?",
+            options: [
+              { label: "unit", description: "Fast", value: "unit" },
+              { label: "e2e", description: "Slow", value: "e2e" },
+            ],
+            multiSelect: true,
+            allowCustomAnswer: true,
+          },
+        ],
+      },
+    });
+    const prompt = Locator.attr("data-composer-prompt", "true");
+    const e2e = HtmlLocator.role("button", { name: /^e2e/ });
+    const badge = isMacPlatform(currentPlatform()) ? "⌥2" : "Alt+2";
+    yield* play.expect(Locator.text("2")).toExist();
+    yield* play.focus(prompt);
+    yield* play.expect(Locator.text(badge)).toExist();
+    yield* play.keydown(prompt, "2", { code: "Digit2" });
+    yield* play.expectIgnored();
+    yield* play.expect(e2e).toHaveAttribute("aria-pressed", "false");
+    yield* play.keydown(prompt, "™", { code: "Digit2", alt: true });
+    yield* play.expect(e2e).toHaveAttribute("aria-pressed", "true");
   }).pipe(Effect.provide(composerLayers({}))),
 );
 

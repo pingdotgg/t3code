@@ -67,6 +67,8 @@ const CheckboxMark = (h: H, checked: boolean) =>
 
 interface QuestionPanelOptions {
   readonly busy: boolean;
+  /** The modifier the option keys need, which the answer box's focus adds. */
+  readonly shortcutPrefix: string;
   readonly theme: "dark" | "light";
   readonly cwd: string;
 }
@@ -238,8 +240,8 @@ export function ComposerQuestionPanel(
                           ),
                         index < 9 &&
                           h.span
-                            .class("flex h-5 w-7 shrink-0 items-center justify-center sm:w-6")
-                            .children(Kbd(h).children(String(index + 1))),
+                            .class("flex h-5 min-w-7 shrink-0 items-center justify-end sm:min-w-6")
+                            .children(Kbd(h).children(`${options.shortcutPrefix}${index + 1}`)),
                       ),
                     // The preview sits outside the button: it can hold links.
                     option.preview !== undefined &&

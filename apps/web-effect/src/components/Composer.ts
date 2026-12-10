@@ -2327,29 +2327,62 @@ const activeElementMatches = (selector: string) =>
 
 /**
  * apps/web: with an open question's options shown, digits 1-9 pick its options, unless the key is
- * typed into a field or a dialog, menu or popup has it.
+ * typed into a field or a dialog, menu or popup has it. In the answer box, where a bare digit
+ * types, Option (Alt) and a digit picks instead.
  */
 const questionOptionForKey = (
-  press: Pick<Html.KeyPayload, "key" | "meta" | "ctrl" | "alt" | "editable"> & {
+  press: Pick<Html.KeyPayload, "key" | "code" | "meta" | "ctrl" | "alt" | "shift" | "editable"> & {
     readonly modal: boolean;
   },
   model: Pick<ComposerModel, "questionDraft" | "shownQuestion">,
   props: ComposerProps,
+  inAnswerBox = false,
 ): string | null => {
-  if (press.meta || press.ctrl || press.alt || press.editable || press.modal) return null;
-  if (!/^[1-9]$/.test(press.key)) return null;
+  const digit = inAnswerBox
+    ? answerBoxShortcutDigit(press)
+    : press.meta || press.ctrl || press.alt || press.editable || press.modal
+      ? null
+      : /^[1-9]$/.test(press.key)
+        ? Number(press.key)
+        : null;
+  if (digit === null) return null;
   const question = openQuestion(model, props);
   if (
     question === null ||
     !question.pending.canRespond ||
     props.answeringQuestion === true ||
     question.draft.collapsed === question.question.id ||
-    activeElementMatches('[role="dialog"], [role="menu"], [role="combobox"], [data-slot$="popup"]')
+    (!inAnswerBox &&
+      activeElementMatches(
+        '[role="dialog"], [role="menu"], [role="combobox"], [data-slot$="popup"]',
+      ))
   ) {
     return null;
   }
-  return question.question.options[Number(press.key) - 1]?.value ?? null;
+  return question.question.options[digit - 1]?.value ?? null;
 };
+
+/**
+ * apps/web's answer-box digit: Option+digit, plus Control+digit on macOS, read from the key's code.
+ * Numpad is left out (Alt+numpad types character codes on Windows). On macOS, an Option+digit that
+ * types printable ASCII (UK `#`, German `[`) keeps typing.
+ */
+const answerBoxShortcutDigit = (
+  press: Pick<Html.KeyPayload, "key" | "code" | "meta" | "ctrl" | "alt" | "shift">,
+): number | null => {
+  if (press.meta || press.shift) return null;
+  const isMac = isMacPlatform(currentPlatform());
+  const optionDigit = press.alt && !press.ctrl;
+  const controlDigit = press.ctrl && !press.alt && isMac;
+  if (!optionDigit && !controlDigit) return null;
+  if (optionDigit && isMac && /^[!-/:-~]$/.test(press.key)) return null;
+  const match = /^Digit([1-9])$/.exec(press.code);
+  return match ? Number(match[1]) : null;
+};
+
+/** apps/web marks the option keys with the modifier they need while the answer box has focus. */
+const questionShortcutPrefix = (model: Pick<ComposerModel, "promptFocused">) =>
+  model.promptFocused ? (isMacPlatform(currentPlatform()) ? "⌥" : "Alt+") : "";
 
 /** The command a key press runs under the user's keymap, with the composer's `when` context. */
 const resolveComposerCommand = (
@@ -7231,6 +7264,7 @@ export const ComposerNoDeps = ComposerDef.make({
       threadShortcuts: {},
       holdingRestoreKey: false,
       composerFocused: false,
+      promptFocused: false,
       mobileViewport: false,
       citationComment: null,
       citationAnchor: null,
@@ -8541,13 +8575,15 @@ export const ComposerNoDeps = ComposerDef.make({
     // Leaving the prompt, such as for another thread, saves what the autosave was waiting on.
     LeftPrompt: ($) => {
       const save = pendingDraftSave($);
-      const stopped = $.model.typingEdits > 0 ? $.evolve(typingStopped($.model)) : $;
+      const left = $.model.promptFocused ? $.evolve({ promptFocused: false }) : $;
+      const stopped = $.model.typingEdits > 0 ? left.evolve(typingStopped($.model)) : left;
       return save === null && $.model.historyLoading === null
         ? stopped
         : stopped
             .evolve({ historyLoading: null, unsavedEdits: 0 })
             .run(...(save === null ? [] : [save]));
     },
+    FocusedPrompt: ($) => ($.model.promptFocused ? $.model : $.evolve({ promptFocused: true })),
     FocusedComposer: ($) =>
       $.model.composerFocused ? $.model : $.evolve({ composerFocused: true }),
     BlurredComposer: ($) =>
@@ -9811,6 +9847,10 @@ export const ComposerNoDeps = ComposerDef.make({
       }
       const stashKey = stashKeyMessage(p, model);
       if (stashKey !== null) return stashKey;
+      const option = questionOptionForKey({ ...p, modal: false }, model, props, true);
+      if (option !== null) {
+        return p.repeat ? undefined : ComposerMessage.PickedQuestionOption({ value: option });
+      }
       const modKey = p.meta || p.ctrl;
       if (menuOpen && menu.items.length > 0) {
         // A modified arrow is the editor's: line and document jumps, or word selection.
@@ -9971,6 +10011,7 @@ export const ComposerNoDeps = ComposerDef.make({
                 ? null
                 : ComposerQuestionPanel(h, m, question, {
                     busy: props.answeringQuestion === true,
+                    shortcutPrefix: questionShortcutPrefix(model),
                     theme: props.theme ?? "light",
                     cwd: props.cwd,
                   }),
@@ -10045,6 +10086,7 @@ export const ComposerNoDeps = ComposerDef.make({
                         .attr("aria-label", promptLabel)
                         .attr("data-composer-key", composerFocusKey(props))
                         .attr("data-composer-prompt", "true")
+                        .attr("tabindex", "-1")
                         .class(
                           "peer col-start-1 row-start-1 font-(family-name:--font-composer,var(--font-sans)) text-(length:--font-size-prompt,var(--text-sm)) [&:not([data-editor-loaded])]:-mx-1 [&:not([data-editor-loaded])]:min-h-[2lh] [&:not([data-editor-loaded])]:max-h-52 [&:not([data-editor-loaded])]:overflow-y-auto [&:not([data-editor-loaded])]:px-1 [&:not([data-editor-loaded])]:whitespace-pre-wrap [&:not([data-editor-loaded])]:outline-none",
                         )
@@ -10076,6 +10118,7 @@ export const ComposerNoDeps = ComposerDef.make({
                                 }),
                           }).pipe(Mount.map(promptEditorMessage)),
                         )
+                        .on("focus", ComposerMessage.FocusedPrompt())
                         .on("keydown", keydown, { preventDefault: true }),
                       // The host shows none of the draft until the editor loads; this holds its text
                       // and height meanwhile, so a saved draft is there from the first frame.
