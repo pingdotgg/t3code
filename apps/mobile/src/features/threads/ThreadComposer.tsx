@@ -486,7 +486,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const isExpanded = isFocused || settingsSheetPresentation.keepsComposerExpanded;
   const offeredPromptSuggestion =
     draftMessage.length === 0 ? (props.promptSuggestion ?? null) : null;
-  const { usesLargeControls, paddingVertical: surfacePaddingVertical } = useComposerChrome();
+  const {
+    usesLargeControls,
+    borderRadius: surfaceBorderRadius,
+    paddingVertical: surfacePaddingVertical,
+  } = useComposerChrome();
   const [compactRowWidth, setCompactRowWidth] = useState(0);
   const compactAttachmentLimit = compactRowWidth >= 500 ? 3 : 1;
   // Animate only while typing; a thread switch or restored draft lands in place.
@@ -832,7 +836,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         <ComposerSurface
           animateLayout={false}
           style={{
-            borderRadius: usesLargeControls ? 31 : 27,
+            borderRadius: surfaceBorderRadius,
             borderCurve: "circular",
             overflow: "hidden",
             paddingVertical: surfacePaddingVertical,

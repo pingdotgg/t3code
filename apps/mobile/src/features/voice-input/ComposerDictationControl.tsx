@@ -28,6 +28,10 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
+import {
+  LARGE_COMPOSER_ACTION_CIRCLE,
+  LARGE_COMPOSER_ACTION_WIDTH,
+} from "../../components/composerGeometry";
 import { cn } from "../../lib/cn";
 import type { VoiceComposerPresentation } from "./voiceInputPresentation";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
@@ -345,7 +349,7 @@ function VoiceActionButton({
   const variant = props.variant ?? "plain";
   const loading = props.loading === true;
   const large = props.size === "large";
-  const circleSize = Math.round((large ? 44 : 30) * scale);
+  const circleSize = Math.round((large ? LARGE_COMPOSER_ACTION_CIRCLE : 30) * scale);
   const iconSize = Math.round(
     (variant === "primary" ? (large ? 20 : 16) : large ? 24 : 20) * scale,
   );
@@ -370,7 +374,7 @@ function VoiceActionButton({
         opacity: props.disabled && !props.loading ? 0.4 : 1,
         // Matches ComposerActionButton so the circle stays concentric with the large composer corner.
         // An undefined width would still override the class's 44px width.
-        ...(variant === "primary" && large ? { width: 62 } : null),
+        ...(variant === "primary" && large ? { width: LARGE_COMPOSER_ACTION_WIDTH } : null),
       }}
     >
       <View

@@ -24,6 +24,11 @@ import {
 import type { ScaledTextRole } from "../features/settings/appearance/useScaledTextRole";
 import { MOBILE_TYPOGRAPHY } from "../lib/typography";
 import { useUniwindTheme } from "../lib/useUniwindTheme";
+import {
+  COMPOSER_ROW_HEIGHT,
+  LARGE_COMPOSER_PADDING,
+  LARGE_COMPOSER_RADIUS,
+} from "./composerGeometry";
 import { GlassSurface } from "./ui/GlassSurface";
 
 const COLLAPSED_EDITOR_DEFAULT_INSET = 6;
@@ -250,8 +255,12 @@ export function useComposerChrome() {
   return {
     usesLargeControls,
     controlSize: usesLargeControls ? ("large" as const) : ("regular" as const),
-    borderRadius: usesLargeControls ? 31 : 27,
-    paddingVertical: usesLargeControls ? 9 : floatingSidebarComposer ? 6 : 2,
+    borderRadius: usesLargeControls
+      ? LARGE_COMPOSER_RADIUS
+      : floatingSidebarComposer
+        ? 27
+        : COMPOSER_ROW_HEIGHT / 2,
+    paddingVertical: usesLargeControls ? LARGE_COMPOSER_PADDING : floatingSidebarComposer ? 6 : 0,
   };
 }
 

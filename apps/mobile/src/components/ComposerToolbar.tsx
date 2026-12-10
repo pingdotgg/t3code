@@ -16,6 +16,7 @@ import {
 import Animated, { FadeIn, useReducedMotion } from "react-native-reanimated";
 
 import { cn } from "../lib/cn";
+import { LARGE_COMPOSER_ACTION_CIRCLE, LARGE_COMPOSER_ACTION_WIDTH } from "./composerGeometry";
 import { AppText as Text } from "./ui/AppText";
 import { SymbolView } from "./ui/AppSymbol";
 import { useAndroidControlSizing } from "./ui/useAndroidControlSizing";
@@ -295,7 +296,9 @@ export function ComposerActionButton(props: {
   readonly onTouchStart?: PressableProps["onTouchStart"];
 }) {
   const { scale, smallIconSize } = useAndroidControlSizing();
-  const circleSize = Math.round((props.size === "large" ? 44 : 30) * scale);
+  const circleSize = Math.round(
+    (props.size === "large" ? LARGE_COMPOSER_ACTION_CIRCLE : 30) * scale,
+  );
   const fadeIcon = props.disabled === true && props.variant !== "danger";
   return (
     <Pressable
@@ -303,7 +306,7 @@ export function ComposerActionButton(props: {
       accessibilityRole="button"
       accessibilityState={{ disabled: props.disabled }}
       className="size-[44px] shrink-0 items-center justify-center active:opacity-70"
-      style={props.size === "large" ? { width: 62 } : undefined}
+      style={props.size === "large" ? { width: LARGE_COMPOSER_ACTION_WIDTH } : undefined}
       disabled={props.disabled}
       onPress={props.onPress}
       onLongPress={props.onLongPress}
