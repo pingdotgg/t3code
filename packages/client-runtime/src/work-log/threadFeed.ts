@@ -1791,6 +1791,19 @@ function deriveThreadFeedRunFolds(
     separateSubagentWakeRunIds(latestRun),
   );
   const activeRunId = unsettledRunId(latestRun);
+  const stoppedAtByRunId = new Map<RunId, string>();
+  for (const entry of feed) {
+    if (entry.type !== "activity-group") continue;
+    for (const activity of entry.activities) {
+      const item = activity.projectedItem.item;
+      if (item.type !== "run_interrupt_result" || item.runId === null) continue;
+      stoppedAtByRunId.set(
+        item.runId,
+        maxIsoTimestamp(stoppedAtByRunId.get(item.runId) ?? null, entry.createdAt) ??
+          entry.createdAt,
+      );
+    }
+  }
   const foldsByAnchorId = new Map<string, ThreadFeedRunFold>();
   for (const [runId, group] of groupsByRunId) {
     const hasItem = (matches: (item: OrchestrationV2TurnItem) => boolean) =>
@@ -1800,6 +1813,7 @@ function deriveThreadFeedRunFolds(
           entry.activities.some((activity) => matches(activity.projectedItem.item)),
       );
     const stopped = hasItem((item) => item.type === "run_interrupt_result");
+    const stoppedAt = stoppedAtByRunId.get(runId) ?? null;
     if (
       runId === activeRunId ||
       (runlessWorkActive && runId === runlessKey) ||
@@ -1912,10 +1926,12 @@ function deriveThreadFeedRunFolds(
         );
         const segmentMs = computeElapsedMs(
           anchor.createdAt,
-          entries.map(feedEntryEnd).reduce<string | null>(
-            maxIsoTimestamp,
-            index === group.continuationSegments.length - 1 ? stoppedAt : null,
-          ) ?? anchor.createdAt,
+          entries
+            .map(feedEntryEnd)
+            .reduce<string | null>(
+              maxIsoTimestamp,
+              index === group.continuationSegments.length - 1 ? stoppedAt : null,
+            ) ?? anchor.createdAt,
         );
         return {
           runId: segmentFoldRunId(runId, kind, anchor.id),
