@@ -17,6 +17,7 @@ import {
   type ScopedThreadRef,
   type WorkflowRunDetail,
 } from "@t3tools/contracts";
+import { markdownPlainText } from "@t3tools/shared/markdownPlainText";
 import {
   isAtomCommandInterrupted,
   atomCommandFailureMessage,
@@ -41,13 +42,6 @@ export function reportFailure(title: string, result: AtomCommandResult<unknown, 
     Dialog.alert(title, atomCommandFailureMessage(result, m));
   });
 }
-
-// A fenced block (one cut short runs to the end), a code span, or an emphasis mark.
-const MARKS = /^(`{3,})[^`\n]*\n([\s\S]*?)(?:\n\1[ \t]*$|(?![\s\S]))|`([^`\n]+)`|\*\*|__/gm;
-
-/** Text without Markdown's marks, which plain text would show as they are. Code stays as written. */
-export const plain = (text: string) =>
-  text.replace(MARKS, (_mark, _fence, block?: string, span?: string) => block ?? span ?? "");
 
 export function Card(props: { readonly tone?: "input" | "failed"; readonly children: ReactNode }) {
   return (
@@ -197,7 +191,7 @@ export function BeatCard(props: {
         </Text>
       )}
       {summary.said === null ? null : (
-        <Text className="text-sm text-foreground">{plain(summary.said)}</Text>
+        <Text className="text-sm text-foreground">{markdownPlainText(summary.said)}</Text>
       )}
       {beat.status === "failed" && beat.detail !== null ? (
         <Text className="text-sm text-danger-foreground">{beat.detail}</Text>

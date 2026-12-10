@@ -27,6 +27,7 @@ import {
   type ScopedThreadRef,
   type WorkflowRunDetail,
 } from "@t3tools/contracts";
+import { markdownPlainText } from "@t3tools/shared/markdownPlainText";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -58,13 +59,6 @@ export function workflowQueryError(cause: Cause.Cause<unknown>, resolve: Message
     ? error.message
     : resolve(msg("The environment request failed."));
 }
-
-// A fenced block (one cut short runs to the end), a code span, or an emphasis mark.
-const MARKS = /^(`{3,})[^`\n]*\n([\s\S]*?)(?:\n\1[ \t]*$|(?![\s\S]))|`([^`\n]+)`|\*\*|__/gm;
-
-/** Text without Markdown's marks, which plain text would show as they are. Code stays as written. */
-export const plain = (text: string) =>
-  text.replace(MARKS, (_mark, _fence, block?: string, span?: string) => block ?? span ?? "");
 
 /** apps/mobile's WORKFLOW_TONE_CLASS. */
 export function workflowToneColor(theme: Theme, tone: WorkflowRunTone): string {
@@ -282,7 +276,7 @@ export function BeatCard(props: {
       )}
       {summary.said === null ? null : (
         <Text fontSize={14} color={theme.foreground}>
-          {plain(summary.said)}
+          {markdownPlainText(summary.said)}
         </Text>
       )}
       {beat.status === "failed" && beat.detail !== null ? (

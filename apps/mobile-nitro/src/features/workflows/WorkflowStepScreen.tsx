@@ -6,6 +6,7 @@ import {
   workflowResultLines,
   workflowRunChildren,
 } from "@t3tools/client-runtime/workflows";
+import { markdownPlainText } from "@t3tools/shared/markdownPlainText";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -20,7 +21,6 @@ import {
   BeatCard,
   Card,
   Facts,
-  plain,
   useWorkflowSessionId,
   useWorkflowThreadTarget,
   workflowQueryError,
@@ -90,7 +90,7 @@ export function WorkflowStepScreen() {
               const lines =
                 quickStep.said === null
                   ? workflowResultLines(quickStep.result)
-                  : [{ label: null, value: plain(quickStep.said) }];
+                  : [{ label: null, value: markdownPlainText(quickStep.said) }];
               return (
                 <View key={quickStep.name} layout={{ gap: 4 }}>
                   <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
