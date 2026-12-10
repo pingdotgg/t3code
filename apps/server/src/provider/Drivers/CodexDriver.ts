@@ -76,6 +76,7 @@ import { makeCodexCliAuth } from "../CodexCliAuth.ts";
 import { codexUsageReader } from "./codexUsage.ts";
 import * as CodexInstallation from "../CodexInstallation.ts";
 import * as CodexManagedTokenBroker from "../CodexManagedTokenBroker.ts";
+import { withCodexInstanceShadowHome } from "../CodexManagedHome.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -207,10 +208,20 @@ export const CodexDriver: ProviderDriver<
       yield* mergeProviderInstanceEnvironment(environment, yield* HostProcess.Environment),
     );
     const environmentHome = processEnv.CODEX_HOME;
-    const homeConfig =
+    const inheritedHomeConfig =
       !config.homePath.trim() && environmentHome?.trim()
         ? { ...config, homePath: environmentHome }
         : config;
+    const ownsHome =
+      config.homePath.trim().length > 0 ||
+      environment.some((variable) => variable.name.toUpperCase() === "CODEX_HOME");
+    const homeConfig = ownsHome
+      ? inheritedHomeConfig
+      : yield* withCodexInstanceShadowHome(
+          (yield* ServerConfig.ServerConfig).stateDir,
+          instanceId,
+          inheritedHomeConfig,
+        );
     const homeLayout = yield* resolveCodexHomeLayout(homeConfig);
     const continuationIdentity = codexContinuationIdentity(homeLayout);
     const stampInstance = withInstanceIdentity({
