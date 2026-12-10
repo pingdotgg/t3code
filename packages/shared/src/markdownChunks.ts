@@ -122,7 +122,8 @@ function classifyFlowLines(source: string) {
         kinds.set(line, "inline-code");
       }
     } else if (node.type === "code" && position && i < topLevelCount) {
-      const first = source[(position.start.offset ?? 0) + bomOffset];
+      // From the line start, so a fence indented one to three spaces counts too.
+      const first = source[(position.start.offset ?? 0) - position.start.column + 1 + bomOffset];
       if (first !== " " && first !== "\t") continue;
       for (let line = position.start.line; line <= position.end.line; line++) {
         kinds.set(line, "indented-code");
