@@ -179,6 +179,7 @@ type NewTaskFlowContextValue = {
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
   readonly submitting: boolean;
   readonly branchesLoading: boolean;
+  readonly branchesError: string | null;
   readonly availableBranches: ReadonlyArray<VcsRef>;
   readonly currentCheckoutBranchName: string | null;
   readonly runtimeMode: RuntimeMode;
@@ -1008,6 +1009,7 @@ export function NewTaskFlowProvider(
     attachments,
     submitting,
     branchesLoading,
+    branchesError: branchState.error,
     availableBranches,
     currentCheckoutBranchName,
     runtimeMode,

@@ -16,6 +16,7 @@ import {
   type ThreadSearchScope,
 } from "@t3tools/client-runtime/state/thread-search";
 import {
+  GitCommandError,
   ProjectSearchContentsError,
   PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH,
   THREAD_SEARCH_QUERY_MAX_LENGTH,
@@ -252,6 +253,55 @@ const vcsRefPagesAtom = Atom.family((pagesKey: string) => {
   );
 });
 
+const isGitCommandError = Schema.is(GitCommandError);
+
+function formatBranchListError(cause: Cause.Cause<unknown>, resolve: MessageResolver): string {
+  const squashed = Cause.squash(cause);
+  if (isGitCommandError(squashed)) {
+    return squashed.detail;
+  }
+  return (
+    (squashed instanceof Error ? errorDisplayMessage(squashed, resolve) : null) ??
+    resolve(msg("Failed to load refs."))
+  );
+}
+
+const BRANCH_LIST_ERROR_WAIT_MS = 3_000;
+
+// Sending can be the first read of refs, so give an in-flight first load a moment to fail.
+export async function readBranchListError(
+  environmentId: EnvironmentId,
+  cwd: string,
+  resolve: MessageResolver = m,
+): Promise<string | null> {
+  const atom = vcsRefPageAtom(JSON.stringify([environmentId, cwd, ""]), undefined);
+  const isSettled = (result: AsyncResult.AsyncResult<unknown, unknown>) =>
+    !AsyncResult.isInitial(result) && !AsyncResult.isWaiting(result);
+  const result = await new Promise<AsyncResult.AsyncResult<unknown, unknown>>((settle) => {
+    let latest = appAtomRegistry.get(atom);
+    if (isSettled(latest)) {
+      settle(latest);
+      return;
+    }
+    let done = false;
+    let unsubscribe: (() => void) | undefined;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timeout);
+      unsubscribe?.();
+      settle(latest);
+    };
+    const timeout = setTimeout(finish, BRANCH_LIST_ERROR_WAIT_MS);
+    unsubscribe = appAtomRegistry.subscribe(atom, (next) => {
+      latest = next;
+      if (isSettled(next)) finish();
+    });
+    if (done) unsubscribe();
+  });
+  return result._tag === "Failure" ? formatBranchListError(result.cause, resolve) : null;
+}
+
 export function usePaginatedBranches(target: VcsRefTarget, resolve: MessageResolver = m) {
   // Leave unkeyed; mismatches already reset cursors, and a seeded key would break caching across the hook.
   const [pagination, setPagination] = useState<{
@@ -301,16 +351,7 @@ export function usePaginatedBranches(target: VcsRefTarget, resolve: MessageResol
   }
   const shownData = isLoadingFirstPage && settled?.sourceKey === sourceKey ? settled.data : data;
   const isFetchingNextPage = isPaginatedBranchesNextPagePending(results);
-  const error =
-    failed?._tag === "Failure"
-      ? (() => {
-          const cause = Cause.squash(failed.cause);
-          return (
-            (cause instanceof Error ? errorDisplayMessage(cause, resolve) : null) ??
-            resolve(msg("Failed to load refs."))
-          );
-        })()
-      : null;
+  const error = failed?._tag === "Failure" ? formatBranchListError(failed.cause, resolve) : null;
   const refresh = () => {
     setPagination({ targetKey, cursors: INITIAL_BRANCH_CURSORS });
     if (targetKey !== null) {

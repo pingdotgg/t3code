@@ -24856,5 +24856,7 @@
   "ca834f7ebabb9f37": [["label"], ": wykorzystano ", ["used"], "% na ", ["accounts"], " kontach"],
   "39b83a62239554fc": "Zresetuj kierunek pasków limitów użycia do domyślnego",
   "1d28859f957f9a4b": "Wykorzystano",
-  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"]
+  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"],
+  "945ae68c3e1580db": ["Nie udało się wczytać gałęzi na ", ["environment"], ": ", ["error"]],
+  "f036f4df0b9ee83b": ["Nie udało się wczytać gałęzi: ", ["error"]]
 }

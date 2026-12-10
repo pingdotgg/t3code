@@ -2174,6 +2174,15 @@ describe("rejected git refs", () => {
       reason: "push_rejected_non_fast_forward" as const,
       detail: "Pull or rebase",
     },
+    {
+      label: "a corrupt or missing loose object",
+      stderr: [
+        "error: object file /secret-repo/.git/objects/b9/8d07aea50bf5a5cda35238b5471b564f4db48e is empty",
+        "fatal: missing object b98d07aea50bf5a5cda35238b5471b564f4db48e for refs/remotes/origin/HEAD",
+      ],
+      reason: "corrupt_repository" as const,
+      detail: "missing or corrupt objects",
+    },
   ])("names $label without quoting stderr", ({ stderr, reason, detail }) =>
     Effect.gen(function* () {
       const error = yield* failWith(stderr.join("\n"));
@@ -2182,6 +2191,88 @@ describe("rejected git refs", () => {
       assert.include(error.detail, detail);
       for (const text of leakedText) assert.notInclude(error.message, text);
     }),
+  );
+
+  it.effect("classifies stderr when Git exits on a signal", () =>
+    Effect.gen(function* () {
+      const spawner = ChildProcessSpawner.make(() =>
+        Effect.succeed(
+          ChildProcessSpawner.makeHandle({
+            ...makeNonRepositoryHandle(),
+            exitCode: Effect.fail(
+              PlatformError.systemError({
+                _tag: "Unknown",
+                module: "ChildProcess",
+                method: "exitCode",
+                description: "Process interrupted due to receipt of signal: 'SIGTRAP'",
+              }),
+            ),
+            stderr: Stream.encodeText(
+              Stream.make(
+                "error: object file /secret-repo/.git/objects/b9/8d07aea50bf5a5cda35238b5471b564f4db48e is empty\n",
+              ),
+            ),
+          }),
+        ),
+      );
+      const layer = GitVcsDriver.layer.pipe(
+        Layer.provide(layerServerConfig),
+        Layer.provideMerge(
+          Layer.merge(
+            Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
+            Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          ),
+        ),
+      );
+
+      const error = yield* Effect.gen(function* () {
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        return yield* driver
+          .execute({
+            operation: "GitVcsDriver.listRefs.snapshotRefs",
+            cwd: "/repo",
+            args: ["for-each-ref", "refs/heads", "refs/remotes"],
+          })
+          .pipe(Effect.flip);
+      }).pipe(Effect.provide(layer));
+
+      assert.deepInclude(error, { reason: "corrupt_repository" });
+      assert.include(error.detail, "missing or corrupt objects");
+      for (const text of leakedText) assert.notInclude(error.message, text);
+    }),
+  );
+
+  it.effect("reports corrupt_repository detail from listRefs instead of generic fallback", () =>
+    Effect.gen(function* () {
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* makeTmpDir();
+      yield* initRepoWithCommit(cwd);
+
+      const defaultBranch = (yield* git(cwd, ["branch", "--show-current"])).trim();
+      yield* git(cwd, ["checkout", "-b", "remote-tip"]);
+      yield* git(cwd, ["commit", "--allow-empty", "-m", "remote tip"]);
+      const remoteSha = (yield* git(cwd, ["rev-parse", "HEAD"])).trim();
+      yield* git(cwd, ["checkout", defaultBranch]);
+      yield* git(cwd, ["update-ref", "refs/remotes/origin/main", remoteSha]);
+      yield* git(cwd, ["branch", "-D", "remote-tip"]);
+
+      const objectPath = path.join(
+        cwd,
+        ".git",
+        "objects",
+        remoteSha.slice(0, 2),
+        remoteSha.slice(2),
+      );
+      yield* fs.chmod(objectPath, 0o644);
+      yield* fs.writeFileString(objectPath, "");
+
+      const error = yield* driver.listRefs({ cwd, refresh: true }).pipe(Effect.flip);
+      assert.deepInclude(error, { reason: "corrupt_repository" });
+      assert.include(error.detail, "missing or corrupt objects");
+      assert.notInclude(error.detail, "Git ref snapshot enumeration failed.");
+    }).pipe(Effect.provide(layerTest)),
   );
 });
 

@@ -652,6 +652,10 @@ const GIT_FAILURE_REASON_PATTERNS: ReadonlyArray<readonly [RegExp, GitCommandFai
   // The same prefix also reports permission errors, which retrying cannot fix.
   [/could not lock config file .+: File exists/i, "config_locked"],
   [
+    /(?:object file .+ is empty|loose object [0-9a-f]+[^\n]*is corrupt|corrupt loose object|missing object [0-9a-f]+ for refs\/|unable to unpack [0-9a-f]+ header)/i,
+    "corrupt_repository",
+  ],
+  [
     /(?:authentication failed|could not read Username|could not read Password|permission denied \([a-z-]+(?:,[a-z-]+)*\)|permission denied, please try again)/i,
     "authentication_failed",
   ],
@@ -687,13 +691,15 @@ const GIT_FAILURE_REASON_DETAILS: Partial<Record<GitCommandFailureReason, string
     "The remote has commits this branch doesn't have. Pull or rebase, then push again.",
   config_locked:
     "Another Git process kept the repository's config locked. Wait for it to finish, then retry.",
+  corrupt_repository:
+    "The Git repository has missing or corrupt objects. Run git fsck in the repository to inspect and repair it.",
 };
 
-function gitFailureDetail(reason: GitCommandFailureReason | null): string {
-  return (
-    (reason === null ? undefined : GIT_FAILURE_REASON_DETAILS[reason]) ??
-    "Git command exited with a non-zero status."
-  );
+function gitFailureDetail(
+  reason: GitCommandFailureReason | null,
+  fallback = "Git command exited with a non-zero status.",
+): string {
+  return (reason === null ? undefined : GIT_FAILURE_REASON_DETAILS[reason]) ?? fallback;
 }
 
 // Existing non-commit objects share the missing-ref fatal diagnostic; Git
@@ -1646,7 +1652,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ),
           );
 
-        const [stdout, stderr, exitCode] = yield* Effect.all(
+        const [stdout, stderr, exitCodeResult] = yield* Effect.all(
           [
             endGitOnError(
               collectOutput(
@@ -1668,16 +1674,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 input.keepLineCallbacksAfterTruncation,
               ),
             ),
-            child.exitCode.pipe(
-              Effect.mapError(
-                (cause) =>
-                  new GitCommandError({
-                    ...gitCommandContext(commandInput),
-                    detail: "Failed to read Git process exit code.",
-                    cause,
-                  }),
-              ),
-            ),
+            Effect.result(child.exitCode),
             input.stdin === undefined
               ? Effect.void
               : endGitOnError(
@@ -1699,8 +1696,27 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 ),
           ],
           { concurrency: "unbounded" },
-        ).pipe(Effect.map(([stdout, stderr, exitCode]) => [stdout, stderr, exitCode] as const));
+        ).pipe(
+          Effect.map(
+            ([stdout, stderr, exitCodeResult]) => [stdout, stderr, exitCodeResult] as const,
+          ),
+        );
         yield* trace2Monitor.flush;
+
+        if (Result.isFailure(exitCodeResult)) {
+          // Wait for stderr to finish draining before failing so signal-terminated Git runs
+          // (such as Apple Git trapping after reporting a corrupt loose object) still classify.
+          const reason = classifyGitFailure(stderr.text);
+          return yield* new GitCommandError({
+            ...gitCommandContext(commandInput),
+            ...(reason === null ? {} : { reason }),
+            detail: gitFailureDetail(reason, "Failed to read Git process exit code."),
+            stdoutLength: stdout.text.length,
+            stderrLength: stderr.text.length,
+            cause: exitCodeResult.failure,
+          });
+        }
+        const exitCode = exitCodeResult.success;
 
         if (!input.allowNonZeroExit && exitCode !== 0) {
           const reason = classifyGitFailure(stderr.text);
@@ -1829,7 +1845,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           new GitCommandError({
             ...gitCommandContext({ operation, cwd, args }),
             ...(reason === null ? {} : { reason }),
-            detail: options.fallbackErrorDetail ?? gitFailureDetail(reason),
+            detail: gitFailureDetail(reason, options.fallbackErrorDetail),
             ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
             stdoutLength: result.stdout.length,
             stderrLength: result.stderr.length,

@@ -749,7 +749,7 @@ export function NewTaskDraftScreen(props: {
           ? gt`Starting the thread…`
           : flow.workspaceMode === "worktree" &&
               (!flow.isGitRepoKnown || (flow.isGitRepo && !flow.selectedBranchName))
-            ? gt`Choose a base branch before creating a worktree.`
+            ? (flow.branchesError ?? gt`Choose a base branch before creating a worktree.`)
             : null
       : gt`Wait for shared content to finish importing.`;
   const chooseProject = () => {

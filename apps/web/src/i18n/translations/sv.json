@@ -23062,5 +23062,7 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % använt över ", ["accounts"], " konton"],
   "39b83a62239554fc": "Återställ riktning för användningsgränsstaplar till standard",
   "1d28859f957f9a4b": "Använt",
-  "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"]
+  "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"],
+  "945ae68c3e1580db": ["Kunde inte läsa in grenar på ", ["environment"], ": ", ["error"]],
+  "f036f4df0b9ee83b": ["Kunde inte läsa in grenar: ", ["error"]]
 }
