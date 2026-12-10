@@ -55,7 +55,7 @@ export function ThreadSideChatsRow(props: {
                 actions={[
                   {
                     id: "delete",
-                    title: gt("Delete side chat"),
+                    title: gt`Delete side chat`,
                     image: "trash",
                     attributes: { destructive: true },
                   },
@@ -68,13 +68,13 @@ export function ThreadSideChatsRow(props: {
                   accessibilityRole="button"
                   accessibilityLabel={
                     needs === null
-                      ? gt("Open side chat {title}", { title: sideChat.title })
+                      ? gt`Open side chat ${{ title: sideChat.title }}`
                       : needs === "approval"
-                        ? gt("Open side chat {title}, needs approval", { title: sideChat.title })
-                        : gt("Open side chat {title}, needs input", { title: sideChat.title })
+                        ? gt`Open side chat ${{ title: sideChat.title }}, needs approval`
+                        : gt`Open side chat ${{ title: sideChat.title }}, needs input`
                   }
                   className="max-w-48 flex-row items-center gap-1.5 rounded-full bg-subtle px-2.5 py-1"
-                  accessibilityActions={[{ name: "delete", label: gt("Delete side chat") }]}
+                  accessibilityActions={[{ name: "delete", label: gt`Delete side chat` }]}
                   onAccessibilityAction={(event) => {
                     if (event.nativeEvent.actionName === "delete") confirmDeleteThread(sideChat);
                   }}

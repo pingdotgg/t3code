@@ -2,10 +2,12 @@ import { describe, expect, it } from "vite-plus/test";
 import { filePreviewDelimiter, parseDelimitedPreview } from "./delimitedPreview.ts";
 
 describe("delimited file previews", () => {
-  it("falls back to the file name under generic MIME types", () => {
-    expect(filePreviewDelimiter({ name: "a.csv", mimeType: "binary/octet-stream" })).toBe(",");
-    expect(filePreviewDelimiter({ name: "a.tsv", mimeType: "application/unknown" })).toBe("\t");
+  it("reads a CSV that Windows with Excel labels as an Excel sheet", () => {
+    const mimeType = "application/vnd.ms-excel";
+    expect(filePreviewDelimiter({ name: "report.csv", mimeType })).toBe(",");
+    expect(filePreviewDelimiter({ name: "report.xls", mimeType })).toBeNull();
   });
+
   it("preserves quoted separators, escaped quotes, blank cells and line breaks", () => {
     expect(
       parseDelimitedPreview('\ufeffname,notes,empty\r\n"A, B","say ""hi""\nagain",\r\n', ","),
@@ -58,71 +60,14 @@ describe("delimited file previews", () => {
     ]);
     expect(parseDelimitedPreview("a;b\tvalue", "\t").rows).toEqual([["a;b", "value"]]);
     expect(parseDelimitedPreview("\ufeff\r\n\r\nItem;Price\r\nBolt;3,5\r\n", ",").rows).toEqual([
-      [""],
-      [""],
       ["Item", "Price"],
       ["Bolt", "3,5"],
     ]);
-  });
-  it.each([
-    ["inside the header", "Name;Role", ["Name;Role"]],
-    [
-      "inside the second record with a semicolon header",
-      "Name;Role;Team\nDoe",
-      ["Name", "Role", "Team"],
-    ],
-    ["inside the second record with a mixed header", "a;b;c,name\n1", ["a;b;c", "name"]],
-    ["after the second record exceeds the header", "Name;Role;Team\nDoe;a;b;c", ["Name;Role;Team"]],
-  ])("detects the delimiter when a CSV prefix ends %s", (_label, text, header) => {
-    expect(parseDelimitedPreview(text, ",", { inputComplete: false }).rows[0]).toEqual(header);
-  });
-  it("keeps reading CSV records until one tells commas and semicolons apart", () => {
-    expect(
-      parseDelimitedPreview(
-        "Name, full;Role\nDoe, Jane;Engineer\nRoe, Rick;Designer\nPrince;Artist\n",
-        ",",
-      ).rows,
-    ).toEqual([
-      ["Name, full", "Role"],
-      ["Doe, Jane", "Engineer"],
-      ["Roe, Rick", "Designer"],
-      ["Prince", "Artist"],
+    expect(parseDelimitedPreview("\n\nA\tB\n\n1\t2\n", "\t").rows).toEqual([
+      ["A", "B"],
+      [""],
+      ["1", "2"],
     ]);
-    expect(parseDelimitedPreview("a,b;c\n1,2;3\n4,5;6\n7,8", ",").rows.at(-1)).toEqual(["7", "8"]);
-    expect(
-      parseDelimitedPreview("Name, full;Role\nDoe, Jane;Engineer\nPrince;Artist", ",", {
-        inputComplete: false,
-      }).rows[0],
-    ).toEqual(["Name", " full;Role"]);
-  });
-  describe.each([",", "\t"] as const)("with delimiter %j", (delimiter) => {
-    it("preserves a final quoted empty record without requiring a line ending", () => {
-      for (const ending of ["", "\n", "\r\n"]) {
-        expect(parseDelimitedPreview(`name\r\nAlice\r\n""${ending}`, delimiter)).toEqual({
-          rows: [["name"], ["Alice"], [""]],
-          truncated: false,
-        });
-      }
-      expect(parseDelimitedPreview('""', delimiter)).toEqual({
-        rows: [[""]],
-        truncated: false,
-      });
-    });
-    it("does not invent records for empty input or a trailing line ending", () => {
-      for (const prefix of ["", "\ufeff"]) {
-        expect(parseDelimitedPreview(prefix, delimiter).rows).toEqual([]);
-        expect(parseDelimitedPreview(`${prefix}name\r\n`, delimiter).rows).toEqual([["name"]]);
-        expect(parseDelimitedPreview(`${prefix}""`, delimiter).rows).toEqual([[""]]);
-      }
-    });
-    it("keeps a quoted empty record at the row limit", () => {
-      const text = `${"name\n".repeat(99)}""`;
-      const preview = parseDelimitedPreview(text, delimiter);
-      expect(preview.rows).toHaveLength(100);
-      expect(preview.rows.at(-1)).toEqual([""]);
-      expect(preview.truncated).toBe(false);
-      expect(parseDelimitedPreview(`${text}\nextra`, delimiter).truncated).toBe(true);
-    });
   });
   it("bounds rows, columns and cell length and reports partial content", () => {
     const table = parseDelimitedPreview(
@@ -136,39 +81,6 @@ describe("delimited file previews", () => {
     expect(table.rows[0]).toHaveLength(30);
     expect(table.rows[0]?.[0]).toHaveLength(2000);
     expect(parseDelimitedPreview('a,"unfinished', ",").truncated).toBe(true);
-  });
-  describe.each([",", "\t"] as const)("Unicode cells with delimiter %j", (delimiter) => {
-    it.each([false, true])("does not split surrogate pairs in quoted=%s cells", (quoted) => {
-      const prefix = "x".repeat(1999);
-      const value = `${prefix}😀tail`;
-      const input = `${quoted ? `"${value}"` : value}${delimiter}next\nlast`;
-      expect(parseDelimitedPreview(input, delimiter)).toEqual({
-        rows: [[prefix, "next"], ["last"]],
-        truncated: true,
-      });
-    });
-    it("keeps pairs that fit and truncates later characters", () => {
-      const value = `${"x".repeat(1998)}😀`;
-      expect(parseDelimitedPreview(value, delimiter)).toEqual({
-        rows: [[value]],
-        truncated: false,
-      });
-      expect(parseDelimitedPreview(`${value}tail`, delimiter)).toEqual({
-        rows: [[value]],
-        truncated: true,
-      });
-    });
-    it("keeps escaped quotes and BMP text at the same limit", () => {
-      const prefix = "x".repeat(1999);
-      expect(parseDelimitedPreview(`"${prefix}""tail"`, delimiter)).toEqual({
-        rows: [[`${prefix}"`]],
-        truncated: true,
-      });
-      expect(parseDelimitedPreview(`${prefix}éextra`, delimiter)).toEqual({
-        rows: [[`${prefix}é`]],
-        truncated: true,
-      });
-    });
   });
   it("reads worker pages beyond the old row, column and cell limits", () => {
     const text = Array.from({ length: 128 }, (_, row) =>

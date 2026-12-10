@@ -41,6 +41,10 @@ export const localEnvironmentIdAtom = createLocalEnvironmentIdAtom({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
 });
 
+export function readHostEnvironmentId(): string | null {
+  return appAtomRegistry.get(hostEnvironmentIdAtom);
+}
+
 export function startHostEnvironmentLookup(): void {
   void window.desktopBridge
     ?.getHostEnvironmentId?.()

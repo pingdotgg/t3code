@@ -1,5 +1,5 @@
 import type { DesktopPreviewColorScheme } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
 import { Minus, MoreVertical, Plus as PlusIcon, RotateCcw } from "lucide-react";
 
 import { Button } from "~/components/ui/button";
@@ -22,11 +22,11 @@ import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
 const COLOR_SCHEME_OPTIONS: ReadonlyArray<{
   value: DesktopPreviewColorScheme;
-  label: string;
+  label: string | Msg;
 }> = [
-  { value: "system", label: msg("System", { $context: "color scheme" }) },
-  { value: "light", label: msg("Light", { $context: "color scheme" }) },
-  { value: "dark", label: msg("Dark", { $context: "color scheme" }) },
+  { value: "system", label: msg({ context: "color scheme" })`System` },
+  { value: "light", label: msg({ context: "color scheme" })`Light` },
+  { value: "dark", label: msg({ context: "color scheme" })`Dark` },
 ];
 
 export interface PreviewMoreMenuActions {
@@ -62,7 +62,7 @@ const MenuTriggerButton = () => {
       render={
         <MenuTrigger
           render={
-            <Button variant="ghost" size="icon-xs" type="button" aria-label={gt("Preview menu")} />
+            <Button variant="ghost" size="icon-xs" type="button" aria-label={gt`Preview menu`} />
           }
         />
       }
@@ -114,13 +114,13 @@ export function PreviewMoreMenu({
         {actions.toggleNativePictureInPicture ? (
           <MenuItem onClick={actions.toggleNativePictureInPicture} disabled={disabled}>
             {nativePictureInPicture
-              ? gt("Close separate preview window")
-              : gt("Open separate preview window")}
+              ? gt`Close separate preview window`
+              : gt`Open separate preview window`}
           </MenuItem>
         ) : null}
         {move ? <MenuItem onClick={move.onMove}>{move.label}</MenuItem> : null}
         <MenuItem onClick={onToggleDeviceToolbar} disabled={disabled}>
-          {deviceToolbarVisible ? gt("Hide device toolbar") : gt("Show device toolbar")}
+          {deviceToolbarVisible ? gt`Hide device toolbar` : gt`Show device toolbar`}
         </MenuItem>
         <MenuSub>
           <MenuSubTrigger disabled={disabled}>
@@ -155,7 +155,7 @@ export function PreviewMoreMenu({
               size="icon-xs"
               type="button"
               onClick={actions.zoomOut}
-              aria-label={gt("Zoom out")}
+              aria-label={gt`Zoom out`}
               disabled={disabled}
             >
               <Minus />
@@ -168,7 +168,7 @@ export function PreviewMoreMenu({
               size="icon-xs"
               type="button"
               onClick={actions.zoomIn}
-              aria-label={gt("Zoom in")}
+              aria-label={gt`Zoom in`}
               disabled={disabled}
             >
               <PlusIcon />
@@ -178,7 +178,7 @@ export function PreviewMoreMenu({
               size="icon-xs"
               type="button"
               onClick={actions.resetZoom}
-              aria-label={gt("Reset zoom")}
+              aria-label={gt`Reset zoom`}
               disabled={disabled}
             >
               <RotateCcw />

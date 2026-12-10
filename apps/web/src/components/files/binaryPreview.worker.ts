@@ -12,18 +12,26 @@ import {
   type BinaryWorkerRequest,
   type BinaryWorkerResult,
 } from "./binaryPreviewProtocol";
-import { PreviewError } from "./previewFailure";
+import { isPreviewError, PreviewError } from "./previewFailure";
+import { bytesSource, httpByteSource, listDiskImage, type DiskImageListing } from "./diskImage";
 
 let database: Database | null = null;
 let tables: string[] = [];
 // Entries over the preview limit keep only their size, so their payload is never copied.
 let files = new Map<string, Uint8Array<ArrayBuffer> | number>();
+let diskImage: DiskImageListing | null = null;
+let diskImageEntries: Promise<unknown> = Promise.resolve();
 const reply = (result: BinaryWorkerResult) => self.postMessage(result, { transfer: [] });
 const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
-async function gunzip(bytes: ArrayBuffer) {
-  const reader = new Blob([bytes])
-    .stream()
+async function gunzipMember(bytes: Uint8Array<ArrayBuffer>, limit: number) {
+  // A stream over the view, not a Blob, so each attempt does not copy the rest of the file.
+  const reader = new ReadableStream<Uint8Array<ArrayBuffer>>({
+    start(controller) {
+      controller.enqueue(bytes);
+      controller.close();
+    },
+  })
     .pipeThrough(new DecompressionStream("gzip"))
     .getReader();
   const chunks: Uint8Array<ArrayBuffer>[] = [];
@@ -33,14 +41,75 @@ async function gunzip(bytes: ArrayBuffer) {
       const { value, done } = await reader.read();
       if (done) break;
       length += value.length;
-      if (length > BINARY_PREVIEW_MAX_BYTES || length > bytes.byteLength * ARCHIVE_MAX_RATIO)
-        throw new PreviewError({ code: "archive-expanded-too-large" });
+      if (length > limit) throw new PreviewError({ code: "archive-expanded-too-large" });
       chunks.push(value);
     }
   } finally {
     await reader.cancel();
   }
   return new Uint8Array(await new Blob(chunks).arrayBuffer());
+}
+
+// DecompressionStream rejects a second member (`cat a.gz b.gz`) as junk, so a rest that does not
+// decode whole is cut at each gzip header. A header-like run in the data fails as truncated and
+// costs a re-decode; a single member (a .tar.gz of .gz files stores many) is tried whole first,
+// and a crafted file gets a few false cuts before it fails.
+const GZIP_MAX_FALSE_CUTS = 16;
+
+async function gunzip(bytes: ArrayBuffer) {
+  const data = new Uint8Array(bytes);
+  const limit = Math.min(
+    Math.max(BINARY_PREVIEW_MAX_BYTES, data.length),
+    data.length * ARCHIVE_MAX_RATIO,
+  );
+  const isHeader = (at: number) => data[at] === 0x1f && data[at + 1] === 0x8b && data[at + 2] === 8;
+  const members: Uint8Array<ArrayBuffer>[] = [];
+  let length = 0;
+  let falseCuts = 0;
+  let start = 0;
+  do {
+    const decode = (end: number) =>
+      gunzipMember(data.subarray(start, end), limit - length).then(
+        (bytes) => ({ bytes, cause: null }),
+        (cause: unknown) => ({ bytes: null, cause }),
+      );
+    const whole = await decode(data.length);
+    let member = whole;
+    let end = data.length;
+    for (let cut = start; member.bytes === null;) {
+      if (isPreviewError(member.cause)) throw member.cause;
+      if (cut > start && ++falseCuts > GZIP_MAX_FALSE_CUTS) throw whole.cause;
+      do cut++;
+      while (cut < data.length && !isHeader(cut));
+      if (cut >= data.length) throw whole.cause;
+      end = cut;
+      member = await decode(end);
+    }
+    members.push(member.bytes);
+    length += member.bytes.length;
+    start = end;
+  } while (start < data.length);
+  return new Uint8Array(await new Blob(members).arrayBuffer());
+}
+
+// Historic SunOS/BSD tar summed header bytes as signed chars, so accept either sum. A blank
+// field reads as 0, which high-bit bytes can bring the signed sum to, so 0 never matches it.
+function tarChecksumMatches(bytes: Uint8Array<ArrayBuffer>, offset: number, stored: number) {
+  let checksum = 0;
+  let signedChecksum = 0;
+  for (let index = 0; index < 512; index++) {
+    const byte = index >= 148 && index < 156 ? 32 : bytes[offset + index]!;
+    checksum += byte;
+    signedChecksum += byte < 128 ? byte : byte - 256;
+  }
+  return stored === checksum || (stored !== 0 && stored === signedChecksum);
+}
+
+// A TAR gzipped under a plain .gz name is recognized by a first header whose checksum holds.
+function startsWithTarHeader(bytes: Uint8Array<ArrayBuffer>) {
+  if (bytes.length < 512) return false;
+  const field = new TextDecoder().decode(bytes.subarray(148, 156)).split("\0", 1)[0]!.trim();
+  return /^[0-7]+$/.test(field) && tarChecksumMatches(bytes, 0, Number.parseInt(field, 8));
 }
 
 function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
@@ -71,10 +140,7 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
     if (bytes.subarray(offset, offset + 512).every((byte) => byte === 0)) break;
     if (entries.length >= ARCHIVE_MAX_ENTRIES)
       throw new PreviewError({ code: "archive-too-many-entries" });
-    let checksum = 0;
-    for (let index = 0; index < 512; index++)
-      checksum += index >= 148 && index < 156 ? 32 : bytes[offset + index]!;
-    if (checksum !== number(offset + 148, 8))
+    if (!tarChecksumMatches(bytes, offset, number(offset + 148, 8)))
       throw new PreviewError({ code: "tar-header-damaged" });
     const type = text(offset + 156, 1);
     const metadata = type === "L" || type === "K" || type === "x" || type === "g";
@@ -98,7 +164,6 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
       path.length > 1024 ||
       !Number.isSafeInteger(size) ||
       size < 0 ||
-      size > BINARY_PREVIEW_MAX_BYTES ||
       offset + 512 + size > bytes.length
     )
       throw new PreviewError({ code: "archive-entry-damaged" });
@@ -137,6 +202,8 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
     } else if (
       type === "" ||
       type === "0" ||
+      // Contiguous files are regular files to every extractor.
+      type === "7" ||
       type === "5" ||
       // A hard link shares an earlier member's bytes; one without that member is skipped.
       (type === "1" && linkpath && files.has(linkpath))
@@ -147,13 +214,15 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
         (attributes.mtime ? Number(attributes.mtime) : gnuNumber(offset + 136, 12)) * 1000;
       const date = new Date(modified);
       const linked = type === "1" ? files.get(linkpath) : undefined;
+      // Old (v7) archives mark a folder only by a trailing slash on a plain member.
+      const directory = type === "5" || (type !== "1" && path.endsWith("/"));
       entries.push({
         path,
         size: typeof linked === "number" ? linked : (linked?.length ?? size),
-        directory: type === "5",
+        directory,
         modified: Number.isNaN(date.getTime()) ? null : date.toISOString(),
       });
-      if (type === "5") {
+      if (directory) {
         files.delete(path);
         files.delete(path.replace(/\/+$/, ""));
       } else files.set(path, linked ?? (size > ARCHIVE_ENTRY_MAX_BYTES ? size : content.slice()));
@@ -172,6 +241,15 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
 }
 
 async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, password?: string) {
+  if (input.type === "entry" && diskImage) {
+    // Reads finish out of order, but the viewer matches replies to requests by arrival order.
+    const image = diskImage;
+    const read = diskImageEntries.then(() => image.readFile(input.path, ARCHIVE_ENTRY_MAX_BYTES));
+    diskImageEntries = read.catch(() => undefined);
+    const bytes = await read;
+    reply({ type: "entry", path: input.path, bytes });
+    return;
+  }
   if (input.type === "entry") {
     const bytes = files.get(input.path);
     if (bytes === undefined) throw new PreviewError({ code: "archive-entry-unavailable" });
@@ -212,8 +290,20 @@ async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, p
     });
     return;
   }
-  if (input.bytes.byteLength > BINARY_PREVIEW_MAX_BYTES)
-    throw new PreviewError({ code: "file-too-large" });
+  if ("src" in input) {
+    const source = await httpByteSource(
+      input.src,
+      input.fullDownloadLimit ?? BINARY_PREVIEW_MAX_BYTES,
+    );
+    diskImage = await listDiskImage(source);
+    reply({
+      type: "archive",
+      entries: diskImage.entries,
+      volume: diskImage.volume,
+      sizeBytes: source.size,
+    });
+    return;
+  }
   if (input.kind === "sqlite") {
     const [{ default: initSqlJs }, { default: wasmUrl }] = await Promise.all([
       import("sql.js"),
@@ -246,7 +336,11 @@ async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, p
       (input.bytes.byteLength >= 4 &&
         [0x04034b50, 0x06054b50].includes(new DataView(input.bytes).getUint32(0, true)))
     ) {
-      const archive = await boundedZip(input.bytes, BINARY_PREVIEW_MAX_BYTES, { password });
+      const archive = await boundedZip(input.bytes, BINARY_PREVIEW_MAX_BYTES, {
+        password,
+        maxFileBytes: Infinity,
+        totalLimit: Math.max(BINARY_PREVIEW_MAX_BYTES, input.bytes.byteLength),
+      });
       entries = [...archive].map(([path, file]) => {
         files.set(path, file.bytes);
         return {
@@ -255,7 +349,11 @@ async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, p
           directory: file.directory,
           // ZIP stores wall-clock time without a zone, while JSZip reads those fields as UTC.
           // Omitting "Z" marks the timestamp as wall-clock so the viewer formats its calendar date.
-          modified: Number.isNaN(file.date.getTime()) ? null : file.date.toISOString().slice(0, -1),
+          // DOS dates start in 1980; an unset (all zero) field reads as 30 Nov 1979, so it has none.
+          modified:
+            Number.isNaN(file.date.getTime()) || file.date.getUTCFullYear() < 1980
+              ? null
+              : file.date.toISOString().slice(0, -1),
         };
       });
     } else if (
@@ -266,12 +364,20 @@ async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, p
       if (/\.(tar\.gz|tgz)$/i.test(input.name)) entries = tarEntries(bytes);
       else {
         const path = input.name.replace(/\.gz$/i, "") || "contents";
-        if (/\.tar$/i.test(path)) entries = tarEntries(bytes);
+        if (/\.tar$/i.test(path) || startsWithTarHeader(bytes)) entries = tarEntries(bytes);
         else {
           files.set(path, bytes);
           entries = [{ path, size: bytes.length, directory: false, modified: null }];
         }
       }
+    } else if (
+      input.bytes.byteLength >= 512 &&
+      new DataView(input.bytes, input.bytes.byteLength - 512).getUint32(0) === 0x6b6f6c79
+    ) {
+      // A disk image whose name did not say so ends in a UDIF "koly" trailer.
+      diskImage = await listDiskImage(bytesSource(new Uint8Array(input.bytes)));
+      reply({ type: "archive", entries: diskImage.entries, volume: diskImage.volume });
+      return;
     } else entries = tarEntries(new Uint8Array(input.bytes));
     reply({ type: "archive", entries });
   }

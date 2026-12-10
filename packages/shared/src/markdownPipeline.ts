@@ -31,8 +31,6 @@ import {
 
 export { chatMarkdownImageSource, type ChatMarkdownImageProperties };
 
-export { remarkEnableOrderedListNumbers } from "./markdownOrderedListNumbers.ts";
-
 type MarkdownImageHastNode = {
   type?: string;
   value?: string;
@@ -52,6 +50,8 @@ function scanRawHtmlAnchors(rawType: "raw" | "html") {
   return (tree: MarkdownImageHastNode) => {
     const anchors: Array<MarkdownImageHastNode | null> = [];
     const anchorAt = new Map<MarkdownImageHastNode, MarkdownImageHastNode | null>();
+    // A bare `<a>` opened in an attributed anchor closes it only if the bare one closes too.
+    const nested = new Set<MarkdownImageHastNode>();
     let rawTextTag: string | undefined;
     const visit = (node: MarkdownImageHastNode) => {
       if (node.type === rawType && typeof node.value === "string") {
@@ -78,9 +78,15 @@ function scanRawHtmlAnchors(rawType: "raw" | "html") {
           ) {
             rawTextTag = opening;
           } else if (opening === "a") {
-            anchors.push(node.value === tag && /^<a\s*\/?>$/i.test(tag) ? node : null);
+            const bare = node.value === tag && /^<a\s*\/?>$/i.test(tag);
+            if (anchors.at(-1) === null) {
+              if (bare) nested.add(node);
+              else anchors.pop();
+            }
+            anchors.push(bare ? node : null);
           } else if (closing === "a") {
-            anchors.pop();
+            const anchor = anchors.pop();
+            if (anchor && nested.has(anchor)) anchors.pop();
           }
         }
       } else if (rawType === "html" && node.type === "text" && (rawTextTag || anchors.length > 0)) {
@@ -437,7 +443,10 @@ function remarkNormalizeLinksAndTagInlineCode() {
 
 export function remarkAssistantInsights(this: Processor) {
   return (tree: Root, file: { value: unknown }) => {
-    const source = String(file.value);
+    const text = String(file.value);
+    // Positions skip the one leading BOM the parser consumes; the reparse keeps it for that.
+    const bom = text.startsWith("\uFEFF") ? "\uFEFF" : "";
+    const source = text.slice(bom.length);
     if (!source.includes("★ Insight")) return;
     const protectedRanges: { start: number; end: number; code: boolean }[] = [];
     const inspect = (node: RootContent | PhrasingContent) => {
@@ -490,7 +499,7 @@ export function remarkAssistantInsights(this: Processor) {
       return output;
     });
     if (starts.size === 0) return;
-    const parsed = this.parse(lines.join("")) as Root;
+    const parsed = this.parse(bom + lines.join("")) as Root;
     const restorePosition = (node: RootContent | PhrasingContent) => {
       if (node.position) {
         for (const point of [node.position.start, node.position.end]) {

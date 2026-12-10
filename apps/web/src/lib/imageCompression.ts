@@ -6,6 +6,7 @@ import {
 import { msg } from "gt-react";
 
 import { m } from "../i18n/messages";
+import { loadHeicDecoder } from "./heicDecoder";
 import {
   createCanvas,
   type EncodeCanvas,
@@ -25,10 +26,13 @@ import type {
 } from "./imageCompression.worker";
 
 const MAX_DIMENSION = IMAGE_ATTACHMENT_MAX_EDGE;
+/** Attachment contracts cap names at 255 characters. */
+const MAX_ATTACHMENT_NAME_LENGTH = 255;
 export const MAX_STASH_IMAGE_DATA_URL_CHARS = 1_300_000;
 /** Bound source decoding: enormous ImageBitmaps can OOM the tab before resizing. */
 export const MAX_COMPRESSIBLE_SOURCE_BYTES = 50 * 1024 * 1024;
 const MAX_HEIC_DECODE_PIXELS = 64_000_000;
+const MAX_HEIC_TOP_LEVEL_BOXES = 64;
 const QUALITY_STEPS = [0.92, 0.85, 0.78, 0.68] as const;
 const FALLBACK_SCALE_STEPS = [0.75, 0.55] as const;
 const HEIC_IMAGE_MIME_TYPE = /^image\/hei(?:c|f)$/i;
@@ -115,7 +119,20 @@ type HeicMetadataResult =
 
 async function readHeicMetadata(file: File): Promise<HeicMetadataResult> {
   const unreadable = { ok: false, reason: "unreadable" } as const;
-  const metadata = await file.slice(0, MAX_IMAGE_METADATA_BYTES).arrayBuffer();
+  // Top-level boxes such as `free` or `mdat` can precede `meta`, so skip their payloads unread.
+  let metaOffset = 0;
+  for (let boxes = 0; boxes < MAX_HEIC_TOP_LEVEL_BOXES && metaOffset + 8 <= file.size; boxes++) {
+    const header = new DataView(await file.slice(metaOffset, metaOffset + 16).arrayBuffer());
+    if (header.getUint32(4) === 0x6d657461) break;
+    const extended = header.getUint32(0) === 1;
+    if (extended && header.byteLength < 16) return unreadable;
+    const size = extended ? Number(header.getBigUint64(8)) : header.getUint32(0);
+    if (size < (extended ? 16 : 8) || size > file.size - metaOffset) return unreadable;
+    metaOffset += size;
+  }
+  const metadata = await file
+    .slice(metaOffset, metaOffset + MAX_IMAGE_METADATA_BYTES)
+    .arrayBuffer();
   const view = new DataView(metadata);
   const meta = findHeicMetadataBox(view, 0, view.byteLength, 0x6d657461);
   if (!meta || meta.payloadOffset + 4 > meta.endOffset) return unreadable;
@@ -191,8 +208,12 @@ export function dataUrlToFile(dataUrl: string, name: string, mimeType: string): 
 function fileNameForMimeType(name: string, mimeType: string): string {
   const extension = mimeType === "image/webp" ? ".webp" : ".jpg";
   const dotIndex = name.lastIndexOf(".");
-  const base = dotIndex > 0 ? name.slice(0, dotIndex) : name;
-  return `${base}${extension}`;
+  const base = (dotIndex > 0 ? name.slice(0, dotIndex) : name).slice(
+    0,
+    MAX_ATTACHMENT_NAME_LENGTH - extension.length,
+  );
+  // Don't leave half of a surrogate pair where the name was cut.
+  return `${/[\uD800-\uDBFF]$/.test(base) ? base.slice(0, -1) : base}${extension}`;
 }
 
 function canRecompress(): boolean {
@@ -495,6 +516,7 @@ export async function compressImageToByteLimit(
   maxBytes: number,
   options?: { preferredMimeType?: "image/jpeg"; sourceSizeBytes?: number },
 ): Promise<CompressImageFileResult> {
+  if (file.size === 0) return { ok: false, reason: "unreadable" };
   const fitted = await fitImageFileToMaxEdge(file);
   if (fitted && fitted.file.size <= maxBytes) {
     return { ok: true, file: fitted.file, recompressed: true, imageSize: fitted.imageSize };
@@ -581,7 +603,7 @@ async function convertHeicImage(
         : undefined;
     const decodedNatively = bitmap !== undefined;
     if (!bitmap) {
-      const { heicTo } = await import("heic-to/csp");
+      const { heicTo } = await loadHeicDecoder();
       bitmap = await heicTo({ blob: file, type: "bitmap" });
     }
     const imageSize = fitImageAttachmentSize(bitmap) ?? {

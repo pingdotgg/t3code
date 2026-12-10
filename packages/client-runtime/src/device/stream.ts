@@ -12,7 +12,7 @@ import { createCanvasFrameSink, type DeviceFrameSink } from "./frame.ts";
 import { type DeviceHubAccess, withDeviceHubQuery } from "./hubAccess.ts";
 import type { DevicePlatform } from "@t3tools/contracts";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 export type DeviceStreamStatus = "connecting" | "streaming" | "error";
 
@@ -79,8 +79,7 @@ type WebRtcSettings = typeof webRtcSettingsSchema.Type;
 const decodeLeaseEnd = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ reason: Schema.String })),
 );
-const leaseEnded = (reason: string, resolve: MFunctionType) =>
-  resolve(msg("Device lease ended: {reason}", { reason }));
+const leaseEnded = (reason: string, resolve: M) => resolve(msg`Device lease ended: ${{ reason }}`);
 const decodeTransportLocked = Schema.decodeUnknownOption(
   Schema.Struct({
     error: Schema.Literal("stream_transport_locked"),
@@ -416,7 +415,7 @@ export function createDeviceStreamClient(
   target: DeviceStreamTarget,
   output: HTMLCanvasElement | DeviceFrameSink,
   events: DeviceStreamEvents,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): DeviceStreamClient {
   const { access, platform, deviceId } = target;
   const sink = "present" in output ? output : createCanvasFrameSink(output);
@@ -659,7 +658,7 @@ export function createDeviceStreamClient(
     if (!isCurrent() || epoch !== decoderEpoch) return false;
     if (!support.supported) {
       if (platform === "android")
-        fail(resolve(msg("This browser cannot decode {codec}.", { codec: config.codec })));
+        fail(resolve(msg`This browser cannot decode ${{ codec: config.codec }}.`));
       return false;
     }
     try {
@@ -668,7 +667,7 @@ export function createDeviceStreamClient(
       return true;
     } catch (cause) {
       if (platform === "android")
-        fail(resolve(msg("Video decoder: {message}", { message: (cause as Error).message })));
+        fail(resolve(msg`Video decoder: ${{ message: (cause as Error).message }}`));
       return false;
     }
   };
@@ -762,6 +761,11 @@ export function createDeviceStreamClient(
           return;
         }
       }
+      // Simlock routes this path for as long as the lease lives, so a 404 means it ended.
+      if (serveSimOnly && response.status === 404) {
+        await response.body?.cancel();
+        return fail(resolve(msg("This device is no longer available. Open it again to continue.")));
+      }
       if (target.panelId && [400, 404, 405, 410].includes(response.status)) {
         await response.body?.cancel();
         setStatus(
@@ -822,18 +826,14 @@ export function createDeviceStreamClient(
                   setStatus(
                     "error",
                     resolve(
-                      msg("This browser cannot decode this device's {codec} stream.", {
-                        codec: avcCodecString(chunk.payload),
-                      }),
+                      msg`This browser cannot decode this device's ${{ codec: avcCodecString(chunk.payload) }} stream.`,
                     ),
                   );
                 else if (target.videoOnly)
                   setStatus(
                     "error",
                     resolve(
-                      msg("This browser cannot decode the Duo panel's {codec} stream.", {
-                        codec: avcCodecString(chunk.payload),
-                      }),
+                      msg`This browser cannot decode the Duo panel's ${{ codec: avcCodecString(chunk.payload) }} stream.`,
                     ),
                   );
                 else fallBackToMjpeg();
@@ -1078,9 +1078,7 @@ export function createDeviceStreamClient(
         // Any other refusal means this serve-sim will not stream WebRTC.
         if (mjpegIfWebRtcStalls && response.status !== 409) return webRtcToMjpeg();
         return retry(
-          resolve(
-            msg("Device stream offer failed ({status}). Retrying…", { status: response.status }),
-          ),
+          resolve(msg`Device stream offer failed (${{ status: response.status }}). Retrying…`),
         );
       }
       const answer = decodeWebRtcAnswer(await response.json());
@@ -1193,10 +1191,14 @@ export function createDeviceStreamClient(
     if (!serveSimOnly) await primeIosHelper(session);
     if (stopped || generation !== session) return;
     const ws = new WebSocket(wsUrl(`/helper/ws?device=${device}`));
+    let opened = false;
     ws.binaryType = "arraybuffer";
     socket = ws;
     iosInputAdmitted = false;
     iosInputUnavailable = false;
+    ws.onopen = () => {
+      opened = true;
+    };
     ws.onmessage = (event) => {
       if (stopped || socket !== ws) return;
       if (!(event.data instanceof ArrayBuffer)) return;
@@ -1260,7 +1262,7 @@ export function createDeviceStreamClient(
       if (event.code === 4001)
         return fail(
           leaseEnded(
-            event.reason || resolve(msg("ended", { $context: "device lease end reason" })),
+            event.reason || resolve(msg({ context: "device lease end reason" })`ended`),
             resolve,
           ),
         );
@@ -1272,7 +1274,7 @@ export function createDeviceStreamClient(
       if (
         event.code === 1008 ||
         event.code === 4401 ||
-        (event.code === 1006 && access.query.wsTicket)
+        (event.code === 1006 && !opened && access.query.wsTicket)
       )
         return handleUnauthorized();
       scheduleRetry("input", () => void connectIosInput());
@@ -1286,10 +1288,12 @@ export function createDeviceStreamClient(
     const ws = new WebSocket(
       wsUrl(`/ws?device=${device}&${inputOnly ? "video=0" : "frame-meta=1"}`),
     );
+    let opened = false;
     ws.binaryType = "arraybuffer";
     socket = ws;
     ws.onopen = () => {
       if (stopped || socket !== ws) return;
+      opened = true;
       if (!inputOnly) connecting();
       events.onInputConnected(true);
     };
@@ -1343,7 +1347,7 @@ export function createDeviceStreamClient(
       if (
         event.code === 1008 ||
         event.code === 4401 ||
-        (event.code === 1006 && access.query.wsTicket)
+        (event.code === 1006 && !opened && access.query.wsTicket)
       )
         return handleUnauthorized();
       if (!inputOnly) {
