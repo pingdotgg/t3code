@@ -10122,7 +10122,22 @@
   "c99ddd7befe319d0": ["Saved the policy for ", ["organization"]],
   "479399190a553894": "Organizacja",
   "a96c8598ac960564": "Odrzuć zmiany",
+  "205893bb09e22321": "Edit company policy",
   "0846be9859422699": "Save policy",
+  "b68b48e00ebf9580": [
+    "Editing the policy for ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (version",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "). Saved changes reach everyone in the organization. Rows the policy can't set are dimmed."
+  ],
   "1381f649a54865d2": "Nazwa",
   "0df7409935f71813": "Shown on every setting the policy locks.",
   "da4322cd004fd20e": "Organization name",
@@ -22642,6 +22657,7 @@
   "aa30e856573729b0": "Bloki kodu, diffy, podglądy plików i terminal.",
   "08b028810a47dcf4": "Typografia",
   "a1fdf30827883729": ["Rodzina ", ["title"]],
+  "41455f3acdf7c6c2": "The organization's policy can't set this.",
   "f185179de4cad4e1": [
     "Nie udało się znaleźć najnowszego wydania ",
     ["label"],
@@ -22872,6 +22888,9 @@
     ["idleMinutes"],
     " min bezczynności"
   ],
+  "b0c56c28315d4004": "Policy rule",
+  "b55e418d7ea48186": "Default",
+  "5308bf90f08146cb": "Hide from users",
   "d0e96f3fe761fab8": "Niestandardowy punkt końcowy API",
   "8666717172688da8": "Sprawdzanie statusu dostawcy",
   "e855a298a345f695": "Oczekiwanie, aż serwer zgłosi szczegóły instalacji i uwierzytelnienia.",

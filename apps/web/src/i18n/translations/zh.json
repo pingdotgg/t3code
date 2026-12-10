@@ -8387,7 +8387,22 @@
   "c99ddd7befe319d0": ["Saved the policy for ", ["organization"]],
   "479399190a553894": "组织",
   "a96c8598ac960564": "放弃更改",
+  "205893bb09e22321": "Edit company policy",
   "0846be9859422699": "Save policy",
+  "b68b48e00ebf9580": [
+    "Editing the policy for ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (version",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "). Saved changes reach everyone in the organization. Rows the policy can't set are dimmed."
+  ],
   "1381f649a54865d2": "名称",
   "0df7409935f71813": "Shown on every setting the policy locks.",
   "da4322cd004fd20e": "Organization name",
@@ -19767,6 +19782,7 @@
   "aa30e856573729b0": "代码块、差异、文件预览和终端。",
   "08b028810a47dcf4": "字体排版",
   "a1fdf30827883729": [["title"], " 字体"],
+  "41455f3acdf7c6c2": "The organization's policy can't set this.",
   "f185179de4cad4e1": ["无法在此环境的 npm 仓库中找到最新的 ", ["label"], " 版本。"],
   "6809d46f90948c8f": "正在检查版本…",
   "9009d3dd5fa62bb6": ["无法切换到 ", ["label"]],
@@ -19972,6 +19988,9 @@
     ["idleMinutes"],
     " 分钟后停止"
   ],
+  "b0c56c28315d4004": "Policy rule",
+  "b55e418d7ea48186": "Default",
+  "5308bf90f08146cb": "Hide from users",
   "d0e96f3fe761fab8": "自定义 API 端点",
   "8666717172688da8": "正在检查提供方状态",
   "e855a298a345f695": "正在等待服务器返回安装和认证信息。",

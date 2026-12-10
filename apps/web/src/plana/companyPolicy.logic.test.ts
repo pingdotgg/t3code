@@ -3,6 +3,12 @@ import { STARTING_ORG_POLICY } from "@t3tools/shared/planaStartingPolicy";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  policyDraftSettings,
+  settingForKey,
+  withHiddenSetting,
+  withPolicyValues,
+} from "../components/settings/managedPolicyEdit.logic";
+import {
   clientSettingPathsForRow,
   hiddenSettingRowIds,
   policyDocumentProblem,
@@ -13,6 +19,69 @@ import {
   withProviderInstance,
   withUi,
 } from "./companyPolicy.logic";
+
+describe("editing the company policy from Settings rows", () => {
+  it("writes row changes into the policy, keeping locks, and reads them back", () => {
+    const start: ManagedPolicyDocument = {
+      schemaVersion: 1,
+      organization: "Acme Fastigheter",
+      clientSettings: { toolCallVisibility: { value: "zen", locked: true } },
+    };
+    const edited = withHiddenSetting(
+      withPolicyValues(
+        start,
+        {
+          toolCallVisibility: "hideAll",
+          enableAgentBrowserAccess: false,
+          // Not something an admin manages: dropped.
+          favorites: [],
+        },
+        settingForKey,
+      ),
+      "chatWidth",
+      true,
+    );
+    expect(edited.clientSettings).toEqual({
+      toolCallVisibility: { value: "hideAll", locked: true },
+    });
+    expect(edited.settings).toEqual({ enableAgentBrowserAccess: { value: false, locked: false } });
+    expect(edited.ui?.hiddenSettings).toEqual(["chatWidth"]);
+    expect(policyDocumentProblem(edited)).toBeUndefined();
+
+    const settings = policyDraftSettings(edited);
+    expect(settings.toolCallVisibility).toBe("hideAll");
+    expect(settings.enableAgentBrowserAccess).toBe(false);
+    expect(withHiddenSetting(edited, "chatWidth", false).ui).toBeUndefined();
+  });
+
+  it("writes sidebarRowLayout into the policy and leaves unmapped fontSizeInterface out", () => {
+    const start: ManagedPolicyDocument = {
+      schemaVersion: 1,
+      organization: "Acme Fastigheter",
+      clientSettings: {
+        sidebarRowLayout: { value: { top: ["title"], hidden: ["branch"] }, locked: true },
+      },
+    };
+    const edited = withPolicyValues(
+      start,
+      {
+        sidebarRowLayout: { top: ["title", "spacer", "time"], hidden: ["branch"] },
+        fontSizeInterface: 16,
+      },
+      settingForKey,
+    );
+    expect(edited.clientSettings?.sidebarRowLayout).toEqual({
+      value: { top: ["title", "spacer", "time"], hidden: ["branch"] },
+      locked: true,
+    });
+    expect(edited.clientSettings?.fontSizeInterface).toBeUndefined();
+    expect(policyDocumentProblem(edited)).toBeUndefined();
+    expect(policyDraftSettings(edited).sidebarRowLayout).toEqual({
+      top: ["title", "spacer", "time"],
+      hidden: ["branch"],
+    });
+  });
+});
 
 describe("company policy logic", () => {
   it("sets, reads, and clears policy entries including nested overrides", () => {

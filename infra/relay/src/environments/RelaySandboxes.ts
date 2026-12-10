@@ -180,7 +180,7 @@ export const layerRpc = (
   background?: (effect: Effect.Effect<void>) => Effect.Effect<void>,
 ) => Layer.succeed(SandboxClient, makeRpc(client, background));
 
-const hasPendingDeletion = Effect.fn("relay.sandboxes.has_pending_deletion")(function* (
+export const hasPendingDeletion = Effect.fn("relay.sandboxes.has_pending_deletion")(function* (
   userId: string,
 ) {
   const deletions = yield* (yield* RelayDb.RelayDb)
@@ -197,6 +197,29 @@ const hasPendingDeletion = Effect.fn("relay.sandboxes.has_pending_deletion")(fun
 });
 
 const SANDBOX_LINK_GRANT_TTL_SECONDS = 5 * 60;
+
+/** Mints the grant an unlinked sandbox redeems to link itself to its account's environment. */
+export const issueSandboxLinkGrant = Effect.fn("relay.sandboxes.issue_link_grant")(function* (
+  userId: string,
+  orgId: string,
+) {
+  const relayTokens = yield* RelayTokens.RelayTokens;
+  const random = yield* SecureRandom.SecureRandom;
+  const now = Math.floor((yield* DateTime.now).epochMilliseconds / 1_000);
+  return yield* relayTokens.issueLinkChallenge({
+    userId,
+    environmentId: sandboxEnvironmentIdForUser(userId),
+    orgId,
+    request: {
+      notificationsEnabled: true,
+      liveActivitiesEnabled: true,
+      managedTunnelsEnabled: true,
+    },
+    jti: yield* random.uuidV4(),
+    issuedAtEpochSeconds: now,
+    expiresAtEpochSeconds: now + SANDBOX_LINK_GRANT_TTL_SECONDS,
+  });
+});
 const SERVER_PROBE_TIMEOUT = Duration.seconds(5);
 
 const serverAnswers = (httpBaseUrl: string, environmentId: EnvironmentId) =>
@@ -232,22 +255,7 @@ export const ensureForAccount = Effect.fn("relay.sandboxes.ensure_for_account")(
     if (orgId === undefined) {
       return yield* new SandboxEnsureError({ reason: "org_required" });
     }
-    const relayTokens = yield* RelayTokens.RelayTokens;
-    const random = yield* SecureRandom.SecureRandom;
-    const now = Math.floor((yield* DateTime.now).epochMilliseconds / 1_000);
-    const linkGrant = yield* relayTokens.issueLinkChallenge({
-      userId,
-      environmentId,
-      orgId,
-      request: {
-        notificationsEnabled: true,
-        liveActivitiesEnabled: true,
-        managedTunnelsEnabled: true,
-      },
-      jti: yield* random.uuidV4(),
-      issuedAtEpochSeconds: now,
-      expiresAtEpochSeconds: now + SANDBOX_LINK_GRANT_TTL_SECONDS,
-    });
+    const linkGrant = yield* issueSandboxLinkGrant(userId, orgId);
     yield* sandboxes.background(
       sandboxes.ensureSandbox({ userId, orgId, linked: false, linkGrant }).pipe(
         Effect.tapError((error) =>

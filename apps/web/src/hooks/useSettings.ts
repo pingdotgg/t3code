@@ -32,7 +32,11 @@ import {
   supportsSharedSettingsSync,
 } from "@t3tools/client-runtime/state/shared-settings";
 import { ensureLocalApi } from "~/localApi";
-import { subscribeBrowserClientSettingsWrites } from "~/clientPersistenceStorage";
+import {
+  readBrowserClientSettingsExplicitKeys,
+  subscribeBrowserClientSettingsWrites,
+  writeBrowserClientSettingsExplicitKeys,
+} from "~/clientPersistenceStorage";
 import {
   getThemeDefinition,
   getThemePreviewSidebarArtwork,
@@ -83,6 +87,10 @@ const clientSettingsListeners = new Set<() => void>();
 const clientSettingsHydrationListeners = new Set<() => void>();
 type ClientSettingsHydrationStatus = "pending" | "ready" | "failed" | "retrying";
 let clientSettingsSnapshot = DEFAULT_CLIENT_SETTINGS;
+// Keys the user saved. A policy default yields to them even when the saved value is the built-in
+// default, as it does for server settings.
+let persistedClientSettingKeys = new Set<string>();
+let persistedClientSettingKeysVersion = 0;
 let clientSettingsHydrationStatus: ClientSettingsHydrationStatus = "pending";
 let clientSettingsHydrationPromise: Promise<void> | null = null;
 let clientSettingsHydrationGeneration = 0;
@@ -92,6 +100,7 @@ let unsubscribeOtherTabClientSettings: (() => void) | null = null;
 let unsubscribeManagedPolicyClientSettings: (() => void) | null = null;
 let effectiveClientSettingsCache: {
   readonly raw: ClientSettings;
+  readonly keysVersion: number;
   readonly policy: ManagedPolicySummary | undefined;
   readonly effective: ClientSettings;
 } | null = null;
@@ -117,20 +126,62 @@ function getEffectiveClientSettingsSnapshot(): ClientSettings {
   if (
     effectiveClientSettingsCache !== null &&
     effectiveClientSettingsCache.raw === clientSettingsSnapshot &&
+    effectiveClientSettingsCache.keysVersion === persistedClientSettingKeysVersion &&
     effectiveClientSettingsCache.policy === policy
   ) {
     return effectiveClientSettingsCache.effective;
   }
   const effective = applyManagedClientSettings({
     persisted: clientSettingsSnapshot,
+    persistedKeys: persistedClientSettingKeys,
     policy,
   });
   effectiveClientSettingsCache = {
     raw: clientSettingsSnapshot,
+    keysVersion: persistedClientSettingKeysVersion,
     policy,
     effective,
   };
   return effective;
+}
+
+function recordExplicitClientSettingKeys(keys: Iterable<string>): void {
+  let changed = false;
+  for (const key of keys) {
+    if (!persistedClientSettingKeys.has(key)) {
+      persistedClientSettingKeys.add(key);
+      changed = true;
+    }
+  }
+  if (changed) {
+    persistedClientSettingKeysVersion += 1;
+    writeBrowserClientSettingsExplicitKeys(persistedClientSettingKeys);
+  }
+}
+
+function rebuildExplicitKeysFromPersisted(persistedSettings: ClientSettings): void {
+  const next = new Set<string>(readBrowserClientSettingsExplicitKeys());
+  for (const [key, value] of Object.entries(persistedSettings)) {
+    if (!Equal.equals(value, (DEFAULT_CLIENT_SETTINGS as Record<string, unknown>)[key])) {
+      next.add(key);
+    }
+  }
+  persistedClientSettingKeys = next;
+  persistedClientSettingKeysVersion += 1;
+}
+
+export function clearExplicitClientSettingKeys(keys: ReadonlyArray<string>): void {
+  if (keys.length === 0 || persistedClientSettingKeys.size === 0) return;
+  let changed = false;
+  const next = new Set(persistedClientSettingKeys);
+  for (const key of keys) {
+    if (next.delete(key)) changed = true;
+  }
+  if (!changed) return;
+  persistedClientSettingKeys = next;
+  persistedClientSettingKeysVersion += 1;
+  writeBrowserClientSettingsExplicitKeys(next);
+  emitClientSettingsChange();
 }
 
 function ensureManagedPolicyClientSettingsSubscription(): void {
@@ -201,7 +252,15 @@ async function hydrateClientSettings(): Promise<void> {
         return;
       }
       if (persistedSettings) {
+        rebuildExplicitKeysFromPersisted(persistedSettings);
         replaceClientSettingsSnapshot({ ...DEFAULT_CLIENT_SETTINGS, ...persistedSettings });
+      } else {
+        const storedKeys = readBrowserClientSettingsExplicitKeys();
+        if (storedKeys.length > 0) {
+          persistedClientSettingKeys = new Set(storedKeys);
+          persistedClientSettingKeysVersion += 1;
+          emitClientSettingsChange();
+        }
       }
       unsubscribeOtherTabClientSettings ??= subscribeBrowserClientSettingsWrites(
         refreshClientSettingsFromOtherTab,
@@ -233,6 +292,7 @@ function refreshClientSettingsFromOtherTab(): void {
   void enqueueClientSettingsPersistence(async () => {
     const persistedSettings = await ensureLocalApi().persistence.getClientSettings();
     if (persistedSettings) {
+      rebuildExplicitKeysFromPersisted(persistedSettings);
       replaceClientSettingsSnapshot({ ...DEFAULT_CLIENT_SETTINGS, ...persistedSettings });
     }
   }).catch((error) => {
@@ -266,6 +326,7 @@ export function persistClientSettingsPatch(
   if (Object.keys(effectivePatch).length === 0) {
     return Promise.resolve();
   }
+  recordExplicitClientSettingKeys(Object.keys(effectivePatch));
   // Patches queued before hydration must publish before newer optimistic patches.
   const deferPatch =
     clientSettingsHydrationStatus !== "ready" || deferredClientSettingsPatchCount > 0;
@@ -325,6 +386,9 @@ export async function persistClientSettingsUpdate(
       const next = changedKeys.length === 0 ? current : { ...current, ...changes };
       await persist(next);
       if (getClientSettingsSnapshot() === current) {
+        if (changedKeys.length > 0) {
+          recordExplicitClientSettingKeys(changedKeys);
+        }
         replaceClientSettingsSnapshot(next);
         return next;
       }
@@ -873,6 +937,8 @@ export function updateClientSettings(patch: ClientSettingsPatch): Promise<void> 
 export function __resetClientSettingsPersistenceForTests(): void {
   clientSettingsHydrationGeneration += 1;
   clientSettingsSnapshot = DEFAULT_CLIENT_SETTINGS;
+  persistedClientSettingKeys = new Set<string>();
+  persistedClientSettingKeysVersion += 1;
   effectiveClientSettingsCache = null;
   clientSettingsHydrationStatus = "pending";
   clientSettingsHydrationPromise = null;
@@ -889,6 +955,8 @@ export function __resetClientSettingsPersistenceForTests(): void {
 export function __setClientSettingsForTests(settings: ClientSettings): void {
   clientSettingsHydrationGeneration += 1;
   clientSettingsSnapshot = settings;
+  persistedClientSettingKeys = new Set(Object.keys(settings));
+  persistedClientSettingKeysVersion += 1;
   effectiveClientSettingsCache = null;
   clientSettingsHydrationStatus = "ready";
   clientSettingsHydrationPromise = null;

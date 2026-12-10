@@ -23,6 +23,7 @@ describe("applyManagedClientSettings", () => {
     const resolved = applyManagedClientSettings({
       // Settings read from storage hold their own `{}`, not the default's object.
       persisted: { ...DEFAULT_CLIENT_SETTINGS, sidebarRowLayout: {} },
+      persistedKeys: new Set(),
       policy: rowLayoutPolicy,
     });
     expect(resolved.sidebarRowLayout.top).toEqual(["title", "spacer", "time"]);
@@ -33,6 +34,7 @@ describe("applyManagedClientSettings", () => {
     const arranged = { top: ["title", "branch"], middle: [], bottom: [], hidden: [] };
     const resolved = applyManagedClientSettings({
       persisted: { ...DEFAULT_CLIENT_SETTINGS, sidebarRowLayout: arranged },
+      persistedKeys: new Set(["sidebarRowLayout"]),
       policy: rowLayoutPolicy,
     });
     expect(resolved.sidebarRowLayout).toEqual(arranged);
@@ -43,7 +45,7 @@ describe("applyManagedClientSettings", () => {
       organization: "Acme Fastigheter",
       lockedSettings: [],
       clientSettings: {
-        language: { value: "sv", locked: false },
+        language: { value: "nb", locked: false },
         toolCallVisibility: { value: "hideAll", locked: true },
         wordWrap: { value: false, locked: false },
       },
@@ -51,12 +53,13 @@ describe("applyManagedClientSettings", () => {
     const resolved = applyManagedClientSettings({
       persisted: {
         ...DEFAULT_CLIENT_SETTINGS,
-        language: "de",
+        language: "en",
         toolCallVisibility: "showAll",
       },
+      persistedKeys: new Set(["language", "toolCallVisibility"]),
       policy,
     });
-    expect(resolved.language).toBe("de");
+    expect(resolved.language).toBe("en");
     expect(resolved.wordWrap).toBe(false);
     expect(resolved.toolCallVisibility).toBe("hideAll");
   });
@@ -64,6 +67,7 @@ describe("applyManagedClientSettings", () => {
   it("leaves T3 defaults untouched without a policy", () => {
     const resolved = applyManagedClientSettings({
       persisted: DEFAULT_CLIENT_SETTINGS,
+      persistedKeys: new Set(),
       policy: undefined,
     });
     expect(resolved).toBe(DEFAULT_CLIENT_SETTINGS);
@@ -98,6 +102,7 @@ describe("applyManagedClientSettings", () => {
         language: "en",
         browserDefaultViewport: { _tag: "freeform", width: 1200, height: 3840 },
       },
+      persistedKeys: new Set(["language", "browserDefaultViewport"]),
       policy,
     });
     expect(resolved.language).toBe("sv");
@@ -116,6 +121,7 @@ describe("applyManagedClientSettings", () => {
     };
     const resolved = applyManagedClientSettings({
       persisted: DEFAULT_CLIENT_SETTINGS,
+      persistedKeys: new Set(),
       policy,
     });
     expect(resolved.language).toBe("sv");

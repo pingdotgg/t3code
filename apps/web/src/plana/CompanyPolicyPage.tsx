@@ -1,7 +1,5 @@
-import { useAuth, useClerk, useOrganizationList } from "@clerk/react";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import {
-  CLERK_ORG_ADMIN_ROLE,
   EnvironmentTheme,
   ProviderDriverKind,
   UiSurface,
@@ -15,7 +13,7 @@ import { T, useGT, useMessages, Var, msg } from "gt-react";
 import { PlusIcon, Trash2Icon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
-import { hasCloudPublicConfig, resolveRelayClerkTokenOptions } from "../cloud/publicConfig";
+import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { runtimeModeConfig, runtimeModeOptions } from "../components/chat/runtimeModeConfig";
 import {
   SettingsPageContainer,
@@ -57,12 +55,13 @@ import {
   PolicyControlPlaneError,
   saveCompanyPolicy,
 } from "./companyPolicyState";
+import {
+  reportPolicyError,
+  useAdminOrganizations,
+  useOptionalCompanyPolicy,
+  type AdminOrganization,
+} from "./CompanyPolicyEditing";
 import { resolvePolicyApiUrl } from "./policyApiUrl";
-
-interface AdminOrganization {
-  readonly id: string;
-  readonly name: string;
-}
 
 interface CompanyPolicySession {
   readonly organization: AdminOrganization;
@@ -72,21 +71,6 @@ interface CompanyPolicySession {
 }
 
 const isPolicyControlPlaneError = Schema.is(PolicyControlPlaneError);
-
-const reportPolicyError = (
-  title: string,
-  description: string,
-  action?: { readonly label: string; readonly onClick: () => void },
-) =>
-  toastManager.add({
-    type: "error",
-    title,
-    description,
-    data: { fullDescription: true },
-    ...(action === undefined
-      ? {}
-      : { actionProps: { children: action.label, onClick: action.onClick } }),
-  });
 
 const decodeEnvironmentTheme = Schema.decodeUnknownOption(EnvironmentTheme);
 
@@ -150,6 +134,19 @@ const UNSET = "__unset";
 /** Policy management page consolidated at `/settings/organization`. */
 export function CompanyPolicyPage(): ReactNode {
   const apiUrl = resolvePolicyApiUrl();
+  const editing = useOptionalCompanyPolicy();
+  // While Settings edits the policy, this page edits the same draft and the header saves it.
+  if (editing?.session) {
+    return (
+      <SettingsPageContainer>
+        <PolicySections
+          document={editing.session.document}
+          update={editing.update}
+          auditEntries={editing.session.saved.auditEntries}
+        />
+      </SettingsPageContainer>
+    );
+  }
   if (apiUrl === null || !hasCloudPublicConfig()) {
     return (
       <SettingsPageContainer>
@@ -164,20 +161,7 @@ export function CompanyPolicyPage(): ReactNode {
 
 function ClerkCompanyPolicyPage(props: { readonly apiUrl: string }): ReactNode {
   const gt = useGT();
-  const clerk = useClerk();
-  const { isLoaded, isSignedIn, orgId: activeOrgId } = useAuth();
-  const { userMemberships } = useOrganizationList({
-    userMemberships: { infinite: true, pageSize: 100 },
-  });
-  const { hasNextPage, isFetching, fetchNext } = userMemberships;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pages through Clerk's membership list until every organization is loaded
-  useEffect(() => {
-    if (hasNextPage && !isFetching) fetchNext?.();
-  }, [hasNextPage, isFetching, fetchNext]);
-
-  const organizations: ReadonlyArray<AdminOrganization> = (userMemberships.data ?? [])
-    .filter((membership) => membership.role === CLERK_ORG_ADMIN_ROLE)
-    .map((membership) => ({ id: membership.organization.id, name: membership.organization.name }));
+  const { organizations, activeOrgId, connect } = useAdminOrganizations(props.apiUrl);
 
   const [selectedOrgId, setSelectedOrgId] = useState<string | null>(null);
   const [session, setSession] = useState<CompanyPolicySession | null>(null);
@@ -191,37 +175,10 @@ function ClerkCompanyPolicyPage(props: { readonly apiUrl: string }): ReactNode {
     organizations.find((org) => org.id === activeOrgId) ??
     organizations[0];
 
-  const makeConnection = (organization: AdminOrganization): ControlPlaneConnection => ({
-    apiUrl: props.apiUrl,
-    orgId: organization.id,
-    getBearerToken: async () => {
-      if (!clerk.session) return null;
-      const previousOrgId = clerk.organization?.id ?? null;
-      // Clerk JS ignores `organizationId` for template tokens, so temporarily activate `organization`.
-      const switched = previousOrgId !== organization.id;
-      if (switched) {
-        await clerk.setActive({ organization: organization.id });
-      }
-      const restorePreviousOrg = async () => {
-        if (switched && previousOrgId !== null && clerk.session) {
-          await clerk.setActive({ organization: previousOrgId }).catch(() => undefined);
-        }
-      };
-      try {
-        const token = (await clerk.session?.getToken(resolveRelayClerkTokenOptions())) ?? null;
-        await restorePreviousOrg();
-        return token;
-      } catch (error) {
-        await restorePreviousOrg();
-        throw error;
-      }
-    },
-  });
-
   const load = async (organization: AdminOrganization) => {
     const generation = requestGeneration.current + 1;
     requestGeneration.current = generation;
-    const conn = makeConnection(organization);
+    const conn = connect(organization);
     setBusy(true);
     setLoadError(null);
     try {
@@ -245,13 +202,13 @@ function ClerkCompanyPolicyPage(props: { readonly apiUrl: string }): ReactNode {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the selected organization's policy from the control plane
   useEffect(() => {
-    if (!isLoaded || !isSignedIn || selectedOrg === undefined) return;
+    if (selectedOrg === undefined) return;
     if (attemptedOrgId.current === selectedOrg.id) return;
     attemptedOrgId.current = selectedOrg.id;
     void load(selectedOrg);
   });
 
-  if (!isLoaded || !isSignedIn || organizations.length === 0) {
+  if (organizations.length === 0) {
     return (
       <SettingsPageContainer>
         <p className="text-sm text-muted-foreground">
@@ -331,7 +288,6 @@ function ClerkCompanyPolicyPage(props: { readonly apiUrl: string }): ReactNode {
     }
   };
 
-  const { document } = session;
   return (
     <SettingsPageContainer>
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card/50 px-3 py-2">
@@ -401,14 +357,31 @@ function ClerkCompanyPolicyPage(props: { readonly apiUrl: string }): ReactNode {
       {problem !== undefined ? (
         <p className="text-sm text-destructive-foreground">{problem}</p>
       ) : null}
+      <PolicySections
+        document={session.document}
+        update={update}
+        auditEntries={session.saved.auditEntries}
+      />
+    </SettingsPageContainer>
+  );
+}
+
+function PolicySections(props: {
+  document: ManagedPolicyDocument;
+  update: Update;
+  auditEntries: ReadonlyArray<RemoteAuditRow>;
+}) {
+  const { document, update } = props;
+  return (
+    <>
       <OrganizationSection document={document} update={update} />
       <LookSection document={document} update={update} />
       <HiddenSurfacesSection document={document} update={update} />
       <LimitsSection document={document} update={update} />
       <AllowedProvidersSection document={document} update={update} />
       <ProviderPinsSection document={document} update={update} />
-      <HistorySection entries={session.saved.auditEntries} />
-    </SettingsPageContainer>
+      <HistorySection entries={props.auditEntries} />
+    </>
   );
 }
 

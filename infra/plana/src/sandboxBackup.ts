@@ -49,12 +49,7 @@ const hmacVerify = (key: string, signature: Uint8Array, data: string) =>
   importHmacKey(key, ["verify"]).pipe(
     Effect.flatMap((cryptoKey) =>
       Effect.promise(() =>
-        crypto.subtle.verify(
-          "HMAC",
-          cryptoKey,
-          new Uint8Array(signature),
-          encoder.encode(data),
-        ),
+        crypto.subtle.verify("HMAC", cryptoKey, new Uint8Array(signature), encoder.encode(data)),
       ),
     ),
   );
@@ -84,9 +79,7 @@ export const verifySandboxBackupToken = Effect.fn("SandboxBackup.verifyToken")(f
   const secret = Redacted.value(key);
   const valid = yield* hmacVerify(secret, tag.success, `${TOKEN_DOMAIN}${environmentId.value}`);
   // Accept legacy tokens signed over bare environmentId for already-provisioned sandboxes.
-  const validLegacy = valid
-    ? false
-    : yield* hmacVerify(secret, tag.success, environmentId.value);
+  const validLegacy = valid ? false : yield* hmacVerify(secret, tag.success, environmentId.value);
   return valid || validLegacy ? environmentId.value : undefined;
 });
 

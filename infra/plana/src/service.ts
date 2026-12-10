@@ -1,5 +1,9 @@
 import { settingsHoldCredential } from "@t3tools/client-runtime/settings-credentials";
-import { ManagedPolicyDocument, type AuditLogEntry, type StoredOrgPolicy } from "@t3tools/contracts";
+import {
+  ManagedPolicyDocument,
+  type AuditLogEntry,
+  type StoredOrgPolicy,
+} from "@t3tools/contracts";
 import {
   validateManagedClientSettings,
   validateManagedServerSettings,
@@ -58,9 +62,7 @@ export class PolicyStorage extends Context.Service<
 export class PolicyControlPlane extends Context.Service<
   PolicyControlPlane,
   {
-    readonly getOrgPolicy: (
-      orgId: string,
-    ) => Effect.Effect<EffectiveOrgPolicy, PolicyStoreError>;
+    readonly getOrgPolicy: (orgId: string) => Effect.Effect<EffectiveOrgPolicy, PolicyStoreError>;
     readonly putOrgPolicy: (input: {
       readonly orgId: string;
       readonly document: unknown;
@@ -87,9 +89,9 @@ export const computePolicyEtag = Effect.fn("PolicyControlPlane.computePolicyEtag
 ) {
   const json = yield* encodePolicyJson(document).pipe(Effect.orDie);
   const digest = yield* Effect.promise(() => crypto.subtle.digest("SHA-256", encoder.encode(json)));
-  const hex = Array.from(new Uint8Array(digest), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
+  const hex = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join(
+    "",
+  );
   return `"${hex.slice(0, 24)}"`;
 });
 

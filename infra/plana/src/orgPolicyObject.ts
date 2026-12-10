@@ -1,5 +1,9 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import { ManagedPolicyDocument, type AuditLogEntry, type StoredOrgPolicy } from "@t3tools/contracts";
+import {
+  ManagedPolicyDocument,
+  type AuditLogEntry,
+  type StoredOrgPolicy,
+} from "@t3tools/contracts";
 import type * as Alchemy from "alchemy";
 import * as AlchemyContext from "alchemy";
 import * as Cause from "effect/Cause";
@@ -83,47 +87,41 @@ export const layerObject = OrgPolicyObject.make(
         .pipe(Effect.asVoid);
 
       return {
-        getPolicy: Effect.fn("OrgPolicyObject.getPolicy")(
-          function* () {
-            const rows = yield* state.storage.sql
-              .exec<PolicyRow>(
-                "SELECT org_id, version, etag, document_json, updated_by, updated_at FROM org_policy WHERE id = 1",
-              )
-              .pipe(Effect.flatMap((cursor) => cursor.toArray()));
-            const row = rows[0];
-            if (row === undefined) return null;
-            return {
-              orgId: row.org_id,
-              version: row.version,
-              etag: row.etag,
-              document: yield* decodePolicyJson(row.document_json),
-              updatedBy: row.updated_by,
-              updatedAt: row.updated_at,
-            };
-          },
-          Effect.orDie,
-        ),
+        getPolicy: Effect.fn("OrgPolicyObject.getPolicy")(function* () {
+          const rows = yield* state.storage.sql
+            .exec<PolicyRow>(
+              "SELECT org_id, version, etag, document_json, updated_by, updated_at FROM org_policy WHERE id = 1",
+            )
+            .pipe(Effect.flatMap((cursor) => cursor.toArray()));
+          const row = rows[0];
+          if (row === undefined) return null;
+          return {
+            orgId: row.org_id,
+            version: row.version,
+            etag: row.etag,
+            document: yield* decodePolicyJson(row.document_json),
+            updatedBy: row.updated_by,
+            updatedAt: row.updated_at,
+          };
+        }, Effect.orDie),
 
-        writePolicyAndAudit: Effect.fn("OrgPolicyObject.writePolicyAndAudit")(
-          function* (input: {
-            readonly expectedVersion: number | null;
-            readonly policy: StoredOrgPolicy;
-            readonly audit: AuditLogEntry;
-          }) {
-            const documentJson = yield* encodePolicyJson(input.policy.document);
-            return yield* state.storage.transaction(
-              Effect.gen(function* () {
-                const current = yield* state.storage.sql
-                  .exec<{ readonly version: number }>(
-                    "SELECT version FROM org_policy WHERE id = 1",
-                  )
-                  .pipe(Effect.flatMap((cursor) => cursor.toArray()));
-                if ((current[0]?.version ?? null) !== input.expectedVersion) {
-                  return "conflict" as const;
-                }
-                yield* state.storage.sql
-                  .exec(
-                    `INSERT INTO org_policy (id, org_id, version, etag, document_json, updated_by, updated_at)
+        writePolicyAndAudit: Effect.fn("OrgPolicyObject.writePolicyAndAudit")(function* (input: {
+          readonly expectedVersion: number | null;
+          readonly policy: StoredOrgPolicy;
+          readonly audit: AuditLogEntry;
+        }) {
+          const documentJson = yield* encodePolicyJson(input.policy.document);
+          return yield* state.storage.transaction(
+            Effect.gen(function* () {
+              const current = yield* state.storage.sql
+                .exec<{ readonly version: number }>("SELECT version FROM org_policy WHERE id = 1")
+                .pipe(Effect.flatMap((cursor) => cursor.toArray()));
+              if ((current[0]?.version ?? null) !== input.expectedVersion) {
+                return "conflict" as const;
+              }
+              yield* state.storage.sql
+                .exec(
+                  `INSERT INTO org_policy (id, org_id, version, etag, document_json, updated_by, updated_at)
                      VALUES (1, ?, ?, ?, ?, ?, ?)
                      ON CONFLICT (id) DO UPDATE SET
                        org_id = excluded.org_id,
@@ -132,56 +130,51 @@ export const layerObject = OrgPolicyObject.make(
                        document_json = excluded.document_json,
                        updated_by = excluded.updated_by,
                        updated_at = excluded.updated_at`,
-                    input.policy.orgId,
-                    input.policy.version,
-                    input.policy.etag,
-                    documentJson,
-                    input.policy.updatedBy,
-                    input.policy.updatedAt,
-                  )
-                  .pipe(Effect.asVoid);
-                yield* state.storage.sql
-                  .exec(
-                    `INSERT INTO audit_log (id, org_id, scope, action, key, actor, summary, created_at)
+                  input.policy.orgId,
+                  input.policy.version,
+                  input.policy.etag,
+                  documentJson,
+                  input.policy.updatedBy,
+                  input.policy.updatedAt,
+                )
+                .pipe(Effect.asVoid);
+              yield* state.storage.sql
+                .exec(
+                  `INSERT INTO audit_log (id, org_id, scope, action, key, actor, summary, created_at)
                      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-                    input.audit.id,
-                    input.audit.orgId,
-                    input.audit.scope,
-                    input.audit.action,
-                    input.audit.key,
-                    input.audit.actor,
-                    input.audit.summary,
-                    input.audit.createdAt,
-                  )
-                  .pipe(Effect.asVoid);
-                return "ok" as const;
-              }),
-            );
-          },
-          Effect.orDie,
-        ),
+                  input.audit.id,
+                  input.audit.orgId,
+                  input.audit.scope,
+                  input.audit.action,
+                  input.audit.key,
+                  input.audit.actor,
+                  input.audit.summary,
+                  input.audit.createdAt,
+                )
+                .pipe(Effect.asVoid);
+              return "ok" as const;
+            }),
+          );
+        }, Effect.orDie),
 
-        listAuditLog: Effect.fn("OrgPolicyObject.listAuditLog")(
-          function* (limit: number) {
-            const rows = yield* state.storage.sql
-              .exec<AuditRow>(
-                "SELECT id, org_id, scope, action, key, actor, summary, created_at FROM audit_log ORDER BY seq DESC LIMIT ?",
-                limit,
-              )
-              .pipe(Effect.flatMap((cursor) => cursor.toArray()));
-            return rows.map((row) => ({
-              id: row.id,
-              orgId: row.org_id,
-              scope: row.scope,
-              action: row.action,
-              key: row.key,
-              actor: row.actor,
-              summary: row.summary,
-              createdAt: row.created_at,
-            }));
-          },
-          Effect.orDie,
-        ),
+        listAuditLog: Effect.fn("OrgPolicyObject.listAuditLog")(function* (limit: number) {
+          const rows = yield* state.storage.sql
+            .exec<AuditRow>(
+              "SELECT id, org_id, scope, action, key, actor, summary, created_at FROM audit_log ORDER BY seq DESC LIMIT ?",
+              limit,
+            )
+            .pipe(Effect.flatMap((cursor) => cursor.toArray()));
+          return rows.map((row) => ({
+            id: row.id,
+            orgId: row.org_id,
+            scope: row.scope,
+            action: row.action,
+            key: row.key,
+            actor: row.actor,
+            summary: row.summary,
+            createdAt: row.created_at,
+          }));
+        }, Effect.orDie),
       };
     });
   }),

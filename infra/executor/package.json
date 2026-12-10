@@ -5,7 +5,7 @@
   "scripts": {
     "deploy": "alchemy deploy",
     "destroy": "alchemy destroy",
-    "test": "vp test run --config ../../vite.config.ts --dir . --passWithNoTests",
+    "test": "vp test run --config ../../vite.config.ts --dir .",
     "typecheck": "effect-tsgo tsrs --noEmit"
   },
   "dependencies": {

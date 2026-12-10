@@ -12,6 +12,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 
+import BackupMonitorLayer, { BackupMonitor } from "./src/backupMonitorWorker.ts";
 import { ExecutorBackups, executorName } from "./src/backups.ts";
 
 // Upstream's published self-host image, run as upstream documents it. Bump the tag to upgrade.
@@ -163,6 +164,7 @@ export default Alchemy.Stack(
     });
 
     const backups = yield* ExecutorBackups;
+    const backupMonitor = yield* BackupMonitor;
     // Reaches this bucket only. R2 has no write-only grant, but the server can't decrypt what it reads,
     // and the bucket's 30-day object lock prevents deleting or overwriting recent backups.
     const backupToken = yield* Cloudflare.ApiToken.AccountApiToken("ExecutorBackupToken", {
@@ -209,6 +211,7 @@ export default Alchemy.Stack(
       url,
       serverAddress: server.ipv4,
       backupBucket: backups.bucketName,
+      backupMonitorWorker: backupMonitor.workerName,
     };
-  }),
+  }).pipe(Effect.provide(BackupMonitorLayer)),
 );

@@ -10,3 +10,9 @@ export const RelayFcmDeliveryQueue = Cloudflare.Queues.Queue("RelayFcmDeliveryQu
 export const RelayFcmDeliveryDeadLetterQueue = Cloudflare.Queues.Queue(
   "RelayFcmDeliveryDeadLetterQueue",
 );
+
+// Only declared by relays that run sandboxes (`RELAY_SANDBOX_WAKE_STACK`).
+export const RelaySandboxEnsureQueue = Cloudflare.Queues.Queue("RelaySandboxEnsureQueue");
+export const RelaySandboxEnsureDeadLetterQueue = Cloudflare.Queues.Queue(
+  "RelaySandboxEnsureDeadLetterQueue",
+);

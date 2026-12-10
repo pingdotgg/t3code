@@ -13,7 +13,13 @@ import {
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import { createContext, type ComponentPropsWithoutRef, type ReactNode, useContext } from "react";
+import {
+  createContext,
+  type ComponentProps,
+  type ComponentPropsWithoutRef,
+  type ReactNode,
+  useContext,
+} from "react";
 
 import {
   PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE,
@@ -21,6 +27,7 @@ import {
 } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { usePrimaryUiSurfaces } from "../../uiSurfaces";
+import { ManagedPolicyRowControls, useManagedPolicyEditor } from "./managedPolicyEdit";
 import { clientSettingPathsForRow } from "../../plana/companyPolicy.logic";
 import { WorkspacePageContainer, type WorkspacePageWidth } from "../WorkspacePageContainer";
 import { Button } from "../ui/button";
@@ -321,8 +328,17 @@ function projectOverrides(
   });
 }
 
-/** Rows the organization's policy hides render nothing, like their search entries. */
-export function SettingsRow({
+/**
+ * Rows the organization's policy hides render nothing, like their search entries. While a
+ * policy is being edited every row shows, so the editor can show it again.
+ */
+export function SettingsRow(props: ComponentProps<typeof VisibleSettingsRow>) {
+  const { settingRowVisible } = usePrimaryUiSurfaces();
+  const editor = useManagedPolicyEditor();
+  return editor !== null || settingRowVisible(props.id) ? <VisibleSettingsRow {...props} /> : null;
+}
+
+function VisibleSettingsRow({
   title,
   description,
   status,
@@ -357,9 +373,11 @@ export function SettingsRow({
   children?: ReactNode;
 }) {
   const gt = useGT();
-  const { settingRowVisible } = usePrimaryUiSurfaces();
-  const rowVisible = settingRowVisible(rowProps.id);
-  const targetRef = useSettingsSearchTarget<HTMLDivElement>(rowVisible ? rowProps.id : undefined);
+  const targetRef = useSettingsSearchTarget<HTMLDivElement>(rowProps.id);
+  const policyEditor = useManagedPolicyEditor();
+  // Only search rows can belong to a policy; a row without an id keeps working as usual.
+  const policyEditing = policyEditor !== null && rowProps.id !== undefined;
+  const policySetting = policyEditing ? policyEditor.settingForRow(rowProps.id) : null;
   const primarySettingsAvailable = usePrimarySettingsAvailable();
   const context = useOptionalSettingsScope();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -423,6 +441,7 @@ export function SettingsRow({
   );
   const overridingProjects = isProjectScope ? [] : projectOverrides(context, scopedKeys);
   const renderedReset =
+    policyEditing ||
     unavailable ||
     deviceReadOnly ||
     managedBy !== undefined ||
@@ -519,7 +538,7 @@ export function SettingsRow({
             ? { state: "environment", summary: gt`Set on the environment` }
             : { state: "default", summary: gt`Built-in default` };
   const renderedInheritance =
-    context && serverScoped && settingKeys.length > 0 ? (
+    !policyEditing && context && serverScoped && settingKeys.length > 0 ? (
       <SettingInheritance
         state={inheritance.state}
         summary={inheritance.summary}
@@ -535,7 +554,20 @@ export function SettingsRow({
           : {})}
       />
     ) : null;
-  if (!rowVisible) return null;
+  const renderedStatus =
+    policyEditor !== null && policySetting !== null ? (
+      <ManagedPolicyRowControls editor={policyEditor} setting={policySetting} />
+    ) : (
+      status
+    );
+  const shownControl = !policyEditing
+    ? renderedControl
+    : policySetting !== null
+      ? control
+      : control && inertControl(gt`The organization's policy can't set this.`);
+  const childrenInert = policyEditing
+    ? policySetting === null
+    : managed !== undefined || managedBy !== undefined || unavailable;
 
   return (
     <div
@@ -577,15 +609,17 @@ export function SettingsRow({
               {description}
             </p>
           ) : null}
-          {status ? <div className="pt-0.5 text-xs text-muted-foreground">{status}</div> : null}
+          {renderedStatus ? (
+            <div className="pt-0.5 text-xs text-muted-foreground">{renderedStatus}</div>
+          ) : null}
         </div>
-        {renderedControl ? (
+        {shownControl ? (
           <div className="flex w-full min-w-0 shrink-0 items-center gap-2 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:justify-end @min-[32rem]/settings-row:[&_[data-slot=select-trigger]]:min-w-40">
-            {renderedControl}
+            {shownControl}
           </div>
         ) : null}
       </div>
-      {unavailable && children ? (
+      {childrenInert && children ? (
         <div inert className="opacity-50">
           {children}
         </div>

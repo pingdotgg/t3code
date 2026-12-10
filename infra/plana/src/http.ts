@@ -41,11 +41,20 @@ export interface PolicyHttpBackupConfig {
   readonly getParentCredentials: Effect.Effect<Cloudflare.R2.S3CredentialsValue>;
 }
 
+export interface OrgScopedTokens {
+  readonly read?: Redacted.Redacted<string> | undefined;
+  readonly admin?: Redacted.Redacted<string> | undefined;
+}
+
 export interface PolicyHttpAuthConfig {
   /** Verifies a signed-in user's Clerk token; an organization admin may manage that organization. */
   readonly verifyClerkToken: ClerkTokenVerifier;
   /** Shared secret for read-only org policy fetches over the private Worker service binding. */
   readonly internalToken?: Redacted.Redacted<string> | undefined;
+  /** Static token with read access to every organization's policy (`PLANA_POLICY_READ_TOKEN`). */
+  readonly readToken?: Redacted.Redacted<string> | undefined;
+  /** Per-organization read/admin tokens (`PLANA_POLICY_ORG_TOKENS`). */
+  readonly orgTokens?: Readonly<Record<string, OrgScopedTokens>> | undefined;
   /**
    * Optional policy overlay applied only to read-level callers (sandboxes), never to org admins.
    * Keeps platform-managed gateway routing/tokens out of the admin UI and stored org documents.
@@ -116,6 +125,17 @@ const resolveAuthPrincipal = Effect.fn("PolicyHttp.resolveAuthPrincipal")(functi
     (yield* tokensEqual(token, Redacted.value(auth.internalToken)))
   ) {
     return { level: "read", scopedOrgId: null, identity: "relay-internal" };
+  }
+  if (auth.readToken !== undefined && (yield* tokensEqual(token, Redacted.value(auth.readToken)))) {
+    return { level: "read", scopedOrgId: null, identity: "read-token" };
+  }
+  for (const [orgId, scoped] of Object.entries(auth.orgTokens ?? {})) {
+    if (scoped.admin !== undefined && (yield* tokensEqual(token, Redacted.value(scoped.admin)))) {
+      return { level: "admin", scopedOrgId: orgId, identity: `org-admin:${orgId}` };
+    }
+    if (scoped.read !== undefined && (yield* tokensEqual(token, Redacted.value(scoped.read)))) {
+      return { level: "read", scopedOrgId: orgId, identity: `org-read:${orgId}` };
+    }
   }
   const claims = yield* auth
     .verifyClerkToken(token)
@@ -219,7 +239,9 @@ const layerOrgsApi = (overlayReadPolicy?: ReadPolicyOverlay) =>
         .handle(
           "getPolicy",
           Effect.fn("PolicyHttp.getPolicy")(function* ({ params, headers }) {
-            const stored = yield* service.getOrgPolicy(params.orgId).pipe(Effect.catch(toHttpError));
+            const stored = yield* service
+              .getOrgPolicy(params.orgId)
+              .pipe(Effect.catch(toHttpError));
             const accessLevel = yield* PolicyAccessLevel;
             const document =
               accessLevel === "read" && overlayReadPolicy !== undefined

@@ -4,6 +4,7 @@ import { PLANA_ENVIRONMENT_THEME } from "@t3tools/shared/planaTheme";
 import * as Alchemy from "alchemy";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -22,6 +23,31 @@ const POLICY_WORKER_OBSERVABILITY = {
   enabled: true,
   logs: { enabled: true, invocationLogs: false },
 } as const;
+
+const OrgTokensEnvSchema = Schema.fromJsonString(
+  Schema.Record(
+    Schema.String,
+    Schema.Struct({
+      read: Schema.optional(Schema.RedactedFromValue(Schema.NonEmptyString)),
+      admin: Schema.optional(Schema.RedactedFromValue(Schema.NonEmptyString)),
+    }),
+  ),
+);
+const decodeOrgTokensEnvExit = Schema.decodeUnknownExit(OrgTokensEnvSchema);
+
+// The decode error is dropped because its message can quote the secret value.
+const parseOrgTokens = Effect.fn("PolicyWorker.parseOrgTokens")(function* (
+  raw: Option.Option<Redacted.Redacted<string>>,
+) {
+  if (Option.isNone(raw)) return undefined;
+  const decoded = decodeOrgTokensEnvExit(Redacted.value(raw.value));
+  if (Exit.isFailure(decoded)) {
+    return yield* Effect.die(
+      'PLANA_POLICY_ORG_TOKENS is not JSON shaped like {"<orgId>": {"read"?: "<token>", "admin"?: "<token>"}} with non-empty tokens',
+    );
+  }
+  return decoded.value;
+});
 
 const DEFAULT_EXECUTOR_MCP_URL = "https://executor-next.planasolutions.ai/mcp";
 
@@ -118,6 +144,10 @@ export const layer = PolicyApi.make(
     const primaryInternalToken = yield* nonEmptyRedactedConfig("PLANA_POLICY_INTERNAL_TOKEN");
     const signingKeyFallback = yield* nonEmptyRedactedConfig("PLANA_POLICY_SIGNING_KEY");
     const internalToken = Option.orElse(primaryInternalToken, () => signingKeyFallback);
+    const readToken = yield* nonEmptyRedactedConfig("PLANA_POLICY_READ_TOKEN");
+    const orgTokens = yield* parseOrgTokens(
+      yield* Config.option(Config.Redacted("PLANA_POLICY_ORG_TOKENS")),
+    );
     const executorMcpToken = yield* nonEmptyRedactedConfig("T3CODE_WORKSPACE_MCP_TOKEN");
     const executorMcpUrl = Option.getOrElse(
       yield* nonEmptyStringConfig("PLANA_EXECUTOR_MCP_URL"),
@@ -175,6 +205,8 @@ export const layer = PolicyApi.make(
     const fetch = PolicyHttp.layer({
       verifyClerkToken,
       internalToken: Option.getOrUndefined(internalToken),
+      readToken: Option.getOrUndefined(readToken),
+      orgTokens,
       overlayReadPolicy,
       backup: backupConfig,
     }).pipe(

@@ -51,9 +51,9 @@ const readProvisioningConfig = Effect.fn("SandboxWake.readProvisioningConfig")(f
     yield* Config.option(Config.String("PLANA_BACKUP_CREDENTIALS_URL")),
     (value) => value.trim().length > 0,
   );
-  const policyApiUrl = yield* (
-    yield* Cloudflare.Worker.ref("PlanaPolicyApi", { stack: "PlanaPolicy" })
-  ).url;
+  const policyApiUrl = yield* (yield* Cloudflare.Worker.ref("PlanaPolicyApi", {
+    stack: "PlanaPolicy",
+  })).url;
   const getCredentialsUrl = Option.isSome(explicitBackupUrl)
     ? Effect.succeed(explicitBackupUrl.value.trim())
     : policyApiUrl.pipe(
@@ -78,9 +78,7 @@ const readProvisioningConfig = Effect.fn("SandboxWake.readProvisioningConfig")(f
   return {
     relayUrl: relayUrl.value,
     env,
-    ...(Option.isSome(backupKey)
-      ? { backup: { key: backupKey.value, getCredentialsUrl } }
-      : {}),
+    ...(Option.isSome(backupKey) ? { backup: { key: backupKey.value, getCredentialsUrl } } : {}),
   };
 });
 

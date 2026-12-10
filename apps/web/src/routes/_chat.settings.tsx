@@ -15,6 +15,12 @@ import { T, useGT, useMessages, Var } from "gt-react";
 import { RotateCcwIcon } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { useSettingsRestore } from "../components/settings/SettingsPanels";
+import { useManagedPolicyEditor } from "../components/settings/managedPolicyEdit";
+import {
+  CompanyPolicyBanner,
+  CompanyPolicyEditButton,
+  CompanyPolicyEditingProvider,
+} from "../plana/CompanyPolicyEditing";
 
 import { AppRouteModal, AppRouteModalClose } from "../components/AppRouteModal";
 import { SettingsBreadcrumb } from "../components/settings/SettingsBreadcrumb";
@@ -167,7 +173,10 @@ function SettingsContentLayout() {
   const { settingsSectionVisible } = usePrimaryUiSurfaces();
   const hasSecretProvidersEnvironment = useHasSecretProvidersEnvironment();
   const allowedSections = useAtomValue(globalUiPolicyAtom)?.settingsSections;
+  const policyEditing = useManagedPolicyEditor() !== null;
+  // An admin editing the policy sees every section, whatever the policy shows its users.
   const blocked =
+    !policyEditing &&
     allowedSections !== undefined &&
     navPathname.startsWith("/settings") &&
     !settingsSectionVisible(SETTINGS_DETAIL_PAGE_PARENTS[navPathname] ?? navPathname);
@@ -184,7 +193,8 @@ function SettingsContentLayout() {
           <header className="flex h-12 shrink-0 items-center gap-3 border-b ps-5 pe-2">
             <SettingsBreadcrumb pathname={pathname} />
             <div className="ms-auto flex shrink-0 items-center gap-1">
-              {pathname === "/settings/general" && !blocked ? (
+              <CompanyPolicyEditButton />
+              {pathname === "/settings/general" && !blocked && !policyEditing ? (
                 <RestoreDeviceDefaultsButton
                   onRestored={() => setRestoreSignal((value) => value + 1)}
                 />
@@ -192,6 +202,7 @@ function SettingsContentLayout() {
               <AppRouteModalClose />
             </div>
           </header>
+          <CompanyPolicyBanner />
           <div key={`${contentScopeKey}:${restoreSignal}`} className="min-h-0 flex flex-1 flex-col">
             {blocked ? (
               <SettingsPageContainer>
@@ -241,7 +252,9 @@ function SettingsRouteLayout() {
         });
       }}
     >
-      <SettingsContentLayout />
+      <CompanyPolicyEditingProvider>
+        <SettingsContentLayout />
+      </CompanyPolicyEditingProvider>
     </SettingsScopeProvider>
   );
 }

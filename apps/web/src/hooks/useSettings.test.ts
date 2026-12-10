@@ -255,7 +255,18 @@ it("uses the environment's model preferences after migration, including empty li
   expect(merged.providerModelPreferences).toEqual({});
 });
 
-it("applies unlocked policy defaults while preserving non-default user values and enforcing locks across reload", async () => {
+it("keeps an explicitly chosen built-in default over a policy default across reload, and enforces locks", async () => {
+  const storage = new Map<string, string>();
+  vi.stubGlobal(
+    "window",
+    Object.assign(new EventTarget(), {
+      localStorage: {
+        getItem: (key: string) => storage.get(key) ?? null,
+        setItem: (key: string, value: string) => storage.set(key, value),
+        removeItem: (key: string) => storage.delete(key),
+      },
+    }),
+  );
   appAtomRegistry.set(server.policy, {
     organization: "Plana",
     lockedSettings: [],
@@ -275,16 +286,18 @@ it("applies unlocked policy defaults while preserving non-default user values an
     expect(getClientSettings().language).toBe("sv");
     expect(getClientSettings().toolCallVisibility).toBe("hideAll");
 
-    // Non-default user override persists across reload; locked writes are dropped.
-    await persistClientSettingsPatch({ language: "de", toolCallVisibility: "showAll" });
-    expect(getClientSettings().language).toBe("de");
+    // "en" is the built-in default; the user chose it, so the policy default must not win.
+    await persistClientSettingsPatch({ language: "en", toolCallVisibility: "showAll" });
+    expect(getClientSettings().language).toBe("en");
     expect(getClientSettings().toolCallVisibility).toBe("hideAll");
 
+    // Reload: in-memory state resets, durable settings and explicit keys stay in storage.
     __resetClientSettingsPersistenceForTests();
     await ensureClientSettingsHydrated();
-    expect(getClientSettings().language).toBe("de");
+    expect(getClientSettings().language).toBe("en");
     expect(getClientSettings().toolCallVisibility).toBe("hideAll");
   } finally {
     appAtomRegistry.set(server.policy, undefined);
+    vi.unstubAllGlobals();
   }
 });
