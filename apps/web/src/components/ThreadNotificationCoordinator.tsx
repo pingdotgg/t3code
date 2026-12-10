@@ -204,11 +204,8 @@ export function startThreadNotifications(
                 ? m(msg("Guest request"))
                 : m(msg("Input needed"));
     if (hasNotificationSound(mode)) {
-      void playNotificationSound(
-        kind,
-        () =>
-          hasNotificationSound(getClientSettings().notificationMode) &&
-          inProjectScope(environmentId, thread),
+      void playNotificationSound(kind, () =>
+        hasNotificationSound(getClientSettings().notificationMode),
       );
     }
     const threadRef = { environmentId, threadId: thread.id };
