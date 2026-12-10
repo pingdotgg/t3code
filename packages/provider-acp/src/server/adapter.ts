@@ -8248,10 +8248,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 } else if (event._tag === "NoticeReceived") {
                   yield* emitNotice(context, event);
                 } else if (event._tag === "UnknownUpdate") {
-                  // The subagent handler has already processed inbound delegations. Other
-                  // copies of these ACP v2 messages do not need an unsupported-update row.
+                  // Delegations already reached the subagent handler; other inter-session
+                  // messages repeat subagent traffic and are not unsupported.
                   if (
-                    event.updateType === "session_message" &&
+                    (event.updateType === "session_message" ||
+                      event.updateType === "session_message_chunk") &&
                     followsAgentWorkState &&
                     flavor.extractSubagentSessionEvent !== undefined
                   )

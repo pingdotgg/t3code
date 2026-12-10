@@ -2425,6 +2425,11 @@ describe("AcpRegistryAdapterV2", () => {
           }),
           message("child-1", "reply", "child-1", CLAUDE_ROOT_SESSION),
           message(CLAUDE_ROOT_SESSION, "reply", "child-1", CLAUDE_ROOT_SESSION),
+          update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "session_message_chunk",
+            messageId: "reply",
+            content: { type: "text", text: "reply" },
+          }),
           update(CLAUDE_ROOT_SESSION, { sessionUpdate: "future_test_update" }),
           claudeFrames.childState(CLAUDE_ROOT_SESSION, "child-1", "idle"),
           update("child-1", {
