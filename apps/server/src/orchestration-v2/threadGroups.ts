@@ -9,14 +9,25 @@ import {
 
 const NAME_MAX_LENGTH = 80;
 
+const nameGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
 /** A thread title as a group name: one line, within the length limit, never empty. */
 const groupName = (title: string) => {
-  let name = "";
-  for (const character of title.replace(/[\p{Cc}\s]+/gu, " ").trim()) {
-    if (name.length + character.length > NAME_MAX_LENGTH) break;
-    name += character;
+  const kept: string[] = [];
+  let length = 0;
+  let next = "";
+  // Cut between grapheme clusters so a flag, joined emoji, or accented letter stays whole.
+  for (const { segment } of nameGraphemes.segment(title.replace(/[\p{Cc}\s]+/gu, " ").trim())) {
+    if (length + segment.length > NAME_MAX_LENGTH) {
+      next = segment;
+      break;
+    }
+    kept.push(segment);
+    length += segment.length;
   }
-  return name.trim() || "Thread group";
+  // Segmenter splits some dependent vowel signs (Myanmar ါ) off their letter; drop the letter too.
+  while (kept.length > 0 && /^\p{M}/u.test(next)) next = kept.pop() ?? "";
+  return kept.join("").trim() || "Thread group";
 };
 
 /**
