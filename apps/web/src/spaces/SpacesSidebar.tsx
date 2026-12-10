@@ -3,13 +3,13 @@ import { lazy, Suspense, useState } from "react";
 import { useAtomMount } from "@effect/atom-react";
 import { Link, useParams, useSearch } from "@tanstack/react-router";
 import { EnvironmentId } from "@t2code/contracts";
-import { SpaceId, type SpaceCursor, type SpacePageSummary } from "@t2code/contracts/spaces";
+import { SpaceId, type SpaceCursor, type SpaceSummary } from "@t2code/contracts/spaces";
 import { useEnvironmentQuery } from "../state/query";
 import { spacesEnvironment, useSpacesEnvironments } from "../state/spaces";
 import { usePrimaryEnvironmentId } from "../state/environments";
-import { LibraryIcon, ServerIcon, FilesIcon, ImageIcon } from "lucide-react";
-import { SpacePageGlyph } from "./SpacePageGlyph";
+import { LibraryIcon, ServerIcon, FilesIcon, ImageIcon, SearchIcon } from "lucide-react";
 import { useEnvironment } from "../state/environments";
+import { dispatchCommandPalette } from "../commandPaletteStore";
 import {
   SidebarMenu,
   SidebarMenuButton,
@@ -21,6 +21,7 @@ import { Button } from "../components/ui/button";
 import { SpacePageTree } from "./SpacePageTree";
 import { isElectron } from "../env";
 import { SpaceListSkeleton } from "./SpaceSkeletons";
+import { FavoritesAndRecents } from "./SpacesSidebarGroups";
 
 const CreateControls = lazy(() =>
   import("./SpaceCreateControls").then((module) => ({
@@ -30,6 +31,7 @@ const CreateControls = lazy(() =>
 const NewSpaceButton = lazy(() =>
   import("./SpaceCreateControls").then((module) => ({ default: module.NewSpaceButton })),
 );
+const SpaceLibraryControls = lazy(() => import("./SpaceLibraryControls"));
 
 export function SpacesSidebar() {
   const gt = useGT();
@@ -42,12 +44,15 @@ export function SpacesSidebar() {
   const environment = selectedId
     ? environments.find((entry) => entry.environmentId === selectedId)
     : (environments.find((entry) => entry.environmentId === primaryId) ?? environments[0]);
+  const environmentId = environment?.environmentId ?? null;
+  const spaces = useSpaceList(environmentId);
   const { isMobile, setOpenMobile } = useSidebar();
   const closeMobile = () => {
     if (isMobile) setOpenMobile(false);
   };
+  const openSpaceId = environment && params.spaceId ? SpaceId.make(params.spaceId) : undefined;
   const top = (
-    <div className="py-2">
+    <div className="pt-2">
       {environment ? (
         <LibraryNavigation
           key={environment.environmentId}
@@ -84,7 +89,13 @@ export function SpacesSidebar() {
         </SidebarMenu>
       ) : null}
       {environment ? (
-        <SpaceWindows key={environment.environmentId} environmentId={environment.environmentId} />
+        <SpaceListPart
+          key={environment.environmentId}
+          environmentId={environment.environmentId}
+          list={spaces}
+          openSpaceId={openSpaceId}
+          part="head"
+        />
       ) : (
         <p className="px-2 text-sm text-muted-foreground">
           <T>No available environments.</T>
@@ -101,20 +112,28 @@ export function SpacesSidebar() {
             <CreateControls
               key={environment.environmentId}
               environmentId={environment.environmentId}
-              spaceId={params.spaceId ? SpaceId.make(params.spaceId) : undefined}
+              spaceId={openSpaceId}
               onNavigate={closeMobile}
             />
           </Suspense>
         </div>
       ) : null}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        {environment && params.spaceId ? (
+        {environment && openSpaceId ? (
           <div className="flex min-h-0 flex-1 flex-col px-2">
             <SpacePageTree
-              key={JSON.stringify([environment.environmentId, params.spaceId])}
+              key={JSON.stringify([environment.environmentId, openSpaceId])}
               environmentId={environment.environmentId}
-              spaceId={SpaceId.make(params.spaceId)}
+              spaceId={openSpaceId}
               header={top}
+              footer={
+                <SpaceListPart
+                  environmentId={environment.environmentId}
+                  list={spaces}
+                  openSpaceId={openSpaceId}
+                  part="tail"
+                />
+              }
             />
           </div>
         ) : (
@@ -126,24 +145,60 @@ export function SpacesSidebar() {
   );
 }
 
-function SpaceWindows({ environmentId }: { environmentId: EnvironmentId }) {
+function useSpaceList(environmentId: EnvironmentId | null) {
+  const [position, setPosition] = useState<{ environmentId: EnvironmentId; cursor: SpaceCursor }>();
+  const cursor = position?.environmentId === environmentId ? position.cursor : undefined;
+  const limit =
+    useEnvironment(environmentId)?.serverConfig?.environment.capabilities.spaces?.limits
+      .maxListRows ?? 50;
+  const query = useEnvironmentQuery(
+    environmentId
+      ? spacesEnvironment.list({
+          environmentId,
+          input: { environmentId, limit, ...(cursor ? { cursor } : {}) },
+        })
+      : null,
+  );
+  return {
+    query,
+    cursor,
+    setCursor: (next: SpaceCursor | undefined) =>
+      setPosition(next && environmentId ? { environmentId, cursor: next } : undefined),
+  };
+}
+
+type SpaceList = ReturnType<typeof useSpaceList>;
+
+/** With a space open its tree renders under that space's row: `head` ends at the row, `tail` follows the tree. */
+function splitSpaces(items: readonly SpaceSummary[], openSpaceId: SpaceId | undefined) {
+  const at = items.findIndex((space) => space.id === openSpaceId);
+  return at < 0
+    ? { head: items, tail: [] }
+    : { head: items.slice(0, at + 1), tail: items.slice(at + 1) };
+}
+
+function SpaceListPart({
+  environmentId,
+  list,
+  openSpaceId,
+  part,
+}: {
+  environmentId: EnvironmentId;
+  list: SpaceList;
+  openSpaceId: SpaceId | undefined;
+  part: "head" | "tail";
+}) {
   const gt = useGT();
 
-  const [cursor, setCursor] = useState<SpaceCursor>();
   const { isMobile, setOpenMobile } = useSidebar();
-  const params = useParams({ strict: false });
-  const environment = useEnvironment(environmentId);
-  const limit =
-    environment?.serverConfig?.environment.capabilities.spaces?.limits.maxListRows ?? 50;
-  const query = useEnvironmentQuery(
-    spacesEnvironment.list({
-      environmentId,
-      input: { environmentId, limit, ...(cursor ? { cursor } : {}) },
-    }),
-  );
+  const { query, cursor, setCursor } = list;
+  const treeOpen = openSpaceId !== undefined;
+  const { head, tail } = splitSpaces(query.data?.items ?? [], openSpaceId);
+  const items = part === "head" ? head : tail;
+  const last = part === "tail" || !treeOpen;
   return (
     <div className="space-y-1">
-      {query.error ? (
+      {part === "head" && query.error ? (
         <div className="px-2">
           <p role="alert" className="text-sm">
             {query.error}
@@ -159,35 +214,46 @@ function SpaceWindows({ environmentId }: { environmentId: EnvironmentId }) {
             <T>Retry</T>
           </Button>
         </div>
-      ) : !query.data ? (
+      ) : part === "head" && !query.data ? (
         <div className="px-2">
           <SpaceListSkeleton label={gt`Loading spaces`} />
         </div>
-      ) : (
+      ) : items.length > 0 ? (
         <SidebarMenu>
-          {query.data.items.map((space) => (
+          {items.map((space) => (
             <SidebarMenuItem key={space.id}>
-              <SidebarMenuButton
-                isActive={space.id === params.spaceId}
-                render={
-                  <Link
-                    to="/spaces/$environmentId/$spaceId"
-                    params={{ environmentId, spaceId: space.id }}
-                    search={{}}
-                    onClick={() => {
-                      if (isMobile) setOpenMobile(false);
-                    }}
-                  />
-                }
-              >
-                <LibraryIcon />
-                <span>{space.title}</span>
-              </SidebarMenuButton>
+              <div className="flex min-w-0 items-center gap-0.5">
+                <SidebarMenuButton
+                  isActive={space.id === openSpaceId}
+                  render={
+                    <Link
+                      to="/spaces/$environmentId/$spaceId"
+                      params={{ environmentId, spaceId: space.id }}
+                      search={{}}
+                      onClick={() => {
+                        if (isMobile) setOpenMobile(false);
+                      }}
+                    />
+                  }
+                >
+                  <LibraryIcon />
+                  <span>{space.title}</span>
+                </SidebarMenuButton>
+                {space.id === openSpaceId ? (
+                  <Suspense fallback={null}>
+                    <SpaceLibraryControls
+                      key={environmentId}
+                      environmentId={environmentId}
+                      spaceId={space.id}
+                    />
+                  </Suspense>
+                ) : null}
+              </div>
             </SidebarMenuItem>
           ))}
         </SidebarMenu>
-      )}
-      {cursor || (query.data?.nextCursor && !query.error) ? (
+      ) : null}
+      {last && (cursor || (query.data?.nextCursor && !query.error)) ? (
         <div className="flex gap-1 px-1">
           {cursor ? (
             <Button variant="ghost" size="sm" onClick={() => setCursor(undefined)}>
@@ -222,6 +288,14 @@ function LibraryNavigation({ environmentId }: { environmentId: EnvironmentId }) 
   return (
     <>
       <SidebarMenu className="mb-2">
+        <SidebarMenuItem>
+          <SidebarMenuButton onClick={() => dispatchCommandPalette({ _tag: "OpenSpacePages" })}>
+            <SearchIcon />
+            <span>
+              <T>Search</T>
+            </span>
+          </SidebarMenuButton>
+        </SidebarMenuItem>
         {capability?.features?.allPages ? (
           <SidebarMenuItem>
             <SidebarMenuButton
@@ -265,155 +339,11 @@ function LibraryNavigation({ environmentId }: { environmentId: EnvironmentId }) 
           </SidebarMenuItem>
         ) : null}
       </SidebarMenu>
-      <PinnedAndRecents
+      <FavoritesAndRecents
         environmentId={environmentId}
         pins={!!capability?.features?.pins}
         recents={!!capability?.features?.recents}
       />
     </>
-  );
-}
-
-function PinnedAndRecents({
-  environmentId,
-  pins,
-  recents,
-}: {
-  environmentId: EnvironmentId;
-  pins: boolean;
-  recents: boolean;
-}) {
-  const limit = Math.min(
-    50,
-    useEnvironment(environmentId)?.serverConfig?.environment.capabilities.spaces?.limits
-      .maxListRows ?? 50,
-  );
-  const pinned = useEnvironmentQuery(
-    pins ? spacesEnvironment.pins({ environmentId, input: { environmentId, limit } }) : null,
-  );
-  const pinnedIds = new Set(pinned.data?.items.map(({ page }) => page.id));
-  return (
-    <>
-      {pins ? <LibraryGroup environmentId={environmentId} kind="pins" query={pinned} /> : null}
-      {recents ? (
-        <LibraryGroup environmentId={environmentId} kind="recents" exclude={pinnedIds} />
-      ) : null}
-    </>
-  );
-}
-
-type LibraryQuery = {
-  readonly data: {
-    readonly items: readonly { readonly page: SpacePageSummary }[];
-    readonly nextCursor?: SpaceCursor | null;
-  } | null;
-  readonly error: string | null;
-  readonly refresh: () => void;
-};
-
-function LibraryGroup({
-  environmentId,
-  kind,
-  query: provided,
-  exclude,
-}: {
-  environmentId: EnvironmentId;
-  kind: "pins" | "recents";
-  query?: LibraryQuery;
-  exclude?: ReadonlySet<string>;
-}) {
-  const gt = useGT();
-
-  const [cursor, setCursor] = useState<SpaceCursor>();
-  const [expanded, setExpanded] = useState(false);
-  const { isMobile, setOpenMobile } = useSidebar();
-  const { pageId: activePageId } = useParams({ strict: false });
-  const limit = Math.min(
-    expanded ? 50 : 10,
-    useEnvironment(environmentId)?.serverConfig?.environment.capabilities.spaces?.limits
-      .maxListRows ?? 50,
-  );
-  const own = useEnvironmentQuery(
-    provided
-      ? null
-      : spacesEnvironment.recents({
-          environmentId,
-          input: { environmentId, limit, ...(cursor ? { cursor } : {}) },
-        }),
-  );
-  const query: LibraryQuery = provided ?? own;
-  if (
-    cursor &&
-    !provided &&
-    typeof own.failure === "object" &&
-    own.failure !== null &&
-    "_tag" in own.failure &&
-    own.failure._tag === "SpaceCursorStaleError"
-  ) {
-    setCursor(undefined);
-    return null;
-  }
-  const filtered = query.data?.items.filter(({ page }) => !exclude?.has(page.id)) ?? [];
-  const items = expanded ? filtered : filtered.slice(0, 5);
-  const more = items.length < filtered.length || (!provided && !!query.data?.nextCursor);
-  if (!query.error && (!query.data || (!items.length && !cursor && !more))) return null;
-  return (
-    <div className="mb-2">
-      <h2 className="px-2 pb-1 text-xs font-medium text-sidebar-muted-foreground">
-        {kind === "pins" ? gt`Pinned` : gt`Recents`}
-      </h2>
-      {query.error ? (
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => {
-            setCursor(undefined);
-            query.refresh();
-          }}
-        >
-          <T>Retry</T>
-        </Button>
-      ) : (
-        <SidebarMenu>
-          {items.map(({ page }) => (
-            <SidebarMenuItem key={page.id}>
-              <SidebarMenuButton
-                isActive={page.id === activePageId}
-                render={
-                  <Link
-                    to="/spaces/$environmentId/$spaceId/$pageId"
-                    params={{ environmentId, spaceId: page.spaceId, pageId: page.id }}
-                    search={{}}
-                    onClick={() => {
-                      if (isMobile) setOpenMobile(false);
-                    }}
-                  />
-                }
-              >
-                <SpacePageGlyph icon={page.icon} />
-                <span>{page.title || gt`Untitled page`}</span>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-          ))}
-        </SidebarMenu>
-      )}
-      {cursor ? (
-        <Button variant="ghost" size="sm" onClick={() => setCursor(undefined)}>
-          <T>First</T>
-        </Button>
-      ) : null}
-      {more && !query.error ? (
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => {
-            if (!expanded) setExpanded(true);
-            else if (!provided && query.data?.nextCursor) setCursor(query.data.nextCursor);
-          }}
-        >
-          {expanded ? gt`Next` : gt`Show more`}
-        </Button>
-      ) : null}
-    </div>
   );
 }

@@ -1,13 +1,15 @@
 import { useGT, T } from "gt-react";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
-import { PlusIcon } from "lucide-react";
-import { useContext, useState, useSyncExternalStore, type ReactNode } from "react";
+import { ChevronDownIcon, PlusIcon } from "lucide-react";
+import { lazy, Suspense, useContext, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { EnvironmentId } from "@t2code/contracts";
-import type { SpaceId } from "@t2code/contracts/spaces";
+import type { SpaceBlock, SpaceId, SpacePageSummary } from "@t2code/contracts/spaces";
 import type { SpaceRootReorder } from "@t2code/client-runtime/spaces";
 import { canBrowseSpaces } from "@t2code/client-runtime/state/spaces";
 import { Button } from "../components/ui/button";
+import { Group, GroupSeparator } from "../components/ui/group";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../components/ui/menu";
 import {
   Dialog,
   DialogDescription,
@@ -21,6 +23,9 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip"
 import { useEnvironmentQuery } from "../state/query";
 import { spacesEnvironment, useSpacesAvailability } from "../state/spaces";
 import { spaceRootReorder } from "./sessionRuntime";
+import { duplicateSpacePage, useSpacesFeatures } from "./pageActions";
+
+const SpaceTemplatePicker = lazy(() => import("./SpaceTemplatePicker"));
 
 declare module "@tanstack/react-router" {
   interface HistoryState {
@@ -92,13 +97,16 @@ export function CreatePageButton({
   label,
   variant = "default",
   onNavigate,
+  fromTemplate = false,
 }: {
   environmentId: EnvironmentId;
   spaceId?: SpaceId | undefined;
   label: string;
   variant?: "default" | "outline";
   onNavigate?: () => void;
+  fromTemplate?: boolean;
 }) {
+  const templates = useSpacesFeatures(environmentId).pageDuplicate === true;
   return (
     <OwnerGate environmentId={environmentId}>
       {(owner) => (
@@ -109,28 +117,18 @@ export function CreatePageButton({
           variant={variant}
           onNavigate={onNavigate}
           owner={owner}
+          templates={templates && fromTemplate}
         />
       )}
     </OwnerGate>
   );
 }
 
-function PageButton({
-  environmentId,
-  spaceId,
-  label,
-  variant,
-  onNavigate,
-  owner,
-}: {
-  environmentId: EnvironmentId;
-  spaceId: SpaceId | undefined;
-  label: string;
-  variant: "default" | "outline";
-  onNavigate: (() => void) | undefined;
-  owner: SpaceRootReorder;
-}) {
-  const navigate = useNavigate();
+function useCreateTarget(
+  environmentId: EnvironmentId,
+  spaceId: SpaceId | undefined,
+  owner: SpaceRootReorder,
+) {
   const { availability, blockedReason } = useLibraryGate(environmentId, owner);
   const allowed = useAtomValue(spacesEnvironment.createPage.permissionAtom(environmentId));
   const readable = canBrowseSpaces(availability);
@@ -152,26 +150,106 @@ function PageButton({
   const space = selected.isSuccess && !selected.isPending ? selected.data?.space : undefined;
   const reason =
     blockedReason ?? (!allowed ? "You cannot create pages here" : !space ? "Loading space" : null);
-  const create = async () => {
-    if (!space) return;
-    await owner.createRootPage(space, "");
-    const page = owner.getSnapshot().libraryResult?.page;
-    if (!page) return;
+  return { space, reason };
+}
+
+function PageButton({
+  environmentId,
+  spaceId,
+  label,
+  variant,
+  onNavigate,
+  owner,
+  templates,
+}: {
+  environmentId: EnvironmentId;
+  spaceId: SpaceId | undefined;
+  label: string;
+  variant: "default" | "outline";
+  onNavigate: (() => void) | undefined;
+  owner: SpaceRootReorder;
+  templates: boolean;
+}) {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const [picking, setPicking] = useState(false);
+  const { space, reason } = useCreateTarget(environmentId, spaceId, owner);
+  const open = (page: Pick<SpacePageSummary, "id" | "spaceId">) => {
     onNavigate?.();
-    await navigate({
+    return navigate({
       to: "/spaces/$environmentId/$spaceId/$pageId",
       params: { environmentId, spaceId: page.spaceId, pageId: page.id },
       search: {},
       state: { focusTitle: page.id },
     });
   };
-  return (
+  const create = async (title = "", blocks?: ReadonlyArray<SpaceBlock>) => {
+    if (!space) return;
+    await owner.createRootPage(space, title, blocks);
+    const page = owner.getSnapshot().libraryResult?.page;
+    if (page) await open(page);
+  };
+  const main = (
     <Reason reason={reason}>
       <Button variant={variant} disabled={!!reason} onClick={() => run(create())}>
         <PlusIcon />
         {label}
       </Button>
     </Reason>
+  );
+  if (!templates) return main;
+  return (
+    <>
+      <Group>
+        {main}
+        <GroupSeparator />
+        <Menu>
+          <MenuTrigger
+            render={
+              <Button
+                variant={variant}
+                size="icon"
+                aria-label={gt`More ways to create`}
+                disabled={!!reason}
+              />
+            }
+          >
+            <ChevronDownIcon />
+          </MenuTrigger>
+          <MenuPopup align="start">
+            <MenuItem onClick={() => run(create())}>
+              <T>New page</T>
+            </MenuItem>
+            <MenuItem onClick={() => setPicking(true)}>
+              <T>From template…</T>
+            </MenuItem>
+          </MenuPopup>
+        </Menu>
+      </Group>
+      {picking && space ? (
+        <Suspense fallback={null}>
+          <SpaceTemplatePicker
+            environmentId={environmentId}
+            onOpenChange={setPicking}
+            onStarter={(title, blocks) => {
+              setPicking(false);
+              run(create(title, blocks));
+            }}
+            onTemplate={(template) => {
+              setPicking(false);
+              void duplicateSpacePage({
+                environmentId,
+                page: template,
+                includeSubpages: true,
+                title: template.title,
+                destination: { spaceId: space.id },
+                open: (target) => void open({ id: target.pageId, spaceId: target.spaceId }),
+              });
+            }}
+          />
+        </Suspense>
+      ) : null}
+    </>
   );
 }
 
@@ -342,6 +420,7 @@ export function SidebarCreateControls({
         label={gt`Create`}
         variant="outline"
         onNavigate={onNavigate}
+        fromTemplate
       />
       <CreateStatus environmentId={environmentId} />
     </>

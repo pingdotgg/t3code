@@ -7,6 +7,7 @@ import {
   useState,
   useSyncExternalStore,
   type KeyboardEvent,
+  type ReactElement,
   type ReactNode,
 } from "react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
@@ -24,17 +25,20 @@ import { SpacesUnavailable } from "./SpacesUnavailable";
 import { spacePageTreeRows, type SpacePageTreeRow } from "./SpacePageTree.logic";
 import { SpacePageFocusOwner } from "./SpacePageTree.focus";
 import { SpaceListSkeleton } from "./SpaceSkeletons";
+import { SpaceTreeRowMenu, type SpaceTreeRowAction } from "./SpaceTreeRowMenu";
 
-const SpaceLibraryControls = lazy(() => import("./SpaceLibraryControls"));
+const SpaceTreeRowActions = lazy(() => import("./SpaceTreeRowActions"));
 
 export function SpacePageTree({
   environmentId,
   spaceId,
   header,
+  footer,
 }: {
   environmentId: EnvironmentId;
   spaceId: SpaceId;
   header?: ReactNode;
+  footer?: ReactElement | undefined;
 }) {
   const availability = useSpacesAvailability(environmentId);
   const environment = useEnvironment(environmentId);
@@ -48,6 +52,7 @@ export function SpacePageTree({
       <div className="min-h-0 flex-1 overflow-y-auto">
         {header}
         <SpacesUnavailable availability={availability} />
+        {footer}
       </div>
     );
   return (
@@ -63,6 +68,7 @@ export function SpacePageTree({
       version={capability.version}
       maxRows={capability.limits.maxListRows}
       header={header}
+      footer={footer}
     />
   );
 }
@@ -73,12 +79,14 @@ function PageTree({
   version,
   maxRows,
   header,
+  footer,
 }: {
   environmentId: EnvironmentId;
   spaceId: SpaceId;
   version: 1 | 2;
   maxRows: number;
   header?: ReactNode;
+  footer?: ReactElement | undefined;
 }) {
   const gt = useGT();
 
@@ -92,6 +100,7 @@ function PageTree({
   const listRef = useRef<LegendListRef | null>(null);
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
   const [pendingKey, setPendingKey] = useState<string | null>(null);
+  const [rowAction, setRowAction] = useState<SpaceTreeRowAction | null>(null);
   const [focusOwner] = useState(
     () => new SpacePageFocusOwner({ epoch: navigation.getSnapshot, pending: setPendingKey }),
   );
@@ -153,7 +162,8 @@ function PageTree({
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
     const target = event.target;
-    if (!(target instanceof HTMLElement)) return;
+    // Menus portal out of the list, and their keys still bubble through the React tree.
+    if (!(target instanceof HTMLElement) || !event.currentTarget.contains(target)) return;
     const element = target.closest<HTMLElement>("[data-space-row]");
     const index = rows.findIndex((row) => row.key === element?.dataset.spaceRow);
     let next = index;
@@ -184,19 +194,6 @@ function PageTree({
         ListHeaderComponent={
           <>
             {header}
-            <div className="flex items-center gap-1 px-2">
-              <h2 className="min-w-0 flex-1 truncate text-xs font-medium text-sidebar-muted-foreground">
-                {snapshot.windows.find((window) => window.parentPageId === null)?.data?.space
-                  .title ?? gt`Pages`}
-              </h2>
-              <Suspense fallback={null}>
-                <SpaceLibraryControls
-                  key={environmentId}
-                  environmentId={environmentId}
-                  spaceId={spaceId}
-                />
-              </Suspense>
-            </div>
             {snapshot.error ? (
               <p role="alert" className="px-2 text-sm">
                 {snapshot.error}
@@ -204,6 +201,7 @@ function PageTree({
             ) : null}
           </>
         }
+        ListFooterComponent={footer}
         ref={attachList}
         data={rows}
         keyExtractor={(row) => row.key}
@@ -302,6 +300,19 @@ function PageTree({
                   <SpacePageGlyph icon={row.page.icon} />
                   <span>{row.page.title || gt`Untitled page`}</span>
                 </SidebarMenuButton>
+                <SpaceTreeRowMenu
+                  environmentId={environmentId}
+                  page={row.page}
+                  parentPageId={row.window.parentPageId}
+                  version={version}
+                  tabIndex={focusedKey === row.key ? 0 : -1}
+                  onNavigate={() => {
+                    if (isMobile) setOpenMobile(false);
+                  }}
+                  onAction={(action) =>
+                    setRowAction((previous) => ({ ...action, id: (previous?.id ?? 0) + 1 }))
+                  }
+                />
               </div>
             ) : (
               <PageWindowRow row={row} next={next} first={first} focused={focusedKey === row.key} />
@@ -310,6 +321,16 @@ function PageTree({
         )}
         className="min-h-0 flex-1 overflow-x-hidden overscroll-contain"
       />
+      {rowAction ? (
+        <Suspense fallback={null}>
+          <SpaceTreeRowActions
+            key={rowAction.id}
+            environmentId={environmentId}
+            action={rowAction}
+            onClose={() => setRowAction(null)}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

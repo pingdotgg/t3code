@@ -6,6 +6,7 @@ import type { EnvironmentId } from "@t2code/contracts";
 import {
   SpaceMutationId,
   type SpaceCapability,
+  type SpaceId,
   type SpacePageSummary,
 } from "@t2code/contracts/spaces";
 import * as Cause from "effect/Cause";
@@ -40,6 +41,7 @@ export async function duplicateSpacePage(input: {
   readonly page: Pick<SpacePageSummary, "id" | "title">;
   readonly includeSubpages: boolean;
   readonly title?: string;
+  readonly destination?: { readonly spaceId: SpaceId };
   readonly open: (target: SpacePageNavigationTarget) => void;
   readonly registry?: AtomRegistry.AtomRegistry;
 }): Promise<boolean> {
@@ -77,6 +79,7 @@ export async function duplicateSpacePage(input: {
       pageId: page.id,
       includeSubpages: input.includeSubpages,
       title,
+      ...(input.destination ? { destination: input.destination } : {}),
     },
   });
   if (result._tag !== "Success") return fail(failure(result.cause));
