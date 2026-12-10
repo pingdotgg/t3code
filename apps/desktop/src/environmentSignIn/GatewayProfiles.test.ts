@@ -222,7 +222,17 @@ describe("gateway sign-in profiles", () => {
               // Whoever was still setting up when it was dropped is told at once.
               use.onDiscard(() => void (cancelled += 100));
               assert.strictEqual(cancelled, 101);
+            }),
+          );
 
+          // A launch later it is still listed and still admits nothing, until it is cleared.
+          yield* launch(
+            baseDir,
+            browser,
+            Effect.gen(function* () {
+              const profiles = yield* GatewayProfiles.GatewayProfiles;
+              assert.deepStrictEqual(yield* profiles.list, [profileId]);
+              assert.isUndefined(profiles.use(profileId, `${ORIGIN}/`));
               browser.failClearing(false);
               yield* profiles.discard(profileId);
               assert.deepStrictEqual(browser.cleared, [profileId]);
@@ -530,10 +540,14 @@ describe("gateway transport", () => {
         window.send({ t: "ack" });
         assert.deepStrictEqual(window.events.at(-1), { t: "message", data: "m64" });
 
-        window.send({ t: "close", code: 1000, reason: "done" });
-        assert.deepStrictEqual(upstream.closes, [1000]);
+        // The machine closes with one message still waiting: the window reads it, then the close.
         upstream.handlers.onClose(1000, "done");
-        assert.deepStrictEqual(window.events.at(-1), { t: "close", code: 1000, reason: "done" });
+        assert.isFalse(window.isClosed());
+        window.send({ t: "ack" });
+        assert.deepStrictEqual(window.events.slice(-2), [
+          { t: "message", data: "m65" },
+          { t: "close", code: 1000, reason: "done" },
+        ]);
         assert.isTrue(window.isClosed());
 
         // A window that takes nothing loses the socket once too much is waiting for it.

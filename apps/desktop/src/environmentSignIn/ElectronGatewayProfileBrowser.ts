@@ -73,6 +73,8 @@ export const layer = Layer.effect(
       const session = Electron.session.fromPartition(partitionOf(profileId));
       if (!lockedDown.has(session)) {
         lockedDown.add(session);
+        // Both: a check with no handler passes, and some APIs only ever check.
+        session.setPermissionCheckHandler(() => false);
         session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
         session.on("will-download", (event) => event.preventDefault());
       }

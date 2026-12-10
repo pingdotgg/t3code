@@ -542,7 +542,9 @@ export function AddEnvironmentDialog({
 
   const handleSavedBackendHostChange = (value: string) => {
     // Another address is another machine: what was learned about the last one no longer holds.
-    if (!prefill && remoteStep.kind !== "address") leaveRemoteStep();
+    if (remoteStep.kind !== "address" && (prefill === null || prefill.host === null)) {
+      leaveRemoteStep();
+    }
     setSignInOffered(false);
     onErrorChange(null);
     setSavedBackendHost(value);

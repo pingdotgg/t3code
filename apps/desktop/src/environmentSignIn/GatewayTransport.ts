@@ -231,6 +231,8 @@ export function serveGatewaySocket(
   const backlog: Array<string | Uint8Array> = [];
   let backlogBytes = 0;
   let finished = false;
+  // The machine closed with messages still waiting for the window. They are read first.
+  let closeAfterBacklog: (() => void) | undefined;
   let stopWaitingForDiscard = () => {};
   const finish = (code: number, reason: string) => {
     if (finished) return;
@@ -254,7 +256,10 @@ export function serveGatewaySocket(
       upstream.close();
       finish(1013, "");
     },
-    onClose: finish,
+    onClose: (code, reason) => {
+      if (backlog.length === 0) finish(code, reason);
+      else closeAfterBacklog = () => finish(code, reason);
+    },
   });
   // Nothing was awaited, so a discard or a closed window always finds these in place.
   stopWaitingForDiscard = use.onDiscard(() => {
@@ -269,6 +274,7 @@ export function serveGatewaySocket(
       if (next === undefined) return;
       backlogBytes -= next.length;
       deliver(next);
+      if (backlog.length === 0) closeAfterBacklog?.();
     } else if (command === "send" && isSocketSend(message)) {
       upstream.send(message.data);
     } else if (command === "close" && isSocketClose(message)) {

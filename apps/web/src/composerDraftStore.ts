@@ -4884,6 +4884,51 @@ export function clearComposerDraftsEnvironment(environmentId: EnvironmentId): vo
     };
   });
   composerDebouncedStorage.flush();
+  removeStoredComposerDraftsEnvironment(environmentId);
+}
+
+/**
+ * Removes an environment's drafts from storage itself. A write keeps what other windows saved
+ * since this one's last write, so clearing this window's state leaves their drafts behind.
+ */
+function removeStoredComposerDraftsEnvironment(environmentId: EnvironmentId): void {
+  const stored = readStoredComposerDraftState();
+  if (stored === null) return;
+  const projectKeys = Object.keys(stored.logicalProjectDraftThreadKeyByLogicalProjectKey).filter(
+    (projectKey) => parseScopedProjectKey(projectKey)?.environmentId === environmentId,
+  );
+  const threadKeys = new Set([
+    ...projectKeys.map(
+      (projectKey) => stored.logicalProjectDraftThreadKeyByLogicalProjectKey[projectKey]!,
+    ),
+    ...Object.entries(stored.draftThreadsByThreadKey).flatMap(([threadKey, draftThread]) =>
+      draftThread.environmentId === environmentId ? [threadKey] : [],
+    ),
+    ...Object.keys(stored.draftsByThreadKey).filter(
+      (threadKey) =>
+        (queuedRunEditThreadRef(threadKey) ?? parseScopedThreadKey(threadKey))?.environmentId ===
+        environmentId,
+    ),
+  ]);
+  if (threadKeys.size === 0 && projectKeys.length === 0) return;
+  const without = <V>(record: Readonly<Record<string, V>>, keys: ReadonlySet<string>) =>
+    Object.fromEntries(Object.entries(record).filter(([key]) => !keys.has(key)));
+  const merged: PersistedComposerDraftStoreState = {
+    ...stored,
+    draftsByThreadKey: without(stored.draftsByThreadKey, threadKeys),
+    draftThreadsByThreadKey: without(stored.draftThreadsByThreadKey, threadKeys),
+    logicalProjectDraftThreadKeyByLogicalProjectKey: Object.fromEntries(
+      Object.entries(stored.logicalProjectDraftThreadKeyByLogicalProjectKey).filter(
+        ([projectKey, threadKey]) =>
+          !projectKeys.includes(projectKey) && !threadKeys.has(threadKey),
+      ),
+    ),
+  };
+  const text = JSON.stringify({ state: merged, version: COMPOSER_DRAFT_STORAGE_VERSION });
+  composerDraftBaseStorage.setItem(COMPOSER_DRAFT_STORAGE_KEY, text);
+  if (composerDraftLastWrite !== null) {
+    composerDraftLastWrite = { text, local: composerDraftLastWrite.local, merged };
+  }
 }
 
 export function useComposerThreadDraft(threadRef: ComposerThreadTarget): ComposerThreadDraftState {

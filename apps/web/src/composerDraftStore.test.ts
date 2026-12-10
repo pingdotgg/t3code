@@ -586,6 +586,18 @@ describe("composerDraftStore context persistence", () => {
       const saved = JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
       expect(saved.state.draftsByThreadKey[scopedThreadKey(betaRef)]?.prompt).toBe("beta draft");
       expect(saved.state.draftsByThreadKey[scopedThreadKey(alphaRef)]?.prompt).toBe("alpha draft");
+
+      // Clearing an environment is not a save: what another tab stored for it goes too, even
+      // a draft this tab never loaded, and another environment's stays.
+      const elsewhereRef = scopeThreadRef(OTHER_TEST_ENVIRONMENT_ID, ThreadId.make("elsewhere"));
+      otherTab.useComposerDraftStore.getState().setPrompt(elsewhereRef, "kept");
+      otherTab.useComposerDraftStore
+        .getState()
+        .setPrompt(scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("gamma")), "gamma draft");
+      await vi.advanceTimersByTimeAsync(300);
+      thisTab.clearComposerDraftsEnvironment(TEST_ENVIRONMENT_ID);
+      const cleared = JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
+      expect(Object.keys(cleared.state.draftsByThreadKey)).toEqual([scopedThreadKey(elsewhereRef)]);
     } finally {
       vi.useRealTimers();
       vi.unstubAllGlobals();

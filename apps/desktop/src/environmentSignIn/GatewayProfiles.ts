@@ -123,7 +123,14 @@ export class GatewayProfiles extends Context.Service<
 >()("@t3tools/desktop/environmentSignIn/GatewayProfiles") {}
 
 const StoredProfiles = Schema.fromJsonString(
-  Schema.Array(Schema.Struct({ profileId: Schema.String, origin: Schema.String })),
+  Schema.Array(
+    Schema.Struct({
+      profileId: Schema.String,
+      origin: Schema.String,
+      /** Discarded, with stored data that could not be deleted yet. */
+      discarded: Schema.optionalKey(Schema.Literal(true)),
+    }),
+  ),
 );
 const decodeStoredProfiles = Schema.decodeUnknownEffect(StoredProfiles);
 const encodeStoredProfiles = Schema.encodeEffect(StoredProfiles);
@@ -145,17 +152,18 @@ export const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const storePath = path.join(environment.stateDir, "gateway-profiles.json");
 
-  // In the order they were opened.
-  const origins = new Map<string, string>(
-    yield* fileSystem.readFileString(storePath).pipe(
-      Effect.flatMap(decodeStoredProfiles),
-      Effect.map((stored) => stored.map((profile) => [profile.profileId, profile.origin] as const)),
-      // No file yet, or one this build cannot read: no profiles, and no saved route passes.
-      Effect.orElseSucceed(() => []),
-    ),
+  const stored = yield* fileSystem.readFileString(storePath).pipe(
+    Effect.flatMap(decodeStoredProfiles),
+    // No file yet, or one this build cannot read: no profiles, and no saved route passes.
+    Effect.orElseSucceed(() => []),
   );
-  // Discarded, with stored data still to delete. Nothing is admitted to these.
-  const discarded = new Set<string>();
+  // In the order they were opened.
+  const origins = new Map(stored.map((profile) => [profile.profileId, profile.origin]));
+  // Discarded, with stored data still to delete. Nothing is admitted to these, in this launch
+  // or the next.
+  const discarded = new Set(
+    stored.flatMap((profile) => (profile.discarded === true ? [profile.profileId] : [])),
+  );
   const presenting = new Map<string, Deferred.Deferred<"returned" | "cancelled">>();
   // One change to the saved profiles at a time, so the file is never left a change behind.
   const changes = yield* Semaphore.make(1);
@@ -163,7 +171,11 @@ export const make = Effect.gen(function* () {
 
   const save = Effect.gen(function* () {
     const encoded = yield* encodeStoredProfiles(
-      [...origins].map(([profileId, origin]) => ({ profileId, origin })),
+      [...origins].map(([profileId, origin]) => ({
+        profileId,
+        origin,
+        ...(discarded.has(profileId) ? { discarded: true as const } : {}),
+      })),
     );
     const temporary = `${storePath}.${yield* random.uuidV4()}.tmp`;
     yield* fileSystem.makeDirectory(path.dirname(storePath), { recursive: true });
@@ -239,7 +251,10 @@ export const make = Effect.gen(function* () {
           for (const cancel of inUse.get(profileId) ?? []) cancel();
           inUse.delete(profileId);
           // Forgotten only once its data is gone, so a failed delete is tried again.
-          if (!(yield* browser.clear(profileId))) return false;
+          if (!(yield* browser.clear(profileId))) {
+            yield* save;
+            return false;
+          }
           origins.delete(profileId);
           discarded.delete(profileId);
           yield* save;

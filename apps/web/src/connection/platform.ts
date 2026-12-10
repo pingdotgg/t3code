@@ -877,9 +877,13 @@ const layerEnvironmentOwnedDataCleanup = Layer.succeed(
   Persistence.EnvironmentOwnedDataCleanup,
   Persistence.EnvironmentOwnedDataCleanup.of({
     clear: Effect.fn("Persistence.EnvironmentOwnedDataCleanup.clear")(function (environmentId) {
-      return Effect.sync(() => {
-        clearComposerDraftsEnvironment(environmentId);
-        clearIssueCommentDraftsEnvironment(appAtomRegistry, environmentId);
+      // Storage can refuse a write. That is a failed clear, not a crash.
+      return Effect.try({
+        try: () => {
+          clearComposerDraftsEnvironment(environmentId);
+          clearIssueCommentDraftsEnvironment(appAtomRegistry, environmentId);
+        },
+        catch: () => "drafts-not-cleared" as const,
       }).pipe(
         Effect.andThen(browserThreadTriageOutboxStore.clearEnvironment(environmentId)),
         Effect.as(true),
