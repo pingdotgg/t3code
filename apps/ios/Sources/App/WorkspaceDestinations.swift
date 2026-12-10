@@ -249,25 +249,29 @@ extension WorkspaceController {
             guard let machine = sessions.machine(row.id.machine) else { return nil }
             let name = MachineInbox.name(machine.environment, among: hosts)
             let folder = row.context.directory.split { $0 == "/" || $0 == "\\" }.last.map(String.init) ?? row.project.title
+            let project = row.project.title.isEmpty ? folder : row.project.title
             let offline = machine.sidebar.displayedShell.isCached
-            let title: String, status: String?, draft: Bool, path: String?, symbol: String
+            let title: String, status: String?, draft: Bool, checkout: String, path: String?, symbol: String
             switch row.content {
             case .draft(let preview, _):
                 title = preview.title
                 status = offline ? String(localized: "Offline") : nil
                 draft = true
-                path = preview.checkout == folder ? nil : preview.checkout
+                checkout = preview.checkout ?? folder
+                path = nil
                 symbol = "square.and.pencil"
             case .thread(let thread):
                 title = thread.title.isEmpty ? String(localized: "Untitled thread") : thread.title
                 status = offline ? String(localized: "Offline") : thread.sidebarState(at: Date()).appearance.label
+                checkout = thread.branch ?? folder
                 let tools = machine.retainedTools.first { $0.context == row.context }
                 draft = machine.sidebar.hasReplyDraft(thread.id) || tools?.draftFile != nil
                 let file = tools?.viewControllers.last { $0 is SourceFileViewController || $0 is FilesViewController }
                 path = (file as? SourceFileViewController)?.recentFilePath
                 symbol = tools?.selected?.label.symbol ?? "bubble.left"
             }
-            let detail = [name, status, draft ? String(localized: "Draft") : nil, folder, path]
+            let detail = [name, project, status, draft ? String(localized: "Draft") : nil,
+                          checkout == project || checkout == title ? nil : checkout, path]
                 .compactMap { $0 }.joined(separator: " · ")
             return UIAction(title: title, subtitle: detail, image: UIImage.workspaceIcon(symbol)) { [weak self] _ in
                 self?.openRecent(row)
