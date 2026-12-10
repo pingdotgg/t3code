@@ -952,11 +952,9 @@ function AdvancedSpeechSettings({
 }
 
 function SpeechModelsPlaceholder() {
-  const setting = useSearchableSetting();
   const gt = useGT();
   return (
     <SettingsRow
-      {...setting("speech-models")}
       title={gt`Models`}
       status={
         <div aria-hidden className="max-w-2xl">
