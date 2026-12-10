@@ -102,7 +102,7 @@ function isCurrencyAmountQuery(query: string): boolean {
 
 /** `@table.tsx:266-271` and `@terminal-1:12` already name lines, so there is no file left to search for. */
 export function isLineReferenceQuery(query: string): boolean {
-  return /[^:]:\d+(?:-\d+)?[^\w./\\]*$/u.test(query);
+  return /[^:]:\d+(?:-\d+)?[^\w/\\]*$/u.test(query);
 }
 
 export function detectComposerPullRequestTrigger(token: string, cursor: number) {
