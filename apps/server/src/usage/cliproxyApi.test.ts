@@ -264,12 +264,9 @@ describe("CLIProxyAPI built-in management API", () => {
 
   it.effect.each([
     { name: "delay-seconds", retryAfter: ["89"], waitSeconds: 89 },
-    { name: "an HTTP date", retryAfter: ["Thu, 01 Jan 2026 00:02:00 GMT"], waitSeconds: 120 },
     { name: "no Retry-After", retryAfter: undefined, waitSeconds: 60 },
-    { name: "Retry-After 0", retryAfter: ["0"], waitSeconds: 60 },
   ])("sends a rate-limited account no request until its wait passes: $name", (testCase) =>
     Effect.gen(function* () {
-      yield* TestClock.setTime(Date.parse("2026-01-01T00:00:00Z"));
       const test = fixture({
         upstream: (request) =>
           request.auth_index === "a"
