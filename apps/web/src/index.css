@@ -1525,7 +1525,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 }
 @utility surface-card-settings {
   background: var(--card-settings-background, var(--card-settings-fill));
-  box-shadow: var(--card-shadow, none);
+  box-shadow: var(--card-settings-shadow, var(--card-shadow, none));
 }
 @utility surface-card-settings-rim {
   border: 1px solid transparent;
@@ -3037,6 +3037,11 @@ html[data-theme-id]:not([data-theme-id=""]):not(.black-chrome) {
     --card-bottom: #f7f7f7;
     --card-fill: linear-gradient(180deg, var(--card-top), var(--card-bottom));
     --card-settings-fill: linear-gradient(180deg, #fafafa, #f8f8f8);
+    /* A settings card shares its panel's fill, so an inset rim, stronger at the top, sets it off
+       without moving its edge. */
+    --card-settings-shadow:
+      inset 0 1px color-mix(in srgb, var(--foreground) 4%, transparent),
+      inset 0 0 0 1px color-mix(in srgb, var(--foreground) 6%, transparent);
     --tray-fill: linear-gradient(180deg, #fefefe, #fafafa);
     --tray-stroke: #00000008;
     --tray-shadow: 0 1px 2px #00000010, 0 6px 18px #0000000e;
@@ -3180,6 +3185,9 @@ html[data-theme-id]:not([data-theme-id=""]):not(.black-chrome) {
     --card-bottom: #171717;
     --card-fill: linear-gradient(180deg, var(--card-top), var(--card-bottom));
     --card-settings-fill: linear-gradient(#191919, #191919);
+    --card-settings-shadow:
+      inset 0 1px color-mix(in srgb, var(--foreground) 4%, transparent),
+      inset 0 0 0 1px color-mix(in srgb, var(--foreground) 6%, transparent);
     --tray-fill: linear-gradient(#191919, #191919);
     --tray-stroke: #ffffff0d;
     --tray-shadow: 0 1px 2px #00000029, 0 3px 10px #00000014;
@@ -5141,6 +5149,16 @@ html:root[data-theme-id="t3-code-classic"] .surface-palette {
     --card-top: initial;
     --card-fill: var(--style-container-fill, var(--raised-fill));
     --card-settings-fill: var(--card-fill);
+    /* Settings panels here take the card's own fill. A settings card steps lighter in dark; in
+       light it keeps its fill, since the same boxes sit on grey wells, and takes a faint rim. */
+    --card-settings-step: light-dark(
+      transparent,
+      color-mix(in srgb, var(--foreground) 3%, transparent)
+    );
+    --card-settings-light-rim:
+      inset 0 1px light-dark(color-mix(in srgb, var(--foreground) 4%, transparent), transparent),
+      inset 0 0 0 1px light-dark(color-mix(in srgb, var(--foreground) 6%, transparent), transparent);
+    --card-settings-shadow: initial;
     --card-shadow: var(--raised-shadow);
     --popover-rim: var(--raised-rim);
     --popover-shadow: var(--raised-shadow);
@@ -5223,6 +5241,7 @@ html:root[data-theme-id="t3-code-classic"] .surface-palette {
     --card-settings-fill:
       linear-gradient(var(--flat-banner), var(--flat-banner)) padding-box,
       var(--flat-edge) border-box;
+    --card-settings-shadow: initial;
     --kbd-fill: linear-gradient(var(--flat-banner), var(--flat-banner));
     --kbd-popover-fill: var(--kbd-fill);
     --kbd-shadow: none;
@@ -5317,7 +5336,9 @@ html:root[data-theme-id="t3-code-classic"] .surface-palette {
       oklch(from var(--ss-background) calc(l + 0.105) c h)
     );
     --card-fill: var(--raised-fill);
-    --card-settings-fill: var(--raised-fill);
+    --card-settings-fill:
+      linear-gradient(var(--card-settings-step), var(--card-settings-step)), var(--raised-fill);
+    --card-settings-shadow: var(--card-settings-light-rim), var(--card-shadow);
     --tint-rim-top: 0%;
     --tint-rim-bottom: 0%;
     --kbd-on-destructive-foreground: #fff;
@@ -5471,7 +5492,10 @@ html:root[data-theme-id="t3-code-classic"] .surface-palette {
       )
     );
     --card-fill: var(--style-container-fill);
-    --card-settings-fill: var(--style-container-fill);
+    --card-settings-fill:
+      linear-gradient(var(--card-settings-step), var(--card-settings-step)),
+      var(--style-container-fill);
+    --card-settings-shadow: var(--card-settings-light-rim), var(--card-shadow);
     --popover-fill: var(--style-container-fill);
     --style-code-fill: var(--style-container-fill);
     --command-input-fill: var(--style-container-fill);
