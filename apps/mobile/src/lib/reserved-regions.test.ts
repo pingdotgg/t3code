@@ -83,11 +83,7 @@ describe("a browser bar clearing iPadOS window controls", () => {
   };
 
   it.each([
-    [
-      "regular-width iPad window shifts horizontally",
-      windowedPad,
-      { top: null, left: 66, right: 0 },
-    ],
+    ["regular-width iPad window shifts horizontally", windowedPad, { top: 0, left: 66, right: 0 }],
     [
       "compact-width iPad window drops below the traffic lights",
       { ...windowedPad, width: 375, horizontalSizeClass: "compact" as const },

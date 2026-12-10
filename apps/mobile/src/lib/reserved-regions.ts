@@ -106,7 +106,7 @@ export function deriveWindowControlsBarInset(metrics: NativeLayoutMetrics | null
   const controls = metrics?.windowControls;
   if (!metrics || !controls) return null;
   if (metrics.horizontalSizeClass === "regular") {
-    return { top: null, left: controls.left, right: controls.right };
+    return { top: 0, left: controls.left, right: controls.right };
   }
   return { top: controls.top, left: 0, right: 0 };
 }

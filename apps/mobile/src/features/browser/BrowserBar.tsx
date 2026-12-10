@@ -326,10 +326,7 @@ function useBrowserBarLayout(inPane: boolean) {
       height: band.height,
     };
   }
-  const rowTop =
-    windowControls?.top !== null && windowControls?.top !== undefined
-      ? Math.max(safeTop, windowControls.top)
-      : safeTop;
+  const rowTop = Math.max(safeTop, windowControls?.top ?? 0);
   return {
     rowTop,
     rowHeight: EXPANDED_ROW_HEIGHT,
