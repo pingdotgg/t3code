@@ -131,6 +131,14 @@ describe("parsePullRequestReference", () => {
     expect(parsePullRequestReference("fj pr checkout 42")).toBe("42");
   });
 
+  it("accepts Azure DevOps Server pull request URLs on any host", () => {
+    const url = "http://scm.example.test:8080/tfs/Collection/Project/_git/Repo/pullrequest/124";
+    expect(parsePullRequestReference(url)).toBe(url);
+    expect(
+      parsePullRequestReference("https://dev.azure.com/acme/project/_git/repo/pullrequest/0"),
+    ).toBeNull();
+  });
+
   it("rejects non-pull-request input", () => {
     expect(parsePullRequestReference("feature/my-branch")).toBeNull();
   });

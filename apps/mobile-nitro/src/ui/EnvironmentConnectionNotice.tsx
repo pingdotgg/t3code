@@ -29,6 +29,10 @@ function noticeTitle(
       return resolve(msg`Connecting to ${{ environment }}...`);
     case "reconnecting":
       return resolve(msg`Reconnecting to ${{ environment }}...`);
+    case "waking": {
+      const wakingEnvironment = `${environment.charAt(0).toUpperCase()}${environment.slice(1)}`;
+      return resolve(msg`${{ environment: wakingEnvironment }} is waking up...`);
+    }
     case "unsupported":
       return resolve(msg("Client not supported"));
     case "error":
@@ -81,6 +85,8 @@ function noticeDetail(
     case "connecting":
     case "reconnecting":
       return resolve(CONNECTING_DETAIL[resource]);
+    case "waking":
+      return resolve(msg("It reconnects on its own."));
     case "unsupported":
       return resolve(msg("Use compatible versions of the app and server to connect."));
     case "available":

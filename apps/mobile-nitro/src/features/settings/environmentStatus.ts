@@ -26,6 +26,7 @@ export function phaseColor(theme: Theme, phase: Phase): string {
       return theme.online;
     case "connecting":
     case "reconnecting":
+    case "waking":
       return theme.warningForeground;
     case "error":
     case "offline":

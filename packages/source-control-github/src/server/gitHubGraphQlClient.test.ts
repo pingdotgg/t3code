@@ -375,7 +375,7 @@ const searchPullRequests = Effect.gen(function* () {
     PullRequestListingsGraphQLGroup.middleware(GitHubGraphQlClient.GitHubGraphQlAuth),
   ).pipe(Effect.provide(GitHubGraphQlClient.layer));
   return yield* client
-    .PullRequestSearch({ q: "is:pr repo:acme/web", first: 10, stacks: false, stats: false })
+    .PullRequestSearch({ q: "is:pr repo:acme/web", first: 10, stats: false })
     .pipe(GitHubGraphQlClient.call(github));
 });
 const reviewsClient = GraphQLClient.make(

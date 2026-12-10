@@ -547,6 +547,42 @@ describe("DesktopBrowserHost", () => {
     }).pipe(Effect.scoped),
   );
 
+  // regression: #51945 Playwright's setup of an iframe that went away kept capturing for days
+  it.effect("stops prodding for a command sent to a frame that detached unanswered", () =>
+    Effect.gen(function* () {
+      const host = yield* makeDrawnHost;
+      const debuggee = makeDebuggee();
+      host.attach(key, debuggee.tab);
+      yield* watchReplies(host);
+      debuggee.emit("Target.attachedToTarget", {
+        sessionId: "FRAME-SESSION",
+        targetInfo: { targetId: "FRAME", type: "iframe" },
+      });
+
+      // No agent turn is running: Playwright sets up each new frame on its own.
+      yield* host.handleCommandLine(
+        encodeJson({
+          type: "cdp",
+          ...key,
+          message: encodeJson({
+            id: 1,
+            method: "Runtime.runIfWaitingForDebugger",
+            params: { id: 1 },
+            sessionId: "FRAME-SESSION",
+          }),
+        }),
+      );
+      yield* settle;
+      expect(debuggee.sessionIds).toEqual(["FRAME-SESSION"]);
+      debuggee.emit("Target.detachedFromTarget", { sessionId: "FRAME-SESSION" });
+      yield* TestClock.adjust("10 seconds");
+      const afterDetach = debuggee.nativeCaptures();
+
+      yield* TestClock.adjust("1 hour");
+      expect(debuggee.nativeCaptures()).toBe(afterDetach);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("stops waiting on a screenshot the page navigated away from", () =>
     Effect.gen(function* () {
       const host = yield* makeDrawnHost;

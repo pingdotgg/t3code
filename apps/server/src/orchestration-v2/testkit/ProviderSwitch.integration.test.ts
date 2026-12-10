@@ -2778,6 +2778,7 @@ describe("orchestration v2 provider switching", () => {
           const injectedHistory = yield* Ref.make<ReadonlyArray<unknown>>([]);
           const failResumeOnce = yield* Ref.make(false);
           const nativeThreadGeneration = yield* Ref.make(0);
+          const runtimeStarts = yield* Ref.make<ReadonlyArray<string>>([]);
           const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
             makeTestAdapter({
               instanceId: scenario.instanceId,
@@ -2790,6 +2791,7 @@ describe("orchestration v2 provider switching", () => {
               failResumeOnce,
               nativeThreadGeneration,
               rollback: scenario.rollback,
+              runtimeStarts,
             }),
           ]);
           yield* Effect.gen(function* () {
@@ -2961,6 +2963,11 @@ describe("orchestration v2 provider switching", () => {
               assert.notInclude(delivered, withheld, "the session holds it or it was rewound");
             }
             if (scenario.name === "an ACP rollback that starts a fresh agent session") {
+              assert.notInclude(
+                yield* Ref.get(runtimeStarts),
+                "replacement",
+                "the rollback already opened an empty session, so the next turn reuses it",
+              );
               const recoveries = (projection: OrchestrationV2ThreadProjection) =>
                 projection.contextHandoffs.filter(
                   (handoff) => handoff.strategy === "full_thread_summary",
