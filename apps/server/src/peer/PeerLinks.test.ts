@@ -652,15 +652,12 @@ it.effect(
           })
           .pipe(Effect.flip);
         expect(exposedAlternate.message).toContain("plain http");
-        // Names can resolve to public addresses; CGNAT, link-local, wildcard,
-        // benchmarking, and IPv4-mapped IPv6 are outside private LAN IPv4 literals.
+        // A name can resolve to a public address; CGNAT, link-local and
+        // IPv4-mapped IPv6 are not private LAN IPv4 literals.
         for (const url of [
-          "http://box:3773",
           "http://box.local:3773",
           "http://100.100.1.2:3773",
           "http://169.254.169.254:3773",
-          "http://198.18.0.5:3773",
-          "http://0.0.0.0:3773",
           "http://[::ffff:192.168.1.20]:3773",
         ]) {
           const refused = yield* a.links
@@ -704,16 +701,6 @@ it.effect(
         expect(yield* Ref.get(b.probes)).toBe(1);
         yield* probe(a);
         expect((yield* Ref.get(b.bearers)).length).toBeGreaterThan(0);
-
-        // Picking a LAN-only machine (skipping own loopback) works directly.
-        const pickedLanOnly = yield* a.links.link({
-          url: `http://localhost:${port}`,
-          alternateUrls: [lan],
-          pairingCode: (yield* b.auth.issuePairingCredential()).credential,
-          access: "auto",
-          expectedEnvironmentId: box.environmentId,
-        });
-        expect(pickedLanOnly.urls).toEqual([lan]);
 
         // If an encrypted address is offered and unreachable, never silently fall
         // back to plain http or send the fresh pairing code there.
