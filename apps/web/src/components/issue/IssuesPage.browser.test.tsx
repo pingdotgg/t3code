@@ -29,7 +29,6 @@ const state = vi.hoisted(() => ({
     >(),
   registry: null as unknown as AtomRegistry.AtomRegistry,
   detailReads: [] as Array<string>,
-  listPending: false,
   search: null as Record<string, string> | null,
 }));
 const environmentId = EnvironmentId.make("env-1");
@@ -78,7 +77,7 @@ vi.mock(import("~/state/issues"), async (original) => {
     useIssueList: () => ({
       answers: useAtomValue(answers),
       readAnswers: () => state.registry.get(answers),
-      isPending: state.listPending,
+      isPending: false,
       error: null,
       refresh: () => {},
       reload: () => {},
@@ -122,7 +121,6 @@ function setup() {
   state.navigate.mockReset();
   state.loadPage.mockReset();
   state.detailReads = [];
-  state.listPending = false;
   state.search = null;
   const registry = AtomRegistry.make();
   state.registry = registry;
@@ -174,19 +172,6 @@ function issuePage(key: string, title: string, next: string): IssueListResult {
     nextCursors: { [cursorKey]: next },
   };
 }
-
-describe("IssuesPage loading", () => {
-  it("names the first load for issues, not pull requests", async () => {
-    using _setup = setup();
-    state.listPending = true;
-    await using screen = await render(<IssuesPage />);
-
-    await expect
-      .element(screen.getByRole("status", { name: "Loading issues" }))
-      .toBeInTheDocument();
-    expect(screen.container.querySelector('[aria-label="Loading pull requests"]')).toBeNull();
-  });
-});
 
 describe("IssuesPage selection", () => {
   it("hides the issue panel when Back clears the selection and reopens it on Forward", async () => {

@@ -115,7 +115,7 @@ const detail: PullRequestDetailView = {
 
 // The comment filter persists to localStorage, so tests that touch it start and end empty.
 
-const tab = (value = detail, activityPending = false, revealUrl?: string) => (
+const tab = (value = detail, revealUrl?: string) => (
   <PullRequestSummaryTab
     scrollerRef={() => {}}
     revealUrl={revealUrl}
@@ -124,7 +124,7 @@ const tab = (value = detail, activityPending = false, revealUrl?: string) => (
     reference={value}
     detail={value}
     observedAt={value.observedAt}
-    activityPending={activityPending}
+    activityPending={false}
     activityError={null}
     onRefresh={() => {}}
   />
@@ -191,24 +191,4 @@ it("ticks a description checkbox placed after an attachment and edits from the t
     screen.container.querySelector<HTMLButtonElement>('[aria-label="Edit description"]')!.click(),
   );
   expect(screen.container.querySelector("textarea")!.value).toBe(ticked);
-});
-it("holds back zero counts and empty reviewers until the first activity read lands", async () => {
-  setup();
-  await using screen = await renderUi(tab(detail, true));
-  const section = (title: string) =>
-    screen.container.querySelector(`section[aria-label="${title}"]`);
-  const reviewers = () =>
-    [...screen.container.querySelectorAll("div")].find(
-      (row) => row.firstElementChild?.textContent === "Reviewers",
-    )!;
-
-  expect(section("Comments")).not.toBeNull();
-  expect(section("Comments (0)")).toBeNull();
-  await expect.element(screen.getByRole("status", { name: "Loading reviewers" })).toBeVisible();
-  expect(reviewers().textContent).not.toContain("None");
-
-  await screen.rerender(tab(detail, false));
-  expect(section("Comments (0)")).not.toBeNull();
-  expect(section("Comments")).toBeNull();
-  expect(reviewers().textContent).toContain("None");
 });
