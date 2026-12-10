@@ -230,12 +230,15 @@ const PROVIDER_SESSIONS_TABLE = "orchestration_v2_projection_provider_sessions";
 const FTS5_SHADOW_SUFFIXES = ["_data", "_idx", "_content", "_docsize", "_config"];
 
 // Settled threads stay: they are most of real history, and the UI shows them. A fork stays listed
-// when its source is archived, so a family is visible while any non-subagent member is.
+// when its source is archived, so a family is visible while any listed member is (matching
+// isListedThreadLineage: subagents, side chats and workflow steps are never listed).
 const memberIsVisible = (sql: SqlClient.SqlClient) => sql`
   member.deleted_at IS NULL
   AND json_extract(member.payload_json, '$.deletedAt') IS NULL
   AND json_extract(member.payload_json, '$.archivedAt') IS NULL
-  AND json_extract(member.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'`;
+  AND json_extract(member.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
+  AND json_extract(member.payload_json, '$.lineage.sideChat') IS NOT 1
+  AND json_extract(member.payload_json, '$.lineage.workflowStep') IS NOT 1`;
 
 // One read transaction keeps the copy, and its legacy-thread guard, consistent with concurrent
 // server writes. The server imports V1 threads at boot, and the copy keeps only threads with V2
