@@ -113,3 +113,34 @@ it("advertises null for t3_queue beforeRunId, which moves a queued message to th
     anyOf: [{ type: "string" }, { type: "null" }],
   });
 });
+
+const modelSelectionTools = [
+  {
+    tool: ProjectToolkit.tools.t3_thread_launch,
+    args: { title: "probe" },
+    decode: Schema.decodeUnknownExit(ProjectToolkit.tools.t3_thread_launch.parametersSchema),
+  },
+  {
+    tool: ThreadToolkit.tools.t3_thread_configure,
+    args: {},
+    decode: Schema.decodeUnknownExit(ThreadToolkit.tools.t3_thread_configure.parametersSchema),
+  },
+];
+
+it("accepts a modelSelection that carries only the fields it advertises as required", () => {
+  const sample: Record<string, string> = {
+    provider: "claudeAgent",
+    instanceId: "claudeAgent",
+    model: "claude-sonnet-5-5",
+  };
+  for (const { tool, args, decode } of modelSelectionTools) {
+    const advertised = advertisedOptions(tool, ["modelSelection"]) as {
+      required?: ReadonlyArray<string>;
+    };
+    const modelSelection = Object.fromEntries(
+      (advertised.required ?? []).map((key) => [key, sample[key]]),
+    );
+    const decoded = decode({ ...args, modelSelection });
+    expect(decoded._tag, `${tool.name} ${JSON.stringify(modelSelection)}`).toBe("Success");
+  }
+});
