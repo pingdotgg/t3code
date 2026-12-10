@@ -1196,6 +1196,20 @@ function transparentWrapperCommandIndex(
     return target && !target.startsWith("-") ? targetIndex : null;
   }
 
+  if (wrapper === "nice") {
+    let targetIndex = index + 1;
+    while (true) {
+      const option = tokens[targetIndex];
+      if (option === "--") return tokens[targetIndex + 1] ? targetIndex + 1 : null;
+      if (!option?.startsWith("-")) return option ? targetIndex : null;
+      if (option === "-n" || option === "--adjustment") {
+        if (!/^[+-]?\d+$/u.test(tokens[targetIndex + 1] ?? "")) return null;
+        targetIndex += 2;
+      } else if (/^(?:(?:-n|--adjustment=)[+-]?|--?)\d+$/u.test(option)) targetIndex += 1;
+      else return null;
+    }
+  }
+
   if (wrapper === "script") {
     const target = scriptWrappedCommand(tokens, index);
     return typeof target === "number" ? target : null;
