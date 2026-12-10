@@ -6671,7 +6671,6 @@
   "0a11016604287688": "Localizar na página do navegador",
   "1e4799a24780496c": "Copiar link do prompt",
   "e7c030ee935e6eff": "Copiar link do prompt com repositório e modelo",
-  "39314babd17a059d": "Copiar link do PR",
   "646a8bc95b317f8c": "Copiar thread",
   "a9d175e987c826db": "Vincular pull request à thread",
   "521642b9445bb6f1": "Mostrar itens vinculados",
@@ -15901,7 +15900,7 @@
   "c70997735272aa6c": "Copie o token e faça o pareamento em outro cliente usando o host acessível deste backend.",
   "13488d9b83ff07dc": "Compartilhar",
   "5adbfd44f824ee4e": "Acessar esta máquina via",
-  "8da0cf9e4d783da6": "Copiar só o código",
+  "a04b8b310b86dada": "Copiar só o código",
   "ee9a4237b04b3cf5": "Sem QR code para este endpoint. Outro dispositivo que escaneasse um link de loopback chamaria a si mesmo; copie a URL para usar nesta máquina.",
   "415be9664d98e332": "Este dispositivo",
   "ee9249732796c1e0": "Usar em outro app (MCP)",
@@ -17353,7 +17352,6 @@
   "b5bff551bd7a6858": "Editor: iniciar ou terminar ditado",
   "2f33fd4ba878579a": "Fila: enviar primeira mensagem da fila",
   "f86dc7ceaa1160a9": "Fila: editar última mensagem da fila",
-  "e0d3d1518b158237": "Pull request: copiar link ou thread",
   "7becdc6f3255bcdb": "Barra lateral: alternar",
   "1f7a97cb2d7aeefd": "Navegação: voltar",
   "c772c85d5f2f8eea": "Navegação: avançar",
@@ -23223,6 +23221,54 @@
   "39b83a62239554fc": "Redefinir a direção das barras de limite de uso para o padrão",
   "1d28859f957f9a4b": "Usado",
   "4817dcff4ca87b3a": [["elapsed"], "% usado até agora"],
+  "ade31d8f3cd4a6ba": [
+    "Copiar link ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "da solicitação de mudança",
+        "mr": "do MR",
+        "other": "do PR"
+      }
+    ]
+  ],
+  "c1326b53eb15df5e": [
+    "Link ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "da solicitação de mudança",
+        "mr": "do MR",
+        "other": "do PR"
+      }
+    ],
+    " copiado"
+  ],
+  "11e0375b8134ab22": "Caminho do arquivo copiado",
+  "b8cf40695721fb68": "Falha ao copiar o caminho do arquivo",
+  "2eb72a7acdbc040b": "A API da área de transferência está indisponível ao copiar a URL do navegador.",
+  "1ea98fb1513b6a6b": "Falha ao copiar a URL do navegador para a área de transferência.",
+  "59cd571af059f811": "Copiar URL do navegador",
+  "c0f31b9d40b4aa85": "URL do navegador copiada",
+  "d5b4e63a37c269b0": "Falha ao copiar a URL do navegador",
+  "b05ae817465ddd3d": "A API da área de transferência está indisponível ao copiar o link da issue.",
+  "8b6b2e00da0850df": "Falha ao copiar o link da issue para a área de transferência.",
+  "00db45070352eb0e": "Copiar link da issue",
+  "c1239f4991e5cfc4": "Link da issue copiado",
+  "6e4585dde54a2de5": "Falha ao copiar o link da issue",
+  "05194d9cc16021dc": "A API da área de transferência está indisponível ao copiar o caminho da pasta.",
+  "d5e3da8fe4351191": "Falha ao copiar o caminho da pasta para a área de transferência.",
+  "bffc0568e5a8a02f": "Copiar caminho da pasta",
+  "0a764ad416af5d9f": "Caminho da pasta copiado",
+  "8b7fe7c0b46f87af": "Falha ao copiar o caminho da pasta",
+  "105692901fd804b5": "A API da área de transferência está indisponível ao copiar o SHA do commit.",
+  "6073fdce618424d0": "Falha ao copiar o SHA do commit para a área de transferência.",
+  "2c3e0ec0fbb00819": "Copiar SHA do commit",
+  "a045b52b2f442f74": "SHA do commit copiado",
+  "04e228d8ab05eeb2": "Falha ao copiar o SHA do commit",
+  "10f133661b6c6ca9": "Copiar link: Painel direito ou conversa",
   "4aac86fe315944c1": "Movendo para worktree…",
   "6bd4c46bc29e6252": "Mover para novo worktree",
   "3db70727fe49e7da": "Movido para novo worktree",

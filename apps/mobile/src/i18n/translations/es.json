@@ -3476,6 +3476,7 @@
   "13f7bdd4cffdd47c": "Modelo no disponible. Abre los ajustes del modelo.",
   "d718fdf33b5ef28a": "Tu próximo mensaje inicia una sesión nueva. El agente no verá los mensajes anteriores de este hilo.",
   "4fd2650e76e97386": "Transcribiendo",
+  "771962ef67527f6f": "Espacio para usar",
   "59d08d0655f9c685": "Esta conexión no puede controlar esta tarea. Aún puedes editar tu borrador.",
   "0fd616f271df36e3": "abierta",
   "d373676784a91203": "cerrada",
@@ -14102,18 +14103,18 @@
     },
     "% a estas alturas"
   ],
-  "6bd4c46bc29e6252": "Mover a un nuevo worktree",
-  "2c1641c58c272c52": "Opcional (generado automáticamente)",
-  "856887db7d2d43c8": "Aislar este hilo en una nueva rama de worktree",
-  "52e6b006b1dede88": "Moviendo a worktree",
-  "3db70727fe49e7da": "Movido a un nuevo worktree",
-  "1233bc04fbbaaf15": "No se pudo mover a un nuevo worktree",
-  "c7af90c204e2faee": "Error en el script de configuración.",
   "7a101aceb8045610": [
     [
       "count",
       "plural",
       { "one": [["count"], " en ejecución"], "other": [["count"], " en ejecución"] }
     ]
-  ]
+  ],
+  "6bd4c46bc29e6252": "Mover a un nuevo worktree",
+  "2c1641c58c272c52": "Opcional (generado automáticamente)",
+  "856887db7d2d43c8": "Aislar este hilo en una nueva rama de worktree",
+  "52e6b006b1dede88": "Moviendo a worktree",
+  "3db70727fe49e7da": "Movido a un nuevo worktree",
+  "1233bc04fbbaaf15": "No se pudo mover a un nuevo worktree",
+  "c7af90c204e2faee": "Error en el script de configuración."
 }

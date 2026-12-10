@@ -3421,6 +3421,7 @@
   "13f7bdd4cffdd47c": "Model unavailable. Open model settings.",
   "d718fdf33b5ef28a": "Your next message starts a fresh session. The agent won't see earlier messages in this thread.",
   "4fd2650e76e97386": "Transcribing",
+  "771962ef67527f6f": "Space to use",
   "59d08d0655f9c685": "This connection cannot control this task. You can still edit your draft.",
   "0fd616f271df36e3": "open",
   "d373676784a91203": "closed",
@@ -13879,14 +13880,14 @@
     },
     "% used by now"
   ],
+  "7a101aceb8045610": [
+    ["count", "plural", { "one": [["count"], " running"], "other": [["count"], " running"] }]
+  ],
   "6bd4c46bc29e6252": "Move to new worktree",
   "2c1641c58c272c52": "Optional (auto-generated)",
   "856887db7d2d43c8": "Isolate this thread on a new worktree branch",
   "52e6b006b1dede88": "Moving to worktree",
   "3db70727fe49e7da": "Moved to new worktree",
   "1233bc04fbbaaf15": "Failed to move to new worktree",
-  "c7af90c204e2faee": "Setup script failed.",
-  "7a101aceb8045610": [
-    ["count", "plural", { "one": [["count"], " running"], "other": [["count"], " running"] }]
-  ]
+  "c7af90c204e2faee": "Setup script failed."
 }

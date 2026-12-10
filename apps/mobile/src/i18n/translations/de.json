@@ -3451,6 +3451,7 @@
   "13f7bdd4cffdd47c": "Modell nicht verfügbar. Modelleinstellungen öffnen.",
   "d718fdf33b5ef28a": "Deine nächste Nachricht startet eine neue Sitzung. Der Agent sieht frühere Nachrichten in diesem Thread nicht.",
   "4fd2650e76e97386": "Wird transkribiert",
+  "771962ef67527f6f": "Leertaste zum Übernehmen",
   "59d08d0655f9c685": "Diese Verbindung kann diese Aufgabe nicht steuern. Du kannst deinen Entwurf weiterhin bearbeiten.",
   "0fd616f271df36e3": "offen",
   "d373676784a91203": "geschlossen",
@@ -14136,14 +14137,14 @@
     },
     " % sollten jetzt verbraucht sein"
   ],
+  "7a101aceb8045610": [
+    ["count", "plural", { "one": [["count"], " läuft"], "other": [["count"], " laufen"] }]
+  ],
   "6bd4c46bc29e6252": "In neuen Worktree verschieben",
   "2c1641c58c272c52": "Optional (automatisch erzeugt)",
   "856887db7d2d43c8": "Diesen Thread in einem neuen Worktree-Branch isolieren",
   "52e6b006b1dede88": "In Worktree wird verschoben",
   "3db70727fe49e7da": "In neuen Worktree verschoben",
   "1233bc04fbbaaf15": "Verschieben in neuen Worktree fehlgeschlagen",
-  "c7af90c204e2faee": "Setup-Skript fehlgeschlagen.",
-  "7a101aceb8045610": [
-    ["count", "plural", { "one": [["count"], " läuft"], "other": [["count"], " laufen"] }]
-  ]
+  "c7af90c204e2faee": "Setup-Skript fehlgeschlagen."
 }

@@ -3493,6 +3493,7 @@
   "13f7bdd4cffdd47c": "Modèle indisponible. Ouvrez les paramètres du modèle.",
   "d718fdf33b5ef28a": "Votre prochain message démarre une nouvelle session. L’agent ne verra pas les messages précédents de ce fil.",
   "4fd2650e76e97386": "Transcription",
+  "771962ef67527f6f": "Espace pour utiliser",
   "59d08d0655f9c685": "Cette connexion ne peut pas contrôler cette tâche. Vous pouvez toujours modifier votre brouillon.",
   "0fd616f271df36e3": "ouverte",
   "d373676784a91203": "fermée",
@@ -14143,14 +14144,14 @@
     },
     " % utilisé à ce stade"
   ],
+  "7a101aceb8045610": [
+    ["count", "plural", { "one": [["count"], " en cours"], "other": [["count"], " en cours"] }]
+  ],
   "6bd4c46bc29e6252": "Déplacer vers un nouveau worktree",
   "2c1641c58c272c52": "Facultatif (généré automatiquement)",
   "856887db7d2d43c8": "Isoler ce fil sur une nouvelle branche de worktree",
   "52e6b006b1dede88": "Déplacement vers un worktree",
   "3db70727fe49e7da": "Déplacé vers un nouveau worktree",
   "1233bc04fbbaaf15": "Échec du déplacement vers un nouveau worktree",
-  "c7af90c204e2faee": "Échec du script de configuration.",
-  "7a101aceb8045610": [
-    ["count", "plural", { "one": [["count"], " en cours"], "other": [["count"], " en cours"] }]
-  ]
+  "c7af90c204e2faee": "Échec du script de configuration."
 }

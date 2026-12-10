@@ -3470,6 +3470,7 @@
   "13f7bdd4cffdd47c": "Modelo indisponível. Abra as configurações de modelo.",
   "d718fdf33b5ef28a": "Sua próxima mensagem inicia uma sessão nova. O agente não verá as mensagens anteriores desta thread.",
   "4fd2650e76e97386": "Transcrevendo",
+  "771962ef67527f6f": "Espaço para usar",
   "59d08d0655f9c685": "Esta conexão não pode controlar esta tarefa. Você ainda pode editar seu rascunho.",
   "0fd616f271df36e3": "aberto",
   "d373676784a91203": "fechado",
@@ -14082,18 +14083,18 @@
     },
     "% usado até agora"
   ],
-  "6bd4c46bc29e6252": "Mover para novo worktree",
-  "2c1641c58c272c52": "Opcional (gerado automaticamente)",
-  "856887db7d2d43c8": "Isolar esta thread em uma nova branch de worktree",
-  "52e6b006b1dede88": "Movendo para worktree",
-  "3db70727fe49e7da": "Movido para novo worktree",
-  "1233bc04fbbaaf15": "Falha ao mover para novo worktree",
-  "c7af90c204e2faee": "Falha no script de setup.",
   "7a101aceb8045610": [
     [
       "count",
       "plural",
       { "one": [["count"], " em execução"], "other": [["count"], " em execução"] }
     ]
-  ]
+  ],
+  "6bd4c46bc29e6252": "Mover para novo worktree",
+  "2c1641c58c272c52": "Opcional (gerado automaticamente)",
+  "856887db7d2d43c8": "Isolar esta thread em uma nova branch de worktree",
+  "52e6b006b1dede88": "Movendo para worktree",
+  "3db70727fe49e7da": "Movido para novo worktree",
+  "1233bc04fbbaaf15": "Falha ao mover para novo worktree",
+  "c7af90c204e2faee": "Falha no script de setup."
 }
