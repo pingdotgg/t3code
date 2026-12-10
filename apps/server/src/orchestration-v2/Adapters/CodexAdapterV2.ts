@@ -8869,9 +8869,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     recordNativeGoal(threadId, goal == null ? null : providerGoalFromCodex(goal));
                     return emitGoalUpdate(threadId);
                   }),
-                  // A report that arrived during a failed read is the answer.
+                  // A report that arrived during a failed read is the answer. A read with no answer
+                  // retired the session, and that still fails.
                   Effect.catchIf(
-                    () => goalsByNativeThread.has(threadId),
+                    () => !retired && goalsByNativeThread.has(threadId),
                     () => Effect.void,
                   ),
                 ),

@@ -3753,6 +3753,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (providerThread?.providerSessionId == null) return;
       const session = yield* providerSessions.get(providerThread.providerSessionId);
       if (Option.isNone(session) || session.value.endRestartLoad === undefined) return;
+      // A retry that ended before its start left the load with the run it retries.
+      yield* (
+        session.value.retryRestartLoad?.({
+          providerThread,
+          runId: run.restartContinuationOfRunId,
+          retryRunId: runId,
+        }) ?? Effect.void
+      );
       yield* session.value.endRestartLoad({ providerThread, runId });
     },
     Effect.catchCause((cause) => Effect.logWarning("Failed to end a restart load", { cause })),
@@ -19140,6 +19148,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
       }
       const sourceRunId = options?.sourceRunId;
+      if (sourceRunId !== undefined) {
+        // A continuation that made no run leaves no retry to take over its source's restart load.
+        const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+          runIds: [sourceRunId],
+          includeRestartContinuations: true,
+        });
+        if (!runs.some((run) => run.restartContinuationOfRunId === sourceRunId)) {
+          yield* endRestartLoad(threadId, sourceRunId);
+        }
+      }
       const parentThreadId = yield* appOwnedSubagentParentThreadId(threadId);
       if (parentThreadId === undefined) return;
       if (
