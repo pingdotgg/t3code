@@ -21,6 +21,7 @@ import {
 } from "../workflowAgentTranscript.ts";
 import {
   CLAUDE_WORKFLOW_TASK_TYPE,
+  hasClaudeWorkflowAgentToolCalls,
   hasClaudeWorkflowSnapshot,
   mergeClaudeWorkflowProgress,
   parseClaudeWorkflowRunHandles,
@@ -8812,6 +8813,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const projectClaudeWorkflowMembers = Effect.fnUntraced(function* (input: {
           readonly coordinator: ActiveClaudeSubagent;
           readonly workflow: OrchestrationV2SubagentWorkflow;
+          readonly runningMembersOnly?: boolean;
         }) {
           const parentThread = input.coordinator.childThread;
           const taskId = input.coordinator.task.nativeTaskRef?.nativeId;
@@ -8840,6 +8842,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     ? "cancelled"
                     : member.state;
             const settled = status !== "pending" && status !== "running";
+            if (input.runningMembersOnly === true && status !== "running") continue;
             const prompt = member.prompt ?? member.label;
             const model = member.model ?? parentThread.modelSelection.model;
             const attempt = member.attempt ?? previous?.attempt ?? 1;
@@ -9168,6 +9171,18 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               subagent: input.coordinator.task,
             });
           }
+        });
+
+        // Tool-count deltas carry no member states; follow running members' transcripts between snapshots.
+        const readRunningWorkflowMemberTranscripts = Effect.fnUntraced(function* (taskId: string) {
+          const coordinator = (yield* Ref.get(sessionSubagentsByTaskId)).get(taskId);
+          if (coordinator?.task.workflow === undefined || coordinator.task.status !== "running")
+            return;
+          yield* projectClaudeWorkflowMembers({
+            coordinator,
+            workflow: coordinator.task.workflow,
+            runningMembersOnly: true,
+          });
         });
 
         const confirmedSubagentOutcome = (task: OrchestrationV2Subagent | undefined) => {
@@ -11475,7 +11490,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
 
         const applyWorkflowProgressWithoutTurn = Effect.fnUntraced(function* (message: SDKMessage) {
           if (message.type !== "system" || message.subtype !== "task_progress") return;
-          if (!hasClaudeWorkflowSnapshot(message)) return;
+          if (!hasClaudeWorkflowSnapshot(message)) {
+            if (hasClaudeWorkflowAgentToolCalls(message))
+              yield* readRunningWorkflowMemberTranscripts(message.task_id);
+            return;
+          }
           const taskId = message.task_id;
           const registered = (yield* Ref.get(sessionSubagentsByTaskId)).get(taskId);
           if (
@@ -13305,6 +13324,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 workflowFrame: message,
                 status: "running",
               });
+            } else if (
+              isWorkflowCoordinator &&
+              hasClaudeWorkflowAgentToolCalls(message) &&
+              !context.ignoredTaskIds.has(message.task_id) &&
+              !isBackgroundTask
+            ) {
+              yield* readRunningWorkflowMemberTranscripts(message.task_id);
             }
           }
 
