@@ -71,30 +71,6 @@ export function resolveVoiceComposerPresentation(
   }
 }
 
-export type DictationSendControls = {
-  readonly stop: "enabled" | "busy" | "disabled";
-  readonly send: "enabled" | "busy" | "disabled";
-};
-
-/** Stop keeps the transcript for review; send finishes and sends it. Null outside dictation. */
-export function resolveDictationSendControls(
-  phase: VoiceInputPhase,
-  sendPending: boolean,
-): DictationSendControls | null {
-  switch (phase) {
-    case "idle":
-    case "error":
-      return null;
-    case "preparing":
-      return { stop: "busy", send: "disabled" };
-    case "recording":
-      return { stop: "enabled", send: sendPending ? "busy" : "enabled" };
-    case "transcribing":
-    case "post-processing":
-      return sendPending ? { stop: "disabled", send: "busy" } : { stop: "busy", send: "disabled" };
-  }
-}
-
 /**
  * A send tapped during dictation waits for the transcript to reach the draft. Any other way out
  * of dictation (cancel, failure, no speech, a stale draft) drops it so the old draft never sends.

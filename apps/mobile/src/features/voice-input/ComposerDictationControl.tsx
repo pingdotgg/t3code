@@ -29,7 +29,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { cn } from "../../lib/cn";
-import type { DictationSendControls, VoiceComposerPresentation } from "./voiceInputPresentation";
+import type { VoiceComposerPresentation } from "./voiceInputPresentation";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
 
 const DICTATION_TIMING = {
@@ -277,7 +277,7 @@ export const CompactVoiceWaveform = memo(function CompactVoiceWaveform(props: {
   );
 });
 
-export const VoiceWaveform = memo(function VoiceWaveform(props: {
+const VoiceWaveform = memo(function VoiceWaveform(props: {
   readonly audioLevels: SharedValue<ReadonlyArray<number>>;
 }) {
   const [barCount, setBarCount] = useState(0);
@@ -340,8 +340,6 @@ function VoiceActionButton({
   readonly loading?: boolean;
   readonly onPress: () => void;
   readonly variant?: "plain" | "primary";
-  /** Keeps a plain control on the primary control's large footprint. */
-  readonly wide?: boolean;
 }) {
   const { scale } = useAndroidControlSizing();
   const variant = props.variant ?? "plain";
@@ -372,7 +370,7 @@ function VoiceActionButton({
         opacity: props.disabled && !props.loading ? 0.4 : 1,
         // Matches ComposerActionButton so the circle stays concentric with the large composer corner.
         // An undefined width would still override the class's 44px width.
-        ...((variant === "primary" || props.wide) && large ? { width: 62 } : null),
+        ...(variant === "primary" && large ? { width: 62 } : null),
       }}
     >
       <View
@@ -531,52 +529,53 @@ export function ComposerDictationPrimaryAction({
   return <ComposerDictationStartAction ref={ref} {...props} />;
 }
 
-/** Ends recording and leaves the transcript in the draft for review. */
-export function ComposerDictationStopAction({
-  ref,
-  ...props
-}: {
-  readonly ref?: Ref<ViewInstance>;
+/**
+ * Single-slot dictation button: mic when idle or errored, stop while recording,
+ * and a non-tappable spinner while preparing or finishing.
+ */
+export function ComposerDictationButton(props: {
   readonly size?: "regular" | "large";
-  readonly controls: DictationSendControls;
-  readonly presentation: VoiceComposerPresentation;
+  readonly state: VoiceInputState;
+  readonly statusLabel: string | null;
+  readonly isAvailable: boolean;
+  readonly disabled?: boolean;
+  readonly onStart: () => void;
   readonly onStop: () => void;
+  readonly onCancel: () => void;
 }) {
   const gt = useGT();
-  const busy = props.controls.stop === "busy";
+  if (!props.isAvailable) return null;
+
+  const phase = props.state.phase;
+  const openSettings = phase === "error" && props.state.errorAction === "settings";
+  const busy = phase === "preparing" || phase === "transcribing" || phase === "post-processing";
+  const recording = phase === "recording";
+
   return (
     <VoiceActionButton
-      ref={ref}
       size={props.size}
       accessibilityLabel={
-        busy ? (props.presentation.statusLabel ?? gt`Preparing voice input`) : gt`Stop voice input`
+        busy
+          ? (props.statusLabel ?? gt`Preparing voice input`)
+          : recording
+            ? gt`Stop voice input`
+            : openSettings
+              ? gt`Open microphone settings`
+              : gt`Start dictation`
       }
-      disabled={props.controls.stop !== "enabled"}
-      icon="stop.fill"
+      disabled={busy || (!recording && props.disabled)}
+      icon={recording ? "stop.fill" : "mic"}
       loading={busy}
-      onPress={props.onStop}
-      wide
-    />
-  );
-}
-
-/** Finishes recording and sends once the transcript is in the draft. */
-export function ComposerDictationSendAction(props: {
-  readonly size?: "regular" | "large";
-  readonly controls: DictationSendControls;
-  readonly accessibilityLabel: string;
-  readonly icon: AppSymbolName;
-  readonly onSend: () => void;
-}) {
-  return (
-    <VoiceActionButton
-      size={props.size}
-      accessibilityLabel={props.accessibilityLabel}
-      disabled={props.controls.send !== "enabled"}
-      icon={props.icon}
-      loading={props.controls.send === "busy"}
-      onPress={props.onSend}
-      variant="primary"
+      onPress={
+        recording
+          ? props.onStop
+          : openSettings
+            ? () => {
+                props.onCancel();
+                void Linking.openSettings();
+              }
+            : props.onStart
+      }
     />
   );
 }
