@@ -10969,13 +10969,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 if (!stillCurrent()) return false;
                 if (hasDeferredBackgroundWork(context)) return false;
                 if (yield* promptInactivityPaused(context)) return false;
-                if (
-                  flavor.hasPendingReply !== undefined &&
-                  (yield* flavor.hasPendingReply(context.nativeThreadId))
-                ) {
-                  return false;
-                }
-                if (!stillCurrent()) return false;
                 const recorded = yield* checkPromptOutcome(
                   { stopReason: "end_turn" },
                   { retired: true },
@@ -10989,6 +10982,20 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   ),
                 );
                 if (!stillCurrent() || recorded !== "completed") return false;
+                // Bounded: Stop waits on this permit. A slow probe keeps the turn open.
+                const pendingReply =
+                  flavor.hasPendingReply === undefined
+                    ? false
+                    : yield* flavor.hasPendingReply(context.nativeThreadId).pipe(
+                        Effect.timeout(PROMPT_OUTCOME_CHECK_TIMEOUT),
+                        Effect.orElseSucceed(() => true),
+                      );
+                if (pendingReply) return false;
+                // A native response or agent request can land during the reads above.
+                if (!stillCurrent() || (yield* Deferred.isDone(context.promptWireSettled))) {
+                  return false;
+                }
+                if (yield* promptInactivityPaused(context)) return false;
                 context.unsettledReplyVerifyFiber = undefined;
                 openAgentRequests.clear();
                 yield* quarantineNativeTransportAtGeneration(runtimeGeneration);

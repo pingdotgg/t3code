@@ -4943,6 +4943,7 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
         const resumedSessions: Array<string> = [];
         let sessionUpdate: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
         const usageSent = yield* Deferred.make<void>();
+        const pendingReplyHeld = yield* Deferred.make<void>();
         const instanceId = ProviderInstanceId.make("antigravity-silent-verify-test");
         const selfInvocation = yield* resolveSelfInvocation();
         const baseFlavor = makeAntigravityAcpAdapterFlavor({
@@ -5008,7 +5009,12 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
           instanceId,
           flavor: {
             ...baseFlavor,
-            hasPendingReply: () => Effect.sync(() => pendingReply),
+            hasPendingReply: () =>
+              Effect.sync(() => pendingReply).pipe(
+                Effect.tap((pending) =>
+                  pending ? Deferred.succeed(pendingReplyHeld, undefined) : Effect.void,
+                ),
+              ),
           },
           selfInvocation,
         });
@@ -5051,6 +5057,7 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
 
         // While a queued wake reply is still pending, verification must leave the turn open.
         yield* TestClock.adjust("10 seconds");
+        yield* Deferred.await(pendingReplyHeld);
         const blocked = yield* session
           .startTurn(
             makeTurnInput({
@@ -5414,8 +5421,8 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
       );
       assert.equal(firstTerminal.status, "completed");
 
-      yield* session.startTurn(
-        makeTurnInput({
+      yield* session.startTurn({
+        ...makeTurnInput({
           threadId,
           providerThread,
           instanceId,
@@ -5424,7 +5431,9 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
           now,
           ordinal: 2,
         }),
-      );
+        // A second continuation proves the first prompt consumed the resume marker.
+        ...(restartContinuation ? { restartContinuationOfRunId: RunId.make("run:cut-short") } : {}),
+      });
       const secondTerminal = Option.getOrThrow(
         yield* Stream.fromQueue(events).pipe(
           Stream.filter((event) => event.type === "turn.terminal"),
