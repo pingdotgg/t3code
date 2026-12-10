@@ -683,6 +683,26 @@ describe("Working shelf (beta)", () => {
         expect(listed).toEqual(target.activeOrder);
       });
 
+      it("drops at the visible edges of a collapsed group that shows only the open thread", () => {
+        const collapsed = (open: string): readonly SidebarListItem[] => [
+          marker("pinned-divider"),
+          row("above", "active"),
+          heading("A"),
+          ...["one", "two", "three"].map((key) => member(key, "A", key !== open)),
+          row("below", "active"),
+        ];
+        // Below the visible row, the drop lands past the hidden rows that follow it.
+        expect(resolveSidebarDropTarget(collapsed("two"), "above", "two")).toMatchObject({
+          group: null,
+          activeOrder: ["one", "two", "three", "above", "below"],
+        });
+        // Up onto a heading with a visible row, the drop lands above the group.
+        expect(resolveSidebarDropTarget(collapsed("three"), "below", "heading:A")).toMatchObject({
+          group: null,
+          activeOrder: ["above", "below", "one", "two", "three"],
+        });
+      });
+
       it("offers a new thread only where one can start, and names machines when they differ", () => {
         const local = EnvironmentId.make("local");
         const remote = EnvironmentId.make("remote");
