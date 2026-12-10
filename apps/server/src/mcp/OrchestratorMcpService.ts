@@ -140,7 +140,12 @@ import {
   runtimeModeRank,
   taskPrompt,
 } from "./delegatedTaskModes.ts";
-import { assertTargetWithinLimits, isLiveCallerShell, threadNotFound } from "./threadAccess.ts";
+import {
+  assertTargetWithinLimits,
+  dispatchFailure,
+  isLiveCallerShell,
+  threadNotFound,
+} from "./threadAccess.ts";
 import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
@@ -3191,8 +3196,9 @@ const make = Effect.gen(function* () {
             })
             .pipe(
               Effect.mapError((error) =>
-                error._tag === "ThreadManagementProviderInstanceDisabledError"
-                  ? threadManagementFailure(error)
+                error._tag === "ThreadManagementProviderInstanceDisabledError" ||
+                error._tag === "LaunchFenceHeldError"
+                  ? dispatchFailure(error)
                   : failure(
                       "orchestration_error",
                       `Unable to create delegated task: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
@@ -3564,10 +3570,12 @@ const make = Effect.gen(function* () {
                 })
                 .pipe(
                   Effect.mapError((error) =>
-                    failure(
-                      "orchestration_error",
-                      `Unable to create thread ${index + 1}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
-                    ),
+                    error._tag === "LaunchFenceHeldError"
+                      ? dispatchFailure(error)
+                      : failure(
+                          "orchestration_error",
+                          `Unable to create thread ${index + 1}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
+                        ),
                   ),
                 );
               // A receipt can appear after target resolution; use the committed thread's selection.
@@ -3604,8 +3612,9 @@ const make = Effect.gen(function* () {
                       refused,
                     }),
                     Effect.mapError((error) =>
-                      error._tag === "ThreadManagementProviderInstanceDisabledError"
-                        ? threadManagementFailure(error)
+                      error._tag === "ThreadManagementProviderInstanceDisabledError" ||
+                      error._tag === "LaunchFenceHeldError"
+                        ? dispatchFailure(error)
                         : failure(
                             "orchestration_error",
                             `Unable to start thread ${index + 1}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
@@ -3928,12 +3937,14 @@ const make = Effect.gen(function* () {
         })
         .pipe(
           Effect.mapError((error) =>
-            isThreadManagementError(error)
-              ? threadManagementFailure(error)
-              : failure(
-                  "orchestration_error",
-                  `Unable to send to thread ${input.threadId}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
-                ),
+            error._tag === "LaunchFenceHeldError"
+              ? dispatchFailure(error)
+              : isThreadManagementError(error)
+                ? threadManagementFailure(error)
+                : failure(
+                    "orchestration_error",
+                    `Unable to send to thread ${input.threadId}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
+                  ),
           ),
         );
       return {

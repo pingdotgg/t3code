@@ -8,25 +8,30 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
+import * as Queue from "effect/Queue";
+import * as TestClock from "effect/testing/TestClock";
 
 import {
   SERVICE_LAUNCHER_CONTEXT_ENV,
   SERVICE_LAUNCHER_PROTOCOL,
   type ServiceLauncherChildMessage,
-  type ServiceLauncherParentMessage,
 } from "./serviceProtocol.ts";
 import { posixLauncherScript } from "./pinnedRuntime.ts";
 import * as ServiceLauncherClient from "./serviceLauncherClient.ts";
 
 class FakeLauncherProcess {
-  readonly connected: boolean;
+  #connected: boolean;
   readonly env: Record<string, string | undefined>;
   readonly sent: ServiceLauncherChildMessage[] = [];
   readonly #listeners = new Map<string, Set<(...args: ReadonlyArray<unknown>) => void>>();
 
   constructor(context: unknown, connected = true) {
-    this.connected = connected;
+    this.#connected = connected;
     this.env = { [SERVICE_LAUNCHER_CONTEXT_ENV]: JSON.stringify(context) };
+  }
+
+  get connected() {
+    return this.#connected;
   }
 
   send = (message: ServiceLauncherChildMessage, callback?: (error: Error | null) => void) => {
@@ -45,8 +50,17 @@ class FakeLauncherProcess {
     this.#listeners.get(event)?.delete(listener);
   };
 
-  emit(message: ServiceLauncherParentMessage) {
+  emit(message: unknown) {
     for (const listener of this.#listeners.get("message") ?? []) listener(message);
+  }
+
+  disconnect() {
+    this.#connected = false;
+    for (const listener of this.#listeners.get("disconnect") ?? []) listener();
+  }
+
+  listenerCount(event: "message" | "disconnect") {
+    return this.#listeners.get(event)?.size ?? 0;
   }
 }
 
@@ -204,6 +218,301 @@ it.effect("stops the server when the launcher asks over IPC", () =>
     );
     host.emit({ type: "stop" });
     yield* Fiber.join(stopped);
+  }),
+);
+
+const launcherContext = { protocol: SERVICE_LAUNCHER_PROTOCOL, childVersion: "1.0.0" };
+
+const respondToLauncher = <CheckError>(
+  host: FakeLauncherProcess,
+  checkQuiet: () => Effect.Effect<boolean, CheckError>,
+) =>
+  ServiceLauncherClient.respondToServiceLauncherUpdates({
+    currentVersion: "1.0.0",
+    checkQuiet,
+  }).pipe(
+    Effect.provideService(ServiceLauncherClient.ServiceLauncherHostProcess, host),
+    Effect.provideService(HostProcess.Environment, host.env),
+  );
+
+const startQuietResponder = <CheckError>(checkQuiet: () => Effect.Effect<boolean, CheckError>) =>
+  Effect.gen(function* () {
+    const host = new FakeLauncherProcess(launcherContext);
+    const listening = yield* Deferred.make<void>();
+    const replies = yield* Queue.unbounded<ServiceLauncherChildMessage>();
+    const { on, send } = host;
+    host.on = (event, listener) => {
+      on(event, listener);
+      if (event === "message") Deferred.doneUnsafe(listening, Effect.void);
+    };
+    host.send = (message, callback) => {
+      const sent = send(message, callback);
+      Queue.offerUnsafe(replies, message);
+      return sent;
+    };
+    const fiber = yield* Effect.forkChild(respondToLauncher(host, checkQuiet));
+    yield* Deferred.await(listening);
+    return { host, fiber, nextReply: Queue.take(replies) };
+  });
+
+it.effect.each([
+  ["quiet work", () => Effect.succeed(true), true],
+  ["owed work", () => Effect.succeed(false), false],
+  ["a failed check", () => Effect.fail("store unavailable"), false],
+  ["a defective check", () => Effect.die("store crashed"), false],
+  ["an interrupted check", () => Effect.interrupt, false],
+  [
+    "a thrown check",
+    () => {
+      throw new Error("store crashed before returning an effect");
+    },
+    false,
+  ],
+] as const)(
+  "reports the same check id and the quiet result for %s",
+  ([_scenario, checkQuiet, quiet]) =>
+    Effect.gen(function* () {
+      let nextCheck: () => Effect.Effect<boolean, string> = () => Effect.succeed(true);
+      const { host, nextReply } = yield* startQuietResponder(() => nextCheck());
+      host.emit({ type: "quiet-check", checkId: "previously-quiet" });
+      expect(yield* nextReply).toEqual({
+        type: "quiet-report",
+        checkId: "previously-quiet",
+        quiet: true,
+      });
+      nextCheck = checkQuiet;
+      host.emit({ type: "quiet-check", checkId: " check-id " });
+      expect(yield* nextReply).toEqual({ type: "quiet-report", checkId: " check-id ", quiet });
+      expect(host.sent).toHaveLength(2);
+    }),
+);
+
+it.effect.each(["check-1", "check-2"])(
+  "answers a second request for %s with a fresh quiet result",
+  (secondId) =>
+    Effect.gen(function* () {
+      let reads = 0;
+      const { host, nextReply } = yield* startQuietResponder(() =>
+        Effect.sync(() => ++reads === 1),
+      );
+      host.emit({ type: "quiet-check", checkId: "check-2" });
+      expect(yield* nextReply).toEqual({ type: "quiet-report", checkId: "check-2", quiet: true });
+      host.emit({ type: "quiet-check", checkId: secondId });
+      expect(yield* nextReply).toEqual({ type: "quiet-report", checkId: secondId, quiet: false });
+      expect(reads).toBe(2);
+    }),
+);
+
+it.effect.each([
+  null,
+  {},
+  { type: "quiet-check" },
+  { type: "quiet-check", checkId: 0 },
+  { type: "quiet-check", checkId: "" },
+  { type: "quiet-check", checkId: " \t " },
+  { type: "stop" },
+] as const)("ignores unrelated or malformed IPC input %j", (message) =>
+  Effect.gen(function* () {
+    let reads = 0;
+    const { host, nextReply } = yield* startQuietResponder(() => Effect.sync(() => ++reads === 1));
+    host.emit(message);
+    host.emit({ type: "quiet-check", checkId: "valid" });
+    expect(yield* nextReply).toEqual({ type: "quiet-report", checkId: "valid", quiet: true });
+    expect(reads).toBe(1);
+    expect(host.sent).toHaveLength(1);
+  }),
+);
+
+it.effect("only warns for a valid abort when no quiet check is pending", () =>
+  Effect.gen(function* () {
+    const warned = yield* Deferred.make<unknown>();
+    const warnings: unknown[] = [];
+    const logger = Logger.make(({ logLevel, message }) => {
+      if (logLevel === "Warn") {
+        warnings.push(message);
+        Deferred.doneUnsafe(warned, Effect.succeed(message));
+      }
+    });
+    const { host } = yield* startQuietResponder(() => Effect.succeed(true)).pipe(
+      Effect.provide(Logger.layer([logger], { mergeWithExisting: false })),
+    );
+    const reason = "The server is not quiet.";
+    host.emit({ type: "update-aborted", updateId: "malformed", reason: 0 });
+    host.emit({ type: "update-aborted", updateId: "valid", reason });
+    expect(JSON.stringify(yield* Deferred.await(warned))).toContain(reason);
+    expect(warnings).toHaveLength(1);
+    expect(host.sent).toEqual([]);
+  }),
+);
+
+it.effect("warns once without replying to an abort while a quiet check is in flight", () =>
+  Effect.gen(function* () {
+    const checking = yield* Deferred.make<void>();
+    const firstResult = yield* Deferred.make<boolean>();
+    const warned = yield* Deferred.make<void>();
+    const warnings: unknown[] = [];
+    const logger = Logger.make(({ logLevel, message }) => {
+      if (logLevel === "Warn") {
+        warnings.push(message);
+        Deferred.doneUnsafe(warned, Effect.void);
+      }
+    });
+    let reads = 0;
+    const { host, nextReply } = yield* startQuietResponder(() =>
+      Effect.suspend(() =>
+        ++reads === 1
+          ? Deferred.succeed(checking, undefined).pipe(Effect.andThen(Deferred.await(firstResult)))
+          : Effect.succeed(false),
+      ),
+    ).pipe(Effect.provide(Logger.layer([logger], { mergeWithExisting: false })));
+    host.emit({ type: "quiet-check", checkId: "before-abort" });
+    yield* Deferred.await(checking);
+    const reason = "The fence expired while waiting for the backup.";
+    host.emit({ type: "update-aborted", updateId: "update-1", reason });
+    yield* Deferred.await(warned);
+    expect(host.sent).toEqual([]);
+    expect(reads).toBe(1);
+    host.emit({ type: "quiet-check", checkId: "after-abort" });
+    expect(yield* nextReply).toEqual({
+      type: "quiet-report",
+      checkId: "after-abort",
+      quiet: false,
+    });
+    yield* Deferred.succeed(firstResult, true);
+    expect(yield* nextReply).toEqual({
+      type: "quiet-report",
+      checkId: "before-abort",
+      quiet: true,
+    });
+    expect(host.sent).toHaveLength(2);
+    expect(reads).toBe(2);
+    expect(warnings).toHaveLength(1);
+    expect(JSON.stringify(warnings)).toContain(reason);
+  }),
+);
+
+it.effect("continues answering when a quiet report cannot be sent", () =>
+  Effect.gen(function* () {
+    const attempted = yield* Deferred.make<ServiceLauncherChildMessage>();
+    const { host, nextReply } = yield* startQuietResponder(() => Effect.succeed(true));
+    const send = host.send;
+    host.send = (message) => {
+      host.send = send;
+      Deferred.doneUnsafe(attempted, Effect.succeed(message));
+      throw new Error("IPC write failed");
+    };
+    host.emit({ type: "quiet-check", checkId: "failed-send" });
+    expect(yield* Deferred.await(attempted)).toEqual({
+      type: "quiet-report",
+      checkId: "failed-send",
+      quiet: true,
+    });
+    host.emit({ type: "quiet-check", checkId: "next-send" });
+    expect(yield* nextReply).toEqual({ type: "quiet-report", checkId: "next-send", quiet: true });
+  }),
+);
+
+it.effect.each([
+  ["missing launcher context", undefined, true],
+  ["inherited launcher context without IPC", launcherContext, false],
+  ["invalid launcher context", { ...launcherContext, protocol: 2 }, true],
+  ["mismatched child version", { ...launcherContext, childVersion: "1.1.0" }, true],
+] as const)("does not listen or reply with %s", ([_scenario, context, connected]) =>
+  Effect.gen(function* () {
+    const host = new FakeLauncherProcess(context, connected);
+    const listen = host.on;
+    let registrations = 0;
+    host.on = (event, listener) => {
+      registrations++;
+      listen(event, listener);
+    };
+    let reads = 0;
+    yield* respondToLauncher(host, () => Effect.sync(() => ++reads === 1));
+    host.emit({ type: "quiet-check", checkId: "ignored" });
+    expect(registrations).toBe(0);
+    expect(reads).toBe(0);
+    expect(host.sent).toEqual([]);
+  }),
+);
+
+it.effect("removes the listener and cancels an in-flight quiet check on interruption", () =>
+  Effect.gen(function* () {
+    const checking = yield* Deferred.make<void>();
+    const { host, fiber } = yield* startQuietResponder(() =>
+      Deferred.succeed(checking, undefined).pipe(Effect.andThen(Effect.never)),
+    );
+    host.emit({ type: "quiet-check", checkId: "in-flight" });
+    yield* Deferred.await(checking);
+    yield* Fiber.interrupt(fiber);
+    expect(host.listenerCount("message")).toBe(0);
+    expect(host.sent).toEqual([]);
+  }),
+);
+
+it.effect("stops listening when the launcher disconnects between quiet checks", () =>
+  Effect.gen(function* () {
+    const { host, fiber, nextReply } = yield* startQuietResponder(() => Effect.succeed(true));
+    host.emit({ type: "quiet-check", checkId: "before-disconnect" });
+    expect(yield* nextReply).toEqual({
+      type: "quiet-report",
+      checkId: "before-disconnect",
+      quiet: true,
+    });
+    expect(host.listenerCount("disconnect")).toBe(1);
+    host.disconnect();
+    yield* Fiber.join(fiber);
+    host.emit({ type: "quiet-check", checkId: "after-disconnect" });
+    expect(host.listenerCount("message")).toBe(0);
+    expect(host.listenerCount("disconnect")).toBe(0);
+    expect(host.sent).toHaveLength(1);
+  }),
+);
+
+it.effect("releases its listeners when IPC disconnects before they are registered", () =>
+  Effect.gen(function* () {
+    const host = new FakeLauncherProcess(launcherContext);
+    const listening = yield* Deferred.make<void>();
+    const on = host.on;
+    host.on = (event, listener) => {
+      if (event === "disconnect") host.disconnect();
+      on(event, listener);
+      if (event === "message") Deferred.doneUnsafe(listening, Effect.void);
+    };
+    let reads = 0;
+    const responder = yield* respondToLauncher(host, () => Effect.sync(() => ++reads === 1)).pipe(
+      Effect.timeout("1 second"),
+      Effect.forkChild,
+    );
+    yield* Deferred.await(listening);
+    yield* TestClock.adjust("1 second");
+    yield* Fiber.join(responder);
+    expect(host.listenerCount("message")).toBe(0);
+    expect(host.listenerCount("disconnect")).toBe(0);
+    host.emit({ type: "quiet-check", checkId: "disconnected" });
+    expect(reads).toBe(0);
+    expect(host.sent).toEqual([]);
+  }),
+);
+
+it.effect("cancels a pending quiet check when the launcher disconnects", () =>
+  Effect.gen(function* () {
+    const checking = yield* Deferred.make<void>();
+    const result = yield* Deferred.make<boolean>();
+    const stopped = yield* Deferred.make<void>();
+    const { host, fiber } = yield* startQuietResponder(() =>
+      Deferred.succeed(checking, undefined).pipe(
+        Effect.andThen(Deferred.await(result)),
+        Effect.onInterrupt(() => Deferred.succeed(stopped, undefined)),
+      ),
+    );
+    host.emit({ type: "quiet-check", checkId: "in-flight" });
+    yield* Deferred.await(checking);
+    expect(host.listenerCount("disconnect")).toBe(1);
+    host.disconnect();
+    yield* Fiber.join(fiber);
+    expect(yield* Deferred.isDone(stopped)).toBe(true);
+    yield* Deferred.succeed(result, true);
+    expect(host.sent).toEqual([]);
   }),
 );
 

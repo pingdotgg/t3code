@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeEvents from "node:events";
 import {
   DEFAULT_SERVER_SETTINGS,
   ProjectId,
@@ -10,6 +11,7 @@ import {
   type ServerLifecycleStreamEvent,
 } from "@t3tools/contracts";
 import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
 import { HttpServer } from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
@@ -21,7 +23,9 @@ import * as Fiber from "effect/Fiber";
 import * as Ref from "effect/Ref";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 
+import packageJson from "../package.json" with { type: "json" };
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 
 import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
@@ -29,6 +33,12 @@ import * as ServerConfig from "./config.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
+import {
+  SERVICE_LAUNCHER_CONTEXT_ENV,
+  SERVICE_LAUNCHER_PROTOCOL,
+  type ServiceLauncherChildMessage,
+} from "./cloud/serviceProtocol.ts";
+import * as RestartGuard from "./dispatchPair/RestartGuard.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as EffectWorker from "./orchestration-v2/EffectWorker.ts";
@@ -48,19 +58,24 @@ import * as ServerSettings from "./serverSettings.ts";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 
-it.effect.each([
+const bootstrapScenarios = [
   "disabled-codex",
   "disabled-default",
   "launch-failure",
   "project-failure",
   "project-refused",
-] as const)("keeps bootstrap launch failures separate from project failures: %s", (scenario) =>
+] as const;
+
+const projectId = ProjectId.make("bootstrap-project");
+const makeStartupDependencies = (
+  scenario: (typeof bootstrapScenarios)[number],
+  events: ServerLifecycleStreamEvent[],
+  managed = false,
+) =>
   Effect.gen(function* () {
-    const projectId = ProjectId.make("bootstrap-project");
     const instanceId = ProviderInstanceId.make(
       scenario === "disabled-default" ? "custom" : "codex",
     );
-    const events: ServerLifecycleStreamEvent[] = [];
     const recovery = {
       terminalizedRuns: 0,
       stoppedSessions: 0,
@@ -69,7 +84,7 @@ it.effect.each([
       requeuedEffects: 0,
     };
     const imports = { importedThreadCount: 0, importedMessageCount: 0 };
-    const dependencies = Layer.mergeAll(
+    return Layer.mergeAll(
       NodeCrypto.layer,
       Path.layer,
       Layer.mock(ServerConfig.ServerConfig)({
@@ -153,7 +168,7 @@ it.effect.each([
           capabilities: { repositoryIdentity: true },
         }),
       }),
-      Layer.mock(ProjectStore.ProjectStoreV2)({}),
+      Layer.mock(ProjectStore.ProjectStoreV2)({ listShells: () => Effect.succeed([]) }),
       Layer.mock(ProjectService.ProjectService)({
         bootstrap: () =>
           scenario === "project-failure"
@@ -206,8 +221,8 @@ it.effect.each([
         },
       }),
       Layer.mock(ServiceLauncherClient.ServiceLauncherClient)({
-        managed: false,
-        protocol: undefined,
+        managed,
+        protocol: managed ? SERVICE_LAUNCHER_PROTOCOL : undefined,
         prepareTrial: () => Effect.undefined,
       }),
       Layer.mock(GitVcsDriver.GitVcsDriver)({}),
@@ -221,29 +236,132 @@ it.effect.each([
         address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
       }),
     );
-    yield* Effect.gen(function* () {
-      const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
-      yield* startup.markHttpListening;
-      const ready = yield* Effect.exit(startup.awaitCommandReady);
-      assert.equal(Exit.isSuccess(ready), scenario !== "project-failure");
-      const welcome = events.find((event) => event.type === "welcome");
-      if (scenario === "project-failure") {
-        assert.isUndefined(welcome);
-      } else {
-        assert.isDefined(welcome);
-        if (welcome?.type === "welcome") {
-          assert.equal(
-            welcome.payload.bootstrapProjectId,
-            scenario === "project-refused" ? undefined : projectId,
-          );
-          assert.isUndefined(welcome.payload.bootstrapThreadId);
+  });
+
+it.effect.each(bootstrapScenarios)(
+  "keeps bootstrap launch failures separate from project failures: %s",
+  (scenario) =>
+    Effect.gen(function* () {
+      const events: ServerLifecycleStreamEvent[] = [];
+      const dependencies = yield* makeStartupDependencies(scenario, events);
+      yield* Effect.gen(function* () {
+        const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
+        yield* startup.markHttpListening;
+        const ready = yield* Effect.exit(startup.awaitCommandReady);
+        assert.equal(Exit.isSuccess(ready), scenario !== "project-failure");
+        const welcome = events.find((event) => event.type === "welcome");
+        if (scenario === "project-failure") {
+          assert.isUndefined(welcome);
+        } else {
+          assert.isDefined(welcome);
+          if (welcome?.type === "welcome") {
+            assert.equal(
+              welcome.payload.bootstrapProjectId,
+              scenario === "project-refused" ? undefined : projectId,
+            );
+            assert.isUndefined(welcome.payload.bootstrapThreadId);
+          }
         }
-      }
-    }).pipe(
-      Effect.provide(ServerRuntimeStartup.layerWithOptions().pipe(Layer.provide(dependencies))),
-      Effect.provideService(ServerActivation, Effect.never),
-    );
-  }),
+      }).pipe(
+        Effect.provide(ServerRuntimeStartup.layerWithOptions().pipe(Layer.provide(dependencies))),
+        Effect.provideService(ServerActivation, Effect.never),
+      );
+    }),
+);
+
+it.effect.each([
+  ["a working thread", { workingThreads: 1 }],
+  ["a running part", { runningParts: 1 }],
+  ["a queued run", { queuedRuns: 1 }],
+  ["an owed wake", { owedWakes: 1 }],
+  ["a due scheduled task", { scheduledTasksDue: 1 }],
+  ["a pull request watch", { pullRequestWatches: 1 }],
+  ["a held run", { heldRuns: 1 }],
+  ["unreadable", { unreadable: true }],
+  ["missing", null],
+] as const)(
+  "answers launcher checks from the activated server scope when protected work is %s",
+  ([_scenario, protectedWork]) =>
+    Effect.gen(function* () {
+      const dependencies = yield* makeStartupDependencies("disabled-codex", [], true);
+      const activation = yield* Deferred.make<void>();
+      const listening = yield* Deferred.make<void>();
+      const replies = yield* Queue.unbounded<ServiceLauncherChildMessage>();
+      const channel = new NodeEvents.EventEmitter();
+      const quietWork: RestartGuard.ProtectedWork = {
+        workingThreads: 0,
+        runningParts: 0,
+        queuedRuns: 0,
+        owedWakes: 0,
+        scheduledTasksDue: 0,
+        pullRequestWatches: 0,
+        heldRuns: 0,
+        unreadable: false,
+      };
+      const work = yield* Ref.make(quietWork);
+      const layer = ServerRuntimeStartup.layerWithOptions({
+        activate: Effect.gen(function* () {
+          assert.equal(channel.listenerCount("message"), 0);
+          yield* Ref.set(work, { ...quietWork, ...protectedWork });
+          yield* Deferred.succeed(activation, undefined);
+        }),
+      }).pipe(
+        Layer.provide(dependencies),
+        Layer.provide(
+          protectedWork === null
+            ? Layer.empty
+            : Layer.succeed(RestartGuard.RestartGuard, {
+                ...RestartGuard.idle,
+                protectedWork: Ref.get(work),
+              }),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
+        yield* startup.markHttpListening;
+        yield* startup.awaitCommandReady;
+        yield* Deferred.await(listening);
+        channel.emit("message", { type: "quiet-check", checkId: "at-activation" });
+        assert.deepEqual(yield* Queue.take(replies), {
+          type: "quiet-report",
+          checkId: "at-activation",
+          quiet: false,
+        });
+        yield* Ref.set(work, quietWork);
+        channel.emit("message", { type: "quiet-check", checkId: "after-work-cleared" });
+        assert.deepEqual(yield* Queue.take(replies), {
+          type: "quiet-report",
+          checkId: "after-work-cleared",
+          quiet: protectedWork !== null,
+        });
+      }).pipe(
+        Effect.provide(layer),
+        Effect.provideService(ServerActivation, Deferred.await(activation)),
+        Effect.provideService(HostProcess.Environment, {
+          [SERVICE_LAUNCHER_CONTEXT_ENV]: JSON.stringify({
+            protocol: SERVICE_LAUNCHER_PROTOCOL,
+            childVersion: packageJson.version,
+          }),
+        }),
+        Effect.provideService(ServiceLauncherClient.ServiceLauncherHostProcess, {
+          connected: true,
+          on: (event, listener) => {
+            channel.on(event, listener);
+            if (event === "message") Deferred.doneUnsafe(listening, Effect.void);
+          },
+          off: (event, listener) => {
+            channel.off(event, listener);
+          },
+          send: (message, callback) => {
+            const offered = Queue.offerUnsafe(replies, message);
+            callback?.(null);
+            return offered;
+          },
+        }),
+      );
+      assert.equal(channel.listenerCount("message"), 0);
+      assert.equal(channel.listenerCount("disconnect"), 0);
+    }),
 );
 
 it.effect("interrupts the effect worker when awareness relay startup fails", () =>

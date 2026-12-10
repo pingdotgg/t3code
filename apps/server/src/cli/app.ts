@@ -27,6 +27,7 @@ import { Argument, Command } from "effect/cli";
 
 import { expandHomePath, resolveBaseDir } from "../os-jank.ts";
 import { baseDirFlag } from "./config.ts";
+import { fenceStatusCommand } from "./fence.ts";
 
 const CLI_RESPONSE_TIMEOUT_MS = 17_000;
 const MAX_RESPONSE_BYTES = 64 * 1024;
@@ -278,4 +279,9 @@ export const appCommand = Command.make("app", {
 }).pipe(
   Command.withDescription("Open a project in the running RuCode desktop app."),
   Command.withHandler(runAppCommand),
+);
+
+export const fenceCommand = Command.make("fence").pipe(
+  Command.withDescription("Inspect the launch fence for this RuCode server."),
+  Command.withSubcommands([fenceStatusCommand]),
 );

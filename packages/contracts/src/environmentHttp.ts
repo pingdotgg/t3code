@@ -71,6 +71,7 @@ import {
   EnvironmentSpeechStatus,
   EnvironmentSpeechTranscriptionResult,
 } from "./speech.ts";
+import { LaunchFenceStatus } from "./launchFenceStatus.ts";
 import { PeerLinkClientPairingCredential, PeerLinkClientPairingRequest } from "./peerLink.ts";
 import { SecretReference } from "./secretReference.ts";
 import {
@@ -1062,6 +1063,14 @@ class EnvironmentConnectHttpApi extends HttpApiGroup.make("connect")
     }),
   ) {}
 
+class EnvironmentLaunchFenceHttpApi extends HttpApiGroup.make("launchFence").add(
+  HttpApiEndpoint.get("status", "/api/launch-fence", {
+    headers: OptionalBearerHeaders,
+    success: LaunchFenceStatus,
+    error: EnvironmentScopeRequiredError,
+  }).middleware(EnvironmentAuthenticatedAuth),
+) {}
+
 /**
  * What a linking environment asks of this one over its link, outside `/mcp`. The handler accepts
  * only a peer link's own session, so no agent's tool list ever carries it.
@@ -1109,5 +1118,6 @@ export class EnvironmentHttpApi extends HttpApi.make("environment")
   .add(EnvironmentProjectsHttpApi)
   .add(EnvironmentVoiceHttpApi)
   .add(EnvironmentConnectHttpApi)
+  .add(EnvironmentLaunchFenceHttpApi)
   .add(EnvironmentWebhooksHttpApi)
   .add(EnvironmentPeerLinkHttpApi) {}
