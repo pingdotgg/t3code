@@ -91,6 +91,17 @@ describe("wordsHast", () => {
     expect(wordsHtml(markdown)).toBe(html);
   });
 
+  // Russian and French «…», German „…“, ‚…‘ and »…«, Swiss ‹…›.
+  it.each(["«»", "„“", "‚‘", "»«", "‹›"])(
+    "keeps the closing mark of %s on the chip's line",
+    (quotes) => {
+      const [open = "", close = ""] = [...quotes];
+      expect(wordsHtml(`See ${open}\`a.ts\`${close} now`)).toBe(
+        `<p dir="ltr">See ${open}<span class="has-[[data-slot=context-chip-label]]:whitespace-nowrap"><code data-inline-code="" dir="ltr">a.ts</code>${close}</span> now</p>`,
+      );
+    },
+  );
+
   it("breaks soft lines as remark-breaks did", () => {
     const markdown = "one\ntwo **three\nfour**\n\n- item\n  next\n  - sub\n\n```\nkept\nlines\n```";
     expect(wordsHtml(markdown, { breaks: true })).toBe(
