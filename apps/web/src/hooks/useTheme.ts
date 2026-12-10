@@ -6,6 +6,7 @@ import { useSyncExternalStore } from "react";
 import {
   applyThemePalette,
   CUSTOM_THEMES_STORAGE_KEY,
+  getThemeDefinition,
   invalidateCustomThemes,
   canonicalThemePreference,
   isKnownThemePreference,
@@ -637,6 +638,23 @@ export function refreshTheme({ preservePreview = false } = {}): void {
   lastAppliedTheme = null;
   applyTheme(getStored(), { suppressTransitions: true, preservePreview });
   emitChange();
+}
+
+export function resolveActiveThemeId(
+  theme: ThemePreference,
+  themeHalves: ThemeHalves | null,
+  resolvedTheme: ThemeAppearance,
+): string | null {
+  return getThemeDefinition(resolveThemeHalf(theme, themeHalves, resolvedTheme))?.id ?? null;
+}
+
+export function useActiveThemeId(): string | null {
+  const { theme, themeHalves, resolvedTheme } = useSyncExternalStore(
+    subscribe,
+    getSnapshot,
+    getServerSnapshot,
+  );
+  return resolveActiveThemeId(theme, themeHalves, resolvedTheme);
 }
 
 export function useTheme() {
