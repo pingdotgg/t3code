@@ -254,4 +254,29 @@ describe("groupIssues", () => {
     const [group] = groupIssues(held, "", []);
     expect(group!.rows.map((row) => row.displayKey)).toEqual(["#1", "#2"]);
   });
+
+  it("offers one next page when two environments hold the same repository", () => {
+    const github = {
+      tracker: "github",
+      host: "github.com",
+      projectCount: 1,
+      capabilities: { labels: true, assignees: true },
+      configured: true,
+      detail: null,
+    } as IssueTrackerSummary;
+    const page = answer({
+      trackers: [github],
+      entries: [entry({ key: "1" })],
+      nextCursors: { "github.com acme/api": "c1" },
+    });
+    const held = holdIssuePages(
+      [
+        [environmentId, page],
+        ["env-2" as EnvironmentId, page],
+      ],
+      new Map(),
+    );
+    const [group] = groupIssues(held, "", []);
+    expect(group!.more).toEqual([environmentId]);
+  });
 });
