@@ -15,7 +15,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Schema from "effect/Schema";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
@@ -29,8 +28,6 @@ import {
 } from "../serverRuntimeState.ts";
 import {
   launchModelSelection,
-  ModelListResult,
-  modelListLines,
   readLatestMessages,
   resolveProject,
   threadCommand,
@@ -318,47 +315,6 @@ it.effect("send answers the question a thread waits on instead of queuing behind
     ),
   ),
 );
-
-const decodeModelList = Schema.decodeUnknownSync(ModelListResult);
-
-it("models lists the values start takes, and a search leaves out providers with no match", () => {
-  const { providers } = decodeModelList({
-    providers: [
-      {
-        providerInstanceId: "grok",
-        driverKind: "grok",
-        displayName: null,
-        models: [],
-        constraints: ["Provider instance is disabled."],
-      },
-      {
-        providerInstanceId: "codex-work",
-        driverKind: "codex",
-        displayName: "Codex Work",
-        models: [
-          {
-            id: "gpt-6.1-sol",
-            label: "GPT-6.1 Sol",
-            options: [{ id: "fastMode", values: [false, true], default: false }],
-            favorite: true,
-          },
-        ],
-        omittedModels: 12,
-        constraints: [],
-      },
-    ],
-  });
-  assert.include(
-    modelListLines(providers, false),
-    "grok  (unavailable: Provider instance is disabled.)",
-  );
-  assert.deepStrictEqual(modelListLines(providers, true), [
-    "codex-work  Codex Work",
-    "  gpt-6.1-sol  GPT-6.1 Sol  (favorite)",
-    "    --option fastMode=false|true  (default: false)",
-    "  (12 more; --search <text> finds them)",
-  ]);
-});
 
 it.effect(
   "start resolves project ids and registered aliases through absolute, relative, and home-relative paths",

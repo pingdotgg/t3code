@@ -2290,7 +2290,7 @@ describe("OrchestratorMcpService provider resolution", () => {
     }),
   );
 
-  it.effect("lists a named project's own models for a caller outside a thread", () =>
+  it.effect("rescans a named project and lists its own models for a caller outside a thread", () =>
     Effect.gen(function* () {
       const workspaceRoot = "/work/local-models";
       const opencode = providerSnapshot({
@@ -2298,19 +2298,28 @@ describe("OrchestratorMcpService provider resolution", () => {
         driver: ProviderDriverKind.make("opencode"),
         model: "oc/shared",
       });
-      const models = [{ ...opencode.models[0]!, slug: "uni/medium-gpt" }];
-      const snapshot = { cwd: workspaceRoot, checkedAt: opencode.checkedAt, models };
+      const scanned = (models: ServerProvider["models"]) => {
+        const snapshot = { cwd: workspaceRoot, checkedAt: opencode.checkedAt, models };
+        return [
+          { ...opencode, workspaceSnapshots: [{ ...snapshot, slashCommands: [], skills: [] }] },
+        ];
+      };
+      // The project's config gained a model after the last scan.
+      let providers = scanned(opencode.models);
+      const rescanned = scanned([{ ...opencode.models[0]!, slug: "uni/medium-gpt" }]);
       const dependencies = Layer.mergeAll(
         NodeServices.layer,
         NodeCrypto.layer,
         Layer.mock(ThreadManagementService.ThreadManagementService)({}),
         ServerSettings.layerTest({}),
-        providerRegistryLayer([
-          { ...opencode, workspaceSnapshots: [{ ...snapshot, slashCommands: [], skills: [] }] },
-        ]),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.sync(() => providers),
+          refreshWorkspaceSnapshot: () => Effect.sync(() => (providers = rescanned)),
+        }),
         adapterRegistryLayer([opencode.instanceId]),
         Layer.mock(ProjectService.ProjectService)({
           getById: () => Effect.succeedSome({ id: projectId, workspaceRoot } as never),
+          workspaceScanDirectory: Effect.succeed,
         }),
         Layer.mock(SecretRequests.SecretRequests)({}),
         Layer.mock(RemoteDelegation.RemoteDelegation)({}),
