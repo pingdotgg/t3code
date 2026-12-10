@@ -16,6 +16,7 @@ import {
   decodeDefaultResult,
   decodePageCreateResult,
   decodePageUpdateResult,
+  decodeDuplicateResult,
   decodeApplyResult,
   decodeUnsyncResult,
   decodeCommentResult,
@@ -81,6 +82,9 @@ export const make = (rt: Runtime) => {
   });
   const createPage = Effect.fn("SpacesService.createPage")(function* (input: unknown) {
     return decodePageCreateResult((yield* mutate("createPage", input)).result);
+  });
+  const duplicatePage = Effect.fn("SpacesService.duplicatePage")(function* (input: unknown) {
+    return decodeDuplicateResult((yield* mutate("duplicatePage", input)).result);
   });
   const updatePage = Effect.fn("SpacesService.updatePage")(function* (input: unknown) {
     return decodePageUpdateResult((yield* mutate("updatePage", input)).result);
@@ -186,6 +190,7 @@ export const make = (rt: Runtime) => {
     renameSpace,
     setDefaultSpace,
     createPage,
+    duplicatePage,
     updatePage,
     applyBlockBatch,
     unsyncBlocks,

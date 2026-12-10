@@ -573,6 +573,9 @@ export const WS_METHODS = {
   spacesPagesGet: "spaces.pages.get",
   spacesPagesCreate: "spaces.pages.create",
   spacesPagesUpdate: "spaces.pages.update",
+  spacesPagesDuplicate: "spaces.pages.duplicate",
+  spacesTemplatesSet: "spaces.templates.set",
+  spacesTemplatesList: "spaces.templates.list",
   spacesBlocksRead: "spaces.blocks.read",
   spacesBlocksApply: "spaces.blocks.apply",
   spacesBlocksReadSubtree: "spaces.blocks.readSubtree",
@@ -980,6 +983,24 @@ export const WsSpacesPagesGetRpc = Rpc.make(WS_METHODS.spacesPagesGet, {
 export const WsSpacesPagesCreateRpc = Rpc.make(WS_METHODS.spacesPagesCreate, {
   payload: Spaces.SpacePageCreateInput,
   success: Spaces.SpacePageCreateResult,
+  error: Schema.Union([Spaces.SpaceServiceError, EnvironmentAuthorizationError]),
+});
+
+export const WsSpacesPagesDuplicateRpc = Rpc.make(WS_METHODS.spacesPagesDuplicate, {
+  payload: Spaces.SpacePageDuplicateInput,
+  success: Spaces.SpacePageDuplicateResult,
+  error: Schema.Union([Spaces.SpaceServiceError, EnvironmentAuthorizationError]),
+});
+
+export const WsSpacesTemplatesSetRpc = Rpc.make(WS_METHODS.spacesTemplatesSet, {
+  payload: Spaces.SpaceTemplateSetInput,
+  success: Schema.Struct({}),
+  error: Schema.Union([Spaces.SpaceServiceError, EnvironmentAuthorizationError]),
+});
+
+export const WsSpacesTemplatesListRpc = Rpc.make(WS_METHODS.spacesTemplatesList, {
+  payload: Spaces.SpaceTemplateListInput,
+  success: Spaces.SpaceAllPagesResult,
   error: Schema.Union([Spaces.SpaceServiceError, EnvironmentAuthorizationError]),
 });
 
@@ -3307,6 +3328,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsSpacesPagesGetRpc,
   WsSpacesPagesCreateRpc,
   WsSpacesPagesUpdateRpc,
+  WsSpacesPagesDuplicateRpc,
+  WsSpacesTemplatesSetRpc,
+  WsSpacesTemplatesListRpc,
   WsSpacesBlocksReadRpc,
   WsSpacesBlocksApplyRpc,
   WsSpacesBlocksReadSubtreeRpc,

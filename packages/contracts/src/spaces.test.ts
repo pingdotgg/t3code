@@ -742,7 +742,7 @@ describe("Spaces wave 1 contracts", () => {
     };
     const capability = {
       version: 2,
-      limits: { ...limits, maxDuplicatePages: 50, maxDuplicateBlocks: 2000 },
+      limits: { ...limits, maxDuplicatePages: 25, maxDuplicateBlocks: 1000 },
       features: { threadMentions: true, pageLibrary: true, pageDuplicate: true, formLinks: true },
     };
     expect(decodeCapability(capability)).toEqual(capability);
@@ -751,8 +751,8 @@ describe("Spaces wave 1 contracts", () => {
     const raw = {
       _tag: "SpaceLimitExceededError",
       limit: "maxDuplicatePages",
-      actual: 51,
-      maximum: 50,
+      actual: 26,
+      maximum: 25,
     };
     expect(encodeError(decodeError(raw))).toEqual(raw);
   });

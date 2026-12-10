@@ -206,6 +206,14 @@ export const SpacesToolkit = Toolkit.make(
     false,
   ),
   tool(
+    "t2_spaces_pages_duplicate",
+    C.SpacePageDuplicateInput,
+    C.SpacePageDuplicateResult,
+    "Copy a page into a new page placed right after it (or at the end of destination.spaceId's root). includeSubpages copies sub-pages too. Database blocks become linked views; comments are not copied; unsupported blocks are skipped and counted. At most 25 pages and 1000 blocks.",
+    "duplicatePage",
+    false,
+  ),
+  tool(
     "t2_spaces_pages_update",
     C.SpacePageUpdateInput,
     C.SpacePageUpdateResult,

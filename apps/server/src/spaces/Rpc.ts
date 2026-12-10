@@ -15,6 +15,9 @@ import {
   WsSpacesPagesGetRpc,
   WsSpacesPagesCreateRpc,
   WsSpacesPagesUpdateRpc,
+  WsSpacesPagesDuplicateRpc,
+  WsSpacesTemplatesSetRpc,
+  WsSpacesTemplatesListRpc,
   WsSpacesBlocksReadRpc,
   WsSpacesBlocksApplyRpc,
   WsSpacesBlocksReadSubtreeRpc,
@@ -102,6 +105,11 @@ export const group = RpcGroup.make(
   WsSpacesPagesUpdateRpc.setPayload(
     strictPayload(C.SpacePageUpdateInput, (input) => ({ operation: "updatePage", input })),
   ),
+  WsSpacesPagesDuplicateRpc.setPayload(
+    strictPayload(C.SpacePageDuplicateInput, (input) => ({ operation: "duplicatePage", input })),
+  ),
+  WsSpacesTemplatesSetRpc.setPayload(strictPayload(C.SpaceTemplateSetInput)),
+  WsSpacesTemplatesListRpc.setPayload(strictPayload(C.SpaceTemplateListInput)),
   WsSpacesBlocksReadRpc.setPayload(strictPayload(C.SpaceReadBlocksInput)),
   WsSpacesBlocksApplyRpc.setPayload(
     strictPayload(C.SpaceApplyBlockBatchInput, (input) => ({
@@ -250,6 +258,9 @@ export const handlers = Effect.fn("SpacesRpc.handlers")(function* (callerId: str
     [WS_METHODS.spacesPagesGet]: (input) => service.getPage(input),
     [WS_METHODS.spacesPagesCreate]: (input) => service.createPage(input),
     [WS_METHODS.spacesPagesUpdate]: (input) => service.updatePage(input),
+    [WS_METHODS.spacesPagesDuplicate]: (input) => service.duplicatePage(input),
+    [WS_METHODS.spacesTemplatesSet]: (input) => service.setPageTemplate(input),
+    [WS_METHODS.spacesTemplatesList]: (input) => service.listTemplates(input),
     [WS_METHODS.spacesBlocksRead]: (input) => service.readBlocks(input),
     [WS_METHODS.spacesBlocksApply]: (input) => service.applyBlockBatch(input),
     [WS_METHODS.spacesBlocksReadSubtree]: (input) => service.readSubtree(input),

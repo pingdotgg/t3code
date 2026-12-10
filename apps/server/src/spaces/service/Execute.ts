@@ -5,7 +5,6 @@ import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
 import { byteLength } from "../CorePolicy.ts";
 import * as Receipts from "../Receipts.ts";
-import * as RevisionStore from "../RevisionStore.ts";
 import * as PageChanges from "../PageChanges.ts";
 import * as PageUpdate from "../PageUpdate.ts";
 import * as Settle from "../databases/computed/Settle.ts";
@@ -22,7 +21,7 @@ import * as PageStructure from "../PageStructure.ts";
 import * as SyncedBlocks from "../SyncedBlocks.ts";
 import * as PageRecovery from "../PageRecovery.ts";
 import * as SpacesSql from "../SpacesSql.ts";
-import * as SearchStore from "../SearchStore.ts";
+import * as PageCopy from "./PageCopy.ts";
 import {
   type SpaceRow,
   type PageRow,
@@ -237,28 +236,13 @@ export const execute = Effect.fn("SpacesService.execute")(function* (
       const space = yield* getSpace(input.spaceId);
       if (space.root_order_revision !== input.baseRootOrderRevision)
         return decodeReceipt({ operation: request.operation, result: yield* conflict([space]) });
-      const [last] = yield* sql<{
-        readonly root_order: string;
-      }>`SELECT root_order FROM spaces_pages WHERE space_id = ${input.spaceId} AND root_order IS NOT NULL ORDER BY root_order DESC, page_id DESC LIMIT 1`;
-      const rank = last ? BigInt(`0x${last.root_order}`) + 1n : 1n;
-      if (rank >= 1n << 128n) return yield* new C.SpaceValidationError({ reason: "invalid_order" });
-      const id = C.SpacePageId.make(NodeCrypto.randomUUID());
-      yield* sql`INSERT INTO spaces_ids (id, kind) VALUES (${id}, 'page')`;
-      yield* sql`INSERT INTO spaces_pages (page_id, space_id, title, root_order, created_at, updated_at)
-        VALUES (${id}, ${input.spaceId}, ${input.title}, ${rank.toString(16).padStart(32, "0")}, ${now}, ${now})`;
-      yield* SearchStore.writeTitle(id, input.title);
-      yield* RevisionStore.capture(
-        {
-          pageId: id,
-          toRevision: 0,
-          mutationId: input.mutationId,
-          pageBefore: null,
-          blocksBefore: [],
-        },
-        meta.observed_time_ms,
-      );
-      yield* sql`UPDATE spaces SET root_order_revision = root_order_revision + 1, updated_at = ${now} WHERE space_id = ${input.spaceId}`;
-      yield* PageChanges.recordPage(id, input.spaceId, { tree: true });
+      const id = yield* PageCopy.insertRootPage({
+        spaceId: input.spaceId,
+        title: input.title,
+        mutationId: input.mutationId,
+        nowMs: meta.observed_time_ms,
+      });
+      yield* PageCopy.insertBlocks(id, input.blocks ?? [], input.mutationId, meta.observed_time_ms);
       yield* changed();
       return decodeReceipt({
         operation: request.operation,
@@ -268,6 +252,13 @@ export const execute = Effect.fn("SpacesService.execute")(function* (
           page: pageSummary(yield* getPageRow(id)),
           space: spaceSummary(yield* getSpace(input.spaceId)),
         },
+      });
+    }
+    case "duplicatePage": {
+      const copied = yield* PageCopy.duplicatePage(request.input, meta);
+      return decodeReceipt({
+        operation: request.operation,
+        result: { status: "saved", ...ack, ...copied },
       });
     }
     case "updatePage": {

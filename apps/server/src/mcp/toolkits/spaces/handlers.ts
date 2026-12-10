@@ -106,6 +106,9 @@ export const layer = McpToolAccess.toLayer(SpacesToolkit, {
   t2_spaces_pages_create: McpToolAccess.writesWithCapability((input) =>
     invoke(input, (service) => service.createPage(input)),
   ),
+  t2_spaces_pages_duplicate: McpToolAccess.writesWithCapability((input) =>
+    invoke(input, (service) => service.duplicatePage(input)),
+  ),
   t2_spaces_pages_update: McpToolAccess.writesWithCapability((input) =>
     invoke(input, (service) => service.updatePage(input)),
   ),

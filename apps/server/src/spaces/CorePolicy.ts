@@ -105,6 +105,8 @@ export const limits: SpaceLimits = Object.freeze({
   search: searchLimits,
   databases: databaseLimits,
   maxReferenceHops: 32,
+  maxDuplicatePages: 25,
+  maxDuplicateBlocks: 1_000,
   maxListRows: 50,
   maxListResponseBytes: 65_536,
   maxBlockWindowBlocks: 100,
@@ -126,6 +128,16 @@ export const limits: SpaceLimits = Object.freeze({
   receiptRetentionMs: 604_800_000,
   cleanupBatchRows: 100,
 });
+
+export function ensureDuplicateLimit(
+  limit: "maxDuplicatePages" | "maxDuplicateBlocks",
+  actual: number,
+) {
+  const maximum = limits[limit] ?? 0;
+  return actual > maximum
+    ? Effect.fail(new SpaceLimitExceededError({ limit, actual, maximum }))
+    : Effect.void;
+}
 
 export function ensureLimit(limit: ScalarLimit, actual: number, maximum = limits[limit]) {
   return actual > maximum

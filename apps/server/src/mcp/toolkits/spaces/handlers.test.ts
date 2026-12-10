@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- The Spaces MCP fixture seeds sqlite through Node crypto and node:sqlite.
 import * as WorkspacePreviewRevisions from "../../../assets/WorkspacePreviewRevisions.ts";
 import {
   ListToolsResultSchema,
@@ -610,6 +610,14 @@ it.layer(Layer.merge(NodeServices.layer, NodePlatformCrypto.layer))(
               title: "SDK child",
               placement,
               guards: inspect.guards,
+            }),
+          );
+          value(
+            yield* send("t2_spaces_pages_duplicate", {
+              ...admission,
+              mutationId: "sdk-duplicate",
+              pageId: page.id,
+              includeSubpages: true,
             }),
           );
           const destination = { kind: "root", spaceId: page.spaceId, beforePageId: null };

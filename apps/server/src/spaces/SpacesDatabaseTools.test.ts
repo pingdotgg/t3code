@@ -124,6 +124,7 @@ it.effect("completes competing initializations with one valid default space", ()
           { migration_id: 22, name: "Comments" },
           { migration_id: 23, name: "PageShareResponses" },
           { migration_id: 24, name: "PageLibraryIndexes" },
+          { migration_id: 25, name: "PageTemplates" },
         ],
       );
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath, readonly: true })));

@@ -33,6 +33,8 @@ export interface PageRow {
   readonly row_seq: number | null;
   readonly row_position: number | null;
   readonly row_template: number;
+  /** Set while the page is marked as a template. */
+  readonly template_at_ms?: number | null;
 }
 
 export type SummaryRow = Pick<
@@ -55,6 +57,7 @@ export type SummaryRow = Pick<
   | "parent_space_id"
   | "owner_type"
   | "data_source_id"
+  | "template_at_ms"
 >;
 export function summary(row: SummaryRow, allowOrphanedTrash = false): C.SpacePageSummary {
   let location: C.SpacePageLocation | undefined;
@@ -93,6 +96,9 @@ export function summary(row: SummaryRow, allowOrphanedTrash = false): C.SpacePag
     revision: row.revision,
     rootOrder: row.root_order,
     ...(row.is_pinned === 1 ? { isPinned: true } : {}),
+    ...(row.template_at_ms === null || row.template_at_ms === undefined
+      ? {}
+      : { isTemplate: true as const }),
     ...(location ? { location } : {}),
     ...(rowMarker ? { row: { dataSourceId: row.data_source_id! } } : {}),
     ...(row.trash_batch_id !== null ? { trash: trashStatus(row) } : {}),

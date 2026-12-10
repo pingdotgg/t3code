@@ -632,6 +632,7 @@ export const SpaceMutationRequest = Schema.Union([
   Schema.Struct({ operation: Schema.Literal("renameSpace"), input: SpaceRenameInput }),
   Schema.Struct({ operation: Schema.Literal("setDefaultSpace"), input: SpaceSetDefaultInput }),
   Schema.Struct({ operation: Schema.Literal("createPage"), input: SpacePageCreateInput }),
+  Schema.Struct({ operation: Schema.Literal("duplicatePage"), input: SpacePageDuplicateInput }),
   Schema.Struct({ operation: Schema.Literal("updatePage"), input: SpacePageUpdateInput }),
   Schema.Struct({ operation: Schema.Literal("applyBlockBatch"), input: SpaceApplyBlockBatchInput }),
   Schema.Struct({ operation: Schema.Literal("unsyncBlocks"), input: SpaceUnsyncInput }),
@@ -694,6 +695,7 @@ export const SpaceMutationReceipt = Schema.Union([
   Schema.Struct({ operation: Schema.Literal("renameSpace"), result: SpaceRenameResult }),
   Schema.Struct({ operation: Schema.Literal("setDefaultSpace"), result: SpaceSetDefaultResult }),
   Schema.Struct({ operation: Schema.Literal("createPage"), result: SpacePageCreateResult }),
+  Schema.Struct({ operation: Schema.Literal("duplicatePage"), result: SpacePageDuplicateResult }),
   Schema.Struct({ operation: Schema.Literal("updatePage"), result: SpacePageUpdateResult }),
   Schema.Struct({
     operation: Schema.Literal("applyBlockBatch"),

@@ -51,7 +51,7 @@ const databaseBlock = (block: C.SpaceBlock) => {
   return Option.isSome(decoded) ? decoded.value : undefined;
 };
 
-function editable(block: C.SpaceBlock) {
+export function editable(block: C.SpaceBlock) {
   if (databaseBlock(block) || extensionBlock(block)) return true;
   if (block.type === "child_page" || !knownBlock(block)) return false;
   if (media.has(block.type) && Option.isNone(strictKnown(block))) return false;
@@ -197,9 +197,13 @@ export const apply = Effect.fnUntraced(function* (
     yield* ensureLimit("maxIdBytes", byteLength(id));
     if (mutation.kind === "delete" && mutation.mergedInto !== undefined)
       yield* ensureLimit("maxIdBytes", byteLength(mutation.mergedInto));
+    const exists =
+      mutation.kind === "insert" ? yield* sql`SELECT 1 FROM spaces_ids WHERE id = ${id}` : [];
+    // An id nobody has issued has no block row to read.
+    if (mutation.kind === "insert" && exists.length === 0 && !original.has(id))
+      original.set(id, undefined);
     const previous = yield* get(id);
     if (mutation.kind === "insert") {
-      const exists = yield* sql`SELECT 1 FROM spaces_ids WHERE id = ${id}`;
       if (exists.length || final.has(id))
         return yield* new C.SpaceValidationError({ reason: "duplicate_id" });
     } else if (!previous) return yield* new C.SpaceNotFoundError({ entity: "block", id });
@@ -303,6 +307,7 @@ export const apply = Effect.fnUntraced(function* (
   // Include original descendants: reparenting/deleting a container cannot hide unloaded children.
   const queue = [...affected];
   for (let i = 0; i < queue.length; i++) {
+    if (original.has(queue[i]!) && original.get(queue[i]!) === undefined) continue;
     const children = yield* sql<BlockRow>`SELECT * FROM spaces_blocks
       WHERE page_id = ${pageId} AND deleted = 0 AND parent_id = ${queue[i]!}
       ORDER BY rank, block_id LIMIT ${limits.maxMutationNodes + 1}`;

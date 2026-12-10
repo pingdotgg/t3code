@@ -87,6 +87,7 @@ export const decodeCreateResult = Schema.decodeUnknownSync(C.SpaceCreateResult, 
 export const decodeRenameResult = Schema.decodeUnknownSync(C.SpaceRenameResult, strict);
 export const decodeDefaultResult = Schema.decodeUnknownSync(C.SpaceSetDefaultResult, strict);
 export const decodePageCreateResult = Schema.decodeUnknownSync(C.SpacePageCreateResult, strict);
+export const decodeDuplicateResult = Schema.decodeUnknownSync(C.SpacePageDuplicateResult, strict);
 export const decodePageUpdateResult = Schema.decodeUnknownSync(C.SpacePageUpdateResult, strict);
 export const decodeApplyResult = Schema.decodeUnknownSync(C.SpaceApplyBlockBatchResult, strict);
 export const decodeCommentResult = Schema.decodeUnknownSync(C.SpaceCommentMutationResult, strict);

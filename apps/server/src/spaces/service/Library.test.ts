@@ -16,6 +16,7 @@ import {
   rootPage,
   recoveryIntent,
 } from "./Spaces.testkit.ts";
+import { databaseKit } from "./Databases.testkit.ts";
 
 it.layer(NodeServices.layer)("Spaces core service", (it) => {
   it.effect("keeps list cursors valid across title and block edits", () =>
@@ -594,6 +595,99 @@ it.layer(NodeServices.layer)("Spaces core service", (it) => {
         } finally {
           db.close();
         }
+      }),
+    ),
+  );
+
+  it.effect("marks, lists and unmarks templates, hiding trashed ones", () =>
+    fixture((dbPath) =>
+      Effect.gen(function* () {
+        const { service, common, page } = yield* boot();
+        const second = yield* rootPage(service, common, page.spaceId, "template-b");
+        const other = yield* service.createSpace({
+          ...common,
+          mutationId: "other",
+          title: "Other",
+        });
+        if (other.status !== "saved") return yield* Effect.die("Expected space");
+        const third = yield* rootPage(service, common, other.space.id, "template-c");
+        const ids = () =>
+          service
+            .listTemplates(env)
+            .pipe(Effect.map((all) => all.items.map((item) => item.page.id)));
+        assert.deepEqual(yield* ids(), []);
+        for (const target of [page, second, third]) {
+          yield* service.setPageTemplate({ ...env, pageId: target.id, template: true });
+          yield* service.setPageTemplate({ ...env, pageId: target.id, template: true });
+          yield* TestClock.adjust("1 seconds");
+        }
+        assert.deepEqual(yield* ids(), [third.id, second.id, page.id]);
+        assert.isTrue((yield* service.getPage({ ...env, pageId: page.id })).page.isTemplate);
+        assert.deepEqual(
+          (yield* service.listTemplates({ ...env, spaceId: page.spaceId })).items.map(
+            (item) => item.page.id,
+          ),
+          [second.id, page.id],
+        );
+        const first = yield* service.listTemplates({ ...env, limit: 2 });
+        assert.deepEqual(
+          (yield* service.listTemplates({ ...env, limit: 2, cursor: first.nextCursor! })).items.map(
+            (item) => item.page.id,
+          ),
+          [page.id],
+        );
+        yield* service.trashPage(
+          yield* recoveryIntent(service, common, second.id, "trash", "trash-t"),
+        );
+        assert.deepEqual(yield* ids(), [third.id, page.id]);
+        yield* service.restorePage(
+          yield* recoveryIntent(service, common, second.id, "restore", "restore-t"),
+        );
+        assert.deepEqual(yield* ids(), [third.id, second.id, page.id]);
+        yield* service.setPageTemplate({ ...env, pageId: second.id, template: false });
+        yield* service.setPageTemplate({ ...env, pageId: second.id, template: false });
+        assert.deepEqual(yield* ids(), [third.id, page.id]);
+        assert.isUndefined((yield* service.getPage({ ...env, pageId: second.id })).page.isTemplate);
+        const statements: ReturnType<Statement.Statement<unknown>["compile"]>[] = [];
+        yield* service.listTemplates({ ...env, limit: 1 }).pipe(
+          Effect.provideService(Statement.CurrentTransformer, (statement) => {
+            statements.push(statement.compile());
+            return Effect.succeed(statement);
+          }),
+        );
+        const query = statements.find(([text]) => text.includes("p.template_at_ms IS NOT NULL"));
+        const db = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
+        try {
+          const plan = db
+            .prepare(`EXPLAIN QUERY PLAN ${query![0]}`)
+            .all(...query![1].map(String))
+            .map((row) => String(row.detail));
+          assert.isTrue(
+            plan.some((detail) => detail.includes("spaces_pages_templates")),
+            plan.join("\n"),
+          );
+          assert.isFalse(
+            plan.some((detail) => detail.includes("TEMP B-TREE")),
+            plan.join("\n"),
+          );
+        } finally {
+          db.close();
+        }
+      }),
+    ),
+  );
+
+  it.effect("refuses to mark database rows as templates", () =>
+    fixture(() =>
+      Effect.gen(function* () {
+        const { service, common, page } = yield* boot();
+        const kit = databaseKit(service, common, page.spaceId);
+        const created = yield* kit.create("Hosted", { appendToPageId: page.id });
+        const [row] = (yield* kit.addRows(created.dataSourceId, [{ title: "row" }])).rows;
+        const refused = yield* Effect.flip(
+          service.setPageTemplate({ ...env, pageId: row!.pageId, template: true }),
+        );
+        assert.equal(refused._tag === "SpaceValidationError" && refused.reason, "invalid_input");
       }),
     ),
   );

@@ -47,6 +47,10 @@ pnpm mcp-tool-use --model gpt-6.3-astra --cases mcp-tool-use/cases/pull-request-
 - `gh` answers only reads of these PRs. A sample that ran anything else is an error, not a pass or a fail; its row lists the commands under `unanswered`.
 - Judge a design on right answers first, then on tokens and calls.
 
+## Spaces pages cases
+
+`cases/spaces-pages.ndjson` checks `t2_spaces_pages_duplicate`: one duplicate call with `includeSubpages` set to what the user asked for, never a hand-built copy, and two controls (a blank new page, copying a few blocks of text) that must not use it. Source: Spaces round 3, B2.
+
 ## Device manager cases
 
 `cases/device-manager.ndjson` ports nine mechanisms from the [device-routing investigation described in #25661](https://github.com/pingdotgg/t3code/pull/25661) and adds seven cases from t3dotgg’s 2026-10-26 fleet device investigation, and two from [#36192](https://github.com/pingdotgg/t3code/issues/36192). All prompts, files, hosts and prior turns are authored Acme data; the fleet cases cite finding ids without carrying source transcripts or identifiers.

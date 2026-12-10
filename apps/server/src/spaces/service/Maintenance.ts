@@ -70,6 +70,7 @@ export const make = (rt: Runtime) => {
               databaseChartFormFeed: true,
               threadMentions: true,
               pageLibrary: true,
+              pageDuplicate: true,
             },
           } satisfies C.SpaceCapability;
         }),
