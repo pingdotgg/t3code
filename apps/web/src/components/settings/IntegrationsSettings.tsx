@@ -1154,10 +1154,10 @@ function StagehandBrowserControls({ environmentId }: { readonly environmentId: E
         serverScoped
         managed={permissionMessage}
         settingKeys={["enableStagehandBrowser"]}
-        description={gt`Use Stagehand for agent-controlled tabs in isolated browser profiles. Restart the T3 host to apply changes.`}
+        description={gt`Agent tabs open in an isolated browser profile. Restart the T3 host to apply changes.`}
         control={
           <Switch
-            aria-label={gt`Stagehand browser`}
+            aria-label={gt`Use Stagehand for browser automation`}
             checked={enableStagehandBrowser}
             onCheckedChange={(enabled) => updateSettings({ enableStagehandBrowser: enabled })}
           />
@@ -1217,7 +1217,7 @@ function StagehandBrowserSettings() {
       targetId="stagehand-browser"
       eligibleEnvironmentIds={eligibleEnvironmentIds}
     >
-      {gt`Choose one environment to configure Stagehand.`}
+      {gt`Choose one environment to configure browser automation.`}
     </SettingsScopeNotice>
   ) : null;
 }
