@@ -529,6 +529,7 @@ function makeLocalCommandHarness(input: {
   readonly manualContinuation?: boolean;
   readonly usageLimitContinuation?: boolean;
   readonly nativeResumeUnsupported?: boolean;
+  readonly nativeResumeAfterUsageLimit?: boolean | undefined;
   readonly steeringRestart?: boolean;
   readonly nativeGoals?: boolean;
   readonly canForkWhileSourceRunning?: boolean;
@@ -1244,6 +1245,10 @@ function makeLocalCommandHarness(input: {
     resumeThread: () => Effect.succeed(sideChatThread),
     forkThread,
     startTurn,
+    canResumeTurnAfterUsageLimit:
+      input.nativeResumeAfterUsageLimit === undefined
+        ? undefined
+        : () => input.nativeResumeAfterUsageLimit === true,
     resumeTurn: input.nativeResumeUnsupported
       ? undefined
       : (input: ProviderAdapter.ProviderAdapterV2ResumeTurnInput) =>
@@ -2248,14 +2253,18 @@ effectIt.effect(
     }),
 );
 
-effectIt.effect(
-  "a usage-limit continuation sends its prompt when native resume is unavailable",
-  () =>
+effectIt.effect.each([
+  { nativeResumeUnsupported: true, nativeResumeAfterUsageLimit: undefined },
+  { nativeResumeUnsupported: false, nativeResumeAfterUsageLimit: false },
+])(
+  "a usage-limit continuation keeps its prompt (missing resume=$nativeResumeUnsupported, capability=$nativeResumeAfterUsageLimit)",
+  ({ nativeResumeUnsupported, nativeResumeAfterUsageLimit }) =>
     Effect.gen(function* () {
       const harness = makeLocalCommandHarness({
         text: "Continue where you left off.",
         usageLimitContinuation: true,
-        nativeResumeUnsupported: true,
+        nativeResumeUnsupported,
+        nativeResumeAfterUsageLimit,
         sideChat: { contextRun: "delivered" },
       });
       yield* harness.start;
