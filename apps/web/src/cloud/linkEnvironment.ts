@@ -30,6 +30,7 @@ import { m } from "../i18n/messages";
 import { resolveCloudPublicConfig } from "./publicConfig";
 import {
   finishRelayClientInstall,
+  readRelayClientInstallCancelSignal,
   reportRelayClientInstallProgress,
   requestRelayClientInstallConfirmation,
 } from "./relayClientInstallDialog";
@@ -78,11 +79,24 @@ const ensureRelayClientAvailable = Effect.fn("linkEnvironment.ensureRelayClientA
       try: () => requestRelayClientInstallConfirmation(status.version),
       catch: relayClientRpcError(m(msg("Could not confirm relay client installation."))),
     });
-    if (!confirmed) {
-      return yield* new CloudEnvironmentLinkError({
+    const cancelledError = () =>
+      new CloudEnvironmentLinkError({
         message: m(msg("Relay client installation was cancelled.")),
       });
+    if (!confirmed) {
+      return yield* cancelledError();
     }
+    const cancelSignal = readRelayClientInstallCancelSignal();
+    const cancelled = Effect.callback<never, CloudEnvironmentLinkError>((resume) => {
+      if (!cancelSignal) return;
+      const onAbort = () => resume(Effect.fail(cancelledError()));
+      if (cancelSignal.aborted) {
+        onAbort();
+        return;
+      }
+      cancelSignal.addEventListener("abort", onAbort, { once: true });
+      return Effect.sync(() => cancelSignal.removeEventListener("abort", onAbort));
+    });
 
     const installed = yield* registry
       .runStream(
@@ -94,6 +108,8 @@ const ensureRelayClientAvailable = Effect.fn("linkEnvironment.ensureRelayClientA
       .pipe(
         Stream.runLast,
         Effect.mapError(relayClientRpcError(m(msg("Could not install the relay client.")))),
+        // Interrupting the stream stops the server-side install, which cleans up after itself.
+        (install) => Effect.raceFirst(install, cancelled),
         Effect.ensuring(Effect.sync(finishRelayClientInstall)),
       );
     if (Option.isNone(installed) || installed.value.type !== "complete") {

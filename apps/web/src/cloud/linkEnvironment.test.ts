@@ -2,6 +2,7 @@ import {
   type DesktopBridge,
   EnvironmentId,
   type RelayClientInstallProgressEvent,
+  type RelayClientStatus,
   WS_METHODS,
 } from "@t3tools/contracts";
 import { RelayWebClientId } from "@t3tools/contracts/relay";
@@ -26,7 +27,7 @@ import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import { layerRemoteHttpClient } from "@t3tools/client-runtime/rpc";
 import { __resetDesktopPrimaryAuthForTests } from "../environments/primary/desktopAuth";
 
-import { readCloudLinkState } from "./linkEnvironment";
+import { linkEnvironmentToCloud, readCloudLinkState } from "./linkEnvironment";
 
 const TARGET = {
   environmentId: "environment-1",
@@ -46,12 +47,14 @@ const relayClientInstallDialog = vi.hoisted(() => ({
   requestConfirmation: vi.fn(),
   reportProgress: vi.fn(),
   finish: vi.fn(),
+  readCancelSignal: vi.fn((): AbortSignal | undefined => undefined),
 }));
 
 vi.mock("./relayClientInstallDialog", () => ({
   requestRelayClientInstallConfirmation: relayClientInstallDialog.requestConfirmation,
   reportRelayClientInstallProgress: relayClientInstallDialog.reportProgress,
   finishRelayClientInstall: relayClientInstallDialog.finish,
+  readRelayClientInstallCancelSignal: relayClientInstallDialog.readCancelSignal,
 }));
 
 const createProof = vi.fn(() => Effect.succeed("dpop-proof"));
@@ -75,8 +78,9 @@ function layerRelay() {
 }
 
 function layerRegistry(options?: {
-  readonly status?: { readonly status: "available"; readonly version: string };
+  readonly status?: RelayClientStatus;
   readonly installEvents?: ReadonlyArray<RelayClientInstallProgressEvent>;
+  readonly installStream?: Stream.Stream<RelayClientInstallProgressEvent>;
 }) {
   return Layer.effect(
     EnvironmentRegistry.EnvironmentRegistry,
@@ -85,7 +89,7 @@ function layerRegistry(options?: {
         [WS_METHODS.cloudGetRelayClientStatus]: () =>
           Effect.succeed(options?.status ?? { status: "available", version: "2026.6.0" }),
         [WS_METHODS.cloudInstallRelayClient]: () =>
-          Stream.fromIterable(options?.installEvents ?? []),
+          options?.installStream ?? Stream.fromIterable(options?.installEvents ?? []),
       } as unknown as RpcSession["client"];
       const session: RpcSession = {
         client,
@@ -240,4 +244,33 @@ describe("web cloud link environment client", () => {
       }
     }),
   );
+
+  it.effect("stops a running relay client install when the user cancels it", () => {
+    const cancel = new AbortController();
+    return Effect.gen(function* () {
+      relayClientInstallDialog.readCancelSignal.mockReturnValue(cancel.signal);
+      let installInterrupted = false;
+      const installStream = Stream.make({ type: "progress", stage: "downloading" } as const).pipe(
+        Stream.concat(Stream.never),
+        Stream.ensuring(
+          Effect.sync(() => {
+            installInterrupted = true;
+          }),
+        ),
+      );
+      relayClientInstallDialog.reportProgress.mockImplementation(() => cancel.abort());
+
+      const error = yield* withServices(
+        linkEnvironmentToCloud({
+          target: { environmentId: EnvironmentId.make(TARGET.environmentId) },
+          clerkToken: "clerk-token",
+        }),
+        { status: { status: "missing", version: "2026.10.4" }, installStream },
+      ).pipe(Effect.flip);
+
+      expect(error.message).toBe("Relay client installation was cancelled.");
+      expect(installInterrupted).toBe(true);
+      expect(relayClientInstallDialog.finish).toHaveBeenCalledOnce();
+    });
+  });
 });

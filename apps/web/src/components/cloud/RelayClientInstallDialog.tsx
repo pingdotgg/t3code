@@ -4,6 +4,7 @@ import { useSyncExternalStore } from "react";
 import type { RelayClientInstallProgressStage } from "@t3tools/contracts";
 
 import {
+  cancelRelayClientInstall,
   completeRelayClientInstallDialogClose,
   readRelayClientInstallDialogState,
   respondToRelayClientInstallConfirmation,
@@ -53,8 +54,11 @@ export function RelayClientInstallDialog() {
     <Dialog
       open={state.status === "confirming" || state.status === "installing"}
       onOpenChange={(open) => {
-        if (!open && isConfirming) {
+        if (open) return;
+        if (isConfirming) {
           respondToRelayClientInstallConfirmation(false);
+        } else if (isInstalling) {
+          cancelRelayClientInstall();
         }
       }}
       onOpenChangeComplete={(open) => {
@@ -63,7 +67,7 @@ export function RelayClientInstallDialog() {
         }
       }}
     >
-      <DialogPopup className="max-w-md" showCloseButton={isConfirming}>
+      <DialogPopup className="max-w-md" showCloseButton={isConfirming || isInstalling}>
         <DialogHeader>
           <div className="flex size-9 items-center justify-center rounded-lg border border-border/70 bg-muted/60">
             <DownloadIcon aria-hidden className="size-4.5 text-muted-foreground" />
@@ -112,6 +116,13 @@ export function RelayClientInstallDialog() {
             </div>
           )}
         </DialogPanel>
+        {isInstalling ? (
+          <DialogFooter>
+            <Button variant="outline" onClick={cancelRelayClientInstall}>
+              <T>Cancel</T>
+            </Button>
+          </DialogFooter>
+        ) : null}
         {isConfirming ? (
           <DialogFooter>
             <Button

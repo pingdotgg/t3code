@@ -41,6 +41,7 @@ export type RelayClientInstallDialogState =
 const idleState: RelayClientInstallDialogState = { status: "idle" };
 let state: RelayClientInstallDialogState = idleState;
 let resolveConfirmation: ((confirmed: boolean) => void) | null = null;
+let installAbort: AbortController | null = null;
 const listeners = new Set<() => void>();
 
 function publish(next: RelayClientInstallDialogState) {
@@ -89,6 +90,7 @@ export function respondToRelayClientInstallConfirmation(confirmed: boolean): voi
 
   const resolve = resolveConfirmation;
   resolveConfirmation = null;
+  installAbort = confirmed ? new AbortController() : null;
   publish(
     confirmed
       ? { status: "installing", version: state.version, stage: "checking" }
@@ -104,9 +106,25 @@ export function reportRelayClientInstallProgress(event: RelayClientInstallProgre
   publish({ ...state, stage: event.stage });
 }
 
+/** Aborts when the user cancels the install that their last confirmation started. */
+export function readRelayClientInstallCancelSignal(): AbortSignal | undefined {
+  return installAbort?.signal;
+}
+
+export function cancelRelayClientInstall(): void {
+  if (state.status !== "installing") {
+    return;
+  }
+  const abort = installAbort;
+  installAbort = null;
+  publish({ status: "closing", view: state });
+  abort?.abort();
+}
+
 export function finishRelayClientInstall(): void {
   resolveConfirmation?.(false);
   resolveConfirmation = null;
+  installAbort = null;
   if (state.status === "confirming" || state.status === "installing") {
     publish({ status: "closing", view: state });
   }
