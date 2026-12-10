@@ -1671,18 +1671,21 @@ it.live("a thread whose only queued message is held after its turn ended can be 
         ["queued", true],
       ]);
 
-      const outcome = yield* a.handoff
-        .start({
+      const moved = yield* a.handoff.start({
+        threadId,
+        environmentId: box.environmentId,
+        projectId: ProjectId.make("project:box"),
+      });
+      expect(moved.state).toBe("departed");
+      // The held message stays behind and cannot start a turn here once the thread left.
+      const resumed = yield* a.orchestrator
+        .dispatch({
+          type: "queue.resume",
+          commandId: CommandId.make("command:resume-after-move"),
           threadId,
-          environmentId: box.environmentId,
-          projectId: ProjectId.make("project:box"),
         })
-        .pipe(
-          Effect.as(null),
-          Effect.catch((error) => Effect.succeed(error.message)),
-        );
-      // No turn runs, so the move must not be refused as if one did.
-      expect(outcome).not.toBe("The thread is running a turn. Stop it, then move it.");
+        .pipe(Effect.flip);
+      expect(resumed._tag).toBe("OrchestratorThreadMovedError");
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );

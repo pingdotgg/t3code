@@ -11320,7 +11320,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const next = command.handoff?.state ?? null;
       if (
         next === "departing" &&
-        projection.runs.some((run) => isActiveRun(run) || run.status === "queued")
+        projection.runs.some(
+          (run) => isActiveRun(run) || (run.status === "queued" && run.queueHeld !== true),
+        )
       ) {
         return yield* reject("A thread moves only while no turn runs or waits on it.");
       }
@@ -17823,6 +17825,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             cause: `Thread ${command.threadId} is not active.`,
           });
         }
+        yield* refuseMovedThread(command, thread.handoff);
         const queued = runs.filter((run) => run.status === "queued");
         const { messages } = yield* loadProjectionForCommand(command, ["messages"], {
           messageIds: queued.map((run) => run.userMessageId),
