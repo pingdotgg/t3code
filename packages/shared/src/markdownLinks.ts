@@ -16,6 +16,8 @@ import {
 } from "./fileLinks.ts";
 
 const RELATIVE_PATH_PREFIX_PATTERN = /^(~\/|\.{1,2}\/)/;
+// Escaped currency (`\$0.50`, `~\$235/mo`), not a rooted or home path.
+const ESCAPED_CURRENCY_PATTERN = /^~?\\\$\d/;
 
 // Names may use any script (`線性代數/考試.pdf`) and routing punctuation (`posts.$id.tsx`,
 // `(group)/[id]/+page.svelte`, `@scope/pkg`). The final segment is optional so an explicit
@@ -141,7 +143,7 @@ const INLINE_FILE_POSITION_PATTERN = String.raw`(?::\d+(?::\d+|-\d+)?|#[Ll]\d+(?
  * Folder and file names take the shared parser's routing punctuation (`(group)/[id]/+page.svelte`).
  */
 export const INLINE_CODE_FILE_LINK_REGEX = new RegExp(
-  String.raw`^(?!\S*:\/\/)(?:(?:\.{1,2}[\\/]|~[\\/]|\/(?:Users|home|tmp|var|etc|opt|mnt|Volumes|private|root|usr|bin|sbin|lib|lib64|srv|dev|proc|sys|run|boot|media|workspace|workspaces)\/|[A-Za-z]:[\\/])[^\s\x60]+|(?:[\p{L}\p{M}\p{N}._$+@()\[\]-]+[\\/])+(?:[\p{L}\p{M}\p{N}._$+@()\[\]-]+\.[A-Za-z0-9_-]+|(?:${EXTENSIONLESS_FILE_NAME_PATTERN}))${INLINE_FILE_POSITION_PATTERN}?|[\p{L}\p{M}\p{N}._$+()\[\]-]+\.[A-Za-z0-9_-]+${INLINE_FILE_POSITION_PATTERN})$`,
+  String.raw`^(?!\S*:\/\/)(?:(?:\.{1,2}[\\/]|~(?:\/|\\(?!\$\d))|\/(?:Users|home|tmp|var|etc|opt|mnt|Volumes|private|root|usr|bin|sbin|lib|lib64|srv|dev|proc|sys|run|boot|media|workspace|workspaces)\/|[A-Za-z]:[\\/])[^\s\x60]+|(?:[\p{L}\p{M}\p{N}._$+@()\[\]-]+[\\/])+(?:[\p{L}\p{M}\p{N}._$+@()\[\]-]+\.[A-Za-z0-9_-]+|(?:${EXTENSIONLESS_FILE_NAME_PATTERN}))${INLINE_FILE_POSITION_PATTERN}?|[\p{L}\p{M}\p{N}._$+()\[\]-]+\.[A-Za-z0-9_-]+${INLINE_FILE_POSITION_PATTERN})$`,
   "u",
 );
 
@@ -229,6 +231,7 @@ export function inlineCodeFilePathCandidate(codeText: string): string | null {
     return null;
   }
 
+  if (ESCAPED_CURRENCY_PATTERN.test(trimmed)) return null;
   const candidate = isWindowsAbsolutePath(trimmed) ? trimmed : trimmed.replaceAll("\\", "/");
   const position = INLINE_CODE_POSITION_PATTERN.exec(candidate)?.[0];
   const hasPosition = position !== undefined;
@@ -508,6 +511,7 @@ export function parseMarkdownFileLink(href: string): FilePathPosition | null {
   // `src\a.ts` is Windows-relative. A link that already parses keeps its spelling, since POSIX
   // names may contain `\`; a rooted `\\host` or `\foo` would change root if rewritten.
   if (position || /^[\\/]/.test(path) || isWindowsAbsolutePath(path)) return position;
+  if (ESCAPED_CURRENCY_PATTERN.test(path)) return null;
   return path.includes("\\") ? parseFilePathLink(path.replaceAll("\\", "/"), hash) : null;
 }
 
@@ -668,13 +672,20 @@ function normalizeLoneCarriageReturns(text: string): string {
 export function extractInlineCodeSpans(text: string): string[] {
   if (!text.includes("`")) return [];
   const markdown = normalizeLoneCarriageReturns(text);
+  // Code in a link or image label never becomes a file chip, so mask the whole link.
+  // An enclosing image is visited after the links in its label and replaces their ranges.
+  const links: Array<[number, number]> = [];
+  if (markdown.includes("](")) {
+    visitLinkTails(markdown, (_href, _from, end, start) => {
+      while ((links.at(-1)?.[0] ?? -1) >= start) links.pop();
+      links.push([start, end]);
+    });
+  }
   let masked = "";
   let copied = 0;
-  if (markdown.includes("](")) {
-    visitLinkTails(markdown, (_href, start, end) => {
-      masked += markdown.slice(copied, start) + markdown.slice(start, end).replaceAll("`", " ");
-      copied = end;
-    });
+  for (const [start, end] of links) {
+    masked += markdown.slice(copied, start) + markdown.slice(start, end).replaceAll("`", " ");
+    copied = end;
   }
   const spans: string[] = [];
   const inlineMarkdown = copied > 0 ? masked + markdown.slice(copied) : undefined;
@@ -968,7 +979,7 @@ function linkScanSource(text: string) {
 // (`[\[id\].tsx](...)`), so `\[` and `\]` never count. A blank line ends the paragraph and its labels.
 function visitLinkTails(
   text: string,
-  visit: (href: string, from: number, to: number, imageStart?: number) => void,
+  visit: (href: string, from: number, to: number, start: number, image: boolean) => void,
 ) {
   const { markdown, boundaries } = linkScanSource(text);
   const scanDestination = markdownLinkDestinationScanner(markdown);
@@ -982,7 +993,7 @@ function visitLinkTails(
   }
   // Only punctuation forms an escape pair. A newline still starts a paragraph break.
   const bracket = /\\[!-/:-@[-`{-~]|!\[|[[\]]|`+|\n[ \t\r]*\n/g;
-  const openers: Array<number | { imageStart: number }> = [];
+  const openers: Array<{ start: number; generation?: number }> = [];
   let generation = 0;
   let boundaryIndex = 0;
   for (let match = bracket.exec(markdown); match; match = bracket.exec(markdown)) {
@@ -1007,27 +1018,27 @@ function visitLinkTails(
     } else if (match[0].startsWith("\n")) {
       openers.length = 0;
     } else if (match[0].endsWith("[")) {
-      openers.push(match[0] === "![" ? { imageStart: match.index } : generation);
+      openers.push({ start: match.index, ...(match[0] === "![" ? {} : { generation }) });
     } else if (openers.length > 0) {
       const opener = openers.pop()!;
-      const imageStart = typeof opener === "number" ? undefined : opener.imageStart;
-      if (imageStart === undefined && opener !== generation) continue;
+      const image = opener.generation === undefined;
+      if (!image && opener.generation !== generation) continue;
       const destination = scanDestination(match.index + 1);
       if (!destination || destination.end > nextBoundary) continue;
       // Deactivate older links without dropping enclosing image labels.
-      if (imageStart === undefined) generation++;
+      if (!image) generation++;
       bracket.lastIndex = destination.end;
       const href = markdown.slice(destination.hrefStart, destination.hrefEnd);
-      visit(href, match.index + 1, destination.end, imageStart);
+      visit(href, match.index + 1, destination.end, opener.start, image);
     }
   }
 }
 
 export function extractMarkdownLinkHrefs(text: string): string[] {
   const hrefs: Array<{ href: string; offset: number }> = [];
-  visitLinkTails(normalizeLoneCarriageReturns(text), (href, from, _to, imageStart) => {
-    if (imageStart !== undefined) {
-      while ((hrefs.at(-1)?.offset ?? -Infinity) > imageStart) hrefs.pop();
+  visitLinkTails(normalizeLoneCarriageReturns(text), (href, from, _to, start, image) => {
+    if (image) {
+      while ((hrefs.at(-1)?.offset ?? -Infinity) > start) hrefs.pop();
     }
     if (href) hrefs.push({ href, offset: from });
   });

@@ -3388,6 +3388,32 @@ it.effect("a desktop tab reports the size the desktop draws after a resize", () 
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("tells a desktop tab's viewers when the desktop closes a dialog", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { viewer, context, cdp } = yield* openDesktopViewer;
+      context.page.emit("dialog", {
+        type: () => "beforeunload",
+        message: () => "",
+        defaultValue: () => "",
+        accept: async () => undefined,
+        dismiss: async () => undefined,
+      });
+      expect(yield* Queue.clear(viewer.output)).toContainEqual(
+        expect.objectContaining({
+          _tag: "control",
+          dialog: expect.objectContaining({ type: "beforeunload" }),
+        }),
+      );
+      // The person at the desktop answered it there, so no viewer did.
+      yield* Effect.promise(() => cdp.emitAsync("Page.javascriptDialogClosed"));
+      expect(yield* Queue.clear(viewer.output)).toContainEqual(
+        expect.objectContaining({ _tag: "control", dialog: null }),
+      );
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("a stalled desktop viewer still gets its size, control and reconnect", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -4141,6 +4167,27 @@ it.effect("a popup opens in its opener's appearance and names its opener", () =>
       while (event.type !== "opened") event = yield* PubSub.take(events);
       expect(event.snapshot.colorScheme).toBe("dark");
       expect(event.snapshot.openerTabId).toBe(opened.tabId);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("a popup that loaded before it was adopted reports success", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const browser = yield* ServerBrowser.ServerBrowser;
+      const manager = yield* Manager.PreviewManager;
+      yield* Effect.yieldNow;
+      const opened = yield* manager.open({ threadId: scope.thread.threadId, runtime: "server" });
+      yield* browser.attachViewer(viewerInput(opened.tabId, true));
+      const events = yield* manager.subscribeEvents;
+      const popup = makeContext().page;
+      popup.commit("http://localhost:5173/popup");
+      contexts[0]!.page.emit("popup", popup);
+      let event = yield* PubSub.take(events);
+      while (event.type !== "navigated" || event.snapshot.navStatus._tag !== "Success")
+        event = yield* PubSub.take(events);
+      expect(event.snapshot.openerTabId).toBe(opened.tabId);
+      expect(event.snapshot.navStatus).toMatchObject({ url: "http://localhost:5173/popup" });
     }),
   ).pipe(Effect.provide(layer)),
 );

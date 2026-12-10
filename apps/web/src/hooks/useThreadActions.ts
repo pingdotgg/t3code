@@ -46,6 +46,7 @@ import {
   readEnvironmentSupportsAutoSettleOptOut,
   readEnvironmentThreadRefs,
   readProject,
+  readProjects,
   readThreadShell,
   readThreadShells,
   waitForThreadShell,
@@ -194,7 +195,7 @@ export class ThreadActiveReorderUnsupportedError extends Schema.TaggedError<Thre
 
 async function requestThreadUnpinConfirmation(input: {
   enabled: boolean;
-  title: string | null;
+  message: string;
   confirm: ((message: string) => Promise<boolean>) | null;
 }) {
   const { confirm } = input;
@@ -202,16 +203,7 @@ async function requestThreadUnpinConfirmation(input: {
     return AsyncResult.success(true);
   }
 
-  return settlePromise(() =>
-    confirm(
-      [
-        input.title === null
-          ? m(msg('Unpin thread "this thread"?'))
-          : m(msg`Unpin thread "${{ title: input.title }}"?`),
-        m(msg("This will move the thread out of your pinned section.")),
-      ].join("\n"),
-    ),
-  );
+  return settlePromise(() => confirm(input.message));
 }
 
 export async function navigateAfterThreadDeletion(navigate: () => Promise<void>) {
@@ -577,7 +569,11 @@ export function useThreadActions() {
     const findOrphanedWorktreePath = async (
       candidates: ReadonlyArray<Pick<typeof thread, "id" | "worktreePath">>,
     ) => {
-      const worktreePath = getOrphanedWorktreePathForThread(candidates, threadRef.threadId);
+      const worktreePath = getOrphanedWorktreePathForThread(
+        candidates,
+        threadRef.threadId,
+        readProjects().filter((project) => project.environmentId === threadRef.environmentId),
+      );
       // A shell that leaves idle subagent children out cannot prove nobody else uses the
       // worktree, so the server's list decides. A failed read keeps the worktree.
       if (worktreePath === null || environmentConfig?.shellThreadFamilies !== true) {
@@ -925,16 +921,40 @@ export function useThreadActions() {
     return result;
   };
 
-  const confirmAndUnpinThread = async (target: ScopedThreadRef) => {
+  const requestUnpinConfirmation = (message: string) => {
+    const localApi = readLocalApi();
+    return requestThreadUnpinConfirmation({
+      enabled: confirmThreadUnpin,
+      message,
+      confirm: localApi ? (text) => localApi.dialogs.confirm(text) : null,
+    });
+  };
+
+  /** Asks once for a whole group; pass the result to confirmAndUnpinThread for each member. */
+  const requestThreadGroupUnpinConfirmation = (groupName: string) =>
+    requestUnpinConfirmation(
+      [
+        m(msg`Unpin group "${{ name: groupName }}"?`),
+        m(msg("This will move the group's threads out of your pinned section.")),
+      ].join("\n"),
+    );
+
+  const confirmAndUnpinThread = async (
+    target: ScopedThreadRef,
+    confirmation?: ReturnType<typeof requestUnpinConfirmation>,
+  ) => {
     const permissionFailure = threadOperationFailure(target);
     if (permissionFailure) return permissionFailure;
-    const localApi = readLocalApi();
-    const resolved = resolveThreadTarget(target);
-    const confirmationResult = await requestThreadUnpinConfirmation({
-      enabled: confirmThreadUnpin,
-      title: resolved?.thread.title ?? null,
-      confirm: localApi ? (message) => localApi.dialogs.confirm(message) : null,
-    });
+    const title = resolveThreadTarget(target)?.thread.title;
+    const confirmationResult = await (confirmation ??
+      requestUnpinConfirmation(
+        [
+          title === undefined
+            ? m(msg('Unpin thread "this thread"?'))
+            : m(msg`Unpin thread "${{ title }}"?`),
+          m(msg("This will move the thread out of your pinned section.")),
+        ].join("\n"),
+      ));
     if (confirmationResult._tag === "Failure") {
       return confirmationResult;
     }
@@ -1114,6 +1134,7 @@ export function useThreadActions() {
     pinThread,
     unpinThread,
     confirmAndUnpinThread,
+    requestThreadGroupUnpinConfirmation,
     reorderPinnedThread,
     reorderActiveThread,
     markThreadUnread,
