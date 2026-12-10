@@ -157,6 +157,9 @@ function ProjectGroupAutomaticFavicon(
   return <ProjectGroupFavicon {...props} members={members} index={index + 1} />;
 }
 
+const PROJECT_FAVICON_IMAGE_CLASS =
+  "size-3.5 shrink-0 rounded-[25%] object-contain outline -outline-offset-1 outline-(--project-icon-rim)";
+
 function previewProjectIcon(input: ProjectFaviconProps): ReactNode {
   const candidates = input.fallbackProjects
     ? [input.project, ...input.fallbackProjects]
@@ -171,11 +174,7 @@ function previewProjectIcon(input: ProjectFaviconProps): ReactNode {
     });
     if (cached && !isProjectFaviconFallbackUrl(cached)) {
       return (
-        <img
-          src={cached}
-          alt=""
-          className={cn("size-3.5 shrink-0 rounded-[25%] object-contain", input.className)}
-        />
+        <img src={cached} alt="" className={cn(PROJECT_FAVICON_IMAGE_CLASS, input.className)} />
       );
     }
   }
@@ -364,10 +363,7 @@ function ProjectFaviconImage({
         <img
           src={displayedSrc}
           alt=""
-          className={cn(
-            "size-3.5 shrink-0 rounded-[25%] object-contain outline -outline-offset-1 outline-(--project-icon-rim)",
-            className,
-          )}
+          className={cn(PROJECT_FAVICON_IMAGE_CLASS, className)}
           onError={() => handleLoadError(displayedSrc)}
         />
       ) : null}
