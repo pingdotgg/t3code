@@ -301,11 +301,12 @@ export async function rewindToMessage(input: {
       }),
     );
     // Terminal excerpts go back as drafts; one the draft already holds keeps its chip.
+    const heldTerminalContexts = store.getComposerDraft(draftTarget)?.terminalContexts ?? [];
     const terminalContexts: TerminalContextDraft[] = [];
     for (const candidate of message.context?.records ?? []) {
       const record = asKnownContextRecord(candidate);
       if (record?.kind !== "terminal") continue;
-      const held = [...(draft?.terminalContexts ?? []), ...terminalContexts];
+      const held = [...heldTerminalContexts, ...terminalContexts];
       const imported = terminalContextDraftFromRecord(record, input.threadId);
       const kept = held.find(
         (entry) => terminalContextDedupKey(entry) === terminalContextDedupKey(imported),
