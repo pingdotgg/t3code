@@ -9,7 +9,17 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     override var childForPreferredVerticalBarBehavior: UIViewController? { nil }
     #endif
 
-    let preferredEnvironment: SavedEnvironment
+    private(set) var preferredEnvironment: SavedEnvironment
+
+    func preferActiveRoute(_ route: SavedEnvironment, replacing previous: SavedEnvironment) async throws {
+        guard let sessions, sessions.machine(route.id) === self, preferredEnvironment == previous,
+              environment == route, let socketID else { throw EnvironmentAuthError.routeChanged }
+        let kept = try await rpc.preferActiveRoute(route, replacing: previous, on: socketID)
+        guard sessions.machine(route.id) === self else { throw EnvironmentAuthError.routeChanged }
+        preferredEnvironment = route
+        sessions.save(route, reconnect: !kept)
+    }
+
     private(set) var environment: SavedEnvironment
     let rpc: RPCClient
     let data: WorkspaceData

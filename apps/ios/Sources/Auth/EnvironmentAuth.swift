@@ -188,7 +188,13 @@ actor EnvironmentAuth {
         try sessions().contains { $0.environment.isCloud }
     }
 
-    func selectRoute(_ route: SavedEnvironment, replacing expected: SavedEnvironment? = nil) async throws {
+    private func fallbackID(for route: SavedEnvironment) -> UUID? {
+        guard let socket = fallbacks[route.id]?.socket, socket.environment == route else { return nil }
+        return socket.id
+    }
+
+    func selectRoute(_ route: SavedEnvironment, replacing expected: SavedEnvironment? = nil,
+                     promoting socketID: UUID? = nil) async throws {
         let previous = try session(route.id).environment
         guard expected == nil || expected == previous else { throw EnvironmentAuthError.notPaired }
         guard previous != route else { return }
@@ -203,6 +209,11 @@ actor EnvironmentAuth {
         guard routeVersions[route.id] == version, try session(route.id).environment == previous else {
             throw EnvironmentAuthError.notPaired
         }
+        // A route tapped while offline can become the live fallback during the descriptor check.
+        guard socketID == fallbackID(for: route),
+              socketID == nil || (!previous.isCloud && !route.isCloud && previous.permissions == route.permissions) else {
+            throw EnvironmentAuthError.routeChanged
+        }
         var entries = try sessions()
         guard let index = entries.firstIndex(where: { $0.environment == route }) else {
             throw EnvironmentAuthError.notPaired
@@ -211,7 +222,9 @@ actor EnvironmentAuth {
         try save([selected] + entries)
         verified[route.baseURL] = route.isCloud ? nil : route.id
         routeVersions[route.id, default: 0] += 1
-        resetRoutes(route.id)
+        // The promoted socket already uses this address and its grant. HTTP now follows the saved order.
+        if socketID != nil { fallbacks[route.id] = nil }
+        else { resetRoutes(route.id) }
     }
 
     struct RouteRemoval: Equatable, Sendable {
@@ -223,9 +236,7 @@ actor EnvironmentAuth {
 
     func prepareRouteRemoval(_ route: SavedEnvironment) throws -> RouteRemoval {
         guard try routes(for: route.id).dropFirst().contains(route) else { throw EnvironmentAuthError.routeChanged }
-        let fallback = fallbacks[route.id]?.socket
-        return RouteRemoval(route: route, version: routeVersions[route.id],
-                            socketID: fallback?.environment == route ? fallback?.id : nil)
+        return RouteRemoval(route: route, version: routeVersions[route.id], socketID: fallbackID(for: route))
     }
 
     func removeInactiveRoute(_ route: SavedEnvironment, confirmation: RouteRemoval? = nil) throws {
@@ -609,7 +620,7 @@ actor EnvironmentAuth {
 
     // Only a workspace socket owns the HTTP route. A linked attachment can open a second RPC client.
     final class SocketRoute: Sendable {
-        fileprivate let id = UUID()
+        let id = UUID()
         let environment: SavedEnvironment
         fileprivate let retire: @Sendable () -> Void
 

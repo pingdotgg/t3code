@@ -7,7 +7,7 @@ final class AccountsViewController: UITableViewController {
     var isEnabled: ((String) -> Bool)?
     var onSetEnabled: ((String, Bool) -> Void)?
     var status: ((String) -> String?)?
-    var activeRoute: ((String) -> SavedEnvironment?)?
+    var activeMachine: ((String) -> WorkspaceController?)?
 
     private weak var original: WorkspaceController?
     // Settings can stay open while the user disables or reauthorizes this machine.
@@ -103,7 +103,7 @@ final class AccountsViewController: UITableViewController {
     func connectionLabel(_ machine: SavedEnvironment) -> String {
         let id = machine.id
         let state = enabled(id) ? status?(id) ?? String(localized: "Connecting…") : String(localized: "Off")
-        let active = activeRoute?(id) ?? machine
+        let active = activeMachine?(id)?.environment ?? machine
         let address = machine.isCloud ? String(localized: "Saved address") + " " + machine.address : active.address
         return state + " · " + address
     }
@@ -113,11 +113,11 @@ final class AccountsViewController: UITableViewController {
         refreshConnections()
     }
 
-    func didSave(_ environment: SavedEnvironment) {
+    func didSave(_ environment: SavedEnvironment, keepingConnection: Bool = false) {
         if environment.isCloud { hasCloudRoutes = true }
         saved.removeAll { $0.id == environment.id }
         saved.insert(environment, at: 0)
-        onSaved?(environment)
+        if !keepingConnection { onSaved?(environment) }
         refreshConnections()
     }
 
@@ -269,8 +269,8 @@ final class AccountsViewController: UITableViewController {
         navigationController?.pushViewController(page, animated: true)
     }
 
-    fileprivate func routeSelected(_ route: SavedEnvironment) {
-        didSave(route)
+    fileprivate func routeSelected(_ route: SavedEnvironment, keepingConnection: Bool = false) {
+        didSave(route, keepingConnection: keepingConnection)
         if !Task.isCancelled { navigationController?.popToViewController(self, animated: true) }
     }
 
@@ -369,7 +369,7 @@ private final class RoutesViewController: SettingsList {
 
     func refreshConnection(reload: Bool = false) {
         guard let selected = routes.first else { return }
-        let active = accounts.activeRoute?(selected.id)
+        let active = accounts.activeMachine?(selected.id)?.environment
         guard reload || active != inUse else { return }
         inUse = active
         if checking == nil { title = accounts.machineName(selected) }
@@ -397,7 +397,8 @@ private final class RoutesViewController: SettingsList {
         guard checking == nil else { return }
         tableView.allowsSelection = false
         let name = title
-        title = String(localized: "Connecting…") + " " + route.address
+        let promoting = route == inUse
+        if !promoting { title = String(localized: "Connecting…") + " " + route.address }
         checking = Task {
             defer {
                 checking = nil
@@ -405,8 +406,13 @@ private final class RoutesViewController: SettingsList {
                 tableView.allowsSelection = true
             }
             do {
-                try await EnvironmentAuth.shared.selectRoute(route, replacing: selected)
-                accounts.routeSelected(route)
+                if promoting {
+                    guard let machine = accounts.activeMachine?(route.id) else { throw EnvironmentAuthError.routeChanged }
+                    try await machine.preferActiveRoute(route, replacing: selected)
+                } else {
+                    try await EnvironmentAuth.shared.selectRoute(route, replacing: selected)
+                }
+                accounts.routeSelected(route, keepingConnection: promoting)
             } catch {
                 if !Task.isCancelled { reportFailure(error) }
             }
@@ -439,8 +445,8 @@ private final class RoutesViewController: SettingsList {
 
     private func confirmRemoval(_ route: SavedEnvironment) async throws {
         let confirmation = try await EnvironmentAuth.shared.prepareRouteRemoval(route)
-        guard navigationController?.topViewController === self, checking == nil, presentedViewController == nil,
-              let origin = route.settingsOrigin else { return }
+        guard navigationController?.topViewController === self, checking == nil, presentedViewController == nil else { return }
+        guard let origin = route.settingsOrigin else { throw EnvironmentAuthError.invalidLink }
         let warning = String(localized: "Removing this address may disconnect you from this machine.")
         let alert = UIAlertController(title: String(localized: "Remove \(route.settingsRoute)?"),
                                       message: confirmation.inUse ? origin + "\n\n" + warning : origin, preferredStyle: .alert)

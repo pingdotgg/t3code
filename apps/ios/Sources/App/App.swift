@@ -292,9 +292,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             guard let machine = self?.sessions.machine(id) else { return nil }
             return machine.sidebar.statusMessage ?? (machine.connected ? String(localized: "Connected") : nil)
         }
-        page.activeRoute = { [weak self] id in
+        page.activeMachine = { [weak self] id in
             guard let machine = self?.sessions.machine(id), machine.connected else { return nil }
-            return machine.environment
+            return machine
         }
         settings = page
         return page

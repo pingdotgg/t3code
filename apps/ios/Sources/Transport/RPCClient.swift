@@ -17,13 +17,21 @@ actor RPCClient {
     }
 
     private let environmentID: String
-    private let preferred: SavedEnvironment?
+    private var preferred: SavedEnvironment?
     private var route: EnvironmentAuth.SocketRoute?
     private var nextRoute: URL?
     private var attempt = 0
     var connection: (socketID: Int, environment: SavedEnvironment)? {
         guard let connectedSocketID, let route else { return nil }
         return (connectedSocketID, route.environment)
+    }
+
+    func preferActiveRoute(_ active: SavedEnvironment, replacing previous: SavedEnvironment, on socketID: Int) async throws -> Bool {
+        guard preferred == previous, connectedSocketID == socketID, route?.environment == active,
+              let id = route?.id else { throw EnvironmentAuthError.routeChanged }
+        try await EnvironmentAuth.shared.selectRoute(active, replacing: previous, promoting: id)
+        preferred = active
+        return route?.id == id && connectedSocketID == socketID
     }
 
     private let session = URLSession(configuration: .ephemeral, delegate: RejectRedirects(), delegateQueue: nil)
