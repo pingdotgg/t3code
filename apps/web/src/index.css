@@ -5550,6 +5550,17 @@ html:root[data-theme-id="t3-code-classic"] .surface-palette {
     --ghost-hover-fill: var(--ghost-smooth-fill);
   }
 
+  /* A search match is a run of text, not an object: the hover's flat average, no sheen. */
+  :root:is([data-surface-style="aqua-gloss-full"], [data-surface-style="aqua-blue"])
+    mark.surface-selected-soft:not([data-surface-preview] *),
+  :is([data-surface-preview="aqua-gloss-full"], [data-surface-preview="aqua-blue"])
+    mark.surface-selected-soft {
+    --selected-soft-fill: linear-gradient(
+      color-mix(in srgb, var(--foreground) 8%, transparent),
+      color-mix(in srgb, var(--foreground) 8%, transparent)
+    );
+  }
+
   /* The blue pill's only error-colored mark is the stop square; it takes the pill's label color,
      since the error red on the jelly read 1.0 to 1.6:1. */
   :root[data-surface-style="aqua-blue"] [data-composer-send-pill]:not([data-surface-preview] *),
