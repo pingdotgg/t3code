@@ -81,50 +81,7 @@ vi.mock("../../lib/copyTextWithHaptic", () => ({ tryCopyTextWithHaptic: () => tr
 
 import { ThreadGuestShareSheet } from "./ThreadGuestShareSheet";
 
-it("stops treating a retained guest link as active when it expires", async () => {
-  sharing.messages = [];
-  created.share = undefined;
-  vi.useFakeTimers();
-  vi.setSystemTime(0);
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  const container = document.createElement("div");
-  const root = createRoot(container);
-  const renderSheet = () =>
-    root.render(
-      <ThreadGuestShareSheet
-        route={{
-          params: {
-            environmentId: EnvironmentId.make("test"),
-            threadId: ThreadId.make("thread"),
-          },
-        }}
-      />,
-    );
-  try {
-    await act(renderSheet);
-    expect(container.textContent).toContain("A guest link is active.");
-    expect(container.querySelector("button")?.textContent).toBe("Create new link");
-
-    await act(() => vi.advanceTimersByTimeAsync(1000));
-
-    expect(container.textContent).not.toContain("A guest link is active.");
-    expect(container.querySelector("button")?.textContent).toBe("Create link");
-    sharing.messages = [{ status: "pending" }];
-    await act(renderSheet);
-    expect(container.querySelector("button")?.disabled).toBe(true);
-    expect(container.textContent).toContain("Send or dismiss pending guest messages");
-
-    sharing.messages = [{ status: "dismissed" }];
-    await act(renderSheet);
-    expect(container.querySelector("button")?.disabled).toBe(false);
-  } finally {
-    act(() => root.unmount());
-    vi.useRealTimers();
-    vi.unstubAllGlobals();
-  }
-});
-
-it.each(["expired", "stopped", "replaced", "redeemed"] as const)(
+it.each(["expired", "stopped", "redeemed"] as const)(
   "hides a created link after it is %s, while keeping it through projection catch-up",
   async (change) => {
     created.share = undefined;

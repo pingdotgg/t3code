@@ -77,6 +77,12 @@ type DraftInput = {
   readonly selection: { readonly start: number; readonly end: number };
 };
 
+export type VoiceInputPersistentDraft = {
+  readonly readStoredText: () => string | null;
+  readonly commitStoredText: (text: string) => void;
+  readonly open: () => void;
+};
+
 type HookInput = {
   /** The draft's own environment. Optional transcript cleanup runs there, never on the audio destination. */
   readonly environmentId: EnvironmentId;
@@ -105,13 +111,7 @@ type HookInput = {
    * A draft that is stored outside its editor keeps recording when the editor shows another
    * owner or unmounts; the transcript lands in the stored draft instead.
    */
-  readonly persistentDraft?:
-    | {
-        readonly readStoredText: () => string | null;
-        readonly commitStoredText: (text: string) => void;
-        readonly open: () => void;
-      }
-    | undefined;
+  readonly persistentDraft?: VoiceInputPersistentDraft | undefined;
 };
 
 /**
@@ -151,10 +151,7 @@ export function useVoiceTranscriptionDestination() {
     label: device
       ? APPLE_SPEECH_LABEL
       : provider && environment
-        ? gt("{provider} via {environment}", {
-            provider: CLOUD_SPEECH_LABELS[provider],
-            environment: environment.label,
-          })
+        ? gt`${{ provider: CLOUD_SPEECH_LABELS[provider] }} via ${{ environment: environment.label }}`
         : (environment?.label ?? null),
     prepared: supported && canDictate ? connection : null,
   };
@@ -387,7 +384,11 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   );
 
   const start = useStableCallback(async () => {
-    if (latestRef.current.input.disabled || (setup.open && setup.downloading)) return;
+    if (latestRef.current.input.disabled) return;
+    if (setup.downloading) {
+      setSetup((current) => ({ ...current, open: true }));
+      return;
+    }
     if (!grantId) {
       if (destination.offerFirstRunSetup && latestRef.current.input.offerSetup !== false)
         await navigate({ to: "/settings/voice", hash: "voice-transcription-destination" });
@@ -558,11 +559,22 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     level: activity.level,
     recordingStartedAt: owns ? snapshot.recordingStartedAt : null,
     preparing: state.phase === "preparing",
+    busyElsewhere,
     blocksSubmission: voiceInputBlocksSubmission(state),
     freezesEditor: voiceInputBlocksSubmission(state),
     start,
     submitAfterDictation,
     stop: useStableCallback(() => (owns && session ? session.stop() : Promise.resolve())),
+    /** Controls this draft's recording later, even once the editor shows another draft. */
+    bindRecording: useStableCallback(() => {
+      const owner = latestRef.current.input.ownerKey;
+      return {
+        stop: () => (session?.ownerKey === owner ? session.stop() : Promise.resolve()),
+        cancel: () => {
+          if (session?.ownerKey === owner) session.cancel();
+        },
+      };
+    }),
     cancel: useStableCallback(() => {
       startRequestRef.current += 1;
       setSetup(INITIAL_SETUP);

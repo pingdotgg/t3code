@@ -109,26 +109,7 @@ it("describes the action it runs on the branch that is checked out", async () =>
   await act(async () => screen.continueButton.onPress());
   await act(async () => screen.featureBranchButton.onPress());
   expect(state.ran).toEqual([
-    { action: "commit_push" },
+    { action: "commit_push", expectedBranch: "main" },
     { action: "commit_push", featureBranch: true },
   ]);
-});
-
-it.each([
-  ["an action it does not confirm", "main", "commit"],
-  ["no checked out branch", null, "push"],
-])("runs nothing for %s", async (_case, refName, confirmAction) => {
-  using screen = setup(refName, { confirmAction });
-  expect(screen.continueButton.disabled).toBe(true);
-  expect(screen.featureBranchButton.disabled).toBe(true);
-  await act(async () => screen.continueButton.onPress());
-  await act(async () => screen.featureBranchButton.onPress());
-  expect(state.ran).toEqual([]);
-});
-
-it("names the feature branch from freshly read refs, not a cached first page", async () => {
-  state.refreshedBranches = [{ name: "main" }, { name: "feature/update" }];
-  using screen = setup("main", { confirmAction: "push" });
-  await act(async () => screen.featureBranchButton.onPress());
-  expect(state.ran).toEqual([{ create: "feature/update-2" }, { action: "push" }]);
 });

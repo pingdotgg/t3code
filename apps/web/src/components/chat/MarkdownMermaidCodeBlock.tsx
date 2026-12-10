@@ -30,7 +30,7 @@ export function MarkdownMermaidCodeBlock({
   const revealSource = () => setShowCode(true);
   const sourceRevealRef = findRevealRef(revealSource);
   const showDiagram = !showCode && !isStreaming && code.trim().length > 0;
-  const toggleLabel = showCode ? gt("Show diagram") : gt("Show code");
+  const toggleLabel = showCode ? gt`Show diagram` : gt`Show code`;
   return (
     <MarkdownCodeBlock
       code={code}
@@ -63,7 +63,7 @@ export function MarkdownMermaidCodeBlock({
         <RenderErrorBoundary resetKeys={[code, theme]} fallback={children}>
           <Suspense
             fallback={
-              <pre className="invisible" aria-hidden>
+              <pre className="invisible" aria-hidden data-thread-find-ignore>
                 {code}
               </pre>
             }

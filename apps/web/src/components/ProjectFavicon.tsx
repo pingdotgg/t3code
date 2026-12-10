@@ -4,13 +4,15 @@ import {
   isProjectFaviconFallbackUrl,
 } from "@t3tools/shared/projectFavicon";
 import { FolderCodeIcon } from "lucide-react";
-import type { ComponentType } from "react";
+import type { ComponentType, ReactNode } from "react";
 import { createElement, lazy, Suspense, useState } from "react";
 import { useAtomValue } from "@effect/atom-react";
+import { projectFaviconCache } from "../assets/projectFaviconCache";
 import { projectFaviconUrlAtom, refreshProjectFaviconUrl } from "../state/assets";
 import { deriveProjectIdentity } from "../projectIdentity";
 import { projectIconColorClassName } from "../projectIconColors";
 import { ProjectMonogram } from "./ProjectMonogram";
+import { observeIntersection } from "~/lib/observeIntersection";
 import { cn } from "~/lib/utils";
 
 // All lucide icons load as one chunk, only once a project uses a lucide override.
@@ -28,33 +30,42 @@ function DynamicProjectIconFallback() {
   return <FolderCodeIcon className="size-full text-inherit" />;
 }
 
+const DEFERRED_FAVICON_SETTLE_MS = 50;
+
 export type ProjectFaviconProject = Pick<
   EnvironmentProject,
   "environmentId" | "workspaceRoot" | "title" | "faviconPath" | "projectIcon"
 >;
-export function ProjectFavicon(input: {
-  project: ProjectFaviconProject;
-  className?: string | undefined;
-  fallbackIcon?: ComponentType<{ className?: string }> | undefined;
+
+interface ProjectFaviconProps {
+  readonly project: ProjectFaviconProject;
+  readonly className?: string | undefined;
+  readonly fallbackIcon?: ComponentType<{ className?: string }> | undefined;
   /** Projects whose icon to show, in order, when this project has none. */
-  fallbackProjects?: ReadonlyArray<ProjectFaviconProject>;
+  readonly fallbackProjects?: ReadonlyArray<ProjectFaviconProject>;
   /** The monogram shown when none of them has an icon. Defaults to this project's title. */
-  monogramTitle?: string;
-}) {
-  const { project } = input;
+  readonly monogramTitle?: string;
+  /** Defers automatic icon URL requests until the icon stays visible briefly. */
+  readonly defer?: boolean | undefined;
+}
+
+function renderExplicitProjectIcon(
+  project: ProjectFaviconProject,
+  className?: string,
+): ReactNode | null {
   if (project.projectIcon?.kind === "monogram") {
     return (
       <ProjectMonogram
         text={project.projectIcon.text}
         color={project.projectIcon.color}
-        className={input.className}
+        className={className}
       />
     );
   }
   if (project.projectIcon?.kind === "emoji") {
     return (
       <ProjectFaviconFallback
-        className={input.className}
+        className={className}
         icon={FolderCodeIcon}
         emoji={project.projectIcon.emoji}
       />
@@ -65,7 +76,7 @@ export function ProjectFavicon(input: {
     const iconClassName = cn(
       "inline-flex size-3.5 shrink-0 items-center justify-center",
       colorClassName,
-      input.className,
+      className,
     );
     return (
       <span aria-hidden="true" className={iconClassName}>
@@ -78,10 +89,96 @@ export function ProjectFavicon(input: {
       </span>
     );
   }
+  return null;
+}
+
+export function ProjectFavicon(input: ProjectFaviconProps) {
+  const explicit = renderExplicitProjectIcon(input.project, input.className);
+  if (explicit !== null) return explicit;
+  if (input.defer) return <DeferredAutomaticProjectFavicon {...input} />;
   return <AutomaticProjectFavicon {...input} />;
 }
 
-function AutomaticProjectFavicon(input: Parameters<typeof ProjectFavicon>[0]) {
+function previewProjectIcon(input: ProjectFaviconProps): ReactNode {
+  const candidates = input.fallbackProjects
+    ? [input.project, ...input.fallbackProjects]
+    : [input.project];
+  for (const candidate of candidates) {
+    const explicit = renderExplicitProjectIcon(candidate, input.className);
+    if (explicit !== null) return explicit;
+    const cached = projectFaviconCache.peek({
+      environmentId: candidate.environmentId,
+      cwd: candidate.workspaceRoot,
+      faviconPath: candidate.faviconPath,
+    });
+    if (cached && !isProjectFaviconFallbackUrl(cached)) {
+      return (
+        <img
+          src={cached}
+          alt=""
+          className={cn("size-3.5 shrink-0 rounded-[25%] object-contain", input.className)}
+        />
+      );
+    }
+  }
+  return (
+    <ProjectFaviconFallback
+      className={input.className}
+      icon={input.fallbackIcon ?? FolderCodeIcon}
+      projectName={input.monogramTitle ?? input.project.title}
+    />
+  );
+}
+
+function DeferredAutomaticProjectFavicon(input: ProjectFaviconProps) {
+  const [activated, setActivated] = useState(() => typeof IntersectionObserver === "undefined");
+  if (activated) {
+    return <AutomaticProjectFavicon {...input} />;
+  }
+  return (
+    <span
+      ref={(node) => {
+        if (!node) return;
+        const win = node.ownerDocument.defaultView ?? window;
+        let frame: number | undefined;
+        let timer: number | undefined;
+        const cancel = () => {
+          if (frame !== undefined) {
+            win.cancelAnimationFrame(frame);
+            frame = undefined;
+          }
+          if (timer !== undefined) {
+            win.clearTimeout(timer);
+            timer = undefined;
+          }
+        };
+        const unobserve = observeIntersection(node, (entry) => {
+          if (!entry.isIntersecting) {
+            cancel();
+            return;
+          }
+          if (frame !== undefined || timer !== undefined) return;
+          frame = win.requestAnimationFrame(() => {
+            frame = undefined;
+            timer = win.setTimeout(() => {
+              timer = undefined;
+              setActivated(true);
+            }, DEFERRED_FAVICON_SETTLE_MS);
+          });
+        });
+        return () => {
+          cancel();
+          unobserve();
+        };
+      }}
+      className="inline-flex shrink-0"
+    >
+      {previewProjectIcon(input)}
+    </span>
+  );
+}
+
+function AutomaticProjectFavicon(input: ProjectFaviconProps) {
   const { project } = input;
   const target = {
     environmentId: project.environmentId,
@@ -212,9 +309,12 @@ function ProjectFaviconImage({
         />
       ) : null}
       {isLoading ? (
+        // The attribute, not just the class: preflight hides [hidden] with !important, which
+        // unlayered rules such as `.chat-markdown img` cannot override.
         <img
           src={src}
           alt=""
+          hidden
           className="hidden"
           onLoad={() => {
             setDisplayedSrc(src);

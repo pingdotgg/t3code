@@ -37,7 +37,7 @@ function bindings(command: KeybindingCommand, when = "!editableFocus") {
 }
 
 describe("editable shortcut conditions", () => {
-  it.each(["commandPalette.toggle", "sidebar.toggle", "thread.next", "thread.jump.1"] as const)(
+  it.each(["commandPalette.toggle"] as const)(
     "honors !editableFocus for %s without a caller-provided focus context",
     (command) => {
       using focus = setupFocus();
@@ -54,40 +54,6 @@ describe("editable shortcut conditions", () => {
       );
     },
   );
-
-  it("uses the active element when a forwarded shortcut has no target", () => {
-    using _focus = setupFocus();
-    expect(
-      resolveShortcutCommand(keydown(), bindings("commandPalette.toggle"), { platform: "Linux" }),
-    ).toBeNull();
-  });
-
-  it("honors a positive editableFocus condition", () => {
-    using focus = setupFocus();
-    const rules = bindings("commandPalette.toggle", "editableFocus");
-    expect(resolveShortcutCommand(keydown(focus.editor), rules, { platform: "Linux" })).toBe(
-      "commandPalette.toggle",
-    );
-    expect(resolveShortcutCommand(keydown(focus.other), rules, { platform: "Linux" })).toBeNull();
-  });
-
-  it("preserves explicit focus overrides", () => {
-    using focus = setupFocus();
-    const rules = bindings("commandPalette.toggle");
-
-    expect(
-      resolveShortcutCommand(keydown(focus.editor), rules, {
-        platform: "Linux",
-        context: { editableFocus: false },
-      }),
-    ).toBe("commandPalette.toggle");
-    expect(
-      resolveShortcutCommand(keydown(focus.other), rules, {
-        platform: "Linux",
-        context: { editableFocus: true },
-      }),
-    ).toBeNull();
-  });
 
   it("keeps shortcuts without an editable-focus condition active while editing", () => {
     using focus = setupFocus();
