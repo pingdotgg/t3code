@@ -561,6 +561,29 @@ it("keeps the sign-in a second Set up was given when the cancelled start answers
   expect(state.cancelProviderAuth).not.toHaveBeenCalled();
 });
 
+it("restarts with the picked method only after a sign-in that was still starting stops", async () => {
+  setup([agent("claudeAgent", "Claude Code", signedOut), agent("codex", "Codex")]);
+  const methods = claudeBrowser(true).methods ?? [];
+  setAuth("claudeAgent", signIn("claudeAgent", { phase: "idle", flowId: null, methods }));
+  signInsStartWith({ claudeAgent: claudeBrowser(true) });
+  const started = Promise.withResolvers<unknown>();
+  state.startProviderAuth.mockReturnValueOnce(started.promise);
+  await using _screen = await mountWelcome();
+
+  await click("Set up Claude Code");
+  await vi.waitFor(() => expect(state.startProviderAuth).toHaveBeenCalledOnce());
+  await click("Other ways to sign in");
+  await click("Anthropic Console");
+  expect(state.startProviderAuth).toHaveBeenCalledOnce();
+  await act(async () => started.resolve(AsyncResult.success(signIn("claudeAgent", {}))));
+  await vi.waitFor(() => expect(state.startProviderAuth).toHaveBeenCalledTimes(2));
+  expect(state.cancelProviderAuth).toHaveBeenCalledWith({
+    environmentId: primaryId,
+    input: { instanceId: "claudeAgent", flowId: "claudeAgent-flow" },
+  });
+  expect(state.startProviderAuth.mock.calls[1]![0].input.methodId).toBe("console");
+});
+
 it("stops an install that was still starting when setup is cancelled", async () => {
   setup([agent("claudeAgent", "Claude Code", notInstalled), agent("codex", "Codex")]);
   const started = Promise.withResolvers<unknown>();
