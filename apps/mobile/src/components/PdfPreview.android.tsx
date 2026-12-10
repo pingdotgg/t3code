@@ -7,7 +7,8 @@ import { Atom, AsyncResult } from "effect/reactivity";
 import { msg, useGT } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
-import Pdf from "react-native-pdf-jsi";
+// The package entry builds a PDFCompressor on import, opening the native PDF library at launch.
+import { PdfView as Pdf } from "react-native-pdf-jsi/src/PdfView";
 
 import { FilePreviewLoading, FilePreviewNotice } from "../features/files/FilePreviewFeedback";
 import { pdfInitialPage, pdfLinkUrl, preparePdfPreview } from "../lib/pdfPreview";
