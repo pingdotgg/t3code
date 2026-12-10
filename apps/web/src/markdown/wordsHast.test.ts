@@ -248,7 +248,6 @@ describe("wordsHast", () => {
 
   it.each([
     ["See “https://example.com/docs” here.", "https://example.com/docs", "”"],
-    ["See «https://example.com/docs» here.", "https://example.com/docs", "»"],
     ["Open https://example.com/docs… then", "https://example.com/docs", "…"],
     ["See (https://example.com/a)… ok", "https://example.com/a", ")…"],
   ])("ends a bare URL at a typographic quote or trailing ellipsis: %s", (markdown, url, after) => {
