@@ -118,6 +118,13 @@ it("advertises instanceId as a required string wherever an agent picks a model",
       required: ["instanceId", "model"],
     });
     expect(selection, tool.name).not.toHaveProperty("properties.provider");
+
+    const fields: Record<string, Schema.Codec<unknown, unknown>> = tool.parametersSchema.fields;
+    const decode = Schema.decodeUnknownSync(Schema.toCodecJson(fields[key]!));
+    expect(decode({ provider: "codex", model: "gpt-6-astra" }), tool.name).toEqual({
+      instanceId: "codex",
+      model: "gpt-6-astra",
+    });
   }
 });
 
