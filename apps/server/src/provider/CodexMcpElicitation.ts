@@ -228,3 +228,31 @@ export function toMcpElicitationResponse(
     ...(form ? { content } : {}),
   };
 }
+
+const McpToolCallApprovalMetadata = Schema.Struct({
+  codex_approval_kind: Schema.Literal("mcp_tool_call"),
+  tool_name: Schema.NonEmptyString,
+});
+const isMcpToolCallApprovalMetadata = Schema.is(McpToolCallApprovalMetadata);
+
+/**
+ * The tool a session grant on this request would cover. Codex leaves out `session` for tools set
+ * to always prompt. Its own app connectors are excluded: one tool there can span accounts.
+ */
+export function mcpToolCallSessionApproval(
+  payload: EffectCodexSchema.McpServerElicitationRequestParams,
+): string | undefined {
+  const form = mcpElicitationFormFields(payload);
+  if (
+    payload.serverName === "codex_apps" ||
+    form === undefined ||
+    Object.keys(form.properties ?? {}).length > 0 ||
+    !isMcpToolCallApprovalMetadata(payload._meta) ||
+    !describeMcpElicitation(payload).options.some(
+      (option) => option.decision === "acceptForSession",
+    )
+  ) {
+    return undefined;
+  }
+  return payload._meta.tool_name;
+}
