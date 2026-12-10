@@ -19,12 +19,14 @@ const links = vi.hoisted(() => ({
   openLink: vi.fn(async () => undefined),
   openChangeRequestLink: vi.fn(() => false),
   openIssueLink: vi.fn(() => true),
+  openThreadLinkInApp: vi.fn((url: string) => url.startsWith("t3-thread:")),
 }));
 vi.mock("~/browser/useOpenLink", () => ({ useOpenLink: () => links.openLink }));
 vi.mock("~/lib/openPullRequestLink", () => ({
   useOpenChangeRequestLink: () => links.openChangeRequestLink,
 }));
 vi.mock("~/lib/openIssueLink", () => ({ useOpenIssueLink: () => links.openIssueLink }));
+vi.mock("~/lib/openThreadLink", () => ({ openThreadLinkInApp: links.openThreadLinkInApp }));
 
 const sizeChanged = (height: number) => ({
   jsonrpc: "2.0",
@@ -116,6 +118,31 @@ describe("HtmlRenderDocument", () => {
       issueUrl,
       threadRef.environmentId,
     );
+  });
+
+  it("opens a clicked thread link in T3, as chat Markdown does", async () => {
+    const threadUrl = "t3-thread://v2/local/other-thread";
+    const html = injectHtmlRenderBootstrap(
+      `<!doctype html><html><body><a href="${threadUrl}">Other thread</a></body></html>`,
+    );
+    const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    const threadRef = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("thread"));
+    links.openLink.mockClear();
+    await using screen = await render(
+      <HtmlRenderDocument src={src} title="Threads" threadRef={threadRef} />,
+    );
+
+    await page.frameLocator(screen.getByTitle("Threads")).getByRole("link").click();
+
+    await vi.waitFor(() =>
+      expect(links.openThreadLinkInApp).toHaveBeenCalledWith(
+        threadUrl,
+        threadRef.environmentId,
+        expect.any(Function),
+      ),
+    );
+    expect(links.openLink).not.toHaveBeenCalled();
   });
 });
 
