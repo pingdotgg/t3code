@@ -38,11 +38,12 @@ final class TerminalViewController: UIViewController {
     private var sentGrid: TerminalGrid?
 
     private let surface = TerminalSurface()
-    private lazy var keyboard = UIBarButtonItem(
-        image: UIImage(systemName: "keyboard"),
-        primaryAction: UIAction { [weak self] _ in self?.surface.focus() }
-    )
-    private let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), menu: nil)
+    // On the cover UIKit moves the buttons into a menu and uses their titles for the rows.
+    private lazy var keyboard = UIBarButtonItem(primaryAction: UIAction(
+        title: String(localized: "Show keyboard"), image: UIImage(systemName: "keyboard")
+    ) { [weak self] _ in self?.surface.focus() })
+    private let more = UIBarButtonItem(title: String(localized: "Terminal actions"),
+                                       image: UIImage(systemName: "ellipsis.circle"), menu: nil)
     private let status = UILabel()
     private let retry = UIButton(configuration: .plain())
     private lazy var notice = UIStackView(arrangedSubviews: [status, retry])
@@ -79,8 +80,8 @@ final class TerminalViewController: UIViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(preferencesChanged),
                                                name: ReadingPreferences.didChange, object: nil)
         surface.fontSize = ReadingPreferences().terminalSize
-        keyboard.accessibilityLabel = String(localized: "Show keyboard")
-        more.accessibilityLabel = String(localized: "Terminal actions")
+        keyboard.accessibilityLabel = keyboard.title
+        more.accessibilityLabel = more.title
         navigationItem.largeTitleDisplayMode = .never
         navigationItem.rightBarButtonItems = canOperate ? [more, keyboard] : [more]
 

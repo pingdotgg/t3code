@@ -1025,12 +1025,19 @@ final class ChatController: UIViewController {
         }
     }
 
-    // Duo can move the buttons between the side and the top. A custom title
-    // during that move can cause an endless navigation bar layout.
     private var usesTitleButton: Bool {
         if #unavailable(iOS 26) { return true }
-        return workspace?.isCollapsed == true && workspace?.hasHinge == false &&
-            !traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        guard let workspace, workspace.isCollapsed, !workspace.hasHinge,
+              !traitCollection.preferredContentSizeCategory.isAccessibilityCategory else { return false }
+        #if canImport(UIKit, _version: 9127.0.85)
+        if #available(iOS 27.1, *) {
+            // The cover can lay out before the first hinge update. A custom title
+            // sharing the clock's row can trap UIKit in a navigation bar layout loop.
+            guard let window = workspace.viewIfLoaded?.window else { return false }
+            return window.edgeInsets(for: .bar(onEdge: UIRectEdge.top, extent: 48)).top >= window.safeAreaInsets.top
+        }
+        #endif
+        return true
     }
 
     func updateHeading() {
