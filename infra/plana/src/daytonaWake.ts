@@ -4,6 +4,7 @@ import type * as Daytona from "@alchemy.run/daytona";
 import type { EnvironmentId } from "@t3tools/contracts";
 import {
   EnvironmentWakeRpcs,
+  type EnvironmentWakeTarget,
   SANDBOX_BOOT_STATUS_PATH,
   type SandboxAccountRequest,
   type SandboxEnsureErrorReason,
@@ -92,6 +93,12 @@ export const makeDaytonaWakeHandlers = (options: DaytonaWakeHandlersOptions) => 
     effect: Effect.Effect<A, E, Alchemy.RuntimeContext>,
   ): Effect.Effect<A, E> => Effect.provideService(effect, Alchemy.RuntimeContext, runtimeContext);
 
+  const isGoneSandboxStatus = (status: string | undefined): boolean =>
+    status === "deleted" || status === "lost";
+
+  const TRANSITIONAL_SETTLE_MAX_POLLS = 20;
+  const TRANSITIONAL_SETTLE_DELAY = Duration.millis(500);
+
   const getOrCreate = Effect.fn("DaytonaWake.getOrCreate")(function* (input: {
     readonly userId: string;
     readonly environmentId: EnvironmentId;
@@ -99,11 +106,28 @@ export const makeDaytonaWakeHandlers = (options: DaytonaWakeHandlersOptions) => 
   }) {
     if (input.orgId === undefined) {
       // Linked sandboxes already exist in Daytona and can be woken without re-specifying orgId.
-      const found = yield* client.find(input.environmentId);
+      let found = yield* client.find(input.environmentId);
       if (found === undefined) {
         return yield* new DaytonaWakeError({
           message: `Missing orgId for sandbox '${input.environmentId}' provisioning`,
         });
+      }
+      // Wait for transitional pausing/stopping states to settle before calling resume/start,
+      // otherwise waitUntilRunning waits for "running" without ever triggering a wake.
+      for (
+        let poll = 0;
+        (found.status === "pausing" || found.status === "stopping") &&
+        poll < TRANSITIONAL_SETTLE_MAX_POLLS;
+        poll += 1
+      ) {
+        yield* Effect.sleep(TRANSITIONAL_SETTLE_DELAY);
+        const next = yield* client.find(input.environmentId);
+        if (next === undefined) {
+          return yield* new DaytonaWakeError({
+            message: `Daytona sandbox '${input.environmentId}' disappeared while ${found.status}`,
+          });
+        }
+        found = next;
       }
       if (found.status === "paused") {
         yield* found.sandbox
@@ -182,6 +206,19 @@ export const makeDaytonaWakeHandlers = (options: DaytonaWakeHandlersOptions) => 
   });
 
   return EnvironmentWakeRpcs.toLayer({
+    retainIdleTunnel: Effect.fn("SandboxWakeWorker.retainIdleTunnel")(function* (
+      target: EnvironmentWakeTarget,
+    ) {
+      if (target.environmentId !== sandboxEnvironmentIdForUser(target.userId)) {
+        return false;
+      }
+      const found = yield* client.find(target.environmentId).pipe(
+        provideRuntime,
+        Effect.orElseSucceed(() => undefined),
+      );
+      return found !== undefined && !isGoneSandboxStatus(found.status);
+    }),
+
     ensureSandbox: Effect.fn("SandboxWakeWorker.ensureSandbox")(function* (
       request: SandboxEnsureRequest,
     ) {
@@ -228,15 +265,26 @@ export const makeDaytonaWakeHandlers = (options: DaytonaWakeHandlersOptions) => 
     ) {
       const environmentId = sandboxEnvironmentIdForUser(request.userId);
       yield* Effect.gen(function* () {
-        // Daytona names are not unique; remove every sandbox carrying getOrCreate's name label.
+        // Daytona names are not unique; remove every live sandbox carrying getOrCreate's name label,
+        // ignoring already-terminal deleted/lost rows from Daytona's lagging search index.
         const page = yield* client.search({ labels: { name: environmentId } });
-        yield* Effect.forEach(page.sandboxes, (sandbox) => client.delete(sandbox.id), {
+        const liveMatches = page.sandboxes.filter(
+          (sandbox) =>
+            (sandbox.name === undefined || sandbox.name === environmentId) &&
+            !isGoneSandboxStatus(sandbox.status),
+        );
+        yield* Effect.forEach(liveMatches, (sandbox) => client.delete(sandbox.id), {
           discard: true,
         });
-        if (page.sandboxes.length > 0) {
+        if (liveMatches.length > 0) {
           // Daytona deletion is asynchronous; let the account-deletion sweep retry until it finishes.
           const remaining = yield* client.search({ labels: { name: environmentId } });
-          if (remaining.sandboxes.length > 0) {
+          const stillLive = remaining.sandboxes.filter(
+            (sandbox) =>
+              (sandbox.name === undefined || sandbox.name === environmentId) &&
+              !isGoneSandboxStatus(sandbox.status),
+          );
+          if (stillLive.length > 0) {
             return yield* new SandboxEnsureRpcError({
               environmentId,
               reason: "delete_pending",

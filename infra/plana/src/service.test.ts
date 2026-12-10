@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import { EnvironmentId, type AuditLogEntry, type StoredOrgPolicy } from "@t3tools/contracts";
+import { signPolicyReadToken } from "@t3tools/shared/planaPolicyToken";
 import { STARTING_ORG_POLICY } from "@t3tools/shared/planaStartingPolicy";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -31,13 +32,46 @@ const layerFakePolicyStorage = () => {
       PolicyStorage,
       PolicyStorage.of({
         getPolicy: (orgId) => Effect.succeed(policies.get(orgId) ?? null),
-        writePolicyAndAudit: ({ orgId, expectedVersion, policy, audit: entry }) =>
+        writePolicyAndAudit: ({
+          orgId,
+          expectedEtag,
+          startingEtag,
+          etag,
+          document,
+          actor,
+          timestamp,
+          auditId,
+        }) =>
           Effect.sync(() => {
-            const current = policies.get(orgId)?.version ?? null;
-            if (current !== expectedVersion) return "conflict" as const;
-            policies.set(orgId, policy);
-            audit.unshift(entry);
-            return "ok" as const;
+            const existing = policies.get(orgId) ?? null;
+            if (expectedEtag === "*") {
+              if (existing === null) return { _tag: "conflict" as const };
+            } else if (expectedEtag === null) {
+              if (existing !== null) return { _tag: "conflict" as const };
+            } else if (typeof expectedEtag === "string") {
+              const currentEtag = existing === null ? startingEtag : existing.etag;
+              if (currentEtag !== expectedEtag) return { _tag: "conflict" as const };
+            }
+            const nextPolicy: StoredOrgPolicy = {
+              orgId,
+              version: (existing?.version ?? 0) + 1,
+              etag,
+              document,
+              updatedBy: actor,
+              updatedAt: timestamp,
+            };
+            policies.set(orgId, nextPolicy);
+            audit.unshift({
+              id: auditId,
+              orgId,
+              scope: "org_policy",
+              action: existing === null ? "create" : "update",
+              key: "policy",
+              actor,
+              summary: `Updated org policy to v${nextPolicy.version} (${document.organization}).`,
+              createdAt: timestamp,
+            });
+            return { _tag: "ok" as const, policy: nextPolicy };
           }),
         listAuditLog: (orgId, limit) =>
           Effect.sync(() => audit.filter((entry) => entry.orgId === orgId).slice(0, limit)),
@@ -130,7 +164,15 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const { layer, policies, audit } = makeTestLayer();
-      const internalToken = Redacted.make("internal-relay-secret");
+      const policySigningKey = Redacted.make("policy-hmac-signing-key");
+      const newOrgReadToken = yield* signPolicyReadToken(policySigningKey, {
+        orgId: "new-org",
+        userId: "user_new",
+      });
+      const acmeReadToken = yield* signPolicyReadToken(policySigningKey, {
+        orgId: "acme",
+        userId: "user_acme",
+      });
       const backupKey = Redacted.make("backup-hmac-secret");
       const auth: PolicyHttp.PolicyHttpAuthConfig = {
         verifyClerkToken: makeClerkVerifier({
@@ -141,7 +183,7 @@ it.effect(
             orgRole: "org:admin",
           },
         }),
-        internalToken,
+        policySigningKey,
         backup: {
           tokenKey: backupKey,
           getParentCredentials: Effect.succeed({
@@ -185,11 +227,25 @@ it.effect(
       const unauth = yield* runRequest({ method: "GET", url: "/v1/orgs/acme/policy" });
       assert.equal(unauth.status, 401);
 
+      // Raw signing key must never be accepted directly as a bearer token, and org-scoped HMAC tokens cannot cross tenants.
+      const rawKeyRejected = yield* runRequest({
+        method: "GET",
+        url: "/v1/orgs/new-org/policy",
+        headers: { authorization: "Bearer policy-hmac-signing-key" },
+      });
+      assert.equal(rawKeyRejected.status, 401);
+      const crossOrgRejected = yield* runRequest({
+        method: "GET",
+        url: "/v1/orgs/acme/policy",
+        headers: { authorization: `Bearer ${newOrgReadToken}` },
+      });
+      assert.equal(crossOrgRejected.status, 403);
+
       // Pure read-only GET on uninitialized org returns STARTING_ORG_POLICY with version 0 and writes nothing.
       const started = yield* runRequest({
         method: "GET",
         url: "/v1/orgs/new-org/policy",
-        headers: { authorization: "Bearer internal-relay-secret" },
+        headers: { authorization: `Bearer ${newOrgReadToken}` },
       });
       assert.equal(started.status, 200);
       assert.equal(started.headers.get("x-policy-version"), "0");
@@ -200,7 +256,7 @@ it.effect(
       const startedAgain = yield* runRequest({
         method: "GET",
         url: "/v1/orgs/new-org/policy",
-        headers: { authorization: "Bearer internal-relay-secret" },
+        headers: { authorization: `Bearer ${newOrgReadToken}` },
       });
       assert.equal(startedAgain.headers.get("etag"), started.headers.get("etag"));
       assert.equal(startedAgain.headers.get("x-policy-version"), "0");
@@ -256,7 +312,7 @@ it.effect(
       const getFresh = yield* runRequest({
         method: "GET",
         url: "/v1/orgs/acme/policy",
-        headers: { authorization: "Bearer internal-relay-secret", origin: "https://app.plana.se" },
+        headers: { authorization: `Bearer ${acmeReadToken}`, origin: "https://app.plana.se" },
       });
       assert.equal(getFresh.status, 200);
       assert.equal(getFresh.headers.get("etag"), etag);
@@ -283,7 +339,7 @@ it.effect(
       const getCached = yield* runRequest({
         method: "GET",
         url: "/v1/orgs/acme/policy",
-        headers: { authorization: "Bearer internal-relay-secret", "if-none-match": etag! },
+        headers: { authorization: `Bearer ${acmeReadToken}`, "if-none-match": etag! },
       });
       assert.equal(getCached.status, 304);
       assert.equal(getCached.headers.get("etag"), etag);
@@ -292,14 +348,14 @@ it.effect(
       const internalCannotWrite = yield* runRequest({
         method: "PUT",
         url: "/v1/orgs/acme/policy",
-        headers: { authorization: "Bearer internal-relay-secret" },
+        headers: { authorization: `Bearer ${acmeReadToken}` },
         body: { schemaVersion: 1, organization: "Acme" },
       });
       assert.equal(internalCannotWrite.status, 403);
       const internalCannotReadAudit = yield* runRequest({
         method: "GET",
         url: "/v1/orgs/acme/audit",
-        headers: { authorization: "Bearer internal-relay-secret" },
+        headers: { authorization: `Bearer ${acmeReadToken}` },
       });
       assert.equal(internalCannotReadAudit.status, 403);
 
@@ -478,11 +534,16 @@ it.effect(
     Effect.gen(function* () {
       const { layer } = makeTestLayer();
       let gatewayToken = "cf-aig-token-v1";
+      const policySigningKey = Redacted.make("policy-hmac-signing-key");
+      const acmeSandboxToken = yield* signPolicyReadToken(policySigningKey, {
+        orgId: "acme",
+        userId: "user_acme",
+      });
       const auth: PolicyHttp.PolicyHttpAuthConfig = {
         verifyClerkToken: makeClerkVerifier({
           "acme-admin-jwt": { userId: "user_acme", orgId: "acme", orgRole: "org:admin" },
         }),
-        internalToken: Redacted.make("internal-relay-secret"),
+        policySigningKey,
         overlayReadPolicy: ({ orgId, document }) =>
           Effect.sync(() =>
             applyAiGatewayPolicy(document, {
@@ -538,7 +599,7 @@ it.effect(
       const sandboxRead = yield* runRequest({
         method: "GET",
         url: "/v1/orgs/acme/policy",
-        headers: { authorization: "Bearer internal-relay-secret" },
+        headers: { authorization: `Bearer ${acmeSandboxToken}` },
       });
       assert.equal(sandboxRead.status, 200);
       const sandboxEtagV1 = sandboxRead.headers.get("etag")!;
@@ -566,7 +627,7 @@ it.effect(
       const cached = yield* runRequest({
         method: "GET",
         url: "/v1/orgs/acme/policy",
-        headers: { authorization: "Bearer internal-relay-secret", "if-none-match": sandboxEtagV1 },
+        headers: { authorization: `Bearer ${acmeSandboxToken}`, "if-none-match": sandboxEtagV1 },
       });
       assert.equal(cached.status, 304);
 
@@ -575,7 +636,7 @@ it.effect(
       const afterRotation = yield* runRequest({
         method: "GET",
         url: "/v1/orgs/acme/policy",
-        headers: { authorization: "Bearer internal-relay-secret", "if-none-match": sandboxEtagV1 },
+        headers: { authorization: `Bearer ${acmeSandboxToken}`, "if-none-match": sandboxEtagV1 },
       });
       assert.equal(afterRotation.status, 200);
       assert.notEqual(afterRotation.headers.get("etag"), sandboxEtagV1);

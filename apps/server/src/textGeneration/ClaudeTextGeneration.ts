@@ -8,7 +8,11 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { type ClaudeSettings, TextGenerationError } from "@t3tools/contracts";
+import {
+  type ClaudeSettings,
+  type ProviderInstanceEnvironment,
+  TextGenerationError,
+} from "@t3tools/contracts";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import { deepMerge } from "@t3tools/shared/Struct";
@@ -135,13 +139,14 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
     catalog: ClaudeModelCatalog,
     cwd: string,
   ) => Effect.Effect<ClaudeModelCatalog> = Effect.succeed,
+  instanceEnvironment?: ProviderInstanceEnvironment,
 ) {
   const commandSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const serverConfig = yield* ServerConfig.ServerConfig;
   const claudeEnvironment = yield* makeClaudeEnvironment(claudeSettings, environment);
-  const lockedEnvironment = yield* lockedClaudeEnvironment();
+  const lockedEnvironment = lockedClaudeEnvironment(instanceEnvironment, claudeEnvironment);
   const scopedModelCatalog = modelCatalog.pipe(
     Effect.map((catalog) => scopeClaudeModelCatalog(catalog, claudeSettings.customModels)),
   );

@@ -1,19 +1,26 @@
-import * as Alchemy from "alchemy";
-import * as Cloudflare from "@alchemy.run/cloudflare";
+import type * as Cloudflare from "@alchemy.run/cloudflare";
 import { TrimmedNonEmptyString } from "@t3tools/contracts";
+import { decodeRelayJwt } from "@t3tools/shared/relayJwt";
 import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
-import * as Config from "effect/Config";
 import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { eq } from "drizzle-orm";
 
-import { RelaySandboxEnsureDeadLetterQueue, RelaySandboxEnsureQueue } from "../queues.ts";
+import * as RelayTokens from "../auth/RelayTokens.ts";
+import * as RelayDb from "../db.ts";
+import { relayAccountDeletions } from "../persistence/schema.ts";
+import * as EnvironmentLinker from "./EnvironmentLinker.ts";
 import * as EnvironmentLinks from "./EnvironmentLinks.ts";
-import * as RelaySandboxes from "./RelaySandboxes.ts";
+import * as EnvironmentWakeClient from "./EnvironmentWakeClient.ts";
+import * as RelayPolicyProxy from "./RelayPolicyProxy.ts";
+import * as SandboxWake from "./SandboxWake.ts";
 
 export const SandboxEnsureJob = Schema.Struct({
   userId: TrimmedNonEmptyString,
@@ -81,10 +88,128 @@ export const handleUserCreated = Effect.fn("relay.sandbox_ensure.user_created")(
   );
 });
 
+const hasPendingDeletion = Effect.fn("relay.sandbox_ensure.has_pending_deletion")(function* (
+  userId: string,
+) {
+  const deletions = yield* (yield* RelayDb.RelayDb)
+    .select({ userId: relayAccountDeletions.userId })
+    .from(relayAccountDeletions)
+    .where(eq(relayAccountDeletions.userId, userId))
+    .limit(1)
+    .pipe(
+      Effect.mapError(
+        (cause) =>
+          new EnvironmentWakeClient.SandboxEnsureError({ reason: "deletion_lookup_failed", cause }),
+      ),
+    );
+  return deletions.length > 0;
+});
+
+/** How long a sandbox has to redeem its grant: the ensure that issues it waits on the redemption. */
+const SANDBOX_LINK_GRANT_TTL_SECONDS = 5 * 60;
+
 /**
- * The app's own ensure for an account with no link yet, run ahead of its first launch. Unlike the
- * app's ensure it waits on the wake Worker, so a failure goes back to the queue. A second ensure
- * that runs meanwhile links the same sandbox again with its own grant, which changes nothing.
+ * Ensures an unlinked account's sandbox and links it. Routed through the per-account
+ * `SandboxWake` Durable Object so concurrent sign-ins, tabs and queue jobs share one in-flight
+ * ensure and cannot mint overlapping grants that overwrite tunnel credentials mid-link.
+ */
+export const ensureUnlinkedSandbox = Effect.fn("relay.sandbox_ensure.ensure_unlinked")(function* (
+  userId: string,
+  orgId: string,
+) {
+  const relayTokens = yield* RelayTokens.RelayTokens;
+  const random = yield* SecureRandom.SecureRandom;
+  const now = Math.floor((yield* DateTime.now).epochMilliseconds / 1_000);
+  const linkGrant = yield* relayTokens.issueLinkChallenge({
+    userId,
+    environmentId: sandboxEnvironmentIdForUser(userId),
+    request: {
+      notificationsEnabled: true,
+      liveActivitiesEnabled: true,
+      managedTunnelsEnabled: true,
+    },
+    jti: yield* random.uuidV4(),
+    issuedAtEpochSeconds: now,
+    expiresAtEpochSeconds: now + SANDBOX_LINK_GRANT_TTL_SECONDS,
+  });
+  const wake = yield* SandboxWake.SandboxWake;
+  return yield* wake.ensureUnlinked({ userId, orgId, linkGrant });
+});
+
+/** The home screen asks again every few seconds while the answer is `starting`. */
+const ENSURE_WAKE_WAIT = Duration.seconds(5);
+
+/**
+ * The app's ensure for the signed-in account: wakes its linked sandbox, or creates and links one.
+ * Only the caller's own account id reaches the wake Worker, so no caller reaches another's sandbox.
+ * Refuses accounts with a pending deletion so a still-valid JWT cannot recreate a deleted sandbox.
+ */
+export const ensureForAccount = Effect.fn("relay.sandbox_ensure.ensure_for_account")(
+  function* (input: { readonly userId: string; readonly orgId?: string | undefined }) {
+    const { userId, orgId } = input;
+    if (yield* hasPendingDeletion(userId)) {
+      return { status: "unavailable" as const };
+    }
+    const environmentId = sandboxEnvironmentIdForUser(userId);
+    const links = yield* EnvironmentLinks.EnvironmentLinks;
+    const link = yield* links.getForUser({ userId, environmentId });
+    if (link === null) {
+      if (orgId === undefined) {
+        return yield* new EnvironmentWakeClient.SandboxEnsureError({ reason: "org_required" });
+      }
+      return yield* ensureUnlinkedSandbox(userId, orgId);
+    }
+    const wake = yield* SandboxWake.SandboxWake;
+    if (orgId !== undefined) {
+      if (wake.setSelectedOrgId !== undefined) {
+        yield* wake.setSelectedOrgId(userId, orgId);
+      }
+      const policyProxy = yield* Effect.serviceOption(RelayPolicyProxy.RelayPolicyProxy);
+      if (Option.isSome(policyProxy)) {
+        yield* policyProxy.value.invalidate(userId);
+      }
+    }
+    const readiness = yield* wake.awaitReady(
+      { userId, environmentId, httpBaseUrl: link.endpoint.httpBaseUrl },
+      ENSURE_WAKE_WAIT,
+    );
+    if (readiness.status === "failed") {
+      return yield* new EnvironmentWakeClient.SandboxEnsureError({ reason: readiness.reason });
+    }
+    return { status: readiness.status, environmentId };
+  },
+);
+
+/**
+ * The account a link proof's grant names, read without verifying anything: `EnvironmentLinker.link`
+ * verifies the proof and the grant for that account, binds the grant to its environment and spends
+ * it. A challenge without an `environmentId` is no grant, so it never links without a bearer.
+ */
+export const linkGrantAccount = Effect.fn("relay.sandbox_link_grant.account")(function* (
+  proof: string,
+) {
+  const challenge = Option.getOrUndefined(
+    yield* decodeRelayJwt(proof).pipe(Effect.option),
+  )?.challenge;
+  const grant =
+    typeof challenge === "string"
+      ? Option.getOrUndefined(yield* decodeRelayJwt(challenge).pipe(Effect.option))
+      : undefined;
+  const userId = grant?.sub;
+  if (typeof userId !== "string" || typeof grant?.environmentId !== "string") {
+    return yield* new EnvironmentLinker.EnvironmentLinkProofInvalid({
+      userId: "unknown",
+      environmentId: "unknown",
+      reason: "challenge_invalid",
+      stage: "verify_challenge",
+    });
+  }
+  return userId;
+});
+
+/**
+ * The app's own ensure for an account with no link yet, run ahead of its first launch. A second
+ * ensure that runs meanwhile links the same sandbox again with its own grant, which changes nothing.
  */
 const ensure = Effect.fn("relay.sandbox_ensure_queue.ensure")(function* (body: unknown) {
   const { userId, orgId } = yield* decodeJob(body);
@@ -93,10 +218,8 @@ const ensure = Effect.fn("relay.sandbox_ensure_queue.ensure")(function* (body: u
   const links = yield* EnvironmentLinks.EnvironmentLinks;
   if ((yield* links.getForUser({ userId, environmentId })) !== null) return "linked";
   // A job can wait in the queue for days; an account with a deletion record is no new account.
-  if (yield* RelaySandboxes.hasPendingDeletion(userId)) return "deleted";
-  const sandboxes = yield* RelaySandboxes.SandboxClient;
-  const linkGrant = yield* RelaySandboxes.issueSandboxLinkGrant(userId, orgId);
-  return (yield* sandboxes.ensureSandbox({ userId, orgId, linked: false, linkGrant })).status;
+  if (yield* hasPendingDeletion(userId)) return "deleted";
+  return (yield* ensureUnlinkedSandbox(userId, orgId)).status;
 });
 
 export const processMessage = Effect.fn("relay.sandbox_ensure_queue.process_message")(function* (
@@ -120,51 +243,4 @@ export const processMessage = Effect.fn("relay.sandbox_ensure_queue.process_mess
         ),
     }),
   );
-});
-
-type ConsumerServices = Effect.Services<ReturnType<typeof processMessage>>;
-
-/**
- * The queue sender and its consumer. Without `RELAY_SANDBOX_WAKE_STACK` it gives `layerNoop` and
- * declares no queue.
- */
-export const make = Effect.fnUntraced(function* (runtimeContext: Alchemy.BaseRuntimeContext) {
-  const stack = yield* Config.option(Config.NonEmptyString("RELAY_SANDBOX_WAKE_STACK"));
-  if (Option.isNone(stack)) {
-    return {
-      layer: layerNoop,
-      consume: <E, R>(_services: Layer.Layer<ConsumerServices, E, R>) => Effect.void,
-    };
-  }
-  const queue = yield* RelaySandboxEnsureQueue;
-  const deadLetterQueue = yield* RelaySandboxEnsureDeadLetterQueue;
-  const sender = yield* Cloudflare.Queues.WriteQueue(queue);
-  const layer = Layer.succeed(SandboxEnsureQueue, {
-    send: Effect.fn("SandboxEnsureQueue.send")(
-      function* (job) {
-        return yield* sender.send(job);
-      },
-      Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
-    ),
-  });
-  const consume = <E, R>(services: Layer.Layer<ConsumerServices, E, R>) =>
-    Cloudflare.Queues.consumeQueueMessages<unknown>(
-      queue,
-      {
-        batchSize: 10,
-        maxRetries: 5,
-        maxWaitTime: "1 second",
-        retryDelay: "30 seconds",
-        deadLetterQueue,
-      },
-      (stream) =>
-        stream.pipe(
-          Stream.withSpan("relay.sandbox_ensure_queue.process_batch"),
-          // Each ensure can wait up to a minute, so one slow sandbox must not hold the batch.
-          Stream.mapEffect(processMessage, { concurrency: "unbounded" }),
-          Stream.runDrain,
-          Effect.provide(services),
-        ),
-    );
-  return { layer, consume };
 });

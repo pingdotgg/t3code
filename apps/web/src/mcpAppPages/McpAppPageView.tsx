@@ -2,7 +2,7 @@ import type { EnvironmentId, McpAppPagesState } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, Var } from "gt-react";
 import { RefreshCwIcon } from "lucide-react";
-import { useEffect, type ReactNode } from "react";
+import type { ReactNode } from "react";
 
 import { McpAppFrameView } from "../components/chat/McpAppFrame";
 import { Button } from "../components/ui/button";
@@ -123,8 +123,7 @@ export function McpAppPageView(props: {
   // A row that leaves the list, such as one the app just marked done, keeps its open frame.
   const want = row === undefined && pooled?.rowId !== rowId ? undefined : target;
   const wantKey = want === undefined ? null : targetKey;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks the mounted page in the shared page pool registry
-  useEffect(() => mcpAppPages.activatePage(appAtomRegistry, wantKey), [wantKey]);
+  useAtomValue(mcpAppPages.activePageTracker(wantKey ?? ""));
   const openArguments = row === null ? {} : row === undefined ? undefined : row.arguments;
   const openArgumentsJson = openArguments === undefined ? null : JSON.stringify(openArguments);
   const active = want === undefined ? undefined : pooled;

@@ -119,12 +119,21 @@ export const expandServerTransports = Effect.fn("mcpEnvironmentReferences.expand
             Effect.orElseSucceed(() => ({})),
           );
     const lookup = (name: string) => environment[name] ?? shell[name];
-    const expanded = expandEnvironmentReferences(servers, lookup);
-    // One at a time, so each result lines up with its input even when names repeat.
-    const all = servers.map(
-      (server) => expandEnvironmentReferences([server], lookup).servers[0] ?? server,
-    );
-    return { ...expanded, all };
+    const expanded: Array<ResolvedMcpServer> = [];
+    const missing: Array<string> = [];
+    const all: Array<ResolvedMcpServer> = [];
+    for (const server of servers) {
+      const result = expandEnvironmentReferences([server], lookup);
+      const next = result.servers[0];
+      if (next !== undefined) {
+        expanded.push(next);
+        all.push(next);
+      } else {
+        missing.push(...result.missing);
+        all.push(server);
+      }
+    }
+    return { servers: expanded, missing, all };
   },
 );
 

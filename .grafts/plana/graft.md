@@ -274,15 +274,13 @@ directory with `vp test run <file>`.
   without env-var gating, and relay-provisioned sandboxes (`T3CODE_ENVIRONMENT_ID` set) do not serve web
   UI HTML directly (redirecting to `T3CODE_HOSTED_APP_URL` when set, or 404, while keeping `/api/*`,
   `/ws`, and relay endpoints intact). `packages/shared/src/planaConfig.test.ts`.
-- **Hosted sign-in, sandbox ensure, and discovery flow.** `HostedEmptyState` routes through an
-  exhaustive `HostedEmptyMode` union (`apps/web/src/plana/hostedEmptyMode.logic.ts`) into
-  `apps/web/src/plana/PlanaHostedEmptyState.tsx`, never falling back to `t3 pair` when manual
+- **Hosted sign-in, sandbox ensure, and discovery flow.** `HostedEmptyState` routes into
+  `apps/web/src/plana/PlanaHostedEmptyState.tsx` and never falls back to `t3 pair` when manual
   pairing is disabled. `SandboxEnsure` (`packages/client-runtime/src/relay/sandboxEnsure.ts`)
-  owns polling, backoff, offline pause, `credentials-changed` cancellation, and triggers
-  `RelayEnvironmentDiscovery.refresh` on `"ready"`.
+  owns polling, backoff, offline pause, `credentials-changed` cancellation, and registers the
+  linked sandbox directly on `"ready"`.
   `packages/client-runtime/src/relay/sandboxEnsure.test.ts`,
-  `apps/web/src/components/HostedEmptyState.browser.test.tsx`,
-  `apps/web/src/plana/hostedEmptyMode.logic.test.ts`.
+  `apps/web/src/components/HostedEmptyState.browser.test.tsx`.
 - **Remote policy reloads never drop active locks on mid-run 404 and never advertise un-enforced
   limits after an unmanaged boot.** `RemotePolicySource` (`apps/server/src/policy/RemotePolicySource.ts`)
   treats mid-run 404s after a previously valid policy as unavailable so `ManagedPolicy.reload`
@@ -292,8 +290,8 @@ directory with `vp test run <file>`.
   missing/unreachable and does not advertise recovered limits until restart", "keeps the last
   valid remote policy active on a mid-run 404 or outage", "serializes concurrent reload calls").
 - **Plana's own packages keep passing.** These packages don't exist upstream, so an upstream
-  change can only break them through shared code. Run the tests in `infra/plana`, `infra/executor`,
-  and `packages/sandbox-core`.
+  change can only break them through shared code. Run the tests in `infra/plana` and
+  `infra/executor`.
 
 After resolving a sync, also run `vp run check:changed` from the repo root.
 

@@ -1,11 +1,6 @@
-import {
-  ProviderDriverKind,
-  type ClaudeSettings,
-  type ProviderInstanceEnvironment,
-} from "@t3tools/contracts";
+import type { ClaudeSettings, ProviderInstanceEnvironment } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
@@ -16,11 +11,8 @@ import {
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
-import * as ManagedPolicy from "../../policy/ManagedPolicy.ts";
 import { parseGitfileTarget } from "../../project/worktreeContainer.ts";
 import { readClaudeSettingsEnv } from "./ClaudeSkills.ts";
-
-const CLAUDE_DRIVER_KIND = ProviderDriverKind.make("claudeAgent");
 
 const quotePath = Schema.encodeSync(Schema.fromJsonString(Schema.String));
 const encodeJsonString = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
@@ -76,13 +68,19 @@ export const makeClaudeEnvironment = Effect.fn("makeClaudeEnvironment")(function
  * Values of variables a locked policy pin sets. Claude Code ranks settings.json `env` above its
  * process env and flag settings above both, so every launch puts these in its flag settings `env`.
  */
-export const lockedClaudeEnvironment = Effect.fn("lockedClaudeEnvironment")(function* () {
-  const policy = Option.getOrUndefined(yield* Effect.serviceOption(ManagedPolicy.ManagedPolicy));
-  const pin = policy?.document?.limits?.providers?.instances?.[CLAUDE_DRIVER_KIND];
-  if (pin?.locked !== true || !pin.environment?.length) return undefined;
-  const locked = Object.fromEntries(pin.environment.map(({ name, value }) => [name, value]));
+export const lockedClaudeEnvironment = (
+  instanceEnvironment: ProviderInstanceEnvironment | undefined,
+  environment: NodeJS.ProcessEnv,
+): Readonly<Record<string, string>> | undefined => {
+  const locked = Object.fromEntries(
+    (instanceEnvironment ?? []).flatMap(({ name, locked }) => {
+      // mergeProviderInstanceEnvironment upper-cases names on Windows.
+      const value = environment[name] ?? environment[name.toUpperCase()];
+      return locked === true && value !== undefined ? [[name, value]] : [];
+    }),
+  );
   return Object.keys(locked).length === 0 ? undefined : locked;
-});
+};
 
 // A Claude Code session that launched T3 exports these. A claude spawned with them acts as part of
 // that session: its session id, messaging socket and token, and effort.
@@ -124,14 +122,13 @@ export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnviro
   // A turned-off Claude never runs, so its settings stay unread.
   if (!config.enabled) return environment;
   const platform = yield* HostProcess.Platform;
-  const locked = yield* lockedClaudeEnvironment();
-  const isEntrypointLocked =
-    locked !== undefined &&
-    Object.keys(locked).some((name) =>
-      platform === "win32"
+  const isEntrypointLocked = (instanceEnvironment ?? []).some(
+    ({ name, locked }) =>
+      locked === true &&
+      (platform === "win32"
         ? name.toUpperCase() === "CLAUDE_CODE_ENTRYPOINT"
-        : name === "CLAUDE_CODE_ENTRYPOINT",
-    );
+        : name === "CLAUDE_CODE_ENTRYPOINT"),
+  );
   if (isEntrypointLocked) return environment;
   const settingsEntrypoint = (yield* readClaudeSettingsEnv(config, undefined, environment))
     .CLAUDE_CODE_ENTRYPOINT;

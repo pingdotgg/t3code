@@ -83,7 +83,6 @@ import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as ProviderHostPathWatcher from "./ProviderHostPathWatcher.ts";
 import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
-import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { providerHostEnvironment } from "../policy/managedProviders.ts";
 vi.mock("@anthropic-ai/claude-agent-sdk", { spy: true });
 
@@ -3335,29 +3334,10 @@ it.layer(
             }),
             { ANTHROPIC_BASE_URL: baseUrl },
             lockedEnvironment ? undefined : stateDir,
-          ).pipe(
-            Effect.provide(
-              ManagedPolicy.layerTest(
-                lockedEnvironment === undefined
-                  ? undefined
-                  : {
-                      schemaVersion: 1,
-                      organization: "Example Corp",
-                      limits: {
-                        providers: {
-                          instances: {
-                            [ProviderDriverKind.make("claudeAgent")]: {
-                              locked: true,
-                              environment: Object.entries(lockedEnvironment).map(
-                                ([name, value]) => ({ name, value }),
-                              ),
-                            },
-                          },
-                        },
-                      },
-                    },
-              ),
-            ),
+            undefined,
+            undefined,
+            undefined,
+            lockedEnvironment,
           );
           assert.strictEqual(status.status, "ready");
           assert.strictEqual(status.auth.type, type);

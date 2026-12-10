@@ -1,1 +1,0 @@
-ALTER TABLE "relay_environment_links" ADD COLUMN "selected_org_id" varchar(128);

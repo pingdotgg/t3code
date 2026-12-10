@@ -88,123 +88,18 @@ function readPersistedCache(
   }
 }
 
-const redactSensitiveSettingValue = (value: unknown): unknown => {
-  if (Array.isArray(value)) {
-    let changed = false;
-    const next = value.map((item) => {
-      const redacted = redactSensitiveSettingValue(item);
-      if (redacted !== item) changed = true;
-      return redacted;
-    });
-    return changed ? next : value;
-  }
-  if (value !== null && typeof value === "object") {
-    const record = value as Record<string, unknown>;
-    let changed = false;
-    const next: Record<string, unknown> = {};
-    for (const [key, entry] of Object.entries(record)) {
-      const redacted = redactSensitiveSettingValue(entry);
-      if (redacted !== entry) changed = true;
-      next[key] = redacted;
-    }
-    if (record.sensitive === true && typeof record.value === "string" && record.value.length > 0) {
-      next.value = "";
-      changed = true;
-    }
-    return changed ? next : value;
-  }
-  return value;
-};
-
-/**
- * Strips plaintext overlay credentials (e.g. `T3CODE_WORKSPACE_MCP_TOKEN`, AI Gateway secrets)
- * before writing `managed-policy-cache.json` to disk. Returns `redacted: true` when any secret
- * was removed so callers avoid persisting an ETag that would later answer 304 for a redacted doc.
- */
-function redactOverlayCredentialsForCache(document: ManagedPolicyDocument): {
-  readonly document: ManagedPolicyDocument;
-  readonly redacted: boolean;
-} {
-  let redacted = false;
-  let nextSettings = document.settings;
-  if (document.settings !== undefined) {
-    const updated: Record<string, (typeof document.settings)[string]> = {};
-    let settingsChanged = false;
-    for (const [key, setting] of Object.entries(document.settings)) {
-      const value = redactSensitiveSettingValue(setting.value);
-      if (value !== setting.value) {
-        settingsChanged = true;
-        redacted = true;
-        updated[key] = { ...setting, value };
-      } else {
-        updated[key] = setting;
-      }
-    }
-    if (settingsChanged) nextSettings = updated;
-  }
-
-  let nextLimits = document.limits;
-  const instances = document.limits?.providers?.instances;
-  if (instances !== undefined) {
-    type InstancesMap = NonNullable<typeof instances>;
-    const updatedInstances: Record<string, InstancesMap[keyof InstancesMap]> = {};
-    let instancesChanged = false;
-    for (const [driver, instance] of Object.entries(instances)) {
-      if (
-        instance.environment !== undefined &&
-        instance.environment.some(
-          (variable) => variable.sensitive === true && variable.value.length > 0,
-        )
-      ) {
-        instancesChanged = true;
-        redacted = true;
-        updatedInstances[driver] = {
-          ...instance,
-          environment: instance.environment.map((variable) =>
-            variable.sensitive === true && variable.value.length > 0
-              ? { ...variable, value: "" }
-              : variable,
-          ),
-        };
-      } else {
-        updatedInstances[driver] = instance;
-      }
-    }
-    if (instancesChanged) {
-      nextLimits = {
-        ...document.limits,
-        providers: {
-          ...document.limits?.providers,
-          instances: updatedInstances as InstancesMap,
-        },
-      };
-    }
-  }
-
-  if (!redacted) return { document, redacted: false };
-  return {
-    document: {
-      ...document,
-      ...(nextSettings === undefined ? {} : { settings: nextSettings }),
-      ...(nextLimits === undefined ? {} : { limits: nextLimits }),
-    },
-    redacted: true,
-  };
-}
-
 function writePersistedCache(
   cachePath: string | undefined,
   entry: { readonly url: string; readonly etag?: string; readonly document: ManagedPolicyDocument },
 ): void {
   if (cachePath === undefined) return;
   try {
-    const sanitized = redactOverlayCredentialsForCache(entry.document);
     NodeFS.mkdirSync(NodePath.dirname(cachePath), { recursive: true, mode: 0o700 });
     const tmpPath = `${cachePath}.tmp.${process.pid}`;
     const payload = encodePersistedCacheSync({
       url: entry.url,
-      ...(!sanitized.redacted && entry.etag !== undefined ? { etag: entry.etag } : {}),
-      document: sanitized.document,
+      ...(entry.etag === undefined ? {} : { etag: entry.etag }),
+      document: entry.document,
     });
     NodeFS.writeFileSync(tmpPath, payload, { mode: 0o600 });
     NodeFS.renameSync(tmpPath, cachePath);

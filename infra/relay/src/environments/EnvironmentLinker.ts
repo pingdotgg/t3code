@@ -14,7 +14,6 @@ import * as Signature from "effect/crypto/Signature";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlError from "effect/sql/SqlError";
 
@@ -77,70 +76,25 @@ export type EnvironmentLinkError =
   | EnvironmentCredentials.EnvironmentCredentialCreatePersistenceError
   | ManagedEndpointProvider.ManagedEndpointProviderError;
 
-export interface EnvironmentLinkResult {
-  readonly environmentId: RelayEnvironmentLinkProofPayload["environmentId"];
-  readonly endpoint: RelayEnvironmentLinkProofPayload["endpoint"];
-  readonly endpointRuntime:
-    | ManagedEndpointProvider.ManagedEndpointProvisioningResult["runtime"]
-    | null;
-  readonly environmentCredential: string;
-}
-
-export interface EnvironmentGrantLinkResult extends EnvironmentLinkResult {
-  readonly cloudUserId: string;
-}
-
 export class EnvironmentLinker extends Context.Service<
   EnvironmentLinker,
   {
     readonly link: (input: {
       readonly userId: string;
       readonly request: RelayEnvironmentLinkRequest;
-    }) => Effect.Effect<EnvironmentLinkResult, EnvironmentLinkError>;
-    readonly linkWithGrant: (input: {
-      readonly request: RelayEnvironmentLinkRequest;
-    }) => Effect.Effect<EnvironmentGrantLinkResult, EnvironmentLinkError>;
+    }) => Effect.Effect<
+      {
+        readonly environmentId: RelayEnvironmentLinkProofPayload["environmentId"];
+        readonly endpoint: RelayEnvironmentLinkProofPayload["endpoint"];
+        readonly endpointRuntime:
+          | ManagedEndpointProvider.ManagedEndpointProvisioningResult["runtime"]
+          | null;
+        readonly environmentCredential: string;
+      },
+      EnvironmentLinkError
+    >;
   }
 >()("t3code-relay/environments/EnvironmentLinker") {}
-
-const decodeGrantUserId = Effect.fn("relay.environment_linker.grant_account")(function* (
-  challengeToken: string,
-  environmentId = "unknown",
-) {
-  const grant = Option.getOrUndefined(yield* decodeRelayJwt(challengeToken).pipe(Effect.option));
-  const userId = grant?.sub;
-  if (typeof userId !== "string" || typeof grant?.environmentId !== "string") {
-    return yield* new EnvironmentLinkProofInvalid({
-      userId: "unknown",
-      environmentId,
-      reason: "challenge_invalid",
-      stage: "verify_challenge",
-    });
-  }
-  return userId;
-});
-
-/**
- * The account a link proof's grant names, read without verifying anything: `EnvironmentLinker.link`
- * verifies the proof and the grant for that account, binds the grant to its environment and spends
- * it. A challenge without an `environmentId` is no grant, so it never links without a bearer.
- */
-export const linkGrantAccount = Effect.fn("relay.sandbox_link_grant.account")(function* (
-  proof: string,
-) {
-  const challenge = Option.getOrUndefined(
-    yield* decodeRelayJwt(proof).pipe(Effect.option),
-  )?.challenge;
-  if (typeof challenge !== "string") {
-    return yield* new EnvironmentLinkProofInvalid({
-      userId: "unknown",
-      environmentId: "unknown",
-      reason: "challenge_invalid",
-      stage: "verify_challenge",
-    });
-  }
-  return yield* decodeGrantUserId(challenge);
-});
 
 const LINK_CHALLENGE_CLOCK_TOLERANCE_SECONDS = 60;
 
@@ -199,238 +153,227 @@ const make = Effect.gen(function* () {
   const config = yield* RelayConfiguration.RelayConfiguration;
   const signature = yield* Signature.Signature;
 
-  const linkCore = Effect.fn("relay.environment_linker.link")(function* (input: {
-    readonly userId?: string;
-    readonly request: RelayEnvironmentLinkRequest;
-  }): Effect.fn.Return<EnvironmentGrantLinkResult, EnvironmentLinkError> {
-    const now = yield* DateTime.now;
-    const nowSeconds = Math.floor(now.epochMilliseconds / 1_000);
-    const unverified = yield* decodeRelayJwt(input.request.proof).pipe(
-      Effect.mapError(
-        (cause) =>
-          new EnvironmentLinkProofInvalid({
-            userId: input.userId ?? "unknown",
-            environmentId: "unknown",
-            reason: "invalid_signature_or_scope",
-            stage: "decode_token",
-            cause,
-          }),
-      ),
-    );
-    const candidate = yield* decodeProof(unverified).pipe(
-      Effect.mapError(
-        (cause) =>
-          new EnvironmentLinkProofInvalid({
-            userId: input.userId ?? "unknown",
-            environmentId: "unknown",
-            reason: "invalid_signature_or_scope",
-            stage: "decode_payload",
-            cause,
-          }),
-      ),
-    );
-    const userId =
-      input.userId ?? (yield* decodeGrantUserId(candidate.challenge, candidate.environmentId));
-    yield* Effect.annotateCurrentSpan({
-      "relay.environment_id": candidate.environmentId,
-      "relay.link.notifications_enabled": input.request.notificationsEnabled,
-      "relay.link.live_activities_enabled": input.request.liveActivitiesEnabled,
-      "relay.link.managed_tunnels_enabled": input.request.managedTunnelsEnabled,
-    });
-    if (candidate.exp <= nowSeconds) {
-      return yield* new EnvironmentLinkProofExpired({
-        userId,
-        environmentId: candidate.environmentId,
-        expiresAt: DateTime.formatIso(DateTime.makeUnsafe(candidate.exp * 1_000)),
+  return EnvironmentLinker.of({
+    link: Effect.fn("relay.environment_linker.link")(function* (input) {
+      const now = yield* DateTime.now;
+      const nowSeconds = Math.floor(now.epochMilliseconds / 1_000);
+      const unverified = yield* decodeRelayJwt(input.request.proof).pipe(
+        Effect.mapError(
+          (cause) =>
+            new EnvironmentLinkProofInvalid({
+              userId: input.userId,
+              environmentId: "unknown",
+              reason: "invalid_signature_or_scope",
+              stage: "decode_token",
+              cause,
+            }),
+        ),
+      );
+      const candidate = yield* decodeProof(unverified).pipe(
+        Effect.mapError(
+          (cause) =>
+            new EnvironmentLinkProofInvalid({
+              userId: input.userId,
+              environmentId: "unknown",
+              reason: "invalid_signature_or_scope",
+              stage: "decode_payload",
+              cause,
+            }),
+        ),
+      );
+      yield* Effect.annotateCurrentSpan({
+        "relay.environment_id": candidate.environmentId,
+        "relay.link.notifications_enabled": input.request.notificationsEnabled,
+        "relay.link.live_activities_enabled": input.request.liveActivitiesEnabled,
+        "relay.link.managed_tunnels_enabled": input.request.managedTunnelsEnabled,
       });
-    }
-    const issuer = `t3-env:${candidate.environmentId}`;
-    const relayIssuer = normalizeRelayIssuer(config.relayIssuer);
-    const verified = yield* verifyRelayJwt(RelayEnvironmentLinkProofPayload, {
-      publicKey: candidate.environmentPublicKey,
-      token: input.request.proof,
-      typ: RELAY_LINK_PROOF_TYP,
-      issuer,
-      audience: relayIssuer,
-    }).pipe(
-      Effect.provideService(Signature.Signature, signature),
-      Effect.mapError(
-        (cause) =>
-          new EnvironmentLinkProofInvalid({
-            userId,
-            environmentId: candidate.environmentId,
-            reason: "invalid_signature_or_scope",
-            stage: "verify_proof",
-            cause,
-          }),
-      ),
-    );
-    if (
-      verified.sub !== verified.environmentId ||
-      !proofAuthorizesRequestedCapabilities(verified, input.request)
-    ) {
-      return yield* new EnvironmentLinkProofInvalid({
-        userId,
-        environmentId: candidate.environmentId,
-        reason: "invalid_signature_or_scope",
-        stage: "authorize_capabilities",
-      });
-    }
-    if (verified.descriptor.environmentId !== verified.environmentId) {
-      return yield* new EnvironmentLinkProofInvalid({
-        userId,
-        environmentId: verified.environmentId,
-        reason: "descriptor_mismatch",
-        stage: "validate_descriptor",
-      });
-    }
-    const challenge = yield* relayTokens.verifyLinkChallenge({
-      token: verified.challenge,
-      userId,
-      request: {
-        notificationsEnabled: input.request.notificationsEnabled,
-        liveActivitiesEnabled: input.request.liveActivitiesEnabled,
-        managedTunnelsEnabled: input.request.managedTunnelsEnabled,
-      },
-    });
-    if (
-      challenge === null ||
-      (challenge.environmentId !== undefined && challenge.environmentId !== verified.environmentId)
-    ) {
-      return yield* new EnvironmentLinkProofInvalid({
-        userId,
-        environmentId: verified.environmentId,
-        reason: "challenge_invalid",
-        stage: "verify_challenge",
-      });
-    }
-    const expiresAt = DateTime.make(verified.exp * 1_000);
-    if (expiresAt._tag === "None") {
-      return yield* new EnvironmentLinkProofInvalid({
-        userId,
-        environmentId: verified.environmentId,
-        reason: "invalid_signature_or_scope",
-        stage: "validate_expiration",
-      });
-    }
-    const consumedNonce = yield* proofReplay.consume({
-      thumbprint: verified.environmentPublicKey,
-      jti: verified.jti,
-      iat: verified.iat,
-      expiresAt: expiresAt.value,
-    });
-    if (!consumedNonce) {
-      return yield* new EnvironmentLinkProofInvalid({
-        userId,
-        environmentId: verified.environmentId,
-        reason: "replayed_nonce",
-        stage: "consume_proof_nonce",
-      });
-    }
-    const consumedChallenge = yield* proofReplay.consume({
-      thumbprint: "relay-environment-link-challenge",
-      jti: challenge.jti,
-      iat: challenge.iat,
-      // Keep the challenge spent through verifyRelayJwt's clock tolerance and second rounding.
-      expiresAt: DateTime.makeUnsafe(
-        (challenge.exp + LINK_CHALLENGE_CLOCK_TOLERANCE_SECONDS + 1) * 1_000,
-      ),
-    });
-    if (!consumedChallenge) {
-      return yield* new EnvironmentLinkProofInvalid({
-        userId,
-        environmentId: verified.environmentId,
-        reason: "challenge_invalid",
-        stage: "consume_challenge_nonce",
-      });
-    }
-    if (input.request.managedTunnelsEnabled && !isLoopbackManagedTunnelOrigin(verified.origin)) {
-      return yield* new EnvironmentLinkProofInvalid({
-        userId,
-        environmentId: verified.environmentId,
-        reason: "origin_not_allowed",
-        stage: "validate_origin",
-      });
-    }
-    // The account bearer alone must not move an active link, its tunnel and its trusted key to
-    // another key. Unlinking first releases the tunnel.
-    const existing = yield* links.getForUser({
-      userId,
-      environmentId: verified.environmentId,
-    });
-    if (existing !== null && existing.environmentPublicKey !== verified.environmentPublicKey) {
-      return yield* new EnvironmentLinkProofInvalid({
-        userId,
-        environmentId: verified.environmentId,
-        reason: "environment_key_mismatch",
-        stage: "validate_existing_link",
-      });
-    }
-    // An unlink whose teardown failed leaves its tunnel behind, and provisioning would reuse it by
-    // name. Finish the teardown before any new link, publish-only too: once that link is active
-    // it could turn tunnels on and inherit the old one. Forced, because a host whose link was
-    // revoked keeps its connector up, and Cloudflare refuses to delete a connected tunnel.
-    if (existing === null) {
-      const key = { userId, environmentId: verified.environmentId };
-      const leftover = yield* managedEndpointProvider.prepareDeprovision(key);
-      const removed = yield* managedEndpointProvider.deprovision({
-        ...key,
-        target: leftover,
-        forceDisconnect: true,
-      });
-      if (!removed) {
-        return yield* new ManagedEndpointProvider.ManagedEndpointDeprovisioningFailed({
-          ...key,
-          stage: "claim-deprovision",
-          cause: "an earlier tunnel for this environment is still being torn down",
+      if (candidate.exp <= nowSeconds) {
+        return yield* new EnvironmentLinkProofExpired({
+          userId: input.userId,
+          environmentId: candidate.environmentId,
+          expiresAt: DateTime.formatIso(DateTime.makeUnsafe(candidate.exp * 1_000)),
         });
       }
-    }
-    // An active link going publish-only releases its own tunnel/DNS; best-effort deprovision is idempotent.
-    if (existing !== null && !input.request.managedTunnelsEnabled) {
-      yield* managedEndpointProvider
-        .deprovision({
-          userId,
-          environmentId: verified.environmentId,
-        })
-        .pipe(
-          Effect.tapError((error) =>
-            Effect.logWarning("managed endpoint deprovision on publish-only link failed", {
-              environmentId: verified.environmentId,
-              errorTag: error._tag,
+      const issuer = `t3-env:${candidate.environmentId}`;
+      const relayIssuer = normalizeRelayIssuer(config.relayIssuer);
+      const verified = yield* verifyRelayJwt(RelayEnvironmentLinkProofPayload, {
+        publicKey: candidate.environmentPublicKey,
+        token: input.request.proof,
+        typ: RELAY_LINK_PROOF_TYP,
+        issuer,
+        audience: relayIssuer,
+      }).pipe(
+        Effect.provideService(Signature.Signature, signature),
+        Effect.mapError(
+          (cause) =>
+            new EnvironmentLinkProofInvalid({
+              userId: input.userId,
+              environmentId: candidate.environmentId,
+              reason: "invalid_signature_or_scope",
+              stage: "verify_proof",
+              cause,
             }),
-          ),
-          Effect.ignore,
-        );
-    }
-    const provisioned = input.request.managedTunnelsEnabled
-      ? yield* managedEndpointProvider.provision({
-          userId,
+        ),
+      );
+      if (
+        verified.sub !== verified.environmentId ||
+        !proofAuthorizesRequestedCapabilities(verified, input.request)
+      ) {
+        return yield* new EnvironmentLinkProofInvalid({
+          userId: input.userId,
+          environmentId: candidate.environmentId,
+          reason: "invalid_signature_or_scope",
+          stage: "authorize_capabilities",
+        });
+      }
+      if (verified.descriptor.environmentId !== verified.environmentId) {
+        return yield* new EnvironmentLinkProofInvalid({
+          userId: input.userId,
           environmentId: verified.environmentId,
-          origin: verified.origin,
-        })
-      : null;
-    const endpoint = provisioned?.endpoint ?? verified.endpoint;
-    // Only advertised managed endpoints need secure URLs; publish-only links route out of band.
-    if (input.request.managedTunnelsEnabled && !isSecureManagedEndpoint(endpoint)) {
-      return yield* new EnvironmentLinkProofInvalid({
-        userId,
-        environmentId: verified.environmentId,
-        reason: "endpoint_not_secure",
-        stage: "validate_endpoint",
+          reason: "descriptor_mismatch",
+          stage: "validate_descriptor",
+        });
+      }
+      const challenge = yield* relayTokens.verifyLinkChallenge({
+        token: verified.challenge,
+        userId: input.userId,
+        request: {
+          notificationsEnabled: input.request.notificationsEnabled,
+          liveActivitiesEnabled: input.request.liveActivitiesEnabled,
+          managedTunnelsEnabled: input.request.managedTunnelsEnabled,
+        },
       });
-    }
-    const environmentCredential = yield* transactions
-      .withTransaction(
-        links
-          .upsert({
-            userId,
-            request: input.request,
-            proof: verified,
-            endpoint,
-            ...(challenge.orgId === undefined ? {} : { selectedOrgId: challenge.orgId }),
+      if (
+        challenge === null ||
+        (challenge.environmentId !== undefined &&
+          challenge.environmentId !== verified.environmentId)
+      ) {
+        return yield* new EnvironmentLinkProofInvalid({
+          userId: input.userId,
+          environmentId: verified.environmentId,
+          reason: "challenge_invalid",
+          stage: "verify_challenge",
+        });
+      }
+      const expiresAt = DateTime.make(verified.exp * 1_000);
+      if (expiresAt._tag === "None") {
+        return yield* new EnvironmentLinkProofInvalid({
+          userId: input.userId,
+          environmentId: verified.environmentId,
+          reason: "invalid_signature_or_scope",
+          stage: "validate_expiration",
+        });
+      }
+      const consumedNonce = yield* proofReplay.consume({
+        thumbprint: verified.environmentPublicKey,
+        jti: verified.jti,
+        iat: verified.iat,
+        expiresAt: expiresAt.value,
+      });
+      if (!consumedNonce) {
+        return yield* new EnvironmentLinkProofInvalid({
+          userId: input.userId,
+          environmentId: verified.environmentId,
+          reason: "replayed_nonce",
+          stage: "consume_proof_nonce",
+        });
+      }
+      const consumedChallenge = yield* proofReplay.consume({
+        thumbprint: "relay-environment-link-challenge",
+        jti: challenge.jti,
+        iat: challenge.iat,
+        // Keep the challenge spent through verifyRelayJwt's clock tolerance and second rounding.
+        expiresAt: DateTime.makeUnsafe(
+          (challenge.exp + LINK_CHALLENGE_CLOCK_TOLERANCE_SECONDS + 1) * 1_000,
+        ),
+      });
+      if (!consumedChallenge) {
+        return yield* new EnvironmentLinkProofInvalid({
+          userId: input.userId,
+          environmentId: verified.environmentId,
+          reason: "challenge_invalid",
+          stage: "consume_challenge_nonce",
+        });
+      }
+      if (input.request.managedTunnelsEnabled && !isLoopbackManagedTunnelOrigin(verified.origin)) {
+        return yield* new EnvironmentLinkProofInvalid({
+          userId: input.userId,
+          environmentId: verified.environmentId,
+          reason: "origin_not_allowed",
+          stage: "validate_origin",
+        });
+      }
+      // The account bearer alone must not move an active link, its tunnel and its trusted key to
+      // another key. Unlinking first releases the tunnel.
+      const existing = yield* links.getForUser({
+        userId: input.userId,
+        environmentId: verified.environmentId,
+      });
+      if (existing !== null && existing.environmentPublicKey !== verified.environmentPublicKey) {
+        return yield* new EnvironmentLinkProofInvalid({
+          userId: input.userId,
+          environmentId: verified.environmentId,
+          reason: "environment_key_mismatch",
+          stage: "validate_existing_link",
+        });
+      }
+      // An unlink whose teardown failed leaves its tunnel behind, and provisioning would reuse it by
+      // name. Finish the teardown before any new link, publish-only too: once that link is active
+      // it could turn tunnels on and inherit the old one. Forced, because a host whose link was
+      // revoked keeps its connector up, and Cloudflare refuses to delete a connected tunnel.
+      if (existing === null) {
+        const key = { userId: input.userId, environmentId: verified.environmentId };
+        const leftover = yield* managedEndpointProvider.prepareDeprovision(key);
+        const removed = yield* managedEndpointProvider.deprovision({
+          ...key,
+          target: leftover,
+          forceDisconnect: true,
+        });
+        if (!removed) {
+          return yield* new ManagedEndpointProvider.ManagedEndpointDeprovisioningFailed({
+            ...key,
+            stage: "claim-deprovision",
+            cause: "an earlier tunnel for this environment is still being torn down",
+          });
+        }
+      }
+      // An active link going publish-only releases its own tunnel/DNS; best-effort deprovision is idempotent.
+      if (existing !== null && !input.request.managedTunnelsEnabled) {
+        yield* managedEndpointProvider
+          .deprovision({
+            userId: input.userId,
+            environmentId: verified.environmentId,
           })
           .pipe(
+            Effect.tapError((error) =>
+              Effect.logWarning("managed endpoint deprovision on publish-only link failed", {
+                environmentId: verified.environmentId,
+                errorTag: error._tag,
+              }),
+            ),
+            Effect.ignore,
+          );
+      }
+      const provisioned = input.request.managedTunnelsEnabled
+        ? yield* managedEndpointProvider.provision({
+            userId: input.userId,
+            environmentId: verified.environmentId,
+            origin: verified.origin,
+          })
+        : null;
+      const endpoint = provisioned?.endpoint ?? verified.endpoint;
+      // Only advertised managed endpoints need secure URLs; publish-only links route out of band.
+      if (input.request.managedTunnelsEnabled && !isSecureManagedEndpoint(endpoint)) {
+        return yield* new EnvironmentLinkProofInvalid({
+          userId: input.userId,
+          environmentId: verified.environmentId,
+          reason: "endpoint_not_secure",
+          stage: "validate_endpoint",
+        });
+      }
+      const environmentCredential = yield* transactions
+        .withTransaction(
+          links.upsert({ ...input, proof: verified, endpoint }).pipe(
             Effect.andThen(
               credentials.create({
                 environmentId: verified.environmentId,
@@ -438,32 +381,25 @@ const make = Effect.gen(function* () {
               }),
             ),
           ),
-      )
-      .pipe(
-        Effect.mapError((cause) =>
-          SqlError.isSqlError(cause)
-            ? new EnvironmentLinks.EnvironmentLinkUpsertPersistenceError({
-                userId,
-                environmentId: verified.environmentId,
-                cause,
-              })
-            : cause,
-        ),
-      );
-    return {
-      cloudUserId: userId,
-      environmentId: verified.environmentId,
-      endpoint,
-      endpointRuntime: provisioned?.runtime ?? null,
-      environmentCredential,
-    };
-  });
-
-  return EnvironmentLinker.of({
-    link: Effect.fn("EnvironmentLinker.link")((input) =>
-      linkCore(input).pipe(Effect.map(({ cloudUserId: _cloudUserId, ...rest }) => rest)),
-    ),
-    linkWithGrant: Effect.fn("EnvironmentLinker.linkWithGrant")((input) => linkCore(input)),
+        )
+        .pipe(
+          Effect.mapError((cause) =>
+            SqlError.isSqlError(cause)
+              ? new EnvironmentLinks.EnvironmentLinkUpsertPersistenceError({
+                  userId: input.userId,
+                  environmentId: verified.environmentId,
+                  cause,
+                })
+              : cause,
+          ),
+        );
+      return {
+        environmentId: verified.environmentId,
+        endpoint,
+        endpointRuntime: provisioned?.runtime ?? null,
+        environmentCredential,
+      };
+    }),
   });
 });
 

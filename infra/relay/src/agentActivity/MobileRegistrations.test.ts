@@ -118,7 +118,6 @@ function makeEnvironmentLinks(
     findActiveManagedForEnvironment: () => Effect.succeed([]),
     updateLiveActivityPreference: () => Effect.die("unexpected Live Activity preference update"),
     setHoldWebhooksWhileOffline: () => Effect.void,
-    setSelectedOrgId: () => Effect.void,
     revokeForUser: () => Effect.succeed(false),
     ...overrides,
   };

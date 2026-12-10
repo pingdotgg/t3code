@@ -2268,7 +2268,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
 
         const effective = yield* service.getSettings;
         const claudeInstance = effective.providerInstances[claudeId];
-        assert.deepEqual(claudeInstance?.environment, [bedrock, userVariable]);
+        assert.deepEqual(claudeInstance?.environment, [{ ...bedrock, locked: true }, userVariable]);
         assert.deepEqual(claudeInstance?.config, { binaryPath: "/opt/claude/bin/claude" });
         // The implicit default Codex instance gets the unlocked default too.
         assert.deepEqual(effective.providerInstances[codexId]?.config, {
@@ -2368,11 +2368,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
               name: "ANTHROPIC_BASE_URL",
               value: "https://gateway.example/anthropic",
               sensitive: false,
+              locked: true,
             },
             {
               name: "ANTHROPIC_CUSTOM_HEADERS",
               value: "cf-aig-authorization: Bearer cf-secret-token",
               sensitive: true,
+              locked: true,
             },
           ]);
 
@@ -2384,11 +2386,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
               name: "ANTHROPIC_BASE_URL",
               value: "https://gateway.example/anthropic",
               sensitive: false,
+              locked: true,
             },
             {
               name: "ANTHROPIC_CUSTOM_HEADERS",
               value: "",
               sensitive: true,
+              locked: true,
               valueRedacted: true,
             },
           ]);

@@ -63,14 +63,13 @@ function signTestJwt(payload: object, typ: string, privateKey: string): string {
 }
 
 /** `grantFor`: the challenge is a link grant for that environment. */
-const makeRequestWith = Effect.fnUntraced(function* (grantFor?: string, orgId?: string) {
+const makeRequestWith = Effect.fnUntraced(function* (grantFor?: string) {
   const now = yield* DateTime.now;
   const expiresAt = DateTime.add(now, { minutes: 5 });
   const relayTokens = yield* RelayTokens.RelayTokens;
   const challenge = yield* relayTokens.issueLinkChallenge({
     userId: "user_123",
     ...(grantFor === undefined ? {} : { environmentId: EnvironmentId.make(grantFor) }),
-    ...(orgId === undefined ? {} : { orgId }),
     request: {
       notificationsEnabled: true,
       liveActivitiesEnabled: true,
@@ -144,7 +143,6 @@ function layerTest(input?: {
           updateLiveActivityPreference: () =>
             Effect.die("unexpected Live Activity preference update"),
           setHoldWebhooksWhileOffline: () => Effect.void,
-          setSelectedOrgId: () => Effect.void,
           revokeForUser: () => Effect.succeed(false),
         }),
         Layer.succeed(EnvironmentCredentials.EnvironmentCredentials, {
@@ -392,72 +390,47 @@ describe("EnvironmentLinker", () => {
     },
   );
 
-  it.effect(
-    "links with a grant only the environment the grant names and persists selectedOrgId",
-    () => {
-      let persistedSelectedOrgId: string | null | undefined;
-      return Effect.gen(function* () {
-        const linker = yield* EnvironmentLinker.EnvironmentLinker;
-        const own = yield* makeRequestWith("env-link-test", "org_acme");
-        const linked = yield* linker.linkWithGrant({ request: own.request });
-        expect(linked.cloudUserId).toBe("user_123");
-        expect(linked.environmentId).toBe("env-link-test");
-        expect(persistedSelectedOrgId).toBe("org_acme");
+  it.effect("links with a grant only the environment the grant names", () =>
+    Effect.gen(function* () {
+      const linker = yield* EnvironmentLinker.EnvironmentLinker;
+      const own = yield* makeRequestWith("env-link-test");
+      const linked = yield* linker.link({ userId: "user_123", request: own.request });
+      expect(linked.environmentId).toBe("env-link-test");
 
-        // A plain link challenge (no environmentId) is rejected by linkWithGrant.
-        const plainChallenge = yield* makeRequestWith(undefined);
-        const nonGrant = yield* Effect.result(
-          linker.linkWithGrant({ request: plainChallenge.request }),
-        );
-        expect(Result.isFailure(nonGrant) && nonGrant.failure).toMatchObject({
-          reason: "challenge_invalid",
-          stage: "verify_challenge",
-        });
-
-        // An attacker can sign an environment proof, but cannot mint a relay grant for an account.
-        const forgedChallenge = signTestJwt(
-          yield* decodeRelayJwt(own.payload.challenge),
-          "t3-link-challenge+jwt",
-          environmentKeyPair.privateKey,
-        );
-        const forged = yield* Effect.result(
-          linker.link({
-            userId: "user_123",
-            request: {
-              ...own.request,
-              proof: signTestJwt(
-                { ...own.payload, challenge: forgedChallenge },
-                RELAY_LINK_PROOF_TYP,
-                environmentKeyPair.privateKey,
-              ),
-            },
-          }),
-        );
-        expect(Result.isFailure(forged) && forged.failure).toMatchObject({
-          reason: "challenge_invalid",
-          stage: "verify_challenge",
-        });
-
-        const other = yield* makeRequestWith("env-other");
-        const result = yield* Effect.result(
-          linker.link({ userId: "user_123", request: other.request }),
-        );
-        expect(Result.isFailure(result) && result.failure).toMatchObject({
-          environmentId: "env-link-test",
-          reason: "challenge_invalid",
-          stage: "verify_challenge",
-        });
-      }).pipe(
-        Effect.provide(
-          layerTest({
-            upsert: (input) =>
-              Effect.sync(() => {
-                persistedSelectedOrgId = input.selectedOrgId;
-              }),
-          }),
-        ),
+      // An attacker can sign an environment proof, but cannot mint a relay grant for an account.
+      const forgedChallenge = signTestJwt(
+        yield* decodeRelayJwt(own.payload.challenge),
+        "t3-link-challenge+jwt",
+        environmentKeyPair.privateKey,
       );
-    },
+      const forged = yield* Effect.result(
+        linker.link({
+          userId: "user_123",
+          request: {
+            ...own.request,
+            proof: signTestJwt(
+              { ...own.payload, challenge: forgedChallenge },
+              RELAY_LINK_PROOF_TYP,
+              environmentKeyPair.privateKey,
+            ),
+          },
+        }),
+      );
+      expect(Result.isFailure(forged) && forged.failure).toMatchObject({
+        reason: "challenge_invalid",
+        stage: "verify_challenge",
+      });
+
+      const other = yield* makeRequestWith("env-other");
+      const result = yield* Effect.result(
+        linker.link({ userId: "user_123", request: other.request }),
+      );
+      expect(Result.isFailure(result) && result.failure).toMatchObject({
+        environmentId: "env-link-test",
+        reason: "challenge_invalid",
+        stage: "verify_challenge",
+      });
+    }).pipe(Effect.provide(layerTest())),
   );
 
   it.effect("rejects spent proofs and challenges through pruning and clock tolerance", () =>

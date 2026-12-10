@@ -18,8 +18,9 @@ import * as RelayConfiguration from "../Config.ts";
 import * as RelayDb from "../db.ts";
 import * as EnvironmentCredentials from "../environments/EnvironmentCredentials.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
-import * as RelaySandboxes from "../environments/RelaySandboxes.ts";
+import * as EnvironmentWakeClient from "../environments/EnvironmentWakeClient.ts";
 import * as SandboxEnsureQueue from "../environments/SandboxEnsureQueue.ts";
+import * as SandboxWake from "../environments/SandboxWake.ts";
 import * as ManagedEndpointProvider from "../environments/ManagedEndpointProvider.ts";
 import * as HookInbox from "../hooks/HookInbox.ts";
 import * as T3ChatAccounts from "../t3chat/T3ChatAccounts.ts";
@@ -165,8 +166,7 @@ describe("Clerk webhook on a relay that runs sandboxes", () => {
         {
           userId: "user_new",
           orgId: "org_acme",
-          linked: false,
-          linkGrant: `grant:user_new:${sandboxEnvironmentIdForUser("user_new")}:org_acme`,
+          linkGrant: `grant:user_new:${sandboxEnvironmentIdForUser("user_new")}`,
         },
       ]);
       expect(outcomes).toEqual(["ack"]);
@@ -221,16 +221,17 @@ describe("Clerk webhook on a relay that runs sandboxes", () => {
           }),
           Layer.mock(RelayTokens.RelayTokens, {
             resolveDpopAccessTokenScopes: () => null,
-            issueLinkChallenge: ({ userId, environmentId, orgId }) =>
-              Effect.succeed(`grant:${userId}:${environmentId}:${orgId}`),
+            issueLinkChallenge: ({ userId, environmentId }) =>
+              Effect.succeed(`grant:${userId}:${environmentId}`),
           }),
-          Layer.mock(RelaySandboxes.SandboxClient, {
-            available: true,
-            ensureSandbox: (request) =>
+          Layer.mock(SandboxWake.SandboxWake, {
+            ensureUnlinked: (request) =>
               Effect.suspend(() => {
                 ensured.push(request);
                 return state.ensureFails
-                  ? Effect.fail(new RelaySandboxes.SandboxEnsureError({ reason: "timed_out" }))
+                  ? Effect.fail(
+                      new EnvironmentWakeClient.SandboxEnsureError({ reason: "timed_out" }),
+                    )
                   : Effect.succeed({
                       status: "starting" as const,
                       environmentId: sandboxEnvironmentIdForUser("user_new"),
@@ -274,12 +275,16 @@ const layerAccountDeletionTest = (fakeDb: RelayDb.RelayDb["Service"], calls: Arr
           getForUser: () => Effect.succeed(null),
         }),
         Layer.mock(EnvironmentCredentials.EnvironmentCredentials, {}),
-        Layer.mock(RelaySandboxes.SandboxClient, {
-          available: true,
+        Layer.mock(EnvironmentWakeClient.EnvironmentWakeClient, {
           deleteSandbox: ({ userId }) =>
             userId === "user_pending" || userId === "user_stuck"
-              ? Effect.fail(new RelaySandboxes.SandboxEnsureError({ reason: "delete_pending" }))
+              ? Effect.fail(
+                  new EnvironmentWakeClient.SandboxEnsureError({ reason: "delete_pending" }),
+                )
               : Effect.sync(() => void calls.push(`delete-sandbox ${userId}`)),
+        }),
+        Layer.mock(SandboxWake.SandboxWake, {
+          clear: (userId) => Effect.sync(() => void calls.push(`clear-sandbox-wake ${userId}`)),
         }),
         Layer.mock(HookInbox.HookInbox, {
           clear: ({ endpointKey }) => Effect.sync(() => void calls.push(`clear ${endpointKey}`)),
@@ -373,6 +378,7 @@ describe("AccountDeletion", () => {
           "delete relay_managed_tunnel_limits user_1",
           "unlink-t3chat user_1",
           "delete-sandbox user_1",
+          "clear-sandbox-wake user_1",
         ]);
 
         // A link with a new key committed after the identities were read: the pass rolls back

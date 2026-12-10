@@ -15,13 +15,19 @@ export default Alchemy.Stack(
     secrets: planaStackSecrets("/"),
   },
   Effect.gen(function* () {
-    const aiGateway = yield* PlanaAiGateway.PlanaAiGateway;
-    yield* PlanaAiGateway.PlanaAiGatewayAnthropicKey;
+    const enabledProviders = yield* PlanaAiGateway.EnabledAiGatewayProviders;
+    const aiGateway = enabledProviders.includes("anthropic")
+      ? yield* Effect.gen(function* () {
+          const gateway = yield* PlanaAiGateway.PlanaAiGateway;
+          yield* PlanaAiGateway.PlanaAiGatewayAnthropicKey;
+          return gateway;
+        })
+      : undefined;
     const api = yield* PolicyWorker.PolicyApi;
 
     return {
-      aiGatewayId: aiGateway.gatewayId,
-      aiGatewayProviders: ["anthropic"],
+      ...(aiGateway === undefined ? {} : { aiGatewayId: aiGateway.gatewayId }),
+      aiGatewayProviders: enabledProviders,
       workerName: api.workerName,
       url: api.url,
     };

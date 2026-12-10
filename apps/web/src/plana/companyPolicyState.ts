@@ -1,7 +1,12 @@
-import { ManagedPolicyDocument, PolicyBadRequest, PolicyHttpApi } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
+import {
+  createAtomCommandScheduler,
+  createRuntimeCommand,
+} from "@t3tools/client-runtime/state/runtime";
+import { ManagedPolicyDocument } from "@t3tools/contracts";
+import { PolicyBadRequest, PolicyHttpApi } from "@t3tools/contracts";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -10,6 +15,7 @@ import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
+import { Atom } from "effect/reactivity";
 import { msg } from "gt-react";
 
 import { m } from "../i18n/messages";
@@ -31,6 +37,21 @@ export class PolicyControlPlaneError extends Schema.TaggedError<PolicyControlPla
   }
 }
 
+export class PolicyControlPlaneClient extends Context.Service<
+  PolicyControlPlaneClient,
+  {
+    readonly fetchPolicy: (
+      conn: ControlPlaneConnection,
+    ) => Effect.Effect<CompanyPolicyState, PolicyControlPlaneError>;
+    readonly savePolicy: (input: {
+      readonly conn: ControlPlaneConnection;
+      readonly document: ManagedPolicyDocument;
+      readonly etag: string;
+      readonly previousAuditEntries?: ReadonlyArray<RemoteAuditRow> | undefined;
+    }) => Effect.Effect<CompanyPolicyState, PolicyControlPlaneError>;
+  }
+>()("@t3tools/web/plana/companyPolicyState/PolicyControlPlaneClient") {}
+
 const encodePolicyDocument = Schema.encodeEffect(Schema.toCodecJson(ManagedPolicyDocument));
 const decodePolicyError = HttpClientResponse.schemaBodyJson(PolicyBadRequest);
 
@@ -39,7 +60,7 @@ const httpError = (status: number) => m(msg`The policy service answered HTTP ${{
 
 const isPolicyControlPlaneError = Schema.is(PolicyControlPlaneError);
 
-const mapPolicyError = Effect.fn("companyPolicyState.mapPolicyError")(function* (
+const mapPolicyError = Effect.fn("PolicyControlPlaneClient.mapPolicyError")(function* (
   error: unknown,
   savingPolicy: boolean,
 ) {
@@ -77,69 +98,72 @@ const mapPolicyError = Effect.fn("companyPolicyState.mapPolicyError")(function* 
   });
 });
 
-const withApiClient = Effect.fn("companyPolicyState.withApiClient")(function* <A, E>(
-  conn: ControlPlaneConnection,
-  savingPolicy: boolean,
-  run: (client: HttpApiClient.ForApi<typeof PolicyHttpApi>) => Effect.Effect<A, E>,
-) {
+const makePolicyControlPlaneClient = Effect.fn("PolicyControlPlaneClient.make")(function* () {
   const baseHttpClient = yield* HttpClient.HttpClient;
-  return yield* Effect.gen(function* () {
-    const rawToken = yield* Effect.tryPromise({
-      try: () => conn.getBearerToken(),
-      catch: (error) => new PolicyControlPlaneError({ detail: errorMessage(error) }),
-    });
-    const token = rawToken?.trim();
-    if (!token) {
-      return yield* new PolicyControlPlaneError({
-        detail: m(msg("Sign in to manage this organization.")),
+
+  const withApiClient = Effect.fn("PolicyControlPlaneClient.withApiClient")(function* <A, E>(
+    conn: ControlPlaneConnection,
+    savingPolicy: boolean,
+    run: (client: HttpApiClient.ForApi<typeof PolicyHttpApi>) => Effect.Effect<A, E>,
+  ) {
+    return yield* Effect.gen(function* () {
+      const rawToken = yield* Effect.tryPromise({
+        try: () => conn.getBearerToken(),
+        catch: (error) => new PolicyControlPlaneError({ detail: errorMessage(error) }),
       });
-    }
-    const client = yield* HttpApiClient.make(PolicyHttpApi, {
-      baseUrl: conn.apiUrl,
-      transformClient: (client) =>
-        HttpClient.mapRequest(HttpClient.filterStatusOk(client), (req) =>
-          req.pipe(
-            HttpClientRequest.bearerToken(token),
-            HttpClientRequest.setHeader("x-actor", "plana-admin-ui"),
-          ),
-        ),
-    });
-    return yield* run(client);
-  }).pipe(
-    Effect.provideService(HttpClient.HttpClient, baseHttpClient),
-    Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
-    Effect.catch((error) => mapPolicyError(error, savingPolicy).pipe(Effect.flatMap(Effect.fail))),
-  );
-});
-
-export const fetchCompanyPolicyEffect = Effect.fn("companyPolicyState.fetchPolicy")(function* (
-  conn: ControlPlaneConnection,
-) {
-  return yield* withApiClient(conn, false, (client) =>
-    Effect.gen(function* () {
-      const params = { orgId: conn.orgId };
-      const [policy, audit] = yield* Effect.all(
-        [
-          client.orgs.getPolicy({ params, headers: {} }),
-          client.orgs.listAuditLog({ params, query: {} }),
-        ],
-        { concurrency: "unbounded" },
-      );
-      if (policy.body === undefined) {
-        return yield* new PolicyControlPlaneError({ detail: httpError(304) });
+      const token = rawToken?.trim();
+      if (!token) {
+        return yield* new PolicyControlPlaneError({
+          detail: m(msg("Sign in to manage this organization.")),
+        });
       }
-      return {
-        document: policy.body,
-        etag: policy.headers.etag,
-        version: policy.headers["x-policy-version"],
-        auditEntries: audit.entries,
-      } satisfies CompanyPolicyState;
-    }),
-  );
-});
+      const client = yield* HttpApiClient.make(PolicyHttpApi, {
+        baseUrl: conn.apiUrl,
+        transformClient: (client) =>
+          HttpClient.mapRequest(HttpClient.filterStatusOk(client), (req) =>
+            req.pipe(
+              HttpClientRequest.bearerToken(token),
+              HttpClientRequest.setHeader("x-actor", "plana-admin-ui"),
+            ),
+          ),
+      });
+      return yield* run(client);
+    }).pipe(
+      Effect.provideService(HttpClient.HttpClient, baseHttpClient),
+      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+      Effect.catch((error) =>
+        mapPolicyError(error, savingPolicy).pipe(Effect.flatMap(Effect.fail)),
+      ),
+    );
+  });
 
-export const saveCompanyPolicyEffect = Effect.fn("companyPolicyState.savePolicy")(
-  function* (input: {
+  const fetchPolicy = Effect.fn("PolicyControlPlaneClient.fetchPolicy")(function* (
+    conn: ControlPlaneConnection,
+  ) {
+    return yield* withApiClient(conn, false, (client) =>
+      Effect.gen(function* () {
+        const params = { orgId: conn.orgId };
+        const [policy, audit] = yield* Effect.all(
+          [
+            client.orgs.getPolicy({ params, headers: {} }),
+            client.orgs.listAuditLog({ params, query: {} }),
+          ],
+          { concurrency: "unbounded" },
+        );
+        if (policy.body === undefined) {
+          return yield* new PolicyControlPlaneError({ detail: httpError(304) });
+        }
+        return {
+          document: policy.body,
+          etag: policy.headers.etag,
+          version: policy.headers["x-policy-version"],
+          auditEntries: audit.entries,
+        } satisfies CompanyPolicyState;
+      }),
+    );
+  });
+
+  const savePolicy = Effect.fn("PolicyControlPlaneClient.savePolicy")(function* (input: {
     readonly conn: ControlPlaneConnection;
     readonly document: ManagedPolicyDocument;
     readonly etag: string;
@@ -167,26 +191,56 @@ export const saveCompanyPolicyEffect = Effect.fn("companyPolicyState.savePolicy"
         } satisfies CompanyPolicyState;
       }),
     );
-  },
+  });
+
+  return PolicyControlPlaneClient.of({ fetchPolicy, savePolicy });
+});
+
+export const layerPolicyControlPlaneClient = Layer.effect(
+  PolicyControlPlaneClient,
+  makePolicyControlPlaneClient(),
 );
 
-async function runUnwrapped<A, E>(effect: Effect.Effect<A, E, HttpClient.HttpClient>): Promise<A> {
-  const exit = await Effect.runPromiseExit(effect.pipe(Effect.provide(FetchHttpClient.layer)));
-  if (Exit.isFailure(exit)) {
-    throw Cause.squash(exit.cause);
-  }
-  return exit.value;
+function createCompanyPolicyCommands<R, E>(
+  runtime: Atom.AtomRuntime<PolicyControlPlaneClient | R, E>,
+) {
+  const scheduler = createAtomCommandScheduler();
+  const orgSerial = {
+    mode: "serial",
+    key: (input: { readonly orgId: string }) => input.orgId,
+  } as const;
+
+  const fetchCompanyPolicy = createRuntimeCommand(runtime, {
+    label: "plana:company-policy:fetch",
+    scheduler,
+    concurrency: orgSerial,
+    execute: (conn: ControlPlaneConnection) =>
+      PolicyControlPlaneClient.pipe(Effect.flatMap((client) => client.fetchPolicy(conn))),
+  });
+
+  const saveCompanyPolicy = createRuntimeCommand(runtime, {
+    label: "plana:company-policy:save",
+    scheduler,
+    concurrency: {
+      mode: "serial",
+      key: (input: { readonly conn: ControlPlaneConnection }) => input.conn.orgId,
+    },
+    execute: (input: {
+      readonly conn: ControlPlaneConnection;
+      readonly document: ManagedPolicyDocument;
+      readonly etag: string;
+      readonly previousAuditEntries?: ReadonlyArray<RemoteAuditRow> | undefined;
+    }) => PolicyControlPlaneClient.pipe(Effect.flatMap((client) => client.savePolicy(input))),
+  });
+
+  return {
+    fetchCompanyPolicy,
+    saveCompanyPolicy,
+  };
 }
 
-export function fetchCompanyPolicy(conn: ControlPlaneConnection): Promise<CompanyPolicyState> {
-  return runUnwrapped(fetchCompanyPolicyEffect(conn));
-}
+const companyPolicyAtomRuntime = Atom.runtime(
+  layerPolicyControlPlaneClient.pipe(Layer.provide(FetchHttpClient.layer)),
+);
 
-export function saveCompanyPolicy(input: {
-  readonly conn: ControlPlaneConnection;
-  readonly document: ManagedPolicyDocument;
-  readonly etag: string;
-  readonly previousAuditEntries?: ReadonlyArray<RemoteAuditRow> | undefined;
-}): Promise<CompanyPolicyState> {
-  return runUnwrapped(saveCompanyPolicyEffect(input));
-}
+export const companyPolicyCommands = createCompanyPolicyCommands(companyPolicyAtomRuntime);

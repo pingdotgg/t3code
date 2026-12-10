@@ -14,6 +14,7 @@ import {
   PolicyRequestErrors,
   PolicyUnauthorized,
 } from "@t3tools/contracts";
+import { verifyPolicyReadToken } from "@t3tools/shared/planaPolicyToken";
 import * as Http from "alchemy/Http";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -49,8 +50,8 @@ export interface OrgScopedTokens {
 export interface PolicyHttpAuthConfig {
   /** Verifies a signed-in user's Clerk token; an organization admin may manage that organization. */
   readonly verifyClerkToken: ClerkTokenVerifier;
-  /** Shared secret for read-only org policy fetches over the private Worker service binding. */
-  readonly internalToken?: Redacted.Redacted<string> | undefined;
+  /** Shared HMAC key for verifying per-org/per-user sandbox policy tokens minted by the relay. */
+  readonly policySigningKey?: Redacted.Redacted<string> | undefined;
   /** Static token with read access to every organization's policy (`PLANA_POLICY_READ_TOKEN`). */
   readonly readToken?: Redacted.Redacted<string> | undefined;
   /** Per-organization read/admin tokens (`PLANA_POLICY_ORG_TOKENS`). */
@@ -120,11 +121,15 @@ const resolveAuthPrincipal = Effect.fn("PolicyHttp.resolveAuthPrincipal")(functi
   auth: PolicyHttpAuthConfig,
 ): Effect.fn.Return<AuthPrincipal | null> {
   if (!token) return null;
-  if (
-    auth.internalToken !== undefined &&
-    (yield* tokensEqual(token, Redacted.value(auth.internalToken)))
-  ) {
-    return { level: "read", scopedOrgId: null, identity: "relay-internal" };
+  if (auth.policySigningKey !== undefined) {
+    const verified = yield* verifyPolicyReadToken(auth.policySigningKey, token);
+    if (verified !== undefined) {
+      return {
+        level: "read",
+        scopedOrgId: verified.orgId,
+        identity: `sandbox-policy:${verified.orgId}:${verified.userId}`,
+      };
+    }
   }
   if (auth.readToken !== undefined && (yield* tokensEqual(token, Redacted.value(auth.readToken)))) {
     return { level: "read", scopedOrgId: null, identity: "read-token" };

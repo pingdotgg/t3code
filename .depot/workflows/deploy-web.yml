@@ -90,6 +90,7 @@ jobs:
         with:
           api-url: ${{ env.INFISICAL_API_URL }}
           identity-id: ${{ env.INFISICAL_IDENTITY_ID }}
+          export-env: "false"
 
       - id: infisical
         name: Load public config and Cloudflare credentials from Infisical

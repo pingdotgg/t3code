@@ -5,20 +5,23 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 
 import {
-  fetchCompanyPolicyEffect,
+  layerPolicyControlPlaneClient,
+  PolicyControlPlaneClient,
   PolicyControlPlaneError,
-  saveCompanyPolicyEffect,
 } from "./companyPolicyState";
 
-describe("companyPolicyState", () => {
+describe("PolicyControlPlaneClient", () => {
   const baseConn = {
     apiUrl: "https://policy.plana.test",
     orgId: "org_genova",
     getBearerToken: () => Promise.resolve("clerk-jwt"),
   };
 
-  const httpLayer = (fetchStub: typeof globalThis.fetch) =>
-    FetchHttpClient.layer.pipe(Layer.provide(Layer.succeed(FetchHttpClient.Fetch, fetchStub)));
+  const clientLayer = (fetchStub: typeof globalThis.fetch) =>
+    layerPolicyControlPlaneClient.pipe(
+      Layer.provide(FetchHttpClient.layer),
+      Layer.provide(Layer.succeed(FetchHttpClient.Fetch, fetchStub)),
+    );
 
   it.effect(
     "round-trips policy versions and encodes conditional saves without content-type on GET",
@@ -49,7 +52,8 @@ describe("companyPolicyState", () => {
         };
 
         yield* Effect.gen(function* () {
-          const fetched = yield* fetchCompanyPolicyEffect(connection);
+          const client = yield* PolicyControlPlaneClient;
+          const fetched = yield* client.fetchPolicy(connection);
           expect(fetched).toEqual({
             document,
             etag: headers.etag,
@@ -57,7 +61,7 @@ describe("companyPolicyState", () => {
             auditEntries: [],
           });
 
-          const saved = yield* saveCompanyPolicyEffect({
+          const saved = yield* client.savePolicy({
             conn: connection,
             document,
             etag: headers.etag,
@@ -68,7 +72,7 @@ describe("companyPolicyState", () => {
             version: 4,
             auditEntries: [],
           });
-        }).pipe(Effect.provide(httpLayer(fetchStub)));
+        }).pipe(Effect.provide(clientLayer(fetchStub)));
 
         for (const { url, init } of requests) {
           expect(url).toContain("/v1/orgs/org%2Fwith%20space/");
@@ -111,12 +115,17 @@ describe("companyPolicyState", () => {
           return new Response("audit unavailable", { status: 503 });
         };
 
-        const saved = yield* saveCompanyPolicyEffect({
-          conn: baseConn,
-          document,
-          etag: '"v4"',
-          previousAuditEntries: [],
-        }).pipe(Effect.provide(httpLayer(fetchStub)));
+        const saved = yield* PolicyControlPlaneClient.pipe(
+          Effect.flatMap((client) =>
+            client.savePolicy({
+              conn: baseConn,
+              document,
+              etag: '"v4"',
+              previousAuditEntries: [],
+            }),
+          ),
+          Effect.provide(clientLayer(fetchStub)),
+        );
         expect(saved.etag).toBe('"v5"');
         expect(saved.version).toBe(5);
         expect(saved.auditEntries).toEqual([]);
@@ -133,11 +142,11 @@ describe("companyPolicyState", () => {
       ] as const) {
         const fetchStub: typeof globalThis.fetch = async () =>
           new Response(JSON.stringify({ error: "" }), { status });
-        const failure = yield* saveCompanyPolicyEffect({
-          conn: baseConn,
-          document,
-          etag: '"v1"',
-        }).pipe(Effect.flip, Effect.provide(httpLayer(fetchStub)));
+        const failure = yield* PolicyControlPlaneClient.pipe(
+          Effect.flatMap((client) => client.savePolicy({ conn: baseConn, document, etag: '"v1"' })),
+          Effect.flip,
+          Effect.provide(clientLayer(fetchStub)),
+        );
         expect(failure).toBeInstanceOf(PolicyControlPlaneError);
         expect(failure.conflict).toBe(expectedConflict);
         expect(failure.message).toContain(expectedSubstring);

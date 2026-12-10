@@ -1,4 +1,4 @@
-import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
+import { EnvironmentId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -11,6 +11,7 @@ import {
   MANAGED_ENDPOINT_ZONE_OWNER_STAGE,
   managedEndpointTunnelNamePrefix,
 } from "../deploymentConfig.ts";
+import * as EnvironmentWakeClient from "./EnvironmentWakeClient.ts";
 import * as ManagedEndpointAllocations from "./ManagedEndpointAllocations.ts";
 import * as ManagedEndpointProvider from "./ManagedEndpointProvider.ts";
 
@@ -158,6 +159,7 @@ const make = Effect.gen(function* () {
   const tunnels = yield* ManagedEndpointProvider.ManagedEndpointTunnelClient;
   const allocations = yield* ManagedEndpointAllocations.ManagedEndpointAllocations;
   const provider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
+  const wakeClient = yield* EnvironmentWakeClient.EnvironmentWakeClient;
 
   const sweep = Effect.gen(function* () {
     const mode = config.managedEndpointCleanupMode ?? "off";
@@ -303,14 +305,6 @@ const make = Effect.gen(function* () {
         skippedOrphan += 1;
         continue;
       }
-      // A pauseable sandbox keeps its tunnel across idle sleep while linked, so resume needs no new tunnel.
-      if (
-        owner.linked === true &&
-        owner.environmentId === sandboxEnvironmentIdForUser(owner.userId)
-      ) {
-        skippedRetained += 1;
-        continue;
-      }
       const legacy = !owner.recoveryEnabled;
       if (legacy) {
         skippedLegacy += 1;
@@ -355,6 +349,16 @@ const make = Effect.gen(function* () {
           if (stopDeleting || (yield* Clock.currentTimeMillis) >= deleteDeadline) {
             stopDeleting = true;
             truncated = true;
+            return;
+          }
+          // A pauseable sandbox keeps its tunnel across idle sleep, so resume needs no new tunnel.
+          if (
+            yield* wakeClient.retainIdleTunnel({
+              userId: candidate.owner.userId,
+              environmentId: EnvironmentId.make(candidate.owner.environmentId),
+            })
+          ) {
+            skippedRetained += 1;
             return;
           }
           attempted += 1;

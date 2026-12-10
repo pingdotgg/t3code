@@ -1,5 +1,4 @@
 import { describe, expect, it } from "@effect/vitest";
-import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -7,6 +6,7 @@ import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as RelayConfiguration from "../Config.ts";
+import * as EnvironmentWakeClient from "./EnvironmentWakeClient.ts";
 import * as ManagedEndpointAllocations from "./ManagedEndpointAllocations.ts";
 import * as ManagedEndpointProvider from "./ManagedEndpointProvider.ts";
 import * as ManagedEndpointReaper from "./ManagedEndpointReaper.ts";
@@ -43,13 +43,10 @@ function recoverableOwners(
 function allocation(input: {
   readonly tunnelId: string | null;
   readonly recoveryEnabled: boolean;
-  readonly userId?: string;
-  readonly environmentId?: string;
-  readonly linked?: boolean;
 }): ManagedEndpointAllocations.ManagedEndpointTunnelAllocation {
   return {
-    userId: input.userId ?? "user-1",
-    environmentId: input.environmentId ?? `environment-${input.tunnelId ?? "pending"}`,
+    userId: "user-1",
+    environmentId: `environment-${input.tunnelId ?? "pending"}`,
     hostname: `${input.tunnelId ?? "pending"}.example.test`,
     tunnelId: input.tunnelId,
     tunnelName: `${PREFIX}aaaaaaaaaaaaaaaa`,
@@ -60,7 +57,6 @@ function allocation(input: {
     generation: 1,
     tunnelReleasedAt: null,
     recoveryEnabled: input.recoveryEnabled,
-    linked: input.linked ?? true,
   };
 }
 
@@ -83,6 +79,7 @@ function harness(input?: {
   readonly legacyTunnelGraceMinutes?: number;
   readonly releaseDelayMs?: number;
   readonly listDelayMs?: number;
+  readonly retainEnvironmentIds?: ReadonlySet<string>;
 }) {
   const listRequests: ManagedEndpointProvider.ManagedEndpointTunnelListRequest[] = [];
   const deleted: string[] = [];
@@ -261,6 +258,12 @@ function harness(input?: {
           ManagedEndpointProvider.layerTunnelClient(tunnelClient),
           Layer.succeed(ManagedEndpointProvider.ManagedEndpointProvider, provider),
           Layer.succeed(ManagedEndpointAllocations.ManagedEndpointAllocations, allocationService),
+          input?.retainEnvironmentIds
+            ? Layer.mock(EnvironmentWakeClient.EnvironmentWakeClient, {
+                retainIdleTunnel: (target) =>
+                  Effect.succeed(input.retainEnvironmentIds?.has(target.environmentId) ?? false),
+              })
+            : EnvironmentWakeClient.layerNoop,
         ),
       ),
     ),
@@ -590,69 +593,41 @@ describe("ManagedEndpointReaper", () => {
   });
 
   it.effect(
-    "retains tunnels for linked sandbox environments and skips them before the candidate limit",
+    "retains tunnels for pauseable sandbox environments even when cleanup is enabled",
     () => {
-      const limit = ManagedEndpointReaper.MANAGED_ENDPOINT_SWEEP_ATTEMPT_LIMIT;
-      // More than the attempt limit of linked sandboxes must not starve laptop tunnels after them.
-      // Split across both statuses so every page fits within the 5-page-per-status list cap.
-      const perStatus = Math.ceil((limit + 10) / 2);
-      const sandboxTunnels = (["down", "inactive"] as const).flatMap((status, statusIdx) =>
-        Array.from({ length: perStatus }, (_, index) =>
-          tunnel({
-            id: `sandbox-paused-${status}-${index}`,
-            suffix: `${statusIdx}${(index + 1).toString(16).padStart(15, "0")}`,
-            status,
-            timestamp: "2026-08-25T10:00:00.000Z",
-          }),
-        ),
-      );
-      const unlinkedSandboxTunnel = tunnel({
-        id: "sandbox-unlinked",
-        suffix: "eeeeeeeeeeeeeeee",
+      const sandboxTunnel = tunnel({
+        id: "sandbox-paused-1",
+        suffix: "aaaaaaaaaaaaaaaa",
         status: "down",
-        timestamp: "2026-07-16T12:00:00.000Z",
+        timestamp: "2026-08-25T11:00:00.000Z",
       });
       const laptopTunnel = tunnel({
         id: "laptop-down-1",
-        suffix: "ffffffffffffffff",
+        suffix: "bbbbbbbbbbbbbbbb",
         status: "down",
-        timestamp: "2026-08-25T10:00:00.000Z",
+        timestamp: "2026-08-25T11:00:00.000Z",
       });
       const state = harness({
-        tunnels: [...sandboxTunnels, unlinkedSandboxTunnel, laptopTunnel],
+        tunnels: [sandboxTunnel, laptopTunnel],
         allocations: [
-          ...sandboxTunnels.map((entry, index) =>
-            allocation({
-              tunnelId: entry.id!,
-              recoveryEnabled: true,
-              userId: `sandbox-user-${index}`,
-              environmentId: sandboxEnvironmentIdForUser(`sandbox-user-${index}`),
-              linked: true,
-            }),
-          ),
-          allocation({
-            tunnelId: "sandbox-unlinked",
-            recoveryEnabled: false,
-            userId: "unlinked-sandbox-user",
-            environmentId: sandboxEnvironmentIdForUser("unlinked-sandbox-user"),
-            linked: false,
-          }),
-          allocation({ tunnelId: "laptop-down-1", recoveryEnabled: true, linked: true }),
+          allocation({ tunnelId: "sandbox-paused-1", recoveryEnabled: true }),
+          allocation({ tunnelId: "laptop-down-1", recoveryEnabled: true }),
         ],
         cleanupMode: "enabled",
         legacyCleanupMode: "enabled",
+        retainEnvironmentIds: new Set(["environment-sandbox-paused-1"]),
       });
 
       return Effect.gen(function* () {
         yield* TestClock.setTime(NOW_MILLIS);
         const reaper = yield* ManagedEndpointReaper.ManagedEndpointReaper;
         expect(yield* reaper.sweep).toMatchObject({
-          scanned: sandboxTunnels.length + 2,
-          skippedRetained: sandboxTunnels.length,
-          deleted: 2,
+          scanned: 2,
+          skippedRetained: 1,
+          deleted: 1,
           failed: 0,
         });
-        expect([...state.deleted].sort()).toEqual(["laptop-down-1", "sandbox-unlinked"]);
+        expect(state.deleted).toEqual(["laptop-down-1"]);
       }).pipe(Effect.provide(state.layer));
     },
   );

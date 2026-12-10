@@ -8,7 +8,28 @@ import * as Alchemy from "alchemy";
 import * as Output from "alchemy/Output";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+
+export const MANAGED_AI_GATEWAY_PROVIDERS = ["anthropic"] as const;
+export type ManagedAiGatewayProvider = (typeof MANAGED_AI_GATEWAY_PROVIDERS)[number];
+
+/** Parses `PLANA_AI_GATEWAY_PROVIDERS` (default `"anthropic"`; `"none"` disables AI Gateway). */
+export const resolveEnabledAiGatewayProviders = (
+  raw: string | undefined,
+): ReadonlyArray<ManagedAiGatewayProvider> => {
+  if (raw === undefined || raw.trim().length === 0) return MANAGED_AI_GATEWAY_PROVIDERS;
+  const tokens = raw
+    .split(",")
+    .map((item) => item.trim().toLowerCase())
+    .filter((item) => item.length > 0);
+  if (tokens.includes("none")) return [];
+  return MANAGED_AI_GATEWAY_PROVIDERS.filter((provider) => tokens.includes(provider));
+};
+
+export const EnabledAiGatewayProviders = Config.option(
+  Config.String("PLANA_AI_GATEWAY_PROVIDERS"),
+).pipe(Effect.map((raw) => resolveEnabledAiGatewayProviders(Option.getOrUndefined(raw))));
 
 export interface AiGatewayRuntimeContext {
   readonly accountId: string;

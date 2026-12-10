@@ -2,7 +2,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import {
   ClaudeSettings,
-  ProviderDriverKind,
   ProviderInstanceId,
   type ProviderInstanceEnvironment,
 } from "@t3tools/contracts";
@@ -16,7 +15,6 @@ import * as Schema from "effect/Schema";
 import { expect } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
-import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { processProbeSource } from "../testUtils/processProbe.ts";
 import {
   SYNTHETIC_CLAUDE_CAPABLE_MODEL,
@@ -77,7 +75,6 @@ function withFakeClaudeEnv<A, E, R>(
     settingsLog?: string;
     claudeConfig?: Partial<ClaudeSettings>;
     instanceEnvironment?: ProviderInstanceEnvironment;
-    lockedEnvironment?: ReadonlyArray<{ readonly name: string; readonly value: string }>;
   },
   effectFn: (textGeneration: TextGeneration.TextGeneration["Service"]) => Effect.Effect<A, E, R>,
 ) {
@@ -115,9 +112,6 @@ function withFakeClaudeEnv<A, E, R>(
       ...Object.fromEntries(
         (input.instanceEnvironment ?? []).map(({ name, value }) => [name, String(value)]),
       ),
-      ...Object.fromEntries(
-        (input.lockedEnvironment ?? []).map(({ name, value }) => [name, value]),
-      ),
     };
 
     const config = decodeClaudeSettings(input.claudeConfig ?? {});
@@ -126,27 +120,7 @@ function withFakeClaudeEnv<A, E, R>(
       environment,
       Effect.succeed(SYNTHETIC_CLAUDE_MODEL_CATALOG),
       undefined,
-    ).pipe(
-      Effect.provide(
-        ManagedPolicy.layerTest(
-          input.lockedEnvironment === undefined
-            ? undefined
-            : {
-                schemaVersion: 1,
-                organization: "Example Corp",
-                limits: {
-                  providers: {
-                    instances: {
-                      [ProviderDriverKind.make("claudeAgent")]: {
-                        locked: true,
-                        environment: input.lockedEnvironment,
-                      },
-                    },
-                  },
-                },
-              },
-        ),
-      ),
+      input.instanceEnvironment,
     );
     return yield* effectFn(textGeneration);
   }).pipe(Effect.scoped);
@@ -194,7 +168,14 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
           expectedTools: "Read,Grep,Glob,Bash",
           settingsLog,
           claudeConfig: { homePath: home, launchArgs: `--settings '${launchSettings}'` },
-          lockedEnvironment: [{ name: "ANTHROPIC_BASE_URL", value: "https://gateway.example" }],
+          instanceEnvironment: [
+            {
+              name: "ANTHROPIC_BASE_URL",
+              value: "https://gateway.example",
+              sensitive: false,
+              locked: true,
+            },
+          ],
         },
         (textGeneration) =>
           textGeneration.generateReviewGuide({
@@ -348,7 +329,14 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
           claudeConfig: {
             launchArgs: `--settings '{"env":{"ANTHROPIC_AUTH_TOKEN":"launch-credential","ANTHROPIC_API_KEY":"overridden"}}'`,
           },
-          lockedEnvironment: [{ name: "ANTHROPIC_API_KEY", value: "locked-credential" }],
+          instanceEnvironment: [
+            {
+              name: "ANTHROPIC_API_KEY",
+              value: "locked-credential",
+              sensitive: true,
+              locked: true,
+            },
+          ],
         },
         (textGeneration) =>
           textGeneration.generateThreadTitle({

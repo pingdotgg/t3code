@@ -23,14 +23,46 @@ const layerFakePolicyStorage = () => {
     PolicyStorage,
     PolicyStorage.of({
       getPolicy: (orgId) => Effect.succeed(policies.get(orgId) ?? null),
-      writePolicyAndAudit: ({ orgId, expectedVersion, policy, audit: entry }) =>
+      writePolicyAndAudit: ({
+        orgId,
+        expectedEtag,
+        startingEtag,
+        etag,
+        document,
+        actor,
+        timestamp,
+        auditId,
+      }) =>
         Effect.sync(() => {
-          if ((policies.get(orgId)?.version ?? null) !== expectedVersion) {
-            return "conflict" as const;
+          const existing = policies.get(orgId) ?? null;
+          if (expectedEtag === "*") {
+            if (existing === null) return { _tag: "conflict" as const };
+          } else if (expectedEtag === null) {
+            if (existing !== null) return { _tag: "conflict" as const };
+          } else if (typeof expectedEtag === "string") {
+            const currentEtag = existing === null ? startingEtag : existing.etag;
+            if (currentEtag !== expectedEtag) return { _tag: "conflict" as const };
           }
-          policies.set(orgId, policy);
-          audit.unshift(entry);
-          return "ok" as const;
+          const nextPolicy: StoredOrgPolicy = {
+            orgId,
+            version: (existing?.version ?? 0) + 1,
+            etag,
+            document,
+            updatedBy: actor,
+            updatedAt: timestamp,
+          };
+          policies.set(orgId, nextPolicy);
+          audit.unshift({
+            id: auditId,
+            orgId,
+            scope: "org_policy",
+            action: existing === null ? "create" : "update",
+            key: "policy",
+            actor,
+            summary: `Updated org policy to v${nextPolicy.version} (${document.organization}).`,
+            createdAt: timestamp,
+          });
+          return { _tag: "ok" as const, policy: nextPolicy };
         }),
       listAuditLog: (orgId, limit) =>
         Effect.sync(() => audit.filter((entry) => entry.orgId === orgId).slice(0, limit)),
@@ -146,7 +178,7 @@ it.live("lets a Clerk organization admin manage only their own organization", ()
         HttpRouter.toWebHandler(
           PolicyHttp.layer({
             verifyClerkToken: clerk.verifier,
-            internalToken: Redacted.make("internal-read-secret"),
+            readToken: Redacted.make("internal-read-secret"),
           }).pipe(Layer.provide([serviceLayer, HttpServer.layerServices])),
           { disableLogger: true },
         ),

@@ -52,3 +52,27 @@ The web build needs `VITE_PLANA_POLICY_URL`: `https://policy.planasolutions.ai` 
 ## The starting policy
 
 The policy service creates a new organization's policy from [`packages/shared/src/planaStartingPolicy.ts`](../../packages/shared/src/planaStartingPolicy.ts) the first time it is read. It is Plana's look as ordinary policy entries: the name and logo, the hidden surfaces, `defaultTheme` locked to the published `plana` theme, and client defaults such as Swedish and one-line sidebar rows. An admin changes or removes them under **Edit company policy** like any other entry. A web build with `VITE_PLANA_POLICY_URL` shows the same policy before anyone signs in, until the organization's own policy arrives.
+
+## Secrets
+
+All of these are in Infisical project `plana-policy`, in the stage's environment.
+
+| Path            | Read by                 | Clerk-related keys                                                                                                                                          |
+| --------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/`             | the policy service      | `CLERK_SECRET_KEY`, `CLERK_JWT_AUDIENCE`, `PLANA_POLICY_SIGNING_KEY` (HMAC-signed sandbox tokens), and optional legacy `PLANA_POLICY_ORG_TOKENS`            |
+| `/relay`        | the relay deploy        | `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `CLERK_JWT_AUDIENCE`, `CLERK_JWT_TEMPLATE`, `T3CODE_CLERK_CLI_OAUTH_CLIENT_ID`, `CLERK_WEBHOOK_SIGNING_SECRET` |
+| `/sandbox-wake` | the sandbox wake Worker | `T3CODE_CLERK_PUBLISHABLE_KEY`, `T3CODE_CLERK_JWT_TEMPLATE`, `T3CODE_CLERK_CLI_OAUTH_CLIENT_ID`, `PLANA_POLICY_SIGNING_KEY`                                 |
+| none            | the web build           | `VITE_CLERK_PUBLISHABLE_KEY`, `VITE_CLERK_JWT_TEMPLATE`, `VITE_CLERK_CLI_OAUTH_CLIENT_ID`, `VITE_T3CODE_RELAY_URL`, `VITE_PLANA_POLICY_URL`                 |
+
+Nothing reads `PLANA_POLICY_ADMIN_TOKEN`, `PLANA_POLICY_ALLOWED_ORIGINS`, `PLANA_SANDBOX_ORG_ID`, or `PLANA_SANDBOX_POLICY_TOKEN` any more; delete them where they remain.
+
+## Moving to the production instance
+
+The production values are staged in Infisical `plana-policy`, env `prod`, folder `/clerk-prod-staging`.
+
+1. Apply the script to `prod` and invite the admins, as above.
+2. Copy the staged values into the live paths in the table.
+3. Deploy the relay, the policy service (`alchemy deploy --stage prod` in `infra/plana`), the sandbox wake Worker (`alchemy deploy sandboxWake.run.ts --stage prod`), then the web app. The web app is the Cloudflare Worker `plana-dashboard-web` on `dashboard.planasolutions.ai`.
+4. Rebuild the desktop app, since it embeds the publishable key. Sandboxes get the key from the wake Worker when they're created, so existing ones keep the old key until they're recreated.
+5. Policies stored under an old organization id don't follow. Re-publish them from **Edit company policy** under the new `org_…` id.
+6. Check: sign in on the web app, open Settings, choose **Edit company policy**, and load the customer organization. A member without the admin role sees no such button.

@@ -29,7 +29,6 @@ export interface ManagedEndpointAllocation {
 
 export interface ManagedEndpointTunnelAllocation extends ManagedEndpointAllocation {
   readonly recoveryEnabled: boolean;
-  readonly linked?: boolean;
 }
 
 const MANAGED_ENDPOINT_ALLOCATION_LOOKUP_BATCH_SIZE = 500;
@@ -489,7 +488,6 @@ const make = Effect.gen(function* () {
                         recoveryEnabledAt !== null &&
                         recoveryEnvironmentPublicKey !== null &&
                         recoveryEnvironmentPublicKey === linkedEnvironmentPublicKey,
-                      linked: linkedEnvironmentPublicKey !== null,
                     }),
                   ),
                 ),

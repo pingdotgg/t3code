@@ -3,7 +3,7 @@
 #
 # Changes made by the migration:
 # - Added .depot/ paths alongside .github/ in checkout sparse-checkout (kept .github/ so steps that still reference it keep working)
-# - Rewrote .github/ path references to .depot/ (except shared ci-changes and setup-apt-mirrors actions)
+# - Rewrote .github/ path references to .depot/ (local actions are copies in .depot/actions)
 #
 # Changes made by hand after the migration (redo these when regenerating):
 # - runs-on: Blacksmith labels mapped to the same size on Depot (8 vCPU -> depot-ubuntu-24.04-8,
@@ -56,6 +56,7 @@ jobs:
             /pnpm-workspace.yaml
             /.github/scripts/ci-changes.cjs
             /.github/actions/ci-changes/
+            /.depot/actions/ci-changes/
             /*/package.json
             /*/*/package.json
             /apps/mobile-nitro/Modules/*/package.json
@@ -63,7 +64,7 @@ jobs:
           sparse-checkout-cone-mode: false
       - name: Detect affected jobs
         id: detect
-        uses: ./.github/actions/ci-changes
+        uses: ./.depot/actions/ci-changes
   # Lint and the desktop build each get a runner so they run side by side.
   # Typecheck shares the build's install. Lint always runs: it formats every
   # file, docs included. The `Check` job at the end of this file passes only
@@ -136,7 +137,7 @@ jobs:
             !/.repos/
             !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
           sparse-checkout-cone-mode: false
-      - uses: ./.github/actions/setup-apt-mirrors
+      - uses: ./.depot/actions/setup-apt-mirrors
         if: needs.changes.outputs.build != 'false'
       # Runs in the background while Vite+ installs; the step before the build waits for it.
       # Xvfb is for the desktop launch check below.
@@ -281,7 +282,7 @@ jobs:
             !/.repos/
             !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
           sparse-checkout-cone-mode: false
-      - uses: ./.github/actions/setup-apt-mirrors
+      - uses: ./.depot/actions/setup-apt-mirrors
       # The desktop tests compile the browser secret helper. The install runs in
       # the background while Vite+ installs; the step before the tests waits for it.
       - name: Start installing browser secret helper build libraries
@@ -455,7 +456,7 @@ jobs:
           sparse-checkout-cone-mode: false
       - name: Detect affected jobs
         id: changes
-        uses: ./.github/actions/ci-changes
+        uses: ./.depot/actions/ci-changes
       - name: Setup Vite+
         if: steps.changes.outputs.test_server != 'false'
         uses: ./.depot/actions/setup-ci-deps

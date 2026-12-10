@@ -28,7 +28,6 @@ import {
   verifyRelayJwt,
 } from "@t3tools/shared/relayJwt";
 import { stableStringify } from "@t3tools/shared/relaySigning";
-import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Signature from "effect/crypto/Signature";
@@ -46,7 +45,7 @@ import * as HttpClientError from "effect/http/HttpClientError";
 import { diagnoseEndpointFailure } from "./endpointFailure.ts";
 import * as EnvironmentLinks from "./EnvironmentLinks.ts";
 import * as ManagedEndpointAllocations from "./ManagedEndpointAllocations.ts";
-import * as RelaySandboxes from "./RelaySandboxes.ts";
+import * as SandboxWake from "./SandboxWake.ts";
 import * as RelayConfiguration from "../Config.ts";
 import * as CloudMintSigner from "../auth/CloudMintSigner.ts";
 import { isManagedEndpointHostname } from "../deploymentConfig.ts";
@@ -373,7 +372,7 @@ export function validateManagedEndpoint(input: {
 const make = Effect.gen(function* () {
   const links = yield* EnvironmentLinks.EnvironmentLinks;
   const allocations = yield* ManagedEndpointAllocations.ManagedEndpointAllocations;
-  const sandboxClient = yield* RelaySandboxes.SandboxClient;
+  const sandboxWake = yield* SandboxWake.SandboxWake;
   const settings = yield* RelayConfiguration.RelayConfiguration;
   const httpClient = yield* HttpClient.HttpClient;
   const random = yield* SecureRandom.SecureRandom;
@@ -597,6 +596,11 @@ const make = Effect.gen(function* () {
         link,
         allocation,
       });
+      yield* SandboxWake.beforeConnect(sandboxWake, {
+        userId: input.userId,
+        environmentId: link.environmentId,
+        httpBaseUrl: endpoint.httpBaseUrl,
+      });
       const now = yield* DateTime.now;
       const expiresAt = DateTime.add(now, { minutes: 2 });
       const nonce = yield* random.uuidV4().pipe(
@@ -647,58 +651,39 @@ const make = Effect.gen(function* () {
               }),
           ),
         );
-      const isOwnSandbox =
-        sandboxClient.available && link.environmentId === sandboxEnvironmentIdForUser(input.userId);
-      const wakeSandboxInBackground = () =>
-        isOwnSandbox
-          ? sandboxClient.background(
-              sandboxClient.ensureSandbox({ userId: input.userId, linked: true }).pipe(
-                Effect.tapError((error) =>
-                  Effect.logWarning("Background sandbox wake failed", {
-                    environmentId: link.environmentId,
-                    reason: error.reason,
-                  }),
-                ),
-                Effect.ignore,
-              ),
-            )
-          : Effect.void;
       const environmentClient = yield* makeEnvironmentClient(endpoint.httpBaseUrl);
-      const responseOption = yield* environmentClient.connect
+      const decoded = yield* environmentClient.connect
         .t3MintCredential({ payload: { proof } })
         .pipe(
           withoutRedirects,
-          Effect.result,
+          Effect.catch((cause) =>
+            diagnoseEndpointFailure(cause).pipe(
+              Effect.flatMap((diagnosis) =>
+                Effect.fail(
+                  new EnvironmentMintRequestFailed({
+                    environmentId: input.environmentId,
+                    operation: "connect",
+                    cause,
+                    ...diagnosis,
+                  }),
+                ),
+              ),
+            ),
+          ),
           Effect.timeoutOption(Duration.millis(ENVIRONMENT_MINT_REQUEST_TIMEOUT_MS)),
+          Effect.flatMap(
+            Option.match({
+              onNone: () =>
+                Effect.fail(
+                  new EnvironmentMintRequestTimedOut({
+                    environmentId: input.environmentId,
+                    timeoutMs: ENVIRONMENT_MINT_REQUEST_TIMEOUT_MS,
+                  }),
+                ),
+              onSome: Effect.succeed,
+            }),
+          ),
         );
-      if (Option.isNone(responseOption)) {
-        yield* wakeSandboxInBackground();
-        return yield* new EnvironmentMintRequestTimedOut({
-          environmentId: input.environmentId,
-          timeoutMs: ENVIRONMENT_MINT_REQUEST_TIMEOUT_MS,
-        });
-      }
-      if (Result.isFailure(responseOption.value)) {
-        const cause = responseOption.value.failure;
-        const diagnosis = yield* diagnoseEndpointFailure(cause);
-        if (
-          isOwnSandbox &&
-          (diagnosis.endpointFailure === "tunnel_down" || diagnosis.endpointFailure === "timeout")
-        ) {
-          yield* wakeSandboxInBackground();
-          return yield* new EnvironmentMintRequestTimedOut({
-            environmentId: input.environmentId,
-            timeoutMs: ENVIRONMENT_MINT_REQUEST_TIMEOUT_MS,
-          });
-        }
-        return yield* new EnvironmentMintRequestFailed({
-          environmentId: input.environmentId,
-          operation: "connect",
-          cause,
-          ...diagnosis,
-        });
-      }
-      const decoded = responseOption.value.success;
       const verified = yield* verifyEnvironmentResponse({
         response: decoded,
         environmentId: input.environmentId,

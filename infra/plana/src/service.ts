@@ -48,10 +48,17 @@ export class PolicyStorage extends Context.Service<
     readonly getPolicy: (orgId: string) => Effect.Effect<StoredOrgPolicy | null, PolicyStoreError>;
     readonly writePolicyAndAudit: (input: {
       readonly orgId: string;
-      readonly expectedVersion: number | null;
-      readonly policy: StoredOrgPolicy;
-      readonly audit: AuditLogEntry;
-    }) => Effect.Effect<"ok" | "conflict", PolicyStoreError>;
+      readonly expectedEtag: string | null | undefined;
+      readonly startingEtag: string;
+      readonly etag: string;
+      readonly document: ManagedPolicyDocument;
+      readonly actor: string;
+      readonly timestamp: string;
+      readonly auditId: string;
+    }) => Effect.Effect<
+      { readonly _tag: "ok"; readonly policy: StoredOrgPolicy } | { readonly _tag: "conflict" },
+      PolicyStoreError
+    >;
     readonly listAuditLog: (
       orgId: string,
       limit: number,
@@ -158,49 +165,26 @@ const make = Effect.gen(function* () {
     input: Parameters<PolicyControlPlane["Service"]["putOrgPolicy"]>[0],
   ) {
     const document = yield* validateOrgPolicyDocument(input.document);
-    const etag = yield* computePolicyEtag(document);
-    const previous = yield* storage.getPolicy(input.orgId);
-
-    const { expectedEtag } = input;
-    if (expectedEtag === "*") {
-      if (previous === null) return yield* policyConflict();
-    } else if (expectedEtag === null) {
-      if (previous !== null) return yield* policyConflict();
-    } else if (typeof expectedEtag === "string") {
-      const currentEtag =
-        previous === null ? yield* computePolicyEtag(STARTING_ORG_POLICY) : previous.etag;
-      if (currentEtag !== expectedEtag) return yield* policyConflict();
-    }
-
-    const timestamp = yield* nowIso;
-    const nextPolicy: StoredOrgPolicy = {
-      orgId: input.orgId,
-      version: (previous?.version ?? 0) + 1,
-      etag,
-      document,
-      updatedBy: input.actor,
-      updatedAt: timestamp,
-    };
-    const audit: AuditLogEntry = {
-      // @effect-diagnostics cryptoRandomUUIDInEffect:off -- Uses WebCrypto randomUUID directly without SecureRandom wrapper.
-      id: crypto.randomUUID(),
-      orgId: input.orgId,
-      scope: "org_policy",
-      action: previous === null ? "create" : "update",
-      key: "policy",
-      actor: input.actor,
-      summary: `Updated org policy to v${nextPolicy.version} (${document.organization}).`,
-      createdAt: timestamp,
-    };
+    const [etag, startingEtag, timestamp] = yield* Effect.all([
+      computePolicyEtag(document),
+      computePolicyEtag(STARTING_ORG_POLICY),
+      nowIso,
+    ]);
+    // @effect-diagnostics cryptoRandomUUIDInEffect:off -- Uses WebCrypto randomUUID directly without SecureRandom wrapper.
+    const auditId = crypto.randomUUID();
 
     const outcome = yield* storage.writePolicyAndAudit({
       orgId: input.orgId,
-      expectedVersion: previous?.version ?? null,
-      policy: nextPolicy,
-      audit,
+      expectedEtag: input.expectedEtag,
+      startingEtag,
+      etag,
+      document,
+      actor: input.actor,
+      timestamp,
+      auditId,
     });
-    if (outcome === "conflict") return yield* policyConflict();
-    return nextPolicy;
+    if (outcome._tag === "conflict") return yield* policyConflict();
+    return outcome.policy;
   });
 
   const listAuditLog = Effect.fn("PolicyControlPlane.listAuditLog")(function* (

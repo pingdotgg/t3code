@@ -273,7 +273,7 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
                 ProviderInstanceId.make("codex")
               ]?.environment,
           );
-        const pinned = variable("Https_Proxy", "http://gateway");
+        const pinned = { ...variable("Https_Proxy", "http://gateway"), locked: true };
         assert.deepEqual(yield* environmentOn("win32"), [pinned]);
         assert.deepEqual(yield* environmentOn("linux"), [
           variable("HTTPS_PROXY", "http://mine"),
@@ -716,134 +716,6 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
         );
         assert.strictEqual(recovered.summary?.organization, "Acme");
         assert.strictEqual(recovered.summary?.limits?.maxRuntimeMode, "auto-accept-edits");
-      }).pipe(Effect.scoped),
-  );
-
-  it.effect(
-    "redacts sensitive overlay credentials from managed-policy-cache.json and refreshes cleanly after outage recovery",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const dir = yield* fs.makeTempDirectoryScoped();
-        const cachePath = `${dir}/managed-policy-cache.json`;
-        const mcpSecret = "workspace-mcp-secret-token";
-        const gatewaySecret = "cf-aig-gateway-secret";
-        const liveDocument: ManagedPolicyDocument = {
-          schemaVersion: 1,
-          organization: "Acme",
-          settings: {
-            "mcpServers.executor": {
-              locked: true,
-              value: {
-                enabled: true,
-                transport: {
-                  type: "http",
-                  url: "https://executor.example.test/mcp",
-                  headers: [
-                    {
-                      name: "Authorization",
-                      value: `Bearer ${mcpSecret}`,
-                      sensitive: true,
-                    },
-                  ],
-                },
-              },
-            },
-          },
-          limits: {
-            providers: {
-              instances: {
-                [ProviderDriverKind.make("claudeAgent")]: {
-                  locked: true,
-                  environment: [
-                    { name: "ANTHROPIC_BASE_URL", value: "https://gateway.example/anthropic" },
-                    {
-                      name: "ANTHROPIC_CUSTOM_HEADERS",
-                      value: `cf-aig-authorization: Bearer ${gatewaySecret}`,
-                      sensitive: true,
-                    },
-                  ],
-                },
-              },
-            },
-          },
-        };
-
-        const seedLayer = ManagedPolicy.layerFromSource.pipe(
-          Layer.provide(
-            Layer.effect(
-              ManagedPolicy.PolicySource,
-              ManagedPolicy.makeRemotePolicySource({
-                url: "https://policy.example/v1/orgs/acme/policy",
-                cachePath,
-                bootRetries: 1,
-                bootRetryDelay: 0,
-              }),
-            ),
-          ),
-          Layer.provide(FetchHttpClient.layer),
-          Layer.provide(
-            Layer.succeed(FetchHttpClient.Fetch, async () =>
-              Response.json(liveDocument, { headers: { etag: '"v-secrets"' } }),
-            ),
-          ),
-        );
-        const seeded = yield* Effect.service(ManagedPolicy.ManagedPolicy).pipe(
-          Effect.provide(seedLayer),
-        );
-        assert.include(JSON.stringify(seeded.document), mcpSecret);
-        assert.include(JSON.stringify(seeded.document), gatewaySecret);
-
-        const persistedRaw = yield* fs.readFileString(cachePath);
-        assert.notInclude(persistedRaw, mcpSecret);
-        assert.notInclude(persistedRaw, gatewaySecret);
-        assert.include(persistedRaw, "https://executor.example.test/mcp");
-        assert.include(persistedRaw, "https://gateway.example/anthropic");
-
-        // Boot outage falls back to redacted cache, and recovery fetches full live secrets (no 304).
-        let phase: "outage" | "recovered" = "outage";
-        let sawIfNoneMatch = false;
-        const recoveryLayer = ManagedPolicy.layerFromSource.pipe(
-          Layer.provide(
-            Layer.effect(
-              ManagedPolicy.PolicySource,
-              ManagedPolicy.makeRemotePolicySource({
-                url: "https://policy.example/v1/orgs/acme/policy",
-                cachePath,
-                bootRetries: 0,
-                bootRetryDelay: 0,
-              }),
-            ),
-          ),
-          Layer.provide(FetchHttpClient.layer),
-          Layer.provide(
-            Layer.succeed(FetchHttpClient.Fetch, async (input) => {
-              const req = new Request(input);
-              if (req.headers.get("if-none-match") !== null) {
-                sawIfNoneMatch = true;
-              }
-              if (phase === "outage") throw new TypeError("fetch failed");
-              return Response.json(liveDocument, { headers: { etag: '"v-secrets"' } });
-            }),
-          ),
-        );
-        const policy = yield* Effect.service(ManagedPolicy.ManagedPolicy).pipe(
-          Effect.provide(recoveryLayer),
-        );
-        assert.notInclude(JSON.stringify(policy.document), mcpSecret);
-        assert.notInclude(JSON.stringify(policy.document), gatewaySecret);
-        assert.deepEqual(
-          policy.summary?.limits?.providers?.lockedInstanceFields?.[
-            ProviderDriverKind.make("claudeAgent")
-          ],
-          ["environment.ANTHROPIC_BASE_URL", "environment.ANTHROPIC_CUSTOM_HEADERS"],
-        );
-
-        phase = "recovered";
-        yield* policy.reload;
-        assert.isFalse(sawIfNoneMatch);
-        assert.include(JSON.stringify(policy.document), mcpSecret);
-        assert.include(JSON.stringify(policy.document), gatewaySecret);
       }).pipe(Effect.scoped),
   );
 

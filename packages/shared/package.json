@@ -764,6 +764,10 @@
       "types": "./src/planaTheme.ts",
       "import": "./src/planaTheme.ts"
     },
+    "./planaPolicyToken": {
+      "types": "./src/planaPolicyToken.ts",
+      "import": "./src/planaPolicyToken.ts"
+    },
     "./planaConfig": {
       "types": "./src/planaConfig.ts",
       "import": "./src/planaConfig.ts"

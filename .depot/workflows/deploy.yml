@@ -141,28 +141,13 @@ jobs:
             latest=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
             if [[ "$latest" != "$TESTED_SHA" ]]; then
               echo "main is at $latest, newer than the tested $TESTED_SHA; skipping deploys."
-            elif ! git rev-parse --verify HEAD^1 >/dev/null 2>&1; then
-              echo "No parent commit for diff; enabling all deploy targets."
+            else
+              # Let Alchemy diff each stack so multi-commit pushes and shared dependency/patch
+              # changes are never silently skipped by a single-commit path regex.
               executor=true
               plana_policy=true
               relay=true
               sandbox_wake=true
-            else
-              changed=$(git diff --name-only --no-renames HEAD^1 HEAD)
-              echo "Changed files:"
-              printf '%s\n' "$changed"
-              if grep -Eq '^(infra/executor/|pnpm-lock\.yaml$|pnpm-workspace\.yaml$)' <<<"$changed"; then
-                executor=true
-              fi
-              if grep -Eq '^(infra/plana/|packages/(client-runtime|contracts|sandbox-core|shared)/|pnpm-lock\.yaml$|pnpm-workspace\.yaml$)' <<<"$changed"; then
-                plana_policy=true
-              fi
-              if grep -Eq '^(infra/relay/|packages/(client-runtime|contracts|shared)/|pnpm-lock\.yaml$|pnpm-workspace\.yaml$)' <<<"$changed"; then
-                relay=true
-              fi
-              if grep -Eq '^(infra/plana/|packages/(contracts|sandbox-core|shared)/|apps/server/|packages/(provider-|issue-tracker-|source-control-|secret-provider-|ssh/|tailscale/|audio-cpp/|effect-)|scripts/lib/cli-external-packages\.ts$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$)' <<<"$changed"; then
-                sandbox_wake=true
-              fi
             fi
           fi
 
@@ -205,6 +190,8 @@ jobs:
               - --filter=t3code-plana-executor...
       - name: Mint Depot OIDC token for Infisical
         uses: ./.depot/actions/infisical-oidc-login
+        with:
+          audience: ${{ env.INFISICAL_OIDC_AUDIENCE }}
       - name: Deploy Plana Executor stack
         run: vp run --filter t3code-plana-executor deploy --stage ${{ needs.detect.outputs.executor_stage }} --yes --no-input ${{ inputs.force && '--force' || '' }}
 
@@ -236,6 +223,8 @@ jobs:
               - --filter=t3code-plana-policy...
       - name: Mint Depot OIDC token for Infisical
         uses: ./.depot/actions/infisical-oidc-login
+        with:
+          audience: ${{ env.INFISICAL_OIDC_AUDIENCE }}
       - name: Deploy Plana Policy stack
         run: vp run --filter t3code-plana-policy deploy --stage ${{ needs.detect.outputs.plana_policy_stage }} --yes --no-input ${{ inputs.force && '--force' || '' }}
 
@@ -267,6 +256,8 @@ jobs:
               - --filter=t3code-relay...
       - name: Mint Depot OIDC token for Infisical
         uses: ./.depot/actions/infisical-oidc-login
+        with:
+          audience: ${{ env.INFISICAL_OIDC_AUDIENCE }}
       - name: Deploy Relay stack
         run: vp run --filter t3code-relay deploy --stage ${{ needs.detect.outputs.relay_stage }} --yes --no-input ${{ inputs.force && '--force' || '' }}
       - name: Smoke check Relay /health
@@ -312,21 +303,9 @@ jobs:
               - --filter=t3...
       - name: Mint Depot OIDC token for Infisical
         uses: ./.depot/actions/infisical-oidc-login
+        with:
+          audience: ${{ env.INFISICAL_OIDC_AUDIENCE }}
       - name: Pack sandbox t3 tarball
         run: node infra/plana/scripts/pack-sandbox-t3.ts
       - name: Deploy PlanaSandboxWake stack
-        id: deploy
-        run: |
-          set -euo pipefail
-          log=$(mktemp)
-          vp run --filter t3code-plana-policy deploy sandboxWake.run.ts --stage ${{ needs.detect.outputs.sandbox_wake_stage }} --yes --no-input ${{ inputs.force && '--force' || '' }} | tee "$log"
-          backup_url=$(grep -Eo 'https://[^[:space:]"]+workers\.dev' "$log" | tail -n 1 || true)
-          echo "backup_url=$backup_url" >> "$GITHUB_OUTPUT"
-      - name: Smoke check SandboxBackupApi /health
-        if: steps.deploy.outputs.backup_url != ''
-        env:
-          BACKUP_URL: ${{ steps.deploy.outputs.backup_url }}
-        run: |
-          set -euo pipefail
-          curl -fsS --retry 5 --retry-delay 2 "${BACKUP_URL%/}/health" | grep -qx 'ok'
-          echo "SandboxBackupApi health check passed at ${BACKUP_URL%/}/health"
+        run: vp run --filter t3code-plana-policy deploy sandboxWake.run.ts --stage ${{ needs.detect.outputs.sandbox_wake_stage }} --yes --no-input ${{ inputs.force && '--force' || '' }}

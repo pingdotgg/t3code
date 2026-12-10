@@ -52,14 +52,6 @@ describe("ManagedEndpointAllocations", () => {
                     recoveryEnvironmentPublicKey: "old-key",
                     linkedEnvironmentPublicKey: "new-key",
                   },
-                  {
-                    ...base,
-                    environmentId: "environment-4",
-                    tunnelId: "tunnel-4",
-                    recoveryEnabledAt: "2026-08-25T12:00:00.000Z",
-                    recoveryEnvironmentPublicKey: "old-key",
-                    linkedEnvironmentPublicKey: null,
-                  },
                 ]),
             }),
           };
@@ -73,14 +65,12 @@ describe("ManagedEndpointAllocations", () => {
         "first-tunnel",
         "second-tunnel",
         "third-tunnel",
-        "fourth-tunnel",
       ]);
 
-      expect(result.map((entry) => [entry.tunnelId, entry.recoveryEnabled, entry.linked])).toEqual([
-        ["tunnel-1", true, true],
-        ["tunnel-2", false, true],
-        ["tunnel-3", false, true],
-        ["tunnel-4", false, false],
+      expect(result.map((entry) => [entry.tunnelId, entry.recoveryEnabled])).toEqual([
+        ["tunnel-1", true],
+        ["tunnel-2", false],
+        ["tunnel-3", false],
       ]);
     }).pipe(Effect.provide(layerWithDb(fakeDb)));
   });

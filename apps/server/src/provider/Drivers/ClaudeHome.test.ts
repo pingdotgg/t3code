@@ -2,12 +2,9 @@ import * as NodeOS from "node:os";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { ProviderDriverKind } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-
-import * as ManagedPolicy from "../../policy/ManagedPolicy.ts";
 
 import {
   lockedClaudeEnvironment,
@@ -109,29 +106,16 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
             name: "CLAUDE_CODE_ENTRYPOINT",
             value: "corp-locked",
             sensitive: false,
+            locked: true,
           },
         ];
-        const lockedPolicy = ManagedPolicy.layerTest({
-          schemaVersion: 1,
-          organization: "Example Corp",
-          limits: {
-            providers: {
-              instances: {
-                [ProviderDriverKind.make("claudeAgent")]: {
-                  locked: true,
-                  environment: [{ name: "CLAUDE_CODE_ENTRYPOINT", value: "corp-locked" }],
-                },
-              },
-            },
-          },
-        });
         const mergedLocked = yield* mergeClaudeProcessEnvironment(
           { homePath, enabled: true },
           lockedInstance,
           host,
-        ).pipe(Effect.provide(lockedPolicy));
+        );
         expect(mergedLocked.CLAUDE_CODE_ENTRYPOINT).toBe("corp-locked");
-        expect(yield* lockedClaudeEnvironment().pipe(Effect.provide(lockedPolicy))).toEqual({
+        expect(lockedClaudeEnvironment(lockedInstance, mergedLocked)).toEqual({
           CLAUDE_CODE_ENTRYPOINT: "corp-locked",
         });
       }),

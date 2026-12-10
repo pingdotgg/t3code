@@ -51,18 +51,18 @@ const readProvisioningConfig = Effect.fn("SandboxWake.readProvisioningConfig")(f
     yield* Config.option(Config.String("PLANA_BACKUP_CREDENTIALS_URL")),
     (value) => value.trim().length > 0,
   );
-  const policyApiUrl = yield* (yield* Cloudflare.Worker.ref("PlanaPolicyApi", {
-    stack: "PlanaPolicy",
-  })).url;
-  const getCredentialsUrl = Option.isSome(explicitBackupUrl)
-    ? Effect.succeed(explicitBackupUrl.value.trim())
-    : policyApiUrl.pipe(
-        Effect.map((url) =>
-          url === undefined
-            ? undefined
-            : `${url.replace(/\/+$/, "")}/v1/sandbox-backup-credentials`,
-        ),
-      );
+  const policyUrl = Option.filter(
+    yield* Config.option(Config.String("PLANA_POLICY_URL")),
+    (value) => value.trim().length > 0,
+  );
+  // Avoid a circular Alchemy Worker.ref back to PlanaPolicy (which references PlanaSandboxBackups
+  // in this stack): resolve the backup credentials URL from explicit config or PLANA_POLICY_URL.
+  const backupCredentialsUrl = Option.isSome(explicitBackupUrl)
+    ? explicitBackupUrl.value.trim()
+    : `${Option.getOrElse(policyUrl, () => "https://policy.planasolutions.ai")
+        .trim()
+        .replace(/\/+$/, "")}/v1/sandbox-backup-credentials`;
+  const getCredentialsUrl = Effect.succeed<string | undefined>(backupCredentialsUrl);
 
   const env: Record<string, string> = {
     // Sandboxes fetch org policy through the relay's GET /v1/host/policy using their existing

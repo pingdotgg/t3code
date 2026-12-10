@@ -182,18 +182,25 @@ export function createMcpAppPagesAtoms<R, E>(
     }
   };
 
-  const activatePage = (registry: AtomRegistry.AtomRegistry, pagePoolKey: string | null) => {
-    if (pagePoolKey === null || pagePoolKey === "") return () => undefined;
-    registry.set(activePoolKeyAtom, pagePoolKey);
-    if (registry.get(stalePages).includes(pagePoolKey)) {
-      refreshInPlace(registry, pagePoolKey);
-    }
-    return () => {
-      if (registry.get(activePoolKeyAtom) === pagePoolKey) {
-        registry.set(activePoolKeyAtom, null);
+  const activePageTracker = Atom.family((pagePoolKey: string) =>
+    Atom.make((get) => {
+      if (pagePoolKey === "") return null;
+      get.registry.set(activePoolKeyAtom, pagePoolKey);
+      if (get.registry.get(stalePages).includes(pagePoolKey)) {
+        refreshInPlace(get.registry, pagePoolKey);
       }
-    };
-  };
+      get.addFinalizer(() => {
+        try {
+          if (get.registry.get(activePoolKeyAtom) === pagePoolKey) {
+            get.registry.set(activePoolKeyAtom, null);
+          }
+        } catch {
+          // Registry is already being disposed.
+        }
+      });
+      return pagePoolKey;
+    }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`mcp-app-pages:active-tracker:${pagePoolKey}`)),
+  );
 
   const pagesChangedStream = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
     label: "environment-data:mcp-apps:pages-changed",
@@ -203,12 +210,16 @@ export function createMcpAppPagesAtoms<R, E>(
   const pagesChangedListener = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       let lastEvent: McpAppPagesChangedEvent | undefined;
-      get.subscribe(pagesChangedStream({ environmentId, input: {} }), (result) => {
-        if (result._tag !== "Success") return;
-        if (result.value === lastEvent) return;
-        lastEvent = result.value;
-        applyPagesChanged(get.registry, environmentId, result.value);
-      });
+      get.subscribe(
+        pagesChangedStream({ environmentId, input: {} }),
+        (result) => {
+          if (result._tag !== "Success") return;
+          if (result.value === lastEvent) return;
+          lastEvent = result.value;
+          applyPagesChanged(get.registry, environmentId, result.value);
+        },
+        { immediate: true },
+      );
       return null;
     }).pipe(Atom.withLabel(`environment-data:mcp-apps:pages-changed-listener:${environmentId}`)),
   );
@@ -304,7 +315,7 @@ export function createMcpAppPagesAtoms<R, E>(
     refreshGeneration,
     stalePages,
     activePoolKeyAtom,
-    activatePage,
+    activePageTracker,
     pagesChangedListener,
     applyPagesChanged,
     refreshInPlace,

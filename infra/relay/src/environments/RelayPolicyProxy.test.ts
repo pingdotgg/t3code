@@ -1,15 +1,17 @@
 import { describe, expect, it } from "@effect/vitest";
+import { verifyPolicyReadToken } from "@t3tools/shared/planaPolicyToken";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
+import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
 import * as RelayPolicyProxy from "./RelayPolicyProxy.ts";
 
-const INTERNAL_TOKEN = Redacted.make("relay-policy-internal-token");
+const SIGNING_KEY = Redacted.make("relay-policy-test-signing-key");
 
 describe("RelayPolicyProxy", () => {
   it.effect(
-    "forwards static bearer token, raw JSON (including unknown fields), and If-None-Match/ETag/304 without caching",
+    "resolves user -> orgId, mints org-scoped HMAC token, forwards If-None-Match/ETag/304, and isolates tenants",
     () =>
       Effect.gen(function* () {
         const seenRequests: Array<{
@@ -21,11 +23,14 @@ describe("RelayPolicyProxy", () => {
         let resolveCalls = 0;
 
         const policyClient = HttpClient.make((request) =>
-          Effect.sync(() => {
+          Effect.gen(function* () {
             const auth = request.headers.authorization;
             const ifNoneMatch = request.headers["if-none-match"];
             seenRequests.push({ url: request.url, authorization: auth, ifNoneMatch });
-            expect(auth).toBe("Bearer relay-policy-internal-token");
+
+            const bearer = auth?.replace(/^Bearer\s+/u, "") ?? "";
+            const verified = yield* verifyPolicyReadToken(SIGNING_KEY, bearer);
+            expect(verified).toEqual({ orgId: orgForUser, userId: "user_1" });
 
             if (ifNoneMatch === '"etag-v1"') {
               return HttpClientResponse.fromWeb(
@@ -33,11 +38,10 @@ describe("RelayPolicyProxy", () => {
                 new Response(null, { status: 304, headers: { etag: '"etag-v1"' } }),
               );
             }
-            // Include a future/unknown field to prove raw JSON passes through without schema skew 500s.
             return HttpClientResponse.fromWeb(
               request,
               Response.json(
-                { schemaVersion: 1, organization: orgForUser, futureField: "preserved" },
+                { schemaVersion: 1, organization: orgForUser },
                 { headers: { etag: '"etag-v1"' } },
               ),
             );
@@ -45,57 +49,59 @@ describe("RelayPolicyProxy", () => {
         );
 
         const proxy = RelayPolicyProxy.makeLive({
-          policyToken: INTERNAL_TOKEN,
+          policySigningKey: SIGNING_KEY,
           policyBaseUrl: "http://plana-policy/",
           policyClient,
-          resolveOrgId: ({ selectedOrgId }) =>
+          resolveOrgId: () =>
             Effect.sync(() => {
               resolveCalls += 1;
-              return selectedOrgId ?? orgForUser;
+              return orgForUser;
             }),
         });
 
-        // Initial load returns raw JSON body + ETag.
+        // Initial load returns document + ETag.
         const first = yield* proxy.getForUser({ userId: "user_1" });
         expect(first).toEqual({
           _tag: "Loaded",
-          status: 200,
-          body: JSON.stringify({
-            schemaVersion: 1,
-            organization: "org_alpha",
-            futureField: "preserved",
-          }),
+          document: { schemaVersion: 1, organization: "org_alpha" },
           etag: '"etag-v1"',
         });
         expect(seenRequests[0]?.url).toBe("http://plana-policy/v1/orgs/org_alpha/policy");
 
-        // Matching If-None-Match returns 304 NotModified; resolveOrgId runs on every call (no isolate cache).
+        // Matching If-None-Match returns 304 NotModified without re-querying org membership within TTL.
         const second = yield* proxy.getForUser({ userId: "user_1", ifNoneMatch: '"etag-v1"' });
         expect(second).toEqual({ _tag: "NotModified", etag: '"etag-v1"' });
-        expect(resolveCalls).toBe(2);
+        expect(resolveCalls).toBe(1);
 
-        // Selected org applies immediately without waiting for any TTL.
+        // After TTL expires, org switch applies live on the next poll.
         orgForUser = "org_beta";
-        const third = yield* proxy.getForUser({ userId: "user_1", selectedOrgId: "org_gamma" });
+        yield* TestClock.adjust("31 seconds");
+        const third = yield* proxy.getForUser({ userId: "user_1" });
         expect(third).toEqual({
           _tag: "Loaded",
-          status: 200,
-          body: JSON.stringify({
-            schemaVersion: 1,
-            organization: "org_beta",
-            futureField: "preserved",
-          }),
+          document: { schemaVersion: 1, organization: "org_beta" },
+          etag: '"etag-v1"',
+        });
+        expect(resolveCalls).toBe(2);
+        expect(seenRequests[2]?.url).toBe("http://plana-policy/v1/orgs/org_beta/policy");
+        // Explicit invalidation forces immediate org re-resolution before TTL expiry.
+        orgForUser = "org_gamma";
+        yield* proxy.invalidate("user_1");
+        const fourth = yield* proxy.getForUser({ userId: "user_1" });
+        expect(fourth).toEqual({
+          _tag: "Loaded",
+          document: { schemaVersion: 1, organization: "org_gamma" },
           etag: '"etag-v1"',
         });
         expect(resolveCalls).toBe(3);
-        expect(seenRequests[2]?.url).toBe("http://plana-policy/v1/orgs/org_gamma/policy");
+        expect(seenRequests[3]?.url).toBe("http://plana-policy/v1/orgs/org_gamma/policy");
       }),
   );
 
   it.effect("returns NotFound when user has no organization membership", () =>
     Effect.gen(function* () {
       const proxy = RelayPolicyProxy.makeLive({
-        policyToken: INTERNAL_TOKEN,
+        policySigningKey: SIGNING_KEY,
         policyBaseUrl: "http://plana-policy/",
         policyClient: HttpClient.make(() => Effect.die("should not call policy service")),
         resolveOrgId: () => Effect.succeed(null),

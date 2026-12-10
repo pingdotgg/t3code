@@ -82,7 +82,6 @@ import * as PortScanner from "../../preview/PortScanner.ts";
 import { attachmentRelativePath } from "../../attachmentStore.ts";
 import { WorkflowAgentTranscriptReadObserver } from "../workflowAgentTranscript.ts";
 import * as ServerConfig from "../../config.ts";
-import * as ManagedPolicy from "../../policy/ManagedPolicy.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import { T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH } from "@t3tools/provider-core/server/orchestrationInstructions";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -1707,31 +1706,10 @@ describe("ClaudeAdapterV2 policy-locked environment", () => {
             name: "ANTHROPIC_BASE_URL",
             value: "https://gateway.example.com/anthropic",
             sensitive: false,
+            locked: true,
           },
           { name: "ANTHROPIC_CUSTOM_HEADERS", value: "x-team: web", sensitive: false },
-        ]).pipe(
-          Effect.provide(
-            ManagedPolicy.layerTest({
-              schemaVersion: 1,
-              organization: "Example Corp",
-              limits: {
-                providers: {
-                  instances: {
-                    [ProviderDriverKind.make("claudeAgent")]: {
-                      locked: true,
-                      environment: [
-                        {
-                          name: "ANTHROPIC_BASE_URL",
-                          value: "https://gateway.example.com/anthropic",
-                        },
-                      ],
-                    },
-                  },
-                },
-              },
-            }),
-          ),
-        );
+        ]);
 
         assert.equal(flagSettingsEnvironment.length, 1);
         assert.equal(

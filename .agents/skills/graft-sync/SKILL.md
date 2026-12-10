@@ -24,7 +24,7 @@ description: Sync Plana's in-place fork graft (.grafts/plana) against an upstrea
    - `pnpm-lock.yaml`: take upstream's lockfile and run `vp i` (keeping `pnpm-workspace.yaml` Alchemy overrides).
    - Untyped UI id lists (`COMMAND_PALETTE_SURFACES`, `KEYBINDING_SURFACE_PREFIXES`): confirm ids still exist upstream.
      Remove all conflict markers, then run `pnpm exec graft sync --id plana --version <target>` to verify the working tree. When green, take its result into the open merge (`git fetch <repo> <ref> && git read-tree -u --reset FETCH_HEAD`, no second `git merge`) so `graft.md` records `status: applied` and `verified: <target>`.
-4. **Verify invariants and CI gates:** run the tests listed under _Invariants_ in `.grafts/plana/graft.md` (including `infra/plana`, `infra/executor`, `packages/sandbox-core`), then:
+4. **Verify invariants and CI gates:** run the tests listed under _Invariants_ in `.grafts/plana/graft.md` (including `infra/plana` and `infra/executor`), then:
    - `vp run i18n:check`
    - `vp run graft:check`
    - `vp run check:changed`
