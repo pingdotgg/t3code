@@ -8,10 +8,13 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import { msg } from "gt-i18n";
 
 import { codexAuthDeliveryUrl, readCodexAuthHandoff } from "@t3tools/shared/codexAuthHandoff";
 import { receiveCodexAuthCallback, CodexAuthCallbackError } from "./CodexAuthCallback.ts";
+import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
+import { m } from "../i18n/messages.ts";
 import { providerAuthReturnUrl } from "@t3tools/shared/providerAuthReturnUrl";
 import { promptLinkAppPath } from "@t3tools/shared/promptLinks";
 import { readPairingAppLink } from "@t3tools/shared/remote";
@@ -55,10 +58,14 @@ export class DesktopClerkBridgeCleanupError extends Schema.TaggedError<DesktopCl
 export class DesktopClerk extends Context.Service<
   DesktopClerk,
   {
-    readonly configure: Effect.Effect<
+    readonly configure: (options?: {
+      readonly relaunch?: (reason: string, execPath: string) => Effect.Effect<void>;
+      readonly awaitLanguageReady?: Effect.Effect<void>;
+    }) => Effect.Effect<
       void,
       never,
       | ElectronApp.ElectronApp
+      | ElectronDialog.ElectronDialog
       | ElectronWindow.ElectronWindow
       | DesktopWebLinks.DesktopWebLinks
       | Scope.Scope
@@ -84,6 +91,13 @@ export const desktopClerkFrontendApiHostname = resolveDesktopClerkFrontendApiHos
     ? undefined
     : __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__,
 );
+
+const LaunchInstanceMetadata = Schema.Struct({
+  stageLabel: Schema.Literals(["Dev", "Beta", "Nightly"]),
+  displayName: Schema.String,
+  execPath: Schema.String,
+});
+const decodeLaunchInstanceMetadata = Schema.decodeUnknownOption(LaunchInstanceMetadata);
 
 function createDesktopClerkBridge(tokenDirectory: string, isDevelopment: boolean) {
   return createClerkBridge({
@@ -111,8 +125,18 @@ export const make = Effect.gen(function* () {
   const userDataPath = yield* DesktopUserData.resolveUserDataPath(environment);
   yield* electronApp.setPath("userData", userDataPath);
 
+  const env = yield* HostProcess.Environment;
+  const execPath =
+    (environment.platform === "linux" ? env.APPIMAGE?.trim() : undefined) ||
+    (yield* HostProcess.ExecutablePath);
   // Clerk skips the profile lock on macOS. Interrupt before runtime construction because quit is asynchronous.
-  if (!(yield* electronApp.requestSingleInstanceLock)) {
+  if (
+    !(yield* electronApp.requestSingleInstanceLock({
+      stageLabel: environment.branding.stageLabel,
+      displayName: environment.displayName,
+      execPath,
+    }))
+  ) {
     yield* electronApp.quit;
     return yield* Effect.interrupt;
   }
@@ -122,13 +146,16 @@ export const make = Effect.gen(function* () {
     electronVersion: process.versions.electron,
   });
 
-  const pendingSecondInstances: Array<readonly string[]> = [];
-  let handleSecondInstance = (argv: readonly string[]) => {
-    pendingSecondInstances.push(argv);
+  const pendingSecondInstances: Array<readonly [readonly string[], unknown]> = [];
+  let handleSecondInstance = (argv: readonly string[], additionalData?: unknown) => {
+    pendingSecondInstances.push([argv, additionalData]);
   };
-  yield* electronApp.on("second-instance", (_event: unknown, argv: readonly string[]) => {
-    handleSecondInstance(argv);
-  });
+  yield* electronApp.on(
+    "second-instance",
+    (_event: unknown, argv: readonly string[], _cwd?: string, additionalData?: unknown) => {
+      handleSecondInstance(argv, additionalData);
+    },
+  );
   // macOS hands a launch link to open-url, which can fire before configure runs.
   const pendingOpenUrls: Array<string> = [];
   let handleOpenUrl = (url: string) => {
@@ -166,12 +193,64 @@ export const make = Effect.gen(function* () {
   );
 
   return DesktopClerk.of({
-    configure: Effect.gen(function* () {
+    configure: Effect.fn("desktop.clerk.configure")(function* (options) {
       const electronApp = yield* ElectronApp.ElectronApp;
+      const electronDialog = yield* ElectronDialog.ElectronDialog;
       const electronWindow = yield* ElectronWindow.ElectronWindow;
       const webLinks = yield* DesktopWebLinks.DesktopWebLinks;
       const context = yield* Effect.context<ElectronWindow.ElectronWindow>();
       const runPromise = Effect.runPromiseWith(context);
+      let channelSwitchPromptOpen = false;
+
+      const promptChannelSwitch = (additionalData: unknown) => {
+        const incoming = decodeLaunchInstanceMetadata(additionalData);
+        if (
+          Option.isNone(incoming) ||
+          incoming.value.stageLabel === environment.branding.stageLabel ||
+          !incoming.value.displayName.trim() ||
+          !path.isAbsolute(incoming.value.execPath)
+        )
+          return false;
+        if (channelSwitchPromptOpen) return true;
+        channelSwitchPromptOpen = true;
+        const requestedApp = incoming.value.displayName.trim();
+        const runningApp = environment.displayName;
+        const targetExecPath = incoming.value.execPath;
+        let switching = false;
+        void runPromise(
+          Effect.gen(function* () {
+            yield* electronApp.whenReady;
+            if (options?.awaitLanguageReady) yield* options.awaitLanguageReady;
+            const mainWindow = yield* electronWindow.currentMainOrFirst;
+            if (Option.isSome(mainWindow)) yield* electronWindow.reveal(mainWindow.value);
+            const { response } = yield* electronDialog.showMessageBox(
+              {
+                type: "question",
+                message: m(msg`Switch to ${{ requestedApp }}?`),
+                detail: m(msg`${{ runningApp }} is already running and shares this profile.`),
+                buttons: [m(msg`Switch to ${{ requestedApp }}`), m(msg("Cancel"))],
+                defaultId: 0,
+                cancelId: 1,
+              },
+              Option.getOrUndefined(mainWindow),
+            );
+            if (response === 0 && options?.relaunch) {
+              switching = true;
+              yield* options.relaunch(`switch channel to ${requestedApp}`, targetExecPath);
+            }
+          }).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Could not prompt to switch desktop channel", cause),
+            ),
+            Effect.ensuring(
+              Effect.sync(() => {
+                if (!switching) channelSwitchPromptOpen = false;
+              }),
+            ),
+          ),
+        );
+        return true;
+      };
 
       const startProviderAuthHandoff = (value: string | undefined) => {
         if (!value) return false;
@@ -242,7 +321,8 @@ export const make = Effect.gen(function* () {
         event.preventDefault();
         void runPromise(webLinks.receive(NodeURL.pathToFileURL(path).href));
       });
-      handleSecondInstance = (argv) => {
+      const appSchemePrefix = `${ElectronProtocol.getDesktopScheme(environment.isDevelopment)}://`;
+      handleSecondInstance = (argv, additionalData) => {
         // dev-electron.mjs tags its launches. One that lost the single-instance lock to a
         // window still running must not pull that window forward.
         if (argv?.includes(DEV_SUPERVISED_LAUNCH_FLAG)) return;
@@ -253,6 +333,11 @@ export const make = Effect.gen(function* () {
           )
         )
           return;
+        // Clerk handles its own app-scheme OAuth callbacks; never treat them as a channel switch.
+        const hasAppSchemeUrl = argv?.some((value) =>
+          value.toLowerCase().startsWith(appSchemePrefix),
+        );
+        if (!hasAppSchemeUrl && promptChannelSwitch(additionalData)) return;
         void runPromise(
           Effect.gen(function* () {
             const mainWindow = yield* electronWindow.currentMainOrFirst;
@@ -260,8 +345,10 @@ export const make = Effect.gen(function* () {
           }),
         );
       };
-      for (const argv of pendingSecondInstances.splice(0)) handleSecondInstance(argv);
-    }).pipe(Effect.withSpan("desktop.clerk.configure")),
+      for (const [argv, additionalData] of pendingSecondInstances.splice(0)) {
+        handleSecondInstance(argv, additionalData);
+      }
+    }),
   });
 });
 

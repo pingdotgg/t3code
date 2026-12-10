@@ -1,6 +1,9 @@
 {
   "eb8939d7f18bd058": "O T3 Code não conseguiu iniciar",
   "eb7a98801da6a8d7": "Este T3 home não está disponível",
+  "a296e790f9a214aa": ["Mudar para ", ["requestedApp"], "?"],
+  "7436811e1c75c2d5": [["runningApp"], " já está em execução e compartilha este perfil."],
+  "ca6445ddae9080f7": ["Mudar para ", ["requestedApp"]],
   "64e0499bb84f2dbc": "Digite a URL raiz de um servidor de desenvolvimento do T3 Code ativo neste dispositivo, na sua rede local ou na sua tailnet.",
   "be9c862bf6362cf6": "Digite o caminho completo de uma pasta de compilação com index.html.",
   "2fcf62b16083c240": "Não foi possível salvar a preferência da interface",
