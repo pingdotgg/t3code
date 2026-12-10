@@ -23695,5 +23695,10 @@
   "8a7fde7c3ead39fc": "Guia de revisão pronto",
   "6d7f7e9d1c304fbf": "O guia de revisão falhou",
   "3c0251c48f1b09b1": "Abrir guia",
-  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão"
+  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão",
+  "80b5e637e4e2b99b": "Os comentários devem estar vinculados a uma linha dentro do diff.",
+  "3a642798c6a63f6d": "As menções a threads guardadas pertencem a outro ambiente",
+  "766a05f89d701f65": "Restaure este prompt em um ambiente que consiga ler essas threads.",
+  "2a2a42b92a143046": "Este host de dispositivos não existe mais.",
+  "ab87d14b862648c5": "Este gerador de texto não existe mais."
 }

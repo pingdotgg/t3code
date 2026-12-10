@@ -23687,5 +23687,10 @@
   "8a7fde7c3ead39fc": "Guía de revisión lista",
   "6d7f7e9d1c304fbf": "Falló la guía de revisión",
   "3c0251c48f1b09b1": "Abrir guía",
-  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión"
+  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión",
+  "80b5e637e4e2b99b": "Los comentarios deben estar vinculados a una línea dentro del diff.",
+  "3a642798c6a63f6d": "Las menciones de hilos del stash pertenecen a otro entorno",
+  "766a05f89d701f65": "Restaura este prompt en un entorno que pueda leer esos hilos.",
+  "2a2a42b92a143046": "Este host de dispositivos ya no existe.",
+  "ab87d14b862648c5": "Este generador de texto ya no existe."
 }

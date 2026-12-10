@@ -67,7 +67,11 @@ describe("detectComposerTrigger", () => {
     });
   });
 
-  it.each(["https://example.com/review"])("does not trigger for %j", (text) =>
+  it.each([
+    "https://example.com/review",
+    "@app/_components/table.tsx:266-271???",
+    "Check @terminal-1:12",
+  ])("does not trigger for %j", (text) =>
     expect(detectComposerTrigger(text, text.length)).toBeNull(),
   );
 

@@ -94,6 +94,11 @@ function isCurrencyAmountQuery(query: string): boolean {
   return /^\.?[0-9][0-9,._]*(?:[kKmMbBtT]|[eE][0-9]+)?[.,;:!?)]*$/.test(query);
 }
 
+/** `@table.tsx:266-271` and `@terminal-1:12` already name lines, so there is no file left to search for. */
+function isLineReferenceQuery(query: string): boolean {
+  return /[^:]:\d+(?:-\d+)?[^\w./\\]*$/u.test(query);
+}
+
 function detectComposerPullRequestTrigger(token: string, cursor: number) {
   if (/^[@\p{Sc}]/u.test(token)) return null;
   const match = /(?:^|\p{Ps})#([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*)?$/u.exec(token);
@@ -132,11 +137,11 @@ function detectMultiWordAtTrigger(
   if (/[.!?;,]\s/.test(query)) return null;
   if (/\]\(/.test(query)) return null;
   const firstSpaceIdx = query.search(/\s/);
-  if (
-    firstSpaceIdx >= 0 &&
-    COMPLETED_FILE_MENTION_FIRST_TOKEN.test(query.slice(0, firstSpaceIdx))
-  ) {
-    return null;
+  if (firstSpaceIdx >= 0) {
+    const firstToken = query.slice(0, firstSpaceIdx);
+    if (COMPLETED_FILE_MENTION_FIRST_TOKEN.test(firstToken) || isLineReferenceQuery(firstToken)) {
+      return null;
+    }
   }
   const spaceGroups = query.match(/\s+/g);
   if (spaceGroups && spaceGroups.length > MAX_AT_TRIGGER_QUERY_SPACES) return null;
@@ -184,6 +189,7 @@ export function detectComposerTrigger(
     };
   }
   if (token.startsWith("@")) {
+    if (isLineReferenceQuery(token.slice(1))) return null;
     return {
       kind: "path",
       query: token.slice(1),

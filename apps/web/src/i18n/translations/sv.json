@@ -23534,5 +23534,10 @@
   "8a7fde7c3ead39fc": "Granskningsguiden är klar",
   "6d7f7e9d1c304fbf": "Granskningsguiden misslyckades",
   "3c0251c48f1b09b1": "Öppna guiden",
-  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide"
+  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
+  "80b5e637e4e2b99b": "Kommentarer måste förankras på en rad i diffen.",
+  "3a642798c6a63f6d": "Undanlagda trådomnämnanden tillhör en annan miljö",
+  "766a05f89d701f65": "Återställ den här prompten i en miljö som kan läsa de trådarna.",
+  "2a2a42b92a143046": "Enhetsvärden finns inte längre.",
+  "ab87d14b862648c5": "Textgeneratorn finns inte längre."
 }

@@ -23799,5 +23799,10 @@
   "8a7fde7c3ead39fc": "Guide de revue prêt",
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
-  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue"
+  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
+  "80b5e637e4e2b99b": "Les commentaires doivent être rattachés à une ligne du diff.",
+  "3a642798c6a63f6d": "Les mentions de threads mises de côté appartiennent à un autre environnement",
+  "766a05f89d701f65": "Restaurez ce prompt dans un environnement qui peut lire ces threads.",
+  "2a2a42b92a143046": "Cet hôte d’appareils n’existe plus.",
+  "ab87d14b862648c5": "Ce générateur de texte n’existe plus."
 }

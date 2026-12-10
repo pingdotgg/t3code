@@ -23387,5 +23387,10 @@
   "8a7fde7c3ead39fc": "Review guide ready",
   "6d7f7e9d1c304fbf": "Review guide failed",
   "3c0251c48f1b09b1": "Open guide",
-  "f105ebba00bd4f07": "Could not start a review guide"
+  "f105ebba00bd4f07": "Could not start a review guide",
+  "80b5e637e4e2b99b": "Comments must be anchored to a line within the diff.",
+  "3a642798c6a63f6d": "Stashed thread mentions belong to another environment",
+  "766a05f89d701f65": "Restore this prompt in an environment that can read those threads.",
+  "2a2a42b92a143046": "This device host no longer exists.",
+  "ab87d14b862648c5": "This text generator no longer exists."
 }
