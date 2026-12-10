@@ -1043,8 +1043,8 @@ const scrollerOf = (node: HTMLElement, selector: string | null): HTMLElement | n
 
 /**
  * apps/web's timeline navigation: the reader moving the timeline up, by wheel, touch, the
- * scrollbar or a scroll key, which lets go of the live end. Growth below and the list's own
- * scrolling are not the reader's, so they never let go.
+ * scrollbar, a scroll key or a text selection dragged past its top, which lets go of the live
+ * end. Growth below and the list's own scrolling are not the reader's, so they never let go.
  */
 export const TrackTimelineNavigation = Mount.makeStream(
   "TrackTimelineNavigation",
@@ -1066,7 +1066,29 @@ export const TrackTimelineNavigation = Mount.makeStream(
             if (!event.ctrlKey && event.deltaY < 0) navigated();
           };
           const touch = () => navigated();
+          // A selection dragged past the top scrolls with no wheel, key or touch event, so that
+          // scroll counts while the mouse button that started the selection is held.
+          let mouseHeld = false;
+          let lastTop = scroller.scrollTop;
+          const release = () => {
+            mouseHeld = false;
+          };
+          const selectingText = () => {
+            const selection = scroller.ownerDocument.getSelection();
+            return (
+              mouseHeld &&
+              selection !== null &&
+              !selection.isCollapsed &&
+              scroller.contains(selection.anchorNode)
+            );
+          };
+          const scrolled = () => {
+            const top = scroller.scrollTop;
+            if (top < lastTop && selectingText()) navigated();
+            lastTop = top;
+          };
           const pointer = (event: PointerEvent) => {
+            mouseHeld = event.button === 0 && event.pointerType === "mouse";
             const onScrollbar =
               event.target === scroller &&
               scroller.getBoundingClientRect().right - event.clientX <=
@@ -1090,11 +1112,18 @@ export const TrackTimelineNavigation = Mount.makeStream(
           scroller.addEventListener("wheel", wheel, { passive: true });
           scroller.addEventListener("touchmove", touch, { passive: true });
           scroller.addEventListener("pointerdown", pointer, { passive: true });
+          scroller.addEventListener("scroll", scrolled, { passive: true });
+          const view = scroller.ownerDocument.defaultView;
+          view?.addEventListener("pointerup", release, true);
+          view?.addEventListener("pointercancel", release, true);
           scroller.ownerDocument.addEventListener("keydown", key);
           return () => {
             scroller.removeEventListener("wheel", wheel);
             scroller.removeEventListener("touchmove", touch);
             scroller.removeEventListener("pointerdown", pointer);
+            scroller.removeEventListener("scroll", scrolled);
+            view?.removeEventListener("pointerup", release, true);
+            view?.removeEventListener("pointercancel", release, true);
             scroller.ownerDocument.removeEventListener("keydown", key);
           };
         }),
