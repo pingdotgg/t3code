@@ -1238,7 +1238,7 @@ async function readManagedChildFile(
   directoryPath: string,
   name: string,
   maxBytes = MAX_STEP_BYTES,
-): Promise<string | undefined> {
+): Promise<{ readonly text: string; readonly mtimeMs: number } | undefined> {
   const filePath = NodePath.join(directoryPath, name);
   const info = await NodeFSP.lstat(filePath).catch(() => undefined);
   if (info === undefined || info.isSymbolicLink() || !info.isFile() || info.size > maxBytes) {
@@ -1252,13 +1252,16 @@ async function readManagedChildFile(
   try {
     const stat = await handle.stat().catch(() => undefined);
     if (stat === undefined || !stat.isFile() || stat.size > maxBytes) return undefined;
-    return await handle.readFile("utf8").catch(() => undefined);
+    const text = await handle.readFile("utf8").catch(() => undefined);
+    return text === undefined ? undefined : { text, mtimeMs: stat.mtimeMs };
   } finally {
     await handle.close();
   }
 }
 
-type ChildMessage = Option.Option.Value<ReturnType<typeof decodeChildMessage>>;
+type ChildMessage = Option.Option.Value<ReturnType<typeof decodeChildMessage>> & {
+  readonly writtenAt: number;
+};
 
 /** Streams a conversation's inbox in bounded batches. Throws past a bound or on an unreadable file. */
 async function forEachInboxMessage(
@@ -1277,9 +1280,9 @@ async function forEachInboxMessage(
   for (let offset = 0; offset < names.length; offset += INBOX_READ_CONCURRENCY) {
     const batch = await Promise.all(
       names.slice(offset, offset + INBOX_READ_CONCURRENCY).map(async (name) => {
-        const raw = await readManagedChildFile(inbox.path, name);
-        if (raw === undefined) throw new Error("Unreadable");
-        return Option.getOrThrow(decodeChildMessage(raw));
+        const file = await readManagedChildFile(inbox.path, name);
+        if (file === undefined) throw new Error("Unreadable");
+        return { ...Option.getOrThrow(decodeChildMessage(file.text)), writtenAt: file.mtimeMs };
       }),
     );
     for (const message of batch) {
@@ -1328,20 +1331,18 @@ function detachedLaunchCall(message: ChildMessage, rootSessionId: string) {
     : undefined;
 }
 
-const messageTime = (message: ChildMessage, missing: number) => {
+/** A message's timestamp, else when its file was written: agy 1.5.18 error notices carry no timestamp. */
+const messageTime = (message: ChildMessage) => {
   const time = message.timestamp === undefined ? Number.NaN : Date.parse(message.timestamp);
-  return Number.isNaN(time) ? missing : time;
+  return Number.isNaN(time) ? message.writtenAt : time;
 };
 
-/** Latest report per child in the parent's inbox; an undated report counts as the latest. */
+/** Latest report per child in the parent's inbox. */
 async function readLastReportTimes(profileRoot: string, rootSessionId: string) {
   const reported = new Map<string | undefined, number>();
   await forEachInboxMessage(profileRoot, rootSessionId, (message) => {
-    // A child that ends its turn without send_message is reported by the runtime's
-    // "has gone idle" notice, which names the child only in its metadata.
-    const childId =
-      message.sender === "system" ? message.sourceMetadata?.conversationId : message.sender;
-    const time = messageTime(message, Number.POSITIVE_INFINITY);
+    const childId = reportedChildId(message);
+    const time = messageTime(message);
     reported.set(childId, Math.max(reported.get(childId) ?? Number.NEGATIVE_INFINITY, time));
   });
   return reported;
@@ -1357,9 +1358,7 @@ function instructedSinceReport(
   const lastReport = reported.get(childId);
   if (lastReport === undefined) return true;
   return childInbox.some(
-    (message) =>
-      message.sender === rootSessionId &&
-      messageTime(message, Number.NEGATIVE_INFINITY) > lastReport,
+    (message) => message.sender === rootSessionId && messageTime(message) > lastReport,
   );
 }
 
@@ -1550,7 +1549,7 @@ async function hasUnreadWakingInboxMessage(
   if (entries.includes("read.json")) {
     const rawReceipts = await readManagedChildFile(inbox.path, "read.json");
     if (rawReceipts === undefined) return false;
-    const decodedReceipts = decodeReadReceipts(rawReceipts);
+    const decodedReceipts = decodeReadReceipts(rawReceipts.text);
     if (Option.isNone(decodedReceipts)) return false;
     readReceipts = decodedReceipts.value;
   }
@@ -1559,7 +1558,7 @@ async function hasUnreadWakingInboxMessage(
   for (const name of unreadNames) {
     const raw = await readManagedChildFile(inbox.path, name);
     if (raw === undefined) continue;
-    const decoded = decodeInboxPriorityMessage(raw);
+    const decoded = decodeInboxPriorityMessage(raw.text);
     if (Option.isNone(decoded)) continue;
     if (decoded.value.id !== undefined && readReceipts[decoded.value.id] === true) continue;
     if (decoded.value.priority === HIGH_PRIORITY_MESSAGE) return true;
@@ -1688,11 +1687,25 @@ export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingRepl
   },
 );
 
+// agy 1.5 writes a `system` inbox notice with no `sourceMetadata` when a detached subagent crashes
+// or fails to start, leaving its on-disk record in `SUBAGENT_STATE_ALIVE`.
+const SUBAGENT_ERROR_NOTICE =
+  /^The subagent [^\r\n]+? with id "([A-Za-z0-9-]{1,64})" encountered an error and has either stopped or failed to start execution:/;
+
+function reportedChildId(message: ChildMessage): string | undefined {
+  if (message.sender !== "system") return message.sender;
+  // A child that ends its turn without send_message is reported by the runtime's
+  // "has gone idle" notice, which names the child in `sourceMetadata.conversationId`.
+  const metadataId = message.sourceMetadata?.conversationId;
+  if (metadataId !== undefined && metadataId.length > 0) return metadataId;
+  return message.content?.match(SUBAGENT_ERROR_NOTICE)?.[1];
+}
+
 /**
  * agy 1.5 children outlive their `invoke_subagent` call and the agent reports no end for them:
- * a child is done, or waits for guidance, once its message or idle notice is in the parent's
- * inbox or its record says it was killed. Returns the launching tool call ids of children with neither; none when the
- * records prove nothing.
+ * a child is done, or waits for guidance, once its message, idle notice, or error notice is in the
+ * parent's inbox or its record says it was killed. Returns the launching tool call ids of children
+ * with none of these; none when the records prove nothing.
  */
 export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenAtWork")(
   function* (input: {
