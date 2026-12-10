@@ -858,6 +858,7 @@ describe("ssh tunnel scripts", () => {
       Effect.gen(function* () {
         const denied = "julius@devbox: Permission denied (publickey,keyboard-interactive).\n";
         const openedForwards: Array<string | undefined> = [];
+        const tunnelArgs: Array<ReadonlyArray<string>> = [];
         const cancelledForwards: Array<string | undefined> = [];
         const spawner = ChildProcessSpawner.make((command) =>
           Effect.sync(() => {
@@ -885,11 +886,12 @@ describe("ssh tunnel scripts", () => {
               // Only the signed-in master can pass the host's one-time-code prompt.
               if (!masterLive || args.includes("ControlPath=none")) return failed(denied);
               openedForwards.push(forward);
+              tunnelArgs.push(args);
               return muxCommand === "forward"
                 ? makeSuccessfulProcess("")
                 : makeRunningProcess(() => undefined);
             }
-            return makeSuccessfulProcess('{"remotePort":3773}\n');
+            return makeSuccessfulProcess('{"remotePort":3773,"serverKind":"managed"}\n');
           }),
         );
         const layer = Layer.mergeAll(
@@ -924,6 +926,41 @@ describe("ssh tunnel scripts", () => {
             "connected",
           );
           assert.lengthOf(openedForwards, 1);
+          // The master forwards an agent to a session only when that session asks for one.
+          assert.isTrue(tunnelArgs[0]?.includes("ForwardAgent=yes"));
+          const stateKey = yield* remoteStateKey(target);
+          // A server that outlived an earlier master holds a link to that master's deleted
+          // socket; the replacement master's session points it at its own.
+          yield* Effect.acquireUseRelease(
+            Effect.promise(async () => {
+              const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-agent-"));
+              const server = NodeNet.createServer();
+              const socket = NodePath.join(home, "agent.2");
+              await new Promise<void>((resolve) => server.listen(socket, resolve));
+              return { home, server, socket };
+            }),
+            ({ home, socket }) =>
+              Effect.sync(() => {
+                const stateDir = NodePath.join(home, ".t3/ssh-launch", stateKey);
+                const link = NodePath.join(stateDir, "agent.sock");
+                NodeFS.mkdirSync(stateDir, { recursive: true });
+                NodeFS.symlinkSync(NodePath.join(home, "agent.1"), link);
+                NodeChildProcess.execFileSync(
+                  "/bin/sh",
+                  ["-c", tunnelArgs[0]?.at(-1) ?? "exit 1"],
+                  {
+                    env: { ...process.env, HOME: home, SSH_AUTH_SOCK: socket },
+                    input: "",
+                  },
+                );
+                assert.equal(NodeFS.readlinkSync(link), socket);
+              }),
+            ({ home, server }) =>
+              Effect.promise(async () => {
+                await new Promise((resolve) => server.close(resolve));
+                NodeFS.rmSync(home, { recursive: true, force: true });
+              }),
+          );
           yield* manager.disconnectEnvironment(target);
           // The master keeps a forward after the client that asked for it exits.
           assert.deepEqual(cancelledForwards, openedForwards);
@@ -1447,11 +1484,37 @@ describe("SSH launch during desktop update", () => {
     Effect.gen(function* () {
       const result = runLauncher(yield* captureLauncher, {});
       assert.deepEqual(result.output, { remotePort: 5999, serverKind: "managed" });
+      assert.equal(result.serverAgent, "");
       assert.equal(result.now, 0);
       assert.equal(result.events.filter((event) => event.startsWith("start ")).length, 1);
       assert.equal(result.events.filter((event) => event.startsWith("marker ")).length, 1);
       assert.equal(result.events.filter((event) => event.startsWith("runtime ")).length, 1);
     }),
+  );
+
+  it.effect("gives a new server an agent link that outlives the launch session's socket", () =>
+    Effect.acquireUseRelease(
+      Effect.promise(async () => {
+        const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-agent-"));
+        const server = NodeNet.createServer();
+        const socket = NodePath.join(dir, "agent.1");
+        await new Promise<void>((resolve) => server.listen(socket, resolve));
+        return { dir, server, socket };
+      }),
+      ({ socket }) =>
+        Effect.gen(function* () {
+          const result = runLauncher(yield* captureLauncher, { agentSocket: socket });
+          assert.deepEqual(result.serverAgent, {
+            path: ".t3/ssh-launch/test-target/agent.sock",
+            target: socket,
+          });
+        }),
+      ({ dir, server }) =>
+        Effect.promise(async () => {
+          await new Promise((resolve) => server.close(resolve));
+          NodeFS.rmSync(dir, { recursive: true, force: true });
+        }),
+    ),
   );
 });
 
