@@ -89,6 +89,7 @@ it("reuses Knip's cache until the install layout or root lockfile changes", () =
   const cache = NodePath.join(cwd, "node_modules/.cache/knip-check");
   const stamp = NodePath.join(cache, "fingerprint");
   const cacheEntry = NodePath.join(cache, "old-cache-entry");
+  const compilerLog = NodePath.join(cwd, ".installs/compiler.log");
   const write = (file: string, content: string) =>
     NodeFS.writeFileSync(NodePath.join(cwd, file), content);
 
@@ -111,13 +112,25 @@ it("reuses Knip's cache until the install layout or root lockfile changes", () =
     NodeFS.mkdirSync(NodePath.join(cwd, "node_modules/.pnpm"), { recursive: true });
     NodeFS.mkdirSync(NodePath.join(cwd, ".installs"));
     write(".gitignore", "node_modules\n.installs/\n!/pnpm-lock.yaml\n");
-    write("package.json", JSON.stringify({ private: true, workspaces: ["apps/*"] }));
+    write(
+      "package.json",
+      JSON.stringify({ private: true, type: "module", workspaces: ["apps/*"] }),
+    );
     write(`${workspace}/package.json`, JSON.stringify({ name: "example", type: "module" }));
     write(
-      "knip.json",
-      JSON.stringify({ workspaces: { [workspace]: { entry: ["main.ts"], project: ["**/*.ts"] } } }),
+      "knip.js",
+      `import { appendFileSync } from "node:fs";
+      export default {
+        compilers: {
+          fixture(source) {
+            appendFileSync(new URL("./.installs/compiler.log", import.meta.url), "compiled\\n");
+            return source;
+          },
+        },
+        workspaces: { "${workspace}": { entry: ["main.fixture"], project: ["**/*.{ts,fixture}"] } },
+      };`,
     );
-    write(`${workspace}/main.ts`, 'console.log("entry");');
+    write(`${workspace}/main.fixture`, 'console.log("entry");');
     write(`${workspace}/unused.ts`, "export {};");
     write("pnpm-lock.yaml", "lockfileVersion: '9.0'\n# a\n");
     write("node_modules/.pnpm/lock.yaml", "lockfileVersion: '9.0'\n");
@@ -125,6 +138,7 @@ it("reuses Knip's cache until the install layout or root lockfile changes", () =
     const first = runKnip(cwd);
     expect(first.status, first.output).toBe(1);
     expect(first.output).toContain(`${workspace}/unused.ts`);
+    expect(NodeFS.readFileSync(compilerLog, "utf8")).toBe("compiled\n");
     const initial = NodeFS.readFileSync(stamp, "utf8");
     NodeFS.writeFileSync(cacheEntry, "reusable cache");
     const [gitignoreFile] = NodeFS.globSync("gitignore-*.cache", { cwd: cache });
@@ -138,11 +152,15 @@ it("reuses Knip's cache until the install layout or root lockfile changes", () =
     NodeFS.utimesSync(analysisCache, oldTimeSeconds, oldTimeSeconds);
 
     expect(runKnip(cwd)).toEqual(first);
+    expect(NodeFS.readFileSync(compilerLog, "utf8")).toBe("compiled\n");
     // Knip rewrites the analysis cache on each cached run, but only flushes gitignore data on a miss.
     expect(NodeFS.statSync(analysisCache).mtimeMs).toBeGreaterThan(oldTimeSeconds * 1000);
     expect(NodeFS.statSync(gitignoreCache).mtimeMs).toBe(oldTimeSeconds * 1000);
     expect(NodeFS.readFileSync(stamp, "utf8")).toBe(initial);
     expect(NodeFS.readFileSync(cacheEntry, "utf8")).toBe("reusable cache");
+
+    expect(runKnip(cwd, { ...NodeProcess.env, GIT_DIR: "missing-git-dir" })).toEqual(first);
+    expect(NodeFS.readFileSync(compilerLog, "utf8")).toBe("compiled\ncompiled\n");
 
     // Knip validates the gitignore mtime even though the wrapper fingerprints its contents.
     NodeFS.utimesSync(NodePath.join(cwd, ".gitignore"), oldTimeSeconds, oldTimeSeconds);

@@ -250,6 +250,26 @@ describe("adoptionGate adoption items", () => {
     ]);
   });
 
+  it("requires an update when an unchanged adoption row takes over from keep ours", () => {
+    const override = "| Override | Reason | `adopted/a.txt` | - | keep ours | 2026-11-28 | - |";
+    using fixture = createFixture(registerText({ extra: override }));
+    const beforeTransfer = fixture.commit({ "adopted/a.txt": EDIT });
+    fixture.commit({ [REGISTER]: registerText() });
+
+    expect(report(fixture, 3)).toMatchObject({
+      status: "fail",
+      items: [
+        { id: "coverage", status: "pass" },
+        { id: "row-agreement", status: "pass" },
+        { ...adoption("adopted/a.txt", "fail", "none"), detail: STALE_DETAIL },
+      ],
+    });
+    expect(report(fixture, 0, { base: beforeTransfer }).items.map(({ id }) => id)).toEqual([
+      "coverage",
+      "row-agreement",
+    ]);
+  });
+
   it("reports a matching reviewed exception when every check is tracked at HEAD", () => {
     using fixture = createFixture();
     fixture.commit({
@@ -425,6 +445,21 @@ describe("adoptionGate checklist and CLI", () => {
         { id: "row-agreement", status: "pass" },
         { ...adoption("adopted/a.txt", "fail", "none"), detail: STALE_DETAIL },
         adoption("adopted/z.txt", "pass", "row-updated", "Later"),
+      ],
+    });
+  });
+
+  it("reports both adoption failures when the register checks pass", () => {
+    using fixture = createFixture();
+    fixture.commit({ "adopted/z.txt": EDIT, "adopted/a.txt": EDIT });
+
+    expect(report(fixture, 3)).toMatchObject({
+      status: "fail",
+      items: [
+        { id: "coverage", status: "pass" },
+        { id: "row-agreement", status: "pass" },
+        { ...adoption("adopted/a.txt", "fail", "none"), detail: STALE_DETAIL },
+        { ...adoption("adopted/z.txt", "fail", "none"), detail: STALE_DETAIL },
       ],
     });
   });
