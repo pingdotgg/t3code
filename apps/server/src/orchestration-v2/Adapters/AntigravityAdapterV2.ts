@@ -212,15 +212,20 @@ export function makeAntigravityAcpAdapterFlavor(
               Effect.onExit((exit) => {
                 const served = reads.attempted(request.path, Exit.isSuccess(exit));
                 if (served === undefined || projectUpdate === undefined) return Effect.void;
+                const completion = {
+                  sessionId: served.sessionId,
+                  update: {
+                    sessionUpdate: "tool_call_update",
+                    toolCallId: served.toolCallId,
+                    status: "completed",
+                  },
+                } as const;
+                const project = projectUpdate;
                 return updates
                   .withPermit(
-                    projectUpdate({
-                      sessionId: served.sessionId,
-                      update: {
-                        sessionUpdate: "tool_call_update",
-                        toolCallId: served.toolCallId,
-                        status: "completed",
-                      },
+                    Effect.suspend(() => {
+                      replies.observe(completion);
+                      return project(completion);
                     }),
                   )
                   .pipe(Effect.ignore);
@@ -266,15 +271,13 @@ export function makeAntigravityAcpAdapterFlavor(
             : Deferred.succeed(stopProfileMcpWait, undefined),
         ).pipe(Effect.andThen(runtime.cancel)),
         handleSessionUpdate: (handler) => {
-          // Served-read completions are projected here too, so the reply tracker sees them.
-          const project: typeof handler = (update) => {
-            replies.observe(update);
-            return handler(update);
-          };
-          projectUpdate = project;
+          projectUpdate = handler;
           return runtime.handleSessionUpdate((notification) => {
-            const update = plans(reads.repair(notification));
-            return update === undefined ? Effect.void : updates.withPermit(project(update));
+            // Before plans: an update_steps call still ends the reply segment for the tracker.
+            const repaired = reads.repair(notification);
+            replies.observe(repaired);
+            const update = plans(repaired);
+            return update === undefined ? Effect.void : updates.withPermit(handler(update));
           });
         },
         start: () =>

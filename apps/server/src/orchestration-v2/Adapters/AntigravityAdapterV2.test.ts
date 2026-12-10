@@ -4336,6 +4336,25 @@ describe("AntigravityAdapterV2 executed model", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect("does not complete a whitespace answer after commentary and an update_steps plan", () =>
+    Effect.gen(function* () {
+      const updateSteps = {
+        toolCallId: "call_steps",
+        kind: "other",
+        title: "Run update_steps",
+        rawInput: { steps: [{ title: "Read the file", status: "done" }] },
+      } as const;
+      const terminal = yield* blankTurnTerminal([
+        { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Planning." } },
+        { sessionUpdate: "tool_call", ...updateSteps, status: "in_progress" },
+        { sessionUpdate: "tool_call_update", ...updateSteps, status: "completed" },
+        blankReply,
+      ]);
+      assert.equal(terminal?.status, "failed");
+      assert.equal(terminal?.failure?.code, "EMPTY_RESPONSE");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   // agy never completes a client read itself; T3 reports the read it served as completed.
   it.effect.each([
     { when: "after its announcement", afterUpdates: 1 },
