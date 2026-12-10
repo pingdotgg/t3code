@@ -23,6 +23,8 @@ export interface OpenCode2Connection extends OpenCode2Client.OpenCode2Api {
   readonly external: boolean;
   /** Only owned processes have an authoritative lifetime signal. */
   readonly processExit?: Effect.Effect<void>;
+  /** The owned server's systemd scope, which its tool processes share. */
+  readonly unit?: string | undefined;
 }
 
 export class OpenCode2Server extends Context.Service<
@@ -179,7 +181,11 @@ export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
     withConnection: Effect.fn("OpenCode2Server.withConnection")(function (use) {
       return owner.withServer((server) =>
         latest?.url === server.url
-          ? use({ ...latest, processExit: server.exitCode.pipe(Effect.asVoid) })
+          ? use({
+              ...latest,
+              processExit: server.exitCode.pipe(Effect.asVoid),
+              unit: server.unit,
+            })
           : Effect.die(new Error("OpenCode 2 server was lent before verification.")),
       );
     }),

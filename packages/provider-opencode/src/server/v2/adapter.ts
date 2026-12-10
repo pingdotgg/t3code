@@ -976,6 +976,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const ownerOf = (sessionId: string) => childOwners.get(sessionId) ?? threads.get(sessionId);
     // OpenCode marks each tool process with its session, so memory warnings can name the thread.
     yield* agentScope.attribute({
+      unit: () => connection.unit,
       variable: "OPENCODE_SESSION_ID",
       threadOf: (sessionId) => ownerOf(sessionId)?.providerThread.appThreadId ?? undefined,
     });

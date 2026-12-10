@@ -48,10 +48,12 @@ export interface AgentScopeShape {
    */
   readonly clear: (threadId: string) => Effect.Effect<void>;
   /**
-   * Names the thread each tool process of a shared agent works for, from an environment
-   * variable the agent sets on them, until the scope closes.
+   * Names the thread each tool process in a shared agent's scope works for, from an
+   * environment variable the agent sets on them, until the Effect scope closes. Applies
+   * only to the processes of `unit`, the systemd scope the agent was launched in.
    */
   readonly attribute: (input: {
+    readonly unit: () => string | undefined;
     readonly variable: string;
     readonly threadOf: (value: string) => string | undefined;
   }) => Effect.Effect<void, never, Scope.Scope>;

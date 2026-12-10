@@ -289,19 +289,20 @@ describe("AgentScope service", () => {
       ),
   );
 
-  it.effect("Force stop kills only a thread's own tool processes in a shared scope", () =>
+  it.effect("Force stop kills only a thread's own tool processes in its agent's scope", () =>
     withFakeSystemd(({ scope, units, cgroupRoot, stateDir }) =>
       Effect.gen(function* () {
         const tool = (session: string) =>
           NodeChildProcess.spawn("sleep", ["30"], {
             env: { ...process.env, OPENCODE_SESSION_ID: session },
           });
-        const mine = tool("ses_mine");
-        const other = tool("ses_other");
+        // Two agent processes whose session ids collide, each with its own scope.
+        const mine = tool("ses_same");
+        const sibling = tool("ses_other");
+        const elsewhere = tool("ses_same");
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
-            mine.kill("SIGKILL");
-            other.kill("SIGKILL");
+            for (const child of [mine, sibling, elsewhere]) child.kill("SIGKILL");
           }),
         );
         units.set("app-t3code-agents.slice", {
@@ -309,33 +310,43 @@ describe("AgentScope service", () => {
           result: "success",
           controlGroup: "/agents",
         });
-        const shared = NodePath.join(
-          cgroupRoot,
-          "agents",
-          ownedAgentSlice(stateDir),
-          "t3code-opencode-0123abcd.scope",
-        );
-        NodeFS.mkdirSync(shared, { recursive: true });
-        NodeFS.writeFileSync(
-          NodePath.join(shared, "cgroup.procs"),
-          `${process.pid}\n${mine.pid}\n${other.pid}\n`,
-        );
+        const scopePath = (unit: string, pids: ReadonlyArray<number | undefined>) => {
+          const directory = NodePath.join(cgroupRoot, "agents", ownedAgentSlice(stateDir), unit);
+          NodeFS.mkdirSync(directory, { recursive: true });
+          NodeFS.writeFileSync(
+            NodePath.join(directory, "cgroup.procs"),
+            `${process.pid}\n${pids.join("\n")}\n`,
+          );
+          return `/agents/${ownedAgentSlice(stateDir)}/${unit}`;
+        };
+        const first = scopePath("t3code-opencode-0123abcd.scope", [mine.pid, sibling.pid]);
+        const second = scopePath("t3code-opencode-4567cdef.scope", [elsewhere.pid]);
         yield* scope.attribute({
+          unit: () => "t3code-opencode-0123abcd.scope",
           variable: "OPENCODE_SESSION_ID",
           threadOf: (session) =>
-            session === "ses_mine" ? "a" : session === "ses_other" ? "b" : undefined,
+            session === "ses_same" ? "a" : session === "ses_other" ? "b" : undefined,
         });
-        const path = `/agents/${ownedAgentSlice(stateDir)}/t3code-opencode-0123abcd.scope`;
-        expect(yield* scope.threadProcesses(path)).toEqual([
+        yield* scope.attribute({
+          unit: () => "t3code-opencode-4567cdef.scope",
+          variable: "OPENCODE_SESSION_ID",
+          threadOf: (session) => (session === "ses_same" ? "c" : undefined),
+        });
+        expect(yield* scope.threadProcesses(first)).toEqual([
           { pid: mine.pid, threadId: "a" },
-          { pid: other.pid, threadId: "b" },
+          { pid: sibling.pid, threadId: "b" },
+        ]);
+        expect(yield* scope.threadProcesses(second)).toEqual([
+          { pid: elsewhere.pid, threadId: "c" },
         ]);
 
         const exited = new Promise((resolve) => mine.once("exit", (_, signal) => resolve(signal)));
         expect(yield* scope.kill("a")).toBe(true);
         expect(yield* Effect.promise(() => exited)).toBe("SIGKILL");
-        expect(other.exitCode).toBeNull();
-        expect(other.signalCode).toBeNull();
+        for (const survivor of [sibling, elsewhere]) {
+          expect(survivor.exitCode).toBeNull();
+          expect(survivor.signalCode).toBeNull();
+        }
       }).pipe(Effect.scoped),
     ),
   );

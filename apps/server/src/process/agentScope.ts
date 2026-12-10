@@ -517,14 +517,19 @@ export const make = Effect.gen(function* () {
       (entry) => Effect.sync(() => attributions.delete(entry)),
     ).pipe(Effect.asVoid);
 
-  const threadOfEnvironment = (environ: string) => {
+  // Native session ids are only unique within one agent process, so an attribution
+  // answers only for the scope its own agent runs in.
+  const threadOfEnvironment = (
+    environ: string,
+    owners: ReadonlyArray<Parameters<AgentScopeShape["attribute"]>[0]>,
+  ) => {
     for (const entry of environ.split("\0")) {
       const index = entry.indexOf("=");
       if (index <= 0) continue;
       const name = entry.slice(0, index);
-      for (const attribution of attributions) {
-        if (attribution.variable !== name) continue;
-        const threadId = attribution.threadOf(entry.slice(index + 1));
+      for (const owner of owners) {
+        if (owner.variable !== name) continue;
+        const threadId = owner.threadOf(entry.slice(index + 1));
         if (threadId !== undefined) return threadId;
       }
     }
@@ -534,14 +539,16 @@ export const make = Effect.gen(function* () {
   const threadProcesses: AgentScopeShape["threadProcesses"] = Effect.fn(
     "agentScope.threadProcesses",
   )(function* (controlGroup) {
-    if (attributions.size === 0) return [];
+    const unit = path.basename(controlGroup);
+    const owners = [...attributions].filter((owner) => owner.unit() === unit);
+    if (owners.length === 0) return [];
     const pids = (yield* readCgroupFile(controlGroup, "cgroup.procs"))
       .split("\n")
       .flatMap((line) => (/^\d+$/.test(line) ? [Number(line)] : []));
     const owned = yield* Effect.forEach(pids, (pid) =>
       fileSystem.readFileString(`/proc/${pid}/environ`).pipe(
         Effect.map((environ) => {
-          const threadId = threadOfEnvironment(environ);
+          const threadId = threadOfEnvironment(environ, owners);
           return threadId === undefined ? [] : [{ pid, threadId }];
         }),
         Effect.orElseSucceed(() => []),
