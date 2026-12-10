@@ -461,6 +461,7 @@ export interface ThreadManagementServiceShape {
   readonly getWorkspaceMoveBlocker: Orchestrator.OrchestratorV2["Service"]["getWorkspaceMoveBlocker"];
   readonly hasUnsettledCheckpointCapture: Orchestrator.OrchestratorV2["Service"]["hasUnsettledCheckpointCapture"];
   readonly awaitActiveSteerDelivery: Orchestrator.OrchestratorV2["Service"]["awaitActiveSteerDelivery"];
+  readonly prepareWakeSteer: Orchestrator.OrchestratorV2["Service"]["prepareWakeSteer"];
   readonly getThreadProjection: (
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationV2ThreadProjection, Orchestrator.OrchestratorV2Error>;
@@ -2194,6 +2195,7 @@ const make = Effect.gen(function* () {
     getWorkspaceMoveBlocker: orchestrator.getWorkspaceMoveBlocker,
     hasUnsettledCheckpointCapture: orchestrator.hasUnsettledCheckpointCapture,
     awaitActiveSteerDelivery: orchestrator.awaitActiveSteerDelivery,
+    prepareWakeSteer: orchestrator.prepareWakeSteer,
     getThreadProjection,
     getCheckpointContext,
     getThreadSnapshot,

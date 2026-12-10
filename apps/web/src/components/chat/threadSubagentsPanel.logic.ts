@@ -1,6 +1,7 @@
 import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 import type { RuntimeSubagent } from "@t3tools/client-runtime/state/subagentRuntime";
 import {
+  canUseSubagentStopTarget,
   isSubagentShellActive,
   resolveOverviewSubagentStopTarget,
   resolveShellReconciledSubagentTiming,
@@ -93,6 +94,8 @@ export function resolvePanelSubagentStopTarget(input: {
   readonly active: boolean;
   readonly canOperate: boolean;
   readonly canOperateWorkflow: boolean;
+  /** The row's environment advertises `remoteTaskStop`. */
+  readonly canStopRemoteTask: boolean;
 }): PanelSubagentStopTarget | null {
   const target = resolveOverviewSubagentStopTarget({
     subagent: input.subagent ?? null,
@@ -101,7 +104,13 @@ export function resolvePanelSubagentStopTarget(input: {
     active: input.active,
   });
   if (target === null) return null;
-  return (target.kind === "workflow" ? input.canOperateWorkflow : input.canOperate) ? target : null;
+  return canUseSubagentStopTarget(target, {
+    operate: input.canOperate,
+    operateWorkflow: input.canOperateWorkflow,
+    remoteTaskStop: input.canStopRemoteTask,
+  })
+    ? target
+    : null;
 }
 
 /** Whether any direct, nested, remote, or directly prompted child subagent is actively running. */

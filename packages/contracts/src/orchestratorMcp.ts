@@ -273,7 +273,18 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   childThreadId: Schema.NullOr(ThreadId),
   /** The linked environment and thread a remote task runs as. */
   remoteChild: Schema.optional(
-    Schema.Struct({ environmentId: EnvironmentId, threadId: ThreadId, label: Schema.String }),
+    Schema.Struct({
+      environmentId: EnvironmentId,
+      threadId: ThreadId,
+      label: Schema.String,
+      /**
+       * What the thread there waits on a person for, as `t3_thread_read` there reports it;
+       * set only while it blocks this task, which ends a wait. An approval names no request:
+       * it is answered there.
+       */
+      pendingRequestCount: Schema.optional(NonNegativeInt),
+      pendingQuestionRequestIds: Schema.optional(Schema.Array(RuntimeRequestId)),
+    }),
   ),
   link: Schema.optional(Schema.String),
   childRunId: Schema.NullOr(RunId),

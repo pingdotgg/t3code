@@ -197,6 +197,7 @@ export function resolveSubagentStopTarget(
     | "id"
     | "threadId"
     | "childThreadId"
+    | "remoteChild"
     | "status"
     | "origin"
     | "driver"
@@ -220,6 +221,15 @@ export function resolveSubagentStopTarget(
   if (subagent.origin === "app_owned" && subagent.childThreadId !== null) {
     return {
       kind: "subagent" as const,
+      input: { threadId: subagent.threadId, subagentId: subagent.id },
+    };
+  }
+  // A task in a linked environment is stopped by the environment that delegated it, which names
+  // it by its own task id; the thread there is never addressed as one here. Its Stop ends the
+  // one run there that carries it, so a task whose run was never kept offers none.
+  if (subagent.origin === "app_owned" && subagent.remoteChild?.runId !== undefined) {
+    return {
+      kind: "remoteTask" as const,
       input: { threadId: subagent.threadId, subagentId: subagent.id },
     };
   }
@@ -366,10 +376,26 @@ function isPreferredRemoteSubagent(candidate: Subagent, current: Subagent): bool
 
 export type OverviewSubagentStopTarget =
   | {
-      readonly kind: "workflow" | "subagent";
+      readonly kind: "workflow" | "subagent" | "remoteTask";
       readonly input: { readonly threadId: ThreadId; readonly subagentId: NodeId };
     }
   | { readonly kind: "thread"; readonly input: { readonly threadId: ThreadId } };
+
+/**
+ * Whether this viewer may use `target` in the environment that owns the row. A task in a linked
+ * environment also needs a server that advertises `remoteTaskStop`.
+ */
+export function canUseSubagentStopTarget(
+  target: OverviewSubagentStopTarget,
+  access: {
+    readonly operate: boolean;
+    readonly operateWorkflow: boolean;
+    readonly remoteTaskStop: boolean;
+  },
+): boolean {
+  if (target.kind === "workflow") return access.operateWorkflow;
+  return access.operate && (target.kind !== "remoteTask" || access.remoteTaskStop);
+}
 
 /**
  * Resolves how Stop reaches a subagent row in an Agents overview, reusing

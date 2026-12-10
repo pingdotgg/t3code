@@ -549,6 +549,15 @@ export interface OrchestratorV2Shape {
     threadId: ThreadId,
   ) => Effect.Effect<boolean, OrchestratorProjectionError>;
   readonly awaitActiveSteerDelivery: (threadId: ThreadId) => Effect.Effect<void>;
+  /**
+   * Run as a steer is handed to the provider. For a wake it takes the lock a withdrawal commits
+   * under: the wake then names exactly the results its delivery still carries, and a later
+   * withdrawal leaves it as the agent was told. False when it has no result left to send.
+   */
+  readonly prepareWakeSteer: (
+    threadId: ThreadId,
+    messageId: MessageId,
+  ) => Effect.Effect<boolean, OrchestratorProjectionError>;
   readonly listAppOwnedChildThreadIds: (
     threadId: ThreadId,
   ) => Effect.Effect<ReadonlyArray<ThreadId>, OrchestratorV2Error>;
@@ -4067,6 +4076,69 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause,
         }),
     ),
+  );
+
+  const prepareWakeSteer: OrchestratorV2Shape["prepareWakeSteer"] = Effect.fn(
+    "Orchestrator.prepareWakeSteer",
+  )(
+    function* (threadId, messageId) {
+      const readMessage = projectionStore
+        .getThreadRecords(threadId, ["messages"], { messageIds: [messageId] })
+        .pipe(Effect.map(({ messages }) => messages.find((row) => row.id === messageId)));
+      // Only a wake has results to withdraw, so any other steer takes no lock.
+      if ((yield* readMessage)?.delegatedCompletion === undefined) return true;
+      return yield* threadDispatch.withLock(
+        threadId,
+        Effect.gen(function* () {
+          const message = yield* readMessage;
+          const ownership = message?.delegatedCompletion;
+          if (message === undefined || ownership === undefined) return true;
+          const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+            runIds: [ownership.parentRunId, ...(message.runId === null ? [] : [message.runId])],
+          });
+          const cohort = runs.find((run) => run.id === ownership.parentRunId)?.delegatedCompletion;
+          const delivery = cohort?.delivery;
+          if (
+            cohort?.disposition !== "open" ||
+            delivery == null ||
+            delivery.messageId !== messageId ||
+            delivery.generation !== ownership.generation ||
+            delivery.taskIds.length === 0
+          )
+            return false;
+          const steeredRun = runs.find((run) => run.id === message.runId);
+          // A steered wake's delivery only loses results, so it is current while it lost none.
+          if (
+            steeredRun === undefined ||
+            ownership.taskIds.every((taskId) => delivery.taskIds.includes(taskId))
+          )
+            return true;
+          const { subagents } = yield* projectionStore.getThreadRecords(threadId, ["subagents"], {
+            subagentIds: delivery.taskIds,
+          });
+          const now = yield* DateTime.now;
+          yield* writeSystemEvents([
+            {
+              type: "message.updated",
+              threadId,
+              runId: steeredRun.id,
+              ...(steeredRun.rootNodeId === null ? {} : { nodeId: steeredRun.rootNodeId }),
+              providerInstanceId: steeredRun.providerInstanceId,
+              occurredAt: now,
+              payload: {
+                ...message,
+                text: delegatedCompletionWakeDetail(delivery.taskIds, subagents),
+                delegatedCompletion: { ...ownership, taskIds: delivery.taskIds },
+                updatedAt: now,
+              },
+            },
+          ]);
+          return true;
+        }),
+      );
+    },
+    (effect, threadId) =>
+      effect.pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
   );
 
   const dispatchDelegatedTaskCompletionDeliveryResolution = Effect.fn(
@@ -11772,9 +11844,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     )
       return;
     const remoteChild =
-      command.stoppedThere === undefined
-        ? task.remoteChild
-        : { ...task.remoteChild!, stoppedThere: true };
+      command.stoppedThere !== undefined
+        ? { ...task.remoteChild!, stoppedThere: true }
+        : command.stopScope === undefined
+          ? task.remoteChild
+          : { ...task.remoteChild!, stopScope: command.stopScope };
     // The first result stands; a repeated follower report records nothing, which
     // the dispatcher refuses. A stop there after the result is still recorded, but
     // a run that ended by itself does not settle a stop the task here still owes.
@@ -11816,6 +11890,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(command.executedModel === undefined ? {} : { executedModel: command.executedModel }),
       completedAt: now,
       updatedAt: now,
+      // Written with the result, so no wake for it is ever planned or offered.
+      ...(command.disposeDelivery === true
+        ? { completionDelivery: { state: "disposed" as const, observedByRunId: null } }
+        : {}),
     };
     const parentRun =
       task.runId === null
@@ -12004,6 +12082,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     remoteChild: OrchestrationV2RemoteTaskChild,
   ) {
     const now = yield* DateTime.now;
+    // A stop owed after the result is for whatever the thread there runs now, not one run.
+    const { stopScope: _stopScope, ...wholeThread } = remoteChild;
     yield* emit(
       events,
       command,
@@ -12017,7 +12097,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       payload: {
         ...task,
         remoteChild: {
-          ...remoteChild,
+          ...wholeThread,
           stoppedThere: false,
           stopCount: (remoteChild.stopCount ?? 0) + 1,
         },
@@ -15389,6 +15469,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ]);
     const run = projection.runs.find((candidate) => candidate.id === command.runId);
     const subagent = projection.subagents.find((candidate) => candidate.id === command.subagentId);
+    // A task in a linked environment ends here, and its follower stops its run there and
+    // nothing else: follow-up tasks share that thread. A task that has its result, or whose
+    // run there was never kept, has no run to name, so its Stop ends nothing: what its thread
+    // there runs now may be another task's. Stop on the parent and task_cancel still stop it.
+    if (
+      subagent?.origin === "app_owned" &&
+      subagent.childThreadId === null &&
+      subagent.remoteChild !== undefined &&
+      subagent.runId === command.runId
+    ) {
+      if (subagent.result !== null || subagent.remoteChild.runId === undefined) return;
+      return yield* dispatchRemoteDelegatedTaskComplete(
+        {
+          type: "delegated_task.remote.complete",
+          commandId: command.commandId,
+          parentThreadId: command.threadId,
+          taskId: subagent.id,
+          status: "interrupted",
+          result: RUN_STOPPED_BY_USER_REASON,
+          stopScope: "run",
+        },
+        events,
+      );
+    }
     // User Stop cancels app-owned tasks with no bound child run unless they are the child's
     // original task, regardless of other child work. Bound runs keep their settlement path
     // because results may still arrive; the client's next child stop interrupts the run.
@@ -17764,6 +17868,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return parentRunId;
   });
 
+  /**
+   * A wake can lose every result after its steer was handed to the provider. If the provider then
+   * declines it, or its turn ended first, there is no turn left to queue. The wake is settled as
+   * one that was never sent, which reserves the next wake for results still pending.
+   */
+  const settleWithdrawnWake = Effect.fn("Orchestrator.settleWithdrawnWake")(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    if (
+      command.delegatedCompletion === undefined ||
+      command.createdBy !== "agent" ||
+      command.creationSource !== "server"
+    )
+      return undefined;
+    const projection = yield* readNotificationAcceptance(command.threadId, command.messageId);
+    const delivery = projection.runs[0]?.delegatedCompletion?.delivery;
+    if (delivery == null || delivery.taskIds.length > 0) return undefined;
+    return yield* acceptDelegatedCompletionDelivery({
+      command,
+      events,
+      projection,
+      messageId: command.messageId,
+      now: yield* DateTime.now,
+    });
+  });
+
   const dispatchUnsupported = (command: OrchestrationV2ServerCommand) =>
     Effect.fail(
       new OrchestratorDispatchError({
@@ -18038,6 +18169,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "message.dispatch": {
         const thread = yield* refuseNativeSubagentMessage(command);
         yield* refuseMovedThread(command, thread.handoff);
+        updateDelegatedCompletionOnlyRunId = yield* settleWithdrawnWake(command, events);
+        if (updateDelegatedCompletionOnlyRunId !== undefined) break;
         const guestSend =
           command.guestMessageId === undefined
             ? undefined
@@ -18699,6 +18832,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       isUnobservedAcknowledgement(command)
     ) {
       yield* mapDispatchError(command)(offerDelegatedCompletionDeliveries(command.parentThreadId));
+    }
+    // Stop on one task in a linked environment completes it here, as its follower's report does.
+    if (
+      command.type === "subagent.stop" &&
+      committed.storedEvents.some(
+        ({ event }) =>
+          event.type === "subagent.updated" &&
+          event.payload.remoteChild !== undefined &&
+          event.payload.completionDelivery?.state === "claimed",
+      )
+    ) {
+      yield* mapDispatchError(command)(offerDelegatedCompletionDeliveries(command.threadId));
     }
 
     if (
@@ -19587,6 +19732,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     getWorkspaceMoveBlocker,
     hasUnsettledCheckpointCapture,
     awaitActiveSteerDelivery,
+    prepareWakeSteer,
     listAppOwnedChildThreadIds: Effect.fn("OrchestratorV2.listAppOwnedChildThreadIds")(
       function (threadId) {
         return projectionStore

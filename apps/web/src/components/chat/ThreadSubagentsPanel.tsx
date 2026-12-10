@@ -67,6 +67,7 @@ import { useEnvironment, useEnvironmentProviders } from "~/state/environments";
 import { useLinkedThreadOpener } from "~/state/linkedThreadView";
 import { orchestrationEnvironment } from "~/state/orchestration";
 import { useEnvironmentQuery } from "~/state/query";
+import { serverEnvironment } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
 import { threadEnvironment, threadFamilies } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -117,6 +118,8 @@ interface PanelCtxValue {
   readonly stoppingId: string | null;
   readonly canOperate: boolean;
   readonly canOperateWorkflow: boolean;
+  readonly canStopRemoteTask: boolean;
+  readonly reopenedRemoteTasks: ReturnType<typeof useReopenedRemoteTasks>;
   readonly openSideThread: (threadId: ThreadId, intent: SideThreadOpenIntent) => void;
   readonly openInMain: (threadId: ThreadId) => void;
   readonly stopTarget: (stopKey: string, target: PanelSubagentStopTarget) => void;
@@ -367,6 +370,18 @@ function RemoteSubagentRow(props: {
     .get(remoteChild.environmentId)
     ?.find((entry) => entry.instanceId === subagent.providerInstanceId);
   const preview = formatCompactPreview(subagentDetailPreview(subagent));
+  // Stop goes to the environment that delegated the task, which ends it there. A task that
+  // has its result shows as running only because its thread there is at work again: that
+  // work is not this task's, so the row offers no Stop for it.
+  const stopTarget = resolvePanelSubagentStopTarget({
+    subagent: row.rawSubagent ?? subagent,
+    childThreadId: null,
+    childThread: null,
+    active: row.active,
+    canOperate: ctx.canOperate,
+    canOperateWorkflow: ctx.canOperateWorkflow,
+    canStopRemoteTask: ctx.canStopRemoteTask && !ctx.reopenedRemoteTasks.has(subagent.id),
+  });
 
   return (
     <li className="list-none">
@@ -420,6 +435,22 @@ function RemoteSubagentRow(props: {
                 : gt`Open on ${{ label: remoteChild.label }}`}
             </span>
           </TooltipPopup>
+        }
+        actions={
+          stopTarget !== null ? (
+            <RowActionButton
+              label={gt`Stop subagent ${{ threadTitle: title }}`}
+              tooltip={<T>Stop subagent</T>}
+              disabled={ctx.stoppingId !== null}
+              onClick={() => ctx.stopTarget(subagent.id, stopTarget)}
+            >
+              {ctx.stoppingId === subagent.id ? (
+                <Spinner size="xs" />
+              ) : (
+                <SquareIcon aria-hidden className="size-3 fill-current text-destructive" />
+              )}
+            </RowActionButton>
+          ) : null
         }
       />
     </li>
@@ -502,6 +533,7 @@ function SubagentRowItem(props: {
     active,
     canOperate: ctx.canOperate,
     canOperateWorkflow: ctx.canOperateWorkflow,
+    canStopRemoteTask: ctx.canStopRemoteTask,
   });
   const stopKey =
     stopTarget?.kind === "workflow"
@@ -837,6 +869,10 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
   const canOperateWorkflow = useAtomValue(
     orchestrationEnvironment.stopWorkflow.permissionAtom(environmentId),
   );
+  const canStopRemoteTask = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.environment.capabilities.remoteTaskStop === true,
+  );
   const [stoppingId, setStoppingId] = useState<string | null>(null);
 
   const currentThread = projection?.thread ?? currentShell?.source ?? null;
@@ -930,6 +966,8 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
           stoppingId,
           canOperate,
           canOperateWorkflow,
+          canStopRemoteTask,
+          reopenedRemoteTasks,
           openSideThread: (targetThreadId, intent) => {
             const target = openSideThread({
               threadRef: scopeThreadRef(environmentId, targetThreadId),

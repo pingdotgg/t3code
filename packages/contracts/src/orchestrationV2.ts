@@ -1127,6 +1127,11 @@ export const OrchestrationV2RemoteTaskChild = Schema.Struct({
    * one owed, so each reaches the thread there once however often it is sent.
    */
   stopCount: Schema.optional(NonNegativeInt),
+  /**
+   * The stop owed there is for `runId` alone, as Stop on the task's own row asks: its thread
+   * there may carry other tasks. Absent, the whole thread there is stopped.
+   */
+  stopScope: Schema.optional(Schema.Literal("run")),
 });
 export type OrchestrationV2RemoteTaskChild = typeof OrchestrationV2RemoteTaskChild.Type;
 
@@ -4421,6 +4426,13 @@ const OrchestrationV2InternalCommand = Schema.Union([
     stoppedThere: Schema.optional(Schema.Literals(["ran-out", "stopped"])),
     /** The stop generation this report acknowledges; absent for the original unnumbered stop. */
     stopCount: Schema.optional(NonNegativeInt),
+    /**
+     * Set by a cancel whose stop reached the thread there: the caller that cancelled already
+     * knows, so the result this report records wakes no one, as for a cancelled task here.
+     */
+    disposeDelivery: Schema.optional(Schema.Literal(true)),
+    /** Recorded as `remoteChild.stopScope` on a task this report completes with a stop owed. */
+    stopScope: Schema.optional(Schema.Literal("run")),
   }),
   /**
    * Owes a stop to the thread there of a remote task that already has its result, as Stop on

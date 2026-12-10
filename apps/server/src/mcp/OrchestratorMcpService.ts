@@ -704,6 +704,7 @@ function endsTaskWait(result: OrchestratorMcpDelegateTaskResult): boolean {
   return (
     result.hasPendingQuestion ||
     result.pendingApproval !== null ||
+    (result.remoteChild?.pendingRequestCount ?? 0) > 0 ||
     isTerminalTaskStatus(result.status)
   );
 }
@@ -2413,11 +2414,16 @@ const make = Effect.gen(function* () {
     waitTimedOut: boolean,
     acknowledgeTerminal: boolean,
   ): Effect.fn.Return<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure> {
+    // One read there answers both the run's status and what blocks it.
+    const there = task.result === null ? yield* remoteDelegation.runState(scope, task) : null;
+    const blockedThere = there !== null && there.pendingRequestCount > 0 ? there : null;
     const status: OrchestratorMcpDelegateTaskResult["status"] =
       task.result === null
-        ? (yield* remoteDelegation.runStatus(scope, task)) === "starting"
-          ? "starting"
-          : "running"
+        ? blockedThere !== null
+          ? "waiting"
+          : there?.status === "starting"
+            ? "starting"
+            : "running"
         : task.status === "completed" ||
             task.status === "failed" ||
             task.status === "cancelled" ||
@@ -2458,13 +2464,25 @@ const make = Effect.gen(function* () {
           ),
         );
     }
-    return {
+    const result = {
       taskId: task.id,
       childThreadId: null,
       ...(task.remoteChild === undefined
         ? {}
         : {
-            remoteChild: task.remoteChild,
+            // What blocks it is answered in the environment it runs in, which this names with
+            // its thread: `t3_pending_request` there takes a question's id. An approval is the
+            // user's to give there, so it is counted and no request of it is made up here.
+            remoteChild:
+              blockedThere === null
+                ? task.remoteChild
+                : {
+                    ...task.remoteChild,
+                    pendingRequestCount: blockedThere.pendingRequestCount,
+                    ...(blockedThere.pendingQuestionRequestIds.length === 0
+                      ? {}
+                      : { pendingQuestionRequestIds: blockedThere.pendingQuestionRequestIds }),
+                  },
             link: formatThreadLink(task.remoteChild, task.remoteChild.title),
           }),
       childRunId: null,
@@ -2484,11 +2502,15 @@ const make = Effect.gen(function* () {
         : null,
       latestTerminalSummary: terminal ? task.result : null,
       latestTerminalResultContextTransferId: null,
-      // Its questions and approvals are answered in the environment it runs in.
-      hasPendingQuestion: false,
+      hasPendingQuestion: (blockedThere?.pendingQuestionRequestIds.length ?? 0) > 0,
       pendingApproval: null,
       waitTimedOut,
     } satisfies OrchestratorMcpDelegateTaskResult;
+    // As for a task here: a wake follows only a running task that waits on no one and whose
+    // delivery stands.
+    return endsTaskWait(result) || task.completionDelivery?.state === "disposed"
+      ? result
+      : { ...result, next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT };
   });
 
   const waitForTask = Effect.fn("OrchestratorMcpService.waitForTask")(
@@ -4293,7 +4315,8 @@ const make = Effect.gen(function* () {
             operation: "thread-interrupt",
           }),
           threadId: input.threadId,
-          ...(input.runId === undefined ? {} : { runId: input.runId }),
+          // A named run that restarted is stopped as its continuation, not read as ended.
+          ...(input.runId === undefined ? {} : { runId: input.runId, followRestart: true }),
           reason: agentStopReason(input.reason),
         })
         .pipe(
