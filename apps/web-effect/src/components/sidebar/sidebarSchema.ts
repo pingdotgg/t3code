@@ -16,6 +16,7 @@ import { OlderSettledCut } from "../../model.ts";
 import { HostPressureEntry } from "./hostPressure.ts";
 import { MessageOrder } from "./messageOrder.ts";
 import { SidebarProject, SidebarThread } from "./sidebarLogic.ts";
+import { MessageFind } from "./messageFind.ts";
 
 export const NavigateTarget = Schema.Literals([
   "new",
@@ -564,9 +565,7 @@ export const SidebarEvents = UiSchema.TaggedEnum({
   /** A row picked; a row listed for a message match opens find on it, as apps/web. */
   SelectedThread: {
     thread: ScopedThreadRef,
-    find: Schema.optional(
-      Schema.Struct({ query: Schema.String, entryId: Schema.optional(Schema.String) }),
-    ),
+    find: Schema.optional(MessageFind),
   },
   RequestedCreateThread: { project: ScopedProjectRef },
   /** `nextThread` is the row to open when the settled thread was the open one. */

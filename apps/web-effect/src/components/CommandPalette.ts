@@ -230,6 +230,7 @@ import {
   SidebarOperation,
   ThreadMessageMatch,
 } from "./sidebar/sidebarSchema.ts";
+import { MessageFind } from "./sidebar/messageFind.ts";
 
 const SearchOptions = Schema.Struct({
   caseSensitive: Schema.Boolean,
@@ -503,9 +504,7 @@ export const CommandPaletteEvents = UiSchema.TaggedEnum({
   SelectedThread: {
     thread: ScopedThreadRef,
     /** A message match: open the thread's find on this text, from this message. */
-    find: Schema.optional(
-      Schema.Struct({ query: Schema.String, entryId: Schema.optional(Schema.String) }),
-    ),
+    find: Schema.optional(MessageFind),
   },
   RequestedCreateThread: { project: ScopedProjectRef },
   RequestedCreateThreadOnBranch: { project: ScopedProjectRef, branch: Schema.String },

@@ -33,6 +33,7 @@ import { RelatedThreadOpen } from "../../services/ThreadApi.ts";
 import { SideThreadIntent } from "./sideThreadOpen.ts";
 import { DeviceTabTarget } from "../device/deviceTarget.ts";
 import { ArtifactTemplate } from "../../lib/markdown/codexDirectives.ts";
+import { MessageFind } from "../sidebar/messageFind.ts";
 
 const RuntimeMode = Schema.Literals(["full-access", "auto", "approval-required"]);
 
@@ -50,8 +51,11 @@ export type ServerFindMatch = typeof ServerFindMatch.Type;
 export const ThreadAsk = UiSchema.TaggedEnum({
   /** Open the find bar. */
   Find: {},
-  /** Open the find bar on `query`, its first match at or after message `entryId`. */
-  FindText: { query: Schema.String, entryId: Schema.optional(Schema.String) },
+  /**
+   * Open the find bar on `query`, its first match at or after message `entryId`, on the hit there
+   * that reads most like `near`.
+   */
+  FindText: MessageFind.fields,
   /** Something for the right panel, which opens for it. */
   Panel: { ask: PanelAsk },
   /** A linked prompt's text for the composer, its first `hiddenCharacters` kept out of sight. */

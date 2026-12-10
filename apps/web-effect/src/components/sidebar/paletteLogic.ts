@@ -92,7 +92,7 @@ import {
   type SidebarMenuItem,
 } from "./sidebarMenus.ts";
 import { inProjectOrder } from "./appsWebSidebar.ts";
-import { findForMessageMatch } from "./messageFind.ts";
+import { findForMessageMatch, type MessageFind } from "./messageFind.ts";
 import { type MessageOrder, nextMessageOrder, rankMessageKeys } from "./messageOrder.ts";
 import { SidebarOperation, type ThreadMessageMatch } from "./sidebarSchema.ts";
 
@@ -108,7 +108,7 @@ export type PaletteAction =
       readonly _tag: "SelectThread";
       readonly thread: ScopedThreadRef;
       /** A message match opens the thread's find on the matched text, from that message. */
-      readonly find?: { readonly query: string; readonly entryId?: string };
+      readonly find?: MessageFind;
     }
   | { readonly _tag: "CreateThread"; readonly project: ScopedProjectRef }
   | {

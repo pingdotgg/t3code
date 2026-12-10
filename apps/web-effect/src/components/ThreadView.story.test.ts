@@ -51,6 +51,7 @@ import {
   ThreadViewMessage,
 } from "./ThreadView.ts";
 import { type FindServer } from "./thread/threadFind.ts";
+import { findForMessageMatch } from "./sidebar/messageFind.ts";
 
 const threadId = ThreadId.make("thread-1");
 
@@ -522,6 +523,47 @@ describe("ThreadView", () => {
       assert.strictEqual(s.model.findQuery, "needle");
       assert.strictEqual(s.model.findIndex, 1);
     }),
+  );
+
+  it("a message search match opens find on its accented phrase, whole word or word start, as apps/web (#50949, #51611, #52263)", () => {
+    const queryOf = (snippet: string, query: string) =>
+      findForMessageMatch({ snippet }, query).query;
+    assert.strictEqual(
+      queryOf("First deploy the test build. Then deploy Café after approval.", "deploy cafe"),
+      "deploy Café",
+    );
+    assert.strictEqual(queryOf("éresume, then Résumé", "resume"), "Résumé");
+    assert.strictEqual(queryOf("Check autoresume before résumés", "resume"), "résumé");
+  });
+
+  it.effect(
+    "a message search match selects the word it matched, not an earlier one in its message, as apps/web (#52142)",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* Story.make(ThreadView, props);
+        const find = findForMessageMatch(
+          { snippet: "…offer décafé, then café with dessert.", messageId: "m-2" },
+          "cafe",
+        );
+        s.loaded("worktreeSetup", null)
+          .keepPending("settings")
+          .loaded(
+            "thread",
+            snapshot([
+              ["m-1", "café first"],
+              ["m-2", "We offer décafé, then café with dessert."],
+            ]),
+          )
+          .loaded("config", ServerConfigFixtures.serverConfig({ threadFind: true }))
+          .loaded("childInputs", [])
+          .send(ThreadViewMessage.ReceivedRequest({ seq: 1, ask: ThreadAsk.FindText(find) }))
+          .emitted(ThreadViewEvents.HandledRequest({ seq: 1 }))
+          .resolve(HtmlCommand.Focus, { found: true })
+          .resolve(HtmlCommand.Select, { found: true });
+        assert.strictEqual(s.model.findQuery, "café");
+        // m-1's café, then m-2's "décafé" and "café": the snippet's hit is the third.
+        assert.strictEqual(s.model.findIndex, 2);
+      }),
   );
 
   it.effect("a side chat the composer started opens as a right panel tab, as apps/web", () =>

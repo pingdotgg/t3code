@@ -596,7 +596,11 @@ describe("Sidebar", () => {
       .emitted(
         SidebarEvents.SelectedThread({
           thread: first!.ref,
-          find: { query: "Sidebars", entryId: "msg-7" },
+          find: {
+            query: "Sidebars",
+            entryId: "msg-7",
+            near: { before: "Then the ", after: " move" },
+          },
         }),
       );
   });

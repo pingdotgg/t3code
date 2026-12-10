@@ -198,6 +198,7 @@ import {
   landedFindPatch,
   receivedFindPlan,
   rowOfEntry,
+  type FindStartAt,
   searchFindPlan,
   ServerFind,
   stepFindPlan,
@@ -2115,7 +2116,7 @@ const ThreadViewBase = Html.component({
               findServer($),
             ),
           // apps/web's openThreadFindOnQuery, for a message search match.
-          FindText: ({ query, entryId }) =>
+          FindText: ({ query, entryId, near }) =>
             threadFindEnabled($.queries.config)
               ? announceFind(
                   searchFind(
@@ -2124,7 +2125,7 @@ const ThreadViewBase = Html.component({
                     $.props.threadId,
                     query,
                     findServer($),
-                    entryId,
+                    entryId === undefined ? undefined : { entryId, near },
                   ),
                   snapshotOf($.queries.thread),
                   messagesFor($.reads.i18n.locale),
@@ -4885,16 +4886,16 @@ function threadFindEnabled(config: AsyncResult.AsyncResult<ServerConfig, unknown
   });
 }
 
-/** A new find query, from the first turn on screen or `startEntryId` (threadFind.ts). */
+/** A new find query, from the first turn on screen or a start message (threadFind.ts). */
 function searchFind<R, L>(
   $: ThreadViewStep<R, L>,
   snapshot: ThreadSnapshot | null,
   threadId: ThreadId,
   value: string,
   server: FindServer,
-  startEntryId?: string,
+  start?: FindStartAt,
 ) {
-  const plan = searchFindPlan($.model, snapshot, value, $.model.firstVisibleRowId, startEntryId);
+  const plan = searchFindPlan($.model, snapshot, value, $.model.firstVisibleRowId, start);
   const step = $.evolve(plan.patch);
   return plan.search === null
     ? step

@@ -1,4 +1,7 @@
-import { countThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
+import {
+  countThreadSearchOccurrences,
+  findThreadSearchOccurrences,
+} from "@t3tools/shared/threadSearch";
 import { resolveProviderSkillsForCwd } from "@t3tools/client-runtime/providerSkills";
 import { ProviderInstanceId, RunId, type ServerConfig, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -14,6 +17,7 @@ import { threadFindText } from "../../queries/LoadThreadFindText.ts";
 import type * as ThreadApi from "../../services/ThreadApi.ts";
 import { Button, InputGroup, LucideIcon } from "../../ui/index.ts";
 import { ServerFindMatch } from "./messages.ts";
+import { FindNear } from "../sidebar/messageFind.ts";
 import type { ScrollRequest } from "./ThreadTimeline.ts";
 
 export interface ThreadFindMatch {
@@ -95,6 +99,48 @@ export function findInRows(rows: ReadonlyArray<ThreadRow>, query: string): Threa
   return result;
 }
 
+const WORD_CHARACTER = /[\p{L}\p{N}]/u;
+
+/** How many letters and digits `a` and `b` share walking from `aAt` and `bAt`, skipping the rest. */
+function sharedRun(a: string, aAt: number, b: string, bAt: number, step: 1 | -1): number {
+  let shared = 0;
+  for (;;) {
+    while (aAt >= 0 && aAt < a.length && !WORD_CHARACTER.test(a.charAt(aAt))) aAt += step;
+    while (bAt >= 0 && bAt < b.length && !WORD_CHARACTER.test(b.charAt(bAt))) bAt += step;
+    if (aAt < 0 || aAt >= a.length || a.charAt(aAt) !== b.charAt(bAt)) return shared;
+    shared++;
+    aAt += step;
+    bAt += step;
+  }
+}
+
+/**
+ * apps/web's server startOccurrence: the hit in a row that reads most like a search snippet's.
+ * The snippet is cut from the message's source, which the shown text differs from, so its hit is
+ * the one sharing the most letters and digits on both sides.
+ */
+function nearOccurrence(segments: ReadonlyArray<string>, query: string, near: FindNear): number {
+  // Hits are numbered per segment, but a snippet reads on past a paragraph or heading.
+  const whole = segments.join("\n");
+  let best = { occurrence: 0, shared: 0 };
+  let occurrence = 0;
+  let base = 0;
+  for (const text of segments) {
+    const lengths: Array<number> = [];
+    const offsets = findThreadSearchOccurrences(text, query, lengths);
+    for (const [index, offset] of offsets.entries()) {
+      const at = base + offset;
+      const shared =
+        sharedRun(near.before, near.before.length - 1, whole, at - 1, -1) +
+        sharedRun(near.after, 0, whole, at + (lengths[index] ?? query.length), 1);
+      if (shared > best.shared) best = { occurrence, shared };
+      occurrence++;
+    }
+    base += text.length + 1;
+  }
+  return best.occurrence;
+}
+
 export function clampFindIndex(index: number, total: number): number {
   return total === 0 ? 0 : Math.min(Math.max(0, index), total - 1);
 }
@@ -155,10 +201,20 @@ export const closedFind = {
   findAnnouncement: "",
 } as const;
 
+/** Where a find starts: a message, at its hit that reads most like `near` when given. */
+export interface FindStartAt {
+  readonly entryId: string;
+  readonly near?: FindNear | undefined;
+}
+
 /** One server search: from `start` (the first match when null; -1 offset is the newest). */
 export interface FindSearch {
   readonly query: string;
-  readonly start: { readonly entryId: string; readonly occurrence: number } | null;
+  readonly start: {
+    readonly entryId: string;
+    readonly occurrence: number;
+    readonly near?: FindNear | undefined;
+  } | null;
   readonly offset: number;
   /** Typing settles before the server searches; a step does not wait. */
   readonly debounce: boolean;
@@ -184,7 +240,13 @@ export type FindServer = Schema.Struct.Type<typeof FindServerArgs>;
 export const FindSearchArgs = {
   threadId: ThreadId,
   query: Schema.String,
-  start: Schema.NullOr(Schema.Struct({ entryId: Schema.String, occurrence: Schema.Number })),
+  start: Schema.NullOr(
+    Schema.Struct({
+      entryId: Schema.String,
+      occurrence: Schema.Number,
+      near: Schema.optional(FindNear),
+    }),
+  ),
   offset: Schema.Number,
   debounce: Schema.Boolean,
   ...FindServerArgs,
@@ -238,7 +300,15 @@ export function threadFindResults(
     threadId,
     query,
     theme,
-    ...(start === null ? {} : { start }),
+    ...(start === null
+      ? {}
+      : {
+          start: {
+            entryId: start.entryId,
+            occurrence: start.occurrence,
+            ...(start.near === undefined ? {} : { near: start.near }),
+          },
+        }),
     ...(offset === 0 ? {} : { offset }),
     ...(skills !== null ? { skills } : providerInstanceId === null ? {} : { providerInstanceId }),
   };
@@ -391,10 +461,11 @@ export function searchFindPlan(
   /** The first row on screen, where the search starts. */
   firstVisibleRowId: string | null,
   /** A message to start at instead of the first turn on screen. */
-  startEntryId?: string,
+  start?: FindStartAt,
 ): { readonly patch: Partial<FindModel>; readonly search: FindSearch | null } {
   const rows = snapshot?.rows ?? [];
   const result = findInRows(rows, value);
+  const startEntryId = start?.entryId;
   const startRow = startEntryId === undefined ? firstVisibleRowId : rowOfEntry(rows, startEntryId);
   const firstVisible = rows.findIndex((row) => row.id === startRow);
   const rowIndex = new Map(rows.map((row, index) => [row.id, index]));
@@ -402,6 +473,17 @@ export function searchFindPlan(
   for (const hit of result.hits) {
     if ((rowIndex.get(hit.rowId) ?? 0) >= firstVisible) break;
     index += hit.count;
+  }
+  const near = start?.near;
+  const startHit =
+    near === undefined ? undefined : result.hits.find((hit) => hit.rowId === startRow);
+  const text = threadFindText();
+  const nearRow = startHit === undefined ? undefined : rows.find((row) => row.id === startRow);
+  if (startHit !== undefined && near !== undefined && nearRow !== undefined && text !== null) {
+    index += Math.min(
+      nearOccurrence(searchText(nearRow, text), value.trim(), near),
+      startHit.count - 1,
+    );
   }
   const selected = index >= result.total ? 0 : index;
   const query = value.trim();
@@ -420,7 +502,7 @@ export function searchFindPlan(
       patch,
       search: {
         query,
-        start: { entryId: startEntryId, occurrence: 0 },
+        start: { entryId: startEntryId, occurrence: 0, ...(near === undefined ? {} : { near }) },
         offset: 0,
         debounce: false,
       },

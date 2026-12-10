@@ -24,6 +24,7 @@ import { PromptLinkOpener } from "../promptLinks/hostedPromptLink.ts";
 import { ClosedView } from "../panel/closedViews.ts";
 import type { WorkflowsSearch as WorkflowsSearchType } from "../WorkflowsView.ts";
 import { DeviceTabTarget } from "../device/deviceTarget.ts";
+import { MessageFind } from "../sidebar/messageFind.ts";
 
 // Mirrors WorkflowsView's search schema so App doesn't import that module eagerly.
 const WorkflowsSearch: Schema.Codec<WorkflowsSearchType, (typeof WorkflowsSearchType)["Encoded"]> =
@@ -173,9 +174,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   /** A thread picked; `find` opens its find bar on that text, from that message. */
   SelectedThread: {
     thread: ScopedThreadRef,
-    find: Schema.optional(
-      Schema.Struct({ query: Schema.String, entryId: Schema.optional(Schema.String) }),
-    ),
+    find: Schema.optional(MessageFind),
   },
   /** A response fork of `source` finished; it opens only while `source` is still on screen. */
   CreatedFork: { source: ScopedThreadRef, thread: ScopedThreadRef },
