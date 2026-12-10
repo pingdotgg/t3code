@@ -164,6 +164,62 @@ export const GlassOpacity = Schema.Int.check(
 export type GlassOpacity = typeof GlassOpacity.Type;
 const DEFAULT_GLASS_OPACITY: GlassOpacity = 80;
 
+export const MIN_CHAT_BACKGROUND_OPACITY = 0;
+export const MAX_CHAT_BACKGROUND_OPACITY = 100;
+const DEFAULT_CHAT_BACKGROUND_OPACITY = 40;
+
+export const MIN_CHAT_BACKGROUND_OVERLAY = 35;
+export const MAX_CHAT_BACKGROUND_OVERLAY = 90;
+const DEFAULT_CHAT_BACKGROUND_OVERLAY = 60;
+
+export function clampChatBackgroundOpacity(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_CHAT_BACKGROUND_OPACITY;
+  return Math.min(
+    MAX_CHAT_BACKGROUND_OPACITY,
+    Math.max(MIN_CHAT_BACKGROUND_OPACITY, Math.round(value)),
+  );
+}
+
+export function clampChatBackgroundOverlay(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_CHAT_BACKGROUND_OVERLAY;
+  return Math.min(
+    MAX_CHAT_BACKGROUND_OVERLAY,
+    Math.max(MIN_CHAT_BACKGROUND_OVERLAY, Math.round(value)),
+  );
+}
+
+export const ChatBackgroundOpacity = Schema.Number.check(Schema.isFinite()).pipe(
+  Schema.decodeTo(
+    Schema.Int.check(
+      Schema.isBetween({
+        minimum: MIN_CHAT_BACKGROUND_OPACITY,
+        maximum: MAX_CHAT_BACKGROUND_OPACITY,
+      }),
+    ),
+    SchemaTransformation.transform({
+      decode: clampChatBackgroundOpacity,
+      encode: clampChatBackgroundOpacity,
+    }),
+  ),
+);
+export type ChatBackgroundOpacity = typeof ChatBackgroundOpacity.Type;
+
+export const ChatBackgroundOverlay = Schema.Number.check(Schema.isFinite()).pipe(
+  Schema.decodeTo(
+    Schema.Int.check(
+      Schema.isBetween({
+        minimum: MIN_CHAT_BACKGROUND_OVERLAY,
+        maximum: MAX_CHAT_BACKGROUND_OVERLAY,
+      }),
+    ),
+    SchemaTransformation.transform({
+      decode: clampChatBackgroundOverlay,
+      encode: clampChatBackgroundOverlay,
+    }),
+  ),
+);
+export type ChatBackgroundOverlay = typeof ChatBackgroundOverlay.Type;
+
 export const MIN_APPEARANCE_CONTRAST = 50;
 export const MAX_APPEARANCE_CONTRAST = 200;
 export const AppearanceContrast = Schema.Int.check(
@@ -512,6 +568,15 @@ export const ClientSettingsSchema = Schema.Struct({
   ),
   glassOpacity: GlassOpacity.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_GLASS_OPACITY)),
+  ),
+  chatBackgroundImageEnabled: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(false)),
+  ),
+  chatBackgroundOpacity: ChatBackgroundOpacity.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_CHAT_BACKGROUND_OPACITY)),
+  ),
+  chatBackgroundOverlay: ChatBackgroundOverlay.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_CHAT_BACKGROUND_OVERLAY)),
   ),
   fontSizeInterface: InterfaceFontSize.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_INTERFACE_FONT_SIZE)),
@@ -2482,6 +2547,9 @@ export const ClientSettingsPatch = Schema.Struct({
   diffLayout: Schema.optionalKey(DiffLayout),
   environmentIdentificationMode: Schema.optionalKey(EnvironmentIdentificationMode),
   glassOpacity: Schema.optionalKey(GlassOpacity),
+  chatBackgroundImageEnabled: Schema.optionalKey(Schema.Boolean),
+  chatBackgroundOpacity: Schema.optionalKey(ChatBackgroundOpacity),
+  chatBackgroundOverlay: Schema.optionalKey(ChatBackgroundOverlay),
   onboardingCompletedAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
   githubStarPromptDismissed: Schema.optionalKey(Schema.Boolean),
   fontSizeInterface: Schema.optionalKey(InterfaceFontSize),
