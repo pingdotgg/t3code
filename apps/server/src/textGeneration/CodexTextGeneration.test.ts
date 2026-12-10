@@ -420,8 +420,10 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
 
   it.effect.each([
     { cliVersion: null, strict: false, expected: true },
-    { cliVersion: "0.160.0", strict: true, expected: false },
-    { cliVersion: "0.161.0", strict: true, expected: true },
+    { cliVersion: "0.160.0", cliProbeVersion: "0.160.0", strict: true, expected: false },
+    { cliVersion: "0.161.0", cliProbeVersion: "0.161.0", strict: true, expected: true },
+    { cliVersion: "0.174.0", cliProbeVersion: "0.160.0", strict: true, expected: false },
+    { cliVersion: "0.174.0", cliProbeVersion: null, strict: true, expected: false },
     { cliVersion: null, cliProbeVersion: "0.174.0", strict: true, expected: true },
     { cliVersion: null, cliProbeVersion: "0.160.0", strict: true, expected: false },
     { cliVersion: null, cliProbeVersion: null, strict: true, expected: false },

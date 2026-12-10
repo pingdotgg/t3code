@@ -337,15 +337,12 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       const mcpServersOff = codexMcpServersOff(enabledMcpServers);
       const execLaunchArgs = codexExecLaunchArgs(launchArgs);
       // A user's daybreak=true fails models without Daybreak. Strict config rejects the key
-      // before Codex 0.161, so unknown versions leave it unset.
+      // before Codex 0.161. Probe the executable because discovery may predate a CLI replacement.
+      // Unknown versions leave the key unset.
       const strictConfig = execLaunchArgs.includes("--strict-config");
-      const snapshotVersion =
-        snapshot.installedVersion !== undefined ? snapshot.installedVersion : snapshot.version;
-      const strictConfigVersion = !strictConfig
-        ? null
-        : snapshotVersion != null && parseSemver(snapshotVersion) !== null
-          ? snapshotVersion
-          : yield* probeCodexCliVersion({ binaryPath: binary, cwd, environment: env });
+      const strictConfigVersion = strictConfig
+        ? yield* probeCodexCliVersion({ binaryPath: binary, cwd, environment: env })
+        : null;
       const disableDaybreak =
         !strictConfig ||
         (strictConfigVersion != null &&
