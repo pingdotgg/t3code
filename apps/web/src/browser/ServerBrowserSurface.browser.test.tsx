@@ -119,6 +119,28 @@ describe("ServerBrowserSurface clipboard commands", () => {
   });
 });
 
+describe("ServerBrowserSurface page copies without the async clipboard", () => {
+  it("puts text the page copied on the clipboard over plain http", async () => {
+    setup();
+    const { screen } = await renderSurface("you");
+    await using _screen = screen;
+    const handlers = mocks.createClient.mock.calls.at(-1)![1];
+    // Insecure origins (a LAN or tailnet address over plain http) have no async clipboard.
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+    using _restore = {
+      [Symbol.dispose]: () => Reflect.deleteProperty(navigator, "clipboard"),
+    };
+    const copied: string[] = [];
+    using _execCommand = vi.spyOn(document, "execCommand").mockImplementation(() => {
+      copied.push((document.activeElement as HTMLTextAreaElement).value);
+      return true;
+    });
+
+    await act(() => handlers.onClipboard?.("copied from the page"));
+    await vi.waitFor(() => expect(copied).toEqual(["copied from the page"]));
+  });
+});
+
 describe("ServerBrowserSurface frames", () => {
   it("reports a connected stream that never delivers a frame until one arrives", async () => {
     setup();

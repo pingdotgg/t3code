@@ -10964,6 +10964,8 @@
   "5608ecc50b01947d": "退避したマシンは回答に含められません",
   "ef4cb923bcc27e45": "退避したファイルは別の環境のものです",
   "accf62d0df299c53": "ファイルを受け取った環境でこのプロンプトを復元してください。",
+  "3a642798c6a63f6d": "退避したスレッドのメンションは別の環境のものです",
+  "766a05f89d701f65": "これらのスレッドを読める環境でこのプロンプトを復元してください。",
   "0fd73b26bb7d56d5": "画像の保存が終わってからこのプロンプトを復元してください。",
   "ba7c2c6a906261d5": "復元したプロンプトが退避一覧に再び表示される可能性があります",
   "8cab6f88570418eb": "ブラウザーのストレージが更新を拒否したため、再読み込み後もこの項目が残っている可能性があります。",
@@ -14996,16 +14998,16 @@
   "e15dec65e9af7991": "アーカイブ済みのスレッドはありません",
   "d0091af66f464127": "接続済みの環境を確認しています。",
   "733f2678bd120c7e": "アーカイブしたスレッドはここに表示されます。",
-  "d0f1c09ce8cffc05": [
+  "5792186af998d39a": [
     "アーカイブ: ",
     {
       "i": 1,
-      "v": "rt"
+      "v": "v"
     },
     " · 作成: ",
     {
       "i": 2,
-      "v": "rt"
+      "v": "v"
     }
   ],
   "71b051cc106b540c": [
@@ -15810,6 +15812,7 @@
   "0b94a344e96fcd76": "ローカルで利用可能",
   "6f07262f55e55748": "接続済み",
   "d0ff3301635f91ab": "エラーを表示",
+  "2a2a42b92a143046": "このデバイスホストはもう存在しません。",
   "22ae7f418a124cfb": "ホストを保存",
   "95ba87d3f22e9cdd": "デバイス一覧が不完全な可能性があります",
   "265a9156386708bf": "iOS の一覧が不完全な可能性があります",
@@ -16840,6 +16843,7 @@
   "c684ff9c409fc8c0": "クライアントシークレット",
   "2645be659a9140fb": "発行者（サーバー自身と異なる場合）",
   "7cdd2d273988c65d": "トークンエンドポイント（発行者のアドレスと異なる場合）",
+  "ef9d2fa913e924e7": "この MCP サーバーは存在しません。",
   "27b44316eab62b46": "サーバーを追加",
   "47ad995f980033f7": "T3 Code にはこの名前のサーバーがすでにあります。",
   "d5ae1220fef464ca": "小文字、数字、- と _ を使い、先頭は文字にしてください。",
@@ -17908,6 +17912,7 @@
   "a844a27ea5562bea": "集約すると、最初の配信からの期間が終了したときに最新のペイロードで 1 回だけ実行します。キーが空の場合は通常どおり実行します。",
   "3251afd79525a3fd": "署名を必須にする",
   "c44384bc2871dca0": "本文の有効な HMAC-SHA256 署名がないリクエストを拒否します。",
+  "b2c855fe7aff25cf": "実行日時",
   "aceef99b454c3fd2": "実行時刻",
   "06c1387ed52a09c7": "毎週",
   "c252355a8f2e8f2d": "実行間隔",
@@ -18757,6 +18762,15 @@
       }
     ]
   ],
+  "4982cc81f15d2b83": [
+    [
+      "count",
+      "plural",
+      {
+        "other": "日"
+      }
+    ]
+  ],
   "14c0cbf099871015": "期間指定",
   "449d7c48b8113f6a": "今日",
   "e5ff1b8fe8ba62ee": "すべてのスヌーズメニューに表示される選択肢で、早い順に並びます。曜日は今日以降の次のその曜日を指します。",
@@ -19356,6 +19370,7 @@
   "2e487089c231536b": "サービス",
   "c732b08a5fa8c3d7": "ベース URL",
   "3953d1cccd71ab7e": "名前 (省略可能)",
+  "ab87d14b862648c5": "このテキスト生成はもう存在しません。",
   "9d9bb2b3999c408b": [
     {
       "i": 1,
@@ -21043,7 +21058,7 @@
     "後"
   ],
   "8bd6f07136317c8f": "選択した環境には、サブスクリプションの上限を報告するプロバイダーがありません。",
-  "87f5d0c61b335f38": "接続したアカウントで ChatGPT の使用量を表示します。",
+  "2bebb2c9c65ced7b": "T3 Code では ChatGPT 接続の上限を表示できません。使用量は ChatGPT で確認するか、Codex CLI のサブスクリプションログインを使用するとここに上限が表示されます。",
   "d57eef71f53204b9": "コスト",
   "794c799ae95f95cd": "価格不明",
   "f22f04439026c7a9": "トークン",
@@ -22179,6 +22194,38 @@
   "39b83a62239554fc": "使用量上限バーの方向をデフォルトにリセット",
   "1d28859f957f9a4b": "使用済み",
   "4817dcff4ca87b3a": ["現時点で ", ["elapsed"], "% 使用済み"],
+  "1a24cd2729b6153c": "新規入力",
+  "22f63046417b9c30": "トークン種別ごとのコスト内訳",
+  "a814aef79f26f583": "入力トークンはまだありません",
+  "236ded5f6bcf6492": [
+    "入力トークンの",
+    ["hitPercent"],
+    "%がプロンプトキャッシュから取得されました"
+  ],
+  "6b4cc511a8604484": [["input"], "入力トークン中", ["cached"], "がキャッシュ済み。"],
+  "44a1e9fddec2ba15": "プロンプトキャッシュは有効です",
+  "1f839f490c98699b": "プロンプトキャッシュの有効期限が切れました",
+  "0a14e9f08256c2cc": "今返信すると、コンテキストをキャッシュからわずかな料金で読み込めます。",
+  "bcc0e4ea2546fc24": "次のメッセージではコンテキスト全体を通常の入力料金で再送信します。",
+  "f08f8283d845532b": "有効",
+  "74dee61f208a04b1": "期限切れ",
+  "034c7e16b16c6e4f": "このエージェント",
+  "44188d7bce7a4e29": "インラインのサブエージェント",
+  "3da6cfb265a58ad8": "プロバイダーがこのスレッドのターン内で実行したサブエージェントとコンパクション。トークンの合計しか報告されないため、このスレッドの平均単価で計算しています。",
+  "6818112d6dff6750": "エージェント別の支出",
+  "b81fa3d255c8ca70": "使用量を報告しなかったターンがあるため、合計が少なく表示されている可能性があります。",
+  "3f5a81da8d17d7cd": [["models"], "の定価がないため、$0として計算しています。"],
+  "5f7b3ab8db174476": "スレッドの支出",
+  "acf8fb6ec46124f5": [["tokens"], "トークン · ", ["turns"], "ターン"],
+  "ae4b1502a65b3600": [["tokens"], "トークン · ", ["turns"], "ターン"],
+  "3345a3d097ec13a3": "現在、定価を取得できません。",
+  "120eb06b162f0b8e": "このスレッド",
+  "3c9011feeda5c687": "モデル別の支出",
+  "d16f28388fff6534": "定価から推定",
+  "36c9ca86260e6b3a": "トークン数 × LiteLLMの公開価格です。実際の請求額ではありません。",
+  "3c9c17289712bd11": "支出",
+  "4c3d63ed4e44850c": "推定支出(一部)",
+  "1d116fb9df4b8ebd": "推定支出",
   "346da11bd1f4bafb": ["Remote (", ["label"], ")"],
   "20566e99f4e727a3": "Show trace",
   "5c4dedec7d4243c2": "Trace is only available for server threads.",
@@ -22190,7 +22237,18 @@
   "6d7fef558991b765": "Refresh trace",
   "7e87a641dcc83cc7": "Could not load thread trace",
   "3f8c08bacd26f096": "No trace activity yet",
+  "431aa3af045fbbfe": "Check your connection to this environment and try again.",
+  "8a858d5b7869ff81": "Tool calls, subagent graphs, file touches, and timing breakdowns will appear once this thread runs.",
   "82f70a50364b9d1d": "Timeline",
+  "096e9e885a03e8b2": [
+    "DAG (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "54b86002bac8ff36": "DAG",
   "335255d5a491b2b5": [
     "Files (",
     {
@@ -22200,10 +22258,88 @@
     ")"
   ],
   "72ddc404e81d834e": "Fold bursts",
+  "1d11dc2c22d07b70": "Subagent trace history could not be loaded.",
+  "fdcf6839b925068e": "Spawn",
+  "f07b682d502ea48f": "Phase",
+  "da4b219a6fdea7c0": "File flow",
+  "5568f0aacca13fac": "Click node to inspect steps",
   "7bdee20a80495564": "Failure",
   "a52b4efe89e21f5d": "No match",
   "0e77d87f6286bc4c": ">30m idle",
   "0d4d07ba2c07fc13": "Bounded view",
+  "359ba545c57e988e": ["exit ", ["code"]],
+  "2d6d9cb1f967347f": ["Agent inspector for ", ["title"]],
+  "b6fe59654222ec3f": "Open child thread in side panel (Cmd/Ctrl-click for main view)",
+  "f6c7d43a4f85e91d": "Close agent inspector",
+  "f414223ba64dfec4": ["Zoomed timeline for ", ["title"]],
+  "dfbe3d77ea3e4d35": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tool call reported by runtime (step transcript unavailable)."],
+        "other": [["count"], " tool calls reported by runtime (step transcript unavailable)."]
+      }
+    ]
+  ],
+  "b67495a25a3644dd": "no match",
+  "5a6cc4941532e21c": "live",
+  "99a3c22086ba1974": "idle",
+  "d9bdf44517e804d3": "Status:",
+  "dca7857f5115c0c5": "Agent timeline (zoomed)",
+  "23c867e8fa262261": [
+    "Tools (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "dc2a31817069eeb9": [
+    "All steps (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "f740251faa26190c": "Loading subagent activity…",
+  "b26ed5144dcfbf0c": "No tool calls. Switch to All steps to view reasoning and replies.",
+  "2d28ec24754a7763": "No recorded activity for this agent yet.",
+  "2731881794643af2": "Loading subagent steps…",
+  "e8b5ac115fc192f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tool call"],
+        "other": [["count"], " tool calls"]
+      }
+    ]
+  ],
+  "6fe70944c2615777": "Direct response",
+  "75785a082d6e52b6": ["Inspect ", ["title"]],
+  "e5024376d2599735": ["Open subagent ", ["title"]],
+  "a6f9fed623384685": "Open child thread",
+  "4b5acc0695374b7f": "Execution graph controls",
+  "32e26ce0cb261aa1": "Switch to left-to-right layout",
+  "2229da95e61bd37e": "Switch to top-down layout",
+  "002a3169f3a7dfb2": "Toggle DAG layout orientation",
+  "a371e6c9fc4c4f79": "Highlight the longest execution chain dominating wall time",
+  "4f0afc484ab75f52": "Show files edited by one agent and subsequently read or edited by another",
+  "f7ca57321b85e3c1": "Fit graph to view",
+  "a927bc557e8ea8a3": "Top-down",
+  "986dd77459242a52": "Left-right",
+  "c40fcea50ed398d7": "Critical path",
+  "9b45c3099d1a0482": [
+    "File flow (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "17e84bde474927a3": "Subagents and workflow phases spawned by this thread will branch out here.",
   "88e9bcc48e0e7c11": "Filter files",
   "7b42d9af3374b44d": "Filter files…",
   "aa8cc1e862c8a8fb": "Filter by touch type",
@@ -22225,6 +22361,16 @@
   "6772e8c1041c1162": "Tools",
   "1623c626f7dee175": "Delegated",
   "1b6192662318380a": "Waiting",
+  "43dab839aed4114f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " failure"],
+        "other": [["count"], " failures"]
+      }
+    ]
+  ],
   "2c46bf0bd9cbc41c": [
     "Effective parallelism across root and subagents (",
     ["work"],
@@ -22232,6 +22378,7 @@
   ],
   "f51a62dec41f506a": "Wall time breakdown",
   "6335fc41b54c811c": [["label"], ": ", ["duration"], " (", ["pct"], "%)"],
+  "e980f6f4c7c5c58b": [["reads"], "R · ", ["edits"], "E · ", ["commands"], "C"],
   "1b860f77fd99f982": [
     [
       "count",
@@ -22243,28 +22390,36 @@
     ]
   ],
   "44ec7ca0dddee4d1": "Main only",
+  "a552008bd8b77e2f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " edited"],
+        "other": [["count"], " edited"]
+      }
+    ]
+  ],
   "85d73d0446c14c1a": [["input"], " in · ", ["output"], " out"],
   "4fef761017207dd5": [["pct"], "% context"],
+  "285012ba9ee05c15": "active wall",
   "9a06fd459ce858b9": "Live",
   "946196e49bad6204": "Settled",
   "5a35794ecaa8c27c": "Tool calls",
   "3a38d8a4f875951a": "Agents",
-  "d3c306b5bebc00fa": "Failures",
-  "359ba545c57e988e": ["exit ", ["code"]],
   "6b055c4f98f8d8f5": "Filter trace marks by kind",
   "a0ad195f9aa71358": ["Folded idle gap (", ["duration"], ")"],
   "8f35710ffe0baab9": "Agent execution trace",
   "75d04b62348c9c64": ["Expand ", ["title"]],
   "e889ecd4b86eec0d": ["Collapse ", ["title"]],
-  "e5024376d2599735": ["Open subagent ", ["title"]],
-  "a6f9fed623384685": "Open child thread",
   "31d4ae791f3c4cef": [["title"], " activity lane, ", ["count"], " marks"],
-  "b67495a25a3644dd": "no match",
-  "99a3c22086ba1974": "idle",
   "1168d0b54232a485": "Failed",
+  "4f113bb0bc732b3d": "Clear",
   "066217798e6896ad": "Agent",
   "421e1de3e104de6d": "quiet",
   "df27938dbbc15ce9": "stalled",
+  "33f67e7b5cac3f39": "syncing…",
+  "819bc6e9ceee9286": "reply",
   "f664d27f7101b016": "exit 1 · no matches",
   "f0ade8f88a5d5e58": [
     "Skill: ",
@@ -22275,11 +22430,13 @@
   ],
   "2c75c7a427e14e8b": "Click to open child thread",
   "8ea142d04b7aa578": "Click to jump in chat",
-  "1a9d16d44912b0e2": [["count"], " empty"],
   "ba7288df1b3b99b6": [["agent"], " · exit ", ["code"]],
+  "1a9d16d44912b0e2": [["count"], " empty"],
   "d15c7c308ce41979": "No tool activity yet",
   "a235a9d024765487": "Calls by kind, commands by program, skills, and failures will appear here.",
+  "d3c306b5bebc00fa": "Failures",
   "2c9c1920fe599264": "Calls by kind",
+  "6dfbbc2b793c2f30": "Click to filter timeline",
   "95892204ffce8639": "Commands by program",
   "cb9514b3988dc217": "grep/rg exit 1 = no match",
   "c3736a23a1d0b575": "Skills invoked",
@@ -22323,115 +22480,5 @@
   "9e1c92eedb48d199": "Done",
   "c6a5c6c96412cbbc": "Failed",
   "6d36b47aa1bc9f9e": "Stopped",
-  "7a43b05c4742c481": "Idle",
-  "431aa3af045fbbfe": "Check your connection to this environment and try again.",
-  "8a858d5b7869ff81": "Tool calls, subagent graphs, file touches, and timing breakdowns will appear once this thread runs.",
-  "096e9e885a03e8b2": [
-    "DAG (",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ")"
-  ],
-  "54b86002bac8ff36": "DAG",
-  "1d11dc2c22d07b70": "Subagent trace history could not be loaded.",
-  "fdcf6839b925068e": "Spawn",
-  "f07b682d502ea48f": "Phase",
-  "da4b219a6fdea7c0": "File flow",
-  "5568f0aacca13fac": "Click node to inspect steps",
-  "2d6d9cb1f967347f": ["Agent inspector for ", ["title"]],
-  "b6fe59654222ec3f": "Open child thread in side panel (Cmd/Ctrl-click for main view)",
-  "f6c7d43a4f85e91d": "Close agent inspector",
-  "f414223ba64dfec4": ["Zoomed timeline for ", ["title"]],
-  "dfbe3d77ea3e4d35": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " tool call reported by runtime (step transcript unavailable)."],
-        "other": [["count"], " tool calls reported by runtime (step transcript unavailable)."]
-      }
-    ]
-  ],
-  "5a6cc4941532e21c": "live",
-  "d9bdf44517e804d3": "Status:",
-  "dca7857f5115c0c5": "Agent timeline (zoomed)",
-  "23c867e8fa262261": [
-    "Tools (",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ")"
-  ],
-  "dc2a31817069eeb9": [
-    "All steps (",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ")"
-  ],
-  "f740251faa26190c": "Loading subagent activity…",
-  "b26ed5144dcfbf0c": "No tool calls. Switch to All steps to view reasoning and replies.",
-  "2d28ec24754a7763": "No recorded activity for this agent yet.",
-  "2731881794643af2": "Loading subagent steps…",
-  "e8b5ac115fc192f6": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " tool call"],
-        "other": [["count"], " tool calls"]
-      }
-    ]
-  ],
-  "6fe70944c2615777": "Direct response",
-  "75785a082d6e52b6": ["Inspect ", ["title"]],
-  "4b5acc0695374b7f": "Execution graph controls",
-  "32e26ce0cb261aa1": "Switch to left-to-right layout",
-  "2229da95e61bd37e": "Switch to top-down layout",
-  "002a3169f3a7dfb2": "Toggle DAG layout orientation",
-  "a371e6c9fc4c4f79": "Highlight the longest execution chain dominating wall time",
-  "4f0afc484ab75f52": "Show files edited by one agent and subsequently read or edited by another",
-  "f7ca57321b85e3c1": "Fit graph to view",
-  "a927bc557e8ea8a3": "Top-down",
-  "986dd77459242a52": "Left-right",
-  "c40fcea50ed398d7": "Critical path",
-  "9b45c3099d1a0482": [
-    "File flow (",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ")"
-  ],
-  "17e84bde474927a3": "Subagents and workflow phases spawned by this thread will branch out here.",
-  "43dab839aed4114f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " failure"],
-        "other": [["count"], " failures"]
-      }
-    ]
-  ],
-  "e980f6f4c7c5c58b": [["reads"], "R · ", ["edits"], "E · ", ["commands"], "C"],
-  "a552008bd8b77e2f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " edited"],
-        "other": [["count"], " edited"]
-      }
-    ]
-  ],
-  "285012ba9ee05c15": "active wall",
-  "4f113bb0bc732b3d": "Clear",
-  "33f67e7b5cac3f39": "syncing…",
-  "819bc6e9ceee9286": "reply",
-  "6dfbbc2b793c2f30": "Click to filter timeline"
+  "7a43b05c4742c481": "Idle"
 }

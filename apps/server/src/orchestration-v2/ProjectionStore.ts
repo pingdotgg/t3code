@@ -316,6 +316,13 @@ const ProjectionCheckpointRefreshScope = Schema.Struct({
 const decodeCheckpointRefreshRows = Schema.decodeUnknownEffect(
   Schema.Array(ProjectionCheckpointRefreshScope),
 );
+export interface ProjectionSubagentUsageTurns {
+  readonly threadId: ThreadId;
+  readonly title: string;
+  readonly model: string | null;
+  readonly providerTurns: ReadonlyArray<OrchestrationV2ProviderTurn>;
+}
+
 export interface ProjectionCheckpointRefresh {
   readonly scopes: ReadonlyArray<{
     readonly id: CheckpointScopeId;
@@ -880,6 +887,10 @@ export interface ProjectionStoreV2Shape {
   readonly getThreadProjection: (
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationV2ThreadProjection, ProjectionStoreV2Error>;
+  /** Every subagent thread below `threadId`, nested ones included, with its kept provider turns. */
+  readonly getSubagentUsageTurns: (
+    threadId: ThreadId,
+  ) => Effect.Effect<ReadonlyArray<ProjectionSubagentUsageTurns>, ProjectionStoreV2Error>;
   readonly getRuntimeRecoveryProjection: (
     threadId: ThreadId,
   ) => Effect.Effect<ProjectionRuntimeRecoveryState, ProjectionStoreV2Error>;
@@ -6833,6 +6844,86 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ),
         );
 
+    const getSubagentUsageTurns: ProjectionStoreV2Shape["getSubagentUsageTurns"] = Effect.fn(
+      "ProjectionStore.getSubagentUsageTurns",
+    )(
+      function* (threadId) {
+        const familyRows = yield* sql<{
+          readonly thread_id: ThreadId;
+          readonly parent_thread_id: string | null;
+          readonly title: string;
+          readonly model: string | null;
+        }>`
+          SELECT t.thread_id, t.title,
+            json_extract(t.payload_json, '$.lineage.parentThreadId') AS parent_thread_id,
+            json_extract(t.payload_json, '$.modelSelection.model') AS model
+          FROM orchestration_v2_projection_threads t
+          WHERE t.deleted_at IS NULL
+            -- One unreadable row elsewhere must not fail the whole family's spend.
+            AND CASE WHEN json_valid(t.payload_json) THEN
+              json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+              AND json_extract(t.payload_json, '$.lineage.rootThreadId') = (
+                SELECT json_extract(member.payload_json, '$.lineage.rootThreadId')
+                FROM orchestration_v2_projection_threads member
+                WHERE member.thread_id = ${threadId}
+              )
+            ELSE 0 END
+        `;
+        const byParent = new Map<string, Array<(typeof familyRows)[number]>>();
+        for (const row of familyRows) {
+          if (row.parent_thread_id === null) continue;
+          byParent.set(row.parent_thread_id, [...(byParent.get(row.parent_thread_id) ?? []), row]);
+        }
+        const descendants: Array<(typeof familyRows)[number]> = [];
+        const seen = new Set<string>([threadId]);
+        const queue: string[] = [threadId];
+        while (queue.length > 0) {
+          for (const row of byParent.get(queue.shift()!) ?? []) {
+            if (seen.has(row.thread_id)) continue;
+            seen.add(row.thread_id);
+            queue.push(row.thread_id);
+            descendants.push(row);
+          }
+        }
+        if (descendants.length === 0) return [];
+        // Turns of rewound runs describe context the conversation dropped, as in keptProviderTurns.
+        const turnRows = yield* sql<PayloadRow & { readonly thread_id: ThreadId }>`
+          SELECT turn.thread_id, turn.payload_json
+          FROM orchestration_v2_projection_provider_turns turn
+          WHERE turn.thread_id IN ${sql.in(descendants.map((row) => row.thread_id))}
+            AND NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_run_attempts attempt
+              JOIN orchestration_v2_projection_runs run ON run.run_id = attempt.run_id
+              WHERE attempt.attempt_id = turn.run_attempt_id AND run.status = 'rolled_back'
+            )
+          ORDER BY turn.thread_id, turn.provider_thread_id, turn.ordinal
+        `;
+        const turnsByThread = new Map<string, OrchestrationV2ProviderTurn[]>();
+        for (const row of turnRows) {
+          const turn = yield* decodeProviderTurnPayload(row.payload_json).pipe(
+            Effect.mapError(
+              (cause) => new ProjectionStoreReadError({ threadId: row.thread_id, cause }),
+            ),
+          );
+          turnsByThread.set(row.thread_id, [...(turnsByThread.get(row.thread_id) ?? []), turn]);
+        }
+        return descendants.map((row) => ({
+          threadId: row.thread_id,
+          title: row.title,
+          model: row.model,
+          providerTurns: turnsByThread.get(row.thread_id) ?? [],
+        }));
+      },
+      (effect, threadId) =>
+        effect.pipe(
+          Effect.mapError((cause) =>
+            isProjectionStoreReadError(cause)
+              ? cause
+              : new ProjectionStoreReadError({ threadId, cause }),
+          ),
+        ),
+    );
+
     const getRuntimeRecoveryProjection: ProjectionStoreV2Shape["getRuntimeRecoveryProjection"] =
       Effect.fn("ProjectionStore.getRuntimeRecoveryProjection")(
         function* (threadId) {
@@ -12242,6 +12333,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getThreadWorktreePaths: readOnReader(getThreadWorktreePaths),
       getOpenRemoteDelegatedTasks: getOpenRemoteDelegatedTasks.pipe(NodeSqliteClient.readOnly),
       getThreadProjection: readOnReader(getThreadProjection),
+      getSubagentUsageTurns: readOnReader(getSubagentUsageTurns),
       getTurnStartContext: readOnReader(getTurnStartContext),
       getTurnStartHistory: readOnReader(getTurnStartHistory),
       getProviderSwitchHistory: readOnReader(getProviderSwitchHistory),
