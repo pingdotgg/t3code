@@ -1938,7 +1938,7 @@ html[data-ios-keyboard] [data-chat-composer-safe-area] {
 /* Prevent a drag starting on the header or composer overlay from panning the page
    under the pinned root; scrolling lists inside keep their own gestures. */
 html[data-ios-keyboard] :is(header[data-chat-header], [data-chat-composer-overlay]) {
-  touch-action: none;
+  touch-action: pinch-zoom;
 }
 
 .electron-windows {
