@@ -2102,8 +2102,8 @@ importers:
   packages/provider-copilot:
     dependencies:
       '@microsoft/copilot-sdk':
-        specifier: 2.0.10
-        version: 2.0.10
+        specifier: 2.0.11
+        version: 2.0.11
       '@t3tools/contracts':
         specifier: workspace:*
         version: link:../contracts
@@ -5581,8 +5581,8 @@ packages:
     resolution: {integrity: sha512-j37dj/h6p6pots1L7pLPPNuABEEu9WP4OYg9pW1g+nYG331j0+3canE9OagtYdytYvdSAMG+2fKU5cxep6LgjA==}
     engines: {node: '>=22.12.0'}
 
-  '@microsoft/copilot-sdk@2.0.10':
-    resolution: {integrity: sha512-z7HF24lAmRDkfHFbhN4ZRRvyUW6CSDHZoSA/CoTRm/kDIuuGryoihmIGDeQYWSOCZzlZlpqYtamm7O9DHO/YuQ==}
+  '@microsoft/copilot-sdk@2.0.11':
+    resolution: {integrity: sha512-eS8kz3klqW+5sqRT/exphNOWWfJT4fdat2ChHD3BNWOY4xQma6FKkmxLoW1ZtwLjxv1+2v3G17iKmx6KE7ozxw==}
     engines: {node: ^20.19.0 || >=22.12.0}
 
   '@modelcontextprotocol/core@2.4.0':
@@ -18023,7 +18023,7 @@ snapshots:
     dependencies:
       '@chevrotain/types': 13.2.0
 
-  '@microsoft/copilot-sdk@2.0.10':
+  '@microsoft/copilot-sdk@2.0.11':
     dependencies:
       koffi: 3.3.8
       lossless-json: 4.3.3
