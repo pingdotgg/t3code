@@ -182,6 +182,11 @@ export class EnvironmentRegistry extends Context.Service<
       environmentId: EnvironmentId,
       whileStopped: Effect.Effect<void, E, R>,
     ) => Effect.Effect<void, E | ConnectionBlockedError, R>;
+    /**
+     * How many times an environment has been restarted. What is kept in memory across
+     * services, such as a thread held for a quick resume, is dropped when this has moved.
+     */
+    readonly restarts: (environmentId: EnvironmentId) => Effect.Effect<number>;
     /** Applies the name a connected server reports for itself, without reconnecting. */
     readonly followServerLabel: (
       environmentId: EnvironmentId,
@@ -1195,6 +1200,10 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  const restartCounts = new Map<EnvironmentId, number>();
+  const restarts = Effect.fn("EnvironmentRegistry.restarts")((environmentId: EnvironmentId) =>
+    Effect.sync(() => restartCounts.get(environmentId) ?? 0),
+  );
   const FOLLOWERS_LET_GO_WITHIN = "10 seconds";
   const restart = <E, R>(environmentId: EnvironmentId, whileStopped: Effect.Effect<void, E, R>) =>
     Effect.acquireUseRelease(
@@ -1236,6 +1245,7 @@ export const make = Effect.gen(function* () {
                 if (entry === undefined) return yield* whileStopped;
                 // Closing the scope runs its finalizers, which is where pending work is saved.
                 yield* closeServiceScope(environmentId);
+                restartCounts.set(environmentId, (restartCounts.get(environmentId) ?? 0) + 1);
                 return yield* whileStopped.pipe(Effect.ensuring(createServiceScope(entry)));
               }).pipe(Effect.uninterruptible),
             ),
@@ -1505,6 +1515,7 @@ export const make = Effect.gen(function* () {
     followServerLabel,
     markGatewaySignedOut,
     restart,
+    restarts,
     removeRelayEnvironments,
     retryNow,
     setEnabled,
