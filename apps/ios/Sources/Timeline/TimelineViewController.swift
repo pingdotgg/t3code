@@ -1,5 +1,9 @@
 import UIKit
 
+extension UIAction.Identifier {
+    static let restoreDraft = Self("thread.restoreDraft")
+}
+
 final class TimelineViewController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate {
     var onReadingStopped: (() -> Void)?
     var onReaderVisibility: ((Bool) -> Void)?
@@ -1083,6 +1087,13 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     }
 
     private func configureActions(_ cell: TimelineCell, row: TimelineRow) {
+        if let item = row.body(in: items), item.kind == .system, item.title != nil, item.status == "failed",
+           item.raw["type"] == "error",
+           let action = retryAction?(item), action.identifier == .restoreDraft {
+            cell.showRecovery(action)
+        } else {
+            cell.showRecovery(nil)
+        }
         cell.showActions(for: reply(for: row)) { reply in
             [copyAction(reply), shareAction(reply), forkAction?(reply, row.range.lowerBound), readAction(reply)].compactMap { $0 }
         }

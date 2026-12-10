@@ -437,10 +437,12 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         sidebar.onRetry = { [weak self] in self?.retry() }
         sidebar.onNewProject = { [weak self] in self?.newProject() }
         sidebar.onProjectSettings = { [weak self] project in
-            guard let self else { return }
-            let settings = ProjectSettingsViewController(rpc: rpc, project: project, catalog: catalog,
-                                                         permissions: environment.permissions)
-            present(UINavigationController(rootViewController: settings), animated: true)
+            guard let self, sidebar.canWrite, let current = self.project(project.id),
+                  current.workspaceRoot.utf8.elementsEqual(project.workspaceRoot.utf8) else { return }
+            let settings = ProjectSettingsViewController(owner: self, project: current)
+            let navigation = UINavigationController(rootViewController: settings)
+            placeSheet(navigation)
+            present(navigation, animated: true)
         }
         sidebar.onSelectThread = { [weak self] thread in self?.open(thread) }
         sidebar.onNewThread = { [weak self] project in self?.startFreshDraft(project) }

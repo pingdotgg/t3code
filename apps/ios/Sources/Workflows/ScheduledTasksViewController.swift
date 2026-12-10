@@ -457,19 +457,29 @@ private final class ScheduledTaskViewController: SettingsList {
         rows.append(Row(String(localized: "Model"), detail: model?.name ?? draft.selection?.model ?? String(localized: "Choose a model"),
                         accessory: canEdit ? .disclosure : .none, action: canEdit ? { [weak self] in self?.pickModel() } : nil))
         for option in model?.options ?? [] {
-            let chosen = draft.selection?.options[option.id]
-            let name = option.choices.first { $0.value == (chosen ?? option.defaultValue) }?.name ?? String(localized: "Default")
+            guard let model, let selection = draft.selection else { continue }
+            let effort = model.promptOption?.id == option.id ? PromptEffort(draft.prompt) : .ordinary
+            let chosen = model.resolvingPromptOptions(selection).options[option.id]
+            let name = effort == .ordinary
+                ? option.choices.first { $0.value == (chosen ?? option.defaultValue) }?.name ?? String(localized: "Default")
+                : option.promptLabel
             guard canEdit else { rows.append(Row(option.name, detail: name)); continue }
-            let reset = UIAction(title: String(localized: "Default"), state: chosen == nil ? .on : .off) { [weak self] _ in
-                self?.draft.selection?.options[option.id] = nil
-                self?.render()
-            }
-            let choices = option.choices.map { choice in
-                UIAction(title: choice.name, state: choice.value == chosen ? .on : .off) { [weak self] _ in
-                    self?.draft.selection?.options[option.id] = choice.value
-                    self?.render()
+            func action(_ title: String, _ value: JSON?) -> UIAction {
+                UIAction(title: title, state: effort == .ordinary && value == chosen ? .on : .off) { [weak self, draft] _ in
+                    guard let self, !busy, list.canOperate, !list.unavailable, draft == self.draft, draft.canReplace(current),
+                          providers.first(where: { $0.id == selection.instanceId })?.models.contains(model) == true else { return }
+                    switch effort {
+                    case .body: failure(PromptEffort.warning); return
+                    case .prefix(let count): self.draft.prompt = (draft.prompt as NSString).substring(from: count)
+                    case .ordinary: break
+                    }
+                    self.draft.selection = model.resolvingPromptOptions(selection, includeDefaults: true)
+                    self.draft.selection?.options[option.id] = value
+                    render()
                 }
             }
+            let reset = action(String(localized: "Default"), nil)
+            let choices = option.selectable.map { action($0.name, $0.value) }
             rows.append(Row(option.name, accessory: .menu(name, UIMenu(children: [reset] + choices))))
         }
         if provider?.supportsPlan == true {

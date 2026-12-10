@@ -122,6 +122,7 @@ extension ServerSettingsViewController {
             })
         }
         if enabled {
+            rows += providerUpdates(provider, id: id)
             rows.append(Row(String(localized: "Refresh provider and models"), symbol: "arrow.clockwise", color: .systemBlue) { [weak self] in
                 self?.refreshProviders(id)
             })
@@ -148,6 +149,72 @@ extension ServerSettingsViewController {
         if enabled { usage += credits(limits, name: name, target: ["instanceId": .string(id)]) }
         if let date = Self.date(limits["checkedAt"]) { usage.append(Row(String(localized: "Limits checked \(date)"), color: .secondaryLabel)) }
         return [Section(nil, rows), Section(String(localized: "Usage"), usage)].filter { !$0.rows.isEmpty }
+    }
+
+    private func providerUpdates(_ provider: JSON, id: String) -> [Row] {
+        let state = provider["updateState"]
+        var rows: [Row] = []
+        let status = state["status"].string
+        if let status, status != "idle" {
+            let fallback: String = switch status {
+            case "queued": String(localized: "Update queued")
+            case "running": String(localized: "Updating…")
+            case "succeeded": String(localized: "Update succeeded")
+            case "unchanged": String(localized: "No change")
+            default: String(localized: "Update failed")
+            }
+            rows.append(Row(state["message"].string ?? fallback, color: status == "failed" ? .systemOrange : .secondaryLabel))
+        }
+        if let message = provider["compatibilityAdvisory"]["message"].string {
+            rows.append(Row(message, color: .secondaryLabel))
+        }
+        guard provider["versionAdvisory"]["status"] == "behind_latest", !ProviderUpgrade.busy(provider),
+              provider["installed"] == true, let latest = provider["versionAdvisory"]["latestVersion"].string else { return rows }
+        let version = String(localized: "Latest version: \(latest)")
+        guard let target = ProviderUpgrade(preferences, instance: id) else {
+            let compatibility = provider["compatibilityAdvisory"]["latestVersionStatus"]
+            let manual = provider["versionAdvisory"]["canUpdate"] == false &&
+                compatibility != "broken" && compatibility != "unsupported"
+            rows.append(Row(version, detail: manual ? String(localized: "Update this provider on the host.") : nil))
+            return rows
+        }
+        guard writable, let source = updateSource else { return rows }
+        let name = visibleApprovalText(label(provider))
+        rows.append(Row(String(localized: "Update \(name)"), detail: version, symbol: "arrow.up.circle", color: .systemBlue) { [weak self] in
+            guard let self else { return }
+            let info = String(localized: "Install the latest compatible version. The host last reported \(latest).")
+            let installation = target.driver == id ? id : target.driver + " · " + id
+            confirm(String(localized: "Update \(name)?"), message: visibleApprovalText(updateMachine + "\n" + installation + "\n\n" + info),
+                    action: String(localized: "Update")) { [weak self] in
+                self?.updateProvider(target, source: source)
+            }
+        })
+        return rows
+    }
+
+    private func updateProvider(_ target: ProviderUpgrade, source: RPCSubscription) {
+        guard writable else { return }
+        saving = true
+        render()
+        Task {
+            defer { saving = false; render() }
+            do {
+                guard source == updateSource, target == ProviderUpgrade(preferences, instance: target.instance) else {
+                    throw updateChanged
+                }
+                // targetVersion is for a recommended pin. The host resolves and checks latest itself.
+                let response = try await rpc.call("server.updateProvider", [
+                    "provider": .string(target.driver), "instanceId": .string(target.instance)
+                ], whileActive: source)
+                guard source == updateSource, let provider = response["providers"].array?.first(where: {
+                    $0["instanceId"].string == target.instance && $0["driver"].string == target.driver
+                }) else { throw updateChanged }
+                let state = provider["updateState"]
+                if state["status"] == "failed" {
+                    throw RPCError(state["message"].string ?? String(localized: "Update failed"))
+                }
+            } catch { (active as? SettingsList)?.failure(updateFailure(error)) }
+        }
     }
 
     private func rename(_ id: String, current: String?) {

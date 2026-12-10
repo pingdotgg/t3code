@@ -147,10 +147,15 @@ struct TerminalScriptRun {
             }
             let title = draft == nil ? String(localized: "Run \(label)") : String(localized: "Scripts use saved files") + "\n" + label
             let inPane = chat.workspace?.canShowInspector == true && !multiline
-            let alert = UIAlertController(title: title, message: details.joined(separator: "\n\n"),
+            let message = details.joined(separator: "\n\n")
+            let alert = UIAlertController(title: inPane ? title + "\n" + message : title,
+                                          message: inPane ? nil : message,
                                           preferredStyle: inPane ? .actionSheet : .alert)
-            if let item = sender.navigationItem.rightBarButtonItem { alert.popoverPresentationController?.sourceItem = item }
-            else { alert.popoverPresentationController?.sourceView = sender.navigationController?.navigationBar ?? sender.view }
+            if let popover = alert.popoverPresentationController, let bar = sender.navigationController?.navigationBar ?? sender.view {
+                popover.sourceView = bar
+                popover.sourceRect = CGRect(x: bar.bounds.midX, y: bar.bounds.maxY, width: 1, height: 1)
+                popover.permittedArrowDirections = .up
+            }
             if let draft {
                 let path = visibleApprovalText(draft.path)
                 alert.addAction(UIAlertAction(title: String(localized: "Resume editing \(path)"), style: .default) { _ in resume(draft) })

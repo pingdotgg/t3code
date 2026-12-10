@@ -4,7 +4,7 @@ import Foundation
 // Typing the label alone never adds context to a message.
 struct ComposerReference: Codable, Equatable, Sendable {
     var range: NSRange
-    let record: JSON
+    var record: JSON
     // Local provenance only. An imported or sent comment stays a snapshot.
     var reviewCheckout: Data?
     var reviewContext: Data?
@@ -41,6 +41,7 @@ struct ComposerReference: Codable, Equatable, Sendable {
         guard let label = record["label"].string, !label.isEmpty, record["version"] == 1,
               record["contextId"].string != nil else { return nil }
         switch record["kind"] {
+        case "image", "file": return label.utf16.count <= 200 ? label : nil
         case "thread", "environment": return "@" + label
         case "terminal" where record["text"].string != nil: return label
         case "review-comment" where record["pullRequest"]["number"].int != nil || isReview(record): return label
@@ -61,11 +62,18 @@ struct ComposerReference: Codable, Equatable, Sendable {
             index[id] = index[id] == nil ? record : .null
         }
         var bindings: [(Range<String.Index>, JSON)] = []
-        let pattern = #/\[([^\[\]\n]{0,512})\]\(t3-context:\/\/v1\/(thread|environment|review-comment|terminal)\/([A-Za-z0-9_-]{1,128})\)/#
+        let pattern = #/\[([^\[\]\n]{0,512})\]\(t3-context:\/\/v1\/(thread|environment|review-comment|terminal|image|file)\/([A-Za-z0-9_-]{1,128})\)/#
         for match in text.matches(of: pattern) {
             guard let record = index[String(match.3)], record["kind"].string == String(match.2),
                   record["label"].string?.utf8.elementsEqual(match.1.utf8) == true else { continue }
-            bindings.append((match.range, record))
+            var range = match.range
+            if record["kind"] == "image" {
+                guard range.lowerBound > text.startIndex else { continue }
+                let bang = text.index(before: range.lowerBound)
+                guard text[bang] == "!" else { continue }
+                range = bang..<range.upperBound
+            }
+            bindings.append((range, record))
         }
         if citations {
             for match in text.matches(of: #/\[Assistant quote\]\(t3-citation:\/\/v1\/[^\s)]+\)/#) {
@@ -123,6 +131,7 @@ struct ComposerReference: Codable, Equatable, Sendable {
             }
             if used[id] == nil { records.append(record); used[id] = record }
             result += text[start..<range.lowerBound]
+            if kind == "image" { result += "!" }
             result += "[\(label)](t3-context://v1/\(kind)/\(id))"
             start = range.upperBound
         }

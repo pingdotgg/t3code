@@ -17,6 +17,7 @@ final class MachinesViewController: ThreadListViewController {
         var canEdit: ((MachineInbox.ID) -> Bool)?
 
         override func tableView(_ tableView: UITableView, canEditRowAt indexPath: IndexPath) -> Bool {
+            if case .draft = itemIdentifier(for: indexPath) { return true }
             guard case .thread(let id) = itemIdentifier(for: indexPath) else { return false }
             return canEdit?(id) == true
         }
@@ -613,11 +614,18 @@ final class MachinesViewController: ThreadListViewController {
         // Anchor a quiet row when a reply moves another machine's conversation to the top.
         let top = -tableView.adjustedContentInset.top
         let offset = tableView.contentOffset.y
-        let anchors = tableView.indexPathsForVisibleRows?.compactMap { path -> (row: Row, delta: CGFloat, stable: Bool)? in
+        let viewport = tableView.bounds.inset(by: tableView.adjustedContentInset)
+        let selected = revealedSelection != nil && revealedSelection == active?.recentChatID && !selecting &&
+            !interactingWithRows && allowsSelectionReveal && active?.displayMode == .oneBesideSecondary
+            ? tableView.indexPathForSelectedRow : nil
+        let anchors = tableView.indexPathsForVisibleRows?.compactMap { path -> (row: Row, delta: CGFloat, stable: Bool, current: Bool)? in
             guard let row = source.itemIdentifier(for: path), case .thread(let id) = row,
                   let entry = fresh.entries[id] else { return nil }
             let old = display.entries[id]
-            return (row, tableView.rectForRow(at: path).minY - offset, entry.section == old?.section && entry.updated == old?.updated)
+            let frame = tableView.rectForRow(at: path)
+            let current = path == selected && id.machine == active?.environment.id && id.thread == active?.chat?.threadID &&
+                frame.minY >= viewport.minY && frame.maxY <= viewport.maxY
+            return (row, frame.minY - offset, entry.section == old?.section && entry.updated == old?.updated, current)
         } ?? []
         let selection = selecting ? selectedRows(in: source) : []
         notices = status
@@ -649,7 +657,10 @@ final class MachinesViewController: ThreadListViewController {
             label.numberOfLines = 0
             tableView.backgroundView = label
         } else { tableView.backgroundView = nil }
-        if !restoreTop, offset > top + 1, let anchor = anchors.first(where: \.stable) ?? anchors.first,
+        // Keep the visible conversation at the same height when a neighboring machine fills in.
+        let selectedAnchor = anchors.first { $0.current && $0.stable }
+        if !restoreTop, offset > top + 1 || selectedAnchor != nil,
+           let anchor = selectedAnchor ?? anchors.first(where: \.stable) ?? anchors.first,
            let path = source.indexPath(for: anchor.row) {
             tableView.layoutIfNeeded()
             let bottom = tableView.contentSize.height + tableView.adjustedContentInset.bottom - tableView.bounds.height
@@ -669,7 +680,15 @@ final class MachinesViewController: ThreadListViewController {
         guard !selecting else { return }
         let selected = active.flatMap { workspace -> Row? in
             guard !workspace.isCollapsed, let chat = workspace.chat else { return nil }
-            if let thread = chat.threadID { return .thread(.init(machine: workspace.environment.id, thread: thread)) }
+            if let thread = chat.threadID {
+                let machine = workspace.environment.id
+                if pendingReveal != nil {
+                    // The displayed snapshot can outlive a permission, tag or shell change.
+                    guard let feed = feeds[machine], feed.workspace === workspace,
+                          workspace.environment.permissions.contains("orchestration:read"), feed.thread(thread) != nil else { return nil }
+                }
+                return .thread(.init(machine: machine, thread: thread))
+            }
             return .draft(chat.draftID)
         }
         let path = selected.flatMap { source.indexPath(for: $0) }
@@ -722,6 +741,9 @@ final class MachinesViewController: ThreadListViewController {
 
     override func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt path: IndexPath,
                             point: CGPoint) -> UIContextMenuConfiguration? {
+        if !selecting, case .heading(.project(let machine, let id)) = source.itemIdentifier(for: path) {
+            return feeds[machine]?.workspace?.sidebar.projectMenu(id)
+        }
         if !selecting, case .notice(let id) = source.itemIdentifier(for: path), let routes = feeds[id]?.workspace?.recoveryRoutes {
             return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in UIMenu(children: [routes]) }
         }
@@ -857,6 +879,10 @@ final class MachinesViewController: ThreadListViewController {
     }
 
     override func tableView(_ tableView: UITableView, trailingSwipeActionsConfigurationForRowAt path: IndexPath) -> UISwipeActionsConfiguration? {
-        swipes(at: path, leading: false)
+        if !selecting, case .draft(let id) = source.itemIdentifier(for: path),
+           let draft = display.drafts[id], let workspace = feeds[draft.machine]?.workspace {
+            return SavedDraft.discardSwipe(id, on: workspace, from: self)
+        }
+        return swipes(at: path, leading: false)
     }
 }

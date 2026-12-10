@@ -172,11 +172,19 @@ actor WorkspaceData {
         publishShell(state)
     }
 
-    func search(_ query: String, projectIDs: Set<String>? = nil, environmentLabel: String? = nil) async throws -> [ThreadSummary] {
+    func search(_ query: String, projectIDs: Set<String>? = nil, environmentLabel: String? = nil,
+                olderTitlesOn socket: Int? = nil) async throws -> [ThreadSummary] {
         guard let state = shellState,
-              let input = ThreadSearchQuery(query).input(before: state.searchBefore, projectIDs: projectIDs,
-                                                         environmentLabel: environmentLabel) else { return [] }
-        let result = try await rpc.call("orchestration.searchThreads", input)
+              var input = ThreadSearchQuery(query).input(before: state.searchBefore, projectIDs: projectIDs,
+                                                        environmentLabel: environmentLabel) else { return [] }
+        let result: JSON
+        if let socket {
+            guard state.olderBefore != nil, state.synchronizedSocketID == socket else { return [] }
+            input["titlesOnly"] = true
+            result = try await rpc.call("orchestration.searchThreads", input, on: socket)
+        } else {
+            result = try await rpc.call("orchestration.searchThreads", input)
+        }
         try Task.checkCancellation()
         guard state === shellState else { return [] }
         return state.matches(result)

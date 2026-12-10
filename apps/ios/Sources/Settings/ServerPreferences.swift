@@ -87,3 +87,85 @@ struct UsageReset {
                      expires: credits["nextExpiresAt"], input: input)]
     }
 }
+
+struct ServerUpgrade: Equatable, Sendable {
+    let source: RPCSubscription
+    let machine: String
+    let current: String
+    let method: String
+    let spec: String
+
+    // The host registry exposes Stable and Nightly. Never turn a version check into a track switch.
+    static func track(_ version: String) -> String? {
+        if version.wholeMatch(of: #/[0-9]+\.[0-9]+\.[0-9]+/#) != nil { return "latest" }
+        if version.wholeMatch(of: #/[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}\.[0-9]+/#) != nil { return "nightly" }
+        return nil
+    }
+
+    init?(_ preferences: ServerPreferences, source: RPCSubscription, machine: String) {
+        let host = preferences.config["environment"]
+        let capabilities = host["capabilities"]
+        let policy = preferences.config["managedPolicy"]["limits"]["updates"]
+        guard preferences.permissions.isSuperset(of: ["orchestration:read", "environment:maintain"]),
+              host["environmentId"].string == machine,
+              capabilities["npmReleaseLookup"] == true, let current = host["serverVersion"].string,
+              let spec = Self.track(current), policy["mode"] != "off",
+              spec == "latest" || policy["allowNightly"] != false,
+              let method = capabilities["serverSelfUpdate"].string,
+              method == "boot-service" || method == "respawn" ||
+                (method == "desktop-managed" && capabilities["desktopAppUpdate"] == true) else { return nil }
+        self.source = source
+        self.machine = machine
+        self.current = current
+        self.method = method
+        self.spec = spec
+    }
+
+    func newer(_ target: String) -> Bool {
+        Self.track(target) == spec && current.compare(target, options: .numeric) == .orderedAscending
+    }
+
+    func committed(_ ready: JSON, target: String, id: String?) -> Bool {
+        let host = ready["environment"]
+        guard host["environmentId"].string == machine, host["serverVersion"].string == target else { return false }
+        guard let id, !id.isEmpty else { return method != "boot-service" }
+        let outcome = ready["updateOutcome"]
+        return outcome["id"].string == id && outcome["status"] == "committed" &&
+            outcome["fromVersion"].string == current && outcome["targetVersion"].string == target
+    }
+}
+
+struct ProviderUpgrade: Equatable {
+    let instance: String
+    let driver: String
+    let latest: String
+    private let installed: JSON
+    private let settings: JSON
+    private let name: JSON
+
+    static func busy(_ provider: JSON) -> Bool {
+        let status = provider["updateState"]["status"]
+        return status == "running" || status == "queued"
+    }
+
+    init?(_ preferences: ServerPreferences, instance: String) {
+        guard preferences.permissions.isSuperset(of: ["orchestration:read", "providers:manage"]),
+              let provider = preferences.provider(instance),
+              provider["enabled"] == true, provider["installed"] == true, provider["availability"] != "unavailable",
+              !Self.busy(provider), let driver = provider["driver"].string else { return nil }
+        let advisory = provider["versionAdvisory"]
+        let compatibility = provider["compatibilityAdvisory"]["latestVersionStatus"]
+        let settings = preferences.config["settings"]["providerInstances"][instance]
+        guard advisory["status"] == "behind_latest", advisory["canUpdate"] == true,
+              let latest = advisory["latestVersion"].string, !latest.isEmpty,
+              compatibility != "broken", compatibility != "unsupported",
+              settings["enabled"] != false, settings["config"]["enabled"] != false,
+              settings["driver"] == .null || settings["driver"].string == driver else { return nil }
+        self.instance = instance
+        self.driver = driver
+        self.latest = latest
+        self.settings = settings
+        self.name = provider["displayName"]
+        self.installed = [provider["installedVersion"], provider["version"], provider["runtimePaths"]]
+    }
+}

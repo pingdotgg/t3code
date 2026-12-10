@@ -374,7 +374,8 @@ extension ChatController {
             return setupRetryAction(for: runID)
         }
         guard let subscription = activeSubscription, let prompt = detail?.retryPrompt(for: item) else { return nil }
-        return UIAction(title: String(localized: "Retry"), image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in
+        return UIAction(title: String(localized: "Restore draft"), image: UIImage(systemName: "arrow.uturn.backward"),
+                        identifier: .restoreDraft) { [weak self] _ in
             Task { [weak self] in
                 await self?.composer.retry(item, prompt: prompt, on: subscription)
             }

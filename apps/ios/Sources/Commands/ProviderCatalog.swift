@@ -28,6 +28,53 @@ struct ChatOption: Identifiable, Equatable, Sendable {
     let name: String
     let choices: [ChatOptionChoice]
     let defaultValue: JSON?
+    var injected: Set<String> = []
+    var fallback: JSON?
+
+    var selectable: [ChatOptionChoice] {
+        injected.isEmpty ? choices : choices.filter { !injected.contains($0.value.string ?? "") }
+    }
+
+    var promptLabel: String {
+        choices.first { $0.value == "ultrathink" }?.name ?? "Ultrathink"
+    }
+}
+
+enum PromptEffort: Equatable {
+    case ordinary, prefix(Int), body
+
+    // Scan once per edit. JavaScript word boundaries count only ASCII letters, digits and underscores.
+    private static let keyword = Array("ultrathink".utf8)
+
+    init(_ text: String) {
+        var matched = 0
+        var leading = true
+        var command = false
+        let word = Self.keyword
+        for byte in text.utf8 {
+            let lower = byte | 0x20
+            if (UInt8(ascii: "a")...UInt8(ascii: "z")).contains(lower) ||
+                (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(byte) || byte == UInt8(ascii: "_") {
+                matched = matched < word.count && lower == word[matched] ? matched + 1 : word.count + 1
+                continue
+            }
+            if matched == word.count {
+                guard leading, byte == UInt8(ascii: ":") else { self = .body; return }
+                command = true
+            }
+            leading = false
+            matched = 0
+        }
+        guard matched != word.count else { self = .body; return }
+        guard command else { self = .ordinary; return }
+        // JavaScript includes the byte order mark in whitespace and excludes NEXT LINE.
+        let whitespace = text.unicodeScalars.dropFirst(word.count + 1).prefix {
+            $0.value == 0xfeff || $0.value != 0x85 && $0.properties.isWhitespace
+        }
+        self = .prefix(word.count + 1 + whitespace.count)
+    }
+
+    static var warning: String { String(localized: "Remove “ultrathink” from the message to change this option.") }
 }
 
 struct ChatModel: Identifiable, Equatable, Sendable {
@@ -35,6 +82,33 @@ struct ChatModel: Identifiable, Equatable, Sendable {
     let name: String
     let options: [ChatOption]
     var isDefault = false
+
+    var promptOption: ChatOption? {
+        guard let first = options.first(where: { $0.choices.first?.value.string != nil }), !first.injected.isEmpty else { return nil }
+        return first
+    }
+
+    // A saved prompt-only choice is not a permanent model setting. Keep unrelated options intact.
+    func resolvingPromptOptions(_ choice: ChatSelection, includeDefaults: Bool = false) -> ChatSelection {
+        guard options.contains(where: { !$0.injected.isEmpty }) else { return choice }
+        var result = choice
+        // A host can move the old Ultracode level to its own switch.
+        if result.options["effort"] == "ultracode",
+           options.contains(where: { $0.id == "ultracode" && $0.choices.first?.value.bool != nil }) {
+            result.options["effort"] = "xhigh"
+            if result.options["ultracode"] == nil { result.options["ultracode"] = true }
+        }
+        for option in options {
+            if !option.injected.isEmpty, let value = result.options[option.id]?.string,
+               option.injected.contains(value.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                result.options[option.id] = option.fallback
+            }
+            if includeDefaults, result.options[option.id] == nil {
+                result.options[option.id] = option.id == "fastMode" ? false : option.defaultValue
+            }
+        }
+        return result
+    }
 
     func supports(_ id: String, value: JSON) -> Bool {
         options.first { $0.id == id }?.choices.contains { $0.value == value } == true
@@ -139,6 +213,8 @@ struct ProviderCatalog: Equatable, Sendable {
     let supportsThreadWorkspaceMoves: Bool
     let supportsProjectFromScratch: Bool
     let supportsForceStop: Bool
+    let supportsIssueTrackers: Bool
+    let supportsIssueTrackerAccounts: Bool
     let supportsIssueLinkedThreads: Bool
     let supportsThreadPullRequestWatch: Bool
     let supportsFreshContext: Bool
@@ -177,6 +253,8 @@ struct ProviderCatalog: Equatable, Sendable {
             capabilities["threadWorkspaceMovePreconditions"].bool == true
         supportsProjectFromScratch = capabilities["threadProjectFromScratch"].bool == true
         supportsForceStop = capabilities["threadForceStop"].bool == true
+        supportsIssueTrackers = capabilities["issues"] == true
+        supportsIssueTrackerAccounts = capabilities["issueTrackerAccounts"] == true
         supportsIssueLinkedThreads = capabilities["issueLinkedThreads"].bool == true
         supportsThreadPullRequestWatch = capabilities["threadPullRequestWatch"].bool == true &&
             capabilities["threadPullRequestWatchPreconditions"].bool == true
@@ -407,8 +485,10 @@ private extension ChatOption {
             return ChatOptionChoice(name: value["label"].string ?? key, value: .string(key))
         }
         guard !choices.isEmpty else { return nil }
+        let injected = Set((descriptor["promptInjectedValues"].array ?? []).compactMap(\.string))
         let fallback = options.first { $0["isDefault"].bool == true }?["id"].string
-        self.init(id: id, name: name, choices: choices,
-                  defaultValue: (descriptor["currentValue"].string ?? fallback).map(JSON.string))
+        let current = descriptor["currentValue"].string.flatMap { injected.contains($0) ? nil : $0 }
+        self.init(id: id, name: name, choices: choices, defaultValue: (current ?? fallback).map(JSON.string),
+                  injected: injected, fallback: fallback.map(JSON.string))
     }
 }

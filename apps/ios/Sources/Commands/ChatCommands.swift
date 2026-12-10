@@ -146,6 +146,7 @@ struct ChatCommands: Sendable {
     struct Configuration: Equatable, Sendable {
         let catalog: ProviderCatalog
         let subscription: RPCSubscription
+        let projectDefaults: ProjectThreadDefaults?
         var pressure: HostPressure?
         var usage: [SubscriptionStatus.Window]?
     }
@@ -172,6 +173,7 @@ struct ChatCommands: Sendable {
                         else { catalog = ProviderCatalog(config: config.value, synchronizedSocketID: subscription.socketID) }
                         let usage = includeUsage ? SubscriptionStatus.windows(config.value, catalog: catalog) : nil
                         let next = Configuration(catalog: catalog, subscription: subscription,
+                                                 projectDefaults: ProjectThreadDefaults(config: config.value),
                                                  pressure: HostPressure(config.value["hostPressure"]), usage: usage)
                         if previous != next {
                             previous = next

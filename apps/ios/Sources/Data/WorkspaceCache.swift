@@ -137,7 +137,13 @@ actor WorkspaceCache {
     func thread(_ id: String, owner: Owner) -> ThreadDetail? {
         guard let path = directory(owner)?.appendingPathComponent(digest(id)),
               let saved: SavedThread = read(path), saved.thread.id == id else { return nil }
-        return ThreadDetail(thread: saved.thread.value, items: saved.messages.map(\.value),
+        var thread = saved.thread.value
+        // The sidebar preview omits modes. The composer compares them before it queues a reply.
+        if let choice = saved.offlineModel?.choice {
+            thread.runtimeMode = choice.runtimeMode
+            thread.interactionMode = choice.interactionMode
+        }
+        return ThreadDetail(thread: thread, items: saved.messages.map(\.value),
                             supportsSteer: false, isCached: true, offlineModel: saved.offlineModel)
     }
 

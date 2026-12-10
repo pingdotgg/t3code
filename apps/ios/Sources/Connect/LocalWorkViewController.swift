@@ -4,8 +4,10 @@ import UIKit
 final class LocalWorkViewController: SettingsList {
     private let machine: SavedEnvironment?
     private let session: ConnectSession?
+    private weak var sessions: WorkspaceSessions?
 
-    init(machine: SavedEnvironment? = nil, session: ConnectSession?) {
+    init(machine: SavedEnvironment?, session: ConnectSession?, sessions: WorkspaceSessions?) {
+        self.sessions = sessions
         self.machine = machine
         self.session = session
         super.init(style: .insetGrouped)
@@ -69,17 +71,32 @@ final class LocalWorkViewController: SettingsList {
     private func messageRows(on target: SavedEnvironment) -> [Row] {
         var rows: [Row] = []
         var seen = Set<UUID>()
-        for key in ComposerDrafts.keys(startingWith: target.id + "/").sorted() {
+        let drafts = ComposerDrafts.keys(startingWith: target.id + "/").sorted().compactMap { key -> (String, ComposerDraft)? in
             let draft = ComposerDrafts.read(key)
-            guard draft.hasUnsentWork else { continue }
+            return draft.hasUnsentWork ? (key, draft) : nil
+        }
+        var destinations: [String: String] = [:]
+        if let workspace = sessions?.machine(target.id), workspace.environment == target, workspace.sidebar.canDraft {
+            let sidebar = workspace.sidebar
+            let previews = drafts.compactMap { SavedDraft.read($0.0, environmentID: target.id, value: $0.1)?.preview }
+            for (preview, route) in SidebarDraft.routes(previews, shell: sidebar.displayedShell, tags: sidebar.tagVisibility) {
+                if case .local = route { continue }
+                destinations[preview.id] = route.destination(scratchRoot: sidebar.scratchWorkspaceRoot)
+            }
+        }
+        for (key, draft) in drafts {
             func append(_ message: DraftMessage, _ label: String) {
+                let detail = [label, destinations[key]].compactMap { $0 }.joined(separator: " · ")
                 let context = (message.references ?? []).flatMap { ref in
                     ["text", "diff", "source"].compactMap { ref.record[$0].string }
                 }
                 let text = ([message.text] + context).filter { !$0.isEmpty }.joined(separator: "\n\n")
-                if !text.isEmpty { rows.append(textRow(text, label: label, on: target)) }
+                if !text.isEmpty {
+                    let preview = message.references?.compactMap(\.reviewNotePreview).first ?? message.text
+                    rows.append(textRow(text, label: label, preview: preview, detail: detail, on: target))
+                }
                 for file in message.attachments where seen.insert(file.id).inserted {
-                    rows.append(exportRow(file.name, detail: label, on: target) {
+                    rows.append(exportRow(file.name, detail: detail, on: target) {
                         let data = try await Self.attachment(file)
                         return [(file.name, data)]
                     })
@@ -103,9 +120,10 @@ final class LocalWorkViewController: SettingsList {
         return data
     }
 
-    private func textRow(_ text: String, label: String, on target: SavedEnvironment) -> Row {
-        let preview = text.prefix(120).split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        return exportRow(preview.isEmpty ? label : preview, detail: label, on: target) {
+    private func textRow(_ text: String, label: String, preview: String? = nil, detail: String? = nil,
+                         on target: SavedEnvironment) -> Row {
+        let title = (preview ?? text).prefix(120).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return exportRow(title.isEmpty ? label : title, detail: detail ?? label, on: target) {
             let file = FileBackup(title: label, label: nil, bytes: Data(text.utf8))
             let name = LocalAsset.filename(target.name, mime: nil) + " - " + label + ".txt"
             return [(file.filename(for: name), file.bytes)]

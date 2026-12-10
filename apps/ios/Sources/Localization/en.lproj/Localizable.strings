@@ -13,6 +13,7 @@
 "%@ is a guest" = "%@ is a guest";
 "%@ is empty." = "%@ is empty.";
 "%@ left for T3 Code data and worktrees." = "%@ left for T3 Code data and worktrees.";
+"%@ manages T3 Code updates." = "%@ manages T3 Code updates.";
 "%@ of cost" = "%@ of cost";
 "%@ of records" = "%@ of records";
 "%@ of tokens" = "%@ of tokens";
@@ -94,7 +95,9 @@
 "In Sharing & access on %@, approve this device if the code matches." = "In Sharing & access on %@, approve this device if the code matches.";
 "Include changes in the selected files (%lld)." = "Include changes in the selected files (%lld).";
 "Incoming agent sessions on %@" = "Incoming agent sessions on %@";
+"Install the latest compatible version. The host last reported %@." = "Install the latest compatible version. The host last reported %@.";
 "Installed %@" = "Installed %@";
+"Latest version: %@" = "Latest version: %@";
 "Limits checked %@" = "Limits checked %@";
 "Link %@ to %@?" = "Link %@ to %@?";
 "Link from %@?" = "Link from %@?";
@@ -185,8 +188,13 @@
 "Thread branch %@" = "Thread branch %@";
 "Trust %@ on %@?" = "Trust %@ on %@?";
 "Turn %lld" = "Turn %lld";
+"Update %@" = "Update %@";
+"Update %@?" = "Update %@?";
 "Update T3 Code on %@ to check the folder and branch. This message could run in a different checkout." = "Update T3 Code on %@ to check the folder and branch. This message could run in a different checkout.";
 "Update T3 Code on %@ to send safely." = "Update T3 Code on %@ to send safely.";
+"Update T3 Code to %@?" = "Update T3 Code to %@?";
+"Update to %@" = "Update to %@";
+"Updated to %@." = "Updated to %@.";
 "Use %@" = "Use %@";
 "Use %@." = "Use %@.";
 "Use a config folder on %@ where you already signed in with the Claude CLI." = "Use a config folder on %@ where you already signed in with the Claude CLI.";

@@ -43,6 +43,7 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
     private let headerButton = UIButton(type: .system)
     private let chevron = UIImageView()
     private var body = MarkdownTextView()
+    private var recovery: UIButton?
     private var more: UIButton?
     private var steerLabel: UILabel?
     private var replyActions: ReplyActions?
@@ -72,7 +73,10 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         bubble.isUserInteractionEnabled = false
         contentView.addSubview(bubble)
         headerButton.contentHorizontalAlignment = .leading
-        headerButton.addAction(UIAction { [weak self] _ in (self?.openSender ?? self?.activate)?() }, for: .touchUpInside)
+        headerButton.addAction(UIAction { [weak self] _ in
+            if let button = self?.recovery { button.sendActions(for: .touchUpInside) }
+            else { (self?.openSender ?? self?.activate)?() }
+        }, for: .touchUpInside)
         contentView.addSubview(headerButton)
         chevron.contentMode = .scaleAspectFit
         chevron.tintColor = .secondaryLabel
@@ -127,6 +131,29 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         return outputView.bounds.contains(outputView.convert(point, from: collection))
     }
 
+    func showRecovery(_ action: UIAction?) {
+        guard action != nil || recovery != nil else { return }
+        if let action {
+            let button = recovery ?? UIButton(type: .system)
+            if recovery == nil {
+                button.titleLabel?.font = .preferredFont(forTextStyle: .subheadline)
+                button.titleLabel?.adjustsFontForContentSizeCategory = true
+                button.titleLabel?.lineBreakMode = .byTruncatingTail
+                contentView.addSubview(button)
+                recovery = button
+                setNeedsLayout()
+            }
+            headerButton.accessibilityTraits = .staticText
+            button.setTitle(action.title, for: .normal)
+            button.addAction(action, for: .touchUpInside)
+        } else {
+            recovery?.removeFromSuperview()
+            recovery = nil
+            if item?.sender == nil { headerButton.accessibilityTraits = .button }
+            setNeedsLayout()
+        }
+    }
+
     func showActions(for reply: TimelineItem?, make: (TimelineItem) -> [UIAction]) {
         guard replyActions?.revision != reply?.revision else { return }
         if let reply {
@@ -153,6 +180,7 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
 
     override func prepareForReuse() {
         super.prepareForReuse()
+        showRecovery(nil)
         clearActions()
         showSpeech(nil)
         showOutput(nil)
@@ -478,8 +506,10 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         let left = floor((contentView.bounds.width - metrics.width) / 2)
         let right = left + metrics.width
         let headerHeight = header == nil ? 0 : metrics.actionHeight
-        headerButton.frame = CGRect(x: left, y: 0, width: metrics.width, height: headerHeight)
         let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let space = recovery.map { min(metrics.width * 0.52, max(44, $0.intrinsicContentSize.width + 12)) } ?? 0
+        headerButton.frame = CGRect(x: rtl ? left + space : left, y: 0, width: metrics.width - space, height: headerHeight)
+        recovery?.frame = CGRect(x: rtl ? left : right - space, y: 0, width: space, height: headerHeight)
         let arrowX = rtl ? left + 3 : right - 14
         chevron.frame = CGRect(x: arrowX, y: 0, width: 11, height: headerHeight)
         guard let item else { return }

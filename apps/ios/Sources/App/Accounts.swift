@@ -335,8 +335,12 @@ final class AccountsViewController: UITableViewController {
         present(alert, animated: true)
     }
 
+    func localWork(for machine: SavedEnvironment? = nil, session: ConnectSession?) -> LocalWorkViewController {
+        LocalWorkViewController(machine: machine, session: session, sessions: workspace?.sessions)
+    }
+
     private func reviewLocalWork(on machine: SavedEnvironment) {
-        let page = LocalWorkViewController(machine: machine, session: machine.isCloud ? ConnectClient.shared.session : nil)
+        let page = localWork(for: machine, session: machine.isCloud ? ConnectClient.shared.session : nil)
         navigationController?.pushViewController(page, animated: true)
     }
 }

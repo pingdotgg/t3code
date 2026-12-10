@@ -49,6 +49,10 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     var onInterrupt: (() async throws -> Void)?
     var cwd: String? { didSet { if oldValue != cwd { suggest(force: true) } } }
     var selection: ChatSelection? {
+        guard let choice = rawSelection else { return nil }
+        return choice.options.isEmpty ? choice : model?.resolvingPromptOptions(choice) ?? choice
+    }
+    private var rawSelection: ChatSelection? {
         if let choice = draft.choice { return choice }
         guard let choice = current else { return nil }
         if threadID == nil, draft.modelHint?.matches(choice) == false { return nil }
@@ -88,11 +92,11 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     private weak var modelPicker: ModelPickerController?
     private var confirmedDuringDiscovery = false
     private var provider: ChatProvider? {
-        guard let id = selection?.instanceId else { return nil }
+        guard let id = rawSelection?.instanceId else { return nil }
         return catalog?.providers.first { $0.id == id }
     }
     private var model: ChatModel? {
-        guard let id = selection?.model else { return nil }
+        guard let id = rawSelection?.model else { return nil }
         return provider?.models.first { $0.id == id }
     }
     private var running = false
@@ -1207,6 +1211,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         editor.textColor = .label
         editor.text = draft.text
         colorReferences()
+        refreshPromptEffort()
     }
 
     private func colorReferences() {
@@ -1282,6 +1287,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
 
     func textViewDidChange(_ textView: UITextView) {
         draft.text = editor.text
+        refreshPromptEffort()
         if refreshReferenceColor, editor.markedTextRange == nil { colorReferences() }
         save()
         updateSend()
@@ -1311,7 +1317,10 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
                 onOpenAttachment?(file, siblings)
             }) { [weak self] in
                 guard let self, !savingEdit else { return }
-                if let edit = draft.edit {
+                if let id = file["id"].string, draft.references?.contains(where: { $0.record["attachmentId"].string == id }) == true {
+                    draft.removeReferences(to: id)
+                    displayDraftText()
+                } else if let edit = draft.edit {
                     let wire = draft.message.wire
                     let revised = edit.removingReferences(to: file, from: wire.text)
                     if revised != wire.text {
@@ -1330,6 +1339,8 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         files.show(draft.attachments, open: { [weak self] in self?.preview($0) }) { [weak self] file in
             guard let self, let id = target?.id, !sending.contains(id), !savingEdit else { return }
             draft.attachments.removeAll { $0.id == file.id }
+            draft.removeReferences(to: file.id.uuidString)
+            if draft.text != editor.text { displayDraftText() }
             save()
             persist()
             ComposerDrafts.removeUnused([file])
@@ -1439,6 +1450,15 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         present(nav, animated: true)
     }
 
+    private var showsPromptEffort: Bool?
+
+    private func refreshPromptEffort() {
+        guard let showsPromptEffort else { return }
+        let effort = PromptEffort(draft.text)
+        if let message = notice.text, effort != .body, message == PromptEffort.warning { error(nil) }
+        if showsPromptEffort != (effort != .ordinary) { renderControls() }
+    }
+
     private func renderControls() {
         let choice = selection
         let display = displayedModel
@@ -1449,8 +1469,11 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         let plan = choice?.interactionMode == "plan"
         let access = choice?.runtimeMode ?? ""
         let settings = model?.options ?? []
-        let primary = settings.first { $0.id.localizedCaseInsensitiveContains("effort") } ?? settings.first
+        let promptOption = model?.promptOption
+        showsPromptEffort = promptOption.map { _ in PromptEffort(draft.text) != .ordinary }
+        let primary = promptOption ?? settings.first { $0.id.localizedCaseInsensitiveContains("effort") } ?? settings.first
         let effort = primary.map { option in
+            if showsPromptEffort == true { return option.promptLabel }
             let value = choice?.options[option.id] ?? option.defaultValue
             return option.choices.first { $0.value == value }?.name ?? option.name
         }
@@ -1543,23 +1566,60 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         ]
     }
 
+    private func removeEffortPrefix(_ length: Int) -> Bool {
+        let range = NSRange(location: 0, length: length)
+        guard draft.references?.contains(where: { $0.range.location < length }) != true else { return false }
+        var next = draft
+        next.text = (draft.text as NSString).substring(from: length)
+        next.adjustReferences(replacing: range, delta: -length)
+        // A newly exposed code fence can invalidate a reference even when the label did not move into the edit.
+        if draft.references != nil {
+            let before = draft.message.wire, after = next.message.wire
+            guard before.context == after.context, before.text.utf16.dropFirst(length).elementsEqual(after.text.utf16) else { return false }
+        }
+        let caret = editor.selectedRange
+        guard Range(caret, in: draft.text) != nil else { return false }
+        let start = max(0, caret.location - length)
+        draft = next
+        displayDraftText()
+        editor.selectedRange = NSRange(location: start, length: max(0, NSMaxRange(caret) - length - start))
+        return true
+    }
+
     private func modelItems() -> [UIMenuElement] {
         let select = UIAction(title: String(localized: "Select model"), subtitle: displayedModel.name,
                               image: provider?.mark) { [weak self, draftIdentity] _ in
             if self?.draftIdentity == draftIdentity { self?.showModels() }
         }
         var sections: [UIMenuElement] = [select]
+        let selected = selection
         let settings = model?.options ?? []
+        let primary = model?.promptOption
+        let prompt = draft.text
         for option in settings {
-            let value = selection?.options[option.id] ?? option.defaultValue
-            let items = option.choices.map { item in
+            let effort = option.id == primary?.id ? PromptEffort(prompt) : .ordinary
+            let value = effort == .ordinary ? selected?.options[option.id] ?? option.defaultValue : nil
+            let items = option.selectable.map { item in
                 UIAction(title: item.name, state: item.value == value ? .on : .off) { [weak self, draftIdentity] _ in
-                    guard let self, self.draftIdentity == draftIdentity, !savingEdit,
-                          model?.supports(option.id, value: item.value) == true else { return }
-                    choose { $0.options[option.id] = item.value }
+                    guard let self, self.draftIdentity == draftIdentity, !sendBusy, draft.pendingSend == nil,
+                          let model, model.options == settings, selection == selected,
+                          editor.isEditable, editor.markedTextRange == nil, let key = draftKey,
+                          draft.text.utf8.elementsEqual(prompt.utf8), editor.text.utf8.elementsEqual(prompt.utf8),
+                          ComposerDrafts.readIfValid(key) == draft else { return }
+                    switch effort {
+                    case .body: error(PromptEffort.warning); return
+                    case .prefix(let count):
+                        guard removeEffortPrefix(count) else { error(PromptEffort.warning); return }
+                    case .ordinary: break
+                    }
+                    choose {
+                        $0 = model.resolvingPromptOptions($0, includeDefaults: true)
+                        $0.options[option.id] = item.value
+                    }
                 }
             }
-            sections.append(UIMenu(title: option.name, options: settings.count == 1 ? .displayInline : [], children: items))
+            let title = effort == .ordinary ? option.name : option.name + " · " + option.promptLabel
+            sections.append(UIMenu(title: title, options: settings.count == 1 ? .displayInline : [], children: items))
         }
         if draft.edit != nil { return sections }
         if provider?.supportsPlan == true {
@@ -1669,6 +1729,9 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         editor.placeholder.isHidden = editor.textStorage.length > 0
         let busy = sendBusy
         let hasContent = draft.hasContent
+        if threadID == nil {
+            (parent as? ChatController)?.updateCopyAvailability(!busy && draft.hasUnsentWork)
+        }
         let offline = self.offline
         let problem = offline ? (hasContent && !busy ? offlineProblem : nil) : draftProblem
         updateOfflineButton(problem: problem)
@@ -1783,7 +1846,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
                     let uploads = try await upload(submitted.attachments)
                     guard enabled, subscription == activeSubscription else { throw RPCSubscription.changed }
                     try await onSideChat(ComposerSubmission(text: text, attachments: uploads, selection: selection,
-                                                           checkout: sideCheckout, context: submitted.message.context))
+                                                           checkout: sideCheckout, context: try submitted.message.uploadedContext(uploads)))
                     try acknowledge(submitted.message, clearPending: false)
                 } else {
                     guard let onSubmit else { throw WorkspaceError.unavailable }
@@ -1976,6 +2039,7 @@ private extension ComposerViewController {
             })
             return
         }
+        let multiMachineDeadline = ContinuousClock.now + .milliseconds(60)
         let path = host.shellReady && permissions.contains("filesystem:read") ? cwd : nil
         async let paths = ComposerMatches.paths(query, cwd: path, rpc: target.rpc)
         var links: [String: String] = [:]
@@ -1985,22 +2049,20 @@ private extension ComposerViewController {
         }
         guard current() else { return }
         let machines = [host] + (host.sessions?.machines ?? []).filter { links[$0.environment.id] != nil && $0.shellReady }
-        let sources = machines.compactMap { machine -> ComposerMatches.Source? in
-            guard machine.environment.permissions.contains("orchestration:read"), !machine.requiresSignIn else { return nil }
-            return .init(id: machine.environment.id, name: links[machine.environment.id],
-                         shell: machine.snapshot, tags: machine.sidebar.tagVisibility)
+        func source(_ machine: WorkspaceController) -> ComposerMatches.Source? {
+            let id = machine.environment.id
+            guard machine.environment.permissions.contains("orchestration:read"), !machine.requiresSignIn,
+                  machine.sidebar.hasTagSettings, machine === host ||
+                  (machine.shellReady && host.sessions?.machine(id) === machine && host.catalogReady &&
+                   host.catalog?.supportsHandoff == true && links[id] != nil) else { return nil }
+            return .init(id: id, name: links[id], shell: machine.snapshot, tags: machine.sidebar.tagVisibility)
         }
-        let threads = await ComposerMatches.threads(sources, query: query, excluding: threadID)
+        let sources = machines.compactMap(source)
+        var threads = await ComposerMatches.threads(sources, query: query, excluding: threadID)
         let entries = await paths
         guard current() else { return }
         let projects = read ? ComposerMatches.projects(host.snapshot.projects, query: query,
                                                        scratchRoot: host.sidebar.scratchWorkspaceRoot) : []
-        let threadButtons = threads.map { match in
-            let record = ComposerReference.thread(match.thread, on: match.machine)
-            return suggestion(match.thread.title, detail: match.detail, image: UIImage(systemName: "bubble.left")) { [weak self] in
-                self?.chooseReference(record, for: trigger)
-            }
-        }
         let linked = links.filter { $0.value.localizedStandardContains(query) }.sorted { $0.value < $1.value }
         let machineButtons = linked.prefix(5).map { id, name in
             suggestion(name, detail: String(localized: "Linked machine"), image: UIImage(systemName: "desktopcomputer")) { [weak self] in
@@ -2021,10 +2083,56 @@ private extension ComposerViewController {
                 self?.replace(trigger, with: ComposerTrigger.link(path))
             }
         }
-        suggestions.show(threadButtons + machineButtons + modelMentions(trigger) + projectButtons + files)
+        let other = machineButtons + modelMentions(trigger) + projectButtons + files
+        func show(_ matches: [ComposerMatches.ThreadMatch]) {
+            let buttons = matches.map { match in
+                suggestion(match.thread.title, detail: match.detail, image: UIImage(systemName: "bubble.left")) { [weak self] in
+                    let record = ComposerReference.thread(match.thread, on: match.machine)
+                    self?.chooseReference(record, for: trigger, match: match)
+                }
+            }
+            suggestions.show(buttons + other)
+        }
+        show(threads)
+        guard query.utf16.count >= 2, sources.contains(where: { $0.shell.hasOlderSettled }) else { return }
+        // The @ trigger already waited 120 ms. Match the 180 ms multi-machine search delay.
+        if !links.isEmpty { try? await Task.sleep(until: multiMachineDeadline, clock: .continuous) }
+        func canRefresh() -> Bool {
+            current() && !suggestions.hasSelection && !suggestions.isTracking &&
+                !suggestions.isDecelerating && suggestions.contentOffset.x == 0
+        }
+        func liveSource(_ machine: WorkspaceController) -> ComposerMatches.Source? {
+            guard machine.shellReady, let next = source(machine),
+                  let original = sources.first(where: { $0.id == next.id }),
+                  original.shell.synchronizedSocketID == next.shell.synchronizedSocketID,
+                  original.shell.searchRevision == next.shell.searchRevision else { return nil }
+            return next
+        }
+        guard canRefresh() else { return }
+        await withTaskGroup(of: (String, [ThreadSummary]).self) { group in
+            for machine in machines {
+                guard let candidate = liveSource(machine), candidate.shell.hasOlderSettled,
+                      let socket = candidate.shell.synchronizedSocketID else { continue }
+                group.addTask { [data = machine.data, id = candidate.id] in
+                    (id, (try? await data.search(query, olderTitlesOn: socket)) ?? [])
+                }
+            }
+            // A slow peer must not hold up faster hosts or move a keyboard or touch target.
+            for await (id, rows) in group {
+                guard canRefresh() else { group.cancelAll(); break }
+                guard !rows.isEmpty, let machine = machines.first(where: { $0.environment.id == id }),
+                      var next = liveSource(machine) else { continue }
+                next.older = rows
+                let ranked = await ComposerMatches.threads([next], query: query, excluding: threadID)
+                guard canRefresh() else { group.cancelAll(); break }
+                guard liveSource(machine) != nil else { continue }
+                let latest = ComposerMatches.topThreads(threads.filter { $0.machine != id } + ranked)
+                if latest != threads { threads = latest; show(threads) }
+            }
+        }
     }
 
-    func chooseReference(_ record: JSON, for trigger: ComposerTrigger) {
+    func chooseReference(_ record: JSON, for trigger: ComposerTrigger, match: ComposerMatches.ThreadMatch? = nil) {
         guard let label = ComposerReference.label(record), let target,
               let chat = parent as? ChatController, let host = chat.workspace, !host.requiresSignIn else { return }
         let socket = host.socketID
@@ -2032,6 +2140,17 @@ private extension ComposerViewController {
         func accept() {
             guard self.target?.id == target.id, activeTrigger == trigger, chat.project.id == project,
                   host.socketID == socket, !host.requiresSignIn else { return }
+            if let match {
+                let linked = match.machine != host.environment.id
+                guard let machine = linked ? host.sessions?.machine(match.machine) : host,
+                      machine.environment.permissions.contains("orchestration:read"), !machine.requiresSignIn,
+                      !match.requiresLive || machine.shellReady,
+                      match.socket == machine.snapshot.synchronizedSocketID,
+                      match.revision == machine.snapshot.searchRevision else { suggest(force: true); return }
+                let row = machine.snapshot.threads.first { $0.id == match.thread.id } ?? match.thread
+                guard row.title == match.thread.title, !machine.sidebar.visibleThreads([row]).isEmpty,
+                      ComposerMatches.eligible(row, linked: linked, excluding: threadID) else { suggest(force: true); return }
+            }
             let ref = ComposerReference(range: NSRange(location: 0, length: label.utf16.count), record: record)
             replace(trigger, with: label + " ", reference: ref)
         }
@@ -2501,8 +2620,15 @@ extension ComposerViewController {
                         _ = try? await target.rpc.call("attachments.delete", ["attachmentId": file["id"]], whileActive: subscription)
                     }
                 }
-                let payload = try edit.command(threadID: threadID, text: text, choice: draft.choice, uploads: uploads,
-                                               references: wire.context)
+                let payload: JSON
+                do {
+                    let context = try draft.message.uploadedContext(uploads, keeping: edit.files)
+                    payload = try edit.command(threadID: threadID, text: text, choice: draft.choice, uploads: uploads,
+                                               references: context)
+                } catch {
+                    await discardUploads()
+                    throw error
+                }
                 let problem = draftProblem
                 guard self.target?.id == target.id, draft.edit == edit, validateEditConnection(subscription),
                       isCurrent(edit), problem == nil,

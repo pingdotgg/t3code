@@ -138,6 +138,10 @@ struct SidebarDraft: Equatable, Sendable {
     }
 }
 
+extension ComposerReference {
+    var isMachineMention: Bool { record["kind"] == "thread" || record["kind"] == "environment" }
+}
+
 @MainActor struct SavedDraft {
     let preview: SidebarDraft
     private let draft: ComposerDraft
@@ -220,14 +224,41 @@ struct SidebarDraft: Equatable, Sendable {
     }
 
     func copy(messageAt index: Int, from source: WorkspaceController, to target: WorkspaceController,
-              project: Project) async throws -> String {
+              project: Project, mentionsAsText: Bool = false) async throws -> String {
+        func stillAvailable() -> Bool {
+            if let sessions = source.sessions {
+                guard sessions.machine(source.environment.id) === source, sessions.machine(target.environment.id) === target else { return false }
+            } else if source !== target { return false }
+            guard !Task.isCancelled, !source.requiresSignIn, !target.requiresSignIn,
+                  source.draftRoute(preview.id) != nil, ComposerDrafts.readIfValid(preview.id) == draft,
+                  let current = target.draftProject(project.id) else { return false }
+            return current.workspaceRoot.utf8.elementsEqual(project.workspaceRoot.utf8)
+                && !current.isScratch(root: target.sidebar.scratchWorkspaceRoot)
+        }
         let choices = messages
-        guard canCopy, choices.indices.contains(index) else { throw WorkspaceError.unavailable }
-        let copy = try await choices[index].independentDraft(includeReferences: source.environment.id == target.environment.id)
-        // The draft, its visibility and the selected project can change while files copy.
-        guard !Task.isCancelled, source.draftRoute(preview.id) != nil, ComposerDrafts.readIfValid(preview.id) == draft,
-              let current = target.draftProject(project.id), current.workspaceRoot.utf8.elementsEqual(project.workspaceRoot.utf8),
-              !current.isScratch(root: target.sidebar.scratchWorkspaceRoot) else {
+        guard canCopy, choices.indices.contains(index), stillAvailable() else {
+            throw ComposerProblem("This item is no longer available.")
+        }
+        var message = choices[index]
+        var end = message.text.startIndex
+        let references = try (message.references ?? []).compactMap { ref -> ComposerReference? in
+            guard let range = Range(ref.range, in: message.text), range.lowerBound >= end,
+                  let label = ComposerReference.label(ref.record), message.text[range] == label,
+                  ref.record["kind"] != "assistant-citation" || ref.citation != nil,
+                  source === target || !ref.isMachineMention || mentionsAsText else {
+                throw ComposerProblem("This message contains references that can’t be restored here. Your draft is unchanged.")
+            }
+            end = range.upperBound
+            if source !== target && ref.isMachineMention { return nil }
+            // Keep embedded excerpts, but never relocate a review in a different checkout.
+            var snapshot = ref
+            snapshot.reviewCheckout = nil
+            snapshot.reviewContext = nil
+            return snapshot
+        }
+        message.references = references.isEmpty ? nil : references
+        let copy = try await message.independentDraft()
+        guard stillAvailable() else {
             copy.attachments.forEach { $0.remove() }
             throw ComposerProblem("This item is no longer available.")
         }
@@ -377,6 +408,21 @@ extension WorkspaceController {
 }
 
 extension SavedDraft {
+    static func discardSwipe(_ id: String, on workspace: WorkspaceController, from presenter: UIViewController) -> UISwipeActionsConfiguration? {
+        guard let draft = read(id, environmentID: workspace.environment.id),
+              draft.queuedCount == 0, draft.canDiscard(open: workspace.openDraftIDs) else { return nil }
+        let discard = UIContextualAction(style: .normal, title: String(localized: "Discard")) { [weak presenter, weak workspace] _, _, done in
+            done(true)
+            guard let presenter, let workspace else { return }
+            draft.confirmDiscard(from: presenter, workspace: workspace)
+        }
+        discard.image = UIImage(systemName: "trash")
+        discard.backgroundColor = .systemRed
+        let actions = UISwipeActionsConfiguration(actions: [discard])
+        actions.performsFirstActionWithFullSwipe = false
+        return actions
+    }
+
     func confirmDiscard(from presenter: UIViewController, workspace: WorkspaceController,
                         completion: @escaping () -> Void = {}) {
         let machine = MachineInbox.name(workspace.environment, among: workspace.sessions?.machines.map(\.environment) ?? [])

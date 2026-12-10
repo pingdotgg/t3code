@@ -13,6 +13,7 @@
 "%@ exceeds the 50 MB file limit." = "%@ はファイルの上限 50 MB を超えています。";
 "%@ is a guest" = "%@ はゲストです";
 "%@ is empty." = "%@ は空です。";
+"%@ manages T3 Code updates." = "T3 Code の更新は %@ が管理しています。";
 "%@ of cost" = "費用の%@";
 "%@ of records" = "記録の%@";
 "%@ of tokens" = "トークンの%@";
@@ -104,6 +105,7 @@
 "A rule in the agent’s settings requires approval even with full access." = "エージェントの設定により、フルアクセスでも承認が必要です。";
 "A view with this name already exists." = "この名前のビューはすでに存在します。";
 "A separate draft includes only files from this device." = "別の下書きには、このデバイス上のファイルのみが含まれます。";
+"A provider update is in progress." = "プロバイダーを更新中です。";
 "About" = "このアプリについて";
 "Access" = "アクセス";
 "Access changed. Check the list again." = "アクセス権が変更されました。リストをもう一度確認してください。";
@@ -285,6 +287,7 @@
 "Check again" = "再確認";
 "Check device tool versions" = "デバイスツールのバージョンを確認";
 "Check for provider updates" = "プロバイダーの更新を確認";
+"Check for updates" = "更新を確認";
 "Check remaining usage and upcoming resets." = "残りの使用量と次のリセット時刻を確認できます。";
 "Check send" = "送信を確認";
 "Check sign-in or pairing" = "ログインまたはペアリングを確認してください";
@@ -297,6 +300,7 @@
 "Check the value and try again." = "値を確認して再試行してください。";
 "Check this address. Your pairing code will be sent there." = "このアドレスを確認してください。ペアリングコードはここに送信されます。";
 "Check this terminal before inserting." = "挿入する前にこのターミナルを確認してください。";
+"Checking for updates…" = "更新を確認中…";
 "Checking model…" = "モデルを確認中…";
 "Checking out files" = "ファイルをチェックアウトしています";
 "Checking storage…" = "ストレージを確認中…";
@@ -319,6 +323,7 @@
 "Choose files totaling less than 100 MB." = "ファイルの合計を100 MB未満にしてください。";
 "Choose folder" = "フォルダーを選択";
 "Choose machine" = "マシンを選択";
+"Choose one account. New issues go to the first team or project you select." = "アカウントを 1 つ選んでください。新しい Issue は最初に選んだチームまたはプロジェクトに作成されます。";
 "Choose up to 20 files." = "ファイルは20個まで選択できます。";
 "Choose up to four shortcuts. Drag to reorder." = "ショートカットを最大4つ選択できます。ドラッグして並べ替えられます。";
 "Choose what to keep. Save separately to update the server." = "残す内容を選んでください。サーバー上のファイルを更新するには、その後で保存してください。";
@@ -371,6 +376,7 @@
 "Compare with server" = "サーバー上のファイルと比較";
 "Completed" = "完了";
 "Connect" = "接続";
+"Connect an issue tracker on desktop or web." = "デスクトップアプリまたはウェブで Issue トラッカーを接続してください。";
 "Connect to %@" = "%@ に接続";
 "Connect to a machine to add this to a draft." = "下書きに追加するには、マシンに接続してください。";
 "Connect to load models" = "接続してモデルを読み込む";
@@ -405,6 +411,7 @@
 "Copy address" = "アドレスをコピー";
 "Copy All" = "すべてコピー";
 "Copy as Markdown" = "Markdown としてコピー";
+"Copy mentions as text?" = "メンションをテキストでコピーしますか？";
 "Copy new URL" = "新しい URL をコピー";
 "Copy quote" = "引用をコピー";
 "Copy webhook URL" = "Webhook URL をコピー";
@@ -418,6 +425,7 @@
 "Couldn’t open this local server. Check the port and preview tunnel, then reload." = "このローカルサーバーを開けませんでした。ポートとプレビュー用トンネルを確認してから、ページを再読み込みしてください。";
 "Couldn’t resume this thread" = "このスレッドを再開できませんでした";
 "Couldn’t verify the checkout. Try again or save a copy." = "チェックアウトを確認できませんでした。再試行するかコピーを保存してください。";
+"Couldn’t verify the update. Check the installed version." = "更新を確認できませんでした。インストール済みのバージョンを確認してください。";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "もう一方のマシンの「共有とアクセス」でリンクを作成し、そのコードをここに貼り付けてください。";
 "Current branch %@" = "現在のブランチ %@";
 "Delete thread…" = "スレッドを削除…";
@@ -771,6 +779,7 @@
 "Insert at cursor" = "カーソル位置に挿入";
 "Insert in Terminal…" = "ターミナルに挿入…";
 "Insert new line" = "改行を挿入";
+"Install the latest compatible version. The host last reported %@." = "互換性のある最新バージョンをインストールします。ホストが最後に報告したバージョンは %@ です。";
 "Installed %@" = "インストール済み %@";
 "Instructions after the move" = "移動後の指示";
 "Internal note" = "内部メモ";
@@ -783,6 +792,7 @@
 "iOS Simulator" = "iOS シミュレータ";
 "Is one of" = "いずれかに一致";
 "Issue actions" = "Issue の操作";
+"Issue trackers" = "Issue トラッカー";
 "Issues" = "Issue";
 "Issues Assigned to Me" = "自分に割り当てられた Issue";
 "Its agents will stop. You cannot resume this run." = "エージェントは停止し、この実行は再開できなくなります。";
@@ -810,6 +820,7 @@
 "Last message" = "最後のメッセージ";
 "Last request failed" = "前回のリクエストに失敗しました";
 "Last run" = "前回の実行";
+"Latest version: %@" = "最新バージョン：%@";
 "Leave the message blank to generate it with your configured model." = "メッセージを空にすると設定済みのモデルが生成します。";
 "Left" = "左";
 "Legal" = "法的情報";
@@ -863,6 +874,7 @@
 "Looking up repository…" = "リポジトリを検索しています…";
 "Low disk space" = "ディスク容量不足";
 "Low memory" = "メモリ不足";
+"Machine default" = "マシンのデフォルト";
 "Machine linked" = "マシンをリンクしました";
 "Machine unavailable" = "マシンが利用できません";
 "Machine warning" = "マシンの警告";
@@ -969,6 +981,7 @@
 "No archived threads" = "アーカイブ済みのスレッドはありません";
 "No branches found" = "ブランチが見つかりません";
 "No browser tabs in this thread." = "このスレッドにブラウザのタブはありません。";
+"No change" = "変更なし";
 "No changes" = "変更なし";
 "No changes to show" = "変更なし";
 "No deliveries yet." = "配信履歴はまだありません。";
@@ -986,6 +999,7 @@
 "No matching threads" = "一致するスレッドはありません";
 "No matching tools." = "一致するツールがありません。";
 "No messages yet" = "メッセージはまだありません";
+"No newer version found." = "新しいバージョンは見つかりませんでした。";
 "No open terminals." = "ターミナルセッションはありません";
 "No other repositories" = "他のリポジトリはありません";
 "No output" = "出力はありません";
@@ -1107,6 +1121,7 @@
 "Paused" = "一時停止中";
 "Paused · %lld queued" = "一時停止中 · %lld 件待機中";
 "Permissions" = "権限";
+"Permissions and workspace" = "権限とワークスペース";
 "Photos" = "写真";
 "Pin" = "ピン留め";
 "Pinned" = "ピン留め済み";
@@ -1131,6 +1146,7 @@
 "Project" = "プロジェクト";
 "Project name" = "プロジェクト名";
 "Project settings" = "プロジェクトの設定";
+"Project settings changed. Reopen this page and try again." = "プロジェクトの設定が変更されました。このページを開き直して、もう一度お試しください。";
 "Project unavailable" = "プロジェクトを利用できません";
 "Prompt" = "プロンプト";
 "Proposed plan" = "提案されたプラン";
@@ -1223,6 +1239,7 @@
 "Remove filter" = "フィルタを削除";
 "Remove incomplete connection (%@)" = "未完了の接続を削除（%@）";
 "Remove mark" = "マークを削除";
+"Remove “ultrathink” from the message to change this option." = "メッセージから「ultrathink」を削除すると、この設定を変更できます。";
 "Removed" = "削除";
 "Rename" = "名前を変更";
 "Rename thread" = "スレッドの名前を変更";
@@ -1275,6 +1292,7 @@
 "Resolving deltas" = "差分を解決しています";
 "Respond to the request before queuing a reply." = "返信をキューに入れる前にリクエストに回答してください。";
 "Restart" = "やり直す";
+"Restore draft" = "下書きを復元";
 "Restore saved filters" = "保存した絞り込み条件に戻す";
 "Restore the original checkout, then tap Resume." = "元のチェックアウトに戻してから「再開」をタップしてください。";
 "Restore the original checkout, then try again." = "元のチェックアウトに戻してから、もう一度お試しください。";
@@ -1649,6 +1667,7 @@
 "The conversation stays with the thread. Files stay in their current folder." = "会話はスレッドに残ります。ファイルは現在のフォルダーに残ります。";
 "The copy stays in this folder and can appear in Changes." = "コピーはこのフォルダーに保存され、「変更」に表示されることがあります。";
 "The current URL stops working immediately." = "現在の URL はすぐに使えなくなります。";
+"The desktop app will close and reopen. Running threads may be interrupted." = "デスクトップアプリが終了して再起動します。実行中のスレッドが中断される場合があります。";
 "The destination gets this conversation, unpushed commits, and uncommitted changes. This copy becomes read-only." = "スレッドは会話とコードごと移動します。プッシュしていないコミットや未コミットの変更も含まれます。このコピーは読み取り専用になります。";
 "The device lease ended." = "デバイスの利用期間が終了しました。";
 "The device stream stopped." = "デバイスのストリームが停止しました。";
@@ -1661,6 +1680,7 @@
 "The host no longer has progress for this clone. Check the project folder." = "ホストにこのクローンの進捗情報がありません。プロジェクトフォルダを確認してください。";
 "The local server refused the connection. Start it on this machine and reload." = "ローカルサーバーが接続を拒否しました。このマシンでサーバーを起動し、ページを再読み込みしてください。";
 "The model or its settings changed. Check the model before sending." = "モデルまたはその設定が変更されました。送信前にモデルを確認してください。";
+"The new draft will show names without links. The original draft keeps its links." = "新しい下書きには名前だけが表示されます。元の下書きにはリンクが残ります。";
 "The original and your draft stay unchanged." = "元のファイルと下書きは変更されません。";
 "The original destination is unavailable. Copy the message or open an attachment to save it." = "元の送信先は利用できません。メッセージをコピーするか、添付ファイルを開いて保存してください。";
 "The original is protected. Open Save Options in the filename menu." = "元のファイルは保護されています。ファイル名のメニューから「保存オプション」を開いてください。";
@@ -1695,10 +1715,12 @@
 "The server returned a partial diff." = "サーバーは差分の一部のみ返しました。";
 "The server returned an invalid snapshot." = "サーバーが無効なスナップショットを返しました。";
 "The server returned HTTP %lld." = "サーバーが HTTP %lld を返しました。";
+"The server rolled back the update." = "サーバーが更新を取り消し、以前のバージョンに戻しました。";
 "The server sent an invalid result." = "サーバーから無効な結果が返されました。";
 "The server sent an invalid stream update." = "サーバーから無効なストリーム更新が届きました。";
 "The server sent an unknown RPC message." = "サーバーから不明な RPC メッセージが届きました。";
 "The server sent too much data in one message." = "サーバーが 1 件のメッセージで送信したデータが多すぎます。";
+"The server will restart. Running threads may be interrupted." = "サーバーが再起動します。実行中のスレッドが中断される場合があります。";
 "The shell exited with code %lld." = "シェルがコード %lld で終了しました。";
 "The shell exited." = "シェルが終了しました。";
 "The thread changed. Select %@ again when the thread is idle." = "スレッドが変更されました。処理終了後に %@ を選び直してください。";
@@ -1731,6 +1753,7 @@
 "This connection can view providers but cannot manage accounts." = "この接続ではプロバイダーを表示できますが、アカウントは管理できません。";
 "This connection cannot answer the request." = "この接続ではリクエストに回答できません。";
 "This connection cannot respond to requests." = "この接続ではリクエストに応答できません。";
+"This connection cannot update T3 Code." = "この接続では T3 Code を更新できません。";
 "This connection has no server settings access." = "この接続ではサーバー設定にアクセスできません。";
 "This connection is read-only." = "この環境の接続は読み取り専用です。";
 "This copy is read-only." = "このコピーは読み取り専用です。";
@@ -1878,20 +1901,33 @@
 "Unused links" = "未使用のリンク";
 "Up" = "上";
 "Up to date" = "最新の状態です";
+"Update" = "更新";
+"Update %@" = "%@ を更新";
+"Update %@?" = "%@ を更新しますか？";
 "Update branch by merging" = "マージでブランチを更新";
 "Update branch by rebasing" = "リベースでブランチを更新";
+"Update details changed. Check again." = "更新情報が変更されました。もう一度更新を確認してください。";
 "Update Draft" = "下書きを更新";
+"Update failed" = "更新に失敗しました";
+"Update queued" = "更新を待機中";
 "Update queued message" = "キュー内のメッセージを更新";
 "Update saved view" = "保存済みビューを更新";
+"Update succeeded" = "更新に成功しました";
 "Update T3 Code on %@ to check the folder and branch. This message could run in a different checkout." = "フォルダーとブランチを確認するには、%@ の T3 Code を更新してください。このメッセージは別のチェックアウトで実行される可能性があります。";
 "Update T3 Code on %@ to send safely." = "安全に送信するには、%@ の T3 Code を更新してください。";
 "Update T3 Code on this machine to preview local servers." = "ローカルサーバーをプレビューするには、このマシンの T3 Code を更新してください。";
+"Update T3 Code on this machine." = "このマシンで T3 Code を更新してください。";
+"Update T3 Code to %@?" = "T3 Code を %@ に更新しますか？";
 "Update the host to add a worktree." = "ワークツリーを追加するには、ホストを更新してください。";
 "Update the host to change queued messages." = "送信待ちのメッセージを変更するには、ホストを更新してください。";
 "Update the host to resume this thread safely." = "このスレッドを安全に再開するには、ホストを更新してください。";
 "Update the host to rotate webhook URLs." = "Webhook URL を再生成するには、ホストを更新してください。";
 "Update the host to send queued messages." = "送信待ちのメッセージを送るにはホストを更新してください。";
+"Update this provider on the host." = "ホスト側でこのプロバイダーを更新してください。";
+"Update to %@" = "%@ に更新";
 "Updated from the server." = "サーバーの内容に更新しました。";
+"Updated to %@." = "%@ に更新しました。";
+"Updating…" = "更新しています…";
 "URL or localhost:port" = "URL または localhost:ポート";
 "URL rotated. Copy the new URL." = "URL を再生成しました。新しい URL をコピーしてください。";
 "Usage" = "使用量";
@@ -1946,6 +1982,7 @@
 "Waiting for approval" = "承認を待っています";
 "Waiting for sign-in…" = "サインインを待機中…";
 "Waiting for terminal output…" = "ターミナルの出力を待機中…";
+"Waiting for the server to restart…" = "サーバーの再起動を待機中…";
 "Waiting in the original thread" = "元のスレッドで待機中";
 "Wake now" = "今すぐ再開";
 "Wake time" = "再開時刻";

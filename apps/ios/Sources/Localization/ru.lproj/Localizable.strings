@@ -13,6 +13,7 @@
 "%@ exceeds the 50 MB file limit." = "%@ превышает лимит 50 МБ на файл.";
 "%@ is a guest" = "%@ — гость";
 "%@ is empty." = "Файл %@ пуст.";
+"%@ manages T3 Code updates." = "Обновлениями T3 Code управляет %@.";
 "%@ of cost" = "%@ стоимости";
 "%@ of records" = "%@ записей";
 "%@ of tokens" = "%@ токенов";
@@ -104,6 +105,7 @@
 "A rule in the agent’s settings requires approval even with full access." = "Правило в настройках агента требует подтверждения даже при полном доступе.";
 "A view with this name already exists." = "Представление с таким названием уже существует.";
 "A separate draft includes only files from this device." = "В отдельном черновике будут только файлы с этого устройства.";
+"A provider update is in progress." = "Идёт обновление провайдера.";
 "About" = "О приложении";
 "Access" = "Доступ";
 "Access changed. Check the list again." = "Права доступа изменились. Проверьте список ещё раз.";
@@ -285,6 +287,7 @@
 "Check again" = "Проверить снова";
 "Check device tool versions" = "Проверить версии инструментов устройства";
 "Check for provider updates" = "Проверять обновления провайдеров";
+"Check for updates" = "Проверить обновления";
 "Check remaining usage and upcoming resets." = "Проверьте остаток лимита и время его обновления.";
 "Check send" = "Проверить отправку";
 "Check sign-in or pairing" = "Проверьте вход в аккаунт или сопряжение";
@@ -297,6 +300,7 @@
 "Check the value and try again." = "Проверьте значение и повторите попытку.";
 "Check this address. Your pairing code will be sent there." = "Проверьте этот адрес. На него будет отправлен ваш код сопряжения.";
 "Check this terminal before inserting." = "Перед вставкой проверьте этот терминал.";
+"Checking for updates…" = "Проверка обновлений…";
 "Checking model…" = "Проверка модели…";
 "Checking out files" = "Извлечение файлов";
 "Checking storage…" = "Проверка хранилища…";
@@ -319,6 +323,7 @@
 "Choose files totaling less than 100 MB." = "Выберите файлы общим размером менее 100 МБ.";
 "Choose folder" = "Выбрать папку";
 "Choose machine" = "Выбрать компьютер";
+"Choose one account. New issues go to the first team or project you select." = "Выберите один аккаунт. Новые задачи будут создаваться в первой выбранной команде или проекте.";
 "Choose up to 20 files." = "Выберите до 20 файлов.";
 "Choose up to four shortcuts. Drag to reorder." = "Выберите до четырёх команд. Перетаскивайте их, чтобы изменить порядок.";
 "Choose what to keep. Save separately to update the server." = "Выберите, что оставить. Затем сохраните файл, чтобы обновить его на сервере.";
@@ -371,6 +376,7 @@
 "Compare with server" = "Сравнить с версией на сервере";
 "Completed" = "Завершено";
 "Connect" = "Подключить";
+"Connect an issue tracker on desktop or web." = "Подключите issue-трекер в настольном приложении или веб-версии.";
 "Connect to %@" = "Подключиться к %@";
 "Connect to a machine to add this to a draft." = "Подключитесь к компьютеру, чтобы добавить этот объект в черновик.";
 "Connect to load models" = "Подключитесь, чтобы загрузить модели";
@@ -405,6 +411,7 @@
 "Copy address" = "Копировать адрес";
 "Copy All" = "Копировать всё";
 "Copy as Markdown" = "Копировать как Markdown";
+"Copy mentions as text?" = "Скопировать упоминания как текст?";
 "Copy new URL" = "Копировать новый URL";
 "Copy quote" = "Копировать цитату";
 "Copy webhook URL" = "Копировать URL вебхука";
@@ -418,6 +425,7 @@
 "Couldn’t open this local server. Check the port and preview tunnel, then reload." = "Не удалось открыть локальный сервер. Проверьте порт и туннель предпросмотра, затем перезагрузите страницу.";
 "Couldn’t resume this thread" = "Не удалось возобновить диалог";
 "Couldn’t verify the checkout. Try again or save a copy." = "Не удалось проверить рабочую копию. Повторите попытку или сохраните копию файла.";
+"Couldn’t verify the update. Check the installed version." = "Не удалось подтвердить обновление. Проверьте установленную версию.";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "На другом компьютере создайте привязку в разделе «Общий доступ» и вставьте её код сюда.";
 "Current branch %@" = "Текущая ветка %@";
 "Delete thread…" = "Удалить ветку…";
@@ -771,6 +779,7 @@
 "Insert at cursor" = "Вставить в позицию курсора";
 "Insert in Terminal…" = "Вставить в Терминал…";
 "Insert new line" = "Вставить перенос строки";
+"Install the latest compatible version. The host last reported %@." = "Будет установлена последняя совместимая версия. В прошлый раз хост сообщил о версии %@.";
 "Installed %@" = "Установлена версия %@";
 "Instructions after the move" = "Инструкции после переноса";
 "Internal note" = "Внутренняя заметка";
@@ -783,6 +792,7 @@
 "iOS Simulator" = "Симулятор iOS";
 "Is one of" = "Одно из";
 "Issue actions" = "Действия с issue";
+"Issue trackers" = "Issue-трекеры";
 "Issues" = "Issues";
 "Issues Assigned to Me" = "Issues, назначенные мне";
 "Its agents will stop. You cannot resume this run." = "Его агенты остановятся, и запуск нельзя будет возобновить.";
@@ -810,6 +820,7 @@
 "Last message" = "Последнее сообщение";
 "Last request failed" = "Последний запрос завершился ошибкой";
 "Last run" = "Последний запуск";
+"Latest version: %@" = "Последняя версия: %@";
 "Leave the message blank to generate it with your configured model." = "Оставьте поле пустым, чтобы настроенная модель создала сообщение.";
 "Left" = "Влево";
 "Legal" = "Правовая информация";
@@ -863,6 +874,7 @@
 "Looking up repository…" = "Поиск репозитория…";
 "Low disk space" = "Мало места на диске";
 "Low memory" = "Мало памяти";
+"Machine default" = "Как на компьютере";
 "Machine linked" = "Компьютер привязан";
 "Machine unavailable" = "Машина недоступна";
 "Machine warning" = "Предупреждение компьютера";
@@ -969,6 +981,7 @@
 "No archived threads" = "Нет архивных тредов";
 "No branches found" = "Ветки не найдены";
 "No browser tabs in this thread." = "В этом треде нет вкладок браузера.";
+"No change" = "Без изменений";
 "No changes" = "Нет изменений";
 "No changes to show" = "Нет изменений";
 "No deliveries yet." = "Доставок пока нет.";
@@ -986,6 +999,7 @@
 "No matching threads" = "Нет подходящих тредов";
 "No matching tools." = "Подходящих инструментов нет.";
 "No messages yet" = "Пока нет сообщений";
+"No newer version found." = "Более новая версия не найдена.";
 "No open terminals." = "Нет сеансов терминала";
 "No other repositories" = "Нет других репозиториев";
 "No output" = "Нет вывода";
@@ -1107,6 +1121,7 @@
 "Paused" = "Приостановлен";
 "Paused · %lld queued" = "Пауза · В очереди (%lld)";
 "Permissions" = "Разрешения";
+"Permissions and workspace" = "Разрешения и рабочая область";
 "Photos" = "Фото";
 "Pin" = "Закрепить";
 "Pinned" = "Закреплённые";
@@ -1131,6 +1146,7 @@
 "Project" = "Проект";
 "Project name" = "Название проекта";
 "Project settings" = "Настройки проекта";
+"Project settings changed. Reopen this page and try again." = "Настройки проекта изменились. Заново откройте эту страницу и повторите попытку.";
 "Project unavailable" = "Проект недоступен";
 "Prompt" = "Промпт";
 "Proposed plan" = "Предложенный план";
@@ -1223,6 +1239,7 @@
 "Remove filter" = "Убрать фильтр";
 "Remove incomplete connection (%@)" = "Удалить незавершённое подключение (%@)";
 "Remove mark" = "Убрать отметку";
+"Remove “ultrathink” from the message to change this option." = "Чтобы изменить этот параметр, удалите «ultrathink» из сообщения.";
 "Removed" = "Удалено";
 "Rename" = "Переименовать";
 "Rename thread" = "Переименовать тред";
@@ -1275,6 +1292,7 @@
 "Resolving deltas" = "Разрешение дельт";
 "Respond to the request before queuing a reply." = "Ответьте на запрос перед добавлением сообщения в очередь.";
 "Restart" = "Перезапустить";
+"Restore draft" = "Вернуть черновик";
 "Restore saved filters" = "Восстановить сохранённые фильтры";
 "Restore the original checkout, then tap Resume." = "Восстановите исходную рабочую копию и нажмите «Возобновить».";
 "Restore the original checkout, then try again." = "Восстановите исходную рабочую копию и повторите попытку.";
@@ -1649,6 +1667,7 @@
 "The conversation stays with the thread. Files stay in their current folder." = "Переписка останется в треде. Файлы останутся в текущей папке.";
 "The copy stays in this folder and can appear in Changes." = "Копия останется в этой папке и может появиться в разделе «Изменения».";
 "The current URL stops working immediately." = "Текущий URL сразу перестанет работать.";
+"The desktop app will close and reopen. Running threads may be interrupted." = "Настольное приложение закроется и запустится снова. Активные треды могут прерваться.";
 "The destination gets this conversation, unpushed commits, and uncommitted changes. This copy becomes read-only." = "Тред переносится вместе с перепиской и кодом, включая неотправленные коммиты и незакоммиченные изменения. Эта копия станет доступной только для чтения.";
 "The device lease ended." = "Срок аренды устройства истёк.";
 "The device stream stopped." = "Трансляция с устройства остановлена.";
@@ -1661,6 +1680,7 @@
 "The host no longer has progress for this clone. Check the project folder." = "На хосте больше нет данных о ходе клонирования. Проверьте папку проекта.";
 "The local server refused the connection. Start it on this machine and reload." = "Локальный сервер отклонил подключение. Запустите его на этой машине и перезагрузите страницу.";
 "The model or its settings changed. Check the model before sending." = "Модель или её настройки изменились. Проверьте модель перед отправкой.";
+"The new draft will show names without links. The original draft keeps its links." = "В новом черновике будут только названия без ссылок. В исходном черновике ссылки сохранятся.";
 "The original and your draft stay unchanged." = "Оригинал и ваш черновик останутся без изменений.";
 "The original destination is unavailable. Copy the message or open an attachment to save it." = "Исходное место назначения недоступно. Скопируйте сообщение или откройте вложение, чтобы сохранить его.";
 "The original is protected. Open Save Options in the filename menu." = "Оригинал защищён. Откройте «Параметры сохранения» в меню имени файла.";
@@ -1695,10 +1715,12 @@
 "The server returned a partial diff." = "Сервер вернул только часть изменений.";
 "The server returned an invalid snapshot." = "Сервер вернул неверный снимок состояния.";
 "The server returned HTTP %lld." = "Сервер вернул HTTP %lld.";
+"The server rolled back the update." = "Сервер отменил обновление и вернулся к предыдущей версии.";
 "The server sent an invalid result." = "Сервер вернул некорректный результат.";
 "The server sent an invalid stream update." = "Сервер прислал некорректное обновление потока данных.";
 "The server sent an unknown RPC message." = "Сервер прислал неизвестное сообщение RPC.";
 "The server sent too much data in one message." = "Сервер отправил слишком много данных в одном сообщении.";
+"The server will restart. Running threads may be interrupted." = "Сервер перезапустится. Активные треды могут прерваться.";
 "The shell exited with code %lld." = "Оболочка завершилась с кодом %lld.";
 "The shell exited." = "Оболочка завершилась.";
 "The thread changed. Select %@ again when the thread is idle." = "Тред изменился. Снова выберите %@, когда тред освободится.";
@@ -1731,6 +1753,7 @@
 "This connection can view providers but cannot manage accounts." = "Это подключение позволяет просматривать провайдеров, но не управлять аккаунтами.";
 "This connection cannot answer the request." = "Через это подключение нельзя ответить на запрос.";
 "This connection cannot respond to requests." = "Это подключение не позволяет отвечать на запросы.";
+"This connection cannot update T3 Code." = "Через это подключение нельзя обновить T3 Code.";
 "This connection has no server settings access." = "У этого подключения нет доступа к настройкам сервера.";
 "This connection is read-only." = "Это подключение к окружению только для чтения.";
 "This copy is read-only." = "Эта копия доступна только для чтения.";
@@ -1878,20 +1901,33 @@
 "Unused links" = "Неиспользованные ссылки";
 "Up" = "Вверх";
 "Up to date" = "Последняя версия";
+"Update" = "Обновить";
+"Update %@" = "Обновить %@";
+"Update %@?" = "Обновить %@?";
 "Update branch by merging" = "Обновить ветку слиянием";
 "Update branch by rebasing" = "Обновить ветку перебазированием";
+"Update details changed. Check again." = "Сведения об обновлении изменились. Проверьте ещё раз.";
 "Update Draft" = "Обновить черновик";
+"Update failed" = "Ошибка обновления";
+"Update queued" = "Обновление в очереди";
 "Update queued message" = "Обновить сообщение в очереди";
 "Update saved view" = "Обновить сохранённое представление";
+"Update succeeded" = "Обновление выполнено";
 "Update T3 Code on %@ to check the folder and branch. This message could run in a different checkout." = "Чтобы проверить папку и ветку, обновите T3 Code на компьютере %@. Команда из этого сообщения может быть выполнена в другой рабочей копии.";
 "Update T3 Code on %@ to send safely." = "Для безопасной отправки обновите T3 Code на компьютере %@.";
 "Update T3 Code on this machine to preview local servers." = "Обновите T3 Code на этой машине, чтобы просматривать страницы локальных серверов.";
+"Update T3 Code on this machine." = "Обновите T3 Code на этом компьютере.";
+"Update T3 Code to %@?" = "Обновить T3 Code до версии %@?";
 "Update the host to add a worktree." = "Обновите сервер, чтобы добавить рабочее дерево.";
 "Update the host to change queued messages." = "Обновите сервер, чтобы менять сообщения в очереди.";
 "Update the host to resume this thread safely." = "Обновите сервер, чтобы безопасно возобновить этот тред.";
 "Update the host to rotate webhook URLs." = "Обновите хост, чтобы менять URL вебхуков.";
 "Update the host to send queued messages." = "Обновите сервер, чтобы отправить сообщения из очереди.";
+"Update this provider on the host." = "Обновите этого провайдера на хосте.";
+"Update to %@" = "Обновить до %@";
 "Updated from the server." = "Файл обновлён с сервера.";
+"Updated to %@." = "Установлена версия %@.";
+"Updating…" = "Обновление…";
 "URL or localhost:port" = "URL или localhost:порт";
 "URL rotated. Copy the new URL." = "URL изменён. Скопируйте новый URL.";
 "Usage" = "Использование";
@@ -1946,6 +1982,7 @@
 "Waiting for approval" = "Ожидание подтверждения";
 "Waiting for sign-in…" = "Ожидание входа…";
 "Waiting for terminal output…" = "Ожидание вывода терминала…";
+"Waiting for the server to restart…" = "Ожидание перезапуска сервера…";
 "Waiting in the original thread" = "Ожидание в исходном треде";
 "Wake now" = "Разбудить сейчас";
 "Wake time" = "Время возобновления";

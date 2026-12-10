@@ -244,7 +244,8 @@ final class ConnectViewController: UITableViewController {
         )
         alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
         alert.addAction(UIAlertAction(title: String(localized: "Review local work"), style: .default) { [weak self] _ in
-            self?.navigationController?.pushViewController(LocalWorkViewController(session: session), animated: true)
+            guard let self else { return }
+            navigationController?.pushViewController(accounts.localWork(session: session), animated: true)
         })
         alert.addAction(UIAlertAction(title: String(localized: "Sign Out"), style: .destructive) { [weak self] _ in
             let message = String(localized: "Signing out…")

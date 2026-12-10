@@ -108,7 +108,7 @@ final class MachineCompose: UITableViewController {
 
     func configure(machines: [WorkspaceController]) {
         self.machines = machines
-        let next = machines.map { Source.current($0, includeDrafts: !isCopying) }
+        let next = machines.filter { !isCopying || !$0.requiresSignIn }.map { Source.current($0, includeDrafts: !isCopying) }
         guard next != sources else { return }
         sources = next
         let hosts = next.map(\.machine)
@@ -175,35 +175,53 @@ final class MachineCompose: UITableViewController {
     }
 
     override func tableView(_ tableView: UITableView, didSelectRowAt path: IndexPath) {
+        guard visible.indices.contains(path.section), visible[path.section].rows.indices.contains(path.row) else { return }
         let section = visible[path.section]
         guard let target = section.rows[path.row].target else { return }
         let id = section.machine.id
         if let copying {
             tableView.deselectRow(at: path, animated: true)
             guard case .project(let projectID) = target, let nav = navigationController, nav.view.isUserInteractionEnabled else { return }
-            guard let machine = machines.first(where: { $0.environment.id == id }),
-                  let project = machine.draftProject(projectID) else {
+            let messages = copying.draft.messages
+            guard messages.indices.contains(copying.index), let machine = machines.first(where: { $0.environment.id == id }),
+                  let project = machine.draftProject(projectID),
+                  section.rows[path.row].detail?.utf8.elementsEqual(project.workspaceRoot.utf8) == true else {
                 reportFailure(ComposerProblem("This item is no longer available."))
                 return
             }
-            nav.isModalInPresentation = true
-            nav.view.isUserInteractionEnabled = false
-            let cell = tableView.cellForRow(at: path)
-            let progress = UIActivityIndicatorView(style: .medium)
-            progress.startAnimating()
-            cell?.accessoryView = progress
-            performAction {
-                defer {
-                    cell?.accessoryView = nil
-                    nav.isModalInPresentation = false
-                    nav.view.isUserInteractionEnabled = true
-                }
-                let draft = try await copying.draft.copy(messageAt: copying.index, from: copying.source, to: machine, project: project)
-                nav.presentingViewController?.dismiss(animated: true) { [activate = self.activate] in
-                    activate(id) { destination in
-                        if destination === machine { destination.openDraft(draft) }
+            func copy(mentionsAsText: Bool) {
+                guard nav.topViewController === self, nav.presentingViewController != nil else { return }
+                nav.isModalInPresentation = true
+                nav.view.isUserInteractionEnabled = false
+                let progress = UIActivityIndicatorView(style: .medium)
+                progress.startAnimating()
+                navigationItem.rightBarButtonItem = UIBarButtonItem(customView: progress)
+                performAction {
+                    defer {
+                        self.navigationItem.rightBarButtonItem = nil
+                        nav.isModalInPresentation = false
+                        nav.view.isUserInteractionEnabled = true
+                    }
+                    let draft = try await copying.draft.copy(messageAt: copying.index, from: copying.source, to: machine,
+                                                            project: project, mentionsAsText: mentionsAsText)
+                    nav.presentingViewController?.dismiss(animated: true) { [activate = self.activate] in
+                        activate(id) { destination in
+                            if destination === machine { destination.openDraft(draft) }
+                        }
                     }
                 }
+            }
+            let refs = messages[copying.index].references ?? []
+            if copying.source !== machine, refs.contains(where: \.isMachineMention) {
+                let destination = visibleApprovalText(section.name + " · " + project.title)
+                let note = String(localized: "The new draft will show names without links. The original draft keeps its links.")
+                let alert = UIAlertController(title: String(localized: "Copy mentions as text?") + "\n" + destination,
+                                              message: note, preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+                alert.addAction(UIAlertAction(title: String(localized: "Copy"), style: .default) { _ in copy(mentionsAsText: true) })
+                present(alert, animated: true)
+            } else {
+                copy(mentionsAsText: false)
             }
             return
         }
@@ -239,18 +257,7 @@ final class MachineCompose: UITableViewController {
     override func tableView(_ tableView: UITableView, trailingSwipeActionsConfigurationForRowAt path: IndexPath) -> UISwipeActionsConfiguration? {
         let section = visible[path.section]
         guard case .draft(let id) = section.rows[path.row].target,
-              let workspace = machines.first(where: { $0.environment.id == section.machine.id }),
-              let draft = SavedDraft.read(id, environmentID: section.machine.id),
-              draft.queuedCount == 0, draft.canDiscard(open: workspace.openDraftIDs) else { return nil }
-        let discard = UIContextualAction(style: .normal, title: String(localized: "Discard")) { [weak self, weak workspace] _, _, done in
-            done(true)
-            guard let self, let workspace else { return }
-            draft.confirmDiscard(from: self, workspace: workspace)
-        }
-        discard.image = UIImage(systemName: "trash")
-        discard.backgroundColor = .systemRed
-        let actions = UISwipeActionsConfiguration(actions: [discard])
-        actions.performsFirstActionWithFullSwipe = false
-        return actions
+              let workspace = machines.first(where: { $0.environment.id == section.machine.id }) else { return nil }
+        return SavedDraft.discardSwipe(id, on: workspace, from: self)
     }
 }

@@ -96,7 +96,8 @@ final class ChatController: UIViewController {
     private let stopNotice = UIButton(type: .system)
     private let queue = UIButton(type: .system)
     private let start = UIButton(type: .system)
-    private let missingProject = UIButton(type: .system)
+    private let copyProject = UIButton(type: .system)
+    private lazy var draftActions = UIStackView(arrangedSubviews: [start, copyProject])
     private let empty = UILabel()
     private lazy var heading: UIButton = {
         let button = UIButton(type: .system)
@@ -162,7 +163,7 @@ final class ChatController: UIViewController {
     private var bottomClearance: NSLayoutConstraint!
     private var finding = false
     private var warning: HostPressure.Kind?
-    private lazy var controls = ComposerStack(rows: [banner, stopNotice, guest, agents, queue, goal, start, missingProject, workspaceRecovery],
+    private lazy var controls = ComposerStack(rows: [banner, stopNotice, guest, agents, queue, goal, draftActions, workspaceRecovery],
                                               content: [fileRecovery, composer.view])
     private var controlsCenter: NSLayoutConstraint!
     private var controlsWidth: NSLayoutConstraint!
@@ -267,27 +268,23 @@ final class ChatController: UIViewController {
         }, for: .touchUpInside)
         queue.isHidden = true
         queue.showsMenuAsPrimaryAction = true
-        for button in [banner, stopNotice, queue, start, missingProject, workspaceRecovery] {
+        for button in [banner, stopNotice, queue, start, copyProject, workspaceRecovery] {
             let height = button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
             height.priority = .init(999)
             height.isActive = true
         }
         start.addAction(UIAction { [weak self] _ in self?.chooseWorkspace() }, for: .touchUpInside)
-        var copy = UIButton.Configuration.plain()
-        copy.title = String(localized: "Project unavailable")
-        copy.image = UIImage(systemName: "doc.on.doc")
-        copy.imagePadding = 8
-        copy.baseForegroundColor = .systemOrange
-        missingProject.configuration = copy
-        missingProject.addAction(UIAction { [weak self] _ in
-            guard let self else { return }
+        draftActions.distribution = .fillEqually
+        draftActions.isHidden = true
+        copyProject.addAction(UIAction { [weak self] _ in
+            guard let self, thread == nil, isChatVisible, let workspace, workspace.chat === self,
+                  workspace.sidebar.canDraft, !workspace.requiresSignIn else { return }
             view.endEditing(true)
             do {
                 try composer.validateRestore([])
-                workspace?.copyDraftToProject(draftID)
+                workspace.copyDraftToProject(draftID)
             } catch { reportFailure(error) }
         }, for: .touchUpInside)
-        missingProject.isHidden = true
         guest.addAction(UIAction { [weak self] _ in self?.shareThread() }, for: .touchUpInside)
         start.isHidden = true
         controls.translatesAutoresizingMaskIntoConstraints = false
@@ -343,6 +340,11 @@ final class ChatController: UIViewController {
 
     override func viewWillLayoutSubviews() {
         super.viewWillLayoutSubviews()
+        if !draftActions.isHidden {
+            let vertical = traitCollection.preferredContentSizeCategory.isAccessibilityCategory || view.bounds.width < 340
+            let axis: NSLayoutConstraint.Axis = vertical ? .vertical : .horizontal
+            if draftActions.axis != axis { draftActions.axis = axis }
+        }
         if usesTitleButton != (navigationItem.titleView != nil) { updateHeading() }
         updateBarButtons()
     }
@@ -723,10 +725,9 @@ final class ChatController: UIViewController {
             created = thread == nil ? try await data.lookupThread(pending.threadID) : nil
         } else {
             let message = submission.message
-            let context = message.context
             guard activeSubscription == commands.subscription else { throw RPCSubscription.changed }
             try composer.validateSelection(submission.selection)
-            if try await prompts.handleApprovalBeforeSend(text: submission.text, hasAttachments: !message.attachments.isEmpty || context != nil) {
+            if try await prompts.handleApprovalBeforeSend(text: submission.text, hasAttachments: !message.attachments.isEmpty || message.context != nil) {
                 try composer.acknowledge(message)
                 return
             }
@@ -739,6 +740,7 @@ final class ChatController: UIViewController {
                       try replyCheckout(for: submission) == checkout else { throw RPCSubscription.changed }
             }
             let uploads = try await composer.upload(message.attachments)
+            let context = try message.uploadedContext(uploads)
             guard activeSubscription == commands.subscription else { throw RPCSubscription.changed }
             guard canCompose, canOperate else { throw WorkspaceError.readOnly }
             let target: JSON? = thread == nil
@@ -1205,13 +1207,24 @@ final class ChatController: UIViewController {
         fileRecovery.update()
         let newDraft = thread == nil && canWrite
         let missing = newDraft && workspace?.shellReady == true && workspace?.project(project.id)?.raw["archivedAt"] != .null
-        missingProject.isHidden = !missing
-        if missing {
-            missingProject.configuration?.subtitle = composer.pendingSend == nil
-                ? String(localized: "Copy to Project…") : String(localized: "Saved on this device")
-            missingProject.accessibilityValue = missingProject.configuration?.subtitle
-        }
         start.isHidden = !newDraft || missing || project.isScratch(root: workspace?.catalog?.scratchWorkspaceRoot)
+        copyProject.isHidden = !newDraft || workspace?.sidebar.canDraft != true || workspace?.requiresSignIn == true
+        draftActions.isHidden = start.isHidden && copyProject.isHidden
+        if !copyProject.isHidden {
+            let title = composer.pendingSend == nil && !composer.queuedForDelivery
+                ? String(localized: "Copy to Project…") : String(localized: "Saved on this device")
+            var copy = UIButton.Configuration.plain()
+            copy.image = UIImage(systemName: "doc.on.doc")
+            copy.imagePadding = 6
+            copy.contentInsets = .init(top: 4, leading: 6, bottom: 4, trailing: 6)
+            copy.titleLineBreakMode = .byWordWrapping
+            copy.title = missing ? String(localized: "Project unavailable") : title
+            if missing {
+                copy.subtitle = title
+                copy.baseForegroundColor = .systemOrange
+            }
+            copyProject.configuration = copy
+        }
         controls.includeVisibleRows()
         guard !start.isHidden else { return }
         start.isEnabled = canOperate && !composer.queuedForDelivery
@@ -1221,7 +1234,12 @@ final class ChatController: UIViewController {
         config.image = UIImage(named: "t3-git-branch")
         config.imagePadding = 6
         config.baseForegroundColor = .secondaryLabel
+        config.titleLineBreakMode = .byTruncatingMiddle
         start.configuration = config
+    }
+
+    func updateCopyAvailability(_ available: Bool) {
+        if copyProject.isEnabled != available { copyProject.isEnabled = available }
     }
 
     func chooseWorkspace() {

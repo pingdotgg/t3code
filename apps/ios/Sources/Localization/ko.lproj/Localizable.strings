@@ -13,6 +13,7 @@
 "%@ exceeds the 50 MB file limit." = "%@이(가) 파일 한도인 50MB를 초과합니다.";
 "%@ is a guest" = "%@님은 게스트입니다";
 "%@ is empty." = "%@이(가) 비어 있습니다.";
+"%@ manages T3 Code updates." = "T3 Code 업데이트는 %@에서 관리합니다.";
 "%@ of cost" = "비용의 %@";
 "%@ of records" = "기록의 %@";
 "%@ of tokens" = "토큰의 %@";
@@ -104,6 +105,7 @@
 "A rule in the agent’s settings requires approval even with full access." = "에이전트 설정의 규칙에 따라 전체 액세스 권한이 있어도 승인이 필요합니다.";
 "A view with this name already exists." = "같은 이름의 보기가 이미 있습니다.";
 "A separate draft includes only files from this device." = "별도 초안에는 이 기기의 파일만 포함됩니다.";
+"A provider update is in progress." = "제공자를 업데이트하고 있습니다.";
 "About" = "앱 정보";
 "Access" = "액세스";
 "Access changed. Check the list again." = "접근 권한이 변경되었습니다. 목록을 다시 확인하세요.";
@@ -285,6 +287,7 @@
 "Check again" = "다시 확인";
 "Check device tool versions" = "기기 도구 버전 확인";
 "Check for provider updates" = "제공자 업데이트 확인";
+"Check for updates" = "업데이트 확인";
 "Check remaining usage and upcoming resets." = "남은 사용량과 다음 초기화 시간을 확인합니다.";
 "Check send" = "전송 확인";
 "Check sign-in or pairing" = "로그인 또는 페어링 확인";
@@ -297,6 +300,7 @@
 "Check the value and try again." = "값을 확인하고 다시 시도하세요.";
 "Check this address. Your pairing code will be sent there." = "이 주소를 확인하세요. 페어링 코드가 이 주소로 전송됩니다.";
 "Check this terminal before inserting." = "삽입하기 전에 이 터미널을 확인하세요.";
+"Checking for updates…" = "업데이트 확인 중…";
 "Checking model…" = "모델 확인 중…";
 "Checking out files" = "파일 체크아웃 중";
 "Checking storage…" = "저장 공간 확인 중…";
@@ -319,6 +323,7 @@
 "Choose files totaling less than 100 MB." = "파일의 총 크기가 100MB 미만이어야 합니다.";
 "Choose folder" = "폴더 선택";
 "Choose machine" = "기기 선택";
+"Choose one account. New issues go to the first team or project you select." = "계정 하나를 선택하세요. 새 이슈는 처음 선택한 팀이나 프로젝트에 생성됩니다.";
 "Choose up to 20 files." = "파일을 최대 20개까지 선택하세요.";
 "Choose up to four shortcuts. Drag to reorder." = "바로 가기를 최대 4개까지 선택하세요. 드래그하여 순서를 바꿀 수 있습니다.";
 "Choose what to keep. Save separately to update the server." = "유지할 내용을 선택하세요. 서버 파일을 업데이트하려면 그다음에 저장하세요.";
@@ -371,6 +376,7 @@
 "Compare with server" = "서버 파일과 비교";
 "Completed" = "완료됨";
 "Connect" = "연결";
+"Connect an issue tracker on desktop or web." = "데스크톱 앱이나 웹에서 이슈 트래커를 연결하세요.";
 "Connect to %@" = "%@에 연결";
 "Connect to a machine to add this to a draft." = "초안에 추가하려면 기기에 연결하세요.";
 "Connect to load models" = "연결하여 모델 불러오기";
@@ -405,6 +411,7 @@
 "Copy address" = "주소 복사";
 "Copy All" = "모두 복사";
 "Copy as Markdown" = "Markdown으로 복사";
+"Copy mentions as text?" = "멘션을 텍스트로 복사할까요?";
 "Copy new URL" = "새 URL 복사";
 "Copy quote" = "인용문 복사";
 "Copy webhook URL" = "웹훅 URL 복사";
@@ -418,6 +425,7 @@
 "Couldn’t open this local server. Check the port and preview tunnel, then reload." = "이 로컬 서버를 열 수 없습니다. 포트와 미리보기 터널을 확인한 다음 페이지를 새로 고치세요.";
 "Couldn’t resume this thread" = "이 스레드를 재개할 수 없음";
 "Couldn’t verify the checkout. Try again or save a copy." = "체크아웃을 확인할 수 없습니다. 다시 시도하거나 사본을 저장하세요.";
+"Couldn’t verify the update. Check the installed version." = "업데이트 여부를 확인하지 못했습니다. 설치된 버전을 확인하세요.";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "다른 기기의 ‘공유 및 액세스’에서 링크를 만든 후 여기에 코드를 붙여 넣으세요.";
 "Current branch %@" = "현재 브랜치 %@";
 "Delete thread…" = "스레드 삭제…";
@@ -771,6 +779,7 @@
 "Insert at cursor" = "커서 위치에 삽입";
 "Insert in Terminal…" = "터미널에 삽입…";
 "Insert new line" = "줄바꿈 삽입";
+"Install the latest compatible version. The host last reported %@." = "호환되는 최신 버전을 설치합니다. 호스트가 마지막으로 보고한 버전은 %@입니다.";
 "Installed %@" = "설치된 버전 %@";
 "Instructions after the move" = "이동 후 지침";
 "Internal note" = "내부 메모";
@@ -783,6 +792,7 @@
 "iOS Simulator" = "iOS 시뮬레이터";
 "Is one of" = "다음 중 하나";
 "Issue actions" = "이슈 작업";
+"Issue trackers" = "이슈 트래커";
 "Issues" = "이슈";
 "Issues Assigned to Me" = "나에게 할당된 이슈";
 "Its agents will stop. You cannot resume this run." = "에이전트가 중지되며 이 실행은 재개할 수 없습니다.";
@@ -810,6 +820,7 @@
 "Last message" = "마지막 메시지";
 "Last request failed" = "마지막 요청 실패";
 "Last run" = "마지막 실행";
+"Latest version: %@" = "최신 버전: %@";
 "Leave the message blank to generate it with your configured model." = "메시지를 비워 두면 설정한 모델이 생성합니다.";
 "Left" = "왼쪽";
 "Legal" = "법적 고지";
@@ -863,6 +874,7 @@
 "Looking up repository…" = "저장소 조회 중…";
 "Low disk space" = "디스크 공간 부족";
 "Low memory" = "메모리 부족";
+"Machine default" = "기기 기본값";
 "Machine linked" = "기기 연결됨";
 "Machine unavailable" = "기기를 사용할 수 없음";
 "Machine warning" = "머신 경고";
@@ -969,6 +981,7 @@
 "No archived threads" = "보관된 스레드 없음";
 "No branches found" = "브랜치를 찾을 수 없습니다";
 "No browser tabs in this thread." = "이 스레드에 브라우저 탭이 없습니다.";
+"No change" = "변경 사항 없음";
 "No changes" = "변경 사항 없음";
 "No changes to show" = "변경 사항 없음";
 "No deliveries yet." = "아직 전송 기록이 없습니다.";
@@ -986,6 +999,7 @@
 "No matching threads" = "일치하는 스레드 없음";
 "No matching tools." = "일치하는 도구가 없습니다.";
 "No messages yet" = "아직 메시지가 없습니다";
+"No newer version found." = "더 새 버전을 찾지 못했습니다.";
 "No open terminals." = "터미널 세션 없음";
 "No other repositories" = "다른 저장소 없음";
 "No output" = "출력이 없습니다";
@@ -1107,6 +1121,7 @@
 "Paused" = "일시 중지됨";
 "Paused · %lld queued" = "일시 중지됨 · 대기 중 %lld개";
 "Permissions" = "권한";
+"Permissions and workspace" = "권한 및 작업 영역";
 "Photos" = "사진";
 "Pin" = "고정";
 "Pinned" = "고정됨";
@@ -1131,6 +1146,7 @@
 "Project" = "프로젝트";
 "Project name" = "프로젝트 이름";
 "Project settings" = "프로젝트 설정";
+"Project settings changed. Reopen this page and try again." = "프로젝트 설정이 변경되었습니다. 이 페이지를 다시 열고 시도하세요.";
 "Project unavailable" = "프로젝트를 사용할 수 없습니다";
 "Prompt" = "프롬프트";
 "Proposed plan" = "제안된 계획";
@@ -1223,6 +1239,7 @@
 "Remove filter" = "필터 제거";
 "Remove incomplete connection (%@)" = "완료되지 않은 연결 제거 (%@)";
 "Remove mark" = "표시 지우기";
+"Remove “ultrathink” from the message to change this option." = "이 옵션을 변경하려면 메시지에서 ‘ultrathink’를 삭제하세요.";
 "Removed" = "삭제됨";
 "Rename" = "이름 바꾸기";
 "Rename thread" = "스레드 이름 바꾸기";
@@ -1275,6 +1292,7 @@
 "Resolving deltas" = "델타 처리 중";
 "Respond to the request before queuing a reply." = "답장을 대기열에 넣기 전에 요청에 응답하세요.";
 "Restart" = "다시 시작";
+"Restore draft" = "초안 복원";
 "Restore saved filters" = "저장된 필터 복원";
 "Restore the original checkout, then tap Resume." = "기존 체크아웃을 복원한 후 재개를 탭하세요.";
 "Restore the original checkout, then try again." = "기존 체크아웃을 복원한 후 다시 시도하세요.";
@@ -1649,6 +1667,7 @@
 "The conversation stays with the thread. Files stay in their current folder." = "대화는 스레드에 남고 파일은 현재 폴더에 그대로 유지됩니다.";
 "The copy stays in this folder and can appear in Changes." = "사본은 이 폴더에 저장되며 ‘변경 사항’에 표시될 수 있습니다.";
 "The current URL stops working immediately." = "현재 URL은 즉시 사용할 수 없게 됩니다.";
+"The desktop app will close and reopen. Running threads may be interrupted." = "데스크톱 앱이 닫혔다가 다시 실행됩니다. 실행 중인 스레드가 중단될 수 있습니다.";
 "The destination gets this conversation, unpushed commits, and uncommitted changes. This copy becomes read-only." = "스레드는 대화와 코드와 함께 이동하며, 푸시하지 않은 커밋과 커밋하지 않은 변경 사항도 포함됩니다. 이 사본은 읽기 전용이 됩니다.";
 "The device lease ended." = "기기 사용 기간이 끝났습니다.";
 "The device stream stopped." = "기기 스트림이 중지되었습니다.";
@@ -1661,6 +1680,7 @@
 "The host no longer has progress for this clone. Check the project folder." = "호스트에 이 복제의 진행 정보가 없습니다. 프로젝트 폴더를 확인하세요.";
 "The local server refused the connection. Start it on this machine and reload." = "로컬 서버에서 연결을 거부했습니다. 이 머신에서 서버를 시작한 후 페이지를 새로 고치세요.";
 "The model or its settings changed. Check the model before sending." = "모델이나 모델 설정이 변경되었습니다. 보내기 전에 모델을 확인하세요.";
+"The new draft will show names without links. The original draft keeps its links." = "새 초안에는 링크 없이 이름만 표시됩니다. 원래 초안에는 링크가 남습니다.";
 "The original and your draft stay unchanged." = "원본과 초안은 그대로 유지됩니다.";
 "The original destination is unavailable. Copy the message or open an attachment to save it." = "원래 전송 대상을 사용할 수 없습니다. 메시지를 복사하거나 첨부 파일을 열어 저장하세요.";
 "The original is protected. Open Save Options in the filename menu." = "원본이 보호되어 있습니다. 파일 이름 메뉴에서 ‘저장 옵션’을 여세요.";
@@ -1695,10 +1715,12 @@
 "The server returned a partial diff." = "서버가 diff 일부만 반환했습니다.";
 "The server returned an invalid snapshot." = "서버가 잘못된 스냅샷을 반환했습니다.";
 "The server returned HTTP %lld." = "서버에서 HTTP %lld을(를) 반환했습니다.";
+"The server rolled back the update." = "서버에서 업데이트를 취소하고 이전 버전으로 되돌렸습니다.";
 "The server sent an invalid result." = "서버에서 잘못된 결과를 보냈습니다.";
 "The server sent an invalid stream update." = "서버에서 잘못된 스트림 업데이트를 보냈습니다.";
 "The server sent an unknown RPC message." = "서버에서 알 수 없는 RPC 메시지를 보냈습니다.";
 "The server sent too much data in one message." = "서버에서 한 메시지에 너무 많은 데이터를 담아 보냈습니다.";
+"The server will restart. Running threads may be interrupted." = "서버가 다시 시작됩니다. 실행 중인 스레드가 중단될 수 있습니다.";
 "The shell exited with code %lld." = "셸이 코드 %lld로 종료되었습니다.";
 "The shell exited." = "셸이 종료되었습니다.";
 "The thread changed. Select %@ again when the thread is idle." = "스레드가 변경되었습니다. 작업이 끝나면 %@을(를) 다시 선택하세요.";
@@ -1731,6 +1753,7 @@
 "This connection can view providers but cannot manage accounts." = "이 연결에서는 제공자를 볼 수 있지만 계정을 관리할 수는 없습니다.";
 "This connection cannot answer the request." = "이 연결에서는 요청에 응답할 수 없습니다.";
 "This connection cannot respond to requests." = "이 연결에서는 요청에 응답할 수 없습니다.";
+"This connection cannot update T3 Code." = "이 연결로는 T3 Code를 업데이트할 수 없습니다.";
 "This connection has no server settings access." = "이 연결에는 서버 설정 접근 권한이 없습니다.";
 "This connection is read-only." = "이 환경 연결은 읽기 전용입니다.";
 "This copy is read-only." = "이 사본은 읽기 전용입니다.";
@@ -1878,20 +1901,33 @@
 "Unused links" = "사용하지 않은 링크";
 "Up" = "위";
 "Up to date" = "최신 상태";
+"Update" = "업데이트";
+"Update %@" = "%@ 업데이트";
+"Update %@?" = "%@ 업데이트를 진행할까요?";
 "Update branch by merging" = "병합으로 브랜치 업데이트";
 "Update branch by rebasing" = "리베이스로 브랜치 업데이트";
+"Update details changed. Check again." = "업데이트 정보가 변경되었습니다. 업데이트를 다시 확인하세요.";
 "Update Draft" = "초안 업데이트";
+"Update failed" = "업데이트 실패";
+"Update queued" = "업데이트 대기 중";
 "Update queued message" = "대기열 메시지 업데이트";
 "Update saved view" = "저장된 보기 업데이트";
+"Update succeeded" = "업데이트 성공";
 "Update T3 Code on %@ to check the folder and branch. This message could run in a different checkout." = "폴더와 브랜치를 확인하려면 %@에서 T3 Code를 업데이트하세요. 이 메시지가 다른 체크아웃에서 실행될 수 있습니다.";
 "Update T3 Code on %@ to send safely." = "안전하게 보내려면 %@에서 T3 Code를 업데이트하세요.";
 "Update T3 Code on this machine to preview local servers." = "로컬 서버를 미리 보려면 이 머신에서 T3 Code를 업데이트하세요.";
+"Update T3 Code on this machine." = "이 기기에서 T3 Code를 업데이트하세요.";
+"Update T3 Code to %@?" = "T3 Code를 %@ 버전으로 업데이트할까요?";
 "Update the host to add a worktree." = "워크트리를 추가하려면 호스트를 업데이트하세요.";
 "Update the host to change queued messages." = "대기 중인 메시지를 변경하려면 호스트를 업데이트하세요.";
 "Update the host to resume this thread safely." = "이 스레드를 안전하게 재개하려면 호스트를 업데이트하세요.";
 "Update the host to rotate webhook URLs." = "웹훅 URL을 교체하려면 호스트를 업데이트하세요.";
 "Update the host to send queued messages." = "대기 중인 메시지를 보내려면 호스트를 업데이트하세요.";
+"Update this provider on the host." = "호스트에서 이 제공자를 업데이트하세요.";
+"Update to %@" = "%@ 버전으로 업데이트";
 "Updated from the server." = "서버의 내용으로 업데이트했습니다.";
+"Updated to %@." = "%@ 버전으로 업데이트했습니다.";
+"Updating…" = "업데이트 중…";
 "URL or localhost:port" = "URL 또는 localhost:포트";
 "URL rotated. Copy the new URL." = "URL을 교체했습니다. 새 URL을 복사하세요.";
 "Usage" = "사용량";
@@ -1946,6 +1982,7 @@
 "Waiting for approval" = "승인 대기 중";
 "Waiting for sign-in…" = "로그인 대기 중…";
 "Waiting for terminal output…" = "터미널 출력 대기 중…";
+"Waiting for the server to restart…" = "서버가 다시 시작되기를 기다리는 중…";
 "Waiting in the original thread" = "원래 스레드에서 대기 중";
 "Wake now" = "지금 깨우기";
 "Wake time" = "다시 시작할 시간";

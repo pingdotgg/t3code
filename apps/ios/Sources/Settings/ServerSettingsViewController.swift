@@ -8,6 +8,9 @@ final class ServerSettingsViewController: SettingsList {
     private(set) var config: JSON = .null
     private var providers: [ChatProvider] = []
     private var failureMessage: String?
+    private(set) var updateSource: RPCSubscription?
+    private var checkedRelease: (host: ServerUpgrade, target: String)?
+    private var serverNotice: String?
     private var pending: (key: String, value: JSON)?
     var saving = false
     var preferences: ServerPreferences { ServerPreferences(permissions: environment.permissions, config: config) }
@@ -40,6 +43,8 @@ final class ServerSettingsViewController: SettingsList {
 
     private func subscribe() {
         subscription?.cancel()
+        updateSource = nil
+        checkedRelease = nil
         failureMessage = nil
         render()
         guard environment.permissions.contains("orchestration:read") else { return }
@@ -55,6 +60,8 @@ final class ServerSettingsViewController: SettingsList {
                     guard !Task.isCancelled, let self else { return }
                     guard current.apply(event, from: source) else { continue }
                     config = current.value
+                    updateSource = config["environment"]["environmentId"].string == environment.id ? source : nil
+                    if let checkedRelease, checkedRelease.host != serverUpgrade { self.checkedRelease = nil }
                     if event["type"].string != "usageLimitSourcesUpdated" {
                         let next = await Self.readProviders(config)
                         guard !Task.isCancelled else { return }
@@ -64,6 +71,7 @@ final class ServerSettingsViewController: SettingsList {
                 }
             } catch {
                 guard !Task.isCancelled else { return }
+                self?.updateSource = nil
                 self?.failureMessage = error.localizedDescription
                 self?.render()
             }
@@ -272,8 +280,134 @@ final class ServerSettingsViewController: SettingsList {
         ]
     }
 
+    var updateMachine: String { visibleApprovalText(environment.name + " · " + environment.address) }
+
+    private var serverUpgrade: ServerUpgrade? {
+        guard let updateSource, config["providers"].array?.contains(where: ProviderUpgrade.busy) != true else { return nil }
+        return ServerUpgrade(preferences, source: updateSource, machine: environment.id)
+    }
+
+    private func updateRows() -> [Row] {
+        guard let version = config["environment"]["serverVersion"].string else { return [] }
+        var rows = [Row("T3 Code " + version, detail: updateMachine, symbol: "server.rack")]
+        if let serverNotice { rows.append(Row(serverNotice)) }
+        guard let host = serverUpgrade else {
+            let policy = config["managedPolicy"]
+            let reason: String
+            let updates = policy["limits"]["updates"]
+            if let organization = policy["organization"].string,
+               updates["mode"] == "off" || (updates["allowNightly"] == false && ServerUpgrade.track(version) == "nightly") {
+                reason = String(localized: "\(organization) manages T3 Code updates.")
+            } else if !environment.permissions.contains("environment:maintain") {
+                reason = String(localized: "This connection cannot update T3 Code.")
+            } else if config["providers"].array?.contains(where: ProviderUpgrade.busy) == true {
+                reason = String(localized: "A provider update is in progress.")
+            } else {
+                reason = String(localized: "Update T3 Code on this machine.")
+            }
+            rows.append(Row(reason, color: .secondaryLabel))
+            return rows
+        }
+        guard writable else { return rows }
+        rows.append(Row(String(localized: "Check for updates"), symbol: "arrow.clockwise", color: .systemBlue) { [weak self] in
+            self?.checkRelease(host)
+        })
+        if let checkedRelease, checkedRelease.host == host {
+            let target = checkedRelease.target
+            rows.append(Row(String(localized: "Update to \(target)"), symbol: "arrow.up.circle", color: .systemBlue) { [weak self] in
+                self?.confirmUpdate(host, target: target)
+            })
+        }
+        return rows
+    }
+
+    private func checkRelease(_ host: ServerUpgrade) {
+        guard writable, host == serverUpgrade else { return }
+        checkedRelease = nil
+        saving = true
+        serverNotice = String(localized: "Checking for updates…")
+        render()
+        Task {
+            defer { saving = false; render() }
+            do {
+                guard host == serverUpgrade else { throw updateChanged }
+                let reply = try await rpc.call("server.getNpmRelease", ["spec": .string(host.spec)], whileActive: host.source)
+                guard host == serverUpgrade, let version = reply["version"].string,
+                      ServerUpgrade.track(version) == host.spec else { throw updateChanged }
+                if host.newer(version) {
+                    checkedRelease = (host, version)
+                    serverNotice = nil
+                } else { serverNotice = String(localized: "No newer version found.") }
+            } catch { serverNotice = updateFailure(error) }
+        }
+    }
+
+    var updateChanged: RPCError { RPCError(String(localized: "Update details changed. Check again.")) }
+
+    func updateFailure(_ error: Error) -> String {
+        guard let failure = error as? RPCError else { return error.localizedDescription }
+        if failure.message == RPCSubscription.changed.message { return updateChanged.message }
+        return failure.detail["reason"].string ?? failure.message
+    }
+
+    private func confirmUpdate(_ host: ServerUpgrade, target: String) {
+        let warning = host.method == "desktop-managed"
+            ? String(localized: "The desktop app will close and reopen. Running threads may be interrupted.")
+            : String(localized: "The server will restart. Running threads may be interrupted.")
+        confirm(String(localized: "Update T3 Code to \(target)?"), message: updateMachine + "\n\n" + warning,
+                action: String(localized: "Update")) { [weak self] in
+            self?.install(host, target: target)
+        }
+    }
+
+    private func install(_ host: ServerUpgrade, target: String) {
+        guard writable, serverUpgrade == host, checkedRelease?.host == host, checkedRelease?.target == target else {
+            (active as? SettingsList)?.failure(updateChanged.localizedDescription)
+            return
+        }
+        checkedRelease = nil
+        saving = true
+        serverNotice = String(localized: "Updating…")
+        render()
+        Task {
+            defer { saving = false; render() }
+            var accepted = false
+            do {
+                guard serverUpgrade == host else { throw updateChanged }
+                let reply = try await rpc.call("server.updateServer", ["targetVersion": .string(target)], whileActive: host.source)
+                accepted = true
+                let desktop = host.method == "desktop-managed"
+                guard reply["targetVersion"].string == target,
+                      reply["method"].string == (desktop ? "desktop-app" : host.method) else { throw updateChanged }
+                if desktop {
+                    guard await rpc.connectedSocketID == host.source.socketID, serverUpgrade == host,
+                          let token = reply["desktopUpdateToken"].string, !token.isEmpty else {
+                        throw updateChanged
+                    }
+                    do {
+                        _ = try await rpc.call("server.commitDesktopUpdate", ["requestId": .string(token)], whileActive: host.source)
+                    } catch {
+                        // Installing closes the desktop socket before the commit can reply.
+                        guard let failure = error as? RPCError, failure.detail == .null,
+                              failure.message != RPCSubscription.changed.message,
+                              await rpc.connectedSocketID != host.source.socketID else { throw error }
+                    }
+                }
+                serverNotice = String(localized: "Waiting for the server to restart…")
+                render()
+                try await host.waitForRestart(rpc, target: target, id: reply["updateId"].string)
+                serverNotice = String(localized: "Updated to \(target).")
+            } catch {
+                if !accepted, await rpc.connectedSocketID != host.source.socketID {
+                    serverNotice = String(localized: "Couldn’t verify the update. Check the installed version.")
+                } else { serverNotice = updateFailure(error) }
+            }
+        }
+    }
+
     private func serverControls() -> [Section] {
         [
+            Section(nil, updateRows()),
             Section(nil, switches([
                 ("keepAwakeWhileAgentsWork", String(localized: "Keep server awake while agents work")),
                 ("continueThreadsAfterServerUpdate", String(localized: "Continue threads after updates")),
@@ -330,5 +464,36 @@ final class ServerSettingsViewController: SettingsList {
             UIAction(title: title, state: selected == value ? .on : .off) { [weak self] _ in self?.save(key, value) }
         }
         return Row(name, accessory: .menu(label, editable(key) ? UIMenu(children: actions) : nil))
+    }
+}
+
+private extension ServerUpgrade {
+    // Acceptance starts the handoff. Only the new process can confirm the installation.
+    func waitForRestart(_ rpc: RPCClient, target: String, id: String?) async throws {
+        let unknown = RPCError(String(localized: "Couldn’t verify the update. Check the installed version."))
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            group.addTask {
+                let events = try await rpc.stream("subscribeServerLifecycle", [:]) { ($0, $1) }
+                for try await (event, origin) in events where event["type"] == "ready" && origin.socketID != source.socketID {
+                    guard await rpc.connectedSocketID == origin.socketID else { continue }
+                    let ready = event["payload"]
+                    guard committed(ready, target: target, id: id) else {
+                        let outcome = ready["updateOutcome"]
+                        if let id, outcome["id"].string == id, outcome["status"] == "rolled-back" {
+                            throw RPCError(String(localized: "The server rolled back the update."))
+                        }
+                        throw unknown
+                    }
+                    return
+                }
+                throw unknown
+            }
+            group.addTask {
+                try await Task.sleep(for: .seconds(120))
+                throw unknown
+            }
+            defer { group.cancelAll() }
+            _ = try await group.next()
+        }
     }
 }

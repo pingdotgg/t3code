@@ -356,6 +356,27 @@ final class ComposerTests: XCTestCase {
         XCTAssertEqual(ComposerReference.display(update.text, context: command["context"]), "Compare this to @Route")
     }
 
+    func testRestoredAttachmentLinksFollowTheirFilesWhenUploadedAgain() throws {
+        let image: JSON = ["id": "newMap", "type": "image", "name": "map.png", "mimeType": "image/png", "sizeBytes": 48]
+        let report: JSON = ["id": "newReport", "type": "file", "name": "rule.txt", "mimeType": "text/plain", "sizeBytes": 32]
+        let files = try [image, report].map(ComposerAttachment.restored)
+        let records: [JSON] = [
+            ["version": 1, "kind": "file", "contextId": "rule", "label": "rule.txt", "attachmentId": "oldReport",
+             "name": "rule.txt", "mimeType": "text/plain", "sizeBytes": 32],
+            ["version": 1, "kind": "image", "contextId": "map", "label": "map.png", "attachmentId": "oldMap",
+             "name": "map.png", "mimeType": "image/png", "sizeBytes": 48]
+        ]
+        let local = try ComposerAttachment.rebind(records, from: ["oldMap", "oldReport"], to: files.map(\.localFile))
+        let text = "Compare [rule.txt](t3-context://v1/file/rule) with ![map.png](t3-context://v1/image/map)"
+        let decoded = ComposerReference.decode(text, context: ["version": 1, "records": .array(local)])
+        let draft = ComposerDraft(text: decoded.text, references: decoded.references, attachments: files)
+        XCTAssertEqual(draft.text, "Compare rule.txt with map.png")
+        XCTAssertEqual(draft.message.wire.text, text)
+        let uploaded = try XCTUnwrap(draft.message.uploadedContext([image, report]))
+        XCTAssertEqual(uploaded["records"].array?.map { $0["attachmentId"] }, ["newReport", "newMap"])
+        XCTAssertThrowsError(try draft.message.uploadedContext([report, image]))
+    }
+
     func testQueuedEditOnlyReplacesChangedFieldsAndRemovesStaleContext() throws {
         let original = ChatSelection(instanceId: "one", model: "alpha")
         let kept: JSON = ["id": "one", "name": "one.png"]

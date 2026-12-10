@@ -103,11 +103,11 @@ struct OfflineSend: Codable, Equatable, Sendable {
         return catalog.providers.first { $0.id == live.instanceId }?.allowsLaunch(live) == true ? live : nil
     }
 
-    func command(for thread: ThreadSummary, choice: ChatSelection, attachments: [JSON]) -> JSON {
+    func command(for thread: ThreadSummary, choice: ChatSelection, attachments: [JSON]) throws -> JSON {
         let message = attempt.message
         let wire = message.wire
         let turn = ChatTurn(messageID: attempt.messageID, text: wire.text.trimmingCharacters(in: .whitespacesAndNewlines),
-                            selection: choice, attachments: attachments, context: wire.context)
+                            selection: choice, attachments: attachments, context: try message.uploadedContext(attachments))
         var command = turn.dispatch(threadID: thread.id, delivery: .queue, freshContext: message.freshContext)
         command["expectedThread"] = [
             "directory": .string(directory),
@@ -182,7 +182,10 @@ extension WorkspaceController {
         let original = try validatedProject()
         guard let subscription = configuration?.subscription else { throw WorkspaceError.unavailable }
         let files = try await ComposerAttachment.upload(message.attachments, rpc: rpc)
+        let context: JSON?
         do {
+            do { context = try message.uploadedContext(files) }
+            catch { throw WorkspaceError.unavailable }
             // A branch can move to another checkout while the draft waits or files upload.
             _ = try await ChatCommands.validateWorkspace(workspace, project: original) {
                 try await self.rpc.call("vcs.listRefs", $0, whileActive: subscription)
@@ -199,7 +202,7 @@ extension WorkspaceController {
         let wire = message.wire
         let text = wire.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let id = try await commands.launch(projectID: send.projectID, text: text, selection: send.selection,
-            attachments: files, context: wire.context, workspace: workspace, threadID: attempt.threadID, messageID: attempt.messageID,
+            attachments: files, context: context, workspace: workspace, threadID: attempt.threadID, messageID: attempt.messageID,
             generateTitle: send.selection.instanceId != "devReplay", socketID: socketID)
         guard id == attempt.threadID else { throw WorkspaceError.unavailable }
         let created: ThreadSummary
@@ -263,12 +266,11 @@ extension WorkspaceController {
             _ = try validate(detail)
             let message = reply.attempt.message
             let files = try await ComposerAttachment.upload(message.attachments, rpc: rpc)
-            let current: ThreadDetail
-            let choice: ChatSelection
+            let payload: JSON
             do {
                 guard let latest = await data.liveThread(reply.attempt.threadID, on: subscription) else { throw RPCSubscription.changed }
-                choice = try validate(latest)
-                current = latest
+                let choice = try validate(latest)
+                payload = try reply.command(for: latest.thread, choice: choice, attachments: files)
                 // From here on, a crash or lost reply needs the normal message ID check.
                 guard ComposerViewController.transition(reply, to: .sending) else { throw CancellationError() }
             } catch {
@@ -278,7 +280,6 @@ extension WorkspaceController {
                 throw error
             }
             // A queued reply must never update modes in separate, unguarded calls.
-            let payload = reply.command(for: current.thread, choice: choice, attachments: files)
             do {
                 _ = try await rpc.call("orchestration.dispatchCommand", payload, whileActive: subscription)
             } catch let error as RPCError where error.detail["rejected"] == true &&

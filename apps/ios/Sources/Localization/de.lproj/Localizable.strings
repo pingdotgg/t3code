@@ -13,6 +13,7 @@
 "%@ exceeds the 50 MB file limit." = "%@ überschreitet das Dateilimit von 50 MB.";
 "%@ is a guest" = "%@ ist Gast";
 "%@ is empty." = "%@ ist leer.";
+"%@ manages T3 Code updates." = "%@ verwaltet die Updates für T3 Code.";
 "%@ of cost" = "%@ der Kosten";
 "%@ of records" = "%@ der Einträge";
 "%@ of tokens" = "%@ der Tokens";
@@ -104,6 +105,7 @@
 "A rule in the agent’s settings requires approval even with full access." = "Eine Regel in den Agenteneinstellungen verlangt auch bei Vollzugriff eine Genehmigung.";
 "A view with this name already exists." = "Eine Ansicht mit diesem Namen existiert bereits.";
 "A separate draft includes only files from this device." = "Ein separater Entwurf enthält nur Dateien von diesem Gerät.";
+"A provider update is in progress." = "Ein Anbieter wird gerade aktualisiert.";
 "About" = "Über die App";
 "Access" = "Zugriff";
 "Access changed. Check the list again." = "Die Zugriffsrechte haben sich geändert. Prüfe die Liste erneut.";
@@ -285,6 +287,7 @@
 "Check again" = "Erneut prüfen";
 "Check device tool versions" = "Versionen der Gerätewerkzeuge prüfen";
 "Check for provider updates" = "Anbieter-Updates prüfen";
+"Check for updates" = "Nach Updates suchen";
 "Check remaining usage and upcoming resets." = "Prüfe dein Restkontingent und die nächsten Rücksetzungen.";
 "Check send" = "Versand prüfen";
 "Check sign-in or pairing" = "Anmeldung oder Kopplung prüfen";
@@ -297,6 +300,7 @@
 "Check the value and try again." = "Prüfe den Wert und versuche es erneut.";
 "Check this address. Your pairing code will be sent there." = "Prüfe diese Adresse. Dein Kopplungscode wird dorthin gesendet.";
 "Check this terminal before inserting." = "Prüfe dieses Terminal vor dem Einfügen.";
+"Checking for updates…" = "Suche nach Updates…";
 "Checking model…" = "Modell wird geprüft…";
 "Checking out files" = "Dateien werden ausgecheckt";
 "Checking storage…" = "Speicher wird geprüft…";
@@ -319,6 +323,7 @@
 "Choose files totaling less than 100 MB." = "Wähle Dateien mit zusammen weniger als 100 MB.";
 "Choose folder" = "Ordner auswählen";
 "Choose machine" = "Rechner auswählen";
+"Choose one account. New issues go to the first team or project you select." = "Wähle ein Konto. Neue Issues werden im zuerst ausgewählten Team oder Projekt erstellt.";
 "Choose up to 20 files." = "Wähle bis zu 20 Dateien.";
 "Choose up to four shortcuts. Drag to reorder." = "Wähle bis zu vier Schnellzugriffe. Ziehe sie in die gewünschte Reihenfolge.";
 "Choose what to keep. Save separately to update the server." = "Wähle aus, was du behalten möchtest. Speichere danach, um die Datei auf dem Server zu aktualisieren.";
@@ -371,6 +376,7 @@
 "Compare with server" = "Mit Serverversion vergleichen";
 "Completed" = "Abgeschlossen";
 "Connect" = "Verbinden";
+"Connect an issue tracker on desktop or web." = "Verbinde einen Issue-Tracker in der Desktop- oder Web-App.";
 "Connect to %@" = "Mit %@ verbinden";
 "Connect to a machine to add this to a draft." = "Verbinde dich mit einem Rechner, um den Inhalt zu einem Entwurf hinzuzufügen.";
 "Connect to load models" = "Verbinde dich, um Modelle zu laden.";
@@ -405,6 +411,7 @@
 "Copy address" = "Adresse kopieren";
 "Copy All" = "Alles kopieren";
 "Copy as Markdown" = "Als Markdown kopieren";
+"Copy mentions as text?" = "Erwähnungen als Text kopieren?";
 "Copy new URL" = "Neue URL kopieren";
 "Copy quote" = "Zitat kopieren";
 "Copy webhook URL" = "Webhook-URL kopieren";
@@ -418,6 +425,7 @@
 "Couldn’t open this local server. Check the port and preview tunnel, then reload." = "Dieser lokale Server konnte nicht geöffnet werden. Prüfe den Port und den Vorschautunnel und lade die Seite neu.";
 "Couldn’t resume this thread" = "Thread konnte nicht fortgesetzt werden";
 "Couldn’t verify the checkout. Try again or save a copy." = "Der Checkout konnte nicht geprüft werden. Versuche es erneut oder speichere eine Kopie.";
+"Couldn’t verify the update. Check the installed version." = "Das Update konnte nicht bestätigt werden. Prüfe die installierte Version.";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "Erstelle auf dem anderen Rechner unter „Freigabe & Zugriff“ eine Verknüpfung und füge den Code hier ein.";
 "Current branch %@" = "Aktueller Branch %@";
 "Delete thread…" = "Thread löschen…";
@@ -771,6 +779,7 @@
 "Insert at cursor" = "An der Cursorposition einfügen";
 "Insert in Terminal…" = "Im Terminal einfügen…";
 "Insert new line" = "Zeilenumbruch einfügen";
+"Install the latest compatible version. The host last reported %@." = "Die neueste kompatible Version wird installiert. Der Host hat zuletzt %@ gemeldet.";
 "Installed %@" = "Installierte Version %@";
 "Instructions after the move" = "Anweisungen nach dem Verschieben";
 "Internal note" = "Interne Notiz";
@@ -783,6 +792,7 @@
 "iOS Simulator" = "iOS-Simulator";
 "Is one of" = "Ist einer von";
 "Issue actions" = "Issue-Aktionen";
+"Issue trackers" = "Issue-Tracker";
 "Issues" = "Issues";
 "Issues Assigned to Me" = "Mir zugewiesene Issues";
 "Its agents will stop. You cannot resume this run." = "Die Agenten stoppen und die Ausführung kann nicht fortgesetzt werden.";
@@ -810,6 +820,7 @@
 "Last message" = "Letzte Nachricht";
 "Last request failed" = "Letzte Anfrage fehlgeschlagen";
 "Last run" = "Letzte Ausführung";
+"Latest version: %@" = "Neueste Version: %@";
 "Leave the message blank to generate it with your configured model." = "Lass die Nachricht leer, damit dein Modell sie erstellt.";
 "Left" = "Links";
 "Legal" = "Rechtliches";
@@ -863,6 +874,7 @@
 "Looking up repository…" = "Repository wird gesucht…";
 "Low disk space" = "Wenig Speicherplatz";
 "Low memory" = "Wenig Arbeitsspeicher";
+"Machine default" = "Standard des Rechners";
 "Machine linked" = "Rechner verknüpft";
 "Machine unavailable" = "Rechner nicht verfügbar";
 "Machine warning" = "Rechnerwarnung";
@@ -969,6 +981,7 @@
 "No archived threads" = "Keine archivierten Threads";
 "No branches found" = "Keine Branches gefunden";
 "No browser tabs in this thread." = "Keine Browser-Tabs in diesem Thread.";
+"No change" = "Keine Änderung";
 "No changes" = "Keine Änderungen";
 "No changes to show" = "Keine Änderungen";
 "No deliveries yet." = "Noch keine Zustellungen.";
@@ -986,6 +999,7 @@
 "No matching threads" = "Keine passenden Threads";
 "No matching tools." = "Keine passenden Werkzeuge.";
 "No messages yet" = "Noch keine Nachrichten";
+"No newer version found." = "Keine neuere Version gefunden.";
 "No open terminals." = "Keine Terminal-Sitzungen";
 "No other repositories" = "Keine weiteren Repositorys";
 "No output" = "Keine Ausgabe";
@@ -1107,6 +1121,7 @@
 "Paused" = "Pausiert";
 "Paused · %lld queued" = "Pausiert · %lld in der Warteschlange";
 "Permissions" = "Berechtigungen";
+"Permissions and workspace" = "Berechtigungen und Arbeitsbereich";
 "Photos" = "Fotos";
 "Pin" = "Anheften";
 "Pinned" = "Angeheftet";
@@ -1131,6 +1146,7 @@
 "Project" = "Projekt";
 "Project name" = "Projektname";
 "Project settings" = "Projekteinstellungen";
+"Project settings changed. Reopen this page and try again." = "Die Projekteinstellungen haben sich geändert. Öffne diese Seite erneut und versuche es noch einmal.";
 "Project unavailable" = "Projekt nicht verfügbar";
 "Prompt" = "Prompt";
 "Proposed plan" = "Vorgeschlagener Plan";
@@ -1223,6 +1239,7 @@
 "Remove filter" = "Filter entfernen";
 "Remove incomplete connection (%@)" = "Unvollständige Verbindung entfernen (%@)";
 "Remove mark" = "Markierung entfernen";
+"Remove “ultrathink” from the message to change this option." = "Entferne „ultrathink“ aus der Nachricht, um diese Option zu ändern.";
 "Removed" = "Entfernt";
 "Rename" = "Umbenennen";
 "Rename thread" = "Thread umbenennen";
@@ -1275,6 +1292,7 @@
 "Resolving deltas" = "Deltas werden aufgelöst";
 "Respond to the request before queuing a reply." = "Beantworte zuerst die Anfrage, bevor du eine Antwort vormerkst.";
 "Restart" = "Neu starten";
+"Restore draft" = "Entwurf zurückholen";
 "Restore saved filters" = "Gespeicherte Filter wiederherstellen";
 "Restore the original checkout, then tap Resume." = "Stelle den ursprünglichen Checkout wieder her und tippe auf „Fortsetzen“.";
 "Restore the original checkout, then try again." = "Stelle den ursprünglichen Checkout wieder her und versuche es erneut.";
@@ -1649,6 +1667,7 @@
 "The conversation stays with the thread. Files stay in their current folder." = "Die Unterhaltung bleibt im Thread. Die Dateien bleiben im bisherigen Ordner.";
 "The copy stays in this folder and can appear in Changes." = "Die Kopie bleibt in diesem Ordner und kann unter „Änderungen“ erscheinen.";
 "The current URL stops working immediately." = "Die aktuelle URL wird sofort ungültig.";
+"The desktop app will close and reopen. Running threads may be interrupted." = "Die Desktop-App wird geschlossen und neu gestartet. Laufende Threads können unterbrochen werden.";
 "The destination gets this conversation, unpushed commits, and uncommitted changes. This copy becomes read-only." = "Der Thread zieht mit seiner Unterhaltung und seinem Code um, einschließlich nicht gepushter Commits und nicht committeter Änderungen. Diese Kopie wird schreibgeschützt.";
 "The device lease ended." = "Die Nutzungszeit für das Gerät ist abgelaufen.";
 "The device stream stopped." = "Der Gerätestream wurde beendet.";
@@ -1661,6 +1680,7 @@
 "The host no longer has progress for this clone. Check the project folder." = "Der Host meldet keinen Fortschritt mehr. Prüfe den Projektordner.";
 "The local server refused the connection. Start it on this machine and reload." = "Der lokale Server hat die Verbindung abgelehnt. Starte ihn auf diesem Rechner und lade die Seite neu.";
 "The model or its settings changed. Check the model before sending." = "Das Modell oder seine Einstellungen haben sich geändert. Prüfe das Modell vor dem Senden.";
+"The new draft will show names without links. The original draft keeps its links." = "Im neuen Entwurf stehen die Namen ohne Links. Im Original bleiben die Links erhalten.";
 "The original and your draft stay unchanged." = "Das Original und dein Entwurf bleiben unverändert.";
 "The original destination is unavailable. Copy the message or open an attachment to save it." = "Das ursprüngliche Ziel ist nicht verfügbar. Kopiere die Nachricht oder öffne einen Anhang, um ihn zu speichern.";
 "The original is protected. Open Save Options in the filename menu." = "Das Original ist geschützt. Öffne „Speicheroptionen“ im Menü des Dateinamens.";
@@ -1695,10 +1715,12 @@
 "The server returned a partial diff." = "Der Server hat nur einen Teil der Änderungen geliefert.";
 "The server returned an invalid snapshot." = "Der Server hat einen ungültigen Stand gesendet.";
 "The server returned HTTP %lld." = "Der Server meldet HTTP %lld.";
+"The server rolled back the update." = "Der Server hat das Update rückgängig gemacht.";
 "The server sent an invalid result." = "Der Server hat ein ungültiges Ergebnis gesendet.";
 "The server sent an invalid stream update." = "Der Server hat eine ungültige Stream-Aktualisierung gesendet.";
 "The server sent an unknown RPC message." = "Der Server hat eine unbekannte RPC-Nachricht gesendet.";
 "The server sent too much data in one message." = "Der Server hat zu viele Daten in einer Nachricht gesendet.";
+"The server will restart. Running threads may be interrupted." = "Der Server wird neu gestartet. Laufende Threads können unterbrochen werden.";
 "The shell exited with code %lld." = "Die Shell wurde mit Code %lld beendet.";
 "The shell exited." = "Die Shell wurde beendet.";
 "The thread changed. Select %@ again when the thread is idle." = "Der Thread hat sich geändert. Wähle %@ erneut, sobald der Thread inaktiv ist.";
@@ -1731,6 +1753,7 @@
 "This connection can view providers but cannot manage accounts." = "Über diese Verbindung kannst du Anbieter anzeigen, aber keine Konten verwalten.";
 "This connection cannot answer the request." = "Diese Verbindung kann die Anfrage nicht beantworten.";
 "This connection cannot respond to requests." = "Mit dieser Verbindung kannst du keine Anfragen beantworten.";
+"This connection cannot update T3 Code." = "Über diese Verbindung lässt sich T3 Code nicht aktualisieren.";
 "This connection has no server settings access." = "Diese Verbindung hat keinen Zugriff auf die Servereinstellungen.";
 "This connection is read-only." = "Diese Umgebungsverbindung ist schreibgeschützt.";
 "This copy is read-only." = "Diese Kopie ist schreibgeschützt.";
@@ -1878,20 +1901,33 @@
 "Unused links" = "Ungenutzte Links";
 "Up" = "Nach oben";
 "Up to date" = "Auf dem neuesten Stand";
+"Update" = "Aktualisieren";
+"Update %@" = "%@ aktualisieren";
+"Update %@?" = "%@ aktualisieren?";
 "Update branch by merging" = "Branch per Merge aktualisieren";
 "Update branch by rebasing" = "Branch per Rebase aktualisieren";
+"Update details changed. Check again." = "Die Update-Details haben sich geändert. Prüfe erneut, ob ein Update verfügbar ist.";
 "Update Draft" = "Entwurf aktualisieren";
+"Update failed" = "Update fehlgeschlagen";
+"Update queued" = "Update eingereiht";
 "Update queued message" = "Nachricht in der Warteschlange aktualisieren";
 "Update saved view" = "Gespeicherte Ansicht aktualisieren";
+"Update succeeded" = "Update erfolgreich";
 "Update T3 Code on %@ to check the folder and branch. This message could run in a different checkout." = "Aktualisiere T3 Code auf %@, damit Ordner und Branch geprüft werden. Diese Nachricht könnte in einem anderen Checkout ausgeführt werden.";
 "Update T3 Code on %@ to send safely." = "Aktualisiere T3 Code auf %@, um sicher zu senden.";
 "Update T3 Code on this machine to preview local servers." = "Aktualisiere T3 Code auf diesem Rechner, um die Vorschau lokaler Server zu nutzen.";
+"Update T3 Code on this machine." = "Aktualisiere T3 Code auf diesem Rechner.";
+"Update T3 Code to %@?" = "T3 Code auf %@ aktualisieren?";
 "Update the host to add a worktree." = "Aktualisiere den Host, um einen Worktree hinzuzufügen.";
 "Update the host to change queued messages." = "Aktualisiere den Host, um Nachrichten in der Warteschlange zu ändern.";
 "Update the host to resume this thread safely." = "Aktualisiere den Host, um diesen Thread sicher fortzusetzen.";
 "Update the host to rotate webhook URLs." = "Aktualisiere den Host, um Webhook-URLs zu erneuern.";
 "Update the host to send queued messages." = "Aktualisiere den Host, um Nachrichten aus der Warteschlange zu senden.";
+"Update this provider on the host." = "Aktualisiere diesen Anbieter auf dem Host.";
+"Update to %@" = "Auf %@ aktualisieren";
 "Updated from the server." = "Vom Server aktualisiert.";
+"Updated to %@." = "Auf Version %@ aktualisiert.";
+"Updating…" = "Wird aktualisiert…";
 "URL or localhost:port" = "URL oder localhost:Port";
 "URL rotated. Copy the new URL." = "URL erneuert. Kopiere die neue URL.";
 "Usage" = "Nutzung";
@@ -1946,6 +1982,7 @@
 "Waiting for approval" = "Wartet auf Genehmigung";
 "Waiting for sign-in…" = "Warten auf Anmeldung…";
 "Waiting for terminal output…" = "Warten auf Terminalausgabe…";
+"Waiting for the server to restart…" = "Warte auf den Neustart des Servers…";
 "Waiting in the original thread" = "Wartet im ursprünglichen Thread";
 "Wake now" = "Jetzt wecken";
 "Wake time" = "Aufweckzeit";

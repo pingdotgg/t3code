@@ -13,7 +13,9 @@ class ThreadListViewController: UITableViewController {
     private var highlightingRow = false
     private var swipingRow = false
     var deferredRefresh = false
-    var pendingReveal: RecentChatID?
+    // A drag, search or new selection also cancels the old row's anchor.
+    var pendingReveal: RecentChatID? { didSet { revealedSelection = nil } }
+    private(set) var revealedSelection: RecentChatID?
     private(set) var selecting = false
     private var selectionCount: Int?
     private lazy var selectionButton = UIBarButtonItem(menu: UIMenu(children: [
@@ -175,11 +177,11 @@ class ThreadListViewController: UITableViewController {
         let frame = tableView.rectForRow(at: path)
         let viewport = tableView.bounds.inset(by: tableView.adjustedContentInset)
         if frame.minY < viewport.minY || frame.maxY > viewport.maxY {
-            self.pendingReveal = nil
             tableView.scrollToRow(at: path, at: .middle, animated: false)
-        } else if !deferredRefresh, !loadingRows {
-            self.pendingReveal = nil
         }
+        // A cached project can be followed by a larger live snapshot.
+        if !deferredRefresh, !loadingRows { self.pendingReveal = nil }
+        revealedSelection = current
     }
 
     func selectThreadsAction<Section, Row>(in source: UITableViewDiffableDataSource<Section, Row>, startingAt row: Row? = nil) -> UIAction {

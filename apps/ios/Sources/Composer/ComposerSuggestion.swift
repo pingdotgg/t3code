@@ -97,13 +97,27 @@ enum ComposerMatches {
         let name: String?
         let shell: ShellSnapshot
         let tags: SidebarTags
+        var older: [ThreadSummary] = []
     }
 
-    struct ThreadMatch: Sendable {
+    struct ThreadMatch: Equatable, Sendable {
         let thread: ThreadSummary
         let machine: String
         let detail: String?
         let rank: Int
+        let socket: Int?
+        let revision: Int?
+        let requiresLive: Bool
+    }
+
+    static func eligible(_ thread: ThreadSummary, linked: Bool, excluding current: String?) -> Bool {
+        guard thread.archivedAt == nil, linked || thread.id != current,
+              thread.raw["deletedAt"] == .null, thread.raw["delegatedFrom"] == .null,
+              thread.raw["handoff"]["state"] != "departed" else { return false }
+        guard thread.isNestedThread else { return true }
+        let lineage = thread.raw["lineage"]
+        return !linked && current != nil && lineage["sideChat"] == true &&
+            lineage["parentThreadId"].string == current && thread.raw["latestUserMessageAt"] != .null
     }
 
     static func paths(_ query: String, cwd: String?, rpc: RPCClient) async -> [JSON] {
@@ -134,17 +148,16 @@ enum ComposerMatches {
         for source in sources {
             guard source.tags.hidden != nil else { continue }
             let shell = source.shell
-            let hidden = source.tags.hiddenIDs(in: shell.threads, isCached: shell.isCached)
-            for thread in shell.threads {
+            var rows = shell.threads
+            if !source.older.isEmpty {
+                // A live row wins even if the older hit has a better title or different tags.
+                var seen = Set(rows.lazy.map(\.id))
+                rows += source.older.filter { seen.insert($0.id).inserted }
+            }
+            let hidden = source.tags.hiddenIDs(in: rows, isCached: shell.isCached)
+            for (index, thread) in rows.enumerated() {
                 if Task.isCancelled { return [] }
-                guard thread.archivedAt == nil, source.name != nil || thread.id != current,
-                      !hidden.contains(thread.id), thread.raw["delegatedFrom"] == .null,
-                      thread.raw["handoff"]["state"] != "departed" else { continue }
-                if thread.isNestedThread {
-                    let lineage = thread.raw["lineage"]
-                    guard source.name == nil, let current, lineage["sideChat"] == true,
-                          lineage["parentThreadId"].string == current, thread.raw["latestUserMessageAt"] != .null else { continue }
-                }
+                guard !hidden.contains(thread.id), eligible(thread, linked: source.name != nil, excluding: current) else { continue }
                 let rank: Int
                 if let found = thread.title.range(of: query, options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]) {
                     rank = found.lowerBound != thread.title.startIndex ? 2 : found.upperBound == thread.title.endIndex ? 0 : 1
@@ -152,12 +165,21 @@ enum ComposerMatches {
                     rank = 3
                 } else { continue }
                 let detail = source.name ?? shell.projects.first { $0.id == thread.projectId }?.title
-                matches.append(ThreadMatch(thread: thread, machine: source.id, detail: detail, rank: rank))
+                matches.append(ThreadMatch(thread: thread, machine: source.id, detail: detail, rank: rank,
+                                           socket: shell.synchronizedSocketID, revision: shell.searchRevision,
+                                           requiresLive: source.name != nil || index >= shell.threads.count))
             }
         }
-        return Array(matches.sorted {
+        return topThreads(matches)
+    }
+
+    static func topThreads(_ matches: [ThreadMatch]) -> [ThreadMatch] {
+        Array(matches.sorted {
             if $0.rank != $1.rank { return $0.rank < $1.rank }
-            return ($0.thread.updatedAt ?? .distantPast) > ($1.thread.updatedAt ?? .distantPast)
+            let first = $0.thread.updatedAt ?? .distantPast
+            let second = $1.thread.updatedAt ?? .distantPast
+            if first != second { return first > second }
+            return ($0.machine, $0.thread.id) < ($1.machine, $1.thread.id)
         }.prefix(5))
     }
 

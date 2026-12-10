@@ -22,7 +22,23 @@ struct DraftMessage: Codable, Equatable, Sendable {
     let freshContext: Bool
     var references: [ComposerReference]?
 
-    var wire: (text: String, context: JSON?) { ComposerReference.encode(text, references: references) }
+    var wire: (text: String, context: JSON?) {
+        if !attachments.isEmpty, text.allSatisfy(\.isWhitespace) {
+            let images = attachments.compactMap(\.imageRecord)
+            if !images.isEmpty { return (text, ["version": 1, "records": .array(images)]) }
+        }
+        return ComposerReference.encode(text, references: references)
+    }
+
+    func uploadedContext(_ uploads: [JSON], keeping existing: [JSON] = []) throws -> JSON? {
+        let context = self.context
+        guard var result = context, let records = result["records"].array,
+              records.contains(where: { $0["kind"] == "image" || $0["kind"] == "file" }) else { return context }
+        let ids = attachments.map { $0.id.uuidString } + existing.compactMap { $0["id"].string }
+        result["records"] = .array(try ComposerAttachment.rebind(records, from: ids, to: uploads + existing))
+        return result
+    }
+
     var context: JSON? { wire.context }
 }
 
@@ -253,6 +269,7 @@ struct ComposerDraft: Codable, Equatable {
         }
         if submitted.freshContext { freshContext = nil }
         let sent = Set(submitted.attachments.map(\.id))
+        for file in attachments where sent.contains(file.id) { removeReferences(to: file.id.uuidString) }
         attachments.removeAll { sent.contains($0.id) }
     }
 
@@ -268,6 +285,14 @@ struct ComposerDraft: Codable, Equatable {
         text = first ? value + separator + text : text + separator + value
         let all = ((first ? additions : references) ?? []) + (shifted ?? [])
         references = all.isEmpty ? nil : all
+    }
+
+    mutating func removeReferences(to attachmentID: String) {
+        for ref in (references ?? []).reversed() where ref.record["attachmentId"].string == attachmentID {
+            guard let range = Range(ref.range, in: text), String(text[range]) == ComposerReference.label(ref.record) else { continue }
+            text.removeSubrange(range)
+            adjustReferences(replacing: ref.range, delta: -ref.range.length)
+        }
     }
 
     // Editing a label turns it back into ordinary text. Edits before it move the binding.
@@ -365,16 +390,23 @@ struct ComposerDraft: Codable, Equatable {
 extension DraftMessage {
     // Sending or discarding either draft must leave the other draft's files intact.
     @concurrent func independentDraft(includeReferences: Bool = true) async throws -> ComposerDraft {
-        var copy = ComposerDraft(text: text, references: includeReferences ? references : nil)
+        var copy = ComposerDraft(text: text)
         do {
             for file in attachments {
-                let next = ComposerAttachment(id: UUID(), name: file.name, mimeType: file.mimeType,
-                                              sizeBytes: file.sizeBytes, pastedText: file.pastedText)
+                let id = UUID()
+                var next = ComposerAttachment(id: id, name: file.name, mimeType: file.mimeType,
+                                              sizeBytes: file.sizeBytes, pastedText: file.pastedText,
+                                              asFile: file.asFile, imageRecord: file.imageRecord)
+                next.imageRecord?["attachmentId"] = .string(id.uuidString)
                 copy.attachments.append(next)
-                try FileManager.default.copyItem(at: file.fileURL, to: next.fileURL)
-                guard try next.fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize == next.sizeBytes else {
-                    throw ComposerProblem("Could not read \(file.name).")
-                }
+                try next.copyBytes(from: file.fileURL)
+            }
+            if var refs = references {
+                if !includeReferences { refs.removeAll { $0.record["attachmentId"] == .null } }
+                let records = try ComposerAttachment.rebind(refs.map(\.record), from: attachments.map { $0.id.uuidString },
+                                                            to: copy.attachments.map(\.localFile))
+                for index in refs.indices { refs[index].record = records[index] }
+                copy.references = refs.isEmpty ? nil : refs
             }
             return copy
         } catch {

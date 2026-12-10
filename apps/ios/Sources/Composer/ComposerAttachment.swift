@@ -14,11 +14,14 @@ struct ComposerAttachment: Identifiable, Codable, Equatable, Sendable {
     let mimeType: String
     let sizeBytes: Int
     var pastedText: Bool?
+    var asFile: Bool?
+    // Mobile can keep image records when it replaces the entire input with the attachment-only prompt.
+    var imageRecord: JSON?
 
     private static let directory = URL.applicationSupportDirectory.appending(path: "DraftAttachments", directoryHint: .isDirectory)
     static let maxFileBytes = 50 * 1024 * 1024
     private static let imageTypes: Set<String> = ["image/jpeg", "image/png", "image/gif", "image/webp"]
-    var isImage: Bool { Self.imageTypes.contains(mimeType) }
+    var isImage: Bool { Self.imageTypes.contains(mimeType.lowercased()) }
     var fileURL: URL { Self.directory.appending(path: id.uuidString) }
 
     func remove() { try? FileManager.default.removeItem(at: fileURL) }
@@ -83,9 +86,83 @@ struct ComposerAttachment: Identifiable, Codable, Equatable, Sendable {
         }
     }
 
+    static let invalidReference = ComposerProblem("This message contains references that can’t be restored here. Your draft is unchanged.")
+
+    // A signed attachment already has its final type and bytes. Picker conversion can change both.
+    static func restored(_ file: JSON) throws -> Self {
+        let image = file["type"] == "image"
+        guard image || file["type"] == "file",
+              let name = file["name"].string, (1...255).contains(name.utf16.count),
+              let mime = file["mimeType"].string, (1...100).contains(mime.utf16.count),
+              !mime.contains(where: \.isNewline),
+              let size = file["sizeBytes"].int, (1...maxFileBytes).contains(size),
+              !image || (imageTypes.contains(mime.lowercased()) && size <= 10 * 1024 * 1024),
+              file["source"] == .null || (!image && file["source"]["_tag"] == "pasted-text")
+        else { throw invalidReference }
+        return Self(id: UUID(), name: name, mimeType: mime, sizeBytes: size,
+                    pastedText: file["source"] == .null ? nil : true, asFile: image ? nil : true)
+    }
+
+    func copyBytes(from url: URL) throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: Self.directory, withIntermediateDirectories: true)
+        try fm.copyItem(at: url, to: fileURL)
+        guard try fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize == sizeBytes else {
+            throw ComposerProblem("Could not read \(name).")
+        }
+    }
+
+    private var fields: JSON {
+        ["type": isImage && asFile != true ? "image" : "file", "name": .string(name), "mimeType": .string(mimeType),
+         "sizeBytes": .number(Double(sizeBytes))]
+    }
+
+    var localFile: JSON {
+        var file = fields
+        file["id"] = .string(id.uuidString)
+        return file
+    }
+
+    // Like imageMimeType in packages/shared, mobile treats some document-picker files as images.
+    private static func supportsImageRecord(_ file: JSON) -> Bool {
+        let mime = (file["mimeType"].string ?? "").components(separatedBy: ";")[0]
+            .trimmingCharacters(in: .whitespaces).lowercased()
+        if imageTypes.contains(mime) { return true }
+        let generic = ["", "application/octet-stream", "binary/octet-stream", "application/unknown", "video/mp2t", "video/vnd.dlna.mpeg-tts"]
+        let ext = ((file["name"].string ?? "") as NSString).pathExtension.lowercased()
+        return generic.contains(mime) && ["gif", "jpeg", "jpg", "png", "webp"].contains(ext)
+    }
+
+    // contextId belongs to the text. Only attachmentId changes at claim, local copy and upload.
+    static func rebind(_ records: [JSON], from ids: [String], to files: [JSON]) throws -> [JSON] {
+        let targets = files.compactMap { $0["id"].string }
+        guard ids.count == files.count, Set(ids).count == ids.count, Set(targets).count == files.count,
+              (ids + targets).allSatisfy({ $0.wholeMatch(of: #/[a-zA-Z0-9_-]{1,128}/#) != nil })
+        else { throw invalidReference }
+        let byID = Dictionary(uniqueKeysWithValues: zip(ids, files))
+        return try records.map { record in
+            guard record["kind"] == "image" || record["kind"] == "file" else {
+                guard record["attachmentId"] == .null else { throw invalidReference }
+                return record
+            }
+            guard let id = record["attachmentId"].string, let file = byID[id],
+                  let name = file["name"].string, record["name"].string?.utf8.elementsEqual(name.utf8) == true,
+                  let mime = file["mimeType"].string, record["mimeType"].string?.lowercased() == mime.lowercased(),
+                  let size = file["sizeBytes"].int, record["sizeBytes"].int == size,
+                  record["source"] == .null,
+                  record["kind"] == file["type"] || (record["kind"] == "image" && file["type"] == "file" && supportsImageRecord(file))
+            else { throw invalidReference }
+            var result = record
+            result["attachmentId"] = file["id"]
+            return result
+        }
+    }
+
     static func validate(_ files: [Self], existing: [JSON] = []) throws {
         guard files.count + existing.count <= 100 else { throw ComposerProblem("Attach up to 100 files per message.") }
-        let imageBytes = existing.filter { $0["type"] == "image" }.reduce(0) { $0 + ($1["sizeBytes"].int ?? 0) }
+        let imageBytes = existing.filter {
+            $0["type"] == "image" || imageTypes.contains($0["mimeType"].string?.lowercased() ?? "")
+        }.reduce(0) { $0 + ($1["sizeBytes"].int ?? 0) }
         guard files.filter(\.isImage).reduce(imageBytes, { $0 + $1.sizeBytes }) <= 80 * 1024 * 1024 else {
             throw ComposerProblem("Images must total 80 MB or less.")
         }
@@ -98,11 +175,7 @@ struct ComposerAttachment: Identifiable, Codable, Equatable, Sendable {
         do {
             for file in files {
                 try Task.checkCancellation()
-                var fields: JSON = [
-                    "type": file.isImage ? "image" : "file",
-                    "name": .string(file.name), "mimeType": .string(file.mimeType),
-                    "sizeBytes": .number(Double(file.sizeBytes)),
-                ]
+                var fields = file.fields
                 let slot = try await rpc.callWithOrigin("attachments.createUploadUrl", fields)
                 guard let id = slot.value["attachmentId"].string else {
                     throw ComposerProblem("The server could not prepare the upload.")

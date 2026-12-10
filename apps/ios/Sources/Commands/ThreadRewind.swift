@@ -87,28 +87,44 @@ import UIKit
             prompt = item
         }
         let input = prompt.userInput
-        let restored = ComposerReference.decode(input, context: prompt.raw["context"])
-        if let records = prompt.raw["context"]["records"].array, !records.isEmpty {
+        var files = try prompt.attachments.map(ComposerAttachment.restored)
+        try ComposerAttachment.validate(files)
+        var context = prompt.raw["context"]
+        let original = context["records"].array ?? []
+        let ids = prompt.attachments.compactMap { $0["id"].string }
+        let records = try ComposerAttachment.rebind(original, from: ids, to: files.map(\.localFile))
+        if !records.isEmpty {
+            guard context["version"] == 1, records.count <= 200,
+                  Set(records.compactMap { $0["contextId"].string }).count == records.count
+            else { throw ComposerAttachment.invalidReference }
+            context["records"] = .array(records)
+        }
+        let restored = ComposerReference.decode(input, context: context)
+        if prompt.raw["text"].string == ChatTurn.attachmentPrompt, input.isEmpty {
+            for record in records {
+                guard record["kind"] == "image", ComposerReference.label(record) != nil,
+                      let id = record["contextId"].string, id.wholeMatch(of: #/[a-zA-Z0-9_-]{1,128}/#) != nil,
+                      let index = files.firstIndex(where: { $0.id.uuidString == record["attachmentId"].string }),
+                      files[index].imageRecord == nil else { throw ComposerAttachment.invalidReference }
+                files[index].imageRecord = record
+            }
+        } else {
             let wire = ComposerReference.encode(restored.text, references: restored.references)
-            guard wire.text.utf8.elementsEqual(input.utf8), Set(wire.context?["records"].array ?? []) == Set(records) else {
-                throw ComposerProblem("This message contains references that can’t be restored here. Your draft is unchanged.")
+            guard wire.text.utf8.elementsEqual(input.utf8), Set(wire.context?["records"].array ?? []) == Set(records)
+            else { throw ComposerAttachment.invalidReference }
+            if restored.text.contains("t3-context://v1/") {
+                let code = ComposerTrigger.fences(restored.text[...]).closed
+                for match in restored.text.matches(of: #/\]\(t3-context:\/\/v1\/(?:image|file)\//#) {
+                    guard code.contains(where: { $0.contains(match.range.lowerBound) }) else { throw ComposerAttachment.invalidReference }
+                }
             }
         }
-        var files: [ComposerAttachment] = []
         do {
-            for attachment in prompt.attachments {
+            for (id, file) in zip(ids, files) {
                 try Task.checkCancellation()
-                guard let id = attachment["id"].string else { throw WorkspaceReadError.missingItem }
-                let name = attachment["name"].string ?? String(localized: "Attachment")
                 let resource: JSON = ["_tag": "attachment", "attachmentId": .string(id)]
-                let asset = try await AttachmentPreview.download(
-                    resource, name: name, mime: attachment["mimeType"].string, rpc: rpc)
-                var file = try withExtendedLifetime(asset) { try ComposerAttachment.copy(from: asset.url, name: name) }
-                if attachment["source"]["_tag"] == "pasted-text" { file.pastedText = true }
-                files.append(file)
-                if let size = attachment["sizeBytes"].int, file.sizeBytes != size {
-                    throw ComposerProblem("Could not read \(name).")
-                }
+                let asset = try await AttachmentPreview.download(resource, name: file.name, mime: file.mimeType, rpc: rpc)
+                try withExtendedLifetime(asset) { try file.copyBytes(from: asset.url) }
             }
             return DraftMessage(text: restored.text, attachments: files, freshContext: prompt.raw["freshContext"] == true,
                                 references: restored.references)

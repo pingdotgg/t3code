@@ -55,16 +55,19 @@ final class DataCacheTests: XCTestCase {
         let (cache, root) = makeCache()
         let owner = WorkspaceCache.Owner("env")
         let project = Project(id: "p", title: "App", workspaceRoot: "/work")
-        let config: JSON = ["providers": [["instanceId": "work", "models": [
+        let config: JSON = ["providers": [["instanceId": "work", "showInteractionModeToggle": true, "models": [
             ["slug": "swift", "capabilities": ["optionDescriptors": [["type": "boolean", "id": "fast"]]]],
         ]]]]
         let catalog = ProviderCatalog(config: config)
-        let choice = ChatSelection(instanceId: "work", model: "swift", options: ["fast": true])
-        let thread = ThreadSummary(id: "t", projectId: project.id, title: "Task", modelSelection: choice.modelSelection)
+        let choice = ChatSelection(instanceId: "work", model: "swift", runtimeMode: "auto", interactionMode: "plan", options: ["fast": true])
+        let thread = ThreadSummary(id: "t", projectId: project.id, title: "Task", runtimeMode: choice.runtimeMode,
+                                   interactionMode: choice.interactionMode, modelSelection: choice.modelSelection)
         var live = ThreadDetail(thread: thread)
         await cache.save(.thread(live), owner: owner)
         let cold = await WorkspaceCache(root: root).thread(thread.id, owner: owner)
         let model = try XCTUnwrap(cold?.offlineModel)
+        XCTAssertEqual(cold?.thread.runtimeMode, choice.runtimeMode)
+        XCTAssertEqual(cold?.thread.interactionMode, choice.interactionMode)
         XCTAssertTrue(model.choice.options.isEmpty)
         let attempt = PendingSend(threadID: thread.id, workspace: nil, message: ComposerDraft(text: "Continue").message)
         let send = OfflineSend(environmentID: "env", attempt: attempt, projectID: project.id, directory: "/work",

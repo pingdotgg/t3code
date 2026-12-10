@@ -957,12 +957,29 @@ private final class SidebarSource: UITableViewDiffableDataSource<Int, SidebarLis
     var canWrite = true
 
     override func tableView(_ tableView: UITableView, canEditRowAt indexPath: IndexPath) -> Bool {
+        if case .draft = itemIdentifier(for: indexPath) { return true }
         guard canWrite, case .thread = itemIdentifier(for: indexPath) else { return false }
         return true
     }
 }
 
 extension SidebarViewController {
+    func projectMenu(_ id: String) -> UIContextMenuConfiguration? {
+        guard let owner, canWrite, let project = owner.project(id), !project.isScratch(root: scratchWorkspaceRoot) else { return nil }
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self, weak owner] _ in
+            guard let self, let owner, canWrite else { return nil }
+            let settings = UIAction(title: String(localized: "Project settings"), image: UIImage(systemName: "folder.badge.gearshape")) { [weak self, weak owner] _ in
+                guard let self, let owner, canWrite else { return }
+                if let sessions = owner.sessions, sessions.active !== owner {
+                    sessions.select(owner.environment.id) { target in
+                        if target === owner { self.onProjectSettings?(project) }
+                    }
+                } else { onProjectSettings?(project) }
+            }
+            return UIMenu(children: [settings])
+        }
+    }
+
     private func thread(at path: IndexPath) -> ThreadSummary? {
         guard case .thread(let id) = source.itemIdentifier(for: path) else { return nil }
         return list.threads[id]
@@ -970,6 +987,9 @@ extension SidebarViewController {
 
     override func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath,
                             point: CGPoint) -> UIContextMenuConfiguration? {
+        if !selecting, case .group(.project(let id)) = source.itemIdentifier(for: indexPath) {
+            return projectMenu(id)
+        }
         if !selecting, case .connection = source.itemIdentifier(for: indexPath), let routes = owner?.recoveryRoutes {
             return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in UIMenu(children: [routes]) }
         }
@@ -1001,6 +1021,9 @@ extension SidebarViewController {
     }
 
     override func tableView(_ tableView: UITableView, trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration? {
+        if !selecting, case .draft(let id) = source.itemIdentifier(for: indexPath), let owner {
+            return SavedDraft.discardSwipe(id, on: owner, from: self)
+        }
         guard !selecting, let thread = thread(at: indexPath), canWrite || canTriageOffline(thread),
               !hasQueuedTriage(thread.id) else { return nil }
         return SidebarTriage.trailing(thread, catalog: owner?.catalog, from: self, offline: !canWrite) { [weak self] in self?.triage([thread], $0) }
