@@ -23062,5 +23062,103 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % använt över ", ["accounts"], " konton"],
   "39b83a62239554fc": "Återställ riktning för användningsgränsstaplar till standard",
   "1d28859f957f9a4b": "Använt",
-  "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"]
+  "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"],
+  "84b62d969ad8102a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Använde datorkontroller ", ["count"], " gång"],
+        "other": ["Använde datorkontroller ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "3367ba3a1439e17b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte använda datorkontroller ", ["count"], " gång"],
+        "other": ["Försökte använda datorkontroller ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "7c15ab8d94cfc3a4": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Kontrollerade datoråtkomst",
+        "declined": "Avböjde att kontrollera datoråtkomst",
+        "failed": "Kunde inte kontrollera datoråtkomst",
+        "inProgress": "Kontrollerar datoråtkomst",
+        "other": "Kontrollerar datoråtkomst",
+        "stopped": "Slutade kontrollera datoråtkomst"
+      }
+    ]
+  ],
+  "348578075e2aa888": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Läste en Mac-app",
+        "declined": "Avböjde att läsa en Mac-app",
+        "failed": "Kunde inte läsa en Mac-app",
+        "inProgress": "Läser en Mac-app",
+        "other": "Läser en Mac-app",
+        "stopped": "Slutade läsa en Mac-app"
+      }
+    ]
+  ],
+  "cf3f7996960323b8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Använde en Mac-app",
+        "declined": "Avböjde att använda en Mac-app",
+        "failed": "Kunde inte använda en Mac-app",
+        "inProgress": "Använder en Mac-app",
+        "other": "Använder en Mac-app",
+        "stopped": "Slutade använda en Mac-app"
+      }
+    ]
+  ],
+  "47f8ef2adb6f9c6d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Öppnade en Mac-app",
+        "declined": "Avböjde att öppna en Mac-app",
+        "failed": "Kunde inte öppna en Mac-app",
+        "inProgress": "Öppnar en Mac-app",
+        "other": "Öppnar en Mac-app",
+        "stopped": "Slutade öppna en Mac-app"
+      }
+    ]
+  ],
+  "9cf28c0eb4d87302": "Kontrollera datoråtkomst",
+  "bda9f19d146fc4d1": "Läs en Mac-app",
+  "e59697563e24bb0f": "Använd en Mac-app",
+  "d1f938fc0cedf9ae": "Öppna en Mac-app",
+  "df451b1725174687": "Datoranvändning kräver en miljö som kör macOS.",
+  "05ec48e8b1abde31": "Låt agenter läsa och styra tillåtna Mac-appar på den här datorn i bakgrunden, även när du ansluter på distans. macOS måste ge T3 Code behörighet för Hjälpmedel. Gäller när agentsessionen startar nästa gång.",
+  "c352c78ef8bd5ffd": "Återställ agenters datoråtkomst till standard",
+  "c2887cc619de2abe": "Agenters datoråtkomst",
+  "f70749de3f44bf0d": "Låt agenter öppna, läsa och styra valfri Mac-app på den här datorn, inklusive appar som installeras senare. Stäng av för att endast tillåta listan nedan.",
+  "0a08e35f24757f93": "Återställ tillåt alla datorappar till standard",
+  "59068c3232c373b7": "Tillåt alla datorappar",
+  "30f075d7c6112bec": "Används när Tillåt alla datorappar är av. Ange exakta appnamn separerade med kommatecken. En tom lista tillåter inga appar.",
+  "25dd14e155efd440": "Återställ tillåtna datorappar till standard",
+  "54a5d5ecf78d4023": "Tillåtna datorappar",
+  "a19e687b545d168d": "Kalkylator, Textredigerare",
+  "07775537f342c75f": "Låt agenter ta skärmbilder av en tillåten apps fönster, även bakom andra fönster. Kräver även macOS-behörigheten Skärminspelning. Låt vara av för enbart textstyrning.",
+  "b086029a815ef028": "Återställ tillåt skärmbilder av datorn till standard",
+  "049bfe026afee8da": "Tillåt skärmbilder av datorn",
+  "c030f90780059145": "inbyggd macOS hjälpmedel fjärrstyrning datoranvändning",
+  "b94a6a0740ec18f9": "inbyggd macOS tillåtna appar vitlista alla varje app datoranvändning godkännande",
+  "cf11bc0f60185194": "inbyggd macOS tillåtna appar datoranvändning",
+  "70b3188eb73c0b6a": "skärmbilder skärminspelning datoranvändning"
 }

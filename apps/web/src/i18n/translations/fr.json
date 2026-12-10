@@ -23328,5 +23328,103 @@
   "ca834f7ebabb9f37": [["label"], " : ", ["used"], " % utilisé sur ", ["accounts"], " comptes"],
   "39b83a62239554fc": "Réinitialiser le sens des barres de limite d’utilisation à la valeur par défaut",
   "1d28859f957f9a4b": "Utilisé",
-  "4817dcff4ca87b3a": [["elapsed"], " % utilisé à ce stade"]
+  "4817dcff4ca87b3a": [["elapsed"], " % utilisé à ce stade"],
+  "84b62d969ad8102a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Commandes de l’ordinateur utilisées ", ["count"], " fois"],
+        "other": ["Commandes de l’ordinateur utilisées ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "3367ba3a1439e17b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative d’utiliser les commandes de l’ordinateur ", ["count"], " fois"],
+        "other": ["Tentative d’utiliser les commandes de l’ordinateur ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "7c15ab8d94cfc3a4": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Accès à l’ordinateur vérifié",
+        "declined": "Refus de vérifier l’accès à l’ordinateur",
+        "failed": "Impossible de vérifier l’accès à l’ordinateur",
+        "inProgress": "Vérification de l’accès à l’ordinateur",
+        "other": "Vérification de l’accès à l’ordinateur",
+        "stopped": "Arrêt de la vérification de l’accès à l’ordinateur"
+      }
+    ]
+  ],
+  "348578075e2aa888": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "App Mac lue",
+        "declined": "Refus de lire une app Mac",
+        "failed": "Impossible de lire une app Mac",
+        "inProgress": "Lecture d’une app Mac",
+        "other": "Lecture d’une app Mac",
+        "stopped": "Arrêt de la lecture d’une app Mac"
+      }
+    ]
+  ],
+  "cf3f7996960323b8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "App Mac utilisée",
+        "declined": "Refus d’utiliser une app Mac",
+        "failed": "Impossible d’utiliser une app Mac",
+        "inProgress": "Utilisation d’une app Mac",
+        "other": "Utilisation d’une app Mac",
+        "stopped": "Arrêt de l’utilisation d’une app Mac"
+      }
+    ]
+  ],
+  "47f8ef2adb6f9c6d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "App Mac ouverte",
+        "declined": "Refus d’ouvrir une app Mac",
+        "failed": "Impossible d’ouvrir une app Mac",
+        "inProgress": "Ouverture d’une app Mac",
+        "other": "Ouverture d’une app Mac",
+        "stopped": "Arrêt de l’ouverture d’une app Mac"
+      }
+    ]
+  ],
+  "9cf28c0eb4d87302": "Vérifier l’accès à l’ordinateur",
+  "bda9f19d146fc4d1": "Lire une app Mac",
+  "e59697563e24bb0f": "Utiliser une app Mac",
+  "d1f938fc0cedf9ae": "Ouvrir une app Mac",
+  "df451b1725174687": "Le contrôle de l’ordinateur nécessite un environnement sous macOS.",
+  "05ec48e8b1abde31": "Autorise les agents à lire et piloter les apps Mac autorisées sur cette machine en arrière-plan, même à distance. macOS doit accorder l’autorisation Accessibilité à T3 Code. S’applique au prochain démarrage de la session de l’agent.",
+  "c352c78ef8bd5ffd": "Réinitialiser l’accès des agents à l’ordinateur à la valeur par défaut",
+  "c2887cc619de2abe": "Accès des agents à l’ordinateur",
+  "f70749de3f44bf0d": "Autorise les agents à ouvrir, lire et contrôler n’importe quelle app Mac sur cette machine, y compris celles installées par la suite. Désactivez cette option pour n’autoriser que la liste ci-dessous.",
+  "0a08e35f24757f93": "Réinitialiser l’autorisation de toutes les apps de l’ordinateur à la valeur par défaut",
+  "59068c3232c373b7": "Autoriser toutes les apps de l’ordinateur",
+  "30f075d7c6112bec": "Utilisé lorsque Autoriser toutes les apps de l’ordinateur est désactivé. Saisissez les noms exacts des apps séparés par des virgules. Une liste vide n’autorise aucune app.",
+  "25dd14e155efd440": "Réinitialiser les apps autorisées de l’ordinateur à la valeur par défaut",
+  "54a5d5ecf78d4023": "Apps autorisées de l’ordinateur",
+  "a19e687b545d168d": "Calculette, TextEdit",
+  "07775537f342c75f": "Autorise les agents à capturer la fenêtre d’une app autorisée, même derrière d’autres fenêtres. Nécessite également l’autorisation Enregistrement de l’écran de macOS. Laissez désactivé pour un contrôle textuel uniquement.",
+  "b086029a815ef028": "Réinitialiser les captures d’écran de l’ordinateur à la valeur par défaut",
+  "049bfe026afee8da": "Autoriser les captures d’écran de l’ordinateur",
+  "c030f90780059145": "natif macOS accessibilité contrôle à distance contrôle de l’ordinateur",
+  "b94a6a0740ec18f9": "natif macOS liste blanche toutes les apps contrôle de l’ordinateur approbation",
+  "cf11bc0f60185194": "natif macOS liste autorisée contrôle de l’ordinateur",
+  "70b3188eb73c0b6a": "captures d’écran enregistrement de l’écran contrôle de l’ordinateur"
 }

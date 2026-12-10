@@ -12940,6 +12940,91 @@
     "%"
   ],
   "7a101aceb8045610": [
-    ["count", "plural", { "one": [["count"], " 个正在运行"], "other": [["count"], " 个正在运行"] }]
-  ]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " 个正在运行"],
+        "other": [["count"], " 个正在运行"]
+      }
+    ]
+  ],
+  "84b62d969ad8102a": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已使用计算机控制 ", ["count"], " 次"]
+      }
+    ]
+  ],
+  "3367ba3a1439e17b": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试使用计算机控制 ", ["count"], " 次"]
+      }
+    ]
+  ],
+  "7c15ab8d94cfc3a4": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已检查计算机访问权限",
+        "declined": "已拒绝检查计算机访问权限",
+        "failed": "检查计算机访问权限失败",
+        "inProgress": "正在检查计算机访问权限",
+        "other": "正在检查计算机访问权限",
+        "stopped": "已停止检查计算机访问权限"
+      }
+    ]
+  ],
+  "348578075e2aa888": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已读取 Mac 应用",
+        "declined": "已拒绝读取 Mac 应用",
+        "failed": "读取 Mac 应用失败",
+        "inProgress": "正在读取 Mac 应用",
+        "other": "正在读取 Mac 应用",
+        "stopped": "已停止读取 Mac 应用"
+      }
+    ]
+  ],
+  "cf3f7996960323b8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已使用 Mac 应用",
+        "declined": "已拒绝使用 Mac 应用",
+        "failed": "使用 Mac 应用失败",
+        "inProgress": "正在使用 Mac 应用",
+        "other": "正在使用 Mac 应用",
+        "stopped": "已停止使用 Mac 应用"
+      }
+    ]
+  ],
+  "47f8ef2adb6f9c6d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已打开 Mac 应用",
+        "declined": "已拒绝打开 Mac 应用",
+        "failed": "打开 Mac 应用失败",
+        "inProgress": "正在打开 Mac 应用",
+        "other": "正在打开 Mac 应用",
+        "stopped": "已停止打开 Mac 应用"
+      }
+    ]
+  ],
+  "9cf28c0eb4d87302": "检查计算机访问权限",
+  "bda9f19d146fc4d1": "读取 Mac 应用",
+  "e59697563e24bb0f": "使用 Mac 应用",
+  "d1f938fc0cedf9ae": "打开 Mac 应用"
 }

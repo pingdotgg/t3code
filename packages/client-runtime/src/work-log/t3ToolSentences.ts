@@ -1193,6 +1193,74 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
     },
   ],
   [
+    "Check\nChecking\nChecked\ncomputer access",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Checking computer access",
+            completed: "Checked computer access",
+            failed: "Failed to check computer access",
+            declined: "Declined to check computer access",
+            stopped: "Stopped checking computer access",
+            other: "Checking computer access",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Read\nReading\nRead\na Mac app",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Reading a Mac app",
+            completed: "Read a Mac app",
+            failed: "Failed to read a Mac app",
+            declined: "Declined to read a Mac app",
+            stopped: "Stopped reading a Mac app",
+            other: "Reading a Mac app",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Use\nUsing\nUsed\na Mac app",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Using a Mac app",
+            completed: "Used a Mac app",
+            failed: "Failed to use a Mac app",
+            declined: "Declined to use a Mac app",
+            stopped: "Stopped using a Mac app",
+            other: "Using a Mac app",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Open\nOpening\nOpened\na Mac app",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Opening a Mac app",
+            completed: "Opened a Mac app",
+            failed: "Failed to open a Mac app",
+            declined: "Declined to open a Mac app",
+            stopped: "Stopped opening a Mac app",
+            other: "Opening a Mac app",
+          },
+        )}`,
+    },
+  ],
+  [
     "Run\nRunning\nRequested a run of\na scheduled task",
     {
       detail: ({ status }: { status: string }) =>

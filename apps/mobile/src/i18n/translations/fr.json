@@ -14147,6 +14147,93 @@
     " % utilisé à ce stade"
   ],
   "7a101aceb8045610": [
-    ["count", "plural", { "one": [["count"], " en cours"], "other": [["count"], " en cours"] }]
-  ]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " en cours"],
+        "other": [["count"], " en cours"]
+      }
+    ]
+  ],
+  "84b62d969ad8102a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Commandes de l’ordinateur utilisées ", ["count"], " fois"],
+        "other": ["Commandes de l’ordinateur utilisées ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "3367ba3a1439e17b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative d’utiliser les commandes de l’ordinateur ", ["count"], " fois"],
+        "other": ["Tentative d’utiliser les commandes de l’ordinateur ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "7c15ab8d94cfc3a4": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Accès à l’ordinateur vérifié",
+        "declined": "Refus de vérifier l’accès à l’ordinateur",
+        "failed": "Impossible de vérifier l’accès à l’ordinateur",
+        "inProgress": "Vérification de l’accès à l’ordinateur",
+        "other": "Vérification de l’accès à l’ordinateur",
+        "stopped": "Arrêt de la vérification de l’accès à l’ordinateur"
+      }
+    ]
+  ],
+  "348578075e2aa888": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "App Mac lue",
+        "declined": "Refus de lire une app Mac",
+        "failed": "Impossible de lire une app Mac",
+        "inProgress": "Lecture d’une app Mac",
+        "other": "Lecture d’une app Mac",
+        "stopped": "Arrêt de la lecture d’une app Mac"
+      }
+    ]
+  ],
+  "cf3f7996960323b8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "App Mac utilisée",
+        "declined": "Refus d’utiliser une app Mac",
+        "failed": "Impossible d’utiliser une app Mac",
+        "inProgress": "Utilisation d’une app Mac",
+        "other": "Utilisation d’une app Mac",
+        "stopped": "Arrêt de l’utilisation d’une app Mac"
+      }
+    ]
+  ],
+  "47f8ef2adb6f9c6d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "App Mac ouverte",
+        "declined": "Refus d’ouvrir une app Mac",
+        "failed": "Impossible d’ouvrir une app Mac",
+        "inProgress": "Ouverture d’une app Mac",
+        "other": "Ouverture d’une app Mac",
+        "stopped": "Arrêt de l’ouverture d’une app Mac"
+      }
+    ]
+  ],
+  "9cf28c0eb4d87302": "Vérifier l’accès à l’ordinateur",
+  "bda9f19d146fc4d1": "Lire une app Mac",
+  "e59697563e24bb0f": "Utiliser une app Mac",
+  "d1f938fc0cedf9ae": "Ouvrir une app Mac"
 }

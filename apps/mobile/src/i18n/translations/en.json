@@ -13883,6 +13883,93 @@
     "% used by now"
   ],
   "7a101aceb8045610": [
-    ["count", "plural", { "one": [["count"], " running"], "other": [["count"], " running"] }]
-  ]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " running"],
+        "other": [["count"], " running"]
+      }
+    ]
+  ],
+  "84b62d969ad8102a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Used computer controls ", ["count"], " time"],
+        "other": ["Used computer controls ", ["count"], " times"]
+      }
+    ]
+  ],
+  "3367ba3a1439e17b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to use computer controls ", ["count"], " time"],
+        "other": ["Tried to use computer controls ", ["count"], " times"]
+      }
+    ]
+  ],
+  "7c15ab8d94cfc3a4": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Checked computer access",
+        "declined": "Declined to check computer access",
+        "failed": "Failed to check computer access",
+        "inProgress": "Checking computer access",
+        "other": "Checking computer access",
+        "stopped": "Stopped checking computer access"
+      }
+    ]
+  ],
+  "348578075e2aa888": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Read a Mac app",
+        "declined": "Declined to read a Mac app",
+        "failed": "Failed to read a Mac app",
+        "inProgress": "Reading a Mac app",
+        "other": "Reading a Mac app",
+        "stopped": "Stopped reading a Mac app"
+      }
+    ]
+  ],
+  "cf3f7996960323b8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Used a Mac app",
+        "declined": "Declined to use a Mac app",
+        "failed": "Failed to use a Mac app",
+        "inProgress": "Using a Mac app",
+        "other": "Using a Mac app",
+        "stopped": "Stopped using a Mac app"
+      }
+    ]
+  ],
+  "47f8ef2adb6f9c6d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Opened a Mac app",
+        "declined": "Declined to open a Mac app",
+        "failed": "Failed to open a Mac app",
+        "inProgress": "Opening a Mac app",
+        "other": "Opening a Mac app",
+        "stopped": "Stopped opening a Mac app"
+      }
+    ]
+  ],
+  "9cf28c0eb4d87302": "Check computer access",
+  "bda9f19d146fc4d1": "Read a Mac app",
+  "e59697563e24bb0f": "Use a Mac app",
+  "d1f938fc0cedf9ae": "Open a Mac app"
 }

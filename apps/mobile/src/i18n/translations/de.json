@@ -14140,6 +14140,93 @@
     " % sollten jetzt verbraucht sein"
   ],
   "7a101aceb8045610": [
-    ["count", "plural", { "one": [["count"], " läuft"], "other": [["count"], " laufen"] }]
-  ]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " läuft"],
+        "other": [["count"], " laufen"]
+      }
+    ]
+  ],
+  "84b62d969ad8102a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Computersteuerung ", ["count"], "-mal verwendet"],
+        "other": ["Computersteuerung ", ["count"], "-mal verwendet"]
+      }
+    ]
+  ],
+  "3367ba3a1439e17b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, die Computersteuerung ", ["count"], "-mal zu verwenden"],
+        "other": ["Versucht, die Computersteuerung ", ["count"], "-mal zu verwenden"]
+      }
+    ]
+  ],
+  "7c15ab8d94cfc3a4": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Computerzugriff geprüft",
+        "declined": "Prüfen des Computerzugriffs abgelehnt",
+        "failed": "Computerzugriff konnte nicht geprüft werden",
+        "inProgress": "Computerzugriff wird geprüft",
+        "other": "Computerzugriff wird geprüft",
+        "stopped": "Prüfen des Computerzugriffs abgebrochen"
+      }
+    ]
+  ],
+  "348578075e2aa888": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Eine Mac-App gelesen",
+        "declined": "Lesen einer Mac-App abgelehnt",
+        "failed": "Mac-App konnte nicht gelesen werden",
+        "inProgress": "Mac-App wird gelesen",
+        "other": "Mac-App wird gelesen",
+        "stopped": "Lesen einer Mac-App abgebrochen"
+      }
+    ]
+  ],
+  "cf3f7996960323b8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Eine Mac-App verwendet",
+        "declined": "Verwenden einer Mac-App abgelehnt",
+        "failed": "Mac-App konnte nicht verwendet werden",
+        "inProgress": "Mac-App wird verwendet",
+        "other": "Mac-App wird verwendet",
+        "stopped": "Verwenden einer Mac-App abgebrochen"
+      }
+    ]
+  ],
+  "47f8ef2adb6f9c6d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Eine Mac-App geöffnet",
+        "declined": "Öffnen einer Mac-App abgelehnt",
+        "failed": "Mac-App konnte nicht geöffnet werden",
+        "inProgress": "Mac-App wird geöffnet",
+        "other": "Mac-App wird geöffnet",
+        "stopped": "Öffnen einer Mac-App abgebrochen"
+      }
+    ]
+  ],
+  "9cf28c0eb4d87302": "Computerzugriff prüfen",
+  "bda9f19d146fc4d1": "Mac-App lesen",
+  "e59697563e24bb0f": "Mac-App verwenden",
+  "d1f938fc0cedf9ae": "Mac-App öffnen"
 }

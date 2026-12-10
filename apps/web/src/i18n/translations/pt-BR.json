@@ -23229,5 +23229,103 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% usado em ", ["accounts"], " contas"],
   "39b83a62239554fc": "Redefinir a direção das barras de limite de uso para o padrão",
   "1d28859f957f9a4b": "Usado",
-  "4817dcff4ca87b3a": [["elapsed"], "% usado até agora"]
+  "4817dcff4ca87b3a": [["elapsed"], "% usado até agora"],
+  "84b62d969ad8102a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Usou os controles do computador ", ["count"], " vez"],
+        "other": ["Usou os controles do computador ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "3367ba3a1439e17b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou usar os controles do computador ", ["count"], " vez"],
+        "other": ["Tentou usar os controles do computador ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "7c15ab8d94cfc3a4": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Verificou o acesso ao computador",
+        "declined": "Recusou-se a verificar o acesso ao computador",
+        "failed": "Falha ao verificar o acesso ao computador",
+        "inProgress": "Verificando o acesso ao computador",
+        "other": "Verificando o acesso ao computador",
+        "stopped": "Parou de verificar o acesso ao computador"
+      }
+    ]
+  ],
+  "348578075e2aa888": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Leu um app do Mac",
+        "declined": "Recusou-se a ler um app do Mac",
+        "failed": "Falha ao ler um app do Mac",
+        "inProgress": "Lendo um app do Mac",
+        "other": "Lendo um app do Mac",
+        "stopped": "Parou de ler um app do Mac"
+      }
+    ]
+  ],
+  "cf3f7996960323b8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Usou um app do Mac",
+        "declined": "Recusou-se a usar um app do Mac",
+        "failed": "Falha ao usar um app do Mac",
+        "inProgress": "Usando um app do Mac",
+        "other": "Usando um app do Mac",
+        "stopped": "Parou de usar um app do Mac"
+      }
+    ]
+  ],
+  "47f8ef2adb6f9c6d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Abriu um app do Mac",
+        "declined": "Recusou-se a abrir um app do Mac",
+        "failed": "Falha ao abrir um app do Mac",
+        "inProgress": "Abrindo um app do Mac",
+        "other": "Abrindo um app do Mac",
+        "stopped": "Parou de abrir um app do Mac"
+      }
+    ]
+  ],
+  "9cf28c0eb4d87302": "Verificar acesso ao computador",
+  "bda9f19d146fc4d1": "Ler um app do Mac",
+  "e59697563e24bb0f": "Usar um app do Mac",
+  "d1f938fc0cedf9ae": "Abrir um app do Mac",
+  "df451b1725174687": "O uso do computador precisa de um ambiente executando macOS.",
+  "05ec48e8b1abde31": "Permite que os agentes leiam e operem apps do Mac permitidos nesta máquina em segundo plano, também quando você se conecta remotamente. O macOS precisa conceder permissão de Acessibilidade ao T3 Code. Vale a partir do próximo início da sessão do agente.",
+  "c352c78ef8bd5ffd": "Redefinir o acesso dos agentes ao computador para o padrão",
+  "c2887cc619de2abe": "Acesso dos agentes ao computador",
+  "f70749de3f44bf0d": "Permite que os agentes abram, leiam e controlem qualquer app do Mac nesta máquina, incluindo apps instalados depois. Desative para permitir apenas a lista abaixo.",
+  "0a08e35f24757f93": "Redefinir permitir todos os apps do computador para o padrão",
+  "59068c3232c373b7": "Permitir todos os apps do computador",
+  "30f075d7c6112bec": "Usado quando Permitir todos os apps do computador está desativado. Informe nomes exatos de apps separados por vírgulas. Uma lista vazia não permite nenhum app.",
+  "25dd14e155efd440": "Redefinir os apps permitidos do computador para o padrão",
+  "54a5d5ecf78d4023": "Apps permitidos do computador",
+  "a19e687b545d168d": "Calculadora, Editor de Texto",
+  "07775537f342c75f": "Permite que os agentes capturem a janela de um app permitido, mesmo atrás de outras janelas. Também precisa da permissão Gravação de Tela do macOS. Mantenha desativado para controle somente por texto.",
+  "b086029a815ef028": "Redefinir permitir capturas de tela do computador para o padrão",
+  "049bfe026afee8da": "Permitir capturas de tela do computador",
+  "c030f90780059145": "nativo macOS acessibilidade controle remoto uso do computador",
+  "b94a6a0740ec18f9": "nativo macOS lista de permissão qualquer app uso do computador aprovação",
+  "cf11bc0f60185194": "nativo macOS lista de permissão uso do computador",
+  "70b3188eb73c0b6a": "capturas de tela gravação de tela uso do computador"
 }

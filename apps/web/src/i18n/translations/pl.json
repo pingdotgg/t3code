@@ -24856,5 +24856,107 @@
   "ca834f7ebabb9f37": [["label"], ": wykorzystano ", ["used"], "% na ", ["accounts"], " kontach"],
   "39b83a62239554fc": "Zresetuj kierunek pasków limitów użycia do domyślnego",
   "1d28859f957f9a4b": "Wykorzystano",
-  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"]
+  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"],
+  "84b62d969ad8102a": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Użyto sterowania komputerem ", ["count"], " razy"],
+        "many": ["Użyto sterowania komputerem ", ["count"], " razy"],
+        "one": ["Użyto sterowania komputerem ", ["count"], " raz"],
+        "other": ["Użyto sterowania komputerem ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "3367ba3a1439e17b": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano użyć sterowania komputerem ", ["count"], " razy"],
+        "many": ["Próbowano użyć sterowania komputerem ", ["count"], " razy"],
+        "one": ["Próbowano użyć sterowania komputerem ", ["count"], " raz"],
+        "other": ["Próbowano użyć sterowania komputerem ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "7c15ab8d94cfc3a4": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Sprawdzono dostęp do komputera",
+        "declined": "Odrzucono sprawdzanie dostępu do komputera",
+        "failed": "Nie udało się sprawdzić dostępu do komputera",
+        "inProgress": "Sprawdzanie dostępu do komputera",
+        "other": "Sprawdzanie dostępu do komputera",
+        "stopped": "Zatrzymano sprawdzanie dostępu do komputera"
+      }
+    ]
+  ],
+  "348578075e2aa888": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Odczytano aplikację Mac",
+        "declined": "Odrzucono odczyt aplikacji Mac",
+        "failed": "Nie udało się odczytać aplikacji Mac",
+        "inProgress": "Odczytywanie aplikacji Mac",
+        "other": "Odczytywanie aplikacji Mac",
+        "stopped": "Zatrzymano odczytywanie aplikacji Mac"
+      }
+    ]
+  ],
+  "cf3f7996960323b8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Użyto aplikacji Mac",
+        "declined": "Odrzucono użycie aplikacji Mac",
+        "failed": "Nie udało się użyć aplikacji Mac",
+        "inProgress": "Używanie aplikacji Mac",
+        "other": "Używanie aplikacji Mac",
+        "stopped": "Zatrzymano używanie aplikacji Mac"
+      }
+    ]
+  ],
+  "47f8ef2adb6f9c6d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Otwarto aplikację Mac",
+        "declined": "Odrzucono otwarcie aplikacji Mac",
+        "failed": "Nie udało się otworzyć aplikacji Mac",
+        "inProgress": "Otwieranie aplikacji Mac",
+        "other": "Otwieranie aplikacji Mac",
+        "stopped": "Zatrzymano otwieranie aplikacji Mac"
+      }
+    ]
+  ],
+  "9cf28c0eb4d87302": "Sprawdź dostęp do komputera",
+  "bda9f19d146fc4d1": "Odczytaj aplikację Mac",
+  "e59697563e24bb0f": "Użyj aplikacji Mac",
+  "d1f938fc0cedf9ae": "Otwórz aplikację Mac",
+  "df451b1725174687": "Sterowanie komputerem wymaga środowiska z systemem macOS.",
+  "05ec48e8b1abde31": "Pozwól agentom odczytywać i obsługiwać dozwolone aplikacje Mac na tym komputerze w tle, także przy połączeniu zdalnym. System macOS musi przyznać T3 Code uprawnienie Dostępność. Stosowane od następnego startu sesji agenta.",
+  "c352c78ef8bd5ffd": "Resetuj dostęp agentów do komputera do wartości domyślnej",
+  "c2887cc619de2abe": "Dostęp agentów do komputera",
+  "f70749de3f44bf0d": "Pozwól agentom otwierać, odczytywać i kontrolować dowolną aplikację Mac na tym komputerze, w tym aplikacje zainstalowane później. Wyłącz tę opcję, aby zezwolić wyłącznie na listę poniżej.",
+  "0a08e35f24757f93": "Resetuj zezwalanie na wszystkie aplikacje komputera do wartości domyślnej",
+  "59068c3232c373b7": "Zezwalaj na wszystkie aplikacje komputera",
+  "30f075d7c6112bec": "Używane, gdy opcja Zezwalaj na wszystkie aplikacje komputera jest wyłączona. Wpisz dokładne nazwy aplikacji oddzielone przecinkami. Pusta lista nie zezwala na żadną aplikację.",
+  "25dd14e155efd440": "Resetuj dozwolone aplikacje komputera do wartości domyślnej",
+  "54a5d5ecf78d4023": "Dozwolone aplikacje komputera",
+  "a19e687b545d168d": "Kalkulator, TextEdit",
+  "07775537f342c75f": "Pozwól agentom przechwytywać okno dozwolonej aplikacji, nawet za innymi oknami. Wymaga również uprawnienia Nagrywanie ekranu w macOS. Pozostaw wyłączone dla sterowania wyłącznie tekstowego.",
+  "b086029a815ef028": "Resetuj zezwalanie na przechwytywanie ekranu komputera do wartości domyślnej",
+  "049bfe026afee8da": "Zezwalaj na przechwytywanie ekranu komputera",
+  "c030f90780059145": "natywne macOS dostępność zdalne sterowanie sterowanie komputerem",
+  "b94a6a0740ec18f9": "natywne macOS lista dozwolonych każda aplikacja sterowanie komputerem zatwierdzenie",
+  "cf11bc0f60185194": "natywne macOS lista dozwolonych sterowanie komputerem",
+  "70b3188eb73c0b6a": "zrzuty ekranu nagrywanie ekranu sterowanie komputerem"
 }

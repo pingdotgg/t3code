@@ -13948,6 +13948,93 @@
     " % använt vid det här laget"
   ],
   "7a101aceb8045610": [
-    ["count", "plural", { "one": [["count"], " körs"], "other": [["count"], " körs"] }]
-  ]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " körs"],
+        "other": [["count"], " körs"]
+      }
+    ]
+  ],
+  "84b62d969ad8102a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Använde datorkontroller ", ["count"], " gång"],
+        "other": ["Använde datorkontroller ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "3367ba3a1439e17b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte använda datorkontroller ", ["count"], " gång"],
+        "other": ["Försökte använda datorkontroller ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "7c15ab8d94cfc3a4": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Kontrollerade datoråtkomst",
+        "declined": "Avböjde att kontrollera datoråtkomst",
+        "failed": "Kunde inte kontrollera datoråtkomst",
+        "inProgress": "Kontrollerar datoråtkomst",
+        "other": "Kontrollerar datoråtkomst",
+        "stopped": "Slutade kontrollera datoråtkomst"
+      }
+    ]
+  ],
+  "348578075e2aa888": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Läste en Mac-app",
+        "declined": "Avböjde att läsa en Mac-app",
+        "failed": "Kunde inte läsa en Mac-app",
+        "inProgress": "Läser en Mac-app",
+        "other": "Läser en Mac-app",
+        "stopped": "Slutade läsa en Mac-app"
+      }
+    ]
+  ],
+  "cf3f7996960323b8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Använde en Mac-app",
+        "declined": "Avböjde att använda en Mac-app",
+        "failed": "Kunde inte använda en Mac-app",
+        "inProgress": "Använder en Mac-app",
+        "other": "Använder en Mac-app",
+        "stopped": "Slutade använda en Mac-app"
+      }
+    ]
+  ],
+  "47f8ef2adb6f9c6d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Öppnade en Mac-app",
+        "declined": "Avböjde att öppna en Mac-app",
+        "failed": "Kunde inte öppna en Mac-app",
+        "inProgress": "Öppnar en Mac-app",
+        "other": "Öppnar en Mac-app",
+        "stopped": "Slutade öppna en Mac-app"
+      }
+    ]
+  ],
+  "9cf28c0eb4d87302": "Kontrollera datoråtkomst",
+  "bda9f19d146fc4d1": "Läs en Mac-app",
+  "e59697563e24bb0f": "Använd en Mac-app",
+  "d1f938fc0cedf9ae": "Öppna en Mac-app"
 }

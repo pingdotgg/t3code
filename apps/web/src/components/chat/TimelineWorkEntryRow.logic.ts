@@ -32,6 +32,8 @@ export function toolGroupSummaryIconName(
       return "t3-code";
     case "browser":
       return "browser";
+    case "computer":
+      return "computer";
     case "device":
       return "device";
     case "search":

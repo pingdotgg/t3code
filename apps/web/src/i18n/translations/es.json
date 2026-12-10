@@ -23221,5 +23221,103 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % usado entre ", ["accounts"], " cuentas"],
   "39b83a62239554fc": "Restablecer la dirección de las barras de límites de uso al valor predeterminado",
   "1d28859f957f9a4b": "Usado",
-  "4817dcff4ca87b3a": ["Debería haberse usado un ", ["elapsed"], "% a estas alturas"]
+  "4817dcff4ca87b3a": ["Debería haberse usado un ", ["elapsed"], "% a estas alturas"],
+  "84b62d969ad8102a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Se usaron los controles del ordenador ", ["count"], " vez"],
+        "other": ["Se usaron los controles del ordenador ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "3367ba3a1439e17b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Intentó usar los controles del ordenador ", ["count"], " vez"],
+        "other": ["Intentó usar los controles del ordenador ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "7c15ab8d94cfc3a4": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Se comprobó el acceso al ordenador",
+        "declined": "Se rechazó comprobar el acceso al ordenador",
+        "failed": "No se pudo comprobar el acceso al ordenador",
+        "inProgress": "Comprobando el acceso al ordenador",
+        "other": "Comprobando el acceso al ordenador",
+        "stopped": "Se dejó de comprobar el acceso al ordenador"
+      }
+    ]
+  ],
+  "348578075e2aa888": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Se leyó una app de Mac",
+        "declined": "Se rechazó leer una app de Mac",
+        "failed": "No se pudo leer una app de Mac",
+        "inProgress": "Leyendo una app de Mac",
+        "other": "Leyendo una app de Mac",
+        "stopped": "Se dejó de leer una app de Mac"
+      }
+    ]
+  ],
+  "cf3f7996960323b8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Se usó una app de Mac",
+        "declined": "Se rechazó usar una app de Mac",
+        "failed": "No se pudo usar una app de Mac",
+        "inProgress": "Usando una app de Mac",
+        "other": "Usando una app de Mac",
+        "stopped": "Se dejó de usar una app de Mac"
+      }
+    ]
+  ],
+  "47f8ef2adb6f9c6d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Se abrió una app de Mac",
+        "declined": "Se rechazó abrir una app de Mac",
+        "failed": "No se pudo abrir una app de Mac",
+        "inProgress": "Abriendo una app de Mac",
+        "other": "Abriendo una app de Mac",
+        "stopped": "Se dejó de abrir una app de Mac"
+      }
+    ]
+  ],
+  "9cf28c0eb4d87302": "Comprobar acceso al ordenador",
+  "bda9f19d146fc4d1": "Leer una app de Mac",
+  "e59697563e24bb0f": "Usar una app de Mac",
+  "d1f938fc0cedf9ae": "Abrir una app de Mac",
+  "df451b1725174687": "El uso del ordenador requiere un entorno con macOS.",
+  "05ec48e8b1abde31": "Permite que los agentes lean y controlen apps de Mac permitidas en este equipo en segundo plano, también cuando te conectas de forma remota. macOS debe conceder a T3 Code permiso de Accesibilidad. Se aplica la próxima vez que se inicie la sesión del agente.",
+  "c352c78ef8bd5ffd": "Restablecer el acceso de agentes al ordenador al valor predeterminado",
+  "c2887cc619de2abe": "Acceso de agentes al ordenador",
+  "f70749de3f44bf0d": "Permite que los agentes abran, lean y controlen cualquier app de Mac en este equipo, incluidas las apps instaladas más adelante. Desactívalo para permitir solo la lista de abajo.",
+  "0a08e35f24757f93": "Restablecer permitir todas las apps del ordenador al valor predeterminado",
+  "59068c3232c373b7": "Permitir todas las apps del ordenador",
+  "30f075d7c6112bec": "Se usa cuando Permitir todas las apps del ordenador está desactivado. Introduce nombres exactos de apps separados por comas. Una lista vacía no permite ninguna app.",
+  "25dd14e155efd440": "Restablecer las apps permitidas del ordenador al valor predeterminado",
+  "54a5d5ecf78d4023": "Apps permitidas del ordenador",
+  "a19e687b545d168d": "Calculadora, TextEdit",
+  "07775537f342c75f": "Permite que los agentes capturen la ventana de una app permitida, incluso detrás de otras ventanas. También requiere el permiso de Grabación de pantalla de macOS. Déjalo desactivado para control solo de texto.",
+  "b086029a815ef028": "Restablecer permitir capturas de pantalla del ordenador al valor predeterminado",
+  "049bfe026afee8da": "Permitir capturas de pantalla del ordenador",
+  "c030f90780059145": "nativo macOS accesibilidad control remoto uso del ordenador",
+  "b94a6a0740ec18f9": "nativo macOS lista permitida cualquier app uso del ordenador aprobación",
+  "cf11bc0f60185194": "nativo macOS lista permitida uso del ordenador",
+  "70b3188eb73c0b6a": "capturas de pantalla grabación de pantalla uso del ordenador"
 }

@@ -89,6 +89,7 @@ export type T3McpToolSummaryAction =
   | "ci-logs"
   | "ci-rerun"
   | "browser"
+  | "computer"
   | "device"
   | "html-preview"
   | "html-render"
@@ -97,7 +98,7 @@ export type T3McpToolSummaryAction =
 export interface T3McpToolDefinition {
   readonly displayName: string;
   readonly labels: readonly [action: string, running: string, completed: string, detail: string];
-  readonly icon: "t3-code" | "browser" | "device" | "pull-request";
+  readonly icon: "t3-code" | "browser" | "computer" | "device" | "pull-request";
   readonly summaryAction: T3McpToolSummaryAction;
 }
 
@@ -366,6 +367,14 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     "device",
   ),
   device_close: tool(["Close", "Closing", "Closed", "a device"], "device", "device"),
+  computer_status: tool(
+    ["Check", "Checking", "Checked", "computer access"],
+    "computer",
+    "computer",
+  ),
+  computer_snapshot: tool(["Read", "Reading", "Read", "a Mac app"], "computer", "computer"),
+  computer_action: tool(["Use", "Using", "Used", "a Mac app"], "computer", "computer"),
+  computer_open: tool(["Open", "Opening", "Opened", "a Mac app"], "computer", "computer"),
   run_scheduled_task_now: tool(
     ["Run", "Running", "Requested a run of", "a scheduled task"],
     "schedule-run",

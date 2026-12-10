@@ -13323,6 +13323,91 @@
     "% 使用済み"
   ],
   "7a101aceb8045610": [
-    ["count", "plural", { "one": [["count"], " 件実行中"], "other": [["count"], " 件実行中"] }]
-  ]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " 件実行中"],
+        "other": [["count"], " 件実行中"]
+      }
+    ]
+  ],
+  "84b62d969ad8102a": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["コンピューター操作を ", ["count"], " 回使用しました"]
+      }
+    ]
+  ],
+  "3367ba3a1439e17b": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["コンピューター操作を ", ["count"], " 回使用しようとしました"]
+      }
+    ]
+  ],
+  "7c15ab8d94cfc3a4": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "コンピューターアクセスを確認しました",
+        "declined": "コンピューターアクセスの確認は拒否されました",
+        "failed": "コンピューターアクセスを確認できませんでした",
+        "inProgress": "コンピューターアクセスを確認しています",
+        "other": "コンピューターアクセスを確認しています",
+        "stopped": "コンピューターアクセスの確認を中止しました"
+      }
+    ]
+  ],
+  "348578075e2aa888": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Mac アプリを読み取りました",
+        "declined": "Mac アプリの読み取りは拒否されました",
+        "failed": "Mac アプリを読み取れませんでした",
+        "inProgress": "Mac アプリを読み取っています",
+        "other": "Mac アプリを読み取っています",
+        "stopped": "Mac アプリの読み取りを中止しました"
+      }
+    ]
+  ],
+  "cf3f7996960323b8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Mac アプリを操作しました",
+        "declined": "Mac アプリの操作は拒否されました",
+        "failed": "Mac アプリを操作できませんでした",
+        "inProgress": "Mac アプリを操作しています",
+        "other": "Mac アプリを操作しています",
+        "stopped": "Mac アプリの操作を中止しました"
+      }
+    ]
+  ],
+  "47f8ef2adb6f9c6d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Mac アプリを開きました",
+        "declined": "Mac アプリを開く操作は拒否されました",
+        "failed": "Mac アプリを開けませんでした",
+        "inProgress": "Mac アプリを開いています",
+        "other": "Mac アプリを開いています",
+        "stopped": "Mac アプリを開く操作を中止しました"
+      }
+    ]
+  ],
+  "9cf28c0eb4d87302": "コンピューターアクセスを確認",
+  "bda9f19d146fc4d1": "Mac アプリを読み取る",
+  "e59697563e24bb0f": "Mac アプリを操作する",
+  "d1f938fc0cedf9ae": "Mac アプリを開く"
 }

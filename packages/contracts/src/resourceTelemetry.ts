@@ -524,6 +524,55 @@ export const DesktopTelemetryCancelDesktopUpdate = Schema.Struct({
 });
 export type DesktopTelemetryCancelDesktopUpdate = typeof DesktopTelemetryCancelDesktopUpdate.Type;
 
+/** Feedback the agent cursor plays when it reaches its target. */
+export const ComputerCursorCue = Schema.Literals([
+  "point",
+  "look",
+  "click",
+  "doubleClick",
+  "rightClick",
+  "menu",
+  "type",
+  "scrollUp",
+  "scrollDown",
+  "scrollLeft",
+  "scrollRight",
+]);
+export type ComputerCursorCue = typeof ComputerCursorCue.Type;
+
+/**
+ * How long the agent cursor takes to glide `distance` logical pixels. Grows
+ * with the log of distance (Fitts's law) so short hops stay snappy and
+ * cross-screen moves stay readable.
+ */
+export const computerCursorGlideMs = (distance: number): number =>
+  Math.round(Math.min(650, 160 + 80 * Math.log2(1 + Math.max(0, distance) / 30)));
+
+/**
+ * Server -> desktop main: glide a click-through cursor overlay (never the user's mouse) to a
+ * global point in logical px over `durationMs`, then play `cue`. `bounds` frames the target to
+ * highlight; each `cursorId` is its own cursor, tagged `label`.
+ */
+export const DesktopTelemetryShowComputerCursor = Schema.Struct({
+  version: Schema.Literal(1),
+  type: Schema.Literal("showComputerCursor"),
+  x: Schema.Finite,
+  y: Schema.Finite,
+  durationMs: Schema.optional(Schema.Finite),
+  cue: Schema.optional(ComputerCursorCue),
+  cursorId: Schema.optional(Schema.String),
+  label: Schema.optional(Schema.String),
+  bounds: Schema.optional(
+    Schema.Struct({
+      x: Schema.Finite,
+      y: Schema.Finite,
+      width: Schema.Finite,
+      height: Schema.Finite,
+    }),
+  ),
+});
+export type DesktopTelemetryShowComputerCursor = typeof DesktopTelemetryShowComputerCursor.Type;
+
 /** The server accepts requests; the desktop treats this as backend readiness. */
 export const DesktopTelemetryServerReady = Schema.Struct({
   version: Schema.Literal(1),
@@ -546,6 +595,7 @@ export const DesktopTelemetryControlMessage = Schema.Union([
   DesktopTelemetryRequestDesktopUpdate,
   DesktopTelemetryCommitDesktopUpdate,
   DesktopTelemetryCancelDesktopUpdate,
+  DesktopTelemetryShowComputerCursor,
 ]);
 export type DesktopTelemetryControlMessage = typeof DesktopTelemetryControlMessage.Type;
 

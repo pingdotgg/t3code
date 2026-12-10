@@ -15199,5 +15199,89 @@
         "other": [["count"], " działa"]
       }
     ]
-  ]
+  ],
+  "84b62d969ad8102a": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Użyto sterowania komputerem ", ["count"], " razy"],
+        "many": ["Użyto sterowania komputerem ", ["count"], " razy"],
+        "one": ["Użyto sterowania komputerem ", ["count"], " raz"],
+        "other": ["Użyto sterowania komputerem ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "3367ba3a1439e17b": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano użyć sterowania komputerem ", ["count"], " razy"],
+        "many": ["Próbowano użyć sterowania komputerem ", ["count"], " razy"],
+        "one": ["Próbowano użyć sterowania komputerem ", ["count"], " raz"],
+        "other": ["Próbowano użyć sterowania komputerem ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "7c15ab8d94cfc3a4": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Sprawdzono dostęp do komputera",
+        "declined": "Odrzucono sprawdzanie dostępu do komputera",
+        "failed": "Nie udało się sprawdzić dostępu do komputera",
+        "inProgress": "Sprawdzanie dostępu do komputera",
+        "other": "Sprawdzanie dostępu do komputera",
+        "stopped": "Zatrzymano sprawdzanie dostępu do komputera"
+      }
+    ]
+  ],
+  "348578075e2aa888": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Odczytano aplikację Mac",
+        "declined": "Odrzucono odczyt aplikacji Mac",
+        "failed": "Nie udało się odczytać aplikacji Mac",
+        "inProgress": "Odczytywanie aplikacji Mac",
+        "other": "Odczytywanie aplikacji Mac",
+        "stopped": "Zatrzymano odczytywanie aplikacji Mac"
+      }
+    ]
+  ],
+  "cf3f7996960323b8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Użyto aplikacji Mac",
+        "declined": "Odrzucono użycie aplikacji Mac",
+        "failed": "Nie udało się użyć aplikacji Mac",
+        "inProgress": "Używanie aplikacji Mac",
+        "other": "Używanie aplikacji Mac",
+        "stopped": "Zatrzymano używanie aplikacji Mac"
+      }
+    ]
+  ],
+  "47f8ef2adb6f9c6d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Otwarto aplikację Mac",
+        "declined": "Odrzucono otwarcie aplikacji Mac",
+        "failed": "Nie udało się otworzyć aplikacji Mac",
+        "inProgress": "Otwieranie aplikacji Mac",
+        "other": "Otwieranie aplikacji Mac",
+        "stopped": "Zatrzymano otwieranie aplikacji Mac"
+      }
+    ]
+  ],
+  "9cf28c0eb4d87302": "Sprawdź dostęp do komputera",
+  "bda9f19d146fc4d1": "Odczytaj aplikację Mac",
+  "e59697563e24bb0f": "Użyj aplikacji Mac",
+  "d1f938fc0cedf9ae": "Otwórz aplikację Mac"
 }

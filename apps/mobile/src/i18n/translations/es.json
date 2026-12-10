@@ -14109,7 +14109,90 @@
     [
       "count",
       "plural",
-      { "one": [["count"], " en ejecución"], "other": [["count"], " en ejecución"] }
+      {
+        "one": [["count"], " en ejecución"],
+        "other": [["count"], " en ejecución"]
+      }
     ]
-  ]
+  ],
+  "84b62d969ad8102a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Se usaron los controles del ordenador ", ["count"], " vez"],
+        "other": ["Se usaron los controles del ordenador ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "3367ba3a1439e17b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Intentó usar los controles del ordenador ", ["count"], " vez"],
+        "other": ["Intentó usar los controles del ordenador ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "7c15ab8d94cfc3a4": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Se comprobó el acceso al ordenador",
+        "declined": "Se rechazó comprobar el acceso al ordenador",
+        "failed": "No se pudo comprobar el acceso al ordenador",
+        "inProgress": "Comprobando el acceso al ordenador",
+        "other": "Comprobando el acceso al ordenador",
+        "stopped": "Se dejó de comprobar el acceso al ordenador"
+      }
+    ]
+  ],
+  "348578075e2aa888": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Se leyó una app de Mac",
+        "declined": "Se rechazó leer una app de Mac",
+        "failed": "No se pudo leer una app de Mac",
+        "inProgress": "Leyendo una app de Mac",
+        "other": "Leyendo una app de Mac",
+        "stopped": "Se dejó de leer una app de Mac"
+      }
+    ]
+  ],
+  "cf3f7996960323b8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Se usó una app de Mac",
+        "declined": "Se rechazó usar una app de Mac",
+        "failed": "No se pudo usar una app de Mac",
+        "inProgress": "Usando una app de Mac",
+        "other": "Usando una app de Mac",
+        "stopped": "Se dejó de usar una app de Mac"
+      }
+    ]
+  ],
+  "47f8ef2adb6f9c6d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Se abrió una app de Mac",
+        "declined": "Se rechazó abrir una app de Mac",
+        "failed": "No se pudo abrir una app de Mac",
+        "inProgress": "Abriendo una app de Mac",
+        "other": "Abriendo una app de Mac",
+        "stopped": "Se dejó de abrir una app de Mac"
+      }
+    ]
+  ],
+  "9cf28c0eb4d87302": "Comprobar acceso al ordenador",
+  "bda9f19d146fc4d1": "Leer una app de Mac",
+  "e59697563e24bb0f": "Usar una app de Mac",
+  "d1f938fc0cedf9ae": "Abrir una app de Mac"
 }
