@@ -99,6 +99,8 @@ export class DesktopWslEnvironment extends Context.Service<
     // WSL can be uninstalled or installed while Desktop runs, and wsl.exe without WSL opens a
     // Windows install prompt. Ask this, which never runs wsl.exe, before anything that does.
     readonly recheckAvailability: Effect.Effect<boolean>;
+    /** True only when WSL would be available but for an administrator's managed policy. */
+    readonly blockedByPolicy: Effect.Effect<boolean>;
     // UX-only best effort; health checks need probeDistros to distinguish failures from an empty installation.
     readonly listDistros: Effect.Effect<readonly WslDistro[]>;
     readonly probeDistros: Effect.Effect<readonly WslDistro[], DesktopWslDistroListError>;
@@ -1247,37 +1249,50 @@ const wslServiceRegistered = Effect.gen(function* () {
   return yield* wslServiceRegisteredWithRegExe;
 });
 
-export const makeIsAvailable = Effect.fn("DesktopWslEnvironment.makeIsAvailable")(function* (
-  platform: NodeJS.Platform,
-  windir: string,
-): Effect.fn.Return<
-  boolean,
-  never,
-  | FileSystem.FileSystem
-  | Path.Path
-  | DesktopManagedPolicy.DesktopManagedPolicy
-  | ChildProcessSpawner.ChildProcessSpawner
-> {
-  if (platform !== "win32") return false;
-  const path = yield* Path.Path;
-  const fileSystem = yield* FileSystem.FileSystem;
-  const wslExePath = path.join(windir, "System32", "wsl.exe");
-  if (!(yield* fileSystem.exists(wslExePath).pipe(Effect.orElseSucceed(() => false)))) {
-    return false;
-  }
-  // System32\wsl.exe is also an install stub on Windows without WSL, so check for its service.
-  if (!(yield* wslServiceRegistered)) return false;
-  // A server in WSL reads Linux's policy, never this machine's, so a managed machine runs none.
-  return yield* (yield* DesktopManagedPolicy.DesktopManagedPolicy).read.pipe(
-    Effect.map((found) => found === undefined),
-    Effect.orElseSucceed(() => false),
-  );
-});
+export interface DesktopWslAvailability {
+  readonly available: boolean;
+  /** True only when WSL would be available but for an administrator's managed policy. */
+  readonly blockedByPolicy: boolean;
+}
+
+export const makeWslAvailability = Effect.fn("DesktopWslEnvironment.makeWslAvailability")(
+  function* (
+    platform: NodeJS.Platform,
+    windir: string,
+  ): Effect.fn.Return<
+    DesktopWslAvailability,
+    never,
+    | FileSystem.FileSystem
+    | Path.Path
+    | DesktopManagedPolicy.DesktopManagedPolicy
+    | ChildProcessSpawner.ChildProcessSpawner
+  > {
+    if (platform !== "win32") return { available: false, blockedByPolicy: false };
+    const path = yield* Path.Path;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const wslExePath = path.join(windir, "System32", "wsl.exe");
+    if (!(yield* fileSystem.exists(wslExePath).pipe(Effect.orElseSucceed(() => false)))) {
+      return { available: false, blockedByPolicy: false };
+    }
+    // System32\wsl.exe is also an install stub on Windows without WSL, so check for its service.
+    if (!(yield* wslServiceRegistered)) return { available: false, blockedByPolicy: false };
+    // A server in WSL reads Linux's policy, never this machine's, so a managed machine runs none.
+    return yield* (yield* DesktopManagedPolicy.DesktopManagedPolicy).read.pipe(
+      Effect.map((found) =>
+        found === undefined
+          ? { available: true, blockedByPolicy: false }
+          : { available: false, blockedByPolicy: true },
+      ),
+      Effect.orElseSucceed(() => ({ available: false, blockedByPolicy: true })),
+    );
+  },
+);
 
 export interface DesktopWslEnvironmentTestStub {
   readonly isAvailable?: boolean;
   // Defaults to isAvailable.
   readonly recheckAvailability?: () => boolean;
+  readonly blockedByPolicy?: boolean;
   readonly distros?: ReadonlyArray<WslDistro>;
   readonly distroListError?: DesktopWslDistroListError;
   readonly windowsToWslPath?: (distro: string | null, windowsPath: string) => Option.Option<string>;
@@ -1311,6 +1326,7 @@ export const layerTest = (stub: DesktopWslEnvironmentTestStub = {}) => {
       recheckAvailability: Effect.sync(
         () => stub.recheckAvailability?.() ?? stub.isAvailable ?? false,
       ),
+      blockedByPolicy: Effect.succeed(stub.blockedByPolicy ?? false),
       listDistros: probeDistros.pipe(Effect.orElseSucceed(() => [])),
       probeDistros,
       preWarm: Effect.fn("DesktopWslEnvironment.preWarm")(function () {
@@ -1380,7 +1396,7 @@ export const layer = Layer.effect(
     ): Effect.Effect<A, E> =>
       effect.pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
 
-    const recheckAvailability = makeIsAvailable(environment.platform, windir).pipe(
+    const recheckWslAvailability = makeWslAvailability(environment.platform, windir).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provideService(Path.Path, environment.path),
@@ -1389,6 +1405,12 @@ export const layer = Layer.effect(
         yield* DesktopManagedPolicy.DesktopManagedPolicy,
       ),
       Effect.withSpan("desktop.wsl.isAvailable"),
+    );
+    const recheckAvailability = recheckWslAvailability.pipe(
+      Effect.map((availability) => availability.available),
+    );
+    const blockedByPolicy = recheckWslAvailability.pipe(
+      Effect.map((availability) => availability.blockedByPolicy),
     );
     // Cache availability so synchronous IPC bootstrap can read it without yielding to filesystem I/O.
     const isAvailable = Effect.succeed(yield* recheckAvailability);
@@ -1418,6 +1440,7 @@ export const layer = Layer.effect(
     return DesktopWslEnvironment.of({
       isAvailable,
       recheckAvailability,
+      blockedByPolicy,
       listDistros: probeDistros.pipe(
         Effect.orElseSucceed(() => []),
         Effect.withSpan("desktop.wsl.listDistros"),

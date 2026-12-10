@@ -22,6 +22,8 @@ const readWslState: Effect.Effect<
   const wslBackend = yield* DesktopWslBackend.DesktopWslBackend;
   const settings = yield* appSettings.get;
   const available = settings.localEnvironmentEnabled && (yield* wslEnvironment.recheckAvailability);
+  const blockedByPolicy =
+    settings.localEnvironmentEnabled && !available && (yield* wslEnvironment.blockedByPolicy);
   // Listing distros without WSL runs the wsl.exe install stub, which prompts to install WSL.
   const distros = available ? yield* wslEnvironment.listDistros : [];
   const preflightError = yield* wslBackend.lastPreflightError;
@@ -29,6 +31,7 @@ const readWslState: Effect.Effect<
     enabled: settings.wslBackendEnabled,
     distro: settings.wslDistro,
     available,
+    ...(blockedByPolicy ? { blockedByPolicy: true as const } : {}),
     wslOnly: settings.wslOnly,
     distros,
     preflightError: settings.wslOnly ? null : Option.getOrNull(preflightError),
