@@ -1,4 +1,4 @@
-import type { EnvironmentId, PullRequestContextMetadata } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, PullRequestContextMetadata } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { CircleDashedIcon, FilmIcon, ImageIcon } from "lucide-react";
 import {
@@ -22,6 +22,7 @@ import { ContextChip, ContextChipLabel, type ContextChipKind } from "./ContextCh
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "./ui/popover";
 import { PullRequestLinkPreview } from "./pullRequest/PullRequestLinkPreview";
 import { usePullRequestPreviewTarget } from "~/lib/openPullRequestLink";
+import { preloadPullRequestDetailPanel } from "./chat/rightPanelSurfacePreload";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 export const PULL_REQUEST_CHIP_KINDS = {
@@ -64,6 +65,7 @@ export function ContextChipPopover(props: {
   accessibleLabel: string;
   /** Overrides the kind's accent color. */
   accent?: string | undefined;
+  onPreload?: (() => void) | undefined;
   children: ReactNode;
 }) {
   const gt = useGT();
@@ -81,6 +83,8 @@ export function ContextChipPopover(props: {
             render={<button type="button" />}
             aria-label={gt`${{ label: props.accessibleLabel }}. Show details`}
             data-markdown-copy={props.copyMarkdown}
+            onPointerEnter={props.onPreload}
+            onFocus={props.onPreload}
           />
         }
       >
@@ -98,6 +102,7 @@ export function ContextChipPopover(props: {
 export function PullRequestChip(props: {
   metadata: PullRequestContextMetadata;
   environmentId: EnvironmentId | null;
+  projectId: ProjectId | undefined;
   label: string;
   kindLabel: string;
   kind: ContextChipKind;
@@ -105,7 +110,11 @@ export function PullRequestChip(props: {
   onOpen: (event: MouseEvent<HTMLElement>, url: string) => void;
 }) {
   const gt = useGT();
-  const previewTarget = usePullRequestPreviewTarget(props.environmentId, props.metadata.url);
+  const previewTarget = usePullRequestPreviewTarget(
+    props.environmentId,
+    props.metadata.url,
+    props.projectId,
+  );
   const displayState =
     props.metadata.state === "open" && props.metadata.isDraft ? "draft" : props.metadata.state;
   const StateIcon = PULL_REQUEST_STATE_PRESENTATION[displayState].Icon;
@@ -115,6 +124,8 @@ export function PullRequestChip(props: {
       render={<button type="button" />}
       aria-label={gt`Open ${{ kind: props.kindLabel }} ${{ label: props.label }}: ${{ title: props.metadata.title }}`}
       data-markdown-copy={props.copyMarkdown}
+      onPointerEnter={preloadPullRequestDetailPanel}
+      onFocus={preloadPullRequestDetailPanel}
       onClick={(event) => props.onOpen(event, props.metadata.url)}
       onAuxClick={(event) => props.onOpen(event, props.metadata.url)}
     >

@@ -224,6 +224,38 @@ it.effect(
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
+it.effect("renames and removes a project added through a symlink by its real folder", () =>
+  Effect.gen(function* () {
+    const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-v2-project-cli-"));
+    const realRoot = NodeFS.realpathSync(
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-v2-project-real-")),
+    );
+    const linkRoot = `${realRoot}-link`;
+    const otherLinkRoot = `${realRoot}-other-link`;
+    NodeFS.symlinkSync(realRoot, linkRoot, "dir");
+    NodeFS.symlinkSync(realRoot, otherLinkRoot, "dir");
+
+    yield* runCli(["project", "add", linkRoot, "--base-dir", baseDir]);
+    yield* runCli(["project", "add", otherLinkRoot, "--base-dir", baseDir]);
+    const ambiguous = yield* runCli(["project", "remove", realRoot, "--base-dir", baseDir]).pipe(
+      Effect.match({
+        onFailure: (error) => error,
+        onSuccess: () => assert.fail("Two links to one folder must not pick a project."),
+      }),
+    );
+    assert.include(ambiguous.message, "matches several projects");
+    assert.equal((yield* readProjects(baseDir)).projects.length, 2);
+    yield* runCli(["project", "remove", otherLinkRoot, "--base-dir", baseDir]);
+
+    // A shell inside the link reports the real folder, so `.` arrives as realRoot.
+    yield* runCli(["project", "rename", realRoot, "Beta", "--base-dir", baseDir]);
+    assert.equal((yield* readProjects(baseDir)).projects[0]?.title, "Beta");
+
+    yield* runCli(["project", "remove", realRoot, "--base-dir", baseDir]);
+    assert.deepEqual((yield* readProjects(baseDir)).projects, []);
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
 it.effect("does not send a token to whatever took over a dead server's port", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -253,6 +285,40 @@ it.effect("does not send a token to whatever took over a dead server's port", ()
     assert.equal(requests, 0);
     assert.equal((yield* readProjects(baseDir)).projects[0]?.workspaceRoot, workspaceRoot);
   }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("tells the user to pass --force when a live server refuses a nonempty project", () =>
+  Effect.gen(function* () {
+    const { baseDir, project } = yield* makeProjectLookupFixture();
+    const snapshot = yield* readProjects(baseDir);
+    yield* persistServerRuntimeState({
+      path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
+      state: yield* makePersistedServerRuntimeState({
+        config: { host: "127.0.0.1", devUrl: undefined },
+        port: 3_773,
+      }),
+    });
+    const fetch: typeof globalThis.fetch = async (_input, init) =>
+      init?.method === "POST"
+        ? Response.json(
+            {
+              _tag: "EnvironmentRequestInvalidError",
+              code: "invalid_request",
+              reason: "project_not_empty",
+              traceId: "trace-project-not-empty",
+            },
+            { status: 400 },
+          )
+        : Response.json(snapshot);
+
+    const error = yield* runCli(["project", "remove", project.id, "--base-dir", baseDir]).pipe(
+      Effect.provideService(FetchHttpClient.Fetch, fetch),
+      Effect.flip,
+    );
+
+    assert.include(error.message, "not empty");
+    assert.include(error.message, "--force");
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
 const makeProjectLookupFixture = Effect.fn("ProjectCliTest.makeProjectLookupFixture")(function* () {
@@ -432,6 +498,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         );
 
         assert.include(error.message, "not empty");
+        assert.include(error.message, "--force");
         assert.deepEqual(
           (yield* readProjects(baseDir)).projects.map((entry) => entry.id),
           [project.id],
