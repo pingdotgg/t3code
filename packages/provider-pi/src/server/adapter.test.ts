@@ -685,6 +685,86 @@ const startTurn = Effect.fnUntraced(function* (
 });
 
 describe("PiAdapterV2", () => {
+  it.effect.each([
+    { status: "completed", settled: true, terminal: "completed" },
+    { status: "completed", settled: false, terminal: "completed" },
+    { status: "aborted", settled: true, terminal: "interrupted" },
+    { status: "error", settled: true, terminal: "failed" },
+  ])(
+    "settles OMP prompts with $status and sessionSettled=$settled",
+    ({ status, settled, terminal }) =>
+      Effect.gen(function* () {
+        const fake = yield* makeFakePi;
+        const { runtime, takeEvent } = yield* openRuntime(fake);
+        const providerThread = yield* runtime.ensureThread({
+          threadId: THREAD_ID,
+          modelSelection: modelSelection("default"),
+          runtimePolicy,
+        });
+        yield* startTurn(runtime, providerThread);
+        const prompt = yield* fake.takeRequest("prompt");
+        yield* fake.emit({ type: "agent_start" });
+        yield* fake.emit({ type: "agent_end" });
+        yield* fake.emit({
+          type: "prompt_result",
+          id: "earlier-prompt",
+          status: "completed",
+          sessionSettled: true,
+        });
+        // A dialog is a pump barrier: an uncorrelated result must not close the run.
+        yield* fake.emit({
+          type: "extension_ui_request",
+          id: "barrier",
+          method: "input",
+          title: "Barrier",
+        });
+        const barrier = yield* takeEvent(
+          (event) => event.type === "turn.terminal" || event.type === "runtime_request.updated",
+        );
+        assert.equal(barrier.type, "runtime_request.updated");
+        yield* fake.emit({
+          type: "prompt_result",
+          id: prompt["id"],
+          agentInvoked: true,
+          status,
+          sessionSettled: settled,
+          ...(status === "error"
+            ? { error: { message: "Provider rejected the request", retryable: false } }
+            : {}),
+        });
+        if (!settled) {
+          yield* fake.emit({
+            type: "extension_ui_request",
+            id: "background-barrier",
+            method: "input",
+            title: "Background still active",
+          });
+          const pending = yield* takeEvent(
+            (event) =>
+              event.type === "turn.terminal" ||
+              (event.type === "runtime_request.updated" &&
+                event.runtimeRequest.status === "pending"),
+          );
+          assert.equal(pending.type, "runtime_request.updated");
+          yield* fake.emit({ type: "agent_start" });
+          yield* fake.emit({ type: "agent_end" });
+          yield* fake.emit({ type: "session_settled" });
+        }
+        const result = yield* takeEvent((event) => event.type === "turn.terminal");
+        assert.isTrue(result.type === "turn.terminal" && result.status === terminal);
+        yield* startTurn(runtime, providerThread, "default", [], "Next prompt", undefined, 2);
+        const next = yield* fake.takeRequest("prompt");
+        yield* fake.emit({
+          type: "prompt_result",
+          id: next["id"],
+          status: "completed",
+          sessionSettled: true,
+        });
+        const resumed = yield* takeEvent((event) => event.type === "turn.terminal");
+        assert.isTrue(resumed.type === "turn.terminal" && resumed.status === "completed");
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect("rejects unsupported Plan mode before opening a session or starting a turn", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakePi;
@@ -3926,6 +4006,7 @@ describe("PiAdapterV2", () => {
   it.effect.each([
     { text: "/command-only", data: undefined, compacts: false },
     { text: "Plain handled input", data: { disposition: "handled" }, compacts: false },
+    { text: "OMP local command", data: { agentInvoked: false }, compacts: false },
   ])("settles consumed input after its ack: $text", ({ text, data, compacts }) =>
     Effect.gen(function* () {
       const fake = yield* makeFakePi;

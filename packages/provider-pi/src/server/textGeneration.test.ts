@@ -22,6 +22,7 @@ const makeFakePi = (
   models?: ReadonlyArray<Record<string, unknown>>,
   version = "0.84.3",
   thinkingError?: string,
+  completion: "pi" | "omp" = "pi",
 ) =>
   Effect.gen(function* () {
     const stdout = yield* Queue.unbounded<Uint8Array, Cause.Done>();
@@ -41,7 +42,18 @@ const makeFakePi = (
           if (record["type"] === "prompt") {
             yield* emit({ ...response, success: true });
             for (const event of turnEvents) yield* emit(event);
-            yield* emit({ type: "agent_settled" });
+            if (completion === "omp") {
+              yield* emit({ type: "agent_end" });
+              yield* emit({
+                type: "prompt_result",
+                id: record["id"],
+                status: "completed",
+                sessionSettled: false,
+              });
+              yield* emit({ type: "session_settled" });
+            } else {
+              yield* emit({ type: "agent_settled" });
+            }
           } else if (record["type"] === "get_last_assistant_text") {
             yield* emit({ ...response, success: true, data: { text: reply } });
           } else if (record["type"] === "get_available_models" && models !== undefined) {
@@ -83,33 +95,43 @@ const makeFakePi = (
     return { spawner, received };
   });
 
-it.effect("runs Pi offline, since the process is stopped as soon as it answers", () =>
-  Effect.gen(function* () {
-    const pi = yield* makeFakePi(JSON.stringify({ subject: "Update README", body: "" }));
-    const launches: Array<ReadonlyArray<string>> = [];
-    const spawner = ChildProcessSpawner.make((command) => {
-      if (ChildProcess.isStandardCommand(command)) launches.push(command.args.map(String));
-      return pi.spawner.spawn(command);
-    });
-    const textGeneration = yield* makePiTextGeneration(
-      { enabled: true, binaryPath: "pi", launchArgs: "", customModels: [] },
-      {},
-    ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+it.effect.each(["pi", "omp"] as const)(
+  "runs %s offline and stops after session completion",
+  (completion) =>
+    Effect.gen(function* () {
+      const pi = yield* makeFakePi(
+        JSON.stringify({ subject: "Update README", body: "" }),
+        undefined,
+        [],
+        undefined,
+        undefined,
+        undefined,
+        completion,
+      );
+      const launches: Array<ReadonlyArray<string>> = [];
+      const spawner = ChildProcessSpawner.make((command) => {
+        if (ChildProcess.isStandardCommand(command)) launches.push(command.args.map(String));
+        return pi.spawner.spawn(command);
+      });
+      const textGeneration = yield* makePiTextGeneration(
+        { enabled: true, binaryPath: "pi", launchArgs: "", customModels: [] },
+        {},
+      ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
 
-    const result = yield* textGeneration.generateCommitMessage({
-      cwd: process.cwd(),
-      branch: "main",
-      stagedSummary: "M README.md",
-      stagedPatch: "diff --git a/README.md b/README.md",
-      modelSelection: createModelSelection(ProviderInstanceId.make("pi"), "default"),
-    });
+      const result = yield* textGeneration.generateCommitMessage({
+        cwd: process.cwd(),
+        branch: "main",
+        stagedSummary: "M README.md",
+        stagedPatch: "diff --git a/README.md b/README.md",
+        modelSelection: createModelSelection(ProviderInstanceId.make("pi"), "default"),
+      });
 
-    assert.equal(result.subject, "Update README");
-    assert.deepEqual(
-      launches.map((args) => args.filter((arg) => arg === "--offline")),
-      [["--offline"]],
-    );
-  }),
+      assert.equal(result.subject, "Update README");
+      assert.deepEqual(
+        launches.map((args) => args.filter((arg) => arg === "--offline")),
+        [["--offline"]],
+      );
+    }),
 );
 
 const failedTurnWith = (errorMessage: string) => ({

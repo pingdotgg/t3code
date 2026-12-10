@@ -131,14 +131,35 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
           .pipe(Effect.catchTags({ PiRpcError: () => Effect.void }));
       }
 
-      yield* connection.request({ type: "prompt", message: prompt });
+      const promptId = "t3-text-generation";
+      yield* connection.send({ id: promptId, type: "prompt", message: prompt });
       // Provider failures (bad key, rate limit, 5xx) arrive on the assistant
       // `message_end`. Keep only the latest, since Pi can retry and still answer.
       let turnError: string | undefined;
       yield* Effect.gen(function* () {
+        let awaitingSettlement = false;
         while (true) {
           const event = yield* Queue.take(connection.events);
+          if (event["type"] === "response" && event["id"] === promptId) {
+            if (event["success"] === false) {
+              turnError = piTurnErrorDetail(piRecordString(event, "error"));
+              return;
+            }
+            if (piRecordField(event["data"], "agentInvoked") === false) return;
+          }
           if (event["type"] === "agent_settled") return;
+          if (event["type"] === "session_settled" && awaitingSettlement) return;
+          if (event["type"] === "prompt_result" && event["id"] === promptId) {
+            const status = piRecordString(event, "status");
+            if (status !== "completed" && status !== "error" && status !== "aborted") continue;
+            if (status === "error") {
+              turnError = piTurnErrorDetail(piRecordString(event["error"], "message"));
+            } else if (status === "aborted") {
+              turnError = "Pi prompt was aborted.";
+            }
+            if (event["sessionSettled"] === true) return;
+            awaitingSettlement = true;
+          }
           const message = event["message"];
           if (event["type"] === "message_end" && piRecordString(message, "role") === "assistant") {
             turnError =

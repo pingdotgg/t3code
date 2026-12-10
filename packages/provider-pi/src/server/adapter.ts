@@ -387,6 +387,8 @@ interface ActivePiTurn {
   lastLiveUsedTokens: number | null;
   lastMessageUsage: PiMessageTokenUsage | undefined;
   settleProbeGeneration: number;
+  readonly promptResults: Map<string, PiPromptSend["kind"]>;
+  awaitingOmpSettlement: boolean;
   /** An extension may start compaction immediately after Pi emits agent_settled. */
   settleWhenIdle: boolean;
   /** Pi fails a cancelled compact's response too; that is a stop, not a turn failure. */
@@ -753,6 +755,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           ProviderAdapter.ProviderAdapterProtocolError
         >();
         pendingPromptResponses.push({ ...prompt, id });
+        if (threadState?.activeTurn?.providerTurn.id === prompt.providerTurnId) {
+          threadState.activeTurn.promptResults.set(id, prompt.kind);
+        }
       });
       // A just-released prompt has not started its run yet, so a settle probe
       // racing it would see Pi idle. Its ack re-arms the probe instead.
@@ -2336,7 +2341,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         ) {
           pendingWake.events.push(event);
           if (event["type"] === "agent_start") yield* updateProviderSession("running", null);
-          if (event["type"] === "agent_settled") yield* updateProviderSession("ready", null);
+          if (event["type"] === "agent_settled" || event["type"] === "session_settled")
+            yield* updateProviderSession("ready", null);
           return;
         }
         const state = threadState;
@@ -2630,7 +2636,37 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             yield* emitExtensionError(event);
             return;
           }
+          case "prompt_result": {
+            const id = recordString(event, "id");
+            const kind = id === undefined ? undefined : turn?.promptResults.get(id);
+            if (turn === null || id === undefined || kind === undefined) return;
+            const status = recordString(event, "status");
+            if (status !== "completed" && status !== "aborted" && status !== "error") return;
+            turn.promptResults.delete(id);
+            if (status === "error") {
+              turn.failure = makeProviderFailure({
+                message: recordString(event["error"], "message") ?? "Pi prompt failed.",
+                class: "provider_error",
+              });
+            }
+            if (status === "aborted" && kind === "turn_start") turn.nativeAborted = true;
+            turn.awaitingOmpSettlement = true;
+            // OMP can yield while background work will still wake the session.
+            if (event["sessionSettled"] !== true || turn.promptResults.size > 0) return;
+            turn.settleWhenIdle = true;
+            turn.settleProbeGeneration += 1;
+            yield* scheduleSettleProbe(turn, true);
+            return;
+          }
+          case "session_settled":
           case "agent_settled": {
+            if (
+              event["type"] === "session_settled" &&
+              (turn === null ||
+                (!turn.awaitingOmpSettlement && !turn.adoptedWake) ||
+                turn.promptResults.size > 0)
+            )
+              return;
             if (turn?.interrupted === true) {
               if (state === null) return;
               const liveState = yield* request({ type: "get_state" }, 2_000).pipe(
@@ -2641,7 +2677,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               return;
             }
             if (turn !== null) {
-              turn.nativeAborted = event["aborted"] === true;
+              if (event["type"] === "agent_settled") turn.nativeAborted = event["aborted"] === true;
               turn.settleWhenIdle = true;
               turn.settleProbeGeneration += 1;
               if (
@@ -2721,6 +2757,15 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             }
             const responseTurn =
               pendingPrompt?.providerTurnId === turn?.providerTurn.id ? turn : null;
+            const localPromptCompleted = recordField(event["data"], "agentInvoked") === false;
+            if (
+              responseTurn !== null &&
+              pendingPrompt !== undefined &&
+              (event["success"] === false || localPromptCompleted)
+            ) {
+              responseTurn.promptResults.delete(pendingPrompt.id);
+              if (localPromptCompleted) responseTurn.awaitingOmpSettlement = true;
+            }
             if (
               event["success"] === false &&
               nativeCompacting &&
@@ -2735,7 +2780,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               event["success"] === true &&
               pendingPrompt?.kind === "turn_start" &&
               responseTurn !== null &&
-              recordString(event["data"], "disposition") === "handled"
+              (recordString(event["data"], "disposition") === "handled" || localPromptCompleted)
             ) {
               responseTurn.promptMayBeCommandOnly = true;
             }
@@ -2865,6 +2910,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               return;
             }
             if (
+              recordField(data, "isSettled") !== false &&
+              recordField(data, "hasPendingAsyncWork") !== true &&
               recordField(data, "isStreaming") !== true &&
               recordField(data, "isCompacting") !== true &&
               (recordNumber(data, "pendingMessageCount") ?? 0) === 0
@@ -3634,6 +3681,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               lastLiveUsedTokens: null,
               lastMessageUsage: undefined,
               settleProbeGeneration: 0,
+              promptResults: new Map(),
+              awaitingOmpSettlement: false,
               settleWhenIdle: false,
               compactionCancelled: false,
               manualCompactInFlight: compactCommand !== null,
@@ -3701,7 +3750,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 yield* updateProviderSession("running", null);
                 if (wake !== null) {
                   for (const event of wake.events) {
-                    if (!continuation && event["type"] === "agent_settled") {
+                    if (
+                      !continuation &&
+                      (event["type"] === "agent_settled" || event["type"] === "session_settled")
+                    ) {
                       activeTurn.nativeAborted = event["aborted"] === true;
                       activeTurn.settleWhenIdle = true;
                       continue;
