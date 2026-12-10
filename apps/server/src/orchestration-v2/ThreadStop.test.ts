@@ -3,6 +3,7 @@ import { AgentScope } from "@t3tools/shared/AgentScope";
 import {
   CommandId,
   ContextTransferId,
+  EnvironmentId,
   EventId,
   MessageId,
   NodeId,
@@ -32,9 +33,22 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as EventStore from "./EventStore.ts";
 import * as TestClock from "effect/testing/TestClock";
+import { McpSchema, McpServer } from "effect/ai";
 
+import * as McpHttpServer from "../mcp/McpHttpServer.ts";
+import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import * as HandoffTestkit from "../peer/handoff/ThreadHandoff.testkit.ts";
+import * as PeerForwarding from "../peer/PeerForwarding.ts";
+import * as PeerLinkRequests from "../peer/PeerLinkRequests.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
+import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { CLAUDE_PROVIDER } from "./Adapters/ClaudeAdapterV2.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
@@ -47,6 +61,7 @@ import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import { pendingStoppedDelegatedTasks } from "./RestartBackgroundNote.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
+import * as ThreadLaunchService from "./ThreadLaunchService.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -443,6 +458,8 @@ it.effect.each([
         commandId: CommandId.make(`stop-orphan:${childState}`),
         threadId: parentThreadId,
       };
+      const parentBeforeStop = yield* orchestrator.getThreadProjection(parentThreadId);
+      yield* TestClock.adjust("1 day");
       yield* orchestrator.dispatch(
         type === "run.interrupt"
           ? { ...stop, type, runId: parent.runs.at(-1)!.id, holdQueue: true }
@@ -451,6 +468,14 @@ it.effect.each([
             : { ...stop, type },
       );
       const after = yield* orchestrator.getThreadProjection(parentThreadId);
+      // Stopping a task nothing is running is not activity on the thread.
+      if (type === "subagent.stop") {
+        assert.deepEqual(after.thread.updatedAt, parentBeforeStop.thread.updatedAt);
+        assert.deepEqual(
+          (yield* orchestrator.getThreadShell(parentThreadId))?.updatedAt,
+          parentBeforeStop.thread.updatedAt,
+        );
+      }
       // The Lineage stop of one subagent leaves the parent's watches alone.
       assert.lengthOf(
         (after.thread.pullRequests ?? []).filter((link) => link.watch !== undefined),
@@ -514,6 +539,42 @@ it.effect.each([
             ["cancelled"],
           );
         }
+      }
+      // The client follows the task's Stop with one on its child. A child that already
+      // finished keeps its place in recency order and still records that Stop reached it.
+      if (type === "subagent.stop" && childState === "idle") {
+        yield* orchestrator.dispatch({
+          type: "thread.settle",
+          commandId: CommandId.make("settle-orphan-child"),
+          threadId: childThreadId,
+        });
+        const settledChild = yield* orchestrator.getThreadProjection(childThreadId);
+        assert.isNotNull(settledChild.thread.settledAt);
+        const eventStore = yield* EventStore.EventStoreV2;
+        const afterSequence = yield* eventStore.latestSequence({ threadId: childThreadId });
+        yield* TestClock.adjust("1 day");
+        yield* orchestrator.dispatch({
+          type: "thread.stop",
+          commandId: CommandId.make("stop-orphan-child"),
+          threadId: childThreadId,
+        });
+        const written = yield* eventStore
+          .read({ threadId: childThreadId, afterSequence })
+          .pipe(Stream.runCollect);
+        assert.deepEqual(
+          written.map(({ event }) => [
+            event.type,
+            event.type === "turn-item.updated" ? event.payload.type : null,
+          ]),
+          [["turn-item.updated", "run_interrupt_request"]],
+        );
+        const stoppedChild = yield* orchestrator.getThreadProjection(childThreadId);
+        assert.deepEqual(stoppedChild.thread.settledAt, settledChild.thread.settledAt);
+        assert.deepEqual(stoppedChild.thread.updatedAt, settledChild.thread.updatedAt);
+        assert.deepEqual(
+          (yield* orchestrator.getThreadShell(childThreadId))?.updatedAt,
+          settledChild.thread.updatedAt,
+        );
       }
     }).pipe(Effect.provide(layerTest)),
 );
@@ -1815,9 +1876,10 @@ it.effect.each([
   { followUp: "was promoted", startedBeforeRelease: false },
   { followUp: "switched provider instance", startedBeforeRelease: true, switchesInstance: true },
   { followUp: "has fresh context", startedBeforeRelease: true, freshContext: true },
+  { followUp: "is sent over MCP after Force stop", startedBeforeRelease: false, viaMcp: true },
 ])(
-  "Force stop keeps only the session of a queued follow-up that $followUp",
-  ({ startedBeforeRelease, switchesInstance = false, freshContext = false }) =>
+  "Force stop keeps only the session of a follow-up that $followUp",
+  ({ startedBeforeRelease, switchesInstance = false, freshContext = false, viaMcp = false }) =>
     Effect.gen(function* () {
       const cwd = yield* checkpointWorkspace("thread-stop-force-stop-follow-up");
       const driver = adapter.driver;
@@ -1828,6 +1890,7 @@ it.effect.each([
       >();
       const started: Array<ProviderAdapter.ProviderAdapterV2TurnInput> = [];
       const interrupted: Array<ProviderAdapter.ProviderAdapterV2InterruptInput> = [];
+      const interruptStarted = yield* Deferred.make<void>();
       let opened = 0;
       // Fresh context on a one-thread-per-session provider puts the follow-up on its own session.
       // The session itself reports shared threads so fresh-context cleanup leaves the stopped
@@ -1915,7 +1978,16 @@ it.effect.each([
                   });
                 }),
               steerTurn: () => Effect.die("unused"),
-              interruptTurn: (interrupt) => Effect.sync(() => interrupted.push(interrupt)),
+              interruptTurn: (interrupt) =>
+                Effect.sync(() => interrupted.push(interrupt)).pipe(
+                  Effect.andThen(
+                    viaMcp
+                      ? Deferred.succeed(interruptStarted, undefined).pipe(
+                          Effect.andThen(Effect.never),
+                        )
+                      : Effect.void,
+                  ),
+                ),
               respondToRuntimeRequest: () => Effect.die("unused"),
               readThreadSnapshot: () => Effect.die("unused"),
               rollbackThread: () => Effect.die("unused"),
@@ -1962,6 +2034,23 @@ it.effect.each([
         Layer.provideMerge(ServerSettings.layerTest()),
         Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
       );
+      const layerMcp = McpHttpServer.layerOrchestratorToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
+        Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
+        Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
+        Layer.provide(Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({})),
+        Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
+        Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
+        Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
+        Layer.provide(Layer.mock(RemoteDelegation.RemoteDelegation)({})),
+        Layer.provide(HandoffTestkit.layerUnused),
+        Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
+        Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
+        Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provideMerge(layerLive),
+      );
 
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -1995,7 +2084,7 @@ it.effect.each([
         yield* send(threadId, "first", "start_immediately");
         yield* worker.drain();
         yield* Fiber.join(firstRunning);
-        yield* orchestrator.dispatch({
+        const queueFollowUp = orchestrator.dispatch({
           type: "message.dispatch",
           commandId: CommandId.make("send:force-stop-follow-up"),
           threadId,
@@ -2011,26 +2100,91 @@ it.effect.each([
           creationSource: "web",
         });
 
-        const result = yield* threads.forceStopThread({ threadId });
+        const result = yield* viaMcp
+          ? Effect.gen(function* () {
+              const server = yield* McpServer.McpServer;
+              const clientInfo = { name: "force-stop-test", version: "1" };
+              const call = (name: string, args: Record<string, unknown>) =>
+                server.callTool({ name, arguments: { threadId, ...args } }).pipe(
+                  Effect.provideService(McpInvocationContext.McpInvocationContext, {
+                    environmentId: EnvironmentId.make("environment:mcp-force-stop"),
+                    requestNamespace: "client:force-stop-test",
+                    thread: undefined,
+                    client: { sessionId: "force-stop-test", label: "Test", access: "full-access" },
+                    capabilities: new Set<McpInvocationContext.McpCapability>(["orchestration"]),
+                    issuedAt: 0,
+                  }),
+                  Effect.provideService(McpSchema.McpServerClient, {
+                    clientId: 1,
+                    protocolVersion: "2025-06-18",
+                    clientCapabilities: {},
+                    clientInfo,
+                    initializePayload: {
+                      protocolVersion: "2025-06-18",
+                      capabilities: {},
+                      clientInfo,
+                    },
+                    getClient: Effect.die("unused"),
+                  }),
+                );
+              const runId = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!.id;
+              const stop = yield* call("t3_thread_interrupt", { stop: true });
+              assert.deepInclude(stop.structuredContent, { runId, status: "interrupt_requested" });
+              const stopWorker = yield* worker.drain().pipe(Effect.forkScoped);
+              yield* Deferred.await(interruptStarted);
+              yield* TestClock.adjust(ProviderSessionManager.PROVIDER_INTERRUPT_TIMEOUT_MS);
+              yield* Fiber.join(stopWorker);
+              assert.lengthOf(interrupted, 1);
+              assert.equal(
+                (yield* orchestrator.getThreadProjection(threadId)).runs[0]?.status,
+                "running",
+              );
+
+              const result = yield* call("t3_thread_force_stop", { runId });
+              assert.deepEqual(result.structuredContent, {
+                outcome: "released",
+                sharedWithThreadIds: [],
+              });
+              assert.equal(
+                (yield* orchestrator.getThreadProjection(threadId)).runs[0]?.status,
+                "interrupted",
+              );
+              assert.isFalse(yield* sessions.isLive(started[0]!.providerThread.providerSessionId!));
+
+              const followUp = yield* call("t3_thread_send", { message: "follow-up" });
+              assert.isNotTrue(followUp.isError);
+              yield* worker.drain();
+              const retry = yield* call("t3_thread_force_stop", { runId });
+              assert.isTrue(retry.isError);
+              const error = retry.content[0];
+              assert.equal(
+                error?.type === "text" && JSON.parse(error.text).code,
+                "thread_not_interruptible",
+              );
+              return result.structuredContent;
+            })
+          : queueFollowUp.pipe(Effect.andThen(threads.forceStopThread({ threadId })));
         yield* worker.drain();
 
         assert.deepEqual(
           started.map((turn) => turn.runOrdinal),
           [1, 2],
-          "the queued follow-up did not start its turn",
+          "the follow-up did not start its turn",
         );
         assert.equal(
           opened,
-          switchesInstance || freshContext ? 2 : 1,
-          "Force stop tore down the session the follow-up was promoted onto",
+          switchesInstance || freshContext || viaMcp ? 2 : 1,
+          "unexpected number of provider sessions",
         );
         const [stopped, followUp] = [started[0]!, started[1]!];
         const providerSessionId = followUp.providerThread.providerSessionId!;
-        assert.equal(
-          yield* sessions.isLive(stopped.providerThread.providerSessionId!),
-          !switchesInstance && !freshContext,
-          "Force stop kept the stopped run's session for a follow-up on another session",
-        );
+        if (!viaMcp) {
+          assert.equal(
+            yield* sessions.isLive(stopped.providerThread.providerSessionId!),
+            !switchesInstance && !freshContext,
+            "Force stop kept the stopped run's session for a follow-up on another session",
+          );
+        }
         assert.isFalse(
           interrupted.some((interrupt) =>
             String(interrupt.providerTurnId).includes(followUp.attemptId),
@@ -2060,11 +2214,15 @@ it.effect.each([
         });
         yield* worker.drain();
         yield* TestClock.adjust("31 minutes");
+        assert.equal(
+          (yield* orchestrator.getThreadProjection(threadId)).runs[1]?.status,
+          "completed",
+        );
         assert.isFalse(
           yield* sessions.isLive(providerSessionId),
           "the stopped run's unconfirmed turn kept the session from going idle",
         );
-      }).pipe(Effect.provide(layerLive));
+      }).pipe(Effect.provide(layerMcp));
     }),
 );
 

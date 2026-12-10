@@ -2,6 +2,7 @@ import type { ReadAloudHighlight } from "@t3tools/client-runtime/read-aloud";
 import { fileLinkLabelParts } from "@t3tools/shared/fileLinks";
 import {
   readAloudFileParts,
+  readAloudShownText,
   readAloudSourceAtShown,
   spokenWordAt,
   type ReadAloudCue,
@@ -11,6 +12,8 @@ import { readAloudController } from "./readAloud";
 const BLOCK_HIGHLIGHT = "t3-read-aloud-block";
 const WORD_HIGHLIGHT = "t3-read-aloud-word";
 const HOVER_HIGHLIGHT = "t3-read-aloud-hover";
+/** On the root while a reply is read aloud; the `::highlight` rules match only under it. */
+const HIGHLIGHT_MARKER = "data-read-aloud-highlights";
 /** Text a listener never hears: controls, icons, labels the UI adds, and math markup. */
 const UNSPOKEN_SELECTOR =
   "svg, button, [role=button], [data-thread-find-ignore], [aria-hidden=true], .katex";
@@ -45,6 +48,7 @@ let scroller: HTMLElement | null = null;
 let userScrolledAt: number | null = null;
 let hoveredAt: number | null = null;
 let readingId: string | null = null;
+let alignedBlock: { root: HTMLElement; start: number; element: HTMLElement } | null = null;
 // The word being read, for the player's way back to it.
 let readingRange: Range | null = null;
 // Where the word being read is, relative to the view, while it is out of view.
@@ -116,6 +120,8 @@ export function readAloudHighlightRoot(id: string) {
       CSS.highlights.set(WORD_HIGHLIGHT, highlights.word);
       CSS.highlights.set(HOVER_HIGHLIGHT, highlights.hover);
       readAloudController.subscribeHighlight(paint);
+      readAloudController.subscribe(markReading);
+      markReading();
     }
     roots.set(id, element);
     paint();
@@ -155,6 +161,15 @@ function formulaAt(root: HTMLElement, start: number, end: number) {
   return null;
 }
 
+/** The hover underline shows as soon as a reply is being read, before its first word is spoken. */
+function markReading() {
+  const { status } = readAloudController.getSnapshot();
+  document.documentElement.toggleAttribute(
+    HIGHLIGHT_MARKER,
+    status !== "idle" && status !== "error",
+  );
+}
+
 function paint() {
   if (!highlights) return;
   const highlight = readAloudController.getHighlight();
@@ -164,6 +179,7 @@ function paint() {
   tinted = [];
   if (!highlight) {
     readingId = null;
+    alignedBlock = null;
     readingRange = null;
     highlights.hover.clear();
     watchScroller(null);
@@ -175,7 +191,7 @@ function paint() {
     userScrolledAt = null;
   }
   const root = roots.get(highlight.id);
-  const block = root?.isConnected ? blockElement(root, highlight.block) : null;
+  const block = root?.isConnected ? blockElement(root, highlight) : null;
   // A word spoken for a formula has no cue: the formula is tinted as one word.
   const formula =
     root?.isConnected && !highlight.word.cue
@@ -196,14 +212,18 @@ function paint() {
   const first = locate(text, highlight.block.first);
   const last = locate(text, highlight.block.last);
   const word = highlight.word.cue && locate(text, highlight.word.cue);
-  const blockRange =
-    first && last && first.start < last.end ? range(text, first.start, last.end) : null;
-  if (blockRange) addAroundMath(highlights.block, blockRange);
-  else {
-    const whole = document.createRange();
-    whole.selectNodeContents(block);
-    addAroundMath(highlights.block, whole);
+  // Marks set apart after the last word, as in "Prêt ?", are not in its cue; the tint covers them,
+  // but not across a line break, which may start a nested item.
+  const tail = last && /^(?:[^\S\n]*[,.;:!?…])+/.exec(text.value.slice(last.end))?.[0].length;
+  let blockRange =
+    first && last && first.start < last.end
+      ? range(text, first.start, last.end + (tail || 0))
+      : null;
+  if (!blockRange) {
+    blockRange = document.createRange();
+    blockRange.selectNodeContents(block);
   }
+  addAroundMath(highlights.block, blockRange);
   const wordRange = word ? range(text, word.start, word.end) : null;
   if (wordRange) highlights.word.add(wordRange);
   const formulaRange = formula && document.createRange();
@@ -218,7 +238,8 @@ function paint() {
 }
 
 /** The element that renders the block: by its markdown range, else by its text. */
-function blockElement(root: HTMLElement, block: ReadAloudHighlight["block"]) {
+function blockElement(root: HTMLElement, highlight: ReadAloudHighlight) {
+  const { block } = highlight;
   let best: { element: HTMLElement; start: number } | null = null;
   for (const element of root.querySelectorAll<HTMLElement>("[data-speech-start]")) {
     const start = Number(element.dataset.speechStart);
@@ -227,25 +248,51 @@ function blockElement(root: HTMLElement, block: ReadAloudHighlight["block"]) {
     if (start <= block.start && end >= block.end && (!best || start >= best.start))
       best = { element, start };
   }
-  return best ? best.element : blockElementByText(root, block);
+  return best ? best.element : blockElementByText(root, highlight);
 }
 
 /**
  * Words writes source positions only on list items, so paragraphs, headings and table rows
- * carry no range. Take the first innermost block whose text holds the block's first and last words.
+ * carry no range. Take the innermost block whose text holds the block's first and last words.
  */
-function blockElementByText(root: HTMLElement, block: ReadAloudHighlight["block"]) {
+function blockElementByText(root: HTMLElement, highlight: ReadAloudHighlight) {
+  const { block } = highlight;
+  if (
+    alignedBlock?.root === root &&
+    alignedBlock.start === block.start &&
+    root.contains(alignedBlock.element)
+  ) {
+    return alignedBlock.element;
+  }
   // A block shown only as math has no text to match; its formula is tinted instead.
   const { first: firstCue, last: lastCue } = block;
   if (!firstCue || !lastCue) return null;
   const candidates = [...root.querySelectorAll<HTMLElement>(SPEECH_BLOCK_SELECTOR)]
     .filter((element) => !element.querySelector(SPEECH_BLOCK_SELECTOR))
     .map((element) => ({ element, text: spokenText(element) }));
-  for (const { element, text } of candidates) {
+  const matches = candidates.filter(({ text }) => {
     const first = locate(text, firstCue);
     const last = locate(text, lastCue);
-    if (first && last && first.start <= last.start) return element;
+    return first && last && first.start <= last.start;
+  });
+  // Cues distinguish words within a block. Align the whole reply when several blocks match.
+  if (matches.length > 1) {
+    const markdown = readAloudController.getReadingMarkdown(highlight.id);
+    if (markdown !== undefined) {
+      const shown = spokenText(root);
+      const mapping = readAloudShownText(markdown, shown.value, {
+        math: root.querySelector(MATH_SELECTOR) !== null,
+      })(highlight);
+      const anchor = mapping.word ?? mapping.block;
+      const target = anchor && point(shown, anchor.start, false);
+      const element = target?.node.parentElement?.closest<HTMLElement>(SPEECH_BLOCK_SELECTOR);
+      if (element && matches.some((match) => match.element === element)) {
+        alignedBlock = { root, start: block.start, element };
+        return element;
+      }
+    }
   }
+  if (matches[0]) return matches[0].element;
   // A chip, footnote mark, or rendered formula can show an end word differently from how it is
   // spoken; the block still starts or ends with the other one.
   const edge = (text: string) => text.trim().replace(/[^\p{L}\p{N}]+$/u, "");
@@ -258,20 +305,29 @@ function blockElementByText(root: HTMLElement, block: ReadAloudHighlight["block"
 
 /**
  * The markdown offset where reading from a point in message `id`'s rendered markdown starts, such
- * as a clicked block or the start of a selection, or null when the point maps to no spoken word.
- * A block's own source range wins; Words leaves most blocks without one, so their words are matched
- * to the reply's instead.
+ * as a clicked word or the start of a selection, or null when the point maps to no spoken word.
+ * The point's words are matched to the reply's. Words writes a source range only on some blocks;
+ * when a block has one, a match outside it falls back to the block's start.
  */
 export function readAloudSourceAt(id: string, markdown: string, node: Node, offset: number) {
   const root = roots.get(id);
   if (!root?.isConnected || !root.contains(node)) return null;
   const element = node instanceof Element ? node : node.parentElement;
   const block = element?.closest<HTMLElement>(SPEECH_BLOCK_SELECTOR);
-  const start = block && root.contains(block) ? block.dataset.speechStart : undefined;
-  if (start !== undefined) return Number(start);
+  const own =
+    block && root.contains(block) && block.dataset.speechStart !== undefined
+      ? { start: Number(block.dataset.speechStart), end: Number(block.dataset.speechEnd) }
+      : null;
   const text = spokenText(root);
   const at = textOffset(text, node, offset);
-  return at === null ? null : readAloudSourceAtShown(markdown, text.value, at);
+  const from =
+    at === null
+      ? null
+      : readAloudSourceAtShown(markdown, text.value, at, {
+          math: root.querySelector(MATH_SELECTOR) !== null,
+        });
+  if (!own) return from;
+  return from !== null && from >= own.start && from < own.end ? from : own.start;
 }
 
 /** The word under a pointer in message `id` while it is read aloud, as a DOM range. */

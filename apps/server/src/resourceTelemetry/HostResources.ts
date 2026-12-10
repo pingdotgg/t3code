@@ -148,7 +148,7 @@ function psiAverage(text: string, kind: "some" | "full", window: "avg10" | "avg6
 }
 
 export interface PressureSample {
-  /** Linux PSI avg10 percentages for memory. */
+  /** Linux PSI avg10 percentages for memory: the host's, or the server cgroup's without the slice. */
   readonly memorySome: number | null;
   readonly memoryFull: number | null;
   readonly agentsMemoryFull: number | null;
@@ -929,9 +929,19 @@ const make = Effect.fn("makeHostResources")(function* () {
   const samplePressure = Effect.fnUntraced(function* () {
     const linux = platform === "linux";
     const agents = linux ? yield* agentScope.controlGroups : undefined;
-    const memoryPsi = linux ? yield* readFile("/proc/pressure/memory") : "";
+    // Without the agents slice, agents run in the server's cgroup (the container, in one), and
+    // host PSI also counts other cgroups stalled at their own limits, so that cgroup's PSI counts.
+    const serverCgroupPath = linux && agents === undefined ? yield* serverCgroup : null;
+    const serverMemoryPsi =
+      serverCgroupPath === null ? "" : yield* readFile(`${serverCgroupPath}/memory.pressure`);
+    const memoryPsi = linux ? serverMemoryPsi || (yield* readFile("/proc/pressure/memory")) : "";
     const cpuPsi = linux ? yield* readFile("/proc/pressure/cpu") : "";
-    const ioPsi = linux ? yield* readFile("/proc/pressure/io") : "";
+    // Host I/O PSI counts threads idling on io_uring (e.g. Ghostty) as stalled with the disk idle.
+    const ioCgroup = agents === undefined ? serverCgroupPath : `${CGROUP_ROOT}${agents.slice}`;
+    const ioPsi = linux
+      ? (ioCgroup === null ? "" : yield* readFile(`${ioCgroup}/io.pressure`)) ||
+        (yield* readFile("/proc/pressure/io"))
+      : "";
     const agentsPsi =
       agents === undefined ? "" : yield* readFile(`/sys/fs/cgroup${agents.slice}/memory.pressure`);
     const meminfo = agents === undefined ? "" : yield* readFile("/proc/meminfo");
@@ -1136,9 +1146,14 @@ const make = Effect.fn("makeHostResources")(function* () {
         );
       availableMemoryBytes = darwinAvailableMemory(output) ?? availableMemoryBytes;
     }
-    const memoryMax = cgroup
-      ? cgroupNumber(yield* readFile(`${cgroup}/memory.max`), /^(\d+)$/m)
-      : null;
+    // Agents in a slice outside the server's cgroup use host memory, not the server's memory.max.
+    const agents = cgroup ? yield* agentScope.controlGroups : undefined;
+    const agentsOutsideServer =
+      agents !== undefined && !`${CGROUP_ROOT}${agents.slice}/`.startsWith(`${cgroup}/`);
+    const memoryMax =
+      cgroup && !agentsOutsideServer
+        ? cgroupNumber(yield* readFile(`${cgroup}/memory.max`), /^(\d+)$/m)
+        : null;
     const memoryCurrent =
       memoryMax === null
         ? null

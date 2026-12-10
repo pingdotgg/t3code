@@ -116,7 +116,14 @@ import {
   withLaunchingThreads,
 } from "../../state/threadOutbox.ts";
 import { pendingThreadOrderAtom } from "../../state/threadOrder.ts";
-import { environmentProjects, environmentThreadShells } from "../../state/threads.ts";
+import {
+  environmentProjects,
+  environmentThreadShells,
+  steadyNavigationThreadShellsAtom,
+  staleThreadRowEnvironmentIdsAtom,
+  syncingThreadsEnvironmentIdsAtom,
+  useThreadListOnScreen,
+} from "../../state/threads.ts";
 import { type ChipButton, MenuChips } from "../../ui/MenuChips.tsx";
 import {
   type FilterGroup,
@@ -398,7 +405,13 @@ const STATUS_SHOW_DELAY_MS = 800;
  */
 function useConnectionStatus() {
   const m = useMessages();
-  const presentation = workspaceConnectionStatusPresentation(useAtomValue(workspaceStateAtom), m);
+  // The syncing set is already delayed, so it shows without the delay below.
+  const syncingRows = useAtomValue(syncingThreadsEnvironmentIdsAtom).size > 0;
+  const presentation = workspaceConnectionStatusPresentation(
+    useAtomValue(workspaceStateAtom),
+    m,
+    syncingRows,
+  );
   const hasStatus = presentation !== null;
   const [since, setSince] = useState(() => (hasStatus ? Date.now() : null));
   // oxlint-disable-next-line react/purity -- reads the clock only in the render-phase adjustment that runs when the status appears
@@ -407,7 +420,7 @@ function useConnectionStatus() {
   const shown = useDeadlinePassed(
     effectiveSince === null ? null : effectiveSince + STATUS_SHOW_DELAY_MS,
   );
-  return shown ? presentation : null;
+  return shown || presentation?.syncing === true ? presentation : null;
 }
 
 export function HomeScreen() {
@@ -452,10 +465,13 @@ function ChatsContent() {
       : null;
   const [query, setQuery] = useState("");
   const searchQuery = query.trim();
+  const searching = searchQuery !== "";
+  // Results read live rows, so the held list is off screen and catches up meanwhile.
+  useThreadListOnScreen(focused && !searching);
   const shells = useAtomValue(
-    searchQuery.length > 0
+    searching
       ? environmentThreadShells.liveNavigationThreadShellsAtom
-      : environmentThreadShells.navigationThreadShellsAtom,
+      : steadyNavigationThreadShellsAtom,
   );
   const launching = useAtomValue(launchingChatsAtom);
   const threads = useMemo(() => withLaunchingThreads(shells, launching), [shells, launching]);
@@ -627,7 +643,6 @@ function ChatsContent() {
   );
   // A search also matches project titles (scratch projects have none worth matching) and, with
   // several environments, their names. Nothing is built until a search starts.
-  const searching = searchQuery !== "";
   const searchProjectTitleByKey = useMemo(
     () =>
       searching
@@ -986,6 +1001,7 @@ function ChatsContent() {
       ),
     [preferences.threadRowLayout],
   );
+  const syncingEnvironmentIds = useAtomValue(staleThreadRowEnvironmentIdsAtom);
   const contextFor = useCallback(
     (item: ThreadListV2ThreadListItem): ThreadRowContext => {
       const { thread, pinned } = item.item;
@@ -1027,6 +1043,7 @@ function ChatsContent() {
         onStartMultiSelect: startMultiSelect,
         onToggleMultiSelect: toggleMultiSelect,
         sidebarPane: inSidebar,
+        syncing: syncingEnvironmentIds.has(environmentId),
       };
     },
     [
@@ -1052,6 +1069,7 @@ function ChatsContent() {
       startMultiSelect,
       toggleMultiSelect,
       inSidebar,
+      syncingEnvironmentIds,
     ],
   );
   const toggleShelf = useCallback((kind: ShelfKind) => {
@@ -1485,6 +1503,7 @@ function ChatsContent() {
                 status: {
                   label: connectionStatus.label,
                   progress: connectionStatus.showsProgress,
+                  syncing: connectionStatus.syncing,
                   onPress: openEnvironments,
                 },
               }),
