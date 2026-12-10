@@ -29,7 +29,9 @@ export function handoffRequestDisplay(
       return visibility === "local"
         ? { kind: "pending" }
         : { kind: "pending-elsewhere", label: resolve(msg("Waiting in the original thread")) };
+    // The composer's notice says why the move failed; the card keeps the user's answer.
     case "accepted":
+    case "failed":
       return {
         kind: "answered",
         accepted: true,

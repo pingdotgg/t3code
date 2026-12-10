@@ -1662,8 +1662,9 @@ it.live("an agent's accepted move that then fails does not read as accepted", ()
         Effect.map((projection) =>
           projection.turnItems.find((item) => item.type === "handoff_request"),
         ),
-        Effect.flatMap((item) =>
-          item === undefined ? Effect.die("no card") : Effect.succeed(item),
+        Effect.filterOrElse(
+          (item) => item !== undefined,
+          () => Effect.die("no card"),
         ),
       );
       expect(
@@ -1683,6 +1684,16 @@ it.live("an agent's accepted move that then fails does not read as accepted", ()
       expect(failed.thread.handoff).toMatchObject({ state: "failed" });
       // The agent that asked reads the card, not the thread's move: it must not say accepted.
       expect((yield* card).handoffStatus).not.toBe("accepted");
+      const lastError =
+        failed.thread.handoff?.state === "failed" ? failed.thread.handoff.lastError : "";
+      expect(yield* card).toMatchObject({ handoffStatus: "failed", failure: lastError });
+      // The agent ended its turn waiting for the move, so the failure wakes it.
+      const woken = yield* until(a.orchestrator, threadId, (projection) =>
+        projection.messages.some((message) => message.notification?.outcome === "failed"),
+      );
+      expect(
+        woken.messages.find((message) => message.notification?.outcome === "failed")?.text,
+      ).toContain(lastError);
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );

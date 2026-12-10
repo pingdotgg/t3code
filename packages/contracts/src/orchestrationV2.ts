@@ -2074,6 +2074,8 @@ export const OrchestrationV2HandoffRequestStatus = Schema.Literals([
   "accepted",
   "declined",
   "cancelled",
+  /** Accepted, but the move it started failed; `failure` says why. */
+  "failed",
 ]);
 export type OrchestrationV2HandoffRequestStatus = typeof OrchestrationV2HandoffRequestStatus.Type;
 
@@ -2092,6 +2094,9 @@ const OrchestrationV2HandoffRequestFields = {
   handoffStatus: OrchestrationV2HandoffRequestStatus,
   acceptedEnvironmentId: Schema.optional(EnvironmentId),
   acceptedLabel: Schema.optional(Schema.String),
+  /** The move accepting started, so its failure reaches this card. */
+  acceptedHandoffId: Schema.optional(TrimmedNonEmptyString),
+  failure: Schema.optional(Schema.String),
 } as const;
 
 /**
