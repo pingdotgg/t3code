@@ -1,7 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as Net from "@t3tools/shared/Net";
 import {
   EnvironmentId,
   EventId,
@@ -16,32 +14,26 @@ import {
   TurnItemId,
 } from "@t3tools/contracts";
 import { RelayAgentActivityState } from "@t3tools/contracts/relay";
-import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { Command } from "effect/cli";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
-import { makeCli } from "../binCli.ts";
 import * as EnvironmentKeys from "../cloud/environmentKeys.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import {
-  CLOUD_LINKED_USER_ID,
   PUBLISH_AGENT_ACTIVITY_SECRET,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
   RELAY_ISSUER_SECRET,
   RELAY_URL_SECRET,
 } from "../cloud/config.ts";
-import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -172,8 +164,6 @@ const makeTestRelay = Effect.fnUntraced(function* (
     readonly respond?: (attempt: number) => Response;
     readonly failSecretRead?: (name: string) => boolean;
     readonly linked?: boolean;
-    readonly persistentSecrets?: ServerSecretStore.ServerSecretStore["Service"];
-    readonly onPublish?: () => void;
     readonly readShell?: (threadId: ThreadId) => Effect.Effect<OrchestrationV2ThreadShell | null>;
     readonly domainEvents?: Stream.Stream<OrchestrationV2DomainEvent>;
     readonly catchUpThreads?: ReadonlyArray<OrchestrationV2ThreadShell>;
@@ -190,7 +180,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
         ],
   );
   const secretReads: string[] = [];
-  const inMemorySecrets = ServerSecretStore.ServerSecretStore.of({
+  const secrets = ServerSecretStore.ServerSecretStore.of({
     get: (name) =>
       Effect.suspend(() => {
         secretReads.push(name);
@@ -209,13 +199,6 @@ const makeTestRelay = Effect.fnUntraced(function* (
     remove: (name) => Effect.sync(() => void values.delete(name)),
     getOrCreateRandom: unused,
   });
-  const secrets = options.persistentSecrets ?? inMemorySecrets;
-  if (options.persistentSecrets !== undefined) {
-    for (const [name, value] of values) {
-      yield* secrets.set(name, value);
-    }
-    yield* secrets.set(CLOUD_LINKED_USER_ID, new TextEncoder().encode("linked-user"));
-  }
   const currentShell = yield* Ref.make<OrchestrationV2ThreadShell | null>(shell());
   const shellReads: ThreadId[] = [];
   const catchUp = { activitySnapshotReads: 0 };
@@ -306,7 +289,6 @@ const makeTestRelay = Effect.fnUntraced(function* (
         authorization: new Headers(init?.headers).get("authorization"),
         state: payload.state,
       });
-      options.onPublish?.();
       try {
         return Promise.resolve(
           options.respond?.(publications.length) ?? Response.json({ ok: true, deliveries: [] }),
@@ -858,35 +840,18 @@ describe("AgentAwarenessRelay", () => {
   );
 });
 
-it.effect("publishes an approval that arrived while activity was disabled from the CLI", () =>
+it.effect("publishes what changed while disabled once another process re-enables publishing", () =>
   Effect.gen(function* () {
-    const { baseDir } = yield* ServerConfig.ServerConfig;
-    const persistentSecrets = yield* ServerSecretStore.ServerSecretStore;
-    yield* TestClock.setTime(Date.parse(NOW));
     const catchUpThreads = [shell()];
-    const runPublish = (flags: ReadonlyArray<string>) =>
-      Command.runWith(makeCli({ cloudEnabled: true }), { version: "0.0.0" })([
-        "connect",
-        "publish",
-        "--base-dir",
-        baseDir,
-        ...flags,
-      ]);
-    const firstPublication = yield* Deferred.make<void>();
-    const { relay, publications, currentShell } = yield* makeTestRelay({
+    const { relay, secrets, publications, currentShell } = yield* makeTestRelay({
       catchUpThreads,
-      persistentSecrets,
-      onPublish: () => {
-        Deferred.doneUnsafe(firstPublication, Effect.void);
-      },
     });
     yield* relay.start();
     yield* TestClock.adjust("1 second");
-    yield* Deferred.await(firstPublication);
     yield* relay.drain;
     assert.equal(publications.at(-1)?.state?.phase, "running");
 
-    yield* runPublish(["--disable"]);
+    yield* secrets.set(PUBLISH_AGENT_ACTIVITY_SECRET, new TextEncoder().encode("false"));
     const createdAt = yield* DateTime.now;
     const waiting = shell({
       pendingRuntimeRequest: {
@@ -901,19 +866,12 @@ it.effect("publishes an approval that arrived while activity was disabled from t
     yield* relay.publishThread(THREAD_ID);
     assert.equal(publications.at(-1)?.state?.phase, "running");
 
-    yield* runPublish([]);
-    yield* TestClock.adjust("5 minutes");
+    // `t3 connect publish` writes the secret from its own process and cannot request a catch-up.
+    yield* secrets.set(PUBLISH_AGENT_ACTIVITY_SECRET, new TextEncoder().encode("true"));
+    yield* TestClock.adjust("5 seconds");
     yield* relay.drain;
     assert.equal(publications.at(-1)?.state?.phase, "waiting_for_approval");
-  }).pipe(
-    Effect.provide(
-      ServerSecretStore.layer.pipe(
-        Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "activity-toggle-" })),
-        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, Net.layer)),
-        Layer.provideMerge(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))),
-      ),
-    ),
-  ),
+  }),
 );
 
 it.effect("catches up after startup without polling after success", () =>

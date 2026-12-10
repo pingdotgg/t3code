@@ -29,9 +29,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -995,8 +993,6 @@ export const make = Effect.gen(function* () {
     return "published" as const;
   });
 
-  let catchUpRun: Deferred.Deferred<void> | undefined;
-
   // Many environments never link, so while unlinked the retry backs off from 5
   // s to 60 s. A linked environment keeps the 5 s retry, because `t3 connect
   // publish` can turn publishing on from another process. Keep this untraced:
@@ -1006,11 +1002,8 @@ export const make = Effect.gen(function* () {
   ) {
     let unlinkedRetryDelayMs = 5_000;
     while (true) {
-      const run = yield* Deferred.make<void>();
-      catchUpRun = run;
       const result = yield* publishActiveThreadsUnsafe.pipe(
         Effect.orElseSucceed(() => "failed" as const),
-        Effect.ensuring(Deferred.done(run, Exit.void)),
       );
       if (result === "published") {
         if (logEnabledWhenReady) {
@@ -1112,9 +1105,7 @@ export const make = Effect.gen(function* () {
 
   return AgentAwarenessRelay.of({
     publishThread,
-    drain: Effect.suspend(() =>
-      catchUpRun === undefined ? Effect.void : Deferred.await(catchUpRun),
-    ).pipe(Effect.andThen(worker.drain)),
+    drain: worker.drain,
     requestCatchUp: Effect.fn("AgentAwarenessRelay.requestCatchUp")(function () {
       return Queue.offer(catchUpRequests, undefined).pipe(Effect.asVoid);
     }),
