@@ -289,6 +289,11 @@ describe("composer rich text document model", () => {
     expect(roundTrip(value).value).toBe(value);
   });
 
+  it("keeps a ten-digit number at line start as a paragraph, not an ordered list", () => {
+    const json = buildDocJson("1234567890. call me", () => null);
+    expect(json.content?.[0]?.type).toBe("paragraph");
+  });
+
   it.each([
     "> line one\n> line two",
     "> **bold** and @README.md inside",
@@ -450,6 +455,13 @@ describe("serializeSelection", () => {
     expect(copy("- one\n- two\n- three", "one", "two")).toBe("- one\n- two");
     expect(copy("3) one\n4) two", "one", "two")).toBe("3) one\n4) two");
     expect(copy("- [ ] one\n- [x] two", "one", "two")).toBe("- [ ] one\n- [x] two");
+  });
+
+  it.each([
+    ["- one\n  - two\n    - three\n  - four\n- five", "three", "    - three\n  - four\n- five"],
+    ["- [x] one\n  - [ ] two\n- [ ] five", "two", "  - [ ] two\n- [ ] five"],
+  ])("omits the marker of a parent item whose text is not selected: %j", (value, first, copied) => {
+    expect(copy(value, first, "five")).toBe(copied);
   });
 });
 

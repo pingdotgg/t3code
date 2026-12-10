@@ -400,6 +400,19 @@ describe("resolveChatShortcutCommand", () => {
     );
   });
 
+  it("lets an app shortcut the caller ignores shadow a script bound to the same keys", () => {
+    const primary = compile([{ shortcut: modShortcut("k"), command: "commandPalette.toggle" }]);
+    const active = compile([{ shortcut: modShortcut("k"), command: "script.setup.run" }]);
+
+    assert.strictEqual(
+      resolveChatShortcutCommand(event({ key: "k", ctrlKey: true }), primary, active, {
+        platform: "Linux",
+        matchCommand: (command) => command === "script.setup.run",
+      }),
+      "commandPalette.toggle",
+    );
+  });
+
   it("keeps app shortcuts on the primary environment when the active environment remaps them", () => {
     const primary = compile([{ shortcut: modShortcut("j"), command: "terminal.toggle" }]);
     const active = compile([{ shortcut: modShortcut("t"), command: "terminal.toggle" }]);
@@ -640,5 +653,36 @@ describe("composer and pull request shortcuts", () => {
         "composer.effort",
       );
     }
+  });
+
+  it("reads context only once a binding the caller handles matches the key", () => {
+    let reads = 0;
+    const readContext = () => {
+      reads += 1;
+      return { composerFocus: true, editableFocus: true, composerRequiresModifier: true };
+    };
+    const options = { platform: "MacIntel", readContext };
+
+    assert.isNull(
+      resolveShortcutCommand(event({ key: "a" }), DEFAULT_RESOLVED_KEYBINDINGS, options),
+    );
+    assert.isFalse(
+      isSidebarToggleShortcut(
+        event({ key: "k", metaKey: true }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        options,
+      ),
+    );
+    assert.strictEqual(reads, 0);
+
+    assert.strictEqual(
+      resolveShortcutCommand(
+        event({ key: "Enter", metaKey: true, shiftKey: true }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        options,
+      ),
+      "composer.sendAndNextThread",
+    );
+    assert.isAbove(reads, 0);
   });
 });

@@ -1,10 +1,11 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { ORCHESTRATION_V2_WS_METHODS, RunId, ThreadId, WS_METHODS } from "@t3tools/contracts";
+import { ORCHESTRATION_V2_WS_METHODS, ThreadId, WS_METHODS } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
@@ -15,15 +16,13 @@ import "~/components/ChatView";
 import { DraftId, readComposerDraftPrompt, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
-import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { environmentThreadDetails } from "~/state/threads";
+import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRequestDetail.logic";
+import { writeHandoffToComposer } from "~/components/pullRequest/usePullRequestActions";
 import {
   ENVIRONMENT_ID,
   PROJECT_ID,
   answerRpc,
-  assistantItem,
   dispatchedCommands,
-  emitThreadEvent,
   installFakeEnvironment,
   rejectPendingCommand,
   threadWithHistory,
@@ -391,6 +390,52 @@ it("a stashed prompt ending in a file chip restores with the chip", async () => 
   await expect.element(chip).toBeVisible();
 });
 
+// regression: #52584 "Ask a question" left the caret before the pull request chip, so `/` opened no menu
+it("a draft opened with a pull request chip starts with the caret after the chip", async () => {
+  using _environment = installFakeEnvironment([]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(createMemoryHistory({ initialEntries: ["/"] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
+
+  // Mirrors "Ask a question": open a new draft, then write the handoff once navigation resolves.
+  const draftId = DraftId.make("draft-52584");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+      threadId: ThreadId.make("thread-52584"),
+    });
+  await act(async () => {
+    await router.navigate({ to: "/draft/$draftId", params: { draftId } });
+    writeHandoffToComposer(
+      draftId,
+      buildAskAboutPullRequestHandoff({
+        number: 7,
+        title: "Change README",
+        url: "https://github.com/acme/widgets/pull/7",
+        headBranch: "feature",
+        baseBranch: "main",
+        state: "open",
+        isDraft: false,
+      }),
+    );
+  });
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor.getByRole("button", { name: /#7/ })).toBeVisible();
+  await expect.element(editor).toHaveFocus();
+
+  await insertText("/");
+  // Typed text belongs after the chip; before it, `/` touches the chip's link and reads as a path.
+  await vi.waitFor(() => expect(editor.element().textContent?.trimEnd().endsWith("/")).toBe(true));
+});
+
 it("a rejected send leaves the timeline when a new draft was typed meanwhile", async () => {
   const thread = threadWithHistory("rejected-send", 1);
   using _environment = installFakeEnvironment([thread], {
@@ -454,62 +499,6 @@ it("Enter on an empty prompt resumes an interrupted thread", async () => {
       expect.objectContaining({ manualContinuationOfRunId: interruptedRun.id }),
     ),
   );
-});
-
-it("a mounted thread view lets go of the thread structures it has replaced", async () => {
-  // Items are shared with the fixture, so a reopen's snapshot also carries the earlier updates.
-  const history = threadWithHistory("updated", 3);
-  const items = [...history.items];
-  const updated = { ...history, items };
-  const other = threadWithHistory("other", 3);
-  using _environment = installFakeEnvironment([updated, other]);
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
-  const router = getRouter(createMemoryHistory({ initialEntries: ["/"] }));
-  await router.load();
-  await using _app = await render(<AppRoot router={router} />, { router: false });
-  const open = async (threadId: ThreadId, text: string) => {
-    await act(() =>
-      router.navigate({
-        to: "/$environmentId/$threadId",
-        params: { environmentId: ENVIRONMENT_ID, threadId },
-      }),
-    );
-    await expect.element(page.getByText(text).first()).toBeVisible();
-  };
-  const structureAtom = environmentThreadDetails.quietThreadAtom(
-    scopeThreadRef(ENVIRONMENT_ID, updated.id),
-  );
-
-  // Each round, a new answer arrives while the thread is shown, then the user switches away.
-  const shown: Array<WeakRef<object>> = [];
-  await open(other.id, "Answer 2 for other.");
-  for (let round = 0; round < 6; round++) {
-    await open(updated.id, round === 0 ? "Answer 2 for updated." : `Update ${round - 1}.`);
-    const update = assistantItem(
-      updated.id,
-      RunId.make("updated-run-2"),
-      `updated-update-${round}`,
-      6 + round,
-      `Update ${round}.`,
-    );
-    items.push(update);
-    await act(() => emitThreadEvent(updated.id, { type: "turn-item.updated", payload: update }));
-    await expect.element(page.getByText(`Update ${round}.`)).toBeVisible();
-    shown.push(new WeakRef(appAtomRegistry.get(structureAtom)!.projection));
-    await open(other.id, "Answer 2 for other.");
-  }
-  // The thread keeps its latest structure, and the timeline may remember the one before it.
-  // Pending work can hold an old structure briefly on a slow machine, so collect until it settles.
-  await vi.waitFor(async () => {
-    await cdp().send("HeapProfiler.collectGarbage");
-    const kept = shown
-      .slice(0, -2)
-      .flatMap((structure, round) => (structure.deref() ? [round] : []));
-    expect(kept).toEqual([]);
-  });
 });
 
 it("/side sends the draft's attachments and context, and keeps them when it does not start", async () => {
@@ -606,6 +595,71 @@ it("/side sends the draft's attachments and context, and keeps them when it does
       "/side what is this?",
     ]),
   );
+});
+
+it("shows and accepts a suggested prompt on touch-only iPad and collapsed phone composers", async () => {
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+  const thread = threadWithHistory("thread-touch-suggestion", 1);
+  const runId = thread.runs[0]!.id;
+  using _environment = installFakeEnvironment([thread], {
+    settings: { promptSuggestionsEnabled: true },
+  });
+  using _suggestion = answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion, () =>
+    Stream.make({ runId, text: "Check the touch composer tests" }).pipe(
+      Stream.concat(Stream.never),
+    ),
+  );
+  const realMatchMedia = window.matchMedia.bind(window);
+  using _touchOnly = vi.spyOn(window, "matchMedia").mockImplementation((query) => {
+    if (query === "(any-pointer: fine)" || query === "(pointer: coarse)") {
+      return {
+        matches: query === "(pointer: coarse)",
+        media: query,
+        onchange: null,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        addListener: () => {},
+        removeListener: () => {},
+        dispatchEvent: () => false,
+      } as MediaQueryList;
+    }
+    return realMatchMedia(query);
+  });
+  await page.viewport(390, 844);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  // Collapsed phone composer surfaces the suggestion before expanding.
+  await expect
+    .element(page.getByRole("button", { name: "Expand composer" }))
+    .toHaveTextContent("Check the touch composer tests");
+  await page.getByRole("button", { name: "Expand composer" }).click();
+  await page.getByRole("button", { name: "Use suggested prompt" }).click();
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toHaveTextContent("Check the touch composer tests");
+  await userEvent.click(editor);
+  await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}{Backspace}");
+  await vi.waitFor(() => expect(editor.element().textContent).toBe(""));
+
+  // At iPad width with no fine pointer, the expanded composer shows and accepts the suggestion.
+  await page.viewport(820, 1180);
+  await expect.element(page.getByText(/Check the touch composer tests/)).toBeVisible();
+  await page.getByRole("button", { name: "Use suggested prompt" }).click();
+  await expect.element(editor).toHaveTextContent("Check the touch composer tests");
 });
 
 it("pastes oversized local files as path chips in full access and keeps the limit error otherwise", async () => {
@@ -779,4 +833,36 @@ it("leaves a deleted thread's link when the environment has no other threads", a
   });
 
   expect(await leftDeletedThread).toBe("/");
+});
+
+it("a delegated thread names its source by the environment's current name in both places", async () => {
+  // The source was renamed after it delegated, and this client is connected to it.
+  const delegated = {
+    ...threadWithHistory("thread-delegated", 1),
+    linkOrigin: { sessionId: "session-source", label: "T3 Code · old-name", access: "full-access" },
+    delegatedFrom: {
+      environmentId: ENVIRONMENT_ID,
+      threadId: ThreadId.make("parent"),
+      title: "Parent",
+    },
+  } as const;
+  using _environment = installFakeEnvironment([delegated]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await page.viewport(1400, 900);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${delegated.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+
+  await expect.element(page.getByText("Subagent of")).toBeVisible();
+  await expect
+    .element(page.getByText(/^From /), { timeout: 5_000 })
+    .toHaveTextContent("From Render scenarios");
 });

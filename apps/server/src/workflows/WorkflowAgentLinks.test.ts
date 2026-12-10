@@ -20,7 +20,7 @@ interface Call {
 }
 
 /** The other environment, played by the test: each tool answers from a list, in order. */
-const peer = (answers: Record<string, ReadonlyArray<unknown>>, enabled = true) => {
+const peer = (answers: Record<string, ReadonlyArray<unknown>>, disabled?: string) => {
   const calls: Array<Call> = [];
   const left = new Map(Object.entries(answers).map(([tool, list]) => [tool, [...list]]));
   const layer = Layer.merge(
@@ -40,7 +40,7 @@ const peer = (answers: Record<string, ReadonlyArray<unknown>>, enabled = true) =
           }),
       }),
     ),
-    Layer.mock(PeerLinks.PeerLinks)({ enabled: Effect.succeed(enabled) }),
+    Layer.mock(PeerLinks.PeerLinks)({ disabled }),
   );
   return { calls, layer };
 };
@@ -162,16 +162,16 @@ it.effect("registers a folder that is not a project there yet", () =>
   }),
 );
 
-it.effect("does not start anything while linked environments is off", () =>
+it.effect("does not start anything while a policy turns links off", () =>
   Effect.gen(function* () {
-    const there = peer({}, false);
+    const there = peer({}, "Example Corp turned linked environments off.");
     const error = yield* Effect.provide(
       Effect.flatMap(WorkflowAgentLinks.make, (links) =>
         links.start(input, "env-b", "workflow:k", EnvironmentId.make("env-a")),
       ),
       there.layer,
     ).pipe(Effect.flip);
-    assert.match(error.reason, /Linked environments is off/);
+    assert.match(error.reason, /Example Corp/);
     assert.deepStrictEqual(there.calls, []);
   }),
 );
@@ -223,33 +223,37 @@ it.effect("waits in pieces, rides out a dropped route, and returns the output an
 
 it.effect("a restarted turn there gives the result of the turn that continued it", () =>
   Effect.gen(function* () {
-    const there = peer({
-      t3_thread_wait: [
-        { ...waited, runId: "turn-2", status: "completed", timedOut: false, output: { pr: 7 } },
-      ],
-      t3_thread_read: [
-        {
-          recentRuns: [
-            { runId: "turn-2", status: "completed" },
-            { runId: "turn-1", status: "interrupted" },
-          ],
-          items: [],
-        },
-        page([assistant(3, "turn-2", "Done, pushed.")]),
-      ],
-    });
-    const result = yield* Effect.provide(
-      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
-        links.result({ threadId: "thread-1", turnId: "turn-1" }, "env-b"),
-      ),
-      there.layer,
-    );
-    assert.deepStrictEqual(result, {
-      ending: "completed",
-      detail: "",
-      reply: "Done, pushed.",
-      output: { pr: 7 },
-    });
+    for (const newer of [0, 50]) {
+      const history = [
+        ...Array.from({ length: newer }, (_, index) => ({
+          runId: `newer-${index}`,
+          status: "completed",
+        })),
+        { runId: "turn-2", status: "completed" },
+        { runId: "turn-1", status: "interrupted" },
+      ];
+      const there = peer({
+        t3_thread_wait: [
+          { ...waited, runId: "turn-2", status: "completed", timedOut: false, output: { pr: 7 } },
+        ],
+        t3_thread_read: [
+          { recentRuns: history.slice(0, 50), items: [] },
+          page([assistant(3, "turn-2", "Done, pushed.")]),
+        ],
+      });
+      const result = yield* Effect.provide(
+        Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+          links.result({ threadId: "thread-1", turnId: "turn-1" }, "env-b"),
+        ),
+        there.layer,
+      );
+      assert.deepStrictEqual(result, {
+        ending: "completed",
+        detail: "",
+        reply: "Done, pushed.",
+        output: { pr: 7 },
+      });
+    }
   }),
 );
 
