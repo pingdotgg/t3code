@@ -986,6 +986,15 @@ const program = Effect.gen(function* () {
         writeJsonRpcNotification("session/update", {
           sessionId: requestedSessionId,
           update: {
+            sessionUpdate: "terminal_update",
+            terminalId: "idle-error-terminal",
+            command: "sleep 30",
+            output: { data: Buffer.from("waiting\n").toString("base64") },
+          },
+        });
+        writeJsonRpcNotification("session/update", {
+          sessionId: requestedSessionId,
+          update: {
             sessionUpdate: "state_update",
             state: "idle",
             stopReason: "error",
@@ -1285,27 +1294,6 @@ const program = Effect.gen(function* () {
             kind: "execute",
             status: "completed",
             content: [{ type: "terminal", terminalId: "early-terminal-id" }],
-          },
-          {
-            sessionUpdate: "terminal_update",
-            terminalId: "announced-later-terminal",
-            command: "echo hi",
-            output: { data: Buffer.from("hi\n").toString("base64") },
-            exitStatus: { exitCode: 0 },
-          },
-          {
-            sessionUpdate: "tool_call_update",
-            toolCallId: "terminal-first-announced-later",
-            title: "Bash",
-            kind: "execute",
-            status: "in_progress",
-            rawInput: { command: "echo hi" },
-          },
-          {
-            sessionUpdate: "tool_call_update",
-            toolCallId: "terminal-first-announced-later",
-            status: "completed",
-            content: [{ type: "terminal", terminalId: "announced-later-terminal" }],
           },
           { sessionUpdate: "state_update", state: "requires_action" },
           { sessionUpdate: "state_update", state: "running" },
