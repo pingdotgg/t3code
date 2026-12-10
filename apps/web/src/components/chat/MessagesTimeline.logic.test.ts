@@ -1932,7 +1932,7 @@ describe("v2 run and attempt history", () => {
     "folds a stopped turn once a newer turn has run after it (stop requested first: %s)",
     (requestedFirst) => {
       const time = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
-      const work = (id: string, runId: string, second: number) => ({
+      const work = (id: string, runId: string, second: number, stoppedSecond?: number) => ({
         id,
         kind: "work" as const,
         createdAt: time(second),
@@ -1942,6 +1942,17 @@ describe("v2 run and attempt history", () => {
           runId: runId as never,
           label: "Ran command",
           tone: "tool" as const,
+          ...(stoppedSecond === undefined
+            ? {}
+            : {
+                projectedItem: {
+                  item: {
+                    type: "command_execution",
+                    status: "interrupted",
+                    completedAt: DateTime.makeUnsafe(time(stoppedSecond)),
+                  },
+                } as never,
+              }),
         },
       });
       const message = (
@@ -2000,7 +2011,7 @@ describe("v2 run and attempt history", () => {
           message("prompt-1", "user", null, 0),
           ...(requestedFirst ? [interrupt("run_interrupt_request", 1)] : []),
           work("stopped-work-1", "turn-1", 2),
-          work("stopped-work-2", "turn-1", 4),
+          work("stopped-work-2", "turn-1", 4, 5),
           interrupt("run_interrupt_result", 5),
           message("prompt-2", "user", null, 10),
           work("next-work", "turn-2", 12),
@@ -2022,7 +2033,7 @@ describe("v2 run and attempt history", () => {
       expect(foldedRunIds).toContain("turn-1");
       expect(rows.some((row) => row.id === "stopped-work-1")).toBe(false);
       expect(rows.find((row) => row.id === "turn-fold:turn-1")).toMatchObject({
-        label: "You stopped after 4s",
+        label: "You stopped after 5s",
       });
     },
   );
