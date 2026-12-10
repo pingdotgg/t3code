@@ -24,6 +24,7 @@ import { outputRequestProblem } from "../../../orchestration-v2/runOutput.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
+import * as NativeSessionFiles from "../../../peer/handoff/NativeSessionFiles.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
 import * as Project from "../../../project/ProjectService.ts";
@@ -689,6 +690,69 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                 history: input.history,
                 uploadOwner: McpInvocationContext.pendingUploadOwner(scope),
               });
+        const sessions = yield* NativeSessionFiles.NativeSessionFiles;
+        const movedSessions = input.nativeSessions;
+        const installNativeSessions =
+          movedSessions === undefined
+            ? undefined
+            : (target: { readonly threadId: ThreadId; readonly worktreePath: string | null }) =>
+                handoffs
+                  .readNativeSessions({
+                    nativeSessions: movedSessions,
+                    uploadOwner: McpInvocationContext.pendingUploadOwner(scope),
+                  })
+                  .pipe(
+                    Effect.flatMap(({ sessions: carried }) =>
+                      Effect.forEach(carried, (entry) => {
+                        const runsHere = providers.some(
+                          (candidate) =>
+                            candidate.enabled &&
+                            candidate.instanceId === entry.providerInstanceId &&
+                            candidate.driver === entry.session.driver,
+                        );
+                        if (!runsHere) {
+                          // The conversation must continue in its own session; an older one for a
+                          // provider this machine does not run could never be resumed here.
+                          return entry.active
+                            ? Effect.fail(
+                                new OrchestratorMcpFailure({
+                                  code: "invalid_request",
+                                  message: `This machine has no ${entry.session.driver} provider named ${entry.providerInstanceId} to continue the thread's session in.`,
+                                }),
+                              )
+                            : Effect.logInfo("thread-import.native-session-left-out", {
+                                providerInstanceId: entry.providerInstanceId,
+                                driver: entry.session.driver,
+                              }).pipe(Effect.as([]));
+                        }
+                        return sessions
+                          .install({
+                            providerInstanceId: entry.providerInstanceId,
+                            session: entry.session,
+                            cwd: target.worktreePath ?? project.workspaceRoot,
+                            threadId: target.threadId,
+                          })
+                          .pipe(
+                            Effect.mapError(
+                              (error) =>
+                                new OrchestratorMcpFailure({
+                                  code: "invalid_request",
+                                  message: error.message,
+                                }),
+                            ),
+                            Effect.as([
+                              {
+                                providerInstanceId: entry.providerInstanceId,
+                                driver: entry.session.driver,
+                                nativeId: entry.session.nativeId,
+                                movedHistorySeen: entry.movedHistorySeen,
+                                active: entry.active,
+                              },
+                            ]),
+                          );
+                      }).pipe(Effect.map((installed) => installed.flat())),
+                    ),
+                  );
         // A moved thread keeps its group only where Thread groups is on.
         const { group, ...moved } = input;
         return yield* imports
@@ -701,6 +765,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             linkOrigin,
             ...(workspace === undefined ? {} : { workspace }),
             ...(historyItems === undefined ? {} : { historyItems }),
+            ...(installNativeSessions === undefined ? {} : { installNativeSessions }),
           })
           .pipe(
             Effect.mapError((error) =>

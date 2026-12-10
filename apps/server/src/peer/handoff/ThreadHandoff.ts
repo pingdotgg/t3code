@@ -10,6 +10,7 @@ import {
   type OrchestrationV2ThreadHandoff,
   type OrchestrationV2TurnItem,
   OrchestratorMcpImportedHistory,
+  OrchestratorMcpNativeSessions,
   type OrchestratorMcpImportedMessage,
   type ProjectId,
   type RuntimeMode,
@@ -51,6 +52,7 @@ import { projectFolders } from "../../workspace/WorkspaceFolders.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
 import * as HandoffGit from "./HandoffGit.ts";
+import * as NativeSessionFiles from "./NativeSessionFiles.ts";
 
 /** What the thread there starts with, unless the move names its own. */
 const DEFAULT_CONTINUATION =
@@ -180,6 +182,16 @@ const UNSETTLED_ITEM_STATUSES: ReadonlySet<OrchestrationV2TurnItem["status"]> = 
 ]);
 
 const encodeHistory = Schema.encodeEffect(Schema.fromJsonString(OrchestratorMcpImportedHistory));
+const encodeNativeSessions = Schema.encodeEffect(
+  Schema.fromJsonString(OrchestratorMcpNativeSessions),
+);
+
+/** Provider threads whose native session a later run here would resume. */
+const RESUMABLE_PROVIDER_THREAD_STATUSES: ReadonlySet<string> = new Set([
+  "not_loaded",
+  "idle",
+  "active",
+]);
 
 /** The thread's finished, portable items, without the attachments that stay here. */
 const portableHistory = (
@@ -248,6 +260,7 @@ const make = Effect.gen(function* () {
   const forwarding = yield* PeerForwarding.PeerForwarding;
   const links = yield* PeerLinks.PeerLinks;
   const git = yield* HandoffGit.HandoffGit;
+  const nativeSessions = yield* NativeSessionFiles.NativeSessionFiles;
   const taskFolders = yield* TaskFolders.TaskFolders;
   const httpClient = yield* HttpClient.HttpClient;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -579,17 +592,24 @@ const make = Effect.gen(function* () {
       );
 
   /** The thread's portable history, as the JSON file the move uploads. */
-  const historyFile = (threadId: ThreadId) =>
+  /**
+   * The thread's portable history and the projection it came from, with the run ordinal of
+   * each item: 0 for items that ran before this thread did, here or in an ancestor.
+   */
+  const movedHistory = (threadId: ThreadId) =>
     threads.getThreadProjection(threadId).pipe(
-      Effect.flatMap((projection) =>
-        encodeHistory({
-          items: portableHistory(
-            projection.visibleTurnItems
-              .filter((row) => row.visibility !== "synthetic")
-              .map((row) => row.item),
-          ),
-        }),
-      ),
+      Effect.map((projection) => {
+        const ordinals = new Map(projection.runs.map((run) => [run.id, run.ordinal]));
+        const items = portableHistory(
+          projection.visibleTurnItems
+            .filter((row) => row.visibility !== "synthetic")
+            .map((row) => row.item),
+        );
+        const runOrdinals = items.map((item) =>
+          item.runId === null || item.threadId !== threadId ? 0 : (ordinals.get(item.runId) ?? 0),
+        );
+        return { projection, items, runOrdinals };
+      }),
       Effect.mapError(
         () =>
           new ThreadHandoffError({
@@ -598,6 +618,63 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
+
+  /**
+   * Every provider session the thread can resume, newest per provider instance, as the JSON
+   * file the move uploads, or undefined when its providers keep none this can move. Each says
+   * how many moved items it had seen: those up to the end of its last run.
+   */
+  const nativeSessionsFile = Effect.fn("ThreadHandoff.nativeSessionsFile")(function* (
+    moved: Effect.Success<ReturnType<typeof movedHistory>>,
+    cwd: string,
+  ) {
+    const failed = (message: string) => new ThreadHandoffError({ reason: "failed", message });
+    const { thread, providerThreads } = moved.projection;
+    const newest = new Map<string, (typeof providerThreads)[number]>();
+    for (const providerThread of providerThreads) {
+      if (
+        providerThread.providerInstanceId === null ||
+        providerThread.nativeThreadRef?.nativeId == null ||
+        providerThread.lastRunOrdinal === null ||
+        !RESUMABLE_PROVIDER_THREAD_STATUSES.has(providerThread.status)
+      )
+        continue;
+      const kept = newest.get(providerThread.providerInstanceId);
+      if (kept === undefined || (kept.lastRunOrdinal ?? 0) < providerThread.lastRunOrdinal) {
+        newest.set(providerThread.providerInstanceId, providerThread);
+      }
+    }
+    const sessions = yield* Effect.forEach([...newest.values()], (providerThread) =>
+      nativeSessions
+        .collectOrUndefined({
+          providerInstanceId: providerThread.providerInstanceId!,
+          nativeId: providerThread.nativeThreadRef!.nativeId!,
+          cwd,
+          threadId: thread.id,
+        })
+        .pipe(
+          Effect.mapError((error) => failed(error.message)),
+          Effect.map((session) => {
+            if (session === undefined) return [];
+            const unseen = moved.runOrdinals.findIndex(
+              (ordinal) => ordinal > (providerThread.lastRunOrdinal ?? 0),
+            );
+            return [
+              {
+                providerInstanceId: providerThread.providerInstanceId!,
+                movedHistorySeen: unseen === -1 ? moved.items.length : unseen,
+                active: providerThread.id === thread.activeProviderThreadId,
+                session,
+              },
+            ];
+          }),
+        ),
+    );
+    if (sessions.flat().length === 0) return undefined;
+    return yield* encodeNativeSessions({ sessions: sessions.flat() }).pipe(
+      Effect.mapError(() => failed("The thread's provider sessions could not be packed.")),
+    );
+  });
 
   /** Uploads a file of the move there through its signed upload route. */
   const upload = Effect.fn("ThreadHandoff.upload")(function* (
@@ -795,11 +872,31 @@ const make = Effect.gen(function* () {
           ? ` Some moved subagent branches contain Git LFS pointers. ${LFS_DOWNLOAD_GUIDANCE}`
           : "";
       const reports = subagentReports(subagents, extras);
+      const moved = yield* movedHistory(threadId);
       const history = yield* upload(scope, handoff.environmentId, {
         name: "history.json",
         mimeType: "application/json",
-        bytes: new TextEncoder().encode(yield* historyFile(threadId)),
+        bytes: new TextEncoder().encode(
+          yield* encodeHistory({ items: moved.items }).pipe(
+            Effect.mapError(
+              () =>
+                new ThreadHandoffError({
+                  reason: "failed",
+                  message: "The thread's history could not be packed.",
+                }),
+            ),
+          ),
+        ),
       });
+      const sessionsFile = cwd === undefined ? undefined : yield* nativeSessionsFile(moved, cwd);
+      const nativeSessions =
+        sessionsFile === undefined
+          ? undefined
+          : yield* upload(scope, handoff.environmentId, {
+              name: "sessions.json",
+              mimeType: "application/json",
+              bytes: new TextEncoder().encode(sessionsFile),
+            });
       const reportedAt = DateTime.formatIso(yield* DateTime.now);
       // What an older peer, which takes no history file, gets instead.
       const conversationOnly = yield* conversation(threadId, reports);
@@ -815,6 +912,9 @@ const make = Effect.gen(function* () {
         runtimeMode: yield* modeWithinLink(handoff.environmentId, thread.runtimeMode),
         interactionMode: thread.interactionMode,
         history: { attachmentId: history },
+        ...(nativeSessions === undefined
+          ? {}
+          : { nativeSessions: { attachmentId: nativeSessions } }),
         // The first report holds the summary and newest subagents, so it goes last: newest.
         messages: reports.toReversed().map((text): OrchestratorMcpImportedMessage => ({
           role: "assistant",
@@ -827,24 +927,31 @@ const make = Effect.gen(function* () {
         ...(thread.group ? { group: thread.group } : {}),
       };
       const importWith = (
-        args: Omit<typeof importArgs, "history" | "group"> & {
+        args: Omit<typeof importArgs, "history" | "group" | "nativeSessions"> & {
           readonly history?: typeof importArgs.history;
           readonly group?: ThreadGroup;
+          readonly nativeSessions?: { readonly attachmentId: string };
         },
       ) =>
         forwarding.call(scope, ProjectToolkit.tools.t3_thread_import, handoff.environmentId, args);
-      // An older peer takes neither the group nor the history file: it gets the conversation alone.
+      // An older peer takes neither the group, the history file nor the provider's session: it
+      // gets the conversation alone, and its first run starts a session from it.
       const importThere = importWith(importArgs).pipe(
         Effect.catchIf(
           (error) =>
-            (refusesArgument(error, "group") || refusesArgument(error, "history")) &&
+            (refusesArgument(error, "group") ||
+              refusesArgument(error, "history") ||
+              refusesArgument(error, "nativeSessions")) &&
             !refusesArgument(error, "subagentBranches"),
           (error) => {
-            const { history, group, ...older } = importArgs;
+            const { history, group, nativeSessions: sessions, ...older } = importArgs;
             return importWith({
               ...older,
               ...(refusesArgument(error, "history") ? { messages: conversationOnly } : { history }),
               ...(group === undefined || refusesArgument(error, "group") ? {} : { group }),
+              ...(sessions === undefined || refusesArgument(error, "nativeSessions")
+                ? {}
+                : { nativeSessions: sessions }),
             });
           },
         ),

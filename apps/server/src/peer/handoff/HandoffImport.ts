@@ -1,6 +1,7 @@
 import {
   OrchestratorMcpFailure,
   OrchestratorMcpImportedHistory,
+  OrchestratorMcpNativeSessions,
   type OrchestratorMcpThreadImportInput,
   type ProjectId,
 } from "@t3tools/contracts";
@@ -48,10 +49,18 @@ export class HandoffImport extends Context.Service<
       readonly uploadOwner: string;
       readonly history: NonNullable<OrchestratorMcpThreadImportInput["history"]>;
     }) => Effect.Effect<ReadonlyArray<ImportedHistory.PortableTurnItem>, OrchestratorMcpFailure>;
+    /** The providers' own sessions the thread ran in, from their uploaded file. Spent either way. */
+    readonly readNativeSessions: (input: {
+      readonly uploadOwner: string;
+      readonly nativeSessions: NonNullable<OrchestratorMcpThreadImportInput["nativeSessions"]>;
+    }) => Effect.Effect<OrchestratorMcpNativeSessions, OrchestratorMcpFailure>;
   }
 >()("t3/peer/handoff/HandoffImport") {}
 
 const decodeHistory = Schema.decodeEffect(Schema.fromJsonString(OrchestratorMcpImportedHistory));
+const decodeNativeSessions = Schema.decodeEffect(
+  Schema.fromJsonString(OrchestratorMcpNativeSessions),
+);
 
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
@@ -119,6 +128,27 @@ const make = Effect.gen(function* () {
           }),
       ),
       Effect.ensuring(cleanupPendingUpload(input.history.attachmentId)),
+    );
+  });
+
+  const readNativeSessions: HandoffImport["Service"]["readNativeSessions"] = Effect.fn(
+    "HandoffImport.readNativeSessions",
+  )(function* (input) {
+    const sessionsPath = yield* pendingUpload(
+      input.nativeSessions.attachmentId,
+      input.uploadOwner,
+      "sessions",
+    );
+    return yield* fileSystem.readFileString(sessionsPath).pipe(
+      Effect.flatMap(decodeNativeSessions),
+      Effect.mapError(
+        () =>
+          new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "The thread's provider sessions could not be read. Move it again.",
+          }),
+      ),
+      Effect.ensuring(cleanupPendingUpload(input.nativeSessions.attachmentId)),
     );
   });
 
@@ -195,7 +225,7 @@ const make = Effect.gen(function* () {
     }).pipe(Effect.ensuring(cleanupPendingUpload(input.bundle.attachmentId)));
   });
 
-  return HandoffImport.of({ applyBundle, readHistory });
+  return HandoffImport.of({ applyBundle, readHistory, readNativeSessions });
 });
 
 export const layer = Layer.effect(HandoffImport, make).pipe(

@@ -112,6 +112,7 @@ import * as PeerClientPairingHttp from "./peer/http.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as HandoffGit from "./peer/handoff/HandoffGit.ts";
 import * as HandoffImport from "./peer/handoff/HandoffImport.ts";
+import * as NativeSessionFiles from "./peer/handoff/NativeSessionFiles.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerMcpClient from "./peer/PeerMcpClient.ts";
@@ -1004,7 +1005,7 @@ const layerMakeRoutes = Layer.mergeAll(
     Layer.merge(
       ThreadHandoff.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
       HandoffImport.layer,
-    ).pipe(Layer.provideMerge(HandoffGit.layer)),
+    ).pipe(Layer.provideMerge(Layer.merge(HandoffGit.layer, NativeSessionFiles.layer))),
   ),
   // Share the service so HTTP/WS clients single-flight reads and invalidate each other's cached patches.
   Layer.provide(layerPullRequestService),

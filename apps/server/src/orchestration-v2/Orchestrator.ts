@@ -1615,6 +1615,26 @@ function latestContextTransfer(
   }, undefined);
 }
 
+/**
+ * Moved history a session carried here never saw: the items after those it had seen where it
+ * ran before. Nothing once it has run here, since its runs here brought it up to date.
+ */
+function unseenMovedHistory(
+  providerThread:
+    | Pick<OrchestrationV2ProviderThread, "nativeThreadRef" | "movedHistorySeen" | "lastRunOrdinal">
+    | undefined,
+  items: ReadonlyArray<OrchestrationV2TurnItem>,
+): ReadonlyArray<OrchestrationV2TurnItem> {
+  const seen = providerThread?.movedHistorySeen;
+  if (
+    providerThread?.nativeThreadRef == null ||
+    seen === undefined ||
+    providerThread.lastRunOrdinal !== null
+  )
+    return [];
+  return items.filter((item) => item.ordinal > seen);
+}
+
 function shouldPrepareLegacyImportHandoff(input: {
   readonly hasNativeHistory?: boolean;
   readonly hasCompletedRun: boolean;
@@ -3216,6 +3236,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   ...(needsFullContext && latestCompletedRun !== undefined
                     ? legacyImportItems
                     : []),
+                  ...(needsFullContext
+                    ? []
+                    : unseenMovedHistory(queuedProviderThread, legacyImportItems)),
                   ...(yield* readProviderSwitchItems(
                     threadId,
                     coveredRuns.map((run) => run.id),
@@ -3233,15 +3256,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     }),
                 ),
               );
+      const queuedMovedItems = needsFullContext
+        ? legacyImportItems
+        : unseenMovedHistory(queuedProviderThread, legacyImportItems);
       const legacyImportRecoveryHandoff =
-        latestCompletedRun === undefined && needsFullContext && legacyImportItems.length > 0
+        latestCompletedRun === undefined && queuedMovedItems.length > 0
           ? yield* contextHandoffService
               .prepareLegacyImport({
                 threadId,
                 targetRunId: queuedRun.id,
                 toProviderThreadId: queuedProviderThread.id,
                 toProviderInstanceId: queuedRun.providerInstanceId,
-                items: legacyImportItems,
+                items: queuedMovedItems,
                 createdAt: now,
               })
               .pipe(
@@ -9283,9 +9309,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           driver: adapter.driver,
           nativeThreadId: `pending:${runId}`,
         });
+      const activeUnseenMoved = unseenMovedHistory(activeProviderThread, legacyImportItems);
       const legacyImportHandoff = shouldPrepareLegacyImportHandoff({
         hasNativeHistory:
-          activeProviderThread !== undefined && activeProviderThread.nativeThreadRef !== null,
+          activeProviderThread !== undefined &&
+          activeProviderThread.nativeThreadRef !== null &&
+          activeUnseenMoved.length === 0,
         historyOrigin: projection.thread.historyOrigin,
         hasCompletedRun: latestCompletedRun !== undefined,
         legacyImportItemCount: legacyImportItems.length,
@@ -9296,7 +9325,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               targetRunId: runId,
               toProviderThreadId: providerThreadId,
               toProviderInstanceId: modelSelection.instanceId,
-              items: legacyImportItems,
+              // A resumed session that saw part of the moved history gets only the rest.
+              items: activeUnseenMoved.length > 0 ? activeUnseenMoved : legacyImportItems,
               createdAt: now,
             })
             .pipe(mapDispatchError(command))
@@ -9977,6 +10007,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(latestCompletedRun !== undefined && providerSwitchNeedsFullContext
               ? legacyImportItems
               : []),
+            ...(providerSwitchNeedsFullContext
+              ? []
+              : unseenMovedHistory(targetProviderThread, legacyImportItems)),
             ...(yield* readProviderSwitchItems(
               command.threadId,
               providerSwitchCoveredRuns.map((run) => run.id),
@@ -10042,19 +10075,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   }),
               ),
             );
+    // A session carried here resumes; it needs only the moved history it had not seen.
+    const switchMovedItems =
+      ensuredProviderThread.nativeThreadRef === null
+        ? legacyImportItems
+        : ensuredProviderThread.nativeThreadRef.nativeId ===
+            targetProviderThread?.nativeThreadRef?.nativeId
+          ? unseenMovedHistory(targetProviderThread, legacyImportItems)
+          : [];
     const legacyImportRecoveryHandoff =
       isProviderSwitch &&
       !canResumeAcrossInstances &&
-      ensuredProviderThread.nativeThreadRef === null &&
       latestCompletedRun === undefined &&
-      legacyImportItems.length > 0
+      switchMovedItems.length > 0
         ? yield* contextHandoffService
             .prepareLegacyImport({
               threadId: command.threadId,
               targetRunId: runId,
               toProviderThreadId: ensuredProviderThread.id,
               toProviderInstanceId: modelSelection.instanceId,
-              items: legacyImportItems,
+              items: switchMovedItems,
               createdAt: now,
             })
             .pipe(mapDispatchError(command))

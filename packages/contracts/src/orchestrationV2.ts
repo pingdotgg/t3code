@@ -1376,6 +1376,11 @@ export const OrchestrationV2ProviderThread = Schema.Struct({
   firstRunOrdinal: Schema.NullOr(PositiveInt),
   lastRunOrdinal: Schema.NullOr(PositiveInt),
   handoffIds: Schema.Array(ContextHandoffId),
+  /**
+   * A native session that moved here with its thread: how many of the thread's moved history
+   * items it had seen. Until it runs here, the rest reach it as a handoff.
+   */
+  movedHistorySeen: Schema.optional(NonNegativeInt),
   forkedFrom: Schema.NullOr(
     Schema.Struct({
       providerThreadId: ProviderThreadId,

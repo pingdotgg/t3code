@@ -729,6 +729,40 @@ export const OrchestratorMcpImportedHistory = Schema.Struct({
 });
 export type OrchestratorMcpImportedHistory = typeof OrchestratorMcpImportedHistory.Type;
 
+/**
+ * A provider's own session files, as its home folder holds them, and the folder its records
+ * name as the thread's workspace. The receiving environment writes them into its own home for
+ * that provider with its workspace in their place.
+ */
+export const OrchestratorMcpNativeSession = Schema.Struct({
+  driver: ProviderDriverKind,
+  nativeId: TrimmedNonEmptyString,
+  cwd: TrimmedNonEmptyString,
+  files: Schema.Array(
+    Schema.Struct({
+      /** Relative to the provider's home folder, with `/` separators. */
+      path: TrimmedNonEmptyString,
+      contentBase64: Schema.String,
+    }),
+  ),
+});
+export type OrchestratorMcpNativeSession = typeof OrchestratorMcpNativeSession.Type;
+
+/** Every provider session a moved thread has run in, and how far into its history each one got. */
+export const OrchestratorMcpNativeSessions = Schema.Struct({
+  sessions: Schema.Array(
+    Schema.Struct({
+      providerInstanceId: ProviderInstanceId,
+      /** How many of the moved history items this session had seen. */
+      movedHistorySeen: NonNegativeInt,
+      /** The session the thread's conversation was in when it moved. */
+      active: Schema.Boolean,
+      session: OrchestratorMcpNativeSession,
+    }),
+  ),
+});
+export type OrchestratorMcpNativeSessions = typeof OrchestratorMcpNativeSessions.Type;
+
 export const MAX_HANDOFF_SUBAGENT_BRANCHES = 500;
 
 export const OrchestratorMcpThreadImportInput = Schema.Struct({
@@ -775,6 +809,14 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
    * what the move adds.
    */
   history: Schema.optional(
+    Schema.Struct({ attachmentId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)) }),
+  ),
+  /**
+   * The providers' own sessions the thread has run in, uploaded with
+   * t3_attachment_prepare_upload as `OrchestratorMcpNativeSessions` JSON. The thread resumes
+   * them here instead of starting sessions from its history.
+   */
+  nativeSessions: Schema.optional(
     Schema.Struct({ attachmentId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)) }),
   ),
   messages: Schema.Array(OrchestratorMcpImportedMessage).check(Schema.isMaxLength(2_000)),

@@ -14,7 +14,9 @@ import {
   type Project,
   type TaskFolder,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
+  type ServerProvider,
   ThreadId,
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
@@ -72,6 +74,7 @@ import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "../Pee
 import * as RemoteDelegation from "../RemoteDelegation.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 import * as HandoffImport from "./HandoffImport.ts";
+import * as NativeSessionFiles from "./NativeSessionFiles.ts";
 import * as ThreadHandoff from "./ThreadHandoff.ts";
 import * as PeerLinkRequests from "../PeerLinkRequests.ts";
 
@@ -213,8 +216,23 @@ const layerOrchestration = (
   );
 };
 
+/** The provider each test machine runs: the capturing Codex adapter. */
+const codexProvider: ServerProvider = {
+  instanceId: modelSelection.instanceId,
+  driver: ProviderDriverKind.make("codex"),
+  enabled: true,
+  installed: true,
+  version: "1.0.0",
+  status: "ready",
+  auth: { status: "authenticated" },
+  checkedAt: "2026-12-10T00:00:00.000Z",
+  models: [],
+  slashCommands: [],
+  skills: [],
+};
+
 const unusedServices = Layer.mergeAll(
-  Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+  Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([codexProvider]) }),
   Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({ list: () => Effect.succeed([]) }),
   Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
   Layer.mock(SecretRequests.SecretRequests)({}),
@@ -229,6 +247,12 @@ const unusedServices = Layer.mergeAll(
   Layer.mock(ThreadHandoff.ThreadHandoff)({}),
 );
 
+/** A machine whose providers keep no session a move can carry, and that takes none. */
+const noSessions = NativeSessionFiles.NativeSessionFiles.of({
+  collectOrUndefined: () => Effect.undefined,
+  install: () => Effect.die("This machine takes no provider sessions."),
+});
+
 /** The box: its real tools on a real /mcp, with uploads, on its own repo. */
 const serveBox = (
   boxRepo: string,
@@ -236,6 +260,7 @@ const serveBox = (
   captured: Ref.Ref<ReadonlyArray<CapturedTurn>>,
   projects: ReadonlyArray<Project> = [projectAt("project:box", boxRepo)],
   descriptor = box,
+  sessions = noSessions,
 ) =>
   Effect.gen(function* () {
     const core = yield* Layer.mergeAll(
@@ -273,6 +298,7 @@ const serveBox = (
       McpHttpServer.layerAttachmentToolkit,
     ).pipe(
       Layer.provide(HandoffImport.layer.pipe(Layer.provide(HandoffGit.layer))),
+      Layer.provide(Layer.succeed(NativeSessionFiles.NativeSessionFiles, sessions)),
       Layer.provide(
         layerProjects(projects).pipe(Layer.provideMerge(RepositoryIdentityResolver.layer)),
       ),
@@ -307,6 +333,7 @@ const makeLaptop = (
   taskFolder?: TaskFolder,
   // Runs after each settle reads a thread's turns, before it acts on them.
   afterSettleReadsTurns?: Effect.Effect<void>,
+  sessions = noSessions,
 ) =>
   Effect.gen(function* () {
     const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
@@ -399,6 +426,7 @@ const makeLaptop = (
     const layerHere = ThreadHandoff.layer.pipe(
       Layer.provideMerge(forwarding),
       Layer.provide(handoffGit),
+      Layer.provide(Layer.succeed(NativeSessionFiles.NativeSessionFiles, sessions)),
       Layer.provide(
         Layer.mock(TaskFolders.TaskFolders)({
           find: (target) =>
@@ -664,6 +692,81 @@ it.live.each([
         expect(refused.message).toBe("This thread moved to Box. Continue it there.");
       }),
     ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a thread resumes its provider's own session where it lands", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const installed = yield* Ref.make<
+        ReadonlyArray<Parameters<NativeSessionFiles.NativeSessionFiles["Service"]["install"]>[0]>
+      >([]);
+      const b = yield* serveBox(
+        boxRepo,
+        path.join(root, "box-state"),
+        turns,
+        undefined,
+        undefined,
+        NativeSessionFiles.NativeSessionFiles.of({
+          collectOrUndefined: () => Effect.undefined,
+          install: (input) => Ref.update(installed, (all) => [...all, input]),
+        }),
+      );
+      const a = yield* makeLaptop(
+        laptopRepo,
+        turns,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        NativeSessionFiles.NativeSessionFiles.of({
+          collectOrUndefined: (input) =>
+            Effect.succeed({
+              driver: ProviderDriverKind.make("codex"),
+              nativeId: input.nativeId,
+              cwd: input.cwd,
+              files: [{ path: `sessions/rollout-${input.nativeId}.jsonl`, contentBase64: "e30=" }],
+            }),
+          install: () => Effect.die("The laptop takes no sessions."),
+        }),
+      );
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+      const before = yield* a.orchestrator.getThreadProjection(threadId);
+      const laptopSession = before.providerThreads.find(
+        (providerThread) => providerThread.id === before.thread.activeProviderThreadId,
+      )?.nativeThreadRef?.nativeId;
+      expect(laptopSession).toBeDefined();
+      yield* Ref.set(turns, []);
+
+      yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+      if (moved?.state !== "departed") return expect(moved?.state).toBe("departed");
+      const there = yield* idle(b.orchestrator, moved.threadId);
+
+      // The box wrote the laptop's session for the moved thread in its own checkout...
+      expect(yield* Ref.get(installed)).toMatchObject([
+        {
+          providerInstanceId: modelSelection.instanceId,
+          threadId: moved.threadId,
+          cwd: there.thread.worktreePath,
+          session: { nativeId: laptopSession, cwd: laptopRepo },
+        },
+      ]);
+      // ...and the moved thread continues that session rather than one rebuilt from its history.
+      const continued = there.providerThreads.find(
+        (providerThread) => providerThread.id === there.thread.activeProviderThreadId,
+      );
+      expect(continued?.nativeThreadRef?.nativeId).toBe(laptopSession);
+      const [firstTurn] = yield* Ref.get(turns);
+      expect(firstTurn?.text).toContain("Continue where it left off.");
+      expect(firstTurn?.text).not.toContain("LAPTOP_QUESTION");
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
 );
 
 it.live("a thread whose subagents were stopped moves with their task and their work", () =>
