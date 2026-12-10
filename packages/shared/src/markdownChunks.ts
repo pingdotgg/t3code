@@ -26,6 +26,7 @@ const LIST_ITEM = /^( {0,3}(?:[-*+]|\d{1,9}[.)]))([ \t]+|(?=\r?$))/;
 const NESTED_LIST_MARKER = /([-*+]|\d{1,9}[.)])([ \t]+|(?=\r?$))/gy;
 const BLOCK_QUOTE = /^ {0,3}>/;
 const DISPLAY_MATH_OPEN = /^ {0,3}\$\$/;
+const BRACKET_MATH_OPEN = /^ {0,3}\\\[[ \t]*\r?$/;
 // `$$x$$ text` is a paragraph that starts with inline math, not a display math block.
 const INLINE_MATH_LINE = /^ {0,3}(\${2,})[^$\r\n].*?(?<!\$)\1(?!\$)(?=[ \t]*[^ \t\r\n])/;
 // Text after the closing `$$` makes the preview render the lines since `$$` as a paragraph, not display math.
@@ -40,9 +41,12 @@ const SPANNING_BLOCKS: ReadonlyArray<readonly [open: RegExp, close: RegExp]> = [
   [/^ {0,3}<!\[CDATA\[/, /\]\]>/],
   [/^ {0,3}<![A-Za-z]/, />/],
   [DISPLAY_MATH_OPEN, /\$\$/],
+  [BRACKET_MATH_OPEN, /\\\][ \t]*\r?$/],
 ];
-// With math off, `$$` is plain text.
-const TEXT_SPANNING_BLOCKS = SPANNING_BLOCKS.filter(([open]) => open !== DISPLAY_MATH_OPEN);
+// With math off, `$$` and `\[` are plain text.
+const TEXT_SPANNING_BLOCKS = SPANNING_BLOCKS.filter(
+  ([open]) => open !== DISPLAY_MATH_OPEN && open !== BRACKET_MATH_OPEN,
+);
 const spanningBlocks = (math: boolean) => (math ? SPANNING_BLOCKS : TEXT_SPANNING_BLOCKS);
 
 // CommonMark type-6 block tags start an HTML block even with trailing text or across lines.
@@ -364,7 +368,7 @@ function readLinkDefinitions(lines: readonly string[], start: number) {
 
 function isSpanningBlockOpen(line: string, math: boolean): boolean {
   const firstChar = line.trimStart()[0];
-  if (firstChar !== "<" && firstChar !== "$") return false;
+  if (firstChar !== "<" && firstChar !== "$" && firstChar !== "\\") return false;
   return spanningBlocks(math).some(([open]) => open.test(line));
 }
 
