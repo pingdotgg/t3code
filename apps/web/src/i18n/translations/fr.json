@@ -21807,6 +21807,7 @@
   "b901380bbc18e512": "<1 min",
   "b3ca03ce18aecae6": ["Redémarrage dans ", ["seconds"], " s"],
   "6b03a76101be7b38": [["done"], " sur ", ["total"], " mis à jour"],
+  "ca4c9a2f87404e30": "Machines",
   "ec53e7669c2028c5": ["Téléchargement ", ["percent"], " %"],
   "ad034b5017a756fd": ["Échec sur ", ["machine"]],
   "dc8379827614781d": "mise à jour des fournisseurs",
