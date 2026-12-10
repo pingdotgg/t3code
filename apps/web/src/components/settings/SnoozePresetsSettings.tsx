@@ -18,7 +18,11 @@ import { PlusIcon, XIcon } from "lucide-react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
-import { reconcileSnoozeDraft, sortSnoozeRows } from "./SnoozePresetsSettings.logic";
+import {
+  carrySnoozeRowKeys,
+  reconcileSnoozeDraft,
+  sortSnoozeRows,
+} from "./SnoozePresetsSettings.logic";
 import { formatShortTimestamp } from "../../timestampFormat";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -178,15 +182,7 @@ export function SnoozePresetsRow() {
     const reconciled = reconcileSnoozeDraft(written, saved);
     if (reconciled.adopt) {
       setWritten([]);
-      // Options the change left alone keep their row keys, so a half-typed field keeps its draft.
-      const unclaimed = presets.map((preset, index) => ({ preset, key: keys[index]! }));
-      const kept = saved.map((preset) => {
-        const match = unclaimed.findIndex((row) => Equal.equals(row.preset, preset));
-        return match === -1 ? null : unclaimed.splice(match, 1)[0]!.key;
-      });
-      const fresh = freshKeys(kept.filter((key) => key === null).length);
-      const nextKeys = kept.map((key) => key ?? fresh.shift()!);
-      setRows(sortSnoozeRows(saved, nextKeys, now));
+      setRows(sortSnoozeRows(saved, carrySnoozeRowKeys(rows, saved, freshKeys), now));
     } else {
       setWritten(reconciled.pending);
     }
