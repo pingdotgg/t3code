@@ -1,8 +1,5 @@
-import {
-  extractClaudeSubagentUpdate,
-  extractClaudeSubagentSessionEvent,
-  isClaudeProvisionalSubagentTool,
-} from "./claudeAcp.ts";
+import { extractAcpV2SubagentSessionEvent } from "./acpV2Subagents.ts";
+import { extractClaudeSubagentUpdate, isClaudeProvisionalSubagentTool } from "./claudeAcp.ts";
 import {
   normalizeDevinSessionUpdate,
   normalizeDevinToolCall,
@@ -306,12 +303,13 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
             ),
         }),
     ...(isVibe ? { registerExtensions: registerMistralVibeAcpExtensions } : {}),
+    // Takes effect only when the agent negotiates ACP v2.
+    followAgentWorkState: true,
+    extractSubagentSessionEvent: extractAcpV2SubagentSessionEvent,
     ...(isClaude
       ? {
-          followAgentWorkState: true,
           extractSubagentUpdate: extractClaudeSubagentUpdate,
           isProvisionalSubagentTool: isClaudeProvisionalSubagentTool,
-          extractSubagentSessionEvent: extractClaudeSubagentSessionEvent,
         }
       : {}),
     // Hermes replies on the root session when a background process it started exits; no

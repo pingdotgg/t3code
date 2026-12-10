@@ -2962,7 +2962,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const agentRequests = new Set<object>();
         const nativeChildren = new Map<string, AcpNativeChildSession>();
         const extractSubagentUpdate = (tool: AcpToolCallState) =>
-          flavor.extractSubagentSessionEvent !== undefined && !followsAgentWorkState
+          // Provisional subagent tools rely on ACP v2 child sessions; without v2 they stay plain tools.
+          flavor.isProvisionalSubagentTool !== undefined && !followsAgentWorkState
             ? undefined
             : flavor.extractSubagentUpdate?.(tool);
         let turnAttached = yield* Deferred.make<boolean>();
@@ -5745,6 +5746,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   status: "running",
                   result: child.result,
                 });
+              } else if (flavor.extractSubagentUpdate === undefined) {
+                // Without a launch tool to match, the ACP v2 delegation itself starts the subagent.
+                yield* emitSubagent(context, {
+                  nativeTaskId: child.delegationId,
+                  childSessionId: sessionId,
+                  prompt: child.prompt,
+                  title: null,
+                  model: null,
+                  status: "running",
+                  result: child.result,
+                });
+                child.subagent = context.subagents.get(child.delegationId);
+                child.owner = context;
               }
             }
             const subagent = child.subagent;
