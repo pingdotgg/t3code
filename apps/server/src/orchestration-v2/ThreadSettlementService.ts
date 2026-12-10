@@ -209,7 +209,9 @@ export function isSnoozed(
     | "status"
     | "pendingRuntimeRequest"
     | "pendingGuestMessageCount"
-  >,
+    | "latestRunId"
+  > &
+    Partial<Pick<ProjectionStore.ProjectionSettlementCandidate, "limitRecovery">>,
   nowMs: number,
 ): boolean {
   const snoozedUntilMs = toMillis(thread.snoozedUntil);
@@ -226,8 +228,13 @@ export function isSnoozed(
     return false;
   }
   const completedAtMs = toMillis(thread.latestRunCompletedAt);
+  const resumesAtReset =
+    thread.limitRecovery?.autoResume === true &&
+    thread.latestRunId !== null &&
+    thread.limitRecovery.runId === thread.latestRunId;
   const wokeOnError =
     thread.status === "failed" &&
+    !resumesAtReset &&
     (snoozedAtMs === null || (completedAtMs !== null && completedAtMs > snoozedAtMs));
   return !wokeOnError;
 }
