@@ -16,6 +16,7 @@ import {
   type ComposerTrigger,
   collapseExpandedComposerCursor,
   composerSubmissionIntentForKey,
+  isAcceptPromptSuggestionKey,
 } from "../../composer-logic";
 import { promptSuggestionToAccept } from "./usePromptSuggestion";
 import { type EnvironmentContextRecord, type ThreadContextRecord } from "@t3tools/contracts";
@@ -87,7 +88,7 @@ export function composerCommandKeyHandler(input: {
     dispatchMode: ComposerDispatchMode,
     submissionIntent: ComposerSubmissionIntent,
   ) => void;
-  /** Predicted next prompt that Tab or ArrowRight fills into an empty composer; Escape dismisses it. */
+  /** Predicted next prompt that its keybinding fills into an empty composer; Escape, if unbound, dismisses it. */
   readonly promptSuggestion: string | null;
   readonly dismissPromptSuggestion: () => void;
 }) {
@@ -239,6 +240,20 @@ export function composerCommandKeyHandler(input: {
       sendShortcut,
       prompt: promptRef.current,
     });
+    // Ahead of the fixed Escape and Shift+Tab handling, so either can be bound to accept.
+    const acceptedSuggestion = promptSuggestionToAccept(promptSuggestion, promptRef.current);
+    if (
+      acceptedSuggestion !== null &&
+      isAcceptPromptSuggestionKey({
+        event,
+        keybindings,
+        context: getShortcutContext(event.target),
+      }) &&
+      (isLiteralPendingAnswer || resolveActiveComposerTrigger().trigger === null)
+    ) {
+      // The typing guard must see this draft, so an approval that lands next is not answered with it.
+      return applyPromptReplacement(0, 0, acceptedSuggestion);
+    }
     if (key === "Tab" && event.shiftKey && submissionIntent === null) {
       return applyListEdit(event, listOutdentForTab);
     }
@@ -286,21 +301,6 @@ export function composerCommandKeyHandler(input: {
         onSelectComposerItem(selectedItem);
         return true;
       }
-    }
-    const acceptedSuggestion = promptSuggestionToAccept(promptSuggestion, promptRef.current);
-    if (
-      (key === "Tab" || key === "ArrowRight") &&
-      acceptedSuggestion !== null &&
-      !menuIsActive &&
-      !event.shiftKey &&
-      !event.altKey &&
-      !event.metaKey &&
-      !event.ctrlKey &&
-      !event.isComposing &&
-      event.keyCode !== 229
-    ) {
-      // The typing guard must see this draft, so an approval that lands next is not answered with it.
-      return applyPromptReplacement(0, 0, acceptedSuggestion);
     }
     if ((key === "ArrowUp" || key === "ArrowDown") && submissionIntent === null) {
       return navigatePromptHistory(key === "ArrowUp" ? "backward" : "forward", event);

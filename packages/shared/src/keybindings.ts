@@ -126,6 +126,8 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
     command: "thread.steerQueuedMessage",
     when: "!terminalFocus && (!editableFocus || composerFocus) && (isMac || !composerFocus || composerEmpty)",
   },
+  { key: "arrowright", command: "composer.acceptPromptSuggestion", when: "composerFocus" },
+  { key: "tab", command: "composer.acceptPromptSuggestion", when: "composerFocus" },
   { key: "mod+n", command: "chat.new", when: "!terminalFocus" },
   { key: "mod+shift+o", command: "chat.new", when: "!terminalFocus" },
   { key: "mod+shift+n", command: "chat.newLocal", when: "!terminalFocus" },
