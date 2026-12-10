@@ -117,7 +117,13 @@ function LinkedPullRequestRow(props: {
             <Icon name="eye" size={13} color={theme.muted} />
           ) : null}
           {isOpenLink(link) && snapshot?.autoMergeEnabled === true ? (
-            <Icon name="clock" size={13} color={theme.info} />
+            // Nitro icons take no accessibility label, so the text is what VoiceOver reads.
+            <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+              <Icon name="clock" size={13} color={theme.info} />
+              <Text fontSize={11} color={theme.info} numberOfLines={1}>
+                {m(msg("Auto-merge pending"))}
+              </Text>
+            </View>
           ) : null}
         </View>
         <Text fontSize={16} fontWeight="medium" color={theme.foreground} numberOfLines={2}>
