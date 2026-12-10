@@ -1358,8 +1358,7 @@ function windowsShellPayloadProgramName(
       depth,
       segmentsRemaining,
     );
-  const parsePayload = (startIndex: number): string | null => {
-    const firstToken = tokens[startIndex];
+  const parsePayload = (startIndex: number, firstToken = tokens[startIndex]): string | null => {
     if (!firstToken) return null;
     return parseScript(
       startIndex + 1 < tokens.length && !hasWordSeparator(firstToken)
@@ -1371,6 +1370,15 @@ function windowsShellPayloadProgramName(
   if (shell === "cmd" || shell === "cmd.exe") {
     for (let index = start; index < tokens.length; index += 1) {
       const option = tokens[index]!.toLowerCase();
+      if (option.length > 2 && (option.startsWith("/c") || option.startsWith("/k"))) {
+        const commandLine = cmdDoubleQuotedCommandLine(textAfterToken(index - 1).slice(2));
+        return {
+          matched: true,
+          program:
+            (commandLine === null ? null : parseScript(commandLine)) ??
+            parsePayload(index, tokens[index]!.slice(2)),
+        };
+      }
       if (option !== "/c" && option !== "/k") continue;
       const commandLine = cmdDoubleQuotedCommandLine(textAfterToken(index));
       return {
@@ -2062,6 +2070,15 @@ function withoutShellWrapper(command: string): string {
   if (joined !== trimmed && WINDOWS_SHELL_PROGRAMS.has(executable)) {
     tokens = tokenizeShellCommand(trimmed);
     if (!tokens || tokens[0]?.split(/[\\/]/u).at(-1)?.toLowerCase() !== executable) return trimmed;
+  }
+  if (program === "cmd") {
+    const index = tokens.findIndex(
+      (token, index) => index > 0 && (!token.startsWith("/") || /^\/c/iu.test(token)),
+    );
+    const option = tokens[index];
+    if (option && /^\/c./iu.test(option)) {
+      tokens = [...tokens.slice(0, index), "/c", option.slice(2), ...tokens.slice(index + 1)];
+    }
   }
   const scriptIndex = SHELL_PROGRAMS.has(program)
     ? shellCommandArgumentIndex(program, tokens, 1)
