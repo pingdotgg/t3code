@@ -1542,6 +1542,39 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
   );
 
   it.effect(
+    "rejects a stale project replacement without losing another client's permission change",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const projectId = ProjectId.make("project-app");
+        const overrides = { defaultAutoPull: false };
+        yield* service.updateSettings({ projectSettingsOverrides: { [projectId]: overrides } });
+        const expected = { projectId, overrides, inherited: {} };
+        const entries = [
+          { ...overrides, defaultRuntimeMode: "approval-required" },
+          { defaultAutoPull: true },
+        ] as const;
+        const results = yield* Effect.forEach(
+          entries,
+          (entry) =>
+            service
+              .updateSettings({ projectSettingsOverrides: { [projectId]: entry } }, expected)
+              .pipe(Effect.result),
+          { concurrency: "unbounded" },
+        );
+        assert.sameMembers(
+          results.map((result) => (result._tag === "Failure" ? result.failure.operation : "saved")),
+          ["saved", "project-settings-changed"],
+        );
+        const winner = results.findIndex((result) => result._tag === "Success");
+        assert.deepEqual(
+          (yield* service.getSettings).projectSettingsOverrides[projectId],
+          entries[winner],
+        );
+      }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect(
     "reads MCP servers pasted into settings.json as written, showing their secrets redacted",
     () =>
       Effect.gen(function* () {

@@ -67,7 +67,7 @@ export class WorktreeSetupTracker extends Context.Service<
     ) => Effect.Effect<WorktreeSetupSnapshot | null>;
     /** Call just before dispatch so late cancellation cannot roll back a started agent's thread. */
     readonly markUncancellable: (threadId: ThreadId) => Effect.Effect<void>;
-    readonly cancel: (threadId: ThreadId) => Effect.Effect<boolean>;
+    readonly cancel: (threadId: ThreadId, expectedAttemptId?: string) => Effect.Effect<boolean>;
     /** Holds a newly allocated workspace through blocking preparation and any rollback. */
     readonly holdWorkspace: (threadId: ThreadId) => Effect.Effect<Effect.Effect<void>>;
     readonly workspaceIsHeld: (threadId: ThreadId) => Effect.Effect<boolean>;
@@ -332,10 +332,15 @@ export const make = Effect.gen(function* () {
 
   const cancel: WorktreeSetupTracker["Service"]["cancel"] = Effect.fn(
     "WorktreeSetupTracker.cancel",
-  )(function* (threadId) {
+  )(function* (threadId, expectedAttemptId) {
     const current = yield* Ref.get(setups);
     const tracked = current.get(threadId);
-    if (!tracked || tracked.snapshot.phase !== "running" || !tracked.fiber) {
+    if (
+      !tracked ||
+      tracked.snapshot.phase !== "running" ||
+      !tracked.fiber ||
+      (expectedAttemptId !== undefined && tracked.snapshot.attemptId !== expectedAttemptId)
+    ) {
       return false;
     }
     yield* Fiber.interrupt(tracked.fiber);

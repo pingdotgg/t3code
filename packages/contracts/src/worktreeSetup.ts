@@ -79,6 +79,7 @@ export type WorktreeSetupStreamEvent = typeof WorktreeSetupStreamEvent.Type;
 
 export const WorktreeSetupCancelInput = Schema.Struct({
   threadId: ThreadId,
+  expectedAttemptId: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type WorktreeSetupCancelInput = typeof WorktreeSetupCancelInput.Type;
 

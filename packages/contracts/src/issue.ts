@@ -693,7 +693,11 @@ export const IssueTrackerConnection = Schema.Struct({
 });
 export type IssueTrackerConnection = typeof IssueTrackerConnection.Type;
 
+const TrackerRevision = TrimmedNonEmptyString.check(Schema.isMaxLength(64));
+
 export const IssueTrackerConnectionList = Schema.Struct({
+  /** Identifies the saved credentials, accounts and bindings. Absent on hosts without conditional writes. */
+  revision: Schema.optional(TrackerRevision),
   /** Each standalone tracker's first account. */
   trackers: Schema.Array(IssueTrackerConnection),
   /** The accounts added beside a tracker's first, oldest first. Absent from older servers. */
@@ -714,6 +718,7 @@ export type IssueTrackerConnectionList = typeof IssueTrackerConnectionList.Type;
  * projects. `addAccount` saves the credential as a new account beside the existing ones.
  */
 export const IssueTrackerConnectInput = Schema.Struct({
+  expectedRevision: Schema.optional(TrackerRevision),
   tracker: IssueTrackerKind,
   accountId: Schema.optional(IssueTrackerAccountId),
   addAccount: Schema.optional(Schema.Boolean),
@@ -726,6 +731,7 @@ export const IssueTrackerConnectInput = Schema.Struct({
 export type IssueTrackerConnectInput = typeof IssueTrackerConnectInput.Type;
 
 export const IssueTrackerBindProjectInput = Schema.Struct({
+  expectedRevision: Schema.optional(TrackerRevision),
   projectId: ProjectId,
   /** Null unbinds. */
   binding: Schema.NullOr(IssueTrackerProjectBinding),

@@ -1,5 +1,6 @@
 import {
   DEFAULT_SERVER_SETTINGS,
+  type ExpectedProjectSettings,
   type McpServerName,
   type McpServerProjectOverride,
   ModelSelection,
@@ -46,6 +47,7 @@ import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as Struct from "effect/Struct";
 import * as SqlClient from "effect/sql/SqlClient";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
@@ -356,6 +358,57 @@ function ensureProviderInstanceMutationAllowed(
   return Effect.void;
 }
 
+function checkProjectSettings(
+  current: ServerSettings,
+  patch: ServerSettingsPatch,
+  expected: ExpectedProjectSettings,
+): Effect.Effect<void, ServerSettingsError> {
+  const { projectId, overrides, inherited } = expected;
+  const entries = patch.projectSettingsOverrides;
+  // Compare the same redacted entry a client can read. Echoed secret markers retain the latest secret.
+  const visible = current.projectSettingsOverrides[projectId]?.mcpServers
+    ? redactMcpServerSecrets(current).projectSettingsOverrides
+    : current.projectSettingsOverrides;
+  if (
+    entries === undefined ||
+    Object.keys(entries).length !== 1 ||
+    !Object.hasOwn(entries, projectId) ||
+    !Equal.equals(overrides, Object.hasOwn(visible, projectId) ? visible[projectId] : null) ||
+    Struct.keys(inherited).some((key) => inherited[key] !== current[key])
+  ) {
+    return Effect.fail(
+      new ServerSettingsError({ settingsPath: "<project>", operation: "project-settings-changed" }),
+    );
+  }
+  return Effect.void;
+}
+
+// A policy ceiling can hide a broader stored mode. Echoing the ceiling is not a permission edit.
+function withEchoedProjectMode(
+  current: ServerSettings,
+  next: ServerSettings,
+  expected: ExpectedProjectSettings,
+): ServerSettings {
+  const { projectId, overrides } = expected;
+  const stored = current.projectSettingsOverrides[projectId]?.defaultRuntimeMode;
+  const entry = next.projectSettingsOverrides[projectId];
+  if (
+    stored === undefined ||
+    stored === overrides?.defaultRuntimeMode ||
+    !entry ||
+    entry.defaultRuntimeMode !== overrides?.defaultRuntimeMode
+  ) {
+    return next;
+  }
+  return {
+    ...next,
+    projectSettingsOverrides: {
+      ...next.projectSettingsOverrides,
+      [projectId]: { ...entry, defaultRuntimeMode: stored },
+    },
+  };
+}
+
 export class ServerSettingsService extends Context.Service<
   ServerSettingsService,
   {
@@ -370,11 +423,13 @@ export class ServerSettingsService extends Context.Service<
 
     readonly updateSettings: (
       patch: ServerSettingsPatch,
+      expected?: ExpectedProjectSettings,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
     readonly updateProviderInstance: (
       mutation: ProviderInstanceMutation,
       patch?: ServerSettingsPatch,
+      expected?: ExpectedProjectSettings,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
     /** One MCP server in a project's overrides, set on the latest settings so no other change is lost. */
@@ -437,13 +492,17 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     start: Effect.void,
     ready: Effect.void,
     getSettings,
-    updateSettings: (patch) =>
-      updateTestSettings((currentSettings) =>
-        Effect.succeed(applyServerSettingsPatch(currentSettings, patch)),
-      ),
-    updateProviderInstance: (mutation, patch = {}) =>
+    updateSettings: (patch, expected) =>
       updateTestSettings((currentSettings) =>
         Effect.gen(function* () {
+          if (expected) yield* checkProjectSettings(currentSettings, patch, expected);
+          return applyServerSettingsPatch(currentSettings, patch);
+        }),
+      ),
+    updateProviderInstance: (mutation, patch = {}, expected) =>
+      updateTestSettings((currentSettings) =>
+        Effect.gen(function* () {
+          if (expected) yield* checkProjectSettings(currentSettings, patch, expected);
           yield* ensureProviderInstanceMutationAllowed(currentSettings, mutation, "test settings");
           const patched = applyServerSettingsPatch(currentSettings, patch);
           return applyProviderInstanceMutation(patched, mutation);
@@ -1506,6 +1565,7 @@ const make = Effect.gen(function* () {
 
   const updateAndPersistSettings = (
     patch: ServerSettingsPatch,
+    expected: ExpectedProjectSettings | undefined,
     update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError>,
   ): Effect.Effect<ServerSettings, ServerSettingsError> =>
     writeSemaphore.withPermits(1)(
@@ -1518,13 +1578,18 @@ const make = Effect.gen(function* () {
             cause: parseFailure.value,
           });
         }
+        if (expected) yield* checkProjectSettings(toEffective(current), patch, expected);
+        const nextSettings = yield* update(current);
         // An older client echoes a reference as the redacted marker; restore it before vetting so
         // a removed provider's reference is cleared below rather than restored by persistence.
         const updated = withoutRedirectedSecrets(
           current,
           withEchoedObservabilityUrls(
             current,
-            withEchoedSecretReferences(current, yield* update(current)),
+            withEchoedSecretReferences(
+              current,
+              expected ? withEchoedProjectMode(current, nextSettings, expected) : nextSettings,
+            ),
           ),
         );
         // Vet before secrets: a variable the policy hides from clients is not one they removed.
@@ -1745,14 +1810,14 @@ const make = Effect.gen(function* () {
     start,
     ready: Deferred.await(startedDeferred),
     getSettings: getMaterializedSettings,
-    updateSettings: (patch) =>
-      updateAndPersistSettings(patch, (current) =>
+    updateSettings: (patch, expected) =>
+      updateAndPersistSettings(patch, expected, (current) =>
         ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
           Effect.as(applyServerSettingsPatch(current, patch)),
         ),
       ),
-    updateProviderInstance: (mutation, patch = {}) =>
-      updateAndPersistSettings(patch, (current) =>
+    updateProviderInstance: (mutation, patch = {}, expected) =>
+      updateAndPersistSettings(patch, expected, (current) =>
         Effect.gen(function* () {
           yield* ensureSecretProviderWritesAllowed(patch, settingsPath);
           yield* ensureProviderInstanceMutationAllowed(current, mutation, settingsPath);
@@ -1761,7 +1826,7 @@ const make = Effect.gen(function* () {
         }),
       ),
     updateProjectMcpServer: (projectId, name, server) =>
-      updateAndPersistSettings({}, (current) =>
+      updateAndPersistSettings({}, undefined, (current) =>
         Effect.succeed(setProjectMcpServer(current, projectId, name, server)),
       ),
     withSettingsSnapshot,

@@ -2104,6 +2104,7 @@ export const ServerSettingsOperation = Schema.Literals([
   "write-file",
   "prepare-directory",
   "write-managed-setting",
+  "project-settings-changed",
   "use-disallowed-provider",
 ]);
 export type ServerSettingsOperation = typeof ServerSettingsOperation.Type;
@@ -2128,6 +2129,9 @@ export class ServerSettingsError extends Schema.TaggedError<ServerSettingsError>
   },
 ) {
   override get message(): string {
+    if (this.operation === "project-settings-changed") {
+      return "Project settings changed. Reopen this page and try again.";
+    }
     if (this.operation === "write-managed-setting") {
       return `${this.managedSetting ?? "This setting"} is managed by ${this.managedBy ?? "your organization"} and cannot be changed.`;
     }
@@ -2366,6 +2370,23 @@ export const ServerSettingsPatch = Schema.Struct({
   disabledSkills: Schema.optionalKey(DisabledSkills),
 });
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
+
+/** The last visible project entry (null if absent) and only the machine defaults the edit depends on. */
+export const ExpectedProjectSettings = Schema.Struct({
+  projectId: ProjectId,
+  overrides: Schema.NullOr(keepUnknownOverrideKeys(ProjectSettingsOverrides)),
+  inherited: ServerSettingsPatch.mapFields(
+    Struct.pick([
+      "defaultRuntimeMode",
+      "defaultThreadEnvMode",
+      "responseStreamingMode",
+      "newWorktreesStartFromOrigin",
+      "worktreeSubmodules",
+      "defaultAutoPull",
+    ]),
+  ),
+});
+export type ExpectedProjectSettings = typeof ExpectedProjectSettings.Type;
 
 /** The theme service sets theme defaults after it validates them, so clients cannot. */
 export const ClientServerSettingsPatch = ServerSettingsPatch.mapFields(
