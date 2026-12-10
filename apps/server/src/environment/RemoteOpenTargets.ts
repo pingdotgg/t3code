@@ -41,7 +41,12 @@ export const make = Effect.gen(function* () {
     );
     const magicDnsName =
       tailscaleStatus?.running === false ? null : (tailscaleStatus?.magicDnsName ?? null);
-    const tailnetAddresses = new Set(tailscaleStatus?.tailnetIpv4Addresses ?? []);
+    const hostAddresses = [...(yield* yield* HostProcess.Addresses)];
+    // Status lists only IPv4; take the tailnet IPv6 address from the interfaces.
+    const tailnetAddresses = new Set([
+      ...(tailscaleStatus?.tailnetIpv4Addresses ?? []),
+      ...hostAddresses.filter(isTailnetHost),
+    ]);
 
     const targets: Array<RemoteOpenTarget> = [];
 
@@ -63,9 +68,8 @@ export const make = Effect.gen(function* () {
       }
     }
 
-    const lanAddresses = [...(yield* yield* HostProcess.Addresses)].filter(
-      (address) =>
-        !isLocalLoopbackHost(address) && !isTailnetHost(address) && !tailnetAddresses.has(address),
+    const lanAddresses = hostAddresses.filter(
+      (address) => !isLocalLoopbackHost(address) && !tailnetAddresses.has(address),
     );
     if (!(yield* sshdListensOnAny(lanAddresses))) return targets;
 
