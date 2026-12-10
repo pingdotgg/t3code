@@ -1,5 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { unseenConnectDevices } from "@t3tools/client-runtime/connect-device-notices";
+import {
+  mergeUnseenConnectDevices,
+  unseenConnectDevices,
+} from "@t3tools/client-runtime/connect-device-notices";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthAccessWriteScope,
@@ -89,56 +92,104 @@ interface NewDeviceNotice {
 
 const announcedHosts = new Map<
   EnvironmentId,
-  { readonly label: string; readonly devices: ReadonlyArray<AuthConnectDevice> }
+  {
+    readonly label: string;
+    readonly announce: boolean;
+    readonly devices: ReadonlyArray<AuthConnectDevice>;
+  }
 >();
 
-const loadSeenThrough = async (environmentId: EnvironmentId) => {
+const loadSeenThrough = async () => {
   try {
     await loadPreferences();
-    return { seenThrough: readPreferences().connectDevicesSeenThrough[environmentId] };
+    return readPreferences().connectDevicesSeenThrough;
   } catch {
     return null;
   }
 };
 
-const markConnectDevicesSeen = (environmentId: EnvironmentId, newest: number) => {
+const markConnectDevicesSeen = (
+  hosts: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly newest: number }>,
+) => {
   const current = readPreferences().connectDevicesSeenThrough;
   return savePreferences({
     connectDevicesSeenThrough: {
       ...current,
-      [environmentId]: Math.max(current[environmentId] ?? 0, newest),
+      ...Object.fromEntries(
+        hosts.map(({ environmentId, newest }) => [
+          environmentId,
+          Math.max(current[environmentId] ?? 0, newest),
+        ]),
+      ),
     },
   }).catch(() => undefined);
 };
 
-const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((notice, answer) => {
+// One alert covers every host, so a device that signed in to all of them is announced once.
+// The notices still queued behind it then find nothing unseen and end without an alert.
+const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((_notice, answer) => {
   void (async () => {
-    const host = announcedHosts.get(notice.environmentId);
-    const seen = host ? await loadSeenThrough(notice.environmentId) : null;
-    const current = announcedHosts.get(notice.environmentId);
-    if (!current || seen === null || seen.seenThrough === undefined) return answer("done");
-    const { unseen, newest } = unseenConnectDevices(current.devices, seen.seenThrough);
-    if (unseen.length === 0) return answer("done");
-    const [firstDevice = ""] = unseen.map(({ client: device }) => describeConnectDevice(device));
-    const choice = await showAlert(
-      m(msg`New device signed in to ${{ environment: current.label }}`),
-      unseen.length === 1
-        ? m(
-            msg`${{ device: firstDevice }} connected through ${{ product: "T3 Connect" }}. If this was not you, remove it in Settings → Access in T3 Code on that computer.`,
-          )
-        : m(
-            msg`${plural(
-              { count: unseen.length },
+    const seen = await loadSeenThrough();
+    if (seen === null) return answer("done");
+    const notice = mergeUnseenConnectDevices(
+      [...announcedHosts].flatMap(([environmentId, host]) =>
+        host.announce
+          ? [
               {
-                one: part`${{ count: unseen.length }} device`,
-                other: part`${{ count: unseen.length }} devices`,
+                environmentId,
+                label: host.label,
+                ...unseenConnectDevices(host.devices, seen[environmentId]),
               },
-            )} connected through ${{ product: "T3 Connect" }}. If this was not you, remove them in Settings → Access in T3 Code on that computer.`,
+            ]
+          : [],
+      ),
+    );
+    const [firstHost] = notice.hosts;
+    const [firstDevice] = notice.devices.map(({ client: device }) => describeConnectDevice(device));
+    if (!firstHost || firstDevice === undefined) return answer("done");
+    const choice = await showAlert(
+      notice.hosts.length === 1
+        ? m(msg`New device signed in to ${{ environment: firstHost.label }}`)
+        : m(
+            msg`New device signed in to ${plural(
+              { count: notice.hosts.length },
+              {
+                one: part`${{ count: notice.hosts.length }} environment`,
+                other: part`${{ count: notice.hosts.length }} environments`,
+              },
+            )}`,
           ),
+      notice.hosts.length === 1
+        ? notice.devices.length === 1
+          ? m(
+              msg`${{ device: firstDevice }} connected through ${{ product: "T3 Connect" }}. If this was not you, remove it in Settings → Access in T3 Code on that computer.`,
+            )
+          : m(
+              msg`${plural(
+                { count: notice.devices.length },
+                {
+                  one: part`${{ count: notice.devices.length }} device`,
+                  other: part`${{ count: notice.devices.length }} devices`,
+                },
+              )} connected through ${{ product: "T3 Connect" }}. If this was not you, remove them in Settings → Access in T3 Code on that computer.`,
+            )
+        : notice.devices.length === 1
+          ? m(
+              msg`${{ device: firstDevice }} connected through ${{ product: "T3 Connect" }}. If this was not you, remove it in Settings → Access in T3 Code on each computer.`,
+            )
+          : m(
+              msg`${plural(
+                { count: notice.devices.length },
+                {
+                  one: part`${{ count: notice.devices.length }} device`,
+                  other: part`${{ count: notice.devices.length }} devices`,
+                },
+              )} connected through ${{ product: "T3 Connect" }}. If this was not you, remove them in Settings → Access in T3 Code on each computer.`,
+            ),
       [{ title: m(msg("OK")), style: "default" }],
     );
     if (choice === 0) {
-      await markConnectDevicesSeen(notice.environmentId, newest);
+      await markConnectDevicesSeen(notice.hosts);
       answer("done");
     } else {
       answer("later");
@@ -173,12 +224,13 @@ function NewConnectDeviceWatcher(props: {
     if (devices === undefined) return;
     const { environmentId, environmentLabel, announce } = latestRef.current;
     void (async () => {
-      announcedHosts.set(environmentId, { label: environmentLabel, devices });
-      const seen = await loadSeenThrough(environmentId);
+      announcedHosts.set(environmentId, { label: environmentLabel, announce, devices });
+      const seen = await loadSeenThrough();
       if (seen === null || announcedHosts.get(environmentId)?.devices !== devices) return;
-      const { unseen, newest } = unseenConnectDevices(devices, seen.seenThrough);
+      const seenThrough = seen[environmentId];
+      const { unseen, newest } = unseenConnectDevices(devices, seenThrough);
       if (!announce || unseen.length === 0) {
-        if (seen.seenThrough !== newest) await markConnectDevicesSeen(environmentId, newest);
+        if (seenThrough !== newest) await markConnectDevicesSeen([{ environmentId, newest }]);
         return;
       }
       newDeviceNotices.offer([{ pairingLinkId: `${environmentId}:${newest}`, environmentId }]);

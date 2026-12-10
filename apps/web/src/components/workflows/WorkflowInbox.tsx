@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
-import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
+import { useAtom, useAtomValue } from "@effect/atom-react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import {
   isAtomCommandInterrupted,
@@ -86,6 +87,11 @@ import {
 } from "./workflowInbox.logic";
 
 const isWorkflowRequestError = Schema.is(WorkflowRequestError);
+
+// Unsent reasons outlive the inbox, which unmounts while its environment reconnects.
+const workflowReasonsAtom = Atom.family((_environmentId: EnvironmentId) =>
+  Atom.make<ReadonlyMap<string, string>>(new Map()).pipe(Atom.keepAlive),
+);
 
 const EVERY_KIND = "*";
 const EVERY_WORKFLOW = "";
@@ -256,7 +262,7 @@ export function WorkflowInbox({
   const [answered, setAnswered] = useState<ReadonlyMap<string, Answered>>(() => new Map());
   const [pending, setPending] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [errors, setErrors] = useState<ReadonlyMap<string, string>>(() => new Map());
-  const [reasons, setReasons] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [reasons, setReasons] = useAtom(workflowReasonsAtom(environmentId));
   const [armed, setArmed] = useState<{ readonly key: string; readonly choice: string } | null>(
     null,
   );
@@ -697,6 +703,7 @@ export function WorkflowInbox({
     // Kept as Needs you lists it, whichever scope it was answered in.
     const listed = open.find((candidate) => candidate.key === question.key) ?? row;
     setAnswered((current) => setIn(current, question.key, { row: listed, choice: choice.value }));
+    setReasons((current) => setIn(current, question.key, undefined));
     // Needs you is worked through, so it moves on; All runs stays on the run, which goes on.
     if (!allRuns) advance(question.key, picksAtAnswer);
   };
@@ -905,20 +912,27 @@ export function WorkflowInbox({
     refocusUnderLinked.current = null;
     if (target.isConnected) target.focus({ preventScroll: true });
   });
-  // The list mounts only the rows in view, so the picked one is scrolled to by its index. Only as
-  // the pick changes: an update that reorders the list must not pull it back while it is browsed.
+  // Before LegendList loads, a scroll can move the rendered rows without moving the DOM scroller.
+  const listLoaded = useRef(false);
   const scrolledTo = useRef<string | null>(null);
   const listHidden = !wide && reading && (selected !== null || namedMissing || shownTab !== null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the virtualized list's DOM scroller to keep the picked row in view
-  useEffect(() => {
+  const scrollToPick = () => {
     const key = current?.key ?? null;
     // Hidden, the list has no size to scroll in: it scrolls once it shows again.
-    if (key === scrolledTo.current || list.current === null || listHidden) return;
+    if (!listLoaded.current || key === scrolledTo.current || list.current === null || listHidden) {
+      return;
+    }
     scrolledTo.current = key;
     if (currentIndex >= 0) {
       void list.current.scrollIndexIntoView({ index: currentIndex, animated: false });
     }
-  });
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves the DOM scroller only when the picked row changes
+  useEffect(scrollToPick);
+  const handleListLoad = () => {
+    listLoaded.current = true;
+    scrollToPick();
+  };
   // The list is where the keys work, so it takes focus when it appears and nothing else has it.
   // Once per list: a ref is called again on rerenders, some while focus is in passage.
   const claimedListbox = useRef<HTMLDivElement | null>(null);
@@ -926,6 +940,8 @@ export function WorkflowInbox({
     listbox.current = element;
     if (element === null || claimedListbox.current === element) return;
     claimedListbox.current = element;
+    listLoaded.current = false;
+    scrolledTo.current = null;
     const active = document.activeElement;
     const idle =
       active === document.body ||
@@ -1252,8 +1268,8 @@ export function WorkflowInbox({
               <InboxList
                 listRef={list}
                 rows={queue}
-                initialIndex={currentIndex}
                 pinnedIndex={currentIndex}
+                onLoad={handleListLoad}
                 renderRow={(row, index, nowMs) => {
                   const askKey = row.ask?.key ?? "";
                   return (
@@ -1357,11 +1373,12 @@ export function WorkflowInbox({
               isShown={(reference) => showsReference(shownTab, reference)}
               onOpenLink={openLink}
               keysHere={KEY_AREAS.has(focusArea)}
-              reasonFocused={focusArea === "field"}
               viewer={viewer}
               narrow={!wide}
               onBack={() => setReading(false)}
-              onReason={(value) => setReasons((current) => setIn(current, ask.key, value))}
+              onReason={(value) =>
+                setReasons((current) => setIn(current, ask.key, value === "" ? undefined : value))
+              }
               onArm={(choice) => setArmed(choice === null ? null : { key: ask.key, choice })}
               onSubmit={(choice) => void submit(selected, choice)}
               onOpenRun={(opener) => (runLayer ? closeRun() : openRunDetail(opener))}
@@ -1413,15 +1430,15 @@ function ItemGlyph({ item }: { readonly item: WorkflowInboxRow["item"] }) {
 function InboxList({
   listRef,
   rows,
-  initialIndex,
   pinnedIndex,
+  onLoad,
   renderRow,
 }: {
   readonly listRef: React.RefObject<LegendListRef | null>;
   readonly rows: ReadonlyArray<WorkflowInboxRow>;
-  readonly initialIndex: number;
   /** Kept mounted while scrolled away, so `aria-activedescendant` always names a row. */
   readonly pinnedIndex: number;
+  readonly onLoad: () => void;
   /** Rows in view render again whenever this changes, so it closes over all they read. */
   readonly renderRow: (row: WorkflowInboxRow, index: number, nowMs: number) => ReactNode;
 }) {
@@ -1434,6 +1451,7 @@ function InboxList({
       renderItem={({ item, index }) => renderRow(item, index, nowMs)}
       extraData={{ renderRow, nowMs }}
       {...(pinnedIndex >= 0 ? { alwaysRender: { indices: [pinnedIndex] } } : {})}
+      onLoad={onLoad}
       // The listbox around it is the Tab stop; Chromium would make this scroller one too. A click
       // on a row still focuses the scroller, so focus moves on to the listbox, where the keys work.
       tabIndex={-1}
@@ -1443,7 +1461,6 @@ function InboxList({
       }}
       // Measured, not fixed: the row is 2rem, which the interface font size setting scales.
       estimatedItemSize={32}
-      {...(initialIndex > 0 ? { initialScrollIndex: initialIndex } : {})}
       // Legend counts style padding (not class padding) in its size and row positions.
       style={{ paddingTop: 4, paddingBottom: 4 }}
       className="min-h-0 flex-1 overflow-x-hidden overscroll-y-contain"
@@ -1576,7 +1593,6 @@ function InboxPreview({
   isShown,
   onOpenLink,
   keysHere,
-  reasonFocused,
   viewer,
   narrow,
   onBack,
@@ -1604,8 +1620,6 @@ function InboxPreview({
   readonly onOpenLink: (reference: WorkflowRunSubject, opener: HTMLButtonElement) => void;
   /** Focus is where the queue's keys work, so the decision hint can offer them. */
   readonly keysHere: boolean;
-  /** Typing in the reason: Enter there is a new line, so the modified Enter sends. */
-  readonly reasonFocused: boolean;
   /** The linked item's own view, shown over the question; the decision below stays. */
   readonly viewer: ReactNode;
   readonly narrow: boolean;
@@ -1619,11 +1633,13 @@ function InboxPreview({
   readonly runDetail: ReactNode;
 }) {
   const gt = useGT();
+  const [reasonFocused, setReasonFocused] = useState(false);
   const { view } = ask;
   const { run } = row;
   const armedChoice = view.choices.find((choice) => choice.value === armed) ?? null;
   const needsReason = armedChoice?.requireReason === true && reason.trim() === "";
   const locked = answered !== null || closedElsewhere || pending !== null || !canAnswer;
+  if (locked && reasonFocused) setReasonFocused(false);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {/* The run's own header stands in for this one while the run shows; kept mounted so the
@@ -1778,6 +1794,8 @@ function InboxPreview({
               disabled={locked}
               aria-label={gt`Reason for ${{ title: view.title }}`}
               placeholder={gt`Reason (r). Goes with whichever answer you pick.`}
+              onFocus={() => setReasonFocused(true)}
+              onBlur={() => setReasonFocused(false)}
               onChange={(event) => onReason(event.currentTarget.value)}
             />
             <div className="mt-2 flex min-h-5 items-center gap-2 text-xs" aria-live="polite">
@@ -1807,7 +1825,7 @@ function InboxPreview({
                     )}
                   </span>
                   <Kbd>
-                    {needsReason || (armedChoice.requireReason === true && reasonFocused)
+                    {needsReason || reasonFocused
                       ? isMacPlatform(navigator.platform)
                         ? "⌘ Enter"
                         : "Ctrl Enter"
