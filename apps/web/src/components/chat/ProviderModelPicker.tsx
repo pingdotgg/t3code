@@ -158,6 +158,19 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const isCoarsePointer = useMediaQuery({ pointer: "coarse" });
   const size = props.size ?? "sm";
   const docked = props.effortColumn !== undefined;
+  const getComposerAnchor = () => {
+    const trigger = triggerRef.current;
+    const composer = trigger?.closest<HTMLElement>('[data-slot="composer-shell"]');
+    if (!trigger || !composer) return trigger;
+    return {
+      contextElement: composer,
+      getBoundingClientRect: () => {
+        const triggerRect = trigger.getBoundingClientRect();
+        const composerRect = composer.getBoundingClientRect();
+        return new DOMRect(triggerRect.x, composerRect.y, triggerRect.width, composerRect.height);
+      },
+    };
+  };
 
   const activeEntry =
     props.instanceEntries.find((entry) => entry.instanceId === props.activeInstanceId) ?? null;
@@ -471,7 +484,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         </span>
       </PopoverTrigger>
       <PopoverPopup
-        variant="solid"
+        anchor={props.isComposerOwned ? getComposerAnchor : undefined}
         {...(props.isComposerOwned ? composerFloatingLayerProps : {})}
         ref={(popup) => {
           popupRef.current = popup;
@@ -483,11 +496,15 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         }}
         initialFocus={isCoarsePointer ? popupRef : searchInputRef}
         align={props.popupAlign ?? "start"}
-        // Docked, the popup opens above the composer and slides over it when that space is short,
-        // so a short window gets its full height (Floating UI sizes to the viewport) instead of a sliver.
-        {...(docked
-          ? { side: "top" as const, collisionAvoidance: { side: "shift", align: "shift" } as const }
-          : {})}
+        // Composer glass must stay below the picker even when the viewport limits its height.
+        {...(props.isComposerOwned
+          ? { side: "top" as const, collisionAvoidance: { side: "none", align: "shift" } as const }
+          : docked
+            ? {
+                side: "top" as const,
+                collisionAvoidance: { side: "shift", align: "shift" } as const,
+              }
+            : {})}
         className="before:hidden"
         padding="none"
         touchBackdrop
