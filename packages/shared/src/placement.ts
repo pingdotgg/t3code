@@ -667,6 +667,10 @@ export function placementReturnTarget(
   const own = decision.ranked.findIndex((entry) => sameEntry(entry.selection, current));
   const pick = decision.ranked.findIndex((entry) => sameEntry(entry.selection, next));
   if (own === -1 || pick === -1 || pick > own) return null;
+  // Only a preference returns a thread: the profile's order, or a promoted weekly allowance. An
+  // own entry that merely predicts "full" still admits this thread, so leaving it is a demotion.
+  const pickState = decision.ranked[pick]!.state;
+  if (pickState !== "promoted" && pickState !== decision.ranked[own]!.state) return null;
   return {
     to: decision.ranked[pick]!.selection,
     reason: `${next.model} ranks above ${current.model} in the "${decision.label}" profile again`,
