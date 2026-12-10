@@ -182,6 +182,7 @@ export function TextGeneratorsSettings({
         <TextGeneratorWizard
           environmentId={environmentId}
           editing={editing}
+          removed={editing !== "new" && settings.textGenerators[editing.id] === undefined}
           providers={providers}
           onClose={() => setEditing(null)}
           onSave={(id, config) =>
@@ -264,6 +265,7 @@ const TASKS = [
 function TextGeneratorWizard({
   environmentId,
   editing,
+  removed,
   providers,
   onClose,
   onSave,
@@ -271,6 +273,8 @@ function TextGeneratorWizard({
 }: {
   readonly environmentId: EnvironmentId;
   readonly editing: Editing;
+  /** Another client or an agent removed the generator being edited, and saving would add it back. */
+  readonly removed: boolean;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly onClose: () => void;
   readonly onSave: (id: ProviderInstanceId, config: TextGeneratorConfig) => void;
@@ -320,7 +324,7 @@ function TextGeneratorWizard({
     : messages(preset.label);
 
   const connect = async () => {
-    if (!canConnect || checking) return;
+    if (!canConnect || checking || removed) return;
     const id = savedId ?? newId(preset);
     setChecking(true);
     setCheckError(null);
@@ -470,6 +474,11 @@ function TextGeneratorWizard({
                     onChange={(event) => setLabel(event.target.value)}
                   />
                 </div>
+                {removed ? (
+                  <p role="alert" className="text-sm text-destructive">
+                    <T>This text generator no longer exists.</T>
+                  </p>
+                ) : null}
                 {checkError ? (
                   <p role="alert" className="text-sm text-destructive">
                     {checkError}
@@ -517,7 +526,7 @@ function TextGeneratorWizard({
               <Button variant="outline" onClick={onClose}>
                 <T>Cancel</T>
               </Button>
-              <Button type="submit" form={formId} disabled={!canConnect || checking}>
+              <Button type="submit" form={formId} disabled={!canConnect || checking || removed}>
                 {checking ? <Spinner /> : null}
                 {checking ? gt`Connecting` : existing ? gt`Save and continue` : gt`Connect`}
               </Button>
