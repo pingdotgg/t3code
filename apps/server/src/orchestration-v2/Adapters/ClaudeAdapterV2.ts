@@ -3138,11 +3138,27 @@ export const readClaudeLaunchArgSettings = Effect.fn("ClaudeAdapterV2.readLaunch
 
 export const CLAUDE_T3_MCP_TOOL_WILDCARD = "mcp__t3-code__*";
 
+const CLAUDE_BACKGROUND_WAIT_TOOL = "mcp__t3-code__t3_background_wait";
+
+// Identifies a background wait by its task IDs, trimmed as the MCP tool receives them.
+function claudeBackgroundWaitKey(taskIds: ReadonlyArray<string>): string {
+  return JSON.stringify([...new Set(taskIds.map((taskId) => taskId.trim()))].sort());
+}
+
+function claudeBackgroundWaitKeys(message: SDKAssistantMessage): ReadonlyArray<string> {
+  return message.message.content.flatMap((block) => {
+    if (block.type !== "tool_use" || block.name !== CLAUDE_BACKGROUND_WAIT_TOOL) return [];
+    const taskIds: unknown = Predicate.isObject(block.input) ? block.input.taskIds : undefined;
+    if (!Array.isArray(taskIds) || !taskIds.every(Predicate.isString)) return [];
+    return [claudeBackgroundWaitKey(taskIds)];
+  });
+}
+
 // Keep in sync with OrchestratorToolkit Tool.Readonly annotations; ClaudeAdapterV2.test.ts checks this.
 export const CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
   "mcp__t3-code__orchestrator_capabilities",
   "mcp__t3-code__list_scheduled_tasks",
-  "mcp__t3-code__t3_background_wait",
+  CLAUDE_BACKGROUND_WAIT_TOOL,
   "mcp__t3-code__t3_thread_list",
   "mcp__t3-code__t3_thread_wait",
   "mcp__t3-code__t3_worktree_status",
@@ -7182,6 +7198,23 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const userActionBackgroundTasksByNativeThread = yield* Ref.make(
           new Map<string, Set<string>>(),
         );
+        // The MCP call reaches T3 before the stream frames the CLI wrote ahead of it. Per wait key,
+        // decoded wait tool_use frames minus calls answered: above zero, the caller's own frame,
+        // and every task it could name, has been read.
+        const backgroundWaitFramesAhead = new Map<string, number>();
+        const backgroundWaitWakers = new Set<Deferred.Deferred<void>>();
+        const shiftBackgroundWaitFrames = (key: string, by: number) => {
+          const ahead = (backgroundWaitFramesAhead.get(key) ?? 0) + by;
+          if (ahead === 0) backgroundWaitFramesAhead.delete(key);
+          else backgroundWaitFramesAhead.set(key, ahead);
+        };
+        const wakeBackgroundWaits = Effect.suspend(() => {
+          const wakers = [...backgroundWaitWakers];
+          backgroundWaitWakers.clear();
+          return Effect.forEach(wakers, (waker) => Deferred.succeed(waker, undefined), {
+            discard: true,
+          });
+        });
         // Wake eligibility is separate from the Waiting roster. It survives empty
         // background_tasks_changed levels (SDK: empty level can precede task_notification) and
         // is consumed when the first idle notification is buffered/offered so duplicates cannot
@@ -15574,112 +15607,119 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
           yield* querySession.messages.pipe(
             Stream.runForEach((message) =>
-              sdkMessageLock.withPermits(1)(
-                Effect.gen(function* () {
-                  let firstInit = false;
-                  if (
-                    (message.type === "assistant" || message.type === "user") &&
-                    message.parent_tool_use_id === null &&
-                    message.uuid !== undefined
-                  ) {
-                    context.emittedMessageUuids.add(message.uuid);
-                  }
-                  if (
-                    !context.stopping &&
-                    message.type === "system" &&
-                    message.subtype === "init" &&
-                    message.session_id.length > 0 &&
-                    message.session_id !== context.nativeThreadId
-                  ) {
-                    yield* adoptNativeSessionId(context, message.session_id);
-                  }
-                  if (
-                    !context.stopping &&
-                    message.type === "system" &&
-                    message.subtype === "init" &&
-                    !context.receivedInit
-                  ) {
-                    firstInit = true;
-                    context.openedPermissionMode =
-                      message.permissionMode ?? context.openedPermissionMode;
-                    context.receivedInit = true;
-                    context.capabilities = new Set(message.capabilities ?? []);
-                    context.claudeCodeVersion = message.claude_code_version;
+              sdkMessageLock
+                .withPermits(1)(
+                  Effect.gen(function* () {
+                    let firstInit = false;
                     if (
-                      shouldResume &&
-                      !claudeResumeRestoresModelLedger(message.claude_code_version)
+                      (message.type === "assistant" || message.type === "user") &&
+                      message.parent_tool_use_id === null &&
+                      message.uuid !== undefined
                     ) {
-                      context.modelLedger = new Map();
+                      context.emittedMessageUuids.add(message.uuid);
                     }
-                  }
-                  if (message.type === "system" && message.subtype === "init") {
-                    for (const server of message.mcp_servers ?? []) {
-                      if (server.status === "connected") {
-                        announcedMcpSignIns.delete(
-                          mcpSignInKey(context.nativeThreadId, server.name),
-                        );
+                    if (message.type === "assistant") {
+                      for (const key of claudeBackgroundWaitKeys(message)) {
+                        shiftBackgroundWaitFrames(key, 1);
                       }
                     }
-                    // Recorded frames from older CLIs can omit the list.
-                    context.checkMcpSignIns = (message.mcp_servers ?? []).some(
-                      (server) =>
-                        (server.status === "pending" ||
-                          server.status === "needs-auth" ||
-                          // A server T3 relays fails when T3 must sign it in again.
-                          server.status === "failed") &&
-                        // claude.ai connectors the user never connected need a sign-in too.
-                        !server.name.startsWith("claude.ai "),
-                    );
-                  }
-                  if (
-                    message.type === "system" &&
-                    (message.subtype === "init" || message.subtype === "status") &&
-                    message.permissionMode !== undefined
-                  ) {
-                    context.permissionMode = message.permissionMode;
-                  }
-                  if (message.type === "result") {
-                    const ledger = claudeModelLedger(message.modelUsage);
-                    const growth = claudeLedgerDelta(context.modelLedger, ledger);
-                    if (growth !== undefined) resultLedgerUsage.set(message, growth);
-                    // A ledger that went backwards cannot anchor the next turn's growth.
-                    context.modelLedger =
-                      growth === undefined && context.modelLedger !== undefined
-                        ? undefined
-                        : ledger;
-                    // A stopping process's late result must not replace its successor's anchor.
-                    if (!context.stopping) {
-                      if (context.modelLedger === undefined)
-                        modelLedgers.delete(context.nativeThreadId);
-                      else modelLedgers.set(context.nativeThreadId, context.modelLedger);
+                    if (
+                      !context.stopping &&
+                      message.type === "system" &&
+                      message.subtype === "init" &&
+                      message.session_id.length > 0 &&
+                      message.session_id !== context.nativeThreadId
+                    ) {
+                      yield* adoptNativeSessionId(context, message.session_id);
                     }
-                    for (const [model, window] of claudeReportedContextWindows(
-                      message.modelUsage,
-                    )) {
-                      if (reportedContextWindows.get(model) === window) continue;
-                      reportedContextWindows.set(model, window);
-                      resultsReportingNewContextWindow.add(message);
-                    }
-                  }
-                  const isInit = message.type === "system" && message.subtype === "init";
-                  const reportedCwd = turnInput.runtimePolicy.cwd;
-                  if (firstInit) {
-                    const live =
-                      !context.stopping && (yield* Ref.get(queryContext))?.query === querySession;
-                    if (live) {
-                      yield* markOpenedNativeThread(context.nativeThreadId);
-                      if (reportedCwd !== null && adapterOptions.onSessionInit) {
-                        yield* adapterOptions.onSessionInit(reportedCwd);
+                    if (
+                      !context.stopping &&
+                      message.type === "system" &&
+                      message.subtype === "init" &&
+                      !context.receivedInit
+                    ) {
+                      firstInit = true;
+                      context.openedPermissionMode =
+                        message.permissionMode ?? context.openedPermissionMode;
+                      context.receivedInit = true;
+                      context.capabilities = new Set(message.capabilities ?? []);
+                      context.claudeCodeVersion = message.claude_code_version;
+                      if (
+                        shouldResume &&
+                        !claudeResumeRestoresModelLedger(message.claude_code_version)
+                      ) {
+                        context.modelLedger = new Map();
                       }
                     }
-                  }
-                  yield* handleSdkMessage({ query: querySession, message });
-                  if (isInit) {
-                    const turn = yield* Ref.get(activeTurn);
-                    if (turn !== null) yield* announceAutoFallback(turn, context);
-                  }
-                }),
-              ),
+                    if (message.type === "system" && message.subtype === "init") {
+                      for (const server of message.mcp_servers ?? []) {
+                        if (server.status === "connected") {
+                          announcedMcpSignIns.delete(
+                            mcpSignInKey(context.nativeThreadId, server.name),
+                          );
+                        }
+                      }
+                      // Recorded frames from older CLIs can omit the list.
+                      context.checkMcpSignIns = (message.mcp_servers ?? []).some(
+                        (server) =>
+                          (server.status === "pending" ||
+                            server.status === "needs-auth" ||
+                            // A server T3 relays fails when T3 must sign it in again.
+                            server.status === "failed") &&
+                          // claude.ai connectors the user never connected need a sign-in too.
+                          !server.name.startsWith("claude.ai "),
+                      );
+                    }
+                    if (
+                      message.type === "system" &&
+                      (message.subtype === "init" || message.subtype === "status") &&
+                      message.permissionMode !== undefined
+                    ) {
+                      context.permissionMode = message.permissionMode;
+                    }
+                    if (message.type === "result") {
+                      const ledger = claudeModelLedger(message.modelUsage);
+                      const growth = claudeLedgerDelta(context.modelLedger, ledger);
+                      if (growth !== undefined) resultLedgerUsage.set(message, growth);
+                      // A ledger that went backwards cannot anchor the next turn's growth.
+                      context.modelLedger =
+                        growth === undefined && context.modelLedger !== undefined
+                          ? undefined
+                          : ledger;
+                      // A stopping process's late result must not replace its successor's anchor.
+                      if (!context.stopping) {
+                        if (context.modelLedger === undefined)
+                          modelLedgers.delete(context.nativeThreadId);
+                        else modelLedgers.set(context.nativeThreadId, context.modelLedger);
+                      }
+                      for (const [model, window] of claudeReportedContextWindows(
+                        message.modelUsage,
+                      )) {
+                        if (reportedContextWindows.get(model) === window) continue;
+                        reportedContextWindows.set(model, window);
+                        resultsReportingNewContextWindow.add(message);
+                      }
+                    }
+                    const isInit = message.type === "system" && message.subtype === "init";
+                    const reportedCwd = turnInput.runtimePolicy.cwd;
+                    if (firstInit) {
+                      const live =
+                        !context.stopping && (yield* Ref.get(queryContext))?.query === querySession;
+                      if (live) {
+                        yield* markOpenedNativeThread(context.nativeThreadId);
+                        if (reportedCwd !== null && adapterOptions.onSessionInit) {
+                          yield* adapterOptions.onSessionInit(reportedCwd);
+                        }
+                      }
+                    }
+                    yield* handleSdkMessage({ query: querySession, message });
+                    if (isInit) {
+                      const turn = yield* Ref.get(activeTurn);
+                      if (turn !== null) yield* announceAutoFallback(turn, context);
+                    }
+                  }),
+                )
+                .pipe(Effect.ensuring(wakeBackgroundWaits)),
             ),
             Effect.exit,
             Effect.flatMap(
@@ -17479,8 +17519,18 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               Effect.onError(() => Effect.sync(() => workflowStopRequestedAt.delete(taskId))),
             );
           }),
-          awaitBackgroundTasks: Effect.fn("ClaudeAdapterV2.awaitBackgroundTasks")(
-            function* ({ providerThread, taskIds, awaited, needsUserAction }) {
+          awaitBackgroundTasks: Effect.fn("ClaudeAdapterV2.awaitBackgroundTasks")(function* ({
+            providerThread,
+            taskIds,
+            awaited,
+            needsUserAction,
+          }) {
+            const waitKey = claudeBackgroundWaitKey(taskIds);
+            // Claims this call's own tool_use frame, which the stream may not have delivered yet.
+            shiftBackgroundWaitFrames(waitKey, -1);
+            const markBackgroundTasks = Effect.fn("ClaudeAdapterV2.markBackgroundTasks")(function* (
+              waker: Deferred.Deferred<void>,
+            ) {
               const requestedNativeThreadId = providerThread.nativeThreadRef?.nativeId;
               if (requestedNativeThreadId == null) return { matched: [] };
               const nativeThreadId = resolveAdoptedNativeThreadId(requestedNativeThreadId);
@@ -17490,6 +17540,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               );
               const matched = [...new Set(taskIds)].filter((taskId) => roster.has(taskId));
               if (matched.length === 0) {
+                // Until the stream reaches this call's frame, a running task can be missing.
+                if (awaited && (backgroundWaitFramesAhead.get(waitKey) ?? 0) < 0) {
+                  backgroundWaitWakers.add(waker);
+                  return undefined;
+                }
                 const listed = yield* Ref.get(listedBackgroundTaskIds);
                 if (taskIds.some((taskId) => listed.has(taskId))) {
                   return { matched, unmatchedKind: "finished" as const };
@@ -17535,9 +17590,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 active?.nativeThreadId === nativeThreadId ? active : null,
               );
               return { matched };
-            },
-            (effect) => sdkMessageLock.withPermits(1)(effect),
-          ),
+            });
+            while (true) {
+              const waker = yield* Deferred.make<void>();
+              const answer = yield* sdkMessageLock.withPermits(1)(markBackgroundTasks(waker));
+              if (answer !== undefined) return answer;
+              yield* Deferred.await(waker);
+            }
+          }),
           interruptTurn,
           stopSubagent: Effect.fn("ClaudeAdapterV2.stopSubagent")(function* (input) {
             const existing = yield* Ref.get(queryContext);

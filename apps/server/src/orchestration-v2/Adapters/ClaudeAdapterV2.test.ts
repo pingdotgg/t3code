@@ -11905,6 +11905,69 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
+  it.effect("refuses a background wait once the stream delivers the waiting call itself", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      const now = yield* DateTime.now;
+      const awaitBackgroundTasks = harness.runtime.awaitBackgroundTasks;
+      if (awaitBackgroundTasks === undefined) {
+        throw new Error("Claude adapter runtime must expose awaitBackgroundTasks.");
+      }
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make("attempt-claude-await-unknown-task"),
+          text: "Wait on a task that never started.",
+          attachments: [],
+        }),
+      );
+      const wait = yield* awaitBackgroundTasks({
+        providerThread: harness.providerThread,
+        taskIds: ["never-started"],
+        awaited: true,
+      }).pipe(Effect.forkScoped);
+      yield* Effect.yieldNow;
+      yield* Queue.offer(
+        harness.sdkMessages,
+        claudeSdkFrame({
+          type: "assistant",
+          uuid: "00000000-0000-4000-8000-000000000402",
+          session_id: WAKE_NATIVE_SESSION,
+          parent_tool_use_id: null,
+          message: {
+            id: "msg_await_unknown_task",
+            type: "message",
+            role: "assistant",
+            model: "claude-sonnet-4-6",
+            content: [
+              {
+                type: "tool_use",
+                id: "toolu-await-unknown-task",
+                name: "mcp__t3-code__t3_background_wait",
+                input: { taskIds: ["never-started"] },
+              },
+            ],
+          },
+        }),
+      );
+      assert.deepStrictEqual((yield* Fiber.join(wait)).matched, []);
+      yield* Queue.offer(harness.sdkMessages, turnOneResult);
+      yield* Queue.take(harness.terminalReceipts);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect(
     "matches background waits, pending-work checks, wakes, and restarts after init adopts a new session id",
     () =>
