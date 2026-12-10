@@ -170,27 +170,13 @@ function toThreadStructure(projection: OrchestrationV2ThreadProjection): ThreadS
   };
 }
 
-// Overlays previous's structure on next, so the fields the strip functions
-// remove are exactly the ones ignored here.
-function sameApartFromStripped<T extends object>(
-  same: (left: T, right: T) => boolean,
-  previous: T,
-  previousStructure: object,
-  next: T,
-): boolean {
-  return (
-    Object.keys(previous).length === Object.keys(next).length &&
-    same(Object.assign({}, next, previousStructure), next)
-  );
-}
-
 function sameTurnItemStructure(previous: TurnItem, next: TurnItem): boolean {
   if (previous === next) return true;
   const structure = toThreadStructureTurnItem(previous);
   if (previous.id !== next.id || previous.type !== next.type || structure === previous) {
     return false;
   }
-  return sameApartFromStripped(sameData, previous, structure, next);
+  return sameData(structure, toThreadStructureTurnItem(next));
 }
 
 // A streaming reply's text also lands on its message; readers of that text read the live thread.
@@ -201,7 +187,8 @@ function sameMessageStructure(
   if (previous === next) return true;
   if (!previous.streaming || !next.streaming || previous.id !== next.id) return false;
   const { text: _text, updatedAt: _updatedAt, ...structure } = previous;
-  return sameApartFromStripped(sameData, previous, structure, next);
+  const { text: _nextText, updatedAt: _nextUpdatedAt, ...nextStructure } = next;
+  return sameData(structure, nextStructure);
 }
 
 function sameProjectionArray<T>(
@@ -272,12 +259,7 @@ export function sameThreadStructure(
   }
   if (
     previous.thread !== next.thread &&
-    !sameApartFromStripped(
-      sameData,
-      previous.thread,
-      toThreadStructureThread(previous.thread),
-      next.thread,
-    )
+    !sameData(toThreadStructureThread(previous.thread), toThreadStructureThread(next.thread))
   ) {
     return false;
   }

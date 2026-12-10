@@ -116,6 +116,7 @@ describe("sameThreadStructure", () => {
       score: 1.9,
       picks: [{ query: "bench", at: 2_000 }],
     });
+    expect(sameThreadStructure(before, opened)).toBe(true);
     expect(sameThreadStructure(opened, reopened)).toBe(true);
     // The server answers an open with its visit mark in the same update.
     const thread = { ...reopened.thread, lastVisitedAt: later, updatedAt: later };
