@@ -71,7 +71,7 @@ export function ThreadUndoNotice(props: {
     rootMetrics?.hasHinge &&
     rootMetrics.horizontalSizeClass === "compact" &&
     threadsTab?.searchMode === "resting";
-  const bottom =
+  const noticeBottom =
     Platform.OS === "ios"
       ? foldedResting
         ? // Sit level with the rail's tab pill, which floats inside the bottom safe area.
@@ -96,6 +96,19 @@ export function ThreadUndoNotice(props: {
       : floatingTabsEnabled && keyboardHeight === 0
         ? Math.max(insets.bottom + 12, workspace?.bottomClearance ?? 0)
         : Math.max(insets.bottom, fabTop ?? 0) + 12;
+  // The selection bar and its action row are taller than a notice, so they sit fully above the
+  // floating tab bar instead of borrowing the tab pill's small inset.
+  const selectionBottom =
+    Platform.OS === "ios" &&
+    !foldedResting &&
+    !(rootMetrics?.hasHinge && rootMetrics.verticalBarEdge !== "none")
+      ? Math.max(
+          insets.bottom,
+          columnMetrics?.safeArea.bottom ?? 0,
+          workspace?.bottomClearance ?? 0,
+        ) + 8
+      : noticeBottom;
+  const bottom = hasSelectionBar ? selectionBottom : noticeBottom;
   const reportClearance = (measuredHeight?: number) => {
     const height = measuredHeight ?? pillHeight.current;
     props.onClearanceChange(height === null ? 0 : bottom + height + 8);
