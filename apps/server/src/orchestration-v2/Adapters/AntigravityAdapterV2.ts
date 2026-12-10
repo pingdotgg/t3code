@@ -42,7 +42,10 @@ import {
   readAntigravitySubagentTranscript,
 } from "../../provider/acp/AntigravityChildWork.ts";
 import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";
-import { watchAntigravityPromptOutcome } from "../../provider/acp/AntigravityTurnOutcome.ts";
+import {
+  makeAntigravityReplyTracker,
+  watchAntigravityPromptOutcome,
+} from "../../provider/acp/AntigravityTurnOutcome.ts";
 import {
   antigravityApprovalOptions,
   antigravityApprovalPresentation,
@@ -169,6 +172,7 @@ export function makeAntigravityAcpAdapterFlavor(
     ...extraRoots,
     options.host.paths.attachmentsDir,
   ];
+  const replies = makeAntigravityReplyTracker();
   const makeRuntime = Effect.fn("AntigravityAdapterV2.makeRuntime")(
     function* (input: AcpAdapterV2RuntimeInput) {
       const scope = yield* Scope.fork(yield* Effect.scope);
@@ -264,6 +268,7 @@ export function makeAntigravityAcpAdapterFlavor(
         handleSessionUpdate: (handler) => {
           projectUpdate = handler;
           return runtime.handleSessionUpdate((notification) => {
+            replies.observe(notification);
             const update = plans(reads.repair(notification));
             return update === undefined ? Effect.void : updates.withPermit(handler(update));
           });
@@ -385,7 +390,12 @@ export function makeAntigravityAcpAdapterFlavor(
       ? {}
       : {
           watchPromptOutcome: (sessionId, turnStart) =>
-            watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart),
+            watchAntigravityPromptOutcome(
+              profileDirectory,
+              sessionId,
+              turnStart,
+              replies.start(sessionId),
+            ),
           subagentsOutlivingPrompt: ({ sessionId, nativeTaskIds, childSessionIds }) =>
             readAntigravityChildrenAtWork({
               profileDirectory,

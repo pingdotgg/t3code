@@ -290,6 +290,54 @@ function turnFailure(
 
 const conversationSegments = ["antigravity-acp", "conversations"];
 
+interface PromptReply {
+  blankText: boolean;
+  output: boolean;
+}
+
+/**
+ * agy can end a turn normally after streaming only whitespace. Tracks, per session, whether
+ * the current prompt's only output was blank text: no visible text and no tool call.
+ */
+export function makeAntigravityReplyTracker() {
+  const current = new Map<string, PromptReply>();
+  return {
+    observe: (notification: EffectAcpSchema.SessionNotification) => {
+      const reply = current.get(notification.sessionId);
+      if (reply === undefined) return;
+      const update = notification.update;
+      if (update.sessionUpdate === "agent_message_chunk") {
+        if (update.content.type === "text" && update.content.text.trim() === "") {
+          reply.blankText = true;
+        } else {
+          reply.output = true;
+        }
+      } else if (
+        update.sessionUpdate === "tool_call" ||
+        update.sessionUpdate === "tool_call_update"
+      ) {
+        reply.output = true;
+      }
+    },
+    start: (sessionId: string) => {
+      const reply: PromptReply = { blankText: false, output: false };
+      current.set(sessionId, reply);
+      return () => reply.blankText && !reply.output;
+    },
+  };
+}
+
+const emptyReply = {
+  failure: makeProviderFailure({
+    class: "provider_error",
+    message: "Antigravity ended the turn with an empty response.",
+    code: "EMPTY_RESPONSE",
+    retryable: true,
+  }),
+  threadDisposition: "reusable",
+  resumeWith: "continue",
+} as const;
+
 type PromptOutcomeCheck = (
   result: EffectAcpSchema.PromptResponse,
   options?: { readonly retired?: boolean },
@@ -315,9 +363,29 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
   profileDirectory: string,
   sessionId: string,
   turnStart?: PromptOutcomeCheck,
+  replyIsBlank?: () => boolean,
 ) {
-  const typedOnly: PromptOutcomeCheck = (result) =>
-    DateTime.now.pipe(Effect.map((now) => turnFailure(result.stopReason, undefined, now)));
+  const withEmptyReply = (
+    result: EffectAcpSchema.PromptResponse,
+    outcome: ReturnType<typeof turnFailure> | "completed",
+    retired: boolean,
+  ) =>
+    outcome === undefined &&
+    !retired &&
+    result.stopReason === "end_turn" &&
+    replyIsBlank?.() === true
+      ? emptyReply
+      : outcome;
+  const typedOnly: PromptOutcomeCheck = (result, options) =>
+    DateTime.now.pipe(
+      Effect.map((now) =>
+        withEmptyReply(
+          result,
+          turnFailure(result.stopReason, undefined, now),
+          options?.retired === true,
+        ),
+      ),
+    );
   if (!NATIVE_SESSION_ID.test(sessionId)) return typedOnly;
   const segments = [...conversationSegments, `${sessionId}.db`];
   const before = yield* Effect.tryPromise({
@@ -398,7 +466,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
       failure === undefined &&
       step?.type === PLANNER_RESPONSE_STEP_TYPE &&
       step.status === DONE_STEP_STATUS;
-    return finished ? ("completed" as const) : failure;
+    return finished ? ("completed" as const) : withEmptyReply(result, failure, retired);
   });
   promptBaselines.set(check, {
     root: before.root,
