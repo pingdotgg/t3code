@@ -16,6 +16,7 @@ import {
 import { loadPreferences, savePreferencesPatch } from "../../../persistence/imperative";
 import { rootStackState, type RootStackNavigation } from "../../../lib/root-stack-reset";
 import { workspaceRoutesOf } from "../workspace-overlay-routes";
+import type { ThreadWorkGroupScrollPosition } from "../../threads/thread-feed-scroll-position";
 import type { WorkspaceSelections } from "../../../persistence/mobile-preferences";
 import { appAtomRegistry } from "../../../state/atom-registry";
 import { environmentPresentations } from "../../../state/presentation";
@@ -163,6 +164,40 @@ export const workspaceSelectionCheck: WorkspaceSelectionCheck = {
   issue: (selection) => !environmentRemoved(selection.environmentId),
 };
 
+// Where the remembered chat was read when its screen closed. Without columns the way to another
+// tab pops the chat, so its screen cannot keep the place itself.
+let leftPosition:
+  | (ThreadWorkGroupScrollPosition & { readonly environmentId: string; readonly threadId: string })
+  | undefined;
+
+/** Whether a closing chat screen is the remembered chat of a window without columns. */
+export function workspaceThreadKeepsPosition(environmentId: EnvironmentId, threadId: ThreadId) {
+  return (
+    REMEMBERS &&
+    selections.threads !== undefined &&
+    sameThread(selections.threads, { environmentId, threadId }) &&
+    !workspaceHasColumns()
+  );
+}
+
+/** Called by the remembered chat's closing screen; no position means it followed the end. */
+export function leaveWorkspaceThreadPosition(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  position: ThreadWorkGroupScrollPosition | undefined,
+) {
+  leftPosition = position && { ...position, environmentId, threadId };
+}
+
+/** Where a chat the workspace reopened by itself was read; a chat somebody opened has none. */
+export function workspaceThreadReturnPosition(environmentId: EnvironmentId, threadId: ThreadId) {
+  return workspaceThreadReopening(environmentId, threadId) !== null &&
+    leftPosition !== undefined &&
+    sameThread(leftPosition, { environmentId, threadId })
+    ? leftPosition
+    : undefined;
+}
+
 /** Stops reopening a chat its own screen found archived or deleted. */
 export function forgetWorkspaceThread(environmentId: EnvironmentId, threadId: ThreadId) {
   const { threads, ...rest } = selections;
@@ -194,18 +229,16 @@ export function settingsLinkPage() {
  */
 export async function launchWorkspaceURL(): Promise<string | null> {
   if (!REMEMBERS) return null;
-  const metrics = firstNativeLayoutMetrics(NATIVE_METRICS_TIMEOUT_MS);
   await hydrateWorkspaceSelections();
   const thread = selections.threads;
+  if (!thread) return null;
+  const knownWidth = currentNativeLayoutMetrics()?.width ?? Dimensions.get("window").width;
+  if (!(Platform.OS === "ios" && Platform.isPad) && knownWidth < 600) return null;
+  const metrics = firstNativeLayoutMetrics(NATIVE_METRICS_TIMEOUT_MS);
   // Read the chat's cached copy while the layout metrics are still on their way.
-  if (thread) {
-    startOpeningEnvironmentThread(
-      thread.environmentId as EnvironmentId,
-      thread.threadId as ThreadId,
-    );
-  }
+  startOpeningEnvironmentThread(thread.environmentId as EnvironmentId, thread.threadId as ThreadId);
   await metrics;
-  if (!thread || !workspaceHasColumns() || !workspaceSelectionCheck.thread(thread)) return null;
+  if (!workspaceHasColumns() || !workspaceSelectionCheck.thread(thread)) return null;
   markWorkspaceThreadReopened(thread);
   // createURL runs encodeURI over its path, which would encode each segment a second time.
   return `${Linking.createURL("/")}threads/${encodeURIComponent(thread.environmentId)}/${encodeURIComponent(thread.threadId)}`;
