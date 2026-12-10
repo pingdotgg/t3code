@@ -80,6 +80,18 @@ export function restrictBelowSidebarLabel(
   return transform.y < minimumY ? { ...transform, y: minimumY } : transform;
 }
 
+/** Keeps the rows a lifted group heading carries inside the scroll viewport. */
+export function restrictCarriedRowsToScrollArea(
+  { transform, draggingNodeRect, scrollableAncestorRects }: Parameters<Modifier>[0],
+  carriedHeight: number,
+) {
+  const bounds = scrollableAncestorRects[0];
+  if (!bounds || !draggingNodeRect || carriedHeight <= 0) return transform;
+  // Carried rows below the viewport grow its scroll range, and autoscroll then chases them.
+  const maximumY = bounds.bottom - carriedHeight - draggingNodeRect.bottom;
+  return transform.y > maximumY ? { ...transform, y: maximumY } : transform;
+}
+
 export function createSidebarCollisionDetection(
   isValidTarget: (id: string) => boolean,
   options: {

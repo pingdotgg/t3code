@@ -235,6 +235,7 @@ import {
   createSidebarCollisionDetection,
   createSidebarSortingStrategy,
   restrictBelowSidebarLabel,
+  restrictCarriedRowsToScrollArea,
 } from "./Sidebar.drag";
 import { SidebarPointerSensor } from "./Sidebar.pointer";
 import { createSidebarListMotion } from "./Sidebar.motion";
@@ -1112,6 +1113,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const searchResultsListRef = useRef<HTMLUListElement | null>(null);
   const sidebarContentRef = useRef<HTMLDivElement | null>(null);
   const dragLabelOffsetRef = useRef(0);
+  const dragCarriedHeightRef = useRef(0);
   const listMotionRef = useRef<ReturnType<typeof createSidebarListMotion> | null>(null);
   const shiftGuardRef = useRef<ReturnType<typeof createSidebarShiftGuard> | null>(null);
   const [dragState, setDragState] = useState<{
@@ -1864,8 +1866,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
   const restrictBelowPins: Modifier = (args) =>
     restrictBelowSidebarLabel(args, dragLabelOffsetRef.current);
+  const restrictCarriedRows: Modifier = (args) =>
+    restrictCarriedRowsToScrollArea(args, dragCarriedHeightRef.current);
   const dndModifiers = [
     restrictToVerticalAxis,
+    restrictCarriedRows,
     restrictBelowPins,
     restrictToFirstScrollableAncestor,
   ];
@@ -2170,6 +2175,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     } else {
       dragLabelOffsetRef.current = 0;
     }
+    const heading = draggedGroup
+      ? list?.querySelector(`[data-sidebar-row="${CSS.escape(activeKey)}"]`)?.closest("li")
+      : null;
+    let carriedHeight = 0;
+    if (heading) {
+      const members = new Set(groupOutlines.get(activeKey)!.members.map(threadShellKey));
+      let last: Element = heading;
+      for (
+        let row = heading.nextElementSibling;
+        row instanceof HTMLElement && members.has(row.dataset.threadItem ?? "");
+        row = row.nextElementSibling
+      ) {
+        last = row;
+      }
+      carriedHeight = last.getBoundingClientRect().bottom - heading.getBoundingClientRect().bottom;
+    }
+    dragCarriedHeightRef.current = carriedHeight;
     setDragState({
       activeKey,
       activeSection,
@@ -3695,7 +3717,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     actionSweep !== null && "**:pointer-events-none",
                     // Projected rows (two boundary labels, two hints) extend the scroll range; a range that
                     // shrinks as the target changes clamps scrollTop and flips the target under a still pointer.
+                    // A group drag projects none.
                     dragState !== null &&
+                      !groupOutlines.has(dragState.activeKey) &&
                       "after:pointer-events-none after:absolute after:inset-x-0 after:-bottom-30 after:h-px after:content-['']",
                   )}
                 >

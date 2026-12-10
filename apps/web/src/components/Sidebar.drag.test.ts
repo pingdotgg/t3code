@@ -5,6 +5,7 @@ import {
   createSidebarCollisionDetection,
   createSidebarSortingStrategy,
   restrictBelowSidebarLabel,
+  restrictCarriedRowsToScrollArea,
 } from "./Sidebar.drag";
 import {
   resolveSidebarDropTarget,
@@ -485,5 +486,40 @@ describe("lifted card clearance", () => {
   // regression: #10453 the label clamp must not swallow drags that are already below it
   it("preserves pointer movement below the label", () => {
     expect(apply(511, 36, -200).y).toBe(-200);
+  });
+});
+
+describe("carried group rows", () => {
+  const rect = (top: number, height: number) => ({
+    top,
+    bottom: top + height,
+    height,
+    left: 0,
+    right: 260,
+    width: 260,
+  });
+  const apply = (y: number, carriedHeight: number) =>
+    restrictCarriedRowsToScrollArea(
+      {
+        transform: { ...stationary, y },
+        containerNodeRect: null,
+        draggingNodeRect: rect(400, 36),
+        activatorEvent: null,
+        active: null,
+        activeNodeRect: null,
+        over: null,
+        overlayNodeRect: null,
+        scrollableAncestors: [],
+        scrollableAncestorRects: [rect(0, 956)],
+        windowRect: null,
+      },
+      carriedHeight,
+    );
+
+  // regression: #52953 members carried below the viewport grew its scroll range without limit
+  it("stops the heading where its members reach the viewport bottom", () => {
+    expect(apply(600, 74).y).toBe(956 - 74 - 436);
+    expect(apply(100, 74).y).toBe(100);
+    expect(apply(600, 0).y).toBe(600);
   });
 });
