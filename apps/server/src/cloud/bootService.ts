@@ -1380,14 +1380,6 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       }
     }
 
-    // A cached runtime reconciles offline, so only a download asks the mirror for the release.
-    const [entryExists, sentinel] = yield* Effect.all([
-      fs.exists(runtimePaths.entryPath),
-      fs.readFileString(runtimePaths.sentinelPath).pipe(Effect.option),
-    ]).pipe(Effect.mapError((cause) => new BootServiceInstallError({ cause })));
-    const runtimeInstalled =
-      entryExists && Option.isSome(sentinel) && sentinel.value.trim() === input.cliVersion;
-
     yield* ensurePinnedRuntimeInstalled({
       baseDir: input.baseDir,
       version: input.cliVersion,
@@ -1398,8 +1390,10 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       platform,
       arch,
       releaseBaseUrl: options?.updates?.releaseBaseUrl ?? releaseBaseUrl,
-      requirePublishedRelease:
-        !runtimeInstalled && options?.updates?.requirePublishedRelease === true,
+      // BootService never drives the cached-runtime release check: a stale read
+      // of the runtime cache could otherwise turn it on. Missing runtimes still
+      // fetch and verify their release checksums in pinnedRuntime.
+      requirePublishedRelease: false,
       ...(options?.updates?.refusal === undefined ? {} : { refusal: options.updates.refusal }),
       validate: (runtime) =>
         runner
