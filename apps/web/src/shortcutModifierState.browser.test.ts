@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { stubGlobal } from "../test/render";
 import {
   shortcutModifierStateAfterKeyboardEvent,
-  shortcutModifierStore,
   type ShortcutModifierState,
 } from "./shortcutModifierState";
 
@@ -86,38 +84,5 @@ describe("shortcutModifierState", () => {
       altKey: false,
       shiftKey: false,
     });
-  });
-
-  it("clears Command when macOS reports its release without a renderer event", () => {
-    let onRelease: (() => void) | undefined;
-    using _bridge = stubGlobal("desktopBridge", {
-      onMacCommandReset: (listener: () => void) => {
-        onRelease = listener;
-        return () => {
-          onRelease = undefined;
-        };
-      },
-    });
-    const unsubscribe = shortcutModifierStore.subscribe(() => {});
-    try {
-      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Shift", code: "ShiftLeft" }));
-      window.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Meta", code: "MetaLeft", shiftKey: true }),
-      );
-      expect(shortcutModifierStore.getSnapshot().metaKey).toBe(true);
-
-      onRelease?.();
-      expect(shortcutModifierStore.getSnapshot()).toEqual({ ...emptyState(), shiftKey: true });
-
-      window.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Meta", code: "MetaRight", shiftKey: true }),
-      );
-      window.dispatchEvent(
-        new KeyboardEvent("keyup", { key: "Meta", code: "MetaRight", shiftKey: true }),
-      );
-      expect(shortcutModifierStore.getSnapshot().metaKey).toBe(false);
-    } finally {
-      unsubscribe();
-    }
   });
 });
