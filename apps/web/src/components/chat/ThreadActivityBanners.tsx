@@ -47,21 +47,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const extensionKeyColumn = "me-2 w-32 flex-none truncate font-mono text-xs text-muted-foreground";
 
-export function extensionStatusBannerItems(
-  statuses: NonNullable<OrchestrationV2ProviderSession["extensionStatuses"]>,
-): ComposerBannerStackItem[] {
-  return statuses.map((status) => ({
-    id: `pi-extension-status:${status.key}`,
-    variant: "default",
-    icon: <PuzzleIcon />,
-    title: (
-      <>
-        <span className={extensionKeyColumn}>{status.key}</span>
-        {status.text}
-      </>
-    ),
-  }));
-}
+export { extensionStatusBannerItems } from "./ExtensionStatusRows";
 
 export function extensionWidgetBannerItems(
   widgets: NonNullable<OrchestrationV2ProviderSession["extensionWidgets"]>,
