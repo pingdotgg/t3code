@@ -14,7 +14,7 @@ import {
   sortSettledThreads,
 } from "@t3tools/client-runtime/state/thread-sort";
 import {
-  inboxThreadSortKey,
+  inboxActiveOrder,
   sortInboxThreadsByReturn,
   sortWorkingThreadsBySend,
 } from "@t3tools/client-runtime/state/thread-inbox";
@@ -462,9 +462,11 @@ function withSortFields(thread: SidebarThread) {
  * The key an Active row sorts by, as apps/web's: its drop order, overtaken by a newer return from
  * Working while that shelf is on.
  */
+const INBOX_ACTIVE_ORDER = inboxActiveOrder();
+
 export const activeSortKeyOf = (thread: SidebarThread, workingShelf: boolean): string =>
   workingShelf
-    ? inboxThreadSortKey(withSortFields(thread))
+    ? INBOX_ACTIVE_ORDER.key(withSortFields(thread))
     : activeThreadSortKey(withSortFields(thread));
 
 export function threadActivityTimestamp(thread: SidebarThread): string | null {

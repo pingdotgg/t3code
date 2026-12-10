@@ -1,4 +1,4 @@
-import { foldRefSearchText } from "@t3tools/shared/git";
+import { refSearchMatches } from "@t3tools/shared/git";
 import {
   EnvironmentId,
   ProjectId,
@@ -502,11 +502,11 @@ export function filterBaseRefChoices(
   choices: ReadonlyArray<BaseRefChoice>,
   query: string,
 ): ReadonlyArray<BaseRefChoice> {
-  const folded = foldRefSearchText(query.trim());
-  if (folded.length === 0) return choices;
+  const normalizedQuery = query.trim();
+  if (normalizedQuery.length === 0) return choices;
   return choices.filter((choice) =>
     [choice.label, choice.local ?? "", choice.remote ?? ""].some((name) =>
-      foldRefSearchText(name).includes(folded),
+      refSearchMatches(name, normalizedQuery),
     ),
   );
 }

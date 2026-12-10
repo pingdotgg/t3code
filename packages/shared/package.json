@@ -332,6 +332,10 @@
       "types": "./src/keybindings.ts",
       "import": "./src/keybindings.ts"
     },
+    "./keyboardLayout": {
+      "types": "./src/keyboardLayout.ts",
+      "import": "./src/keyboardLayout.ts"
+    },
     "./keybindingMatching": {
       "types": "./src/keybindingMatching.ts",
       "import": "./src/keybindingMatching.ts"

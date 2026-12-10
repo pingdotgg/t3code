@@ -19,6 +19,8 @@ export const fakeDesktopBridge = (overrides: Partial<DesktopBridge> = {}): Deskt
   onTrackpadScrollBegin: unfaked("onTrackpadScrollBegin"),
   onTrackpadScrollEnd: unfaked("onTrackpadScrollEnd"),
   revealWindow: unfaked("revealWindow"),
+  allowThreadPopout: unfaked("allowThreadPopout"),
+  revealThreadPopout: unfaked("revealThreadPopout"),
   getSystemLocale: unfaked("getSystemLocale"),
   getPreferredSystemLanguages: unfaked("getPreferredSystemLanguages"),
   getLocalEnvironmentBootstraps: unfaked("getLocalEnvironmentBootstraps"),

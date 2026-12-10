@@ -26,7 +26,7 @@ import {
 } from "@t3tools/contracts";
 import { wasLaunchThreadIdTaken } from "@t3tools/client-runtime/errors";
 import { chooseLoadBalancedEnvironment } from "@t3tools/client-runtime/load-balancing";
-import { foldRefSearchText, sanitizeNewRefName } from "@t3tools/shared/git";
+import { refSearchMatches, sanitizeNewRefName } from "@t3tools/shared/git";
 import { resolveProjectSettings, resolveSendEnvMode } from "@t3tools/shared/projectSettings";
 import { resolveWorktreeRepositorySelection } from "@t3tools/client-runtime/state/thread-repositories";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
@@ -3253,18 +3253,18 @@ export const NewThreadViewNoDeps = Html.component({
             : null) ??
           currentRef(h.queries));
     const branchQuery = model.branchQuery.trim();
-    const normalizedBranchQuery = foldRefSearchText(branchQuery);
+    const normalizedBranchQuery = branchQuery.toLowerCase();
     const sanitizedBranchQuery = sanitizeNewRefName(normalizedBranchQuery);
     const branchMatches =
       normalizedBranchQuery.length === 0
         ? model.refs
-        : model.refs.filter((ref) => {
-            const name = foldRefSearchText(ref.name);
-            return (
-              name.includes(normalizedBranchQuery) ||
-              (sanitizedBranchQuery.length > 0 && name.includes(sanitizedBranchQuery))
-            );
-          });
+        : model.refs.filter(
+            (ref) =>
+              refSearchMatches(ref.name, normalizedBranchQuery) ||
+              (sanitizedBranchQuery.length > 0 &&
+                sanitizedBranchQuery !== normalizedBranchQuery &&
+                refSearchMatches(ref.name, sanitizedBranchQuery)),
+          );
     // apps/web offers a new ref while picking the checkout's branch, not a worktree's base.
     const newRefName = sanitizeNewRefName(branchQuery);
     const offersNewRef =
