@@ -44,6 +44,8 @@ export const EVENT_CODE_SHORTCUT_KEYS: Readonly<Record<string, string>> = {
   Quote: "'",
   Semicolon: ";",
   Slash: "/",
+  // Electron's Chromium on Linux reports Ctrl+Space as key "Unidentified" (XKB maps it to NUL).
+  Space: " ",
 };
 
 // macOS US layout Option+letter glyphs (Option+P types "π"). Dead keys (E, I, N, U) are absent.

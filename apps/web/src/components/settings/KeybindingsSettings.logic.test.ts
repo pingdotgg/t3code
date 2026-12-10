@@ -101,6 +101,27 @@ describe("KeybindingsSettings.logic", () => {
     },
   );
 
+  it("records and triggers Ctrl+Space when Linux Chromium reports it as Unidentified", () => {
+    const pressed = {
+      key: "Unidentified",
+      code: "Space",
+      metaKey: false,
+      ctrlKey: true,
+      altKey: false,
+      shiftKey: false,
+    };
+    const input = keybindingFromKeyboardEvent(pressed, "Linux x86_64", { layoutCharacter: true });
+    expect(input).toBe("mod+space");
+    assert(input);
+    const shortcut = parseKeybindingShortcut(input);
+    assert(shortcut);
+    expect(
+      resolveShortcutCommand(pressed, [{ command: "commandPalette.toggle", shortcut }], {
+        platform: "Linux x86_64",
+      }),
+    ).toBe("commandPalette.toggle");
+  });
+
   it("records layout punctuation while preserving physical Alt shortcuts; saved bindings still trigger", () => {
     for (const { key, code, altKey = false, shiftKey, expected, defaultInput } of [
       { key: "#", code: "Backslash", shiftKey: false, expected: "#", defaultInput: "\\" },
