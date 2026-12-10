@@ -10,7 +10,7 @@ import {
   RouteIcon,
 } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
-import { useEffect, useEffectEvent, useState } from "react";
+import { type ComponentProps, type ReactNode, useEffect, useEffectEvent, useState } from "react";
 import {
   AuthRelayWriteScope,
   type EnvironmentId,
@@ -82,7 +82,14 @@ import {
 import { CloudEnvironmentConnectRows } from "../cloud/CloudEnvironmentConnectList";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 
-type SavedBackendListRowProps = {
+type SavedRowProps = ComponentProps<typeof EnvironmentRow>;
+type SavedRowRenderer = { renderRow?: ((props: SavedRowProps) => ReactNode) | undefined };
+
+function SavedRow({ renderRow, ...row }: SavedRowProps & SavedRowRenderer) {
+  return renderRow ? renderRow(row) : <EnvironmentRow {...row} />;
+}
+
+export type SavedBackendListRowProps = SavedRowRenderer & {
   environment: EnvironmentPresentation;
   removingEnvironmentId: EnvironmentId | null;
   onSetEnabled: (environmentId: EnvironmentId, enabled: boolean) => void;
@@ -160,6 +167,36 @@ function useCopyMcpUrl() {
   });
 }
 
+/** Switches a saved environment on or off. */
+export function EnvironmentSwitch({
+  environment,
+  removing,
+  onSetEnabled,
+}: Pick<SavedBackendListRowProps, "environment" | "onSetEnabled"> & { removing: boolean }) {
+  const gt = useGT();
+  const unsupported = environment.connection.phase === "unsupported";
+  const blocked = unsupported && !hasSavedBearerRoute(environment.entry);
+  const enabled = environment.entry.enabled && !unsupported;
+  return (
+    <SharedTooltipTrigger
+      render={
+        <Switch
+          size="sm"
+          checked={enabled}
+          disabled={removing || blocked}
+          aria-label={
+            enabled
+              ? gt`Switch off ${{ label: environment.label }}`
+              : gt`Switch on ${{ label: environment.label }}`
+          }
+          onCheckedChange={(checked) => onSetEnabled(environment.environmentId, checked)}
+        />
+      }
+      label={blocked ? gt`Client not supported` : enabled ? gt`Switch off` : gt`Switch on`}
+    />
+  );
+}
+
 export function SavedBackendListRow({
   environment,
   removingEnvironmentId,
@@ -168,6 +205,7 @@ export function SavedBackendListRow({
   onRemove,
   onAddRoute,
   initialRoutesOpen = false,
+  renderRow,
 }: SavedBackendListRowProps) {
   const messages = useMessages();
   const gt = useGT();
@@ -177,7 +215,6 @@ export function SavedBackendListRow({
   const [renameOpen, setRenameOpen] = useState(false);
   const environmentId = environment.environmentId;
   const unsupported = environment.connection.phase === "unsupported";
-  const blocked = unsupported && !hasSavedBearerRoute(environment.entry);
   const enabled = environment.entry.enabled && !unsupported;
   const isConnected = environment.connection.phase === "connected";
   const isRemoving = removingEnvironmentId === environmentId;
@@ -275,7 +312,8 @@ export function SavedBackendListRow({
   }`;
 
   return (
-    <EnvironmentRow
+    <SavedRow
+      renderRow={renderRow}
       kind={machineKind}
       label={environment.label}
       dimmed={!enabled}
@@ -462,22 +500,14 @@ export function SavedBackendListRow({
           )}
         </SharedTooltipTrigger>
       </span>
-      <SharedTooltipTrigger
-        render={
-          <Switch
-            size="sm"
-            checked={enabled}
-            disabled={isRemoving || blocked}
-            aria-label={
-              enabled
-                ? gt`Switch off ${{ label: environment.label }}`
-                : gt`Switch on ${{ label: environment.label }}`
-            }
-            onCheckedChange={(checked) => onSetEnabled(environmentId, checked)}
-          />
-        }
-        label={blocked ? gt`Client not supported` : enabled ? gt`Switch off` : gt`Switch on`}
-      />
+      {/* The fleet list draws this switch in its own row, outside the details. */}
+      {renderRow ? null : (
+        <EnvironmentSwitch
+          environment={environment}
+          removing={isRemoving}
+          onSetEnabled={onSetEnabled}
+        />
+      )}
       <Menu>
         <MenuTrigger
           render={
@@ -523,7 +553,13 @@ export function SavedBackendListRow({
           ) : null}
           <MenuSeparator />
           <MenuItem variant="destructive" onClick={() => onRemove(environment)}>
-            {isRemoving ? gt`Removing…` : gt`Remove from this device…`}
+            {isRemoving
+              ? gt`Removing…`
+              : environment.relayManaged && hasCloudPublicConfig()
+                ? gt({
+                    context: "menu item that opens a dialog with ways to remove a machine",
+                  })`Remove…`
+                : gt`Remove from this device…`}
           </MenuItem>
         </MenuPopup>
       </Menu>
@@ -536,7 +572,7 @@ export function SavedBackendListRow({
           serverConfig: isConnected ? environment.serverConfig : null,
         }}
       />
-    </EnvironmentRow>
+    </SavedRow>
   );
 }
 

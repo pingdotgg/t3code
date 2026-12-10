@@ -5,7 +5,7 @@ import { SessionPermissions } from "./SessionPermissions";
 import { useSearch } from "@tanstack/react-router";
 import { ChevronRightIcon, EllipsisIcon, PencilIcon, PinIcon, PinOffIcon } from "lucide-react";
 import { useAtom, useAtomValue } from "@effect/atom-react";
-import { Fragment, type ReactNode, useState } from "react";
+import { type ReactNode, useState } from "react";
 import { T, useGT, useMessages, Var, plural, part } from "gt-react";
 import {
   AuthAccessReadScope,
@@ -32,7 +32,6 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 
-import { isPinnedSectionBoundary } from "../../hooks/useEnvironmentPin";
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
 import {
   applyWslEnableSelection,
@@ -52,6 +51,14 @@ import { ConnectDeviceApprovalSettings } from "./ConnectDeviceApprovalSettings";
 import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
 import { RenameEnvironmentDialog } from "./RenameEnvironmentDialog";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
+import {
+  clearEnvironmentListPreferences,
+  EnvironmentList,
+  EnvironmentListToolbar,
+  useEnvironmentListControls,
+} from "./EnvironmentList";
+import { useLocalStorage } from "~/hooks/useLocalStorage";
+import * as Schema from "effect/Schema";
 import { EnvironmentsMap } from "./EnvironmentsMap";
 import { LinkedEnvironmentsSettings } from "./LinkedEnvironmentsSettings";
 import { type AddEnvironmentPrefill, addEnvironmentPrefillAtom } from "~/state/linkedThreadView";
@@ -182,6 +189,8 @@ function LocalVersionStatusLabel() {
   );
 }
 
+const environmentsViewSchema = Schema.Literals(["map", "list"]);
+
 /** Environments lists the machines this app connects to; access covers who may reach one of them. */
 export function ConnectionsSettings({ view }: { readonly view: "environments" | "access" }) {
   return view === "access" ? (
@@ -305,7 +314,6 @@ function ConnectionsSettingsContent({
   const listedEnvironments = savedEnvironments.filter(
     (environment) => !isDesktopLocalConnectionTarget(environment.entry.target),
   );
-  const hasPinnedListedEnvironments = listedEnvironments.some((environment) => environment.pinned);
   const savedUpdateStates = useAtomValue(
     environmentUpdateStatesAtom(
       environmentIdsKey(savedEnvironments.map(({ environmentId }) => environmentId)),
@@ -396,10 +404,15 @@ function ConnectionsSettingsContent({
     setSavedBackendError(null);
     setAddPrefill(target);
   };
-  // The map is the page's main view where there is room; the list is its equivalent everywhere.
+  // The list is the page's main view. The map is an option where there is room for it.
   const roomForMap = useMediaQuery("md");
-  const [pickedEnvironmentsView, setPickedEnvironmentsView] = useState<"map" | "list" | null>(null);
-  const environmentsView = roomForMap ? (pickedEnvironmentsView ?? "map") : "list";
+  const [pickedEnvironmentsView, setPickedEnvironmentsView] = useLocalStorage(
+    "t3code:environments:view",
+    "list",
+    environmentsViewSchema,
+  );
+  const environmentsView = roomForMap ? pickedEnvironmentsView : "list";
+  const listControls = useEnvironmentListControls();
   const [removingSavedEnvironmentId, setRemovingSavedEnvironmentId] =
     useState<EnvironmentId | null>(null);
   const [isUpdatingDesktopServerExposure, setIsUpdatingDesktopServerExposure] = useState(false);
@@ -765,6 +778,7 @@ function ConnectionsSettingsContent({
     setRemovingSavedEnvironmentId(environmentId);
     setSavedBackendError(null);
     const result = await removeEnvironment(environmentId);
+    if (result._tag === "Success") clearEnvironmentListPreferences(environmentId);
     setRemovingSavedEnvironmentId(null);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
@@ -1847,7 +1861,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
   if (showsAccess) return <SettingsPageContainer>{primarySettings}</SettingsPageContainer>;
 
   return (
-    <SettingsPageContainer>
+    <SettingsPageContainer width={environmentsView === "list" ? "expanded" : "readable"}>
       {desktopBridge ? (
         <SettingsSection id="this-app" title={gt`This app`}>
           <LocalEnvironmentSetting />
@@ -1866,17 +1880,20 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                 if (value === "map" || value === "list") setPickedEnvironmentsView(value);
               }}
             >
-              <Toggle value="map">
-                {gt({ context: "view switch: show machines as a diagram" })`Map`}
-              </Toggle>
               <Toggle value="list">
                 {gt({ context: "view switch: show items as a list" })`List`}
+              </Toggle>
+              <Toggle value="map">
+                {gt({ context: "view switch: show machines as a diagram" })`Map`}
               </Toggle>
             </ToggleGroup>
           ) : null
         }
         headerAction={
           <div className="flex items-center gap-1">
+            {environmentsView === "list" ? (
+              <EnvironmentListToolbar controls={listControls} />
+            ) : null}
             {savedServerUpdateTargets.length > 0 ? (
               <ServerUpdatesAction targets={savedServerUpdateTargets} variant="ghost-muted" />
             ) : null}
@@ -1924,34 +1941,15 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           />
         ) : (
           <>
-            {listedEnvironments.map((environment, index) => {
-              const showPinnedHeading = hasPinnedListedEnvironments && index === 0;
-              const showOtherHeading =
-                hasPinnedListedEnvironments &&
-                isPinnedSectionBoundary(listedEnvironments, index, (candidate) => candidate.pinned);
-              return (
-                <Fragment key={environment.environmentId}>
-                  {showPinnedHeading ? (
-                    <div className="bg-muted/20 px-3 py-1.5 text-xs font-medium text-muted-foreground sm:px-4">
-                      <T context="section heading for pinned environments">Pinned</T>
-                    </div>
-                  ) : null}
-                  {showOtherHeading ? (
-                    <div className="bg-muted/20 px-3 py-1.5 text-xs font-medium text-muted-foreground sm:px-4">
-                      <T context="section heading for unpinned environments">Other environments</T>
-                    </div>
-                  ) : null}
-                  <SavedBackendListRow
-                    environment={environment}
-                    removingEnvironmentId={removingSavedEnvironmentId}
-                    onSetEnabled={handleSetSavedBackendEnabled}
-                    onSetPinned={handleSetEnvironmentPinned}
-                    onRemove={handleRemoveSavedBackend}
-                    onAddRoute={openAddRoute}
-                  />
-                </Fragment>
-              );
-            })}
+            <EnvironmentList
+              environments={environments}
+              controls={listControls}
+              removingEnvironmentId={removingSavedEnvironmentId}
+              onSetEnabled={handleSetSavedBackendEnabled}
+              onSetPinned={handleSetEnvironmentPinned}
+              onRemove={handleRemoveSavedBackend}
+              onAddRoute={openAddRoute}
+            />
             <CloudRemoteEnvironmentRows
               primaryEnvironmentId={primaryEnvironmentId}
               savedEnvironments={savedEnvironments}

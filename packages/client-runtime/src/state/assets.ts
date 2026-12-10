@@ -3,6 +3,7 @@ import {
   type AssetCreateUrlResult,
   type AssetImageDimensions,
   AssetResource,
+  assetRequiresFilesystemRead,
   EnvironmentId,
   type ProjectCloneSnapshot,
   WS_METHODS,
@@ -93,14 +94,7 @@ export function blockedAssetUrlState(
     readonly error: string | null;
   },
 ): AssetUrlState | null {
-  if (
-    resource === null ||
-    fileAccess.canReadFiles ||
-    (resource._tag !== "workspace-file" &&
-      resource._tag !== "media-file" &&
-      resource._tag !== "draft-workspace-file" &&
-      !(resource._tag === "native-app-icon" && resource.app._tag === "app-path"))
-  ) {
+  if (resource === null || fileAccess.canReadFiles || !assetRequiresFilesystemRead(resource)) {
     return null;
   }
   if (fileAccess.isPending) return { _tag: "Loading" };
@@ -288,7 +282,13 @@ export function createAssetEnvironmentAtoms<R, E>(
       .pipe(Effect.catchCause((cause) => Effect.failCause(Cause.map(cause, () => error))));
     return { ...asset, relativeUrl: new URL(asset.relativeUrl, local.httpBaseUrl).href };
   });
-  const createUrl = createEnvironmentQueryAtomFamily(runtime, {
+  // A wallpaper lookup runs an OS command. Never renew it in the background.
+  const wallpaperUrl = createEnvironmentQueryAtomFamily(runtime, {
+    label: "environment-data:assets:desktop-wallpaper",
+    execute,
+    idleTtlMs: 0,
+  });
+  const cachedUrl = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:assets:create-url",
     execute,
     // Each mint signs a new URL, so a remounted reader reuses its URL until renewal is due.
@@ -298,6 +298,10 @@ export function createAssetEnvironmentAtoms<R, E>(
     refreshTrigger: ({ input }) =>
       input.resource._tag === "media-file" ? localMediaEnvironment : undefined,
   });
+  const createUrl: typeof cachedUrl = (target, mountScope) =>
+    target.input.resource._tag === "desktop-wallpaper"
+      ? wallpaperUrl(target, mountScope)
+      : cachedUrl(target, mountScope);
   const createUrlsFamily = Atom.family((key: string) => {
     const [environmentId, resources] = parseAssetCollectionKey(key);
     return Atom.make((get) =>
