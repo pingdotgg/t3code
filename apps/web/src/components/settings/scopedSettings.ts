@@ -454,7 +454,7 @@ export function pickSettingField(value: unknown, field: SettingField | undefined
     : Object.fromEntries(field.map((name) => [name, record[name]]));
 }
 
-/** A row that edits one field of an object setting resets only that field, keeping the rest of the override. */
+/** A row that edits fields of an object setting resets only those fields, keeping the rest of the override. */
 function clearProjectOverrideField(
   settings: ServerSettings,
   projectId: ProjectId,
