@@ -1,4 +1,5 @@
-import { Pressable, useWindowDimensions, View } from "react-native";
+import { useState } from "react";
+import { type LayoutChangeEvent, Pressable, useWindowDimensions, View } from "react-native";
 
 import { cn } from "../../lib/cn";
 import { SymbolView } from "./AppSymbol";
@@ -26,9 +27,18 @@ export function TreeRow(props: TreeRowProps) {
   const { onPress, stop } = props;
   const { buttonSize } = useAndroidControlSizing();
   const { fontScale } = useWindowDimensions();
+  const [headerBandHeight, setHeaderBandHeight] = useState<number | null>(null);
+  const needsMeasuredTop = stop != null && props.footer != null;
+
+  const handleHeaderBandLayout = (event: LayoutChangeEvent) => {
+    const nextHeight = event.nativeEvent.layout.height;
+    setHeaderBandHeight((prev) => (prev === nextHeight ? prev : nextHeight));
+  };
+
   const body = (
     <TreeRowBody
       {...props}
+      onHeaderBandLayout={needsMeasuredTop ? handleHeaderBandLayout : undefined}
       controls={
         stop || onPress ? (
           <TreeRowControls>
@@ -65,10 +75,13 @@ export function TreeRow(props: TreeRowProps) {
     return mainRow;
   }
 
-  const rightOffset = TREE_PAD_X + (onPress ? TREE_DISCLOSURE_SIZE : 0);
+  const endOffset = TREE_PAD_X + (onPress ? TREE_DISCLOSURE_SIZE : 0);
+  // Before the first layout pass, estimate from footnote (19) + gap (2) + caption1 (17);
+  // `onHeaderBandLayout` replaces this with the exact wrapped/scaled header band height.
+  const effectiveHeaderHeight = headerBandHeight ?? 19 * fontScale + 2 + 17 * fontScale;
   const footerAlignedTop = Math.max(
     0,
-    Math.round(TREE_PAD_Y + (18 * fontScale + 2 + 16 * fontScale) / 2 - buttonSize / 2),
+    Math.round(TREE_PAD_Y + effectiveHeaderHeight / 2 - buttonSize / 2),
   );
 
   return (
@@ -78,7 +91,7 @@ export function TreeRow(props: TreeRowProps) {
         pointerEvents="box-none"
         className="absolute justify-center"
         style={{
-          right: rightOffset,
+          end: endOffset,
           ...(props.footer ? { top: footerAlignedTop } : { top: 0, bottom: 0 }),
         }}
       >

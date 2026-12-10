@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { useWindowDimensions, View } from "react-native";
+import { type LayoutChangeEvent, useWindowDimensions, View } from "react-native";
 
 import { cn } from "../../lib/cn";
 import { AppText } from "./AppText";
@@ -119,7 +119,12 @@ export function TreeRowDisclosure(props: Pick<TreeRowProps, "disclosure">) {
   );
 }
 
-export function TreeRowBody(props: TreeRowProps & { readonly controls: ReactNode }) {
+export function TreeRowBody(
+  props: TreeRowProps & {
+    readonly controls: ReactNode;
+    readonly onHeaderBandLayout?: ((event: LayoutChangeEvent) => void) | undefined;
+  },
+) {
   const { fontScale } = useWindowDimensions();
   const level = props.level;
   return (
@@ -138,7 +143,7 @@ export function TreeRowBody(props: TreeRowProps & { readonly controls: ReactNode
         stem={props.stem}
       />
       <View className="min-w-0 flex-1" style={{ marginLeft: MARK_GAP }}>
-        <View className="flex-row items-start gap-2">
+        <View className="flex-row items-start gap-2" onLayout={props.onHeaderBandLayout}>
           <View className="min-w-0 flex-1 gap-0.5">
             <AppText textRole="footnote" className={TITLE_CLASS}>
               {props.title}
