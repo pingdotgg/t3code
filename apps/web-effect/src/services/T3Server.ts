@@ -16,6 +16,7 @@ import {
   type ProviderApprovalDecision,
   type RuntimeMode,
   type ScopedThreadRef,
+  type TerminalWriteInput,
   type UserInputAttachments,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -288,6 +289,8 @@ export class T3Server extends Context.Service<
       readonly threadId: ThreadId;
       readonly terminalId: string;
       readonly data: string;
+      /** A split write's place in its sequence (`plainWrite` or `bracketedPaste`). */
+      readonly framing?: Pick<TerminalWriteInput, "bracketedPaste" | "plainWrite">;
     }) => Effect.Effect<void, T3ServerError>;
     readonly searchProjectEntries: (input: {
       readonly cwd: string;
@@ -797,12 +800,14 @@ const make = Effect.gen(function* () {
     readonly threadId: ThreadId;
     readonly terminalId: string;
     readonly data: string;
+    readonly framing?: Pick<TerminalWriteInput, "bracketedPaste" | "plainWrite">;
   }) {
     const client = yield* getClient;
     yield* client[WS_METHODS.terminalWrite]({
       threadId: input.threadId,
       terminalId: input.terminalId,
       data: input.data,
+      ...input.framing,
     }).pipe(
       Effect.mapError((cause) => new T3ServerRequestError({ operation: "terminalWrite", cause })),
     );

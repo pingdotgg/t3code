@@ -22,6 +22,7 @@ import {
   terminalDeleteShortcutData,
   terminalNavigationShortcutData,
 } from "./terminalKeys.ts";
+import { isTerminalInterrupt, writeTerminalInput } from "./terminalInput.ts";
 import { terminalPathTarget } from "./workspacePath.ts";
 
 /** What a mounted terminal reports to its drawer; output itself never leaves the mount. */
@@ -145,7 +146,14 @@ export const MountGhosttyTerminal = Mount.makeStream(
             if (typeof window === "undefined") return;
             const terminalHost = makeTerminalHost(initial.locale);
             const { threadId, terminalId, cwd } = initial;
-            const input = yield* Queue.unbounded<string>();
+            const input = yield* Queue.unbounded<{
+              readonly data: string;
+              readonly generation: number;
+            }>();
+            const interrupts = yield* Queue.unbounded<string>();
+            // apps/web's terminalInputWriter: Ctrl+C or Ctrl+D skips the queue and cancels the
+            // input still queued or sending before it, such as the rest of a long paste.
+            let interruptCount = 0;
             const resizes = yield* Queue.sliding<{ readonly cols: number; readonly rows: number }>(
               1,
             );
@@ -170,25 +178,45 @@ export const MountGhosttyTerminal = Mount.makeStream(
             let menuGeneration = 0;
             let appliedSeq = initial.menuAction?.seq ?? 0;
 
-            // Keystrokes, pastes and terminal replies reach the PTY in the order they were made.
-            yield* Stream.fromQueue(input).pipe(
-              Stream.runForEach((data) =>
-                files.terminalWrite({ threadId, terminalId, data }).pipe(
-                  Effect.catch((error) =>
-                    Effect.sync(
-                      () =>
-                        attachFailed ||
-                        report(
-                          GhosttyTerminalEvent.FailedTerminal({
-                            message: FilesApi.filesErrorText(error),
-                          }),
-                        ),
-                    ),
+            const write = (data: string, cancelled?: () => boolean) =>
+              writeTerminalInput(
+                data,
+                (chunk, framing) =>
+                  files.terminalWrite({ threadId, terminalId, data: chunk, framing }),
+                cancelled,
+              ).pipe(
+                Effect.catch((error) =>
+                  Effect.sync(
+                    () =>
+                      attachFailed ||
+                      report(
+                        GhosttyTerminalEvent.FailedTerminal({
+                          message: FilesApi.filesErrorText(error),
+                        }),
+                      ),
                   ),
                 ),
+              );
+            // Keystrokes, pastes and terminal replies reach the PTY in the order they were made;
+            // input longer than one write goes in pieces that later input waits behind.
+            yield* Stream.fromQueue(input).pipe(
+              Stream.runForEach(({ data, generation }) =>
+                write(data, () => generation !== interruptCount),
               ),
               Effect.forkScoped,
             );
+            yield* Stream.fromQueue(interrupts).pipe(
+              Stream.runForEach((data) => write(data)),
+              Effect.forkScoped,
+            );
+            const send = (data: string) => {
+              if (isTerminalInterrupt(data)) {
+                interruptCount += 1;
+                Queue.offerUnsafe(interrupts, data);
+              } else {
+                Queue.offerUnsafe(input, { data, generation: interruptCount });
+              }
+            };
             yield* Stream.fromQueue(pathChecks).pipe(
               Stream.runForEach(({ path, settle }) =>
                 rpc.client.pipe(
@@ -220,7 +248,7 @@ export const MountGhosttyTerminal = Mount.makeStream(
             const sendKeys = (event: KeyboardEvent, data: string) => {
               event.preventDefault();
               event.stopPropagation();
-              if (!readOnly) Queue.offerUnsafe(input, data);
+              if (!readOnly) send(data);
               return false;
             };
             yield* Stream.fromQueue(resizes).pipe(
@@ -238,12 +266,12 @@ export const MountGhosttyTerminal = Mount.makeStream(
                   font: { family: initial.fontFamily, size: initial.fontSize },
                   visible: initial.visible,
                   onData: (data) => {
-                    if (!readOnly) Queue.offerUnsafe(input, data);
+                    if (!readOnly) send(data);
                   },
                   onBinary: (data) => {
-                    if (!readOnly) Queue.offerUnsafe(input, data);
+                    if (!readOnly) send(data);
                   },
-                  onReply: (data) => Queue.offerUnsafe(input, data),
+                  onReply: send,
                   onResize: (cols, rows) => Queue.offerUnsafe(resizes, { cols, rows }),
                   onSelectionChange: () => {},
                   onContextMenu: (event) => {

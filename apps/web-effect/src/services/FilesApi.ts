@@ -10,6 +10,7 @@ import {
   WorkspaceFolder,
   type TerminalMetadataStreamEvent,
   type TerminalSessionSnapshot,
+  type TerminalWriteInput,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -294,6 +295,8 @@ export class FilesApi extends Context.Service<
       readonly threadId: ThreadId;
       readonly terminalId: string;
       readonly data: string;
+      /** A split write's place in its sequence (`plainWrite` or `bracketedPaste`). */
+      readonly framing?: Pick<TerminalWriteInput, "bracketedPaste" | "plainWrite">;
     }) => Effect.Effect<void, FilesRequestError>;
     readonly terminalClose: (input: {
       readonly threadId: ThreadId;
@@ -724,9 +727,9 @@ const make = Effect.gen(function* () {
     );
 
   const terminalWrite: FilesApi["Service"]["terminalWrite"] = Effect.fn("FilesApi.terminalWrite")(
-    function* ({ threadId, terminalId, data }) {
+    function* ({ threadId, terminalId, data, framing }) {
       yield* request("terminalWrite", terminalId, (c) =>
-        c[WS_METHODS.terminalWrite]({ threadId, terminalId, data }),
+        c[WS_METHODS.terminalWrite]({ threadId, terminalId, data, ...framing }),
       );
     },
   );

@@ -264,6 +264,7 @@ import {
   shortcutLabelForCommand,
 } from "../lib/keybindings.ts";
 import { openEscapeLayer, openFloatingLayer } from "./composer/promptEditor/typeToFocus.ts";
+import { writeTerminalInput } from "./terminal/terminalInput.ts";
 
 export { ThreadViewMessage };
 
@@ -784,7 +785,10 @@ class RunProjectScript extends Command.Service<RunProjectScript>()("t3/RunProjec
     Effect.gen(function* () {
       const server = yield* T3Server.T3Server;
       return ({ threadId, command }) =>
-        server.terminalWrite({ threadId, terminalId: "default", data: `${command}\r` }).pipe(
+        // A saved script longer than one write goes in pieces.
+        writeTerminalInput(`${command}\r`, (data, framing) =>
+          server.terminalWrite({ threadId, terminalId: "default", data, framing }),
+        ).pipe(
           Effect.match({
             onSuccess: () => Component.noop,
             onFailure: (error) =>
