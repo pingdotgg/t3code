@@ -27,6 +27,45 @@ describe("projectScripts helpers", () => {
     expect(nextProjectScriptId("!!!", [])).toBe("script");
   });
 
+  it("resolves primary, setup, and settle scripts", () => {
+    const scripts = [
+      {
+        id: "setup",
+        name: "Setup",
+        command: "bun install",
+        icon: "configure" as const,
+        runOnWorktreeCreate: true,
+      },
+      {
+        id: "clean",
+        name: "Clean",
+        command: "cargo clean",
+        icon: "build" as const,
+        runOnWorktreeCreate: false,
+        runOnSettle: true,
+      },
+      {
+        id: "test",
+        name: "Test",
+        command: "bun test",
+        icon: "test" as const,
+        runOnWorktreeCreate: false,
+      },
+    ];
+
+    expect(primaryProjectScript(scripts)?.id).toBe("test");
+    expect(setupProjectScript(scripts)?.id).toBe("setup");
+    expect(settleProjectScript(scripts)?.id).toBe("clean");
+    expect(primaryProjectScript(scripts.filter((script) => script.id === "clean"))).toBeNull();
+    expect(primaryProjectScript(scripts.filter((script) => script.id !== "test"))).toBeNull();
+    expect(primaryProjectScript(scripts, "setup")?.id).toBe("test");
+    expect(primaryProjectScript(scripts, "clean")?.id).toBe("clean");
+    expect(primaryProjectScript(scripts.slice(0, 1), "setup")).toBeNull();
+    const anotherManualScript = { ...scripts[2]!, id: "dev", name: "Dev" };
+    expect(primaryProjectScript([...scripts, anotherManualScript], "dev")?.id).toBe("dev");
+    expect(primaryProjectScript(scripts, "deleted")?.id).toBe("test");
+  });
+
   it("moves the setup and settle roles to the script that claims them", () => {
     const input = {
       name: "Next",

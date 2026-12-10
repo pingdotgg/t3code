@@ -121,7 +121,16 @@ export function nextProjectScriptId(name: string, existingIds: Iterable<string>)
   return `${baseId}-${Date.now()}`.slice(0, MAX_SCRIPT_ID_LENGTH);
 }
 
-export function primaryProjectScript(scripts: ReadonlyArray<ProjectScript>): ProjectScript | null {
-  const regular = scripts.find((script) => !script.runOnWorktreeCreate && !script.runOnSettle);
-  return regular ?? scripts.find((script) => !script.runOnSettle) ?? null;
+export function primaryProjectScript(
+  scripts: ReadonlyArray<ProjectScript>,
+  preferredScriptId?: string | null,
+): ProjectScript | null {
+  const preferred = preferredScriptId
+    ? scripts.find((script) => script.id === preferredScriptId && !script.runOnWorktreeCreate)
+    : undefined;
+  return (
+    preferred ??
+    scripts.find((script) => !script.runOnWorktreeCreate && !script.runOnSettle) ??
+    null
+  );
 }

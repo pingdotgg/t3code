@@ -122,9 +122,7 @@ export default function ProjectScriptsControl({
   const [editorRequest, setEditorRequest] = useState<ProjectScriptEditorRequest | null>(null);
   const editorRequestIdRef = React.useRef(0);
 
-  const primaryScript =
-    (preferredScriptId ? scripts.find((script) => script.id === preferredScriptId) : undefined) ??
-    primaryProjectScript(scripts);
+  const primaryScript = primaryProjectScript(scripts, preferredScriptId);
   const primaryScriptLabel = primaryScript && (
     <bdi dir={textDirection(primaryScript.name)}>{primaryScript.name}</bdi>
   );
