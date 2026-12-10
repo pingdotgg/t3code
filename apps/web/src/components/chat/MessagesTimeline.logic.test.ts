@@ -1928,11 +1928,15 @@ describe("v2 run and attempt history", () => {
     );
   });
 
-  it.each([false])(
-    "folds a stopped turn once a newer turn has run after it (stop requested first: %s)",
-    (requestedFirst) => {
+  it.each([
+    [false, "interrupted", "You stopped after 5s"],
+    // A background command that finished after the turn adds no turn time.
+    [false, "completed", "You stopped after 4s"],
+  ] as const)(
+    "folds a stopped turn once a newer turn has run after it (stop requested first: %s, last work %s)",
+    (requestedFirst, lastWorkStatus, expectedLabel) => {
       const time = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
-      const work = (id: string, runId: string, second: number, stoppedSecond?: number) => ({
+      const work = (id: string, runId: string, second: number, endedSecond?: number) => ({
         id,
         kind: "work" as const,
         createdAt: time(second),
@@ -1942,14 +1946,14 @@ describe("v2 run and attempt history", () => {
           runId: runId as never,
           label: "Ran command",
           tone: "tool" as const,
-          ...(stoppedSecond === undefined
+          ...(endedSecond === undefined
             ? {}
             : {
                 projectedItem: {
                   item: {
                     type: "command_execution",
-                    status: "interrupted",
-                    completedAt: DateTime.makeUnsafe(time(stoppedSecond)),
+                    status: lastWorkStatus,
+                    completedAt: DateTime.makeUnsafe(time(endedSecond)),
                   },
                 } as never,
               }),
@@ -2011,7 +2015,7 @@ describe("v2 run and attempt history", () => {
           message("prompt-1", "user", null, 0),
           ...(requestedFirst ? [interrupt("run_interrupt_request", 1)] : []),
           work("stopped-work-1", "turn-1", 2),
-          work("stopped-work-2", "turn-1", 4, 5),
+          work("stopped-work-2", "turn-1", 4, lastWorkStatus === "interrupted" ? 5 : 9),
           interrupt("run_interrupt_result", 5),
           message("prompt-2", "user", null, 10),
           work("next-work", "turn-2", 12),
@@ -2033,7 +2037,7 @@ describe("v2 run and attempt history", () => {
       expect(foldedRunIds).toContain("turn-1");
       expect(rows.some((row) => row.id === "stopped-work-1")).toBe(false);
       expect(rows.find((row) => row.id === "turn-fold:turn-1")).toMatchObject({
-        label: "You stopped after 5s",
+        label: expectedLabel,
       });
     },
   );

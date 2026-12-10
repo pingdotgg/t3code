@@ -1285,7 +1285,9 @@ function feedEntryEnd(entry: ThreadFeedEntry): string {
   if (entry.type !== "activity-group") return entry.createdAt;
   return entry.activities.reduce((end, { createdAt, projectedItem: { item } }) => {
     const activityEnd =
-      item.type !== "subagent" && item.completedAt
+      item.type !== "subagent" &&
+      item.completedAt &&
+      (item.status === "interrupted" || item.status === "cancelled")
         ? DateTime.formatIso(item.completedAt)
         : createdAt;
     return maxIsoTimestamp(end, activityEnd) ?? end;

@@ -1022,9 +1022,11 @@ export function timelineEntryStartsResponse(entry: TimelineEntry): boolean {
 function timelineEntryEnd(entry: TimelineEntry): string {
   if (entry.kind === "message") return entry.message.updatedAt;
   // Work cut short by Stop or a restart ends when it stopped, not when it started.
-  const completedAt = entry.kind === "work" ? entry.entry.projectedItem?.item.completedAt : null;
-  if (!completedAt) return entry.createdAt;
-  return maxIsoTimestamp(entry.createdAt, DateTime.formatIso(completedAt)) ?? entry.createdAt;
+  const item = entry.kind === "work" ? entry.entry.projectedItem?.item : undefined;
+  if (!item?.completedAt || (item.status !== "interrupted" && item.status !== "cancelled")) {
+    return entry.createdAt;
+  }
+  return maxIsoTimestamp(entry.createdAt, DateTime.formatIso(item.completedAt)) ?? entry.createdAt;
 }
 
 function timelineEntryIsCompaction(entry: TimelineEntry): boolean {
