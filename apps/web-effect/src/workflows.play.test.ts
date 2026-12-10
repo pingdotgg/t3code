@@ -1088,6 +1088,21 @@ it.effect("shows usage totals, switches metrics, opens a model, and lists limits
   }).pipe(Effect.provide(makeTestLayer("/usage"))),
 );
 
+it.effect("a price row naming only a model leaves where to apply it open (#50692)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.click(HtmlLocator.role("button", { name: /All environments/ }));
+    yield* play.click(HtmlLocator.role("menuitem", { name: "Model prices" }));
+    yield* play.click(HtmlLocator.role("button", { name: "Add model price" }));
+    // Set price opens the dialog on such a row, so its destination stays a choice.
+    yield* play.type(HtmlLocator.label("New model ID"), "gpt-x");
+    const applyTo = HtmlLocator.role("button", { name: /^Apply to/ });
+    yield* play.expect(applyTo).toBeDisabled(false);
+    yield* play.type(HtmlLocator.label("Input price for gpt-x"), "2");
+    yield* play.expect(applyTo).toBeDisabled();
+  }).pipe(Effect.provide(makeTestLayer("/usage"))),
+);
+
 it.effect("Usage token counts use the app language's decimal separator", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));

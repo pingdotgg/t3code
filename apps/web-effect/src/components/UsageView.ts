@@ -89,6 +89,7 @@ import {
   USAGE_PRICE_FIELDS,
   usagePricePatch,
   usagePriceRowsChanged,
+  isModelOnlyPriceRow,
 } from "../domain/usage/usagePrices.ts";
 import {
   METRIC_OPTIONS,
@@ -444,6 +445,22 @@ const savedDialogRows = (dialog: PriceDialog) => mergedPriceRows(pricedTargets(d
 const priceDialogChanged = (dialog: PriceDialog) =>
   usagePriceRowsChanged(dialog.rows, savedDialogRows(dialog));
 
+/** apps/web keeps "Apply to" open while the only change is a row naming a model. */
+const priceDestinationLocked = (dialog: PriceDialog) =>
+  usagePriceRowsChanged(
+    dialog.rows.filter((row) => !isModelOnlyPriceRow(row)),
+    savedDialogRows(dialog),
+  );
+
+/** The selected environments' rows, keeping model-only rows for models none of them price. */
+const withSelectionRows = (dialog: PriceDialog): PriceDialog => {
+  const rows = savedDialogRows(dialog);
+  const drafts = dialog.rows.filter(
+    (row) => isModelOnlyPriceRow(row) && !rows.some((saved) => saved.model === row.model.trim()),
+  );
+  return { ...dialog, error: null, rows: [...rows, ...drafts] };
+};
+
 /** The rows the selected environments hold, plus a new row for the model it opened for. */
 const withSavedRows = (dialog: PriceDialog): PriceDialog => {
   const rows = savedDialogRows(dialog);
@@ -777,7 +794,7 @@ const UsageViewBase = Html.component({
         }),
       PickedApplyTo: ($, { value }) => {
         const dialog = $.model.priceDialog;
-        if (dialog === null || priceDialogChanged(dialog)) return $.model;
+        if (dialog === null || priceDestinationLocked(dialog)) return $.model;
         const all = dialog.targets.map((target) => target.environmentId);
         const current = pricedTargets(dialog).map((target) => target.environmentId);
         let selectedIds: ReadonlyArray<EnvironmentId> | null;
@@ -792,7 +809,9 @@ const UsageViewBase = Html.component({
           // Ticking every environment is "All environments" again, as in apps/web.
           selectedIds = next.length === all.length ? null : next;
         }
-        return $.evolve({ priceDialog: withSavedRows({ ...dialog, selectedIds, results: [] }) });
+        return $.evolve({
+          priceDialog: withSelectionRows({ ...dialog, selectedIds, results: [] }),
+        });
       },
       LoadedPriceTarget: ($, { target }) =>
         $.evolve({
@@ -806,9 +825,8 @@ const UsageViewBase = Html.component({
             };
             // Unedited rows follow what the server holds, as after a save that went through.
             const settled = dialog.results.every((result) => result.status === "saved");
-            return !priceDialogChanged(dialog) || (dialog.results.length > 0 && settled)
-              ? withSavedRows(next)
-              : next;
+            if (dialog.results.length > 0 && settled) return withSavedRows(next);
+            return priceDestinationLocked(dialog) ? next : withSelectionRows(next);
           },
         }),
       PressedAddPriceRow: ($) =>
@@ -1593,6 +1611,7 @@ const UsageViewBase = Html.component({
                             dialog: model.priceDialog,
                             selected: pricedTargets(model.priceDialog),
                             changed: priceDialogChanged(model.priceDialog),
+                            destinationLocked: priceDestinationLocked(model.priceDialog),
                             saving: h.isRunning(SaveUsagePrices),
                             usageModels: pricedTargets(model.priceDialog).flatMap(
                               (target) =>

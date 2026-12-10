@@ -120,6 +120,10 @@ export const emptyPriceRow = (id: string, model = ""): UsagePriceRow => ({
 const isBlankNewRow = (row: UsagePriceRow) =>
   row.original === null && row.model.trim() === "" && row.alias.trim() === "" && !hasRates(row);
 
+/** A new row holding only a model ID, as Set price opens it, is not yet tied to a destination. */
+export const isModelOnlyPriceRow = (row: UsagePriceRow) =>
+  row.original === null && row.alias.trim() === "" && !hasRates(row);
+
 /** Whether the rows differ from what is saved: a typed new row, an edit, or a reset. */
 export function usagePriceRowsChanged(
   rows: ReadonlyArray<UsagePriceRow>,

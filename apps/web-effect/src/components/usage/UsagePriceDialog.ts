@@ -106,6 +106,8 @@ export const UsagePriceDialog = (
     /** The environments "Apply to" picked. */
     readonly selected: ReadonlyArray<PriceTarget>;
     readonly changed: boolean;
+    /** Typed rows tie the dialog to its environments; a row naming only a model does not. */
+    readonly destinationLocked: boolean;
     readonly saving: boolean;
     /** Models the selected environments' usage names, for the model ID suggestions. */
     readonly usageModels: ReadonlyArray<string>;
@@ -151,7 +153,7 @@ export const UsagePriceDialog = (
                 Label(h)
                   .class("shrink-0")
                   .children(m(msg("Apply to"))),
-                ApplyToMenu(h, m, dialog, selection, saving || options.changed),
+                ApplyToMenu(h, m, dialog, selection, saving || options.destinationLocked),
               ),
               h.span
                 .class("text-xs text-muted-foreground")
