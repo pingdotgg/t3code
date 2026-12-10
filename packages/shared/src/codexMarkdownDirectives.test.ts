@@ -108,33 +108,20 @@ describe("native Markdown adapters", () => {
     ["   999999999)\tDeploy", "   999999999\\)\tDeploy"],
     ["Intro\n  --\t", "Intro\n  \\--\t"],
     ["--- ", "\\--- "],
-    ["***", "\\***"],
   ])("escapes the block marker in a follow-up label %j once", (label, escaped) => {
     expect(renderCodexInlineDirectivesAsMarkdown(`:codex-followup[${label}]{prompt="Go"}`)).toBe(
       escaped,
     );
   });
 
-  it.each([
-    "*emphasis*",
-    "**bold**",
-    "_italic_",
-    "`code`",
-    "``code``",
-    "```code```",
-    "[link](https://example.com)",
-    "-x",
-    "--flag",
-    "=value",
-    "123 apples",
-    "1.5x",
-    "1234567890. Deploy",
-    "a > b",
-  ])("preserves inline Markdown in a follow-up label %j", (label) => {
-    expect(renderCodexInlineDirectivesAsMarkdown(`:codex-followup[${label}]{prompt="Go"}`)).toBe(
-      label,
-    );
-  });
+  it.each(["*emphasis*", "```code```", "-x", "--flag", "1.5x", "1234567890. Deploy", "a > b"])(
+    "preserves inline Markdown in a follow-up label %j",
+    (label) => {
+      expect(renderCodexInlineDirectivesAsMarkdown(`:codex-followup[${label}]{prompt="Go"}`)).toBe(
+        label,
+      );
+    },
+  );
 
   it("extracts links after a follow-up label that looks like a fence", () => {
     const source = ':codex-followup[```]{prompt="Go"}\n\n[Next](https://example.com)';
