@@ -111,6 +111,7 @@ import {
 } from "../../ui/ComposerEditor.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
+import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
@@ -185,12 +186,15 @@ function RoundButton(props: {
   readonly filled: boolean;
   readonly large?: boolean;
   readonly enabled?: boolean;
+  /** A filled button's spinner in place of its icon; presses do nothing. */
+  readonly busy?: boolean;
   readonly tone?: "danger";
   /** A native menu over the button, opened by a long press. */
   readonly menu?: React.ReactNode;
 }) {
   const theme = useTheme();
-  const enabled = props.enabled ?? true;
+  const busy = props.busy === true;
+  const enabled = (props.enabled ?? true) && !busy;
   const danger = props.tone === "danger";
   const sendSize = props.large ? 42 : 30;
   const sendIconSize = props.large ? 19 : 15;
@@ -216,19 +220,24 @@ function RoundButton(props: {
             alignItems: "center",
           }}
           style={{
-            background: !enabled
-              ? theme.composerSendDisabled
-              : danger
-                ? theme.dangerBackground
-                : theme.primary,
+            background:
+              !enabled && !busy
+                ? theme.composerSendDisabled
+                : danger
+                  ? theme.dangerBackground
+                  : theme.primary,
             cornerRadius: sendSize / 2,
           }}
         >
-          <Icon
-            name={props.icon}
-            size={sendIconSize}
-            color={!enabled ? theme.tertiary : danger ? theme.danger : theme.primaryForeground}
-          />
+          {busy ? (
+            <ActivityIndicator layout={{ width: sendIconSize, height: sendIconSize }} />
+          ) : (
+            <Icon
+              name={props.icon}
+              size={sendIconSize}
+              color={!enabled ? theme.tertiary : danger ? theme.danger : theme.primaryForeground}
+            />
+          )}
         </View>
       ) : (
         <Icon
@@ -247,6 +256,7 @@ function SendButton(props: {
   readonly presentation: ComposerSendPresentation;
   readonly large?: boolean;
   readonly enabled: boolean;
+  readonly busy?: boolean;
   readonly onSend: (followUp?: ActiveTurnComposerAction) => void;
 }) {
   const m = useMessages();
@@ -261,8 +271,9 @@ function SendButton(props: {
       filled
       large={props.large}
       enabled={props.enabled}
+      busy={props.busy}
       menu={
-        props.enabled && presentation.alternate !== null ? (
+        props.enabled && props.busy !== true && presentation.alternate !== null ? (
           <MenuOverlay
             accessibilityTitle={m(msg("Choose how to send this message"))}
             items={actions.map((action) => ({
@@ -641,16 +652,17 @@ export function Composer(props: {
     keptAttachments.length > 0 ||
     (queuedEdit === null && reviewCommentCount > 0);
   const workspaceBlocked = props.workspaceMissing === true && queuedEdit === null;
-  const canSend =
-    hasContent &&
+  const sendOpen =
     !workspaceBlocked &&
     attachmentBlock === null &&
     !operateDenied &&
     !modelUnavailable &&
-    !capturing &&
-    !transcribing &&
     !savingEdit &&
     !uploading;
+  const canSend = hasContent && sendOpen && !capturing && !transcribing;
+  // Dictation's send finishes the recording; the draft's content is checked once the transcript lands.
+  const canSendDictation =
+    sendOpen && (phase === "recording" || transcribing) && !dictation.sendQueued;
   const controls = props.run?.controls;
   const redirectsApproval = (props.run?.approvals.length ?? 0) > 0;
   // `/side`, `/clear`, `/usage` and Codex's `/feedback` run here, so they never queue or steer.
@@ -885,6 +897,17 @@ export function Composer(props: {
     settle(failure);
   };
 
+  const queuedFollowUp = useRef<ActiveTurnComposerAction | undefined>(undefined);
+  const sendDictation = (followUp?: ActiveTurnComposerAction) => {
+    if (canSendDictation && dictation.queueSend()) queuedFollowUp.current = followUp;
+  };
+  // The voice session commits the transcript outside React; this render holds that draft.
+  useEffect(() => {
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- fires once per committed transcript
+    if (!dictation.sendReady || !dictation.takeQueuedSend()) return;
+    void send(queuedFollowUp.current);
+  }, [dictation.sendReady]);
+
   const resume = async () => {
     if (resuming || props.run === undefined) return;
     setResuming(true);
@@ -1086,7 +1109,7 @@ export function Composer(props: {
           large={usesLargeControls}
           enabled={!resuming}
         />
-      ) : (
+      ) : capturing ? null : (
         <SendButton
           presentation={presentation}
           large={usesLargeControls}
@@ -1374,10 +1397,16 @@ export function Composer(props: {
                 <>
                   <RoundButton icon="xmark" onPress={dictation.cancel} filled={false} />
                   <RoundButton
-                    icon="checkmark"
+                    icon="stop.fill"
                     onPress={dictation.stop}
-                    filled
-                    enabled={phase === "recording"}
+                    filled={false}
+                    enabled={phase === "recording" && !dictation.sendQueued}
+                  />
+                  <SendButton
+                    presentation={presentation}
+                    enabled={canSendDictation}
+                    busy={dictation.sendQueued}
+                    onSend={sendDictation}
                   />
                 </>
               ) : expanded ? null : (
