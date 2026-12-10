@@ -2416,7 +2416,7 @@ interface AcpNativeChildSession {
     notification: EffectAcpSchema.SessionNotification;
     message: AcpDirectedMessage | undefined;
   }>;
-  readonly projectedReplies: Map<string, { recipientId: string; nativeItemId: string }>;
+  readonly projectedReplyLinks: Map<string, string>;
 }
 
 function acpSubagentTranscriptEntryFingerprint(entry: AcpSubagentTranscriptEntry): string {
@@ -5716,7 +5716,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               subagent: undefined,
               owner: undefined,
               pending: [],
-              projectedReplies: new Map(),
+              projectedReplyLinks: new Map(),
             };
             nativeChildren.set(sessionId, child);
           }
@@ -5915,20 +5915,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
         });
 
-        const reusableAssistantItemId = (
-          child: AcpNativeChildSession,
-          subagent: ActiveAcpSubagent,
-          text: string,
-        ) => {
-          const claimed = new Set(
-            [...child.projectedReplies.values()].map(({ nativeItemId }) => nativeItemId),
-          );
-          const replyPrefix = subagentAssistantItemId(subagent, "session-reply:");
-          return [...subagent.assistantMessages].find(
-            ([id, value]) => value === text && !id.startsWith(replyPrefix) && !claimed.has(id),
-          )?.[0];
-        };
-
         const projectNativeChildFrame = Effect.fnUntraced(function* (
           notification: EffectAcpSchema.SessionNotification,
           message: AcpDirectedMessage | undefined,
@@ -5952,39 +5938,27 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const update = notification.update;
           if (message !== undefined && owner === child) {
             const { messageId, text, recipientMessageId } = message;
-            const previous = child.projectedReplies.get(messageId);
             if (
               message.senderSessionId === notification.sessionId &&
               message.recipientSessionId === child.parentSessionId &&
               recipientMessageId != null &&
               text != null
             ) {
-              const replyId = `session-reply:${messageId}`;
-              const nativeItemId = subagentAssistantItemId(subagent, replyId);
-              const ownText = subagent.assistantMessages.get(nativeItemId);
-              // First projection may reuse an equivalent assistant row. Once a reply
-              // changes, write it by its own ID even if another row has the new text.
-              const existingItemId = previous?.nativeItemId;
-              const replacesReply =
-                ownText !== undefined ||
-                (existingItemId !== undefined &&
-                  subagent.assistantMessages.get(existingItemId) !== text);
-              if (replacesReply || text.length > 0) {
-                const projectedItemId = replacesReply
-                  ? nativeItemId
-                  : (existingItemId ??
-                    reusableAssistantItemId(child, subagent, text) ??
-                    nativeItemId);
-                if (projectedItemId === nativeItemId && ownText !== text) {
-                  yield* emitSubagentAssistant(subagent, text, "replace", replyId);
+              // ACP message IDs are unique within a session, including assistant snapshots.
+              const itemId = subagentAssistantItemId(subagent, messageId);
+              const previousText = subagent.assistantMessages.get(itemId);
+              if (
+                previousText !== undefined ||
+                child.projectedReplyLinks.has(messageId) ||
+                text.length > 0
+              ) {
+                if (previousText !== text) {
+                  yield* emitSubagentAssistant(subagent, text, "replace", messageId);
                 }
-                child.projectedReplies.set(messageId, {
-                  recipientId: recipientMessageId,
-                  nativeItemId: projectedItemId,
-                });
+                child.projectedReplyLinks.set(messageId, recipientMessageId);
               }
             } else {
-              child.projectedReplies.delete(messageId);
+              child.projectedReplyLinks.delete(messageId);
             }
           } else if (
             update.sessionUpdate === "tool_call" ||
@@ -6019,16 +5993,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             message?.senderSessionId == null
               ? undefined
               : nativeChildren.get(message.senderSessionId);
-          const projectedReply =
-            message?.senderMessageId == null
-              ? undefined
-              : sender?.projectedReplies.get(message.senderMessageId);
+          const senderMessageId = message?.senderMessageId;
+          const senderSubagent = sender?.subagent;
           if (
             message?.recipientSessionId === notification.sessionId &&
             sender?.parentSessionId === notification.sessionId &&
-            projectedReply?.recipientId === message.messageId &&
+            senderMessageId != null &&
+            senderSubagent !== undefined &&
+            sender.projectedReplyLinks.get(senderMessageId) === message.messageId &&
             message.text != null &&
-            sender.subagent?.assistantMessages.get(projectedReply.nativeItemId) === message.text
+            senderSubagent.assistantMessages.get(
+              subagentAssistantItemId(senderSubagent, senderMessageId),
+            ) === message.text
           ) {
             return true;
           }

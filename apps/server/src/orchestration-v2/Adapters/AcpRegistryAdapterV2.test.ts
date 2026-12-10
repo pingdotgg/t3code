@@ -2576,11 +2576,16 @@ describe("AcpRegistryAdapterV2", () => {
           message(root, "parent-c4", { content: null }),
           update(child, {
             sessionUpdate: "agent_message",
-            messageId: "assistant-snapshot",
-            content: text("B"),
+            messageId: "distinct",
+            content: text("Snapshot"),
           }),
-          outgoing("c5", "B"),
-          incoming("c5", "B"),
+          update(child, {
+            sessionUpdate: "agent_message",
+            messageId: "c5",
+            content: text("Snapshot"),
+          }),
+          outgoing("c5", "Snapshot"),
+          incoming("c5", "Snapshot"),
           message(child, "c5", { content: text("Revised") }),
           message(root, "parent-c5", { content: text("Revised") }),
           outgoing("c6", "Same reply text"),
@@ -2589,6 +2594,24 @@ describe("AcpRegistryAdapterV2", () => {
           message(child, "c6", { content: null }),
           message(root, "parent-c6", { content: [] }),
           incoming("c7", "Same reply text"),
+          update(child, {
+            sessionUpdate: "agent_message",
+            messageId: "c8",
+            content: text("Clear to null"),
+          }),
+          outgoing("c8", "Clear to null"),
+          incoming("c8", "Clear to null"),
+          message(child, "c8", { content: null }),
+          message(root, "parent-c8", { content: null }),
+          update(child, {
+            sessionUpdate: "agent_message",
+            messageId: "c9",
+            content: text("Clear to empty array"),
+          }),
+          outgoing("c9", "Clear to empty array"),
+          incoming("c9", "Clear to empty array"),
+          message(child, "c9", { content: [] }),
+          message(root, "parent-c9", { content: [] }),
           childState(root, child, "idle"),
           claudeFrames.idle("end_turn"),
         ],
@@ -2600,28 +2623,19 @@ describe("AcpRegistryAdapterV2", () => {
       const events = yield* session.until((event) => event.type === "turn.terminal");
       const card = events.findLast((event) => event.type === "subagent.updated");
       if (card?.type !== "subagent.updated") throw new Error("Missing subagent card");
-      const replies = new Map<string, string | null>();
+      const assistantMessages = new Map<string, string>();
       for (const event of events) {
         if (
-          event.type === "turn_item.updated" &&
-          event.turnItem.type === "assistant_message" &&
-          event.turnItem.threadId === card.subagent.childThreadId
+          event.type === "message.updated" &&
+          event.message.role === "assistant" &&
+          event.message.threadId === card.subagent.childThreadId
         ) {
-          const replyId = event.turnItem.nativeItemRef?.nativeId?.split(":session-reply:")[1];
-          if (replyId !== undefined) replies.set(replyId, event.turnItem.text);
+          assistantMessages.set(event.message.id, event.message.text);
         }
       }
       assert.deepEqual(
-        [...replies],
-        [
-          ["c1", "B"],
-          ["c2", "Revised"],
-          ["c3", ""],
-          ["c4", ""],
-          ["c5", "Revised"],
-          ["c6", ""],
-          ["c7", "Same reply text"],
-        ],
+        [...assistantMessages.values()],
+        ["B", "Revised", "", "", "Snapshot", "Revised", "", "Same reply text", "", ""],
       );
       assert.isFalse(
         events.some(
