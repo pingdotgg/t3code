@@ -2857,6 +2857,11 @@ describe("OrchestratorMcpService provider resolution", () => {
               expected: "a".repeat(80),
             },
             {
+              // Segmenter splits the Myanmar vowel sign ာ off its letter, so the letter goes too.
+              prompt: `${"a".repeat(76)}\u1000\u102c and more work.`,
+              expected: `${"a".repeat(76)}...`,
+            },
+            {
               title: "Auth review",
               prompt: "Review the auth flow\nmore",
               expected: "Auth review",
@@ -4126,7 +4131,6 @@ describe("OrchestratorMcpService thread lookup", () => {
     client: { sessionId: "thread-lookup", label: "Claude Code", access: "full-access" },
     capabilities: new Set(["orchestration"]),
     issuedAt: 1,
-    linkedEnvironments: false,
   };
   const service = (
     shells: ReadonlyArray<OrchestrationV2ThreadShell>,

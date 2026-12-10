@@ -105,6 +105,33 @@ describe("renderWebhookPrompt", () => {
     assert.deepEqual(plain.missing, ["body.field"]);
   });
 
+  it("reads a form field whose name ends in [] as that field, as in query", () => {
+    const rendered = renderWebhookPrompt(
+      "{{query.tags[]}} | {{body.tags[]}}",
+      {
+        ...githubPullRequest,
+        query: "tags[]=urgent",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        bodyText: "tags[]=urgent&tags[]=billing",
+      },
+      "id",
+      true,
+    );
+    assert.deepEqual(rendered.missing, []);
+    assert.equal(rendered.prompt, "urgent | urgent");
+  });
+
+  it("keeps JSON integers above 2^53 exact, so neighbouring IDs stay distinct", () => {
+    const render = (bodyText: string) =>
+      renderWebhookPrompt("{{body.id}} {{body.n}}", { ...githubPullRequest, bodyText }, "id", true)
+        .prompt;
+    assert.equal(
+      render('{"id":9007199254740993,"n":-12345678901234567}'),
+      "9007199254740993 -12345678901234567",
+    );
+    assert.equal(render('{"id":9007199254740992,"n":1.5e300}'), "9007199254740992 1.5e+300");
+  });
+
   it("resolves a repeated query or form parameter to its first value everywhere", () => {
     const rendered = renderWebhookPrompt(
       "{{query.event}} | {{query}} | {{body.event}}",

@@ -65,11 +65,21 @@ const isFormBody = (request: WebhookRequest) =>
   (request.headers["content-type"] ?? "").split(";", 1)[0]!.trim().toLowerCase() ===
   "application/x-www-form-urlencoded";
 
+// Integers above 2^53, such as 64-bit IDs, would round to a neighbouring double; keep their exact digits.
+// TypeScript's lib does not yet type the reviver's source-text context (Node 22+).
+const keepUnsafeInteger = (_key: string, value: unknown, context?: { source?: string }) =>
+  typeof value === "number" &&
+  !Number.isSafeInteger(value) &&
+  context?.source !== undefined &&
+  /^-?\d+$/.test(context.source)
+    ? context.source
+    : value;
+
 function parseBody(request: WebhookRequest): unknown {
   if (isFormBody(request)) return paramsObject(parseParams(request.bodyText));
   // Senders mislabel content types; accept any parseable JSON body.
   try {
-    return JSON.parse(request.bodyText) as unknown;
+    return JSON.parse(request.bodyText, keepUnsafeInteger) as unknown;
   } catch {
     return undefined;
   }
@@ -145,8 +155,10 @@ export function webhookExpressionResolver(
         return segments.length === 0 ? formatWebhookRequest(request) : undefined;
       case "body":
         if (segments.length === 0) return request.bodyText;
-        // Form field names are flat, so a dotted name is one field, as in `query`.
-        return lookup(parsedBody(), isFormBody(request) ? [segments.join(".")] : segments);
+        // Form field names are flat, so a dotted or `[]` name is one field, as in `query`.
+        if (isFormBody(request))
+          return parseParams(request.bodyText).get(segments.join(".")) ?? undefined;
+        return lookup(parsedBody(), segments);
       case "headers": {
         if (segments.length === 0) return redactHeaders(request.headers);
         const name = segments.join(".").toLowerCase();

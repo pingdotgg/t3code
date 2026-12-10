@@ -7,6 +7,7 @@ import {
   find,
   previewImageSize,
   parseXml,
+  rubyText,
   text,
   type XmlNode,
 } from "./documentPreviewXml";
@@ -167,6 +168,12 @@ const legacyFonts: Record<string, string> = {
   "application/x-font-woff": "font/woff",
   "application/font-woff2": "font/woff2",
 };
+// Browsers and older tools also label JPEG data URLs, manifest items, and objects image/jpg.
+const legacyImages: Record<string, string> = { "image/jpg": "image/jpeg" };
+function normalizeImageMime(mime: string | undefined) {
+  const normalized = mime?.trim().toLowerCase();
+  return normalized && Object.hasOwn(legacyImages, normalized) ? legacyImages[normalized]! : mime;
+}
 const audiovisual: Record<string, string> = {
   mp3: "audio/mpeg",
   m4a: "audio/mp4",
@@ -191,6 +198,8 @@ const shortTitle = (value: string) =>
     .replace(/[\uD800-\uDBFF]$/, "") || undefined;
 
 function navLabelText(node: XmlNode): string {
+  if (node.name === "br") return " ";
+  if (node.name === "ruby") return rubyText(node, navLabelText);
   if (node.name === "img")
     return node.attrs.alt?.trim() ? node.attrs.alt : (node.attrs.title ?? "");
   return node.name === "#text" ? node.text : node.children.map(navLabelText).join("");
@@ -366,7 +375,7 @@ export async function openEpub(archive: JSZip) {
   >();
   for (const [id, item] of manifest) {
     const path = localPath(archive, rootfile, item.href ?? "");
-    const mime = item["media-type"];
+    const mime = normalizeImageMime(item["media-type"]);
     if (path && mime) {
       media.set(path, mime);
       if (
@@ -554,8 +563,9 @@ export async function openEpub(archive: JSZip) {
       const header = /^data:([\w.+-]+\/[\w.+-]+)?(?:;[\w.+-]+=[\w.+-]+)*;base64,/i.exec(source);
       if (!header) return "";
       const declared = header[1]?.toLowerCase();
+      const legacy = kind === "font" ? legacyFonts : legacyImages;
       const expectedMime =
-        declared && (Object.hasOwn(legacyFonts, declared) ? legacyFonts[declared] : declared);
+        declared && (Object.hasOwn(legacy, declared) ? legacy[declared] : declared);
       if (expectedMime && !Object.values(kind === "font" ? fonts : images).includes(expectedMime))
         return "";
       const cacheKey = `${kind}:${svgDepth ? "embedded:" : "blob:"}${source}`;
@@ -839,22 +849,45 @@ export async function openEpub(archive: JSZip) {
       const tag = tagName(node);
       if (omitted.has(tag)) return "";
       const namespace = tag === "svg" ? "svg" : tag === "math" ? "math" : mode;
+      if (namespace === undefined && node.name === "epub:switch") {
+        const branch =
+          node.children.find((child) => {
+            if (child.name !== "epub:case" || child.attrs["required-modules"]?.trim()) return false;
+            const required = child.attrs["required-namespace"]?.trim();
+            return (
+              required === "http://www.w3.org/1998/Math/MathML" ||
+              required === "http://www.w3.org/2000/svg"
+            );
+          }) ?? node.children.find((child) => child.name === "epub:default");
+        let children = "";
+        for (const child of branch?.children ?? [])
+          children += await render(child, base, namespace, insideLink);
+        return children;
+      }
       const formTag = namespace === undefined && formTags.has(tag);
       if (tag === "object" && namespace === undefined) {
-        const target = localPath(archive, base, node.attrs.data ?? "");
-        const type = node.attrs.type?.trim().toLowerCase();
+        const data = (node.attrs.data ?? "").trim();
+        const embedded = /^data:/i.test(data);
+        const target = embedded ? null : localPath(archive, base, data);
+        const type = normalizeImageMime(node.attrs.type?.trim().toLowerCase());
         const ext = target ? extension(target) : "";
+        const imageType = !type || imageTypes.has(type);
         const imageObject =
           target &&
-          (!type || imageTypes.has(type)) &&
+          imageType &&
           (ext === "svg" || Object.hasOwn(images, ext) || imageTypes.has(media.get(target) ?? ""));
-        const src = imageObject ? await resource(target) : "";
+        const src =
+          embedded && imageType
+            ? embeddedAsset(data, "raster")
+            : imageObject
+              ? await resource(target)
+              : "";
         if (src) {
           // Images use the sanitized image path. Other objects keep their authored fallback.
           const props = await attributes(node, htmlAttrs, base);
           const alt = node.attrs.alt === undefined ? attr("alt", shortTitle(text(node)) ?? "") : "";
           return bounded(
-            `<img${props}${alt}${attr("src", src + urlFragment(node.attrs.data ?? ""))}>`,
+            `<img${props}${alt}${attr("src", src + (embedded ? "" : urlFragment(data)))}>`,
           );
         }
       }
@@ -918,9 +951,12 @@ export async function openEpub(archive: JSZip) {
         if (tag !== "source" && node.attrs.muted !== undefined) props += " muted";
         if (tag === "video") {
           props += " playsinline";
-          const posterHref = node.attrs.poster ?? "";
-          const poster = await resource(localPath(archive, base, posterHref));
-          if (poster) props += attr("poster", poster + urlFragment(posterHref));
+          const posterHref = (node.attrs.poster ?? "").trim();
+          const embedded = /^data:/i.test(posterHref);
+          const poster = embedded
+            ? embeddedAsset(posterHref, "raster")
+            : await resource(localPath(archive, base, posterHref));
+          if (poster) props += attr("poster", poster + (embedded ? "" : urlFragment(posterHref)));
         }
       }
       if (namespace === undefined && tag === "track") {
@@ -1014,7 +1050,7 @@ export async function openEpub(archive: JSZip) {
       if (body)
         for (const node of find(body, "style")) await addStyle(text(node), path, node.attrs.media);
       const title = [...(head ? find(head, "title") : []), ...find(body ?? root, "h1")]
-        .map((heading) => shortTitle(text(heading)))
+        .map((heading) => shortTitle(navLabelText(heading)))
         .find(Boolean);
       const content = body ?? html ?? root;
       let markup = "";
