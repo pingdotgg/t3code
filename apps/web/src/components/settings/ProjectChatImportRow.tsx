@@ -31,7 +31,7 @@ export function ProjectChatImportRow({
       // The server imports from its last scan, which can predate the newest chats.
       const scan = await rescan({ environmentId, input: {} });
       if (scan._tag === "Failure") {
-        failed ||= !isAtomCommandInterrupted(scan);
+        if (!isAtomCommandInterrupted(scan)) failed = true;
         continue;
       }
       const result = await importThreads({ environmentId, input: { projectId } });
