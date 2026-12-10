@@ -936,9 +936,12 @@ const make = Effect.fn("makeHostResources")(function* () {
       serverCgroupPath === null ? "" : yield* readFile(`${serverCgroupPath}/memory.pressure`);
     const memoryPsi = linux ? serverMemoryPsi || (yield* readFile("/proc/pressure/memory")) : "";
     const cpuPsi = linux ? yield* readFile("/proc/pressure/cpu") : "";
-    // `/proc/pressure/io` stays host-wide inside a container; the mounted root cgroup is the container's own.
+    // Host I/O PSI counts threads idling on io_uring (e.g. Ghostty) as stalled with the disk idle.
+    const ioCgroup = agents === undefined ? serverCgroupPath : `${CGROUP_ROOT}${agents.slice}`;
     const ioPsi = linux
-      ? (yield* readFile("/sys/fs/cgroup/io.pressure")) || (yield* readFile("/proc/pressure/io"))
+      ? (ioCgroup === null ? "" : yield* readFile(`${ioCgroup}/io.pressure`)) ||
+        (yield* readFile(`${CGROUP_ROOT}/io.pressure`)) ||
+        (yield* readFile("/proc/pressure/io"))
       : "";
     const agentsPsi =
       agents === undefined ? "" : yield* readFile(`/sys/fs/cgroup${agents.slice}/memory.pressure`);

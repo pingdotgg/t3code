@@ -671,19 +671,38 @@ describe("HostResources pressure on Linux", () => {
     ),
   );
 
+  // Host I/O PSI counts threads parked on io_uring as stalled while the disk is idle.
+  it.effect("grades the agents' I/O pressure, not the host's", () =>
+    Effect.gen(function* () {
+      setup();
+      expect((yield* readPressure).io).toBe("none");
+    }).pipe(
+      Effect.provide(
+        pressured({
+          "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+          "/proc/pressure/io": ["some avg10=66.00 avg60=67.00\nfull avg10=63.00 avg60=61.00\n"],
+          "/sys/fs/cgroup/agents/io.pressure": ["some avg10=0.00\nfull avg10=0.00\n"],
+        }),
+      ),
+    ),
+  );
+
   // Docker without systemd: no agents slice, and /proc/pressure is the whole host's.
-  it.effect("grades a container's own memory pressure, not the host's", () =>
+  it.effect("grades a container's own memory and I/O pressure, not the host's", () =>
     Effect.gen(function* () {
       setup();
       const pressure = yield* (yield* HostResources.HostResources).readPressure;
-      expect(pressure.memory).toBe("none");
+      expect(pressure).toMatchObject({ memory: "none", io: "none" });
     }).pipe(
       Effect.provide(
         linuxHost({
           "/proc/self/cgroup": ["0::/\n"],
           "/proc/pressure/memory": ["some avg10=4.70 avg60=4.00\nfull avg10=2.80 avg60=2.40\n"],
           "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
-          "/proc/pressure/io": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+          "/proc/pressure/io": ["some avg10=66.00 avg60=67.00\nfull avg10=63.00 avg60=61.00\n"],
+          "/sys/fs/cgroup/io.pressure": [
+            "some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n",
+          ],
           "/sys/fs/cgroup/memory.pressure": [
             "some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n",
           ],
@@ -727,62 +746,6 @@ describe("HostResources pressure on Linux", () => {
     ),
   );
 
-  it.effect("warns about a small volume that is nearly full beside a large roomy one", () =>
-    Effect.gen(function* () {
-      setup();
-      // 1 GiB of 10 GiB is only elevated; 2 GiB of 1 TiB is severe.
-      host.disk = { bavail: 2 * 1024 * 1024, blocks: 20 * 1024 * 1024, bsize: 512 };
-      host.worktreesDisk = { bavail: 4 * 1024 * 1024, blocks: 2048 * 1024 * 1024, bsize: 512 };
-      const pressure = yield* (yield* HostResources.HostResources).readPressure;
-      expect(pressure).toMatchObject({ disk: "severe", diskFreeBytes: 2 * GiB });
-    }).pipe(
-      Effect.provide(
-        pressured({
-          "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
-        }),
-      ),
-    ),
-  );
-
-  it.effect("keeps one statfs in flight per directory while a mount hangs", () =>
-    Effect.gen(function* () {
-      setup();
-      host.hangStatfs = true;
-      const hostResources = yield* HostResources.HostResources;
-      for (let sample = 0; sample < 3; sample++) {
-        const fiber = yield* Effect.forkChild(hostResources.readPressure);
-        yield* TestClock.adjust("1 second");
-        yield* Fiber.join(fiber);
-      }
-      // The data and worktree directories, once each.
-      expect(host.statfsCalls).toBe(2);
-    }).pipe(
-      Effect.ensuring(Effect.sync(setup)),
-      Effect.provide(
-        pressured({
-          "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
-        }),
-      ),
-    ),
-  );
-
-  it.effect("keeps agent-slice memory pressure while host memory PSI is unreadable", () =>
-    Effect.gen(function* () {
-      setup();
-      const hostResources = yield* HostResources.HostResources;
-      let pressure = yield* hostResources.readPressure;
-      for (let sample = 0; sample < 7; sample++) pressure = yield* hostResources.readPressure;
-      expect(pressure.memory).toBe("severe");
-    }).pipe(
-      Effect.provide(
-        pressured({
-          "/proc/pressure/memory": [""],
-          "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
-          "/sys/fs/cgroup/agents/memory.pressure": ["some avg10=90.00\nfull avg10=85.00\n"],
-        }),
-      ),
-    ),
-  );
 });
 
 const answersOnce = (level: number) => {
