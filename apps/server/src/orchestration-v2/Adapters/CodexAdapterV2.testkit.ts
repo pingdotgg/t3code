@@ -68,6 +68,19 @@ export function withCodexReplayChildMetadata(
         : [];
     }),
   );
+  // Stub child metadata only when the replay omits the exchange.
+  const hasRecordedMetadataRequest = (method: "thread/read" | "thread/resume", threadId: string) =>
+    transcript.entries.some(
+      (entry) =>
+        entry.type === "expect_outbound" &&
+        Predicate.isObject(entry.frame) &&
+        entry.frame.method === method &&
+        Predicate.isObject(entry.frame.params) &&
+        entry.frame.params.threadId === threadId &&
+        (method === "thread/read"
+          ? entry.frame.params.includeTurns === false
+          : entry.frame.params.excludeTurns === true),
+    );
   return {
     ...client,
     raw: {
@@ -77,7 +90,8 @@ export function withCodexReplayChildMetadata(
         Predicate.isObject(params) &&
         (method === "thread/read" ? params.includeTurns === false : params.excludeTurns === true) &&
         typeof params.threadId === "string" &&
-        childThreadIds.has(params.threadId)
+        childThreadIds.has(params.threadId) &&
+        !hasRecordedMetadataRequest(method, params.threadId)
           ? readMetadata(params.threadId, method)
           : client.raw.request(method, params),
     },
