@@ -21,4 +21,12 @@ describe("splitForMiddleTruncate", () => {
     });
     expect(splitForMiddleTruncate("👨‍👩‍👧‍👦", 2)).toBeNull();
   });
+
+  it("never starts the tail on a Myanmar vowel sign split off its letter", () => {
+    // Intl.Segmenter gives ာ (U+102C) its own cluster, so the cut must move before ရော.
+    expect(splitForMiddleTruncate("ဈေးဆိုင် အရောင်းစာရင်း")).toEqual({
+      head: "ဈေးဆိုင် အ",
+      tail: "ရောင်းစာရင်း",
+    });
+  });
 });
