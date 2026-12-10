@@ -414,6 +414,14 @@ export function AssistantSelectionToolbar({
                 onClick={askInSideChat}
               />
             ) : null}
+            {readable ? (
+              <SelectionIconAction
+                icon={Volume2Icon}
+                label={gt`Read from here`}
+                tooltip={gt`Read from here`}
+                onClick={read}
+              />
+            ) : null}
             {onCite ? (
               <>
                 <SelectionIconAction
@@ -431,14 +439,6 @@ export function AssistantSelectionToolbar({
                   onClick={() => addFeedback(gt`Delete this part.`)}
                 />
               </>
-            ) : null}
-            {readable ? (
-              <SelectionIconAction
-                icon={Volume2Icon}
-                label={gt`Read from here`}
-                tooltip={gt`Read from here`}
-                onClick={read}
-              />
             ) : null}
           </div>
         </TooltipProvider>
