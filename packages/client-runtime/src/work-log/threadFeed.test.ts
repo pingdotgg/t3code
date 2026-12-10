@@ -1221,6 +1221,74 @@ describe("buildThreadFeed", () => {
     );
   });
 
+  it("splits a settled turn's work fold at a mid-run notification", () => {
+    const notice = {
+      ...base("item-stop-hook", "2026-06-20T00:00:03.000Z", 2),
+      type: "notification" as const,
+      source: { kind: "system" as const },
+      outcome: "updated" as const,
+      summary: "Stop hook asked Claude to continue",
+      detail: "Run the test suite with Bash before finishing.",
+    };
+    const replyOne = {
+      ...assistantMessage("2026-06-20T00:00:02.000Z"),
+      id: TurnItemId.make("item-reply-1"),
+      messageId: MessageId.make("message-reply-1"),
+      phase: "final_answer" as const,
+      text: "The change looks correct and the configuration is valid. ".repeat(4).trim(),
+    };
+    const after = {
+      ...command("2026-06-20T00:00:04.000Z"),
+      id: TurnItemId.make("item-after"),
+    };
+    const replyTwo = {
+      ...assistantMessage("2026-06-20T00:00:05.000Z"),
+      id: TurnItemId.make("item-reply-2"),
+      messageId: MessageId.make("message-reply-2"),
+      text: "All checks pass.",
+    };
+    const feed = buildThreadFeed(
+      [userMessage(), replyOne, notice, after, replyTwo].map((item, position) =>
+        projected(item, position),
+      ),
+    );
+    const noticeId = feed.find(
+      (entry) =>
+        entry.type === "activity-group" &&
+        entry.activities.some((activity) => activity.projectedItem.item.type === "notification"),
+    )!.id;
+    const segmentKey = RunId.make(`${runId}:notification:${noticeId}`);
+    const ids = (expandedRunIds: ReadonlySet<RunId>) =>
+      deriveThreadFeedPresentation(feed, null, expandedRunIds).map((entry) =>
+        entry.type === "message"
+          ? entry.id
+          : entry.type === "run-fold"
+            ? `run-fold:${entry.runId}`
+            : entry.id,
+      );
+
+    expect(ids(new Set())).toEqual([
+      "message-user",
+      "message-reply-1",
+      noticeId,
+      `run-fold:${segmentKey}`,
+      "message-reply-2",
+    ]);
+    expect(
+      deriveThreadFeedPresentation(feed, null, new Set()).find(
+        (entry) => entry.type === "run-fold",
+      ),
+    ).toMatchObject({ label: "Continued for 2s" });
+    expect(ids(new Set([segmentKey]))).toEqual([
+      "message-user",
+      "message-reply-1",
+      noticeId,
+      `run-fold:${segmentKey}`,
+      "work-toggle:work-group:local:thread-1:item-after",
+      "message-reply-2",
+    ]);
+  });
+
   it("folds subagents while keeping created-thread and fork cards visible", () => {
     const { providerThreadId: _providerThreadId, ...forkBase } = base(
       "item-fork",

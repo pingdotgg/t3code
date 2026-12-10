@@ -579,6 +579,94 @@ describe("deriveMessagesTimelineRows", () => {
     ]);
   });
 
+  it("splits a settled turn's work at a mid-run notification", () => {
+    const runId = RunId.make("stop-hook-run");
+    const time = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
+    const message = (
+      id: string,
+      second: number,
+      role: "user" | "assistant",
+      text = id,
+    ): Extract<TimelineEntry, { kind: "message" }> => ({
+      kind: "message",
+      id,
+      createdAt: time(second),
+      message: {
+        id: MessageId.make(id),
+        role,
+        text,
+        runId,
+        createdAt: time(second),
+        updatedAt: time(second),
+        streaming: false,
+      },
+    });
+    const work = (id: string, second: number, itemType?: "notification"): TimelineEntry => ({
+      kind: "work",
+      id,
+      createdAt: time(second),
+      entry: {
+        id,
+        createdAt: time(second),
+        runId,
+        label: id,
+        tone: itemType === "notification" ? "info" : "tool",
+        ...(itemType ? { itemType } : {}),
+      },
+    });
+    const replyOne = "The change looks correct and the configuration is valid. ".repeat(4).trim();
+    const notificationId = "stop-hook-notice";
+    const segmentKey = RunId.make(`${runId}:notification:${notificationId}`);
+    const rows = (expandedRunIds: ReadonlySet<RunId>) =>
+      deriveMessagesTimelineRows({
+        timelineEntries: [
+          message("prompt", 0, "user"),
+          {
+            ...message("reply-1", 5, "assistant", replyOne),
+            projectedItem: {
+              item: { type: "assistant_message", phase: "final_answer", runId },
+            } as never,
+          },
+          work(notificationId, 10, "notification"),
+          work("bash-after-hook", 15),
+          message("reply-2", 20, "assistant", "All checks pass."),
+        ],
+        latestRun: {
+          runId,
+          status: "completed",
+          startedAt: time(0),
+          completedAt: time(20),
+        },
+        isWorking: false,
+        expandedRunIds,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+      });
+
+    const collapsed = rows(new Set());
+    expect(collapsed.map((row) => row.id)).toEqual([
+      "prompt",
+      "reply-1",
+      notificationId,
+      `turn-fold:${segmentKey}`,
+      "reply-2",
+    ]);
+    expect(collapsed.find((row) => row.id === `turn-fold:${segmentKey}`)).toMatchObject({
+      label: "Continued for 10s",
+      createdAt: time(10),
+    });
+    expect(collapsed.map((row) => row.id)).not.toContain(`turn-fold:${runId}`);
+
+    expect(rows(new Set([segmentKey])).map((row) => row.id)).toEqual([
+      "prompt",
+      "reply-1",
+      notificationId,
+      `turn-fold:${segmentKey}`,
+      "bash-after-hook",
+      "reply-2",
+    ]);
+  });
+
   it("keeps the previous turn folded while a newly sent message awaits its turn", () => {
     const rows = deriveMessagesTimelineRows({
       timelineEntries: [

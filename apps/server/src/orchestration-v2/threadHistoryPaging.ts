@@ -508,7 +508,9 @@ export function selectTurnFoldCandidateRuns<Row extends HistoryRow>(input: {
     const { item } = row;
     if (item.runId == null) continue;
     const runKey = `${row.sourceThreadId}:${item.runId}`;
-    if (item.type === "user_message") segments.set(runKey, (segments.get(runKey) ?? 0) + 1);
+    if (item.type === "user_message" || item.type === "notification") {
+      segments.set(runKey, (segments.get(runKey) ?? 0) + 1);
+    }
     if (blocked.has(item.runId)) continue;
     if (!isFoldableWorkItem(item) && !isFoldableTurnItemCandidate(item)) continue;
     const key = `${runKey}:${segments.get(runKey) ?? 0}:${item.attemptId ?? ""}`;
@@ -625,7 +627,9 @@ export function planDeferredWorkGroups<Row extends HistoryRow>(
     const item = row.item;
     if (item.runId == null) continue;
     const runKey = `${row.sourceThreadId}:${item.runId}`;
-    if (item.type === "user_message") segments.set(runKey, (segments.get(runKey) ?? 0) + 1);
+    if (item.type === "user_message" || item.type === "notification") {
+      segments.set(runKey, (segments.get(runKey) ?? 0) + 1);
+    }
     if (blocked.has(item.runId)) continue;
     let eligible = isFoldableWorkItem(item);
     if (!eligible && mode === "turn" && item.attemptStatus !== "superseded") {
