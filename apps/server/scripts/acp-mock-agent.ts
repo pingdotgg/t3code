@@ -878,9 +878,7 @@ const program = Effect.gen(function* () {
           (failSetModeConfigOption === "once" && setModeConfigOptionFailures === 0))
       ) {
         setModeConfigOptionFailures += 1;
-        return yield* AcpError.AcpRequestError.internalError("Internal error", {
-          details: `unknown permission_mode: ${String(request.value)}\u202E\n\t${"x".repeat(600)}`,
-        });
+        return yield* AcpError.AcpRequestError.internalError("Internal error");
       }
       if (request.configId === "mode" && typeof request.value === "string") {
         currentModeId = request.value;
