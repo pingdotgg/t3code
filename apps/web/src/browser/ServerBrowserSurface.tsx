@@ -5,6 +5,8 @@ import {
   previewStreamClaimsOnTap,
   previewStreamControlLabel,
   previewStreamModifiers,
+  previewStreamTextEdit,
+  PREVIEW_STREAM_RESUME_CONTROL_MS,
   type PreviewStreamClient,
   type PreviewStreamControl,
   type PreviewStreamDownload,
@@ -190,6 +192,10 @@ export function ServerBrowserSurface(props: {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const keySentRef = useRef(false);
+  /** Composing text already typed into the page. */
+  const composedRef = useRef("");
+  /** A stream closed while this viewer held control, so the next one takes it back. */
+  const heldControlRef = useRef<{ readonly tabId: string; readonly at: number } | null>(null);
   const clientRef = useRef<PreviewStreamClient | null>(null);
   const viewportRef = useRef<PreviewStreamViewport | null>(null);
   const sizeRef = useRef<{ width: number; height: number } | null>(null);
@@ -262,6 +268,7 @@ export function ServerBrowserSurface(props: {
     lastClickRef.current = null;
     touchRef.current = probeRef.current = lastProbeRef.current = null;
     keySentRef.current = false;
+    composedRef.current = "";
     if (inputRef.current) inputRef.current.value = INPUT_SENTINEL;
     inputRef.current?.blur();
   };
@@ -425,7 +432,16 @@ export function ServerBrowserSurface(props: {
       firstFrame();
     });
     const client = createPreviewStreamClient(
-      { access, threadId, tabId, maxWidth: cap.width, maxHeight: cap.height },
+      {
+        access,
+        threadId,
+        tabId,
+        maxWidth: cap.width,
+        maxHeight: cap.height,
+        resumeControl:
+          heldControlRef.current?.tabId === tabId &&
+          performance.now() - heldControlRef.current.at < PREVIEW_STREAM_RESUME_CONTROL_MS,
+      },
       {
         onFrame: (jpeg) => {
           unauthorizedRef.current = 0;
@@ -516,6 +532,8 @@ export function ServerBrowserSurface(props: {
       if (refreshTimer !== null) clearTimeout(refreshTimer);
       client.stop();
       if (clientRef.current === client) clientRef.current = null;
+      heldControlRef.current =
+        controlRef.current?.controller === "you" ? { tabId, at: performance.now() } : null;
       controlRef.current = null;
       setControl(null);
       controlChanged(null);
@@ -748,6 +766,7 @@ export function ServerBrowserSurface(props: {
 
   const resetInput = (textarea: HTMLTextAreaElement) => {
     keySentRef.current = false;
+    composedRef.current = "";
     textarea.value = INPUT_SENTINEL;
     textarea.setSelectionRange(INPUT_SENTINEL.length, INPUT_SENTINEL.length);
   };
@@ -824,18 +843,24 @@ export function ServerBrowserSurface(props: {
     event.stopPropagation();
   };
 
+  const typeComposition = (text: string) => {
+    for (const edit of previewStreamTextEdit(composedRef.current, text)) send(edit);
+    composedRef.current = text;
+  };
+
   const handleInput = (event: FormEvent<HTMLTextAreaElement>) => {
     const native = event.nativeEvent;
-    if (native instanceof InputEvent && native.isComposing) return;
     const textarea = event.currentTarget;
+    if (native instanceof InputEvent && native.isComposing) {
+      keySentRef.current = false;
+      typeComposition(textarea.value.replace(/^\u200b/, ""));
+      return;
+    }
     const inputType = native instanceof InputEvent ? native.inputType : "";
     if (keySentRef.current) keySentRef.current = false;
     else if (inputType === "deleteContentBackward") sendKeyPress(BACKSPACE);
     else if (inputType === "deleteContentForward") sendKeyPress(DELETE);
-    else {
-      const text = textarea.value.replace(/^\u200b/, "");
-      if (text) send({ type: "text", text });
-    }
+    else typeComposition(textarea.value.replace(/^\u200b/, ""));
     resetInput(textarea);
   };
 
@@ -909,8 +934,7 @@ export function ServerBrowserSurface(props: {
           onKeyUp={(event) => handleKey("up", event)}
           onInput={handleInput}
           onCompositionEnd={(event) => {
-            const text = event.data.replace(/^\u200b/, "");
-            if (text) send({ type: "text", text });
+            typeComposition(event.data.replace(/^\u200b/, ""));
             resetInput(event.currentTarget);
           }}
           onCopy={(event) => handleClipboard(COPY, event)}

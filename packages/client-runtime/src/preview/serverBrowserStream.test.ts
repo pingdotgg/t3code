@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import {
   createPreviewStreamClient,
   createPreviewStreamFling,
+  previewStreamTextEdit,
   type PreviewStreamControl,
 } from "./serverBrowserStream.ts";
 
@@ -95,6 +96,48 @@ describe("preview stream control", () => {
     expect(client.send({ type: "text", text: "late input" })).toBe(false);
     expect(client.send({ type: "dialog", accept: false })).toBe(false);
     client.stop();
+  });
+
+  // A phone's viewer reconnected when taking control resized it, and the agent got the tab back.
+  it("takes control back after a reconnect once the old viewer lets go", () => {
+    const client = createPreviewStreamClient(
+      { ...target, resumeControl: true },
+      {
+        onFrame: vi.fn(),
+        onViewport: vi.fn(),
+        onConnectedChange: vi.fn(),
+        onUnauthorized: vi.fn(),
+      },
+    );
+    const socket = FakeSocket.current;
+    socket.control({ ...agent, controller: "another-viewer" });
+    expect(socket.sent).toEqual([]);
+    socket.control({ ...agent, generation: 2 });
+    socket.control({ ...agent, generation: 3 });
+    expect(socket.sent).toEqual(['{"type":"takeControl"}']);
+    socket.control({ ...agent, controller: "you", generation: 4 });
+    expect(client.send({ type: "text", text: "typed" })).toBe(true);
+    client.stop();
+  });
+});
+
+describe("previewStreamTextEdit", () => {
+  const backspace = [
+    { type: "key", action: "down", key: "Backspace", code: "Backspace", keyCode: 8, modifiers: 0 },
+    { type: "key", action: "up", key: "Backspace", code: "Backspace", keyCode: 8, modifiers: 0 },
+  ];
+
+  // Gboard composes whole words; the page saw nothing until the word was committed.
+  it("types each composition change and corrects only what differs", () => {
+    expect(previewStreamTextEdit("", "n")).toEqual([{ type: "text", text: "n" }]);
+    expect(previewStreamTextEdit("n", "ni")).toEqual([{ type: "text", text: "i" }]);
+    expect(previewStreamTextEdit("teh", "the")).toEqual([
+      ...backspace,
+      ...backspace,
+      { type: "text", text: "he" },
+    ]);
+    expect(previewStreamTextEdit("hi!", "hi")).toEqual(backspace);
+    expect(previewStreamTextEdit("same", "same")).toEqual([]);
   });
 });
 

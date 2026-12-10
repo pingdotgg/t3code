@@ -51,6 +51,30 @@ export const previewStreamClaimsOnTap = (control: PreviewStreamControl | null): 
   control.canOperate &&
   (control.controller === "agent" || control.controller === "unclaimed");
 
+const BACKSPACE_KEY = { key: "Backspace", code: "Backspace", keyCode: 8, modifiers: 0 } as const;
+
+/**
+ * Inputs that turn `from`, already typed into the page, into `to`: backspaces for what no
+ * longer matches, then the new text. Keyboards compose whole words, so viewers stream each
+ * composition change instead of waiting for the word to be committed.
+ */
+export function previewStreamTextEdit(from: string, to: string): Array<PreviewStreamInput> {
+  if (from === to) return [];
+  // Code points: keyboards compose letters, and Hermes has no grapheme segmenter.
+  const before = Array.from(from);
+  const after = Array.from(to);
+  let kept = 0;
+  while (kept < before.length && kept < after.length && before[kept] === after[kept]) kept++;
+  const inputs: Array<PreviewStreamInput> = [];
+  for (let index = kept; index < before.length; index++) {
+    inputs.push({ type: "key", action: "down", ...BACKSPACE_KEY });
+    inputs.push({ type: "key", action: "up", ...BACKSPACE_KEY });
+  }
+  const text = after.slice(kept).join("");
+  if (text) inputs.push({ type: "text", text });
+  return inputs;
+}
+
 const FLING_SAMPLE_MS = 100;
 const FLING_MIN_SPEED = 0.3;
 const FLING_MAX_SPEED = 8;
@@ -293,6 +317,8 @@ export interface PreviewStreamTarget {
   readonly maxHeight: number;
   /** Passive viewers reduce their own access, including automatic control grants. */
   readonly interactive?: boolean;
+  /** The viewer this client replaces held control; take it back once the tab allows. */
+  readonly resumeControl?: boolean;
 }
 
 export interface PreviewStreamEvents {
@@ -320,6 +346,9 @@ export interface PreviewStreamClient {
 }
 
 const ACK_MESSAGE = JSON.stringify({ type: "ack" });
+const TAKE_CONTROL_MESSAGE = JSON.stringify({ type: "takeControl" });
+// Past this, someone else may have meant to take the tab back; the viewer asks again by tapping.
+export const PREVIEW_STREAM_RESUME_CONTROL_MS = 30_000;
 export function createPreviewStreamClient(
   target: PreviewStreamTarget,
   events: PreviewStreamEvents,
@@ -339,6 +368,10 @@ export function createPreviewStreamClient(
   let control: PreviewStreamControl | null = null;
   let fileChooser: string | null = null;
   let selectMenu: string | null = null;
+  // A reconnect is a new server viewer, and the old one's disconnect hands control back.
+  let resumeControlUntil = target.resumeControl
+    ? performance.now() + PREVIEW_STREAM_RESUME_CONTROL_MS
+    : 0;
 
   // The server re-offers a picker still open, under a new id, when this viewer reattaches.
   const withdrawFileChooser = () => {
@@ -488,12 +521,19 @@ export function createPreviewStreamClient(
           dialog,
         };
         control = nextControl;
+        if (controller === "you") resumeControlUntil = 0;
+        else if (resumeControlUntil > performance.now() && previewStreamClaimsOnTap(nextControl)) {
+          resumeControlUntil = 0;
+          ws.send(TAKE_CONTROL_MESSAGE);
+        }
         events.onControl?.(nextControl);
       }
     });
     ws.addEventListener("close", (event) => {
       if (socket !== ws) return;
       socket = null;
+      if (control?.controller === "you")
+        resumeControlUntil = performance.now() + PREVIEW_STREAM_RESUME_CONTROL_MS;
       control = null;
       withdrawFileChooser();
       withdrawSelectMenu();

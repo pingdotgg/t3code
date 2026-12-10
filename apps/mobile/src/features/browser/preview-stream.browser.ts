@@ -4,6 +4,7 @@ import {
   createPreviewStreamFling,
   previewStreamClaimsOnTap,
   previewStreamModifiers,
+  previewStreamTextEdit,
   type PreviewStreamClient,
   type PreviewStreamControl,
   type PreviewStreamInput,
@@ -121,6 +122,8 @@ export function start(configuration: PreviewStreamConfiguration) {
     readonly time: number;
   } | null = null;
   let keySent = false;
+  /** Composing text already typed into the page. */
+  let composed = "";
   let touch: {
     start: PointerEvent;
     last: PointerEvent;
@@ -156,6 +159,7 @@ export function start(configuration: PreviewStreamConfiguration) {
     Object.assign(mouseClicks, { left: 1, middle: 1, right: 1, none: 1 });
     probe = probeCache = touch = lastTap = null;
     keySent = false;
+    composed = "";
     input.value = SENTINEL;
     input.disabled = true;
     input.blur();
@@ -164,6 +168,7 @@ export function start(configuration: PreviewStreamConfiguration) {
   const connect = () => {
     if (client) reportStatus("connecting");
     client?.stop();
+    const resumeControl = control?.controller === "you";
     control = null;
     clearInput();
     if (!cap || stopped) return;
@@ -175,6 +180,7 @@ export function start(configuration: PreviewStreamConfiguration) {
         maxWidth: cap.width,
         maxHeight: cap.height,
         interactive,
+        resumeControl,
       },
       {
         onFrame: (jpeg) => painter.paint(jpeg),
@@ -248,12 +254,13 @@ export function start(configuration: PreviewStreamConfiguration) {
     if (size?.width === next.width && size.height === next.height) return;
     size = next;
     if (interactive) send({ type: "resize", ...next });
-    const ratio = Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO);
-    const side = Math.max(next.width, next.height);
-    const width = Math.round((interactive ? next.width : side) * ratio);
-    const height = Math.round((interactive ? next.height : side) * ratio);
-    if (cap && cap.width >= width && cap.height >= height) return;
-    cap = { width: Math.max(width, cap?.width ?? 0), height: Math.max(height, cap?.height ?? 0) };
+    // A square cap fits rotation and the bars, keyboard and control row coming and going, so
+    // the stream reconnects only when the view outgrows its longest side.
+    const side = Math.round(
+      Math.max(next.width, next.height) * Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO),
+    );
+    if (cap && cap.width >= side && cap.height >= side) return;
+    cap = { width: Math.max(side, cap?.width ?? 0), height: Math.max(side, cap?.height ?? 0) };
     connect();
   };
   const observer = new ResizeObserver(() => {
@@ -591,6 +598,7 @@ export function start(configuration: PreviewStreamConfiguration) {
     if (!shortcut) event.preventDefault();
   };
   const resetInput = () => {
+    composed = "";
     input.value = SENTINEL;
     input.setSelectionRange(SENTINEL.length, SENTINEL.length);
   };
@@ -599,22 +607,27 @@ export function start(configuration: PreviewStreamConfiguration) {
       send({ type: "key", action, key, code: key, keyCode, modifiers: 0 });
     }
   };
+  const typedText = (value: string) =>
+    value.startsWith(SENTINEL) ? value.slice(SENTINEL.length) : value;
+  const typeComposition = (text: string) => {
+    for (const edit of previewStreamTextEdit(composed, text)) send(edit);
+    composed = text;
+  };
   const onInput = (event: Event) => {
-    if (event instanceof InputEvent && event.isComposing) return;
+    if (event instanceof InputEvent && event.isComposing) {
+      keySent = false;
+      typeComposition(typedText(input.value));
+      return;
+    }
     const inputType = event instanceof InputEvent ? event.inputType : "";
     if (keySent) keySent = false;
     else if (inputType === "deleteContentBackward") pressKey("Backspace", 8);
     else if (inputType === "deleteContentForward") pressKey("Delete", 46);
-    else {
-      const value = input.value;
-      const text = value.startsWith(SENTINEL) ? value.slice(SENTINEL.length) : value;
-      if (text) send({ type: "text", text });
-    }
+    else typeComposition(typedText(input.value));
     resetInput();
   };
   const onCompositionEnd = (event: CompositionEvent) => {
-    const text = event.data.startsWith(SENTINEL) ? event.data.slice(SENTINEL.length) : event.data;
-    if (text) send({ type: "text", text });
+    typeComposition(typedText(event.data));
     resetInput();
   };
 
