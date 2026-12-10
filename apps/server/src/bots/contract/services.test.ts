@@ -8,7 +8,6 @@ import {
   type Project,
   clientRpcRequiredScopes,
   WS_METHODS,
-  BotNotImplementedError,
   BotRunId,
   ProjectId,
   ThreadId,
@@ -784,26 +783,6 @@ it.effect("validates the JSON byte limit and Desk payload schemas before storing
     ).toBe(false);
   }).pipe(withBotServices),
 );
-
-// DD-788
-it("rejects all reserved plugin capability calls with the same error", async () => {
-  const { bus, bots } = Contract.pluginBotCapabilities();
-  expect(() => bus.subscribe(topic, () => {})).toThrow(BotNotImplementedError);
-  const calls = [
-    bus.publish(topic, null),
-    bus.read(topic),
-    bots.list(),
-    bots.openConversation(botId),
-    bots.importTemplate("template"),
-    bots.create(create),
-    bots.setEnabled(botId, true),
-    bots.runNow(botId),
-    bots.getRun(runId),
-  ];
-  expect(await Promise.allSettled(calls)).toEqual(
-    calls.map(() => ({ status: "rejected", reason: BotNotImplementedError.stub })),
-  );
-});
 
 it("reserves authorization for Bot RPC writes before handlers ship", () => {
   expect(clientRpcRequiredScopes(WS_METHODS.botsOpenConversation, { botId })).toEqual([

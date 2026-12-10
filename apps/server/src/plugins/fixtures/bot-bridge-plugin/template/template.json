@@ -1,0 +1,7 @@
+{
+  "id": "fixture-bot-bridge",
+  "displayName": "Fixture Bot",
+  "allowedTopics": ["demo.ping"],
+  "defaultSchedules": [{ "cron": "0 9 * * *", "prompt": "Send a ping" }],
+  "credentialRefs": []
+}

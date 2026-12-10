@@ -1,0 +1,24 @@
+{
+  "name": "@refresh-fixtures/bot-bridge-plugin",
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "refresh": "^0.1.0"
+  },
+  "refresh": {
+    "id": "fixture.bot-bridge",
+    "title": "Bot Bridge Fixture",
+    "server": "./server.mjs",
+    "client": "./client.mjs",
+    "slots": [
+      "config"
+    ],
+    "configSchema": {
+      "label": {
+        "label": "Label",
+        "type": "string",
+        "default": "original"
+      }
+    }
+  }
+}

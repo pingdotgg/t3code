@@ -1,5 +1,4 @@
 import {
-  BotNotImplementedError,
   type AlreadyDecidedError,
   type AlreadyUndoneError,
   type ActivityItem,
@@ -40,8 +39,6 @@ import {
   type MessageSource,
   type NotUndoableError,
   type PayloadInvalidError,
-  type PluginBotBus,
-  type PluginBots,
   type ReasonRequiredError,
   type RunStartReceipt,
   type TemplateError,
@@ -69,12 +66,6 @@ import * as Runs from "../run/BotRunService.ts";
 import * as Templates from "../templates/TemplateLoader.ts";
 
 export { parseCredentialRef } from "../credentials/parseCredentialRef.ts";
-
-// Preserve the frozen business error channels while these implementations are absent.
-const reject = () => Promise.reject(BotNotImplementedError.stub);
-const unsupported = (): never => {
-  throw BotNotImplementedError.stub;
-};
 
 // DD-780
 export class BotRegistry extends Context.Service<
@@ -235,20 +226,6 @@ export class BuiltInDesk extends Context.Service<
     readonly sourceOf: (messageId: string) => Effect.Effect<InboxSource>;
   }
 >()("t3/bots/contract/services/BuiltInDesk") {}
-
-// DD-788
-export const pluginBotCapabilities = (): { bus: PluginBotBus; bots: PluginBots } => ({
-  bus: { publish: reject, subscribe: unsupported, read: reject },
-  bots: {
-    list: reject,
-    openConversation: reject,
-    importTemplate: reject,
-    create: reject,
-    setEnabled: reject,
-    runNow: reject,
-    getRun: reject,
-  },
-});
 
 export const templateLoaderLayer = Layer.effect(TemplateLoader, Templates.make).pipe(
   Layer.provide(ProcessRunner.layer),
