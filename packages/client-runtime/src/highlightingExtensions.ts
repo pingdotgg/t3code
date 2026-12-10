@@ -9,6 +9,9 @@ for (const extension of ["asm", "ASM", "s", "S", "nasm", "NASM"]) {
   setCustomExtension(extension, "asm");
 }
 
+// OneScript files are 1C:Enterprise (BSL) code; Pierre maps only .bsl.
+setCustomExtension("os", "bsl");
+
 // Highlights has no lexer for these dialects, so they use their base language's.
 setCustomExtension("luau", "lua");
 setCustomExtension("xsl", "xml");
