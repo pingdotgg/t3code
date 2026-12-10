@@ -26,6 +26,7 @@ import { type PostToPage, WebView } from "../../ui/WebView.tsx";
 import { useTimelineEmbedWidth } from "./embedWidth.ts";
 import { useHtmlRenderTheme } from "./htmlRenderTheme.ts";
 import { openThreadLink } from "./MessageMarkdown.tsx";
+import { t3Platform } from "../../platform/native.ts";
 
 const ROW_BOTTOM_MARGIN = 8;
 const ACTION_ROW_HEIGHT = 32;
@@ -146,11 +147,14 @@ function HtmlRenderFrame(props: {
         onMessage={(data) => {
           const message = parseMessage(data);
           const linkRequest = readHtmlRenderLinkRequest(message);
-          const link = linkRequest === undefined ? null : parseThreadLinkHref(linkRequest.url);
-          if (link !== null) {
+          if (linkRequest !== undefined) {
             const { environmentId, threadId } = props;
-            if ((link.environmentId ?? environmentId) === environmentId) {
+            const link = parseThreadLinkHref(linkRequest.url);
+            if (link !== null && (link.environmentId ?? environmentId) === environmentId) {
               openThreadLink(navigation, { environmentId, threadId }, link);
+            } else if (/^https?:/i.test(linkRequest.url)) {
+              // A hosted link this render cannot open as a thread still opens as a web link.
+              void t3Platform().openURL(linkRequest.url);
             }
             return;
           }

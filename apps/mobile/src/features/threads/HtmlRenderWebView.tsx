@@ -117,8 +117,15 @@ export function HtmlRenderWebView(props: {
   const openPageThreadLink = (url: string) => {
     const { environmentId } = props;
     const link = parseThreadLinkHref(url);
-    if (environmentId === null || link === null) return;
-    if ((link.environmentId ?? environmentId) !== environmentId) return;
+    if (
+      environmentId === null ||
+      link === null ||
+      (link.environmentId ?? environmentId) !== environmentId
+    ) {
+      // A hosted link this render cannot open as a thread still opens as a web link.
+      if (/^https?:/i.test(url)) void openLink(url);
+      return;
+    }
     openThreadLink(
       resolveThreadLink((atom) => appAtomRegistry.get(atom), link, environmentId) ??
         scopeThreadRef(environmentId, link.threadId),

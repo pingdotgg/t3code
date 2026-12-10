@@ -194,9 +194,11 @@ describe("HTML_RENDER_NATIVE_THREAD_LINK_SCRIPT", () => {
     };
 
     expect(click("t3-thread://v2/env-1/thread-1")).toBe(true);
+    expect(click("https://app.t3.codes/threads/env-1/thread-1")).toBe(true);
     expect(click("https://example.com")).toBe(false);
     expect(posted.map((message) => readHtmlRenderLinkRequest(JSON.parse(message))?.url)).toEqual([
       "t3-thread://v2/env-1/thread-1",
+      "https://app.t3.codes/threads/env-1/thread-1",
     ]);
   });
 });
