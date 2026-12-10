@@ -594,6 +594,67 @@ describe("EnvironmentSupervisor", () => {
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
+  it.effect("caps retry backoff at 3 seconds only for loopback-only entries", () =>
+    Effect.gen(function* () {
+      const loopbackTarget = new BearerConnectionTarget({
+        environmentId: TARGET.environmentId,
+        label: TARGET.label,
+        connectionId: "bearer:loopback",
+      });
+      const loopbackRoute: ConnectionRoute = {
+        target: loopbackTarget,
+        profile: Option.some(
+          new BearerConnectionProfile({
+            connectionId: loopbackTarget.connectionId,
+            environmentId: TARGET.environmentId,
+            label: TARGET.label,
+            httpBaseUrl: "http://127.0.0.1:3773/",
+            wsBaseUrl: "ws://127.0.0.1:3773/",
+          }),
+        ),
+      };
+      const collectDelays = (entry: ConnectionCatalogEntry) =>
+        Effect.gen(function* () {
+          const harness = yield* makeHarness({
+            prepare: () => Effect.fail(transient("ECONNREFUSED")),
+          });
+          const supervisor = yield* EnvironmentSupervisor.make(entry, {
+            initiallyDesired: true,
+          }).pipe(Effect.provide(harness.dependencies));
+
+          const delays: number[] = [];
+          for (let attempt = 1; attempt <= 6; attempt++) {
+            const waiting = yield* awaitState(
+              supervisor.state,
+              (state) => state.phase === "backoff" && state.attempt === attempt,
+            );
+            const delay = (waiting.retryAt ?? 0) - (yield* Clock.currentTimeMillis);
+            delays.push(delay);
+            yield* TestClock.adjust(delay);
+          }
+          return delays;
+        }).pipe(Effect.scoped);
+
+      const loopbackDelays = yield* collectDelays({
+        target: loopbackRoute.target,
+        profile: loopbackRoute.profile,
+        enabled: true,
+      });
+      expect(loopbackDelays).toEqual([2_000, 3_000, 3_000, 3_000, 3_000, 3_000]);
+
+      const mixedDelays = yield* collectDelays({
+        target: loopbackRoute.target,
+        profile: loopbackRoute.profile,
+        alternateRoutes: [{ target: RELAY_TARGET, profile: Option.none() }],
+        enabled: true,
+      });
+      expect(mixedDelays).toEqual([2_000, 4_000, 8_000, 16_000, 32_000, 64_000]);
+
+      const remoteDelays = yield* collectDelays(TARGET_ENTRY);
+      expect(remoteDelays).toEqual([2_000, 4_000, 8_000, 16_000, 32_000, 64_000]);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
   it.effect("converts unexpected driver defects into retryable failures", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({

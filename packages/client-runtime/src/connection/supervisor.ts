@@ -45,6 +45,9 @@ import {
 
 const RETRY_BASE_DELAY_MS = 1_000;
 const RETRY_MAX_DELAY_MS = 300_000;
+// Local ECONNREFUSED fails in milliseconds while a local server boots, so
+// loopback-only entries cap their backoff instead of climbing into minutes.
+const LOOPBACK_RETRY_MAX_DELAY_MS = 3_000;
 const SESSION_LOSS_RETRY_DELAY_MS = 250;
 // Someone is approving this device on the host; check back soon rather than climbing the ladder.
 const APPROVAL_PENDING_RETRY_DELAY_MS = 4_000;
@@ -157,8 +160,18 @@ export interface EnvironmentSupervisorOptions {
   }) => Effect.Effect<Option.Option<ConnectionCatalogEntry>>;
 }
 
-function retryDelayMs(failureCount: number, random: number): number {
-  const ceiling = Math.min(RETRY_MAX_DELAY_MS, RETRY_BASE_DELAY_MS * 2 ** (failureCount + 1));
+function retryMaxDelayMs(routes: ReadonlyArray<ConnectionRoute>): number {
+  return routes.length > 0 && routes.every((route) => connectionRouteKind(route) === "loopback")
+    ? LOOPBACK_RETRY_MAX_DELAY_MS
+    : RETRY_MAX_DELAY_MS;
+}
+
+function retryDelayMs(
+  failureCount: number,
+  random: number,
+  maxDelayMs = RETRY_MAX_DELAY_MS,
+): number {
+  const ceiling = Math.min(maxDelayMs, RETRY_BASE_DELAY_MS * 2 ** (failureCount + 1));
   return Math.round(ceiling / 2 + (ceiling / 2) * random);
 }
 
@@ -1303,7 +1316,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
                 APPROVAL_PENDING_RETRY_DELAY_MS,
                 retryDelayMs(backoffFailures - 1, yield* Random.next),
               )
-            : retryDelayMs(backoffFailures - 1, yield* Random.next);
+            : retryDelayMs(
+                backoffFailures - 1,
+                yield* Random.next,
+                retryMaxDelayMs(yield* currentRoutes),
+              );
       pendingRetry = Option.map(attemptSpan, (previousAttempt) => ({
         previousAttempt,
         failureCount,
