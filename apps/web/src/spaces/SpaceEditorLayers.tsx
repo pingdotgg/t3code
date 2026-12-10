@@ -75,6 +75,7 @@ import { spaceCommentBlockElement, spaceCommentTarget } from "./comments/comment
 import { insertTabs } from "./tabs/tabsCommands";
 import { insertSynced } from "./synced/syncedCommands";
 import { rootBlockIdAt } from "./spaceMediaDrop";
+import { AskAgentBubbleButton } from "./SpaceEditorAskAgent";
 import type { SpaceMediaChoice, SpaceMediaIntake } from "./spaceMediaIntake";
 
 /** Block kinds the connected environment can store; the slash menu offers only these. */
@@ -282,6 +283,13 @@ export function BubbleLayer({
                   <T>Comment</T>
                 </Button>
               </>
+            ) : null}
+            {bubbleState.from !== bubbleState.to ? (
+              <AskAgentBubbleButton
+                editor={editor}
+                adapter={adapter}
+                separated={bubbleState.writable || bubbleState.commentable}
+              />
             ) : null}
           </div>
           {link && (linkOpen === linkKey || link.hasLink) ? (

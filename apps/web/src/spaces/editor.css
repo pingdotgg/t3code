@@ -331,3 +331,7 @@ html.dark {
     opacity: 1;
   }
 }
+[data-space-editor] .space-agent-changed {
+  background-color: color-mix(in srgb, var(--primary) 8%, transparent);
+  border-radius: 0.25rem;
+}

@@ -1,7 +1,13 @@
 import { useMessages, T, useGT } from "gt-react";
 import type { Editor } from "@tiptap/core";
 import type { Command } from "@tiptap/pm/state";
-import { CopyIcon, MessageSquarePlusIcon, Trash2Icon } from "lucide-react";
+import {
+  ClipboardCopyIcon,
+  CopyIcon,
+  MessageSquarePlusIcon,
+  BotIcon,
+  Trash2Icon,
+} from "lucide-react";
 import type { SpaceBlockId } from "@t2code/contracts/spaces";
 
 import {
@@ -13,6 +19,8 @@ import {
 } from "~/components/ui/menu";
 import { MoveBlockItems } from "./databases/blocks/MoveBlockItems";
 import type { SpaceEditorAdapter } from "./adapter";
+import { copyBlocksAsMarkdown } from "./spaceMarkdownLoader";
+import { askAgentAboutBlock, useCanAskAgent } from "./SpaceEditorAskAgent";
 import { TURN_INTO, canTurnInto, runTurnInto } from "./spaceEditorSupport";
 import { SyncedHandleItems } from "./synced/SyncedHandleItems";
 
@@ -57,15 +65,31 @@ export function SpaceBlockHandleItems({
 }) {
   const gt = useGT();
   const resolve = useMessages();
+  const canAsk = useCanAskAgent(adapter.target.environmentId);
+  const copyMarkdown = () => {
+    const blocks = adapter.blockSubtrees(
+      editor.state,
+      onMoveSelected ? adapter.selectedBlockIds(editor.state) : [blockId],
+    );
+    copyBlocksAsMarkdown(blocks);
+  };
 
   return (
     <>
-      {onComment ? (
+      {onComment || canAsk ? (
         <>
-          <MenuItem onClick={onComment}>
-            <MessageSquarePlusIcon />
-            <T>Comment</T>
-          </MenuItem>
+          {onComment ? (
+            <MenuItem onClick={onComment}>
+              <MessageSquarePlusIcon />
+              <T>Comment</T>
+            </MenuItem>
+          ) : null}
+          {canAsk ? (
+            <MenuItem onClick={() => askAgentAboutBlock(adapter, blockId)}>
+              <BotIcon />
+              <T>Ask agent…</T>
+            </MenuItem>
+          ) : null}
           <MenuSeparator />
         </>
       ) : null}
@@ -105,6 +129,10 @@ export function SpaceBlockHandleItems({
           <T>Duplicate</T>
         </MenuItem>
       )}
+      <MenuItem onClick={copyMarkdown}>
+        <ClipboardCopyIcon />
+        <T>Copy as Markdown</T>
+      </MenuItem>
       <MoveBlockItems adapter={adapter} blockId={blockId} can={can} run={run} />
       {canMove ? (
         <MenuItem onClick={onMoveTo}>

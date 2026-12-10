@@ -902,3 +902,82 @@ describe("Spaces ProseMirror adapter database blocks", () => {
     expect(editor.blocks()).toHaveLength(2);
   });
 });
+
+describe("Spaces adapter Markdown blocks", () => {
+  const item = (key: string, text: string, extra: Partial<SpaceBlock> = {}) =>
+    paragraph(key, text, { type: "bulleted_item", ...extra });
+  const pasted = () => [
+    paragraph("h", "Title", { type: "heading", content: { level: 1, runs: [] } }),
+    item("li", "item", { order: "a" }),
+    item("sub", "nested", { parentId: id("li"), order: "a" }),
+  ];
+
+  it("places pasted blocks after the anchor root with ranks between its neighbours", () => {
+    const editor = setup([paragraph("a", "one"), paragraph("b", "two")]);
+    let dispatched = 0;
+    const command = editor.adapter.insertBlocksAfter(pasted(), id("a"));
+    expect(command(editor.state, (tr) => (dispatched++, editor.dispatch(tr)))).toBe(true);
+    expect(dispatched).toBe(1);
+    const blocks = editor.blocks();
+    expect(blocks.map((block) => block.id)).toEqual([
+      id("a"),
+      id("h"),
+      id("li"),
+      id("sub"),
+      id("b"),
+    ]);
+    expect(blocks[3]?.parentId).toBe(id("li"));
+    const [a, h, li, , b] = blocks;
+    expect(a!.order < h!.order && h!.order < li!.order && li!.order < b!.order).toBe(true);
+  });
+
+  it("replaces an empty paragraph anchor and appends at the end without one", () => {
+    const empty = setup([paragraph("a", "one"), paragraph("e", ""), paragraph("b", "two")]);
+    expect(empty.run(empty.adapter.insertBlocksAfter(pasted(), id("e")))).toBe(true);
+    expect(empty.blocks().map((block) => block.id)).toEqual([
+      id("a"),
+      id("h"),
+      id("li"),
+      id("sub"),
+      id("b"),
+    ]);
+    const end = setup([paragraph("a", "one"), paragraph("b", "two")]);
+    expect(end.run(end.adapter.insertBlocksAfter(pasted(), null))).toBe(true);
+    expect(end.blocks().map((block) => block.id)).toEqual([
+      id("a"),
+      id("b"),
+      id("h"),
+      id("li"),
+      id("sub"),
+    ]);
+  });
+
+  it("refuses blocks that do not fit, collide, or are orphaned", () => {
+    const tight = setup([paragraph("a", "one"), paragraph("b", "two")], { maxBlocks: 4 });
+    expect(tight.adapter.blockCapacity(tight.state)).toBe(2);
+    expect(tight.run(tight.adapter.insertBlocksAfter(pasted(), id("a")))).toBe(false);
+    const roomy = setup([paragraph("a", "one")]);
+    expect(roomy.run(roomy.adapter.insertBlocksAfter([paragraph("a", "again")], id("a")))).toBe(
+      false,
+    );
+    expect(
+      roomy.run(roomy.adapter.insertBlocksAfter([item("x", "x", { parentId: id("gone") })], null)),
+    ).toBe(false);
+    const locked = setup([paragraph("a", "one")], { canChangeStructure: () => false });
+    expect(locked.run(locked.adapter.insertBlocksAfter(pasted(), id("a")))).toBe(false);
+    expect(roomy.blocks()).toHaveLength(1);
+  });
+
+  it("exports selected blocks with their descendants, whatever their kind", () => {
+    const editor = setup([
+      item("li", "item"),
+      item("sub", "nested", { parentId: id("li") }),
+      paragraph("img", "", { type: "image", content: { assetId: "asset-1", caption: [] } }),
+    ]);
+    expect(editor.adapter.blockSubtrees(editor.state, [id("li")]).map((block) => block.id)).toEqual(
+      [id("li"), id("sub")],
+    );
+    expect(editor.adapter.blockSubtrees(editor.state, [id("img")])).toHaveLength(1);
+    expect(editor.adapter.blockSubtrees(editor.state, [id("sub")])[0]?.parentId).toBeNull();
+  });
+});

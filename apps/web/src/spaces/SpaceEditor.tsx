@@ -23,6 +23,9 @@ import type { SpaceMentionController } from "./mentions";
 import { SpaceDocumentSkeleton } from "./SpaceSkeletons";
 import { EditorSurface, EmbeddedSurface } from "./SpaceEditorSurface";
 import { syncedPasteExtension } from "./synced/syncedPaste";
+import { spaceMarkdownPasteExtension } from "./spaceMarkdownPaste";
+import { setAgentHighlights, spaceAgentHighlightsExtension } from "./agentHighlights";
+import { AskAgentHint } from "./SpaceEditorAskAgent";
 import { SpaceEditorAdapterContext, withSpaceNodeViews } from "./spaceNodeViews";
 import { spaceCodeHighlight } from "./spaceCodeHighlight";
 import { editorCapabilities, type SpaceEditorParts } from "./spaceEditorSupport";
@@ -41,6 +44,8 @@ import { spaceCommentsPlugin } from "./comments/commentsPlugin";
 import type { SpaceCommentsController } from "./comments/commentsController";
 import { SpaceCommentsLayer } from "./comments/SpaceCommentsLayer";
 import "./editor.css";
+
+const NO_BLOCKS: ReadonlySet<SpaceBlockId> = new Set();
 
 const spacePlaceholder = Extension.create({
   name: "spacePlaceholder",
@@ -139,6 +144,7 @@ export function SpaceEditor({
   onCreateDatabase,
   blockFeatures,
   comments,
+  agentChanges,
   embedded = false,
 }: {
   /** A synced copy's editor inside another editor: no toolbar, handle or page-level controls. */
@@ -220,6 +226,8 @@ export function SpaceEditor({
       extensions: [
         ...(intake ? [spaceMediaDropExtension(intake)] : []),
         ...(!embedded && blockFeatures?.synced ? [syncedPasteExtension(adapter)] : []),
+        ...(embedded ? [] : [spaceMarkdownPasteExtension(adapter)]),
+        spaceAgentHighlightsExtension(),
         ...withSpaceNodeViews(adapter.extensions()),
         spacePlaceholder,
         spaceCodeHighlight(),
@@ -273,6 +281,10 @@ export function SpaceEditor({
     if (!editor || !comments) return;
     return comments.attach(editor.view);
   }, [editor, comments]);
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- Hands the agent-changed block ids to the mounted ProseMirror view, which keeps them as decorations.
+  useEffect(() => {
+    if (editor) setAgentHighlights(editor, agentChanges ?? NO_BLOCKS);
+  }, [editor, agentChanges]);
   const shell = useEditorState({
     editor,
     selector: ({ editor }) => {
@@ -367,7 +379,7 @@ export function SpaceEditor({
             </T>
           </li>
           <li>
-            <T>Ask an agent from a comment on any block.</T>
+            <AskAgentHint adapter={adapter} />
           </li>
         </ul>
       ) : null}

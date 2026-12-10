@@ -49,6 +49,7 @@ import {
   type SpaceEditorWindow,
 } from "./document";
 import { allowSpaceTransaction } from "./adapterFilter";
+import { loadedSpaceMarkdown } from "./spaceMarkdownLoader";
 import { validateSpaceEditorDocument } from "./adapterValidate";
 import { richBlockTypes, spaceSchemaExtensions } from "./schema";
 import { spaceTabsPlugin } from "./tabs/tabsActive";
@@ -214,28 +215,26 @@ export class SpaceEditorAdapter {
             return true;
           },
           copy: (view, event) => {
-            const selected = entries(view.state.doc).filter(
-              ({ pos, node }) =>
-                pos >= view.state.selection.from && pos + node.nodeSize <= view.state.selection.to,
-            );
+            const selected = this.selectedBlockIds(view.state);
             if (!selected.length) return false;
             event.preventDefault();
             try {
-              const blocks = this.copyBlocks(
-                view.state,
-                selected.map((entry) => entry.block.id),
-              );
+              const blocks = this.copyBlocks(view.state, selected);
               event.clipboardData?.setData(
                 clipboardType,
                 JSON.stringify({ source: this.#options.target, blocks }),
               );
+              const markdown = this.coversBlocksWhole(view.state)
+                ? loadedSpaceMarkdown()?.spaceBlocksToMarkdown(blocks)
+                : undefined;
               event.clipboardData?.setData(
                 "text/plain",
-                view.state.doc.textBetween(
-                  view.state.selection.from,
-                  view.state.selection.to,
-                  "\n",
-                ),
+                markdown ??
+                  view.state.doc.textBetween(
+                    view.state.selection.from,
+                    view.state.selection.to,
+                    "\n",
+                  ),
               );
             } catch {
               /* Opaque and child-page copies require a later service operation. */
@@ -1652,6 +1651,51 @@ export class SpaceEditorAdapter {
       : TextSelection.near(doc.resolve(pos + 1));
   }
 
+  /** The blocks the selection covers whole. */
+  selectedBlockIds(state: EditorState): SpaceBlockId[] {
+    const { from, to } = state.selection;
+    return entries(state.doc)
+      .filter(({ pos, node }) => pos >= from && pos + node.nodeSize <= to)
+      .map((entry) => entry.block.id);
+  }
+
+  /** False when the selection starts or ends inside a block, so Markdown would drop its text. */
+  coversBlocksWhole(state: EditorState): boolean {
+    const { from, to } = state.selection;
+    return entries(state.doc).every(
+      ({ pos, node }) =>
+        pos >= to || pos + node.nodeSize <= from || (pos >= from && pos + node.nodeSize <= to),
+    );
+  }
+
+  /** Blocks and their loaded descendants for export; unlike `copyBlocks` it takes any kind of block. */
+  blockSubtrees(state: EditorState, ids: readonly SpaceBlockId[]): readonly SpaceBlock[] {
+    const selected = new Set(ids);
+    const all = entries(state.doc);
+    const included = new Set<SpaceBlockId>();
+    for (const entry of all)
+      if (
+        selected.has(entry.block.id) ||
+        (entry.block.parentId && included.has(entry.block.parentId))
+      )
+        included.add(entry.block.id);
+    return all
+      .filter((entry) => included.has(entry.block.id))
+      .map(({ block }) => ({
+        ...block,
+        parentId: block.parentId !== null && included.has(block.parentId) ? block.parentId : null,
+      }));
+  }
+
+  newBlockId(): SpaceBlockId {
+    return this.#options.allocateId();
+  }
+
+  /** How many more blocks the editor window takes. */
+  blockCapacity(state: EditorState): number {
+    return this.#options.maxBlocks - entries(state.doc).length;
+  }
+
   copyBlocks(state: EditorState, ids: readonly SpaceBlockId[]): readonly SpaceBlock[] {
     const selected = new Set(ids);
     const all = entries(state.doc);
@@ -1728,6 +1772,73 @@ export class SpaceEditorAdapter {
           state.tr.insert(state.doc.content.size, Fragment.from(doc.content)),
           dispatch,
         );
+      } catch {
+        return false;
+      }
+    };
+  }
+
+  /**
+   * Places parent-first blocks (roots ranked here) after the root block `anchorBlockId`, or at the
+   * end of the page; an empty paragraph anchor is replaced. One transaction, so one undo step.
+   */
+  insertBlocksAfter(blocks: readonly SpaceBlock[], anchorBlockId: SpaceBlockId | null): Command {
+    return (state, dispatch) => {
+      const all = entries(state.doc);
+      const roots = all.filter((entry) => entry.block.parentId === null);
+      const index = anchorBlockId
+        ? roots.findIndex((entry) => entry.block.id === anchorBlockId)
+        : -1;
+      const anchor = roots[index];
+      const empty =
+        anchor?.node.type.name === "paragraph" && anchor.node.content.size === 0
+          ? anchor
+          : undefined;
+      if (
+        this.#options.canChangeStructure?.() === false ||
+        !blocks.length ||
+        all.length - (empty ? 1 : 0) + blocks.length > this.#options.maxBlocks ||
+        !this.#isComplete(null, state.doc) ||
+        blocks.some(
+          (block) =>
+            !canEditSpaceEditorBlock(block) ||
+            all.some((entry) => entry.block.id === block.id) ||
+            (block.parentId === null
+              ? !spaceNestingAllowed(block.type, [])
+              : !blocks.some((parent) => parent.id === block.parentId)),
+        )
+      )
+        return false;
+      try {
+        const next = roots[index + 1];
+        let previous = empty ? roots[index - 1]?.block : (anchor?.block ?? roots.at(-1)?.block);
+        const ranked = blocks.map((block) => {
+          if (block.parentId !== null) return block;
+          const placed = {
+            ...block,
+            order: this.#rank(null, previous, anchor ? next?.block : undefined),
+          };
+          previous = placed;
+          return placed;
+        });
+        const doc = spaceWindowDocument(
+          { revision: this.#window.revision, blocks: ranked, completeParents: [] },
+          this.#options.maxBlocks,
+          this.#options.maxDepth,
+          state.schema,
+        );
+        const from = anchor
+          ? empty
+            ? anchor.pos
+            : anchor.pos + anchor.node.nodeSize
+          : state.doc.content.size;
+        const tr = state.tr.replaceWith(
+          from,
+          empty ? from + empty.node.nodeSize : from,
+          Fragment.from(doc.content),
+        );
+        tr.setSelection(TextSelection.near(tr.doc.resolve(from + doc.content.size), -1));
+        return this.#dispatch(tr, dispatch);
       } catch {
         return false;
       }

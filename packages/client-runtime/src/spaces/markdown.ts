@@ -350,7 +350,8 @@ export function spaceBlocksFromMarkdown(
       const first = item.children[0];
       const lead = first?.type === "paragraph";
       const runs = lead ? runsOf(first.children) : [];
-      const extra = type === "todo_item" ? { checked: item.checked === true } : {};
+      const extra: Record<string, boolean> =
+        type === "todo_item" ? { checked: item.checked === true } : {};
       const placed = emitText(type, runs, extra, chain);
       if (placed === null) return;
       emitNodes(lead ? item.children.slice(1) : item.children, placed);
