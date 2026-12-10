@@ -13,6 +13,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { ControlPill } from "../../components/ui/ControlPill";
 import type { VisibleSpaceBlock } from "./blockVisibility";
 import type { MobileSpaceReference } from "./references";
+import { cn } from "../../lib/cn";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { connectedEnvironmentIdsAtom } from "../../state/presentation";
 import { openableThreadMention } from "./threadMention";
@@ -150,6 +151,7 @@ export function SpaceBlockReader(props: {
   target: SpacePageNavigationTarget;
   depth: number;
   selected: boolean;
+  agentChanged?: boolean;
   tabs?: VisibleSpaceBlock["tabs"];
   onSelectPane?: (paneId: string) => void;
   onImage: (block: SpaceBlock) => void;
@@ -200,9 +202,11 @@ export function SpaceBlockReader(props: {
     );
   return (
     <View
-      className={
-        props.selected ? "gap-2 border-l-2 border-border px-4 py-3 bg-subtle" : "gap-2 px-4 py-3"
-      }
+      className={cn(
+        "gap-2 px-4 py-3",
+        props.agentChanged && "bg-primary/10",
+        props.selected && "border-l-2 border-border bg-subtle",
+      )}
       style={{ marginLeft: props.depth * 16 }}
     >
       {!known ? (

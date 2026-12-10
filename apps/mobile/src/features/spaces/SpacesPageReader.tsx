@@ -46,6 +46,7 @@ import {
 import { SpacesDatabaseBlock } from "./databases/SpacesDatabaseBlock";
 import { SpacesRowProperties } from "./databases/SpacesRowProperties";
 import { SpacesCommentsButton } from "./comments/SpacesCommentsButton";
+import { SpacesPageActivity, useSpacePageActivity } from "./SpacesPageActivity";
 
 type PageLease = Awaited<ReturnType<typeof acquireSpacesPageReader>>;
 
@@ -183,6 +184,10 @@ function DocumentReader({ lease, access }: { lease: PageLease; access: SpacesRea
   const [activePanes, setActivePanes] = useState<ReadonlyMap<string, string>>(() => new Map());
   const rows = visibleSpaceBlocks(blocks, activePanes);
   const livePageId = location?.page.id ?? target.pageId;
+  const activity = useSpacePageActivity(
+    { environmentId: target.environmentId, pageId: livePageId },
+    location?.page.revision ?? null,
+  );
   // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- Synchronise the open page with the server's change stream; the reader decides whether to read again.
   useEffect(() => {
     if (!canBrowseSpaces(access.availability)) return;
@@ -268,6 +273,14 @@ function DocumentReader({ lease, access }: { lease: PageLease; access: SpacesRea
                   <Var> </Var>· Revision <Var>{location.page.revision}</Var>
                 </T>
               </Text>
+            ) : null}
+            {location ? (
+              <SpacesPageActivity
+                environmentId={target.environmentId}
+                page={location.page}
+                reader={reader}
+                activity={activity}
+              />
             ) : null}
             {location?.page.row ? (
               <SpacesRowProperties environmentId={target.environmentId} pageId={location.page.id} />
@@ -615,6 +628,7 @@ function DocumentReader({ lease, access }: { lease: PageLease; access: SpacesRea
                 target={currentTarget}
                 depth={row.depth}
                 selected={item.id === currentTarget.blockId}
+                agentChanged={activity.changed.has(item.id)}
                 onOpen={open}
               />
               <View className="flex-row gap-2 px-4 pb-3">

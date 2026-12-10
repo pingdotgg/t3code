@@ -80,6 +80,11 @@ vi.mock("../../features/spaces/comments/SpacesCommentsButton.tsx", () => ({
   SpacesCommentsButton: () => null,
 }));
 
+vi.mock("../../features/spaces/SpacesPageActivity.tsx", () => ({
+  SpacesPageActivity: () => null,
+  useSpacePageActivity: () => ({ changed: new Set() }),
+}));
+
 vi.mock("../../features/spaces/SpacesDuplicateControls.tsx", () => ({
   SpacesDuplicateControls: () => null,
 }));
