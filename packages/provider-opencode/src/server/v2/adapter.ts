@@ -4171,19 +4171,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
     }
 
-    const readModels = (directory: string) =>
+    // A fresh server lists no models, then only some, for its first moments.
+    const readModels = (directory: string, selected?: string) =>
       Effect.suspend(() => {
         const windows = contextWindows.get(directory) ?? new Map<string, number>();
         contextWindows.set(directory, windows);
         const variants = modelVariants.get(directory) ?? new Map<string, ReadonlySet<string>>();
         modelVariants.set(directory, variants);
-        // A fresh server lists no models for its first moments.
+        let previous = 0;
         return client.model.list({ location: { directory } }).pipe(
-          Effect.repeat({
-            until: (models) => models.data.length > 0,
-            schedule: Schedule.spaced("250 millis"),
-          }),
-          Effect.timeout("5 seconds"),
           Effect.tap((models) =>
             Effect.sync(() => {
               for (const model of models.data) {
@@ -4193,12 +4189,31 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               }
             }),
           ),
+          Effect.repeat({
+            // Stop once the selected model is listed, or once the catalog stops growing without it.
+            until: (models) => {
+              const count = models.data.length;
+              const settled =
+                count > 0 &&
+                (selected === undefined || windows.has(selected) || count === previous);
+              previous = count;
+              return settled;
+            },
+            schedule: Schedule.spaced("250 millis"),
+          }),
+          Effect.timeout("5 seconds"),
           Effect.ignore({ log: true }),
         );
       });
-    const readModelsOnce = (cwd: string | null | undefined) =>
-      contextWindows.has(directoryOf(cwd)) ? Effect.void : readModels(directoryOf(cwd));
-    yield* readModels(session.cwd);
+    const readModelsOnce = (cwd: string | null | undefined, selected: string | undefined) =>
+      (
+        selected === undefined
+          ? contextWindows.has(directoryOf(cwd))
+          : windowOf(cwd, selected) !== undefined
+      )
+        ? Effect.void
+        : readModels(directoryOf(cwd), selected);
+    yield* readModels(session.cwd, input.modelSelection.model);
 
     const agentRules = new Map<string, ReadonlyMap<string, ReadonlyArray<Rule>>>();
     const pathsFor = Effect.fnUntraced(function* (
@@ -5201,7 +5216,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               runtimePolicy: threadInput.runtimePolicy,
             });
           }
-          yield* readModelsOnce(threadInput.runtimePolicy.cwd);
+          yield* readModelsOnce(threadInput.runtimePolicy.cwd, threadInput.modelSelection.model);
           const model = listedModelRef(threadInput.modelSelection, threadInput.runtimePolicy.cwd);
           if (model === undefined) {
             return yield* new ProviderAdapter.ProviderAdapterProtocolError({
@@ -5273,7 +5288,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         function* (threadInput) {
           const sessionId = yield* sessionIdOf(threadInput.providerThread);
           if (threadInput.runtimePolicy !== undefined) {
-            yield* readModelsOnce(threadInput.runtimePolicy.cwd);
+            yield* readModelsOnce(threadInput.runtimePolicy.cwd, threadInput.modelSelection?.model);
           }
           const native = yield* client.session.get({ sessionID: Session.ID.make(sessionId) });
           const providerThread: OrchestrationV2ProviderThread = {
