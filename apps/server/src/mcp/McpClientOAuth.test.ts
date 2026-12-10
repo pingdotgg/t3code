@@ -30,8 +30,8 @@ const oauthServer = (
     readonly basicOnly?: boolean;
     readonly tokenError?: string;
     /** Where the metadata lives: the usual well-knowns, only under an issuer's path (OpenID
-     * Connect), only at the RFC 8414 path for an issuer whose path ends in a slash, or only in
-     * the challenge to an unauthenticated request. */
+     * Connect), only appended to an issuer path that ends in a slash (as some gateways do),
+     * or only in the challenge to an unauthenticated request. */
     readonly discovery?: "standard" | "oidc-appended" | "issuer-trailing-slash" | "challenge";
     /** Metadata past the size T3 reads. */
     readonly oversizedMetadata?: boolean;
@@ -87,7 +87,7 @@ const oauthServer = (
                 discovery === "oidc-appended"
                   ? "/tenant/.well-known/openid-configuration"
                   : discovery === "issuer-trailing-slash"
-                    ? "/.well-known/oauth-authorization-server/gateway"
+                    ? "/gateway/.well-known/oauth-authorization-server"
                     : "/.well-known/oauth-authorization-server";
               if (path === metadataPath) {
                 if (options.oversizedMetadata) {
