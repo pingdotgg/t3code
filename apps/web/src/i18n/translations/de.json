@@ -3793,7 +3793,6 @@
   "8596c2ed86e11334": "Ungültige Antwort des Sprachstreams.",
   "f821e2d5a7b9f13b": "Die Sprachverbindung wurde getrennt. Bitte nimm erneut auf.",
   "08a665e9d68c0120": "Verbindung zur Live-Transkription fehlgeschlagen.",
-  "83d4b58f3b272668": "Sprachaufnahmen sind auf fünf Minuten begrenzt.",
   "e5dd1bc7e06d05c5": "Mikrofonaudio konnte nicht gesendet werden.",
   "2aa7bc5b038bc9b2": "Die Live-Transkription konnte nicht abgeschlossen werden.",
   "35bce3e0c031e2f9": "Komprimieren des Kontexts fehlgeschlagen",
@@ -16312,20 +16311,6 @@
   "f0e943bdf993c7da": "Über sein Menü in der Seitenleiste.",
   "96e36e0333af5535": "Erledigte Threads",
   "ce399c8daf2eb57c": "Aus „Erledigt“ entfernt.",
-  "ab67052aeac0fb2c": [
-    "Archiviert ",
-    {
-      "i": 1,
-      "v": "rt"
-    }
-  ],
-  "ebe56b790e3d15f5": [
-    "Erstellt ",
-    {
-      "i": 1,
-      "v": "rt"
-    }
-  ],
   "5e6255c7e2540cb8": [
     "Keine archivierten Threads passen zu „",
     {
@@ -22552,7 +22537,6 @@
   ],
   "3ea294de7a865364": "Keine Limits anzuzeigen",
   "8bd6f07136317c8f": "Kein Anbieter in den ausgewählten Umgebungen meldet Abo-Limits.",
-  "87f5d0c61b335f38": "Nutzung in ChatGPT mit deinem verbundenen Konto ansehen.",
   "d57eef71f53204b9": "Kosten",
   "794c799ae95f95cd": "Ohne Preis",
   "f22f04439026c7a9": "Tokens",
@@ -24322,5 +24306,39 @@
   "1d28859f957f9a4b": "Verbraucht",
   "4817dcff4ca87b3a": [["elapsed"], " % sollten jetzt verbraucht sein"],
   "aaece382549a115a": [["name"], ": ", ["used"], " % verbraucht"],
-  "8df7cab528d61531": "verbraucht"
+  "8df7cab528d61531": "verbraucht",
+  "3a642798c6a63f6d": "Abgelegte Thread-Erwähnungen gehören zu einer anderen Umgebung",
+  "766a05f89d701f65": "Stelle diesen Prompt in einer Umgebung wieder her, die diese Threads lesen kann.",
+  "80b5e637e4e2b99b": "Kommentare müssen an einer Zeile innerhalb des Diffs verankert sein.",
+  "e1e8654e70eb2cf8": [
+    "Archived",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "9de62e437c494090": [
+    "Created",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "2a2a42b92a143046": "Dieser Geräte-Host existiert nicht mehr.",
+  "ef9d2fa913e924e7": "Dieser MCP-Server existiert nicht mehr.",
+  "9834b62d4d7016b7": "Run on",
+  "4982cc81f15d2b83": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Tag",
+        "other": "Tagen"
+      }
+    ]
+  ],
+  "ab87d14b862648c5": "Dieser Textgenerator existiert nicht mehr.",
+  "2bebb2c9c65ced7b": "T3 Code kann für ChatGPT-Verbindungen keine Limits anzeigen. Sieh dir deine Nutzung in ChatGPT an oder verwende ein Codex-CLI-Abo-Login, um die Limits hier zu sehen."
 }

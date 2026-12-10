@@ -43,9 +43,12 @@ import { useOptionalSettingsScope } from "./SettingsScopeContext";
 import {
   isProjectScopedSettingKey,
   listProjectOverrides,
+  overrideChangesField,
   type ProjectOverrideEntry,
+  type ScopedSettingsTarget,
   scopedSettingsAreMixed,
   scopedSettingsSource,
+  type SettingField,
 } from "./scopedSettings";
 import { useClearProjectOverrides, useClearScopedSettings } from "./useScopedSettings";
 import {
@@ -395,9 +398,10 @@ const SettingsRowFocusContext = createContext<(() => void) | null>(null);
 function projectOverrides(
   context: ReturnType<typeof useOptionalSettingsScope>,
   scopedKeys: ReadonlyArray<keyof ServerSettings>,
+  field: SettingField | undefined,
 ): SettingOverridingProject[] {
   if (context === null || scopedKeys.length === 0) return [];
-  return listProjectOverrides(context.connectedEnvironments, scopedKeys).flatMap((entry) => {
+  return listProjectOverrides(context.connectedEnvironments, scopedKeys, field).flatMap((entry) => {
     const group = context.groups.find((candidate) =>
       candidate.memberProjects.some(
         (member) => member.environmentId === entry.environmentId && member.id === entry.projectId,
@@ -431,6 +435,7 @@ export function SettingsRow({
   devicePreference = false,
   settingKeys = EMPTY_SETTING_KEYS,
   managedPaths = EMPTY_MANAGED_PATHS,
+  settingField,
   mixed: mixedOverride,
   managed,
   children,
@@ -453,6 +458,8 @@ export function SettingsRow({
   settingKeys?: readonly (keyof ServerSettings)[];
   /** Dot paths inside a setting, such as `storageCleanup.logsAfterDays`, an administrator can lock. */
   managedPaths?: readonly string[];
+  /** The fields of an object setting this row edits, shown in the value source popover. */
+  settingField?: SettingField;
   mixed?: boolean;
   /** Why an administrator's policy turns this row's control off, from the contract's denial helpers. */
   managed?: string | undefined;
@@ -519,8 +526,35 @@ export function SettingsRow({
   const sectionLocked = sectionLock?.locked === true;
   const mixed =
     mixedOverride ?? (context !== null && scopedSettingsAreMixed(context.targets, settingKeys));
+  const environmentSettingsById = new Map(
+    (context?.connectedEnvironments ?? []).flatMap((environment) =>
+      environment.serverConfig
+        ? [[environment.environmentId, environment.serverConfig.settings] as const]
+        : [],
+    ),
+  );
+  // A project override that leaves this row's fields alone is inherited for this row.
   const source =
-    context && isProjectScope ? scopedSettingsSource(context.targets, scopedKeys) : null;
+    context && isProjectScope
+      ? scopedSettingsSource(
+          context.targets.map((target) => ({
+            sources: Object.fromEntries(
+              scopedKeys.map((key) => [
+                key,
+                target.sources[key] === "project" &&
+                !overrideChangesField(
+                  target.settings[key],
+                  environmentSettingsById.get(target.environmentId)?.[key],
+                  settingField,
+                )
+                  ? "environment"
+                  : target.sources[key],
+              ]),
+            ) as ScopedSettingsTarget["sources"],
+          })),
+          scopedKeys,
+        )
+      : null;
   const unavailable =
     serverScoped &&
     (!canWriteSettings ||
@@ -531,14 +565,9 @@ export function SettingsRow({
           (environment) => environment.environmentId === context.scope.environmentIds[0],
         )?.label ?? null)
       : null;
-  const environmentSettingsById = new Map(
-    (context?.connectedEnvironments ?? []).flatMap((environment) =>
-      environment.serverConfig
-        ? [[environment.environmentId, environment.serverConfig.settings] as const]
-        : [],
-    ),
-  );
-  const overridingProjects = isProjectScope ? [] : projectOverrides(context, scopedKeys);
+  const overridingProjects = isProjectScope
+    ? []
+    : projectOverrides(context, scopedKeys, settingField);
   const renderedReset =
     unavailable ||
     deviceReadOnly ||
@@ -552,7 +581,9 @@ export function SettingsRow({
               : gt`Reset override to default`
           }
           tooltip={gt`Reset to inherited value`}
-          onClick={() => (onResetOverride ? onResetOverride() : clearOverrides(scopedKeys))}
+          onClick={() =>
+            onResetOverride ? onResetOverride() : clearOverrides(scopedKeys, settingField)
+          }
         />
       ) : null
     ) : (
@@ -614,7 +645,7 @@ export function SettingsRow({
         const environmentSettings = environmentSettingsById.get(candidate.environmentId);
         return (
           environmentSettings !== undefined &&
-          isEnvironmentSettingCustomized(environmentSettings, key)
+          isEnvironmentSettingCustomized(environmentSettings, key, settingField)
         );
       }),
     );
@@ -660,11 +691,12 @@ export function SettingsRow({
         {...(context.scope.kind === "project" || context.scope.kind === "checkout"
           ? { projectLabel: context.scope.group.displayName }
           : {})}
+        field={settingField}
         overridingProjects={overridingProjects}
         {...(canWriteSettings
           ? {
               onClearOverrides: (entries: readonly ProjectOverrideEntry[]) =>
-                clearProjectOverrides(entries, scopedKeys),
+                clearProjectOverrides(entries, scopedKeys, settingField),
             }
           : {})}
         footer={
@@ -701,7 +733,7 @@ export function SettingsRow({
           {leading ? <SettingsRowTile>{leading}</SettingsRowTile> : null}
           <div className="min-w-0 flex-1 space-y-0.75">
             <div className="flex min-h-5 items-center gap-1.5">
-              <h3 className="text-label text-foreground">{title}</h3>
+              <h3 className="min-w-0 text-label text-foreground">{title}</h3>
               {renderedInheritance ? (
                 <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center">
                   {renderedInheritance}

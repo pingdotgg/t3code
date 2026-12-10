@@ -1634,6 +1634,8 @@ export function AddProjectDestinationScreen(props: {
   readonly repositoryName?: string | string[];
   readonly prompt?: string | string[];
   readonly handoff?: (ScopedThreadRef & { readonly turnItemId?: TurnItemId }) | undefined;
+  /** Folder below the repository root the cloned project opens at. */
+  readonly subdirectory?: string;
 }) {
   const openNewTaskDraft = useOpenNewTaskDraft();
   const startHandoff = useAtomCommand(threadHandoffEnvironment.start, { reportFailure: false });
@@ -1748,6 +1750,7 @@ export function AddProjectDestinationScreen(props: {
         createdAt: new Date().toISOString(),
         remoteUrl,
         destinationPath: resolved.path,
+        ...(props.subdirectory ? { subdirectory: props.subdirectory } : {}),
       },
     });
     if (AsyncResult.isFailure(startResult)) {

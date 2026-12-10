@@ -166,7 +166,7 @@ export function WizardPanel({
         surface === "default" && "bg-muted ring-1 ring-hairline",
       )}
     >
-      <ScrollArea>
+      <ScrollArea observeContent>
         <div className={cn("px-6 py-5", surface === "setup" && "pt-0 pb-6", className)}>
           <AnimatedHeight holdHeight={holdHeight}>{children}</AnimatedHeight>
         </div>

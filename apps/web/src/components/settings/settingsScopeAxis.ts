@@ -42,6 +42,16 @@ export function settingsScopeEnvironmentLabel(
   return settingsScopeEnvironmentLabels(environment, environments).primary;
 }
 
+export function countProjectDisplayNames(
+  groups: readonly Pick<SidebarProjectSnapshot, "displayName">[],
+): ReadonlyMap<string, number> {
+  const counts = new Map<string, number>();
+  for (const group of groups) {
+    counts.set(group.displayName, (counts.get(group.displayName) ?? 0) + 1);
+  }
+  return counts;
+}
+
 export function settingsScopeProjectMachines(
   group: SidebarProjectSnapshot,
   environments: readonly ScopeEnvironment[],
@@ -179,4 +189,5 @@ export const SETTINGS_DEVICE_ONLY_PATHS: ReadonlySet<string> = new Set([
   // Network access and authorized clients belong to the environment serving this app.
   "/settings/access",
   "/settings/about",
+  "/settings/open-source-licenses",
 ]);

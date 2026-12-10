@@ -348,21 +348,56 @@ function themeInspectorCandidates(): ReadonlyArray<Element> {
   );
 }
 
-function themeRoleFromUtilityClass(className: string, kind: ThemePaintKind): ThemeColorRole | null {
-  if (className.includes(":")) return null;
-  for (const prefix of THEME_UTILITY_PREFIXES[kind]) {
-    if (!className.startsWith(prefix)) continue;
-    const colorName = className.slice(prefix.length).split("/", 1)[0] ?? "";
-    return THEME_UTILITY_ROLES[colorName] ?? null;
-  }
-  return null;
+// One dark:, light:, focus-visible: or data-[name=value]: variant; the data-* value is optional.
+const THEME_VARIANT_UTILITY =
+  /^(dark|light|focus-visible|data-\[([\w-]+)(?:=([\w-]+))?\]):([^:]+)$/;
+// Ring and outline colors paint nothing without a non-zero width utility beside them.
+const THEME_PAINT_WIDTH_UTILITY = /^(ring|outline)(?:-[1-9]\d*|-\[\d[^\]]*\])?$/;
+// Palette, keyword and arbitrary colors; widths, sides and clips (ring-2, border-l, bg-clip-*) are not.
+const THEME_NON_ROLE_COLOR =
+  /^(?:transparent|current|inherit|black|white|[a-z]+-\d{2,3}|\[[^\d\]][^\]]*\]|\([^)]*\))(?:\/.*)?$/;
+
+function isColorUtility(className: string, prefix: string): boolean {
+  if (!className.startsWith(prefix)) return false;
+  const value = className.slice(prefix.length);
+  return (
+    THEME_UTILITY_ROLES[value.split("/", 1)[0] ?? ""] !== undefined ||
+    THEME_NON_ROLE_COLOR.test(value)
+  );
+}
+
+function activeVariantUtilities(element: Element): ReadonlyArray<string> {
+  const isDark = element.closest(".dark") !== null;
+  return [...element.classList].flatMap((className) => {
+    const [, variant, attribute, value, utility] = THEME_VARIANT_UTILITY.exec(className) ?? [];
+    if (utility === undefined) return [];
+    if (variant === "dark" || variant === "light") {
+      return (variant === "dark") === isDark ? [utility] : [];
+    }
+    if (variant === "focus-visible") return element.matches(":focus-visible") ? [utility] : [];
+    const attributeValue = element.getAttribute(`data-${attribute}`);
+    if (attributeValue === null) return [];
+    return value === undefined || attributeValue === value ? [utility] : [];
+  });
 }
 
 function themeRoleFromUtilities(element: Element): ThemeColorRole | null {
+  const base = [...element.classList].filter((className) => !className.includes(":"));
+  const variants = activeVariantUtilities(element);
+  const paintedWidths = new Set(
+    [...variants, ...base].map((className) => THEME_PAINT_WIDTH_UTILITY.exec(className)?.[1]),
+  );
   for (const kind of THEME_PAINT_KIND_ORDER) {
-    for (const className of element.classList) {
-      const role = themeRoleFromUtilityClass(className, kind);
-      if (role) return role;
+    for (const prefix of THEME_UTILITY_PREFIXES[kind]) {
+      const utility = prefix.slice(0, -1);
+      if ((utility === "ring" || utility === "outline") && !paintedWidths.has(utility)) continue;
+      // Tailwind emits variant utilities after base ones, so an active variant color wins.
+      const variantColor = variants.find((className) => isColorUtility(className, prefix));
+      for (const className of variantColor === undefined ? base : [variantColor]) {
+        if (!className.startsWith(prefix)) continue;
+        const role = THEME_UTILITY_ROLES[className.slice(prefix.length).split("/", 1)[0] ?? ""];
+        if (role) return role;
+      }
     }
   }
   return null;
