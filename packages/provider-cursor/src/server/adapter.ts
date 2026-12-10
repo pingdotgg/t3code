@@ -2921,6 +2921,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               options,
               threadId: openInput.threadId,
               providerSessionId: input.providerSessionId,
+              env: adapterOptions.environment,
             })
             .pipe(
               Effect.mapError(classifyCursorModelRejection(openInput.modelSelection)),

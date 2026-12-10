@@ -114,6 +114,8 @@ export interface CursorAgentSdkOpenInput {
   readonly options: AgentOptions;
   readonly threadId: ThreadId;
   readonly providerSessionId: OrchestrationV2ProviderSession["id"];
+  /** Full environment for the agent's process and the commands it runs; the host's when absent. */
+  readonly env?: NodeJS.ProcessEnv;
 }
 
 export interface CursorAgentSdkSendInput<Error> {
@@ -205,6 +207,7 @@ export interface CursorAgentSdkTextGenerateInput {
   readonly model: NonNullable<AgentOptions["model"]>;
   readonly cwd: string;
   readonly stateRoot: string;
+  readonly env?: NodeJS.ProcessEnv;
 }
 
 export class CursorAgentSdkRunner extends Context.Service<
