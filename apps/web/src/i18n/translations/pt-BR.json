@@ -23222,5 +23222,9 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% usado em ", ["accounts"], " contas"],
   "39b83a62239554fc": "Redefinir a direção das barras de limite de uso para o padrão",
   "1d28859f957f9a4b": "Usado",
-  "4817dcff4ca87b3a": [["elapsed"], "% usado até agora"]
+  "4817dcff4ca87b3a": [["elapsed"], "% usado até agora"],
+  "6cf5b9dbed4c9ccb": "Nenhum chat novo para importar",
+  "4e7908fd2b66ba13": "Histórico de chats",
+  "34a7bbf8c0978137": "Importe os chats do Claude Code, Codex e Pi deste projeto dos últimos 30 dias.",
+  "37a2e1be2dcc287f": "Importar histórico de chats"
 }

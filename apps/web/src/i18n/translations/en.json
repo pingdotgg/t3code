@@ -22914,5 +22914,9 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% used across ", ["accounts"], " accounts"],
   "39b83a62239554fc": "Reset usage limit bar direction to default",
   "1d28859f957f9a4b": "Used",
-  "4817dcff4ca87b3a": [["elapsed"], "% used by now"]
+  "4817dcff4ca87b3a": [["elapsed"], "% used by now"],
+  "6cf5b9dbed4c9ccb": "No new chats to import",
+  "4e7908fd2b66ba13": "Chat history",
+  "34a7bbf8c0978137": "Import this project's Claude Code, Codex and Pi chats from the last 30 days.",
+  "37a2e1be2dcc287f": "Import chat history"
 }

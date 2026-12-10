@@ -24849,5 +24849,9 @@
   "ca834f7ebabb9f37": [["label"], ": wykorzystano ", ["used"], "% na ", ["accounts"], " kontach"],
   "39b83a62239554fc": "Zresetuj kierunek pasków limitów użycia do domyślnego",
   "1d28859f957f9a4b": "Wykorzystano",
-  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"]
+  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"],
+  "6cf5b9dbed4c9ccb": "Brak nowych czatów do zaimportowania",
+  "4e7908fd2b66ba13": "Historia czatów",
+  "34a7bbf8c0978137": "Zaimportuj czaty Claude Code, Codex i Pi tego projektu z ostatnich 30 dni.",
+  "37a2e1be2dcc287f": "Importuj historię czatów"
 }

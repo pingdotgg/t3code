@@ -23055,5 +23055,9 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % använt över ", ["accounts"], " konton"],
   "39b83a62239554fc": "Återställ riktning för användningsgränsstaplar till standard",
   "1d28859f957f9a4b": "Använt",
-  "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"]
+  "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"],
+  "6cf5b9dbed4c9ccb": "Inga nya chattar att importera",
+  "4e7908fd2b66ba13": "Chatthistorik",
+  "34a7bbf8c0978137": "Importera det här projektets chattar från Claude Code, Codex och Pi från de senaste 30 dagarna.",
+  "37a2e1be2dcc287f": "Importera chatthistorik"
 }
