@@ -342,6 +342,22 @@ const stepAs = <A, I, X, E>(
     const retry = options.retry ?? DEFAULT_RETRY;
     const resultCodec = Schema.toCodecJson(options.returns);
     const encodeResult = Schema.encodeEffect(resultCodec);
+    const decodeResult = Schema.decodeUnknownEffect(resultCodec);
+    const { says } = options;
+    const wordsOf = (json: unknown): Effect.Effect<string | undefined> =>
+      says === undefined
+        ? Effect.undefined
+        : // A copy, read from the JSON as a replay reads it: `says` cannot change the step's value.
+          decodeResult(structuredClone(json)).pipe(
+            Effect.flatMap((copy) =>
+              Effect.try({
+                // Trimmed here so that a `says` that gives back no string throws here too.
+                try: () => says(copy).trim(),
+                catch: () => "says threw" as const,
+              }),
+            ),
+            Effect.orElseSucceed(() => undefined),
+          );
     // Made per try, so a retry numbers its signals from the start again and counts as an attempt.
     const execute = Effect.andThen(
       run.store.stepStarted(run.runId, name, "step"),
@@ -371,12 +387,7 @@ const stepAs = <A, I, X, E>(
               Effect.andThen(
                 run.store.stepEnded(run.runId, name, "completed", null),
                 // For a person reading the run, so a `says` that throws costs only its words.
-                Effect.try({
-                  // Trimmed here so that a `says` that gives back no string throws here too.
-                  try: () => options.says?.(value).trim(),
-                  catch: () => "says threw" as const,
-                }).pipe(
-                  Effect.orElseSucceed(() => undefined),
+                wordsOf(json).pipe(
                   Effect.flatMap((said) =>
                     run.store.stepResult(run.runId, name, json as Schema.Json, said),
                   ),

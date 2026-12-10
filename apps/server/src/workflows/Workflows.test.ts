@@ -835,7 +835,11 @@ const sorted = [
     (payload) =>
       step(
         "find",
-        { returns: Schema.Array(Schema.String) },
+        {
+          returns: Schema.Array(Schema.String),
+          // It reverses a copy: what the step returns keeps its order.
+          says: (found) => (found as Array<string>).reverse().join(", "),
+        },
         Effect.map(
           runs({
             workflow: "sorter",
