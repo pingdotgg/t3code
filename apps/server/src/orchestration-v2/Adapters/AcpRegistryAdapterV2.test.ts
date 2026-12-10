@@ -2931,6 +2931,70 @@ describe("AcpRegistryAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("shows one command row when a terminal update arrives before its tool reference", () =>
+    Effect.gen(function* () {
+      const { update } = claudeFrames;
+      const output = (text: string) => ({ data: Buffer.from(text).toString("base64") });
+      const session = yield* openClaudeReplaySession(
+        [
+          ...claudeFrames.open,
+          ...claudeFrames.prompt(1),
+          update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "call-1",
+            name: "Bash",
+            title: "Run command",
+            kind: "execute",
+            status: "in_progress",
+          }),
+          update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "terminal_update",
+            terminalId: "call-1",
+            output: output(""),
+          }),
+          update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "call-1",
+            content: [{ type: "terminal", terminalId: "call-1" }],
+          }),
+          update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "terminal_update",
+            terminalId: "call-1",
+            output: output("QODER-ACP-1\n"),
+          }),
+          update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "terminal_update",
+            terminalId: "call-1",
+            output: output("QODER-ACP-1\nQODER-ACP-2"),
+            exitStatus: { exitCode: 0 },
+          }),
+          update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "call-1",
+            status: "completed",
+          }),
+          claudeFrames.idle("end_turn"),
+        ],
+        undefined,
+        true,
+        { source: "local", commandPath: "/opt/bin/qoder-acp" },
+      );
+      yield* session.runtime.startTurn(session.turnInput(1));
+      const events = yield* session.until((event) => event.type === "turn.terminal");
+      const rows = new Set(
+        events.flatMap((event) =>
+          event.type === "turn_item.updated" && event.turnItem.type !== "assistant_message"
+            ? [event.turnItem.nativeItemRef?.nativeId]
+            : [],
+        ),
+      );
+      assert.deepEqual(
+        [...rows].filter((id) => id?.includes("call-1")),
+        ["call-1"],
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("approves Devin's plan without choosing a bypass option it lists first", () =>
     Effect.gen(function* () {
       const session = yield* openClaudeReplaySession(
