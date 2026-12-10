@@ -1,19 +1,10 @@
-import {
-  buildBoringProjectFolderScopes,
-  buildHomeProjectScopes,
-  resolveHomeProjectFilterScope,
-  toProjectFolderGroups,
-} from "@t3tools/client-runtime/state/home-project-scopes";
 import { resolveV2ItemSupport } from "@t3tools/client-runtime/state/item-support";
 import {
   threadRuntimeCanArchive,
   threadRuntimeIsActive,
 } from "@t3tools/client-runtime/state/models";
 import { deriveThreadRuntime } from "@t3tools/client-runtime/state/thread-execution";
-import {
-  selectNextAttentionThread,
-  threadListInboxReturns,
-} from "@t3tools/client-runtime/state/thread-list";
+import { selectNextAttentionThread } from "@t3tools/client-runtime/state/thread-list";
 import {
   canSnooze,
   effectiveSnoozed,
@@ -33,12 +24,10 @@ import type { StackNavigationProp } from "nitro-ui-navigation";
 import { openAppLink, openNewChatWithDraft } from "../../navigation/rootNavigation.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { beginNewChat, selectNewChatProject } from "../../state/newChat.ts";
-import { readPreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
   environmentServerConfigsAtom,
   threadListEnvironmentsAtom,
-  workspaceConnections,
 } from "../../state/threadList.ts";
 import {
   environmentProjects,
@@ -154,50 +143,13 @@ function liveThread(threadRef: ScopedThreadRef) {
 
 function nextAttentionThread(threadRef: ScopedThreadRef, now: string) {
   const threads = appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
-  const projects = appAtomRegistry.get(environmentProjects.projectsAtom);
-  const preferences = readPreferences();
   const listEnvironments = appAtomRegistry.get(threadListEnvironmentsAtom);
-  const environments = appAtomRegistry.get(workspaceConnections.environmentsAtom);
-  const savedFilters = preferences.threadListFilters;
-  const environmentId =
-    savedFilters.environmentId !== null &&
-    environments.some(
-      (environment) =>
-        environment.isEnabled && environment.environmentId === savedFilters.environmentId,
-    )
-      ? savedFilters.environmentId
-      : null;
-  const projectGroupingMode = preferences.projectGroupingMode;
-  const projectScopes = buildHomeProjectScopes({
-    projects,
-    environmentId,
-    projectGroupingMode,
-  });
-  const filterScope = resolveHomeProjectFilterScope(projectScopes, projects, {
-    selectedProjectKey: savedFilters.projectKey,
-    projectGroupingMode,
-  });
-  const scopedProjectKeys = filterScope
-    ? new Set(filterScope.projectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`))
-    : null;
-  const projectFolderGroups = preferences.boringSidebarEnabled
-    ? toProjectFolderGroups(
-        buildBoringProjectFolderScopes({ projectScopes, threads, filterScope }),
-        filterScope !== null,
-      )
-    : null;
   return selectNextAttentionThread({
     current: threadRef,
     threads,
     now,
-    environmentId,
-    scopedProjectKeys,
     settlementEnvironmentIds: listEnvironments.settlementEnvironmentIds,
     snoozeEnvironmentIds: listEnvironments.snoozeEnvironmentIds,
-    workingShelfEnabled: preferences.workingShelfEnabled,
-    isWorking: threadListInboxReturns.isWorking,
-    inboxReturnAt: threadListInboxReturns.returnedAt,
-    projectFolderGroups,
   });
 }
 

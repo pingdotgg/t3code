@@ -1,7 +1,6 @@
 import {
   ProjectId,
   type EnvironmentId,
-  type ScopedProjectRef,
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -309,55 +308,40 @@ export function partitionThreadList<T extends PartitionableThread>(
   };
 }
 
-function orderActiveThreadsByProjectFolders<
-  T extends Pick<EnvironmentThreadShell, "environmentId" | "projectId">,
->(
-  activeThreads: readonly T[],
-  groups: ReadonlyArray<{ readonly memberProjectRefs: ReadonlyArray<ScopedProjectRef> }>,
-): T[] {
-  const groupIndexByProject = new Map<string, number>();
-  groups.forEach((group, index) => {
-    for (const ref of group.memberProjectRefs) {
-      groupIndexByProject.set(`${ref.environmentId}:${ref.projectId}`, index);
-    }
-  });
-  const buckets: T[][] = groups.map(() => []);
-  const unmatched: T[] = [];
-  for (const thread of activeThreads) {
-    const index = groupIndexByProject.get(`${thread.environmentId}:${thread.projectId}`);
-    if (index === undefined) unmatched.push(thread);
-    else buckets[index]!.push(thread);
-  }
-  return [...buckets.flat(), ...unmatched];
+export interface SelectNextAttentionThreadInput<T extends PartitionableThread> {
+  readonly threads: readonly T[];
+  readonly current: ScopedThreadRef;
+  readonly now: string;
+  readonly settlementEnvironmentIds?: EnvironmentLookup | undefined;
+  readonly snoozeEnvironmentIds?: EnvironmentLookup | undefined;
+  readonly isWorking?: ((thread: T) => boolean) | undefined;
 }
 
 export function selectNextAttentionThread<T extends PartitionableThread>(
-  input: PartitionThreadListInput<T> & {
-    readonly current: ScopedThreadRef;
-    readonly projectFolderGroups?: ReadonlyArray<{
-      readonly memberProjectRefs: ReadonlyArray<ScopedProjectRef>;
-    }> | null;
-  },
+  input: SelectNextAttentionThreadInput<T>,
 ): T | null {
-  const projectFolderGroups = input.projectFolderGroups ?? null;
-  const hasFolders = projectFolderGroups !== null;
+  const checkWorking = input.isWorking ?? isThreadWorking;
   const partition = partitionThreadList({
-    ...input,
-    workingShelfEnabled: input.workingShelfEnabled === true && !hasFolders,
-    sortActiveBySend: input.sortActiveBySend ?? hasFolders,
+    threads: input.threads,
+    now: input.now,
+    settlementEnvironmentIds: input.settlementEnvironmentIds,
+    snoozeEnvironmentIds: input.snoozeEnvironmentIds,
+    workingShelfEnabled: true,
+    isWorking: checkWorking,
   });
-  const activeThreads = hasFolders
-    ? orderActiveThreadsByProjectFolders(partition.activeThreads, projectFolderGroups)
-    : partition.activeThreads;
-  const candidates = [...partition.pinnedThreads, ...activeThreads, ...partition.workingThreads];
-  if (candidates.length === 0) return null;
-  const currentIndex = candidates.findIndex(
+  const ordered = [...partition.pinnedThreads, ...partition.activeThreads];
+  if (ordered.length === 0) return null;
+  const currentIndex = ordered.findIndex(
     (thread) =>
       thread.environmentId === input.current.environmentId && thread.id === input.current.threadId,
   );
-  if (currentIndex === -1) return candidates[0] ?? null;
-  if (candidates.length === 1) return null;
-  return candidates[(currentIndex + 1) % candidates.length] ?? null;
+  const start = currentIndex === -1 ? 0 : currentIndex + 1;
+  const limit = currentIndex === -1 ? ordered.length : ordered.length - 1;
+  for (let offset = 0; offset < limit; offset += 1) {
+    const candidate = ordered[(start + offset) % ordered.length]!;
+    if (!checkWorking(candidate)) return candidate;
+  }
+  return null;
 }
 
 function pushToSection<T>(

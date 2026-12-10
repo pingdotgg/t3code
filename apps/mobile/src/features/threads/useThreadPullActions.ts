@@ -1,39 +1,22 @@
 import { useAtomValue } from "@effect/atom-react";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
-import {
-  buildBoringProjectFolderScopes,
-  toProjectFolderGroups,
-} from "@t3tools/client-runtime/state/home-project-scopes";
-import {
-  selectNextAttentionThread,
-  threadListInboxReturns,
-} from "@t3tools/client-runtime/state/thread-list";
+import { selectNextAttentionThread } from "@t3tools/client-runtime/state/thread-list";
 import { resolveSnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import {
   threadPullSlots,
   type ThreadPullActionId,
 } from "@t3tools/client-runtime/thread-pull-settings";
 import type { EnvironmentId, RunId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { Atom } from "effect/reactivity";
 import { useGT } from "gt-react-native";
 
 import type { PullAction } from "../../components/PullActionWheel";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { mobilePreferencesAtom } from "../../state/preferences";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
-import {
-  DEFAULT_MOBILE_PROJECT_GROUPING_SETTINGS,
-  resolveMobileProjectGroupingSettings,
-} from "../../state/project-grouping";
-import { environmentProjects } from "../../state/projects";
 import { environmentThreadShells } from "../../state/threads";
-import { queuedThreadKeysAtom } from "../../state/use-thread-outbox";
-import { workspaceConnections } from "../../state/workspace";
-import { buildHomeProjectScopes, resolveHomeProjectFilterScope } from "../home/homeThreadList";
 import { useThreadListActions } from "../home/useThreadListActions";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
-import { newTaskListEnvironmentId } from "./new-task-project-selection";
 import { useForkFromRun } from "./useForkFromRun";
 import { useThreadPullSettings } from "./useThreadPullSettings";
 
@@ -45,50 +28,13 @@ function resolveNextAttentionThread(
   now: string,
 ) {
   const threads = read(environmentThreadShells.threadShellsAtom);
-  const projects = read(environmentProjects.projectsAtom);
-  const preferencesResult = read(mobilePreferencesAtom);
-  const saved = AsyncResult.isSuccess(preferencesResult) ? preferencesResult.value : undefined;
   const listEnvironments = read(threadListEnvironmentsAtom);
-  const environments = read(workspaceConnections.environmentsAtom);
-  const queuedThreadKeys = read(queuedThreadKeysAtom);
-  const listFilters = saved?.threadListFilters;
-  const environmentId = newTaskListEnvironmentId(listFilters?.environmentId, environments);
-  const projectGroupingMode = (
-    saved ? resolveMobileProjectGroupingSettings(saved) : DEFAULT_MOBILE_PROJECT_GROUPING_SETTINGS
-  ).sidebarProjectGroupingMode;
-  const projectScopes = buildHomeProjectScopes({
-    projects,
-    environmentId,
-    projectGroupingMode,
-  });
-  const filterScope = resolveHomeProjectFilterScope(projectScopes, projects, {
-    selectedProjectKey: listFilters?.projectKey ?? null,
-    projectGroupingMode,
-  });
-  const scopedProjectKeys = filterScope
-    ? new Set(filterScope.projectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`))
-    : null;
-  const boringSidebarEnabled = saved?.boringSidebarEnabled === true;
-  const workingShelfEnabled = saved !== undefined && saved.workingShelfEnabled !== false;
-  const projectFolderGroups = boringSidebarEnabled
-    ? toProjectFolderGroups(
-        buildBoringProjectFolderScopes({ projectScopes, threads, filterScope }),
-        filterScope !== null,
-      )
-    : null;
   return selectNextAttentionThread({
     current,
     threads,
     now,
-    environmentId,
-    scopedProjectKeys,
     settlementEnvironmentIds: listEnvironments.settlementEnvironmentIds,
     snoozeEnvironmentIds: listEnvironments.snoozeEnvironmentIds,
-    queuedThreadKeys,
-    workingShelfEnabled,
-    isWorking: threadListInboxReturns.isWorking,
-    inboxReturnAt: threadListInboxReturns.returnedAt,
-    projectFolderGroups,
   });
 }
 

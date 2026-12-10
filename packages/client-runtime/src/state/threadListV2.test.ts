@@ -10,7 +10,7 @@ import {
 } from "./threadList.ts";
 
 const NOW = "2026-06-02T00:00:00.000Z";
-const [pinned, active, working, settledOpen, settledOther] = previewThreads({
+const [pinned, active, working, settledOpen, settledOther, waiting, failed, idle] = previewThreads({
   environmentId: EnvironmentId.make("environment-1"),
   providerInstanceId: ProviderInstanceId.make("codex"),
   now: Date.parse(NOW),
@@ -70,29 +70,55 @@ describe("buildThreadListV2Items", () => {
 });
 
 describe("selectNextAttentionThread", () => {
-  it("walks pinned then active threads, wraps around, and skips settled, snoozed, archived and current", () => {
-    const pinnedThread = { ...pinned!, pinnedAt: "2026-06-01T00:00:00.000Z" };
-    const activeThread = { ...active! };
+  it("walks pinned then newest active threads, wraps around, and skips current, settled, snoozed, archived and working", () => {
+    const pinnedThread = { ...idle!, pinnedAt: "2026-06-01T00:00:00.000Z" };
+    const pinnedWorkingThread = { ...waiting!, pinnedAt: "2026-06-01T00:00:00.000Z" };
+    const newerActiveThread = {
+      ...active!,
+      createdAt: "2026-05-01T00:00:00.000Z",
+      latestRun: {
+        ...active!.latestRun!,
+        completedAt: "2026-06-01T23:55:00.000Z",
+      },
+    };
+    const olderActiveThread = { ...working! };
+    const workingThread = { ...pinned! };
     const snoozedThread = {
-      ...working!,
-      snoozedAt: "2026-06-01T00:00:00.000Z",
+      ...failed!,
+      snoozedAt: "2026-06-01T23:59:00.000Z",
       snoozedUntil: "2026-06-03T00:00:00.000Z",
     };
     const settledThread = { ...settledOpen!, settledOverride: "settled" as const };
     const archivedThread = { ...settledOther!, archivedAt: "2026-06-01T00:00:00.000Z" };
-    const threads = [archivedThread, settledThread, snoozedThread, activeThread, pinnedThread];
+    const threads = [
+      archivedThread,
+      settledThread,
+      snoozedThread,
+      workingThread,
+      olderActiveThread,
+      newerActiveThread,
+      pinnedWorkingThread,
+      pinnedThread,
+    ];
 
     const fromPinned = selectNextAttentionThread({
       threads,
       now: NOW,
       current: { environmentId: pinnedThread.environmentId, threadId: pinnedThread.id },
     });
-    expect(fromPinned?.id).toBe(activeThread.id);
+    expect(fromPinned?.id).toBe(newerActiveThread.id);
+
+    const fromNewerActive = selectNextAttentionThread({
+      threads,
+      now: NOW,
+      current: { environmentId: newerActiveThread.environmentId, threadId: newerActiveThread.id },
+    });
+    expect(fromNewerActive?.id).toBe(olderActiveThread.id);
 
     const wrapped = selectNextAttentionThread({
       threads,
       now: NOW,
-      current: { environmentId: activeThread.environmentId, threadId: activeThread.id },
+      current: { environmentId: olderActiveThread.environmentId, threadId: olderActiveThread.id },
     });
     expect(wrapped?.id).toBe(pinnedThread.id);
 
@@ -103,10 +129,24 @@ describe("selectNextAttentionThread", () => {
     });
     expect(fromSettled?.id).toBe(pinnedThread.id);
 
-    const alone = selectNextAttentionThread({
-      threads: [activeThread, snoozedThread, settledThread, archivedThread],
+    const fromWorking = selectNextAttentionThread({
+      threads,
       now: NOW,
-      current: { environmentId: activeThread.environmentId, threadId: activeThread.id },
+      current: { environmentId: workingThread.environmentId, threadId: workingThread.id },
+    });
+    expect(fromWorking?.id).toBe(pinnedThread.id);
+
+    const alone = selectNextAttentionThread({
+      threads: [
+        newerActiveThread,
+        workingThread,
+        pinnedWorkingThread,
+        snoozedThread,
+        settledThread,
+        archivedThread,
+      ],
+      now: NOW,
+      current: { environmentId: newerActiveThread.environmentId, threadId: newerActiveThread.id },
     });
     expect(alone).toBeNull();
   });
