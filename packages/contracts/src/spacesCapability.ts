@@ -196,6 +196,10 @@ export const SpaceCapability = Schema.Struct({
       pageLibrary: Schema.optionalKey(Schema.Literal(true)),
       pageDuplicate: Schema.optionalKey(Schema.Literal(true)),
       formLinks: Schema.optionalKey(Schema.Literal(true)),
+      revisionActors: Schema.optionalKey(Schema.Literal(true)),
+      pageSessions: Schema.optionalKey(Schema.Literal(true)),
+      agentAsk: Schema.optionalKey(Schema.Literal(true)),
+      appendBlocks: Schema.optionalKey(Schema.Literal(true)),
     }),
   ),
 });

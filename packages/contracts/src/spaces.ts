@@ -420,6 +420,19 @@ export const SpaceApplyBlockBatchResult = Schema.Union([
 ]);
 export type SpaceApplyBlockBatchResult = typeof SpaceApplyBlockBatchResult.Type;
 
+export const SpaceBlocksAppendInput = Schema.Struct({
+  ...mutationInput,
+  pageId: SpacePageId,
+  blocks: Schema.Array(SpaceBlock).check(Schema.isMinLength(1), Schema.isMaxLength(100)),
+});
+export type SpaceBlocksAppendInput = typeof SpaceBlocksAppendInput.Type;
+export const SpaceBlocksAppendResult = Schema.Struct({
+  status: Schema.Literal("saved"),
+  ...mutationAck,
+  revision: NonNegativeInt,
+});
+export type SpaceBlocksAppendResult = typeof SpaceBlocksAppendResult.Type;
+
 export const SpacePageRevisionGuard = Schema.Struct({
   pageId: SpacePageId,
   revision: NonNegativeInt,
@@ -755,5 +768,6 @@ export type SpaceReceiptLookupResult = typeof SpaceReceiptLookupResult.Type;
 
 export * from "./spacesCapability.ts";
 export * from "./spacesComments.ts";
+export * from "./spacesAgent.ts";
 export * from "./spacesErrors.ts";
 export * from "./spacesPageChanges.ts";
