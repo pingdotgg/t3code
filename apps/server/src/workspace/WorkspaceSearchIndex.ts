@@ -1248,6 +1248,9 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     });
   });
 
+  // Searches that arrive together share one scan; nothing is kept once it ends.
+  const sharedGitGrepPasses = yield* Effect.cachedWithTTL(planGitGrepPasses(), 0);
+
   const runGitGrep = Effect.fn("WorkspaceSearchIndex.runGitGrep")(function* (
     pattern: string,
     options: {
@@ -1301,8 +1304,8 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
         maxOutputBytes: GIT_GREP_MAX_OUTPUT_BYTES,
         outputMode: "truncate",
         appendTruncationMarker: false,
-        // Searches in different workspaces would otherwise each hold files in memory at once.
-        concurrency: { key: "WorkspaceSearchIndex.gitGrep", limit: 2 },
+        // Each git grep holds up to four files in memory, so the server runs four at a time.
+        concurrency: { key: "WorkspaceSearchIndex.gitGrep", limit: 4 },
       });
     return yield* Effect.gen(function* () {
       const main = yield* grep(passes.main);
@@ -1335,17 +1338,13 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     });
   };
 
-  // One search per workspace at a time: overlapping ones would each hold files in memory.
-  const gitGrepPermit = yield* Semaphore.make(1);
   // fff's grep before its content index is ready opens every file itself, as slowly as the build.
   // None when git cannot search this folder (not a repository, git missing, no PCRE for a regex).
   const searchContentsWithGit = Effect.fn("WorkspaceSearchIndex.searchContentsWithGit")(function* (
     input: Omit<ProjectSearchContentsInput, "cwd">,
   ): Effect.fn.Return<Option.Option<ProjectSearchContentsResult>> {
-    // The index may have become ready while this search waited its turn.
-    if (yield* isContentIndexReady()) return Option.none();
     // Sized once per search: the regex runs below read the same files.
-    const passes = yield* planGitGrepPasses();
+    const passes = yield* sharedGitGrepPasses;
     if (Option.isNone(passes)) return Option.none();
     const options = {
       ignoreCase: !input.caseSensitive,
@@ -1462,7 +1461,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
         matches.length > input.limit || fileCapped || result.value.stdoutTruncated || rangesCutOff,
       ...(regexFallbackError !== undefined ? { regexFallbackError } : {}),
     });
-  }, gitGrepPermit.withPermits(1));
+  });
 
   const runSearch = Effect.fn("WorkspaceSearchIndex.runSearch")(function* <A>(
     query: string,
