@@ -545,6 +545,53 @@ it("closing a popup's tab in front returns to the tab that opened it", () => {
   assert.strictEqual(s.current.model.activeId, "browser:opener");
 });
 
+it("a failed page updates Back and Forward, keeping them when an older server omits them, as apps/web (#50624)", () => {
+  const session = {
+    threadId: props.threadId,
+    tabId: "tab-1",
+    navStatus: { _tag: "Success", url: "http://localhost:5173/", title: "Dashboard" },
+    canGoBack: true,
+    canGoForward: false,
+    runtime: "server",
+    updatedAt: "2026-12-02T00:00:00.000Z",
+  } as const;
+  const failure = {
+    type: "failed",
+    threadId: props.threadId,
+    tabId: "tab-1",
+    url: "http://localhost:5173/",
+    title: "",
+    code: -2,
+    description: "Page crashed",
+    serverEpoch: "epoch-1",
+  } as const;
+  const s = Story.start(DiffViewNoDeps, props)
+    .shared(RightPanelStore, emptyStore("rightPanel"))
+    .keepPending("config")
+    .keepPending("diffContext")
+    .send(DiffViewMessage.ListedPreviews({ sessions: [session] }))
+    .resolve(FocusSurface, true)
+    .send(
+      DiffViewMessage.ReceivedPreviewEvent({
+        event: { ...failure, createdAt: "2026-12-02T00:00:01.000Z", revision: 2 },
+      }),
+    );
+  assert.strictEqual(s.current.model.sessions["tab-1"]?.canGoBack, true);
+  s.send(
+    DiffViewMessage.ReceivedPreviewEvent({
+      event: {
+        ...failure,
+        createdAt: "2026-12-02T00:00:02.000Z",
+        revision: 3,
+        canGoBack: false,
+        canGoForward: true,
+      },
+    }),
+  );
+  assert.strictEqual(s.current.model.sessions["tab-1"]?.canGoBack, false);
+  assert.strictEqual(s.current.model.sessions["tab-1"]?.canGoForward, true);
+});
+
 it("a closed browser tab stays closed while the server close is in flight, as apps/web (#50478)", () => {
   const session = (tabId: string, updatedAt = "2026-12-02T00:00:00.000Z") =>
     ({

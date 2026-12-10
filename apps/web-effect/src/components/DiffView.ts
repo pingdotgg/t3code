@@ -1895,6 +1895,8 @@ export const DiffViewNoDeps = Html.component({
             ...prev,
             [event.tabId]: {
               ...session,
+              canGoBack: event.canGoBack ?? session.canGoBack,
+              canGoForward: event.canGoForward ?? session.canGoForward,
               navStatus: {
                 _tag: "LoadFailed",
                 url: event.url,
