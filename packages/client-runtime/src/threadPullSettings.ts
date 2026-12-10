@@ -23,9 +23,6 @@ export const THREAD_PULL_ACTION_IDS = [
 export const ThreadPullActionId = Schema.Literals(THREAD_PULL_ACTION_IDS);
 export type ThreadPullActionId = typeof ThreadPullActionId.Type;
 
-export const ThreadPullSlot = ThreadPullActionId;
-export type ThreadPullSlot = ThreadPullActionId;
-
 export const THREAD_PULL_DIRECTIONS = ["left", "up", "right"] as const;
 export type ThreadPullDirection = (typeof THREAD_PULL_DIRECTIONS)[number];
 
@@ -39,9 +36,9 @@ const DEFAULT_THREAD_PULL_SNOOZE: SnoozePresetSettingType = {
 
 export const ThreadPullSettings = Schema.Struct({
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-  left: ThreadPullSlot.pipe(Schema.withDecodingDefault(Effect.succeed("settle" as const))),
-  up: ThreadPullSlot.pipe(Schema.withDecodingDefault(Effect.succeed("new-thread" as const))),
-  right: ThreadPullSlot.pipe(Schema.withDecodingDefault(Effect.succeed("snooze" as const))),
+  left: ThreadPullActionId.pipe(Schema.withDecodingDefault(Effect.succeed("settle" as const))),
+  up: ThreadPullActionId.pipe(Schema.withDecodingDefault(Effect.succeed("new-thread" as const))),
+  right: ThreadPullActionId.pipe(Schema.withDecodingDefault(Effect.succeed("snooze" as const))),
   snooze: SnoozePresetSetting.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_THREAD_PULL_SNOOZE)),
   ),
@@ -62,7 +59,7 @@ export function decodeThreadPullSettings(value: unknown): ThreadPullSettings {
   return Option.getOrElse(decodeSettings(value ?? {}), () => DEFAULT_THREAD_PULL_SETTINGS);
 }
 
-export function threadPullSlots(settings: ThreadPullSettings): ReadonlyArray<ThreadPullSlot> {
+export function threadPullSlots(settings: ThreadPullSettings): ReadonlyArray<ThreadPullActionId> {
   return THREAD_PULL_DIRECTIONS.map((direction) => settings[direction]);
 }
 
@@ -73,7 +70,7 @@ export function usesThreadPullSnooze(settings: ThreadPullSettings): boolean {
 export function chooseThreadPullAction(
   settings: ThreadPullSettings,
   direction: ThreadPullDirection,
-  action: ThreadPullSlot,
+  action: ThreadPullActionId,
 ): ThreadPullSettings {
   const next = { ...settings, [direction]: action };
   for (const other of THREAD_PULL_DIRECTIONS) {
@@ -101,7 +98,7 @@ export const THREAD_PULL_DIRECTION_NAMES = {
   })`Lean right`,
 } satisfies Record<ThreadPullDirection, unknown>;
 
-export function threadPullSlotName(slot: ThreadPullSlot, resolve: M = mFallback): string {
+export function threadPullSlotName(slot: ThreadPullActionId, resolve: M = mFallback): string {
   return resolve(THREAD_PULL_ACTION_NAMES[slot]);
 }
 
