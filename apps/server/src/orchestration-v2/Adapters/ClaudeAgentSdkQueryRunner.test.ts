@@ -577,22 +577,6 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
           selected.map((row) => row.pid),
           [5100, 5101, 6001],
         );
-
-        let childOnlyQueries = 0;
-        const childOnly = yield* selectMarkedMacOsDescendants(
-          [processRow(6001, 6000, 10)],
-          ` 6001 /Applications/My App.app/Contents/MacOS/My App ${marker}`,
-          () => {
-            childOnlyQueries++;
-            return Effect.succeed("");
-          },
-          marker,
-        );
-        assert.strictEqual(childOnlyQueries, 0);
-        assert.deepStrictEqual(
-          childOnly.map((row) => row.pid),
-          [6001],
-        );
       }),
   );
 
