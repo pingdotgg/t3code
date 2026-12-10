@@ -39,6 +39,17 @@ describe("terminalUiStateStore actions", () => {
     ).toEqual([]);
   });
 
+  it("opens a closed empty drawer with only the placed terminal, never the default id", () => {
+    const store = useTerminalUiStateStore.getState();
+    store.splitTerminalVertical(THREAD_REF, "split");
+    expect(layout()).toMatchObject({ terminalOpen: true, terminalIds: ["split"] });
+
+    store.closeTerminal(THREAD_REF, "split");
+    store.newTerminal(THREAD_REF, "new");
+    expect(layout()).toMatchObject({ terminalOpen: true, terminalIds: ["new"] });
+    expect(layout().terminalIds).not.toContain(DEFAULT_THREAD_TERMINAL_ID);
+  });
+
   it("keeps a valid active terminal after closing an active split terminal", () => {
     const store = useTerminalUiStateStore.getState();
     store.splitTerminal(THREAD_REF, "terminal-2");
