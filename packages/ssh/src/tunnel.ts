@@ -1564,8 +1564,16 @@ export const resolveLoopbackSshHttpBaseUrl = Effect.fn("ssh/tunnel.resolveLoopba
   },
 );
 
-const reserveLocalTunnelPort = Effect.fn("ssh/tunnel.reserveLocalTunnelPort")(function* () {
+const reserveLocalTunnelPort = Effect.fn("ssh/tunnel.reserveLocalTunnelPort")(function* (
+  preferred?: number,
+) {
   const net = yield* NetService.NetService;
+  if (
+    preferred !== undefined &&
+    (yield* net.canListenOnHost(preferred, "127.0.0.1").pipe(Effect.orElseSucceed(() => false)))
+  ) {
+    return preferred;
+  }
   return yield* net.reserveLoopbackPort();
 });
 
@@ -1893,6 +1901,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
 ): Effect.fn.Return<SshEnvironmentManagerShape, never, Scope.Scope> {
   const managerScope = yield* Scope.Scope;
   const tunnels = new Map<string, SshTunnelEntry>();
+  const preferredPorts = new Map<string, number>();
   const tunnelClaims = new Map<string, SshTunnelEntry>();
   const pendingClaims = new Map<SshTunnelEntry, { claims: Set<string>; retained: boolean }>();
   const targetLocks = yield* KeyedLock.make<string>();
@@ -1939,6 +1948,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     if (!pending.retained && tunnels.get(entry.key) === entry) {
       // An alias can move during onboarding. Close this forward without dialing the alias again.
       tunnels.delete(entry.key);
+      preferredPorts.delete(entry.key);
       yield* closeTunnelEntry(entry);
     }
   });
@@ -2108,7 +2118,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       remotePort,
       remoteServerKind: remoteLaunch.remoteServerKind,
     });
-    const localPort = yield* reserveLocalTunnelPort();
+    const localPort = yield* reserveLocalTunnelPort(preferredPorts.get(input.key));
     const httpBaseUrl = `http://127.0.0.1:${localPort}/`;
     const wsBaseUrl = `ws://127.0.0.1:${localPort}/`;
     yield* Effect.logDebug("ssh.environment.localPort.reserved", {
@@ -2154,6 +2164,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       ),
     );
     tunnels.set(input.key, tunnelEntry);
+    preferredPorts.set(input.key, localPort);
     const spawnerService = yield* ChildProcessSpawner.ChildProcessSpawner;
     const digestService = yield* Digest.Digest;
     const fileSystemService = yield* FileSystem.FileSystem;
@@ -2435,6 +2446,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
             yield* closeTunnelEntry(entry);
           }).pipe(Effect.uninterruptible);
         }
+        preferredPorts.delete(key);
         const launcherId = yield* resolveLauncherId;
         yield* runWithSshAuth({
           key,

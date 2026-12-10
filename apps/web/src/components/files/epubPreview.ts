@@ -167,6 +167,12 @@ const legacyFonts: Record<string, string> = {
   "application/x-font-woff": "font/woff",
   "application/font-woff2": "font/woff2",
 };
+// Browsers and older tools also label JPEG data URLs, manifest items, and objects image/jpg.
+const legacyImages: Record<string, string> = { "image/jpg": "image/jpeg" };
+function normalizeImageMime(mime: string | undefined) {
+  const normalized = mime?.trim().toLowerCase();
+  return normalized && Object.hasOwn(legacyImages, normalized) ? legacyImages[normalized]! : mime;
+}
 const audiovisual: Record<string, string> = {
   mp3: "audio/mpeg",
   m4a: "audio/mp4",
@@ -191,6 +197,7 @@ const shortTitle = (value: string) =>
     .replace(/[\uD800-\uDBFF]$/, "") || undefined;
 
 function navLabelText(node: XmlNode): string {
+  if (node.name === "br") return " ";
   if (node.name === "img")
     return node.attrs.alt?.trim() ? node.attrs.alt : (node.attrs.title ?? "");
   return node.name === "#text" ? node.text : node.children.map(navLabelText).join("");
@@ -366,7 +373,7 @@ export async function openEpub(archive: JSZip) {
   >();
   for (const [id, item] of manifest) {
     const path = localPath(archive, rootfile, item.href ?? "");
-    const mime = item["media-type"];
+    const mime = normalizeImageMime(item["media-type"]);
     if (path && mime) {
       media.set(path, mime);
       if (
@@ -554,8 +561,9 @@ export async function openEpub(archive: JSZip) {
       const header = /^data:([\w.+-]+\/[\w.+-]+)?(?:;[\w.+-]+=[\w.+-]+)*;base64,/i.exec(source);
       if (!header) return "";
       const declared = header[1]?.toLowerCase();
+      const legacy = kind === "font" ? legacyFonts : legacyImages;
       const expectedMime =
-        declared && (Object.hasOwn(legacyFonts, declared) ? legacyFonts[declared] : declared);
+        declared && (Object.hasOwn(legacy, declared) ? legacy[declared] : declared);
       if (expectedMime && !Object.values(kind === "font" ? fonts : images).includes(expectedMime))
         return "";
       const cacheKey = `${kind}:${svgDepth ? "embedded:" : "blob:"}${source}`;
@@ -842,7 +850,7 @@ export async function openEpub(archive: JSZip) {
       const formTag = namespace === undefined && formTags.has(tag);
       if (tag === "object" && namespace === undefined) {
         const target = localPath(archive, base, node.attrs.data ?? "");
-        const type = node.attrs.type?.trim().toLowerCase();
+        const type = normalizeImageMime(node.attrs.type?.trim().toLowerCase());
         const ext = target ? extension(target) : "";
         const imageObject =
           target &&
@@ -918,9 +926,12 @@ export async function openEpub(archive: JSZip) {
         if (tag !== "source" && node.attrs.muted !== undefined) props += " muted";
         if (tag === "video") {
           props += " playsinline";
-          const posterHref = node.attrs.poster ?? "";
-          const poster = await resource(localPath(archive, base, posterHref));
-          if (poster) props += attr("poster", poster + urlFragment(posterHref));
+          const posterHref = (node.attrs.poster ?? "").trim();
+          const embedded = /^data:/i.test(posterHref);
+          const poster = embedded
+            ? embeddedAsset(posterHref, "raster")
+            : await resource(localPath(archive, base, posterHref));
+          if (poster) props += attr("poster", poster + (embedded ? "" : urlFragment(posterHref)));
         }
       }
       if (namespace === undefined && tag === "track") {
