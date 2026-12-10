@@ -224,7 +224,12 @@ const projectServerEntry = Effect.fn("EnvironmentToolkit.projectServerEntry")(fu
   if (server.command !== undefined || server.url !== undefined) {
     return yield* mcpServerConfig(server, existing, projectId);
   }
-  if (server.args !== undefined || server.env !== undefined || server.headers !== undefined) {
+  if (
+    server.args !== undefined ||
+    server.env !== undefined ||
+    server.headers !== undefined ||
+    server.oauth !== undefined
+  ) {
     return yield* invalid(
       "Give `command` or `url`, or only `enabled` to switch the environment's.",
     );
