@@ -73,22 +73,36 @@ export function useComposerAttachmentActions(props: {
     ];
     if (problems.length) Dialog.alert(title, problems.join("\n\n"));
   };
-  const onPickDraftMedia = async (source: ComposerMediaSource) => {
+  const onPickDraftMedia = async (
+    source: ComposerMediaSource,
+    onPending?: (delta: number) => void,
+  ) => {
     const key = props.draftKey;
     if (!key || props.locked) return;
     const insertion = captureComposerDraftInsertion(key);
+    let pending = 0;
+    const settlePending = () => {
+      if (pending) onPending?.(-pending);
+      pending = 0;
+    };
     await withDraftOperation(key, async (signal) => {
       const result = await pickComposerMedia({
         existingCount: countComposerDraftAttachmentsAfterSelection(key, insertion),
         source,
         maxVideoBytes: capabilities?.fileAttachments?.maxUploadBytes,
+        onAssetsSelected: (count) => {
+          pending = count;
+          onPending?.(count);
+        },
       });
+      // Clear placeholders in the same tick the draft gains the attachments, so no frame shows both.
+      settlePending();
       report(
         m(msg("Could not attach photo or video")),
         result.error,
         await append(key, signal, result.attachments, insertion),
       );
-    });
+    }).finally(settlePending);
   };
   const onPickDraftFiles = async () => {
     const key = props.draftKey;
