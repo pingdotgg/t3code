@@ -1175,8 +1175,8 @@ export function absoluteFilePathMatches(text: string): Array<{ index: number; pa
     // last dash that leaves a file (`/tmp/draft—final.md—the latest`).
     const nameStart = source.lastIndexOf("/") + 1;
     let path = bareFilePath(source);
-    for (let end = source.length; path === null; ) {
-      end = Math.max(source.lastIndexOf("\u2013", end - 1), source.lastIndexOf("\u2014", end - 1));
+    for (let end = source.length; path === null;) {
+      end = source.slice(0, end).search(/[\u2013\u2014][^\u2013\u2014]*$/u);
       if (end < nameStart) break;
       path = bareFilePath(source.slice(0, end));
     }
