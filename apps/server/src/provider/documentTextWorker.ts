@@ -713,13 +713,13 @@ function xml(
           ["root", "sld", "AlternateContent", "Choice", "Fallback"].includes(ancestor.name),
         )) ||
       (extension === ".odp" &&
-        (node.name === "page-thumbnail" || node.name === "frame") &&
-        stack.some((ancestor) => ancestor.name === "notes") &&
         (node.name === "page-thumbnail" ||
-          (namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS &&
+          (node.name === "frame" &&
+            namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS &&
             ODP_NOTES_PLACEHOLDERS.has(
               odfAttribute(tag.attributes, "class", [...stack, node], ODF_PRESENTATION_NS) ?? "",
-            )))) ||
+            ))) &&
+        stack.some((ancestor) => ancestor.name === "notes")) ||
       // Drawings anchored in a cell, even inline in its text, are not cell data.
       (extension === ".ods" &&
         stack.some((ancestor) => ancestor.name === "table-cell") &&
