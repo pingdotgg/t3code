@@ -620,7 +620,7 @@ export async function openEpub(archive: JSZip) {
 
     function embeddedAsset(source: string, kind: "raster" | "font" | "media"): string {
       const header =
-        /^data:([\w.+-]+\/[\w.+-]+)?(?:;[ \t]*[\w.+-]+=(?:[\w.+-]+|"[^",;\\\r\n]*"))*;base64,/i.exec(
+        /^data:([\w.+-]+\/[\w.+-]+)?(?:;[ \t]*[\w.+-]+=(?:(?:[\w.+-]|%[0-9a-f]{2})+|"[^",;\\\r\n]*"))*;base64,/i.exec(
           source,
         );
       if (!header) return "";
