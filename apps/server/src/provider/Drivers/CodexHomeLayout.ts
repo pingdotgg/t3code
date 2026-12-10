@@ -112,7 +112,10 @@ export class CodexShadowHomeFileSystemError extends Schema.TaggedError<CodexShad
 ) {
   override get message(): string {
     const target = this.targetPath === undefined ? "" : ` to '${this.targetPath}'`;
-    return `Codex shadow home filesystem operation '${this.operation}' failed for '${this.path}'${target}.`;
+    const message = `Codex shadow home filesystem operation '${this.operation}' failed for '${this.path}'${target}.`;
+    return this.operation === "symlink"
+      ? `${message} Keeping this provider's Codex sign-in separate needs symbolic links: on Windows, turn on Developer Mode.`
+      : message;
   }
 }
 
