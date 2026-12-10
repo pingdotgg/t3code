@@ -14,6 +14,7 @@ import {
   type PeerLinkName,
   type PeerLinkSummary,
 } from "@t3tools/contracts";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -256,6 +257,7 @@ const make = Effect.gen(function* () {
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const isOwnLoopback = yield* LoopbackHost;
+  const linkLocks = yield* KeyedLock.make<EnvironmentId>();
   const enabled = serverSettings.getSettings.pipe(
     Effect.map((settings) => settings.linkedEnvironmentsEnabled),
     Effect.orElseSucceed(() => false),
@@ -553,7 +555,7 @@ const make = Effect.gen(function* () {
     const urls = [input.url, ...(input.alternateUrls ?? [])];
     // The user picked a machine: link through the addresses that answer as
     // it, so one that now answers as another never receives the pairing code.
-    const { primary, peer, origins } =
+    const discovered =
       input.expectedEnvironmentId === undefined
         ? yield* answeringAt(urls)
         : yield* answeringAs(
@@ -561,6 +563,19 @@ const make = Effect.gen(function* () {
             input.expectedEnvironmentId,
             input.expectedLabel ?? input.expectedEnvironmentId,
           );
+    return yield* linkLocks.withLock(
+      discovered.peer.environmentId,
+      linkDiscovered(input, keepLinked, discovered),
+    );
+  });
+
+  // Held per environment so a batch naming one machine twice reuses the
+  // first link instead of redeeming the same one-time code again.
+  const linkDiscovered = Effect.fnUntraced(function* (
+    input: PeerLinkCreateInput,
+    keepLinked: boolean,
+    { primary, peer, origins }: Effect.Success<ReturnType<typeof answeringAt>>,
+  ) {
     const row = yield* readRow(peer.environmentId);
     const stored = Option.isSome(row) ? yield* toLink(row.value) : undefined;
     const current =
