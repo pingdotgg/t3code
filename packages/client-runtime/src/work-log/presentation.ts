@@ -942,6 +942,8 @@ export function summarizeToolGroup(
       ),
     );
   }
+  // German capitalizes nouns mid-sentence, so only the non-noun starts in the German
+  // catalog's summary labels are lowercased; keep this list in step with that catalog.
   const isGerman = /^de(?:-|$)/i.test(locale ?? "");
   const lowercaseGermanLead =
     /^(?:An|Auf|Nach|Beobachtet|Eingereihte|Geplante|Offene|Verknüpft(?:e)?|Versucht|Set up)\b/u;
