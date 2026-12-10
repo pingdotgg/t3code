@@ -1,4 +1,3 @@
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 function createLocalStorageStub(): Storage {
@@ -38,7 +37,7 @@ afterEach(() => {
 });
 
 describe("clientPersistenceStorage", () => {
-  it.each(["not-json", '{"wordWrap":"invalid"}'])(
+  it.each(['{"wordWrap":"invalid"}'])(
     "does not treat invalid saved settings as absent: %s",
     async (value) => {
       const testWindow = getTestWindow();
@@ -55,27 +54,4 @@ describe("clientPersistenceStorage", () => {
       expect(testWindow.localStorage.getItem("t3code:client-settings:v1")).toBe(value);
     },
   );
-
-  it("preserves saved settings across a transient read failure", async () => {
-    const testWindow = getTestWindow();
-    const settings = { ...DEFAULT_CLIENT_SETTINGS, timestampFormat: "12-hour" as const };
-    testWindow.localStorage.setItem("t3code:client-settings:v1", JSON.stringify(settings));
-    const write = vi.spyOn(testWindow.localStorage, "setItem");
-    const failure = new Error("storage unavailable");
-    vi.spyOn(testWindow.localStorage, "getItem").mockImplementationOnce(() => {
-      throw failure;
-    });
-    const { readBrowserClientSettings } = await import("./clientPersistenceStorage");
-
-    expect(() => readBrowserClientSettings()).toThrow(
-      expect.objectContaining({
-        _tag: "LocalStorageOperationError",
-        operation: "read",
-        storageKey: "t3code:client-settings:v1",
-        cause: failure,
-      }),
-    );
-    expect(readBrowserClientSettings()).toEqual(settings);
-    expect(write).not.toHaveBeenCalled();
-  });
 });

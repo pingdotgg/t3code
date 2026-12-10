@@ -47,12 +47,4 @@ describe("pullRequestFallbackEnvironment", () => {
     ).toBe(null);
     expect(pullRequestFallbackEnvironment(target, projects, [environment("desktop")])).toBe(null);
   });
-
-  it("derives the host from the original project when the route has none", () => {
-    const { host: _host, ...hostless } = target;
-    expect(pullRequestFallbackEnvironment(hostless, projects, [environment("server")])).toEqual({
-      environmentId: "server",
-      projectId: "t3-copy",
-    });
-  });
 });

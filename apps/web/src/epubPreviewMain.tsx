@@ -3,7 +3,7 @@ import { T } from "gt-react";
 import { createRoot } from "react-dom/client";
 import "@fontsource-variable/inter";
 import "./index.css";
-import OfficeViewer from "./components/files/OfficeViewer";
+import { OfficeFilePreview } from "./components/files/OfficeFilePreview";
 import { SharedTooltipProvider } from "./components/ui/shared-tooltip";
 import { I18nProvider } from "./i18n/I18nProvider";
 import { startI18n, whenLocaleReady } from "./i18n/runtime";
@@ -19,7 +19,7 @@ if (root) {
       <I18nProvider>
         <SharedTooltipProvider>
           {request ? (
-            <OfficeViewer {...request} kind="epub" />
+            <OfficeFilePreview {...request} kind="epub" />
           ) : (
             <p className="p-4 text-sm">
               <T>The file is unavailable.</T>

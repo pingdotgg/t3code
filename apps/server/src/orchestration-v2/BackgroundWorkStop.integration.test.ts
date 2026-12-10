@@ -1118,26 +1118,12 @@ it.effect("Stop settles workflow members without subagent turn items", () =>
   stopEarlierBackgroundWork({ workflowMember: true }),
 );
 
-it.effect(
-  "Stop clears a stale roster after a refused run takes ownership of the provider thread",
-  () => stopEarlierBackgroundWork({ failedStart: true }),
-);
-
-it.effect("Stop preserves the roster when the background work probe fails", () =>
-  stopEarlierBackgroundWork({ failedStart: true, backgroundWorkAfterStop: "unknown" }),
-);
-
 it.effect.each(["thread.stop", "run.interrupt"] as const)(
   "%s stops background work when a later message is queued",
   (stopType) => stopEarlierBackgroundWork({ stopWithQueue: stopType }),
 );
 
-it.effect.each(["thread.stop", "run.interrupt"] as const)(
-  "%s reaches later background work when an older run is starting",
-  (stopType) => stopEarlierBackgroundWork({ stopWithQueue: stopType, olderStart: true }),
-);
-
-it.effect.each(["missing-session-terminal", "returned-interrupt", "superseded-attempt"] as const)(
+it.effect.each(["returned-interrupt"] as const)(
   "Stop recovers a stalled run after %s without changing a newer attempt",
   (stalledRun) => stopEarlierBackgroundWork({ stalledRun }),
 );

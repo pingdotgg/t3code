@@ -173,49 +173,49 @@ describe("keepIdleConnections", () => {
     await closed.promise;
     agent.destroy();
   });
+});
 
-  it("keeps a connection until every response on it has finished", async () => {
-    const server = HttpResponseErrorGuard.keepIdleConnections(NodeHttp.createServer());
-    const closed = Promise.withResolvers<void>();
-    // Larger than a socket buffer, so it still has output to send after `end`.
-    const thirdBody = "x".repeat(8_000_000);
-    const held: NodeHttp.ServerResponse[] = [];
+describe("exemptLongUploadsFromRequestTimeout", () => {
+  it("keeps the request limit on every request but an accepted upload", async () => {
+    const server = HttpResponseErrorGuard.exemptLongUploadsFromRequestTimeout(
+      NodeHttp.createServer({ requestTimeout: 50, connectionsCheckingInterval: 10 }),
+    );
+    const uploadArrived = Promise.withResolvers<void>();
     server.on("request", (request, response) => {
-      if (request.url !== "/third") {
-        held.push(response);
-        return;
+      if (request.url === "/upload") {
+        HttpResponseErrorGuard.allowLongUpload(request);
+        uploadArrived.resolve();
       }
-      const [first, second] = held;
-      // All three pipelined requests are in flight when the server shuts down. The third
-      // response is ended before the first two, and the second ends after the first.
-      response.end(thirdBody);
-      server.close(() => closed.resolve());
-      first?.once("finish", () => setImmediate(() => second?.end("second-body")));
-      first?.end("first-body");
+      request.resume().on("end", () => response.end());
     });
     const port = await listen(server);
-
-    const received = await new Promise<string>((resolve, reject) => {
-      let data = "";
-      const client = NodeNet.connect(port, "127.0.0.1", () => {
-        client.write(
-          ["/first", "/second", "/third"]
-            .map((path) => `GET ${path} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n`)
-            .join(""),
-        );
+    // Each request sends its headers and holds back its body.
+    const open = (path: string) => {
+      const request = NodeHttp.request({
+        host: "127.0.0.1",
+        port,
+        path,
+        method: "POST",
+        agent: false,
+        headers: { "content-length": 1 },
       });
-      sockets.push(client);
-      client.on("data", (chunk: Buffer) => {
-        data += chunk.toString();
-      });
-      client.on("end", () => resolve(data));
-      client.on("error", reject);
-    });
+      requests.push(request);
+      request.on("error", () => {});
+      request.flushHeaders();
+      return request;
+    };
 
-    expect(received.slice(0, 1_000)).toContain("first-body");
-    expect(received.slice(0, 1_000)).toContain("second-body");
-    expect(received.endsWith(thirdBody)).toBe(true);
-    await closed.promise;
+    const upload = open("/upload");
+    await uploadArrived.promise;
+    const other = open("/other");
+    // Only the server can end this request, and Node checks the older upload in the same pass.
+    await new Promise((resolve) => other.once("close", resolve));
+
+    const uploaded = new Promise<number | undefined>((resolve) =>
+      upload.once("response", (response) => resolve(response.statusCode)),
+    );
+    upload.end("x");
+    await expect(uploaded).resolves.toBe(200);
   });
 });
 

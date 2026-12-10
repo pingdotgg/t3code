@@ -14,6 +14,11 @@ export type CommandHandler = (event: KeyboardEvent) => boolean | void;
 export type CommandHandlers = Partial<Record<KeybindingCommand, CommandHandler>>;
 
 export interface CommandScopeOptions {
+  /**
+   * The window whose keys the scope hears, this page's by default. A thread pop-out's chat is
+   * drawn in another window, which gets its own keys.
+   */
+  readonly view?: Window;
   /** Read at event time; a scope whose guard fails is skipped. */
   readonly when?: (event: KeyboardEvent) => boolean;
   /** When-clause context the dispatcher cannot know (terminalOpen, previewOpen), read at event time. */
@@ -69,11 +74,15 @@ export function isInsideKeybindingCapture(target: EventTarget | null): boolean {
 }
 
 function scopeCommandHandler(scope: CommandScope, event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229) return undefined;
   const { commands, options } = scope;
   const command = resolveShortcutCommand(
     event,
     options.keybindings?.() ?? appAtomRegistry.get(primaryServerKeybindingsAtom),
-    { context: { ...readFocusContext(event), ...options.context?.() } },
+    {
+      matchCommand: (candidate) => commands[candidate] !== undefined,
+      readContext: () => ({ ...readFocusContext(event), ...options.context?.() }),
+    },
   );
   return command === null ? undefined : commands[command];
 }
@@ -93,42 +102,50 @@ function runScope(scope: CommandScope, event: KeyboardEvent): boolean {
  * consume it. Capture scopes have already run (and declined) by the time a widget sees it.
  */
 export function hasCommandForKeyDown(event: KeyboardEvent): boolean {
+  const view = event.view ?? window;
   return globalScopes.some(
     (scope) =>
+      (scope.options.view ?? window) === view &&
       (!scope.options.when || scope.options.when(event)) &&
       scopeCommandHandler(scope, event) !== undefined,
   );
 }
 
-function runScopes(scopes: readonly CommandScope[], event: KeyboardEvent): boolean {
+const hears = (scope: CommandScope, view: Window) => (scope.options.view ?? window) === view;
+
+function runScopes(scopes: readonly CommandScope[], event: KeyboardEvent, view: Window): boolean {
   for (let index = scopes.length - 1; index >= 0; index -= 1) {
     if (event.defaultPrevented) return true;
     const scope = scopes[index];
-    if (scope && runScope(scope, event)) return true;
+    if (scope && hears(scope, view) && runScope(scope, event)) return true;
   }
   return false;
 }
 
-function dispatchCaptureKeyDown(event: KeyboardEvent): void {
+function dispatchCaptureKeyDown(event: KeyboardEvent, view: Window): void {
   if (isInsideKeybindingCapture(event.target)) return;
-  runScopes(captureScopes, event);
+  runScopes(captureScopes, event, view);
 }
 
-function dispatchKeyDown(event: KeyboardEvent): void {
-  const consumed = runScopes(globalScopes, event) || event.defaultPrevented;
-  for (const scope of observerScopes.slice()) scope.options.observe?.(event, consumed);
+function dispatchKeyDown(event: KeyboardEvent, view: Window): void {
+  const consumed = runScopes(globalScopes, event, view) || event.defaultPrevented;
+  for (const scope of observerScopes.slice()) {
+    if (hears(scope, view)) scope.options.observe?.(event, consumed);
+  }
 }
 
-let keydownInstalled = false;
-function ensureKeydownListener() {
-  if (keydownInstalled || typeof window === "undefined") return;
-  keydownInstalled = true;
-  window.addEventListener("keydown", dispatchCaptureKeyDown, true);
-  window.addEventListener("keydown", dispatchKeyDown);
+const keydownWindows = new WeakSet<Window>();
+function ensureKeydownListener(view: Window | undefined) {
+  if (typeof window === "undefined") return;
+  const target = view ?? window;
+  if (keydownWindows.has(target)) return;
+  keydownWindows.add(target);
+  target.addEventListener("keydown", (event) => dispatchCaptureKeyDown(event, target), true);
+  target.addEventListener("keydown", (event) => dispatchKeyDown(event, target));
 }
 
 function pushScope(list: CommandScope[], scope: CommandScope): () => void {
-  ensureKeydownListener();
+  ensureKeydownListener(scope.options.view);
   list.push(scope);
   return () => {
     const index = list.lastIndexOf(scope);

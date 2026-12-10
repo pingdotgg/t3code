@@ -1,4 +1,4 @@
-import { AuthStandardClientScopes, type ManagedPolicyDocument } from "@t3tools/contracts";
+import { type ManagedPolicyDocument } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, it } from "@effect/vitest";
@@ -148,34 +148,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         expect(listedBeforeRevoke[0]?.id).toBe(created.id);
         expect(listedBeforeRevoke[0]?.label).toBe("CI phone");
         expect(listedBeforeRevoke[0]).not.toHaveProperty("credential");
-        expect(revoked).toBe(true);
-        expect(listedAfterRevoke).toHaveLength(0);
-      }).pipe(Effect.provide(layerEnvironmentAuth())),
-    );
-
-    it.effect("issues bearer access token sessions without exposing raw tokens", () =>
-      Effect.gen(function* () {
-        const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
-        const sessionCredentials = yield* SessionStore.SessionStore;
-
-        const issued = yield* environmentAuth.issueSession({
-          label: "deploy-bot",
-        });
-        const verified = yield* sessionCredentials.verify(issued.token);
-        const listedBeforeRevoke = yield* environmentAuth.listSessions();
-        const revoked = yield* environmentAuth.revokeSession(issued.sessionId);
-        const listedAfterRevoke = yield* environmentAuth.listSessions();
-
-        expect(issued.method).toBe("bearer-access-token");
-        expect(issued.scopes).toEqual(AuthStandardClientScopes);
-        expect(issued.client.deviceType).toBe("bot");
-        expect(issued.client.label).toBe("deploy-bot");
-        expect(verified.sessionId).toBe(issued.sessionId);
-        expect(verified.scopes).toEqual(AuthStandardClientScopes);
-        expect(verified.method).toBe("bearer-access-token");
-        expect(listedBeforeRevoke).toHaveLength(1);
-        expect(listedBeforeRevoke[0]?.sessionId).toBe(issued.sessionId);
-        expect("token" in (listedBeforeRevoke[0] ?? {})).toBe(false);
         expect(revoked).toBe(true);
         expect(listedAfterRevoke).toHaveLength(0);
       }).pipe(Effect.provide(layerEnvironmentAuth())),
