@@ -9,8 +9,6 @@
     "dev:share": "node scripts/dev-runner.ts dev --share",
     "dev:server": "node scripts/dev-runner.ts dev:server",
     "dev:web": "node scripts/dev-runner.ts dev:web",
-    "dev:hosted": "VITE_HOSTED_APP_CHANNEL=latest infisical run --env=dev -- node scripts/dev-runner.ts dev:web",
-    "dev:hosted:share": "VITE_HOSTED_APP_CHANNEL=latest infisical run --env=dev -- node scripts/dev-runner.ts dev --share --built",
     "dev:marketing": "vp run --filter @t3tools/marketing dev",
     "dev:desktop": "node scripts/dev-runner.ts dev:desktop",
     "migrate-dev-db": "node apps/server/scripts/migrate-dev-db.ts",

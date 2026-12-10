@@ -84,22 +84,22 @@ jobs:
       # in Infisical. The public config goes to the build through GITHUB_ENV; the Cloudflare
       # credentials go only to the upload and promote steps, as upstream keeps its Vercel
       # secrets off the build.
+      - id: infisical_auth
+        name: Log in to Infisical via OIDC
+        uses: ./.depot/actions/infisical-oidc-login
+        with:
+          api-url: ${{ env.INFISICAL_API_URL }}
+          identity-id: ${{ env.INFISICAL_IDENTITY_ID }}
+
       - id: infisical
         name: Load public config and Cloudflare credentials from Infisical
         shell: bash
+        env:
+          INFISICAL_ACCESS_TOKEN: ${{ steps.infisical_auth.outputs.access-token }}
         run: |
           set -euo pipefail
-          sep="?"; [[ "$ACTIONS_ID_TOKEN_REQUEST_URL" == *"?"* ]] && sep="&"
-          oidc=$(curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "${ACTIONS_ID_TOKEN_REQUEST_URL}${sep}audience=infisical" | jq -er .value)
-          echo "::add-mask::$oidc"
-          token=$(curl -fsS -X POST "$INFISICAL_API_URL/api/v1/auth/oidc-auth/login" \
-            -H 'Content-Type: application/json' \
-            -d "$(jq -n --arg id "$INFISICAL_IDENTITY_ID" --arg jwt "$oidc" '{identityId: $id, jwt: $jwt}')" \
-            | jq -er .accessToken)
-          echo "::add-mask::$token"
           secrets=$(curl -fsS -G "$INFISICAL_API_URL/api/v3/secrets/raw" \
-            -H "Authorization: Bearer $token" \
+            -H "Authorization: Bearer $INFISICAL_ACCESS_TOKEN" \
             --data-urlencode "workspaceId=$INFISICAL_PROJECT_ID" \
             --data-urlencode environment=prod \
             --data-urlencode secretPath=/ \

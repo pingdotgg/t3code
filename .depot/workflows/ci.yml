@@ -3,7 +3,7 @@
 #
 # Changes made by the migration:
 # - Added .depot/ paths alongside .github/ in checkout sparse-checkout (kept .github/ so steps that still reference it keep working)
-# - Rewrote .github/ path references to .depot/ (local actions are copies in .depot/actions)
+# - Rewrote .github/ path references to .depot/ (except shared ci-changes and setup-apt-mirrors actions)
 #
 # Changes made by hand after the migration (redo these when regenerating):
 # - runs-on: Blacksmith labels mapped to the same size on Depot (8 vCPU -> depot-ubuntu-24.04-8,
@@ -11,7 +11,7 @@
 # - Removed mobile_native_static_analysis and its entry in check.needs: it needs macOS, which Depot CI lacks.
 # - setup-ci-deps gets task-cache-write-token: Depot CI has no GitHub OIDC, so cache uploads use a writer token.
 # - Removed id-token: write: with a Depot OIDC token present, Vite+ and the cache hook send it instead of the writer login.
-# - Added the graft job (vp run graft:check) and its entry in check.needs.
+# - Folded `vp run graft:check` into the lint job.
 name: CI
 on:
   pull_request:
@@ -56,7 +56,6 @@ jobs:
             /pnpm-workspace.yaml
             /.github/scripts/ci-changes.cjs
             /.github/actions/ci-changes/
-            /.depot/actions/ci-changes/
             /*/package.json
             /*/*/package.json
             /apps/mobile-nitro/Modules/*/package.json
@@ -64,7 +63,7 @@ jobs:
           sparse-checkout-cone-mode: false
       - name: Detect affected jobs
         id: detect
-        uses: ./.depot/actions/ci-changes
+        uses: ./.github/actions/ci-changes
   # Lint and the desktop build each get a runner so they run side by side.
   # Typecheck shares the build's install. Lint always runs: it formats every
   # file, docs included. The `Check` job at the end of this file passes only
@@ -116,26 +115,10 @@ jobs:
         run: vp run --filter @t3tools/issue-tracker-linear generate --check
       - name: Check i18n catalogs
         run: vp run i18n:check
-      - name: Check
-        run: vp check
-  # The fork's graft (.grafts/plana) must still validate against the upstream
-  # commit it was last verified on.
-  graft:
-    permissions:
-      contents: read
-    name: Graft
-    runs-on: depot-ubuntu-24.04-8
-    timeout-minutes: 15
-    steps:
-      - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-      - name: Setup Vite+
-        uses: ./.depot/actions/setup-ci-deps
-        with:
-          task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
-          task-cache-write-token: ${{ secrets.T3_TASK_CACHE_WRITE_TOKEN }}
       - name: Check the fork graft
         run: vp run graft:check
+      - name: Check
+        run: vp check
   build:
     permissions:
       contents: read
@@ -153,7 +136,7 @@ jobs:
             !/.repos/
             !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
           sparse-checkout-cone-mode: false
-      - uses: ./.depot/actions/setup-apt-mirrors
+      - uses: ./.github/actions/setup-apt-mirrors
         if: needs.changes.outputs.build != 'false'
       # Runs in the background while Vite+ installs; the step before the build waits for it.
       # Xvfb is for the desktop launch check below.
@@ -298,7 +281,7 @@ jobs:
             !/.repos/
             !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
           sparse-checkout-cone-mode: false
-      - uses: ./.depot/actions/setup-apt-mirrors
+      - uses: ./.github/actions/setup-apt-mirrors
       # The desktop tests compile the browser secret helper. The install runs in
       # the background while Vite+ installs; the step before the tests waits for it.
       - name: Start installing browser secret helper build libraries
@@ -472,7 +455,7 @@ jobs:
           sparse-checkout-cone-mode: false
       - name: Detect affected jobs
         id: changes
-        uses: ./.depot/actions/ci-changes
+        uses: ./.github/actions/ci-changes
       - name: Setup Vite+
         if: steps.changes.outputs.test_server != 'false'
         uses: ./.depot/actions/setup-ci-deps
@@ -652,7 +635,7 @@ jobs:
   check:
     name: Check
     if: ${{ always() }}
-    needs: [changes, lint, graft, build, test, test_web, test_server, rust, release_smoke]
+    needs: [changes, lint, build, test, test_web, test_server, rust, release_smoke]
     runs-on: depot-ubuntu-latest # was: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 5
     steps:
@@ -662,10 +645,9 @@ jobs:
         run: |
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           # A job may skip only when `changes` said every gate it represents was
-          # not needed. Gates are keyed by job name, except merged Build and the
-          # macOS lint.
+          # not needed. Gates are keyed by job name, except merged Build.
           echo "$RESULTS" | jq -e '.changes.outputs as $gates
-            | {build: ["build", "typecheck", "desktop_launch"], mobile_native_static_analysis: ["mobile_native"]} as $renamed
+            | {build: ["build", "typecheck", "desktop_launch"]} as $renamed
             | all(to_entries[];
                 .value.result == "success"
                 or (.value.result == "skipped"

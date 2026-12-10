@@ -13,14 +13,15 @@ stage=/var/lib/executor-backup
 mkdir -p "$stage"
 find "$stage" -mindepth 1 -delete
 name="executor-$(date -u +%Y%m%dT%H%M%SZ).tar.zst.age"
+ARCHIVE="$stage/$name"
 
 # An unmounted disk would archive an empty directory that still looks like a fresh backup.
 mountpoint -q "$DATA_DIR" || { echo "$DATA_DIR is not mounted" >&2; exit 1; }
-trap 'systemctl start "$EXECUTOR_UNIT"' EXIT
+trap 'rm -f "$ARCHIVE"; systemctl start "$EXECUTOR_UNIT"' EXIT
 trap 'exit 1' INT TERM
 stopped=$(date +%s.%N)
 systemctl stop "$EXECUTOR_UNIT"
-tar -C "$DATA_DIR" --exclude=./lost+found -cf - . | zstd -q -T0 | age -r "$AGE_RECIPIENT" >"$stage/$name"
+tar -C "$DATA_DIR" --exclude=./lost+found -cf - . | zstd -q -T0 | age -r "$AGE_RECIPIENT" >"$ARCHIVE"
 systemctl start "$EXECUTOR_UNIT"
 echo "Executor was stopped $(awk -v a="$stopped" -v b="$(date +%s.%N)" 'BEGIN { printf "%.1f", b - a }') s"
 
@@ -28,12 +29,19 @@ echo "Executor was stopped $(awk -v a="$stopped" -v b="$(date +%s.%N)" 'BEGIN { 
 # Pass credentials via curl config on stdin so they never appear in process argv.
 printf 'user = "%s:%s"\n' "$R2_ACCESS_KEY_ID" "$R2_SECRET_ACCESS_KEY" | \
   curl -sS --fail-with-body --retry 3 --max-time 900 --aws-sigv4 "aws:amz:auto:s3" \
-    -K - --upload-file "$stage/$name" "$R2_URL/$name"
-echo "Uploaded $name ($(stat -c %s "$stage/$name") bytes)"
-find "$stage" -mindepth 1 -delete
+    -K - --upload-file "$ARCHIVE" "$R2_URL/$name"
+echo "Uploaded $name ($(stat -c %s "$ARCHIVE") bytes)"
+rm -f "$ARCHIVE"
+healthy=0
 for _ in $(seq 240); do
-  curl -sf -o /dev/null --max-time 2 "$HEALTH_URL" && exit 0
+  if curl -sf -o /dev/null --max-time 2 "$HEALTH_URL"; then
+    healthy=1
+    break
+  fi
   sleep 0.5
 done
-echo "Executor is not healthy after the backup" >&2
-exit 1
+if [ "$healthy" -ne 1 ]; then
+  echo "Executor is not healthy after the backup" >&2
+  exit 1
+fi
+[ -n "${EXECUTOR_BACKUP_HEALTHCHECK_URL:-}" ] && curl -fsS -m 10 "$EXECUTOR_BACKUP_HEALTHCHECK_URL" >/dev/null || true
