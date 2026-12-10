@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  canUseSubagentStopTarget,
   resolveOverviewSubagentStopTarget,
   type OverviewSubagentStopTarget,
 } from "@t3tools/client-runtime/state/thread-subagents";
@@ -15,6 +16,7 @@ import { useState } from "react";
 
 import * as Dialog from "../../components/ui/Dialog";
 import type { TreeRowStop } from "../../components/ui/TreeRow.types";
+import { useEnvironmentServerConfig } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentScope } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
@@ -45,12 +47,23 @@ export function useSubagentStop(props: {
     orchestrationEnvironment.stopWorkflow.permissionAtom(props.environmentId),
   );
   const canInterrupt = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
+  const remoteTaskStop =
+    useEnvironmentServerConfig(props.environmentId)?.environment.capabilities.remoteTaskStop ===
+    true;
   const stopWorkflow = useAtomCommand(orchestrationEnvironment.stopWorkflow);
   const interruptTurn = useAtomCommand(threadEnvironment.interruptTurn);
   const [phase, setPhase] = useState<"idle" | "confirming" | "stopping">("idle");
 
   const workflow = target?.kind === "workflow";
-  if (target === null || !(workflow ? canStopWorkflow : canInterrupt)) return null;
+  if (
+    target === null ||
+    !canUseSubagentStopTarget(target, {
+      operate: canInterrupt,
+      operateWorkflow: canStopWorkflow,
+      remoteTaskStop,
+    })
+  )
+    return null;
 
   const busy = phase !== "idle";
   const stopping = phase === "stopping";

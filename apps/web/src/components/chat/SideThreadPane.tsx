@@ -289,6 +289,8 @@ export default function SideThreadPane(props: {
         active: subagentRunning,
         canOperate,
         canOperateWorkflow,
+        // This pane shows a thread here, never a task in a linked environment.
+        canStopRemoteTask: false,
       });
 
   const stopSubagent = async () => {

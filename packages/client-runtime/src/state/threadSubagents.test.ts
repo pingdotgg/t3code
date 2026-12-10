@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  EnvironmentId,
   NodeId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -10,6 +11,7 @@ import {
 import * as DateTime from "effect/DateTime";
 
 import {
+  canUseSubagentStopTarget,
   deriveThreadTurnSubagents,
   resolveSubagentPillSegment,
   resolveSubagentStopTarget,
@@ -236,6 +238,31 @@ describe("resolveSubagentStopTarget", () => {
       expect(resolveSubagentStopTarget({ ...stopAgent, status, childThreadId: null })).toBeNull();
     },
   );
+
+  it("stops a task in a linked environment through its parent, by the parent's task id", () => {
+    const remoteChild = {
+      environmentId: EnvironmentId.make("environment-box"),
+      threadId: ThreadId.make("thread-on-the-box"),
+      label: "Box",
+    };
+    const remoteAgent = { ...stopAgent, childThreadId: null };
+    // Stop ends one run there, so a task with no run to name offers none.
+    expect(resolveSubagentStopTarget({ ...remoteAgent, remoteChild })).toBeNull();
+    const target = resolveSubagentStopTarget({
+      ...remoteAgent,
+      remoteChild: { ...remoteChild, runId: RunId.make("run-on-the-box") },
+    });
+    // The thread there is never named: it is not a thread of the parent's environment.
+    expect(target).toEqual({
+      kind: "remoteTask",
+      input: { threadId: stopAgent.threadId, subagentId: stopAgent.id },
+    });
+    const access = { operate: true, operateWorkflow: true, remoteTaskStop: true };
+    expect(canUseSubagentStopTarget(target!, access)).toBe(true);
+    // An older server refuses the stop, and a viewer who cannot operate may not send it.
+    expect(canUseSubagentStopTarget(target!, { ...access, remoteTaskStop: false })).toBe(false);
+    expect(canUseSubagentStopTarget(target!, { ...access, operate: false })).toBe(false);
+  });
 
   it.each(["idle", "completed", "failed", "cancelled", "interrupted"] as const)(
     "offers no Stop for a %s agent",

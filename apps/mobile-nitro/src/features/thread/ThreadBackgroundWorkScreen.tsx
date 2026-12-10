@@ -10,6 +10,10 @@ import {
   type PendingBackgroundWorkItem,
   presentPendingBackgroundWork,
 } from "@t3tools/client-runtime/state/thread-execution";
+import {
+  subagentThreadTarget,
+  type SubagentThreadTarget,
+} from "@t3tools/client-runtime/state/thread-subagents";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { useEffect, useState } from "react";
@@ -19,13 +23,18 @@ import { Text, View } from "nitro-ui-renderer";
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { environmentThreadShells, threadEnvironment } from "../../state/threads.ts";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  threadEnvironment,
+} from "../../state/threads.ts";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
+import { useLinkedThreadReach } from "./ThreadAgentsScreen.tsx";
 
 const KIND_LABELS = {
   subagent: msg("Subagent"),
@@ -51,11 +60,13 @@ function usePendingBackgroundWork(threadRef: ScopedThreadRef, resolve: MessageRe
 
 function BackgroundWorkRow(props: {
   readonly item: PendingBackgroundWorkItem;
-  readonly onOpen: (item: PendingBackgroundWorkItem) => void;
+  /** Where the agent's thread opens, here or in a linked environment; null when it has none. */
+  readonly openTarget: SubagentThreadTarget | null;
+  readonly onOpen: (target: SubagentThreadTarget, title: string) => void;
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const { item } = props;
+  const { item, openTarget } = props;
   const row = (
     <View
       layout={{
@@ -75,17 +86,17 @@ function BackgroundWorkRow(props: {
           {m(KIND_LABELS[item.kind])}
         </Text>
       </View>
-      {item.childThreadId === undefined ? null : (
+      {openTarget === null ? null : (
         <Icon name="chevron.right" size={12} color={theme.iconSubtle} />
       )}
     </View>
   );
   return (
     <View>
-      {item.childThreadId === undefined ? (
+      {openTarget === null ? (
         row
       ) : (
-        <Pressable onPress={() => props.onOpen(item)}>{row}</Pressable>
+        <Pressable onPress={() => props.onOpen(openTarget, item.label)}>{row}</Pressable>
       )}
       <View layout={{ height: 1 }} style={{ background: theme.border }} />
     </View>
@@ -102,7 +113,43 @@ export function ThreadBackgroundWorkScreen() {
     environmentId: params.environmentId,
     threadId: params.threadId,
   }));
-  const { presentation } = usePendingBackgroundWork(threadRef, m);
+  const { tasks, presentation } = usePendingBackgroundWork(threadRef, m);
+  const turnItems = useAtomValue(
+    environmentThreadDetails.threadAtom(threadRef),
+    (detail) => detail?.projection.turnItems,
+  );
+  // A task in a linked environment has no thread here; its turn item names the thread there.
+  const rows = (presentation?.items ?? []).map((item) => {
+    const pending = tasks.find((candidate) => candidate.taskId === item.taskId);
+    const itemKey = pending?.nativeItemId ?? item.taskId;
+    const turnItem = turnItems?.findLast((candidate) =>
+      pending?.itemId === undefined
+        ? (candidate.nativeItemRef?.nativeId || candidate.id) === itemKey
+        : candidate.id === pending.itemId,
+    );
+    const remoteChild =
+      item.kind === "subagent" && turnItem?.type === "subagent" ? turnItem.remoteChild : undefined;
+    return { item, childThreadId: item.childThreadId ?? null, remoteChild };
+  });
+  const reach = useLinkedThreadReach(threadRef.environmentId, rows);
+  const open = (target: SubagentThreadTarget, title: string) => {
+    if (target.linked !== undefined) {
+      navigation.replace("LinkedThread", {
+        viaEnvironmentId: target.linked.viaEnvironmentId,
+        environmentId: target.environmentId,
+        threadId: target.threadId,
+        label: target.linked.label,
+        title,
+      });
+      return;
+    }
+    navigation.replace("Thread", {
+      environmentId: target.environmentId,
+      threadId: target.threadId,
+      title,
+      subtitle: "",
+    });
+  };
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <ScrollPage paddingHorizontal={20} paddingBottom={24}>
@@ -117,19 +164,21 @@ export function ThreadBackgroundWorkScreen() {
             {m(msg("Nothing running in the background."))}
           </Text>
         ) : (
-          presentation.items.map((item) => (
+          rows.map((row) => (
             <BackgroundWorkRow
-              key={item.taskId}
-              item={item}
-              onOpen={(opened) => {
-                if (opened.childThreadId === undefined) return;
-                navigation.replace("Thread", {
-                  environmentId: threadRef.environmentId,
-                  threadId: opened.childThreadId,
-                  title: opened.label,
-                  subtitle: "",
-                });
-              }}
+              key={row.item.taskId}
+              item={row.item}
+              openTarget={
+                row.item.kind === "subagent"
+                  ? subagentThreadTarget(
+                      row,
+                      threadRef.environmentId,
+                      reach.ownConnection,
+                      reach.isLinked,
+                    )
+                  : null
+              }
+              onOpen={open}
             />
           ))
         )}
