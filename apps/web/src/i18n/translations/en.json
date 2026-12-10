@@ -9393,6 +9393,7 @@
   "3a81dfd73de98e14": "Cancel voice input",
   "6d1165b931746846": "Skip",
   "af3f008d527296eb": "Stop voice input",
+  "f0b5887a12663c84": "Press the microphone to start dictating.",
   "f2b995a78c426a3c": ["Stashed prompts: ", ["count"], ". Open stash."],
   "fdef2f64c0315320": "Stash",
   "d016468aeddc1f00": "(empty)",

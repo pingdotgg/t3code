@@ -2143,7 +2143,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // The mic shares the send button's capsule. An error keeps its own capsule, and a pending
   // question's text Submit stays apart.
   const joinsSpeechControls = speechInput.state.phase !== "error" && pendingPrimaryAction === null;
-  const speechControls = speechInput.available ? (
+  // A first-use model download reports beside the mic, in the pill's own preparing layout.
+  const speechDownload = speechInput.state.phase === "idle" ? (speechInput.download ?? null) : null;
+  const speechControls = speechDownload ? (
+    <ComposerSpeechRecordingPill
+      joined={joinsSpeechControls}
+      state={{ ...speechInput.state, phase: "preparing" }}
+      progress={speechDownload}
+      cancelShortcutLabel={null}
+      level={0}
+      onStart={() => {}}
+      onStop={() => {}}
+      onCancel={() => void speechInput.setup.cancelDownload()}
+      onSkipPostProcessing={() => {}}
+    />
+  ) : speechInput.available ? (
     <>
       <ComposerSpeechRecordingPill
         joined={joinsSpeechControls}
@@ -4439,7 +4453,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     hideCompactToggle={dictationTakesFooter}
                     keepFullHistory={props.keepFullHistory}
                     onToggleKeepFullHistory={props.onToggleKeepFullHistory}
-                    speechActionExpanded={speechInput.state.phase !== "idle"}
+                    speechActionExpanded={
+                      speechInput.state.phase !== "idle" || speechDownload !== null
+                    }
                     speechAction={joinsSpeechControls ? speechControls : null}
                   >
                     {joinsSpeechControls ? null : speechControls}
