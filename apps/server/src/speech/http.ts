@@ -13,6 +13,7 @@ import {
   requiredScopesForServerSettingsPatch,
   TextGenerationError,
 } from "@t3tools/contracts";
+import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -40,9 +41,22 @@ import * as SpeechSynthesisStreams from "./synthesisStreams.ts";
 const parseAudio = Option.liftThrowable(decodeSpeechPcmRequest);
 const isTextGenerationError = Schema.is(TextGenerationError);
 
-// Recordings have no length limit, so these routes lift the default API body limit.
+// The body is buffered in memory, so it keeps a bound: about 4.6 hours of 16 kHz Float32 PCM,
+// far past any dictation, rather than the default API limit.
+const MAX_TRANSCRIBE_BODY_BYTES = 1024 * 1024 * 1024;
+
 const bodyLimit = Layer.succeed(EnvironmentVoiceBodyLimit, (effect) =>
-  effect.pipe(Effect.provideService(HttpServerRequest.MaxBodySize, undefined)),
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    if (Number(request.headers["content-length"]) > MAX_TRANSCRIBE_BODY_BYTES)
+      return yield* failEnvironmentInvalidRequest("invalid_audio");
+    return yield* effect.pipe(
+      Effect.provideService(
+        HttpServerRequest.MaxBodySize,
+        ByteSize.bytes(MAX_TRANSCRIBE_BODY_BYTES),
+      ),
+    );
+  }),
 );
 
 const mapSpeechError = <A, R>(effect: Effect.Effect<A, SpeechService.SpeechError, R>) =>
