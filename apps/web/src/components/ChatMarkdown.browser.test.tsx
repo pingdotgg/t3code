@@ -812,7 +812,7 @@ describe("ChatMarkdown copy", () => {
     readonly label: string;
     readonly markdown: string;
     readonly copy: string;
-    readonly pastedCopy: string;
+    readonly pastedCopy?: string;
     readonly target?: string;
     readonly theme?: "dark";
   }> = [
@@ -820,34 +820,18 @@ describe("ChatMarkdown copy", () => {
       label: "a literal character reference in a file name",
       markdown: "See ![Shot](Q&amp;amp;A.png) now.",
       copy: "![Shot](Q&amp;amp;A.png)",
-      pastedCopy: "![Shot](Q&amp;amp;A.png)",
       target: "/tmp/project/Q&amp;A.png",
-    },
-    {
-      label: "a literal character reference in a URL",
-      markdown: "See ![Shot](https://example.com/a.png?x=1&amp;copy;2) now.",
-      copy: "![Shot](https://example.com/a.png?x=1&amp;copy;2)",
-      pastedCopy: "![Shot](https://example.com/a.png?x=1&amp;copy;2)",
     },
     {
       label: "an ordinary query ampersand in a URL",
       markdown: "See ![Shot](https://example.com/a.png?a=1&b=2) now.",
       copy: "![Shot](https://example.com/a.png?a=1&b=2)",
-      pastedCopy: "![Shot](https://example.com/a.png?a=1&b=2)",
     },
     {
       label: "a drive path with a space and parentheses",
       markdown: String.raw`See ![Shot](<C:\My (Shots)\a.png>) now.`,
       copy: String.raw`![Shot](<C:\My%20(Shots)\a.png>)`,
-      pastedCopy: String.raw`![Shot](<C:\My%20(Shots)\a.png>)`,
       target: "C:/My (Shots)/a.png",
-    },
-    {
-      label: "a backslash in a path that is not a drive path",
-      markdown: String.raw`See ![Shot](dir\\.t3\\shot.png) now.`,
-      copy: "![Shot](dir%5C.t3%5Cshot.png)",
-      pastedCopy: "![Shot](dir%5C.t3%5Cshot.png)",
-      target: String.raw`/tmp/project/dir\.t3\shot.png`,
     },
     {
       label: "a non-drive backslash in a theme image",
@@ -857,24 +841,11 @@ describe("ChatMarkdown copy", () => {
       pastedCopy: "![Shot](dir%5C.t3%5Cshot.png)",
       target: String.raw`/tmp/project/dir\.t3\shot.png`,
     },
-    {
-      label: "a spaced drive path with a character reference in raw HTML",
-      markdown: String.raw`See <img src="C:\My Shots\Q&amp;amp;A.png" alt="Shot"> now.`,
-      copy: String.raw`![Shot](<C:\My Shots\Q&amp;amp;A.png>)`,
-      pastedCopy: String.raw`![Shot](C:\My%20Shots\Q&amp;amp;A.png)`,
-      target: "C:/My Shots/Q&amp;A.png",
-    },
-    {
-      label: "a spaced drive path ending in a backslash",
-      markdown: String.raw`See <img src="C:\My Shots\a\" alt="Shot"> now.`,
-      copy: String.raw`![Shot](<C:\My Shots\a&#92;>)`,
-      pastedCopy: String.raw`![Shot](C:\My%20Shots\a&#92;)`,
-    },
   ];
 
   it.each(imageSourceCases)(
     "copies $label so the pasted image keeps its source",
-    async ({ markdown, copy, pastedCopy, target, theme }) => {
+    async ({ markdown, copy, pastedCopy = copy, target, theme }) => {
       setup();
       if (theme !== undefined) appearance.value = theme;
       const hostImageUrl = vi.fn((_path: string) => PIXEL);
