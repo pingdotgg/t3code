@@ -215,13 +215,45 @@ export const CodexDriver: ProviderDriver<
     const ownsHome =
       config.homePath.trim().length > 0 ||
       environment.some((variable) => variable.name.toUpperCase() === "CODEX_HOME");
-    const homeConfig = ownsHome
-      ? inheritedHomeConfig
-      : yield* withCodexInstanceShadowHome(
-          (yield* ServerConfig.ServerConfig).stateDir,
-          instanceId,
-          inheritedHomeConfig,
-        );
+    const instanceShadowConfig =
+      ownsHome || config.shadowHomePath.trim()
+        ? undefined
+        : yield* withCodexInstanceShadowHome(
+            (yield* ServerConfig.ServerConfig).stateDir,
+            instanceId,
+            inheritedHomeConfig,
+          );
+    const shadowLayout = yield* resolveCodexHomeLayout(instanceShadowConfig ?? inheritedHomeConfig);
+    const homeConfig = yield* materializeCodexShadowHome(shadowLayout).pipe(
+      Effect.as(instanceShadowConfig ?? inheritedHomeConfig),
+      Effect.catchTags({
+        CodexShadowHomeFileSystemError: (cause) =>
+          // Windows denies symlinks without Developer Mode; the private folder alone still keeps the sign-in apart.
+          instanceShadowConfig !== undefined &&
+          cause.operation === "symlink" &&
+          shadowLayout.effectiveHomePath !== undefined
+            ? Effect.logWarning("Codex shared state is not linked; using a private Codex home.", {
+                instanceId,
+                cause: cause.message,
+              }).pipe(
+                Effect.as({
+                  ...inheritedHomeConfig,
+                  homePath: shadowLayout.effectiveHomePath,
+                  shadowHomePath: "",
+                }),
+              )
+            : Effect.fail(cause),
+      }),
+      Effect.mapError(
+        (cause) =>
+          new ProviderDriverError({
+            driver: DRIVER_KIND,
+            instanceId,
+            detail: cause.message,
+            cause,
+          }),
+      ),
+    );
     const homeLayout = yield* resolveCodexHomeLayout(homeConfig);
     const continuationIdentity = codexContinuationIdentity(homeLayout);
     const stampInstance = withInstanceIdentity({
@@ -239,17 +271,6 @@ export const CodexDriver: ProviderDriver<
         canInstall: ["", "codex"].includes(config.binaryPath.trim()),
       },
     });
-    yield* materializeCodexShadowHome(homeLayout).pipe(
-      Effect.mapError(
-        (cause) =>
-          new ProviderDriverError({
-            driver: DRIVER_KIND,
-            instanceId,
-            detail: cause.message,
-            cause,
-          }),
-      ),
-    );
     const effectiveConfig = {
       ...config,
       enabled,
