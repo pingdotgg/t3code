@@ -29,6 +29,8 @@ require_cmd() {
 ensure_zig() {
   if [[ -n "${GHOSTTY_ZIG}" ]]; then
     [[ -x "${GHOSTTY_ZIG}" ]] || die "GHOSTTY_ZIG is not executable: ${GHOSTTY_ZIG}"
+    # The build runs from the Ghostty checkout, so pin a relative path to the invocation directory.
+    GHOSTTY_ZIG="$(cd "$(dirname "${GHOSTTY_ZIG}")" && pwd)/$(basename "${GHOSTTY_ZIG}")"
     return
   fi
   if command -v zig >/dev/null 2>&1 && [[ "$(zig version)" == "${GHOSTTY_ZIG_VERSION}" ]]; then
