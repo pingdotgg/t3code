@@ -134,14 +134,15 @@ describe("readDeviceDetail", () => {
     }),
   );
 
-  it.effect("reads Android settings and the focused package", () =>
+  it.effect("reads Android settings and the focused package with mobile data only", () =>
     Effect.gen(function* () {
       const { ready } = makeReady((call) => {
         const key = call.args.join(" ");
         if (key.endsWith("cmd uimode night")) return { stdout: "Night mode: yes\n" };
         if (key.endsWith("font_scale")) return { stdout: "0.85\n" };
         if (key.endsWith("animator_duration_scale")) return { stdout: "0\n" };
-        if (key.endsWith("wifi_on")) return { stdout: "1\n" };
+        if (key.endsWith("wifi_on")) return { stdout: "0\n" };
+        if (key.endsWith("mobile_data")) return { stdout: "1\n" };
         if (key.endsWith("dumpsys window")) {
           return {
             stdout:
@@ -151,13 +152,14 @@ describe("readDeviceDetail", () => {
         return { code: 1 };
       });
       const detail = yield* readDeviceDetail(ready, "android", "emulator-5554");
-      expect(detail.settings).toEqual({
+      const { networkEnabled, ...settings } = detail.settings;
+      expect(settings).toEqual({
         appearance: "dark",
         textSize: "small",
         reduceMotion: true,
-        networkEnabled: true,
       });
       expect(detail.foregroundApp).toEqual({ id: "com.example.app" });
+      expect(networkEnabled).toBe(true);
     }),
   );
 });
