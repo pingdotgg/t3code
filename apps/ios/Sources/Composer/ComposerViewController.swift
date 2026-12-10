@@ -837,7 +837,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         editor.textStorage.delegate = self
         view.backgroundColor = .black
         editor.delegate = self
-        let referenceTap = UITapGestureRecognizer(target: self, action: #selector(tapReference(_:)))
+        let referenceTap = ReferenceTap(target: self, action: #selector(tapReference(_:)))
         referenceTap.delegate = self
         editor.addGestureRecognizer(referenceTap)
         editor.completions = suggestions
@@ -1945,16 +1945,34 @@ private extension ComposerViewController {
     }
 }
 
+// UIKit can start the caret loupe immediately beside the insertion point.
+// Let a short tap open the reference, then yield a held finger to text selection.
+private final class ReferenceTap: UITapGestureRecognizer {
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesBegan(touches, with: event)
+        perform(#selector(held), with: nil, afterDelay: 0.4, inModes: [.common])
+    }
+
+    @objc private func held() {
+        if state == .possible { state = .failed }
+    }
+
+    override func reset() {
+        NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(held), object: nil)
+        super.reset()
+    }
+}
+
 extension ComposerViewController: UIGestureRecognizerDelegate {
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         reference(at: touch.location(in: editor)) != nil
     }
 
-    // Only a tap on an actionable reference takes priority over the text view's caret menu.
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
-        guard let tap = otherGestureRecognizer as? UITapGestureRecognizer, tap.numberOfTapsRequired == 1 else { return false }
-        return tap.view?.isDescendant(of: editor) == true
+        guard otherGestureRecognizer.view?.isDescendant(of: editor) == true else { return false }
+        if let tap = otherGestureRecognizer as? UITapGestureRecognizer { return tap.numberOfTapsRequired == 1 }
+        return otherGestureRecognizer is UILongPressGestureRecognizer
     }
 
     private func reference(at point: CGPoint) -> ComposerReference? {

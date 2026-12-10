@@ -341,6 +341,8 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
         }
         #endif
         item.backButtonDisplayMode = .minimal
+        // Back returns to Browser. A second button hides the preview's machine and port on Duo.
+        if page is LocalPreviewViewController { return }
         guard item.leftBarButtonItem?.accessibilityIdentifier != "tools.close" else { return }
         let action = UIAction(title: String(localized: "Close"), image: UIImage(systemName: "xmark")) {
             [weak page] _ in (page?.navigationController as? ThreadTools)?.close()
