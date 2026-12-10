@@ -18,6 +18,7 @@ import { useRef, useState } from "react";
 import { Trash2Icon } from "lucide-react";
 
 import { ensureLocalApi } from "../../localApi";
+import { formatFixed } from "../../lib/formatBytes";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -156,8 +157,8 @@ function ProviderSetupActions({
       ? gt`Checking ${{ name }}.`
       : installation?.phase === "downloading"
         ? installation.totalBytes === null
-          ? gt`Downloading ${{ downloaded: (installation.downloadedBytes / 1_000_000).toFixed(1) }} MB.`
-          : gt`Downloading ${{ downloaded: (installation.downloadedBytes / 1_000_000).toFixed(1) }} MB of ${{ total: (installation.totalBytes / 1_000_000).toFixed(1) }} MB.`
+          ? gt`Downloading ${{ downloaded: formatFixed(installation.downloadedBytes / 1_000_000, 1) }} MB.`
+          : gt`Downloading ${{ downloaded: formatFixed(installation.downloadedBytes / 1_000_000, 1) }} MB of ${{ total: formatFixed(installation.totalBytes / 1_000_000, 1) }} MB.`
         : installation?.phase === "extracting"
           ? gt`Extracting ${{ name }}.`
           : installation?.phase === "verifying"

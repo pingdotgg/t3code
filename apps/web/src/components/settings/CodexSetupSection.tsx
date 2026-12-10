@@ -23,6 +23,7 @@ import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { T, useGT, useMessages } from "gt-react";
 
 import { ensureLocalApi } from "../../localApi";
+import { formatFixed } from "../../lib/formatBytes";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -477,8 +478,8 @@ function ManagedCodexSetup({
   const runtimeDescription =
     installation?.phase === "downloading"
       ? installation.totalBytes === null
-        ? gt`Downloading ${{ downloaded: (installation.downloadedBytes / 1_000_000).toFixed(1) }} MB.`
-        : gt`Downloading ${{ downloaded: (installation.downloadedBytes / 1_000_000).toFixed(1) }} of ${{ total: (installation.totalBytes / 1_000_000).toFixed(1) }} MB.`
+        ? gt`Downloading ${{ downloaded: formatFixed(installation.downloadedBytes / 1_000_000, 1) }} MB.`
+        : gt`Downloading ${{ downloaded: formatFixed(installation.downloadedBytes / 1_000_000, 1) }} of ${{ total: formatFixed(installation.totalBytes / 1_000_000, 1) }} MB.`
       : installation?.phase === "extracting"
         ? gt`Installing Codex.`
         : installation?.phase === "verifying"
