@@ -216,6 +216,10 @@ function isHeartbeatPhase(phase: RelayAgentActivityState["phase"] | undefined): 
   return phase === "starting" || phase === "running";
 }
 
+function isWaitingPhase(phase: RelayAgentActivityState["phase"] | undefined): boolean {
+  return phase === "waiting_for_approval" || phase === "waiting_for_input";
+}
+
 const RELAY_AGENT_ACTIVITY_DETAIL_MAX_LENGTH = 160;
 const REDACTED_RELAY_AGENT_FAILURE_DETAIL = "The agent run failed.";
 const RELAY_AGENT_ACTIVITY_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 16_000] as const;
@@ -451,6 +455,9 @@ export const make = Effect.gen(function* () {
   // Threads last published as starting or running, the only ones the heartbeat renews. True once
   // the sweep owes one a re-publish, and until that publish succeeds, so a failed one is retried.
   const heartbeatDueByWorkingThread = new Map<ThreadId, boolean>();
+  // A project rename emits no thread event, so the sweep re-reads waiting threads without a fresh
+  // time; an unchanged wait is skipped as a repeat.
+  const waitingThreads = new Set<ThreadId>();
   // Android keys alerts by phase and time, so a child's unchanged request keeps
   // its first alert time through parent renames, relinks and the parent's own requests.
   const childAlertByThread = new Map<ThreadId, SubagentAlert>();
@@ -549,6 +556,7 @@ export const make = Effect.gen(function* () {
     publishConfirmDeadlines.clear();
     heldCompletions.clear();
     heartbeatDueByWorkingThread.clear();
+    waitingThreads.clear();
     yield* Ref.set(publishedStateByThreadRef, new Map());
   });
 
@@ -740,6 +748,7 @@ export const make = Effect.gen(function* () {
           reason: unsettled.reason,
         }).pipe(withRelayClientTracing);
         heldCompletions.delete(threadId);
+        waitingThreads.delete(threadId);
         publishConfirmDeadlines.set(threadId, nowMs + 5_000);
         yield* Ref.update(publishedStateByThreadRef, (publishedStates) =>
           new Map(publishedStates).set(threadId, agentAwarenessPublishIdentity(completion)),
@@ -792,6 +801,11 @@ export const make = Effect.gen(function* () {
       heartbeatDueByWorkingThread.set(threadId, false);
     } else {
       heartbeatDueByWorkingThread.delete(threadId);
+    }
+    if (isWaitingPhase(state?.phase)) {
+      waitingThreads.add(threadId);
+    } else {
+      waitingThreads.delete(threadId);
     }
     yield* Ref.update(publishedStateByThreadRef, (publishedStates) =>
       new Map(publishedStates).set(threadId, publishIdentity),
@@ -1074,7 +1088,9 @@ export const make = Effect.gen(function* () {
                 // Marked before any enqueue yields, so a thread that finishes meanwhile stays gone.
                 const threadIds = [...heartbeatDueByWorkingThread.keys()];
                 for (const threadId of threadIds) heartbeatDueByWorkingThread.set(threadId, true);
-                return Effect.forEach(threadIds, enqueueThreadPublish, { discard: true });
+                return Effect.forEach([...threadIds, ...waitingThreads], enqueueThreadPublish, {
+                  discard: true,
+                });
               }),
             ),
             Effect.catchCause((cause) =>
