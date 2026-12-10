@@ -16,6 +16,8 @@ import {
 } from "./fileLinks.ts";
 
 const RELATIVE_PATH_PREFIX_PATTERN = /^(~\/|\.{1,2}\/)/;
+// Escaped currency (`\$0.50`, `~\$235/mo`), not a rooted or home path.
+const ESCAPED_CURRENCY_PATTERN = /^~?\\\$\d/;
 
 // Names may use any script (`線性代數/考試.pdf`) and routing punctuation (`posts.$id.tsx`,
 // `(group)/[id]/+page.svelte`, `@scope/pkg`). The final segment is optional so an explicit
@@ -141,7 +143,7 @@ const INLINE_FILE_POSITION_PATTERN = String.raw`(?::\d+(?::\d+|-\d+)?|#[Ll]\d+(?
  * Folder and file names take the shared parser's routing punctuation (`(group)/[id]/+page.svelte`).
  */
 export const INLINE_CODE_FILE_LINK_REGEX = new RegExp(
-  String.raw`^(?!\S*:\/\/)(?:(?:\.{1,2}[\\/]|~[\\/]|\/(?:Users|home|tmp|var|etc|opt|mnt|Volumes|private|root|usr|bin|sbin|lib|lib64|srv|dev|proc|sys|run|boot|media|workspace|workspaces)\/|[A-Za-z]:[\\/])[^\s\x60]+|(?:[\p{L}\p{M}\p{N}._$+@()\[\]-]+[\\/])+(?:[\p{L}\p{M}\p{N}._$+@()\[\]-]+\.[A-Za-z0-9_-]+|(?:${EXTENSIONLESS_FILE_NAME_PATTERN}))${INLINE_FILE_POSITION_PATTERN}?|[\p{L}\p{M}\p{N}._$+()\[\]-]+\.[A-Za-z0-9_-]+${INLINE_FILE_POSITION_PATTERN})$`,
+  String.raw`^(?!\S*:\/\/)(?:(?:\.{1,2}[\\/]|~(?:\/|\\(?!\$\d))|\/(?:Users|home|tmp|var|etc|opt|mnt|Volumes|private|root|usr|bin|sbin|lib|lib64|srv|dev|proc|sys|run|boot|media|workspace|workspaces)\/|[A-Za-z]:[\\/])[^\s\x60]+|(?:[\p{L}\p{M}\p{N}._$+@()\[\]-]+[\\/])+(?:[\p{L}\p{M}\p{N}._$+@()\[\]-]+\.[A-Za-z0-9_-]+|(?:${EXTENSIONLESS_FILE_NAME_PATTERN}))${INLINE_FILE_POSITION_PATTERN}?|[\p{L}\p{M}\p{N}._$+()\[\]-]+\.[A-Za-z0-9_-]+${INLINE_FILE_POSITION_PATTERN})$`,
   "u",
 );
 
@@ -229,6 +231,7 @@ export function inlineCodeFilePathCandidate(codeText: string): string | null {
     return null;
   }
 
+  if (ESCAPED_CURRENCY_PATTERN.test(trimmed)) return null;
   const candidate = isWindowsAbsolutePath(trimmed) ? trimmed : trimmed.replaceAll("\\", "/");
   const position = INLINE_CODE_POSITION_PATTERN.exec(candidate)?.[0];
   const hasPosition = position !== undefined;
@@ -508,6 +511,7 @@ export function parseMarkdownFileLink(href: string): FilePathPosition | null {
   // `src\a.ts` is Windows-relative. A link that already parses keeps its spelling, since POSIX
   // names may contain `\`; a rooted `\\host` or `\foo` would change root if rewritten.
   if (position || /^[\\/]/.test(path) || isWindowsAbsolutePath(path)) return position;
+  if (ESCAPED_CURRENCY_PATTERN.test(path)) return null;
   return path.includes("\\") ? parseFilePathLink(path.replaceAll("\\", "/"), hash) : null;
 }
 
@@ -1102,11 +1106,18 @@ export function scriptPunctuationAfterAscii(text: string): number {
   return index > 0 && SCRIPT_PUNCTUATION.test(text.charAt(index)) ? index : -1;
 }
 
+const PATH_SEPARATOR = `[,;]|${SCRIPT_PUNCTUATION.source}`;
+// A separator right before `/` starts the next path, so `/a.md,/b.md` is two paths.
+const BARE_ABSOLUTE_PATH = new RegExp(
+  `(^|[\\s(["']|${PATH_SEPARATOR})(\\/(?:(?!(?:${PATH_SEPARATOR})\\/)[^\\s<>"'\`])+)`,
+  "gu",
+);
+
 // Bare prose paths need a filesystem root or a position, so `/api/users.json` stays a route,
 // and a file-shaped last segment.
 export function absoluteFilePathMatches(text: string): Array<{ index: number; path: string }> {
   const paths: Array<{ index: number; path: string }> = [];
-  for (const match of text.matchAll(/(^|[\s(["'])(\/[^\s<>"'`]+)/g)) {
+  for (const match of text.matchAll(BARE_ABSOLUTE_PATH)) {
     const cut = scriptPunctuationAfterAscii(match[2]!);
     const source = cut > 0 ? match[2]!.slice(0, cut) : match[2]!;
     let parentheses = 0;
@@ -1122,7 +1133,7 @@ export function absoluteFilePathMatches(text: string): Array<{ index: number; pa
       const character = source[end - 1]!;
       if (character === ")" && parentheses < 0) parentheses += 1;
       else if (character === "]" && brackets < 0) brackets += 1;
-      else if (!".,;!?:".includes(character)) break;
+      else if (!".,;!?:".includes(character) && !SCRIPT_PUNCTUATION.test(character)) break;
       end -= 1;
     }
     const path = source.slice(0, end);
