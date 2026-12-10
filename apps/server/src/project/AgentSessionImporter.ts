@@ -302,7 +302,23 @@ const make = Effect.gen(function* () {
                     : messageEvents({ threadId, index, message }),
                 );
                 if (changed.length === 0 && stored.length === thread.messages.length) return true;
-                if (runs.length > 0 || stored.length > thread.messages.length) return false;
+                if (runs.length > 0) {
+                  // Turns run here move the thread past the capped transcript window, so
+                  // positions stop lining up. Only a message the thread lacks failed.
+                  const unmatched = new Map<string, number>();
+                  for (const { role, text } of stored) {
+                    const key = `${role}:${text}`;
+                    unmatched.set(key, (unmatched.get(key) ?? 0) + 1);
+                  }
+                  const holdsAll = thread.messages.every(({ role, text }) => {
+                    const key = `${role}:${text}`;
+                    const left = unmatched.get(key) ?? 0;
+                    unmatched.set(key, left - 1);
+                    return left > 0;
+                  });
+                  return holdsAll ? null : false;
+                }
+                if (stored.length > thread.messages.length) return false;
                 const events = [
                   ...(thread.omittedMessageCount > 0
                     ? [
@@ -327,7 +343,7 @@ const make = Effect.gen(function* () {
                 return true;
               }),
             );
-            if (!current) return false;
+            if (current !== true) return current;
             yield* persistRuntime;
             yield* runtimes.recordImportedTranscript({ threadId, source });
             importedThreadIds.add(threadId);
