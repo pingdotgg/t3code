@@ -24,6 +24,7 @@ describe("highlightCode", () => {
     ],
     // Italic and bold come from the theme table, which TSX never exercises.
     ["markdown", "Some *emphasis*, **strong** and ***both***.\n"],
+    ["bsl", 'Если Истина Тогда\n    Сообщить("Привет"); // Комментарий\nКонецЕсли;\n'],
   ])("produces @pierre/highlights' own %s tokens, colors and font styles", (lang, code) => {
     for (const [scheme, theme] of [
       ["light", pierreLight],
