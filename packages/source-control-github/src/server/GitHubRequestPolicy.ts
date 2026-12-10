@@ -38,8 +38,45 @@ export class GitHubApiRequestError extends Schema.TaggedError<GitHubApiRequestEr
   { host: Schema.String, operation: Schema.String, cause: Schema.Defect() },
 ) {
   override get message(): string {
-    return `Could not reach GitHub at ${this.host}.`;
+    const failure = transportFailure(this.cause);
+    if (failure?.tls === true) {
+      return `The T3 Code server could not verify GitHub's TLS certificate for ${this.host} (${failure.text}).`;
+    }
+    return failure === undefined
+      ? `Could not reach GitHub at ${this.host}.`
+      : `Could not reach GitHub at ${this.host}: ${failure.text}.`;
   }
+}
+
+/**
+ * Names a transport failure by its Node/undici error code, never its message, which can carry
+ * URLs or proxy credentials. fetch nests the code under `cause`, Effect's errors under `reason`.
+ */
+function transportFailure(
+  cause: unknown,
+): { readonly text: string; readonly tls?: true } | undefined {
+  let timedOut = false;
+  const pending = [cause];
+  for (let seen = 0; pending.length > 0 && seen < 16; seen++) {
+    const value = pending.shift();
+    if (typeof value !== "object" || value === null) continue;
+    if (Cause.isTimeoutError(value)) timedOut = true;
+    const code = "code" in value ? value.code : undefined;
+    if (typeof code === "string" && /^[A-Z][A-Z0-9_]{1,63}$/.test(code)) {
+      if (/CERT|^UNABLE_TO_|^ERR_(TLS|SSL)_/.test(code)) return { text: code, tls: true };
+      if (/^(ENOTFOUND|EAI_)/.test(code)) return { text: `DNS lookup failed (${code})` };
+      if (code === "ECONNREFUSED") return { text: `connection refused (${code})` };
+      if (/^(ECONNRESET|EPIPE|UND_ERR_SOCKET)$/.test(code)) {
+        return { text: `connection closed (${code})` };
+      }
+      if (/TIMEDOUT|TIMEOUT/.test(code)) return { text: `timed out (${code})` };
+      return { text: code };
+    }
+    if ("reason" in value) pending.push(value.reason);
+    if ("cause" in value) pending.push(value.cause);
+    if ("errors" in value && Array.isArray(value.errors)) pending.push(...value.errors);
+  }
+  return timedOut ? { text: "timed out" } : undefined;
 }
 
 export class GitHubApiAuthenticationError extends Schema.TaggedError<GitHubApiAuthenticationError>()(

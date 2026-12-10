@@ -356,6 +356,7 @@ describe("GitHubRest", () => {
           rest.rest({ host: "github.com", operation: "user", path: "user" }),
         );
         expect(error._tag).toBe("GitHubApiRequestError");
+        expect(error.message).toBe("Could not reach GitHub at github.com: ENOENT.");
         expect(directRequests).toEqual([]);
         const mediaUrl = "https://objects.githubusercontent.com/proof.png";
         const media = yield* instance.fetchMedia!({ url: mediaUrl, headers: {} });

@@ -2,6 +2,7 @@ import { SourceControlProviderKind } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -503,12 +504,42 @@ describe("GitHubSourceControlProvider change request lookups by head", () => {
         invalid.detail,
         "GitHub returned an error: No commits between main and feature",
       );
-      refusal = new GitHubRequestPolicy.GitHubApiRequestError({
-        host: "github.com",
-        operation: "createPullRequest",
-        cause: new Error("ECONNRESET"),
+      // fetch nests the Node error under "fetch failed"; its message is never shown.
+      const transport = (code: string | undefined) => ({
+        _tag: "TransportError",
+        cause: new TypeError("fetch failed", {
+          cause: Object.assign(new Error("proxy https://user:ghp_secret@proxy.acme.dev"), {
+            code,
+          }),
+        }),
       });
-      assert.strictEqual((yield* create).reason, "unreachable");
+      const transportDetail = function* (cause: unknown) {
+        refusal = new GitHubRequestPolicy.GitHubApiRequestError({
+          host: "github.com",
+          operation: "createPullRequest",
+          cause,
+        });
+        const error = yield* create;
+        assert.strictEqual(error.reason, "unreachable");
+        assert.notInclude(error.detail, "ghp_secret");
+        return error.detail;
+      };
+      assert.strictEqual(
+        yield* transportDetail(transport("CERT_SIGNATURE_FAILURE")),
+        "The T3 Code server could not verify GitHub's TLS certificate for github.com (CERT_SIGNATURE_FAILURE).",
+      );
+      assert.strictEqual(
+        yield* transportDetail(transport("ENOTFOUND")),
+        "Could not reach GitHub at github.com: DNS lookup failed (ENOTFOUND).",
+      );
+      assert.strictEqual(
+        yield* transportDetail(new Cause.TimeoutError()),
+        "Could not reach GitHub at github.com: timed out.",
+      );
+      assert.strictEqual(
+        yield* transportDetail(transport(undefined)),
+        "Could not reach GitHub at github.com.",
+      );
       // GraphQL refuses on an HTTP 200, naming the refusal in the errors' types.
       refusal = new GitHubRequestPolicy.GitHubApiResponseError({
         host: "github.com",
