@@ -17,6 +17,7 @@ import { useId, useState } from "react";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 
 import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hooks/useSettings";
+import { useServerConfigs } from "../../state/entities";
 import {
   checkTextGeneratorConfig,
   rereadTextGeneratorModels,
@@ -86,6 +87,8 @@ export function TextGeneratorsSettings({
   const messages = useMessages();
   const settings = useEnvironmentSettings(environmentId);
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
+  const acceptsUpdates =
+    useServerConfigs().get(environmentId)?.environment.capabilities.textGeneratorUpdates === true;
   const [editing, setEditing] = useState<Editing | null>(null);
   const [removing, setRemoving] = useState<ProviderInstanceId | null>(null);
   const [viewing, setViewing] = useState<Saved | null>(null);
@@ -168,9 +171,7 @@ export function TextGeneratorsSettings({
                     <Switch
                       checked={config.enabled}
                       onCheckedChange={(enabled) =>
-                        updateSettings({
-                          textGenerators: { [id]: { update: { ...config, enabled } } },
-                        })
+                        updateSettings({ textGenerators: { [id]: { ...config, enabled } } })
                       }
                       aria-label={gt`Enable ${{ name }}`}
                     />
@@ -190,7 +191,12 @@ export function TextGeneratorsSettings({
           onClose={() => setEditing(null)}
           onSave={(id, entry) =>
             updateSettings(
-              { textGenerators: { [id]: entry } },
+              // Older servers reject `{ update }`; they keep the plain upsert they always took.
+              {
+                textGenerators: {
+                  [id]: "update" in entry && !acceptsUpdates ? entry.update : entry,
+                },
+              },
               { onSaved: () => rereadTextGeneratorModels(environmentId, id) },
             )
           }
