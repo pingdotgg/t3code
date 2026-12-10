@@ -780,6 +780,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         updated?.cancel()
         updated = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            guard !Task.isCancelled else { return }
             self?.updated = nil
         }
         UIAccessibility.post(notification: .announcement, argument: String(localized: "Updated from the server."))
@@ -1060,7 +1061,9 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             updated = nil
             let progress = Task { [weak self] in
                 do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
-                self?.checkingForEdit = true
+                // The timer can finish while the main actor is attaching the keyboard.
+                guard !Task.isCancelled, let self, openingEditor else { return }
+                checkingForEdit = true
             }
             defer {
                 progress.cancel()
