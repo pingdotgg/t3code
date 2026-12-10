@@ -210,7 +210,7 @@ function markdownDestination(url: string): string {
 const ANCHOR_TAG = /^<\/?a[\s/>]/i;
 
 /** Replacements for the anchor tags still ahead, and how many emitted links are open. */
-type AnchorState = { readonly pending: string[]; open: number };
+type AnchorState = { readonly pending: string[]; next: number; open: number };
 
 // Code spans keep their text; an odd trailing backslash would escape the closing "]".
 function escapeLinkLabel(text: string): string {
@@ -249,7 +249,7 @@ function anchorMarkdown(tags: readonly string[]): AnchorState {
     replacements[opening.index] = "[";
     replacements[index] = `](${markdownDestination(opening.href)})`;
   });
-  return { pending: replacements, open: 0 };
+  return { pending: replacements, next: 0, open: 0 };
 }
 
 const REST_OF_LINE_BLANK = /[^\S\r\n]*(?:\r|\n|$)/y;
@@ -607,7 +607,7 @@ function htmlTagMarkdown(
 ): string {
   if (tag.startsWith("<!--")) return tag.endsWith("-->") ? "" : tag;
   if (ANCHOR_TAG.test(tag)) {
-    const replacement = anchors.pending.shift() ?? "";
+    const replacement = anchors.pending[anchors.next++] ?? "";
     if (replacement === "[") anchors.open += 1;
     else if (replacement) anchors.open -= 1;
     return replacement;
@@ -959,7 +959,10 @@ function transformNativeMarkdown(
                     !isEscaped(trimmed, trimmed.length - 1))))
             ) {
               tableEdits.push({ start: rowStart, end: rowStart, content: "| " });
-              if (!trimmed.endsWith("|") || isEscaped(trimmed, trimmed.length - 1))
+              // A terminal body row can still be streaming; its leading pipe is enough when settled.
+              const ended =
+                row === child.children[0] || /^[^\S\r\n]*[\r\n]/.test(source.slice(rowEnd));
+              if (ended && (!trimmed.endsWith("|") || isEscaped(trimmed, trimmed.length - 1)))
                 tableEdits.push({ start: rowEnd, end: rowEnd, content: " |" });
             }
             for (const cell of row.children) {

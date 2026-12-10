@@ -768,8 +768,10 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
   );
   const onLinkMenuAction = useCallback(
     (url: string, id: string, video?: MarkdownImage) =>
-      runLinkMenuAction(id, url, threadRef, directory, (target) => onLinkPress(target, video)),
-    [threadRef, directory, onLinkPress],
+      runLinkMenuAction(id, url, threadRef, directory, (target) =>
+        id === "open-file" ? openLink(target) : onLinkPress(target, video),
+      ),
+    [threadRef, directory, onLinkPress, openLink],
   );
 
   const { gallery, inlineAssets } = useMemo(() => {

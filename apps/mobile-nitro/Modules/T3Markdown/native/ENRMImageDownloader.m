@@ -26,6 +26,7 @@ static NSData *T3MarkdownDataImagePayload(NSString *payload, BOOL literalPercent
   NSMutableData *decoded = [NSMutableData dataWithLength:encoded.length];
   unsigned char *output = (unsigned char *)decoded.mutableBytes;
   NSUInteger written = 0;
+  NSMutableIndexSet *literalHashes = literalPercent ? [NSMutableIndexSet new] : nil;
   for (NSUInteger read = 0; read < encoded.length; read++) {
     if (bytes[read] == '%') {
       int high = read + 2 < encoded.length ? T3MarkdownHexDigit(bytes[read + 1]) : -1;
@@ -38,10 +39,34 @@ static NSData *T3MarkdownDataImagePayload(NSString *payload, BOOL literalPercent
         read += 2;
       }
     } else {
+      if (bytes[read] == '#') [literalHashes addIndex:written];
       output[written++] = bytes[read];
     }
   }
   decoded.length = written;
+  if (literalHashes.count > 0) {
+    // Latin-1 keeps byte offsets while XML tokens distinguish markup from a trailing URI fragment.
+    NSString *markup = [[NSString alloc] initWithData:decoded encoding:NSISOLatin1StringEncoding];
+    static NSRegularExpression *tags;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+      tags = [NSRegularExpression regularExpressionWithPattern:@"<!--[\\s\\S]*?-->|<!\\[CDATA\\[[\\s\\S]*?\\]\\]>|<\\?[\\s\\S]*?\\?>|<(?:[^<>\"']|\"[^\"]*\"|'[^']*')*>" options:0 error:NULL];
+    });
+    __block NSInteger depth = 0;
+    __block NSUInteger length = decoded.length;
+    [tags enumerateMatchesInString:markup options:0 range:NSMakeRange(0, markup.length) usingBlock:^(NSTextCheckingResult *match, NSMatchingFlags flags, BOOL *stop) {
+      NSString *tag = [markup substringWithRange:match.range];
+      if ([tag hasPrefix:@"<!"] || [tag hasPrefix:@"<?"]) return;
+      if ([tag hasPrefix:@"</"]) depth--;
+      else if (![tag hasSuffix:@"/>"]) depth++;
+      if (depth == 0) {
+        NSUInteger fragment = [literalHashes indexGreaterThanOrEqualToIndex:NSMaxRange(match.range)];
+        if (fragment != NSNotFound) length = fragment;
+        *stop = YES;
+      }
+    }];
+    decoded.length = length;
+  }
   return decoded;
 }
 
@@ -59,15 +84,7 @@ static UIImage *T3MarkdownLoadLocalImage(NSString *url)
   NSString *payload = [url substringFromIndex:comma.location + 1];
   BOOL base64 = [[meta componentsSeparatedByString:@";"] containsObject:@"base64"];
   BOOL svgText = !base64 && [[[meta componentsSeparatedByString:@";"] firstObject] isEqualToString:@"data:image/svg+xml"];
-  NSUInteger fragmentStart = 0;
-  if (svgText) {
-    NSRange literalEnd = [payload rangeOfString:@">" options:NSBackwardsSearch];
-    NSRange encodedEnd = [payload rangeOfString:@"%3e" options:NSBackwardsSearch | NSCaseInsensitiveSearch];
-    if (literalEnd.location != NSNotFound) fragmentStart = literalEnd.location;
-    if (encodedEnd.location != NSNotFound) fragmentStart = MAX(fragmentStart, encodedEnd.location);
-  }
-  NSRange fragment = [payload rangeOfString:@"#" options:0 range:NSMakeRange(fragmentStart, payload.length - fragmentStart)];
-  if (fragment.location != NSNotFound) payload = [payload substringToIndex:fragment.location];
+  if (!svgText) payload = [[payload componentsSeparatedByString:@"#"] firstObject];
   NSData *bytes = T3MarkdownDataImagePayload(payload, svgText);
   if (bytes == nil) return nil;
   NSData *data = base64

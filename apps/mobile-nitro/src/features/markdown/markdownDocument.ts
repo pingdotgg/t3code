@@ -327,7 +327,6 @@ export const markdownForNativeRendering = (markdown: string): string =>
 function linkUrls(markdown: string): ReadonlySet<string> {
   const prepared = markdownWithMultilineFileLinks(markdown);
   const urls = new Set<string>();
-  for (const video of nativeMarkdownDocument(markdown).videoByAlias.values()) urls.add(video.url);
   if (prepared.includes("]("))
     for (const href of extractMarkdownLinkHrefs(prepared)) urls.add(href);
   if (prepared.includes("`")) {
@@ -339,7 +338,12 @@ function linkUrls(markdown: string): ReadonlySet<string> {
 }
 
 /** The URLs of the document's markdown links and linked inline code spans. */
-export const markdownLinkUrls = cached(linkUrls);
+const writtenLinkUrls = cached(linkUrls);
+export const markdownLinkUrls = cached((markdown) => {
+  const urls = new Set(writtenLinkUrls(markdown));
+  for (const video of nativeMarkdownDocument(markdown).videoByAlias.values()) urls.add(video.url);
+  return urls;
+});
 
 const fileLinksByColor = new Map<string, (markdown: string) => string>();
 
@@ -353,7 +357,7 @@ export function markdownLinksJson(markdown: string, fileColor: string): string {
   if (compute === undefined) {
     compute = cached((text) => {
       const entries: MarkdownLinkEntry[] = [];
-      for (const url of markdownLinkUrls(text)) {
+      for (const url of writtenLinkUrls(text)) {
         const href = normalizeMarkdownLinkDestination(url);
         const target =
           SCHEME.test(href) && !/^file:/i.test(href) ? null : parseMarkdownFileLink(href);
@@ -658,6 +662,7 @@ function findLineImages(
   definitions: ReadonlyMap<string, string>,
   skipCode: (position: number) => number,
   lineStart: number,
+  canonical = false,
 ): ReadonlyArray<LineImageToken> {
   const tokens: LineImageToken[] = [];
   const syntax = imageLineIndex(line);
@@ -683,7 +688,16 @@ function findLineImages(
     if (ch === "!" && line[pos + 1] === "[") {
       const parsed = parseMarkdownImageAt(line, pos, definitions, syntax);
       if (parsed !== null) {
-        tokens.push({ start: parsed.start, end: parsed.end, image: parsed.image });
+        const image =
+          canonical && parsed.destStart >= 0
+            ? {
+                ...parsed.image,
+                url: isWindowsAbsolutePath(parsed.image.url)
+                  ? decodeHtmlAttr(parsed.image.url)
+                  : decodeMarkdownDestination(parsed.image.url),
+              }
+            : parsed.image;
+        tokens.push({ start: parsed.start, end: parsed.end, image });
         pos = parsed.end;
         continue;
       }
@@ -809,7 +823,9 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
     if (part?.kind !== "markdown") continue;
     const imageHrefByUrl = new Map<string, string>();
     const images =
-      hiddenImageUrls.size > 0 ? extractInlineMarkdownImages(part.text, definitions) : undefined;
+      hiddenImageUrls.size > 0
+        ? extractInlineMarkdownImages(part.text, definitions, true)
+        : undefined;
     const [bom, text] = splitLeadingBom(
       rewriteImageUrls(
         part.text,
@@ -821,6 +837,7 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
         undefined,
         undefined,
         definitions,
+        true,
       ),
     );
     const prefix = references[index]!.length === 0 ? "" : `${references[index]!.join("\n")}\n\n`;
@@ -841,6 +858,7 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
 export function extractInlineMarkdownImages(
   markdown: string,
   referenceDefinitions?: ReadonlyMap<string, string>,
+  canonical = false,
 ): ReadonlyArray<MarkdownImage> {
   if (!markdown.includes("![") && !/<img(?=[\s/>])/i.test(markdown)) return [];
   const rawLines = markdown.split(/\r\n|[\r\n]/);
@@ -858,7 +876,7 @@ export function extractInlineMarkdownImages(
       (markdown[offset + line.length] === "\r" && markdown[offset + line.length + 1] === "\n"
         ? 2
         : 1);
-    for (const token of findLineImages(line, definitions, skipCode, lineStart)) {
+    for (const token of findLineImages(line, definitions, skipCode, lineStart, canonical)) {
       if (!seen.has(token.image.url)) {
         seen.add(token.image.url);
         images.push(token.image);
@@ -903,6 +921,7 @@ function rewriteImageUrls(
   onRewrittenVideo?: (url: string, image: MarkdownImage, markdownUrl: string) => string,
   onRewrittenFile?: (href: string) => string,
   referenceDefinitions?: ReadonlyMap<string, string>,
+  referencesOnly = false,
 ): string {
   const hasHtmlImage = /<img(?=[\s/>])/i.test(markdown);
   if (
@@ -963,6 +982,11 @@ function rewriteImageUrls(
                 ? decodeHtmlAttr(parsed.image.url)
                 : decodeMarkdownDestination(parsed.image.url);
           const nativeUrl = decodedUrl.startsWith("//") ? `https:${decodedUrl}` : decodedUrl;
+          if (referencesOnly && parsed.destStart >= 0) {
+            onRewrittenImage?.(decodedUrl, nativeUrl, parsed.image.url);
+            pos = parsed.end;
+            continue;
+          }
           const fileLabel = normalizeForNative
             ? fileImageLabel(decodedUrl, parsed.image.alt)
             : undefined;
@@ -1002,7 +1026,7 @@ function rewriteImageUrls(
             changed = true;
           }
           const replacement = imageDestination(
-            replacements.get(parsed.image.url) ??
+            replacements.get(decodedUrl) ??
               (normalizeForNative &&
               (parsed.destStart < 0 || nativeUrl !== parsed.image.url || /[()|]/.test(nativeUrl))
                 ? nativeUrl.replaceAll("\\", "\\\\")
@@ -1011,7 +1035,7 @@ function rewriteImageUrls(
           if (normalizeForNative || replacement !== undefined) {
             const destination = replacement ?? parsed.image.url;
             onRewrittenImage?.(
-              parsed.image.url,
+              normalizeForNative ? parsed.image.url : decodedUrl,
               isWindowsAbsolutePath(destination)
                 ? decodeHtmlAttr(destination)
                 : decodeMarkdownDestination(destination),
@@ -1040,6 +1064,17 @@ function rewriteImageUrls(
       }
       const tag = ch === "<" && !isEscapedAt(line, pos) ? (syntax.html.get(pos) ?? null) : null;
       if (tag !== null) {
+        if (referencesOnly) {
+          const image = parseHtmlImgTag(tag);
+          if (image !== null)
+            onRewrittenImage?.(
+              image.url,
+              image.url.startsWith("//") ? `https:${image.url}` : image.url,
+              image.url,
+            );
+          pos += tag.length;
+          continue;
+        }
         const parsed = parseHtmlImgTag(tag);
         const nativeUrl = parsed?.url.startsWith("//") ? `https:${parsed.url}` : parsed?.url;
         const replacement = imageDestination(

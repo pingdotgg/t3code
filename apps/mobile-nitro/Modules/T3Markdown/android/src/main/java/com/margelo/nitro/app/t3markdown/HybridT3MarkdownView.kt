@@ -670,7 +670,7 @@ private constructor(
       if (indentation(next) - maxOf(minIndent, header.content) !in 0..3) return false
       val delimiter = next.trim()
       val separators = splitTableRow(delimiter)
-      return line.contains("|") && TABLE_SEP_RE.matches(delimiter) &&
+      return line.contains("|") && separators.isNotEmpty() &&
         separators.all { TABLE_CELL_SEP_RE.matches(it) } &&
         splitTableRow(header.text).size == separators.size
     }
@@ -1529,7 +1529,7 @@ private constructor(
 
     private fun isTableRow(markdown: String, start: Int, end: Int): Boolean {
       var first = start
-      while (first < end && (markdown[first] == ' ' || markdown[first] == '>')) first++
+      while (first < end && (markdown[first] == ' ' || markdown[first] == '\t' || markdown[first] == '>')) first++
       return first < end && markdown[first] == '|'
     }
 
@@ -1820,7 +1820,9 @@ private constructor(
             sb.setSpan(
               MarkdownImageSpan(
                 url = imageUrl,
-                alt = imgAlt?.replace(ESCAPE_RE, "\$1")?.takeIf { it.isNotEmpty() } ?: "image",
+                alt = imgAlt?.replace(IMAGE_DESTINATION_RE) {
+                  it.groups[1]?.value ?: decodeEntity(it.groupValues[2]) ?: it.value
+                }?.takeIf { it.isNotEmpty() } ?: "image",
                 bitmap = bitmap,
                 block = allowBlockImage && match.value.length == input.trim().length,
                 maxHeightPx = style.imageMaxHeight * density,

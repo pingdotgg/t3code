@@ -722,9 +722,11 @@ private class TableGridView(context: Context) : View(context) {
         if (cell != null) {
           val dx = x + half + shown.padH
           val dy = y + half + shown.padV
+          val saved = canvas.save()
+          canvas.clipRect(dx, dy, x + half + shown.columnWidths[column] - shown.padH, y + half + shown.rowHeights[row] - shown.padV)
           canvas.translate(dx, dy)
           cell.draw(canvas)
-          canvas.translate(-dx, -dy)
+          canvas.restoreToCount(saved)
         }
         x += shown.columnWidths[column]
       }

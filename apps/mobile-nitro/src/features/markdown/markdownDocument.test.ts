@@ -678,6 +678,32 @@ describe("markdownParts", () => {
       expect(markdownLinkUrls(`${list}\n\n${definition}`)).toContain(url);
     }
 
+    const mixedDirect =
+      "- Results\n\n  | First | Second |\n  | --- | --- |\n  | ![First][p] | ![Second](<https://example.com/R&amp;.png>) |\n\n![Outside](./outside.png)\n\n<details>\n[p]: https://example.com/R&amp;amp;.png\n</details>";
+    const mixedDirectPart = markdownParts(mixedDirect)[0]!;
+    if (mixedDirectPart.kind !== "markdown") throw new Error("missing retained table");
+    expect(mixedDirectPart.text).toContain("![Second](<https://example.com/R&amp;.png>)");
+    expect(mixedDirectPart.images?.map((image) => image.url)).toEqual([
+      "https://example.com/R&amp;.png",
+      "https://example.com/R&.png",
+    ]);
+    expect(
+      extractInlineMarkdownImageUrls(nativeMarkdownDocument(mixedDirectPart.text).text),
+    ).toHaveLength(2);
+
+    const signedDirect = rewriteInlineMarkdownImageUrls(
+      mixedDirect,
+      new Map([
+        ["https://example.com/R&amp;.png", "https://signed.test/first"],
+        ["https://example.com/R&.png", "https://signed.test/second"],
+      ]),
+    );
+    expect(signedDirect).toContain("![First](<https://signed.test/first>)");
+    expect(signedDirect).toContain("![Second](<https://signed.test/second>)");
+    expect(mixedDirectPart.imageHrefByUrl?.get("https://example.com/R&.png")).toBe(
+      "https://example.com/R&.png",
+    );
+
     for (const [reference, alt] of [
       ["![Plot][p]", "Plot"],
       ["![p][]", "p"],
@@ -965,8 +991,20 @@ describe("native table preparation", () => {
     expect(normalized).toContain("  | Bob |");
     expect(markdownForNativeRendering(normalized)).toBe(normalized);
     expect(
-      markdownForNativeRendering("- Item\n\n  | A | B |\n  | --- | --- |\n  Alice | Bo"),
-    ).toContain("  Alice | Bo");
+      markdownForNativeRendering("- Item\n\n  | A | B |\n  | --- | --- |\n  Alice | Bo")
+        .split("\n")
+        .at(-1),
+    ).toBe("  Alice | Bo");
+
+    for (const ending of ["\n", "\r\n", "\r"]) {
+      const tail = ["- Item", "  Name", "  :---:", "  Alic"].join(ending);
+      expect(
+        markdownForNativeRendering(tail)
+          .split(/\r\n|[\r\n]/)
+          .at(-1),
+      ).toBe("  | Alic");
+      expect(markdownForNativeRendering(tail + ending)).toContain("| Alic |");
+    }
 
     const sameLine = "1. Name | Value\n   --- | ---\n   Alice | 1";
     expect(nativeMarkdownDocument(sameLine).text).toBe(sameLine);
