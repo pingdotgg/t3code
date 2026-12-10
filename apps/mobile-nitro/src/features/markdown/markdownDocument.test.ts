@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   markdownReferenceDefinitionsForFragments,
   markdownWithFileEmbeds,
+  markdownTableLineRanges,
 } from "@t3tools/shared/markdownNativeDocument";
 
 import {
@@ -1011,6 +1012,13 @@ describe("markdownLinksJson", () => {
 
 describe("native table preparation", () => {
   it("keeps tables inside bullet and ordered list items with or without a blank line", () => {
+    for (const ending of ["\n", "\r\n", "\r"]) {
+      const source = ["- Item", "", "  A \\| B", "  | --- |", "  cell"].join(ending);
+      expect(markdownTableLineRanges(source).length).toBeGreaterThan(0);
+      const prepared = markdownForNativeRendering(source);
+      expect(prepared).toContain("  | A \\| B |");
+      expect(markdownForNativeRendering(prepared)).toBe(prepared);
+    }
     const completed = "- Item\n\n  | Name |\n  | --- |\n  Alice |\n  | Bob |";
     const normalized = markdownForNativeRendering(completed);
     expect(normalized).toContain("  | Alice |");

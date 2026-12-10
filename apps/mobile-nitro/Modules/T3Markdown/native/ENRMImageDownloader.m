@@ -1,4 +1,5 @@
 #import "T3MarkdownImageDecoder.h"
+#include <string.h>
 #if !TARGET_OS_OSX
 #import "../vendor/enrm/ios/utils/ENRMLocalImageLoader.h"
 static BOOL T3MarkdownIsDataImageURL(NSString *url)
@@ -17,6 +18,67 @@ static int T3MarkdownHexDigit(unsigned char byte)
   if (byte >= '0' && byte <= '9') return byte - '0';
   byte |= 32;
   return byte >= 'a' && byte <= 'f' ? byte - 'a' + 10 : -1;
+}
+
+static NSUInteger T3MarkdownFindBytes(const unsigned char *bytes, NSUInteger length, NSUInteger start, const char *literal)
+{
+  size_t count = strlen(literal);
+  for (NSUInteger index = start; index + count <= length; index++)
+    if (memcmp(bytes + index, literal, count) == 0) return index;
+  return NSNotFound;
+}
+
+static BOOL T3MarkdownBytesStart(const unsigned char *bytes, NSUInteger length, NSUInteger index, const char *literal)
+{
+  size_t count = strlen(literal);
+  return index + count <= length && memcmp(bytes + index, literal, count) == 0;
+}
+
+static NSUInteger T3MarkdownSVGRootEnd(const unsigned char *bytes, NSUInteger length)
+{
+  NSUInteger cursor = 0;
+  NSInteger depth = 0;
+  while (cursor < length) {
+    NSUInteger start = T3MarkdownFindBytes(bytes, length, cursor, "<");
+    if (start == NSNotFound) return NSNotFound;
+    const char *terminator = T3MarkdownBytesStart(bytes, length, start, "<!--") ? "-->"
+      : T3MarkdownBytesStart(bytes, length, start, "<![CDATA[") ? "]]>"
+      : T3MarkdownBytesStart(bytes, length, start, "<?") ? "?>" : NULL;
+    if (terminator != NULL) {
+      NSUInteger end = T3MarkdownFindBytes(bytes, length, start + 2, terminator);
+      if (end == NSNotFound) return NSNotFound;
+      cursor = end + strlen(terminator);
+      continue;
+    }
+    BOOL declaration = start + 1 < length && bytes[start + 1] == '!';
+    NSUInteger end = start + 1;
+    unsigned char quote = 0;
+    NSInteger brackets = 0;
+    while (end < length) {
+      unsigned char byte = bytes[end];
+      if (quote != 0) {
+        if (byte == quote) quote = 0;
+      } else if (byte == '\'' || byte == '"') quote = byte;
+      else if (declaration && T3MarkdownBytesStart(bytes, length, end, "<!--")) {
+        NSUInteger close = T3MarkdownFindBytes(bytes, length, end + 4, "-->");
+        if (close == NSNotFound) return NSNotFound;
+        end = close + 3;
+        continue;
+      } else if (declaration && byte == '[') brackets++;
+      else if (declaration && byte == ']') brackets--;
+      else if (byte == '>' && brackets == 0) break;
+      else if (byte == '<' && brackets == 0) return NSNotFound;
+      end++;
+    }
+    if (end == length) return NSNotFound;
+    cursor = end + 1;
+    if (declaration) continue;
+    if (start + 1 < length && bytes[start + 1] == '/') depth--;
+    else if (end > start && bytes[end - 1] != '/') depth++;
+    if (depth < 0) return NSNotFound;
+    if (depth == 0) return cursor;
+  }
+  return NSNotFound;
 }
 
 static NSData *T3MarkdownDataImagePayload(NSString *payload, BOOL literalPercent)
@@ -45,27 +107,11 @@ static NSData *T3MarkdownDataImagePayload(NSString *payload, BOOL literalPercent
   }
   decoded.length = written;
   if (literalHashes.count > 0) {
-    // Latin-1 keeps byte offsets while XML tokens distinguish markup from a trailing URI fragment.
-    NSString *markup = [[NSString alloc] initWithData:decoded encoding:NSISOLatin1StringEncoding];
-    static NSRegularExpression *tags;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-      tags = [NSRegularExpression regularExpressionWithPattern:@"<!--[\\s\\S]*?-->|<!\\[CDATA\\[[\\s\\S]*?\\]\\]>|<\\?[\\s\\S]*?\\?>|<(?:[^<>\"']|\"[^\"]*\"|'[^']*')*>" options:0 error:NULL];
-    });
-    __block NSInteger depth = 0;
-    __block NSUInteger length = decoded.length;
-    [tags enumerateMatchesInString:markup options:0 range:NSMakeRange(0, markup.length) usingBlock:^(NSTextCheckingResult *match, NSMatchingFlags flags, BOOL *stop) {
-      NSString *tag = [markup substringWithRange:match.range];
-      if ([tag hasPrefix:@"<!"] || [tag hasPrefix:@"<?"]) return;
-      if ([tag hasPrefix:@"</"]) depth--;
-      else if (![tag hasSuffix:@"/>"]) depth++;
-      if (depth == 0) {
-        NSUInteger fragment = [literalHashes indexGreaterThanOrEqualToIndex:NSMaxRange(match.range)];
-        if (fragment != NSNotFound) length = fragment;
-        *stop = YES;
-      }
-    }];
-    decoded.length = length;
+    NSUInteger rootEnd = T3MarkdownSVGRootEnd((const unsigned char *)decoded.bytes, decoded.length);
+    if (rootEnd != NSNotFound) {
+      NSUInteger fragment = [literalHashes indexGreaterThanOrEqualToIndex:rootEnd];
+      if (fragment != NSNotFound) decoded.length = fragment;
+    }
   }
   return decoded;
 }
@@ -99,6 +145,8 @@ static UIImage *T3MarkdownLoadLocalImage(NSString *url)
       }
     }
     compact.length = length;
+    const unsigned char padding[] = {'=', '=', '='};
+    [compact appendBytes:padding length:(4 - length % 4) % 4];
     bytes = compact;
   }
   NSData *data = base64

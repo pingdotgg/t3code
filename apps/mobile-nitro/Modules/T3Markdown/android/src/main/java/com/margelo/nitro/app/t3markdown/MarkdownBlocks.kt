@@ -471,7 +471,7 @@ private const val CELL_ACTION_START = 0x01000000
 /** Draws a table's shared grid and handles image and link taps in its cells. */
 
 internal class TableGridView(context: Context) : View(context) {
-  private data class CellTarget(val url: String, val image: Boolean)
+  private data class CellTarget(val url: String, val image: Boolean, val destination: String = url)
   private data class CellAction(val label: String, val target: CellTarget)
 
   private var virtualIdBase = 0
@@ -647,8 +647,8 @@ internal class TableGridView(context: Context) : View(context) {
       .mapNotNull { span ->
         val target = when (span) {
           is MarkdownImageSpan -> CellTarget(span.url, true)
-          is MarkdownLinkSpan -> CellTarget(span.url, false)
-          is MarkdownPillLinkSpan -> CellTarget(span.url, false)
+          is MarkdownLinkSpan -> CellTarget(span.url, false, span.destination)
+          is MarkdownPillLinkSpan -> CellTarget(span.url, false, span.destination)
           else -> null
         } ?: return@mapNotNull null
         val label = if (span is MarkdownImageSpan) span.alt else cellText(text.subSequence(text.getSpanStart(span), text.getSpanEnd(span)))

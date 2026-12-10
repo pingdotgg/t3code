@@ -3,7 +3,54 @@ package com.margelo.nitro.app.t3uikit
 import android.net.Uri
 import android.util.Base64
 
-private val SVG_DATA_TAG_RE = Regex("""<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<(?:[^<>"']|"[^"]*"|'[^']*')*>""")
+private fun svgRootEnd(markup: String): Int? {
+  var cursor = 0
+  var depth = 0
+  while (cursor < markup.length) {
+    val start = markup.indexOf('<', cursor)
+    if (start < 0) return null
+    val terminator = when {
+      markup.startsWith("<!--", start) -> "-->"
+      markup.startsWith("<![CDATA[", start) -> "]]>"
+      markup.startsWith("<?", start) -> "?>"
+      else -> null
+    }
+    if (terminator != null) {
+      val end = markup.indexOf(terminator, start + 2)
+      if (end < 0) return null
+      cursor = end + terminator.length
+      continue
+    }
+    val declaration = markup.getOrNull(start + 1) == '!'
+    var end = start + 1
+    var quote: Char? = null
+    var brackets = 0
+    while (end < markup.length) {
+      val char = markup[end]
+      if (quote != null) {
+        if (char == quote) quote = null
+      } else if (char == '"' || char == '\'') quote = char
+      else if (declaration && markup.startsWith("<!--", end)) {
+        val close = markup.indexOf("-->", end + 4)
+        if (close < 0) return null
+        end = close + 3
+        continue
+      } else if (declaration && char == '[') brackets++
+      else if (declaration && char == ']') brackets--
+      else if (char == '>' && brackets == 0) break
+      else if (char == '<' && brackets == 0) return null
+      end++
+    }
+    if (end == markup.length) return null
+    cursor = end + 1
+    if (declaration) continue
+    if (markup.getOrNull(start + 1) == '/') depth--
+    else if (markup.getOrNull(end - 1) != '/') depth++
+    if (depth < 0) return null
+    if (depth == 0) return cursor
+  }
+  return null
+}
 
 internal fun decodeDataImage(url: String): ByteArray? {
   val comma = url.indexOf(',')
@@ -40,16 +87,8 @@ internal fun decodeDataImage(url: String): ByteArray? {
   if (!literalHashes.isNullOrEmpty()) {
     // Byte-aligned text locates raw URI hashes after the XML root, excluding quoted markup and comments.
     val markup = String(decoded, 0, written, Charsets.ISO_8859_1)
-    var depth = 0
-    for (match in SVG_DATA_TAG_RE.findAll(markup)) {
-      val tag = match.value
-      if (tag.startsWith("<!") || tag.startsWith("<?")) continue
-      if (tag.startsWith("</")) depth-- else if (!tag.endsWith("/>")) depth++
-      if (depth == 0) {
-        written = literalHashes.firstOrNull { it > match.range.last } ?: written
-        break
-      }
-    }
+    val rootEnd = svgRootEnd(markup)
+    if (rootEnd != null) written = literalHashes.firstOrNull { it >= rootEnd } ?: written
   }
   return decoded.copyOf(written)
 }

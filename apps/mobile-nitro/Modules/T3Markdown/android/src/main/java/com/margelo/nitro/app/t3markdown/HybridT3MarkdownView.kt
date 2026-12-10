@@ -639,7 +639,6 @@ private constructor(
     private val UL_RE = Regex("^([ \t]*)[-*+][ \t]+(.*)$")
     private val OL_RE = Regex("^([ \t]*)([0-9]{1,9})[.)][ \t]+(.*)$")
     private val TASK_RE = Regex("^\\[([ xX])]\\s+(.*)$")
-    private val TABLE_SEP_RE = Regex("^\\|?(\\s*:?-+:?\\s*\\|)+(\\s*:?-+:?\\s*)?\\|?$")
     private val TABLE_CELL_SEP_RE = Regex(":?-+:?")
     private val TABLE_MARKER_RE = Regex("([ \t]*)(?:([-*+])|([0-9]{1,9})[.)])([ \t]+)")
     private data class TableMarker(val column: Int, val content: Int, val number: String?)
@@ -671,13 +670,15 @@ private constructor(
       val line = lines[index]
       val next = lines.getOrNull(index + 1) ?: return false
       val header = tableHeader(line) ?: return false
-      if (startsBlock(header.text.trim()) || htmlBlockEnd(listOf(header.text), 0) != 0) return false
-      if (indentation(next) - maxOf(minIndent, header.content) !in 0..3) return false
-      val delimiter = next.trim()
+      return indentation(next) - maxOf(minIndent, header.content) in 0..3 &&
+        isTableSyntax(header.text, next.trim())
+    }
+
+    private fun isTableSyntax(header: String, delimiter: String): Boolean {
+      if (startsBlock(header.trim()) || htmlBlockEnd(listOf(header), 0) != 0) return false
       val separators = splitTableRow(delimiter)
-      return header.text.indices.any { isTablePipe(header.text, it) } && separators.isNotEmpty() &&
-        separators.all { TABLE_CELL_SEP_RE.matches(it) } &&
-        splitTableRow(header.text).size == separators.size
+      return header.indices.any { isTablePipe(header, it) } && separators.isNotEmpty() &&
+        separators.all { TABLE_CELL_SEP_RE.matches(it) } && splitTableRow(header).size == separators.size
     }
 
     private fun isTablePipe(line: String, index: Int): Boolean {
@@ -832,8 +833,13 @@ private constructor(
 
     /** The document's `[label]: destination` lines outside fenced code, which draw nothing themselves. */
     /** `lines` without the markers of the quotes they are in, as the blocks inside a quote see them. */
-    private fun withoutQuoteMarkers(lines: List<String>): List<String> =
-      lines.map { if (it.trimStart().startsWith(">")) it.replace(QUOTE_PREFIX_RE, "") else it }
+    private fun withoutQuoteMarkers(lines: List<String>): List<String> = lines.map(::withoutQuoteMarkers)
+
+    private fun withoutQuoteMarkers(line: String): String {
+      var body = line
+      while (body.trimStart().startsWith(">")) body = quoteBody(body)
+      return body
+    }
 
     private fun collectReferences(source: List<String>): Map<String, String> {
       var references: HashMap<String, String>? = null
@@ -874,7 +880,6 @@ private constructor(
       return references ?: emptyMap()
     }
 
-    private val QUOTE_PREFIX_RE = Regex("^(?:[ \\t]*>[ \\t]?)+")
 
     /**
      * The document's segments: text collects in `sb` until a code block or a table ends it. A quote
@@ -1000,9 +1005,10 @@ private constructor(
 
     /** Where the HTML block that starts at `start` ends, or `start` when that line starts none. */
     private fun htmlBlockEnd(lines: List<String>, start: Int, contentIndent: Int = 0): Int {
-      val line = dropIndent(lines[start], contentIndent)
-      val trimmed = line.trimStart()
-      if (!trimmed.startsWith("<") || line.length - trimmed.length > 3) return start
+      val relativeIndent = (indentation(lines[start]) - contentIndent).coerceAtLeast(0)
+      val trimmed = lines[start].trimStart()
+      if (!trimmed.startsWith("<") || relativeIndent > 3) return start
+      val line = " ".repeat(relativeIndent) + trimmed
       val closer = when {
         trimmed.startsWith("<!--") -> "-->"
         trimmed.startsWith("<?") -> "?>"
@@ -1081,6 +1087,79 @@ private constructor(
         index++
       }
       return " ".repeat((column - columns).coerceAtLeast(0)) + line.substring(index)
+    }
+
+    private fun closingFence(lines: List<String>, start: Int): Int {
+      val opener = lines[start].trim()
+      val length = opener.takeWhile { it == opener[0] }.length
+      var end = start + 1
+      while (end < lines.size) {
+        val candidate = lines[end].trim()
+        if (candidate.length >= length && candidate.all { it == opener[0] }) break
+        end++
+      }
+      return end
+    }
+
+    private fun indentedCodeEnd(lines: List<String>, start: Int, contentIndent: Int): Int {
+      var end = start
+      while (end < lines.size && (lines[end].isBlank() || indentation(lines[end]) >= contentIndent + 4)) end++
+      return end
+    }
+
+    private fun tailOutsideTableParsing(lines: List<String>, depth: Int = 0): Boolean {
+      val owners = ArrayList<TableMarker>()
+      var index = 0
+      while (index < lines.size) {
+        val line = lines[index]
+        val trimmed = line.trim()
+        if (trimmed.isEmpty()) { index++; continue }
+        val parsed = tableHeader(line, allowWidePadding = true)
+        if (parsed?.markers.isNullOrEmpty()) {
+          while (owners.lastOrNull()?.let { indentation(line) < it.content } == true) owners.removeAt(owners.lastIndex)
+        }
+        val content = owners.lastOrNull()?.content ?: 0
+        if (fenceOpening(trimmed)) {
+          val end = closingFence(lines, index)
+          if (end >= lines.lastIndex) return true
+          index = end + 1
+          owners.clear()
+          continue
+        }
+        if (trimmed.startsWith(">")) {
+          val quoted = ArrayList<String>()
+          while (index < lines.size && lines[index].trimStart().startsWith(">")) {
+            val body = quoteBody(lines[index++])
+            quoted.add(if (depth + 1 >= MAX_QUOTE_DEPTH) body.trimStart { it == '>' || it.isWhitespace() } else body)
+          }
+          if (index == lines.size) return tailOutsideTableParsing(quoted, depth + 1)
+          continue
+        }
+        if (trimmed.startsWith("<")) {
+          val end = htmlBlockEnd(lines, index, content)
+          if (end == lines.size) return false
+          if (end > index) { index = end; continue }
+        }
+        if (indentation(line) >= content + 4) {
+          val end = indentedCodeEnd(lines, index, content)
+          if (end == lines.size) return true
+          index = end
+          continue
+        }
+        for (marker in parsed?.markers.orEmpty()) {
+          while (owners.lastOrNull()?.let { it.column >= marker.column } == true) owners.removeAt(owners.lastIndex)
+          owners.add(marker)
+        }
+        if (startsTable(lines, index, content)) {
+          val tableContent = parsed?.markers?.lastOrNull()?.content ?: content
+          index += 2
+          while (index < lines.size && isTableBodyRow(lines, index, tableContent)) index++
+          if (index == lines.size) return false
+          continue
+        }
+        index++
+      }
+      return false
     }
 
     private fun codeSegment(code: String, langHint: String, quoteDepth: Int, context: RenderContext, listIndent: Int = 0): CodeSegment {
@@ -1193,10 +1272,8 @@ private constructor(
           val langHint = trimmed.substring(fenceLength).trim().split(WHITESPACE_RE).firstOrNull().orEmpty()
           val codeLines = ArrayList<String>()
           i++
-          // CommonMark: a closing fence has no info string and is at least as long as the opener.
-          fun isClosingFence(candidate: String) =
-            candidate.length >= fenceLength && candidate.all { it == fenceChar }
-          while (i < lines.size && !isClosingFence(lines[i].trim())) {
+          val codeEnd = closingFence(lines, i - 1)
+          while (i < codeEnd) {
             // A fence inside a list item is indented with it; its code is not.
             val codeLine = lines[i]
             var drop = 0
@@ -1281,7 +1358,8 @@ private constructor(
         if (continuationIndent >= codePrefix + 4) {
           afterList = continuationOwner != null
           val codeLines = ArrayList<String>()
-          while (i < lines.size && (lines[i].isBlank() || indentation(lines[i]) >= codePrefix + 4)) {
+          val codeEnd = indentedCodeEnd(lines, i, codePrefix)
+          while (i < codeEnd) {
             codeLines.add(dropIndent(lines[i], codePrefix + 4))
             i++
           }
@@ -1557,6 +1635,14 @@ private constructor(
     private fun withoutUnfinishedTableRow(markdown: String): String {
       var end = markdown.length
       if (end == 0 || markdown.indexOf('|') < 0) return markdown
+      val candidateEnd = markdown.indexOfLast { !it.isWhitespace() } + 1
+      var candidateStart = candidateEnd
+      while (candidateStart > 0 && markdown[candidateStart - 1] != '\r' && markdown[candidateStart - 1] != '\n') candidateStart--
+      if (isTableRow(markdown, candidateStart, candidateEnd)) {
+        val mayBeCode = markdown.contains("```") || markdown.contains("~~~") ||
+          indentation(withoutQuoteMarkers(markdown.substring(candidateStart, candidateEnd))) >= 4
+        if (mayBeCode && tailOutsideTableParsing(markdown.split("\r\n", "\r", "\n"))) return markdown
+      }
       fun lineStart(before: Int): Int {
         var at = before
         while (at >= 0 && markdown[at] != '\r' && markdown[at] != '\n') at--
@@ -1568,12 +1654,10 @@ private constructor(
         val rawDelimiter = markdown.substring(delimiterStart, delimiterEnd)
         val delimiterPrefix = TASK_QUOTE_PREFIX_RE.find(rawDelimiter)!!.value
         if (headerPrefix.count { it == '>' } != delimiterPrefix.count { it == '>' }) return null
-        val header = rawHeader.substring(headerPrefix.length)
-        val delimiter = rawDelimiter.substring(delimiterPrefix.length)
-        if (!header.indices.any { isTablePipe(header, it) }) return null
-        val separators = splitTableRow(delimiter)
-        if (separators.isEmpty() || separators.any { !TABLE_CELL_SEP_RE.matches(it) }) return null
+        val header = withoutQuoteMarkers(rawHeader)
+        val delimiter = withoutQuoteMarkers(rawDelimiter)
         val parsed = tableHeader(header) ?: return null
+        if (!isTableSyntax(parsed.text, delimiter.trim())) return null
         var ownerContent = 0
         if (parsed.markers.isEmpty()) {
           val quoteDepth = TASK_QUOTE_PREFIX_RE.find(rawHeader)!!.value.count { it == '>' }
@@ -1588,7 +1672,7 @@ private constructor(
             if (raw.isBlank()) continue
             val prefix = TASK_QUOTE_PREFIX_RE.find(raw)!!.value
             if (prefix.count { it == '>' } != quoteDepth) break
-            val body = raw.substring(prefix.length)
+            val body = withoutQuoteMarkers(raw)
             if (body.isBlank()) continue
             val marker = tableHeader(body)?.markers?.lastOrNull { it.content <= minimumIndent }
             if (marker != null) {
@@ -1626,12 +1710,12 @@ private constructor(
           val row = markdown.substring(rowStart, textEnd)
           val quoteDepth = TASK_QUOTE_PREFIX_RE.find(row)!!.value.count { it == '>' }
           val body = ArrayList<String>()
-          body.add(row.replaceFirst(TASK_QUOTE_PREFIX_RE, ""))
+          body.add(withoutQuoteMarkers(row))
           var admitted = delimiterEnd > 0 && tailTableContent(delimiterStart, delimiterEnd, rowStart, textEnd) != null
           while (!admitted && delimiterEnd > 0) {
             val raw = markdown.substring(delimiterStart, delimiterEnd)
             val prefix = TASK_QUOTE_PREFIX_RE.find(raw)!!.value
-            if (raw.substring(prefix.length).isBlank() || prefix.count { it == '>' } != quoteDepth) break
+            if (withoutQuoteMarkers(raw).isBlank() || prefix.count { it == '>' } != quoteDepth) break
             val headerEnd = precedingEnd(delimiterStart)
             if (headerEnd < 0) break
             val headerStart = lineStart(headerEnd - 1)
@@ -1641,7 +1725,7 @@ private constructor(
               admitted = lines.indices.all { isTableBodyRow(lines, it, content) }
               break
             }
-            body.add(raw.substring(prefix.length))
+            body.add(withoutQuoteMarkers(raw))
             delimiterEnd = headerEnd
             delimiterStart = headerStart
           }
@@ -1736,6 +1820,7 @@ private constructor(
             icon,
             appearance?.iconTint,
             pill.padHDp * context.density,
+            destination,
           ),
           start,
           sb.length,
@@ -1754,7 +1839,7 @@ private constructor(
           EXCLUSIVE,
         )
       }
-      sb.setSpan(MarkdownLinkSpan(url, color, style.linkUnderline), start, sb.length, EXCLUSIVE)
+      sb.setSpan(MarkdownLinkSpan(url, color, style.linkUnderline, destination), start, sb.length, EXCLUSIVE)
     }
 
     /** Plain text, where the document's `textLinkPattern` (a `$skill` or a model mention) makes links. */
@@ -2197,6 +2282,7 @@ internal class MarkdownLinkSpan(
   val url: String,
   private val color: Int,
   private val underline: Boolean,
+  val destination: String = url,
 ) : ClickableSpan() {
   // The view that draws the link finds it under a touch itself, so no movement method calls this.
   override fun onClick(widget: View) = Unit
@@ -2262,6 +2348,7 @@ internal class MarkdownPillLinkSpan(
   private val icon: Bitmap?,
   private val iconTint: ColorFilter?,
   private val padHPx: Float,
+  val destination: String = url,
 ) : ReplacementSpan() {
   private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
 
