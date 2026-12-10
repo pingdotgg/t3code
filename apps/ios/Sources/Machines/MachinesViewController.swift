@@ -203,6 +203,11 @@ final class MachinesViewController: ThreadListViewController {
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "machine")
         source.canEdit = { [weak self] id in self?.canSelect(id) == true }
         tableView.dataSource = source
+        // The shared inbox reappears on the new machine before the chat opens.
+        // Dictation can try to restore the previous search field in that gap.
+        searchHeader.canFocus = { [weak self] in
+            self?.visible == true && self?.active?.inboxDestination == nil
+        }
         searchHeader.onChange = { [weak self] text, typing in self?.searchChanged(text, typing: typing) }
         tableView.tableHeaderView = searchHeader
         filterButton.accessibilityLabel = String(localized: "Filter")

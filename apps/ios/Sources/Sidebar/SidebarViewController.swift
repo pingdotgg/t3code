@@ -208,6 +208,7 @@ final class SidebarViewController: ThreadListViewController {
         tableView.register(SidebarCell.self, forCellReuseIdentifier: "row")
         tableView.dataSource = source
         source.canWrite = canWrite || canDraft
+        searchHeader.canFocus = { [weak self] in self?.visible == true }
         searchHeader.onChange = { [weak self] text, typing in
             guard let self, filter.query != text else { return }
             pendingReveal = nil
