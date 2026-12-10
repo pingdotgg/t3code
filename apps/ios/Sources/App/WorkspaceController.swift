@@ -37,7 +37,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     weak var parentMachine: WorkspaceController? {
         didSet {
             sidebar.returnButton = visitCloseButton()
-            if chat == nil { detailNavigation.topViewController?.navigationItem.leftBarButtonItem = visitCloseButton() }
+            if !hasConversation { detailNavigation.topViewController?.navigationItem.leftBarButtonItem = visitCloseButton() }
             for page in openChats { page.visitReturnButton = visitCloseButton() }
         }
     }
@@ -99,6 +99,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     private let secondaryNavigation = WorkspaceColumn()
     private var detailNavigation: WorkspaceColumn { columns?.main ?? secondaryNavigation }
     var chat: ChatController? { detailNavigation.topViewController as? ChatController }
+    private var hasConversation: Bool { detailNavigation.viewControllers.first is ChatController }
     private weak var selectedChat: ChatController?
     private var bookmarks: ReadingPositions
     private var recentText: [(id: String, rows: [String: TimelineText])] = []
@@ -387,7 +388,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         // UIKit moves the detail item into the sidebar stack during collapse.
         // Let both bars participate, then hide the one above the chat and inspector.
         if columns != nil { secondaryNavigation.setNavigationBarHidden(false, animated: false) }
-        return inboxDestination != nil || (chat == nil && columns == nil) ? .primary : .secondary
+        return inboxDestination != nil || (!hasConversation && columns == nil) ? .primary : .secondary
     }
 
     func splitViewController(_ svc: UISplitViewController, displayModeForExpandingToProposedDisplayMode proposed: DisplayMode) -> DisplayMode {
@@ -631,6 +632,17 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         page.git = nil
         // A first send can complete after navigation. Keep its weak source for promotion.
         if page.thread != nil { tools.source = nil }
+    }
+
+    // A read-only conversation belongs on the parent's Back stack, never beside it.
+    func openLinkedAgent(_ child: LinkedAgentViewController, from parent: ChatController) {
+        guard chat === parent, viewIfLoaded?.window != nil else { return }
+        cancelOpening()
+        pendingTool = nil
+        saveReadingPosition()
+        if inspector is ThreadTools { parkTool() }
+        else { closeInspector() }
+        detailNavigation.pushViewController(child, animated: UIView.areAnimationsEnabled)
     }
 
     func showChat(_ controller: ChatController, linked: Bool) {
@@ -887,7 +899,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     }
 
     private func sidebarOverride(in geometry: WorkspaceGeometry) -> DisplayMode? {
-        if geometry.overlay { return chat == nil && columns == nil ? .oneOverSecondary : .secondaryOnly }
+        if geometry.overlay { return !hasConversation && columns == nil ? .oneOverSecondary : .secondaryOnly }
         if inspector != nil && geometry.supportsInspectorColumn && !geometry.roomForThree { return .secondaryOnly }
         return geometry.pinsSidebar ? .oneBesideSecondary : nil
     }

@@ -104,17 +104,23 @@ final class AgentBar: UIStackView {
     }
 
     func open(_ destination: AgentThread) {
+        let open: () -> Void
         switch destination {
         case .local(let id):
             guard let openThread else { return }
-            if let sheet, let workspace = (host as? ChatController)?.workspace, workspace.ownsInspector(sheet) {
-                workspace.leaveTool(sheet) { openThread(id) }
-            } else if let sheet { sheet.dismiss(animated: true) { openThread(id) } }
-            else { openThread(id) }
+            open = { openThread(id) }
         case let .linked(environment, thread, label):
-            guard let rpc else { return }
-            show(LinkedAgentViewController(rpc: rpc, environment: environment, thread: thread, label: label))
+            guard let rpc, let parent = host as? ChatController else { return }
+            open = { [weak parent] in
+                guard let parent, let workspace = parent.workspace else { return }
+                let child = LinkedAgentViewController(rpc: rpc, environment: environment, thread: thread, label: label)
+                workspace.openLinkedAgent(child, from: parent)
+            }
         }
+        if let sheet, let workspace = (host as? ChatController)?.workspace, workspace.ownsInspector(sheet) {
+            workspace.leaveTool(sheet, completion: open)
+        } else if let sheet { sheet.dismiss(animated: true, completion: open) }
+        else { open() }
     }
 
     func openLog() {
