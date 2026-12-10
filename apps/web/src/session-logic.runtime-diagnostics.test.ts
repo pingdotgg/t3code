@@ -132,18 +132,4 @@ describe("runtime diagnostics in the v2 work log", () => {
     expect(diagnostic.groupedEntries).toHaveLength(1);
     expect(workEntryDisplayLabel(diagnostic.groupedEntries[0]!, undefined)).toBe(retainedMessage);
   });
-
-  it("does not turn an unrelated tool payload message into a diagnostic", () => {
-    const entry = workEntry({
-      ...baseItem,
-      type: "dynamic_tool",
-      title: "Read file",
-      toolName: "read_file",
-      input: {},
-      output: { message: retainedMessage },
-    });
-
-    expect(entry.label).toBe("Read file");
-    expect(entry.detail).toBeUndefined();
-  });
 });

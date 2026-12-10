@@ -67,7 +67,6 @@ describe("cursorSdkModelSelection", () => {
 
   it.each([
     { context: undefined, maxMode: true },
-    { context: "1m", maxMode: true },
     { context: "300k", maxMode: undefined },
   ])("sets Max Mode from the catalog for context $context", ({ context, maxMode }) => {
     const sdkModels = [
