@@ -60,6 +60,13 @@ const makeHarness = Effect.fn("AntigravityRuntimeHealthTest.makeHarness")(functi
     new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
   );
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-antigravity-executable-" });
+  // An incompatible agy falls through to the next one on PATH, so hide any the host has.
+  const hostPath = yield* Effect.filter((environment.PATH ?? "").split(":"), (entry) =>
+    fs.exists(path.join(entry, "agy")).pipe(
+      Effect.orElseSucceed(() => false),
+      Effect.map((found) => !found),
+    ),
+  );
   const executable = path.join(root, "agy");
   const target = path.join(root, "runtime");
   const versionFile = path.join(root, "version");
@@ -105,7 +112,9 @@ const makeHarness = Effect.fn("AntigravityRuntimeHealthTest.makeHarness")(functi
       ...(source === "override" ? { binaryPath: executable } : {}),
     },
     environment: [
-      { name: "PATH", value: `${root}:${environment.PATH ?? ""}`, sensitive: false },
+      { name: "PATH", value: [root, ...hostPath].join(":"), sensitive: false },
+      // The driver also searches $HOME/.local/bin, where agy installs itself.
+      { name: "HOME", value: root, sensitive: false },
       { name: "T3_ACP_ANTIGRAVITY", value: "1", sensitive: false },
     ],
   }).pipe(Effect.provideService(AntigravityInstallation.AntigravityInstallation, installation));
