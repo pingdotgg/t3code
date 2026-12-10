@@ -547,17 +547,21 @@ export const make = Effect.gen(function* () {
               );
             // Counted first, then checked: a restart marks first, then waits for zero. So one
             // of the two always sees the other, and nothing starts while a restart's work runs.
+            // The supervisor is checked too: one held from before a restart that has since
+            // finished is no longer the environment's, and is not followed.
             const admitted = Effect.gen(function* () {
               let supervisor = acquired;
               while (true) {
                 yield* count(1);
-                if (!(yield* SubscriptionRef.get(restarting)).has(environmentId)) {
+                const stopped = (yield* SubscriptionRef.get(restarting)).has(environmentId);
+                const current = (yield* SubscriptionRef.get(serviceScopes)).get(environmentId);
+                if (!stopped && current?.supervisor === supervisor) {
                   return Option.some(supervisor);
                 }
                 yield* count(-1);
-                // Wait the restart out, then follow the service that replaced this one.
+                // Wait a restart out, then follow the service that replaced this one.
                 yield* SubscriptionRef.changes(restarting).pipe(
-                  Stream.filter((stopped) => !stopped.has(environmentId)),
+                  Stream.filter((marked) => !marked.has(environmentId)),
                   Stream.runHead,
                 );
                 const next = yield* Effect.option(acquireSupervisor(environmentId));
