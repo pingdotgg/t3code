@@ -37,7 +37,7 @@ function SortableSidebarMarker(props: {
       ref={setNodeRef}
       data-thread-selection-safe
       data-testid={props["data-testid"]}
-      data-sidebar-section={props.section}
+      data-sidebar-section-start={props.section}
       className={cn("list-none", props.className)}
       style={{
         transform: CSS.Translate.toString(transform),
@@ -131,13 +131,20 @@ export function SidebarDragBoundary(props: {
       marker={props.marker}
       section={section}
       data-testid={`sidebar-${props.marker}`}
-      className={cn("pointer-events-none relative mx-0.5 -mb-px", visible ? "h-8" : "h-0")}
+      // A label that only a drag reveals takes the drag label height the scroll compensation expects.
+      className={cn(
+        "pointer-events-none relative mx-0.5 -mb-px",
+        !visible ? "h-0" : props.count > 0 ? "h-8" : "h-6",
+      )}
     >
       {visible ? (
         <div
           // An empty section's label appears only while dragging, after rows open room for it.
           data-drag-reveal={props.count === 0 || undefined}
-          className="sidebar-drag-boundary-label absolute start-3.5 end-2 top-2 flex h-4 items-center gap-2 text-xs font-medium text-sidebar-muted-foreground"
+          className={cn(
+            "sidebar-drag-boundary-label absolute start-3.5 end-2 flex h-4 items-center gap-2 text-xs font-medium text-sidebar-muted-foreground",
+            props.count > 0 ? "top-2" : "top-1",
+          )}
         >
           <SidebarSectionTitle
             section={section}

@@ -2677,24 +2677,22 @@ code {
 }
 
 /* Each section marker starts a colored rail beside its rows; a later marker's rule wins.
-   The rail sits in a gutter borrowed from the list's start margin, so rows keep their width
-   and position. Rows that set their own start padding include the gutter. Rows skip offscreen
-   painting, which clips anything outside them, so the rail must live inside each item. */
-.sidebar-section-rails {
-  margin-inline-start: -0.375rem;
-}
-
+   The rail sits in a gutter the list borrows from its start margin (-ms-1.5), so rows keep
+   their width and position. Rows that set their own start padding include the gutter. Rows
+   skip offscreen painting, which clips anything outside them, so the rail lives in each item. */
 @layer components {
   .sidebar-section-rails > li {
     padding-inline-start: 0.375rem;
   }
 }
 
-.sidebar-section-rails > [data-sidebar-section] ~ li:not([data-sidebar-section]) {
+.sidebar-section-rails > [data-sidebar-section-start] ~ li:not([data-sidebar-section-start]) {
   position: relative;
 }
 
-.sidebar-section-rails > [data-sidebar-section] ~ li:not([data-sidebar-section])::before {
+.sidebar-section-rails
+  > [data-sidebar-section-start]
+  ~ li:not([data-sidebar-section-start])::before {
   content: "";
   position: absolute;
   inset-block: 0;
@@ -2705,23 +2703,23 @@ code {
   pointer-events: none;
 }
 
-.sidebar-section-rails > [data-sidebar-section="pinned"] ~ li {
+.sidebar-section-rails > [data-sidebar-section-start="pinned"] ~ li {
   --sidebar-section-rail: color-mix(
     in srgb,
     var(--color-sidebar-muted-foreground) 45%,
     transparent
   );
 }
-.sidebar-section-rails > [data-sidebar-section="active"] ~ li {
+.sidebar-section-rails > [data-sidebar-section-start="active"] ~ li {
   --sidebar-section-rail: color-mix(in srgb, var(--color-success-foreground) 60%, transparent);
 }
-.sidebar-section-rails > [data-sidebar-section="working"] ~ li {
+.sidebar-section-rails > [data-sidebar-section-start="working"] ~ li {
   --sidebar-section-rail: color-mix(in srgb, var(--color-info-foreground) 60%, transparent);
 }
-.sidebar-section-rails > [data-sidebar-section="snoozed"] ~ li {
+.sidebar-section-rails > [data-sidebar-section-start="snoozed"] ~ li {
   --sidebar-section-rail: color-mix(in srgb, var(--color-warning-foreground) 60%, transparent);
 }
-.sidebar-section-rails > [data-sidebar-section="settled"] ~ li {
+.sidebar-section-rails > [data-sidebar-section-start="settled"] ~ li {
   --sidebar-section-rail: color-mix(
     in srgb,
     var(--color-sidebar-muted-foreground) 25%,

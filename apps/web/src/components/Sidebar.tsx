@@ -2156,13 +2156,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       (SIDEBAR_DRAG_LABEL_HEIGHT *
         Number.parseFloat(getComputedStyle(document.documentElement).fontSize)) /
       16;
-    // dnd-kit compensates for the headers above the lifted row once, on pickup.
+    // dnd-kit compensates for the headers above the lifted row once, on pickup. A section with
+    // threads already shows its heading, so only an empty section's label opens.
+    const openedLabels =
+      (pinnedThreads.length === 0 ? 1 : 0) +
+      (activeSection !== "pinned" && activeThreads.length === 0 ? 1 : 0);
     dragScrollRef.current =
       viewport && projectFolders === null && activeSection !== "working" && !draggedGroup
         ? {
             viewport,
             top: viewport.scrollTop,
-            labelHeight: labelHeight * (activeSection === "pinned" ? 1 : 2),
+            labelHeight: labelHeight * openedLabels,
             outside: false,
           }
         : null;
@@ -2175,10 +2179,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (list && header) {
       const listRect = list.getBoundingClientRect();
       const scale = list.offsetWidth > 0 ? listRect.width / list.offsetWidth : 1;
+      const headerRect = header.getBoundingClientRect();
+      // A visible heading already has its height; an empty section's label opens on pickup.
       dragLabelOffsetRef.current =
-        header.getBoundingClientRect().top -
+        headerRect.bottom -
         listRect.top +
-        (draggedGroup ? 0 : labelHeight * scale);
+        (draggedGroup || headerRect.height > 0 ? 0 : labelHeight * scale);
     } else {
       dragLabelOffsetRef.current = 0;
     }
@@ -3700,7 +3706,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   // controls.
                   role="presentation"
                   className={cn(
-                    "sidebar-section-rails relative flex flex-col gap-px",
+                    "sidebar-section-rails relative -ms-1.5 flex flex-col gap-px",
                     sidebarListItems.length > 0 && "flex-1",
                     actionSweep !== null && "**:pointer-events-none",
                     // Projected rows (two boundary labels, two hints) extend the scroll range; a range that
