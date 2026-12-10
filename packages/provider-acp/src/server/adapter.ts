@@ -5915,6 +5915,20 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
         });
 
+        const reusableAssistantItemId = (
+          child: AcpNativeChildSession,
+          subagent: ActiveAcpSubagent,
+          text: string,
+        ) => {
+          const claimed = new Set(
+            [...child.projectedReplies.values()].map(({ nativeItemId }) => nativeItemId),
+          );
+          const replyPrefix = subagentAssistantItemId(subagent, "session-reply:");
+          return [...subagent.assistantMessages].find(
+            ([id, value]) => value === text && !id.startsWith(replyPrefix) && !claimed.has(id),
+          )?.[0];
+        };
+
         const projectNativeChildFrame = Effect.fnUntraced(function* (
           notification: EffectAcpSchema.SessionNotification,
           message: AcpDirectedMessage | undefined,
@@ -5959,7 +5973,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 const projectedItemId = replacesReply
                   ? nativeItemId
                   : (existingItemId ??
-                    [...subagent.assistantMessages].find(([, value]) => value === text)?.[0] ??
+                    reusableAssistantItemId(child, subagent, text) ??
                     nativeItemId);
                 if (projectedItemId === nativeItemId && ownText !== text) {
                   yield* emitSubagentAssistant(subagent, text, "replace", replyId);
