@@ -36,6 +36,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.spacesPagesUpdate]: "spaces",
   [WS_METHODS.spacesPagesDuplicate]: "spaces",
   [WS_METHODS.spacesPagesRevisions]: "spaces",
+  [WS_METHODS.spacesPagesBacklinks]: "spaces",
   [WS_METHODS.spacesPageSessionsList]: "spaces",
   [WS_METHODS.spacesTemplatesSet]: "spaces",
   [WS_METHODS.spacesTemplatesList]: "spaces",

@@ -122,6 +122,7 @@ describe("command permissions", () => {
             WS_METHODS.spacesContextCapture,
             WS_METHODS.spacesReferencesResolve,
             WS_METHODS.spacesPagesRevisions,
+            WS_METHODS.spacesPagesBacklinks,
             WS_METHODS.spacesPageSessionsList,
           ]) {
             const permission = createCommandPermissions(runtime, method);
