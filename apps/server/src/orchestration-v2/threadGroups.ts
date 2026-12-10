@@ -9,12 +9,15 @@ import {
 
 const NAME_MAX_LENGTH = 80;
 
+const nameGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
 /** A thread title as a group name: one line, within the length limit, never empty. */
 const groupName = (title: string) => {
   let name = "";
-  for (const character of title.replace(/[\p{Cc}\s]+/gu, " ").trim()) {
-    if (name.length + character.length > NAME_MAX_LENGTH) break;
-    name += character;
+  // Cut between grapheme clusters so a flag, joined emoji, or accented letter stays whole.
+  for (const { segment } of nameGraphemes.segment(title.replace(/[\p{Cc}\s]+/gu, " ").trim())) {
+    if (name.length + segment.length > NAME_MAX_LENGTH) break;
+    name += segment;
   }
   return name.trim() || "Thread group";
 };

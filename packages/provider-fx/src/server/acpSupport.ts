@@ -210,7 +210,6 @@ export function withFxSessionMode(
   };
 }
 
-/** A model on one fx backend (`gateway`, `codex`, `grok`, or a configured endpoint's id). */
 /** A slug without a known backend is a model id for the session's current backend. */
 function parseFxModelSlug(slug: string, backends: ReadonlyArray<string>): FxModelChoice {
   const separator = slug.indexOf(":");

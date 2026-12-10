@@ -336,7 +336,11 @@ async function odfHtml(
           !style.off.includes(mark) && (style.marks.includes(mark) || inherited.includes(mark)),
       )
     : inherited;
-  for (const child of node.children) {
+  const inline = paragraph || node.name === "text:span";
+  // Links render as their contents, so a frame inside one is still split out of these marks.
+  for (const child of inline
+    ? node.children.flatMap((item) => (item.name === "text:a" ? item.children : [item]))
+    : node.children) {
     const html = await odfHtml(
       child,
       archive,
@@ -353,7 +357,13 @@ async function odfHtml(
     children += html;
     // A frame's paragraphs keep their own style, as in Writer: inside <strong> the browser would rebuild
     // it around them, so frames sit outside the marks of the paragraph or span they are anchored in.
-    const frame = (paragraph || node.name === "text:span") && child.name.startsWith("draw:");
+    // Writer gives a frame inside formatted text a span of its own.
+    const frame =
+      inline &&
+      (child.name.startsWith("draw:") ||
+        (child.name === "text:span" &&
+          child.children.length > 0 &&
+          child.children.every((item) => item.name.startsWith("draw:"))));
     const last = runs.at(-1);
     if (last && last[1] === frame) last[0] += html;
     else if (html) runs.push([html, frame]);
@@ -785,6 +795,8 @@ const RTF_UNDERLINE_WORD =
 
 const RTF_MAC_CYRILLIC = "x-mac-cyrillic";
 
+// Code page decoders set ignoreBOM: each decode reads a text fragment that can begin with a
+// literal U+FEFF.
 const rtfCodePageLabel = (codePage: number) =>
   (
     {
@@ -1036,7 +1048,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
             255: "ibm866",
           } as Record<number, string>
         )[arg];
-        if (label) fonts.set(state.font, new TextDecoder(label));
+        if (label) fonts.set(state.font, new TextDecoder(label, { ignoreBOM: true }));
       } else if (word === "fontfile") state.fontFile = true;
       else if (word === "upr") {
         const body = unicodeBody(i);
@@ -1047,7 +1059,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         }
       } else if (word === "cpg" && state.fontTable && !state.fontFile) {
         try {
-          fonts.set(state.font, new TextDecoder(rtfCodePageLabel(arg)));
+          fonts.set(state.font, new TextDecoder(rtfCodePageLabel(arg), { ignoreBOM: true }));
         } catch {
           // An unknown font code page leaves the font on its \fcharset.
         }
@@ -1080,7 +1092,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       else if (word === "mac") state.decoder = new TextDecoder("macintosh");
       else if (word === "ansicpg") {
         try {
-          state.decoder = new TextDecoder(rtfCodePageLabel(arg));
+          state.decoder = new TextDecoder(rtfCodePageLabel(arg), { ignoreBOM: true });
         } catch {
           throw new PreviewError({ code: "rtf-code-page" });
         }

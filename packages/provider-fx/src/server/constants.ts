@@ -41,6 +41,7 @@ export const FX_SUPPORTED_RUNTIME_MODES = [
 /** fx 0.0.14+; fx 0.0.13 has no such mode. */
 export const FX_FULL_ACCESS_MODE_ID = "full-access";
 
+/** A model on one fx backend (`gateway`, `google`, `codex`, `grok`, or a configured endpoint's id). */
 export interface FxModelChoice {
   readonly backend: string | undefined;
   readonly model: string;
