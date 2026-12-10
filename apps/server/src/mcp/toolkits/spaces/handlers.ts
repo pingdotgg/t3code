@@ -5,6 +5,7 @@ import * as Hex from "effect/encoding/Hex";
 import * as Schema from "effect/Schema";
 import { issueAssetUrl } from "../../../assets/AssetAccess.ts";
 import * as Effect from "effect/Effect";
+import { agentActor, withSpaceActor } from "../../../spaces/Actor.ts";
 import * as SpacesService from "../../../spaces/SpacesService.ts";
 import * as Invocation from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -24,7 +25,7 @@ const invoke = Effect.fnUntraced(function* <A, R>(
   if (environmentId !== scope.environmentId)
     return yield* new C.SpaceEnvironmentMismatchError({ environmentId: scope.environmentId });
   const service = yield* SpacesService.SpacesService;
-  return yield* run(service, scope);
+  return yield* run(service, scope).pipe(withSpaceActor(agentActor(scope)));
 });
 const invokeAsset = Effect.fnUntraced(function* <A, R>(
   input: { readonly environmentId: EnvironmentId },
@@ -46,7 +47,7 @@ const assetCaller = Effect.fnUntraced(function* (scope: Invocation.McpInvocation
   const digester = yield* Digest.Digest;
   const caller = yield* digester
     .digest(Digest.sha256, new TextEncoder().encode(scope.requestNamespace))
-    .pipe(Effect.mapError(() => new C.SpaceAssetError({ reason: "io_failed" })));
+    .pipe(Effect.mapError((cause) => new C.SpaceAssetError({ reason: "io_failed", cause })));
   return `mcp:${Hex.encode(caller)}`;
 });
 const isServiceError = Schema.is(C.SpaceServiceError);

@@ -27,6 +27,7 @@ import * as Runtime from "./service/Runtime.ts";
 import * as AssetOps from "./service/Assets.ts";
 import * as AllPagesOps from "./service/AllPages.ts";
 import * as TemplateOps from "./service/Templates.ts";
+import * as RevisionOps from "./service/Revisions.ts";
 import * as ListOps from "./service/Lists.ts";
 import * as DatabaseChangeOps from "./service/DatabaseChanges.ts";
 import * as PageChangeOps from "./service/PageChanges.ts";
@@ -201,6 +202,9 @@ export class SpacesService extends Context.Service<
     readonly duplicatePage: (
       input: unknown,
     ) => Effect.Effect<C.SpacePageDuplicateResult, C.SpaceServiceError>;
+    readonly listPageRevisions: (
+      input: unknown,
+    ) => Effect.Effect<C.SpacePageRevisionsResult, C.SpaceServiceError>;
     readonly setPageTemplate: (input: unknown) => Effect.Effect<{}, C.SpaceServiceError>;
     readonly listTemplates: (
       input: unknown,
@@ -424,6 +428,7 @@ const make = Effect.fn("SpacesService.make")(function* (
   const lists = ListOps.make(runtime);
   const allPages = AllPagesOps.make(runtime);
   const templates = TemplateOps.make(runtime);
+  const revisions = RevisionOps.make(runtime);
   const reads = ReadOps.make(runtime);
   const synced = SyncedOps.make(runtime);
   const comments = CommentOps.make(runtime);
@@ -477,6 +482,7 @@ const make = Effect.fn("SpacesService.make")(function* (
     setDefaultSpace: mutations.setDefaultSpace,
     createPage: mutations.createPage,
     duplicatePage: mutations.duplicatePage,
+    listPageRevisions: revisions.listPageRevisions,
     setPageTemplate: templates.setPageTemplate,
     listTemplates: templates.listTemplates,
     updatePage: mutations.updatePage,

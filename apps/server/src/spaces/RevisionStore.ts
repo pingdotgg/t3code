@@ -1,6 +1,8 @@
 import * as C from "@t2code/contracts/spaces";
 import * as Effect from "effect/Effect";
 
+import { CurrentSpaceActor } from "./Actor.ts";
+
 import type { BlockRow } from "./BlockStore.ts";
 import { canonical, historyLimits as limits, limits as coreLimits } from "./CorePolicy.ts";
 import * as SpacesSql from "./SpacesSql.ts";
@@ -109,6 +111,8 @@ export const capture = Effect.fn("SpacesRevisions.capture")(function* (
   used = createCaptureBudget(),
 ) {
   const sql = yield* SpacesSql.SpacesSql;
+  const actor = yield* CurrentSpaceActor;
+  const touchedIds = [...new Set(input.blocksBefore.map((block) => block.id))];
   const beforeIds = input.blocksBefore
     .filter((block) => block.row !== null)
     .map((block) => block.id);
@@ -217,8 +221,10 @@ export const capture = Effect.fn("SpacesRevisions.capture")(function* (
       return yield* capacity(pageBytes, environmentBytes);
     yield* remove(evicted);
   }
-  yield* sql`INSERT INTO spaces_revisions (page_id, to_revision, mutation_id, created_at_ms, expires_at_ms, payload, logical_bytes, asset_count)
-    VALUES (${input.pageId}, ${input.toRevision}, ${input.mutationId}, ${now}, ${expiresAtMs}, ${payload}, ${bytes}, ${assetIds.length})`;
+  yield* sql`INSERT INTO spaces_revisions (page_id, to_revision, mutation_id, created_at_ms, expires_at_ms, payload, logical_bytes, asset_count, actor, block_ids, block_count)
+    VALUES (${input.pageId}, ${input.toRevision}, ${input.mutationId}, ${now}, ${expiresAtMs}, ${payload}, ${bytes}, ${assetIds.length},
+    ${actor === null ? null : canonical(actor)},
+    ${touchedIds.length > C.SPACE_REVISION_BLOCK_IDS_MAX ? null : canonical(touchedIds)}, ${touchedIds.length})`;
   for (const assetId of assetIds)
     yield* sql`INSERT INTO spaces_revision_asset_refs (page_id, to_revision, asset_id)
     VALUES (${input.pageId}, ${input.toRevision}, ${assetId})`;

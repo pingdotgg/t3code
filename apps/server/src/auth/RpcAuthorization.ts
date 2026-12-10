@@ -32,6 +32,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.spacesTemplatesList]: AuthOrchestrationReadScope,
   [WS_METHODS.spacesRecentsList]: AuthOrchestrationReadScope,
   [WS_METHODS.spacesPagesGet]: AuthOrchestrationReadScope,
+  [WS_METHODS.spacesPagesRevisions]: AuthOrchestrationReadScope,
   [WS_METHODS.spacesBlocksRead]: AuthOrchestrationReadScope,
   [WS_METHODS.spacesBlocksReadSubtree]: AuthOrchestrationReadScope,
   [WS_METHODS.spacesReceiptsGet]: AuthOrchestrationReadScope,

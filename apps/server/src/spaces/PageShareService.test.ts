@@ -619,7 +619,9 @@ it.effect("serves the page route as JSON with no caching and refuses everything 
       const root = yield* get(pageUrl(token));
       assert.equal(root.status, 200);
       assert.equal(root.headers.get("cache-control"), "no-store");
-      const body = decodePage(yield* jsonOf(root));
+      const raw = yield* jsonOf(root);
+      assert.notInclude(JSON.stringify(raw), '"actor"');
+      const body = decodePage(raw);
       assert.equal(body.page.title, "Shared");
       assert.deepEqual(
         body.children.map((child) => child.id),
@@ -642,7 +644,7 @@ it.effect("serves the page route as JSON with no caching and refuses everything 
       assert.equal(forged.status, 403);
       assert.equal(yield* failureReason(forged), "invalid");
       assert.equal((yield* get(pageUrl(""))).status, 400);
-      assert.equal((yield* get(`${SPACE_PAGE_SHARE_PAGE_ROUTE}`)).status, 400);
+      assert.equal((yield* get(SPACE_PAGE_SHARE_PAGE_ROUTE)).status, 400);
       assert.equal((yield* get(`${SPACE_PAGE_SHARE_PAGE_ROUTE}?share=${token}`)).status, 400);
 
       yield* trash(shared);

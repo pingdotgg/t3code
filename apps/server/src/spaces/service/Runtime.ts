@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- stable IDs are allocated by the platform cryptographic generator.
+// oxlint-disable effecttsgo/node-builtin-import -- stable IDs are allocated by the platform cryptographic generator.
 import * as NodeCrypto from "node:crypto";
 import { EnvironmentId } from "@t2code/contracts";
 import * as C from "@t2code/contracts/spaces";
@@ -21,6 +21,7 @@ import * as Upload from "../assets/Upload.ts";
 import * as Reconciliation from "../assets/Reconciliation.ts";
 import * as Inventory from "../assets/Inventory.ts";
 import * as GC from "../assets/GC.ts";
+import { withSpaceActor } from "../Actor.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { byteLength, computedDrainRows, databaseSweepIntervalMs, limits } from "../CorePolicy.ts";
@@ -190,13 +191,13 @@ export const make = Effect.fnUntraced(function* (
           return sql;
         }),
       ),
-      Effect.mapError(() => new C.SpacesUnavailableError({ stage: "initializing" })),
+      Effect.mapError((cause) => new C.SpacesUnavailableError({ stage: "initializing", cause })),
       Effect.provide(platform),
     ),
   );
   const admit = Effect.fn("SpacesService.admit")(function* () {
     const snapshot = yield* settings.getSettings.pipe(
-      Effect.mapError(() => new C.SpacesUnavailableError({ stage: "settings" })),
+      Effect.mapError((cause) => new C.SpacesUnavailableError({ stage: "settings", cause })),
     );
     if (!snapshot.spacesEnabled) return yield* new C.SpacesDisabledError();
     // A positive snapshot admits this call; disabling later does not cancel an accepted transaction.
@@ -312,7 +313,7 @@ export const make = Effect.fnUntraced(function* (
       if (!more) return;
       yield* Effect.yieldNow;
     }
-  });
+  }, withSpaceActor(null));
   // A defect or an interruption must not leave the flag set, or the drain would never restart.
   const startDrain = (sql: SpacesSql.SpacesSql["Service"]): Effect.Effect<void> =>
     Effect.suspend(() => {
@@ -349,7 +350,7 @@ export const make = Effect.fnUntraced(function* (
     return yield* run(environmentId, (meta) =>
       DatabaseSweep.write(found, environmentId, meta.observed_time_ms, skippedRows),
     );
-  });
+  }, withSpaceActor(null));
   // Rides on write activity, at most once per interval; no timer. A purge that made progress
   // continues in further bounded passes, each its own transaction.
   const startSweep = Effect.suspend(() => {

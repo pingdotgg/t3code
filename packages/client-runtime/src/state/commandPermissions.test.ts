@@ -121,6 +121,7 @@ describe("command permissions", () => {
           for (const method of [
             WS_METHODS.spacesContextCapture,
             WS_METHODS.spacesReferencesResolve,
+            WS_METHODS.spacesPagesRevisions,
           ]) {
             const permission = createCommandPermissions(runtime, method);
             registry.set(

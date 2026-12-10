@@ -1,3 +1,4 @@
+import { withSpaceActor } from "./Actor.ts";
 import {
   SPACE_PAGE_SHARE_PAGE_PATH,
   SPACE_PAGE_SHARE_TTL_MS,
@@ -548,7 +549,10 @@ const make = Effect.gen(function* () {
         submissionId: submission.submissionId,
         answers: submission.answers,
       })
-      .pipe(Effect.catch((error) => Effect.flatMap(databaseFailure(error), Effect.fail)));
+      .pipe(
+        withSpaceActor(null),
+        Effect.catch((error) => Effect.flatMap(databaseFailure(error), Effect.fail)),
+      );
     if (outcome._tag === "Rejected")
       return yield* new SharedFormRejectedError({
         problem: outcome.problem,
