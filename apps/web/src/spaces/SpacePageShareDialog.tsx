@@ -5,7 +5,8 @@ import {
   squashAtomCommandFailure,
 } from "@t2code/client-runtime/state/runtime";
 import { SPACE_PAGE_SHARE_TTL_MS, SpacePageShareError } from "@t2code/contracts";
-import type { SpacePageShareLink } from "@t2code/contracts";
+import type { EnvironmentId, SpacePageShareLink } from "@t2code/contracts";
+import type { SpaceBlockId, SpacePageId, SpaceViewId } from "@t2code/contracts/spaces";
 import * as Schema from "effect/Schema";
 import { Link, useRouter } from "@tanstack/react-router";
 import { CheckIcon, CopyIcon } from "lucide-react";
@@ -15,6 +16,7 @@ import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipb
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useEnvironment } from "~/state/environments";
+import { useEnvironmentQuery } from "~/state/query";
 import { spacesEnvironment } from "~/state/spaces";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { formatExpiresInLabel } from "~/timestampFormat";
@@ -31,11 +33,8 @@ import {
 import { Input } from "../components/ui/input";
 import { toastManager } from "../components/ui/toast";
 import { Switch } from "../components/ui/switch";
-import {
-  formLinkUrl,
-  spacePageShareDialogAtom,
-  type SpacePageShareTarget,
-} from "./spacePageShareDialogState";
+import { useSpacesFeatures } from "./pageActions";
+import { spacePageShareDialogAtom, type SpacePageShareTarget } from "./spacePageShareDialogState";
 
 const isShareError = Schema.is(SpacePageShareError);
 
@@ -67,6 +66,7 @@ function SpacePageShareDialog({
   const formsEnabled =
     environment?.serverConfig?.environment.capabilities.spaces?.features?.databaseChartFormFeed ===
     true;
+  const formLinksEnabled = useSpacesFeatures(environmentId).formLinks === true;
   const link = useAtomValue(spacesEnvironment.pageShare(environmentId, pageId));
   const canCreate = useAtomValue(spacesEnvironment.createPageShare.permissionAtom(environmentId));
   const canResponses = useAtomValue(
@@ -165,30 +165,48 @@ function SpacePageShareDialog({
                 </Button>
               }
             />
-          ) : link === undefined ? (
-            <p role="status" className="text-muted-foreground text-sm">
-              <T>Checking for a link…</T>
-            </p>
-          ) : link === null ? (
-            <p className="text-muted-foreground text-sm">
-              <T>
-                This page is not shared. A link works for<Var> </Var>
-                <Var>{Math.round(SPACE_PAGE_SHARE_TTL_MS / 86_400_000)}</Var> days.
-              </T>
-            </p>
           ) : (
-            <LinkDetails
-              link={link}
-              target={target}
-              responses={
-                formsEnabled
-                  ? {
-                      disabled: busy || !canResponses,
-                      onChange: (on) => void toggleResponses(on),
+            <div className="flex flex-col gap-5">
+              {target.form !== undefined && formLinksEnabled ? (
+                <FormLinkSection
+                  environmentId={environmentId}
+                  pageId={pageId}
+                  form={target.form}
+                  onProblem={setProblem}
+                />
+              ) : null}
+              <section aria-label={gt`Page link`} className="flex flex-col gap-2">
+                {target.form !== undefined && formLinksEnabled ? (
+                  <h3 className="font-medium text-sm">
+                    <T>Page link</T>
+                  </h3>
+                ) : null}
+                {link === undefined ? (
+                  <p role="status" className="text-muted-foreground text-sm">
+                    <T>Checking for a link…</T>
+                  </p>
+                ) : link === null ? (
+                  <p className="text-muted-foreground text-sm">
+                    <T>
+                      This page is not shared. A link works for<Var> </Var>
+                      <Var>{Math.round(SPACE_PAGE_SHARE_TTL_MS / 86_400_000)}</Var> days.
+                    </T>
+                  </p>
+                ) : (
+                  <LinkDetails
+                    link={link}
+                    responses={
+                      formsEnabled
+                        ? {
+                            disabled: busy || !canResponses,
+                            onChange: (on) => void toggleResponses(on),
+                          }
+                        : null
                     }
-                  : null
-              }
-            />
+                  />
+                )}
+              </section>
+            </div>
           )}
           {!canCreate && enabled ? (
             <p className="mt-3 text-muted-foreground text-xs">
@@ -239,11 +257,9 @@ function Notice({ text, action }: { text: string; action: ReactNode }) {
 
 function LinkDetails({
   link,
-  target,
   responses,
 }: {
   link: SpacePageShareLink;
-  target: SpacePageShareTarget;
   responses: { readonly disabled: boolean; readonly onChange: (on: boolean) => void } | null;
 }) {
   const gt = useGT();
@@ -285,35 +301,126 @@ function LinkDetails({
             />
           </label>
           <p className="text-muted-foreground text-xs">
-            <T>Anyone with the link can submit the forms on this page. Each response adds a row.</T>
+            <T>People with the page link can fill in the forms shown on the page.</T>
           </p>
-          {target.form !== undefined && link.share.acceptResponses === true ? (
-            <FormLink url={formLinkUrl(link.url, target.pageId, target.form)} />
-          ) : null}
         </>
       ) : null}
     </div>
   );
 }
 
-function FormLink({ url }: { url: string }) {
+function FormLinkSection({
+  environmentId,
+  pageId,
+  form,
+  onProblem,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly pageId: SpacePageId;
+  readonly form: { readonly blockId: SpaceBlockId; readonly viewId: SpaceViewId };
+  readonly onProblem: (reason: SpacePageShareError["reason"]) => void;
+}) {
   const gt = useGT();
-
+  const input = { pageId, blockId: form.blockId, viewId: form.viewId };
+  const query = useEnvironmentQuery(spacesEnvironment.formLink({ environmentId, input }));
+  const canCreate = useAtomValue(spacesEnvironment.createFormLink.permissionAtom(environmentId));
+  const canStop = useAtomValue(spacesEnvironment.stopFormLink.permissionAtom(environmentId));
+  const createLink = useAtomCommand(spacesEnvironment.createFormLink, { reportFailure: false });
+  const stopLink = useAtomCommand(spacesEnvironment.stopFormLink, { reportFailure: false });
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     target: namedClipboardTarget("form link"),
   });
+  const nowMinute = useNowMinute();
+  const [busy, setBusy] = useState(false);
+  const current = query.data?.link ?? null;
+  const loading = query.data === null && query.error === null;
+  const expired = current !== null && current.link.expiresAt.slice(0, 16) <= nowMinute;
+
+  const run = async (action: "create" | "stop") => {
+    setBusy(true);
+    const result = await (action === "create"
+      ? createLink({ environmentId, input })
+      : stopLink({ environmentId, input }));
+    setBusy(false);
+    if (result._tag === "Success") {
+      toastManager.add({
+        type: "success",
+        title: action === "create" ? gt`Form link created` : gt`Form link stopped`,
+      });
+      return;
+    }
+    if (isAtomCommandInterrupted(result)) return;
+    const error = squashAtomCommandFailure(result);
+    if (isShareError(error)) {
+      if (error.reason === "disabled" || error.reason === "connect_unavailable")
+        onProblem(error.reason);
+      else toastManager.add({ type: "error", title: error.message });
+      return;
+    }
+    toastManager.add({ type: "error", title: gt`Could not update the form link.` });
+  };
+
   return (
-    <div className="flex items-center gap-2">
-      <Input
-        readOnly
-        aria-label={gt`Form link`}
-        value={url}
-        onFocus={(event) => event.currentTarget.select()}
-      />
-      <Button size="sm" variant="outline" onClick={() => copyToClipboard(url)}>
-        {isCopied ? <CheckIcon /> : <CopyIcon />}
-        {isCopied ? gt`Copied` : gt`Copy`}
-      </Button>
-    </div>
+    <section aria-label={gt`Form link`} className="flex flex-col gap-2">
+      <h3 className="font-medium text-sm">
+        <T>Form link</T>
+      </h3>
+      <p className="text-muted-foreground text-xs">
+        {gt`Anyone with this link can fill in this form. They can't see the page, its other views or any responses.`}
+      </p>
+      {loading ? (
+        <p role="status" className="text-muted-foreground text-sm">
+          <T>Checking for a link…</T>
+        </p>
+      ) : query.error !== null ? (
+        <p role="alert" className="text-destructive-foreground text-sm">
+          <T>Could not check the form link.</T>
+        </p>
+      ) : (
+        <>
+          {current === null ? null : (
+            <>
+              <div className="flex items-center gap-2">
+                <Input
+                  readOnly
+                  aria-label={gt`Form link`}
+                  value={current.url}
+                  onFocus={(event) => event.currentTarget.select()}
+                />
+                <Button size="sm" variant="outline" onClick={() => copyToClipboard(current.url)}>
+                  {isCopied ? <CheckIcon /> : <CopyIcon />}
+                  {isCopied ? gt`Copied` : gt`Copy`}
+                </Button>
+              </div>
+              <p className="text-muted-foreground text-xs">
+                {expired
+                  ? gt`This link has expired. Create a new form link to collect responses again.`
+                  : gt`${{ expires: String(formatExpiresInLabel(current.link.expiresAt)) }}. Creating a new link ends this one.`}
+              </p>
+            </>
+          )}
+          <div className="flex items-center gap-2">
+            <Button
+              size="sm"
+              variant={current === null ? "default" : "outline"}
+              disabled={busy || !canCreate}
+              onClick={() => void run("create")}
+            >
+              {current === null ? gt`Create form link` : gt`Create new form link`}
+            </Button>
+            {current === null ? null : (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy || !canStop}
+                onClick={() => void run("stop")}
+              >
+                <T>Stop form link</T>
+              </Button>
+            )}
+          </div>
+        </>
+      )}
+    </section>
   );
 }

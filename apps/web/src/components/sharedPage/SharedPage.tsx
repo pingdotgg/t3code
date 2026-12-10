@@ -1,5 +1,6 @@
 import { useMessages, msg, T, useGT } from "gt-react";
 import {
+  SPACE_FORM_LINK_CREDENTIAL_PREFIX,
   SPACE_PAGE_SHARE_ASSET_PARAM,
   SPACE_PAGE_SHARE_ASSET_ROUTE,
   SPACE_PAGE_SHARE_CURSOR_PARAM,
@@ -27,6 +28,7 @@ import { SpaceEditor } from "~/spaces/SpaceEditor";
 import { SpacePageGlyph } from "~/spaces/SpacePageGlyph";
 import { Button } from "../ui/button";
 import { SyncedStaticContext } from "~/spaces/synced/SyncedContext";
+import { SharedFormLink } from "./SharedFormLink";
 import { staticAdapter } from "./staticAdapter";
 
 // The public viewer loads the database code only for a page that has a database.
@@ -153,7 +155,9 @@ export function SharedPage() {
         }
       : null;
   const inRow = rowTarget !== null;
+  const formLink = credential.startsWith(SPACE_FORM_LINK_CREDENTIAL_PREFIX);
   const formPage =
+    !formLink &&
     !inRow &&
     requestedPage !== null &&
     blockParam !== null &&
@@ -164,14 +168,14 @@ export function SharedPage() {
 
   // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- Fetches the shared page from the network whenever the link or page changes.
   useEffect(() => {
-    if (inRow || formPage) return;
+    if (formLink || inRow || formPage) return;
     const controller = new AbortController();
     void loadSharedPage(credential, requestedPage, controller.signal).then((result) => {
       if (!controller.signal.aborted)
         setLoaded({ key: loadKey(credential, requestedPage), ...result } as Loaded);
     });
     return () => controller.abort();
-  }, [credential, requestedPage, inRow, formPage]);
+  }, [credential, requestedPage, formLink, inRow, formPage]);
 
   const current = loaded?.key === key ? loaded : null;
   const openHref = (event: MouseEvent<HTMLAnchorElement>, href: string) => {
@@ -184,7 +188,9 @@ export function SharedPage() {
 
   return (
     <main className="min-h-dvh scrollbar-gutter-both overflow-y-auto bg-background text-foreground">
-      {formPage ? (
+      {formLink ? (
+        <SharedFormLink credential={credential} />
+      ) : formPage ? (
         <div className="mx-auto w-full max-w-xl px-6 pt-10 pb-24">
           <Suspense
             fallback={

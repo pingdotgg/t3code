@@ -51,17 +51,22 @@ export function SharedForm({
   );
 }
 
-/** Fetches a form's questions and takes its answers. Also the whole page of a form link. */
+/**
+ * Fetches a form's questions and takes its answers. A form link names its own form, so a
+ * viewer holding one passes only the credential and `standalone`.
+ */
 export function SharedFormPage({
   credential,
   pageId,
   blockId,
   viewId,
+  standalone = false,
 }: {
   readonly credential: string;
-  readonly pageId: string | undefined;
-  readonly blockId: string;
-  readonly viewId: string;
+  readonly pageId?: string | undefined;
+  readonly blockId?: string | undefined;
+  readonly viewId?: string | undefined;
+  readonly standalone?: boolean;
 }) {
   const gt = useGT();
 
@@ -72,7 +77,11 @@ export function SharedFormPage({
     const controller = new AbortController();
     void fetchSharedForm(
       credential,
-      { ...(pageId === undefined ? {} : { page: pageId }), block: blockId, view: viewId },
+      {
+        ...(pageId === undefined ? {} : { page: pageId }),
+        ...(blockId === undefined ? {} : { block: blockId }),
+        ...(viewId === undefined ? {} : { view: viewId }),
+      },
       controller.signal,
     ).then((result) => {
       if (!controller.signal.aborted) setLoaded(result);
@@ -87,15 +96,26 @@ export function SharedFormPage({
         <Skeleton className="h-9 w-full" />
       </div>
     );
-  if (!loaded.ok)
-    return loaded.problem === "closed" ? (
-      <p role="status" className="py-4 text-muted-foreground text-sm">
-        {NOTICE.closed}
-      </p>
-    ) : (
-      <ProblemNote problem={loaded.problem} />
-    );
-  return <FormBody credential={credential} pageId={pageId} blockId={blockId} form={loaded.value} />;
+  const block = blockId ?? (loaded.ok ? loaded.value.blockId : undefined);
+  if (!loaded.ok || block === undefined) {
+    const problem = loaded.ok ? "invalid" : loaded.problem;
+    if (problem === "closed" || (standalone && (problem === "ended" || problem === "unavailable")))
+      return (
+        <p role="status" className="py-4 text-muted-foreground text-sm">
+          {standalone ? gt`This form is no longer accepting responses.` : NOTICE.closed}
+        </p>
+      );
+    return <ProblemNote problem={problem} />;
+  }
+  return (
+    <FormBody
+      credential={credential}
+      pageId={pageId}
+      blockId={block}
+      form={loaded.value}
+      standalone={standalone}
+    />
+  );
 }
 
 type Phase = "idle" | "sending" | "sent";
@@ -105,12 +125,15 @@ function FormBody({
   form,
   pageId,
   blockId,
+  standalone,
 }: {
   readonly credential: string;
   readonly form: SpaceSharedForm;
   readonly pageId: string | undefined;
   readonly blockId: string;
+  readonly standalone: boolean;
 }) {
+  const gt = useGT();
   const questions = sharedQuestionModels(form.questions);
   const formRef = useRef<HTMLFormElement>(null);
   const attempt = useRef<{ readonly id: string; readonly body: string } | null>(null);
@@ -162,7 +185,11 @@ function FormBody({
       } else setNotice(GENERAL);
       return;
     }
-    setNotice(NOTICE[result.status]);
+    setNotice(
+      standalone && (result.status === "ended" || result.status === "closed")
+        ? gt`This form is no longer accepting responses.`
+        : NOTICE[result.status],
+    );
   };
 
   if (phase === "sent")

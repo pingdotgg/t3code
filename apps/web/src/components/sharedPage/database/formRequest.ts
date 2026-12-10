@@ -29,14 +29,13 @@ export type FormSubmitted =
 
 export async function fetchSharedForm(
   credential: string,
-  target: { readonly page?: string; readonly block: string; readonly view: string },
+  target: { readonly page?: string; readonly block?: string; readonly view?: string },
   signal: AbortSignal,
 ): Promise<FormFetched> {
   if (credential === "") return { ok: false, problem: "invalid" };
-  const query = new URLSearchParams({
-    [SPACE_PAGE_SHARE_BLOCK_PARAM]: target.block,
-    [SPACE_PAGE_SHARE_VIEW_PARAM]: target.view,
-  });
+  const query = new URLSearchParams();
+  if (target.block !== undefined) query.set(SPACE_PAGE_SHARE_BLOCK_PARAM, target.block);
+  if (target.view !== undefined) query.set(SPACE_PAGE_SHARE_VIEW_PARAM, target.view);
   if (target.page !== undefined) query.set(SPACE_PAGE_SHARE_PAGE_PARAM, target.page);
   try {
     const response = await fetch(`${SPACE_PAGE_SHARE_FORM_ROUTE}?${query}`, {
