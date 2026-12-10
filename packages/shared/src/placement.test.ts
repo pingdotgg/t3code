@@ -176,6 +176,23 @@ describe("rankPlacementProfile", () => {
     expect(decision.ranked[1]).toMatchObject({ state: "ok", weeklySlackSessions: 4.2 });
   });
 
+  it("uses up a weekly allowance about to expire without a configured share", () => {
+    // agy-david's Opus weekly on 2026-12-10: unused, resetting in 2 hours, last in the order.
+    const decision = rank({
+      entries: [
+        { selection: one, enabled: true },
+        { selection: david, enabled: true },
+      ],
+      accounts: [
+        account("claude-1.json", one.model, windows(10, 30, 96)),
+        account("claude-david.json", david.model, windows(0, 20, 2, 2)),
+      ],
+    });
+    expect(decision.next).toEqual(david);
+    expect(decision.ranked[0]).toMatchObject({ state: "promoted" });
+    expect(decision.ranked[1]).toMatchObject({ state: "ok" });
+  });
+
   it("has no switch point for the weekly window", () => {
     const entries = [
       { selection: one, enabled: true, sessionShareOfWeekly: 13.2 },
