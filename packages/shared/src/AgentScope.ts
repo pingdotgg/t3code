@@ -29,6 +29,11 @@ export interface AgentScopeShape {
    */
   readonly kill: (threadId: string) => Effect.Effect<boolean>;
   /**
+   * Where agents' memory can be read: the cgroup of the agents slice and of each
+   * live agent scope, with the thread that owns it. Undefined without scopes.
+   */
+  readonly controlGroups: Effect.Effect<AgentControlGroups | undefined>;
+  /**
    * Forgets the thread's scope. The session manager calls it before it opens
    * a provider session, so a scope only answers for the session that launched
    * it, even when the next session runs without one (Cursor, OpenCode).
@@ -36,11 +41,25 @@ export interface AgentScopeShape {
   readonly clear: (threadId: string) => Effect.Effect<void>;
 }
 
+export interface AgentControlGroups {
+  /** Relative to the cgroup root, such as `/user.slice/.../app-t3code-agents.slice`. */
+  readonly slice: string;
+  readonly scopes: ReadonlyArray<{
+    readonly path: string;
+    /** Undefined for a process several threads share. */
+    readonly threadId: string | undefined;
+    /** What launched it, such as `claude` or `codex`. */
+    readonly agent: string;
+  }>;
+}
+
 export interface AgentScopeCommand {
   readonly command: string;
   readonly args: ReadonlyArray<string>;
   /** The systemd scope the command runs in, for `stop`. */
   readonly unit?: string | undefined;
+  /** The POSIX shell that runs the launch script; hosts without /bin/sh resolve another. */
+  readonly shell?: string | undefined;
 }
 
 export const AgentScope = Context.Reference<AgentScopeShape>("@t3tools/shared/AgentScope", {
@@ -49,6 +68,7 @@ export const AgentScope = Context.Reference<AgentScopeShape>("@t3tools/shared/Ag
     oomKilled: () => Effect.succeed(false),
     stop: () => Effect.void,
     kill: () => Effect.succeed(false),
+    controlGroups: Effect.undefined,
     clear: () => Effect.void,
   }),
 });
@@ -58,7 +78,10 @@ export const AgentScopeThreadId = Context.Reference<string | undefined>(
   { defaultValue: () => undefined },
 );
 
-export const AGENT_OOM_SCORE_ADJ = 800;
+// Above the user manager's default (200) so agents die before the session, but close
+// to it: jobs agents detach with `systemd-run --user` get that default, so a detached
+// job using most of memory dies before an agent does.
+export const AGENT_OOM_SCORE_ADJ = 300;
 
 export const RAISE_OOM_SCORE_LINE = `{ echo ${AGENT_OOM_SCORE_ADJ} >/proc/self/oom_score_adj; } 2>/dev/null`;
 
@@ -81,12 +104,16 @@ export interface AgentSystemdScope {
   readonly options: ReadonlyArray<string>;
 }
 
+const DEFAULT_SHELL = "/bin/sh";
+
 const quoteShell = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
 /** An executable file for launchers that take a path, not a command line, such as Playwright. */
 export function agentScopeLauncherScript(launch: AgentScopeCommand): string {
   const command = [launch.command, ...launch.args].map(quoteShell).join(" ");
-  return `#!/bin/sh\nexec ${command} "$@"\n`;
+  const shell = launch.shell ?? DEFAULT_SHELL;
+  const interpreter = shell.startsWith("/") && !/[\s\0]/.test(shell) ? shell : DEFAULT_SHELL;
+  return `#!${interpreter}\nexec ${command} "$@"\n`;
 }
 
 /** Exec at every step preserves the agent PID, stdio, and signals; systemd-run places it and descendants in the scope. */
@@ -94,13 +121,14 @@ export function agentScopeCommand(input: {
   readonly command: string;
   readonly args: ReadonlyArray<string>;
   readonly scope?: AgentSystemdScope | undefined;
+  readonly shell?: string | undefined;
 }): AgentScopeCommand {
-  const { command, args, scope } = input;
+  const { command, args, scope, shell = DEFAULT_SHELL } = input;
   if (scope === undefined) {
-    return { command: "/bin/sh", args: ["-c", LAUNCH_SCRIPT, "t3-agent", command, ...args] };
+    return { command: shell, args: ["-c", LAUNCH_SCRIPT, "t3-agent", command, ...args], shell };
   }
   return {
-    command: "/bin/sh",
+    command: shell,
     args: [
       "-c",
       SCOPED_LAUNCH_SCRIPT,
@@ -117,5 +145,6 @@ export function agentScopeCommand(input: {
       command,
       ...args,
     ],
+    shell,
   };
 }

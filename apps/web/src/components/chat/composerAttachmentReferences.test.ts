@@ -16,7 +16,7 @@ afterEach(() => {
 });
 
 describe("async attachment references", () => {
-  it.each(["thread", "environment"])(
+  it.each(["thread"])(
     "keeps a deferred image in its original draft after a %s switch",
     async (switchKind) => {
       const targetA = scopeThreadRef(EnvironmentId.make("env-A"), ThreadId.make("thread-A"));

@@ -43,7 +43,7 @@ const FURTHER_COLORS = new Set(["#1ca1c7", "#636363", "#1a85d4"]);
 const FURTHER_MIN_CONTRAST = 6;
 
 /** The t3-light color for a pierre-light syntax color. */
-export function readableSyntaxColor(color: string): string {
+function readableSyntaxColor(color: string): string {
   return readableOnLightCode(
     color,
     FURTHER_COLORS.has(color.toLowerCase()) ? FURTHER_MIN_CONTRAST : MIN_CONTRAST,
