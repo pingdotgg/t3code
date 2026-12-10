@@ -9,6 +9,19 @@ export function isSkillDisabled(disabledSkills: ReadonlyArray<string>, name: str
   return disabledSkills.some((entry) => entry.toLowerCase() === lowered);
 }
 
+/**
+ * Whether T3's agent sessions skip the agent's own server `name`. A server T3 gives agents has its
+ * own switch in `mcpServers`, so the list never reaches it.
+ */
+export function isAgentMcpServerOff(
+  settings: Pick<ServerSettings, "disabledAgentMcpServers" | "mcpServers">,
+  name: string,
+): boolean {
+  return (
+    settings.disabledAgentMcpServers.includes(name) && !Object.hasOwn(settings.mcpServers, name)
+  );
+}
+
 function switchesEqual(
   left: Readonly<Record<string, boolean>> | undefined,
   right: Readonly<Record<string, boolean>> | undefined,

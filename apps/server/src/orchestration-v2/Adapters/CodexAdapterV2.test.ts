@@ -2755,6 +2755,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             },
           ],
           disabledSkills: [],
+          // Only a server Codex's config defines takes the switch; another name would fail it.
+          disabledAgentMcpServers: ["absent", "dotted.name", "remote"],
           fingerprint: "a",
         },
       });
@@ -2824,6 +2826,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               env: { T3CODE_THREAD_ID: `thread-${scenario}` },
             },
             "mcp_servers.switched": { url: "https://example.com/mcp", http_headers: {} },
+            "mcp_servers.remote.enabled": false,
             "mcp_servers.t3-code": {
               url: "http://127.0.0.1:43123/mcp",
               tool_timeout_sec: 3_900,

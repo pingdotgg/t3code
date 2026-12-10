@@ -5,6 +5,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
+import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import { T, useGT } from "gt-react";
 import { type KeyboardEvent } from "react";
 
@@ -19,9 +20,9 @@ import { useMcpSignInDialog } from "./McpSignInDialog";
 const stopRowToggle = (event: KeyboardEvent<HTMLElement>) => event.stopPropagation();
 
 /**
- * Signs an MCP server in from the notice that says it needs one. The agent keeps the
- * credential, or T3 does when the Labs MCP gateway serves the server. "Don't ask again" stops
- * the notice in new threads on this environment, until the server is signed in.
+ * Signs an MCP server in from the notice that says it needs one. "Turn off" keeps the agent's
+ * own server out of T3's sessions on this environment without editing its config; a server T3
+ * gives agents offers "Don't ask again", which stops the notice until it is signed in.
  */
 export function McpSignInAction({
   environmentId,
@@ -43,9 +44,11 @@ export function McpSignInAction({
     threadEnvironment.mcpSignedInAtom(environmentId, { threadId, server, noticeAt }),
   );
   const canDismiss = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
-  const dismissedServers = useAtomValue(
-    serverEnvironment.settingsValueAtom(environmentId),
-  )?.dismissedMcpSignIns;
+  const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
+  const dismissedServers = settings?.dismissedMcpSignIns;
+  // A server T3 gives agents is switched in Settings → Tools; the agent's own one is turned off.
+  const ownServer = settings != null && !Object.hasOwn(settings.mcpServers, server);
+  const turnedOff = settings != null && isAgentMcpServerOff(settings, server);
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
   const start = useAtomCommand(threadEnvironment.mcpSignInStart, { reportFailure: false });
   const complete = useAtomCommand(threadEnvironment.mcpSignInComplete, { reportFailure: false });
@@ -73,6 +76,10 @@ export function McpSignInAction({
         <span className="shrink-0 text-sm text-success-foreground">
           <T>Signed in</T>
         </span>
+      ) : turnedOff ? (
+        <span className="shrink-0 text-sm text-muted-foreground">
+          <T context="an MCP server agents no longer load">Turned off</T>
+        </span>
       ) : (
         <>
           <InlineButton
@@ -85,7 +92,25 @@ export function McpSignInAction({
           >
             <T>Sign in</T>
           </InlineButton>
-          {canDismiss && dismissedServers !== undefined && !dismissedServers.includes(server) ? (
+          {canDismiss && settings != null && ownServer ? (
+            <InlineButton
+              aria-label={gt`Turn off ${{ server }} for agents in T3 Code`}
+              onClick={(event) => {
+                event.stopPropagation();
+                void updateSettings({
+                  environmentId,
+                  input: {
+                    patch: {
+                      disabledAgentMcpServers: [...settings.disabledAgentMcpServers, server],
+                    },
+                  },
+                });
+              }}
+              onKeyDown={stopRowToggle}
+            >
+              <T context="stops agents loading an MCP server">Turn off</T>
+            </InlineButton>
+          ) : canDismiss && dismissedServers !== undefined && !dismissedServers.includes(server) ? (
             <InlineButton
               aria-label={gt`Don't ask to sign in to ${{ server }} again`}
               onClick={(event) => {

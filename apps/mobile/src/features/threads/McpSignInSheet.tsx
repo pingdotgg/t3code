@@ -57,9 +57,10 @@ export function McpSignInSheet(props: {
     reportDefect: false,
   });
   const canDismiss = useEnvironmentScope(props.environmentId, AuthSettingsWriteScope);
-  const dismissedServers = useAtomValue(
-    serverEnvironment.settingsValueAtom(props.environmentId),
-  )?.dismissedMcpSignIns;
+  const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
+  const dismissedServers = settings?.dismissedMcpSignIns;
+  // A server T3 gives agents is switched in Settings; the agent's own one is turned off.
+  const ownServer = settings != null && !Object.hasOwn(settings.mcpServers, server);
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
     label: "stop MCP sign-in notices",
     reportFailure: false,
@@ -185,7 +186,29 @@ export function McpSignInSheet(props: {
             fullWidth
           />
         ) : null}
-        {canDismiss && dismissedServers !== undefined && !dismissedServers.includes(server) ? (
+        {canDismiss && settings != null && ownServer ? (
+          <Button
+            label={gt`Turn off`}
+            accessibilityLabel={gt`Turn off ${{ server }} for agents in T3 Code`}
+            tone="secondary"
+            disabled={busy}
+            onPress={async () => {
+              setBusy(true);
+              setError(null);
+              const result = await updateSettings({
+                environmentId: props.environmentId,
+                input: {
+                  patch: { disabledAgentMcpServers: [...settings.disabledAgentMcpServers, server] },
+                },
+              });
+              if (closed.current) return;
+              setBusy(false);
+              if (result._tag === "Success") close();
+              else failed(result);
+            }}
+            fullWidth
+          />
+        ) : canDismiss && dismissedServers !== undefined && !dismissedServers.includes(server) ? (
           <Button
             label={gt`Don't ask again`}
             tone="secondary"

@@ -91,3 +91,14 @@ describe("listAgentTools", () => {
     ).toEqual(["github", "tracker"]);
   });
 });
+
+describe("resolveAgentTools", () => {
+  it("turns off only the agents' own servers, never one T3 gives them", () => {
+    const tools = resolveAgentTools(
+      { ...settings, disabledAgentMcpServers: ["figma", "docs", "tracker", "figma"] },
+      projectId,
+    );
+    expect(tools.disabledAgentMcpServers).toEqual(["figma"]);
+    expect(tools.servers.map((server) => server.name)).toEqual(["docs", "tracker"]);
+  });
+});
