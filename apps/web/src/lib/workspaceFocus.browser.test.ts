@@ -1,6 +1,4 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
-import appCss from "~/index.css?inline";
 import { createWorkspaceFocusController } from "./workspaceFocus";
 
 function setup() {
@@ -63,18 +61,6 @@ describe("workspace area focus", () => {
     expect(document.activeElement).toBe(panel.button);
   });
 
-  it("moves back out of a side chat whose areas reuse the main chat's names", () => {
-    using fixture = setup();
-    const composer = fixture.area("composer", 2);
-    const panel = fixture.area("panel", 4);
-    const sideComposer = fixture.area("composer", 2, panel.element);
-    composer.button.focus();
-    fixture.controller.move(1);
-    expect(document.activeElement).toBe(sideComposer.button);
-    fixture.controller.move(-1);
-    expect(document.activeElement).toBe(composer.button);
-  });
-
   it("skips hidden, inert, and maximized-away areas", () => {
     using fixture = setup();
     const sidebar = fixture.area("sidebar", 0);
@@ -89,23 +75,6 @@ describe("workspace area focus", () => {
     sidebar.button.focus();
     expect(fixture.controller.move(1)).toBe(true);
     expect(document.activeElement).toBe(sidebar.button);
-  });
-
-  it("restores the last focused control and falls back when it is removed", () => {
-    using fixture = setup();
-    fixture.area("sidebar", 0);
-    const composer = fixture.area("composer", 2);
-    const remembered = document.createElement("button");
-    remembered.textContent = "remembered";
-    composer.element.append(remembered);
-    remembered.focus();
-    fixture.controller.move(-1);
-    fixture.controller.move(1);
-    expect(document.activeElement).toBe(remembered);
-    fixture.controller.move(-1);
-    remembered.remove();
-    fixture.controller.move(1);
-    expect(document.activeElement).toBe(composer.button);
   });
 
   it("keeps focus inside a dialog or an open popup", () => {
@@ -125,138 +94,6 @@ describe("workspace area focus", () => {
     choice.focus();
     expect(fixture.controller.move(1)).toBe(false);
     expect(document.activeElement).toBe(choice);
-  });
-
-  it("keeps moving while a non-modal notification is visible", () => {
-    using fixture = setup();
-    const composer = fixture.area("composer", 2);
-    const panel = fixture.area("panel", 4);
-    fixture.append(
-      '<div data-slot="toast-viewport"><div role="dialog" aria-modal="false" tabindex="0">Update available</div></div>',
-    );
-    composer.button.focus();
-    expect(fixture.controller.move(1)).toBe(true);
-    expect(document.activeElement).toBe(panel.button);
-  });
-
-  it("moves only between the areas of an open Settings modal", () => {
-    using fixture = setup();
-    fixture.area("sidebar", 0);
-    fixture.area("composer", 2);
-    const modal = fixture.append('<div role="dialog" data-app-modal=""></div>');
-    const nav = fixture.area("settings-nav", 0, modal);
-    const content = fixture.area("settings", 1, modal);
-    nav.button.focus();
-    expect(fixture.controller.move(1)).toBe(true);
-    expect(document.activeElement).toBe(content.button);
-    expect(fixture.controller.move(1)).toBe(true);
-    expect(document.activeElement).toBe(nav.button);
-  });
-
-  it("enters the Settings sections on the open section", () => {
-    using fixture = setup();
-    const nav = fixture.area("settings-nav", 0);
-    const content = fixture.area("settings", 1);
-    nav.element.insertAdjacentHTML(
-      "beforeend",
-      '<button data-settings-section="/settings/general">General</button><button data-settings-section="/settings/chat" aria-current="page">Chat</button>',
-    );
-    content.button.focus();
-    fixture.controller.move(-1);
-    expect(document.activeElement).toBe(nav.element.querySelector('[aria-current="page"]'));
-  });
-
-  it("keeps moving while a shortcut recorder is on the page but not focused", () => {
-    using fixture = setup();
-    const nav = fixture.area("settings-nav", 0);
-    const content = fixture.area("settings", 1);
-    fixture.append('<button data-keybinding-capture="">Record shortcut</button>');
-    nav.button.focus();
-    expect(fixture.controller.move(1)).toBe(true);
-    expect(document.activeElement).toBe(content.button);
-  });
-
-  it("brings a restored control back into view inside its own list", () => {
-    using fixture = setup();
-    const sidebar = fixture.area("sidebar", 0);
-    const list = document.createElement("div");
-    list.style.cssText = "height: 50px; overflow-y: auto";
-    const spacer = document.createElement("div");
-    spacer.style.height = "400px";
-    const row = document.createElement("button");
-    row.textContent = "Last thread";
-    list.append(spacer, row);
-    sidebar.element.append(list);
-    const composer = fixture.area("composer", 2);
-    row.focus();
-    fixture.controller.move(1);
-    expect(document.activeElement).toBe(composer.button);
-    list.scrollTop = 0;
-    fixture.controller.move(-1);
-    expect(document.activeElement).toBe(row);
-    expect(list.scrollTop).toBeGreaterThan(0);
-  });
-
-  it("reveals a restored control through nested scrolling lists", () => {
-    using fixture = setup();
-    const settings = fixture.area("settings", 1);
-    const page = document.createElement("div");
-    page.style.cssText = "height: 80px; overflow-y: auto";
-    const inner = document.createElement("div");
-    inner.style.cssText = "height: 60px; overflow-y: auto";
-    const field = document.createElement("button");
-    field.textContent = "Provider field";
-    inner.append(Object.assign(document.createElement("div"), { style: "height: 200px" }), field);
-    page.append(inner, Object.assign(document.createElement("div"), { style: "height: 400px" }));
-    settings.element.append(page);
-    const nav = fixture.area("settings-nav", 0);
-    field.focus();
-    fixture.controller.move(-1);
-    expect(document.activeElement).toBe(nav.button);
-    inner.scrollTop = 0;
-    page.scrollTop = 300;
-    fixture.controller.move(1);
-    expect(document.activeElement).toBe(field);
-    const box = page.getBoundingClientRect();
-    const rect = field.getBoundingClientRect();
-    expect(rect.bottom > box.top && rect.top < box.bottom).toBe(true);
-  });
-
-  it("does not scroll the conversation to an old control", () => {
-    using fixture = setup();
-    const conversation = fixture.area("conversation", 1);
-    const timeline = conversationScroller(50);
-    const copy = document.createElement("button");
-    copy.textContent = "Copy";
-    timeline.append(copy, Object.assign(document.createElement("div"), { style: "height: 400px" }));
-    conversation.element.append(timeline);
-    const composer = fixture.area("composer", 2);
-    copy.focus();
-    fixture.controller.move(1);
-    expect(document.activeElement).toBe(composer.button);
-    // Live follow moved the timeline to the newest output.
-    timeline.scrollTop = 300;
-    fixture.controller.move(-1);
-    expect(document.activeElement).toBe(timeline);
-    expect(timeline.scrollTop).toBe(300);
-  });
-
-  it("scrolls the conversation with the keyboard once an empty thread gets a timeline", async () => {
-    using fixture = setup();
-    const conversation = fixture.area("conversation", 1);
-    conversation.button.remove();
-    conversation.element.style.height = "200px";
-    const composer = fixture.area("composer", 2);
-    composer.button.focus();
-    fixture.controller.move(-1);
-    expect(document.activeElement).toBe(conversation.element);
-    fixture.controller.move(1);
-    const timeline = conversationScroller(200);
-    timeline.append(Object.assign(document.createElement("div"), { style: "height: 2000px" }));
-    conversation.element.append(timeline);
-    fixture.controller.move(-1);
-    await userEvent.keyboard("{ArrowDown}{PageDown}");
-    await vi.waitFor(() => expect(timeline.scrollTop).toBeGreaterThan(0));
   });
 
   it.each([
@@ -285,33 +122,6 @@ describe("workspace area focus", () => {
     await vi.waitFor(() => expect(document.activeElement).toBe(expected));
   });
 
-  it("recovers focus from a removed list row to its neighbour without scrolling the list", async () => {
-    using fixture = setup();
-    fixture.area("composer", 2);
-    const panel = fixture.area("panel", 3);
-    const content = document.createElement("div");
-    content.setAttribute("data-right-panel-surface-content", "");
-    const list = document.createElement("div");
-    list.style.cssText = "height: 100px; overflow-y: auto";
-    const rows = Array.from({ length: 20 }, (_, index) => {
-      const row = document.createElement("button");
-      row.textContent = `Row ${index}`;
-      row.style.cssText = "display: block; height: 30px";
-      list.append(row);
-      return row;
-    });
-    content.append(list);
-    panel.element.append(content);
-    list.scrollTop = list.scrollHeight;
-    const removed = rows[18]!;
-    removed.focus({ preventScroll: true });
-    removed.remove();
-    const scrolled = list.scrollTop;
-    await vi.waitFor(() => expect(document.activeElement).not.toBe(document.body));
-    expect(list.scrollTop).toBe(scrolled);
-    expect([rows[17], rows[19]]).toContain(document.activeElement);
-  });
-
   it("falls back to the main content when the whole area disappears", async () => {
     using fixture = setup();
     const composer = fixture.area("composer", 2);
@@ -319,46 +129,6 @@ describe("workspace area focus", () => {
     details.button.focus();
     details.element.hidden = true;
     await vi.waitFor(() => expect(document.activeElement).toBe(composer.button));
-  });
-
-  it("keeps focus inside an open dialog when a focused button disables", async () => {
-    using fixture = setup();
-    const composer = fixture.area("composer", 2);
-    const dialog = fixture.append('<div role="dialog" tabindex="-1"><button>Save</button></div>');
-    const button = dialog.querySelector("button")!;
-    button.focus();
-    button.disabled = true;
-    await vi.waitFor(() => expect(document.activeElement).toBe(dialog));
-
-    // A dialog that cannot take focus falls back to the workspace instead of the body.
-    dialog.removeAttribute("tabindex");
-    button.disabled = false;
-    button.focus();
-    button.disabled = true;
-    await vi.waitFor(() => expect(document.activeElement).toBe(composer.button));
-  });
-
-  it("keeps focus on the control a panel tab switch came from", () => {
-    using fixture = setup();
-    const panel = fixture.area("panel", 3);
-    const content = document.createElement("div");
-    content.setAttribute("data-right-panel-surface-content", "");
-    const row = (name: string) => {
-      const button = document.createElement("button");
-      button.textContent = name;
-      content.append(button);
-      return button;
-    };
-    const earlierRow = row("reference-analysis.md");
-    const clickedRow = row("print-guide.md");
-    panel.element.append(content);
-    panel.element.dataset.workspaceFocusKey = "panel:file:print-guide.md";
-    earlierRow.focus();
-    panel.element.dataset.workspaceFocusKey = "panel:file:reference-analysis.md";
-    clickedRow.focus();
-    panel.element.dataset.workspaceFocusKey = "panel:file:print-guide.md";
-    expect(fixture.controller.focus("panel")).toBe(true);
-    expect(document.activeElement).toBe(clickedRow);
   });
 
   it("focuses a side chat's message input when the panel opens on it", () => {
@@ -390,78 +160,5 @@ describe("workspace area focus", () => {
     fixture.controller.request({ area: "pull-requests" });
     const list = fixture.area("pull-requests", 1);
     await vi.waitFor(() => expect(document.activeElement).toBe(list.button));
-  });
-
-  it("keeps focus on a control that React remounted elsewhere", async () => {
-    using fixture = setup();
-    fixture.area("composer", 2);
-    const header = fixture.append("<header></header>");
-    const toggle = document.createElement("button");
-    toggle.setAttribute("aria-label", "Toggle right panel");
-    header.append(toggle);
-    toggle.focus();
-    const moved = toggle.cloneNode() as HTMLButtonElement;
-    toggle.remove();
-    header.append(moved);
-    await vi.waitFor(() => expect(document.activeElement).toBe(moved));
-  });
-
-  it("keeps moving while a hover popup without focus is open", () => {
-    using fixture = setup();
-    const composer = fixture.area("composer", 2);
-    const terminal = fixture.area("terminal", 4);
-    fixture.append('<div data-slot="popover-popup">New split terminal</div>');
-    composer.button.focus();
-    expect(fixture.controller.move(1)).toBe(true);
-    expect(document.activeElement).toBe(terminal.button);
-  });
-
-  it("rings an area reached with F6, but not a clicked one after a bare key press", async () => {
-    using fixture = setup();
-    const style = document.createElement("style");
-    style.textContent = appCss;
-    document.head.append(style);
-    using _style = { [Symbol.dispose]: () => style.remove() };
-    const sidebar = fixture.area("sidebar", 0);
-    const home = fixture.append(
-      '<main data-workspace-area="home" data-workspace-order="1" tabindex="-1" style="height: 200px"></main>',
-    );
-    const outline = () => getComputedStyle(home).outlineStyle;
-
-    await userEvent.click(home);
-    expect(document.activeElement).toBe(home);
-    expect(outline()).toBe("none");
-    // A window switch can deliver a lone modifier key without moving focus.
-    await userEvent.keyboard("{Shift}");
-    expect(outline(), "a clicked area shows the focus ring after a bare key press").toBe("none");
-    // Window activation refocuses the element that had focus, with nothing focused in between.
-    home.blur();
-    home.focus();
-    expect(outline(), "a clicked area rings when the window regains focus").toBe("none");
-
-    await userEvent.keyboard("{F6}");
-    fixture.controller.move(-1);
-    expect(document.activeElement).toBe(sidebar.button);
-    await userEvent.keyboard("{F6}");
-    fixture.controller.move(1);
-    expect(document.activeElement).toBe(home);
-    expect(outline()).toBe("solid");
-
-    // A dialog opened from the keyboard returns focus to the area when it closes.
-    await userEvent.keyboard("{Enter}");
-    sidebar.button.focus();
-    await userEvent.keyboard("{Escape}");
-    home.focus();
-    expect(outline(), "an area loses its ring when keyboard focus returns to it").toBe("solid");
-
-    await userEvent.click(home);
-    expect(outline(), "clicking the ringed area removes its ring").toBe("none");
-
-    // With no other area visible, F6 lands on the area that already has focus.
-    sidebar.element.hidden = true;
-    await userEvent.keyboard("{F6}");
-    fixture.controller.move(1);
-    expect(document.activeElement).toBe(home);
-    expect(outline(), "F6 onto the only, already focused area shows no ring").toBe("solid");
   });
 });

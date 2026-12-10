@@ -1,4 +1,5 @@
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -95,8 +96,8 @@ function ReadingFrame(props: {
                 setOpenMedia(item);
               }}
             >
-              {item.title ||
-                item.getAttribute("aria-label") ||
+              {item.title.trim() ||
+                item.getAttribute("aria-label")?.trim() ||
                 (item.localName === "video" ? gt`Video preview` : gt`Audio preview`)}
             </Button>
           ))}
@@ -176,6 +177,7 @@ export default function EpubViewer(props: {
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const [location, setLocation] = useState<EpubLocation>({ index: props.book.first });
   const [zoom, setZoom] = useState(1);
   const { index, anchor } = location;
@@ -200,6 +202,24 @@ export default function EpubViewer(props: {
   );
   const previous = props.book.chapters.findLastIndex((chapter, i) => i < index && chapter.linear);
   const next = props.book.chapters.findIndex((chapter, i) => i > index && chapter.linear);
+  const reader = useRef<HTMLDivElement>(null);
+  // A button that disables itself when pressed would drop keyboard focus out of the reader.
+  const keepFocusIf = (disables: boolean) => {
+    if (disables) reader.current?.focus({ preventScroll: true });
+  };
+  const stepChapter = (target: number) => {
+    const forward = target > index;
+    keepFocusIf(
+      !props.book.chapters.some(
+        (chapter, i) => chapter.linear && (forward ? i > target : i < target),
+      ),
+    );
+    setLocation({ index: target });
+  };
+  const changeZoom = (value: number, limit: number) => {
+    keepFocusIf(value === limit);
+    setZoom(value);
+  };
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {props.book.chapters.length > 1 || props.book.contents.length > 1 ? (
@@ -210,7 +230,7 @@ export default function EpubViewer(props: {
           <FileSurfaceAction
             label={gt`Previous chapter`}
             disabled={previous < 0}
-            onPress={() => setLocation({ index: previous })}
+            onPress={() => stepChapter(previous)}
           >
             {props.book.rtl ? (
               <ChevronRightIcon className="size-3.5" />
@@ -243,7 +263,7 @@ export default function EpubViewer(props: {
           <FileSurfaceAction
             label={gt`Next chapter`}
             disabled={next < 0}
-            onPress={() => setLocation({ index: next })}
+            onPress={() => stepChapter(next)}
           >
             {props.book.rtl ? (
               <ChevronLeftIcon className="size-3.5" />
@@ -256,12 +276,12 @@ export default function EpubViewer(props: {
       <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-1 border-b border-border/60 px-3 py-1 text-xs text-muted-foreground max-sm:[&_button]:min-h-11 max-sm:[&_button]:min-w-11">
         <span className="min-w-0 flex-1 tabular-nums" role="status">
           {gt`Chapter ${{ page: String(index + 1) }} of ${{ count: String(props.book.chapters.length) }}`}
-          {props.sizeBytes ? ` · ${formatAttachmentSize(props.sizeBytes, messages)}` : ""}
+          {props.sizeBytes ? ` · ${formatAttachmentSize(props.sizeBytes, messages, locale)}` : ""}
         </span>
         <FileSurfaceAction
           label={gt`Decrease reading size`}
           disabled={zoom <= 0.5}
-          onPress={() => setZoom(zoom - 0.25)}
+          onPress={() => changeZoom(zoom - 0.25, 0.5)}
         >
           <MinusIcon className="size-3.5" />
         </FileSurfaceAction>
@@ -269,42 +289,50 @@ export default function EpubViewer(props: {
         <FileSurfaceAction
           label={gt`Increase reading size`}
           disabled={zoom >= 2}
-          onPress={() => setZoom(zoom + 0.25)}
+          onPress={() => changeZoom(zoom + 0.25, 2)}
         >
           <PlusIcon className="size-3.5" />
         </FileSurfaceAction>
         <FileSurfaceAction
           label={gt`Reset reading size`}
           disabled={zoom === 1}
-          onPress={() => setZoom(1)}
+          onPress={() => changeZoom(1, 1)}
         >
           <RotateCcwIcon className="size-3.5" />
         </FileSurfaceAction>
       </div>
-      {page ? (
-        <ReadingFrame
-          key={index}
-          page={page}
-          name={`${props.name}: ${chapterLabel(index)}`}
-          location={location}
-          zoom={zoom}
-          navigate={setLocation}
-        />
-      ) : result && "message" in result ? (
-        <div
-          role="alert"
-          className="flex flex-1 flex-col items-center justify-center gap-1 px-6 text-center"
-        >
-          <p className="text-sm font-medium">
-            <T>No preview for this file</T>
-          </p>
-          <p className="max-w-sm text-xs text-muted-foreground">
-            {previewFailureText(result, messages)}
-          </p>
-        </div>
-      ) : (
-        <FileSurfaceLoading />
-      )}
+      <div
+        ref={reader}
+        role="region"
+        aria-label={props.name}
+        tabIndex={-1}
+        className="flex min-h-0 flex-1 flex-col outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      >
+        {page ? (
+          <ReadingFrame
+            key={index}
+            page={page}
+            name={`${props.name}: ${chapterLabel(index)}`}
+            location={location}
+            zoom={zoom}
+            navigate={setLocation}
+          />
+        ) : result && "message" in result ? (
+          <div
+            role="alert"
+            className="flex flex-1 flex-col items-center justify-center gap-1 px-6 text-center"
+          >
+            <p className="text-sm font-medium">
+              <T>No preview for this file</T>
+            </p>
+            <p className="max-w-sm text-xs text-muted-foreground">
+              {previewFailureText(result, messages)}
+            </p>
+          </div>
+        ) : (
+          <FileSurfaceLoading />
+        )}
+      </div>
     </div>
   );
 }
