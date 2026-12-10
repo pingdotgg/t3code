@@ -8,8 +8,10 @@ import { beginForegroundHandoff } from "./foreground-handoff";
 import { uuidv4 } from "./uuid";
 
 const ATTACHMENT_DOWNLOAD_DIRECTORY = "t3-attachment-downloads";
+const HANDOFF_STAMP = ".t3-last-share";
 const DOWNLOAD_RETENTION_MS = 24 * 60 * 60_000;
-const DOWNLOAD_DIRECTORY_NAME = /^(\d+)-[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
+const DOWNLOAD_DIRECTORY_NAME =
+  /^(render-)?(\d+)-[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 const activeDirectories = new Set<string>();
 
 const EXTENSION_BY_MIME_TYPE: Readonly<Record<string, string>> = {
@@ -93,7 +95,7 @@ async function availableSharing(signal: AbortSignal) {
   return Sharing;
 }
 
-async function createCachedAttachmentFile(attachment: AttachmentFileMetadata) {
+async function createCachedAttachmentFile(attachment: AttachmentFileMetadata, reusable = false) {
   const { Directory, File, Paths } = await import("expo-file-system");
   const cache = new Directory(Paths.cache, ATTACHMENT_DOWNLOAD_DIRECTORY);
   cache.create({ idempotent: true, intermediates: true });
@@ -101,24 +103,25 @@ async function createCachedAttachmentFile(attachment: AttachmentFileMetadata) {
   try {
     for (const entry of cache.list()) {
       const match = DOWNLOAD_DIRECTORY_NAME.exec(entry.name);
-      if (
-        entry instanceof Directory &&
-        match &&
-        Number(match[1]) < now - DOWNLOAD_RETENTION_MS &&
-        !activeDirectories.has(entry.uri)
-      ) {
-        removeDownloadDirectory(entry);
-      }
+      if (!(entry instanceof Directory) || !match || activeDirectories.has(entry.uri)) continue;
+      // Only the current process can reuse an original. Preserve files handed to another app.
+      const retainedSince = match[1]
+        ? (new File(entry, HANDOFF_STAMP).modificationTime ?? 0)
+        : Number(match[2]);
+      if (retainedSince < now - DOWNLOAD_RETENTION_MS) removeDownloadDirectory(entry);
     }
   } catch (error) {
     console.warn("[attachment-downloads] could not inspect cached files", error);
   }
 
-  const directory = new Directory(cache, `${now}-${uuidv4()}`);
+  const directory = new Directory(cache, `${reusable ? "render-" : ""}${now}-${uuidv4()}`);
   directory.create();
   let file: InstanceType<typeof File>;
   try {
-    file = new File(directory, downloadFileName(attachment.name, attachment.mimeType));
+    // Keep the handoff stamp outside the user-named file's directory.
+    const content = reusable ? new Directory(directory, "original") : directory;
+    if (reusable) content.create();
+    file = new File(content, downloadFileName(attachment.name, attachment.mimeType));
   } catch (error) {
     removeDownloadDirectory(directory);
     throw error;
@@ -151,6 +154,7 @@ async function createCachedAttachmentFile(attachment: AttachmentFileMetadata) {
             mimeType: attachment.mimeType.split(";", 1)[0]?.trim() || "application/octet-stream",
             dialogTitle: attachment.name,
           };
+          if (reusable) new File(directory, HANDOFF_STAMP).create({ overwrite: true });
           if (sourceIdentifier) {
             const { shareFileFromSource } = await import("./shareFileFromSource");
             if (signal.aborted || disposed) return;
@@ -227,10 +231,11 @@ export async function downloadAttachmentForPreview(input: {
   readonly attachment: AttachmentFileMetadata;
   readonly signal: AbortSignal;
   readonly allowInlineImage?: boolean;
+  readonly reusable?: boolean;
 }): Promise<AttachmentPreviewFile | null> {
   if (input.signal.aborted) return null;
   const { File } = await import("expo-file-system");
-  const cached = await createCachedAttachmentFile(input.attachment);
+  const cached = await createCachedAttachmentFile(input.attachment, input.reusable);
   try {
     if (input.signal.aborted) {
       cached.preview.dispose();
@@ -274,14 +279,17 @@ export async function downloadAttachmentForPreview(input: {
   }
 }
 
-export async function downloadAndShareAttachment(input: {
-  readonly url: string;
-  readonly attachment: AttachmentFileMetadata;
-  readonly signal: AbortSignal;
-  readonly sourceIdentifier?: string;
-}): Promise<void> {
+export async function downloadAndShareAttachment(
+  input: {
+    readonly url: string;
+    readonly attachment: AttachmentFileMetadata;
+    readonly signal: AbortSignal;
+    readonly sourceIdentifier?: string;
+  },
+  loadFile = () => downloadAttachmentForPreview(input),
+): Promise<void> {
   if ((await availableSharing(input.signal)) === null) return;
-  const file = await downloadAttachmentForPreview(input);
+  const file = await loadFile();
   if (file === null) return;
   try {
     await file.share(input.signal, input.sourceIdentifier);

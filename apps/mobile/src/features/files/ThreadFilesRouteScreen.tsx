@@ -73,6 +73,7 @@ import { Toast } from "../../components/ui/Toast";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import { WorkspaceFileImagePreview } from "./WorkspaceFileImagePreview";
 import { WorkspaceFilePreviewError } from "./WorkspaceFilePreviewError";
+import { refreshVideoPlaybackUri } from "../../state/hostMediaDownload";
 import { WorkspaceFileVideoPreview } from "./WorkspaceFileVideoPreview";
 import { WorkspaceFileWebPreview } from "./WorkspaceFileWebPreview";
 import {
@@ -264,7 +265,7 @@ function FileContent(props: {
   readonly onRetryPreview: () => void;
   readonly videoSource: MediaVideoPreviewSource | null;
   readonly mediaSource?: MediaActionsSource;
-  readonly resolveVideoUri: () => Promise<string | null>;
+  readonly resolveVideoUri: (signal: AbortSignal) => Promise<string | null>;
   readonly fileContents: string | null;
   readonly fileError: string | null;
   readonly relativePath: string;
@@ -1172,7 +1173,9 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
           onRetryPreview={handleRetryPreview}
           videoSource={videoSource}
           mediaSource={mediaSource}
-          resolveVideoUri={assetPreview.refresh}
+          resolveVideoUri={(signal) =>
+            videoSource ? refreshVideoPlaybackUri(videoSource, signal) : assetPreview.refresh()
+          }
           fileContents={fileContents}
           fileError={decodedTextPending ? null : fileQuery.error}
           initialLine={targetLine}

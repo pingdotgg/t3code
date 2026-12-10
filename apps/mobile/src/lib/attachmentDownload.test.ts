@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 const mocks = vi.hoisted(() => ({
   directories: new Set<string>(),
+  fileSize: 64,
+  modified: new Map<string, number>(),
   deleted: vi.fn(),
   download: vi.fn(),
   copy: vi.fn(),
@@ -53,6 +55,22 @@ vi.mock("expo-file-system", () => {
       this.uri = typeof source === "string" ? source : `${source.uri}/${encodeURIComponent(name!)}`;
     }
 
+    get name(): string {
+      return decodeURIComponent(this.uri.split("/").at(-1)!);
+    }
+
+    create(): void {
+      mocks.modified.set(this.uri, Date.now());
+    }
+
+    get modificationTime(): number | null {
+      return mocks.modified.get(this.uri) ?? null;
+    }
+
+    get size(): number {
+      return mocks.fileSize;
+    }
+
     async copy(destination: File): Promise<void> {
       await mocks.copy(this.uri, destination.uri);
     }
@@ -76,6 +94,7 @@ import {
   downloadAttachmentForPreview,
   shareLocalAttachment,
 } from "./attachmentDownload";
+import { acquireCachedMediaDownload, downloadVersionedMedia } from "./mediaDownloadCache";
 import { isForegroundHandoffActive } from "./foreground-handoff";
 
 const NOW = 1_787_990_400_000;
@@ -88,6 +107,8 @@ beforeEach(() => {
   mocks.open.mockReset();
   mocks.open.mockResolvedValue(undefined);
   mocks.directories.clear();
+  mocks.modified.clear();
+  mocks.fileSize = 64;
   mocks.deleted.mockReset();
   mocks.download.mockReset();
   mocks.copy.mockReset();
@@ -175,5 +196,116 @@ describe("attachment preview files", () => {
     expect(mocks.share).toHaveBeenCalledWith(mocks.copy.mock.calls[0]![1], expect.any(Object));
     expect(mocks.download).not.toHaveBeenCalled();
     expect(mocks.deleted).not.toHaveBeenCalled();
+  });
+});
+
+describe("versioned media downloads", () => {
+  const clip = {
+    url: "https://host.test/first/clip.mp4",
+    attachment: { name: "clip.mp4", mimeType: "video/mp4" },
+  };
+
+  it("shares a complete verified download across a token rotation, while cancellation only releases one reader", async () => {
+    const gate = Promise.withResolvers<boolean>();
+    const verifying = Promise.withResolvers<void>();
+    const verify = vi.fn(() => {
+      verifying.resolve();
+      return gate.promise;
+    });
+    const first = new AbortController();
+    const second = new AbortController();
+    const key = "overlapping";
+    const a = downloadVersionedMedia({ ...clip, key, verify, signal: first.signal });
+    await verifying.promise;
+    expect(acquireCachedMediaDownload(key)).toBeNull();
+    const b = downloadVersionedMedia({ ...clip, key, verify, signal: second.signal });
+    first.abort();
+    expect(await a).toBeNull();
+    gate.resolve(true);
+    const saved = await b;
+    expect(saved).not.toBeNull();
+    saved!.dispose();
+    const share = await downloadVersionedMedia({
+      ...clip,
+      url: "https://host.test/new/clip.mp4",
+      key,
+      verify,
+      signal: second.signal,
+    });
+    expect(share?.uri).toBe(saved!.uri);
+    await share!.share(second.signal);
+    expect(mocks.share).toHaveBeenCalledOnce();
+    share!.dispose();
+    expect(mocks.download).toHaveBeenCalledOnce();
+    expect(verify).toHaveBeenCalledOnce();
+  });
+
+  it("cleans up an unshared original from a previous app launch on the next download", async () => {
+    const directory = `file:///cache/t3-attachment-downloads/render-${NOW}-00000000-0000-4000-8000-000000000123`;
+    mocks.directories.add(directory);
+    const file = await downloadAttachmentForPreview({
+      ...clip,
+      signal: new AbortController().signal,
+    });
+    expect(mocks.deleted).toHaveBeenCalledWith(directory);
+    file?.dispose();
+  });
+
+  it("retains an old shared URI for the receiver after eviction and cleans it up after the latest share expires", async () => {
+    const options = {
+      ...clip,
+      key: "late-share",
+      signal: new AbortController().signal,
+      verify: async () => true,
+    };
+    const original = await downloadVersionedMedia(options);
+    const directory = original!.uri.slice(0, original!.uri.lastIndexOf("/original/"));
+    const day = 24 * 60 * 60_000;
+    vi.mocked(Date.now).mockReturnValue(NOW + 2 * day);
+    await original!.share(options.signal);
+    original!.dispose();
+    mocks.fileSize = 0;
+    expect(acquireCachedMediaDownload(options.key)).toBeNull();
+    const triggerCleanup = () => downloadAttachmentForPreview({ ...clip, signal: options.signal });
+    (await triggerCleanup())?.dispose();
+    expect(mocks.directories.has(directory)).toBe(true);
+    vi.mocked(Date.now).mockReturnValue(NOW + 3 * day + 1);
+    (await triggerCleanup())?.dispose();
+    expect(mocks.directories.has(directory)).toBe(false);
+  });
+
+  it("discards an original that changed during download, then retries the transfer", async () => {
+    const options = { ...clip, key: "changing", signal: new AbortController().signal };
+    await expect(downloadVersionedMedia({ ...options, verify: async () => false })).rejects.toThrow(
+      "The file could not be loaded",
+    );
+    expect(acquireCachedMediaDownload(options.key)).toBeNull();
+    expect(mocks.deleted).toHaveBeenCalledOnce();
+    const file = await downloadVersionedMedia({ ...options, verify: async () => true });
+    expect(mocks.download).toHaveBeenCalledTimes(2);
+    file?.dispose();
+  });
+
+  it("rejects a purged local copy and leaves an oversized download alive until its last borrower finishes", async () => {
+    const options = {
+      ...clip,
+      key: "purged",
+      signal: new AbortController().signal,
+      verify: async () => true,
+    };
+    const first = await downloadVersionedMedia(options);
+    mocks.fileSize = 0;
+    expect(acquireCachedMediaDownload(options.key)).toBeNull();
+    expect(mocks.deleted).not.toHaveBeenCalled();
+    first!.dispose();
+    expect(mocks.deleted).toHaveBeenCalledOnce();
+    mocks.fileSize = 300 * 1024 * 1024;
+    const verify = vi.fn(async () => true);
+    const file = await downloadVersionedMedia({ ...options, verify });
+    expect(verify).not.toHaveBeenCalled();
+    expect(acquireCachedMediaDownload(options.key)).toBeNull();
+    expect(mocks.deleted).toHaveBeenCalledTimes(1);
+    file!.dispose();
+    expect(mocks.deleted).toHaveBeenCalledTimes(2);
   });
 });

@@ -16,7 +16,8 @@ import {
   type MediaVideoPreviewSource,
   type VideoPreviewSource,
 } from "../../lib/videoPreviewSource";
-import { useAssetUrlState, useRefreshAssetUrl } from "../../state/assets";
+import { refreshVideoPlaybackUri } from "../../state/hostMediaDownload";
+import { useAssetUrlState } from "../../state/assets";
 import { usePreparedConnection } from "../../state/session";
 import { AppText } from "./AppText";
 import { MediaPreviewHeader } from "../MediaPreviewHeader";
@@ -26,7 +27,7 @@ export type { VideoPreviewSource } from "../../lib/videoPreviewSource";
 
 interface PlaybackState {
   readonly uri: string | null;
-  readonly resolvePlaybackUri?: () => Promise<string | null>;
+  readonly resolvePlaybackUri?: (signal: AbortSignal) => Promise<string | null>;
   readonly unavailable: boolean;
   readonly unavailableDetail?: string | undefined;
   readonly error: string | null;
@@ -39,12 +40,13 @@ function useMediaPlayback(source: MediaVideoPreviewSource): PlaybackState {
   const connection = usePreparedConnection(environmentId);
   const asset = useAssetUrlState(environmentId, resource);
   const gt = useGT();
-  const refreshAssetUrl = useRefreshAssetUrl(environmentId, resource);
   const uri = mediaVideoPreviewUri(source, asset._tag === "Success" ? asset.url : null);
   return {
     uri,
-    ...(resource !== null
-      ? { resolvePlaybackUri: async () => mediaVideoPreviewUri(source, await refreshAssetUrl()) }
+    ...("resource" in source
+      ? {
+          resolvePlaybackUri: (signal: AbortSignal) => refreshVideoPlaybackUri(source, signal),
+        }
       : {}),
     unavailable:
       uri === null &&
