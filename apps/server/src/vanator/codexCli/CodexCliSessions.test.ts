@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -39,6 +40,11 @@ const makeTestHarness = Effect.fn("test.makeCodexCliSessionsHarness")(function* 
   readonly baseTerminalPid?: number;
   readonly descendantPids?: ReadonlyArray<number>;
   readonly stubbornSurvivorPids?: ReadonlyArray<number>;
+  /** A recorded descendant PID that an unrelated process reuses while the app server is killed. */
+  readonly reusedPid?: number;
+  /** A child the app server spawns during its own tree-kill, which that kill misses. */
+  readonly lateChildPid?: number;
+  readonly processTableUnreadable?: boolean;
   readonly defectOnKillPid?: number;
   readonly killAppServerOnFirstPass?: boolean;
   readonly threadExists?: boolean;
@@ -78,10 +84,13 @@ const makeTestHarness = Effect.fn("test.makeCodexCliSessionsHarness")(function* 
   const descendantPids = options?.descendantPids ?? [43003];
   const stubborn = new Set(options?.stubbornSurvivorPids ?? []);
   const alive = new Set<number>(descendantPids);
+  // Roots start at 1000 and descendants later, matching real parent-before-child start times.
+  const startedAtByPid = new Map<number, number>(descendantPids.map((pid) => [pid, 2000]));
   const events: Array<string> = [];
   const spawnedArgs: Array<ReadonlyArray<string>> = [];
   const spawnedCodexHomes: Array<string | undefined> = [];
   const spawnedApiKeys: Array<string | undefined> = [];
+  const spawnedEnvs: Array<Record<string, unknown>> = [];
   const tokenFilesSeen: Array<string> = [];
   const terminalEnvs: Array<Record<string, string> | undefined> = [];
   const terminalWrites: Array<string> = [];
@@ -134,6 +143,7 @@ const makeTestHarness = Effect.fn("test.makeCodexCliSessionsHarness")(function* 
         spawnedCodexHomes.push(typeof codexHome === "string" ? codexHome : undefined);
         const apiKey = command.options.env?.OPENAI_API_KEY;
         spawnedApiKeys.push(typeof apiKey === "string" ? apiKey : undefined);
+        spawnedEnvs.push({ ...command.options.env });
         const idx = stringArgs.indexOf("--ws-token-file");
         if (idx >= 0 && stringArgs[idx + 1] !== undefined) {
           tokenFilesSeen.push(stringArgs[idx + 1]!);
@@ -210,10 +220,18 @@ const makeTestHarness = Effect.fn("test.makeCodexCliSessionsHarness")(function* 
 
   let killPasses = 0;
   const mockProcessControl: CodexCliSessions.CodexCliProcessControl = {
-    listDescendantPids: (roots) =>
+    listProcesses: () =>
       Effect.sync(() => {
-        events.push(`listDescendants:${roots.join(",")}`);
-        return roots.includes(baseAppServerPid) ? [...descendantPids] : [];
+        events.push("listProcesses");
+        if (options?.processTableUnreadable) return Option.none();
+        return Option.some(
+          [...alive].map((pid) => ({
+            pid,
+            ppid:
+              descendantPids.includes(pid) || pid === options?.lateChildPid ? baseAppServerPid : 1,
+            startedAt: startedAtByPid.get(pid) ?? 1000,
+          })),
+        );
       }),
     killProcessTree: (pid) =>
       Effect.suspend(() => {
@@ -224,6 +242,11 @@ const makeTestHarness = Effect.fn("test.makeCodexCliSessionsHarness")(function* 
           killPasses += 1;
           events.push(`killTree:${pid}`);
           if (pid === baseAppServerPid) {
+            if (options?.reusedPid !== undefined) startedAtByPid.set(options.reusedPid, 9000);
+            if (options?.lateChildPid !== undefined && killPasses === 1) {
+              alive.add(options.lateChildPid);
+              startedAtByPid.set(options.lateChildPid, 3000);
+            }
             if (options?.killAppServerOnFirstPass !== false && !stubborn.has(baseAppServerPid)) {
               alive.delete(baseAppServerPid);
             }
@@ -394,6 +417,7 @@ const makeTestHarness = Effect.fn("test.makeCodexCliSessionsHarness")(function* 
     spawnedArgs,
     spawnedCodexHomes,
     spawnedApiKeys,
+    spawnedEnvs,
     tokenFilesSeen,
     terminalEnvs,
     terminalWrites,
@@ -414,7 +438,13 @@ describe("CodexCliSessions", () => {
         const harness = yield* makeTestHarness({
           descendantPids: [43003, 44004],
           stubbornSurvivorPids: [44004],
-          runtimeEnvironment: { OPENAI_API_KEY: "sk-test-env-key" },
+          runtimeEnvironment: {
+            OPENAI_API_KEY: "sk-test-env-key",
+            CODEX_API_KEY: "codex-test-key",
+            CODEX_SQLITE_HOME: "C:/elsewhere/sqlite",
+            CODEX_APP_SERVER_MANAGED_CONFIG_PATH: "C:/elsewhere/managed.toml",
+            codex_sandbox: "seatbelt",
+          },
         });
         const service = yield* harness.buildService();
 
@@ -449,6 +479,12 @@ describe("CodexCliSessions", () => {
 
         // API-key auth provided via runtime env is forwarded to the app server process env.
         expect(harness.spawnedApiKeys[0]).toBe("sk-test-env-key");
+        // Codex overrides that could escape the private home are dropped; auth keys pass through.
+        const spawnedEnv = harness.spawnedEnvs[0] ?? {};
+        expect(spawnedEnv.CODEX_API_KEY).toBe("codex-test-key");
+        expect(spawnedEnv).not.toHaveProperty("CODEX_SQLITE_HOME");
+        expect(spawnedEnv).not.toHaveProperty("CODEX_APP_SERVER_MANAGED_CONFIG_PATH");
+        expect(spawnedEnv).not.toHaveProperty("codex_sandbox");
 
         // The app-server argv is fixed; provider launch args never reach it.
         const args = harness.spawnedArgs[0] ?? [];
@@ -646,6 +682,94 @@ describe("CodexCliSessions", () => {
       expect(icaclsFailError.reason).toBe("launch_failed");
       expect(icaclsFailHarness.spawnedArgs).toHaveLength(0);
     }).pipe(Effect.scoped, Effect.provide(baseLayer)),
+  );
+
+  it.effect("Global Stop never kills a recorded PID that another process reused", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeTestHarness({ descendantPids: [43003, 45005], reusedPid: 45005 });
+      const service = yield* harness.buildService();
+      yield* service.open({
+        threadId: THREAD_ID,
+        terminalId: "codex-cli-reuse",
+        cwd: harness.workspaceDir,
+        providerInstanceId: INSTANCE_ID,
+      });
+
+      const result = yield* service.stopAll;
+      expect(result).toEqual({ stoppedSessions: 1, failedSessions: 0, residualPids: [] });
+      expect(harness.events).toContain("killTree:43003");
+      expect(harness.events).not.toContain("killTree:45005");
+    }).pipe(Effect.scoped, Effect.provide(baseLayer)),
+  );
+
+  it.effect(
+    "Global Stop kills late children of a dead app server and never kills unverified PIDs",
+    () =>
+      Effect.gen(function* () {
+        const input = {
+          threadId: THREAD_ID,
+          terminalId: "codex-cli-late",
+          providerInstanceId: INSTANCE_ID,
+        };
+        // A child spawned after the snapshot outlives its killed parent and is still found and killed.
+        const late = yield* makeTestHarness({ descendantPids: [43003], lateChildPid: 46006 });
+        const lateService = yield* late.buildService();
+        yield* lateService.open({ ...input, cwd: late.workspaceDir });
+        expect(yield* lateService.stopAll).toEqual({
+          stoppedSessions: 1,
+          failedSessions: 0,
+          residualPids: [],
+        });
+        expect(late.events).toContain("killTree:46006");
+
+        // Without a readable process table nothing beyond the app server is killed; live roots are reported.
+        const blind = yield* makeTestHarness({
+          descendantPids: [],
+          processTableUnreadable: true,
+          stubbornSurvivorPids: [41001],
+        });
+        const blindService = yield* blind.buildService();
+        yield* blindService.open({ ...input, cwd: blind.workspaceDir });
+        const blindResult = yield* blindService.stopAll;
+        expect(blindResult.residualPids).toEqual([41001]);
+        expect(blind.events.filter((event) => event.startsWith("killTree:"))).toEqual([
+          "killTree:41001",
+        ]);
+      }).pipe(Effect.scoped, Effect.provide(baseLayer)),
+  );
+
+  it.effect(
+    "concurrent stop waiters get the real result and a defective stop frees the session",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeTestHarness({
+          descendantPids: [43003, 44004],
+          stubbornSurvivorPids: [44004],
+        });
+        const service = yield* harness.buildService();
+        const input = {
+          threadId: THREAD_ID,
+          terminalId: "codex-cli-concurrent",
+          cwd: harness.workspaceDir,
+          providerInstanceId: INSTANCE_ID,
+        };
+        yield* service.open(input);
+        const [single, global] = yield* Effect.all(
+          [service.stop({ threadId: THREAD_ID, terminalId: input.terminalId }), service.stopAll],
+          { concurrency: "unbounded" },
+        );
+        expect(single.residualPids).toEqual([44004]);
+        expect(global.residualPids).toEqual([44004]);
+
+        const broken = yield* makeTestHarness({ descendantPids: [], defectOnKillPid: 41001 });
+        const brokenService = yield* broken.buildService();
+        yield* brokenService.open({ ...input, cwd: broken.workspaceDir });
+        const stopExit = yield* brokenService
+          .stop({ threadId: THREAD_ID, terminalId: input.terminalId })
+          .pipe(Effect.exit);
+        expect(Exit.isFailure(stopExit)).toBe(true);
+        expect((yield* brokenService.status()).sessions).toHaveLength(0);
+      }).pipe(Effect.scoped, Effect.provide(baseLayer)),
   );
 
   it.effect("isolates per-session stop defects during stopAll so sibling sessions still stop", () =>
