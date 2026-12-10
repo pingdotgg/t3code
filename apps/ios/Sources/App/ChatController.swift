@@ -649,9 +649,11 @@ final class ChatController: UIViewController {
             return InlineOutput(item: item, rpc: rpc, environment: environment, machine: machineName,
                                 conversation: outputConversation)
         }
+        timeline.signInHeader = { [weak self] in self?.mcpHeader($0) }
         timeline.onSelectItem = { [weak self] item in
             if item.raw["type"] == "proposed_plan", let id = item.raw["planId"].string { self?.prompts.presentPlan(id) }
             else if item.raw["type"] == "subagent" { self?.agents.open(item) }
+            else if let notice = MCPSignInNotice(item) { self?.presentSignIn(notice, for: item.id) }
             else { self?.prompts.presentRequest(item) }
         }
         agents.configure(rpc: rpc, host: self) { [weak workspace] id in workspace?.openThread(id, linked: true) }

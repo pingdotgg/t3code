@@ -24,6 +24,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     var onOpenURL: ((URL) -> Void)?
     var fileMenu: ((URL) -> UIMenu?)?
     var onSelectItem: ((TimelineItem) -> Void)?
+    var signInHeader: ((MCPSignInNotice) -> TimelineRow.Header?)?
     var retryAction: ((TimelineItem) -> UIAction?)?
     var canRewind: ((TimelineItem) -> Bool)?
     var onRewind: ((TimelineItem) -> Void)?
@@ -933,7 +934,11 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         for case let cell as TimelineCell in list.visibleCells {
             guard let index = list.indexPath(for: cell)?.item else { continue }
             cell.clearActions()
-            configureActions(cell, row: rows[index])
+            if let item = rows[index].body(in: items), item.kind == .system, item.raw["mcpSignIn"] != .null {
+                configure(cell, at: index)
+            } else {
+                configureActions(cell, row: rows[index])
+            }
         }
     }
 
@@ -1070,6 +1075,9 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         cell.activate = { [weak self] in self?.activate(row.id) }
         let text = item.flatMap { texts[$0.id] }
         var header = row.header(in: items, loading: loading != nil && loading == row.id.request, cwd: cwd)
+        if let item, item.kind == .system, let notice = MCPSignInNotice(item) {
+            header = signInHeader?(notice) ?? header
+        }
         if row.id.request != nil { header?.enabled = loading == nil && !isCached }
         cell.openSender = nil
         if let sender = item?.sender, let source = sender.source {

@@ -257,6 +257,9 @@ struct TimelineRow {
             case .plan:
                 return Header(title: item.stepTitle, icon: "checklist")
             case .system:
+                if let notice = MCPSignInNotice(item) {
+                    return Header(title: notice.name, icon: "person.crop.circle", enabled: false)
+                }
                 if let request = ThreadPrompt.appRequest(item.raw), request.kind == .secret || request.kind == .link {
                     return item.title.map {
                         Header(title: $0, icon: request.kind == .secret ? "lock" : "link",

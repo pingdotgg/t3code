@@ -124,6 +124,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     var recentFiles: [String: RecentFile] = [:]
     var visibleRecentThreads = Set<RecentChatID>()
     let webhookCopies = ScheduledTasksViewController.WebhookCopies()
+    let mcpSignIns = MCPSignIns()
 
     var retainedTools: [ThreadTools] {
         openChats.compactMap(\.threadTools) + recentTools.map(\.tools)

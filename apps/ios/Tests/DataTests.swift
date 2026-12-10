@@ -449,14 +449,22 @@ final class DataTests: XCTestCase {
         let link: JSON = [
             "type": "link_request", "id": "link", "threadId": "t", "ordinal": 4, "linkStatus": "pending"
         ]
+        let signIn: JSON = [
+            "type": "system_notice", "id": "docs", "threadId": "t", "ordinal": 5, "providerThreadId": "provider",
+            "mcpSignIn": ["server": "Docs"], "updatedAt": "2026-01-12T12:00:00Z"
+        ]
         var input = snapshot()
         input["projection"]["visibleTurnItems"] = [
             ["visibility": "inherited", "sourceThreadId": "parent", "item": secret],
             ["visibility": "local", "sourceThreadId": "t", "item": link],
+            ["visibility": "inherited", "sourceThreadId": "parent", "item": signIn],
         ]
         input["projection"]["turnItems"] = [secret, link]
         let state = try ThreadProjection(snapshot: input)
         XCTAssertEqual(state.detail.prompts.map(\.kind), [.link])
+        XCTAssertTrue(state.detail.items.compactMap(MCPSignInNotice.init).isEmpty)
+        XCTAssertEqual(TimelineItem(wire: signIn).flatMap(MCPSignInNotice.init)?.input,
+                       ["threadId": "t", "providerThreadId": "provider", "server": "Docs"])
 
         var linked = link
         linked["linkStatus"] = "linked"

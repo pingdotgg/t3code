@@ -328,8 +328,10 @@ final class ThreadProjection {
     // A fork can display an unanswered card. Only the thread that owns it may answer.
     private func projectedItem(_ projection: JSON) -> JSON {
         var item = projection["item"]
-        guard let card = ThreadPrompt.appRequest(item) else { return item }
-        let needsOwner = card.kind == .secret || card.kind == .link
+        let card = ThreadPrompt.appRequest(item)
+        let signIn = item["type"] == "system_notice" && item["mcpSignIn"] != .null
+        guard card != nil || signIn else { return item }
+        let needsOwner = signIn || card?.kind == .secret || card?.kind == .link
         if ((needsOwner || projection["visibility"] != .null) && projection["visibility"] != "local") ||
             (projection["sourceThreadId"] != .null && projection["sourceThreadId"].string != detail.thread.id) ||
             item["threadId"].string != detail.thread.id {

@@ -149,7 +149,7 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         } else {
             recovery?.removeFromSuperview()
             recovery = nil
-            if item?.sender == nil { headerButton.accessibilityTraits = .button }
+            if headerButton.isUserInteractionEnabled { headerButton.accessibilityTraits = .button }
             setNeedsLayout()
         }
     }
@@ -229,7 +229,7 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
                 config.baseForegroundColor = header.failed ? .systemRed : header.action ? .systemBlue : header.active ? .label : .secondaryLabel
                 headerButton.contentHorizontalAlignment = item?.kind == .user ? .trailing : .leading
                 headerButton.configuration = config
-                let labelOnly = item?.sender != nil && !header.enabled
+                let labelOnly = !header.enabled && !header.action
                 headerButton.isEnabled = header.enabled || labelOnly
                 headerButton.isUserInteractionEnabled = !labelOnly
                 headerButton.accessibilityTraits = labelOnly ? .staticText : .button
