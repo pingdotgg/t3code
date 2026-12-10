@@ -134,6 +134,8 @@ it("keeps a held side popup in place when its trigger moves as the pointer enter
 
   const trigger = screen.getByRole("button", { name: "Badge" });
   await userEvent.hover(trigger);
+  // The row's hover pushes the badge aside; follow it so the popup doesn't open under a resting pointer.
+  await userEvent.hover(trigger);
   const label = page.getByText("Linked pull request");
   await expect.element(label).toBeVisible();
   const popup = label.element().closest<HTMLElement>('[data-slot="tooltip-popup"]')!;
