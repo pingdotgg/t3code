@@ -111,6 +111,17 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks(line).map((link) => link.text)).toEqual([text]);
   });
 
+  it.each([
+    ["see ~/Docs/Theo’s/plan.md:3", "~/Docs/Theo’s/plan.md:3"],
+    ["See “https://example.com/Theo’s-page” here", "https://example.com/Theo’s-page"],
+  ])("keeps a word-internal apostrophe in %j", (line, text) => {
+    expect(extractTerminalLinks(line).map((link) => link.text)).toEqual([text]);
+  });
+
+  it("finds no path in the tail of a scheme URL with an apostrophe", () => {
+    expect(extractTerminalLinks("at s3://bucket/Theo’s/key")).toEqual([]);
+  });
+
   it.each([["https://example.com/wiki/Dune_(2021)", "https://example.com/wiki/Dune_(2021)"]])(
     "trims only unbalanced closing delimiters from %s",
     (raw, text) => {
