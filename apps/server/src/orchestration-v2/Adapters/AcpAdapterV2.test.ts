@@ -2864,12 +2864,12 @@ describe("AcpAdapterV2", () => {
         const warning = warnings
           .map((entry) => entry.message)
           .find(
-            (message) =>
+            (message): message is ReadonlyArray<unknown> =>
               Array.isArray(message) &&
               String(message[0]).includes("ACP session rejected a configuration option value"),
           );
         assert.isDefined(warning);
-        const fields = warning[1] as { optionId?: string; value?: string; detail?: string };
+        const fields = warning?.[1] as { optionId?: string; value?: string; detail?: string };
         assert.equal(fields.optionId, "mode");
         assert.equal(fields.value, "architect");
         const detail = String(fields.detail);
@@ -2902,11 +2902,13 @@ describe("AcpAdapterV2", () => {
           Stream.runDrain,
         );
       }).pipe(
-        Effect.provide(layerTest),
         Effect.provide(
-          Logger.layer([Logger.make((entry) => warnings.push(entry))], {
-            mergeWithExisting: false,
-          }),
+          Layer.merge(
+            layerTest,
+            Logger.layer([Logger.make((entry) => warnings.push(entry))], {
+              mergeWithExisting: false,
+            }),
+          ),
         ),
       );
     },
@@ -2956,11 +2958,13 @@ describe("AcpAdapterV2", () => {
             .some((line) => line.includes("ACP session rejected a configuration option value")),
         );
       }).pipe(
-        Effect.provide(layerTest),
         Effect.provide(
-          Logger.layer([Logger.make((entry) => warnings.push(entry))], {
-            mergeWithExisting: false,
-          }),
+          Layer.merge(
+            layerTest,
+            Logger.layer([Logger.make((entry) => warnings.push(entry))], {
+              mergeWithExisting: false,
+            }),
+          ),
         ),
       );
     },
