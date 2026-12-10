@@ -14104,5 +14104,12 @@
       "v": "v"
     },
     "% a estas alturas"
+  ],
+  "7a101aceb8045610": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " en ejecución"], "other": [["count"], " en ejecución"] }
+    ]
   ]
 }
