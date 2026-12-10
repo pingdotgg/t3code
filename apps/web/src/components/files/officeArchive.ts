@@ -293,9 +293,14 @@ function boundedWorksheet(
     if (col > 16384 || line > 1048576) throw new PreviewError({ code: "workbook-dimensions" });
     return { col, line };
   };
+  const isSpreadsheetTag = (uri: string) =>
+    !uri ||
+    uri === "http://schemas.openxmlformats.org/spreadsheetml/2006/main" ||
+    uri === "http://purl.oclc.org/ooxml/spreadsheetml/main";
   parser.on("opentag", (tag) => {
     depth++;
     if (depth > 64) throw new PreviewError({ code: "workbook-xml-nesting" });
+    if (!isSpreadsheetTag(tag.uri)) return;
     if (
       (tag.local === "row" && depth !== 3) ||
       (tag.local === "c" && depth !== 4) ||
@@ -377,6 +382,10 @@ function boundedWorksheet(
   parser.on("text", readCellText);
   parser.on("cdata", readCellText);
   parser.on("closetag", (tag) => {
+    if (!isSpreadsheetTag(tag.uri)) {
+      depth--;
+      return;
+    }
     if (depth === 4 && tag.local === "c" && cell) {
       const end = cell.selfClosing ? cell.start : xml.lastIndexOf("<", parser.position - 1);
       const raw = cell.opening + xml.slice(cell.start, end) + `</${cell.name}>`;
