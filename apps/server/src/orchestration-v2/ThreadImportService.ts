@@ -248,6 +248,7 @@ const make = Effect.gen(function* () {
         return landed === null;
       }),
     );
+    yield* linkPullRequests(threadId, input);
     const runId = yield* startContinuation(threadId, input);
     yield* queueMessages(threadId, input, runId !== null);
     return { threadId, projectId: input.projectId, created, runId };
@@ -304,6 +305,40 @@ const make = Effect.gen(function* () {
             Effect.logWarning("thread-import.queued-message-failed", { threadId, index, cause }),
           ),
         ),
+      { discard: true },
+    );
+
+  /** Links the pull requests it had there. Ids derive from their place, so a retry links none twice. */
+  const linkPullRequests = (
+    threadId: ThreadId,
+    input: Parameters<ThreadImportService["Service"]["importThread"]>[0],
+  ): Effect.Effect<void> =>
+    Effect.forEach(
+      input.pullRequests ?? [],
+      (link, index) =>
+        threads
+          .dispatch({
+            type: "thread.pull-request.link",
+            commandId: CommandId.make(`command:thread-import:${threadId}:pull-request:${index}`),
+            threadId,
+            host: link.host,
+            repository: link.repository,
+            number: link.number,
+            url: link.url,
+            source: link.source,
+            ...(link.repositoryWebUrl === undefined
+              ? {}
+              : { repositoryWebUrl: link.repositoryWebUrl }),
+          })
+          .pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("thread-import.pull-request-link-failed", {
+                threadId,
+                index,
+                cause,
+              }),
+            ),
+          ),
       { discard: true },
     );
 
