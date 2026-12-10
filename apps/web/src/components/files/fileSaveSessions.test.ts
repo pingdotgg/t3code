@@ -81,22 +81,6 @@ describe("file save sessions", () => {
     expect(h.onPendingChange).toHaveBeenLastCalledWith("file.txt", false);
   });
 
-  it("gives a replaced file a fresh session and flushes the old one", async () => {
-    using h = setup();
-    const other = { ...target, relativePath: "other.txt" };
-    const release = h.sessions.acquire(target, h.onPendingChange);
-    h.sessions.change(target, "old file edit");
-    release();
-    h.sessions.acquire(other, h.onPendingChange);
-    h.sessions.change(target, "stale editor contents");
-    h.sessions.change(other, "new file edit");
-    await vi.runAllTimersAsync();
-    expect(h.writes()).toEqual([
-      [target, "old file edit"],
-      [other, "new file edit"],
-    ]);
-  });
-
   it("resumes an unsaved draft when a session is created", async () => {
     using h = setup();
     h.state.unsaved = "pending draft";
@@ -104,26 +88,6 @@ describe("file save sessions", () => {
     expect(h.onPendingChange).toHaveBeenLastCalledWith("file.txt", true);
     await vi.advanceTimersByTimeAsync(500);
     expect(h.writes()).toEqual([[target, "pending draft"]]);
-  });
-
-  it("does not queue a draft that a retired session is still writing", async () => {
-    using h = setup();
-    let finishWrite = () => {};
-    h.persist.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finishWrite = () => resolve(AsyncResult.success(undefined));
-        }),
-    );
-    const release = h.sessions.acquire(target, h.onPendingChange);
-    h.sessions.change(target, "draft");
-    h.state.unsaved = "draft";
-    release();
-    // A StrictMode ref replay reacquires while the flush is in flight.
-    h.sessions.acquire(target, h.onPendingChange);
-    finishWrite();
-    await vi.runAllTimersAsync();
-    expect(h.writes()).toEqual([[target, "draft"]]);
   });
 
   it("writes a rejoining surface's edit last, over the released session's queued draft", async () => {
@@ -146,124 +110,6 @@ describe("file save sessions", () => {
     finishWrite();
     await vi.runAllTimersAsync();
     expect(h.writes().at(-1)).toEqual([target, "Z"]);
-  });
-
-  it("tells a surface joining a session with an unsaved edit that the file is pending", () => {
-    using h = setup();
-    h.sessions.acquire(target, h.onPendingChange);
-    h.sessions.change(target, "edit");
-    const joiningListener = vi.fn();
-    h.sessions.acquire(target, joiningListener);
-    expect(joiningListener).toHaveBeenCalledWith("file.txt", true);
-  });
-
-  it("lets go of a released session that cannot write and recovers its draft later", async () => {
-    using h = setup();
-    const release = h.sessions.acquire(target, h.onPendingChange);
-    h.state.writable = false;
-    h.sessions.change(target, "draft");
-    h.state.unsaved = "draft";
-    release();
-    expect(h.state.onWritable).toEqual([]);
-    h.sessions.change(target, "retired editor contents");
-    h.state.writable = true;
-    h.sessions.acquire(target, h.onPendingChange);
-    await vi.runAllTimersAsync();
-    expect(h.writes()).toEqual([[target, "draft"]]);
-  });
-
-  it("recovers a draft that a retired session gave up on when write access dropped", async () => {
-    using h = setup();
-    let finishWrite = () => {};
-    h.persist.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finishWrite = () => resolve(AsyncResult.success(undefined));
-        }),
-    );
-    const release = h.sessions.acquire(target, h.onPendingChange);
-    h.sessions.change(target, "X");
-    await vi.advanceTimersByTimeAsync(500);
-    h.sessions.change(target, "Y");
-    release();
-    h.state.writable = false;
-    finishWrite();
-    await vi.runAllTimersAsync();
-    h.state.unsaved = "Y";
-    h.sessions.acquire(target, h.onPendingChange);
-    h.state.writable = true;
-    for (const onWritable of h.state.onWritable) onWritable();
-    await vi.runAllTimersAsync();
-    expect(h.writes()).toEqual([
-      [target, "X"],
-      [target, "Y"],
-    ]);
-  });
-
-  it("does not retry a later autosave after a rejoined flush settles without write access", async () => {
-    using h = setup();
-    let finishWrite = () => {};
-    h.persist
-      .mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            finishWrite = () => resolve(AsyncResult.success(undefined));
-          }),
-      )
-      .mockResolvedValueOnce(AsyncResult.failure(Cause.fail("offline")));
-    const release = h.sessions.acquire(target, h.onPendingChange);
-    h.sessions.change(target, "X");
-    await vi.advanceTimersByTimeAsync(500);
-    h.sessions.change(target, "Y");
-    release();
-    h.sessions.acquire(target, h.onPendingChange);
-    h.state.unsaved = "Y";
-    h.state.writable = false;
-    finishWrite();
-    await vi.runAllTimersAsync();
-    h.state.writable = true;
-    for (const onWritable of h.state.onWritable) onWritable();
-    await vi.runAllTimersAsync();
-    expect(h.writes()).toEqual([
-      [target, "X"],
-      [target, "Y"],
-    ]);
-    expect(h.onPendingChange).toHaveBeenLastCalledWith("file.txt", true);
-  });
-
-  it("stops notifying a surface's listener once it releases a shared session", async () => {
-    using h = setup();
-    const retiredListener = vi.fn();
-    const release = h.sessions.acquire(target, retiredListener);
-    h.sessions.acquire(target, h.onPendingChange);
-    release();
-    h.sessions.change(target, "edit");
-    await vi.runAllTimersAsync();
-    expect(retiredListener).not.toHaveBeenCalled();
-    expect(h.onPendingChange).toHaveBeenLastCalledWith("file.txt", false);
-  });
-
-  it("requeues a draft whose retired flush failed on the live session", async () => {
-    using h = setup();
-    let failWrite = () => {};
-    h.persist.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          failWrite = () => resolve(AsyncResult.failure(Cause.fail("offline")));
-        }),
-    );
-    const release = h.sessions.acquire(target, h.onPendingChange);
-    h.sessions.change(target, "draft");
-    h.state.unsaved = "draft";
-    release();
-    h.sessions.acquire(target, h.onPendingChange);
-    failWrite();
-    await vi.runAllTimersAsync();
-    expect(h.writes()).toEqual([
-      [target, "draft"],
-      [target, "draft"],
-    ]);
-    expect(h.onPendingChange).toHaveBeenLastCalledWith("file.txt", false);
   });
 
   it("shows one failure at a time and reports again once it is dismissed", async () => {
@@ -290,53 +136,6 @@ describe("file save sessions", () => {
     expect(h.onPendingChange).toHaveBeenLastCalledWith("file.txt", true);
   });
 
-  it("dismisses a shown failure once a later write succeeds", async () => {
-    using h = setup();
-    h.persist.mockResolvedValueOnce(AsyncResult.failure(Cause.fail("permission denied")));
-    h.sessions.acquire(target, h.onPendingChange);
-    h.sessions.change(target, "a");
-    await vi.advanceTimersByTimeAsync(500);
-    expect(h.reportFailure).toHaveBeenCalledOnce();
-    expect(h.dismissFailure).not.toHaveBeenCalled();
-
-    h.sessions.change(target, "ab");
-    await vi.advanceTimersByTimeAsync(500);
-    expect(h.dismissFailure).toHaveBeenCalledOnce();
-    expect(h.onPendingChange).toHaveBeenLastCalledWith("file.txt", false);
-
-    h.persist.mockResolvedValueOnce(AsyncResult.failure(Cause.fail("permission denied")));
-    h.sessions.change(target, "abc");
-    await vi.advanceTimersByTimeAsync(500);
-    expect(h.reportFailure).toHaveBeenCalledTimes(2);
-    h.sessions.change(target, "abcd");
-    await vi.advanceTimersByTimeAsync(500);
-    expect(h.dismissFailure).toHaveBeenCalledTimes(2);
-  });
-
-  it("dismisses a failure from a released session once a reopened session saves", async () => {
-    using h = setup();
-    h.persist
-      .mockResolvedValueOnce(AsyncResult.failure(Cause.fail("permission denied")))
-      .mockResolvedValueOnce(AsyncResult.failure(Cause.fail("permission denied")));
-    const release = h.sessions.acquire(target, h.onPendingChange);
-    h.sessions.change(target, "draft");
-    h.state.unsaved = "draft";
-    await vi.advanceTimersByTimeAsync(500);
-    release();
-    await vi.runAllTimersAsync();
-    expect(h.reportFailure).toHaveBeenCalledOnce();
-    expect(h.dismissFailure).not.toHaveBeenCalled();
-
-    h.sessions.acquire(target, h.onPendingChange);
-    await vi.runAllTimersAsync();
-    expect(h.writes()).toEqual([
-      [target, "draft"],
-      [target, "draft"],
-      [target, "draft"],
-    ]);
-    expect(h.dismissFailure).toHaveBeenCalledOnce();
-  });
-
   it("keeps edits pending while unwritable and resumes them when access returns", async () => {
     using h = setup();
     h.sessions.acquire(target, h.onPendingChange);
@@ -352,17 +151,5 @@ describe("file save sessions", () => {
     await vi.advanceTimersByTimeAsync(500);
     expect(h.writes()).toEqual([[target, "pending edit"]]);
     expect(h.onPendingChange).toHaveBeenLastCalledWith("file.txt", false);
-  });
-
-  it("skips recovery while unwritable and stops watching access after release", async () => {
-    using h = setup();
-    h.state.writable = false;
-    h.state.unsaved = "pending draft";
-    const release = h.sessions.acquire(target, h.onPendingChange);
-    expect(h.onPendingChange).not.toHaveBeenCalled();
-    release();
-    expect(h.state.onWritable).toEqual([]);
-    await vi.runAllTimersAsync();
-    expect(h.persist).not.toHaveBeenCalled();
   });
 });

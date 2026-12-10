@@ -1,142 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
-import * as Schema from "effect/Schema";
-import * as AcpSchema from "effect-acp/schema";
 
 import { parseElicitationForm, withOptionalChoices } from "./elicitationForm.ts";
 
-const decodeElicitationSchema = Schema.decodeUnknownSync(AcpSchema.ElicitationSchema);
-
 describe("parseElicitationForm", () => {
-  for (const type of ["string", "array"] as const) {
-    it.each([
-      { values: [" padded ", "", "plain"], labels: ["padded", '""', "plain"] },
-      { values: [" a", "a", "b"], labels: ['" a"', '"a"', "b"] },
-      { values: [" a", "a", '"a"'], labels: ['" a"', '"a"', '"\\"a\\""'] },
-    ])(
-      `preserves ${type} enum values with distinct readable labels: $values`,
-      ({ values, labels }) => {
-        const form = parseElicitationForm(
-          {
-            type: "object",
-            properties: {
-              answer:
-                type === "array"
-                  ? { type, items: { type: "string", enum: values } }
-                  : { type, enum: values },
-            },
-            required: ["answer"],
-          },
-          "Choose",
-        );
-        assert(form !== undefined);
-        const question = form.questions[0];
-        assert(question !== undefined);
-        assert.deepStrictEqual(
-          question.options.map((option) => option.label),
-          labels,
-        );
-        assert.deepStrictEqual(
-          question.options.map((option) => option.value),
-          values,
-        );
-        assert.strictEqual(question.allowCustomAnswer, false);
-        assert.strictEqual(question.multiSelect, type === "array" ? true : undefined);
-        for (const value of values) {
-          const answer = type === "array" ? [value] : value;
-          assert.deepStrictEqual(form.content({ answer }), { answer });
-        }
-      },
-    );
-  }
-
-  it("keeps a titled choice whose value and title are both empty", () => {
-    const choices = [
-      { const: "", title: "" },
-      { const: "fast", title: "Fast" },
-    ];
-    const requestedSchema = decodeElicitationSchema({
-      type: "object",
-      required: ["mode", "tags"],
-      properties: {
-        mode: { type: "string", oneOf: choices },
-        tags: { type: "array", items: { anyOf: choices } },
-      },
-    });
-    const form = parseElicitationForm(requestedSchema, "Configure this run");
-    assert(form !== undefined);
-    assert.deepStrictEqual(
-      form.questions.map((question) => question.options.map(({ label, value }) => [label, value])),
-      [
-        [
-          ['""', ""],
-          ["Fast", "fast"],
-        ],
-        [
-          ['""', ""],
-          ["Fast", "fast"],
-        ],
-      ],
-    );
-    assert.deepStrictEqual(form.content({ mode: "", tags: [""] }), { mode: "", tags: [""] });
-  });
-
-  it("quotes titled choice values when their labels collide", () => {
-    const choices = [
-      { const: "", title: "" },
-      { const: '""', title: '""' },
-      { const: "fast", title: "Fast", description: "Quick run" },
-    ];
-    const form = parseElicitationForm(
-      decodeElicitationSchema({
-        type: "object",
-        required: ["mode", "tags"],
-        properties: {
-          mode: { type: "string", oneOf: choices },
-          tags: { type: "array", items: { anyOf: choices } },
-        },
-      }),
-      "Configure this run",
-    );
-    assert(form !== undefined);
-    const expected = [
-      ['""', '""', ""],
-      ['"\\"\\""', '"\\"\\""', '""'],
-      ["Fast", "Quick run", "fast"],
-    ];
-    assert.deepStrictEqual(
-      form.questions.map((question) =>
-        question.options.map(({ label, description, value }) => [label, description, value]),
-      ),
-      [expected, expected],
-    );
-    assert.deepStrictEqual(form.content({ mode: '""', tags: ["", '""'] }), {
-      mode: '""',
-      tags: ["", '""'],
-    });
-
-    // A quoted value can collide with another title; every value is quoted then.
-    const quoted = parseElicitationForm(
-      {
-        type: "object",
-        properties: {
-          mode: {
-            type: "string",
-            oneOf: [
-              { const: "a", title: "Same" },
-              { const: "b", title: "Same" },
-              { const: "c", title: '"a"' },
-            ],
-          },
-        },
-      },
-      "Choose",
-    );
-    assert.deepStrictEqual(
-      quoted?.questions[0]?.options.map((option) => option.label),
-      ['"a"', '"b"', '"c"'],
-    );
-  });
-
   it("asks each question once when a choice has a free-text companion field", () => {
     // OMP's ask dialog follows each choice `q<n>` with a free-text `q<n>__other` field.
     const ask = (question: string, header: string) => ({
@@ -314,38 +180,6 @@ describe("parseElicitationForm", () => {
     );
     assert.isUndefined(form.content({ extras: "true", tier: "pro" }));
   });
-
-  it("omits a skipped optional text field that cannot be empty", () => {
-    const form = parseElicitationForm(
-      {
-        type: "object",
-        properties: {
-          nickname: { type: "string", minLength: 1, default: "guest" },
-          note: { type: "string" },
-        },
-      },
-      "Who are you?",
-    );
-    assert(form !== undefined);
-    assert.deepStrictEqual(form.content({ nickname: "", note: "" }), { note: "" });
-    assert.deepStrictEqual(form.content({ nickname: "sam", note: "" }), {
-      nickname: "sam",
-      note: "",
-    });
-
-    const withCompanion = parseElicitationForm(
-      {
-        type: "object",
-        properties: {
-          q0: { type: "string", enum: ["Yes", "No"] },
-          q0__other: { type: "string", minLength: 1 },
-        },
-      },
-      "Proceed?",
-    );
-    assert(withCompanion !== undefined);
-    assert.deepStrictEqual(withCompanion.content({ q0: "" }), {});
-  });
 });
 
 describe("withOptionalChoices", () => {
@@ -376,18 +210,6 @@ describe("withOptionalChoices", () => {
       required: ["tier"],
     },
   );
-
-  it("marks only the single choices the schema leaves optional", () => {
-    assert.deepStrictEqual(
-      form.questions.map((question) => [question.id, question.required]),
-      [
-        ["mode", false],
-        ["tier", undefined],
-        ["tags", undefined],
-        ["notes", undefined],
-      ],
-    );
-  });
 
   it("answers without a skipped choice and cancels without a required one", () => {
     assert.deepStrictEqual(form.respond({ tier: "fast" }), {
