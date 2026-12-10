@@ -3145,6 +3145,16 @@ function claudeBackgroundWaitKey(taskIds: ReadonlyArray<string>): string {
   return JSON.stringify([...new Set(taskIds.map((taskId) => taskId.trim()))].sort());
 }
 
+function shiftClaudeBackgroundWaitFrames(
+  framesAhead: Map<string, number>,
+  key: string,
+  by: number,
+): void {
+  const ahead = (framesAhead.get(key) ?? 0) + by;
+  if (ahead === 0) framesAhead.delete(key);
+  else framesAhead.set(key, ahead);
+}
+
 function claudeBackgroundWaitKeys(message: SDKAssistantMessage): ReadonlyArray<string> {
   return message.message.content.flatMap((block) => {
     if (block.type !== "tool_use" || block.name !== CLAUDE_BACKGROUND_WAIT_TOOL) return [];
@@ -6269,6 +6279,10 @@ interface ClaudeLiveQueryContext {
   readonly taskOutputRoot: string | undefined;
   // Root messages this process streamed; what it holds beyond the history it resumed.
   readonly emittedMessageUuids: Set<string>;
+  // T3 can receive a t3_background_wait call before reading its tool_use frame and the frames
+  // ahead of it. Wait frames read minus calls received, per wait key; negative, one is unread.
+  readonly backgroundWaitFramesAhead: Map<string, number>;
+  streamEnded: boolean;
   transcriptPath: string | undefined;
 }
 
@@ -7198,16 +7212,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const userActionBackgroundTasksByNativeThread = yield* Ref.make(
           new Map<string, Set<string>>(),
         );
-        // The MCP call reaches T3 before the stream frames the CLI wrote ahead of it. Per wait key,
-        // decoded wait tool_use frames minus calls answered: above zero, the caller's own frame,
-        // and every task it could name, has been read.
-        const backgroundWaitFramesAhead = new Map<string, number>();
+        // Calls holding until the stream reads their tasks or their own tool_use frame.
         const backgroundWaitWakers = new Set<Deferred.Deferred<void>>();
-        const shiftBackgroundWaitFrames = (key: string, by: number) => {
-          const ahead = (backgroundWaitFramesAhead.get(key) ?? 0) + by;
-          if (ahead === 0) backgroundWaitFramesAhead.delete(key);
-          else backgroundWaitFramesAhead.set(key, ahead);
-        };
         const wakeBackgroundWaits = Effect.suspend(() => {
           const wakers = [...backgroundWaitWakers];
           backgroundWaitWakers.clear();
@@ -15589,6 +15595,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               hostPlatform,
             ),
             emittedMessageUuids: new Set(),
+            backgroundWaitFramesAhead: new Map(),
+            streamEnded: false,
             transcriptPath: undefined,
           };
           // One step, so the replaced process cannot exit between the install and the handoff.
@@ -15620,7 +15628,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     }
                     if (message.type === "assistant") {
                       for (const key of claudeBackgroundWaitKeys(message)) {
-                        shiftBackgroundWaitFrames(key, 1);
+                        shiftClaudeBackgroundWaitFrames(context.backgroundWaitFramesAhead, key, 1);
                       }
                     }
                     if (
@@ -15724,6 +15732,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             Effect.exit,
             Effect.flatMap(
               Effect.fnUntraced(function* (exit: ClaudeQueryStreamExit) {
+                context.streamEnded = true;
+                yield* wakeBackgroundWaits;
                 if (exit._tag === "Failure") {
                   context.exitCause = exit.cause;
                   if (isClaudeConversationNotFound(exit.cause)) {
@@ -17526,74 +17536,83 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             needsUserAction,
           }) {
             const waitKey = claudeBackgroundWaitKey(taskIds);
-            // Claims this call's own tool_use frame, which the stream may not have delivered yet.
-            shiftBackgroundWaitFrames(waitKey, -1);
-            const markBackgroundTasks = Effect.fn("ClaudeAdapterV2.markBackgroundTasks")(function* (
-              waker: Deferred.Deferred<void>,
-            ) {
-              const requestedNativeThreadId = providerThread.nativeThreadRef?.nativeId;
-              if (requestedNativeThreadId == null) return { matched: [] };
-              const nativeThreadId = resolveAdoptedNativeThreadId(requestedNativeThreadId);
-              const roster = rosterForNativeThread(
-                yield* Ref.get(pendingBackgroundTasksByNativeThread),
-                nativeThreadId,
-              );
-              const matched = [...new Set(taskIds)].filter((taskId) => roster.has(taskId));
-              if (matched.length === 0) {
-                // Until the stream reaches this call's frame, a running task can be missing.
-                if (awaited && (backgroundWaitFramesAhead.get(waitKey) ?? 0) < 0) {
-                  backgroundWaitWakers.add(waker);
-                  return undefined;
-                }
-                const listed = yield* Ref.get(listedBackgroundTaskIds);
-                if (taskIds.some((taskId) => listed.has(taskId))) {
-                  return { matched, unmatchedKind: "finished" as const };
-                }
-                // A full history has dropped ids, so an absent one may still have been listed.
-                return listed.size < LISTED_BACKGROUND_TASK_IDS_MAX
-                  ? { matched, unmatchedKind: "never_listed" as const }
-                  : { matched };
-              }
-              if (awaited) {
-                yield* addTaskIdsToNativeThreadSet(
-                  awaitedBackgroundTasksByNativeThread,
-                  nativeThreadId,
-                  matched,
-                );
-              } else {
-                for (const taskId of matched) {
-                  yield* clearTaskIdFromNativeThreadSet(
-                    awaitedBackgroundTasksByNativeThread,
-                    nativeThreadId,
-                    taskId,
-                  );
-                }
-              }
-              if (awaited && needsUserAction === true) {
-                yield* addTaskIdsToNativeThreadSet(
-                  userActionBackgroundTasksByNativeThread,
-                  nativeThreadId,
-                  matched,
-                );
-              } else {
-                for (const taskId of matched) {
-                  yield* clearTaskIdFromNativeThreadSet(
-                    userActionBackgroundTasksByNativeThread,
-                    nativeThreadId,
-                    taskId,
-                  );
-                }
-              }
-              const active = yield* Ref.get(activeTurn);
-              yield* emitRosterUpdate(
-                nativeThreadId,
-                active?.nativeThreadId === nativeThreadId ? active : null,
-              );
-              return { matched };
-            });
+            const query = yield* Ref.get(queryContext);
+            // Claims this call's own tool_use frame, which the stream may not have read yet.
+            if (query !== null) {
+              shiftClaudeBackgroundWaitFrames(query.backgroundWaitFramesAhead, waitKey, -1);
+            }
             while (true) {
               const waker = yield* Deferred.make<void>();
-              const answer = yield* sdkMessageLock.withPermits(1)(markBackgroundTasks(waker));
+              const answer = yield* sdkMessageLock.withPermits(1)(
+                Effect.gen(function* () {
+                  const requestedNativeThreadId = providerThread.nativeThreadRef?.nativeId;
+                  if (requestedNativeThreadId == null) return { matched: [] };
+                  const nativeThreadId = resolveAdoptedNativeThreadId(requestedNativeThreadId);
+                  const roster = rosterForNativeThread(
+                    yield* Ref.get(pendingBackgroundTasksByNativeThread),
+                    nativeThreadId,
+                  );
+                  const requested = [...new Set(taskIds)];
+                  const matched = requested.filter((taskId) => roster.has(taskId));
+                  // Until the stream reads this call's frame, a running task can be missing.
+                  if (
+                    awaited &&
+                    matched.length < requested.length &&
+                    query !== null &&
+                    !query.streamEnded &&
+                    (query.backgroundWaitFramesAhead.get(waitKey) ?? 0) < 0
+                  ) {
+                    backgroundWaitWakers.add(waker);
+                    return undefined;
+                  }
+                  if (matched.length === 0) {
+                    const listed = yield* Ref.get(listedBackgroundTaskIds);
+                    if (taskIds.some((taskId) => listed.has(taskId))) {
+                      return { matched, unmatchedKind: "finished" as const };
+                    }
+                    // A full history has dropped ids, so an absent one may still have been listed.
+                    return listed.size < LISTED_BACKGROUND_TASK_IDS_MAX
+                      ? { matched, unmatchedKind: "never_listed" as const }
+                      : { matched };
+                  }
+                  if (awaited) {
+                    yield* addTaskIdsToNativeThreadSet(
+                      awaitedBackgroundTasksByNativeThread,
+                      nativeThreadId,
+                      matched,
+                    );
+                  } else {
+                    for (const taskId of matched) {
+                      yield* clearTaskIdFromNativeThreadSet(
+                        awaitedBackgroundTasksByNativeThread,
+                        nativeThreadId,
+                        taskId,
+                      );
+                    }
+                  }
+                  if (awaited && needsUserAction === true) {
+                    yield* addTaskIdsToNativeThreadSet(
+                      userActionBackgroundTasksByNativeThread,
+                      nativeThreadId,
+                      matched,
+                    );
+                  } else {
+                    for (const taskId of matched) {
+                      yield* clearTaskIdFromNativeThreadSet(
+                        userActionBackgroundTasksByNativeThread,
+                        nativeThreadId,
+                        taskId,
+                      );
+                    }
+                  }
+                  const active = yield* Ref.get(activeTurn);
+                  yield* emitRosterUpdate(
+                    nativeThreadId,
+                    active?.nativeThreadId === nativeThreadId ? active : null,
+                  );
+                  return { matched };
+                }),
+              );
               if (answer !== undefined) return answer;
               yield* Deferred.await(waker);
             }

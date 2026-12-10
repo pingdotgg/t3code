@@ -11743,13 +11743,17 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       );
       yield* nextRoster((tasks) => tasks.length === 2);
 
-      const marked = yield* awaitBackgroundTasks({
+      const marking = yield* awaitBackgroundTasks({
         providerThread: harness.providerThread,
         taskIds: [WAKE_TASK_ID, "already-finished"],
         awaited: true,
         needsUserAction: true,
-      });
-      assert.deepStrictEqual(marked.matched, [WAKE_TASK_ID]);
+      }).pipe(Effect.forkScoped);
+      yield* Queue.offer(
+        harness.sdkMessages,
+        backgroundWaitCallFrame([WAKE_TASK_ID, "already-finished"]),
+      );
+      assert.deepStrictEqual((yield* Fiber.join(marking)).matched, [WAKE_TASK_ID]);
       assert.deepStrictEqual(
         marks(yield* nextRoster((tasks) => tasks.some((task) => task.awaited === true))),
         [
@@ -11905,7 +11909,56 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
-  it.effect("refuses a background wait once the stream delivers the waiting call itself", () =>
+  const backgroundRosterFrame = (taskIds: ReadonlyArray<string>, uuidSuffix: string) =>
+    claudeSdkFrame({
+      type: "system",
+      subtype: "background_tasks_changed",
+      tasks: taskIds.map((taskId) => ({
+        task_id: taskId,
+        task_type: "local_bash",
+        description: taskId,
+      })),
+      uuid: `00000000-0000-4000-8000-0000000004${uuidSuffix}`,
+      session_id: WAKE_NATIVE_SESSION,
+    });
+  const backgroundWaitCallFrame = (taskIds: ReadonlyArray<string>) =>
+    claudeSdkFrame({
+      type: "assistant",
+      uuid: "00000000-0000-4000-8000-000000000412",
+      session_id: WAKE_NATIVE_SESSION,
+      parent_tool_use_id: null,
+      message: {
+        id: "msg_background_wait_call",
+        type: "message",
+        role: "assistant",
+        model: "claude-sonnet-4-6",
+        content: [
+          {
+            type: "tool_use",
+            id: "toolu-background-wait-call",
+            name: "mcp__t3-code__t3_background_wait",
+            input: { taskIds },
+          },
+        ],
+      },
+    });
+
+  it.effect.each([
+    {
+      name: "refuses a task that never started once the stream reads the waiting call",
+      taskIds: ["never-started"],
+      read: [],
+      unread: [backgroundWaitCallFrame(["never-started"])],
+      matched: [],
+    },
+    {
+      name: "holds a partial match until the stream delivers the other task",
+      taskIds: [WAKE_TASK_ID, "second-task"],
+      read: [backgroundRosterFrame([WAKE_TASK_ID], "10")],
+      unread: [backgroundRosterFrame([WAKE_TASK_ID, "second-task"], "11")],
+      matched: [WAKE_TASK_ID, "second-task"],
+    },
+  ])("$name", ({ taskIds, read, unread, matched }) =>
     Effect.gen(function* () {
       const harness = yield* makeWakeHarness;
       const now = yield* DateTime.now;
@@ -11918,41 +11971,20 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           threadId: harness.threadId,
           providerThread: harness.providerThread,
           now,
-          attemptId: RunAttemptId.make("attempt-claude-await-unknown-task"),
-          text: "Wait on a task that never started.",
+          attemptId: RunAttemptId.make("attempt-claude-await-unread-frames"),
+          text: "Run the tests in the background.",
           attachments: [],
         }),
       );
+      for (const frame of read) yield* harness.offerAndWait(frame);
       const wait = yield* awaitBackgroundTasks({
         providerThread: harness.providerThread,
-        taskIds: ["never-started"],
+        taskIds,
         awaited: true,
       }).pipe(Effect.forkScoped);
       yield* Effect.yieldNow;
-      yield* Queue.offer(
-        harness.sdkMessages,
-        claudeSdkFrame({
-          type: "assistant",
-          uuid: "00000000-0000-4000-8000-000000000402",
-          session_id: WAKE_NATIVE_SESSION,
-          parent_tool_use_id: null,
-          message: {
-            id: "msg_await_unknown_task",
-            type: "message",
-            role: "assistant",
-            model: "claude-sonnet-4-6",
-            content: [
-              {
-                type: "tool_use",
-                id: "toolu-await-unknown-task",
-                name: "mcp__t3-code__t3_background_wait",
-                input: { taskIds: ["never-started"] },
-              },
-            ],
-          },
-        }),
-      );
-      assert.deepStrictEqual((yield* Fiber.join(wait)).matched, []);
+      for (const frame of unread) yield* Queue.offer(harness.sdkMessages, frame);
+      assert.deepStrictEqual((yield* Fiber.join(wait)).matched, matched);
       yield* Queue.offer(harness.sdkMessages, turnOneResult);
       yield* Queue.take(harness.terminalReceipts);
     }).pipe(

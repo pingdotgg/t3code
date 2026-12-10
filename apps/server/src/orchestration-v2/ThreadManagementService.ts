@@ -1953,7 +1953,7 @@ const make = Effect.gen(function* () {
       })
       .pipe(
         // An adapter can hold the call until its event stream catches up, which has taken 18 s.
-        Effect.timeout("60 seconds"),
+        Effect.timeout("45 seconds"),
         Effect.mapError(
           (cause) =>
             new ThreadManagementBackgroundWaitError({
