@@ -115,6 +115,10 @@ describe("readHtmlRenderImageRequest", () => {
     );
     expect(boundaryImage?.images[0]?.name.isWellFormed()).toBe(true);
     expect(boundaryImage?.images[0]?.name).toBe("a".repeat(199));
+    const modifiedEmoji = readHtmlRenderImageRequest(
+      image({ src: "https://example.com/a.png", name: "a".repeat(197) + "👍🏽" }),
+    );
+    expect(modifiedEmoji?.images[0]?.name).toBe("a".repeat(197));
     expect(readHtmlRenderImageRequest(image({ src: "javascript:alert(1)" }))).toBeUndefined();
     expect(readHtmlRenderImageRequest(image({ src: "data:text/html,<p>" }))).toBeUndefined();
     expect(readHtmlRenderImageRequest(image({ src: "blob:null/1" }))).toBeUndefined();
