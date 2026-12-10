@@ -12,6 +12,7 @@ import {
   type GuestShareView,
   type GuestStreamEvent,
   type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2TurnItem,
   type ThreadGuestMessage,
@@ -52,6 +53,26 @@ function withPendingFrom(
   const pending = view.messages.filter((message) => message.status === "pending");
   if (pending.every((message) => awaiting.has(message.id))) return awaiting;
   return new Set([...awaiting, ...pending.map((message) => message.id)]);
+}
+
+/** A snapshot keeps each queued run's message, so a page opened while one waits learns of it. */
+function withQueuedFrom(
+  awaiting: ReadonlySet<GuestMessageId>,
+  projection: OrchestrationV2ThreadProjection,
+): ReadonlySet<GuestMessageId> {
+  const queuedRunIds = new Set(
+    projection.runs.filter((run) => run.status === "queued").map((run) => run.id),
+  );
+  const queued = projection.messages.flatMap((message) => {
+    const id = message.context?.guest?.guestMessageId;
+    return id !== undefined &&
+      !awaiting.has(id) &&
+      message.runId !== null &&
+      queuedRunIds.has(message.runId)
+      ? [id]
+      : [];
+  });
+  return queued.length === 0 ? awaiting : new Set([...awaiting, ...queued]);
 }
 
 function withoutPlaced(
@@ -104,7 +125,11 @@ export function applyGuestStreamEvent(
           : event.item.kind === "event" && event.item.event.type === "turn-item.updated"
             ? [event.item.event.payload]
             : [];
-      return { ...state, ...next, awaitingRowIds: withoutPlaced(state.awaitingRowIds, placed) };
+      const awaiting =
+        event.item.kind === "snapshot" && next.projection !== null
+          ? withQueuedFrom(state.awaitingRowIds, next.projection)
+          : state.awaitingRowIds;
+      return { ...state, ...next, awaitingRowIds: withoutPlaced(awaiting, placed) };
     }
     case "ended":
       return { ...state, ended: true };
