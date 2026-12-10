@@ -1122,7 +1122,10 @@ const BARE_ABSOLUTE_PATH = new RegExp(
   "gu",
 );
 
-const FILE_BEFORE_DASH = /^(.*\/[^/]*?(?:\.[A-Za-z0-9_-]+|:\d+(?::\d+|-\d+)?))[\u2013\u2014]/u;
+// Prose runs a dash into the next word (`/src/a.ts—the handler`), but a dash with no file
+// extension or position before it (`draft—final.md`) or a directory after it (`v1.2—old/`) is a name.
+const FILE_BEFORE_DASH =
+  /^(.*\/[^/]*?(?:\.[A-Za-z0-9_-]+|:\d+(?::\d+|-\d+)?))[\u2013\u2014](?=[^/]*$)/u;
 
 // Bare prose paths need a filesystem root or a position, so `/api/users.json` stays a route,
 // and a file-shaped last segment.
@@ -1131,7 +1134,6 @@ export function absoluteFilePathMatches(text: string): Array<{ index: number; pa
   for (const match of text.matchAll(BARE_ABSOLUTE_PATH)) {
     const cut = scriptPunctuationAfterAscii(match[2]!);
     const whole = cut > 0 ? match[2]!.slice(0, cut) : match[2]!;
-    // Prose runs a dash into the next word (`/src/a.ts—the handler`); `draft—final.md` is a name.
     const source = FILE_BEFORE_DASH.exec(whole)?.[1] ?? whole;
     let parentheses = 0;
     let brackets = 0;
