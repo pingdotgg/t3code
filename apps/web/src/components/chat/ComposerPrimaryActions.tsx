@@ -41,6 +41,10 @@ interface PendingActionState {
 interface ComposerPrimaryActionsProps {
   /** Footer controls (dictation) that always sit right before the primary button. */
   children?: ReactNode;
+  /** Dictation's mic, or its recording controls, sharing one capsule with send and stop. */
+  speechAction?: ReactNode;
+  /** The capsule holds the recording controls and may take the footer's free width. */
+  speechActionExpanded?: boolean;
   compact: boolean;
   canOperateThread: boolean;
   pendingAction: PendingActionState | null;
@@ -105,6 +109,31 @@ const messageActionPillClassName =
 const preventPointerFocus: PointerEventHandler<HTMLElement> = (event) => {
   event.preventDefault();
 };
+
+/**
+ * Joins dictation to the primary button in one capsule, so the mic turning into Stop and
+ * Send finishing the recording read as one control. Without dictation it adds nothing.
+ */
+function ComposerJoinedActions(props: {
+  speechAction: ReactNode;
+  expanded: boolean;
+  children: ReactNode;
+}) {
+  if (!props.speechAction) return props.children;
+  return (
+    <span
+      data-composer-joined-actions="true"
+      className={cn(
+        // No fixed height: the capsule hugs whichever primary button it holds (Send is taller than Stop on phones).
+        "flex min-w-0 items-center gap-0.5 rounded-full bg-muted/48 ps-0.5 ring-1 ring-inset ring-border",
+        props.expanded ? "max-w-fit grow-[1.5] basis-0" : "shrink-0",
+      )}
+    >
+      {props.speechAction}
+      {props.children}
+    </span>
+  );
+}
 
 type StopPhase = "pending" | "timedOut" | "landed" | null;
 
@@ -234,6 +263,8 @@ export function CollapsedComposerStopAction({
 
 export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   children,
+  speechAction = null,
+  speechActionExpanded = false,
   compact,
   canOperateThread,
   pendingAction,
@@ -378,7 +409,9 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     return (
       <>
         {children}
-        {renderStopGenerationButton(false)}
+        <ComposerJoinedActions speechAction={speechAction} expanded={speechActionExpanded}>
+          {renderStopGenerationButton(false)}
+        </ComposerJoinedActions>
       </>
     );
   }
@@ -489,10 +522,12 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   );
 
   const submit = (
-    <Tooltip key="submit">
-      <TooltipTrigger render={<span className="inline-flex" />}>{sendButton}</TooltipTrigger>
-      <TooltipPopup>{submitTooltip}</TooltipPopup>
-    </Tooltip>
+    <ComposerJoinedActions key="submit" speechAction={speechAction} expanded={speechActionExpanded}>
+      <Tooltip>
+        <TooltipTrigger render={<span className="inline-flex" />}>{sendButton}</TooltipTrigger>
+        <TooltipPopup>{submitTooltip}</TooltipPopup>
+      </Tooltip>
+    </ComposerJoinedActions>
   );
   if (compactTokens === null || hideCompactToggle) {
     return withStopButton(

@@ -9587,7 +9587,7 @@
   "21755d6e9eaa5f1c": "Iniciar entrada de voz",
   "3a81dfd73de98e14": "Cancelar entrada de voz",
   "6d1165b931746846": "Pular",
-  "7a69052b947a709b": "Concluir entrada de voz",
+  "af3f008d527296eb": "Parar entrada de voz",
   "f2b995a78c426a3c": ["Prompts guardados: ", ["count"], ". Abrir guardados."],
   "fdef2f64c0315320": "Guardados",
   "d016468aeddc1f00": "(vazio)",

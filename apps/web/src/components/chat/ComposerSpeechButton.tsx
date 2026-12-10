@@ -1,7 +1,7 @@
 import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
 import { speechModelDownloadPercent } from "@t3tools/shared/speech";
 import { msg, useGT, useMessages } from "gt-react";
-import { CheckIcon, MicIcon, XIcon } from "lucide-react";
+import { MicIcon, XIcon } from "lucide-react";
 import { useEffect, useState, type PointerEvent, type ReactElement } from "react";
 
 import { VoiceInputErrorPill } from "./VoiceInputErrorPill";
@@ -101,6 +101,22 @@ function RecordingStatus(props: {
   );
 }
 
+/** The recording-stop square, the same shape as the composer's Interrupt glyph. */
+function StopGlyph(props: { className?: string }) {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 12 12"
+      fill="currentColor"
+      aria-hidden="true"
+      className={props.className}
+    >
+      <rect x="2" y="2" width="8" height="8" rx="1.5" />
+    </svg>
+  );
+}
+
 function ShortcutTooltip(props: {
   label: string;
   shortcut?: string | null | undefined;
@@ -125,6 +141,8 @@ export function ComposerSpeechButton(props: {
   disabled?: boolean;
   /** Compact matches the `xs` buttons beside text-field editors. */
   size?: "default" | "compact";
+  /** Inside the capsule shared with the send button: round, so it nests in the capsule's end. */
+  joined?: boolean;
   onStart(): void;
 }) {
   const gt = useGT();
@@ -135,7 +153,7 @@ export function ComposerSpeechButton(props: {
     <ShortcutTooltip label={label} shortcut={props.shortcutLabel}>
       <Button
         type="button"
-        size={props.size === "compact" ? "icon-xs" : "icon-sm"}
+        size={props.joined ? "icon-sm-pill" : props.size === "compact" ? "icon-xs" : "icon-sm"}
         variant="ghost"
         aria-label={label}
         disabled={props.disabled}
@@ -161,6 +179,11 @@ export function ComposerSpeechRecordingPill(props: {
   recordingLimitSeconds?: number | undefined;
   /** Compact matches the `xs` buttons beside text-field editors. */
   size?: "default" | "compact";
+  /**
+   * Renders the controls bare, for the capsule shared with the send button. Stop is quiet
+   * there because Send beside it is the primary action.
+   */
+  joined?: boolean;
   onStart(): void;
   disabled?: boolean;
   onStop(): void;
@@ -192,8 +215,8 @@ export function ComposerSpeechRecordingPill(props: {
   const showRecordingLayout = starting || recording;
   const trailing = showRecordingLayout || phase === "post-processing";
 
-  return (
-    <VoiceInputPill size={props.size}>
+  const controls = (
+    <>
       <ShortcutTooltip label={gt`Cancel voice input`} shortcut={props.cancelShortcutLabel}>
         <Button
           type="button"
@@ -247,20 +270,33 @@ export function ComposerSpeechRecordingPill(props: {
           {gt({ context: "verb, skips cleaning up the transcript" })`Skip`}
         </Button>
       ) : showRecordingLayout ? (
-        <ShortcutTooltip label={gt`Finish voice input`} shortcut={props.finishShortcutLabel}>
+        <ShortcutTooltip label={gt`Stop voice input`} shortcut={props.finishShortcutLabel}>
           <Button
             type="button"
             size={compact ? "icon-xs-pill" : "icon-sm-pill"}
-            aria-label={gt`Finish voice input`}
+            variant={props.joined ? "ghost" : "default"}
+            aria-label={gt`Stop voice input`}
             disabled={starting}
             onPointerDown={keepFocus}
             onClick={props.onStop}
             className="shrink-0"
           >
-            {starting ? <Spinner aria-hidden /> : <CheckIcon />}
+            {starting ? (
+              <Spinner aria-hidden />
+            ) : (
+              <StopGlyph className={props.joined ? "size-3 text-destructive" : "size-3"} />
+            )}
           </Button>
         </ShortcutTooltip>
       ) : null}
-    </VoiceInputPill>
+    </>
+  );
+
+  return props.joined ? (
+    <div data-slot="voice-input-controls" className="flex min-w-0 flex-1 items-center gap-1.5">
+      {controls}
+    </div>
+  ) : (
+    <VoiceInputPill size={props.size}>{controls}</VoiceInputPill>
   );
 }

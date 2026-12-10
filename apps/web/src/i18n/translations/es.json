@@ -9547,7 +9547,7 @@
   "21755d6e9eaa5f1c": "Iniciar entrada de voz",
   "3a81dfd73de98e14": "Cancelar entrada de voz",
   "6d1165b931746846": "Omitir",
-  "7a69052b947a709b": "Terminar entrada de voz",
+  "af3f008d527296eb": "Detener entrada de voz",
   "f2b995a78c426a3c": ["Prompts en el stash: ", ["count"], ". Abrir stash."],
   "fdef2f64c0315320": "Stash",
   "d016468aeddc1f00": "(vacío)",

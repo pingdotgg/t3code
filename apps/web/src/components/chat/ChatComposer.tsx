@@ -2140,6 +2140,34 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     modelPickerOpen: isComposerModelPickerOpen,
     ...(backgroundThread ? { targetRef: composerFormRef } : {}),
   });
+  // The mic shares the send button's capsule. An error keeps its own capsule, and a pending
+  // question's text Submit stays apart.
+  const joinsSpeechControls = speechInput.state.phase !== "error" && pendingPrimaryAction === null;
+  const speechControls = speechInput.available ? (
+    <>
+      <ComposerSpeechRecordingPill
+        joined={joinsSpeechControls}
+        state={speechInput.state}
+        progress={null}
+        finishShortcutLabel={dictationShortcutLabel}
+        cancelShortcutLabel="Esc"
+        level={speechInput.level}
+        recordingStartedAt={speechInput.recordingStartedAt}
+        disabled={dictationDisabled}
+        onStart={() => void speechInput.start()}
+        onStop={() => void speechInput.stop()}
+        onCancel={() => speechInput.cancel()}
+        onSkipPostProcessing={() => speechInput.skipPostProcessing()}
+      />
+      <ComposerSpeechButton
+        joined={joinsSpeechControls}
+        state={speechInput.state}
+        shortcutLabel={dictationShortcutLabel}
+        disabled={dictationDisabled}
+        onStart={() => void speechInput.start()}
+      />
+    </>
+  ) : null;
 
   const resolveActiveComposerTrigger = (): {
     snapshot: { value: string; cursor: number; expandedCursor: number };
@@ -4411,30 +4439,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     hideCompactToggle={dictationTakesFooter}
                     keepFullHistory={props.keepFullHistory}
                     onToggleKeepFullHistory={props.onToggleKeepFullHistory}
+                    speechActionExpanded={speechInput.state.phase !== "idle"}
+                    speechAction={joinsSpeechControls ? speechControls : null}
                   >
-                    {speechInput.available ? (
-                      <>
-                        <ComposerSpeechRecordingPill
-                          state={speechInput.state}
-                          progress={null}
-                          finishShortcutLabel={dictationShortcutLabel}
-                          cancelShortcutLabel="Esc"
-                          level={speechInput.level}
-                          recordingStartedAt={speechInput.recordingStartedAt}
-                          disabled={dictationDisabled}
-                          onStart={() => void speechInput.start()}
-                          onStop={() => void speechInput.stop()}
-                          onCancel={() => speechInput.cancel()}
-                          onSkipPostProcessing={() => speechInput.skipPostProcessing()}
-                        />
-                        <ComposerSpeechButton
-                          state={speechInput.state}
-                          shortcutLabel={dictationShortcutLabel}
-                          disabled={dictationDisabled}
-                          onStart={() => void speechInput.start()}
-                        />
-                      </>
-                    ) : null}
+                    {joinsSpeechControls ? null : speechControls}
                     <VoiceInputSetup
                       environmentId={speechInput.transcriptionEnvironmentId}
                       open={speechInput.setup.open}
