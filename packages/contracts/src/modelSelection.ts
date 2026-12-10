@@ -56,7 +56,7 @@ export type ModelSelection = typeof ModelSelection.Type;
 // the catch-all second branch keeps the legacy alias working and is left out of what is advertised.
 export const ModelSelectionInput = Schema.Union([
   Schema.Struct({
-    instanceId: Schema.String,
+    instanceId: Schema.Unknown,
     model: ModelSelectionSource.fields.model,
     options: ModelSelectionSource.fields.options,
   }).pipe(Schema.decodeTo(ModelSelection)),
