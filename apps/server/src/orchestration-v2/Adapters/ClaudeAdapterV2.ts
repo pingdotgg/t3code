@@ -21,7 +21,6 @@ import {
 } from "../workflowAgentTranscript.ts";
 import {
   CLAUDE_WORKFLOW_TASK_TYPE,
-  hasClaudeWorkflowAgentToolCalls,
   hasClaudeWorkflowSnapshot,
   mergeClaudeWorkflowProgress,
   parseClaudeWorkflowRunHandles,
@@ -9173,16 +9172,36 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
         });
 
-        // Tool-count deltas carry no member states; follow running members' transcripts between snapshots.
-        const readRunningWorkflowMemberTranscripts = Effect.fnUntraced(function* (taskId: string) {
-          const coordinator = (yield* Ref.get(sessionSubagentsByTaskId)).get(taskId);
-          if (coordinator?.task.workflow === undefined || coordinator.task.status !== "running")
-            return;
-          yield* projectClaudeWorkflowMembers({
-            coordinator,
-            workflow: coordinator.task.workflow,
-            runningMembersOnly: true,
-          });
+        // Claude throttles full workflow snapshots, so follow running members' transcripts between them.
+        const followingWorkflowMemberTranscripts = new Set<string>();
+        const followWorkflowMemberTranscripts = Effect.fnUntraced(function* (taskId: string) {
+          if (followingWorkflowMemberTranscripts.has(taskId)) return;
+          followingWorkflowMemberTranscripts.add(taskId);
+          yield* Effect.gen(function* () {
+            while (true) {
+              yield* Effect.sleep(CLAUDE_SUBAGENT_TRANSCRIPT_POLL);
+              const running = yield* sdkMessageLock.withPermits(1)(
+                Effect.gen(function* () {
+                  const coordinator = (yield* Ref.get(sessionSubagentsByTaskId)).get(taskId);
+                  if (
+                    coordinator?.task.workflow === undefined ||
+                    coordinator.task.status !== "running"
+                  )
+                    return false;
+                  yield* projectClaudeWorkflowMembers({
+                    coordinator,
+                    workflow: coordinator.task.workflow,
+                    runningMembersOnly: true,
+                  });
+                  return true;
+                }),
+              );
+              if (!running) return;
+            }
+          }).pipe(
+            Effect.ensuring(Effect.sync(() => followingWorkflowMemberTranscripts.delete(taskId))),
+            Effect.forkIn(sessionScope),
+          );
         });
 
         const confirmedSubagentOutcome = (task: OrchestrationV2Subagent | undefined) => {
@@ -9661,6 +9680,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               workflow: workflowWithThreads,
             });
             if ((yield* Ref.get(sessionSubagentsByTaskId)).get(input.taskId) !== subagent) return;
+            if (task.status === "running") yield* followWorkflowMemberTranscripts(input.taskId);
           }
           yield* emitProviderEvent({
             type: "turn_item.updated",
@@ -11490,11 +11510,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
 
         const applyWorkflowProgressWithoutTurn = Effect.fnUntraced(function* (message: SDKMessage) {
           if (message.type !== "system" || message.subtype !== "task_progress") return;
-          if (!hasClaudeWorkflowSnapshot(message)) {
-            if (hasClaudeWorkflowAgentToolCalls(message))
-              yield* readRunningWorkflowMemberTranscripts(message.task_id);
-            return;
-          }
+          if (!hasClaudeWorkflowSnapshot(message)) return;
           const taskId = message.task_id;
           const registered = (yield* Ref.get(sessionSubagentsByTaskId)).get(taskId);
           if (
@@ -13324,13 +13340,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 workflowFrame: message,
                 status: "running",
               });
-            } else if (
-              isWorkflowCoordinator &&
-              hasClaudeWorkflowAgentToolCalls(message) &&
-              !context.ignoredTaskIds.has(message.task_id) &&
-              !isBackgroundTask
-            ) {
-              yield* readRunningWorkflowMemberTranscripts(message.task_id);
             }
           }
 

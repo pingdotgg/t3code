@@ -19350,6 +19350,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         }),
       );
       yield* TestClock.adjust("10 seconds");
+      yield* harness.until(
+        () => memberThreadItems(harness.events, threadId).length >= itemsBefore + 2,
+      );
 
       assert.deepEqual(
         memberThreadItems(harness.events, threadId).slice(itemsBefore).map(describeItem),

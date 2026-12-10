@@ -16,12 +16,6 @@ export function hasClaudeWorkflowSnapshot(
   return Array.isArray(entries) && entries.length > 0;
 }
 
-// Claude sends these per-member tool-count deltas between its throttled full snapshots.
-export function hasClaudeWorkflowAgentToolCalls(message: unknown): boolean {
-  const entries = field(message, "workflow_agent_tool_calls");
-  return Array.isArray(entries) && entries.length > 0;
-}
-
 const AGENT_STATES: Record<string, OrchestrationV2WorkflowAgent["state"] | undefined> = {
   queued: "queued",
   start: "running",
