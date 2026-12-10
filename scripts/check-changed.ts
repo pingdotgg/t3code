@@ -1,6 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off - hashes inputs with node:crypto and sizes the budget with node:os.
 // Runs CI's fast checks for this branch's changes: format and lint of the
-// changed files, knip, generated GraphQL operations, i18n catalogs, typecheck of the affected
+// changed files, fallow, generated GraphQL operations, i18n catalogs, typecheck of the affected
 // packages and their dependents, the test files beside the changed files, and
 // the cross-file checks those miss (agent context budget, React Compiler
 // coverage of the changed client files).
@@ -291,7 +291,7 @@ export const comparisonBase = Effect.fn("checkChanged.comparisonBase")(function*
   return closest;
 });
 
-// CI's lint and knip also read Astro components' frontmatter.
+// CI's lint and fallow also read Astro components' frontmatter.
 const CODE = /\.(?:[cm]?[jt]sx?|astro)$/;
 const TEST = /\.test\.[cm]?[jt]sx?$/;
 // CI runs the .github/scripts tests with `node --test`; vitest passes a failing node:test file.
@@ -550,12 +550,12 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     return pattern.length > 0 ? [{ test, names, pattern }] : [];
   });
 
-  // knip:check cannot be scoped to a package. Any code change can leave a file,
+  // fallow:check cannot be scoped to a package. Any code change can leave a file,
   // export, or dependency unused (removing the last import of a helper does), so
-  // it runs whenever code or a manifest changes. It reparses only what changed
-  // since its last run in this checkout.
-  const runKnip = files.some(
-    (file) => CODE.test(file) || path.basename(file) === "package.json" || file === "knip.jsonc",
+  // it runs whenever code or a manifest changes.
+  const runFallow = files.some(
+    (file) =>
+      CODE.test(file) || path.basename(file) === "package.json" || file === ".fallowrc.jsonc",
   );
 
   // A version bump can leave a patch unused, causing pnpm to reject the install
@@ -631,7 +631,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     ...(code.length > 0
       ? [command("lint", ["lint", "--no-error-on-unmatched-pattern", ...code])]
       : []),
-    ...(runKnip ? [command("knip", ["run", "knip:check"])] : []),
+    ...(runFallow ? [command("fallow", ["run", "fallow:check"])] : []),
     ...graphql.map((dir) =>
       command(`graphql (${dir})`, ["run", "--filter", `./${dir}`, "generate", "--check"]),
     ),
@@ -718,7 +718,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   }).flatMap(([job, runs]) => (runs ? [job] : []));
   if (ciOnly.length > 0) summary.push(`  CI also runs: ${ciOnly.join(", ")}`);
   if (!runPatchCheck) summary.push("  unused patch check skipped: no dependency files changed");
-  if (!runKnip) summary.push("  knip skipped: no code or manifest changed");
+  if (!runFallow) summary.push("  fallow skipped: no code or manifest changed");
   yield* Console.log(`\n${summary.join("\n")}`);
 
   if (results.some((result) => result.outcome !== "pass")) return false;

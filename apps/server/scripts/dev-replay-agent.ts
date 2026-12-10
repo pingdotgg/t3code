@@ -42,7 +42,7 @@ const FIXTURES = "../src/orchestration-v2/testkit/fixtures";
 
 // Recorded fixtures the replay tests already pin, plus a hand-written UI showcase.
 // Use acpRegistry transcripts: vendor transcripts carry state in frames this agent drops.
-export const SCENARIOS = [
+const SCENARIOS = [
   { id: "showcase", name: "Showcase", file: "./dev-replay/showcase_transcript.ndjson" },
   {
     id: "todo-list",
@@ -103,7 +103,7 @@ function isReplayedFrame(frame: LogicalFrame): boolean {
 }
 
 /** Splits a recorded transcript into the turns that follow each `session/prompt`. */
-export function parseReplayTurns(ndjson: string): ReadonlyArray<ReplayTurn> {
+function parseReplayTurns(ndjson: string): ReadonlyArray<ReplayTurn> {
   const turns: Array<{ frames: Array<ReplayTurn["frames"][number]>; stopReason: string }> = [];
   // Frames after a prompt's response belong to background work, not to that turn.
   let turn: (typeof turns)[number] | undefined;
@@ -136,7 +136,7 @@ export function parseReplayTurns(ndjson: string): ReadonlyArray<ReplayTurn> {
 }
 
 /** Splits streamed text into small chunks so the client sees real deltas. */
-export function streamChunks(text: string): ReadonlyArray<string> {
+function streamChunks(text: string): ReadonlyArray<string> {
   const words = text.match(/\S+\s*|\s+/g) ?? [];
   const chunks: Array<string> = [];
   for (let index = 0; index < words.length; index += WORDS_PER_CHUNK) {

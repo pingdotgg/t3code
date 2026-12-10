@@ -10,7 +10,10 @@ import type { createPhoneInteraction } from "@t3tools/client-runtime/device/phon
 import type { DeviceScreenSize, DeviceStreamClient } from "@t3tools/client-runtime/device/stream";
 import { mountDeviceViewer } from "./mountDeviceViewer";
 
-const loadPhoneViewer = () => import("@t3tools/client-runtime/device/phone-viewer");
+const loadPhoneViewer = () =>
+  import("@t3tools/client-runtime/device/phone-viewer").then(
+    ({ createPhoneViewer }) => createPhoneViewer,
+  );
 
 export function DevicePhoneViewport(props: {
   readonly profile: DeviceShapeProfile;
@@ -60,18 +63,17 @@ export function DevicePhoneViewport(props: {
     return mountDeviceViewer(canvas, host, {
       load: () =>
         loadPhoneViewer().then(
-          ({ createPhoneViewer }) =>
-            () =>
-              createPhoneViewer({
-                canvas,
-                source,
-                onUnavailable,
-                onModelError: (cause) => console.warn("Device 3D asset could not load", cause),
-                profile: profileRef.current,
-                model: modelRef.current,
-                accessory: accessoryRef.current,
-                foldAngle: foldAngleRef.current,
-              }),
+          (createPhoneViewer) => () =>
+            createPhoneViewer({
+              canvas,
+              source,
+              onUnavailable,
+              onModelError: (cause) => console.warn("Device 3D asset could not load", cause),
+              profile: profileRef.current,
+              model: modelRef.current,
+              accessory: accessoryRef.current,
+              foldAngle: foldAngleRef.current,
+            }),
         ),
       touch: (phase, point) => client.sendTouch(phase, point.x, point.y),
       viewerRef,

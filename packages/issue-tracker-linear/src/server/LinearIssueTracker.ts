@@ -280,7 +280,7 @@ function toLinkedPullRequests(
  * A template the composer can hold: markdown content, no form fields. Anything else is offered
  * as a link into Linear, where the exact template renders.
  */
-export function toTemplate(
+function toTemplate(
   template: LinearApi.LinearTemplate,
   teamKey: string,
   labelNames: ReadonlyMap<string, string>,

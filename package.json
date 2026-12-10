@@ -35,9 +35,9 @@
     "report:wire": "node scripts/metrics/wire/wire-metrics.ts",
     "lint": "vp lint --report-unused-disable-directives",
     "i18n:untranslated": "node scripts/i18n-untranslated.ts",
-    "knip": "knip --preprocessor ./scripts/knip-schemas.ts",
-    "knip:check": "node scripts/knip-check.ts",
-    "knip:production": "knip --production --preprocessor ./scripts/knip-schemas.ts",
+    "fallow": "fallow dead-code",
+    "fallow:check": "fallow dead-code --unused-files --unused-deps --unused-exports --unused-enum-members --unused-namespace-members --duplicate-export-aliases --namespace-escapes",
+    "fallow:production": "fallow dead-code --production",
     "lint:mobile": "node scripts/mobile-native-static-check.ts",
     "mobile:install": "node scripts/mobile-native-client.ts ensure",
     "mobile:audit": "node scripts/mobile-audit.ts",
@@ -69,7 +69,7 @@
     "@effect/tsgo": "0.67.1",
     "@shadcn/lint": "0.1.5",
     "@types/node": "catalog:",
-    "knip": "6.53.0",
+    "fallow": "3.54.0",
     "vite-plus": "catalog:"
   },
   "engines": {
