@@ -122,6 +122,23 @@
               chrome: "oklch(0.225975 0.031062 293.741)",
             },
           },
+          venator: {
+            light: {
+              background: "#fcfcfc",
+              foreground: "#27272a",
+              accent: "#4b5563",
+              chrome: "#fcfcfc",
+            },
+            dark: {
+              background: "#0a0a0a",
+              foreground: "#f5f5f5",
+              accent: "#aeb6c2",
+              chrome: "#0a0a0a",
+            },
+          },
+        };
+        const BUILT_IN_THEME_APPEARANCES = {
+          venator: "dark",
         };
         const BUILT_IN_THEME_MODES = Object.fromEntries(
           Object.entries(BUILT_IN_THEME_PALETTES).map(([id, palettes]) => [
@@ -138,6 +155,7 @@
           "ocean",
           "ember",
           "iris",
+          "venator",
           "t3-chat-dark",
           "t3-grove",
           "t3-ocean",
@@ -248,7 +266,9 @@
             themeModes !== null;
           const theme = isKnownTheme && storedTheme ? storedTheme : "system";
           const isThemed = isKnownTheme && themeModes !== null;
-          const baseAppearance = customTheme ? customTheme.appearance : "light";
+          const baseAppearance = customTheme
+            ? customTheme.appearance
+            : (BUILT_IN_THEME_APPEARANCES[themeId] ?? "light");
           const systemMode = prefersDark ? "dark" : "light";
           const storedAppearanceMode = window.localStorage.getItem(
             THEME_APPEARANCE_MODE_STORAGE_KEY,
