@@ -38,18 +38,14 @@ describe("resolveDraftEnvModeAfterBranchChange", () => {
 
 describe("resolveEnvironmentSelectionAfterBranchChange", () => {
   it.each([
-    ["a new worktree's base keeps Auto balance", "worktree", null, undefined, "auto"],
-    ["a new worktree's base keeps a hand-picked machine", "worktree", null, "manual", "manual"],
-    ["an existing worktree pins its machine", "worktree", "/repo/.t3/wt/a", "auto", "manual"],
-    ["a Current checkout branch pins its machine", "local", null, "auto", "manual"],
-  ] as const)("%s", (_label, nextEnvMode, nextWorktreePath, current, expected) => {
-    expect(
-      resolveEnvironmentSelectionAfterBranchChange({
-        nextEnvMode,
-        nextWorktreePath,
-        current,
-      }),
-    ).toBe(expected);
+    ["a remote base keeps Auto balance", false, true, undefined, "auto"],
+    ["a remote base keeps a hand-picked machine", false, true, "manual", "manual"],
+    ["the default base fill keeps Auto balance", true, false, "auto", "auto"],
+    ["a local branch pins its machine", false, false, "auto", "manual"],
+  ] as const)("%s", (_label, automatic, remoteBase, current, expected) => {
+    expect(resolveEnvironmentSelectionAfterBranchChange({ automatic, remoteBase, current })).toBe(
+      expected,
+    );
   });
 });
 

@@ -204,6 +204,7 @@ export function BranchToolbarBranchSelector({
     worktreePath: string | null,
     automatic = false,
     onMetadataFailure?: () => void,
+    remoteBase = false,
   ) => {
     if (
       !activeThreadId ||
@@ -258,8 +259,8 @@ export function BranchToolbarBranchSelector({
       worktreePath,
       envMode: nextDraftEnvMode,
       environmentSelection: resolveEnvironmentSelectionAfterBranchChange({
-        nextEnvMode: nextDraftEnvMode,
-        nextWorktreePath: worktreePath,
+        automatic,
+        remoteBase,
         current: draftThread?.environmentSelection,
       }),
       projectRef: scopeProjectRef(environmentId, activeProject.id),
@@ -527,7 +528,7 @@ export function BranchToolbarBranchSelector({
     let latest = readLatestThreadState();
     if (isSelectingWorktreeBase) {
       if (latest.worktreePath) return;
-      setThreadBranch(listedRef.name, null);
+      setThreadBranch(listedRef.name, null, false, undefined, listedRef.isRemote === true);
       handleOpenChange(false);
       onComposerFocusRequest?.();
       return;

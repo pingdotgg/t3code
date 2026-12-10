@@ -229,18 +229,15 @@ export function resolveDraftEnvModeAfterBranchChange(input: {
   return "local";
 }
 
-/** A base branch for a new worktree exists on every machine with the remote, so picking one does
- * not choose a machine. A checkout or an existing worktree lives on one machine and pins it. */
+/** A remote base, or the default base each machine fills in for itself, resolves on any machine,
+ * so it keeps Auto balance. Any other branch exists only on this machine and pins it. */
 export function resolveEnvironmentSelectionAfterBranchChange(input: {
-  nextEnvMode: EnvMode;
-  nextWorktreePath: string | null;
+  automatic: boolean;
+  remoteBase: boolean;
   current: "auto" | "manual" | undefined;
 }): "auto" | "manual" {
-  const { nextEnvMode, nextWorktreePath, current } = input;
-  if (nextEnvMode === "worktree" && nextWorktreePath === null) {
-    return current ?? "auto";
-  }
-  return "manual";
+  const { automatic, remoteBase, current } = input;
+  return automatic || remoteBase ? (current ?? "auto") : "manual";
 }
 
 export function resolveBranchToolbarValue(input: {
