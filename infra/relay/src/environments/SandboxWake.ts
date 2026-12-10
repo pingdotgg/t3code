@@ -122,6 +122,9 @@ export class SandboxWakeStepFailed extends Schema.TaggedError<SandboxWakeStepFai
   { step: Schema.Literals(["run", "restart"]), cause: Schema.Defect() },
 ) {}
 
+/** Result of probing the sandbox's public descriptor at the link's endpoint. */
+export type SandboxServerProbe = "ready" | "not_ready" | "mismatch";
+
 export interface SandboxWakeOperations<R> {
   /** Brings the sandbox to running: resumes, starts or creates it. */
   readonly run: (userId: string) => Effect.Effect<void, SandboxWakeStepFailed, R>;
@@ -133,8 +136,10 @@ export interface SandboxWakeOperations<R> {
   ) => Effect.Effect<SandboxEnsureResult, EnvironmentWakeClient.SandboxEnsureError, R>;
   /** Reboots a running sandbox, which reruns its server. */
   readonly restart: (userId: string) => Effect.Effect<void, SandboxWakeStepFailed, R>;
-  /** One check of whether the sandbox's server answers. */
-  readonly serverAnswers: (target: SandboxWakeTarget) => Effect.Effect<boolean, never, R>;
+  /** One check of whether the sandbox's server answers for the expected environment. */
+  readonly serverAnswers: (
+    target: SandboxWakeTarget,
+  ) => Effect.Effect<SandboxServerProbe, never, R>;
   /** Optional boot-phase probe over Daytona exec; lets wake avoid rebooting mid-restore. */
   readonly probeBootPhase?: (userId: string) => Effect.Effect<SandboxBootPhase | null, never, R>;
   /**
@@ -188,10 +193,10 @@ export const makeSandboxWaker = <R>(operations: SandboxWakeOperations<R>) => {
     operations.serverAnswers(target).pipe(
       Effect.repeat({
         schedule: Schedule.spaced(SERVER_PROBE_INTERVAL),
-        until: (answers) => answers,
+        until: (probe) => probe !== "not_ready",
       }),
       Effect.timeoutOption(timeout),
-      Effect.map(Option.isSome),
+      Effect.map(Option.getOrElse((): SandboxServerProbe => "not_ready")),
     );
 
   const isTerminalBootFailure = (boot: SandboxBootPhase | null | undefined): boolean =>
@@ -209,8 +214,16 @@ export const makeSandboxWaker = <R>(operations: SandboxWakeOperations<R>) => {
       yield* Effect.logWarning("Sandbox wake failed", { cause: ran.failure.cause });
       return failed("wake_failed");
     }
-    if (yield* untilServerAnswers(target)) {
+    const initialProbe = yield* untilServerAnswers(target);
+    if (initialProbe === "ready") {
       return lastRestartAt !== undefined ? yield* answered : READY;
+    }
+    if (initialProbe === "mismatch") {
+      yield* Effect.logWarning(
+        "Sandbox endpoint answered for a different environment; skipping restart",
+        { environmentId: target.environmentId },
+      );
+      return failed("wake_failed");
     }
     if (operations.probeBootPhase !== undefined) {
       const boot = yield* operations.probeBootPhase(target.userId);
@@ -224,8 +237,16 @@ export const makeSandboxWaker = <R>(operations: SandboxWakeOperations<R>) => {
       const nowMs = yield* Clock.currentTimeMillis;
       if (isFreshRestore(boot, nowMs)) {
         // Never reboot mid-restore: extend the wait budget so backup restoration can finish.
-        if (yield* untilServerAnswers(target, RESTORE_WAIT_EXTENSION)) {
+        const restoreProbe = yield* untilServerAnswers(target, RESTORE_WAIT_EXTENSION);
+        if (restoreProbe === "ready") {
           return lastRestartAt !== undefined ? yield* answered : READY;
+        }
+        if (restoreProbe === "mismatch") {
+          yield* Effect.logWarning(
+            "Sandbox endpoint answered for a different environment; skipping restart",
+            { environmentId: target.environmentId },
+          );
+          return failed("wake_failed");
         }
         const postRestoreBoot = yield* operations.probeBootPhase(target.userId);
         if (isTerminalBootFailure(postRestoreBoot)) {
@@ -250,7 +271,16 @@ export const makeSandboxWaker = <R>(operations: SandboxWakeOperations<R>) => {
       yield* operations.restartAttemptedAt.set(undefined);
       return failed("wake_failed");
     }
-    return (yield* untilServerAnswers(target)) ? yield* answered : failed("timed_out");
+    const postRestartProbe = yield* untilServerAnswers(target);
+    if (postRestartProbe === "ready") return yield* answered;
+    if (postRestartProbe === "mismatch") {
+      yield* Effect.logWarning(
+        "Sandbox endpoint answered for a different environment after restart",
+        { environmentId: target.environmentId },
+      );
+      return failed("wake_failed");
+    }
+    return failed("timed_out");
   });
 
   const startWake = Effect.fnUntraced(function* (target: SandboxWakeTarget) {
@@ -384,6 +414,12 @@ export const serverAnswers = (target: SandboxWakeTarget) =>
     Effect.flatMap((client) => client.metadata.descriptor()),
     Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
     Effect.timeoutOption(SERVER_PROBE_TIMEOUT),
-    Effect.map(Option.exists((descriptor) => descriptor.environmentId === target.environmentId)),
-    Effect.orElseSucceed(() => false),
+    Effect.map(
+      Option.match({
+        onNone: (): SandboxServerProbe => "not_ready",
+        onSome: (descriptor): SandboxServerProbe =>
+          descriptor.environmentId === target.environmentId ? "ready" : "mismatch",
+      }),
+    ),
+    Effect.orElseSucceed((): SandboxServerProbe => "not_ready"),
   );

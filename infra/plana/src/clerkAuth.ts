@@ -1,4 +1,5 @@
 import { verifyToken } from "@clerk/backend";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
@@ -35,6 +36,8 @@ const hasExpectedAudience = (audience: unknown, expected: string): boolean =>
 const stringClaim = (value: unknown): string | null =>
   typeof value === "string" && value.length > 0 ? value : null;
 
+const VERIFY_TOKEN_TIMEOUT = Duration.seconds(10);
+
 /**
  * Verifies a Clerk JWT-template token the way the relay does: `verifyToken` plus an explicit
  * audience match, because `verifyToken` accepts a token that has no `aud` at all.
@@ -50,7 +53,12 @@ export const makeClerkTokenVerifier = (config: ClerkVerifierConfig): ClerkTokenV
           audience: config.audience,
         }),
       catch: (cause) => new ClerkTokenRejected({ cause }),
-    });
+    }).pipe(
+      Effect.timeoutOrElse({
+        duration: VERIFY_TOKEN_TIMEOUT,
+        orElse: () => Effect.fail(new ClerkTokenRejected({ cause: "verify_token_timed_out" })),
+      }),
+    );
     const userId = stringClaim(claims.sub);
     if (userId === null || !hasExpectedAudience(claims.aud, config.audience)) {
       return yield* new ClerkTokenRejected({ cause: "missing_policy_audience" });

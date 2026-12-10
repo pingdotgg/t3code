@@ -51,6 +51,8 @@ export class SandboxWakeWorker extends Cloudflare.RpcWorker<SandboxWakeWorker>()
   schema: EnvironmentWakeRpcs,
 }) {}
 
+const MAX_DELETE_SEARCH_PAGES = 20;
+
 export interface DaytonaWakeHandlersOptions {
   readonly client: Daytona.CreateSandboxClient;
   readonly runtimeContext: Alchemy.BaseRuntimeContext;
@@ -61,6 +63,7 @@ export interface DaytonaWakeHandlersOptions {
     | {
         readonly relayUrl: string;
         readonly env?: Readonly<Record<string, string>>;
+        readonly requireBackup?: boolean | undefined;
         readonly backup?: {
           readonly key: Redacted.Redacted<string>;
           readonly getCredentialsUrl: Effect.Effect<
@@ -160,6 +163,13 @@ export const makeDaytonaWakeHandlers = (options: DaytonaWakeHandlersOptions) => 
       } else {
         yield* Effect.logWarning("PlanaPolicyApi has no URL, so new sandboxes are not backed up");
       }
+    }
+
+    if (backupInput === undefined && provisioning.requireBackup === true) {
+      return yield* new DaytonaWakeError({
+        message:
+          "PLANA_SANDBOX_BACKUP_KEY and backup credentials URL are required to provision sandboxes in prod",
+      });
     }
 
     return yield* client.getOrCreate(
@@ -264,27 +274,47 @@ export const makeDaytonaWakeHandlers = (options: DaytonaWakeHandlersOptions) => 
       request: SandboxAccountRequest,
     ) {
       const environmentId = sandboxEnvironmentIdForUser(request.userId);
+      const findLiveMatches = Effect.fnUntraced(function* () {
+        const liveIds: Array<string> = [];
+        let cursor: string | undefined;
+        let pages = 0;
+        do {
+          const page = yield* client.search({
+            labels: { name: environmentId },
+            ...(cursor === undefined ? {} : { cursor }),
+          });
+          for (const sandbox of page.sandboxes) {
+            if (
+              (sandbox.name === undefined || sandbox.name === environmentId) &&
+              !isGoneSandboxStatus(sandbox.status)
+            ) {
+              liveIds.push(sandbox.id);
+            }
+          }
+          cursor = page.next_cursor ?? undefined;
+          pages += 1;
+        } while (cursor !== undefined && pages < MAX_DELETE_SEARCH_PAGES);
+        return { liveIds, truncated: cursor !== undefined };
+      });
+
       yield* Effect.gen(function* () {
-        // Daytona names are not unique; remove every live sandbox carrying getOrCreate's name label,
-        // ignoring already-terminal deleted/lost rows from Daytona's lagging search index.
-        const page = yield* client.search({ labels: { name: environmentId } });
-        const liveMatches = page.sandboxes.filter(
-          (sandbox) =>
-            (sandbox.name === undefined || sandbox.name === environmentId) &&
-            !isGoneSandboxStatus(sandbox.status),
-        );
-        yield* Effect.forEach(liveMatches, (sandbox) => client.delete(sandbox.id), {
+        // Daytona names are not unique; paginate and remove every live sandbox carrying
+        // getOrCreate's name label, ignoring already-terminal deleted/lost rows from Daytona's
+        // lagging search index.
+        const initial = yield* findLiveMatches();
+        yield* Effect.forEach(initial.liveIds, (sandboxId) => client.delete(sandboxId), {
           discard: true,
         });
-        if (liveMatches.length > 0) {
+        if (initial.truncated) {
+          return yield* new SandboxEnsureRpcError({
+            environmentId,
+            reason: "delete_pending",
+          });
+        }
+        if (initial.liveIds.length > 0) {
           // Daytona deletion is asynchronous; let the account-deletion sweep retry until it finishes.
-          const remaining = yield* client.search({ labels: { name: environmentId } });
-          const stillLive = remaining.sandboxes.filter(
-            (sandbox) =>
-              (sandbox.name === undefined || sandbox.name === environmentId) &&
-              !isGoneSandboxStatus(sandbox.status),
-          );
-          if (stillLive.length > 0) {
+          const remaining = yield* findLiveMatches();
+          if (remaining.liveIds.length > 0 || remaining.truncated) {
             return yield* new SandboxEnsureRpcError({
               environmentId,
               reason: "delete_pending",

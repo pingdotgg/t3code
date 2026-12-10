@@ -7,7 +7,7 @@ import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 
-import { checkBackups } from "./backupMonitor.ts";
+import { BackupAlertDeliveryError, HttpsWebhookUrl, checkBackups } from "./backupMonitor.ts";
 import { ExecutorBackups, executorName } from "./backups.ts";
 
 export class BackupMonitor extends Cloudflare.Worker<BackupMonitor, {}>()(
@@ -30,20 +30,25 @@ export default BackupMonitor.make(
     const httpClient = yield* HttpClient.HttpClient;
     // Required: a monitor with nowhere to send alerts would fail silently.
     const webhookUrl = yield* Config.schema(
-      Schema.RedactedFromValue(Schema.Trim.check(Schema.isNonEmpty())),
+      Schema.RedactedFromValue(HttpsWebhookUrl),
       "EXECUTOR_BACKUP_ALERT_WEBHOOK_URL",
     );
 
     // 06:00 UTC, four hours after the nightly backup.
     yield* Cloudflare.Workers.cron("0 6 * * *", () =>
       checkBackups({ bucket, stage, webhookUrl }).pipe(
-        // The error's message carries the webhook URL, which is a secret.
+        // Re-fail with a redacted tagged error so Cloudflare records the cron failure without logging the webhook URL.
         Effect.catchTags({
-          HttpClientError: (error) =>
-            Effect.logError("Executor backup alert webhook failed", {
+          HttpClientError: (error) => {
+            const deliveryError = new BackupAlertDeliveryError({
               reason: error.reason._tag,
-              status: error.response?.status,
-            }),
+              ...(error.response?.status === undefined ? {} : { status: error.response.status }),
+            });
+            return Effect.logError("Executor backup alert webhook failed", {
+              reason: deliveryError.reason,
+              status: deliveryError.status,
+            }).pipe(Effect.andThen(Effect.fail(deliveryError)));
+          },
         }),
         Effect.provideService(HttpClient.HttpClient, httpClient),
       ),

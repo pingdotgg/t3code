@@ -76,14 +76,12 @@ jobs:
     runs-on: depot-ubuntu-24.04-8 # was: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 10
     steps:
+      # Full (shallow) clone without sparse-checkout so `graft check plana` has all blobs;
+      # skip persisting credentials so post-job cleanup doesn't traverse orphaned `.repos` gitlinks.
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          sparse-checkout: |
-            /*
-            !/.repos/
-            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
-          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - name: Reject repository-owned PR assets
         run: |
           files="$(git ls-files .github/pr-assets)"

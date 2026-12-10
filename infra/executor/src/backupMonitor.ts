@@ -2,6 +2,7 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
@@ -10,6 +11,33 @@ const ARCHIVE_PREFIX = "executor-";
 const ARCHIVE_SUFFIX = ".tar.zst.age";
 // Backups run daily at 02:00 UTC, so a missed run leaves the newest archive older than this.
 export const BACKUP_MAX_AGE_MS = 26 * 60 * 60 * 1000;
+
+export const HttpsWebhookUrl = Schema.Trim.check(
+  Schema.isNonEmpty(),
+  Schema.makeFilter(
+    (value) => {
+      try {
+        return new URL(value).protocol === "https:";
+      } catch {
+        return false;
+      }
+    },
+    { description: "an https:// webhook URL" },
+  ),
+);
+
+export class BackupAlertDeliveryError extends Schema.TaggedError<BackupAlertDeliveryError>()(
+  "BackupAlertDeliveryError",
+  {
+    reason: Schema.String,
+    status: Schema.optional(Schema.Number),
+  },
+) {
+  override get message(): string {
+    const status = this.status === undefined ? "" : ` (HTTP ${this.status})`;
+    return `Executor backup alert webhook failed: ${this.reason}${status}`;
+  }
+}
 
 export interface BackupObject {
   readonly key: string;

@@ -1,7 +1,7 @@
 // @effect-diagnostics anyUnknownInErrorContext:off - Cloudflare.RpcWorker exposes framework-owned requirements.
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Daytona from "@alchemy.run/daytona";
-import type * as Alchemy from "alchemy";
+import * as Alchemy from "alchemy";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -27,9 +27,15 @@ const SANDBOX_ENV_NAMES = [
   "IS_SANDBOX",
 ] as const;
 
+const SandboxProvisioningMode = Schema.Literals(["on", "off"]);
+
 const readProvisioningConfig = Effect.fn("SandboxWake.readProvisioningConfig")(function* () {
-  const provisioning = yield* Config.option(Config.String("PLANA_SANDBOX_PROVISIONING"));
-  if (Option.getOrUndefined(provisioning) !== "on") {
+  const { stage } = yield* Alchemy.Stack;
+  const provisioning = Option.getOrElse(
+    yield* Config.option(Config.schema(SandboxProvisioningMode, "PLANA_SANDBOX_PROVISIONING")),
+    () => "off" as const,
+  );
+  if (provisioning !== "on") {
     return undefined;
   }
   const relayUrl = yield* Config.option(Config.NonEmptyString("T3CODE_RELAY_URL"));
@@ -78,6 +84,7 @@ const readProvisioningConfig = Effect.fn("SandboxWake.readProvisioningConfig")(f
   return {
     relayUrl: relayUrl.value,
     env,
+    requireBackup: stage === "prod",
     ...(Option.isSome(backupKey) ? { backup: { key: backupKey.value, getCredentialsUrl } } : {}),
   };
 });

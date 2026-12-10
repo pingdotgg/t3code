@@ -100,6 +100,7 @@ export class McpAppPages extends Context.Service<
 
 export const PAGE_DOCUMENT_PREFIX = MCP_APP_PAGE_ATTACHMENT_PREFIX;
 const CONNECT_TIMEOUT = "30 seconds";
+const REQUEST_TIMEOUT = "30 seconds";
 const TOOLS_CACHE_TTL_MS = 60_000;
 
 /** Executor's app slug: the tool-name prefix before the first ".". */
@@ -478,7 +479,7 @@ const make = Effect.gen(function* () {
   };
 
   const listTools = Effect.fn("McpAppPages.listTools")(function* (connection: LiveConnection) {
-    const tools = yield* connection.client.listTools();
+    const tools = yield* connection.client.listTools({ timeout: REQUEST_TIMEOUT });
     connection.tools = tools;
     connection.toolsFetchedAt = yield* Clock.currentTimeMillis;
     return tools;
@@ -500,7 +501,9 @@ const make = Effect.gen(function* () {
     );
 
   const callTool = (server: PagesServer, tool: McpSchema.Tool, args: Record<string, unknown>) =>
-    withConnection(server, (connection) => connection.client.callTool({ tool, arguments: args }));
+    withConnection(server, (connection) =>
+      connection.client.callTool({ tool, arguments: args }, { timeout: REQUEST_TIMEOUT }),
+    );
 
   /** Each shown app's `list_items` answer; an app whose rows fail just has none. */
   const rowsOf = Effect.fn("McpAppPages.rows")(function* (
@@ -518,7 +521,7 @@ const make = Effect.gen(function* () {
         if (tool === undefined) return Effect.succeed([]);
         // One app that never answers must not hold up the whole list.
         return withConnection(server, (connection) =>
-          connection.client.callTool({ tool, arguments: {} }, { timeout: "30 seconds" }),
+          connection.client.callTool({ tool, arguments: {} }, { timeout: REQUEST_TIMEOUT }),
         ).pipe(
           Effect.map((result) =>
             result.isError === true ? [] : [[appId, result.structuredContent] as const],
@@ -582,7 +585,7 @@ const make = Effect.gen(function* () {
     const [contents, result] = yield* Effect.all(
       [
         withConnection(page.server, (connection) =>
-          connection.client.readResource({ uri: page.resourceUri }),
+          connection.client.readResource({ uri: page.resourceUri }, { timeout: REQUEST_TIMEOUT }),
         ),
         callTool(page.server, page.tool, input.arguments),
       ],
@@ -628,7 +631,9 @@ const make = Effect.gen(function* () {
         readResource: (uri) =>
           appPageUris.has(uri) ||
           (namespaced ? uri.startsWith(`ui://${appId}/`) : uri.startsWith("ui://"))
-            ? withConnection(server, (connection) => connection.client.readResource({ uri }))
+            ? withConnection(server, (connection) =>
+                connection.client.readResource({ uri }, { timeout: REQUEST_TIMEOUT }),
+              )
             : Effect.fail(fail("not-a-page")),
       } satisfies McpAppSource;
     },

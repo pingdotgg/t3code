@@ -2,6 +2,7 @@ import type * as Cloudflare from "@alchemy.run/cloudflare";
 import { TrimmedNonEmptyString } from "@t3tools/contracts";
 import { decodeRelayJwt } from "@t3tools/shared/relayJwt";
 import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -226,15 +227,25 @@ export const processMessage = Effect.fn("relay.sandbox_ensure_queue.process_mess
   message: Cloudflare.Queues.Message<unknown>,
 ) {
   yield* ensure(message.body).pipe(
-    Effect.matchEffect({
-      onFailure: Effect.fnUntraced(function* (error) {
+    Effect.matchCauseEffect({
+      onFailure: Effect.fnUntraced(function* (cause) {
         // Cloudflare keeps the first ack/retry decision; decide before Alchemy acknowledges the batch.
-        // A body that fails to decode never will; acknowledge it to discard it.
-        if (error._tag === "SchemaError") message.ack();
-        else message.retry();
-        yield* Effect.logWarning("Sandbox ensure failed", {
+        const failure = Cause.findErrorOption(cause);
+        if (Option.isSome(failure)) {
+          // A body that fails to decode never will; acknowledge it to discard it.
+          if (failure.value._tag === "SchemaError") message.ack();
+          else message.retry();
+          yield* Effect.logWarning("Sandbox ensure failed", {
+            messageId: message.id,
+            errorTag: failure.value._tag,
+          });
+          return;
+        }
+        message.retry();
+        const defect = Cause.squash(cause);
+        yield* Effect.logError("Sandbox ensure crashed", {
           messageId: message.id,
-          errorTag: error._tag,
+          defectName: defect instanceof Error ? defect.name : typeof defect,
         });
       }),
       onSuccess: (outcome) =>

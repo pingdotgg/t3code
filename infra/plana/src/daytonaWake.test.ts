@@ -64,6 +64,8 @@ const makeDaytona = (options?: { readonly provisioning?: boolean }) => {
     found: "running" as string | undefined,
     foundSequence: [] as Array<string | undefined>,
     searchStatuses: new Map<string, string>(),
+    searchPageSize: undefined as number | undefined,
+    searchCalls: 0,
     findFails: false,
     idleResets: 0,
     bootStatusFile: undefined as string | undefined,
@@ -144,17 +146,26 @@ const makeDaytona = (options?: { readonly provisioning?: boolean }) => {
         state.status = "running";
         return sandbox;
       }),
-    search: (input: { readonly labels: Record<string, string> }) =>
+    search: (input: { readonly labels: Record<string, string>; readonly cursor?: string }) =>
       Effect.gen(function* () {
         expect(yield* Alchemy.RuntimeContext).toBe(FAKE_RUNTIME_CONTEXT);
+        state.searchCalls += 1;
+        const all = [...state.named]
+          .filter(([, name]) => name === input.labels.name)
+          .map(([id, name]) => ({
+            id,
+            name,
+            ...(state.searchStatuses.has(id) ? { status: state.searchStatuses.get(id) } : {}),
+          }));
+        if (state.searchPageSize === undefined) {
+          return { sandboxes: all };
+        }
+        const offset = input.cursor === undefined ? 0 : Number.parseInt(input.cursor, 10);
+        const sandboxes = all.slice(offset, offset + state.searchPageSize);
+        const nextOffset = offset + sandboxes.length;
         return {
-          sandboxes: [...state.named]
-            .filter(([, name]) => name === input.labels.name)
-            .map(([id, name]) => ({
-              id,
-              name,
-              ...(state.searchStatuses.has(id) ? { status: state.searchStatuses.get(id) } : {}),
-            })),
+          sandboxes,
+          ...(nextOffset < all.length ? { next_cursor: String(nextOffset) } : {}),
         };
       }),
     find: (name: string) =>
@@ -381,6 +392,56 @@ describe("daytonaWake", () => {
         state.deletionPending = true;
         yield* rpc.deleteSandbox({ userId: USER_ID });
         expect(state.deleted).toEqual([]);
+        expect(state.backupDeleteCalls).toBe(1);
+      }).pipe(Effect.provide(handlers), Effect.scoped);
+    },
+  );
+
+  it.effect(
+    "deleteSandbox paginates past terminal rows, checks later pages after delete, and stops at the page limit",
+    () => {
+      const { state, handlers } = makeDaytona();
+      return Effect.gen(function* () {
+        const rpc = yield* RpcTest.makeClient(EnvironmentWakeRpcs);
+        state.searchPageSize = 1;
+        state.named = new Map([
+          ["sbx_gone_1", ENVIRONMENT_ID],
+          ["sbx_live_2", ENVIRONMENT_ID],
+          ["sbx_other", "env-other"],
+        ]);
+        state.searchStatuses.set("sbx_gone_1", "deleted");
+
+        // Page 1 is terminal and page 2 is live; post-delete check still sees page 2 as live.
+        state.deletionPending = true;
+        const pending = yield* Effect.result(rpc.deleteSandbox({ userId: USER_ID }));
+        expect(Result.isFailure(pending) && pending.failure).toMatchObject({
+          _tag: "SandboxEnsureRpcError",
+          reason: "delete_pending",
+        });
+        expect(state.deleted).toEqual(["sbx_live_2"]);
+        expect(state.backupDeleteCalls).toBe(0);
+
+        // Once the live row disappears on page 2, backups are deleted.
+        state.deletionPending = false;
+        yield* rpc.deleteSandbox({ userId: USER_ID });
+        expect(state.deleted).toEqual(["sbx_live_2", "sbx_live_2"]);
+        expect(state.backupDeleteCalls).toBe(1);
+
+        // More than 20 pages stops at the cap and returns delete_pending without deleting backups.
+        state.named = new Map([
+          ...Array.from({ length: 25 }, (_, i) => [`sbx_gone_${i}`, ENVIRONMENT_ID] as const),
+          ["sbx_other", "env-other"],
+        ]);
+        for (let i = 0; i < 25; i += 1) {
+          state.searchStatuses.set(`sbx_gone_${i}`, "deleted");
+        }
+        state.searchCalls = 0;
+        const capped = yield* Effect.result(rpc.deleteSandbox({ userId: USER_ID }));
+        expect(Result.isFailure(capped) && capped.failure).toMatchObject({
+          _tag: "SandboxEnsureRpcError",
+          reason: "delete_pending",
+        });
+        expect(state.searchCalls).toBe(20);
         expect(state.backupDeleteCalls).toBe(1);
       }).pipe(Effect.provide(handlers), Effect.scoped);
     },

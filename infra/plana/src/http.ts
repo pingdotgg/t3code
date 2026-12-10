@@ -142,9 +142,15 @@ const resolveAuthPrincipal = Effect.fn("PolicyHttp.resolveAuthPrincipal")(functi
       return { level: "read", scopedOrgId: orgId, identity: `org-read:${orgId}` };
     }
   }
-  const claims = yield* auth
-    .verifyClerkToken(token)
-    .pipe(Effect.catchTags({ ClerkTokenRejected: () => Effect.succeed(null) }));
+  const claims = yield* auth.verifyClerkToken(token).pipe(
+    Effect.catchTags({
+      ClerkTokenRejected: (error) =>
+        (error.cause === "verify_token_timed_out"
+          ? Effect.logWarning("Clerk token verification timed out")
+          : Effect.void
+        ).pipe(Effect.as(null)),
+    }),
+  );
   if (claims === null) return null;
   const identity = `clerk:${claims.userId}`;
   // The organization comes from the token, never from the request, so an admin of one
