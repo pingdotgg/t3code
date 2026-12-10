@@ -746,6 +746,7 @@ it.layer(layer)("migrate-dev-db", (it) => {
               { migration_id: 25, name: "PageTemplates" },
               { migration_id: 26, name: "FormLinks" },
               { migration_id: 27, name: "RevisionActors" },
+              { migration_id: 28, name: "PageSessions" },
             ],
           );
         }),

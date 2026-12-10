@@ -8,6 +8,7 @@ import * as Dispatches from "../comments/Dispatches.ts";
 import * as Store from "../comments/Store.ts";
 import { touchPage } from "../comments/Writes.ts";
 import { checkIds, isServiceError, strict, validateRaw } from "./Helpers.ts";
+import * as PageSessions from "../PageSessions.ts";
 import * as PageStore from "../PageStore.ts";
 import type { Runtime } from "./Runtime.ts";
 
@@ -122,6 +123,7 @@ export const make = (rt: Runtime) => {
           updated_at: DateTime.formatIso(DateTime.makeUnsafe(meta.observed_time_ms)),
         };
         yield* Dispatches.insert(row);
+        yield* PageSessions.note(thread.page_id, input.threadId, "comment", meta.observed_time_ms);
         return {
           dispatch: Store.toDispatch(row),
           commentRevision: yield* touchPage(thread.page_id, page.space_id),

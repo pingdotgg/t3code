@@ -6,6 +6,7 @@ import { CurrentSpaceActor } from "./Actor.ts";
 import type { BlockRow } from "./BlockStore.ts";
 import { canonical, historyLimits as limits, limits as coreLimits } from "./CorePolicy.ts";
 import * as SpacesSql from "./SpacesSql.ts";
+import * as PageSessions from "./PageSessions.ts";
 import * as PageStore from "./PageStore.ts";
 import * as Reconciliation from "./assets/Reconciliation.ts";
 
@@ -225,6 +226,8 @@ export const capture = Effect.fn("SpacesRevisions.capture")(function* (
     VALUES (${input.pageId}, ${input.toRevision}, ${input.mutationId}, ${now}, ${expiresAtMs}, ${payload}, ${bytes}, ${assetIds.length},
     ${actor === null ? null : canonical(actor)},
     ${touchedIds.length > C.SPACE_REVISION_BLOCK_IDS_MAX ? null : canonical(touchedIds)}, ${touchedIds.length})`;
+  if (actor?.kind === "agent" && actor.threadId !== undefined)
+    yield* PageSessions.note(input.pageId, actor.threadId, "edited", now);
   for (const assetId of assetIds)
     yield* sql`INSERT INTO spaces_revision_asset_refs (page_id, to_revision, asset_id)
     VALUES (${input.pageId}, ${input.toRevision}, ${assetId})`;

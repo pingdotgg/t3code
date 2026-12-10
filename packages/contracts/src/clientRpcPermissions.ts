@@ -43,6 +43,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.spacesPagesUpdate]: AuthOrchestrationOperateScope,
   [WS_METHODS.spacesPagesDuplicate]: AuthOrchestrationOperateScope,
   [WS_METHODS.spacesPagesRevisions]: AuthOrchestrationReadScope,
+  [WS_METHODS.spacesPageSessionsList]: AuthOrchestrationReadScope,
   [WS_METHODS.spacesTemplatesSet]: AuthOrchestrationOperateScope,
   [WS_METHODS.spacesBlocksApply]: AuthOrchestrationOperateScope,
   [WS_METHODS.spacesBlocksUnsync]: AuthOrchestrationOperateScope,
