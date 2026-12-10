@@ -195,6 +195,41 @@ function isAgentBusyPromptError(error: EffectAcpErrors.AcpError): boolean {
 }
 
 const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
+const ACP_ERROR_DETAIL_MAX_CHARS = 512;
+
+function sanitizeAcpErrorDetail(detail: string): string | undefined {
+  // Bidi controls and invisible format characters (Cf) can reorder or hide
+  // text; ZWNJ (U+200C) and ZWJ (U+200D) stay because scripts and emoji use them.
+  const normalized = detail
+    .replace(
+      /[\p{Cc}\p{Zl}\p{Zp}\u061C\u00AD\u200B\u200E\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]+/gu,
+      " ",
+    )
+    .trim();
+  if (normalized.length === 0) return undefined;
+  if (normalized.length <= ACP_ERROR_DETAIL_MAX_CHARS) return normalized;
+  let end = ACP_ERROR_DETAIL_MAX_CHARS - 1;
+  const last = normalized.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+  return `${normalized.slice(0, end)}…`;
+}
+
+function acpRequestErrorDetails(error: EffectAcpErrors.AcpRequestError): string | undefined {
+  const details = unknownRecord(error.data)?.details;
+  return typeof details === "string" ? sanitizeAcpErrorDetail(details) : undefined;
+}
+
+function acpRequestErrorCause(cause: unknown): EffectAcpErrors.AcpRequestError | undefined {
+  let current = Cause.isCause(cause) ? Cause.squash(cause) : cause;
+  for (let depth = 0; depth < 8 && current != null; depth++) {
+    if (isAcpRequestError(current)) return current;
+    current =
+      typeof current === "object" && "cause" in current
+        ? (current as { readonly cause?: unknown }).cause
+        : undefined;
+  }
+  return undefined;
+}
 
 type AcpAppContextEntry = NonNullable<
   ProviderAdapter.ProviderAdapterV2TurnInput["appContext"]
@@ -13476,15 +13511,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
       },
       (effect, input) =>
         effect.pipe(
-          Effect.mapError(
-            (cause) =>
-              new ProviderAdapter.ProviderAdapterOpenSessionError({
-                driver,
-                providerSessionId: input.providerSessionId,
-                ...(flavor.requiresSignIn?.(cause) === true ? { requiresSignIn: true } : {}),
-                cause,
-              }),
-          ),
+          Effect.mapError((cause) => {
+            const requestError = acpRequestErrorCause(cause);
+            const detail =
+              requestError === undefined ? undefined : acpRequestErrorDetails(requestError);
+            return new ProviderAdapter.ProviderAdapterOpenSessionError({
+              driver,
+              providerSessionId: input.providerSessionId,
+              ...(flavor.requiresSignIn?.(cause) === true ? { requiresSignIn: true } : {}),
+              ...(detail === undefined ? {} : { detail }),
+              cause,
+            });
+          }),
         ),
     ),
   });

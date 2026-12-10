@@ -2963,6 +2963,47 @@ describe("AcpAdapterV2", () => {
     },
   );
 
+  it.live("carries sanitized agent details on a failed session open", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("acp-test-open-error-detail");
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          makeRuntime: makeMockRuntime({
+            childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+            mockAgentPath: yield* bundledMockAgentPath,
+            environment: {
+              T3_ACP_NEW_SESSION_ERROR_DATA: JSON.stringify({
+                details: "denied\u202Egnp.exe\u202C\u200Bpayload",
+              }),
+            },
+          }),
+        },
+        selfInvocation: yield* resolveSelfInvocation(),
+      });
+      const error = yield* adapter
+        .openSession({
+          threadId: ThreadId.make("thread-acp-open-error-detail"),
+          providerSessionId: ProviderSessionId.make("provider-session-acp-open-error-detail"),
+          modelSelection: { instanceId, model: "default" },
+          runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            cwd: process.cwd(),
+          }),
+        })
+        .pipe(Effect.flip);
+      assert.instanceOf(error, ProviderAdapter.ProviderAdapterOpenSessionError);
+      assert.equal(error.detail, "denied gnp.exe payload");
+      assert.equal(
+        error.message,
+        "Failed to open acp-test provider session provider-session-acp-open-error-detail.",
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   // regression: #27646 an agent that leaves its mode itself must not be forced back, but picking
   // the old mode again must reach it, even when a v1 agent reports only the mode update.
   it.live("reports a mode the agent left itself so picking it again is sent", () =>
