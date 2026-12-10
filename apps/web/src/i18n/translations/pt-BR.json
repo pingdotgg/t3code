@@ -23229,5 +23229,12 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% usado em ", ["accounts"], " contas"],
   "39b83a62239554fc": "Redefinir a direção das barras de limite de uso para o padrão",
   "1d28859f957f9a4b": "Usado",
-  "4817dcff4ca87b3a": [["elapsed"], "% usado até agora"]
+  "4817dcff4ca87b3a": [["elapsed"], "% usado até agora"],
+  "945ae68c3e1580db": [
+    "Não foi possível carregar os branches em ",
+    ["environment"],
+    ": ",
+    ["error"]
+  ],
+  "f036f4df0b9ee83b": ["Não foi possível carregar os branches: ", ["error"]]
 }

@@ -2,6 +2,7 @@ import { vi } from "vite-plus/test";
 import {
   EnvironmentId,
   AuthSourceControlWriteScope,
+  GitCommandError,
   WS_METHODS,
   type VcsListRefsInput,
   type VcsListRefsResult,
@@ -655,6 +656,43 @@ describe("cached VCS refs", () => {
       ).pipe(Stream.take(2), Stream.runCollect);
 
       expect(refs).toEqual([CACHED_REFS, LIVE_REFS]);
+    }),
+  );
+
+  it.effect("surfaces GitCommandError from vcsListRefs instead of retrying forever", () =>
+    Effect.gen(function* () {
+      const calls = yield* Ref.make(0);
+      const gitError = new GitCommandError({
+        operation: "GitVcsDriver.listRefs.snapshotRefs",
+        command: "git",
+        cwd: "/repo",
+        reason: "corrupt_repository",
+        detail:
+          "The Git repository has missing or corrupt objects. Run git fsck in the repository to inspect and repair it.",
+      });
+      const client = {
+        [WS_METHODS.vcsListRefs]: () =>
+          Ref.updateAndGet(calls, (count) => count + 1).pipe(Effect.andThen(Effect.fail(gitError))),
+      } as unknown as WsRpcProtocolClient;
+      const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+        target: TARGET,
+        state: yield* SubscriptionRef.make(CONNECTED_CONNECTION_STATE),
+        session: yield* SubscriptionRef.make(Option.some(session(client))),
+        prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
+        connect: Effect.void,
+        disconnect: Effect.void,
+        retryNow: Effect.void,
+      } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+
+      const failure = yield* Stream.unwrap(
+        makeCachedVcsRefsChanges({ cwd: "/repo", limit: 100 }).pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          Effect.provideService(Persistence.EnvironmentCacheStore, cacheWithRefs(Option.none())),
+        ),
+      ).pipe(Stream.runCollect, Effect.flip);
+
+      expect(failure).toBe(gitError);
+      expect(yield* Ref.get(calls)).toBe(1);
     }),
   );
 

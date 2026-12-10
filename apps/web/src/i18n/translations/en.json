@@ -22921,5 +22921,7 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% used across ", ["accounts"], " accounts"],
   "39b83a62239554fc": "Reset usage limit bar direction to default",
   "1d28859f957f9a4b": "Used",
-  "4817dcff4ca87b3a": [["elapsed"], "% used by now"]
+  "4817dcff4ca87b3a": [["elapsed"], "% used by now"],
+  "945ae68c3e1580db": ["Could not load branches on ", ["environment"], ": ", ["error"]],
+  "f036f4df0b9ee83b": ["Could not load branches: ", ["error"]]
 }

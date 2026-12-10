@@ -225,9 +225,14 @@ export const makeCachedVcsRefsChanges = Effect.fn("CachedVcsRefsState.makeChange
                   }),
                 ),
               ),
+              Effect.retry({
+                schedule: VCS_REFS_RETRY_SCHEDULE,
+                while: (error) =>
+                  error._tag !== "GitCommandError" &&
+                  error._tag !== "EnvironmentAuthorizationError",
+              }),
             ),
           ).pipe(
-            Stream.retry(VCS_REFS_RETRY_SCHEDULE),
             Stream.filterMap((refs) =>
               Option.match(refs, {
                 onNone: () => Result.failVoid,

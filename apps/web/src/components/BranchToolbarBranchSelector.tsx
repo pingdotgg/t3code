@@ -412,19 +412,21 @@ export function BranchToolbarBranchSelector({
         : null;
   const [isBranchActionPending, startBranchActionTransition] = useTransition();
   const totalBranchCount = branchRefState.data?.totalCount ?? 0;
-  const branchStatusText = branchRefState.isLoadingFirstPage
-    ? gt`Loading refs...`
-    : isFetchingNextPage
-      ? gt`Loading more refs...`
-      : hasNextPage
-        ? gt`${plural(
-            { total: totalBranchCount },
-            {
-              one: part`Showing ${{ shown: refs.length }} of ${{ total: totalBranchCount }} refs`,
-              other: part`Showing ${{ shown: refs.length }} of ${{ total: totalBranchCount }} refs`,
-            },
-          )}`
-        : null;
+  const branchStatusText =
+    branchRefState.error ??
+    (branchRefState.isLoadingFirstPage
+      ? gt`Loading refs...`
+      : isFetchingNextPage
+        ? gt`Loading more refs...`
+        : hasNextPage
+          ? gt`${plural(
+              { total: totalBranchCount },
+              {
+                one: part`Showing ${{ shown: refs.length }} of ${{ total: totalBranchCount }} refs`,
+                other: part`Showing ${{ shown: refs.length }} of ${{ total: totalBranchCount }} refs`,
+              },
+            )}`
+          : null);
 
   const copyBranchName = (branchName: string) => {
     void writeTextToClipboard(branchName, {
@@ -717,7 +719,8 @@ export function BranchToolbarBranchSelector({
       if (pickerBranch === null || pickerBranch === branch) return;
       pickerCheckouts.delete(checkoutKey);
     }
-    if (!shouldLoadBranches || isInitialBranchesLoadPending) return;
+    if (!shouldLoadBranches || isInitialBranchesLoadPending || branchRefState.error !== null)
+      return;
     if (branchByName.get(branch)?.current !== true) refreshStaleRefs();
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reloads refs from the server once per branch live status reports that they do not list as checked out
@@ -749,10 +752,14 @@ export function BranchToolbarBranchSelector({
   const handleOpenChange = (open: boolean) => {
     setIsBranchMenuOpen(open);
     if (open && !isBranchMenuOpen && branchCwd !== null) {
-      void refreshLocalStatusForPicker({
-        environmentId,
-        input: { cwd: branchCwd },
-      });
+      if (branchRefState.error !== null) {
+        branchRefState.refresh();
+      } else {
+        void refreshLocalStatusForPicker({
+          environmentId,
+          input: { cwd: branchCwd },
+        });
+      }
     }
     if (!open) {
       setBranchQuery("");
