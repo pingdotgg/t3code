@@ -45,7 +45,6 @@ import { cn } from "~/lib/utils";
 import { readLocalApi } from "~/localApi";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { readProjects, useQuietThreadShells } from "~/state/entities";
-import { localEnvironmentIdAtom, primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import {
   connectAndPrepareSandboxEnvironment,
   invalidateSandboxStatus,
@@ -57,6 +56,7 @@ import {
   streamSandboxEnsure,
   useLastCreatedSandboxName,
   useSandboxDefaultProfileOverride,
+  useSandboxHostEnvironmentId,
 } from "~/state/sandbox";
 import {
   collectConnectedChatsForSandbox,
@@ -655,9 +655,7 @@ export function SandboxesPage({
   });
   const copiedKey = isCopied ? copiedSandbox : null;
 
-  const localEnvId = useAtomValue(localEnvironmentIdAtom);
-  const primaryEnvId = useAtomValue(primaryEnvironmentIdAtom);
-  const hostEnvironmentId = localEnvId ?? primaryEnvId;
+  const hostEnvironmentId = useSandboxHostEnvironmentId();
 
   const statusResult = useAtomValue(
     hostEnvironmentId

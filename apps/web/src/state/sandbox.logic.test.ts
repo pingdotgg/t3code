@@ -42,6 +42,7 @@ import {
   resolvePreferredNewThreadProjectRef,
   resolveSandboxSleepState,
   selectDisconnectedConnectableSandboxes,
+  selectSandboxHostEnvironmentId,
   type SandboxAutoSleepThreadLike,
   type SandboxConnectedChatThreadLike,
   shouldForgetDeletedSandboxEnvironment,
@@ -1342,5 +1343,76 @@ describe("formatSandboxDisplayLabel", () => {
       threads: [makeThread("relay-thread", relayBoxEnv)],
     });
     expect(relayChats.map((chat) => chat.key)).toEqual([`${relayBoxEnv}:relay-thread`]);
+  });
+
+  it("selects local/primary host first and falls back to connected non-sandbox relay hosts", () => {
+    const relayHostEnv = EnvironmentId.make("env-relay-host");
+    const relaySandboxEnv = EnvironmentId.make("env-relay-sbx");
+    const offlineHostEnv = EnvironmentId.make("env-offline-host");
+    const catalogEntries = new Map<EnvironmentId, ConnectionCatalogEntry>([
+      [
+        relaySandboxEnv,
+        {
+          target: new RelayConnectionTarget({ environmentId: relaySandboxEnv, label: "sbx-box" }),
+          profile: Option.none(),
+          enabled: true,
+        },
+      ],
+      [
+        offlineHostEnv,
+        {
+          target: new RelayConnectionTarget({
+            environmentId: offlineHostEnv,
+            label: "Offline Mac",
+          }),
+          profile: Option.none(),
+          enabled: true,
+        },
+      ],
+      [
+        relayHostEnv,
+        {
+          target: new RelayConnectionTarget({ environmentId: relayHostEnv, label: "Work Mac" }),
+          profile: Option.none(),
+          enabled: true,
+        },
+      ],
+    ]);
+    const connectionPhases = new Map<EnvironmentId, string>([
+      [relaySandboxEnv, "connected"],
+      [offlineHostEnv, "offline"],
+      [relayHostEnv, "connected"],
+    ]);
+
+    expect(
+      selectSandboxHostEnvironmentId({
+        localEnvironmentId: macEnv,
+        primaryEnvironmentId: remoteEnv,
+        catalogEntries,
+        connectionPhases,
+        sandboxEnvironmentIds: new Set([relaySandboxEnv]),
+      }),
+    ).toBe(macEnv);
+
+    expect(
+      selectSandboxHostEnvironmentId({
+        localEnvironmentId: null,
+        primaryEnvironmentId: null,
+        catalogEntries,
+        connectionPhases,
+        sandboxEnvironmentIds: new Set([relaySandboxEnv]),
+      }),
+    ).toBe(relayHostEnv);
+
+    expect(
+      selectSandboxHostEnvironmentId({
+        localEnvironmentId: null,
+        primaryEnvironmentId: null,
+        catalogEntries,
+        connectionPhases,
+        sandboxEnvironmentIds: new Set([relaySandboxEnv]),
+        excludeEnvironmentId: relayHostEnv,
+      }),
+    ).toBeNull();
   });
 });

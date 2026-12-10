@@ -78,6 +78,7 @@ import {
 import { SwipeableScrollGateProvider, useSwipeableScrollGate } from "../home/thread-swipe-actions";
 import { usePendingTaskListActions } from "../home/usePendingTaskListActions";
 import { useThreadListActions } from "../home/useThreadListActions";
+import { useWakeableSandboxEnvironmentIds } from "../sandboxes/wakeSandboxEnvironment";
 import { useFabScroll } from "../home/FabScrollContext";
 import { WorkspaceListHeader } from "../layout/workspace/WorkspaceListHeader";
 import { WorkspaceSidebarColumn } from "../layout/workspace/WorkspaceSidebarColumn";
@@ -354,6 +355,14 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     activeReorderEnvironmentIds,
     titleRegenerationEnvironmentIds,
   } = listEnvironments;
+  const wakeableSandboxEnvironmentIds = useWakeableSandboxEnvironmentIds();
+  const effectiveSettlementEnvironmentIds = useMemo(
+    () =>
+      wakeableSandboxEnvironmentIds.size === 0
+        ? settlementEnvironmentIds
+        : new Set([...settlementEnvironmentIds, ...wakeableSandboxEnvironmentIds]),
+    [settlementEnvironmentIds, wakeableSandboxEnvironmentIds],
+  );
   const rowPermissionsByEnvironmentId = useAtomValue(threadRowPermissionsAtom);
   const { locale: snoozeMenuLocale, presetsByEnvironment: resolvedSnoozePresets } =
     useThreadListV2SnoozePresets(snoozePresetsByEnvironmentId, now);
@@ -375,7 +384,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     ...(searchEnvironmentLabelById === undefined
       ? {}
       : { environmentLabelById: searchEnvironmentLabelById }),
-    settlementEnvironmentIds,
+    settlementEnvironmentIds: effectiveSettlementEnvironmentIds,
     snoozeEnvironmentIds,
     pinReorderEnvironmentIds,
     activeReorderEnvironmentIds,
@@ -402,6 +411,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       active: listActive,
       now,
       listEnvironments,
+      unsettleEnvironmentIds: wakeableSandboxEnvironmentIds,
       rowPermissionsByEnvironmentId,
       resolvedSnoozePresets,
       queuedThreadKeys,
@@ -513,6 +523,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     providersByEnvironmentId,
     machineByEnvironmentId,
     settlementEnvironmentIds,
+    wakeableSandboxEnvironmentIds,
     snoozeEnvironmentIds,
     pinningEnvironmentIds,
     autoSettleOptOutEnvironmentIds,
@@ -645,7 +656,12 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             canLocalArchiveOrDelete={rowPermissions.canLocalArchiveOrDelete}
             canShareWithGuest={rowPermissions.canShareWithGuest}
             canMoveThreads={rowPermissions.canMoveThreads}
-            settlementSupported={settlementEnvironmentIds.has(thread.environmentId)}
+            settlementSupported={
+              settlementEnvironmentIds.has(thread.environmentId) ||
+              (item.item.variant === "slim" &&
+                !item.item.snoozed &&
+                wakeableSandboxEnvironmentIds.has(thread.environmentId))
+            }
             onSettleThread={settleThread}
             snoozeSupported={snoozeEnvironmentIds.has(thread.environmentId)}
             snoozePresets={snoozePresetsByEnvironmentId.get(thread.environmentId)}

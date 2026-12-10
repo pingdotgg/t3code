@@ -161,6 +161,7 @@ import {
   controlPlaneSignedInAtom,
   forgetRemovedSandbox,
   isDeletedSandboxEnvironment,
+  liveSandboxNamesByEnvironmentIdAtom,
   sandboxHostCommands,
   sandboxStatusAtom,
   signOutOfControlPlane,
@@ -396,5 +397,40 @@ describe("sandboxes in direct mode", () => {
     expect(mocks.removedEnvironments).toEqual([envEmpty]);
     expect(isDeletedSandboxEnvironment(envEmpty)).toBe(false);
     expect(mocks.preferences.sandboxEnvironments).toEqual({ [envWithArchived]: "archived-box" });
+  });
+
+  it("reconciles relay sandboxes by s3EnvironmentId and persists discovered names", async () => {
+    const relayEnv = EnvironmentId.make("env-relay-s3");
+    mocks.catalogEntries.set(relayEnv, {
+      profile: Option.none(),
+      alternateRoutes: [],
+      target: {
+        _tag: "RelayConnectionTarget",
+        environmentId: relayEnv,
+        label: "Custom Label",
+      },
+    });
+    registry().set(mocks.catalogAtom, { entries: new Map(mocks.catalogEntries) });
+    mocks.fetch.mockImplementation(async (_url: string, init: RequestInit) =>
+      String(init.body).includes('"profile","ls"')
+        ? called(0, JSON.stringify({ defaultProfile: "team", profiles: [{ name: "team" }] }))
+        : called(
+            0,
+            JSON.stringify([
+              {
+                name: "api-box",
+                profile: "team",
+                status: "asleep",
+                s3EnvironmentId: relayEnv,
+              },
+            ]),
+          ),
+    );
+
+    await settle(sandboxStatusAtom(CONTROL_PLANE_SANDBOX_HOST));
+    expect(registry().get(liveSandboxNamesByEnvironmentIdAtom).get(relayEnv)).toBe("api-box");
+    await vi.waitFor(() => {
+      expect(mocks.preferences.sandboxEnvironments).toEqual({ [relayEnv]: "api-box" });
+    });
   });
 });

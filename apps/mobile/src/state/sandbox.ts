@@ -17,7 +17,9 @@ import {
   normalizeSandboxControlPlaneUrl,
 } from "@t3tools/client-runtime/state/sandbox";
 import {
+  collectMatchedSandboxEnvironmentIds,
   findCatalogEnvironmentForSandboxConnection,
+  findSandboxEntryForEnvironment,
   isSandboxCatalogEntry,
   isSandboxDeletedErrorMessage,
   matchSandboxConnectedEnvironment,
@@ -247,25 +249,88 @@ async function pruneDeletedSandboxEnvironmentIds(
   );
 }
 
+export const liveSandboxNamesByEnvironmentIdAtom = Atom.make<ReadonlyMap<EnvironmentId, string>>(
+  new Map(),
+).pipe(Atom.keepAlive, Atom.withLabel("sandbox:live-names"));
+
+export const liveSandboxProfilesByEnvironmentIdAtom = Atom.make<ReadonlyMap<EnvironmentId, string>>(
+  new Map(),
+).pipe(Atom.keepAlive, Atom.withLabel("sandbox:live-profiles"));
+
+function sameStringMap(
+  left: ReadonlyMap<EnvironmentId, string>,
+  right: ReadonlyMap<EnvironmentId, string>,
+): boolean {
+  if (left.size !== right.size) return false;
+  for (const [key, value] of left) {
+    if (right.get(key) !== value) return false;
+  }
+  return true;
+}
+
+function setLiveSandboxName(environmentId: EnvironmentId, sandboxName: string): void {
+  const current = appAtomRegistry.get(liveSandboxNamesByEnvironmentIdAtom);
+  if (current.get(environmentId) === sandboxName) return;
+  const next = new Map(current);
+  next.set(environmentId, sandboxName);
+  appAtomRegistry.set(liveSandboxNamesByEnvironmentIdAtom, next);
+}
+
 function reconcileSandboxStatus(status: SandboxStatusResult): void {
   if (!status.available || status.error !== null) return;
   if (!environmentCatalog.catalogValueAtom) return;
   const entries = appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries;
   const sandboxEnvironments = savedPreferences().sandboxEnvironments ?? {};
-  const liveIds = new Set<EnvironmentId>();
+  const liveIds = new Set<EnvironmentId>(
+    collectMatchedSandboxEnvironmentIds({ sandboxes: status.sandboxes, catalogEntries: entries }),
+  );
+  const nextLiveNames = new Map<EnvironmentId, string>();
+  const nextLiveProfiles = new Map<EnvironmentId, string>();
   for (const sandbox of status.sandboxes) {
     const id = findSandboxEnvironmentId({ sandbox, entries, sandboxEnvironments });
-    if (id !== null) liveIds.add(id);
+    if (id !== null && entries.get(id)?.target._tag !== "PrimaryConnectionTarget") {
+      liveIds.add(id);
+      nextLiveNames.set(id, sandbox.name);
+      if (sandbox.profile) nextLiveProfiles.set(id, sandbox.profile);
+    }
+  }
+  for (const [environmentId, entry] of entries) {
+    if (entry.target._tag === "PrimaryConnectionTarget") continue;
+    const matched = findSandboxEntryForEnvironment({
+      environmentId,
+      sandboxes: status.sandboxes,
+      catalogEntries: entries,
+      knownSandboxName: sandboxEnvironments[environmentId],
+    });
+    if (matched) {
+      liveIds.add(environmentId);
+      nextLiveNames.set(environmentId, matched.name);
+      if (matched.profile) nextLiveProfiles.set(environmentId, matched.profile);
+    }
+  }
+  if (!sameStringMap(appAtomRegistry.get(liveSandboxNamesByEnvironmentIdAtom), nextLiveNames)) {
+    appAtomRegistry.set(liveSandboxNamesByEnvironmentIdAtom, nextLiveNames);
+  }
+  if (
+    !sameStringMap(appAtomRegistry.get(liveSandboxProfilesByEnvironmentIdAtom), nextLiveProfiles)
+  ) {
+    appAtomRegistry.set(liveSandboxProfilesByEnvironmentIdAtom, nextLiveProfiles);
+  }
+  const newlyDiscovered = [...nextLiveNames.entries()].filter(
+    ([id, name]) => sandboxEnvironments[id] !== name,
+  );
+  if (newlyDiscovered.length > 0) {
+    void rememberSandboxEnvironments(newlyDiscovered);
   }
   const pruneIds: EnvironmentId[] = [];
   const recordIds: EnvironmentId[] = [];
   for (const [environmentId, entry] of entries) {
     if (entry.target._tag === "PrimaryConnectionTarget") continue;
-    if (!isSandboxCatalogEntry(entry) && !(environmentId in sandboxEnvironments)) continue;
     if (liveIds.has(environmentId)) {
       pruneIds.push(environmentId);
       continue;
     }
+    if (!isSandboxCatalogEntry(entry) && !(environmentId in sandboxEnvironments)) continue;
     const presentation = environmentPresentations.presentationAtom
       ? appAtomRegistry.get(environmentPresentations.presentationAtom(environmentId))
       : null;
@@ -658,21 +723,161 @@ function projectTitleFromWorkdir(workdir: string, sandboxName: string): string {
   return !segment || segment === "work" ? sandboxName : segment;
 }
 
-async function rememberSandboxEnvironment(
-  environmentId: EnvironmentId,
-  sandboxName: string,
+async function rememberSandboxEnvironments(
+  entries: ReadonlyArray<readonly [EnvironmentId, string]>,
 ): Promise<void> {
-  if (savedPreferences().sandboxEnvironments?.[environmentId] === sandboxName) return;
+  const saved = savedPreferences().sandboxEnvironments ?? {};
+  const missing = entries.filter(
+    ([environmentId, sandboxName]) => saved[environmentId] !== sandboxName,
+  );
+  if (missing.length === 0) return;
   await runAtomCommand(
     appAtomRegistry,
     saveMobilePreferences,
     {
       transform: (current) => ({
-        sandboxEnvironments: { ...current.sandboxEnvironments, [environmentId]: sandboxName },
+        sandboxEnvironments: {
+          ...current.sandboxEnvironments,
+          ...Object.fromEntries(missing),
+        },
       }),
     },
     { label: "sandbox:remember-environment", reportFailure: false, reportDefect: false },
   );
+}
+
+async function rememberSandboxEnvironment(
+  environmentId: EnvironmentId,
+  sandboxName: string,
+): Promise<void> {
+  await rememberSandboxEnvironments([[environmentId, sandboxName]]);
+}
+
+const inFlightSandboxWakes = new Map<string, Promise<void>>();
+
+async function runWakeExistingSandboxEnvironment(input: {
+  readonly hostEnvironmentId: EnvironmentId;
+  readonly sandboxName: string;
+  readonly sandboxProfile?: string | null | undefined;
+  readonly sandboxEnvironmentId: EnvironmentId;
+}): Promise<void> {
+  const ready = await streamSandboxEnsure({
+    environmentId: input.hostEnvironmentId,
+    rpcInput: {
+      mode: "existing",
+      name: input.sandboxName,
+      ...(input.sandboxProfile ? { profile: input.sandboxProfile } : {}),
+    },
+  });
+  const sandboxName = ready.sandboxName ?? input.sandboxName;
+
+  await runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refresh, undefined, {
+    label: "sandbox:relay-discovery-refresh",
+    reportFailure: false,
+    reportDefect: false,
+  }).catch(() => undefined);
+
+  const existingEntry = appAtomRegistry
+    .get(environmentCatalog.catalogValueAtom)
+    .entries.get(input.sandboxEnvironmentId);
+  if (!existingEntry) {
+    const registered = await runAtomCommand(
+      appAtomRegistry,
+      environmentCatalog.register,
+      new RelayConnectionRegistration({
+        target: new RelayConnectionTarget({
+          environmentId:
+            (ready.connection.environmentId as EnvironmentId) ?? input.sandboxEnvironmentId,
+          label: sandboxName,
+        }),
+      }),
+      { label: "sandbox:connect-relay", reportFailure: false, reportDefect: true },
+    );
+    if (registered._tag !== "Success") {
+      throw new Error(
+        commandFailureMessage(
+          registered,
+          m(msg`Could not connect to the sandbox through ${{ connect: "S3 Connect" }}.`),
+        ),
+      );
+    }
+  } else if (!existingEntry.enabled) {
+    const enabled = await runAtomCommand(
+      appAtomRegistry,
+      environmentCatalog.setEnabled,
+      { environmentId: input.sandboxEnvironmentId, enabled: true },
+      { label: "sandbox:wake:enable", reportFailure: false, reportDefect: true },
+    );
+    if (enabled._tag !== "Success") {
+      throw new Error(
+        commandFailureMessage(enabled, m(msg("Could not start or connect to the sandbox."))),
+      );
+    }
+  } else {
+    const presentation = environmentPresentations.presentationAtom
+      ? appAtomRegistry.get(environmentPresentations.presentationAtom(input.sandboxEnvironmentId))
+      : null;
+    if (presentation?.connection.phase !== "connected") {
+      const retried = await runAtomCommand(
+        appAtomRegistry,
+        environmentCatalog.retryNow,
+        input.sandboxEnvironmentId,
+        { label: "sandbox:wake:retry", reportFailure: false, reportDefect: true },
+      );
+      if (retried._tag !== "Success") {
+        throw new Error(
+          commandFailureMessage(retried, m(msg("Could not start or connect to the sandbox."))),
+        );
+      }
+    }
+  }
+
+  setDeletedSandboxOverrides([input.sandboxEnvironmentId], false);
+  setLiveSandboxName(input.sandboxEnvironmentId, sandboxName);
+  await rememberSandboxEnvironment(input.sandboxEnvironmentId, sandboxName);
+
+  const readyAtom = Atom.make((get) => {
+    const presentation = environmentPresentations.presentationAtom
+      ? get(environmentPresentations.presentationAtom(input.sandboxEnvironmentId))
+      : null;
+    return (
+      presentation?.connection.phase === "connected" &&
+      get(environmentShell.statusAtom(input.sandboxEnvironmentId)) === "live" &&
+      Option.isSome(get(environmentShell.stateValueAtom(input.sandboxEnvironmentId)).snapshot) &&
+      get(serverEnvironment.configValueAtom(input.sandboxEnvironmentId)) !== null &&
+      sessionHasScope(
+        get(environmentSession.sessionStateAtom(input.sandboxEnvironmentId)),
+        AuthOrchestrationOperateScope,
+      )
+    );
+  });
+  if (!(await waitForAtom(readyAtom, SANDBOX_ENV_READY_TIMEOUT_MS))) {
+    throw new Error(m(msg`Timed out waiting for ${{ sandbox: sandboxName }} to finish syncing.`));
+  }
+
+  invalidateSandboxStatus(input.hostEnvironmentId, true);
+}
+
+/**
+ * Wakes a sleeping sandbox and waits until its connection, shell snapshot, config, and operate
+ * session are live again. Concurrent wake requests for the same sandbox share one operation.
+ */
+export async function wakeExistingSandboxEnvironment(input: {
+  readonly hostEnvironmentId: EnvironmentId;
+  readonly sandboxName: string;
+  readonly sandboxProfile?: string | null | undefined;
+  readonly sandboxEnvironmentId: EnvironmentId;
+}): Promise<void> {
+  const wakeKey = `${input.hostEnvironmentId}:${input.sandboxName}`;
+  const existing = inFlightSandboxWakes.get(wakeKey);
+  if (existing) return existing;
+  const wake = runWakeExistingSandboxEnvironment(input).finally(() => {
+    if (inFlightSandboxWakes.get(wakeKey) === wake) {
+      inFlightSandboxWakes.delete(wakeKey);
+    }
+  });
+  inFlightSandboxWakes.set(wakeKey, wake);
+  return wake;
 }
 
 export interface PreparedSandboxWorkspace {

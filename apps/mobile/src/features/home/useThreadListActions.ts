@@ -1,4 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { EnvironmentRpcUnavailableError, isRpcClientError } from "@t3tools/client-runtime/rpc";
 import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
@@ -6,6 +7,7 @@ import { showThreadUndoNotice } from "./thread-undo-notice";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Schema from "effect/Schema";
 import * as Haptics from "expo-haptics";
 import { msg, part, plural } from "gt-react-native";
 import { useRef } from "react";
@@ -46,7 +48,18 @@ import {
 import { getThreadListV2OrderedSection } from "../threads/threadListV2";
 import { threadCanArchive } from "./threadArchive";
 import { resolveThreadTitleRename } from "../threads/thread-title-rename";
+import {
+  canWakeSandboxEnvironment,
+  wakeSandboxEnvironmentForUnsettle,
+} from "../sandboxes/wakeSandboxEnvironment";
 import { useStableCallback } from "../../lib/useStableCallback";
+
+const isEnvironmentRpcUnavailableError = Schema.is(EnvironmentRpcUnavailableError);
+
+function isUnavailableUnsettleError(cause: Cause.Cause<unknown>): boolean {
+  const error = Cause.squash(cause);
+  return isEnvironmentRpcUnavailableError(error) || isRpcClientError(error);
+}
 
 function environmentConfigLoaded(environmentId: EnvironmentThreadShell["environmentId"]) {
   return appAtomRegistry.get(environmentServerConfigsAtom).has(environmentId);
@@ -210,9 +223,13 @@ function useThreadActionExecutor(
     latestPendingActions.current.set(key, pending);
     selectionHaptic();
     const succeeded = await (async () => {
+      const wakeableSandbox =
+        action === "unsettle" && canWakeSandboxEnvironment(thread.environmentId);
       if (
-        (action === "settle" || action === "unsettle") &&
-        !environmentConfigLoaded(thread.environmentId)
+        (action === "settle" && !environmentConfigLoaded(thread.environmentId)) ||
+        (action === "unsettle" &&
+          !environmentConfigLoaded(thread.environmentId) &&
+          !wakeableSandbox)
       ) {
         Dialog.alert(
           actionFailureTitle(action),
@@ -233,6 +250,31 @@ function useThreadActionExecutor(
         );
         return false;
       }
+      const initialWake =
+        action === "unsettle"
+          ? await wakeSandboxEnvironmentForUnsettle(thread.environmentId)
+          : null;
+      if (initialWake?.status === "failed") {
+        Dialog.alert(
+          m(msg`Could not wake ${{ sandbox: initialWake.sandboxName }}`),
+          initialWake.message,
+        );
+        return false;
+      }
+      if (
+        initialWake?.status === "not-wakeable" &&
+        !environmentConfigLoaded(thread.environmentId)
+      ) {
+        Dialog.alert(
+          actionFailureTitle(action),
+          m(
+            msg(
+              "This environment's server does not support settling yet. Update the server to use Settle.",
+            ),
+          ),
+        );
+        return false;
+      }
       if (action === "unsettle") ThreadUndo.invalidate("settle", key);
       onStarted?.();
       const localDeleteResult: {
@@ -241,20 +283,46 @@ function useThreadActionExecutor(
           readonly removedThreadIds: ReadonlyArray<EnvironmentThreadShell["id"]>;
         } | null;
       } = { current: null };
+      const retryWakeFailure: {
+        current: { readonly sandboxName: string; readonly message: string } | null;
+      } = { current: null };
       const result = await withThreadDismissal(
         key,
         async () => {
           if (action === "unsettle") {
-            // reason "user" pins the thread active: auto-settle stays
-            // suppressed until real activity clears the pin server-side.
-            return unsettleMutation({
-              environmentId: thread.environmentId,
-              input: {
-                threadId: thread.id,
-                reason: "user",
-                ...(restoreUnsettledAt === undefined ? {} : { restoreUnsettledAt }),
-              },
-            });
+            const sendUnsettle = () =>
+              // reason "user" pins the thread active: auto-settle stays
+              // suppressed until real activity clears the pin server-side.
+              unsettleMutation({
+                environmentId: thread.environmentId,
+                input: {
+                  threadId: thread.id,
+                  reason: "user",
+                  ...(restoreUnsettledAt === undefined ? {} : { restoreUnsettledAt }),
+                },
+              });
+            const unsettleResult = await sendUnsettle();
+            if (
+              initialWake?.status !== "woken" &&
+              unsettleResult._tag === "Failure" &&
+              isUnavailableUnsettleError(unsettleResult.cause)
+            ) {
+              const retryWake = await wakeSandboxEnvironmentForUnsettle(thread.environmentId, {
+                force: true,
+                refreshStatus: true,
+              });
+              if (retryWake.status === "failed") {
+                retryWakeFailure.current = {
+                  sandboxName: retryWake.sandboxName,
+                  message: retryWake.message,
+                };
+                return unsettleResult;
+              }
+              if (retryWake.status === "woken") {
+                return sendUnsettle();
+              }
+            }
+            return unsettleResult;
           }
           if (deletedSandbox) {
             const localMutation =
@@ -288,7 +356,14 @@ function useThreadActionExecutor(
         (result) => result._tag === "Success",
       );
       if (result._tag === "Failure") {
-        Dialog.alert(actionFailureTitle(action), actionFailureMessage(action, result.cause));
+        if (retryWakeFailure.current !== null) {
+          Dialog.alert(
+            m(msg`Could not wake ${{ sandbox: retryWakeFailure.current.sandboxName }}`),
+            retryWakeFailure.current.message,
+          );
+        } else {
+          Dialog.alert(actionFailureTitle(action), actionFailureMessage(action, result.cause));
+        }
         return false;
       }
       onSucceeded?.(result.value);
@@ -912,7 +987,21 @@ export function useThreadListActions(): {
     direction: ThreadMoveDestination,
     options?: { readonly skipActiveReorder?: boolean },
   ) => {
-    if (!checkThreadOperationPermission(thread, m(msg("Could not move thread")))) return false;
+    const isWakeableUnsettleMove =
+      typeof direction === "object" &&
+      direction.section === "active" &&
+      options?.skipActiveReorder === true &&
+      thread.settledOverride === "settled" &&
+      thread.pinnedAt == null &&
+      canWakeSandboxEnvironment(thread.environmentId);
+    if (
+      !checkThreadOperationPermission(
+        thread,
+        m(msg("Could not move thread")),
+        isWakeableUnsettleMove ? "triage" : "operate",
+      )
+    )
+      return false;
     if (getPendingThreadOrder() !== null || appAtomRegistry.get(threadDropBusyAtom)) return false;
     // Held rows could carry a pin or an order key that the server has replaced, so a move
     // first shows the latest rows. A replay still holds rows until it is live; then it waits.
@@ -938,9 +1027,15 @@ export function useThreadListActions(): {
       return settled;
     }
     if (section === "active" && options?.skipActiveReorder === true) {
-      if (!environmentConfigLoaded(thread.environmentId)) return false;
       const lifecycle = threadDropLifecycle(thread, "active", new Date().toISOString());
       if (!lifecycle.unpin && !lifecycle.unsettle && !lifecycle.unsnooze) return false;
+      const wakeableOnlyUnsettle =
+        !lifecycle.unpin &&
+        !lifecycle.unsnooze &&
+        lifecycle.unsettle &&
+        canWakeSandboxEnvironment(thread.environmentId);
+      if (!environmentConfigLoaded(thread.environmentId) && !wakeableOnlyUnsettle) return false;
+      if (!wakeableOnlyUnsettle && !hasThreadOperationPermission(thread, "operate")) return false;
       appAtomRegistry.set(threadDropBusyAtom, true);
       const moved =
         (!lifecycle.unpin || (await unpinThread(thread))) &&
@@ -1151,7 +1246,10 @@ export function useThreadListActions(): {
         failures.push(m(msg("This connection cannot change threads.")));
         continue;
       }
-      if (!environmentConfigLoaded(thread.environmentId)) {
+      if (
+        !environmentConfigLoaded(thread.environmentId) &&
+        !canWakeSandboxEnvironment(thread.environmentId)
+      ) {
         failures.push(
           m(
             msg(
@@ -1168,11 +1266,45 @@ export function useThreadListActions(): {
     await Promise.all(
       eligible.map(async (thread) => {
         const key = scopedThreadKey(thread.environmentId, thread.id);
+        const wake = await wakeSandboxEnvironmentForUnsettle(thread.environmentId);
+        if (wake.status === "failed") {
+          failures.push(wake.message);
+          return;
+        }
+        if (wake.status === "not-wakeable" && !environmentConfigLoaded(thread.environmentId)) {
+          failures.push(
+            m(
+              msg(
+                "This environment's server does not support settling yet. Update the server to use Settle.",
+              ),
+            ),
+          );
+          return;
+        }
         ThreadUndo.invalidate("settle", key);
-        const result = await unsettleMutation({
-          environmentId: thread.environmentId,
-          input: { threadId: thread.id, reason: "user" },
-        });
+        const sendUnsettle = () =>
+          unsettleMutation({
+            environmentId: thread.environmentId,
+            input: { threadId: thread.id, reason: "user" },
+          });
+        let result = await sendUnsettle();
+        if (
+          wake.status !== "woken" &&
+          result._tag === "Failure" &&
+          isUnavailableUnsettleError(result.cause)
+        ) {
+          const retryWake = await wakeSandboxEnvironmentForUnsettle(thread.environmentId, {
+            force: true,
+            refreshStatus: true,
+          });
+          if (retryWake.status === "failed") {
+            failures.push(retryWake.message);
+            return;
+          }
+          if (retryWake.status === "woken") {
+            result = await sendUnsettle();
+          }
+        }
         if (result._tag === "Failure") {
           failures.push(causeErrorText(result.cause, m(ACTION_FAILURES.unsettle)));
           return;

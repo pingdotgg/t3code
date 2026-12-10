@@ -23,8 +23,10 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import {
+  collectMatchedSandboxEnvironmentIds,
   extractSandboxNameFromCatalogEntry,
   findMatchingSandboxEnvironmentIds,
+  findSandboxEntryForEnvironment,
   formatSandboxDisplayLabel,
   isSandboxAsleepErrorMessage,
   isSandboxCatalogEntry,
@@ -47,8 +49,10 @@ import {
 import { m } from "../i18n/messages";
 
 export {
+  collectMatchedSandboxEnvironmentIds,
   extractSandboxNameFromCatalogEntry,
   findMatchingSandboxEnvironmentIds,
+  findSandboxEntryForEnvironment,
   formatSandboxDisplayLabel,
   isSandboxAsleepErrorMessage,
   isSandboxCatalogEntry,
@@ -61,6 +65,7 @@ export {
 };
 
 export const SANDBOX_ENVIRONMENT_IDS_STORAGE_KEY = "t3code:sandbox-environment-ids:v1";
+export const SANDBOX_ENVIRONMENT_NAMES_STORAGE_KEY = "t3code:sandbox-environment-names:v1";
 export const DELETED_SANDBOX_ENVIRONMENT_IDS_STORAGE_KEY =
   "t3code:deleted-sandbox-environment-ids:v1";
 export const LAST_USED_NON_SANDBOX_ENVIRONMENT_STORAGE_KEY =
@@ -127,7 +132,7 @@ export function findDeletedSandboxEnvironmentIds(input: {
 export function collectSandboxEnvironmentIds(input: {
   readonly catalogEntries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>;
   readonly persistedSandboxIds: Iterable<EnvironmentId>;
-  readonly matchedSandboxEnvironmentIds?: Iterable<EnvironmentId>;
+  readonly matchedSandboxEnvironmentIds?: Iterable<EnvironmentId> | undefined;
   readonly localEnvironmentId?: EnvironmentId | null;
 }): Set<EnvironmentId> {
   const result = new Set<EnvironmentId>();
@@ -156,6 +161,41 @@ export function collectSandboxEnvironmentIds(input: {
   }
 
   return result;
+}
+
+/**
+ * Selects the host environment through which sandbox control-plane operations can run: the local
+ * or primary environment when present, or a connected non-sandbox environment on hosted web.
+ */
+export function selectSandboxHostEnvironmentId(input: {
+  readonly localEnvironmentId: EnvironmentId | null;
+  readonly primaryEnvironmentId: EnvironmentId | null;
+  readonly catalogEntries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>;
+  readonly connectionPhases: ReadonlyMap<EnvironmentId, string>;
+  readonly sandboxEnvironmentIds: ReadonlySet<EnvironmentId>;
+  readonly excludeEnvironmentId?: EnvironmentId | null;
+}): EnvironmentId | null {
+  if (
+    input.localEnvironmentId !== null &&
+    input.localEnvironmentId !== input.excludeEnvironmentId
+  ) {
+    return input.localEnvironmentId;
+  }
+  if (
+    input.primaryEnvironmentId !== null &&
+    input.primaryEnvironmentId !== input.excludeEnvironmentId
+  ) {
+    return input.primaryEnvironmentId;
+  }
+  for (const [environmentId, entry] of input.catalogEntries) {
+    if (environmentId === input.excludeEnvironmentId) continue;
+    if (!entry.enabled) continue;
+    if (input.connectionPhases.get(environmentId) !== "connected") continue;
+    if (input.sandboxEnvironmentIds.has(environmentId)) continue;
+    if (isSandboxCatalogEntry(entry)) continue;
+    return environmentId;
+  }
+  return null;
 }
 
 export function resolvePreferredNewThreadProjectRef(input: {

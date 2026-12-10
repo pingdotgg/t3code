@@ -147,6 +147,7 @@ export function resolveBulkThreadActions(input: {
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly now: string;
   readonly settlementEnvironmentIds: ReadonlySet<EnvironmentId>;
+  readonly unsettleEnvironmentIds?: ReadonlySet<EnvironmentId>;
   readonly snoozeEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly pinningEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly titleRegenerationEnvironmentIds: ReadonlySet<EnvironmentId>;
@@ -173,15 +174,19 @@ export function resolveBulkThreadActions(input: {
     const canTriage = canOperate || input.isTriageAllowed(envId);
     const canLocalArchiveOrDelete = input.canLocalArchiveOrDeleteEnvironment?.(envId) === true;
     const settlementSupported = input.settlementEnvironmentIds.has(envId);
+    const unsettleSupported =
+      settlementSupported || input.unsettleEnvironmentIds?.has(envId) === true;
     const snoozeSupported = input.snoozeEnvironmentIds.has(envId);
     const pinningSupported = input.pinningEnvironmentIds.has(envId);
     const titleRegenSupported = input.titleRegenerationEnvironmentIds.has(envId);
     const isSnoozed = snoozeSupported && effectiveSnoozed(thread, { now: input.now });
 
-    if (canTriage && settlementSupported) {
+    if (canTriage) {
       if (thread.settledOverride === "settled") {
-        if (input.queuedThreadKeys?.has(key) !== true) unsettle.push(thread);
-      } else {
+        if (unsettleSupported && input.queuedThreadKeys?.has(key) !== true) {
+          unsettle.push(thread);
+        }
+      } else if (settlementSupported) {
         settle.push(thread);
       }
     }
@@ -218,7 +223,12 @@ export function resolveBulkThreadActions(input: {
         ? "unsettle"
         : archive.length > 0 &&
             input.threads.every(
-              (thread) => !input.settlementEnvironmentIds.has(thread.environmentId),
+              (thread) =>
+                !input.settlementEnvironmentIds.has(thread.environmentId) &&
+                !(
+                  thread.settledOverride === "settled" &&
+                  input.unsettleEnvironmentIds?.has(thread.environmentId) === true
+                ),
             )
           ? "archive"
           : null;

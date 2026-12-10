@@ -176,7 +176,9 @@ import { primaryServerKeybindingsAtom } from "../state/server";
 import {
   canWakeSandboxEnvironment,
   isDeletedSandboxEnvironment,
+  type SandboxSleepStateSnapshot,
   useSandboxEnvironmentIds,
+  useSandboxHostEnvironmentId,
   useSandboxSleepStates,
 } from "../state/sandbox";
 import { environmentProjects } from "../state/projects";
@@ -421,6 +423,9 @@ interface SidebarThreadPartitionInput {
   readonly delegatedUnderParent: ReadonlySet<string>;
   readonly serverConfigs: ReadonlyMap<EnvironmentId, EnvironmentServerConfig>;
   readonly connectedEnvironmentIds: readonly EnvironmentId[];
+  readonly sandboxHostEnvironmentId: EnvironmentId | null;
+  readonly sandboxEnvironmentIds: ReadonlySet<EnvironmentId>;
+  readonly sandboxSleepStates: SandboxSleepStateSnapshot;
   readonly optimisticDrop: SidebarOptimisticDrop | null;
   readonly workingShelfEnabled: boolean;
   /** Boring mode: folders list active threads by the user's latest message. */
@@ -468,6 +473,9 @@ function useSidebarThreads(input: {
   readonly scopedProjectKeys: ReadonlySet<string> | null;
   readonly serverConfigs: ReadonlyMap<EnvironmentId, EnvironmentServerConfig>;
   readonly connectedEnvironmentIds: readonly EnvironmentId[];
+  readonly sandboxHostEnvironmentId: EnvironmentId | null;
+  readonly sandboxEnvironmentIds: ReadonlySet<EnvironmentId>;
+  readonly sandboxSleepStates: SandboxSleepStateSnapshot;
   readonly optimisticDrop: SidebarOptimisticDrop | null;
   readonly threads: readonly EnvironmentThreadShell[];
   readonly delegatedUnderParent: ReadonlySet<string>;
@@ -483,6 +491,9 @@ function useSidebarThreads(input: {
     scopedProjectKeys,
     serverConfigs,
     connectedEnvironmentIds,
+    sandboxHostEnvironmentId,
+    sandboxEnvironmentIds,
+    sandboxSleepStates,
     optimisticDrop,
     threads,
     delegatedUnderParent,
@@ -539,6 +550,9 @@ function useSidebarThreads(input: {
     delegatedUnderParent,
     serverConfigs,
     connectedEnvironmentIds,
+    sandboxHostEnvironmentId,
+    sandboxEnvironmentIds,
+    sandboxSleepStates,
     optimisticDrop,
     workingShelfEnabled,
     sortActiveBySend: folderGroups !== null,
@@ -693,6 +707,9 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     scopedProjectKeys,
     delegatedUnderParent,
     serverConfigs,
+    sandboxHostEnvironmentId,
+    sandboxEnvironmentIds,
+    sandboxSleepStates,
     optimisticDrop,
     workingShelfEnabled,
     sortActiveBySend,
@@ -706,7 +723,13 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     scopedProjectKeys,
     delegatedUnderParent,
     snoozeEnvironmentIds: serverConfigs,
-    settlementEnvironmentIds: serverConfigs,
+    settlementEnvironmentIds: {
+      has: (environmentId) =>
+        serverConfigs.has(environmentId) ||
+        (sandboxHostEnvironmentId !== null &&
+          sandboxEnvironmentIds.has(environmentId) &&
+          sandboxSleepStates.byEnvironmentId.get(environmentId) !== "deleted"),
+    },
     workingShelfEnabled,
     sortActiveBySend,
     isWorking: inboxObservation.isWorking,
@@ -746,6 +769,17 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     serverConfigs,
     connectedEnvironmentIds: input.connectedEnvironmentIds,
   });
+  if (sandboxHostEnvironmentId !== null) {
+    for (const thread of partition.settledThreads) {
+      if (
+        sandboxEnvironmentIds.has(thread.environmentId) &&
+        sandboxSleepStates.byEnvironmentId.get(thread.environmentId) !== "deleted" &&
+        threadTriagePermitted(thread.environmentId)
+      ) {
+        draggableThreadKeys.add(threadShellKey(thread));
+      }
+    }
+  }
   return {
     pinnedThreads:
       optimisticDrop?.section !== "pinned" || optimisticDrop.order === null
@@ -862,8 +896,9 @@ function useSidebarLookups() {
   const projectGroups = useSidebarProjectGroups();
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const sandboxEnvironmentIds = useSandboxEnvironmentIds(primaryEnvironmentId);
-  const sandboxSleepStates = useSandboxSleepStates(primaryEnvironmentId);
+  const sandboxHostEnvironmentId = useSandboxHostEnvironmentId();
+  const sandboxEnvironmentIds = useSandboxEnvironmentIds(sandboxHostEnvironmentId);
+  const sandboxSleepStates = useSandboxSleepStates(sandboxHostEnvironmentId);
   const environmentLabelById = new Map(
     environments.map((environment) => [environment.environmentId, environment.label] as const),
   );
@@ -911,6 +946,7 @@ function useSidebarLookups() {
     serverConfigs,
     projectGroups,
     environmentLabelById,
+    sandboxHostEnvironmentId,
     sandboxEnvironmentIds,
     sandboxSleepStates,
     providerEntriesByEnvironment,
@@ -993,6 +1029,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     serverConfigs,
     projectGroups,
     environmentLabelById,
+    sandboxHostEnvironmentId,
     sandboxEnvironmentIds,
     sandboxSleepStates,
     providerEntriesByEnvironment,
@@ -1459,6 +1496,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     scopedProjectKeys,
     serverConfigs,
     connectedEnvironmentIds,
+    sandboxHostEnvironmentId,
+    sandboxEnvironmentIds,
+    sandboxSleepStates,
     optimisticDrop,
     threads: listedThreads,
     delegatedUnderParent,
@@ -2469,16 +2509,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (thread === undefined || listed === undefined) return null;
     // An unpinned member of a pinned group lists under Pinned. A drop there pins it.
     const source = listed === "pinned" && thread.pinnedAt == null ? "active" : listed;
+    const canWakeUnsettle =
+      source === "settled" &&
+      thread.settledOverride === "settled" &&
+      threadTriagePermitted(thread.environmentId) &&
+      canWakeSandboxEnvironment(thread.environmentId);
     const plan = planSidebarThreadDrop({
       activeKey,
       activeSection: source,
       activePinned: thread.pinnedAt != null,
       activeSettled: thread.settledOverride === "settled",
-      supportsSettlement: serverConfigs.has(thread.environmentId),
+      supportsSettlement: serverConfigs.has(thread.environmentId) || canWakeUnsettle,
       target,
       pinnedOrder: pinnedKeys,
       pinnedKeysById,
-      reorderableKeys,
+      reorderableKeys:
+        canWakeUnsettle && target.section === "active"
+          ? new Set([...reorderableKeys, activeKey])
+          : reorderableKeys,
       activeOrder: activeKeys,
       activeKeysById,
     });
@@ -2535,15 +2583,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         : plan.kind === "reorder-pinned" || plan.kind === "move-active"
           ? plan.assignments
           : [];
-    if (
-      !checkThreadOperations(
-        [activeKey, ...assignments.map(({ id }) => id)].flatMap((key) => {
-          const thread = threadByKey.get(key);
-          return thread ? [thread] : [];
-        }),
-      )
-    )
-      return;
+    const wakeUnsettleActive =
+      plan.kind === "move-active" &&
+      plan.unsettle &&
+      canWakeSandboxEnvironment(activeThread.environmentId);
+    const otherAssignmentThreads = assignments
+      .filter(({ id }) => id !== activeKey)
+      .flatMap((assignment) => {
+        const thread = threadByKey.get(assignment.id);
+        return thread ? [thread] : [];
+      });
+    const permitted = wakeUnsettleActive
+      ? checkThreadOperations([activeThread], true) &&
+        (otherAssignmentThreads.length === 0 || checkThreadOperations(otherAssignmentThreads))
+      : checkThreadOperations(
+          [activeKey, ...assignments.map(({ id }) => id)].flatMap((key) => {
+            const thread = threadByKey.get(key);
+            return thread ? [thread] : [];
+          }),
+        );
+    if (!permitted) return;
     const drop = {
       key: activeKey,
       sourceSection: planned.source,
@@ -4059,6 +4118,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           settlementSupported={
                             serverConfigs.has(thread.environmentId) ||
                             (section === "settled" &&
+                              sandboxHostEnvironmentId !== null &&
                               sandboxEnvironmentIds.has(thread.environmentId) &&
                               sandboxSleepStates.byEnvironmentId.get(thread.environmentId) !==
                                 "deleted")

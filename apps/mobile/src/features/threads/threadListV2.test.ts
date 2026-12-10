@@ -1448,5 +1448,45 @@ describe("thread multi-select state and bulk action planning", () => {
     });
     expect(deletedPlan.archive.map((thread) => thread.id)).toEqual(["deleted-sandbox-running"]);
     expect(deletedPlan.delete.map((thread) => thread.id)).toEqual(["deleted-sandbox-running"]);
+
+    const sleepingSandboxEnv = EnvironmentId.make("sleeping-sandbox");
+    const sleepingSettled = makeThread({
+      id: ThreadId.make("sleeping-settled"),
+      environmentId: sleepingSandboxEnv,
+      title: "Sleeping settled",
+      settledOverride: "settled",
+    });
+    const sleepingActive = makeThread({
+      id: ThreadId.make("sleeping-active"),
+      environmentId: sleepingSandboxEnv,
+      title: "Sleeping active",
+    });
+    const sleepingSettledPlan = resolveBulkThreadActions({
+      threads: [sleepingSettled],
+      now: NOW,
+      settlementEnvironmentIds: supported,
+      unsettleEnvironmentIds: new Set([sleepingSandboxEnv]),
+      snoozeEnvironmentIds: supported,
+      pinningEnvironmentIds: supported,
+      titleRegenerationEnvironmentIds: supported,
+      canOperateEnvironment: () => false,
+      isTriageAllowed: (id) => id === sleepingSandboxEnv,
+    });
+    expect(sleepingSettledPlan.primaryAction).toBe("unsettle");
+    expect(sleepingSettledPlan.unsettle.map((thread) => thread.id)).toEqual(["sleeping-settled"]);
+
+    const sleepingActivePlan = resolveBulkThreadActions({
+      threads: [sleepingActive],
+      now: NOW,
+      settlementEnvironmentIds: supported,
+      unsettleEnvironmentIds: new Set([sleepingSandboxEnv]),
+      snoozeEnvironmentIds: supported,
+      pinningEnvironmentIds: supported,
+      titleRegenerationEnvironmentIds: supported,
+      canOperateEnvironment: () => false,
+      isTriageAllowed: (id) => id === sleepingSandboxEnv,
+    });
+    expect(sleepingActivePlan.settle).toEqual([]);
+    expect(sleepingActivePlan.unsettle).toEqual([]);
   });
 });

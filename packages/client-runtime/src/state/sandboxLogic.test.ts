@@ -3,9 +3,11 @@ import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
-import { RelayConnectionTarget } from "../connection/model.ts";
+import { PrimaryConnectionTarget, RelayConnectionTarget } from "../connection/model.ts";
 import {
+  collectMatchedSandboxEnvironmentIds,
   findCatalogEnvironmentForSandboxConnection,
+  findSandboxEntryForEnvironment,
   isSandboxCreatedByT3,
   matchSandboxConnectedEnvironment,
   partitionT3Sandboxes,
@@ -94,6 +96,104 @@ describe("matchSandboxConnectedEnvironment", () => {
         new Map([[relayEnv, relayEntry("api-fix")]]),
       ),
     ).toBeNull();
+  });
+});
+
+describe("findSandboxEntryForEnvironment and collectMatchedSandboxEnvironmentIds", () => {
+  const hostEnv = EnvironmentId.make("env-host");
+  const primaryEnv = EnvironmentId.make("env-primary");
+  const disabledRelayEnv = EnvironmentId.make("env-disabled-relay");
+  const entries = new Map<EnvironmentId, ConnectionCatalogEntry>([
+    [
+      primaryEnv,
+      {
+        target: new PrimaryConnectionTarget({
+          environmentId: primaryEnv,
+          label: "primary",
+          httpBaseUrl: "http://127.0.0.1:3773",
+          wsBaseUrl: "ws://127.0.0.1:3773",
+        }),
+        profile: Option.none(),
+        enabled: true,
+      },
+    ],
+    [relayEnv, relayEntry("container-hostname-123")],
+    [
+      disabledRelayEnv,
+      {
+        target: new RelayConnectionTarget({
+          environmentId: disabledRelayEnv,
+          label: "Renamed Sandbox",
+        }),
+        profile: Option.none(),
+        enabled: false,
+      },
+    ],
+    [
+      hostEnv,
+      {
+        target: new RelayConnectionTarget({ environmentId: hostEnv, label: "host" }),
+        profile: Option.none(),
+        enabled: true,
+      },
+    ],
+  ]);
+
+  it("matches a relay sandbox by s3EnvironmentId even when its label differs or entry is disabled", () => {
+    const sandboxes = [
+      { name: "api-fix", sshHost: null, s3EnvironmentId: relayEnv },
+      { name: "sleepy-box", sshHost: null, s3EnvironmentId: disabledRelayEnv },
+    ];
+    expect(
+      findSandboxEntryForEnvironment({
+        environmentId: relayEnv,
+        sandboxes,
+        catalogEntries: entries,
+      }),
+    ).toEqual(sandboxes[0]);
+    expect(
+      findSandboxEntryForEnvironment({
+        environmentId: disabledRelayEnv,
+        sandboxes,
+        catalogEntries: entries,
+      }),
+    ).toEqual(sandboxes[1]);
+  });
+
+  it("falls back to knownSandboxName when s3EnvironmentId is absent", () => {
+    const sandboxes = [{ name: "api-fix", sshHost: null, s3EnvironmentId: null }];
+    expect(
+      findSandboxEntryForEnvironment({
+        environmentId: relayEnv,
+        sandboxes,
+        catalogEntries: entries,
+        knownSandboxName: "api-fix",
+      }),
+    ).toEqual(sandboxes[0]);
+    expect(
+      findSandboxEntryForEnvironment({
+        environmentId: primaryEnv,
+        sandboxes,
+        catalogEntries: entries,
+        knownSandboxName: "api-fix",
+      }),
+    ).toBeNull();
+  });
+
+  it("collects matched sandbox environment IDs including disabled s3EnvironmentId entries and excluding host/primary", () => {
+    const sandboxes = [
+      { name: "api-fix", sshHost: null, s3EnvironmentId: relayEnv },
+      { name: "sleepy-box", sshHost: null, s3EnvironmentId: disabledRelayEnv },
+      { name: "host-box", sshHost: null, s3EnvironmentId: hostEnv },
+      { name: "primary-box", sshHost: null, s3EnvironmentId: primaryEnv },
+    ];
+    expect(
+      collectMatchedSandboxEnvironmentIds({
+        sandboxes,
+        catalogEntries: entries,
+        hostEnvironmentId: hostEnv,
+      }),
+    ).toEqual([relayEnv, disabledRelayEnv]);
   });
 });
 

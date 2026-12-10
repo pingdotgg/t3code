@@ -1,5 +1,8 @@
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { EnvironmentRpcUnavailableError, isRpcClientError } from "@t3tools/client-runtime/rpc";
+import * as Cause from "effect/Cause";
+import * as Schema from "effect/Schema";
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useSidebarWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceTabBar";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
@@ -248,6 +251,18 @@ import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
 import type { OrchestrationV2ProviderSession } from "@t3tools/contracts";
 import { voiceInputBlocksSubmission } from "@t3tools/client-runtime/voice-input";
 import { McpServerIconsProvider } from "./McpServerIconsContext";
+import {
+  useCanWakeSandboxEnvironment,
+  wakeSandboxEnvironmentForUnsettle,
+  type WakeSandboxForUnsettleResult,
+} from "../sandboxes/wakeSandboxEnvironment";
+
+const isEnvironmentRpcUnavailableError = Schema.is(EnvironmentRpcUnavailableError);
+
+function isUnavailableUnsettleError(cause: Cause.Cause<unknown>): boolean {
+  const error = Cause.squash(cause);
+  return isEnvironmentRpcUnavailableError(error) || isRpcClientError(error);
+}
 
 export interface ThreadDetailScreenProps {
   readonly draftMode?: {
@@ -711,6 +726,7 @@ function ThreadDetailBody(
     }, []),
   );
   const configLoaded = props.serverConfig !== null;
+  const canWakeSandbox = useCanWakeSandboxEnvironment(props.environmentId);
   const snoozed = configLoaded && effectiveSnoozed(props.selectedThread, { now: lifecycleNow });
   const snoozedUntil = props.selectedThread.snoozedUntil;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- arms a timer that refreshes the lifecycle clock when the thread's snooze expires
@@ -736,7 +752,8 @@ function ThreadDetailBody(
       recovery: props.selectedThread.limitRecovery,
       snoozedUntil,
     });
-  const settled = configLoaded && props.selectedThread.settledOverride === "settled";
+  const settled =
+    (configLoaded || canWakeSandbox) && props.selectedThread.settledOverride === "settled";
   const wokeAt = configLoaded ? threadWokeAt(props.selectedThread, { now: lifecycleNow }) : null;
   const woke = isThreadWokeUnseen({
     wokeAt,
@@ -757,6 +774,24 @@ function ThreadDetailBody(
       retryAt: null,
     };
     props.setStatusRequests((current) => ({ ...current, [request.threadKey]: request }));
+    const clearStatusRequest = () =>
+      props.setStatusRequests((current) =>
+        current[request.threadKey] !== request
+          ? current
+          : { ...current, [request.threadKey]: undefined },
+      );
+    let initialWake: WakeSandboxForUnsettleResult | null = null;
+    if (action === "unsettle") {
+      initialWake = await wakeSandboxEnvironmentForUnsettle(props.environmentId);
+      if (initialWake.status === "failed") {
+        clearStatusRequest();
+        Dialog.alert(
+          gt`Could not wake ${{ sandbox: initialWake.sandboxName }}`,
+          initialWake.message,
+        );
+        return;
+      }
+    }
     const target = {
       environmentId: props.environmentId,
       input: { threadId: props.selectedThread.id },
@@ -767,7 +802,7 @@ function ThreadDetailBody(
       recovery.runId === props.selectedThread.latestRun?.runId &&
       snoozedUntil !== null &&
       Date.parse(snoozedUntil) === Date.parse(recovery.resetAt);
-    const result =
+    let result =
       action === "stop"
         ? await interruptThreadTurn(target)
         : action === "wake"
@@ -790,6 +825,25 @@ function ThreadDetailBody(
                 ...target,
                 input: { ...target.input, visitedAt: wokeAt ?? lifecycleNow },
               });
+    if (
+      action === "unsettle" &&
+      initialWake?.status !== "woken" &&
+      result._tag === "Failure" &&
+      isUnavailableUnsettleError(result.cause)
+    ) {
+      const retryWake = await wakeSandboxEnvironmentForUnsettle(props.environmentId, {
+        force: true,
+        refreshStatus: true,
+      });
+      if (retryWake.status === "failed") {
+        clearStatusRequest();
+        Dialog.alert(gt`Could not wake ${{ sandbox: retryWake.sandboxName }}`, retryWake.message);
+        return;
+      }
+      if (retryWake.status === "woken") {
+        result = await unsettleThread({ ...target, input: { ...target.input, reason: "user" } });
+      }
+    }
     props.setStatusRequests((current) =>
       current[request.threadKey] !== request
         ? current

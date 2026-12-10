@@ -23,7 +23,11 @@ import { msg, T, useGT, useMessages, Var, plural, part, select } from "gt-react"
 import { BoxIcon, FolderGit2Icon, LoaderCircleIcon, MoonIcon, TerminalIcon } from "lucide-react";
 import { m, type MessageResolver } from "../i18n/messages";
 import { useEnvironment, usePrimaryEnvironmentId } from "../state/environments";
-import { useSandboxEnvironmentIds, useSandboxSleepStates } from "../state/sandbox";
+import {
+  useSandboxEnvironmentIds,
+  useSandboxHostEnvironmentId,
+  useSandboxSleepStates,
+} from "../state/sandbox";
 import { formatSandboxDisplayLabel } from "../state/sandbox.logic";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { useProject } from "../state/entities";
@@ -1227,15 +1231,19 @@ export function ThreadRowTrailingStatus({ thread }: { thread: SidebarThreadSumma
   });
   const environment = useEnvironment(thread.environmentId);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const sandboxEnvironmentIds = useSandboxEnvironmentIds(primaryEnvironmentId);
-  const sandboxSleepStates = useSandboxSleepStates(primaryEnvironmentId);
+  const sandboxHostEnvironmentId = useSandboxHostEnvironmentId();
+  const sandboxEnvironmentIds = useSandboxEnvironmentIds(sandboxHostEnvironmentId);
+  const sandboxSleepStates = useSandboxSleepStates(sandboxHostEnvironmentId);
   const isSandboxThread = sandboxEnvironmentIds.has(thread.environmentId);
   const sandboxSleepState = isSandboxThread
     ? (sandboxSleepStates.byEnvironmentId.get(thread.environmentId) ?? null)
     : null;
   const isRemoteThread = thread.environmentId !== primaryEnvironmentId;
   const remoteEnvLabel = environment?.label ?? null;
-  const sandboxName = isSandboxThread ? formatSandboxDisplayLabel(remoteEnvLabel) : null;
+  const sandboxName = isSandboxThread
+    ? (sandboxSleepStates.sandboxNameByEnvironmentId.get(thread.environmentId) ??
+      formatSandboxDisplayLabel(remoteEnvLabel))
+    : null;
   const threadEnvironmentLabel = isSandboxThread
     ? sandboxSleepState === "asleep"
       ? sandboxName

@@ -279,7 +279,12 @@ export function matchSandboxConnectedEnvironment(
 ): EnvironmentId | null {
   if (sandbox.s3EnvironmentId) {
     const entry = entries.get(sandbox.s3EnvironmentId as EnvironmentId);
-    if (entry && entry.enabled && entry.unsupportedReason === undefined) {
+    if (
+      entry &&
+      entry.target._tag !== "PrimaryConnectionTarget" &&
+      entry.enabled &&
+      entry.unsupportedReason === undefined
+    ) {
       return sandbox.s3EnvironmentId as EnvironmentId;
     }
   }
@@ -305,6 +310,86 @@ export function matchSandboxConnectedEnvironment(
     }
   }
   return null;
+}
+
+/**
+ * Finds the `SandboxEntry` corresponding to a saved environment ID, prioritizing explicit
+ * `s3EnvironmentId` links over connected-environment matching, persisted names, and legacy SSH/label
+ * fallbacks.
+ */
+export function findSandboxEntryForEnvironment<
+  T extends Pick<SandboxEntry, "name" | "sshHost" | "s3EnvironmentId">,
+>(input: {
+  readonly environmentId: EnvironmentId;
+  readonly sandboxes: ReadonlyArray<T>;
+  readonly catalogEntries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>;
+  readonly knownSandboxName?: string | null | undefined;
+}): T | null {
+  for (const candidate of input.sandboxes) {
+    if (candidate.s3EnvironmentId === input.environmentId) {
+      return candidate;
+    }
+  }
+  for (const candidate of input.sandboxes) {
+    if (matchSandboxConnectedEnvironment(candidate, input.catalogEntries) === input.environmentId) {
+      return candidate;
+    }
+  }
+  const entry = input.catalogEntries.get(input.environmentId);
+  if (entry?.target._tag === "PrimaryConnectionTarget") {
+    return null;
+  }
+  const knownName = input.knownSandboxName?.trim() || null;
+  const extractedName = entry ? extractSandboxNameFromCatalogEntry(entry) : null;
+  for (const candidate of input.sandboxes) {
+    if (
+      (knownName !== null && candidate.name === knownName) ||
+      (extractedName !== null && candidate.name === extractedName)
+    ) {
+      return candidate;
+    }
+    if (
+      entry &&
+      catalogEntryHasSshHost(entry, candidate.sshHost?.trim() || `sbx-${candidate.name}`)
+    ) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+/**
+ * Collects all catalog environment IDs (including disabled relay entries with a matching
+ * `s3EnvironmentId`) that correspond to the provided sandboxes.
+ */
+export function collectMatchedSandboxEnvironmentIds(input: {
+  readonly sandboxes: ReadonlyArray<Pick<SandboxEntry, "name" | "sshHost" | "s3EnvironmentId">>;
+  readonly catalogEntries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>;
+  readonly hostEnvironmentId?: EnvironmentId | null;
+}): EnvironmentId[] {
+  const matched = new Set<EnvironmentId>();
+  for (const sandbox of input.sandboxes) {
+    if (sandbox.s3EnvironmentId) {
+      const s3EnvId = sandbox.s3EnvironmentId as EnvironmentId;
+      const entry = input.catalogEntries.get(s3EnvId);
+      if (
+        entry &&
+        entry.target._tag !== "PrimaryConnectionTarget" &&
+        s3EnvId !== input.hostEnvironmentId
+      ) {
+        matched.add(s3EnvId);
+      }
+    }
+    const connectedId = matchSandboxConnectedEnvironment(sandbox, input.catalogEntries);
+    if (
+      connectedId !== null &&
+      connectedId !== input.hostEnvironmentId &&
+      input.catalogEntries.get(connectedId)?.target._tag !== "PrimaryConnectionTarget"
+    ) {
+      matched.add(connectedId);
+    }
+  }
+  return [...matched];
 }
 
 /** The saved connection a sandbox's connection details point at, when it is on and usable. */

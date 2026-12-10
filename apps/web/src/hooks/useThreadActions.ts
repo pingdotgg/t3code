@@ -5,6 +5,7 @@ import {
   scopeThreadRef,
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
+import { EnvironmentRpcUnavailableError, isRpcClientError } from "@t3tools/client-runtime/rpc";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { canSnooze, threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
@@ -35,9 +36,12 @@ import {
   readLastUsedNonSandboxEnvironmentId,
   readSandboxEnvironmentIds,
   resolveWakeableSandboxForEnvironment,
+  resolveWakeableSandboxForEnvironmentAsync,
+  type WakeableSandboxTarget,
   wakeExistingSandboxEnvironment,
 } from "../state/sandbox";
 import { resolvePreferredNewThreadProjectRef } from "../state/sandbox.logic";
+import { environmentPresentations } from "../state/presentation";
 import { environmentSession, readEnvironmentScope } from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
@@ -311,6 +315,34 @@ function threadOperationFailure(target: ScopedThreadRef) {
           }),
         ),
       );
+}
+
+const isEnvironmentRpcUnavailableError = Schema.is(EnvironmentRpcUnavailableError);
+
+function isUnavailableUnsettleError(cause: Cause.Cause<unknown>): boolean {
+  const error = Cause.squash(cause);
+  return isEnvironmentRpcUnavailableError(error) || isRpcClientError(error);
+}
+
+async function wakeSandboxForUnsettle(wakeable: WakeableSandboxTarget) {
+  if (wakeable.sleepState !== "waking") {
+    toastManager.add({
+      type: "info",
+      title: m(msg`Waking sandbox ${{ sandbox: wakeable.sandboxName }}…`),
+    });
+  }
+  try {
+    await wakeExistingSandboxEnvironment({
+      hostEnvironmentId: wakeable.hostEnvironmentId,
+      sandboxName: wakeable.sandboxName,
+      ...(wakeable.sandboxProfile !== undefined ? { sandboxProfile: wakeable.sandboxProfile } : {}),
+      sandboxEnvironmentId: wakeable.sandboxEnvironmentId,
+      waitForProviders: false,
+    });
+    return AsyncResult.success(undefined);
+  } catch (error) {
+    return AsyncResult.failure(Cause.fail(error));
+  }
 }
 
 export function useThreadActions() {
@@ -918,8 +950,14 @@ export function useThreadActions() {
   };
 
   const unsettleThread = async (target: ScopedThreadRef, restoreUnsettledAt?: string | null) => {
-    const wakeable = resolveWakeableSandboxForEnvironment(target.environmentId);
     const configLoaded = readEnvironmentServerConfigLoaded(target.environmentId);
+    const connectionPhase =
+      appAtomRegistry.get(environmentPresentations.presentationsAtom).get(target.environmentId)
+        ?.connection.phase ?? null;
+    const wakeable =
+      connectionPhase !== "connected" || !configLoaded
+        ? await resolveWakeableSandboxForEnvironmentAsync(target.environmentId)
+        : resolveWakeableSandboxForEnvironment(target.environmentId);
     const needsWake =
       wakeable !== null &&
       (wakeable.sleepState === "asleep" ||
@@ -939,31 +977,36 @@ export function useThreadActions() {
     cancelSandboxAutoSleepForThread(target);
     ThreadUndo.invalidate("settle", scopedThreadKey(target));
     if (needsWake) {
-      if (wakeable.sleepState !== "waking") {
-        toastManager.add({
-          type: "info",
-          title: m(msg`Waking sandbox ${{ sandbox: wakeable.sandboxName }}…`),
-        });
-      }
-      try {
-        await wakeExistingSandboxEnvironment({
-          hostEnvironmentId: wakeable.hostEnvironmentId,
-          sandboxName: wakeable.sandboxName,
-          sandboxEnvironmentId: wakeable.sandboxEnvironmentId,
-        });
-      } catch (error) {
-        return AsyncResult.failure(Cause.fail(error));
+      const woken = await wakeSandboxForUnsettle(wakeable);
+      if (woken._tag === "Failure") {
+        return woken;
       }
     }
     // reason "user" pins active until real activity, suppressing auto-settle.
-    return unsettleThreadMutation({
-      environmentId: target.environmentId,
-      input: {
-        threadId: target.threadId,
-        reason: "user",
-        ...(restoreUnsettledAt === undefined ? {} : { restoreUnsettledAt }),
-      },
-    });
+    const sendUnsettle = () =>
+      unsettleThreadMutation({
+        environmentId: target.environmentId,
+        input: {
+          threadId: target.threadId,
+          reason: "user",
+          ...(restoreUnsettledAt === undefined ? {} : { restoreUnsettledAt }),
+        },
+      });
+    const result = await sendUnsettle();
+    if (!needsWake && result._tag === "Failure" && isUnavailableUnsettleError(result.cause)) {
+      const fallbackWakeable = await resolveWakeableSandboxForEnvironmentAsync(
+        target.environmentId,
+        { refreshStatus: true },
+      );
+      if (fallbackWakeable !== null) {
+        const woken = await wakeSandboxForUnsettle(fallbackWakeable);
+        if (woken._tag === "Failure") {
+          return woken;
+        }
+        return sendUnsettle();
+      }
+    }
+    return result;
   };
 
   const setThreadAutoSettle = async (target: ScopedThreadRef, enabled: boolean) => {

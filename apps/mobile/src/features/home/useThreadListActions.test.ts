@@ -1,3 +1,4 @@
+import { EnvironmentRpcUnavailableError } from "@t3tools/client-runtime/rpc";
 import { makeThreadShellFixture } from "../../test-fixtures";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
@@ -49,6 +50,21 @@ const state = vi.hoisted(() => ({
     readonly threadId: string;
   }[],
   localRemainingByEnv: new Map<string, number>(),
+  wakeableSandboxes: new Set<string>(),
+  wakeResult: { status: "not-wakeable" } as
+    | { readonly status: "already-awake" | "woken" | "not-wakeable" }
+    | { readonly status: "failed"; readonly sandboxName: string; readonly message: string },
+  wakeCalls: [] as Array<{ readonly environmentId: string; readonly options?: unknown }>,
+  onWake: undefined as
+    | ((
+        environmentId: string,
+        options?: { readonly force?: boolean; readonly refreshStatus?: boolean },
+      ) =>
+        | { readonly status: "already-awake" | "woken" | "not-wakeable" }
+        | { readonly status: "failed"; readonly sandboxName: string; readonly message: string }
+        | void)
+    | undefined,
+  nextUnsettleError: null as Error | null,
 }));
 
 vi.mock("react", () => ({
@@ -83,7 +99,8 @@ vi.mock("../../state/session", () => ({
   readEnvironmentScope: (environmentId: string, scope: string) =>
     state.scopes.get(environmentId)?.has(scope) === true,
   readEnvironmentScopeDenied: (environmentId: string, scope: string) =>
-    state.scopes.get(environmentId)?.has(scope) !== true,
+    state.scopes.get(environmentId)?.has(scope) !== true &&
+    !state.wakeableSandboxes.has(environmentId),
 }));
 vi.mock("../../state/presentation", () => ({
   connectedEnvironmentIdsAtom: "connected-environments",
@@ -166,6 +183,16 @@ vi.mock("../../state/sandbox", () => ({
     return Promise.resolve();
   },
 }));
+vi.mock("../sandboxes/wakeSandboxEnvironment", () => ({
+  canWakeSandboxEnvironment: (environmentId: string) => state.wakeableSandboxes.has(environmentId),
+  wakeSandboxEnvironmentForUnsettle: async (
+    environmentId: string,
+    options?: { readonly force?: boolean; readonly refreshStatus?: boolean },
+  ) => {
+    state.wakeCalls.push({ environmentId, options });
+    return state.onWake?.(environmentId, options) ?? state.wakeResult;
+  },
+}));
 vi.mock("../../state/shell", () => ({
   environmentShell: Object.fromEntries(
     ["archiveLocalThread", "unarchiveLocalThread", "deleteLocalThread"].map((action) => [
@@ -219,6 +246,11 @@ vi.mock("../../state/threads", () => ({
           state.requests.push({ action, ...request });
           await state.heldActions.get(`${action}:${request.input.threadId}`);
           await state.heldActions.get(action);
+          if (action === "unsettle" && state.nextUnsettleError !== null) {
+            const error = state.nextUnsettleError;
+            state.nextUnsettleError = null;
+            return AsyncResult.failure(Cause.fail(error));
+          }
           if (!state.scopes.get(request.environmentId)?.has(AuthOrchestrationOperateScope)) {
             return AsyncResult.failure(Cause.fail(new Error("Thread operation denied")));
           }
@@ -295,6 +327,11 @@ beforeEach(() => {
   state.evictedThreads = [];
   state.localRequests = [];
   state.localRemainingByEnv = new Map();
+  state.wakeableSandboxes = new Set();
+  state.wakeResult = { status: "not-wakeable" };
+  state.wakeCalls = [];
+  state.onWake = undefined;
+  state.nextUnsettleError = null;
 });
 
 afterEach(() => {
@@ -963,5 +1000,97 @@ describe("bulk thread actions", () => {
     expect(settledKeys.has(`${otherEnvironmentId}:${second.id}`)).toBe(true);
     expect(state.forgottenSandboxes).toEqual([otherEnvironmentId]);
     expect(state.requests).toEqual([]);
+  });
+});
+
+describe("sleeping sandbox unsettle", () => {
+  const sleepingEnv = EnvironmentId.make("sleeping-sandbox");
+
+  it("wakes a sleeping sandbox without loaded server config before unsettling a thread", async () => {
+    const thread = makeThread({
+      id: ThreadId.make("sleepy-1"),
+      environmentId: sleepingEnv,
+      settledOverride: "settled",
+    });
+    state.wakeableSandboxes.add(sleepingEnv);
+    state.wakeResult = { status: "woken" };
+    state.onWake = (environmentId) => {
+      state.scopes.set(environmentId, new Set([AuthOrchestrationOperateScope]));
+    };
+
+    const actions = useThreadListActions();
+    expect(await actions.unsettleThread(thread)).toBe(true);
+    expect(state.wakeCalls).toEqual([{ environmentId: sleepingEnv, options: undefined }]);
+    expect(state.requests).toEqual([
+      {
+        action: "unsettle",
+        environmentId: sleepingEnv,
+        input: { threadId: thread.id, reason: "user" },
+      },
+    ]);
+  });
+
+  it("aborts unsettle and alerts if waking the sleeping sandbox fails", async () => {
+    const thread = makeThread({
+      id: ThreadId.make("sleepy-2"),
+      environmentId: sleepingEnv,
+      settledOverride: "settled",
+    });
+    state.wakeableSandboxes.add(sleepingEnv);
+    state.wakeResult = { status: "failed", sandboxName: "api-box", message: "wake failed" };
+
+    const actions = useThreadListActions();
+    expect(await actions.unsettleThread(thread)).toBe(false);
+    expect(state.requests).toEqual([]);
+    expect(state.alerts).toContainEqual(
+      expect.objectContaining({ title: "Could not wake api-box" }),
+    );
+  });
+
+  it("wakes and retries once after a stale-connected EnvironmentRpcUnavailableError", async () => {
+    const thread = makeThread({
+      id: ThreadId.make("sleepy-stale"),
+      environmentId: primaryEnvironmentId,
+      settledOverride: "settled",
+    });
+    state.onWake = (_environmentId, options) => ({
+      status: options?.force === true ? "woken" : "already-awake",
+    });
+    state.nextUnsettleError = new EnvironmentRpcUnavailableError({
+      environmentId: primaryEnvironmentId,
+      message: "Socket closed",
+    });
+
+    const actions = useThreadListActions();
+    expect(await actions.unsettleThread(thread)).toBe(true);
+    expect(state.wakeCalls).toEqual([
+      { environmentId: primaryEnvironmentId, options: undefined },
+      { environmentId: primaryEnvironmentId, options: { force: true, refreshStatus: true } },
+    ]);
+    expect(state.requests.filter((request) => request.action === "unsettle")).toHaveLength(2);
+  });
+
+  it("wakes sleeping sandboxes during bulk unsettleThreads", async () => {
+    const first = makeThread({
+      id: ThreadId.make("sleepy-bulk-1"),
+      environmentId: sleepingEnv,
+      settledOverride: "settled",
+    });
+    const second = makeThread({
+      id: ThreadId.make("sleepy-bulk-2"),
+      environmentId: sleepingEnv,
+      settledOverride: "settled",
+    });
+    state.shells = [first, second];
+    state.wakeableSandboxes.add(sleepingEnv);
+    state.wakeResult = { status: "woken" };
+    state.onWake = (environmentId) => {
+      state.scopes.set(environmentId, new Set([AuthOrchestrationOperateScope]));
+    };
+
+    const actions = useThreadListActions();
+    expect(await actions.unsettleThreads([first, second])).toBe(2);
+    expect(state.wakeCalls).toHaveLength(2);
+    expect(state.requests.filter((request) => request.action === "unsettle")).toHaveLength(2);
   });
 });

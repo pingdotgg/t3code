@@ -1,4 +1,6 @@
+import { EnvironmentRpcUnavailableError } from "@t3tools/client-runtime/rpc";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { useThreadActions } from "./useThreadActions";
@@ -86,9 +88,12 @@ const sandboxMocks = vi.hoisted(() => ({
     readonly hostEnvironmentId: EnvironmentId;
     readonly sandboxEnvironmentId: EnvironmentId;
     readonly sandboxName: string;
+    readonly sandboxProfile?: string | null;
     readonly sleepState: "awake" | "asleep" | "waking" | "deleted" | null;
     readonly connectionPhase: "connected" | "offline" | null;
   } | null,
+  presentations: new Map<EnvironmentId, { readonly connection: { readonly phase: string } }>(),
+  resolveWakeableSandboxForEnvironmentAsync: vi.fn(async () => sandboxMocks.wakeable),
   wakeExistingSandboxEnvironment: vi.fn(async (_input: unknown) => {}),
   armSandboxAutoSleepForThread: vi.fn(),
   cancelSandboxAutoSleepForThread: vi.fn(),
@@ -104,8 +109,18 @@ vi.mock("../state/sandbox", () => ({
   readLastUsedNonSandboxEnvironmentId: () => null,
   readSandboxEnvironmentIds: () => new Set(),
   resolveWakeableSandboxForEnvironment: () => sandboxMocks.wakeable,
+  resolveWakeableSandboxForEnvironmentAsync: sandboxMocks.resolveWakeableSandboxForEnvironmentAsync,
   wakeExistingSandboxEnvironment: sandboxMocks.wakeExistingSandboxEnvironment,
 }));
+vi.mock("../state/presentation", async (original) => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    ...(await original<typeof import("../state/presentation")>()),
+    environmentPresentations: {
+      presentationsAtom: Atom.make(sandboxMocks.presentations),
+    },
+  };
+});
 vi.mock("../state/threads", async (original) => ({
   ...(await original<typeof import("../state/threads")>()),
   evictEnvironmentThreadCache: sandboxMocks.evictEnvironmentThreadCache,
@@ -191,6 +206,10 @@ beforeEach(() => {
   sandboxMocks.forgetDeletedSandboxEnvironment.mockReset();
   sandboxMocks.evictEnvironmentThreadCache.mockReset();
   sandboxMocks.wakeable = null;
+  sandboxMocks.presentations.clear();
+  sandboxMocks.resolveWakeableSandboxForEnvironmentAsync
+    .mockReset()
+    .mockImplementation(async () => sandboxMocks.wakeable);
   sandboxMocks.wakeExistingSandboxEnvironment.mockReset().mockResolvedValue(undefined);
   sandboxMocks.armSandboxAutoSleepForThread.mockReset();
   sandboxMocks.cancelSandboxAutoSleepForThread.mockReset();
@@ -353,6 +372,7 @@ it("wakes a sleeping sandbox automatically before unsettling a thread", async ()
     hostEnvironmentId: EnvironmentId.make("host-env"),
     sandboxEnvironmentId: target.environmentId,
     sandboxName: "sbx-sleepy",
+    sandboxProfile: "team",
     sleepState: "asleep",
     connectionPhase: "offline",
   };
@@ -360,10 +380,15 @@ it("wakes a sleeping sandbox automatically before unsettling a thread", async ()
   const result = await actions.unsettleThread(target);
 
   expect(result._tag).toBe("Success");
+  expect(sandboxMocks.resolveWakeableSandboxForEnvironmentAsync).toHaveBeenCalledExactlyOnceWith(
+    target.environmentId,
+  );
   expect(sandboxMocks.wakeExistingSandboxEnvironment).toHaveBeenCalledExactlyOnceWith({
     hostEnvironmentId: EnvironmentId.make("host-env"),
     sandboxName: "sbx-sleepy",
+    sandboxProfile: "team",
     sandboxEnvironmentId: target.environmentId,
+    waitForProviders: false,
   });
   expect(commands.unsettle).toHaveBeenCalledExactlyOnceWith({
     environmentId: target.environmentId,
@@ -372,6 +397,47 @@ it("wakes a sleeping sandbox automatically before unsettling a thread", async ()
   expect(sandboxMocks.wakeExistingSandboxEnvironment.mock.invocationCallOrder[0]).toBeLessThan(
     commands.unsettle.mock.invocationCallOrder[0]!,
   );
+});
+
+it("resolves and wakes a stale-connected sleeping sandbox after an unavailable unsettle error", async () => {
+  serverConfigLoaded.current = true;
+  sandboxMocks.presentations.set(target.environmentId, { connection: { phase: "connected" } });
+  sandboxMocks.wakeable = null;
+  commands.unsettle.mockResolvedValueOnce({
+    _tag: "Failure",
+    cause: Cause.fail(
+      new EnvironmentRpcUnavailableError({
+        environmentId: target.environmentId,
+        message: "Environment offline",
+      }),
+    ),
+  });
+  const recoveredWakeable = {
+    hostEnvironmentId: EnvironmentId.make("host-env"),
+    sandboxEnvironmentId: target.environmentId,
+    sandboxName: "sbx-stale",
+    sandboxProfile: null,
+    sleepState: "asleep" as const,
+    connectionPhase: "offline" as const,
+  };
+  sandboxMocks.resolveWakeableSandboxForEnvironmentAsync.mockResolvedValueOnce(recoveredWakeable);
+
+  const actions = useThreadActions();
+  const result = await actions.unsettleThread(target);
+
+  expect(result._tag).toBe("Success");
+  expect(sandboxMocks.resolveWakeableSandboxForEnvironmentAsync).toHaveBeenCalledExactlyOnceWith(
+    target.environmentId,
+    { refreshStatus: true },
+  );
+  expect(sandboxMocks.wakeExistingSandboxEnvironment).toHaveBeenCalledExactlyOnceWith({
+    hostEnvironmentId: EnvironmentId.make("host-env"),
+    sandboxName: "sbx-stale",
+    sandboxProfile: null,
+    sandboxEnvironmentId: target.environmentId,
+    waitForProviders: false,
+  });
+  expect(commands.unsettle).toHaveBeenCalledTimes(2);
 });
 
 it("does not unsettle if waking the sleeping sandbox fails", async () => {

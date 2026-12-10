@@ -40,6 +40,7 @@ import {
 } from "../../state/thread-order";
 import { queuedThreadKeysAtom } from "../../state/use-thread-outbox";
 import { useThreadListActions } from "../home/useThreadListActions";
+import { useWakeableSandboxEnvironmentIds } from "../sandboxes/wakeSandboxEnvironment";
 import {
   createThreadMovePlanner,
   threadDragAction,
@@ -202,6 +203,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
   useLiveThreadRows();
   const holdingRows = useAtomValue(steadyShellsHoldingAtom);
   const { moveThread } = useThreadListActions();
+  const wakeableSandboxEnvironmentIds = useWakeableSandboxEnvironmentIds();
   const { workingShelfEnabled, boringSidebarEnabled } = useThreadListV2ShelfPreferences();
   const now = useThreadListNow(threads);
   const [expanded, setExpanded] = useState({ snoozed: false, settled: false });
@@ -220,7 +222,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
       now,
       queuedThreadKeys,
       pendingOrder,
-      settlementEnvironmentIds: new Set(configs.keys()),
+      settlementEnvironmentIds: new Set([...configs.keys(), ...wakeableSandboxEnvironmentIds]),
       snoozeEnvironmentIds: new Set(configs.keys()),
     };
     const pinned = getThreadListV2OrderedSection({ ...shared, section: "pinned" });
@@ -242,6 +244,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
   }, [
     threads,
     configs,
+    wakeableSandboxEnvironmentIds,
     now,
     queuedThreadKeys,
     pendingOrder,
@@ -293,9 +296,25 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
   const frame = useRef<number | null>(null);
   const [preview, setPreview] = useState<Drag | null>(null);
   const [translateY] = useState(() => new Animated.Value(0));
-  const latest = useRef({ rows, planners, configs, moveThread, activeAutoSorted });
+  const latest = useRef({
+    rows,
+    planners,
+    configs,
+    wakeableSandboxEnvironmentIds,
+    listEnvironments,
+    moveThread,
+    activeAutoSorted,
+  });
   // oxlint-disable-next-line react/refs -- The autoscroll rAF loop started at drag start reads the current rows and planners on every frame.
-  latest.current = { rows, planners, configs, moveThread, activeAutoSorted };
+  latest.current = {
+    rows,
+    planners,
+    configs,
+    wakeableSandboxEnvironmentIds,
+    listEnvironments,
+    moveThread,
+    activeAutoSorted,
+  };
 
   function stop() {
     if (frame.current !== null) cancelAnimationFrame(frame.current);
@@ -345,13 +364,23 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
         placement:
           !target.thread || contentY < target.offset + target.height / 2 ? "before" : "after",
       };
+      const wakeableUnsettle =
+        current.sourceSection === "settled" &&
+        target.section === "active" &&
+        latest.current.wakeableSandboxEnvironmentIds.has(current.thread.environmentId);
+      const wakeableOfflineUnsettle =
+        wakeableUnsettle &&
+        !latest.current.listEnvironments.activeReorderEnvironmentIds.has(
+          current.thread.environmentId,
+        );
       if (
         target.section === "settled" ||
-        (target.section === "active" && latest.current.activeAutoSorted)
+        (target.section === "active" &&
+          (latest.current.activeAutoSorted || wakeableOfflineUnsettle))
       ) {
         if (
           current.sourceSection !== target.section &&
-          latest.current.configs.has(current.thread.environmentId)
+          (latest.current.configs.has(current.thread.environmentId) || wakeableUnsettle)
         )
           destination = { section: target.section, targetId: null, placement: "before" };
       } else if (latest.current.planners[target.section](keyOf(current.thread), candidate) !== null)
@@ -464,6 +493,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                     listEnvironments,
                     planners,
                     configs,
+                    wakeableSandboxEnvironmentIds,
                     activeAutoSorted,
                   }}
                   // Rows hold their drag gesture, so each keeps its own view.
@@ -481,6 +511,10 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                         ? planners[item.section]
                         : null;
                     const configLoaded = thread ? configs.has(thread.environmentId) : false;
+                    const canWakeUnsettle =
+                      thread !== undefined &&
+                      item.section === "settled" &&
+                      wakeableSandboxEnvironmentIds.has(thread.environmentId);
                     const sectionActions = thread
                       ? (["pinned", "active", "settled"] as const).flatMap<{
                           name: "pinned" | "active" | "settled";
@@ -489,8 +523,21 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                           if (section === item.section) return [];
                           const label = threadDragAction(item.section, section, m);
                           if (!label) return [];
-                          if (section === "settled" || (section === "active" && activeAutoSorted))
+                          if (section === "settled") {
                             return configLoaded ? [{ name: section, label }] : [];
+                          }
+                          if (
+                            section === "active" &&
+                            (activeAutoSorted ||
+                              (canWakeUnsettle &&
+                                !listEnvironments.activeReorderEnvironmentIds.has(
+                                  thread.environmentId,
+                                )))
+                          ) {
+                            return configLoaded || canWakeUnsettle
+                              ? [{ name: section, label }]
+                              : [];
+                          }
                           if (
                             ((section === "pinned" || thread.pinnedAt != null) && !configLoaded) ||
                             (section === "active" && item.section === "settled" && !configLoaded) ||
@@ -538,7 +585,8 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                                 ) &&
                                   !listEnvironments.activeReorderEnvironmentIds.has(
                                     thread.environmentId,
-                                  ))
+                                  ) &&
+                                  !canWakeUnsettle)
                               }
                               sectionActions={sectionActions}
                               onSectionMove={(section) => {
@@ -549,7 +597,11 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                                     targetId: null,
                                     placement: "before",
                                   },
-                                  section === "active" && activeAutoSorted
+                                  section === "active" &&
+                                    (activeAutoSorted ||
+                                      !listEnvironments.activeReorderEnvironmentIds.has(
+                                        thread.environmentId,
+                                      ))
                                     ? { skipActiveReorder: true }
                                     : undefined,
                                 );
@@ -574,7 +626,10 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                                   current.thread,
                                   current.destination,
                                   current.destination.section === "active" &&
-                                    latest.current.activeAutoSorted
+                                    (latest.current.activeAutoSorted ||
+                                      !latest.current.listEnvironments.activeReorderEnvironmentIds.has(
+                                        current.thread.environmentId,
+                                      ))
                                     ? { skipActiveReorder: true }
                                     : undefined,
                                 ).finally(stop);

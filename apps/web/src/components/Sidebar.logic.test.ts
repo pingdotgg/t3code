@@ -884,6 +884,60 @@ describe("Working shelf (beta)", () => {
         expect(result.assignments.map(({ id }) => id)).toEqual([keyOf(moved), keyOf(online)]);
         expect(result.actualOrder).toEqual(result.targetOrder);
       });
+
+      it("plans Settled -> Active unsettle for a wakeable settled thread and blocks Settled -> Pinned", () => {
+        const settledKey = "sbx:settled-1";
+        const activeTargetKey = "online:active-1";
+        expect(
+          planSidebarThreadDrop({
+            activeKey: settledKey,
+            activeSection: "settled",
+            activePinned: false,
+            activeSettled: true,
+            supportsSettlement: true,
+            target: {
+              section: "active",
+              pinnedOrder: [],
+              activeOrder: [settledKey, activeTargetKey],
+            },
+            pinnedOrder: [],
+            activeOrder: [activeTargetKey],
+            pinnedKeysById: new Map(),
+            activeKeysById: new Map([
+              [settledKey, "a"],
+              [activeTargetKey, "z"],
+            ]),
+            reorderableKeys: new Set([settledKey]),
+          }),
+        ).toMatchObject({
+          kind: "move-active",
+          unsettle: true,
+          order: [settledKey, activeTargetKey],
+        });
+
+        expect(
+          planSidebarThreadDrop({
+            activeKey: settledKey,
+            activeSection: "settled",
+            activePinned: false,
+            activeSettled: true,
+            supportsSettlement: true,
+            target: {
+              section: "pinned",
+              pinnedOrder: [settledKey],
+              activeOrder: [activeTargetKey],
+            },
+            pinnedOrder: [],
+            activeOrder: [activeTargetKey],
+            pinnedKeysById: new Map(),
+            activeKeysById: new Map([
+              [settledKey, "a"],
+              [activeTargetKey, "z"],
+            ]),
+            reorderableKeys: new Set(),
+          }),
+        ).toEqual({ kind: "none" });
+      });
     });
   });
 });

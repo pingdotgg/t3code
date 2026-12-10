@@ -131,6 +131,7 @@ import {
   useThreadListSelection,
   type BulkThreadListHandlers,
 } from "../threads/ThreadListSelectionBar";
+import { useWakeableSandboxEnvironmentIds } from "../sandboxes/wakeSandboxEnvironment";
 
 interface HomeScreenProps {
   /** Whether this list is the one on screen; see `useHomeRouteVisible`. */
@@ -515,6 +516,14 @@ export function HomeScreen(props: HomeScreenProps) {
     activeReorderEnvironmentIds,
     titleRegenerationEnvironmentIds,
   } = listEnvironments;
+  const wakeableSandboxEnvironmentIds = useWakeableSandboxEnvironmentIds();
+  const effectiveSettlementEnvironmentIds = useMemo(
+    () =>
+      wakeableSandboxEnvironmentIds.size === 0
+        ? settlementEnvironmentIds
+        : new Set([...settlementEnvironmentIds, ...wakeableSandboxEnvironmentIds]),
+    [settlementEnvironmentIds, wakeableSandboxEnvironmentIds],
+  );
   const rowPermissionsByEnvironmentId = useAtomValue(threadRowPermissionsAtom);
   const { locale: snoozeMenuLocale, presetsByEnvironment: resolvedSnoozePresets } =
     useThreadListV2SnoozePresets(snoozePresetsByEnvironmentId, now);
@@ -536,7 +545,7 @@ export function HomeScreen(props: HomeScreenProps) {
     ...(searchEnvironmentLabelById === undefined
       ? {}
       : { environmentLabelById: searchEnvironmentLabelById }),
-    settlementEnvironmentIds,
+    settlementEnvironmentIds: effectiveSettlementEnvironmentIds,
     snoozeEnvironmentIds,
     pinReorderEnvironmentIds,
     activeReorderEnvironmentIds,
@@ -590,6 +599,7 @@ export function HomeScreen(props: HomeScreenProps) {
     active: props.visible,
     now,
     listEnvironments,
+    unsettleEnvironmentIds: wakeableSandboxEnvironmentIds,
     rowPermissionsByEnvironmentId,
     resolvedSnoozePresets,
     queuedThreadKeys,
@@ -815,7 +825,12 @@ export function HomeScreen(props: HomeScreenProps) {
         canLocalArchiveOrDelete={rowPermissions.canLocalArchiveOrDelete}
         canShareWithGuest={rowPermissions.canShareWithGuest}
         canMoveThreads={rowPermissions.canMoveThreads}
-        settlementSupported={settlementEnvironmentIds.has(thread.environmentId)}
+        settlementSupported={
+          settlementEnvironmentIds.has(thread.environmentId) ||
+          (item.item.variant === "slim" &&
+            !item.item.snoozed &&
+            wakeableSandboxEnvironmentIds.has(thread.environmentId))
+        }
         onSettleThread={handleSettleThread}
         snoozeSupported={snoozeEnvironmentIds.has(thread.environmentId)}
         snoozePresets={snoozePresetsByEnvironmentId.get(thread.environmentId)}
@@ -850,6 +865,7 @@ export function HomeScreen(props: HomeScreenProps) {
     providersByEnvironmentId,
     machineByEnvironmentId,
     settlementEnvironmentIds,
+    wakeableSandboxEnvironmentIds,
     snoozeEnvironmentIds,
     pinningEnvironmentIds,
     autoSettleOptOutEnvironmentIds,

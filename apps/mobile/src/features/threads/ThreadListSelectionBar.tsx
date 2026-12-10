@@ -89,6 +89,7 @@ export function useThreadListSelection(input: {
   readonly active: boolean;
   readonly now: string;
   readonly listEnvironments: ThreadListSelectionEnvironments;
+  readonly unsettleEnvironmentIds?: ReadonlySet<EnvironmentId>;
   readonly rowPermissionsByEnvironmentId: ReadonlyMap<EnvironmentId, ThreadRowPermissions>;
   readonly resolvedSnoozePresets: ReadonlyMap<EnvironmentId, ReadonlyArray<SnoozePreset>>;
   readonly queuedThreadKeys: ReadonlySet<string>;
@@ -132,6 +133,9 @@ export function useThreadListSelection(input: {
     threads: selectedThreads,
     now: input.now,
     settlementEnvironmentIds: input.listEnvironments.settlementEnvironmentIds,
+    ...(input.unsettleEnvironmentIds === undefined
+      ? {}
+      : { unsettleEnvironmentIds: input.unsettleEnvironmentIds }),
     snoozeEnvironmentIds: input.listEnvironments.snoozeEnvironmentIds,
     pinningEnvironmentIds: input.listEnvironments.pinningEnvironmentIds,
     titleRegenerationEnvironmentIds: input.listEnvironments.titleRegenerationEnvironmentIds,

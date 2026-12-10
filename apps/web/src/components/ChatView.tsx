@@ -402,7 +402,11 @@ import {
 import { waitForEnvironmentProviderSignIn } from "./chat/waitForProviderSignIn";
 import { sandboxSetupBannerItem } from "./chat/SandboxSetupBanner";
 import { useSandboxDispatch } from "./chat/useSandboxDispatch";
-import { useSandboxEnvironmentIds, useSandboxSleepStates } from "../state/sandbox";
+import {
+  useSandboxEnvironmentIds,
+  useSandboxHostEnvironmentId,
+  useSandboxSleepStates,
+} from "../state/sandbox";
 import {
   enrichProviderModelsFromPeers,
   enrichProviderSlashCommandsFromPeers,
@@ -1479,8 +1483,9 @@ export default function ChatView(props: ChatViewProps) {
     activeProject,
     activeProjectIsScratch && draftId !== null,
   );
-  const sandboxEnvironmentIds = useSandboxEnvironmentIds(primaryEnvironment?.environmentId ?? null);
-  const sandboxSleepStates = useSandboxSleepStates(primaryEnvironment?.environmentId ?? null);
+  const resolvedSandboxHostEnvironmentId = useSandboxHostEnvironmentId();
+  const sandboxEnvironmentIds = useSandboxEnvironmentIds(resolvedSandboxHostEnvironmentId);
+  const sandboxSleepStates = useSandboxSleepStates(resolvedSandboxHostEnvironmentId);
   const nonSandboxLogicalEnvironments = logicalProjectEnvironments.filter(
     (environment) => !sandboxEnvironmentIds.has(environment.environmentId),
   );
@@ -2123,7 +2128,8 @@ export default function ChatView(props: ChatViewProps) {
     activeProject?.repositoryIdentity?.origin?.remoteUrl ??
     activeProject?.repositoryIdentity?.locator.remoteUrl ??
     activeProject?.repositoryIdentity?.webUrl;
-  const sandboxHostEnvironmentId = primaryEnvironment?.environmentId ?? environmentId;
+  const sandboxHostEnvironmentId =
+    resolvedSandboxHostEnvironmentId ?? primaryEnvironment?.environmentId ?? environmentId;
   const sandboxHostEnvironment = environmentById.get(sandboxHostEnvironmentId) ?? null;
   const sandboxHostProjectOption =
     logicalProjectEnvironments.find(
@@ -2822,8 +2828,10 @@ export default function ChatView(props: ChatViewProps) {
       : null;
   const canWakeActiveSandbox =
     isActiveSandboxEnvironment &&
+    activeThread !== undefined &&
     activeSandboxName !== null &&
-    sandboxHostEnvironmentId !== null &&
+    resolvedSandboxHostEnvironmentId !== null &&
+    resolvedSandboxHostEnvironmentId !== activeThread.environmentId &&
     activeSandboxSleepState !== "deleted";
   const {
     acknowledgeActiveThreadWoke,

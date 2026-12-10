@@ -677,10 +677,21 @@ export function SortableThreadRow(
     rowProps.thread.environmentId,
     AuthOrchestrationOperateScope,
   );
+  const canTriageThread = !useEnvironmentScopeDenied(
+    rowProps.thread.environmentId,
+    AuthOrchestrationOperateScope,
+  );
+  const canDragRow =
+    canOperateThread ||
+    (rowProps.variantAction === "unsettle" &&
+      rowProps.isSandbox === true &&
+      rowProps.sandboxSleepState !== "deleted" &&
+      rowProps.settlementSupported &&
+      canTriageThread);
   const { listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: sortableId,
     disabled:
-      sortableDisabled || !canOperateThread
+      sortableDisabled || !canDragRow
         ? SIDEBAR_SORTABLE_DRAG_DISABLED
         : SIDEBAR_SORTABLE_DRAG_ENABLED,
     animateLayoutChanges: animateSidebarLayoutChanges,
