@@ -689,6 +689,24 @@ describe("document preview contents", () => {
     );
   });
 
+  it("keeps EPUB table frame and rules", async () => {
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>',
+      )
+      .file(
+        "one.xhtml",
+        '<html xmlns="http://www.w3.org/1999/xhtml"><body><table border="1" frame="hsides" rules="groups"><tbody><tr><td>a</td></tr></tbody></table></body></html>',
+      );
+    const page = await (await openEpub(archive)).page(0);
+    expect(page.html).toContain('<table border="1" frame="hsides" rules="groups">');
+  });
+
   it("renders only the first supported EPUB switch case or its fallback", async () => {
     const math = "http://www.w3.org/1998/Math/MathML";
     const svg = "http://www.w3.org/2000/svg";
