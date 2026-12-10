@@ -1929,12 +1929,14 @@ describe("v2 run and attempt history", () => {
   });
 
   it.each([
-    [false, "interrupted", "You stopped after 5s"],
-    // A background command that finished after the turn adds no turn time.
-    [false, "completed", "You stopped after 4s"],
+    [false, "interrupted", 5, "You stopped after 5s"],
+    // The turn runs until its stop lands; a background command that finished later adds nothing.
+    [false, "completed", 9, "You stopped after 5s"],
+    // A restart cancels the command without a stop event.
+    [false, "cancelled", 7, "Worked for 7s"],
   ] as const)(
     "folds a stopped turn once a newer turn has run after it (stop requested first: %s, last work %s)",
-    (requestedFirst, lastWorkStatus, expectedLabel) => {
+    (requestedFirst, lastWorkStatus, lastWorkEnd, expectedLabel) => {
       const time = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
       const work = (id: string, runId: string, second: number, endedSecond?: number) => ({
         id,
@@ -2015,8 +2017,8 @@ describe("v2 run and attempt history", () => {
           message("prompt-1", "user", null, 0),
           ...(requestedFirst ? [interrupt("run_interrupt_request", 1)] : []),
           work("stopped-work-1", "turn-1", 2),
-          work("stopped-work-2", "turn-1", 4, lastWorkStatus === "interrupted" ? 5 : 9),
-          interrupt("run_interrupt_result", 5),
+          work("stopped-work-2", "turn-1", 4, lastWorkEnd),
+          ...(lastWorkStatus === "cancelled" ? [] : [interrupt("run_interrupt_result", 5)]),
           message("prompt-2", "user", null, 10),
           work("next-work", "turn-2", 12),
           message("next-reply", "assistant", "turn-2", 14),
