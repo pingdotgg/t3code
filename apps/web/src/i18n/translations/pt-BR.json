@@ -1,5 +1,6 @@
 {
   "58340a699c9ec941": "Chat paralelo",
+  "80b5e637e4e2b99b": "Os comentários devem estar vinculados a uma linha dentro do diff.",
   "ee478f4526b4ca8f": "Thread",
   "e059497cb4d3306a": ["Thread em ", ["machine"]],
   "921d084f1108785b": "Máquina",
@@ -3897,7 +3898,6 @@
   "8596c2ed86e11334": "Resposta inválida do stream de fala.",
   "f821e2d5a7b9f13b": "A conexão de voz foi encerrada. Grave novamente.",
   "08a665e9d68c0120": "Não foi possível conectar à transcrição ao vivo.",
-  "83d4b58f3b272668": "As gravações de voz são limitadas a cinco minutos.",
   "e5dd1bc7e06d05c5": "Não foi possível enviar o áudio do microfone.",
   "2aa7bc5b038bc9b2": "Não foi possível concluir a transcrição ao vivo.",
   "35bce3e0c031e2f9": "Falha ao compactar o contexto",
@@ -6399,6 +6399,9 @@
   "7d4bb884e519b298": "Os arquivos são copiados depois que o clone termina. Pastas que o git ignora por inteiro, como node_modules, ficam de fora.",
   "10da7d087cc8511f": "Fechar",
   "68c3fc91482c027e": "Fechar (Esc)",
+  "cfbdf75fdb0c8102": "Frontend personalizado",
+  "3fe91fa543770231": "Configurar…",
+  "a348c948219c6dbf": "Restaurar o frontend incluído",
   "9cf217639b7829ef": "Alternar barra lateral principal",
   "5a5871ff4f304d82": ["Alternar barra lateral principal (", ["shortcut"], ")"],
   "3d57efc5e941cd4b": "Threads",
@@ -17507,16 +17510,6 @@
     },
     ". Desativar encerra todos os links de convidado."
   ],
-  "bff0033ea41eb38e": [
-    "Permite que os agentes daqui trabalhem nas suas outras máquinas, e os delas aqui. Ative em cada máquina e depois vincule-as em",
-    " ",
-    {
-      "t": "Link",
-      "i": 1,
-      "c": "Conexões"
-    },
-    ". Enquanto desativado, nada novo começa por um vínculo; as tarefas em execução terminam."
-  ],
   "ce6a3933a976ac7e": [
     "Permite que o painel Dispositivo reserve simuladores e emuladores do seu próprio pool",
     " ",
@@ -21099,7 +21092,6 @@
   "c5fe746ec731243f": "acessibilidade a11y leitor de tela nvda jaws voiceover orca narrador fala anunciar ler em voz alta mensagens atividade etapas",
   "6a6e92b79568d715": "acessibilidade a11y leitor de tela nvda jaws voiceover orca narrador título da janela título da aba alt tab barra de tarefas status da thread ordem trabalhando aprovação",
   "88a0f175a2ee5030": "beta compartilhar convidado convite link colega acompanhar t3 connect túnel",
-  "5100b41c18d510a4": "beta vincular outra máquina vps par agentes trabalham lá delegar",
   "250a9fc4b7e8bbda": "beta workflow execuções duráveis automação etapas agendamento webhook pasta",
   "ad9c3407cab83d7a": "workflow histórico retenção excluir antigas execuções ignoradas webhook history retention skipped runs",
   "7e4e0b984dd8e00d": "beta tab autocompletar prever próxima mensagem claude codex texto fantasma",

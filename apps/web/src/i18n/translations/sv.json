@@ -1,5 +1,6 @@
 {
   "58340a699c9ec941": "Sidochatt",
+  "80b5e637e4e2b99b": "Kommentarer måste förankras på en rad i diffen.",
   "ee478f4526b4ca8f": "Tråd",
   "e059497cb4d3306a": ["Tråd på ", ["machine"]],
   "921d084f1108785b": "Dator",
@@ -3862,7 +3863,6 @@
   "8596c2ed86e11334": "Ogiltigt svar från talströmmen.",
   "f821e2d5a7b9f13b": "Röstanslutningen stängdes. Spela in igen.",
   "08a665e9d68c0120": "Kunde inte ansluta till livetranskribering.",
-  "83d4b58f3b272668": "Röstinspelningar är begränsade till fem minuter.",
   "e5dd1bc7e06d05c5": "Kunde inte skicka ljud från mikrofonen.",
   "2aa7bc5b038bc9b2": "Kunde inte slutföra livetranskriberingen.",
   "35bce3e0c031e2f9": "Kontextkomprimeringen misslyckades",
@@ -6342,6 +6342,9 @@
   "7d4bb884e519b298": "Filerna kopieras när kloningen är klar. Mappar som git ignorerar helt, som node_modules, utelämnas.",
   "10da7d087cc8511f": "Stäng",
   "68c3fc91482c027e": "Stäng (Esc)",
+  "cfbdf75fdb0c8102": "Anpassat gränssnitt",
+  "3fe91fa543770231": "Konfigurera…",
+  "a348c948219c6dbf": "Återställ det medföljande gränssnittet",
   "9cf217639b7829ef": "Växla huvudsidofält",
   "5a5871ff4f304d82": ["Växla huvudsidofält (", ["shortcut"], ")"],
   "3d57efc5e941cd4b": "Trådar",
@@ -17380,16 +17383,6 @@
     },
     ". Om du stänger av det stoppas alla gästlänkar."
   ],
-  "bff0033ea41eb38e": [
-    "Låt agenter här arbeta på dina andra datorer, och deras här. Aktivera det på varje dator och länka dem sedan under",
-    " ",
-    {
-      "t": "Link",
-      "i": 1,
-      "c": "Anslutningar"
-    },
-    ". När det är av startar inget nytt via en länk; pågående uppgifter slutförs."
-  ],
   "ce6a3933a976ac7e": [
     "Låt enhetspanelen hyra simulatorer och emulatorer från din egen",
     " ",
@@ -20966,7 +20959,6 @@
   "c5fe746ec731243f": "tillgänglighet a11y skärmläsare nvda jaws voiceover orca skärmläsaren tal meddela läs upp meddelanden aktivitet steg",
   "6a6e92b79568d715": "tillgänglighet a11y skärmläsare nvda jaws voiceover orca skärmläsaren fönstertitel fliktitel alt tab aktivitetsfält trådstatus ordning arbetar godkännande",
   "88a0f175a2ee5030": "beta dela gäst bjud in länk kollega titta t3 connect tunnel",
-  "5100b41c18d510a4": "beta länka en annan dator vps peer agenter arbetar där delegera",
   "250a9fc4b7e8bbda": "beta arbetsflöde workflow beständiga körningar automatisering steg schema webhook mapp",
   "ad9c3407cab83d7a": "arbetsflöde historik lagring ta bort gamla överhoppade körningar webhook workflow history retention skipped runs",
   "7e4e0b984dd8e00d": "beta tabb autokomplettering förutsäg nästa meddelande claude codex spöktext",

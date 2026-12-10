@@ -20,6 +20,8 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`pair`,
     msg({ context: "settings search keyword" })`add environment`,
     msg({ context: "settings search keyword" })`remote`,
+    msg({ context: "settings search keyword" })`linked environments`,
+    msg({ context: "settings search keyword" })`link machine`,
     "tailscale",
   ],
   SettingsNotifications: [
@@ -195,8 +197,6 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`boring sidebar`,
     msg({ context: "settings search keyword" })`group by project`,
     msg({ context: "settings search keyword" })`project folders`,
-    msg({ context: "settings search keyword" })`linked environments`,
-    msg({ context: "settings search keyword" })`link machine`,
     msg({ context: "settings search keyword" })`fast worktree checkout`,
     msg({ context: "settings search keyword" })`clone cache`,
     msg({ context: "settings search keyword" })`agent feedback`,
