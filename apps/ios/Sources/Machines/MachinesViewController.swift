@@ -64,6 +64,7 @@ final class MachinesViewController: ThreadListViewController {
     private var pendingJump: Int?
     private var collapsed: Set<MachineInbox.Section> = [.snoozed, .settled]
     private var displayedCollapsed = Set<MachineInbox.Section>()
+    private static let sharedTools: [WorkspaceAction] = [.pulls, .issues, .triage, .workflows, .schedules, .usage]
     private var toolbarActions: [WorkspaceAction]?
     private var shortcuts: [UIBarButtonItem] = []
     private lazy var undo = SidebarUndo(presenter: self) { [weak self] in self?.updateToolbar() }
@@ -145,7 +146,8 @@ final class MachinesViewController: ThreadListViewController {
 
     func configure(active: WorkspaceController, machines: [WorkspaceController]) {
         if self.active !== active {
-            toolbarActions = nil
+            // Shared shortcuts look up the current machine when tapped. Others capture their owner.
+            if toolbarActions?.contains(where: { !Self.sharedTools.contains($0) }) == true { toolbarActions = nil }
             pendingReveal = nil
         }
         self.active = active
@@ -233,7 +235,7 @@ final class MachinesViewController: ThreadListViewController {
             let choices = machineActions()
             let machines = UIMenu(title: String(localized: "Filter by machine"), image: UIImage(named: "t3-monitor"),
                                   options: choices.count <= 2 ? .displayInline : [], children: choices)
-            return [machines] + active.destinations(workspaceTools: tools([.pulls, .issues, .triage, .workflows, .schedules, .usage])).children
+            return [machines] + active.destinations(workspaceTools: tools(Self.sharedTools)).children
         }
     }
 
@@ -344,8 +346,7 @@ final class MachinesViewController: ThreadListViewController {
         guard let active else { return [] }
         let hosts = listedMachines
         return actions.compactMap { action in
-            switch action {
-            case .pulls, .issues, .triage, .usage, .workflows, .schedules:
+            if Self.sharedTools.contains(action) {
                 guard hosts.contains(where: { feeds[$0]?.workspace?.availableActions.contains(action) == true }) else { return nil }
                 let label = action.label
                 let icon = UIImage.workspaceIcon(label.symbol)
@@ -385,8 +386,8 @@ final class MachinesViewController: ThreadListViewController {
                         }
                     })
                 }])
-            default: return active.menuActions([action]).first
             }
+            return active.menuActions([action]).first
         }
     }
 
@@ -421,7 +422,8 @@ final class MachinesViewController: ThreadListViewController {
     }
 
     private func updateToolbar() {
-        toolbarItems = selecting ? selectionItems : undo.items ?? deliveryItems ?? pressure.toolbar(shortcuts)
+        let items = selecting ? selectionItems : undo.items ?? deliveryItems ?? pressure.toolbar(shortcuts)
+        if toolbarItems != items { toolbarItems = items }
         if visible { navigationController?.setToolbarHidden(toolbarItems?.isEmpty != false, animated: false) }
     }
 
