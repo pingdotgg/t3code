@@ -87,11 +87,14 @@ export function isPathWord(
 
 /**
  * `$5`, `€9.99` and `$10k` are money, not skills. Matches the amounts the inline skill
- * token regexes already refuse to render as skills, plus the punctuation prose puts after
- * one (`$10k.`, `($5)`).
+ * token regexes already refuse to render as skills, plus how prose writes prices
+ * (`$5-10`, `$5–$10`, `$1,000+`, `$20/month`) and the punctuation after one
+ * (`$10k.`, `($5)`). Partial forms (`$5-`, `$20/`) match so the menu doesn't flash mid-typing.
  */
 export function isCurrencyAmountQuery(query: string): boolean {
-  return /^\.?[0-9][0-9,._]*(?:[kKmMbBtT]|[eE][0-9]+)?[.,;:!?)]*$/.test(query);
+  return /^\.?[0-9][0-9,._]*(?:[kKmMbBtT]|[eE][0-9]+)?(?:[-–]\p{Sc}?(?:[0-9][0-9,._]*(?:[kKmMbBtT]|[eE][0-9]+)?)?)?[+%]?(?:\/[A-Za-z]*)?[.,;:!?)]*$/u.test(
+    query,
+  );
 }
 
 /** `@table.tsx:266-271` and `@terminal-1:12` already name lines, so there is no file left to search for. */
