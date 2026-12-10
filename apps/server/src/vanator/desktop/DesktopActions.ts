@@ -18,6 +18,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import * as CodexCliSessions from "../codexCli/CodexCliSessions.ts";
 import {
   decide,
   hasSensitiveActionWording,
@@ -310,6 +311,7 @@ const make = Effect.gen(function* () {
   const store = yield* VanatorStore.VanatorStore;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const codexCli = yield* CodexCliSessions.CodexCliSessions;
   const executionLock = yield* Semaphore.make(1);
   let globalStopSignal = Deferred.makeUnsafe<void>();
   let stopEpoch = 0;
@@ -1200,16 +1202,22 @@ const make = Effect.gen(function* () {
           ),
       );
 
-      const [, interruptedFlags] = yield* Effect.all(
+      const [, codexCliStop, interruptedFlags] = yield* Effect.all(
         [
           runtime.forceStop,
+          codexCli.stopAll,
           Effect.forEach(affected, interruptThreadRun, { concurrency: "unbounded" }),
         ],
         { concurrency: "unbounded" },
       );
 
       const stoppedThreads = interruptedFlags.filter(Boolean).length;
-      return { stoppedThreads };
+      return {
+        stoppedThreads,
+        ...(codexCliStop.residualPids.length > 0
+          ? { residualPids: codexCliStop.residualPids }
+          : {}),
+      };
     },
     // A caller that goes away (a closed WebSocket) must not leave a stop half applied.
     Effect.uninterruptible,
