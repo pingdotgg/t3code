@@ -19554,18 +19554,16 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ];
       for (const frame of launch(false)) yield* harness.offerAndWait(frame);
       // A resumed run is a new task that reports the earlier run's agent id and transcript.
-      for (const frame of launch(true)) {
-        yield* harness.offerAndWait(
-          claudeSdkFrame(
-            JSON.parse(
-              JSON.stringify(frame)
-                .replaceAll(WORKFLOW_TASK_ID, "task-workflow-resumed")
-                .replaceAll(WORKFLOW_TOOL_USE_ID, "toolu-workflow-resumed")
-                .replaceAll("-8000-0000", "-8000-0001"),
-            ),
+      const resumed = (frame: SDKMessage) =>
+        claudeSdkFrame(
+          JSON.parse(
+            JSON.stringify(frame)
+              .replaceAll(WORKFLOW_TASK_ID, "task-workflow-resumed")
+              .replaceAll(WORKFLOW_TOOL_USE_ID, "toolu-workflow-resumed")
+              .replaceAll("-8000-0000", "-8000-0001"),
           ),
         );
-      }
+      for (const frame of launch(true)) yield* harness.offerAndWait(resumed(frame));
       const memberThreads = () => [
         ...new Set(
           workflowMemberEvents(harness.events, 1).map((event) => event.subagent.childThreadId),
@@ -19583,6 +19581,24 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         latestMemberThreadItems(harness.events, memberThreads()[1]).map(describeItem),
         ["user_message", "assistant_message"],
       );
+      // Claude writes one message's blocks as separate lines; a block read later extends the reply.
+      NodeFS.appendFileSync(
+        NodePath.join(harness.transcriptDir, "agent-a1.jsonl"),
+        memberAssistantLine("line-reply-more", "msg_a1_reply", [
+          { type: "text", text: "and LICENSE" },
+        ]),
+      );
+      yield* harness.offerAndWait(
+        resumed(
+          workflowSnapshot({
+            uuid: "00000000-0000-4000-8000-000000001396",
+            state: "done",
+            secondState: "start",
+            cached: true,
+          }),
+        ),
+      );
+      assert.equal(replies()[1]?.text, "A1 found README.md\nand LICENSE");
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
