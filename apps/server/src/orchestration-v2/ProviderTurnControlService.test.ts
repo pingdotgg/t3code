@@ -227,6 +227,7 @@ function layerSessions(
       detach: () => Effect.void,
       otherWorkingThreads: () => Effect.succeed([]),
       releaseUnlessBusy: () => Effect.succeed(true),
+      releaseAfterTurn: () => Effect.void,
       forgetLoadedProviderThread: () => Effect.void,
       subscribePromptSuggestion: () => Stream.empty,
     }),

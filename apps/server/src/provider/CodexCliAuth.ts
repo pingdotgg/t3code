@@ -45,7 +45,7 @@ const isRequestError = Schema.is(CodexErrors.CodexAppServerRequestError);
 const DEVICE_CODE_DISABLED =
   /device code login is not enabled|device code request failed with status 40[34]/i;
 const DEVICE_CODE_DISABLED_DETAIL =
-  "ChatGPT refused device code sign-in. Turn on device code sign-in for Codex in ChatGPT security settings, or use an API key.";
+  "ChatGPT refused device code sign-in. Turn on device code sign-in for Codex in ChatGPT security settings (https://chatgpt.com/#settings/Security), or pick Browser sign-in or API key and sign in again.";
 
 function normalizeSignInUrl(value: string): string | undefined {
   const trimmed = value.trim();
@@ -284,13 +284,25 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
           : context.callbackMode === "server"
             ? ("chatgpt" as const)
             : ("chatgptDeviceCode" as const);
-    const started = yield* client
-      .request("account/login/start", { type: loginType })
-      .pipe(
-        Effect.mapError((cause) =>
-          loginFailure(isRequestError(cause) ? cause.errorMessage : null, cause),
-        ),
-      );
+    const startLogin = (type: typeof loginType) =>
+      client
+        .request("account/login/start", { type })
+        .pipe(
+          Effect.mapError((cause) =>
+            loginFailure(isRequestError(cause) ? cause.errorMessage : null, cause),
+          ),
+        );
+    // ChatGPT refuses device codes until the account turns them on. When the person did not pick
+    // device code, continue with browser sign-in, whose redirect they paste back from any device.
+    const started = yield* startLogin(loginType).pipe(
+      Effect.catchIf(
+        (error) =>
+          methodId === "chatgpt" &&
+          loginType === "chatgptDeviceCode" &&
+          error.detail === DEVICE_CODE_DISABLED_DETAIL,
+        () => startLogin("chatgpt"),
+      ),
+    );
     if (started.type !== "chatgpt" && started.type !== "chatgptDeviceCode")
       return yield* failure("start", "Codex returned an unexpected sign-in response.");
     const { loginId } = started;

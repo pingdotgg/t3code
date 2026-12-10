@@ -115,11 +115,12 @@ it.effect("cancellation rejects late consent and permits another login", () =>
 );
 
 it.effect(
-  "keeps admitted provider processes alive during pending login and closes them only after auth succeeds",
+  "keeps admitted provider processes alive through sign-in and hands them to stopSessions after success",
   () =>
     Effect.gen(function* () {
       const { controller, phase, started, verified } = yield* makeHarness;
       let closed = false;
+      let stopped = false;
       yield* controller.withAccess!(
         Effect.addFinalizer(() =>
           Effect.sync(() => {
@@ -127,7 +128,12 @@ it.effect(
           }),
         ),
       );
-      const state = yield* controller.start("owner");
+      const state = yield* controller.start(
+        "owner",
+        Effect.sync(() => {
+          stopped = true;
+        }),
+      );
       yield* Deferred.await(started);
       assert.isFalse(closed);
       assert.isTrue(
@@ -140,10 +146,11 @@ it.effect(
         response: { type: "browser", action: "accept" },
       });
       yield* phase("verifying");
-      assert.isFalse(closed);
+      assert.isFalse(stopped);
       yield* Deferred.succeed(verified, undefined);
       yield* phase("succeeded");
-      assert.isTrue(closed);
+      assert.isTrue(stopped);
+      assert.isFalse(closed);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
@@ -401,43 +408,45 @@ it.effect("rebuilding a controller leaves sessions it admitted to their owners",
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-it.effect("profile import stops owned sessions and gates access until credentials are saved", () =>
-  Effect.gen(function* () {
-    const controller = yield* ProviderAuthFlow.make({
-      instanceId,
-      credentialBinding: { owner: "t3", key: "handoff-binding" },
-      methods: Effect.succeed([method]),
-      authenticate: () => Effect.void,
-      logout: Effect.void,
-    });
-    let closed = false;
-    yield* controller.withAccess!(
-      Effect.addFinalizer(() =>
+it.effect(
+  "profile import hands sessions to stopSessions and gates access until credentials are saved",
+  () =>
+    Effect.gen(function* () {
+      const controller = yield* ProviderAuthFlow.make({
+        instanceId,
+        credentialBinding: { owner: "t3", key: "handoff-binding" },
+        methods: Effect.succeed([method]),
+        authenticate: () => Effect.void,
+        logout: Effect.void,
+      });
+      let closed = false;
+      yield* controller.withAccess!(
+        Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            closed = true;
+          }),
+        ),
+      );
+      const writing = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const imported = yield* controller.adoptCredentials!(
+        Deferred.succeed(writing, undefined).pipe(Effect.andThen(Deferred.await(release))),
         Effect.sync(() => {
-          closed = true;
+          assert.isFalse(closed);
         }),
-      ),
-    );
-    const writing = yield* Deferred.make<void>();
-    const release = yield* Deferred.make<void>();
-    const imported = yield* controller.adoptCredentials!(
-      Deferred.succeed(writing, undefined).pipe(Effect.andThen(Deferred.await(release))),
-      Effect.sync(() => {
-        assert.isTrue(closed);
-      }),
-    ).pipe(Effect.forkChild);
-    yield* Deferred.await(writing);
-    const denied = yield* controller.withAccess!(Effect.succeed("old credential process")).pipe(
-      Effect.result,
-    );
-    assert.strictEqual(denied._tag, "Failure");
-    yield* Deferred.succeed(release, undefined);
-    assert.strictEqual((yield* Fiber.join(imported)).phase, "succeeded");
-    assert.strictEqual(
-      yield* controller.withAccess!(Effect.succeed("new credential process")),
-      "new credential process",
-    );
-  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+      ).pipe(Effect.forkChild);
+      yield* Deferred.await(writing);
+      const denied = yield* controller.withAccess!(Effect.succeed("old credential process")).pipe(
+        Effect.result,
+      );
+      assert.strictEqual(denied._tag, "Failure");
+      yield* Deferred.succeed(release, undefined);
+      assert.strictEqual((yield* Fiber.join(imported)).phase, "succeeded");
+      assert.strictEqual(
+        yield* controller.withAccess!(Effect.succeed("new credential process")),
+        "new credential process",
+      );
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
 it.effect("cancel interrupts a blocked complete callback without holding the flow lock", () =>
@@ -576,7 +585,7 @@ it.effect(
       );
       assert.strictEqual(failed.message, "Verification failed.");
       assert.isTrue(stoppedOnMutatedFailure);
-      assert.isTrue(closedOnMutatedFailure);
+      assert.isFalse(closedOnMutatedFailure);
 
       let closedOnStopFailure = false;
       const succeedWithStopFailure = yield* ProviderAuthFlow.make({
@@ -609,7 +618,7 @@ it.effect(
         Effect.map(Option.getOrThrow),
       );
       assert.include(succeeded.message ?? "", "Sign-in complete.");
-      assert.isTrue(closedOnStopFailure);
+      assert.isFalse(closedOnStopFailure);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
@@ -647,7 +656,7 @@ it.effect("stops sessions on cancel only when credentials may have changed", () 
     const cancelledMutated = yield* cancelAfterMutation.cancel("owner", mutatedFlow.flowId!);
     assert.strictEqual(cancelledMutated.phase, "cancelled");
     assert.isTrue(stoppedAfterMutation);
-    assert.isTrue(closedAfterMutation);
+    assert.isFalse(closedAfterMutation);
 
     const waiting = yield* Deferred.make<void>();
     let stoppedBeforeMutation = false;

@@ -319,6 +319,15 @@ export interface ProviderSessionManagerV2Shape {
     readonly detail?: string;
   }) => Effect.Effect<boolean, ProviderSessionManagerV2Error>;
   /**
+   * Releases the session now when no turn is busy on it, otherwise when its last busy turn ends,
+   * so a running turn finishes on the process it started on.
+   */
+  readonly releaseAfterTurn: (input: {
+    readonly providerSessionId: ProviderSessionId;
+    readonly reason: ProviderSessionReleaseReason;
+    readonly detail?: string;
+  }) => Effect.Effect<void>;
+  /**
    * Other threads with a run or background work on this session's shared process; empty when
    * it serves one thread.
    */
@@ -367,6 +376,11 @@ interface LiveSessionEntry {
   readonly busyTurns: ReadonlySet<string>;
   readonly idleFiber: Fiber.Fiber<void, never> | null;
   readonly pinnedSinceMs: number | null;
+  /** Set by releaseAfterTurn: the session closes once no turn is busy on it. */
+  readonly releaseAfterTurn?: {
+    readonly reason: ProviderSessionReleaseReason;
+    readonly detail?: string;
+  };
   /** Keyed by native thread: a fresh session leaves the replaced one to unload on its own timer. */
   readonly idleThreadUnloads: ReadonlyMap<ProviderThreadId, IdleThreadUnload>;
 }
@@ -2283,8 +2297,26 @@ export const layerWithOptions = (
             });
             yield* scheduleIdleReleaseInternal(providerSessionId);
             yield* scheduleThreadUnload(providerSessionId, providerThreadId);
+            // Forked: the turn's own fiber may live in the session scope this closes.
+            yield* releaseIfMarkedAndIdle(providerSessionId).pipe(Effect.forkIn(layerScope));
           }),
         );
+
+      const releaseIfMarkedAndIdle = Effect.fn("ProviderSessionManager.releaseIfMarkedAndIdle")(
+        function* (providerSessionId: ProviderSessionId) {
+          const entry = (yield* Ref.get(sessions)).get(sessionKey(providerSessionId));
+          if (entry?.releaseAfterTurn === undefined || entry.busyTurns.size > 0) return;
+          // A turn that starts meanwhile keeps the session; its own end retries.
+          yield* releaseEntry({
+            providerSessionId,
+            reason: entry.releaseAfterTurn.reason,
+            ...(entry.releaseAfterTurn.detail === undefined
+              ? {}
+              : { detail: entry.releaseAfterTurn.detail }),
+            keepIfBusyOtherThan: { providerThreadIds: [], throughRunOrdinal: 0 },
+          }).pipe(logReleaseFailure(providerSessionId));
+        },
+      );
 
       const hasBusyTurn = (entry: LiveSessionEntry, providerThreadId: ProviderThreadId) => {
         const prefix = busyTurnPrefix(providerThreadId);
@@ -3775,6 +3807,23 @@ export const layerWithOptions = (
           // The stopped turn's markBusy cancelled the idle timer and its markIdle may never come.
           if (!released) yield* scheduleIdleReleaseInternal(input.providerSessionId);
           return released;
+        }),
+        releaseAfterTurn: Effect.fn("ProviderSessionManager.releaseAfterTurn")(function* (input) {
+          const key = sessionKey(input.providerSessionId);
+          const marked = yield* Ref.modify(sessions, (current) => {
+            const entry = current.get(key);
+            if (entry === undefined) return [false, current] as const;
+            const updated = new Map(current);
+            updated.set(key, {
+              ...entry,
+              releaseAfterTurn: {
+                reason: input.reason,
+                ...(input.detail === undefined ? {} : { detail: input.detail }),
+              },
+            });
+            return [true, updated] as const;
+          });
+          if (marked) yield* releaseIfMarkedAndIdle(input.providerSessionId);
         }),
         otherWorkingThreads: Effect.fn("ProviderSessionManager.otherWorkingThreads")(
           function* (input) {

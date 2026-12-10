@@ -16,6 +16,7 @@ import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as PubSub from "effect/PubSub";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -95,6 +96,7 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
     credentialOwner: options.credentialBinding.owner,
   };
   const snapshot = yield* SubscriptionRef.make({ owner: null as string | null, state: empty });
+  const externalChanges = yield* PubSub.sliding<void>(1);
   let active: Flow | undefined;
   let operation: "idle" | "auth" | "stopping" | "closed" = "idle";
   const sessions = new Set<Scope.Closeable>();
@@ -104,9 +106,10 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
       concurrency: "unbounded",
     }),
   );
+  // Sign-in hands sessions to the caller's stopSessions, which lets running turns finish first;
+  // closing admitted scopes here would kill them mid-turn.
   const stopSessionsForFlow = (flow: Flow) =>
     flow.stopSessions.pipe(
-      Effect.ensuring(stopOwnedSessions),
       Effect.exit,
       Effect.tap((stopResult) =>
         Exit.isFailure(stopResult)
@@ -227,7 +230,6 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
         }),
       );
       const result = yield* Effect.gen(function* () {
-        yield* stopOwnedSessions;
         yield* stopSessions;
         yield* update;
         yield* refreshMethods;
@@ -284,6 +286,10 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
       }),
     ),
     isChangingCredentials: Effect.sync(() => operation !== "idle"),
+    externalChanges: Stream.fromPubSub(externalChanges),
+    reportExternalChange: Effect.suspend(() =>
+      operation === "idle" ? PubSub.publish(externalChanges, undefined) : Effect.void,
+    ).pipe(Effect.asVoid),
     withAccess: (task) =>
       Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {

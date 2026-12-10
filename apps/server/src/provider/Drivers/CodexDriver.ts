@@ -1,5 +1,5 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
-import { CodexSettings, ProviderDriverKind } from "@t3tools/contracts";
+import { CodexSettings, ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import type * as Signature from "effect/crypto/Signature";
@@ -490,14 +490,21 @@ export const CodexDriver: ProviderDriver<
         return authChanges(replaced).pipe(Stream.as(undefined), Stream.ignoreCause({ log: true }));
       }),
     );
+    // Running sessions keep the account they started with, so a different account restarts them.
+    const accountOf = (provider: ServerProvider) =>
+      provider.auth.status === "authenticated"
+        ? [provider.auth.type, provider.auth.email, provider.auth.workspaceId].join("|")
+        : null;
     if (effectiveConfig.enabled) {
       yield* homeChanges.pipe(
         Stream.debounce(Duration.millis(250)),
         Stream.runForEach(() =>
-          codexHelper.invalidateAll.pipe(
-            Effect.andThen(snapshot.refresh),
-            Effect.ignoreCause({ log: true }),
-          ),
+          Effect.gen(function* () {
+            const before = accountOf(yield* snapshot.getSnapshot);
+            yield* codexHelper.invalidateAll;
+            const after = accountOf(yield* snapshot.refresh);
+            if (before !== null && before !== after) yield* auth.reportExternalChange!;
+          }).pipe(Effect.ignoreCause({ log: true })),
         ),
         Effect.ignoreCause({ log: true }),
         Effect.forkScoped,
