@@ -147,6 +147,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
 
     static func removeDrafts(environmentID: String) {
         for composer in live.allObjects where composer.target?.id.hasPrefix(environmentID + "/") == true {
+            composer.editor.undoManager?.removeAllActions(withTarget: composer.editor)
             composer.target = nil
             composer.draftIdentity = UUID()
         }
@@ -185,7 +186,6 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         editor.selectedRange = NSRange(location: draft.text.utf16.count, length: 0)
         editor.undoManager?.removeAllActions(withTarget: editor)
         error(draft.pendingSend == nil || queuedForDelivery ? nil : String(localized: "Send was not confirmed. Tap Send to check and retry."))
-        bindPicker()
         renderFiles()
         renderControls()
         suggest(force: true)
@@ -572,6 +572,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         guard latest.pendingSend?.messageID == draft.pendingSend?.messageID else { throw CancellationError() }
         draft = latest
         draft.acknowledge(submitted)
+        if !submitted.attachments.isEmpty { editor.undoManager?.removeAllActions(withTarget: editor) }
         if clearPending { draft.pendingSend = nil }
         save()
         persist()
@@ -595,25 +596,31 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         return uploads
     }
 
-    private func bindPicker() {
-        picker.onPick = { [weak self, draftIdentity] result in
-            guard let self, self.draftIdentity == draftIdentity else {
-                try? result.get().remove()
-                return
-            }
-            do { try self.attach(result.get()) }
-            catch { self.error(error.localizedDescription) }
+    private func receiveAttachments(at position: NSRange? = nil) -> AttachmentPicker.Batch {
+        let insertion = ComposerDraft.AttachmentInsertion(text: draft.text, selection: position ?? editor.selectedRange)
+        return { [weak self, draftIdentity] results in
+            let incoming = results.compactMap { try? $0.get() }
+            var retained = Set<UUID>()
+            defer { for file in incoming where !retained.contains(file.id) { file.remove() } }
+            guard let self, self.draftIdentity == draftIdentity else { return }
+            for case .failure(let problem) in results { self.error(problem.localizedDescription) }
+            guard !incoming.isEmpty else { return }
+            var existing, files: [ComposerAttachment]
+            repeat {
+                existing = draft.attachments
+                files = await ComposerAttachment.unique(incoming, alongside: existing)
+                guard self.draftIdentity == draftIdentity else { return }
+            } while existing != draft.attachments
+            guard !files.isEmpty else { return }
+            do {
+                guard let key = draftKey, !isRewinding, !savingEdit, editor.isEditable, editor.markedTextRange == nil,
+                      ComposerDrafts.readIfValid(key) == draft else { throw ComposerProblem("Open a writable draft first.") }
+                var next = draft
+                let caret = try next.attach(files, at: insertion, selection: editor.selectedRange)
+                retained = Set(files.map(\.id))
+                applyAttachmentEdit(next, selection: caret)
+            } catch { self.error(error.localizedDescription) }
         }
-    }
-
-    private func attach(_ file: ComposerAttachment) throws {
-        do {
-            try ComposerAttachment.validate(draft.attachments + [file], existing: draft.edit?.files ?? [])
-        } catch { file.remove(); throw error }
-        draft.attachments.append(file)
-        save()
-        renderFiles()
-        updateSend()
     }
 
     private func importsChanged() {
@@ -623,31 +630,19 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
 
     private func pasteText(_ text: String) -> Bool {
         guard target != nil, !isRewinding, !savingEdit else { return false }
-        let identity = draftIdentity
         let selection = editor.selectedRange
-        let original = draft.text
         do {
             guard let name = try draft.pastedFileName(text, replacing: selection, maxBytes: catalog?.maxFileUploadBytes,
                                                      pending: pendingPastes) else { return false }
             pendingPastes.insert(name)
             updateSend()
+            let receive = receiveAttachments(at: selection)
             Task {
                 defer { pendingPastes.remove(name); importsChanged() }
-                do {
-                    let file = try await Task.detached(priority: .userInitiated) {
-                        try ComposerAttachment.paste(text, name: name)
-                    }.value
-                    guard draftIdentity == identity else { file.remove(); return }
-                    try attach(file)
-                    // Only replace a selection that still belongs to this paste.
-                    if selection.length > 0, draft.text == original, editor.selectedRange == selection,
-                       let range = editor.selectedTextRange {
-                        editor.replace(range, withText: "")
-                        if draft.text != editor.text { textViewDidChange(editor) }
-                    }
-                } catch {
-                    if draftIdentity == identity { self.error(error.localizedDescription) }
-                }
+                let result = await Task.detached(priority: .userInitiated) {
+                    Result { try ComposerAttachment.paste(text, name: name) }
+                }.value
+                await receive([result])
             }
         } catch { self.error(error.localizedDescription) }
         return true
@@ -858,7 +853,6 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     // A remote queue edit can switch drafts while a picker or its options menu is open.
     private func showSwitchedDraft(focusEditor: Bool = true) {
         draftIdentity = UUID()
-        bindPicker()
         modelPicker?.navigationController?.dismiss(animated: true)
         editor.undoManager?.removeAllActions(withTarget: editor)
         error(nil)
@@ -943,9 +937,9 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
             self?.search?.cancel()
             self?.suggestions.show([])
         }
-        editor.pasteImages = { [weak self] providers in
+        editor.pasteImages = { [weak self] providers, range in
             guard let self, !isRewinding else { return }
-            picker.importImages(providers)
+            picker.importImages(providers, receive: receiveAttachments(at: range))
         }
         editor.pasteText = { [weak self] text in self?.pasteText(text) ?? false }
         picker.onBusy = { [weak self] _ in self?.importsChanged() }
@@ -1277,6 +1271,61 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         suggest(force: true)
     }
 
+    private func applyAttachmentEdit(_ next: ComposerDraft, selection: NSRange) {
+        let old = draft.message
+        let queued = draft.edit?.files
+        let previous = editor.selectedRange
+        let removed = DraftUndoFiles(old.attachments.filter { !next.attachments.contains($0) })
+        let undo = editor.undoManager
+        undo?.registerUndo(withTarget: editor) { [weak self, draftIdentity, removed, expected = next.message,
+                                                  files = next.edit?.files] _ in
+            defer { withExtendedLifetime(removed) {} }
+            guard let self, self.draftIdentity == draftIdentity, !savingEdit, !isRewinding,
+                  editor.isEditable, editor.markedTextRange == nil, draft.message == expected,
+                  draft.edit?.files == files, let key = draftKey, ComposerDrafts.readIfValid(key) == draft else { return }
+            var restored = draft
+            restored.text = old.text
+            restored.references = old.references
+            restored.attachments = old.attachments
+            if let queued { restored.edit?.files = queued }
+            applyAttachmentEdit(restored, selection: previous)
+        }
+        draft = next
+        if editor.text != draft.text || old.references != draft.references {
+            undo?.disableUndoRegistration()
+            restoringText = true
+            let storage = editor.textStorage
+            storage.replaceCharacters(in: NSRange(location: 0, length: storage.length), with: draft.text)
+            refreshReferenceColor = true
+            colorReferences()
+            editor.selectedRange = selection
+            restoringText = false
+            undo?.enableUndoRegistration()
+            if editor.isFirstResponder { editor.scrollRangeToVisible(selection) }
+        }
+        renderFiles()
+        textViewDidChange(editor)
+        persist()
+    }
+
+    func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+        guard !restoringText, let refs = draft.references, editor.markedTextRange == nil,
+              Range(range, in: draft.text) != nil else { return true }
+        var replacement: NSRange?
+        for ref in refs where ref.attachmentID != nil {
+            if NSIntersectionRange(ref.range, range).length > 0 {
+                replacement = NSUnionRange(replacement ?? range, ref.range)
+            } else if range.length == 0, ref.range.location < range.location, range.location < NSMaxRange(ref.range) {
+                replacement = NSRange(location: NSMaxRange(ref.range), length: 0)
+            }
+        }
+        guard let replacement else { return true }
+        var next = draft
+        next.replaceAttachmentText(replacement, with: text)
+        applyAttachmentEdit(next, selection: NSRange(location: replacement.location + text.utf16.count, length: 0))
+        return false
+    }
+
     func textStorage(_ textStorage: NSTextStorage, didProcessEditing editedMask: NSTextStorage.EditActions,
                      range editedRange: NSRange, changeInLength delta: Int) {
         guard !restoringText, editedMask.contains(.editedCharacters), let before = draft.references?.count else { return }
@@ -1316,36 +1365,32 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
                 guard let self, let siblings = draft.edit?.files else { return }
                 onOpenAttachment?(file, siblings)
             }) { [weak self] in
-                guard let self, !savingEdit else { return }
+                guard let self, !savingEdit, editor.markedTextRange == nil, let edit = draft.edit, edit.files.contains(file) else { return }
+                var next = draft
+                var caret = editor.selectedRange
                 if let id = file["id"].string, draft.references?.contains(where: { $0.record["attachmentId"].string == id }) == true {
-                    draft.removeReferences(to: id)
-                    displayDraftText()
-                } else if let edit = draft.edit {
+                    caret = next.removeReferences(to: id, selection: caret)
+                } else {
                     let wire = draft.message.wire
                     let revised = edit.removingReferences(to: file, from: wire.text)
                     if revised != wire.text {
                         let updated = ComposerReference.decode(revised, context: wire.context ?? .null)
-                        draft.text = updated.text
-                        draft.references = updated.references
-                        displayDraftText()
+                        next.text = updated.text
+                        next.references = updated.references
+                        caret = NSRange(location: min(caret.location, next.text.utf16.count), length: 0)
                     }
                 }
-                draft.edit?.files.removeAll { $0["id"] == file["id"] }
-                save()
-                renderFiles()
-                updateSend()
+                next.edit?.files.removeAll { $0["id"] == file["id"] }
+                applyAttachmentEdit(next, selection: caret)
             }
         })
         files.show(draft.attachments, open: { [weak self] in self?.preview($0) }) { [weak self] file in
-            guard let self, let id = target?.id, !sending.contains(id), !savingEdit else { return }
-            draft.attachments.removeAll { $0.id == file.id }
-            draft.removeReferences(to: file.id.uuidString)
-            if draft.text != editor.text { displayDraftText() }
-            save()
-            persist()
-            ComposerDrafts.removeUnused([file])
-            renderFiles()
-            updateSend()
+            guard let self, let id = target?.id, !sending.contains(id), !savingEdit,
+                  editor.markedTextRange == nil, draft.attachments.contains(file) else { return }
+            var next = draft
+            next.attachments.removeAll { $0.id == file.id }
+            let caret = next.removeReferences(to: file.id.uuidString, selection: editor.selectedRange)
+            applyAttachmentEdit(next, selection: caret)
         }
         surface.includeVisibleRows()
     }
@@ -1558,10 +1603,10 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     private func addItems() -> [UIMenuElement] {
         [
             UIAction(title: String(localized: "Photos"), image: UIImage(systemName: "photo")) { [weak self] _ in
-                if let self { picker.photos(from: self) }
+                if let self { picker.photos(from: self, receive: receiveAttachments()) }
             },
             UIAction(title: String(localized: "Files"), image: UIImage(systemName: "folder")) { [weak self] _ in
-                if let self { picker.files(from: self) }
+                if let self { picker.files(from: self, receive: receiveAttachments()) }
             },
         ]
     }
@@ -2316,7 +2361,7 @@ extension ComposerViewController: UIGestureRecognizerDelegate {
               let position = editor.closestPosition(to: point) else { return nil }
         let offset = editor.offset(from: editor.beginningOfDocument, to: position)
         return references.first { ref in
-            guard ref.record["kind"] == "assistant-citation" || ref.record["kind"] == "terminal" ||
+            guard ref.attachmentID != nil || ref.record["kind"] == "assistant-citation" || ref.record["kind"] == "terminal" ||
                     ComposerReference.isReview(ref.record),
                   offset >= ref.range.location, offset <= NSMaxRange(ref.range),
                   let start = editor.position(from: editor.beginningOfDocument, offset: ref.range.location),
@@ -2340,10 +2385,12 @@ extension ComposerViewController: UIGestureRecognizerDelegate {
     func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
         guard let ref = draft.references?.first(where: {
             NSLocationInRange(range.location, $0.range) && NSMaxRange(range) <= NSMaxRange($0.range)
-        }), ref.citation != nil || ComposerReference.isReview(ref.record) else { return nil }
+        }), ref.attachmentID != nil || ref.citation != nil || ComposerReference.isReview(ref.record) else { return nil }
         let review = ComposerReference.isReview(ref.record)
-        let title = review ? String(localized: "Edit comment") : String(localized: "Open quote")
-        let open = UIAction(title: title, image: UIImage(systemName: review ? "text.bubble" : "text.quote")) { [weak self] _ in
+        let title = ref.attachmentID != nil ? String(localized: "Open") :
+            review ? String(localized: "Edit comment") : String(localized: "Open quote")
+        let icon = ref.attachmentID != nil ? "paperclip" : review ? "text.bubble" : "text.quote"
+        let open = UIAction(title: title, image: UIImage(systemName: icon)) { [weak self] _ in
             self?.openReference(ref)
         }
         return UIMenu(children: [open] + suggestedActions)
@@ -2352,6 +2399,13 @@ extension ComposerViewController: UIGestureRecognizerDelegate {
     private func openReference(_ reference: ComposerReference) {
         guard let key = draftKey, !sendBusy, editor.isEditable, editor.markedTextRange == nil,
               presentedViewController == nil, draft.references?.contains(reference) == true else { return }
+        if let attachment = draft.target(for: reference) {
+            switch attachment {
+            case .local(let file): preview(file)
+            case .queued(let file, let siblings): onOpenAttachment?(file, siblings)
+            }
+            return
+        }
         let sheet: CitationViewController
         if let citation = reference.citation {
             sheet = CitationViewController(citation: citation)

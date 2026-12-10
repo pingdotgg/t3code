@@ -112,8 +112,11 @@ struct ComposerAttachment: Identifiable, Codable, Equatable, Sendable {
         }
     }
 
+    var sendsAsImage: Bool { isImage && asFile != true }
+    var usesImageReference: Bool { isImage || Self.supportsImageRecord(localFile) }
+
     private var fields: JSON {
-        ["type": isImage && asFile != true ? "image" : "file", "name": .string(name), "mimeType": .string(mimeType),
+        ["type": sendsAsImage ? "image" : "file", "name": .string(name), "mimeType": .string(mimeType),
          "sizeBytes": .number(Double(sizeBytes))]
     }
 
@@ -121,6 +124,19 @@ struct ComposerAttachment: Identifiable, Codable, Equatable, Sendable {
         var file = fields
         file["id"] = .string(id.uuidString)
         return file
+    }
+
+    // A second pick can have a new private URL, and different pastes can have the same name and size.
+    @concurrent static func unique(_ incoming: [Self], alongside existing: [Self]) async -> [Self] {
+        var seen = existing
+        return incoming.filter { file in
+            guard !seen.contains(where: {
+                $0.id == file.id || ($0.sizeBytes == file.sizeBytes && $0.name == file.name && $0.mimeType == file.mimeType &&
+                    FileManager.default.contentsEqual(atPath: $0.fileURL.path, andPath: file.fileURL.path))
+            }) else { return false }
+            seen.append(file)
+            return true
+        }
     }
 
     // Like imageMimeType in packages/shared, mobile treats some document-picker files as images.
@@ -202,14 +218,17 @@ struct ComposerAttachment: Identifiable, Codable, Equatable, Sendable {
 }
 
 @MainActor final class AttachmentPicker: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDelegate {
+    typealias Batch = @MainActor ([Result<ComposerAttachment, Error>]) async -> Void
     var onPick: ((Result<ComposerAttachment, Error>) -> Void)?
     var onBusy: ((Bool) -> Void)?
+    private var selection: Batch?
     var isBusy: Bool { imports > 0 }
     private var imports = 0 {
         didSet { if (oldValue == 0) != (imports == 0) { onBusy?(imports > 0) } }
     }
 
-    func photos(from host: UIViewController) {
+    func photos(from host: UIViewController, receive: Batch? = nil) {
+        selection = receive
         var config = PHPickerConfiguration()
         config.filter = .images
         config.selectionLimit = 100
@@ -219,7 +238,8 @@ struct ComposerAttachment: Identifiable, Codable, Equatable, Sendable {
         host.present(picker, animated: true)
     }
 
-    func files(from host: UIViewController) {
+    func files(from host: UIViewController, receive: Batch? = nil) {
+        selection = receive
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
         picker.allowsMultipleSelection = true
         picker.delegate = self
@@ -228,39 +248,48 @@ struct ComposerAttachment: Identifiable, Codable, Equatable, Sendable {
 
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
         picker.dismiss(animated: true)
-        importImages(results.map(\.itemProvider))
+        importImages(results.map(\.itemProvider), receive: selection)
+        selection = nil
     }
 
-    func importImages(_ providers: [NSItemProvider]) {
-        guard !providers.isEmpty else { return }
-        imports += 1
-        Task { [onPick] in
-            defer { imports -= 1 }
-            for provider in providers {
-                let name = provider.suggestedName
-                let result: Result<ComposerAttachment, Error> = await withCheckedContinuation { continuation in
-                    provider.loadFileRepresentation(forTypeIdentifier: UTType.image.identifier) { @Sendable url, error in
-                        continuation.resume(returning: Result {
-                            guard let url else { throw error ?? ComposerProblem("Could not load the image.") }
-                            return try ComposerAttachment.copy(from: url, name: name)
-                        })
-                    }
+    func importImages(_ providers: [NSItemProvider], receive: Batch?) {
+        load(providers, receive: receive) { provider in
+            let name = provider.suggestedName
+            return await withCheckedContinuation { continuation in
+                provider.loadFileRepresentation(forTypeIdentifier: UTType.image.identifier) { @Sendable url, error in
+                    continuation.resume(returning: Result {
+                        guard let url else { throw error ?? ComposerProblem("Could not load the image.") }
+                        return try ComposerAttachment.copy(from: url, name: name)
+                    })
                 }
-                if let onPick { onPick(result) } else { try? result.get().remove() }
             }
         }
     }
 
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { selection = nil }
+
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        load(urls, receive: selection) { url in
+            await Task.detached(priority: .userInitiated) {
+                Result { try ComposerAttachment.copy(from: url) }
+            }.value
+        }
+        selection = nil
+    }
+
+    private func load<Item>(_ items: [Item], receive: Batch?,
+                            read: @escaping @MainActor (Item) async -> Result<ComposerAttachment, Error>) {
+        guard !items.isEmpty else { return }
         imports += 1
         Task { [onPick] in
             defer { imports -= 1 }
-            for url in urls {
-                let result = await Task.detached(priority: .userInitiated) {
-                    Result { try ComposerAttachment.copy(from: url) }
-                }.value
-                if let onPick { onPick(result) } else { try? result.get().remove() }
+            var batch: [Result<ComposerAttachment, Error>] = []
+            for item in items {
+                let result = await read(item)
+                if receive != nil { batch.append(result) }
+                else if let onPick { onPick(result) } else { try? result.get().remove() }
             }
+            await receive?(batch)
         }
     }
 }

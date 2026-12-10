@@ -8,7 +8,7 @@ final class ComposerEditor: UITextView, UITextDropDelegate {
     var alternateTitle: String?
     weak var completions: ComposerStrip?
     var dismissCompletions: (() -> Void)?
-    var pasteImages: (([NSItemProvider]) -> Void)?
+    var pasteImages: (([NSItemProvider], NSRange) -> Void)?
     var pasteText: ((String) -> Bool)?
     let placeholder = UILabel()
     var maximumHeight: CGFloat = 152 {
@@ -81,7 +81,7 @@ final class ComposerEditor: UITextView, UITextDropDelegate {
             let images = UIPasteboard.general.itemProviders.filter {
                 $0.hasItemConformingToTypeIdentifier(UTType.image.identifier)
             }
-            if !images.isEmpty { pasteImages?(images); return }
+            if !images.isEmpty { pasteImages?(images, selectedRange); return }
         }
         if let text = UIPasteboard.general.strings?.joined(), pasteText?(text) == true { return }
         super.paste(sender)
@@ -102,7 +102,7 @@ final class ComposerEditor: UITextView, UITextDropDelegate {
 
     override func paste(itemProviders: [NSItemProvider]) {
         guard isEditable else { return }
-        if images(itemProviders) { pasteImages?(itemProviders) }
+        if images(itemProviders) { pasteImages?(itemProviders, selectedRange) }
         else { super.paste(itemProviders: itemProviders) }
     }
 
@@ -117,7 +117,9 @@ final class ComposerEditor: UITextView, UITextDropDelegate {
 
     func textDroppableView(_ view: UIView & UITextDroppable, willPerformDrop drop: UITextDropRequest) {
         let providers = drop.dropSession.items.map(\.itemProvider)
-        if isEditable, images(providers) { pasteImages?(providers) }
+        guard isEditable, images(providers) else { return }
+        let location = offset(from: beginningOfDocument, to: drop.dropPosition)
+        pasteImages?(providers, NSRange(location: location, length: 0))
     }
 
     override var keyCommands: [UIKeyCommand]? {

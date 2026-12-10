@@ -22,12 +22,29 @@ struct DraftMessage: Codable, Equatable, Sendable {
     let freshContext: Bool
     var references: [ComposerReference]?
 
+    // As in the mobile composer, other context labels alone are not a caption.
+    var hasPromptText: Bool {
+        var start = text.startIndex
+        for ref in references ?? [] {
+            guard ref.record["kind"] != "assistant-citation", let span = Range(ref.range, in: text),
+                  start <= span.lowerBound, String(text[span]) == ComposerReference.label(ref.record),
+                  text[start..<span.lowerBound].allSatisfy(\.isWhitespace) else { return true }
+            start = span.upperBound
+        }
+        return !text[start...].allSatisfy(\.isWhitespace)
+    }
+
     var wire: (text: String, context: JSON?) {
         if !attachments.isEmpty, text.allSatisfy(\.isWhitespace) {
             let images = attachments.compactMap(\.imageRecord)
             if !images.isEmpty { return (text, ["version": 1, "records": .array(images)]) }
         }
-        return ComposerReference.encode(text, references: references)
+        let encoded = ComposerReference.encode(text, references: references)
+        if !attachments.isEmpty, encoded.context != nil,
+           references?.allSatisfy({ $0.record["kind"] == "image" }) == true, !hasPromptText {
+            return ("", encoded.context)
+        }
+        return encoded
     }
 
     func uploadedContext(_ uploads: [JSON], keeping existing: [JSON] = []) throws -> JSON? {
@@ -118,6 +135,15 @@ struct ComposerDraft: Codable, Equatable {
                                  interactionMode: current?.interactionMode ?? "default", options: choice.options)
         }
 
+        // A separate draft has only local files. A replacement can also keep
+        // server files, but an identically named new file is not the same one.
+        func references(keeping files: [JSON] = []) -> [ComposerReference]? {
+            guard fromQueue, let refs = message.references else { return message.references }
+            let available = Set(message.attachments.map { $0.id.uuidString } + files.compactMap { $0["id"].string })
+            let kept = refs.filter { $0.attachmentID.map(available.contains) ?? true }
+            return kept.isEmpty ? nil : kept
+        }
+
         func replacing(_ edit: QueuedEdit) throws -> ComposerDraft {
             guard let queuedMessageID, edit.runID == queuedRunID, edit.revision?.id == queuedMessageID else {
                 throw ComposerProblem("The chat changed. Select the message again.")
@@ -128,7 +154,7 @@ struct ComposerDraft: Codable, Equatable {
             }
             try ComposerAttachment.validate(message.attachments, existing: edit.files)
             let model = queuedModelChanged == true ? modelWithCurrentModes(edit.originalSelection) : edit.originalSelection
-            return ComposerDraft(text: message.text, references: message.references, attachments: message.attachments,
+            return ComposerDraft(text: message.text, references: references(keeping: edit.files), attachments: message.attachments,
                                  choice: model, edit: edit)
         }
     }
@@ -150,7 +176,9 @@ struct ComposerDraft: Codable, Equatable {
         messages.remove(at: index)
         savedMessages = messages.isEmpty ? nil : messages
         if !discard {
-            switchMessage(to: saved.message, choice: saved.modelWithCurrentModes(current), hint: saved.modelHint, savingAt: index)
+            var message = saved.message
+            message.references = saved.references()
+            switchMessage(to: message, choice: saved.modelWithCurrentModes(current), hint: saved.modelHint, savingAt: index)
         }
         return true
     }
@@ -287,12 +315,16 @@ struct ComposerDraft: Codable, Equatable {
         references = all.isEmpty ? nil : all
     }
 
-    mutating func removeReferences(to attachmentID: String) {
+    @discardableResult
+    mutating func removeReferences(to attachmentID: String, selection: NSRange = NSRange()) -> NSRange {
+        var selection = selection
         for ref in (references ?? []).reversed() where ref.record["attachmentId"].string == attachmentID {
             guard let range = Range(ref.range, in: text), String(text[range]) == ComposerReference.label(ref.record) else { continue }
+            selection = AttachmentInsertion.moving(selection, replacing: ref.range, length: 0)
             text.removeSubrange(range)
             adjustReferences(replacing: ref.range, delta: -ref.range.length)
         }
+        return selection
     }
 
     // Editing a label turns it back into ordinary text. Edits before it move the binding.
@@ -306,6 +338,124 @@ struct ComposerDraft: Codable, Equatable {
             return moved
         }
         self.references = next.isEmpty ? nil : next
+    }
+}
+
+extension ComposerDraft {
+    enum AttachmentTarget {
+        case local(ComposerAttachment)
+        case queued(JSON, [JSON])
+    }
+
+    func target(for ref: ComposerReference) -> AttachmentTarget? {
+        guard let id = ref.attachmentID, references?.contains(ref) == true else { return nil }
+        if let file = attachments.first(where: { $0.id.uuidString == id }) { return .local(file) }
+        guard let files = edit?.files, let file = files.first(where: { $0["id"].string == id }) else { return nil }
+        return .queued(file, files)
+    }
+
+    struct AttachmentInsertion {
+        let text: String
+        let selection: NSRange
+
+        // A picker can finish after more typing. Follow an unchanged prefix or suffix.
+        // Never delete a selection that the user has since edited.
+        func range(in current: String) -> NSRange {
+            let end = NSRange(location: current.utf16.count, length: 0)
+            guard let captured = Range(selection, in: text) else { return end }
+            if current.utf8.elementsEqual(text.utf8) { return selection }
+            guard selection.length == 0 else { return end }
+            if current.utf8.starts(with: text[..<captured.lowerBound].utf8) { return selection }
+            let suffix = text[captured.upperBound...]
+            guard current.utf8.suffix(suffix.utf8.count).elementsEqual(suffix.utf8) else { return end }
+            return NSRange(location: current.utf16.count - suffix.utf16.count, length: 0)
+        }
+
+        static func moving(_ selection: NSRange, replacing range: NSRange, length: Int) -> NSRange {
+            if selection.length > 0 && NSMaxRange(selection) <= range.location { return selection }
+            func moved(_ offset: Int) -> Int {
+                if offset < range.location { return offset }
+                return max(offset, NSMaxRange(range)) + length - range.length
+            }
+            let start = moved(selection.location)
+            return NSRange(location: start, length: moved(NSMaxRange(selection)) - start)
+        }
+    }
+
+    // A file can have several labels. Only deleting its last label detaches it.
+    // A photo still has its own thumbnail, even after its inline label is cut.
+    mutating func replaceAttachmentText(_ range: NSRange, with value: String) {
+        let old = Set(references?.compactMap(\.attachmentID) ?? [])
+        text = (text as NSString).replacingCharacters(in: range, with: value)
+        adjustReferences(replacing: range, delta: value.utf16.count - range.length)
+        let removed = old.subtracting(references?.compactMap(\.attachmentID) ?? [])
+        guard !removed.isEmpty else { return }
+        attachments.removeAll { !$0.sendsAsImage && removed.contains($0.id.uuidString) }
+        edit?.files.removeAll { $0["type"] == "file" && removed.contains($0["id"].string ?? "") }
+    }
+
+    mutating func attach(_ files: [ComposerAttachment], at insertion: AttachmentInsertion,
+                         selection: NSRange) throws -> NSRange {
+        let caption = message.hasPromptText
+        let records = files.filter { caption || !$0.usesImageReference }.map(ComposerReference.attachment)
+        var next = self
+        var caret = Range(selection, in: text) == nil ? NSRange(location: text.utf16.count, length: 0) : selection
+        if !records.isEmpty {
+            let range = insertion.range(in: text)
+            guard let span = Range(range, in: text),
+                  !(references ?? []).contains(where: {
+                      $0.range.location < range.location && range.location < NSMaxRange($0.range) ||
+                      $0.range.location < NSMaxRange(range) && NSMaxRange(range) < NSMaxRange($0.range)
+                  }) else { throw ComposerProblem("Place the cursor outside a reference or code block.") }
+            var value = text[..<span.lowerBound].last?.isWhitespace == false ? " " : ""
+            var added: [ComposerReference] = []
+            for record in records {
+                if !added.isEmpty { value += " " }
+                guard let label = ComposerReference.label(record) else { throw ComposerAttachment.invalidReference }
+                let position = NSRange(location: range.location + value.utf16.count, length: label.utf16.count)
+                added.append(ComposerReference(range: position, record: record))
+                value += label
+            }
+            if text[span.upperBound...].first?.isWhitespace != true { value += " " }
+            next.replaceAttachmentText(range, with: value)
+            next.references = ((next.references ?? []) + added).sorted { $0.range.location < $1.range.location }
+            let wire = next.message.wire
+            guard let bound = wire.context?["records"].array, records.allSatisfy(bound.contains) else {
+                throw ComposerProblem("Place the cursor outside a reference or code block.")
+            }
+            guard bound.count <= 200 else { throw ComposerProblem("Remove some references before sending.") }
+            guard wire.text.utf16.count <= Self.maxInputLength else {
+                throw ComposerProblem("Messages can contain up to 120,000 characters.")
+            }
+            caret = AttachmentInsertion.moving(caret, replacing: range, length: value.utf16.count)
+        }
+        next.attachments += files
+        try ComposerAttachment.validate(next.attachments, existing: next.edit?.files ?? [])
+        self = next
+        return caret
+    }
+}
+
+// A second Undo can move the same file to Redo before earlier cleanup runs.
+// Keep it until the last undo entry and the last saved draft both let go.
+@MainActor final class DraftUndoFiles {
+    fileprivate static var holds: [UUID: Int] = [:]
+    private let items: [ComposerAttachment]
+
+    init(_ items: [ComposerAttachment]) {
+        self.items = items
+        for file in items { Self.holds[file.id, default: 0] += 1 }
+    }
+
+    deinit {
+        guard !items.isEmpty else { return }
+        Task { @MainActor [items] in
+            for file in items {
+                let count = Self.holds[file.id, default: 1] - 1
+                Self.holds[file.id] = count == 0 ? nil : count
+            }
+            ComposerDrafts.removeUnused(items)
+        }
     }
 }
 
@@ -362,7 +512,8 @@ struct ComposerDraft: Codable, Equatable {
     // Another draft or an unconfirmed send can still reference the same local file.
     static func unusedFiles(_ files: [ComposerAttachment], excluding key: String? = nil) -> [ComposerAttachment]? {
         guard !files.isEmpty else { return [] }
-        var unused = Set(files.map(\.id))
+        var unused = Set(files.map(\.id)).subtracting(DraftUndoFiles.holds.keys)
+        guard !unused.isEmpty else { return [] }
         for id in keys(startingWith: "") where id != key {
             guard let saved = readIfValid(id) else { return nil }
             unused.subtract(saved.localFiles.map(\.id))

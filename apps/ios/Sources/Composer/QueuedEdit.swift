@@ -77,7 +77,10 @@ struct QueuedEdit: Codable, Equatable {
         let kept = Set(files.compactMap { $0["id"].string })
         let selected = references?["records"].array ?? []
         let revised = records.filter { record in
-            if let id = record["attachmentId"].string { return kept.contains(id) }
+            if let id = record["attachmentId"].string {
+                guard kept.contains(id) else { return false }
+                if record["kind"] == "image" && text.isEmpty { return true }
+            }
             return ComposerReference.label(record) == nil || selected.contains(record)
         } + selected.filter { !records.contains($0) }
         if revised != records {

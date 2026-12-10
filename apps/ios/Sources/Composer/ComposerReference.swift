@@ -25,6 +25,11 @@ struct ComposerReference: Codable, Equatable, Sendable {
         return citation
     }
 
+    var attachmentID: String? {
+        guard record["kind"] == "image" || record["kind"] == "file" else { return nil }
+        return record["attachmentId"].string
+    }
+
     var reviewNotePreview: String? {
         guard Self.isReview(record), let note = record["text"].string else { return nil }
         let preview = note.prefix(200).split(whereSeparator: \.isWhitespace).joined(separator: " ")
@@ -155,6 +160,15 @@ struct ComposerReference: Codable, Equatable, Sendable {
         let normalized = value.split { $0.isWhitespace || "[]\\".contains($0) }.joined(separator: " ")
         let result = ThreadSearchQuery.trim(normalized)
         return result.isEmpty ? fallback : result
+    }
+
+    static func attachment(_ file: ComposerAttachment) -> JSON {
+        let id = JSON.string(file.id.uuidString)
+        return [
+            "version": 1, "kind": file.usesImageReference ? "image" : "file", "contextId": id, "attachmentId": id,
+            "label": .string(clean(file.name, fallback: file.sendsAsImage ? "image" : "file")),
+            "name": .string(file.name), "mimeType": .string(file.mimeType), "sizeBytes": .number(Double(file.sizeBytes))
+        ]
     }
 
     static func thread(_ thread: ThreadSummary, on machine: String) -> JSON {
