@@ -951,7 +951,7 @@ describe("pooled account columns", () => {
     },
   );
 
-  it("excludes weekly-blocked sessions from the pool without changing snapshots or model allowances", () => {
+  it("caps weekly-blocked sessions and Claude scoped weekly windows without changing snapshots", () => {
     const blocked = account("blocked", [
       window,
       { ...weekly, usedPercent: 100 },
@@ -968,9 +968,95 @@ describe("pooled account columns", () => {
     ];
     const snapshot = structuredClone(accounts);
     const [claude, cursor] = collectLimitPools(accounts, now);
-    expect.soft(claude?.windows.map((row) => row.remainingPercent)).toEqual([40, 1, 70]);
+    // blocked: fable 0% left (weekly 100%); available: 1% weekly = 2% fable left -> pool 1% left.
+    expect.soft(claude?.windows.map((row) => row.remainingPercent)).toEqual([40, 1, 1]);
     expect.soft(cursor?.windows.map((row) => row.remainingPercent)).toEqual([60, 0, 80]);
     expect(accounts).toEqual(snapshot);
+  });
+
+  it.each([
+    [48, 70, 70],
+    [50, 0, 0],
+    [75, 0, 50],
+    [76, 36, 52],
+    [90, 40, 80],
+    [90, 90, 90],
+    [100, 36, 100],
+  ] as const)(
+    "caps Claude Fable using the 50%%-of-weekly rule (weekly %i%%, fable %i%% -> %i%% effective)",
+    (weeklyUsed, fableUsed, expectedUsed) => {
+      const a = account("a", [
+        { ...weekly, usedPercent: weeklyUsed },
+        { ...weekly, id: "seven_day_fable", usedPercent: fableUsed },
+      ]);
+      const fable = collectLimitPools([a], now)[0]!.windows.find(
+        (entry) => entry.id === "seven_day_fable",
+      )!;
+      expect(fable.usedPercent).toBe(expectedUsed);
+      expect(fable.remainingPercent).toBe(100 - expectedUsed);
+    },
+  );
+
+  it("predicts Fable reset refill accurately across matching, missing, and offset reset clocks", () => {
+    const at = (iso: string) => iso;
+    const sameReset = account("same", [
+      { ...weekly, usedPercent: 100, resetsAt: at("2026-09-05T12:00:00.000Z") },
+      {
+        ...weekly,
+        id: "seven_day_fable",
+        usedPercent: 36,
+        resetsAt: at("2026-09-05T12:00:00.000Z"),
+      },
+    ]);
+    const weeklyFirst = account("weekly-first", [
+      { ...weekly, usedPercent: 100, resetsAt: at("2026-09-05T12:00:00.000Z") },
+      {
+        ...weekly,
+        id: "seven_day_fable",
+        usedPercent: 36,
+        resetsAt: at("2026-09-07T12:00:00.000Z"),
+      },
+    ]);
+    const missingSubClock = account("missing-sub", [
+      { ...weekly, usedPercent: 100, resetsAt: at("2026-09-05T12:00:00.000Z") },
+      { ...weekly, id: "seven_day_fable", usedPercent: 0, resetsAt: undefined },
+    ]);
+    const opusPartial = account("opus-partial", [
+      { ...weekly, usedPercent: 90, resetsAt: at("2026-09-05T12:00:00.000Z") },
+      {
+        ...weekly,
+        id: "seven_day_opus",
+        usedPercent: 20,
+        resetsAt: at("2026-09-05T12:00:00.000Z"),
+      },
+    ]);
+    const opusBlocked = account("opus-blocked", [
+      { ...weekly, usedPercent: 100, resetsAt: at("2026-09-05T12:00:00.000Z") },
+      {
+        ...weekly,
+        id: "seven_day_opus",
+        usedPercent: 20,
+        resetsAt: at("2026-09-05T12:00:00.000Z"),
+      },
+    ]);
+
+    const read = (acc: LimitAccount, id: string) =>
+      collectLimitPools([acc], now)[0]!.windows.find((entry) => entry.id === id)!;
+
+    expect(read(sameReset, "seven_day_fable").resets[0]).toMatchObject({
+      at: Date.parse("2026-09-05T12:00:00.000Z"),
+      restoresPercent: 100,
+    });
+    expect(read(weeklyFirst, "seven_day_fable").resets[0]).toMatchObject({
+      at: Date.parse("2026-09-05T12:00:00.000Z"),
+      restoresPercent: 64,
+    });
+    expect(read(missingSubClock, "seven_day_fable").resets[0]).toMatchObject({
+      at: Date.parse("2026-09-05T12:00:00.000Z"),
+      restoresPercent: 100,
+    });
+    expect(read(opusPartial, "seven_day_opus").usedPercent).toBe(20);
+    expect(read(opusBlocked, "seven_day_opus").usedPercent).toBe(100);
   });
 
   it.each([false, true])("groups Antigravity model families (unnamed: %s)", (unnamed) => {

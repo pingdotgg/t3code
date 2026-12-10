@@ -710,7 +710,78 @@ function poolKey(driver: ServerProvider["driver"], window: ServerProviderUsageWi
   return driver === "codex" ? window.kind : `${window.kind}:${window.id}`;
 }
 
+// Fable is a sub-quota capped at 50% of Claude Weekly, so remaining Weekly covers at most
+// (100 - w) / 0.5 = 2 * (100 - w)% of Fable (effective used >= 2 * w - 100%). Other seven_day_*
+// scopes have unknown shares, so only an exhausted Weekly (100%) is guaranteed to cap them.
+const CLAUDE_SCOPED_WEEKLY_SHARE: Readonly<Record<string, number>> = {
+  seven_day_fable: 0.5,
+};
+
+const clampPercent = (value: number) => Math.max(0, Math.min(100, value));
+
+export function effectiveScopedWeeklyWindow(
+  driver: ServerProvider["driver"],
+  reported: ServerProviderUsageWindow,
+  windows: readonly ServerProviderUsageWindow[],
+  now: number,
+  checkedAt?: string,
+): { readonly window: ServerProviderUsageWindow; readonly refillPercent: number } | null {
+  if (
+    driver !== "claudeAgent" ||
+    reported.kind !== "weekly" ||
+    !reported.id.startsWith("seven_day_")
+  ) {
+    return null;
+  }
+  const overallWeekly = windows.find(
+    (window) => window.kind === "weekly" && window.id === "seven_day",
+  );
+  if (!overallWeekly) return null;
+
+  const weeklyUsed = clampPercent(overallWeekly.usedPercent);
+  const reportedUsed = clampPercent(reported.usedPercent);
+  const share = CLAUDE_SCOPED_WEEKLY_SHARE[reported.id];
+  const weeklyCapUsed =
+    share !== undefined
+      ? clampPercent(100 - (100 - weeklyUsed) / share)
+      : weeklyUsed >= 100
+        ? 100
+        : 0;
+  if (weeklyCapUsed <= reportedUsed) return null;
+
+  const weeklyReset = resetMillis(overallWeekly);
+  const subReset = resetMillis(reported);
+  const checkedAtMs = checkedAt === undefined ? Number.NaN : Date.parse(checkedAt);
+  const cutoff = Number.isFinite(checkedAtMs) ? Math.max(now, checkedAtMs) : now;
+  let resetsAt: string | undefined;
+  let refillPercent = 0;
+  // A stale or missing weekly clock cannot tell us when blocked quota becomes usable.
+  if (weeklyReset !== null && weeklyReset > cutoff) {
+    if (reported.resetsAt === undefined) {
+      resetsAt = overallWeekly.resetsAt;
+      refillPercent = weeklyCapUsed - reportedUsed;
+    } else if (subReset !== null && subReset > cutoff) {
+      resetsAt = overallWeekly.resetsAt;
+      refillPercent = subReset <= weeklyReset ? weeklyCapUsed : weeklyCapUsed - reportedUsed;
+    }
+  }
+  return {
+    // Weekly capping is not sub-window spending, so it has no sub-window pace clock.
+    window: { ...reported, usedPercent: weeklyCapUsed, resetsAt, windowDurationMins: undefined },
+    refillPercent,
+  };
+}
+
 function poolMember(account: LimitAccount, reported: ServerProviderUsageWindow, now: number) {
+  const cappedScoped = effectiveScopedWeeklyWindow(
+    account.driver,
+    reported,
+    account.limits.windows,
+    now,
+    account.limits.checkedAt,
+  );
+  if (cappedScoped) return { account, ...cappedScoped };
+
   const spentWeekly =
     reported.kind === "session"
       ? account.limits.windows.find(
