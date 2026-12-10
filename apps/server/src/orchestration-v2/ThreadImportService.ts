@@ -92,6 +92,8 @@ export class ThreadImportService extends Context.Service<
   {
     readonly importThread: <E = never>(
       input: OrchestratorMcpThreadImportInput & {
+        /** Resolved by the caller, a No project thread's included. */
+        readonly projectId: ProjectId;
         readonly runtimeMode: RuntimeMode;
         readonly interactionMode: ProviderInteractionMode;
         readonly linkOrigin: OrchestrationV2LinkOrigin | undefined;
