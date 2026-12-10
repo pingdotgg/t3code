@@ -293,9 +293,14 @@ function boundedWorksheet(
     if (col > 16384 || line > 1048576) throw new PreviewError({ code: "workbook-dimensions" });
     return { col, line };
   };
+  const isSpreadsheetTag = (uri: string) =>
+    !uri ||
+    uri === "http://schemas.openxmlformats.org/spreadsheetml/2006/main" ||
+    uri === "http://purl.oclc.org/ooxml/spreadsheetml/main";
   parser.on("opentag", (tag) => {
     depth++;
     if (depth > 64) throw new PreviewError({ code: "workbook-xml-nesting" });
+    if (!isSpreadsheetTag(tag.uri)) return;
     if (
       (tag.local === "row" && depth !== 3) ||
       (tag.local === "c" && depth !== 4) ||
@@ -377,6 +382,10 @@ function boundedWorksheet(
   parser.on("text", readCellText);
   parser.on("cdata", readCellText);
   parser.on("closetag", (tag) => {
+    if (!isSpreadsheetTag(tag.uri)) {
+      depth--;
+      return;
+    }
     if (depth === 4 && tag.local === "c" && cell) {
       const end = cell.selfClosing ? cell.start : xml.lastIndexOf("<", parser.position - 1);
       const raw = cell.opening + xml.slice(cell.start, end) + `</${cell.name}>`;
@@ -1155,13 +1164,20 @@ export async function boundedArchive(
           internalStream(type: "uint8array"): JSZip.JSZipStreamHelper<Uint8Array>;
         }
       ).internalStream("uint8array");
+      let stopped = false;
+      const stop = (cause: unknown) => {
+        stopped = true;
+        stream.pause();
+        reject(cause);
+      };
       stream
         .on("data", (chunk: Uint8Array) => {
+          // JSZip's inflater still emits the rest of the current block after pause().
+          if (stopped) return;
           total += chunk.length;
           length += chunk.length;
           if (total > (spreadsheet ? 128 * 1024 * 1024 : OFFICE_PREVIEW_MAX_BYTES)) {
-            stream.pause();
-            reject(new PreviewError({ code: "office-too-large-expanded" }));
+            stop(new PreviewError({ code: "office-too-large-expanded" }));
             return;
           }
           try {
@@ -1170,8 +1186,7 @@ export async function boundedArchive(
               sections.write(decoder.decode(chunk, { stream: true }));
             }
           } catch (cause) {
-            stream.pause();
-            reject(cause);
+            stop(cause);
             return;
           }
           if (document && length > 4 * 1024 * 1024) {
@@ -1188,8 +1203,7 @@ export async function boundedArchive(
               length > WORD_LIMITS.auxiliaryPartBytes ||
               wordAuxiliaryMarkup > WORD_LIMITS.auxiliaryMarkup
             ) {
-              stream.pause();
-              reject(new PreviewError({ code: "word-limited-auxiliary-markup" }));
+              stop(new PreviewError({ code: "word-limited-auxiliary-markup" }));
               return;
             }
           }
@@ -1200,8 +1214,7 @@ export async function boundedArchive(
               (spreadsheet || media || isXmlEntry) &&
               length > (spreadsheet ? 64 * 1024 * 1024 : 8 * 1024 * 1024))
           ) {
-            stream.pause();
-            reject(new PreviewError({ code: "office-too-large-expanded" }));
+            stop(new PreviewError({ code: "office-too-large-expanded" }));
           } else chunks.push(chunk);
         })
         .on("error", reject)

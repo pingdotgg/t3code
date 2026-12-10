@@ -614,15 +614,23 @@ describe("source file scroll", () => {
       await mouse("mousePressed", startX, startRect.top + 5);
       await anchored;
       await mouse("mouseMoved", startRect.left + 80, nearEdgeY);
-      await mouse("mouseMoved", startRect.left + 80, outsideEdgeY);
-      await vi.waitFor(() => {
+      // Native drag autoscroll moves one step per frame, so a slow runner can take seconds to
+      // cross a window. Scroll a few rows at a time instead, extending the drag after each step.
+      const reachedTarget = () => {
         const firstMounted = Number(rows()[0]?.getAttribute("data-line"));
-        if (direction === "down") {
-          expect(firstMounted).toBeGreaterThanOrEqual(targetFirstMounted);
-        } else {
-          expect(firstMounted).toBeLessThanOrEqual(targetFirstMounted);
-        }
-      });
+        return direction === "down"
+          ? firstMounted >= targetFirstMounted
+          : firstMounted <= targetFirstMounted;
+      };
+      for (let step = 0; step < 20 && !reachedTarget(); step++) {
+        scroller.scrollTop += (direction === "down" ? 20 : -20) * startRect.height;
+        await vi.waitFor(() => {
+          const topLine = String(Math.floor(scroller.scrollTop / startRect.height) + 1);
+          expect([...rows()].some((row) => row.getAttribute("data-line") === topLine)).toBe(true);
+        });
+        await mouse("mouseMoved", startRect.left + 80, outsideEdgeY);
+      }
+      expect(reachedTarget()).toBe(true);
       await mouse("mouseReleased", startRect.left + 80, outsideEdgeY);
 
       const overlayRanges = shadowRoot()!.querySelectorAll("[data-selection-range]");
@@ -820,6 +828,31 @@ describe("rendered Markdown select all", () => {
     using _listener = { [Symbol.dispose]: () => window.removeEventListener("copy", read) };
     document.execCommand("copy");
     expect(copied).toBe(contents);
+  });
+});
+
+describe("rendered Markdown fragment links", () => {
+  it("scrolls to a heading in a piece the list has not mounted yet", async () => {
+    using _settings = setup();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    using _style = { [Symbol.dispose]: () => style.remove() };
+    const sections = Array.from(
+      { length: 40 },
+      (_, index) => `## Part ${index}\n\n${"Words. ".repeat(80)}`,
+    );
+    const contents = `[Jump](#bottom-section)\n\n${sections.join("\n\n")}\n\n## Bottom Section\n`;
+    await using screen = await render(
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        {markdownPreview(false, contents, "long.md")}
+      </div>,
+    );
+    const link = screen.getByRole("link", { name: "Jump" });
+    await expect.element(link).toBeVisible();
+    expect(document.getElementById("user-content-bottom-section")).toBeNull();
+    await userEvent.click(link);
+    await expect.element(screen.getByRole("heading", { name: "Bottom Section" })).toBeInViewport();
   });
 });
 

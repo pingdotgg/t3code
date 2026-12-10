@@ -96,8 +96,8 @@ function ReadingFrame(props: {
                 setOpenMedia(item);
               }}
             >
-              {item.title ||
-                item.getAttribute("aria-label") ||
+              {item.title.trim() ||
+                item.getAttribute("aria-label")?.trim() ||
                 (item.localName === "video" ? gt`Video preview` : gt`Audio preview`)}
             </Button>
           ))}
@@ -197,9 +197,8 @@ export default function EpubViewer(props: {
       named.has(i) ? [] : [{ index: i, title: chapterLabel(i) }],
     ),
   ].sort((a, b) => a.index - b.index);
-  const selected = options.findIndex(
-    (option) => option.index === index && option.anchor === anchor,
-  );
+  const exact = options.findIndex((option) => option.index === index && option.anchor === anchor);
+  const selected = exact < 0 ? options.findIndex((option) => option.index === index) : exact;
   const previous = props.book.chapters.findLastIndex((chapter, i) => i < index && chapter.linear);
   const next = props.book.chapters.findIndex((chapter, i) => i > index && chapter.linear);
   const reader = useRef<HTMLDivElement>(null);

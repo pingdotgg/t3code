@@ -67,7 +67,11 @@ describe("detectComposerTrigger", () => {
     });
   });
 
-  it.each(["https://example.com/review"])("does not trigger for %j", (text) =>
+  it.each([
+    "https://example.com/review",
+    "@app/_components/table.tsx:266-271???",
+    "Check @terminal-1:12",
+  ])("does not trigger for %j", (text) =>
     expect(detectComposerTrigger(text, text.length)).toBeNull(),
   );
 
@@ -99,6 +103,17 @@ describe("detectComposerTrigger", () => {
       rangeStart: 4,
       rangeEnd: text.length,
     });
+  });
+
+  it("detects a skill right after full-width punctuation", () => {
+    const text = "请用，$review";
+    expect(detectComposerTrigger(text, text.length)).toEqual({
+      kind: "skill",
+      query: "review",
+      rangeStart: "请用，".length,
+      rangeEnd: text.length,
+    });
+    expect(detectComposerTrigger("价格，$5", "价格，$5".length)).toBeNull();
   });
 
   it.each(["budget $9.99"])("does not open the skill menu for the amount in %j", (text) =>

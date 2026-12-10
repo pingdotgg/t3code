@@ -58,6 +58,7 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationService from "./ProviderContinuationService.ts";
+import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 
 const layerPlatformTest = Layer.merge(
   Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
@@ -86,12 +87,47 @@ const layerCheckpointStoreTest = CheckpointStore.layer.pipe(
 );
 
 const driver = ProviderDriverKind.make("codex");
+const childSessionCapabilities = {
+  ...CodexProviderCapabilitiesV2,
+  sessions: {
+    ...CodexProviderCapabilitiesV2.sessions,
+    supportsMultipleProviderThreadsPerSession: false,
+  },
+};
+// Like a Claude process running a native subagent it resumed: no roster lists that work.
+const sessionsRunningNativeSubagents = new Set<ProviderSessionId>();
 const orchestrationAdapter = {
   instanceId: modelSelection.instanceId,
   driver,
   getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
-  openSession: () => Effect.die("sessions are not used by delegated completion tests"),
+  openSession: (input) =>
+    Effect.map(
+      DateTime.now,
+      (now) =>
+        ({
+          instanceId: modelSelection.instanceId,
+          driver,
+          providerSessionId: input.providerSessionId,
+          providerSession: {
+            id: input.providerSessionId,
+            driver,
+            providerInstanceId: modelSelection.instanceId,
+            status: "ready",
+            cwd: "/repo",
+            model: modelSelection.model,
+            capabilities: childSessionCapabilities,
+            createdAt: now,
+            updatedAt: now,
+            lastError: null,
+          },
+          events: Stream.never,
+          backgroundTasksEndWithProcess: true,
+          hasPendingBackgroundWork: Effect.sync(() =>
+            sessionsRunningNativeSubagents.has(input.providerSessionId),
+          ),
+        }) as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime,
+    ),
 } as ProviderAdapter.ProviderAdapterV2["Service"];
 const providerInstance = {
   instanceId: modelSelection.instanceId,
@@ -2687,6 +2723,144 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         }),
     );
 
+    it.effect("closes overlapping follow-ups whose wakes merge into one child run", () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const now = yield* DateTime.now;
+        const name = "merged-wake-followups";
+        const parentThreadId = ThreadId.make(`thread:${name}-parent`);
+        const projectId = ProjectId.make(`project:${name}`);
+        const parentRunId = RunId.make(`run:${name}-parent`);
+        const rootNodeId = NodeId.make(`node:${name}-parent`);
+        yield* seedParentWithTerminalTask({
+          threadId: parentThreadId,
+          projectId,
+          runId: parentRunId,
+          rootNodeId,
+          taskId: NodeId.make(`node:${name}-seed`),
+          deliveryState: "acknowledged",
+          now,
+        });
+        const child = yield* seedRestartCancelledChild({
+          parentThreadId,
+          projectId,
+          parentRunId,
+          rootNodeId,
+          name: `${name}-child`,
+          completionWake: "always",
+          continuationPending: false,
+          runStatus: "completed",
+          now,
+        });
+        yield* orchestrator.recoverDelegatedTasks;
+
+        const sendFollowup = (step: string) =>
+          Effect.gen(function* () {
+            const messageId = MessageId.make(`message:${name}-${step}`);
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              createdBy: "agent",
+              creationSource: "mcp",
+              commandId: CommandId.make(`command:${name}-${step}`),
+              threadId: child.childThreadId,
+              senderThreadId: parentThreadId,
+              messageId,
+              text: "Delegate the check again.",
+              attachments: [],
+              dispatchMode: { type: "queue_after_active" },
+            });
+            return (yield* orchestrator.getThreadProjection(child.childThreadId)).runs.find(
+              (run) => run.userMessageId === messageId,
+            )!;
+          });
+        const firstRun = yield* sendFollowup("first");
+        const secondRun = yield* sendFollowup("second");
+        assert.isDefined(firstRun.delegatedTaskId);
+        assert.isDefined(secondRun.delegatedTaskId);
+        assert.notEqual(firstRun.delegatedTaskId, secondRun.delegatedTaskId);
+
+        // Both grandchildren finish together: the second wake steers into the run the first started.
+        const wakeRunId = RunId.make(`run:${name}-wake`);
+        const { delegatedTaskId: _owner, ...untagged } = secondRun;
+        const wakeRun: OrchestrationV2Run = {
+          ...untagged,
+          id: wakeRunId,
+          ordinal: secondRun.ordinal + 1,
+          userMessageId: MessageId.make(`message:${name}-wake-first`),
+          status: "completed",
+          startedAt: now,
+          completedAt: now,
+        };
+        const message = (step: string, role: "user" | "assistant", text: string) => ({
+          id: MessageId.make(`message:${name}-${step}`),
+          threadId: child.childThreadId,
+          runId: wakeRunId,
+          nodeId: null,
+          role,
+          text,
+          attachments: [],
+          streaming: false,
+          createdBy: "agent" as const,
+          creationSource: "server" as const,
+          createdAt: now,
+          updatedAt: now,
+        });
+        yield* eventSink.write({
+          commandId: reconcileCommandId(`${name}-settled`),
+          events: [
+            ...[firstRun, secondRun].map((run) => ({
+              id: EventId.make(`event:${name}-${run.id}-completed`),
+              type: "run.updated" as const,
+              threadId: child.childThreadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: { ...run, status: "completed" as const, startedAt: now, completedAt: now },
+            })),
+            {
+              id: EventId.make(`event:${name}-wake-run`),
+              type: "run.updated",
+              threadId: child.childThreadId,
+              runId: wakeRunId,
+              occurredAt: now,
+              payload: wakeRun,
+            },
+            ...[secondRun, firstRun].map((run, index) => ({
+              id: EventId.make(`event:${name}-wake-${index}`),
+              type: "message.updated" as const,
+              threadId: child.childThreadId,
+              runId: wakeRunId,
+              occurredAt: now,
+              payload: {
+                ...message(
+                  index === 0 ? "wake-first" : "wake-second",
+                  "user",
+                  "Delegated task finished",
+                ),
+                delegatedCompletion: { parentRunId: run.id, generation: 1, taskIds: [] },
+              },
+            })),
+            {
+              id: EventId.make(`event:${name}-final`),
+              type: "message.updated",
+              threadId: child.childThreadId,
+              runId: wakeRunId,
+              occurredAt: now,
+              payload: message("final", "assistant", "C-FINAL"),
+            },
+          ],
+        });
+        yield* orchestrator.recoverDelegatedTasks;
+
+        const tasks = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents;
+        for (const taskId of [firstRun.delegatedTaskId, secondRun.delegatedTaskId]) {
+          const task = tasks.find((candidate) => candidate.id === taskId);
+          assert.equal(task?.status, "completed", `follow-up ${taskId} stayed open`);
+          assert.equal(task?.result, "C-FINAL");
+        }
+      }),
+    );
+
     it.effect("waits for a run the follow-up's child queued on its own thread", () =>
       Effect.gen(function* () {
         const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
@@ -3215,9 +3389,17 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
       pendingBackgroundTasks: [{ taskId: "dev-server", kind: "command" as const }],
       released: false,
     },
+    // regression: #52344
+    {
+      name: "keeps while its process runs a resumed native subagent",
+      key: "-native-subagent",
+      pendingBackgroundTasks: [],
+      runsNativeSubagent: true,
+      released: false,
+    },
   ])(
     "queues a child result without creating a provider history handoff and $name its process",
-    ({ key, pendingBackgroundTasks, released }) =>
+    ({ key, pendingBackgroundTasks, runsNativeSubagent = false, released }) =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const eventSink = yield* EventSink.EventSinkV2;
@@ -3251,33 +3433,19 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
         const providerThreadId = ProviderThreadId.make(
           `provider-thread:result-message${key}-child`,
         );
+        const providerSessionId = ProviderSessionId.make(
+          `provider-session:result-message${key}-child`,
+        );
+        if (runsNativeSubagent) sessionsRunningNativeSubagents.add(providerSessionId);
+        yield* (yield* ProviderSessionManager.ProviderSessionManagerV2).open({
+          threadId: child.childThreadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: null },
+        });
         yield* eventSink.write({
           commandId: CommandId.make(`command:result-message${key}-child-provider`),
           events: [
-            {
-              id: EventId.make(`event:result-message${key}-child-session`),
-              type: "provider-session.attached",
-              threadId: child.childThreadId,
-              occurredAt: now,
-              payload: {
-                id: ProviderSessionId.make(`provider-session:result-message${key}-child`),
-                driver,
-                providerInstanceId: modelSelection.instanceId,
-                status: "ready",
-                cwd: "/repo",
-                model: modelSelection.model,
-                capabilities: {
-                  ...CodexProviderCapabilitiesV2,
-                  sessions: {
-                    ...CodexProviderCapabilitiesV2.sessions,
-                    supportsMultipleProviderThreadsPerSession: false,
-                  },
-                },
-                createdAt: now,
-                updatedAt: now,
-                lastError: null,
-              },
-            },
             {
               id: EventId.make(`event:result-message${key}-child-provider`),
               type: "provider-thread.updated",

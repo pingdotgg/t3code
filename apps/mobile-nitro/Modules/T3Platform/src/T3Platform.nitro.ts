@@ -207,6 +207,9 @@ export declare class T3Platform extends HybridObject {
    */
   setWidgetSnapshot(kind: string, json: string, expiryTimestampsMs: number[]): void;
 
+  /** Whether the user has a widget of `kind` on a Home Screen. True when the OS cannot say. */
+  hasInstalledWidget(kind: string): Promise<boolean>;
+
   /** Whether iOS ActivityKit Live Activities (or Android notifications) are currently enabled. */
   areLiveActivitiesEnabled(): boolean;
 
