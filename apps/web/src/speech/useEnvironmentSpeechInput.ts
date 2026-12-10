@@ -77,6 +77,12 @@ type DraftInput = {
   readonly selection: { readonly start: number; readonly end: number };
 };
 
+export type VoiceInputPersistentDraft = {
+  readonly readStoredText: () => string | null;
+  readonly commitStoredText: (text: string) => void;
+  readonly open: () => void;
+};
+
 type HookInput = {
   /** The draft's own environment. Optional transcript cleanup runs there, never on the audio destination. */
   readonly environmentId: EnvironmentId;
@@ -105,13 +111,7 @@ type HookInput = {
    * A draft that is stored outside its editor keeps recording when the editor shows another
    * owner or unmounts; the transcript lands in the stored draft instead.
    */
-  readonly persistentDraft?:
-    | {
-        readonly readStoredText: () => string | null;
-        readonly commitStoredText: (text: string) => void;
-        readonly open: () => void;
-      }
-    | undefined;
+  readonly persistentDraft?: VoiceInputPersistentDraft | undefined;
 };
 
 /**
@@ -559,6 +559,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     level: activity.level,
     recordingStartedAt: owns ? snapshot.recordingStartedAt : null,
     preparing: state.phase === "preparing",
+    busyElsewhere,
     blocksSubmission: voiceInputBlocksSubmission(state),
     freezesEditor: voiceInputBlocksSubmission(state),
     start,
