@@ -2365,6 +2365,8 @@ interface AcpNativeChildSession {
   prompt: string;
   title: string | null;
   hasTraffic: boolean;
+  /** Announced without a state; counts as working only once it sends traffic. */
+  activityUnset: boolean;
   subagent: ActiveAcpSubagent | undefined;
   owner: ActiveAcpTurn | undefined;
   readonly pending: Array<EffectAcpSchema.SessionNotification>;
@@ -5662,6 +5664,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               prompt: "",
               title: null,
               hasTraffic: false,
+              activityUnset: false,
               subagent: undefined,
               owner: undefined,
               pending: [],
@@ -5911,13 +5914,21 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const event = flavor.extractSubagentSessionEvent(notification);
           if (event !== undefined) {
             if (yield* Ref.get(stoppedRunQuarantine)) return true;
+            const known = nativeChildren.has(event.childSessionId);
             const child = nativeChild(event.childSessionId);
-            child.parentSessionId = event.parentSessionId ?? child.parentSessionId;
             if (event.type === "state") {
+              // Only the announcement on the parent session sets ownership; a sender does not.
+              child.parentSessionId = event.parentSessionId;
               if (event.title !== undefined) child.title = event.title;
-              if (event.status !== undefined)
+              if (event.status !== undefined) {
+                child.activityUnset = false;
                 yield* setNativeChildState(child, event.status, event.result);
+              } else if (!known) {
+                child.activityUnset = true;
+                child.status = "completed";
+              }
             } else {
+              child.parentSessionId ??= event.parentSessionId;
               child.delegationId = event.delegationId;
               child.prompt = event.prompt;
             }
@@ -5947,7 +5958,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (!nativeChildren.has(notification.sessionId)) return false;
           if (yield* Ref.get(stoppedRunQuarantine)) return true;
           const update = notification.update;
-          nativeChild(notification.sessionId).hasTraffic = true;
+          const trafficChild = nativeChild(notification.sessionId);
+          trafficChild.hasTraffic = true;
+          if (trafficChild.activityUnset) {
+            trafficChild.activityUnset = false;
+            trafficChild.status = "running";
+          }
           if (update.sessionUpdate === "state_update") {
             const child = nativeChild(notification.sessionId);
             const unfinishedMessage =

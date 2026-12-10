@@ -2320,6 +2320,11 @@ describe("AcpRegistryAdapterV2", () => {
               title: "Review",
             }),
             update(CLAUDE_ROOT_SESSION, {
+              sessionUpdate: "subagent_update",
+              sessionId: "child-2",
+              title: "Never starts",
+            }),
+            update(CLAUDE_ROOT_SESSION, {
               sessionUpdate: "session_message",
               messageId: "outgoing-1",
               senderSessionId: CLAUDE_ROOT_SESSION,
@@ -2369,6 +2374,7 @@ describe("AcpRegistryAdapterV2", () => {
         );
         if (tool?.type !== "turn_item.updated") throw new Error("Missing child tool");
         assert.equal(tool.turnItem.threadId, child.subagent.childThreadId);
+        assert.isFalse(yield* session.runtime.hasPendingBackgroundWork!);
       }).pipe(Effect.provide(layerTest)),
   );
 
