@@ -699,14 +699,16 @@ internal class SelectionAwareEditText(
 
   /** The wrapped placeholder's layout while it shows; TextView keeps its own hint layout private. */
   fun wrappedHintLayout(): Layout? {
-    val hint = hint
+    val hint = hint?.takeIf { placeholderHint.isNotEmpty() && text.isNullOrEmpty() }
     val availableWidth = width - compoundPaddingLeft - compoundPaddingRight
-    if (placeholderHint.isEmpty() || !text.isNullOrEmpty()) return null
-    if (hint == null || availableWidth <= 0) return null
-    return StaticLayout.Builder.obtain(hint, 0, hint.length, paint, availableWidth)
-      .setLineSpacing(lineSpacingExtra, lineSpacingMultiplier)
-      .setIncludePad(includeFontPadding)
-      .build()
+    return if (hint == null || availableWidth <= 0) {
+      null
+    } else {
+      StaticLayout.Builder.obtain(hint, 0, hint.length, paint, availableWidth)
+        .setLineSpacing(lineSpacingExtra, lineSpacingMultiplier)
+        .setIncludePad(includeFontPadding)
+        .build()
+    }
   }
 
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
