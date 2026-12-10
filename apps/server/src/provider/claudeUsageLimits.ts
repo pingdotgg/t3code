@@ -183,6 +183,27 @@ export function claudeRateLimitEventToUpdate(
   return undefined;
 }
 
+type RollingWindow = { readonly utilization: number | null; readonly resets_at: string | null };
+
+/**
+ * Seats with only a session limit (Claude Enterprise premium) still get a `seven_day` window, and it
+ * never counts. Session usage also counts toward a real weekly window, so a weekly window that began
+ * before the current session and reads 0 while the session reads above 0 is not a limit.
+ */
+function isUncountedWeeklyWindow(rateLimits: {
+  readonly five_hour?: RollingWindow | null;
+  readonly seven_day?: RollingWindow | null;
+}): boolean {
+  const session = rateLimits.five_hour;
+  const weekly = rateLimits.seven_day;
+  if (!session || !weekly || weekly.utilization !== 0) return false;
+  if (typeof session.utilization !== "number" || session.utilization <= 0) return false;
+  const sessionEnd = Date.parse(isoFromString(session.resets_at) ?? "");
+  const weekEnd = Date.parse(isoFromString(weekly.resets_at) ?? "");
+  if (!Number.isFinite(sessionEnd) || !Number.isFinite(weekEnd)) return false;
+  return weekEnd - WEEK_MINS * 60_000 <= sessionEnd - SESSION_MINS * 60_000;
+}
+
 /** get_usage percentages are already 0-100. */
 export function claudeUsageResponseToLimits(input: {
   readonly response: Pick<SDKControlGetUsageResponse, "rate_limits_available" | "rate_limits">;
@@ -199,9 +220,11 @@ export function claudeUsageResponseToLimits(input: {
     };
   }
   const windows: ServerProviderUsageWindow[] = [];
+  const skipWeekly = isUncountedWeeklyWindow(response.rate_limits);
   for (const id of Object.keys(WINDOWS)) {
     const window = response.rate_limits[id as "five_hour" | "seven_day"];
     if (!window || typeof window.utilization !== "number") continue;
+    if (id === "seven_day" && skipWeekly) continue;
     windows.push(makeWindow(id, window.utilization, isoFromString(window.resets_at)));
   }
   // The CLI's overage allowlist currently has one model; events refer to its first entry.
