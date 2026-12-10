@@ -23370,6 +23370,14 @@
   "10f133661b6c6ca9": "Copier le lien : Panneau droit ou fil",
   "6cf5b9dbed4c9ccb": "Aucune nouvelle conversation à importer",
   "4e7908fd2b66ba13": "Historique des conversations",
-  "34a7bbf8c0978137": "Importez les conversations Claude Code, Codex et Pi de ce projet des 30 derniers jours.",
-  "37a2e1be2dcc287f": "Importer l'historique"
+  "37a2e1be2dcc287f": "Importer l'historique",
+  "5621c5830ae8b71c": [
+    "Importez les conversations ",
+    ["claude"],
+    ", ",
+    ["codex"],
+    " et ",
+    ["pi"],
+    " de ce projet des 30 derniers jours."
+  ]
 }

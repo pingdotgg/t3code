@@ -23333,6 +23333,14 @@
   "10f133661b6c6ca9": "Link kopieren: Rechtes Panel oder Thread",
   "6cf5b9dbed4c9ccb": "Keine neuen Chats zu importieren",
   "4e7908fd2b66ba13": "Chatverlauf",
-  "34a7bbf8c0978137": "Die Claude Code-, Codex- und Pi-Chats dieses Projekts aus den letzten 30 Tagen importieren.",
-  "37a2e1be2dcc287f": "Chatverlauf importieren"
+  "37a2e1be2dcc287f": "Chatverlauf importieren",
+  "5621c5830ae8b71c": [
+    "Die ",
+    ["claude"],
+    "-, ",
+    ["codex"],
+    " und ",
+    ["pi"],
+    "-Chats dieses Projekts aus den letzten 30 Tagen importieren."
+  ]
 }

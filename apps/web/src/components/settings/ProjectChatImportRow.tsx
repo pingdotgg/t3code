@@ -27,19 +27,28 @@ export function ProjectChatImportRow({
     let imported = 0;
     let skipped = 0;
     let failed = false;
-    for (const { environmentId, id: projectId } of members) {
+    for (const environmentId of new Set(members.map((member) => member.environmentId))) {
       // The server imports from its last scan, which can predate the newest chats.
       const scan = await rescan({ environmentId, input: {} });
       if (scan._tag === "Failure") {
         if (!isAtomCommandInterrupted(scan)) failed = true;
         continue;
       }
-      const result = await importThreads({ environmentId, input: { projectId } });
-      if (result._tag === "Success") {
-        imported += result.value.importedCount;
-        skipped += result.value.skippedCount;
-      } else if (!isAtomCommandInterrupted(result)) {
-        failed = true;
+      // The scan lists a linked worktree's chats under its main checkout, but either project
+      // can import them. Listed checkouts go first; the others then only skip repeats.
+      const listed = new Set(scan.value.candidates.map((candidate) => candidate.projectId));
+      const checkouts = members
+        .filter((member) => member.environmentId === environmentId)
+        .toSorted((a, b) => Number(listed.has(b.id)) - Number(listed.has(a.id)));
+      const hasListed = checkouts.some((member) => listed.has(member.id));
+      for (const { id: projectId } of checkouts) {
+        const result = await importThreads({ environmentId, input: { projectId } });
+        if (result._tag === "Success") {
+          imported += result.value.importedCount;
+          if (!hasListed || listed.has(projectId)) skipped += result.value.skippedCount;
+        } else if (!isAtomCommandInterrupted(result)) {
+          failed = true;
+        }
       }
     }
     setIsImporting(false);
@@ -78,7 +87,7 @@ export function ProjectChatImportRow({
   return (
     <SettingsRow
       title={gt`Chat history`}
-      description={gt`Import this project's Claude Code, Codex and Pi chats from the last 30 days.`}
+      description={gt`Import this project's ${{ claude: "Claude Code" }}, ${{ codex: "Codex" }} and ${{ pi: "Pi" }} chats from the last 30 days.`}
       control={
         <Button
           size="sm"

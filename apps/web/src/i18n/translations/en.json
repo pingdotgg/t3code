@@ -22963,6 +22963,14 @@
   "10f133661b6c6ca9": "Copy Link: Right Panel or Thread",
   "6cf5b9dbed4c9ccb": "No new chats to import",
   "4e7908fd2b66ba13": "Chat history",
-  "34a7bbf8c0978137": "Import this project's Claude Code, Codex and Pi chats from the last 30 days.",
-  "37a2e1be2dcc287f": "Import chat history"
+  "37a2e1be2dcc287f": "Import chat history",
+  "5621c5830ae8b71c": [
+    "Import this project's ",
+    ["claude"],
+    ", ",
+    ["codex"],
+    " and ",
+    ["pi"],
+    " chats from the last 30 days."
+  ]
 }
