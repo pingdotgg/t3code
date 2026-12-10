@@ -16,7 +16,12 @@ import { Fragment, useEffect, useEffectEvent, useRef, useState } from "react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
-import { environmentIdsKey, refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
+import {
+  environmentIdsKey,
+  hiddenUsageEnvironments,
+  refreshUsageLimits,
+  usageEnvironmentSelection,
+} from "@t3tools/client-runtime/state/usage";
 import {
   updatingProvidersLabel,
   usageEnvironmentProgress,
@@ -214,12 +219,11 @@ export function UsagePage() {
   const modalActionsRef = useRef<DialogPrimitive.Root.Actions | null>(null);
   const [priceDialog, setPriceDialog] = useState<{ readonly model?: string } | null>(null);
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
-  const hiddenEnvironments = new Set(preferences.hiddenEnvironments);
-  const shownEnvironmentIds = Array.from(presentations.keys()).filter(
-    (environmentId) => !hiddenEnvironments.has(environmentId),
+  const presentedEnvironmentIds = Array.from(presentations.keys());
+  const selectedEnvironmentIds = usageEnvironmentSelection(
+    presentedEnvironmentIds,
+    preferences.hiddenEnvironments,
   );
-  const selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null =
-    shownEnvironmentIds.length === presentations.size ? null : new Set(shownEnvironmentIds);
   const hiddenProviders = new Set(preferences.hiddenProviders);
   const { days: windowDays, window } = windowSelection;
   const isPast24Hours = windowDays === 1;
@@ -263,15 +267,11 @@ export function UsagePage() {
   };
   const setSelectedEnvironmentIds = (ids: ReadonlySet<EnvironmentId> | null) =>
     updatePreferences({
-      hiddenEnvironments: [
-        // Environments not listed right now keep their hidden state.
-        ...Array.from(hiddenEnvironments).filter(
-          (environmentId) => !presentations.has(environmentId),
-        ),
-        ...Array.from(presentations.keys()).filter(
-          (environmentId) => ids !== null && !ids.has(environmentId),
-        ),
-      ],
+      hiddenEnvironments: hiddenUsageEnvironments(
+        presentedEnvironmentIds,
+        preferences.hiddenEnvironments,
+        ids,
+      ),
     });
 
   const selectWindow = (days: number) => {

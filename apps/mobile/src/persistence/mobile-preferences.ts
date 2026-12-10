@@ -117,6 +117,7 @@ const PullRequestActivityVisibility = Schema.Struct({
 export type PullRequestActivityVisibility = typeof PullRequestActivityVisibility.Type;
 
 const isThreadListFilters = Schema.is(ThreadListFilters);
+const isEnvironmentId = Schema.is(EnvironmentId);
 const isPullRequestActivityVisibility = Schema.is(PullRequestActivityVisibility);
 const isWorkspaceSelections = Schema.is(WorkspaceSelections);
 const isPullRequestListPreferences = Schema.is(PullRequestListPreferences);
@@ -151,6 +152,8 @@ export interface Preferences {
   readonly codeFontSize?: number | null;
   readonly codeWordBreak?: boolean;
   readonly usageLimitsShowUsed?: boolean;
+  /** Environments unticked in the Usage filter; one not listed here shows. */
+  readonly usageHiddenEnvironments?: readonly EnvironmentId[];
   readonly mathRenderingEnabled?: boolean;
   /** Unset means on: crash reports are sent unless the user turns them off. */
   readonly crashReportsEnabled?: boolean;
@@ -264,6 +267,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     codeFontSize?: number | null;
     codeWordBreak?: boolean;
     usageLimitsShowUsed?: boolean;
+    usageHiddenEnvironments?: readonly EnvironmentId[];
     mathRenderingEnabled?: boolean;
     crashReportsEnabled?: boolean;
     connectionTracesEnabled?: boolean;
@@ -381,6 +385,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (typeof parsed.codeWordBreak === "boolean") preferences.codeWordBreak = parsed.codeWordBreak;
   if (typeof parsed.usageLimitsShowUsed === "boolean")
     preferences.usageLimitsShowUsed = parsed.usageLimitsShowUsed;
+  if (Array.isArray(parsed.usageHiddenEnvironments)) {
+    preferences.usageHiddenEnvironments = parsed.usageHiddenEnvironments.filter(isEnvironmentId);
+  }
   if (typeof parsed.mathRenderingEnabled === "boolean")
     preferences.mathRenderingEnabled = parsed.mathRenderingEnabled;
   if (typeof parsed.crashReportsEnabled === "boolean") {

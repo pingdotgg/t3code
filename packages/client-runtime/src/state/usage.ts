@@ -40,6 +40,27 @@ export function environmentIdsKey(environmentIds: Iterable<EnvironmentId>): stri
   return sorted.length === 0 ? "" : JSON.stringify(sorted);
 }
 
+/** The saved Usage filter lists hidden environments, so a new one shows. `null` is all. */
+export function usageEnvironmentSelection(
+  environmentIds: readonly EnvironmentId[],
+  hidden: readonly EnvironmentId[] | undefined,
+): ReadonlySet<EnvironmentId> | null {
+  const shown = environmentIds.filter((id) => !hidden?.includes(id));
+  return shown.length === environmentIds.length ? null : new Set(shown);
+}
+
+/** Environments not listed right now keep their saved hidden state. */
+export function hiddenUsageEnvironments(
+  environmentIds: readonly EnvironmentId[],
+  hidden: readonly EnvironmentId[] | undefined,
+  selection: ReadonlySet<EnvironmentId> | null,
+): EnvironmentId[] {
+  return [
+    ...(hidden ?? []).filter((id) => !environmentIds.includes(id)),
+    ...environmentIds.filter((id) => selection !== null && !selection.has(id)),
+  ];
+}
+
 const limitsRefreshAfter = new Map<EnvironmentId, number>();
 const limitsRefreshes = new Map<
   EnvironmentId,
