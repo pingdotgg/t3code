@@ -79,7 +79,7 @@ const LINK_TAIL =
 
 const decodeLinkLabel = (label: string) =>
   label.replace(
-    /\\([\\[\]*_`~<&|$^])|&#9(1|3);/g,
+    /\\([!-/:-@[-`{-~])|&#9(1|3);/g,
     (_match, escaped?: string, code?: string) => escaped ?? (code === "1" ? "[" : "]"),
   );
 
