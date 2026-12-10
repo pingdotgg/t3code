@@ -562,6 +562,85 @@ it.live("keeps a worktree while another project's folder lies inside it", () =>
   ),
 );
 
+it.live(
+  "keeps a worktree while another thread uses it through a symlink alias or task folder",
+  () =>
+    withState((state) =>
+      Effect.gen(function* () {
+        const { fileSystem, path, tmp, run, repository } = yield* fixture;
+        const shop = path.join(tmp, "shop");
+        const api = yield* repository("shop/api");
+        state.workspaceRoot = shop;
+        state.trackedFolders = tracked(api);
+        const taskFolders = yield* TaskFolders.TaskFolders;
+        const remove = (target: string) =>
+          taskFolders.removeWorktree({
+            cwd: api,
+            path: target,
+            force: true,
+            projectCommands: "permitted",
+          });
+
+        const plain = path.join(tmp, "plain");
+        yield* run(api, "worktree", "add", "-q", "-b", "plain", plain);
+        const keepFile = path.join(plain, "uncommitted.txt");
+        yield* fileSystem.writeFileString(keepFile, "keep me\n");
+        const link = path.join(tmp, "plain-link");
+        yield* fileSystem.symlink(plain, link);
+
+        // Occupant stored under the symlink alias protects removal by the real path.
+        const aliasThreadId = ThreadId.make("thread:alias");
+        state.threadWorktrees = [{ threadId: aliasThreadId, worktreePath: link }];
+        assert.deepEqual(yield* taskFolders.worktreeThreadIds(plain), [aliasThreadId]);
+        assert.include((yield* remove(plain).pipe(Effect.flip)).message, "still used");
+        assert.equal(yield* fileSystem.readFileString(keepFile), "keep me\n");
+
+        // Occupant stored under the real path protects removal by the symlink alias.
+        const realThreadId = ThreadId.make("thread:real");
+        state.threadWorktrees = [{ threadId: realThreadId, worktreePath: plain }];
+        assert.deepEqual(yield* taskFolders.worktreeThreadIds(link), [realThreadId]);
+        assert.include((yield* remove(link).pipe(Effect.flip)).message, "still used");
+        assert.equal(yield* fileSystem.readFileString(keepFile), "keep me\n");
+
+        // A thread in a task folder's repository (even via a symlink) protects removing the folder,
+        // and a thread owning the task folder protects removing one of its repository worktrees.
+        const { taskFolder } = yield* create("feature", [{ path: api }]);
+        const repoWorktree = taskFolder.repositories[0]!.worktreePath;
+        const repoLink = path.join(tmp, "repo-link");
+        yield* fileSystem.symlink(repoWorktree, repoLink);
+        const projectLink = path.join(tmp, "project-link");
+        yield* fileSystem.symlink(taskFolder.projectPath, projectLink);
+
+        const repoAliasThreadId = ThreadId.make("thread:repo-alias");
+        state.threadWorktrees = [{ threadId: repoAliasThreadId, worktreePath: repoLink }];
+        assert.deepEqual(yield* taskFolders.worktreeThreadIds(taskFolder.projectPath), [
+          repoAliasThreadId,
+        ]);
+        assert.deepEqual(yield* taskFolders.worktreeThreadIds(projectLink), [repoAliasThreadId]);
+        assert.include(
+          (yield* remove(taskFolder.projectPath).pipe(Effect.flip)).message,
+          "still used",
+        );
+        assert.include((yield* remove(projectLink).pipe(Effect.flip)).message, "still used");
+        assert.isTrue(yield* fileSystem.exists(taskFolder.root));
+
+        const folderOwnerThreadId = ThreadId.make("thread:folder-owner");
+        state.threadWorktrees = [{ threadId: folderOwnerThreadId, worktreePath: projectLink }];
+        assert.deepEqual(yield* taskFolders.worktreeThreadIds(repoWorktree), [folderOwnerThreadId]);
+        assert.include((yield* remove(repoWorktree).pipe(Effect.flip)).message, "still used");
+        assert.isTrue(yield* fileSystem.exists(repoWorktree));
+
+        // Once no threads remain, both plain and task-folder worktrees remove cleanly.
+        state.threadWorktrees = [];
+        assert.deepEqual(yield* taskFolders.worktreeThreadIds(plain), []);
+        yield* remove(plain);
+        yield* remove(taskFolder.projectPath);
+        assert.isFalse(yield* fileSystem.exists(plain));
+        assert.isFalse(yield* fileSystem.exists(taskFolder.root));
+      }),
+    ),
+);
+
 it.live("leaves a project's layout commands out for a request that may not run them", () =>
   withState((state) =>
     Effect.gen(function* () {

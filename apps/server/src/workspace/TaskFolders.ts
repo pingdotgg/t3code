@@ -20,7 +20,11 @@ import {
   type WorktreeLayoutCommandKind,
   T3_PROJECT_FILE_NAME,
 } from "@t3tools/contracts";
-import { isSameOrInsideProjectPath, isWslSharePath } from "@t3tools/shared/path";
+import {
+  isSameOrInsideProjectPath,
+  isWslSharePath,
+  normalizeProjectPathForComparison,
+} from "@t3tools/shared/path";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { flattenTemporaryWorktreeBranchName, isTemporaryWorktreeBranch } from "@t3tools/shared/git";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -227,8 +231,15 @@ export class TaskFolders extends Context.Service<
       ) => Effect.Effect<{ readonly keep: string | null; readonly force: boolean }>;
     }) => Effect.Effect<TaskFolderRemoval, TaskFolderError>;
     /**
+     * Non-deleted threads (active and archived) whose checkout would be affected if
+     * `worktreePath` were removed.
+     */
+    readonly worktreeThreadIds: (
+      worktreePath: string,
+    ) => Effect.Effect<ReadonlyArray<ThreadId>, TaskFolderError>;
+    /**
      * Removes the worktree at `path` for good, or the whole task folder when `path` is its root
-     * or project folder. Refuses while a registered project's folder lies inside what would go.
+     * or project folder. Refuses while a registered project or non-deleted thread still uses it.
      */
     readonly removeWorktree: (input: {
       readonly cwd: string;
@@ -1711,43 +1722,143 @@ const make = Effect.gen(function* () {
     return yield* removeLocked(taskFolder, input);
   });
 
+  const realLocation = (target: string): Effect.Effect<string> =>
+    fileSystem.realPath(target).pipe(
+      Effect.catch(() => {
+        const parent = path.dirname(target);
+        return parent === target
+          ? Effect.succeed(target)
+          : Effect.map(realLocation(parent), (real) => path.join(real, path.basename(target)));
+      }),
+    );
+
   // Touching a WSL share from Windows goes through WSL, so those paths stay as written.
-  const withRealPath = (value: string) =>
-    isWslSharePath(value)
-      ? Effect.succeed([value])
-      : fileSystem.realPath(value).pipe(
-          Effect.map((real) => [value, real]),
-          Effect.orElseSucceed(() => [value]),
-        );
+  const withRealPath = (value: string) => {
+    const normalized =
+      isWslSharePath(value) || !path.isAbsolute(value) ? value : path.resolve(value);
+    if (isWslSharePath(normalized) || !path.isAbsolute(normalized)) {
+      return Effect.succeed([normalized]);
+    }
+    return realLocation(normalized).pipe(
+      Effect.map((real) => (real === normalized ? [normalized] : [normalized, real])),
+      Effect.orElseSucceed(() => [normalized]),
+    );
+  };
+
+  const pathsMatch = (left: ReadonlyArray<string>, right: ReadonlyArray<string>) =>
+    left.some((leftPath) =>
+      right.some(
+        (rightPath) =>
+          normalizeProjectPathForComparison(leftPath) ===
+          normalizeProjectPathForComparison(rightPath),
+      ),
+    );
+
+  const pathsContain = (roots: ReadonlyArray<string>, targets: ReadonlyArray<string>) =>
+    roots.some((rootPath) =>
+      targets.some((targetPath) => isSameOrInsideProjectPath(rootPath, targetPath)),
+    );
+
+  const resolveRemovalScope = Effect.fnUntraced(function* (target: string) {
+    const targetPaths = yield* withRealPath(target);
+    const found = yield* store.findContaining(target);
+    if (found === null) {
+      return {
+        taskFolder: null,
+        removedPaths: targetPaths,
+        ownerPaths: [] as ReadonlyArray<string>,
+      };
+    }
+    const foundRootPaths = yield* withRealPath(found.root);
+    const foundProjectPaths = yield* withRealPath(found.projectPath);
+    if (pathsMatch(targetPaths, foundRootPaths) || pathsMatch(targetPaths, foundProjectPaths)) {
+      const repoPaths = (yield* Effect.forEach(found.repositories, (entry) =>
+        withRealPath(entry.worktreePath),
+      )).flat();
+      return {
+        taskFolder: found,
+        removedPaths: [
+          ...new Set([...targetPaths, ...foundRootPaths, ...foundProjectPaths, ...repoPaths]),
+        ],
+        ownerPaths: [] as ReadonlyArray<string>,
+      };
+    }
+    const repoPathLists = yield* Effect.forEach(found.repositories, (entry) =>
+      withRealPath(entry.worktreePath),
+    );
+    const affectsTaskFolderCheckout =
+      repoPathLists.some((repoPaths) => pathsContain(targetPaths, repoPaths)) ||
+      (found.projectIsWorktree && pathsContain(targetPaths, foundProjectPaths));
+    return {
+      taskFolder: null,
+      removedPaths: targetPaths,
+      ownerPaths: affectsTaskFolderCheckout
+        ? [...new Set([...foundRootPaths, ...foundProjectPaths])]
+        : ([] as ReadonlyArray<string>),
+    };
+  });
+
+  const matchingThreadIds = Effect.fnUntraced(function* (
+    operation: TaskFolderError["operation"],
+    scope: {
+      readonly removedPaths: ReadonlyArray<string>;
+      readonly ownerPaths: ReadonlyArray<string>;
+    },
+  ) {
+    const bindings = yield* projections
+      .getThreadWorktreePaths({ includeArchived: true })
+      .pipe(Effect.mapError(fail(operation, "Could not check which threads use the worktree")));
+    const resolvedByPath = new Map<string, ReadonlyArray<string>>();
+    const matched: ThreadId[] = [];
+    for (const binding of bindings) {
+      let candidatePaths = resolvedByPath.get(binding.worktreePath);
+      if (candidatePaths === undefined) {
+        candidatePaths = yield* withRealPath(binding.worktreePath);
+        resolvedByPath.set(binding.worktreePath, candidatePaths);
+      }
+      if (
+        pathsContain(scope.removedPaths, candidatePaths) ||
+        (scope.ownerPaths.length > 0 && pathsMatch(scope.ownerPaths, candidatePaths))
+      ) {
+        matched.push(binding.threadId);
+      }
+    }
+    return matched;
+  });
+
+  const worktreeThreadIds: TaskFolders["Service"]["worktreeThreadIds"] = Effect.fn(
+    "TaskFolders.worktreeThreadIds",
+  )(function* (worktreePath) {
+    const trimmed = worktreePath.trim();
+    if (trimmed.length === 0) return [];
+    const scope = yield* resolveRemovalScope(trimmed);
+    return yield* matchingThreadIds("read", scope);
+  });
 
   const removeWorktree: TaskFolders["Service"]["removeWorktree"] = Effect.fn(
     "TaskFolders.removeWorktree",
   )(function* (input) {
     const target = path.resolve(input.cwd, input.path);
-    const found = yield* store.findContaining(target);
-    const taskFolder =
-      found !== null && (target === found.root || target === found.projectPath) ? found : null;
-    // A project added through a symbolic link into the worktree only matches once resolved.
-    const removedPaths = (yield* Effect.forEach(
-      taskFolder === null
-        ? [target]
-        : [taskFolder.root, ...taskFolder.repositories.map((entry) => entry.worktreePath)],
-      withRealPath,
-    )).flat();
+    const scope = yield* resolveRemovalScope(target);
+    const { taskFolder, removedPaths } = scope;
     const shells = yield* projects
       .listShells()
       .pipe(Effect.mapError(fail("remove", "Could not check which projects use the worktree")));
     for (const project of shells) {
       const projectPaths = yield* withRealPath(path.resolve(project.workspaceRoot));
-      const inside = removedPaths.some((removedPath) =>
-        projectPaths.some((projectPath) => isSameOrInsideProjectPath(removedPath, projectPath)),
-      );
-      if (inside) {
+      if (pathsContain(removedPaths, projectPaths)) {
         return yield* new TaskFolderError({
           operation: "remove",
           detail: `The worktree is still used by the project "${project.title}".`,
         });
       }
+    }
+    const occupantThreadIds = yield* matchingThreadIds("remove", scope);
+    if (occupantThreadIds.length > 0) {
+      return yield* new TaskFolderError({
+        operation: "remove",
+        detail: "The worktree is still used by another thread.",
+      });
     }
     if (taskFolder === null) {
       return yield* git.removeWorktree({ cwd: input.cwd, path: input.path, force: input.force });
@@ -1943,6 +2054,7 @@ const make = Effect.gen(function* () {
     addRepository,
     find: store.findContaining,
     remove,
+    worktreeThreadIds,
     removeWorktree,
     renameBranch,
     restore,

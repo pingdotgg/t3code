@@ -4,6 +4,7 @@ import {
   ProjectId,
   type ProjectTrackedFolder,
   type TaskFolderError,
+  type ThreadId,
 } from "@t3tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
@@ -40,6 +41,8 @@ export interface TaskFoldersTestState {
   onForget?: Effect.Effect<void, TaskFolderError>;
   /** Folders of other registered projects. */
   otherProjectRoots?: ReadonlyArray<string>;
+  /** Non-deleted threads bound to a worktree, active and archived. */
+  threadWorktrees?: ReadonlyArray<{ readonly threadId: ThreadId; readonly worktreePath: string }>;
 }
 
 /**
@@ -155,6 +158,7 @@ export const layerTaskFoldersWithGit = (
                     ...state.thread,
                   } as OrchestrationV2ThreadShell),
             ),
+          getThreadWorktreePaths: () => Effect.sync(() => state.threadWorktrees ?? []),
         }),
         ServerSettings.layerTest(),
         SqlitePersistence.layerMemory,

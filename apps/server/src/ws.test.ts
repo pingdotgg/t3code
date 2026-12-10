@@ -86,8 +86,10 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Cause from "effect/Cause";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
@@ -96,6 +98,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { Headers, HttpRouter, HttpServer } from "effect/http";
 import * as Context from "effect/Context";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import * as VcsProcess from "./vcs/VcsProcess.ts";
 import * as ProviderInstallationGate from "./provider/ProviderInstallationGate.ts";
 import * as Ws from "./ws.ts";
@@ -203,8 +206,10 @@ import * as VcsProvisioningService from "./vcs/VcsProvisioningService.ts";
 import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
 import * as WorkspaceEntries from "./workspace/WorkspaceEntries.ts";
 import * as WorkspaceFolders from "./workspace/WorkspaceFolders.ts";
+import * as LayoutCommandApprovals from "./workspace/LayoutCommandApprovals.ts";
 import * as LayoutCommandApprovalWrites from "./workspace/LayoutCommandApprovalWrites.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
+import * as TaskFolderStore from "./workspace/TaskFolderStore.ts";
 import { ThreadWorktreeRestore } from "./workspace/restoreMissingWorktree.ts";
 import * as WorkspaceFileSystem from "./workspace/WorkspaceFileSystem.ts";
 import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
@@ -5139,7 +5144,7 @@ const makeOmittableShellWireCaller = Effect.fn("test.makeOmittableShellWireCalle
   const sql = yield* SqlClient.SqlClient;
   const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
   const scopes = [AuthOrchestrationReadScope];
-  const services = Layer.mergeAll(
+  const baseServices = Layer.mergeAll(
     layerUnusedConfigRpcServices,
     Layer.fresh(layerConfigSources),
     Layer.mock(ExternalLauncher.ExternalLauncher)({}),
@@ -5164,7 +5169,23 @@ const makeOmittableShellWireCaller = Effect.fn("test.makeOmittableShellWireCalle
       },
     }),
     Layer.succeed(OrchestrationEventStore.OrchestrationEventStore, applicationEvents),
+    Layer.succeed(ProjectionStore.ProjectionStoreV2, projections),
     Layer.succeed(SqlClient.SqlClient, sql),
+    ManagedPolicy.layerTest(),
+  );
+  const services = Layer.merge(
+    baseServices,
+    TaskFolders.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          TaskFolderStore.layer,
+          LayoutCommandApprovals.layer,
+          Layer.mock(GitVcsDriver.GitVcsDriver)({}),
+          Layer.mock(VcsProcess.VcsProcess)({}),
+        ),
+      ),
+      Layer.provide(baseServices),
+    ),
   );
   const responses = yield* Queue.unbounded<RpcMessage.FromServerEncoded>();
   const receive = yield* Deferred.make<Parameters<RpcServer.Protocol["Service"]["run"]>[0]>();
@@ -5302,12 +5323,21 @@ it.effect(
 
 it.effect("getWorktreeThreadIds returns both active and archived threads owning a worktree", () =>
   Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const tmp = yield* fileSystem.realPath(
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-worktree-owners-" }),
+    );
     const projectId = ProjectId.make("project:worktree-owners");
     const instanceId = ProviderInstanceId.make("codex-worktree-instance");
-    const sharedWorktree = "/worktrees/shared-feature";
+    const sharedWorktree = path.join(tmp, "shared-feature");
+    const sharedWorktreeAlias = path.join(tmp, "shared-feature-link");
+    yield* fileSystem.makeDirectory(sharedWorktree, { recursive: true });
+    yield* fileSystem.symlink(sharedWorktree, sharedWorktreeAlias);
     const archivedOnlyWorktree = "/worktrees/archived-only";
     const activeOwnerId = ThreadId.make("thread:worktree-active");
     const archivedOwnerId = ThreadId.make("thread:worktree-archived");
+    const archivedAliasOwnerId = ThreadId.make("thread:worktree-archived-alias");
     const archivedOnlyOwnerId = ThreadId.make("thread:worktree-archived-only");
     const deletedThreadId = ThreadId.make("thread:worktree-deleted");
     const otherWorktreeId = ThreadId.make("thread:worktree-other");
@@ -5323,6 +5353,13 @@ it.effect("getWorktreeThreadIds returns both active and archived threads owning 
       projectId,
       instanceId,
       worktreePath: sharedWorktree,
+      archived: true,
+    });
+    yield* seedOmittableShellThread({
+      id: archivedAliasOwnerId,
+      projectId,
+      instanceId,
+      worktreePath: sharedWorktreeAlias,
       archived: true,
     });
     yield* seedOmittableShellThread({
@@ -5354,7 +5391,17 @@ it.effect("getWorktreeThreadIds returns both active and archived threads owning 
     );
     assert.deepEqual(
       sharedResult.threadIds.toSorted(),
-      [activeOwnerId, archivedOwnerId].toSorted(),
+      [activeOwnerId, archivedOwnerId, archivedAliasOwnerId].toSorted(),
+    );
+
+    const aliasResult = yield* decodeWireWorktreeThreadIds(
+      yield* call(ORCHESTRATION_V2_WS_METHODS.getWorktreeThreadIds, {
+        worktreePath: sharedWorktreeAlias,
+      }),
+    );
+    assert.deepEqual(
+      aliasResult.threadIds.toSorted(),
+      [activeOwnerId, archivedOwnerId, archivedAliasOwnerId].toSorted(),
     );
 
     const archivedOnlyResult = yield* decodeWireWorktreeThreadIds(
@@ -5363,7 +5410,10 @@ it.effect("getWorktreeThreadIds returns both active and archived threads owning 
       }),
     );
     assert.deepEqual(archivedOnlyResult.threadIds, [archivedOnlyOwnerId]);
-  }).pipe(Effect.provide(Layer.fresh(layerOmittableShellTest)), Effect.scoped),
+  }).pipe(
+    Effect.provide(Layer.merge(Layer.fresh(layerOmittableShellTest), NodeServices.layer)),
+    Effect.scoped,
+  ),
 );
 
 const serverConfigEventJsonCodec = Schema.toCodecJson(ServerConfigStreamEvent);
