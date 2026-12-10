@@ -897,12 +897,15 @@ const HEADING = /^ {0,3}#{1,6}(?:\s|$)/;
 // block, so a phrase cannot run from it into the next line.
 function headingLineEnds(text: string): Set<number> {
   const ends = new Set<number>();
-  let fence: string | null = null;
+  // The open fence's marker, empty outside fenced code.
+  let fence = "";
   let start = 0;
   for (const line of text.split("\n")) {
     const opener = FENCE.exec(line)?.[1];
-    if (fence !== null) {
-      if (opener?.[0] === fence[0] && opener.length >= fence.length) fence = null;
+    if (fence !== "") {
+      if (opener !== undefined && opener[0] === fence[0] && opener.length >= fence.length) {
+        fence = "";
+      }
     } else if (opener !== undefined) {
       fence = opener;
     } else if (HEADING.test(line)) {
@@ -920,7 +923,7 @@ function findPhrase(text: string, searched: string, pattern: RegExp, from = 0): 
   const endsWordAt = makeWordEndCheck(text);
   let headingEnds: Set<number> | undefined;
   const crossesHeading = (start: number, end: number) => {
-    for (let index = text.indexOf("\n", start); index !== -1 && index < end; ) {
+    for (let index = text.indexOf("\n", start); index !== -1 && index < end;) {
       if ((headingEnds ??= headingLineEnds(text)).has(index)) return true;
       index = text.indexOf("\n", index + 1);
     }
