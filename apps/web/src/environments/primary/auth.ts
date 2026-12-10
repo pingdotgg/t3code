@@ -177,32 +177,21 @@ function getDesktopBootstrapCredential(): string | null {
     : null;
 }
 
-async function requestSessionState(): Promise<AuthSessionState> {
-  try {
-    return await runPrimaryHttp(
-      PrimaryEnvironmentHttpClient.pipe(
-        Effect.flatMap((client) => client.auth.session({ headers: {} })),
-      ),
-    );
-  } catch (error) {
-    throw PrimaryEnvironmentRequestError.fromCause({
-      operation: "fetch-session-state",
-      cause: error,
-    });
-  }
-}
-
 export async function fetchSessionState(): Promise<AuthSessionState> {
-  return retryTransientBootstrap(requestSessionState);
-}
-
-async function cachedSessionStillAuthenticated(): Promise<boolean> {
-  try {
-    return (await requestSessionState()).authenticated;
-  } catch {
-    // An unreachable server says nothing about the session; the connection keeps retrying.
-    return true;
-  }
+  return retryTransientBootstrap(async () => {
+    try {
+      return await runPrimaryHttp(
+        PrimaryEnvironmentHttpClient.pipe(
+          Effect.flatMap((client) => client.auth.session({ headers: {} })),
+        ),
+      );
+    } catch (error) {
+      throw PrimaryEnvironmentRequestError.fromCause({
+        operation: "fetch-session-state",
+        cause: error,
+      });
+    }
+  });
 }
 
 function readHttpApiStatus(error: unknown): number | null {
@@ -368,12 +357,7 @@ export async function submitServerAuthCredential(credential: string): Promise<vo
   stripPairingTokenFromUrl();
 }
 
-export async function resolveInitialServerAuthGateState(
-  options: {
-    /** The primary connection is failing, so the cached session may have been revoked. */
-    readonly revalidate?: boolean;
-  } = {},
-): Promise<ServerAuthGateState> {
+export async function resolveInitialServerAuthGateState(): Promise<ServerAuthGateState> {
   // Preserve explicit grant replacement across the auth-gate reload triggered by token removal.
   if (window.location.pathname.replace(/\/+$/, "") !== "/pair") {
     explicitPairingRequested = false;
@@ -395,14 +379,7 @@ export async function resolveInitialServerAuthGateState(
     }
 
     if (resolvedAuthenticatedGateState?.status === "authenticated") {
-      const cached = resolvedAuthenticatedGateState;
-      if (!options.revalidate || (await cachedSessionStillAuthenticated())) {
-        return cached;
-      }
-      if (resolvedAuthenticatedGateState === cached) {
-        resolvedAuthenticatedGateState = null;
-      }
-      return resolveInitialServerAuthGateState();
+      return resolvedAuthenticatedGateState;
     }
   }
 
@@ -427,6 +404,33 @@ export async function resolveInitialServerAuthGateState(
         bootstrapPromise = null;
       }
     });
+}
+
+/**
+ * Drops the cached authenticated gate when the server says the session is gone, as after a
+ * revocation. Returns whether it did, so the caller can rerun the gate.
+ */
+export async function revalidateCachedServerAuth(): Promise<boolean> {
+  const cached = resolvedAuthenticatedGateState;
+  if (cached?.status !== "authenticated") {
+    return false;
+  }
+  try {
+    const session = await runPrimaryHttp(
+      PrimaryEnvironmentHttpClient.pipe(
+        Effect.flatMap((client) => client.auth.session({ headers: {} })),
+        Effect.timeout("10 seconds"),
+      ),
+    );
+    if (session.authenticated || resolvedAuthenticatedGateState !== cached) {
+      return false;
+    }
+  } catch {
+    // An unreachable or silent server says nothing about the session; the connection keeps retrying.
+    return false;
+  }
+  resolvedAuthenticatedGateState = null;
+  return true;
 }
 
 export function __resetServerAuthBootstrapForTests() {

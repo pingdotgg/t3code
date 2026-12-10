@@ -55,7 +55,10 @@ import {
 } from "@t3tools/client-runtime/state/project-grouping";
 import { useUiStateStore } from "../uiStateStore";
 import { configureClientTracing } from "../observability/clientTracing";
-import { resolveInitialServerAuthGateState } from "../environments/primary";
+import {
+  resolveInitialServerAuthGateState,
+  revalidateCachedServerAuth,
+} from "../environments/primary";
 import { GUEST_PAGE_PATH } from "../guestPage";
 import { hasHostedPairingRequest, isHostedStaticApp } from "../hostedPairing";
 import { useHostedPromptLinkLanding } from "../components/promptLinks/HostedPromptLinkLanding";
@@ -63,11 +66,7 @@ import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { useAtomValue } from "@effect/atom-react";
 import { primaryServerConfigAtom, primaryServerWelcomeAtom } from "../state/server";
 import { readProject } from "../state/entities";
-import {
-  readEnvironment,
-  readPrimaryEnvironmentId,
-  usePrimaryEnvironment,
-} from "../state/environments";
+import { usePrimaryEnvironment } from "../state/environments";
 
 import { getDesktopSnapShotBridge } from "../lib/desktopSnapShot";
 import { isChunkLoadError } from "../lib/chunkReloadGuard";
@@ -101,14 +100,7 @@ export const Route = createRootRoute({
       };
     }
 
-    const primaryEnvironmentId = readPrimaryEnvironmentId();
-    const primaryConnectionPhase =
-      primaryEnvironmentId === null
-        ? null
-        : readEnvironment(primaryEnvironmentId)?.connection.phase;
-    const authGateState = await resolveInitialServerAuthGateState({
-      revalidate: primaryConnectionPhase === "reconnecting" || primaryConnectionPhase === "error",
-    });
+    const authGateState = await resolveInitialServerAuthGateState();
     if (authGateState.status === "authenticated") {
       // Idempotent, so every navigation can ask for it.
       void configureClientTracing();
@@ -267,14 +259,20 @@ function RootRouteBranch() {
   );
 }
 
-/** Reruns the auth gate when the primary connection starts failing, in case its session was revoked. */
+/**
+ * A browser cannot see why its socket upgrade failed, so a revoked session only shows as a
+ * failing connection. Ask the server once each time that starts, off the navigation path.
+ */
 function PrimarySessionRevalidator() {
   const router = useRouter();
   const phase = usePrimaryEnvironment()?.connection.phase;
   const failing = phase === "reconnecting" || phase === "error";
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reruns the router's auth gate once each time the primary connection starts failing
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- checks the server session once each time the primary connection starts failing
   useEffect(() => {
-    if (failing) void router.invalidate();
+    if (!failing) return;
+    void revalidateCachedServerAuth().then((revoked) => {
+      if (revoked) void router.invalidate();
+    });
   }, [failing, router]);
   return null;
 }

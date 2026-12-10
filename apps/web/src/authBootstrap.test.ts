@@ -352,46 +352,56 @@ describe("resolveInitialServerAuthGateState", () => {
     }
   });
 
-  it("drops a cached session the server revoked only when asked to revalidate", async () => {
+  it("drops a cached session once the server says it was revoked", async () => {
     const nextSession = sequence(
       authenticatedSession(LOOPBACK_AUTH),
       unauthenticatedSession(LOOPBACK_AUTH),
     );
-    const testApi = await installAuthApi({ session: nextSession });
-    const { resolveInitialServerAuthGateState } = await import("./environments/primary");
+    await installAuthApi({ session: nextSession });
+    const { resolveInitialServerAuthGateState, revalidateCachedServerAuth } =
+      await import("./environments/primary");
 
     await expect(resolveInitialServerAuthGateState()).resolves.toEqual({ status: "authenticated" });
-    await expect(resolveInitialServerAuthGateState()).resolves.toEqual({ status: "authenticated" });
-    expect(testApi.calls.session).toBe(1);
-
-    await expect(resolveInitialServerAuthGateState({ revalidate: true })).resolves.toEqual({
+    await expect(revalidateCachedServerAuth()).resolves.toBe(true);
+    await expect(resolveInitialServerAuthGateState()).resolves.toEqual({
       status: "requires-auth",
       auth: LOOPBACK_AUTH,
     });
   });
 
-  it("keeps a cached session while the server is unreachable", async () => {
-    const testApi = await installAuthApi({ session: () => authenticatedSession(LOOPBACK_AUTH) });
-    let reachable = true;
+  it("keeps a cached session when the server refuses or never answers the check", async () => {
+    let server: "up" | "refusing" | "silent" = "up";
+    const testApi = await installEnvironmentHttpTest({
+      session: () =>
+        server === "silent" ? Effect.never : Effect.succeed(authenticatedSession(LOOPBACK_AUTH)),
+    });
+    disposeHttpTest = testApi.dispose;
     __setPrimaryHttpRunnerForTests((effect) =>
-      reachable
-        ? testApi.run(effect)
-        : Promise.reject(
+      server === "refusing"
+        ? Promise.reject(
             new HttpClientError.HttpClientError({
               reason: new HttpClientError.TransportError({
                 request: HttpClientRequest.get("http://localhost:3773/api/auth/session"),
                 cause: new TypeError("Failed to fetch"),
               }),
             }),
-          ),
+          )
+        : testApi.run(effect),
     );
-    const { resolveInitialServerAuthGateState } = await import("./environments/primary");
-
+    const { resolveInitialServerAuthGateState, revalidateCachedServerAuth } =
+      await import("./environments/primary");
     await expect(resolveInitialServerAuthGateState()).resolves.toEqual({ status: "authenticated" });
-    reachable = false;
-    await expect(resolveInitialServerAuthGateState({ revalidate: true })).resolves.toEqual({
-      status: "authenticated",
-    });
+
+    server = "refusing";
+    await expect(revalidateCachedServerAuth()).resolves.toBe(false);
+
+    server = "silent";
+    vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+    await Promise.all([
+      expect(revalidateCachedServerAuth()).resolves.toBe(false),
+      vi.advanceTimersByTimeAsync(10_000),
+    ]);
+    await expect(resolveInitialServerAuthGateState()).resolves.toEqual({ status: "authenticated" });
   });
 
   it("reports a rejected URL token without caching false success", async () => {
