@@ -32,4 +32,18 @@ describe("FileSearchResults", () => {
       "export const second",
     ]);
   });
+  it("highlights every case of the pattern once a line shows the search ignored case", async () => {
+    await using screen = await render(
+      <FileSearchResults
+        pattern="todo"
+        workspaceRoot={undefined}
+        results={[
+          { fileName: "src/a.ts", line: 3, preview: "// TODO: rename the todo list" },
+          { fileName: "src/b.ts", line: 7, preview: "// Todo: drop this" },
+        ]}
+      />,
+      { router: false },
+    );
+    expect(marks(screen.container)).toEqual(["TODO", "todo", "Todo"]);
+  });
 });
