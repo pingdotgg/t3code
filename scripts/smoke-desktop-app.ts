@@ -8,8 +8,6 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeTimersPromises from "node:timers/promises";
 import * as NodeUtil from "node:util";
-import * as Console from "effect/Console";
-import * as Effect from "effect/Effect";
 import { chromium, type Browser } from "playwright-core";
 
 // A snapshot from an older build on purpose: the packaged server must migrate it forward, as it
@@ -119,7 +117,7 @@ try {
       NodeFS.mkdirSync(artifactsDir, { recursive: true });
       await page.screenshot({ path: NodePath.join(artifactsDir, "window.png"), timeout: 10_000 });
     } catch (artifactError) {
-      Effect.runSync(Console.error("Could not save the smoke check screenshot.", artifactError));
+      console.error("Could not save the smoke check screenshot.", artifactError);
     }
     throw error;
   }
@@ -139,7 +137,7 @@ try {
       }
     }
   } catch (artifactError) {
-    Effect.runSync(Console.error("Could not save smoke check artifacts.", artifactError));
+    console.error("Could not save smoke check artifacts.", artifactError);
   }
   process.exitCode = 1;
 } finally {
