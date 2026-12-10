@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 
 import {
   ActivityPayload,
+  BotRunEndedError,
   BotRunNotFoundError,
   InboxPayload,
   MessageSource,
@@ -149,9 +150,17 @@ export const make = Effect.gen(function* () {
 
     const persist = Effect.gen(function* () {
       if (source.kind === "bot_run") {
-        const [bot] = yield* sql<{ readonly allowed_topics_json: string }>`
-          SELECT allowed_topics_json FROM bots WHERE id = ${source.botId}
+        const [bot] = yield* sql<{
+          readonly allowed_topics_json: string;
+          readonly run_status: string | null;
+        }>`
+          SELECT allowed_topics_json,
+            (SELECT status FROM bot_runs WHERE id = ${source.botRunId}) AS run_status
+          FROM bots WHERE id = ${source.botId}
         `;
+        if (bot !== undefined && bot.run_status !== null && bot.run_status !== "running") {
+          return yield* new BotRunEndedError({ botRunId: source.botRunId });
+        }
         if (bot === undefined || !decodeAllowedTopics(bot.allowed_topics_json).includes(topic)) {
           return yield* new TopicNotAllowedError({ topic });
         }

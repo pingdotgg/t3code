@@ -5,9 +5,9 @@ import {
   type RefreshBotsRequest,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
+import { BotDatabase } from "../../../bots/BotDatabase.ts";
 import * as TopicBusLive from "../../../bots/bus/TopicBus.ts";
 import * as BotServices from "../../../bots/contract/services.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -17,6 +17,15 @@ import { BotsToolkit } from "./tools.ts";
 const unavailable = (_request: RefreshBotsRequest) => Effect.fail(BotNotImplementedError.stub);
 
 const jsonResult = Schema.decodeUnknownEffect(Schema.Json);
+
+const result = (value: unknown) =>
+  jsonResult(value).pipe(
+    Effect.orDie,
+    Effect.map((result) => ({ result })),
+  );
+
+const missingRun = () =>
+  new OrchestratorMcpFailure({ code: "invalid_request", message: "The Bot Run was not found." });
 
 const dispatchWrite = Effect.fn("mcp.refreshBots.dispatchWrite")(function* (
   request: RefreshBotsRequest,
@@ -30,11 +39,7 @@ const dispatchWrite = Effect.fn("mcp.refreshBots.dispatchWrite")(function* (
     ...(scope.thread === undefined ? {} : { callerThreadId: scope.thread.threadId }),
   }).pipe(
     Effect.catchTags({
-      BotRunNotFoundError: () =>
-        new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message: "The Bot Run was not found.",
-        }),
+      BotRunNotFoundError: missingRun,
     }),
   );
   const receipt = yield* bus.emit(source, request).pipe(
@@ -53,18 +58,84 @@ const dispatchWrite = Effect.fn("mcp.refreshBots.dispatchWrite")(function* (
   return { result: yield* jsonResult(receipt).pipe(Effect.orDie) };
 });
 
+const runReceipt = Effect.fn("mcp.refreshBots.runReceipt")(function* (request: RefreshBotsRequest) {
+  if (request.action !== "runStart" && request.action !== "runFinish") {
+    return yield* unavailable(request);
+  }
+  const { thread } = yield* McpInvocationContext.McpInvocationContext;
+  const source = yield* TopicBusLive.resolveEmitSource({
+    ...(request.runId === undefined ? {} : { runId: request.runId }),
+    ...(thread === undefined ? {} : { callerThreadId: thread.threadId }),
+  }).pipe(Effect.catchTags({ BotRunNotFoundError: missingRun }));
+  if (source.kind !== "bot_run") return yield* missingRun();
+  const runs = yield* BotServices.BotRunService;
+  const id = source.botRunId;
+  const receipt =
+    request.action === "runStart"
+      ? runs.start(id)
+      : runs.finish(id, request.summary).pipe(Effect.as({}));
+  return yield* receipt.pipe(
+    Effect.catchTags({
+      BotRunNotFoundError: missingRun,
+      BotRunEndedError: (error) =>
+        new OrchestratorMcpFailure({ code: "invalid_request", message: error.message }),
+    }),
+    Effect.flatMap(result),
+  );
+});
+
+const trigger = Effect.fn("mcp.refreshBots.trigger")(function* (request: RefreshBotsRequest) {
+  if (request.action !== "trigger") return yield* unavailable(request);
+  const { thread } = yield* McpInvocationContext.McpInvocationContext;
+  const runs = yield* BotServices.BotRunService;
+  return yield* runs
+    .trigger(
+      request.botId,
+      thread === undefined
+        ? { kind: "manual", by: "user" }
+        : { kind: "agent", threadId: thread.threadId },
+      request.input,
+    )
+    .pipe(
+      Effect.catchTags({
+        BotNotFoundError: () =>
+          new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "The Bot was not found.",
+          }),
+        BotBusyError: (error) =>
+          new OrchestratorMcpFailure({ code: "invalid_request", message: error.message }),
+      }),
+      Effect.flatMap(result),
+    );
+});
+
 export const layer = McpToolAccess.toLayer(
   BotsToolkit,
   Effect.gen(function* () {
-    const services = yield* Layer.build(BotServices.topicBusLayer);
+    const services = yield* Effect.context<
+      BotServices.BotRegistry | BotServices.BotRunService | BotServices.TopicBus | BotDatabase
+    >();
+    const list = (request: RefreshBotsRequest) =>
+      request.action === "list"
+        ? BotServices.BotRegistry.use((registry) =>
+            registry.list().pipe(Effect.flatMap(result)),
+          ).pipe(Effect.provide(services))
+        : unavailable(request);
     return {
       [REFRESH_BOTS_MCP_TOOL]: McpToolAccess.either(
         ({ action }) => action === "list" || action === "listActivity" || action === "listInbox",
-        McpToolAccess.reads(unavailable),
+        McpToolAccess.reads(list),
         McpToolAccess.either(
-          ({ action }) => action === "emit",
-          McpToolAccess.writes((request) => Effect.provide(dispatchWrite(request), services)),
-          McpToolAccess.writesOwnerWork("operate Refresh Bots", unavailable),
+          ({ action }) => action === "emit" || action === "runStart" || action === "runFinish",
+          McpToolAccess.writes((request: RefreshBotsRequest) =>
+            request.action === "emit"
+              ? dispatchWrite(request).pipe(Effect.provide(services))
+              : runReceipt(request).pipe(Effect.provide(services)),
+          ),
+          McpToolAccess.writesOwnerWork("operate Refresh Bots", (request) =>
+            Effect.provide(trigger(request), services),
+          ),
         ),
       ),
     };
@@ -72,7 +143,6 @@ export const layer = McpToolAccess.toLayer(
 );
 
 // DD-780 create and enable.
-// DD-782 list, runStart, runFinish and trigger.
 
 // DD-783 open conversations through BotConversations; conversation RPC reserved in DD-779.
 // DD-784 extends trigger waiting and Schedule recovery through BotRunService.

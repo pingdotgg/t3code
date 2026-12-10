@@ -65,6 +65,13 @@ const make = Effect.gen(function* () {
       CREATE UNIQUE INDEX IF NOT EXISTS bot_runs_one_running
         ON bot_runs (bot_id) WHERE status = 'running'
     `;
+      const runColumns = yield* sql<{ name: string }>`PRAGMA table_info(bot_runs)`;
+      if (!runColumns.some(({ name }) => name === "start_receipt_json")) {
+        yield* sql`ALTER TABLE bot_runs ADD COLUMN start_receipt_json TEXT`;
+      }
+      if (!runColumns.some(({ name }) => name === "finish_deadline_ms")) {
+        yield* sql`ALTER TABLE bot_runs ADD COLUMN finish_deadline_ms INTEGER`;
+      }
       yield* sql`
       CREATE INDEX IF NOT EXISTS bot_runs_by_bot
         ON bot_runs (bot_id, started_at DESC, id)

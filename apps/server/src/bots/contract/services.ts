@@ -57,6 +57,7 @@ import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import * as BotDatabase from "../BotDatabase.ts";
 import * as TopicBusLive from "../bus/TopicBus.ts";
 import * as Registry from "../registry/BotRegistry.ts";
+import * as Runs from "../run/BotRunService.ts";
 import * as Templates from "../templates/TemplateLoader.ts";
 
 export { parseCredentialRef } from "../credentials/parseCredentialRef.ts";
@@ -139,9 +140,7 @@ export class BotRunService extends Context.Service<
   }
 >()("t3/bots/contract/services/BotRunService") {}
 
-export function botRunEnvForThread(_threadId: ThreadId): Record<string, string> {
-  return unsupported();
-}
+export { botRunEnvForThread } from "../run/botRunEnv.ts";
 
 // DD-783
 export const ensureBotHomeProject = Effect.fn("Bots.ensureBotHomeProject")(function* (
@@ -239,14 +238,9 @@ export const botManagementLayer = botRegistryLayer.pipe(
 export const layer = Layer.mergeAll(
   botManagementLayer,
   topicBusLayer,
-  Layer.succeed(BotRunService, {
-    trigger: notImplemented,
-    start: notImplemented,
-    finish: notImplemented,
-    get: notImplemented,
-    listForBot: notImplemented,
-    subscribe: notImplementedStream,
-  }),
+  Layer.effect(BotRunService, Runs.make).pipe(
+    Layer.provide(Layer.merge(templateLoaderLayer, BotDatabase.layer)),
+  ),
   Layer.succeed(BotConversations, { open: notImplemented, listForBot: notImplemented }),
   Layer.succeed(BotThreadGuard, {
     actingBot: notImplemented,

@@ -1,0 +1,7 @@
+{
+  "id": "dd782-apps-server-src-provider-agentcontextbudget-test-ts",
+  "upstreamPath": "apps/server/src/provider/AgentContextBudget.test.ts",
+  "summary": "为 MCP 工具清单测试提供 Bot 服务夹具与内存数据库。",
+  "reason": "Refresh Bots 注册需要持有共享服务，预算测试只读取工具目录。",
+  "exitCondition": "当工具清单测试通过上游扩展点自动获得分发版服务夹具时移除。"
+}

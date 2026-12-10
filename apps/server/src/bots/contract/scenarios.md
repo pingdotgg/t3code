@@ -16,3 +16,5 @@
 | DD-788 | S16、S10（插件读取与订阅）                 | 插件激活上下文                                              |
 
 DD-780 在 `services.test.ts` 验证 S1 的定义、启停和实时列表，S2 的停用门槛、Run 历史与主目录保留，以及 S15 的引用名校验和 SQLite、日志读回。S15 的实际 Run 回执和 Agent 环境由 DD-782 的 Run 接线验收。
+
+DD-782 在 `run/BotRunService.test.ts` 验证 S3、S4、S5、S6、S11 及 S17 的触发、成功收尾和拒收。S18 的运行列表按 `threadState` 读取会话状态：`opened` 可使用 `threadId` 打开会话，`not_started` 显示「未开线程」，`deleted` 保留原线程 ID 并显示「线程已删除」。

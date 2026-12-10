@@ -6,6 +6,7 @@ import {
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  BotRunId,
   CommandId,
   CheckpointId,
   CodexSettings,
@@ -45,6 +46,7 @@ import * as Predicate from "effect/Predicate";
 import * as FileSystem from "effect/FileSystem";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
 import { resolveAttachmentPathById } from "../../attachmentStore.ts";
+import { registerBotRunThread } from "../../bots/run/botRunEnv.ts";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
@@ -2720,12 +2722,18 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       ),
   );
 
-  it.effect("adds the session MCP server and gives stdio servers the thread id", () =>
+  const botRunIdentities = [undefined, BotRunId.make("codex-bot-run")];
+  it.effect.each(botRunIdentities)("passes the thread and Bot Run identity (%s)", (runId) =>
     Effect.gen(function* () {
       const scenario = "launch-mcp-servers";
+      const threadId = ThreadId.make(`thread-${scenario}`);
+      if (runId !== undefined) {
+        const release = registerBotRunThread(threadId, runId);
+        yield* Effect.addFinalizer(() => Effect.sync(release));
+      }
       yield* (yield* McpProviderSessions.McpProviderSessions).set({
         environmentId: EnvironmentId.make("environment-codex-mcp"),
-        threadId: ThreadId.make(`thread-${scenario}`),
+        threadId,
         providerSessionId: `provider-session-${scenario}`,
         providerInstanceId: ProviderInstanceId.make("codex"),
         endpoint: "http://127.0.0.1:43123/mcp",
@@ -2765,7 +2773,23 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 },
               },
             },
-            ...preamble.slice(3, 5).map((entry) => withReplayRequestId(entry, 3)),
+            {
+              type: "expect_outbound",
+              label: "thread/start",
+              frame: {
+                id: 3,
+                method: "thread/start",
+                params: {
+                  config: {
+                    ...CodexAdapterV2.CODEX_THREAD_CONFIG,
+                    ...(runId === undefined
+                      ? {}
+                      : { "shell_environment_policy.set.REFRESH_BOT_RUN_ID": runId }),
+                  },
+                },
+              },
+            },
+            withReplayRequestId(preamble[4]!, 3),
           ],
         }),
         () => Effect.void,
@@ -2785,6 +2809,12 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             "features.concurrent_reasoning_summaries": true,
             "shell_environment_policy.set.T3CODE_THREAD_ID": `thread-${scenario}`,
             "mcp_servers.envprobe.env.T3CODE_THREAD_ID": `thread-${scenario}`,
+            ...(runId === undefined
+              ? {}
+              : {
+                  "shell_environment_policy.set.REFRESH_BOT_RUN_ID": runId,
+                  "mcp_servers.envprobe.env.REFRESH_BOT_RUN_ID": runId,
+                }),
             "mcp_servers.t3-code": {
               url: "http://127.0.0.1:43123/mcp",
               tool_timeout_sec: 3_900,

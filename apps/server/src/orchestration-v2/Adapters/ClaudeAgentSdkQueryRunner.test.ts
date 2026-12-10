@@ -7,7 +7,7 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderSessionId, ThreadId } from "@t3tools/contracts";
+import { BotRunId, ProviderSessionId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Deferred from "effect/Deferred";
@@ -25,6 +25,7 @@ import { ProviderEventLoggers } from "@t3tools/provider-core/server/ProviderEven
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 import * as PortScanner from "../../preview/PortScanner.ts";
+import { registerBotRunThread } from "../../bots/run/botRunEnv.ts";
 import {
   ClaudeAgentSdkQueryRunner,
   type ClaudeAgentSdkQueryOpenInput,
@@ -171,6 +172,39 @@ it.effect("resumes a session whose history exceeds the status-probe output limit
     assert.equal(querySpy.mock.calls.length, 1);
     assert.equal(querySpy.mock.calls[0]?.[0].options?.resume, FORK_SESSION_ID);
   }).pipe(Effect.provide(Layer.merge(realQueryRunner, NodeServices.layer))),
+);
+
+it.effect.each([undefined, BotRunId.make("claude-bot-run")])(
+  "passes the current Bot Run identity to the Claude SDK (%s)",
+  (runId) =>
+    Effect.gen(function* () {
+      const query = vi
+        .spyOn(ClaudeSdk, "query")
+        .mockImplementation(() => ({ close: vi.fn() }) as unknown as ClaudeSdk.Query);
+      yield* Effect.addFinalizer(() => Effect.sync(() => query.mockRestore()));
+      const runner = yield* ClaudeAgentSdkQueryRunner;
+      const threadId = ThreadId.make("claude-env-test");
+      if (runId !== undefined) {
+        const release = registerBotRunThread(threadId, runId);
+        yield* Effect.addFinalizer(() => Effect.sync(release));
+      }
+      const session = yield* runner.open({
+        threadId,
+        providerSessionId: ProviderSessionId.make("claude-env-session"),
+        options: {
+          cwd: "/repo",
+          model: "claude-sonnet-4-6",
+          permissionMode: "default",
+          sessionId: FORK_SESSION_ID,
+          tools: [],
+          env: {},
+        },
+      });
+      yield* Effect.addFinalizer(() => session.close.pipe(Effect.orDie));
+      const env = query.mock.calls[0]?.[0].options?.env;
+      assert.equal(env?.T3CODE_THREAD_ID, threadId);
+      assert.equal(env?.REFRESH_BOT_RUN_ID, runId);
+    }).pipe(Effect.provide(realQueryRunner)),
 );
 
 it.effect("reopens a stalled MCP registration before delivering the resumed prompt", () =>

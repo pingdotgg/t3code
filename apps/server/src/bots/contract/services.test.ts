@@ -32,6 +32,8 @@ import * as Contract from "./services.ts";
 import * as BotDatabase from "../BotDatabase.ts";
 import * as ServerConfig from "../../config.ts";
 import * as GitWorkflow from "../../git/GitWorkflowService.ts";
+import { ThreadLaunchService } from "../../orchestration-v2/ThreadLaunchService.ts";
+import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
@@ -80,6 +82,9 @@ function layerForBots(baseDir: string) {
       }),
   });
   return Contract.layer.pipe(
+    Layer.provide(
+      Layer.merge(Layer.mock(ThreadLaunchService)({}), Layer.mock(ThreadManagementService)({})),
+    ),
     Layer.provideMerge(
       ManagedProjectFolders.layer.pipe(
         Layer.provide(projectsLayer),
@@ -298,25 +303,15 @@ it.effect("imports a Template independently of its source and versions fresh fil
 
 it.effect("calls the remaining frozen server stubs through the service layer", () =>
   Effect.gen(function* () {
-    const runs = yield* Contract.BotRunService;
     const desk = yield* Contract.BuiltInDesk;
     const conversations = yield* Contract.BotConversations;
     const guard = yield* Contract.BotThreadGuard;
 
     const stubs = {
-      // DD-782
-      "BotRunService.trigger": runs.trigger(botId, { kind: "manual", by: "user" }),
-      "BotRunService.start": runs.start(runId),
-      "BotRunService.finish": runs.finish(runId, "Finished"),
-      "BotRunService.get": runs.get(runId),
-      botRunEnvForThread: Effect.sync(() => Contract.botRunEnvForThread(threadId)),
       // DD-783
       isBotHomeProject: Effect.sync(() => Contract.isBotHomeProject(projectId)),
       "BotConversations.open": conversations.open(botId),
       "BotConversations.listForBot": conversations.listForBot(botId),
-      // DD-784
-      "BotRunService.listForBot": runs.listForBot(botId, page),
-      "BotRunService.subscribe": Stream.runHead(runs.subscribe(botId)),
       // DD-785
       "BotThreadGuard.actingBot": guard.actingBot(threadId),
       "BotThreadGuard.check": guard.check(botId, threadId, "end"),

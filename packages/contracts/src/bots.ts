@@ -166,6 +166,7 @@ export const BotRun = Schema.Struct({
   trigger: BotRunTrigger,
   input: Schema.NullOr(Schema.String),
   threadId: Schema.NullOr(ThreadId),
+  threadState: Schema.optionalKey(Schema.Literals(["opened", "not_started", "deleted"])),
   templateVersion: Schema.NullOr(TemplateVersion),
   startedAt: IsoDateTime,
   startReceivedAt: Schema.NullOr(IsoDateTime),

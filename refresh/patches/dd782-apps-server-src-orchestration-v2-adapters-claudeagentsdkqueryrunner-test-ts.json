@@ -1,0 +1,7 @@
+{
+  "id": "dd782-apps-server-src-orchestration-v2-adapters-claudeagentsdkqueryrunner-test-ts",
+  "upstreamPath": "apps/server/src/orchestration-v2/Adapters/ClaudeAgentSdkQueryRunner.test.ts",
+  "summary": "验证 Claude SDK 收到 Bot Run 身份，普通线程没有此变量。",
+  "reason": "Refresh 以 REFRESH_BOT_RUN_ID 识别 Run 回执与产出；其他 Provider 不支持 Bot Run 身份注入。",
+  "exitCondition": "上游提供线程级自定义环境，并允许 Refresh 注入与测试 Bot Run 身份时移除。"
+}

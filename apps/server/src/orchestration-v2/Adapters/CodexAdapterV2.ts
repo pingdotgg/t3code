@@ -126,6 +126,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
+import { botRunEnvForThread } from "../../bots/run/botRunEnv.ts";
 import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
 import { ServerConfig } from "../../config.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
@@ -1781,6 +1782,13 @@ function codexThreadRuntimeParams(input: {
   readonly config: Readonly<Record<string, Schema.Json>>;
 } {
   const { mcpSession } = input;
+  const threadEnv =
+    input.threadId === null
+      ? []
+      : Object.entries({
+          [PortScanner.AGENT_THREAD_ENV]: input.threadId,
+          ...botRunEnvForThread(input.threadId),
+        });
   const t3Server =
     mcpSession === undefined
       ? undefined
@@ -1799,18 +1807,15 @@ function codexThreadRuntimeParams(input: {
         ? {}
         : { model_reasoning_effort: input.reasoningEffort }),
       // One app-server serves many threads, so the id goes in per-thread shell config, not its env.
-      ...(input.threadId === null
-        ? {}
-        : {
-            [`shell_environment_policy.set.${PortScanner.AGENT_THREAD_ENV}`]: input.threadId,
-            // Codex starts the user's stdio MCP servers per thread, outside the shell policy.
-            ...Object.fromEntries(
-              (input.stdioMcpServers ?? []).map((name) => [
-                `mcp_servers.${name}.env.${PortScanner.AGENT_THREAD_ENV}`,
-                input.threadId,
-              ]),
-            ),
-          }),
+      ...Object.fromEntries(
+        threadEnv.map(([name, value]) => [`shell_environment_policy.set.${name}`, value]),
+      ),
+      // Codex starts the user's stdio MCP servers per thread, outside the shell policy.
+      ...Object.fromEntries(
+        (input.stdioMcpServers ?? []).flatMap((server) =>
+          threadEnv.map(([name, value]) => [`mcp_servers.${server}.env.${name}`, value]),
+        ),
+      ),
       ...(t3Server === undefined
         ? {}
         : {

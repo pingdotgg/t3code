@@ -42,20 +42,29 @@ it("provisions an independent Bot database and exposes the CLI and MCP stubs on 
       name: REFRESH_BOTS_MCP_TOOL,
       arguments: { action: "list" },
     });
-    expect(called.result).toMatchObject({
-      isError: true,
-      content: [
-        { type: "text", text: expect.stringContaining(BotNotImplementedError.stub.message) },
-      ],
-    });
+    expect(called.result).toMatchObject({ structuredContent: { result: [] } });
+    expect(await cli("bot", "list", "--help")).toContain("refresh bot list");
+    expect(JSON.parse(await cli("bot", "list"))).toEqual([]);
 
-    const commands = [
-      { name: ["list"], args: [] },
-      { name: ["run", "start"], args: ["--run", "fixture-run", "--json"] },
-      { name: ["run", "finish"], args: ["--run", "fixture-run", "--summary", "Fixture"] },
-      { name: ["trigger"], args: ["fixture-bot", "--input", "Fixture", "--wait"] },
-      { name: ["probe"], args: ["--timeout", "1"] },
+    const runCommands = [
+      { name: ["run", "start"], args: ["--run", "fixture-run", "--json"], missing: "Run" },
+      {
+        name: ["run", "finish"],
+        args: ["--run", "fixture-run", "--summary", "Fixture"],
+        missing: "Run",
+      },
+      { name: ["trigger"], args: ["fixture-bot", "--input", "Fixture", "--wait"], missing: "" },
     ];
+    for (const { name, args, missing } of runCommands) {
+      expect(await cli("bot", ...name, "--help")).toContain(`refresh bot ${name.join(" ")}`);
+      const target = ["Bot", missing].filter(Boolean).join(" ");
+      await expect(cli("bot", ...name, ...args)).rejects.toMatchObject({
+        code: 1,
+        stderr: expect.stringContaining(`The ${target} was not found.`),
+      });
+    }
+
+    const commands = [{ name: ["probe"], args: ["--timeout", "1"] }];
     for (const { name, args } of commands) {
       expect(await cli("bot", ...name, "--help")).toContain(`refresh bot ${name.join(" ")}`);
       await expect(cli("bot", ...name, ...args)).rejects.toMatchObject({
@@ -97,5 +106,30 @@ it("provisions an independent Bot database and exposes the CLI and MCP stubs on 
       { id: receipt.message.id },
     ]);
     expect(bots.prepare("SELECT output_count FROM bot_runs").get()).toEqual({ output_count: 1 });
+
+    const startReceipt = {
+      botRunId: "fixture-run",
+      homeDir: "/fixture/bot",
+      memoryFile: "/fixture/bot/MEMORY.md",
+      templateDir: "/fixture/template",
+      templateVersion: "fixture-version",
+      credentialRefs: [],
+      allowedTopics: ["example.topic"],
+      input: null,
+    };
+    {
+      using writer = new NodeSqlite.DatabaseSync(NodePath.join(stateDir, "..", "bots.sqlite"));
+      writer
+        .prepare("UPDATE bot_runs SET start_receipt_json = ? WHERE id = ?")
+        .run(JSON.stringify(startReceipt), "fixture-run");
+    }
+    expect(JSON.parse(await cli("bot", "run", "start", "--run", "fixture-run", "--json"))).toEqual(
+      startReceipt,
+    );
+    await cli("bot", "run", "finish", "--run", "fixture-run", "--summary", "Fixture");
+    expect(bots.prepare("SELECT status, finish_summary FROM bot_runs").get()).toEqual({
+      status: "running",
+      finish_summary: "Fixture",
+    });
   });
 });
