@@ -301,6 +301,9 @@ describe("absoluteFilePathMatches", () => {
       ["see /tmp/v1.2—old/file.ts now", "/tmp/v1.2—old/file.ts"],
       ["see /tmp/a.md—b.md now", "/tmp/a.md—b.md"],
       ["see /tmp/notes.2024—draft.md now", "/tmp/notes.2024—draft.md"],
+      ["see /tmp/a.md—b.md:12 now", "/tmp/a.md—b.md:12"],
+      ["see /tmp/draft—final.md#L12 now", "/tmp/draft—final.md#L12"],
+      ["see (/tmp/draft—final.md) now", "/tmp/draft—final.md"],
     ]) {
       expect(absoluteFilePathMatches(text!).map((match) => match.path)).toEqual([path]);
     }
