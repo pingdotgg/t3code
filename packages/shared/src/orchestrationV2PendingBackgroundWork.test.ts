@@ -529,50 +529,64 @@ describe("deriveRunningSubagentCount", () => {
   });
 
   it("dedupes provider-thread roster subagents and follow-ups sharing a child thread", () => {
+    const input = {
+      activeProviderThreadId: "pt-active",
+      providerThreads: [
+        {
+          id: "pt-active" as never,
+          pendingBackgroundTasks: [
+            { taskId: "native-1", kind: "subagent" },
+            { taskId: "native-only", kind: "subagent" },
+            { taskId: "watch-1", kind: "monitor" },
+          ],
+        },
+        {
+          id: "pt-inactive" as never,
+          pendingBackgroundTasks: [{ taskId: "stale-sub", kind: "subagent" }],
+        },
+      ],
+      turnItems: [
+        {
+          id: "item-native-1",
+          type: "subagent",
+          status: "running",
+          title: "Subagent 1",
+          nativeItemRef: { nativeId: "native-1" },
+          childThreadId: "thread:child-1" as never,
+        },
+        {
+          id: "item-followup-1",
+          type: "subagent",
+          status: "waiting",
+          title: "Subagent 1 follow-up",
+          childThreadId: "thread:child-1" as never,
+        },
+        {
+          id: "item-remote",
+          type: "subagent",
+          status: "running",
+          title: "Remote child",
+          childThreadId: null,
+        },
+      ],
+    } as const;
     expect(
       deriveRunningSubagentCount({
+        ...input,
         latestRun: { id: "run-1" as never, ordinal: 1, status: "running" },
-        activeProviderThreadId: "pt-active",
-        providerThreads: [
-          {
-            id: "pt-active" as never,
-            pendingBackgroundTasks: [
-              { taskId: "native-1", kind: "subagent" },
-              { taskId: "native-only", kind: "subagent" },
-              { taskId: "watch-1", kind: "monitor" },
-            ],
-          },
-          {
-            id: "pt-inactive" as never,
-            pendingBackgroundTasks: [{ taskId: "stale-sub", kind: "subagent" }],
-          },
-        ],
-        turnItems: [
-          {
-            id: "item-native-1",
-            type: "subagent",
-            status: "running",
-            title: "Subagent 1",
-            nativeItemRef: { nativeId: "native-1" },
-            childThreadId: "thread:child-1" as never,
-          },
-          {
-            id: "item-followup-1",
-            type: "subagent",
-            status: "waiting",
-            title: "Subagent 1 follow-up",
-            childThreadId: "thread:child-1" as never,
-          },
-          {
-            id: "item-remote",
-            type: "subagent",
-            status: "running",
-            title: "Remote child",
-            childThreadId: null,
-          },
-        ],
       }),
     ).toBe(3);
+    expect(
+      derivePendingBackgroundWork({
+        ...input,
+        latestRun: { id: "run-1" as never, ordinal: 1, status: "completed" },
+      }),
+    ).toEqual([
+      { taskId: "native-1", kind: "subagent", childThreadId: "thread:child-1" },
+      { taskId: "native-only", kind: "subagent" },
+      { taskId: "watch-1", kind: "monitor" },
+      { taskId: "item-remote", description: "Remote child", kind: "subagent" },
+    ]);
   });
 
   it("returns 0 when the latest run is rolled back and skips items from rolled-back runs", () => {

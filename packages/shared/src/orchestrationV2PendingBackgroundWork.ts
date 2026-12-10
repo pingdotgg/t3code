@@ -306,6 +306,12 @@ export function derivePendingBackgroundWork(input: {
   }
 
   const byTaskId = new Map<string, PendingBackgroundWorkTask>();
+  const backfillKnownTask = (taskId: string, childThreadId: ThreadId | null | undefined) => {
+    const known = byTaskId.get(taskId);
+    if (known?.kind === "subagent" && known.childThreadId == null && childThreadId != null)
+      byTaskId.set(taskId, { ...known, childThreadId });
+    return known !== undefined;
+  };
 
   const providerThreads =
     input.activeProviderThreadId === undefined || input.activeProviderThreadId === null
@@ -314,7 +320,8 @@ export function derivePendingBackgroundWork(input: {
 
   for (const providerThread of providerThreads) {
     for (const task of providerThread.pendingBackgroundTasks ?? []) {
-      if (task.taskId.length === 0 || byTaskId.has(task.taskId)) {
+      const childThreadId = task.kind === "subagent" ? task.childThreadId : null;
+      if (task.taskId.length === 0 || backfillKnownTask(task.taskId, childThreadId)) {
         continue;
       }
       const { description: rawDescription, ...named } = task;
@@ -331,7 +338,7 @@ export function derivePendingBackgroundWork(input: {
 
   for (const item of pendingBackgroundTurnItems(input)) {
     const taskId = nativeTaskIdFromTurnItem(item);
-    if (byTaskId.has(taskId)) {
+    if (backfillKnownTask(taskId, item.type === "subagent" ? item.childThreadId : null)) {
       continue;
     }
 
