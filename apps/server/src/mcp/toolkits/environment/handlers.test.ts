@@ -209,6 +209,70 @@ it.effect("t3_mcp_server_update refuses to keep a secret across a change of tran
   ),
 );
 
+it.effect.each([
+  {
+    clientId: "google-client",
+    endpoints: {
+      issuer: "https://accounts.google.com",
+      tokenEndpoint: "https://oauth2.googleapis.com/token",
+    },
+  },
+  { clientId: "other-client", endpoints: {} },
+])("t3_mcp_server_update keeps OAuth endpoints only for the saved client ($clientId)", (row) => {
+  let saved: ServerSettingsPatch | undefined;
+  return Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    yield* toolkit
+      .handle("t3_mcp_server_update", {
+        name: "drive",
+        server: { url: "https://drive.example.com/mcp", oauth: { clientId: row.clientId } },
+      })
+      .pipe(Stream.unwrap, Stream.runCollect);
+    expect(saved?.mcpServers?.drive?.transport).toEqual({
+      type: "http",
+      url: "https://drive.example.com/mcp",
+      headers: [],
+      oauth: { clientId: row.clientId, ...row.endpoints },
+    });
+  }).pipe(
+    Effect.provide(
+      McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+        Layer.provideMerge(
+          layerEnvironment({
+            getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
+            settings: {
+              ...DEFAULT_SERVER_SETTINGS,
+              mcpServers: {
+                drive: {
+                  enabled: true,
+                  transport: {
+                    type: "http",
+                    url: "https://drive.example.com/mcp",
+                    headers: [],
+                    oauth: {
+                      clientId: "google-client",
+                      issuer: "https://accounts.google.com",
+                      tokenEndpoint: "https://oauth2.googleapis.com/token",
+                    },
+                  },
+                },
+              },
+            },
+            updateSettings: (patch) =>
+              Effect.sync(() => {
+                saved = patch;
+                return {
+                  ...DEFAULT_SERVER_SETTINGS,
+                  mcpServers: { drive: patch.mcpServers!.drive! },
+                };
+              }),
+          }),
+        ),
+      ),
+    ),
+  );
+});
+
 it.effect("t3_mcp_server_update with projectId switches the environment's server there", () => {
   const linear = {
     enabled: true,
