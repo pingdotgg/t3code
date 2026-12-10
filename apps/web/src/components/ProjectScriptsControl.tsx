@@ -18,8 +18,8 @@ import { ChevronDownIcon, DownloadIcon, PlusIcon, SettingsIcon, WrenchIcon } fro
 import React, { useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 
-import { commandForProjectScript, primaryProjectScript } from "~/projectScripts";
-import { shortcutLabelForCommand } from "~/keybindings";
+import { primaryProjectScript } from "~/projectScripts";
+import { projectScriptShortcutLabel } from "~/keybindings";
 import { serverEnvironment } from "~/state/server";
 import { readEnvironmentScope } from "~/state/session";
 import {
@@ -218,10 +218,7 @@ export default function ProjectScriptsControl({
   const scriptItems = (
     <>
       {scripts.map((script) => {
-        const shortcutLabel = shortcutLabelForCommand(
-          keybindings,
-          commandForProjectScript(script.id),
-        );
+        const shortcutLabel = projectScriptShortcutLabel(keybindings, scripts, script.id);
         return (
           <MenuItem
             density={presentation === "menu" ? "touch" : "default"}
@@ -292,7 +289,7 @@ export default function ProjectScriptsControl({
                 </T>
               </MenuItemLabel>
               <MenuShortcut>
-                {shortcutLabelForCommand(keybindings, commandForProjectScript(primaryScript.id))}
+                {projectScriptShortcutLabel(keybindings, scripts, primaryScript.id)}
               </MenuShortcut>
             </MenuItem>
           )}

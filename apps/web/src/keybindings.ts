@@ -24,7 +24,7 @@ import {
 } from "@t3tools/shared/keybindings";
 import { isElectron } from "./env";
 import { isEditableFocused } from "./lib/editableFocus";
-import { projectScriptIdFromCommand } from "./projectScripts";
+import { commandForProjectScript, projectScriptIdFromCommand } from "./projectScripts";
 import { getKeyboardLayoutMap } from "./keyboardLayout";
 
 export type { ShortcutModifierStateLike } from "@t3tools/shared/keybindings";
@@ -61,6 +61,8 @@ interface ShortcutMatchOptions {
   platform?: string;
   keyboardLayoutMap?: ShortcutKeyboardLayoutMap;
   context?: Partial<ShortcutMatchContext>;
+  /** Bindings for these commands act as absent, so earlier bindings for the same keys apply. */
+  skipCommand?: (command: KeybindingCommand) => boolean;
 }
 
 interface ShortcutResolveOptions extends ShortcutMatchOptions {
@@ -176,6 +178,7 @@ export function effectiveShortcutsForCommand(
     if (!binding) continue;
     const key = binding.shortcut.key;
     if (boundKeys === null ? key !== singleKey : !boundKeys.has(key)) continue;
+    if (binding.command !== command && options?.skipCommand?.(binding.command)) continue;
     if (!matchesWhenClause(binding.whenAst, context)) continue;
 
     const shortcut = shortcutForContext(binding, context);
@@ -306,7 +309,7 @@ function matchShortcutCommand(
 
   for (const index of candidates) {
     const binding = keybindings[index];
-    if (!binding) continue;
+    if (!binding || options?.skipCommand?.(binding.command)) continue;
     if (!matchesKey(binding)) continue;
     const bindingContext = readContext();
     const contextDependent = resolveShortcutForComposerModifier(binding, true) !== binding.shortcut;
@@ -328,10 +331,13 @@ export function resolveChatShortcutCommand(
     return primaryCommand;
   }
 
+  const runsScript = (command: KeybindingCommand) =>
+    projectScriptIdFromCommand(command) !== null && (options?.matchCommand?.(command) ?? true);
   const activeCommand = resolveShortcutCommand(event, activeKeybindings, {
     ...options,
-    matchCommand: (command) =>
-      projectScriptIdFromCommand(command) !== null && (options?.matchCommand?.(command) ?? true),
+    matchCommand: runsScript,
+    // Projects can bind the same keys to their own scripts; another project's script steps aside.
+    skipCommand: (command) => projectScriptIdFromCommand(command) !== null && !runsScript(command),
   });
   if (activeCommand === null || projectScriptIdFromCommand(activeCommand) === null) return null;
   // An app shortcut the caller ignores must still shadow a script bound to the same keys.
@@ -392,6 +398,20 @@ export function shortcutLabelForCommand(
   const platform = resolvePlatform(resolvedOptions);
   const shortcut = findEffectiveShortcutForCommand(keybindings, command, resolvedOptions);
   return shortcut ? formatShortcutLabel(shortcut, platform) : null;
+}
+
+/** Other projects' scripts never run here, so their shortcuts cannot hide this one's. */
+export function projectScriptShortcutLabel(
+  keybindings: ResolvedKeybindingsConfig,
+  projectScripts: ReadonlyArray<{ readonly id: string }>,
+  scriptId: string,
+): string | null {
+  return shortcutLabelForCommand(keybindings, commandForProjectScript(scriptId), {
+    skipCommand: (command) => {
+      const id = projectScriptIdFromCommand(command);
+      return id !== null && !projectScripts.some((script) => script.id === id);
+    },
+  });
 }
 
 export function threadJumpCommandForIndex(index: number): ThreadJumpKeybindingCommand | null {
