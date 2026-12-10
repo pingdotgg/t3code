@@ -1519,7 +1519,12 @@ export const layer: Layer.Layer<
             });
       const restartNote = [
         !compactionMessageIds().has(run.userMessageId) &&
-        previousTurnInterruptedOnFailure({ run, runs: projection.runs, providerTurns })
+        previousTurnInterruptedOnFailure({
+          run,
+          runs: projection.runs,
+          providerTurns,
+          compactionMessageIds: compactionMessageIds(),
+        })
           ? SERVER_FAILURE_INTERRUPT_NOTE
           : "",
         restartCancelledWork.length === 0

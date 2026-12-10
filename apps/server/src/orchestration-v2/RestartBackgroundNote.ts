@@ -251,9 +251,13 @@ export function previousTurnInterruptedOnFailure(input: {
   readonly providerTurns: ReadonlyArray<
     Pick<OrchestrationV2ProviderTurn, "runAttemptId" | "ordinal" | "status">
   >;
+  readonly compactionMessageIds: ReadonlySet<string>;
 }): boolean {
   const previous = latestStartedRun(
-    input.runs.filter((candidate) => candidate.id !== input.run.id),
+    input.runs.filter(
+      (candidate) =>
+        candidate.id !== input.run.id && !input.compactionMessageIds.has(candidate.userMessageId),
+    ),
     input.run.providerThreadId,
   );
   return (

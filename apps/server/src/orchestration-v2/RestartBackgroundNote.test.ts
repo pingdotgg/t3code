@@ -205,11 +205,16 @@ it("tells the next turn only after a failed run whose turn T3 interrupted", () =
   });
   const failed = started(1, { status: "failed" });
   const next = run(2, claudeThread, { status: "starting", startedAt: at(2), completedAt: null });
-  const told = (runs: ReadonlyArray<OrchestrationV2Run>, status: "interrupted" | "failed") =>
+  const told = (
+    runs: ReadonlyArray<OrchestrationV2Run>,
+    status: "interrupted" | "failed",
+    compactionMessageIds: ReadonlySet<string> = new Set(),
+  ) =>
     previousTurnInterruptedOnFailure({
       run: runs.at(-1)!,
       runs,
       providerTurns: runs.filter((source) => source.id === failed.id).map((s) => turn(s, status)),
+      compactionMessageIds,
     });
 
   assert.isTrue(told([failed, next], "interrupted"));
@@ -221,8 +226,12 @@ it("tells the next turn only after a failed run whose turn T3 interrupted", () =
       run: next,
       runs: [started(1, { status: "interrupted" }), next],
       providerTurns: [turn(failed, "interrupted")],
+      compactionMessageIds: new Set(),
     }),
   );
   const later = run(3, claudeThread, { status: "starting", startedAt: at(3), completedAt: null });
   assert.isFalse(told([failed, started(2), later], "interrupted"));
+  // A /compact run in between skips the note, so the next prompted turn still gets it.
+  const compact = started(2, { userMessageId: MessageId.make("message:compact") });
+  assert.isTrue(told([failed, compact, later], "interrupted", new Set([compact.userMessageId])));
 });
