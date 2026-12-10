@@ -292,12 +292,14 @@ const conversationSegments = ["antigravity-acp", "conversations"];
 
 interface PromptReply {
   blankText: boolean;
-  output: boolean;
+  visible: boolean;
+  readonly openTools: Set<string>;
 }
 
 /**
  * agy can end a turn normally after streaming only whitespace. Tracks, per session, whether
- * the current prompt's only output was blank text: no visible text and no tool call.
+ * the current prompt's final answer (the text after its last tool update) was only
+ * whitespace while no tool was still open.
  */
 export function makeAntigravityReplyTracker() {
   const current = new Map<string, PromptReply>();
@@ -310,19 +312,26 @@ export function makeAntigravityReplyTracker() {
         if (update.content.type === "text" && update.content.text.trim() === "") {
           reply.blankText = true;
         } else {
-          reply.output = true;
+          reply.visible = true;
         }
       } else if (
         update.sessionUpdate === "tool_call" ||
         update.sessionUpdate === "tool_call_update"
       ) {
-        reply.output = true;
+        // Text before a tool is not the final answer.
+        reply.blankText = false;
+        reply.visible = false;
+        if (update.status === "completed" || update.status === "failed") {
+          reply.openTools.delete(update.toolCallId);
+        } else if (update.sessionUpdate === "tool_call" || update.status != null) {
+          reply.openTools.add(update.toolCallId);
+        }
       }
     },
     start: (sessionId: string) => {
-      const reply: PromptReply = { blankText: false, output: false };
+      const reply: PromptReply = { blankText: false, visible: false, openTools: new Set() };
       current.set(sessionId, reply);
-      return () => reply.blankText && !reply.output;
+      return () => reply.blankText && !reply.visible && reply.openTools.size === 0;
     },
   };
 }

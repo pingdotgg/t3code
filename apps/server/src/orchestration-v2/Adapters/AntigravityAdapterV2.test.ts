@@ -4264,7 +4264,21 @@ describe("AntigravityAdapterV2 executed model", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
-  it.effect("does not complete a turn whose only reply is whitespace", () =>
+  const blankReply = {
+    sessionUpdate: "agent_message_chunk",
+    content: { type: "text", text: "\n" },
+  } as const;
+  const finishedTool = [
+    {
+      sessionUpdate: "tool_call",
+      toolCallId: "call_read",
+      kind: "read",
+      title: "Read file",
+      status: "in_progress",
+    },
+    { sessionUpdate: "tool_call_update", toolCallId: "call_read", status: "completed" },
+  ] as const;
+  const blankTurnTerminal = (initialToolCalls: ReadonlyArray<EffectAcpSchema.SessionUpdate>) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-blank-" });
@@ -4272,18 +4286,25 @@ describe("AntigravityAdapterV2 executed model", () => {
         {},
         undefined,
         undefined,
-        {
-          profileDirectory: profile,
-          skipInitialReply: true,
-          initialToolCalls: [
-            { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "\n" } },
-          ],
-        },
+        { profileDirectory: profile, skipInitialReply: true, initialToolCalls },
       );
       yield* startTurn(1, false);
-      const run = yield* throughTerminal;
-      const terminal = run.at(-1);
-      assert.notEqual(terminal?.type === "turn.terminal" && terminal.status, "completed");
+      const terminal = (yield* throughTerminal).at(-1);
+      return terminal?.type === "turn.terminal" ? terminal : undefined;
+    });
+
+  it.effect("does not complete a turn whose only reply is whitespace", () =>
+    Effect.gen(function* () {
+      const terminal = yield* blankTurnTerminal([blankReply]);
+      assert.notEqual(terminal?.status, "completed");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("does not complete a turn whose answer after finished tools is whitespace", () =>
+    Effect.gen(function* () {
+      const terminal = yield* blankTurnTerminal([...finishedTool, blankReply]);
+      assert.equal(terminal?.status, "failed");
+      assert.equal(terminal?.failure?.code, "EMPTY_RESPONSE");
     }).pipe(Effect.provide(layerSession)),
   );
 });
