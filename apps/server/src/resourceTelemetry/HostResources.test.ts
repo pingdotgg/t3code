@@ -745,7 +745,6 @@ describe("HostResources pressure on Linux", () => {
       ),
     ),
   );
-
 });
 
 const answersOnce = (level: number) => {
