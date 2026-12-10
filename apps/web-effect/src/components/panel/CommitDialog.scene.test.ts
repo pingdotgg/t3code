@@ -53,7 +53,9 @@ it.effect("screen readers hear the selected files' counts as additions and delet
     });
     s.shared(I18n, { locale: "en" })
       .expect(HtmlLocator.role("group", { name: "5 additions, 5 deletions" }))
-      .toExist();
+      .toExist()
+      .expect(HtmlLocator.role("button", { name: "Open src/util.ts in editor" }))
+      .toHaveAttribute("aria-description", "2 additions, 4 deletions");
   }),
 );
 

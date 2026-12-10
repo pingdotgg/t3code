@@ -166,6 +166,12 @@ export const CommitDialog = CommitDialogDef.make({
             onPress: CommitDialogMessage.PressedFile({ path: file.path }),
           })
             .attr("aria-label", m(msg`Open ${{ path: file.path }} in editor`))
+            .attr(
+              "aria-description",
+              isExcluded
+                ? undefined
+                : diffCountsLabel(m, { additions: file.insertions, deletions: file.deletions }),
+            )
             .class(
               "flex min-w-0 flex-1 items-center justify-between gap-3 text-left enabled:cursor-pointer",
             )
