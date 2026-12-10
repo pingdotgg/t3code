@@ -53,13 +53,8 @@ import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as SpawnGroup from "../../spawnGroup.ts";
-import {
-  loadCaller,
-  newCommandId,
-  readCaller,
-  resolveProjectId,
-  unavailable,
-} from "../../threadAccess.ts";
+import { missingLaunchProjectTarget, resolveLaunchProject } from "../../projectTarget.ts";
+import { loadCaller, newCommandId, readCaller, unavailable } from "../../threadAccess.ts";
 import { ThreadToolkit } from "../thread/tools.ts";
 import { ProjectToolkit } from "./tools.ts";
 
@@ -286,19 +281,6 @@ const launchesThread = McpToolAccess.startsThreads(
           message:
             "scratch:true picks its own project and folder; omit projectId and workspaceStrategy.",
         });
-      const projectId =
-        input.scratch === true
-          ? (yield* ManagedProjectFolders.ManagedProjectFolders.pipe(
-              Effect.flatMap((folders) => folders.ensureScratchProject),
-              Effect.mapError(
-                (error) =>
-                  new OrchestratorMcpFailure({
-                    code: "orchestration_error",
-                    message: error.message,
-                  }),
-              ),
-            )).projectId
-          : yield* resolveProjectId(context, input.projectId);
       // A retry of an accepted launch replays it: it keeps the model it started
       // with and skips the checks only a new launch needs, which the project
       // may no longer pass, such as a base branch deleted since.
@@ -309,6 +291,35 @@ const launchesThread = McpToolAccess.startsThreads(
       const launchedModel =
         launched === null || launched.deletedAt !== null ? undefined : launched.modelSelection;
       const replaying = launchedModel !== undefined;
+      let projectId: ProjectId;
+      let resolvedProject: ProjectRecord | undefined;
+      if (input.scratch === true) {
+        projectId = (yield* ManagedProjectFolders.ManagedProjectFolders.pipe(
+          Effect.flatMap((folders) => folders.ensureScratchProject),
+          Effect.mapError(
+            (error) =>
+              new OrchestratorMcpFailure({
+                code: "orchestration_error",
+                message: error.message,
+              }),
+          ),
+        )).projectId;
+      } else if (input.projectId === undefined) {
+        if (context.caller !== undefined) {
+          projectId = context.caller.projectId;
+        } else {
+          const projects = yield* Project.ProjectService;
+          const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+          return yield* missingLaunchProjectTarget(projects, folders);
+        }
+      } else if (replaying && launched !== null && launched.projectId === input.projectId) {
+        projectId = launched.projectId;
+      } else {
+        const projects = yield* Project.ProjectService;
+        const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+        resolvedProject = yield* resolveLaunchProject(projects, folders, input.projectId);
+        projectId = resolvedProject.id;
+      }
       if (launched !== null && replaying && launched.projectId !== projectId)
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
@@ -317,7 +328,8 @@ const launchesThread = McpToolAccess.startsThreads(
       const project =
         replaying && input.workspaceStrategy?.type !== "existing_worktree"
           ? undefined
-          : yield* Project.ProjectService.pipe(
+          : (resolvedProject ??
+            (yield* Project.ProjectService.pipe(
               Effect.flatMap((projects) => projects.getById(projectId)),
               Effect.mapError(unavailable),
               Effect.flatMap(
@@ -332,7 +344,7 @@ const launchesThread = McpToolAccess.startsThreads(
                   onSome: Effect.succeed,
                 }),
               ),
-            );
+            )));
       const workspaceStrategy =
         project !== undefined && input.workspaceStrategy?.type === "existing_worktree"
           ? {
