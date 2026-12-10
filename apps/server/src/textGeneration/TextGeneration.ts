@@ -87,11 +87,8 @@ export const make = Effect.gen(function* () {
     ) => Effect.Effect<A, TextGenerationError>,
   ) {
     const textGenerator = yield* textGenerators.runner(selection.instanceId);
-    // A review guide reaches a text generator only through a fallback; it needs an agent instead.
-    const textGeneratorId = selection.instanceId;
-    const textGeneratorCannotRun =
-      textGenerator !== undefined && operation === "generateReviewGuide";
-    if (textGenerator !== undefined && !textGeneratorCannotRun) {
+    const rejectedId = selection.instanceId;
+    if (textGenerator !== undefined && operation !== "generateReviewGuide") {
       return yield* invoke(
         TextGenerationOperations.fromRunner("TextGenerator", textGenerator),
         selection,
@@ -105,9 +102,14 @@ export const make = Effect.gen(function* () {
     const now = DateTime.toEpochMillis(yield* DateTime.now);
     const selected = snapshots.find((provider) => provider.instanceId === selection.instanceId);
     const selectedDisabled = selected?.enabled === false;
+    // A review guide reaches a text generator or non-investigating agent only through a fallback.
+    const cannotInvestigate =
+      operation === "generateReviewGuide" &&
+      (textGenerator !== undefined ||
+        (selected !== undefined && !INVESTIGATING_DRIVERS.has(selected.driver)));
     // Only a failed probe counts: a pending one is also not installed yet.
     const unusable =
-      textGeneratorCannotRun ||
+      cannotInvestigate ||
       selectedDisabled ||
       (selected?.enabled === true &&
         (!isProviderTextGenerationCapable(selected) ||
@@ -152,7 +154,7 @@ export const make = Effect.gen(function* () {
       // Another instance first; the rejected instance's other models only when none qualifies.
       selection = fallbackWhere(false) ?? fallbackWhere(true) ?? selection;
     }
-    if (textGeneratorCannotRun && selection.instanceId === textGeneratorId) {
+    if (cannotInvestigate && selection.instanceId === rejectedId) {
       return yield* new TextGenerationError({
         operation,
         detail:
