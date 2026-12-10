@@ -138,9 +138,24 @@ export function describeAntigravitySubagentLaunches(
       };
 }
 
-/** Length-delimited fields only; varints and fixed values are skipped. */
-export function protoFields(bytes: Uint8Array): ReadonlyArray<readonly [number, Uint8Array]> {
+/**
+ * Length-delimited fields only; varints and fixed values are skipped. `partial` accepts a message
+ * cut short: a cut field keeps the bytes it has and the read ends there instead of throwing.
+ */
+export function protoFields(
+  bytes: Uint8Array,
+  options?: { readonly partial?: boolean },
+): ReadonlyArray<readonly [number, Uint8Array]> {
   const fields: Array<readonly [number, Uint8Array]> = [];
+  try {
+    readProtoFields(bytes, fields);
+  } catch (error) {
+    if (options?.partial !== true) throw error;
+  }
+  return fields;
+}
+
+function readProtoFields(bytes: Uint8Array, fields: Array<readonly [number, Uint8Array]>) {
   let offset = 0;
   const varint = () => {
     let value = 0;
@@ -161,13 +176,12 @@ export function protoFields(bytes: Uint8Array): ReadonlyArray<readonly [number, 
     else if (wire === 5) offset += 4;
     else if (wire === 2) {
       const length = varint();
-      if (offset + length > bytes.length) throw new Error("Truncated field");
       fields.push([field, bytes.subarray(offset, offset + length)]);
+      if (offset + length > bytes.length) throw new Error("Truncated field");
       offset += length;
     } else throw new Error("Unsupported wire type");
   }
   if (offset > bytes.length) throw new Error("Truncated field");
-  return fields;
 }
 
 // Keep a leading byte order mark: T3 stores launch text with it.
