@@ -127,6 +127,7 @@ import * as FiberMap from "effect/FiberMap";
 import * as FiberSet from "effect/FiberSet";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Struct from "effect/Struct";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -12635,7 +12636,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : item.type === "handoff_request" && item.handoffStatus === "pending"
               ? { ...item, handoffStatus: "cancelled" as const }
               : item.type === "feedback_request" && item.feedbackStatus === "pending"
-                ? { ...item, feedbackStatus: "cancelled" as const }
+                ? {
+                    ...Struct.omit(item, ["conversationTrace"]),
+                    feedbackStatus: "cancelled" as const,
+                  }
                 : null;
         if (closed === null) continue;
         yield* emit(

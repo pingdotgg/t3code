@@ -3137,6 +3137,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
                 trace: null,
               },
               feedbackStatus: "pending",
+              conversationTrace: { turns: 1, textTurns: 1, truncated: false, entries: [] },
             },
           },
         ],
@@ -3158,13 +3159,9 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
           handoffStatus: "cancelled",
         },
       );
-      assert.deepInclude(
-        items.find((item) => item.type === "feedback_request"),
-        {
-          status: "cancelled",
-          feedbackStatus: "cancelled",
-        },
-      );
+      const feedback = items.find((item) => item.type === "feedback_request");
+      assert.deepInclude(feedback, { status: "cancelled", feedbackStatus: "cancelled" });
+      assert.notProperty(feedback, "conversationTrace");
       assert.isNull((yield* orchestrator.getThreadShell(threadId))?.pendingRuntimeRequest ?? null);
     }),
   );
