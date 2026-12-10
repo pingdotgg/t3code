@@ -1,17 +1,21 @@
 import {
+  LayoutPanelLeftIcon,
+  MessageSquareIcon,
   PanelBottomIcon,
   PanelRightIcon,
   SquareMenuIcon,
   Maximize2Icon,
   Minimize2Icon,
 } from "lucide-react";
-import { useGT } from "gt-react";
+import { T, useGT } from "gt-react";
 import { memo, type ReactNode, useLayoutEffect, useRef } from "react";
 
 import { cn } from "~/lib/utils";
 import { requestWorkspaceContentFocus } from "~/lib/workspaceFocus";
 
 import type { ThreadPanelPresentation } from "../../rightPanelLayout";
+import { Button } from "../ui/button";
+import { Menu, MenuItem, MenuPopup, MenuShortcut, MenuTrigger } from "../ui/menu";
 import { PopoverCreateHandle, PopoverTrigger } from "../ui/popover";
 import { useMobileSidebarSheetMounted } from "../ui/sidebar";
 import { Toggle } from "../ui/toggle";
@@ -25,6 +29,7 @@ export interface PanelLayoutControlsProps {
   showThreadPanelControl?: boolean;
   showTerminalControl?: boolean;
   showRightPanelControl?: boolean;
+  showLayoutPresetControl?: boolean;
   terminalAvailable: boolean;
   terminalOpen: boolean;
   terminalShortcutLabel: string | null;
@@ -36,15 +41,20 @@ export interface PanelLayoutControlsProps {
   rightPanelOpen: boolean;
   rightPanelShortcutLabel: string | null;
   rightPanelUnavailableLabel?: string;
+  ideLayoutShortcutLabel?: string | null;
+  chatLayoutShortcutLabel?: string | null;
   onToggleTerminal: () => void;
   onToggleThreadPanel: () => void;
   onToggleRightPanel: () => void;
+  onApplyIdeLayout?: () => void;
+  onRestoreChatLayout?: () => void;
 }
 
 export const PanelLayoutControls = memo(function PanelLayoutControls({
   showThreadPanelControl = true,
   showTerminalControl = true,
   showRightPanelControl = true,
+  showLayoutPresetControl = true,
   terminalAvailable,
   terminalOpen,
   terminalShortcutLabel,
@@ -56,9 +66,13 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   rightPanelOpen,
   rightPanelShortcutLabel,
   rightPanelUnavailableLabel,
+  ideLayoutShortcutLabel = null,
+  chatLayoutShortcutLabel = null,
   onToggleTerminal,
   onToggleThreadPanel,
   onToggleRightPanel,
+  onApplyIdeLayout,
+  onRestoreChatLayout,
 }: PanelLayoutControlsProps) {
   const gt = useGT();
   const closeFromPanelByPointer = useRef(false);
@@ -163,6 +177,53 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
           </Toggle>
         </SharedTooltipTrigger>
       ) : null}
+      {showLayoutPresetControl && onApplyIdeLayout && onRestoreChatLayout ? (
+        <Menu>
+          <SharedTooltipTrigger
+            render={<span className="flex shrink-0" />}
+            label={gt`Layout presets`}
+            side="bottom"
+          >
+            <MenuTrigger
+              render={
+                <Button
+                  className="shrink-0 [-webkit-app-region:no-drag]"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={gt`Layout presets`}
+                />
+              }
+            >
+              <LayoutPanelLeftIcon className="size-4" />
+            </MenuTrigger>
+          </SharedTooltipTrigger>
+          <MenuPopup align="end" side="bottom">
+            <MenuItem
+              disabled={!rightPanelAvailable}
+              onClick={onApplyIdeLayout}
+              onPointerEnter={terminalAvailable ? preloadThreadTerminalDrawer : undefined}
+              onFocus={terminalAvailable ? preloadThreadTerminalDrawer : undefined}
+            >
+              <LayoutPanelLeftIcon />
+              <span>
+                <T>Open IDE layout</T>
+              </span>
+              {ideLayoutShortcutLabel ? (
+                <MenuShortcut>{ideLayoutShortcutLabel}</MenuShortcut>
+              ) : null}
+            </MenuItem>
+            <MenuItem onClick={onRestoreChatLayout}>
+              <MessageSquareIcon />
+              <span>
+                <T>Back to chat layout</T>
+              </span>
+              {chatLayoutShortcutLabel ? (
+                <MenuShortcut>{chatLayoutShortcutLabel}</MenuShortcut>
+              ) : null}
+            </MenuItem>
+          </MenuPopup>
+        </Menu>
+      ) : null}
     </div>
   );
 });
@@ -214,7 +275,12 @@ export function ThreadPanelHeaderControl(props: PanelLayoutControlsProps) {
       )}
       data-workspace-titlebar-controls
     >
-      <PanelLayoutControls {...props} showTerminalControl={false} showRightPanelControl={false} />
+      <PanelLayoutControls
+        {...props}
+        showTerminalControl={false}
+        showRightPanelControl={false}
+        showLayoutPresetControl={false}
+      />
     </div>
   );
 }

@@ -75,6 +75,7 @@ import {
   FolderGit2Icon,
   FolderIcon,
   FolderPlusIcon,
+  LayoutPanelLeftIcon,
   MessageSquareDashedIcon,
   LinkIcon,
   MessageSquareIcon,
@@ -114,6 +115,7 @@ import { useDesktopLocalBootstraps } from "../connection/useDesktopLocalBootstra
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useOpenPanelPullRequestUrl } from "../hooks/useOpenPanelPullRequestUrl";
 import { copyThreadReference } from "../lib/copyThreadReference";
+import { applyIdeLayout, restoreChatLayout } from "../lib/ideLayoutPreset";
 import { moveDraftToProject } from "../lib/moveDraftToProject";
 import {
   queueWorkspaceFocusFromPalette,
@@ -1865,6 +1867,33 @@ function OpenCommandPaletteDialog(props: {
           },
         });
         if (refreshed._tag === "Failure") throw squashAtomCommandFailure(refreshed);
+      },
+    });
+  }
+
+  if (previewPanelThreadRef !== null) {
+    if (currentProject !== null) {
+      actionItems.push({
+        kind: "action",
+        value: "action:layout-ide",
+        searchTerms: ["ide", "layout", "preset", "files", "terminal", "workspace", "panels"],
+        title: gt`Open IDE layout`,
+        icon: <LayoutPanelLeftIcon className={ITEM_ICON_CLASS} />,
+        shortcutCommand: "layout.ide",
+        run: async () => {
+          applyIdeLayout(previewPanelThreadRef);
+        },
+      });
+    }
+    actionItems.push({
+      kind: "action",
+      value: "action:layout-chat",
+      searchTerms: ["chat", "layout", "preset", "close", "panels", "ide", "restore"],
+      title: gt`Back to chat layout`,
+      icon: <MessageSquareIcon className={ITEM_ICON_CLASS} />,
+      shortcutCommand: "layout.chat",
+      run: async () => {
+        restoreChatLayout(previewPanelThreadRef);
       },
     });
   }
