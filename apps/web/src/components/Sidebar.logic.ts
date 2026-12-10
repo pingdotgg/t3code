@@ -280,6 +280,8 @@ type SidebarDropTarget = {
 
 const inGroup = (item: SidebarListItem | undefined, group: string) =>
   item?.kind === "thread" && item.group === group;
+const hiddenIn = (item: SidebarListItem | undefined, group: string) =>
+  item?.kind === "thread" && item.group === group && item.hidden === true;
 
 /**
  * Where a drag over `overId` puts the dragged row. A thread dropped under a group's heading or
@@ -312,10 +314,14 @@ export function resolveSidebarDropTarget(
         at -= 1;
       }
     }
-  } else if (over.kind === "group" && !down && overIndex !== activeIndex) {
-    // The heading of a collapsed group has no member row to drop between.
-    const next = items[overIndex + 1];
-    if (!inGroup(next, over.group) || (next?.kind === "thread" && next.hidden)) at += 1;
+  } else if (over.kind === "group" && !down) {
+    // A collapsed heading with no visible member has no row to drop between, so it takes the drop.
+    let member = overIndex + 1;
+    while (hiddenIn(items[member], over.group)) member += 1;
+    if (!inGroup(items[member], over.group)) at += 1;
+  } else if (down && over.kind === "thread" && over.group !== undefined) {
+    // Below a collapsed group's visible row, the drop lands past the rows it hides.
+    while (hiddenIn(rest[at], over.group)) at += 1;
   }
   const moved = [...rest.slice(0, at), ...block, ...rest.slice(at)];
   const section = sectionAtSidebarSlot(moved, at);
@@ -1161,21 +1167,6 @@ export function pullRequestMatchesSearchQuery(
 }
 
 export const ADD_PROJECT_SCOPE_ITEM_VALUE = "add-project";
-
-export function filterSidebarProjectScopeItems<TItem extends { readonly value: string }>(input: {
-  items: readonly TItem[];
-  query: string;
-  matches: (item: TItem, query: string) => boolean;
-}): readonly TItem[] {
-  const query = input.query.trim();
-  if (query.length === 0) return input.items;
-  return input.items.filter(
-    (item) =>
-      item.value !== "all" &&
-      item.value !== ADD_PROJECT_SCOPE_ITEM_VALUE &&
-      input.matches(item, query),
-  );
-}
 
 interface SidebarProjectScopeMenuState {
   readonly open: boolean;
