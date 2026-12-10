@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 
 import {
+  restoreClerkAllowOriginHeader,
   stripDesktopOriginHeaders,
   type MainWindowRequestHeaderPolicy,
 } from "./RemoteRequestHeaders.ts";
@@ -9,6 +10,7 @@ const packagedPolicy: MainWindowRequestHeaderPolicy = {
   desktopOrigin: "g3code://app",
   mainWebContentsId: 42,
   clerkFrontendApiHostname: "clerk.t3.codes",
+  clerkAllowedOrigin: "t3code://app",
   isDevelopment: false,
 };
 
@@ -55,7 +57,7 @@ describe("RemoteRequestHeaders", () => {
     });
   });
 
-  it("preserves headers for Clerk frontend API requests", () => {
+  it("sends the Clerk-allowed origin on Clerk frontend API requests", () => {
     for (const url of ["https://clerk.t3.codes/v1/client", "https://CLERK.T3.CODES./v1/client"]) {
       const headers = stripDesktopOriginHeaders(packagedPolicy, {
         url,
@@ -66,7 +68,30 @@ describe("RemoteRequestHeaders", () => {
           "Sec-Fetch-Site": "cross-site",
         },
       });
-      assert.isUndefined(headers);
+      assert.deepEqual(headers, { Origin: "t3code://app", "Sec-Fetch-Site": "cross-site" });
+    }
+  });
+
+  it("answers Clerk's CORS grant to the desktop origin and leaves other responses alone", () => {
+    const grant = { "Access-Control-Allow-Origin": ["t3code://app"], Vary: ["Origin"] };
+    assert.deepEqual(
+      restoreClerkAllowOriginHeader(packagedPolicy, {
+        url: "https://clerk.t3.codes/v1/environment",
+        webContentsId: 42,
+        responseHeaders: grant,
+      }),
+      { "Access-Control-Allow-Origin": ["g3code://app"], Vary: ["Origin"] },
+    );
+    for (const details of [
+      { url: "https://remote.example.com/api", webContentsId: 42, responseHeaders: grant },
+      { url: "https://clerk.t3.codes/v1/client", webContentsId: 99, responseHeaders: grant },
+      {
+        url: "https://clerk.t3.codes/v1/client",
+        webContentsId: 42,
+        responseHeaders: { "access-control-allow-origin": ["*"] },
+      },
+    ]) {
+      assert.isUndefined(restoreClerkAllowOriginHeader(packagedPolicy, details));
     }
   });
 

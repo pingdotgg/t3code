@@ -9,8 +9,15 @@ export interface MainWindowRequestHeaderPolicy {
   readonly desktopOrigin: string;
   readonly mainWebContentsId: number;
   readonly clerkFrontendApiHostname?: string | undefined;
+  readonly clerkAllowedOrigin: string;
   readonly devServerOrigin?: string | undefined;
   readonly isDevelopment: boolean;
+}
+
+export interface MainWindowResponseHeaderDetails {
+  readonly url: string;
+  readonly webContentsId?: number | undefined;
+  readonly responseHeaders?: Record<string, string[]> | undefined;
 }
 
 export interface MainWindowRequestHeaderDetails {
@@ -69,14 +76,15 @@ function hasExactDesktopOriginHeader(
   return matched;
 }
 
+function isClerkFrontendApi(policy: MainWindowRequestHeaderPolicy, url: URL): boolean {
+  return (
+    policy.clerkFrontendApiHostname !== undefined &&
+    normalizeHostname(url.hostname) === normalizeHostname(policy.clerkFrontendApiHostname)
+  );
+}
+
 function shouldPreserveOriginHeader(policy: MainWindowRequestHeaderPolicy, url: URL): boolean {
   const hostname = normalizeHostname(url.hostname);
-  if (
-    policy.clerkFrontendApiHostname !== undefined &&
-    hostname === normalizeHostname(policy.clerkFrontendApiHostname)
-  ) {
-    return true;
-  }
   if (!policy.isDevelopment) return false;
   if (policy.devServerOrigin !== undefined && toHttpOrigin(url) === policy.devServerOrigin) {
     return true;
@@ -85,8 +93,9 @@ function shouldPreserveOriginHeader(policy: MainWindowRequestHeaderPolicy, url: 
 }
 
 /**
- * Strips Electron's synthetic `Origin` (`t3code://app`) and `Sec-Fetch-*` headers on outbound
+ * Strips Electron's synthetic `Origin` (`g3code://app`) and `Sec-Fetch-*` headers on outbound
  * main-window requests so origin-checking reverse proxies treat Desktop like native T3 clients.
+ * Clerk requests instead carry the origin its instance allows.
  */
 export function stripDesktopOriginHeaders(
   policy: MainWindowRequestHeaderPolicy,
@@ -102,6 +111,14 @@ export function stripDesktopOriginHeaders(
   if (parsedUrl === null || shouldPreserveOriginHeader(policy, parsedUrl)) {
     return undefined;
   }
+  if (isClerkFrontendApi(policy, parsedUrl)) {
+    return Object.fromEntries(
+      Object.entries(details.requestHeaders).map(([name, value]) => [
+        name,
+        name.toLowerCase() === "origin" ? policy.clerkAllowedOrigin : value,
+      ]),
+    );
+  }
 
   const nextHeaders: Record<string, string> = {};
   for (const [name, value] of Object.entries(details.requestHeaders)) {
@@ -110,6 +127,22 @@ export function stripDesktopOriginHeaders(
     nextHeaders[name] = value;
   }
   return nextHeaders;
+}
+
+/** Answers Clerk's CORS grant for the allowed origin back to the real desktop origin. */
+export function restoreClerkAllowOriginHeader(
+  policy: MainWindowRequestHeaderPolicy,
+  details: MainWindowResponseHeaderDetails,
+): Record<string, string[]> | undefined {
+  if (details.webContentsId !== policy.mainWebContentsId) return undefined;
+  const parsedUrl = URL.parse(details.url);
+  if (parsedUrl === null || !isClerkFrontendApi(policy, parsedUrl)) return undefined;
+  const headers = details.responseHeaders ?? {};
+  const name = Object.keys(headers).find(
+    (key) => key.toLowerCase() === "access-control-allow-origin",
+  );
+  if (name === undefined || headers[name]?.[0] !== policy.clerkAllowedOrigin) return undefined;
+  return { ...headers, [name]: [policy.desktopOrigin] };
 }
 
 export function installMainWindowRemoteRequestHeaderPolicy(
@@ -123,7 +156,17 @@ export function installMainWindowRemoteRequestHeaderPolicy(
       callback(requestHeaders === undefined ? {} : { requestHeaders });
     },
   );
+  if (policy.clerkFrontendApiHostname !== undefined) {
+    session.webRequest.onHeadersReceived(
+      { urls: [`https://${policy.clerkFrontendApiHostname}/*`] },
+      (details, callback) => {
+        const responseHeaders = restoreClerkAllowOriginHeader(policy, details);
+        callback(responseHeaders === undefined ? {} : { responseHeaders });
+      },
+    );
+  }
   return () => {
     session.webRequest.onBeforeSendHeaders(null);
+    session.webRequest.onHeadersReceived(null);
   };
 }

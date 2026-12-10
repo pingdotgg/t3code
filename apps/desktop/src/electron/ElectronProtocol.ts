@@ -31,6 +31,11 @@ export function getDesktopUrl(isDevelopment: boolean): string {
   return `${getDesktopOrigin(isDevelopment)}/`;
 }
 
+// T3 Connect's Clerk instance accepts only the upstream T3 Code renderer origins.
+export function getClerkAllowedOrigin(isDevelopment: boolean): string {
+  return `${isDevelopment ? "t3code-dev" : "t3code"}://${DESKTOP_HOST}`;
+}
+
 export class ElectronProtocolRegistrationError extends Schema.TaggedError<ElectronProtocolRegistrationError>()(
   "ElectronProtocolRegistrationError",
   {
