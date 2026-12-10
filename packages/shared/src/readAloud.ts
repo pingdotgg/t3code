@@ -410,16 +410,12 @@ export function readAloudSpeech(
   };
   const block = (node: Root | RootContent) => {
     if (node.type === "paragraph" || node.type === "heading") speak(inline(node), node);
-    else if (node.type === "tableRow")
-      speak(
-        concat(
-          node.children
-            .map((cell) => trim(inline(cell)))
-            .filter((cell) => cell.text)
-            .flatMap((cell, index) => (index ? [added(", "), cell] : [cell])),
-        ),
-        node,
-      );
+    else if (node.type === "table")
+      for (const row of node.children) {
+        const cells = row.children.slice(0, node.align?.length || undefined);
+        const runs = cells.map((cell) => trim(inline(cell))).filter((cell) => cell.text);
+        speak(concat(runs.flatMap((cell, index) => (index ? [added(", "), cell] : [cell]))), row);
+      }
     else if (node.type === "math" || (speakMath && node.type === "code" && node.lang === "math"))
       speak(spread(formula(node.value, node), node), node);
     else if (node.type === "code") {
