@@ -1,3 +1,4 @@
+import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 // `t3_worktree_handoff` through its real access declaration, the real WorktreeMcpService and the
 // real TaskFolders over real Git; only the orchestrator, the project record and the setup-script
 // runner are stand-ins.
@@ -105,6 +106,9 @@ const handoffFrom = <A, E>(
   const service = WorktreeMcpService.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          reserveWorkspace: () => Effect.succeed(Effect.void),
+        }),
         Layer.mock(ThreadManagementService.ThreadManagementService)({
           getThreadRecords: () =>
             Effect.succeed(McpToolAccessTestkit.idleThreadProjection(shell())),

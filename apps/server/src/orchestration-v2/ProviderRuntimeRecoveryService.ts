@@ -23,6 +23,7 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   restartContinuationBlocked,
@@ -179,6 +180,7 @@ export const make = Effect.gen(function* () {
   const eventSink = yield* EventSink.EventSinkV2;
   const ids = yield* IdAllocator.IdAllocatorV2;
   const outbox = yield* EffectOutbox.EffectOutboxV2;
+  const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   type RecoverySession = ProjectionStore.ProjectionRuntimeRecoveryState["providerSessions"][number];
   /** Shared sessions stop on their first recovered thread; later threads still decide wakes from pre-recovery liveness. */
   const sessionsLiveAtStart = (
@@ -261,6 +263,12 @@ export const make = Effect.gen(function* () {
     ) {
       const now = yield* DateTime.now;
       const projection = yield* rewindUnacceptedRuns(stored);
+      const continuationSource = continueAfterRestart
+        ? restartContinuationRun(
+            { ...projection, providerSessions: sessionsLiveAtStart(projection, stoppedThisPass) },
+            now,
+          )
+        : undefined;
       let runs = [] as Array<OrchestrationV2ThreadProjection["runs"][number]>;
       for (const run of nonterminalRuns(projection)) {
         if (run.status === "waiting") {
@@ -580,6 +588,12 @@ export const make = Effect.gen(function* () {
         });
       }
       runs = runs.filter((run) => !keptRuns.some((kept) => kept.id === run.id));
+      const interruptedRun = runs.at(-1);
+      const queueHoldRecoveryOfRunId =
+        continuationSource?.id ??
+        interruptedRun?.usageLimitContinuationOfRunId ??
+        interruptedRun?.id ??
+        projection.thread.limitRecovery?.runId;
       const heldRuns = [
         ...retryableRuns,
         ...queuedRunsInDeliveryOrder({ runs: queuedRuns, messages: queuedMessages }),
@@ -601,6 +615,7 @@ export const make = Effect.gen(function* () {
             ...run,
             status: "queued",
             queueHeld: true,
+            ...(run.queueHeld === true ? {} : { queueHoldRecoveryOfRunId }),
             ...(retryableRuns.length === 0 ? {} : { queuePosition: index + 1 }),
           },
         });
@@ -1005,13 +1020,7 @@ export const make = Effect.gen(function* () {
           },
         });
       }
-      const continuationRun =
-        continueAfterRestart && trigger === "startup"
-          ? restartContinuationRun(
-              { ...projection, providerSessions: sessionsLiveAtStart(projection, stoppedThisPass) },
-              now,
-            )
-          : undefined;
+      const continuationRun = trigger === "startup" ? continuationSource : undefined;
       let processLossCount = 1;
       // Normal upgrades must not exhaust an unfinished turn's crash allowance.
       if (
@@ -1215,42 +1224,83 @@ export const make = Effect.gen(function* () {
     yield* Effect.forEach(
       threadIds,
       (threadId) =>
-        Effect.gen(function* () {
-          const projection = yield* projections.getRuntimeRecoveryProjection(threadId);
-          if (
-            !resolveProjectSettings(enabled, projection.thread.projectId).settings
-              .continueThreadsAfterServerUpdate
-          )
-            return;
-          const run = restartContinuationRun(
-            yield* rewindUnacceptedRuns(projection),
-            yield* DateTime.now,
-          );
-          if (!run) return;
-          const commandId = CommandId.make(`command:restart-prepare:${run.id}`);
-          yield* eventSink.writeWithEffects({
-            commandId,
-            events: [],
-            effects: [
-              {
-                id: `effect:restart-continuation:${run.id}`,
+        threadCommands
+          .withLock(
+            threadId,
+            Effect.gen(function* () {
+              const projection = yield* projections.getRuntimeRecoveryProjection(threadId);
+              if (
+                !resolveProjectSettings(enabled, projection.thread.projectId).settings
+                  .continueThreadsAfterServerUpdate
+              )
+                return;
+              const rewound = yield* rewindUnacceptedRuns(projection);
+              const run = restartContinuationRun(rewound, yield* DateTime.now);
+              if (!run) return;
+              const commandId = CommandId.make(`command:restart-prepare:${run.id}`);
+              // The completion reactor may have promoted a prompt the stopped worker never sent.
+              // Keep its stored lifecycle; reconciliation will rewind it with this owner intact.
+              const pendingRunIds = new Set(
+                rewound.runs.flatMap((candidate) =>
+                  candidate.status === "queued" ||
+                  (candidate.status === "starting" && neverStarted(candidate))
+                    ? [candidate.id]
+                    : [],
+                ),
+              );
+              const pendingRuns = projection.runs.filter(
+                (candidate) => pendingRunIds.has(candidate.id) && candidate.queueHeld !== true,
+              );
+              const messages =
+                pendingRuns.length === 0
+                  ? undefined
+                  : yield* projections.getMessagesById(
+                      threadId,
+                      pendingRuns.map((candidate) => candidate.userMessageId),
+                    );
+              const held = pendingRuns.filter((candidate) => {
+                const message = messages?.get(candidate.userMessageId);
+                return message !== undefined && !isBufferedProviderNotification(message);
+              });
+              const now = yield* DateTime.now;
+              const events = yield* Effect.forEach(held, (pendingRun) =>
+                Effect.gen(function* () {
+                  return {
+                    id: yield* ids.allocate.event({ threadId, commandId }),
+                    type: "run.updated" as const,
+                    threadId,
+                    runId: pendingRun.id,
+                    providerInstanceId: pendingRun.providerInstanceId,
+                    occurredAt: now,
+                    payload: { ...pendingRun, queueHeld: true, queueHoldRecoveryOfRunId: run.id },
+                  };
+                }),
+              );
+              yield* eventSink.writeWithEffects({
                 commandId,
-                threadId,
-                request: {
-                  type: "provider-runtime.continue",
-                  sourceRunId: run.id,
-                  processLossCount: 0,
-                },
-              },
-            ],
-          });
-        }).pipe(
-          Effect.catchCauseIf(
-            (cause) => !Cause.hasInterruptsOnly(cause),
-            (cause) =>
-              Effect.logWarning("Failed to prepare a restart continuation", { threadId, cause }),
+                events,
+                effects: [
+                  {
+                    id: `effect:restart-continuation:${run.id}`,
+                    commandId,
+                    threadId,
+                    request: {
+                      type: "provider-runtime.continue",
+                      sourceRunId: run.id,
+                      processLossCount: 0,
+                    },
+                  },
+                ],
+              });
+            }),
+          )
+          .pipe(
+            Effect.catchCauseIf(
+              (cause) => !Cause.hasInterruptsOnly(cause),
+              (cause) =>
+                Effect.logWarning("Failed to prepare a restart continuation", { threadId, cause }),
+            ),
           ),
-        ),
       // Leave room in the four-reader pool for other shutdown reads.
       { concurrency: 2, discard: true },
     );
