@@ -114,9 +114,18 @@ const make = Effect.gen(function* () {
               const url = withoutRemoteUrlCredentials(result.stdout.split("\n")[0]?.trim() ?? "");
               if (url.length === 0 || url === identity.locator.remoteUrl) return [];
               const { origin: _origin, ...primary } = identity;
+              const canonicalKey = sourceControlDefinitions.repositoryKeyFromRemote(url);
+              // The rewrite can move the path too, and the selector reads it from these fields.
+              const path = canonicalKey.split("/").slice(1);
+              const [owner] = path;
+              const name = path.at(-1);
+              if (owner === undefined || name === undefined) return [];
               return ownPullRequestRepositories({
                 ...primary,
-                canonicalKey: sourceControlDefinitions.repositoryKeyFromRemote(url),
+                canonicalKey,
+                displayName: path.join("/"),
+                owner,
+                name,
               }).map((candidate) => ({ ...candidate, locator: identity.locator }));
             }),
             Effect.orElseSucceed(() => []),

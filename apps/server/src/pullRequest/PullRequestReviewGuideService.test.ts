@@ -451,10 +451,13 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
       }),
   );
 
-  it.effect("writes a guide for a pull request on the proxy host its remote is rewritten to", () =>
+  it.effect.each([
+    { rewrite: "host", repository: "acme/app" },
+    { rewrite: "host and path", repository: "mirror/app" },
+  ])("writes a guide for a pull request where its remote's $rewrite is rewritten", (row) =>
     Effect.gen(function* () {
       const repositories = yield* makeRepositories;
-      const proxyUrl = "https://github.proxy.test/acme/app.git";
+      const proxyUrl = `https://github.proxy.test/${row.repository}.git`;
       yield* git(repositories.workspace, [
         "remote",
         "set-url",
@@ -493,7 +496,7 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
         context,
         PullRequestReviewGuideService.PullRequestReviewGuideService,
       );
-      const proxied = { ...reference, host: "github.proxy.test" };
+      const proxied = { ...reference, host: "github.proxy.test", repository: row.repository };
       const runs = yield* watchRuns;
       yield* runs.generate(service, proxied);
       const result = yield* runs.settled(service, proxied);
