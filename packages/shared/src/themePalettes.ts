@@ -10,6 +10,7 @@ export const RESERVED_THEME_IDS: ReadonlySet<string> = new Set([
   "light",
   "dark",
   ...BUILT_IN_THEME_IDS,
+  "venator",
   "t3-chat-dark",
   "t3-grove",
   "t3-ocean",
@@ -918,12 +919,67 @@ export const IRIS_THEME: ThemeDefinition = {
   sidebarArtwork: true,
 };
 
+export const VENATOR_THEME: ThemeDefinition = {
+  id: "venator",
+  label: "VENATOR",
+  appearance: "dark",
+  colors: {
+    ...T3_CODE_DARK_THEME_COLORS,
+    focus: "#aeb6c2",
+    accent: "#aeb6c2",
+    accentForeground: "#0f1115",
+    update: "#aeb6c2",
+    updateForeground: "#cbd2dc",
+    updateSurface: "#1c2026",
+    accentSurface: "#1b1e24",
+    accentSurfaceForeground: "#f5f5f5",
+    messageSurface: "#16181d",
+    messageForeground: "#f5f5f5",
+    messageAction: "#aeb6c2",
+    messageActionForeground: "#0f1115",
+    messageActionHover: "#c3cad4",
+    terminalCursor: "#aeb6c2",
+    terminalSelection: "#2c323d",
+  },
+  variants: {
+    light: {
+      ...T3_CODE_LIGHT_THEME_COLORS,
+      focus: "#4b5563",
+      accent: "#4b5563",
+      accentForeground: "#ffffff",
+      update: "#4b5563",
+      updateForeground: "#374151",
+      updateSurface: "#e5e7eb",
+      accentSurface: "#eef0f3",
+      accentSurfaceForeground: "#18181b",
+      messageSurface: "#eef0f3",
+      messageForeground: "#27272a",
+      messageAction: "#4b5563",
+      messageActionForeground: "#ffffff",
+      messageActionHover: "#374151",
+      terminalCursor: "#4b5563",
+      terminalSelection: "#d1d5db",
+    },
+  },
+  sidebarArtwork: true,
+  css: [
+    'html[data-theme-id="venator"] [data-venator-composer-prompt] {',
+    "  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);",
+    "  letter-spacing: 0.01em;",
+    "}",
+    'html[data-theme-id="venator"] [data-venator-composer-badge] {',
+    "  letter-spacing: 0.08em;",
+    "}",
+  ].join("\n"),
+};
+
 export const BUILT_IN_THEMES: ReadonlyArray<ThemeDefinition> = [
   T3_CHAT_THEME,
   GROVE_THEME,
   OCEAN_THEME,
   EMBER_THEME,
   IRIS_THEME,
+  VENATOR_THEME,
 ];
 
 export function getThemeColorsForAppearance(
