@@ -1,9 +1,70 @@
 import type { IssueAssigneeCandidate, IssueDetail, IssueLabelCandidate } from "@t3tools/contracts";
+import { foldSearchText } from "@t3tools/shared/path";
 
 import { selectionChanges, type SelectionDraft } from "./pullRequestSelection.ts";
 
 type Labelled = Pick<IssueDetail, "labels">;
 type Assigned = Pick<IssueDetail, "assignees">;
+
+/**
+ * The loaded people a query matches by name or by the tracker's own search, which also reads
+ * emails, then the people only that search found.
+ */
+function mergeIssueAssigneeCandidates(
+  loaded: ReadonlyArray<IssueAssigneeCandidate>,
+  searched: ReadonlyArray<IssueAssigneeCandidate>,
+  query: string,
+): ReadonlyArray<IssueAssigneeCandidate> {
+  const needle = foldSearchText(query.trim());
+  const known = new Set(loaded.map((candidate) => candidate.id));
+  const matched = new Set(searched.map((candidate) => candidate.id));
+  return [
+    ...loaded.filter(
+      (candidate) =>
+        matched.has(candidate.id) ||
+        foldSearchText(`${candidate.login} ${candidate.name ?? ""}`).includes(needle),
+    ),
+    ...searched.filter((candidate) => !known.has(candidate.id)),
+  ];
+}
+
+/** An assignee picker's list while the tracker searches past what it loaded; a stale answer never shows. */
+export function issueAssigneeSearchView(input: {
+  readonly loaded: ReadonlyArray<IssueAssigneeCandidate>;
+  readonly searchable: boolean;
+  readonly query: string;
+  readonly debouncedQuery: string;
+  readonly search: {
+    readonly data: { readonly assignees: ReadonlyArray<IssueAssigneeCandidate> } | null;
+    readonly isPending: boolean;
+    readonly error: string | null;
+  };
+}) {
+  const searching = input.searchable && input.query.trim().length > 0;
+  const current = searching && input.query.trim() === input.debouncedQuery;
+  const candidates = mergeIssueAssigneeCandidates(
+    input.loaded,
+    current ? (input.search.data?.assignees ?? []) : [],
+    input.query,
+  );
+  return {
+    candidates,
+    pending: searching && (!current || input.search.isPending) && candidates.length === 0,
+    error: current && candidates.length === 0 ? input.search.error : null,
+  };
+}
+
+/** A label picker's candidates a query matches by name or description, accents ignored, in host order. */
+export function matchingIssueLabels<T extends Pick<IssueLabelCandidate, "name" | "description">>(
+  labels: ReadonlyArray<T>,
+  query: string,
+): ReadonlyArray<T> {
+  const needle = foldSearchText(query.trim());
+  if (needle.length === 0) return labels;
+  return labels.filter((label) =>
+    foldSearchText(`${label.name} ${label.description ?? ""}`).includes(needle),
+  );
+}
 
 /**
  * An issue write replaces the whole set, so a picker's picks become one write when it closes.

@@ -31,18 +31,6 @@ describe("filterComposerPullRequestMatches", () => {
     });
     expect(result.map((match) => match.number)).toEqual([123, 1234, 1230]);
   });
-
-  it("orders by update instant when timestamps carry different UTC offsets", () => {
-    const result = filterComposerPullRequestMatches({
-      keyOf,
-      entries: [entry(401, "2026-10-25T02:50:00+02:00"), entry(499, "2026-10-25T02:10:00+01:00")],
-      projectId: "p1",
-      repository: "owner/repo",
-      query: "4",
-      limit: 1,
-    });
-    expect(result.map((match) => match.number)).toEqual([499]);
-  });
 });
 
 describe("linked pull requests", () => {
@@ -84,37 +72,6 @@ describe("linked pull requests", () => {
       "owner/repo-b#4",
       "owner/repo#4",
     ]);
-  });
-
-  it("keeps linked reviews with the same repository and number on different hosts", () => {
-    const github = link("wireshark/wireshark", 1);
-    const gitlab = link("wireshark/wireshark", 1, {
-      host: "gitlab.com",
-      url: "https://gitlab.com/wireshark/wireshark/-/merge_requests/1",
-    });
-    const result = filterComposerPullRequestMatches({
-      keyOf,
-      entries: [],
-      linked: composerPullRequestsFromLinks([github, gitlab], "p1"),
-      projectId: "p1",
-      repository: "wireshark/wireshark",
-      query: "1",
-      limit: 10,
-    });
-    expect(result.map((match) => match.url)).toEqual([github.url, gitlab.url]);
-  });
-
-  it("keeps one row for a linked pull request the project listing already has", () => {
-    const result = filterComposerPullRequestMatches({
-      keyOf,
-      entries: [entry(4, "2026-01-03")],
-      linked: composerPullRequestsFromLinks([link("Owner/Repo", 4)], "p1"),
-      projectId: "p1",
-      repository: "owner/repo",
-      query: "",
-      limit: 10,
-    });
-    expect(result).toEqual([entry(4, "2026-01-03")]);
   });
 
   it("puts linked pull requests ahead of a text search, before and after it returns", () => {

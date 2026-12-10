@@ -17,38 +17,38 @@ export function threadRelationshipStatusLabel(
   switch (status) {
     case "preparing":
     case "starting":
-      return resolve(msg("Starting", { $context: "agent status" }));
+      return resolve(msg({ context: "agent status" })`Starting`);
     case "running":
     case "in_progress":
-      return resolve(msg("Running", { $context: "agent status" }));
+      return resolve(msg({ context: "agent status" })`Running`);
     case "pending":
     case "queued":
-      return resolve(msg("Queued", { $context: "agent status" }));
+      return resolve(msg({ context: "agent status" })`Queued`);
     case "waiting":
     case "blocked":
-      return resolve(msg("Waiting", { $context: "agent status" }));
+      return resolve(msg({ context: "agent status" })`Waiting`);
     case "completed":
-      return resolve(msg("Done", { $context: "agent status" }));
+      return resolve(msg({ context: "agent status" })`Done`);
     case "failed":
     case "error":
-      return resolve(msg("Failed", { $context: "agent status" }));
+      return resolve(msg({ context: "agent status" })`Failed`);
     case "cancelled":
     case "interrupted":
-      return resolve(msg("Stopped", { $context: "agent status" }));
+      return resolve(msg({ context: "agent status" })`Stopped`);
     case "rolled_back":
-      return resolve(msg("Reverted", { $context: "agent status" }));
+      return resolve(msg({ context: "agent status" })`Reverted`);
     case "resolved_native":
-      return resolve(msg("Resolved (native)", { $context: "agent status" }));
+      return resolve(msg({ context: "agent status" })`Resolved (native)`);
     case "resolved_portable":
-      return resolve(msg("Resolved (portable)", { $context: "agent status" }));
+      return resolve(msg({ context: "agent status" })`Resolved (portable)`);
     case "consumed":
-      return resolve(msg("Consumed", { $context: "agent status" }));
+      return resolve(msg({ context: "agent status" })`Consumed`);
     case "superseded":
-      return resolve(msg("Superseded", { $context: "agent status" }));
+      return resolve(msg({ context: "agent status" })`Superseded`);
     case "idle":
-      return resolve(msg("Idle", { $context: "agent status" }));
+      return resolve(msg({ context: "agent status" })`Idle`);
     default:
-      return resolve(msg("Unknown", { $context: "agent status" }));
+      return resolve(msg({ context: "agent status" })`Unknown`);
   }
 }
 

@@ -131,12 +131,12 @@ export function SkillChipPopover(props: {
       kind="skill"
       icon={<SkillChipIcon />}
       label={props.label}
-      accessibleLabel={gt("Skill {label}", { label: props.label })}
+      accessibleLabel={gt`Skill ${{ label: props.label }}`}
       copyMarkdown={props.copyMarkdown}
     >
       <div className="space-y-3 p-2 text-sm">
         <p className="font-medium">{props.label}</p>
-        <p>{props.description || gt("No description is available for this skill.")}</p>
+        <p>{props.description || gt`No description is available for this skill.`}</p>
         {props.onViewInstructions ? (
           <PopoverClose
             render={<Button variant="outline" size="sm" />}

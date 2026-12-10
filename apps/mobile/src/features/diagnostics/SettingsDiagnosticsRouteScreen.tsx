@@ -3,9 +3,8 @@ import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScroll
 import * as Application from "expo-application";
 import Constants from "expo-constants";
 import * as Updates from "expo-updates";
-import { useAtomSet, useAtomValue } from "@effect/atom-react";
+import { useAtomValue } from "@effect/atom-react";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { T, useGT } from "gt-react-native";
@@ -16,7 +15,12 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
-import { mobilePreferencesAtom, updateMobilePreferencesAtom } from "../../state/preferences";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { useAtomCommand } from "../../state/use-atom-command";
+import {
+  ConnectionTracesSwitch,
+  connectionTracesAvailable,
+} from "../observability/ConnectionTracesSwitch";
 import { crashReportingAvailable, setCrashReportsEnabled } from "../observability/observe";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
@@ -95,7 +99,7 @@ export function SettingsDiagnosticsRouteScreen() {
   };
 
   return (
-    <SettingsScreen title={gt("Diagnostics")}>
+    <SettingsScreen title={gt`Diagnostics`}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
@@ -104,8 +108,9 @@ export function SettingsDiagnosticsRouteScreen() {
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
         {crashReportingAvailable ? <CrashReportsSetting /> : null}
+        {connectionTracesAvailable ? <ConnectionTracesSetting /> : null}
 
-        <SettingsSection title={gt("Startup crashes")}>
+        <SettingsSection title={gt`Startup crashes`}>
           {state.status === "loading" ? (
             <View className="items-center gap-3 px-6 py-8">
               <AppActivityIndicator />
@@ -116,14 +121,14 @@ export function SettingsDiagnosticsRouteScreen() {
           ) : state.status === "unavailable" ? (
             <EmptyState
               icon="exclamationmark.triangle"
-              title={gt("Crash log unavailable")}
-              detail={gt("Startup crash records are only kept in store and TestFlight builds.")}
+              title={gt`Crash log unavailable`}
+              detail={gt`Startup crash records are only kept in store and TestFlight builds.`}
             />
           ) : records.length === 0 ? (
             <EmptyState
               icon="checkmark.circle"
-              title={gt("No startup crashes")}
-              detail={gt("Nothing has taken the app down during launch in the last 7 days.")}
+              title={gt`No startup crashes`}
+              detail={gt`Nothing has taken the app down during launch in the last 7 days.`}
             />
           ) : (
             records.map((record, index) => (
@@ -133,10 +138,10 @@ export function SettingsDiagnosticsRouteScreen() {
         </SettingsSection>
 
         <View className="gap-3">
-          <SettingsSection title={gt("Actions")}>
+          <SettingsSection title={gt`Actions`}>
             <SettingsActionRow
               icon={copied ? "checkmark" : "doc.on.doc"}
-              label={copied ? gt("Copied") : gt("Copy crash report")}
+              label={copied ? gt`Copied` : gt`Copy crash report`}
               disabled={state.status !== "ready"}
               onPress={() => void copyReport()}
             />
@@ -156,7 +161,7 @@ export function SettingsDiagnosticsRouteScreen() {
 
 function CrashReportsSetting() {
   const preferences = useAtomValue(mobilePreferencesAtom);
-  const savePreferences = useAtomSet(updateMobilePreferencesAtom, { mode: "promiseExit" });
+  const savePreferences = useAtomCommand(saveMobilePreferences, { reportFailure: false });
   // One change at a time, so a slow save never turns sending back on after a later opt-out.
   const [saving, setSaving] = useState(false);
   const gt = useGT();
@@ -170,9 +175,9 @@ function CrashReportsSetting() {
     // Sending stops before the save and starts only after it.
     if (!value) void setCrashReportsEnabled(false);
     savePreferences({ crashReportsEnabled: value })
-      .then((exit) => {
-        if (Exit.isFailure(exit)) {
-          console.warn("[diagnostics] could not save the crash report setting", exit.cause);
+      .then((result) => {
+        if (result._tag === "Failure") {
+          console.warn("[diagnostics] could not save the crash report setting", result.cause);
           return value ? undefined : setCrashReportsEnabled(true);
         }
         return value ? setCrashReportsEnabled(true) : undefined;
@@ -185,10 +190,10 @@ function CrashReportsSetting() {
 
   return (
     <View className="gap-3">
-      <SettingsSection title={gt("Crash reports")}>
+      <SettingsSection title={gt`Crash reports`}>
         <SettingsSwitchRow
           icon="tray.and.arrow.up"
-          label={gt("Send crash reports")}
+          label={gt`Send crash reports`}
           disabled={!ready || saving}
           value={enabled}
           onValueChange={change}
@@ -200,6 +205,20 @@ function CrashReportsSetting() {
           app version, and the device model and OS version to the T3 Code team. Each launch also
           sends startup timings. Reports carry a random ID for this install.
         </T>
+      </Text>
+    </View>
+  );
+}
+
+function ConnectionTracesSetting() {
+  const gt = useGT();
+  return (
+    <View className="gap-3">
+      <SettingsSection title={gt`Connection diagnostics`}>
+        <ConnectionTracesSwitch />
+      </SettingsSection>
+      <Text className="px-2 text-sm leading-normal text-foreground-muted">
+        {gt`When the app connects to a computer through ${{ product: "T3 Connect" }}, it sends the T3 Code team how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code.`}
       </Text>
     </View>
   );

@@ -70,7 +70,7 @@ export function SettingsProviderRow(props: {
         <Pressable
           className="min-w-0 flex-1 active:opacity-70"
           accessibilityRole="button"
-          accessibilityLabel={gt("Manage {provider}", { provider: props.label })}
+          accessibilityLabel={gt`Manage ${{ provider: props.label }}`}
           accessibilityHint={props.description}
           onPress={props.onPress}
         >

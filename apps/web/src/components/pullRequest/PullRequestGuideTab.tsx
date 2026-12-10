@@ -98,40 +98,45 @@ export function PullRequestGuideTab({
     canWrite ? (
       <Button size={size} variant="outline" disabled={running} onClick={() => void write()}>
         {running ? <Spinner /> : <ScrollTextIcon aria-hidden className="size-3.5" />}
-        {running ? gt("Reading the change...") : label}
+        {running ? gt`Reading the change...` : label}
       </Button>
     ) : null;
 
   if (guide === null) {
     if (query.isPending && data === null) {
       return (
-        <div className="flex min-h-48 items-center justify-center">
+        <div
+          tabIndex={-1}
+          data-workspace-focus-default
+          className="flex min-h-48 items-center justify-center outline-none"
+        >
           <Spinner />
         </div>
       );
     }
     return (
-      <div className="scrollbar-gutter-both flex h-full flex-col items-center justify-center-safe gap-2 overflow-y-auto px-4 py-10 text-center">
+      <div
+        tabIndex={-1}
+        data-workspace-focus-default
+        className="scrollbar-gutter-both flex h-full flex-col items-center justify-center-safe gap-2 overflow-y-auto px-4 py-10 text-center outline-none"
+      >
         <p className="text-sm font-medium text-foreground">
           {running
-            ? gt("Writing a review guide")
+            ? gt`Writing a review guide`
             : failure === null
-              ? gt("No review guide yet")
-              : gt("Could not write a review guide")}
+              ? gt`No review guide yet`
+              : gt`Could not write a review guide`}
         </p>
         <p className="max-w-md text-xs text-muted-foreground">
           {running
-            ? gt(
-                "An agent is reading the change. A large one takes a few minutes. You can leave; you will be told when it is ready.",
-              )
+            ? (query.error ??
+              gt`An agent is reading the change. A large one takes a few minutes. You can leave; you will be told when it is ready.`)
             : failure === null
               ? (query.error ??
-                gt(
-                  "A guide is a tour of the change: stops through the code in reading order, with the calls only a maintainer can make.",
-                ))
+                gt`A guide is a tour of the change: stops through the code in reading order, with the calls only a maintainer can make.`)
               : resolve(FAILURE_HINT)}
         </p>
-        {writeButton(failure === null ? gt("Write guide") : gt("Try again"), "sm")}
+        {writeButton(failure === null ? gt`Write guide` : gt`Try again`, "sm")}
         {failure === null || running ? null : <FailureDetails detail={failure} />}
       </div>
     );
@@ -143,21 +148,17 @@ export function PullRequestGuideTab({
         {running ? <Spinner /> : <TriangleAlertIcon />}
         <AlertDescription>
           {running ? (
-            gt("Rewriting this guide. You will be told when the new one is ready.")
+            gt`Rewriting this guide. You will be told when the new one is ready.`
           ) : failure === null ? (
-            gt("Written before the latest push.")
+            gt`Written before the latest push.`
           ) : (
             <>
-              {gt(
-                "Could not rewrite this guide. Check the review guide model in Settings → Source control.",
-              )}
+              {gt`Could not rewrite this guide. Check the review guide model in Settings → Source control.`}
               <FailureDetails detail={failure} />
             </>
           )}
         </AlertDescription>
-        {!running && canWrite ? (
-          <AlertAction>{writeButton(gt("Rewrite"), "xs")}</AlertAction>
-        ) : null}
+        {!running && canWrite ? <AlertAction>{writeButton(gt`Rewrite`, "xs")}</AlertAction> : null}
       </Alert>
     ) : null;
 
