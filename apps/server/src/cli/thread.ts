@@ -1329,7 +1329,9 @@ const watchThread = Effect.fn("cli.thread.watch")(function* (
             threadId,
             ...(afterSequence === undefined ? {} : { afterSequence }),
           }),
-        (error) => error._tag === "RpcClientError",
+        (error) =>
+          error._tag === "RpcClientError" ||
+          (error._tag === "ThreadWatchError" && error.reason === "stream_failed"),
       ).pipe(
         Stream.map(reduce),
         Stream.takeUntil((step) => step.done),

@@ -23,6 +23,7 @@ import {
   SOCKET_FRAME_PARTS_QUERY_PARAM,
 } from "@t3tools/shared/socketFrameParts";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -188,8 +189,13 @@ export function makeThreadWatchReducer(threadId: ThreadId): (
   readonly done: boolean;
 } {
   let lastSequence = -1;
+  // What the first snapshot showed, so a resnapshot can tell outage activity from older history.
+  let initialMaxRunOrdinal = 0;
+  let initialMaxMessageAt: DateTime.Utc | null = null;
+  const initialRunIds = new Set<RunId>();
   const startedRuns = new Set<RunId>();
   const finishedRuns = new Set<RunId>();
+  const announcedRunIds = new Set<RunId>();
   const emittedMessages = new Set<MessageId>();
   const emittedWaitIds = new Set<string>();
   const nodeRunIds = new Map<NodeId, RunId>();
@@ -237,6 +243,43 @@ export function makeThreadWatchReducer(threadId: ThreadId): (
     };
   };
 
+  const startRun = (
+    run: OrchestrationV2Run,
+    status: ThreadWatchActiveRunStatus,
+    occurredAt: DateTime.Utc,
+  ): ThreadWatchEvent => {
+    startedRuns.add(run.id);
+    announcedRunIds.add(run.id);
+    return {
+      type: "run_started",
+      threadId,
+      runId: run.id,
+      status,
+      providerInstanceId: run.providerInstanceId,
+      model: run.modelSelection.model,
+      occurredAt: DateTime.formatIso(occurredAt),
+    };
+  };
+
+  const messageAdded = (
+    message: OrchestrationV2ConversationMessage,
+    occurredAt: DateTime.Utc,
+  ): ThreadWatchEvent => {
+    emittedMessages.add(message.id);
+    return {
+      type: "message_added",
+      threadId,
+      runId: message.runId,
+      messageId: message.id,
+      role: messageRole(message),
+      text: message.text,
+      occurredAt: DateTime.formatIso(occurredAt),
+    };
+  };
+
+  const isCompletedMessage = (message: OrchestrationV2ConversationMessage) =>
+    !message.streaming && (message.text.length > 0 || message.attachments.length > 0);
+
   const backgroundTaskWaits = (
     providerThread: OrchestrationV2ProviderThread,
     fallbackAt: DateTime.Utc,
@@ -262,9 +305,12 @@ export function makeThreadWatchReducer(threadId: ThreadId): (
 
   return (item) => {
     if (item.kind === "snapshot") {
+      const isResnapshot = lastSequence >= 0;
       lastSequence = Math.max(lastSequence, item.snapshotSequence);
       const { projection } = item;
       const events: Array<ThreadWatchEvent> = [];
+      const finishedEvents: Array<ThreadWatchEvent> = [];
+      const outageMessages: Array<OrchestrationV2ConversationMessage> = [];
       const activeRunIds = new Set<RunId>();
 
       const failedCompactionRunIds = new Set<RunId>();
@@ -287,7 +333,13 @@ export function makeThreadWatchReducer(threadId: ThreadId): (
         }
       }
       for (const message of projection.messages) {
-        if (!message.streaming) emittedMessages.add(message.id);
+        if (!isResnapshot) {
+          initialMaxMessageAt = maxDateTime(initialMaxMessageAt, message.createdAt);
+        }
+        if (!message.streaming && !emittedMessages.has(message.id)) {
+          if (isResnapshot && isCompletedMessage(message)) outageMessages.push(message);
+          else emittedMessages.add(message.id);
+        }
         if (idleCompactionOf(message) !== undefined) {
           idleCompactionMessageIds.add(message.id);
           continue;
@@ -303,6 +355,10 @@ export function makeThreadWatchReducer(threadId: ThreadId): (
 
       const runs = projection.runs.toSorted((left, right) => left.ordinal - right.ordinal);
       for (const run of runs) {
+        if (!isResnapshot) {
+          initialRunIds.add(run.id);
+          initialMaxRunOrdinal = Math.max(initialMaxRunOrdinal, run.ordinal);
+        }
         if (
           run.status === "completed" &&
           !(
@@ -321,9 +377,19 @@ export function makeThreadWatchReducer(threadId: ThreadId): (
         }
         if (isTerminalRunStatus(run.status)) {
           // On the first snapshot nothing is announced yet, so history stays silent; a resnapshot
-          // after a reconnect finishes the runs that ended while the stream was down.
+          // after a reconnect finishes the runs that ended while the stream was down. A run that
+          // both started and ended in the outage is newer than the first snapshot, or was queued in it.
+          if (
+            isResnapshot &&
+            run.startedAt !== null &&
+            !startedRuns.has(run.id) &&
+            !finishedRuns.has(run.id) &&
+            (run.ordinal > initialMaxRunOrdinal || initialRunIds.has(run.id))
+          ) {
+            events.push(startRun(run, "running", run.startedAt));
+          }
           const finished = finishRun(run, run.completedAt ?? run.requestedAt);
-          if (finished !== null) events.push(finished);
+          if (finished !== null) finishedEvents.push(finished);
           continue;
         }
         if (isActiveRunStatus(run.status)) {
@@ -333,19 +399,28 @@ export function makeThreadWatchReducer(threadId: ThreadId): (
             startedRuns.delete(run.id);
           }
           if (!startedRuns.has(run.id)) {
-            startedRuns.add(run.id);
-            events.push({
-              type: "run_started",
-              threadId,
-              runId: run.id,
-              status: run.status,
-              providerInstanceId: run.providerInstanceId,
-              model: run.modelSelection.model,
-              occurredAt: DateTime.formatIso(run.startedAt ?? run.requestedAt),
-            });
+            events.push(startRun(run, run.status, run.startedAt ?? run.requestedAt));
           }
         }
       }
+
+      // Messages from an outage are newer than the first snapshot or belong to a run this watch announced.
+      const sortedOutageMessages = outageMessages.toSorted(
+        (left, right) =>
+          DateTime.toEpochMillis(left.createdAt) - DateTime.toEpochMillis(right.createdAt),
+      );
+      for (const message of sortedOutageMessages) {
+        if (
+          initialMaxMessageAt === null ||
+          DateTime.isGreaterThan(message.createdAt, initialMaxMessageAt) ||
+          (message.runId !== null && announcedRunIds.has(message.runId))
+        ) {
+          events.push(messageAdded(message, message.updatedAt));
+        } else {
+          emittedMessages.add(message.id);
+        }
+      }
+      events.push(...finishedEvents);
 
       const requests = projection.runtimeRequests.toSorted(
         (left, right) =>
@@ -448,16 +523,7 @@ export function makeThreadWatchReducer(threadId: ThreadId): (
             runOutputs.set(run.id, run.output.value);
           }
           if (!startedRuns.has(run.id)) {
-            startedRuns.add(run.id);
-            events.push({
-              type: "run_started",
-              threadId,
-              runId: run.id,
-              status: run.status,
-              providerInstanceId: run.providerInstanceId,
-              model: run.modelSelection.model,
-              occurredAt: DateTime.formatIso(event.occurredAt),
-            });
+            events.push(startRun(run, run.status, event.occurredAt));
           }
         } else if (isTerminalRunStatus(run.status) && !finishedRuns.has(run.id)) {
           const finished = finishRun(run, run.completedAt ?? event.occurredAt);
@@ -469,21 +535,8 @@ export function makeThreadWatchReducer(threadId: ThreadId): (
       }
       case "message.updated": {
         const message = event.payload;
-        if (
-          !message.streaming &&
-          !emittedMessages.has(message.id) &&
-          (message.text.length > 0 || message.attachments.length > 0)
-        ) {
-          emittedMessages.add(message.id);
-          events.push({
-            type: "message_added",
-            threadId,
-            runId: message.runId,
-            messageId: message.id,
-            role: messageRole(message),
-            text: message.text,
-            occurredAt: DateTime.formatIso(event.occurredAt),
-          });
+        if (isCompletedMessage(message) && !emittedMessages.has(message.id)) {
+          events.push(messageAdded(message, event.occurredAt));
         }
         break;
       }
@@ -581,7 +634,7 @@ const RESUME_DELAYS = [Duration.millis(250), Duration.millis(500), Duration.seco
 
 /**
  * Reopens a dropped stream from the last sequence it delivered. A stream that never delivered
- * anything is not reopened, so a bad thread id or a stopped server fails at once.
+ * a sequence is not reopened, so a bad thread id or a stopped server fails at once.
  */
 export function resumingThreadStream<E, R>(
   open: (afterSequence: number | undefined) => Stream.Stream<OrchestrationV2ThreadStreamItem, E, R>,
@@ -594,14 +647,17 @@ export function resumingThreadStream<E, R>(
       open(lastSequence).pipe(
         Stream.tap((item) =>
           Effect.sync(() => {
-            failedResumes = 0;
             const sequence =
               item.kind === "snapshot"
                 ? item.snapshotSequence
                 : item.kind === "event" || item.kind === "unknown-event"
                   ? item.sequence
                   : undefined;
-            if (sequence !== undefined) lastSequence = Math.max(lastSequence ?? 0, sequence);
+            // Only progress resets the backoff, so a stream that resends its snapshot and fails gives up.
+            if (sequence !== undefined && (lastSequence === undefined || sequence > lastSequence)) {
+              failedResumes = 0;
+              lastSequence = sequence;
+            }
           }),
         ),
         Stream.catch((error) => {
@@ -696,5 +752,19 @@ export function openThreadStream(input: {
           new ThreadWatchError({ threadId: input.threadId, reason: "unauthorized", cause }),
         ),
     }),
+    // A server that interrupts the stream (for example on shutdown) sends an interrupt cause.
+    // A local interrupt (Ctrl-C, stdout closed) never reaches this handler.
+    Stream.catchCause((cause) =>
+      Cause.hasInterruptsOnly(cause)
+        ? Stream.fail(
+            new ThreadWatchError({
+              threadId: input.threadId,
+              reason: delivered ? "stream_failed" : "load_failed",
+              detail: "The server closed the thread stream.",
+              cause,
+            }),
+          )
+        : Stream.failCause(cause),
+    ),
   );
 }

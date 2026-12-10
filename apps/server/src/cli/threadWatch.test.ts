@@ -39,11 +39,14 @@ import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import * as RelayClient from "@t3tools/shared/relayClient";
+import * as Cause from "effect/Cause";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -173,7 +176,6 @@ import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as Ws from "../ws.ts";
 import { threadCommand } from "./thread.ts";
 import {
-  formatThreadWatchEvent,
   makeThreadWatchReducer,
   resumingThreadStream,
   type ThreadWatchEvent,
@@ -1102,6 +1104,20 @@ it("finishes announced runs on a resnapshot and asks for background work that ne
     startedAt: t1,
   });
   const queuedRun = makeRun({ id: RunId.make("run-queued"), ordinal: 3, status: "queued" });
+  const historyMessage = makeMessage({
+    id: MessageId.make("msg-history"),
+    runId: historyRun.id,
+    createdAt: t0,
+    updatedAt: t0,
+  });
+  const activeReply = makeMessage({
+    id: MessageId.make("msg-active-reply"),
+    runId: activeRun.id,
+    text: "Partial",
+    streaming: true,
+    createdAt: t0,
+    updatedAt: t1,
+  });
   const signInTask = {
     taskId: "task-sign-in",
     kind: "command" as const,
@@ -1135,6 +1151,7 @@ it("finishes announced runs on a resnapshot and asks for background work that ne
         5,
         makeProjection({
           runs: [historyRun, activeRun, queuedRun],
+          messages: [historyMessage, activeReply],
           providerThreads: [providerThread],
         }),
       ),
@@ -1175,6 +1192,34 @@ it("finishes announced runs on a resnapshot and asks for background work that ne
     type: "error",
     failure: { class: "provider_error", message: "Provider crashed", code: null, retryable: false },
   };
+  // A run that started and ended while the stream was down, with its prompt.
+  const outageRun = makeRun({
+    id: RunId.make("run-outage"),
+    ordinal: 4,
+    status: "completed",
+    userMessageId: MessageId.make("msg-outage-prompt"),
+    requestedAt: t2,
+    startedAt: t2,
+    completedAt: t3,
+  });
+  const outagePrompt = makeMessage({
+    id: MessageId.make("msg-outage-prompt"),
+    runId: outageRun.id,
+    createdBy: "user",
+    creationSource: "web",
+    role: "user",
+    text: "Next step",
+    createdAt: t2,
+    updatedAt: t2,
+  });
+  // An older message outside the first snapshot's window is history, not outage activity.
+  const offWindowHistory = makeMessage({
+    id: MessageId.make("msg-off-window"),
+    runId: historyRun.id,
+    text: "Old",
+    createdAt: t0,
+    updatedAt: t0,
+  });
   // After a reconnect the server may answer with a fresh snapshot instead of a replay.
   assert.deepStrictEqual(
     reduce(
@@ -1185,6 +1230,13 @@ it("finishes announced runs on a resnapshot and asks for background work that ne
             historyRun,
             { ...activeRun, status: "failed", completedAt: t3 },
             { ...queuedRun, status: "cancelled", completedAt: t2 },
+            outageRun,
+          ],
+          messages: [
+            offWindowHistory,
+            historyMessage,
+            { ...activeReply, text: "Finished reply", streaming: false, updatedAt: t3 },
+            outagePrompt,
           ],
           turnItems: [rootError],
           providerThreads: [providerThread],
@@ -1194,11 +1246,46 @@ it("finishes announced runs on a resnapshot and asks for background work that ne
     {
       events: [
         {
+          type: "run_started",
+          threadId,
+          runId: outageRun.id,
+          status: "running",
+          providerInstanceId,
+          model: "gpt-5.4",
+          occurredAt: DateTime.formatIso(t2),
+        },
+        {
+          type: "message_added",
+          threadId,
+          runId: activeRun.id,
+          messageId: activeReply.id,
+          role: "assistant",
+          text: "Finished reply",
+          occurredAt: DateTime.formatIso(t3),
+        },
+        {
+          type: "message_added",
+          threadId,
+          runId: outageRun.id,
+          messageId: outagePrompt.id,
+          role: "user",
+          text: "Next step",
+          occurredAt: DateTime.formatIso(t2),
+        },
+        {
           type: "run_finished",
           threadId,
           runId: activeRun.id,
           status: "failed",
           error: "Provider crashed",
+          occurredAt: DateTime.formatIso(t3),
+        },
+        {
+          type: "run_finished",
+          threadId,
+          runId: outageRun.id,
+          status: "completed",
+          error: null,
           occurredAt: DateTime.formatIso(t3),
         },
       ],
@@ -1273,7 +1360,7 @@ it.effect("resumes a dropped stream from its last sequence and gives up after th
       Effect.flip,
       Effect.forkChild({ startImmediately: true }),
     );
-    // A delivered item resets the backoff, so the delays run 250ms, 500ms, then 250ms, 500ms, 1s.
+    // A newer sequence resets the backoff, so the delays run 250ms, 500ms, then 250ms, 500ms, 1s.
     for (const millis of [250, 500, 250, 500, 1000]) {
       yield* TestClock.adjust(Duration.millis(millis));
     }
@@ -1302,62 +1389,6 @@ it.effect("resumes a dropped stream from its last sequence and gives up after th
     assert.deepStrictEqual(notResumable, [undefined]);
   }),
 );
-
-it("formats plain-text events onto single lines", () => {
-  const events: ReadonlyArray<ThreadWatchEvent> = [
-    {
-      type: "run_started",
-      threadId,
-      runId: RunId.make("run-1"),
-      status: "running",
-      providerInstanceId,
-      model: "gpt-5.4",
-      occurredAt: "2026-01-01T00:00:00.000Z",
-    },
-    {
-      type: "message_added",
-      threadId,
-      runId: RunId.make("run-1"),
-      messageId: MessageId.make("msg-1"),
-      role: "assistant",
-      text: "Line 1\nLine 2",
-      occurredAt: "2026-01-01T00:00:01.000Z",
-    },
-    {
-      type: "message_added",
-      threadId,
-      runId: null,
-      messageId: MessageId.make("msg-2"),
-      role: "user",
-      text: "",
-      occurredAt: "2026-01-01T00:00:01.500Z",
-    },
-    {
-      type: "waiting_for_input",
-      threadId,
-      runId: RunId.make("run-1"),
-      requestId: "req-1",
-      kind: "approval",
-      requestKind: "command",
-      occurredAt: "2026-01-01T00:00:02.000Z",
-    },
-    {
-      type: "run_finished",
-      threadId,
-      runId: RunId.make("run-1"),
-      status: "failed",
-      error: "Boom\nline",
-      occurredAt: "2026-01-01T00:00:03.000Z",
-    },
-  ];
-  assert.deepStrictEqual(events.map(formatThreadWatchEvent), [
-    "2026-01-01T00:00:00.000Z  run_started  run-1  codex/gpt-5.4",
-    "2026-01-01T00:00:01.000Z  message_added  assistant  Line 1 Line 2",
-    "2026-01-01T00:00:01.500Z  message_added  user",
-    "2026-01-01T00:00:02.000Z  waiting_for_input  approval  command  req-1",
-    "2026-01-01T00:00:03.000Z  run_finished  run-1  failed  Boom line",
-  ]);
-});
 
 const layerUnusedWsRpcServices = Layer.mergeAll(
   Layer.mock(BuiltInDrivers.SourceControlDrivers)({ kinds: [], loaded: () => [] }),
@@ -1394,7 +1425,11 @@ const layerUnusedWsRpcServices = Layer.mergeAll(
   Layer.mock(McpSignIn.McpSignIn)({}),
   Layer.mock(AgentMcpServers.AgentMcpServers)({}),
   Layer.mock(ModelManifest.ModelManifest)({}),
-  Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({}),
+  // A resumed subscription sees its cursor behind pruned events, so it gets a fresh snapshot.
+  Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({
+    latestAgentSequence: () => Effect.succeed(1),
+    prunedThroughSequence: Effect.succeed(1),
+  }),
   Layer.mock(Orchestrator.OrchestratorV2)({}),
   Layer.mock(OtlpEndpointCheck.OtlpEndpointCheck)({}),
   Layer.mock(PairingGrantStore.PairingGrantStore)({}),
@@ -1476,8 +1511,11 @@ const startWatchTestServer = (input: {
   readonly receivedAuthHeaders: Array<string | undefined>;
   readonly unauthorizedToken?: string;
   readonly failingStreamThreadIds?: ReadonlySet<ThreadId>;
+  readonly interruptOnceThreadIds?: ReadonlySet<ThreadId>;
+  readonly endlessThreadIds?: ReadonlyMap<ThreadId, Deferred.Deferred<void>>;
 }) =>
   Effect.gen(function* () {
+    const interruptedThreadIds = new Set<ThreadId>();
     const configSources = Layer.mergeAll(
       Keybindings.layer,
       AssetSigner.layer.pipe(Layer.provide(ServerSecretStore.layer)),
@@ -1537,18 +1575,33 @@ const startWatchTestServer = (input: {
           });
         },
         streamStoredEventsFrom: (params) => {
+          const requestedThreadId = params?.threadId;
+          if (requestedThreadId === undefined) return Stream.empty;
           const events = Stream.fromIterable(
-            params?.threadId === undefined
-              ? []
-              : (input.storedEventsByThread.get(params.threadId) ?? []),
+            input.storedEventsByThread.get(requestedThreadId) ?? [],
           );
-          return params?.threadId !== undefined &&
-            input.failingStreamThreadIds?.has(params.threadId) === true
+          if (
+            input.interruptOnceThreadIds?.has(requestedThreadId) === true &&
+            !interruptedThreadIds.has(requestedThreadId)
+          ) {
+            interruptedThreadIds.add(requestedThreadId);
+            return Stream.fromEffect(Effect.interrupt);
+          }
+          const liveTailOpened = input.endlessThreadIds?.get(requestedThreadId);
+          if (liveTailOpened !== undefined) {
+            return events.pipe(
+              Stream.concat(
+                Stream.drain(Stream.fromEffect(Deferred.succeed(liveTailOpened, undefined))),
+              ),
+              Stream.concat(Stream.never),
+            );
+          }
+          return input.failingStreamThreadIds?.has(requestedThreadId) === true
             ? Stream.concat(
                 events,
                 Stream.fail(
                   new Orchestrator.OrchestratorProjectionError({
-                    threadId: params.threadId,
+                    threadId: requestedThreadId,
                     cause: new Error("Event store closed"),
                   }),
                 ),
@@ -1585,6 +1638,9 @@ it.live(
       setupAuthHooks();
       const missingThreadId = ThreadId.make("thread-missing");
       const failingThreadId = ThreadId.make("thread-stream-fails");
+      const interruptedThreadId = ThreadId.make("thread-server-interrupts");
+      const endlessThreadId = ThreadId.make("thread-endless");
+      const endlessTailOpened = yield* Deferred.make<void>();
       const notRunningError = yield* Command.runWith(threadCommand, { version: "0.0.0" })([
         "watch",
         threadId,
@@ -1595,7 +1651,7 @@ it.live(
       assert.strictEqual(notRunningError._tag, "ThreadServerNotRunningError");
 
       const run = makeRun({ id: RunId.make("run-live"), status: "starting" });
-      const largeBody = "A".repeat(60_000);
+      const largeBody = `Line 1\n${"A".repeat(60_000 - 7)}`;
       const events: ReadonlyArray<OrchestrationV2StoredEvent> = [
         makeStoredEvent(1, { type: "run.created", occurredAt: t1, payload: run }),
         makeStoredEvent(2, {
@@ -1625,10 +1681,41 @@ it.live(
         storedEventsByThread: new Map([
           [threadId, events],
           [failingThreadId, []],
+          [
+            interruptedThreadId,
+            [
+              makeStoredEvent(
+                1,
+                {
+                  type: "message.updated",
+                  occurredAt: t2,
+                  payload: makeMessage({
+                    id: MessageId.make("msg-after-interrupt"),
+                    threadId: interruptedThreadId,
+                    runId: null,
+                    text: "Back again",
+                  }),
+                },
+                interruptedThreadId,
+              ),
+              makeStoredEvent(
+                2,
+                {
+                  type: "thread.deleted",
+                  occurredAt: t3,
+                  payload: makeThread(interruptedThreadId),
+                },
+                interruptedThreadId,
+              ),
+            ],
+          ],
+          [endlessThreadId, []],
         ]),
         receivedAuthHeaders,
         unauthorizedToken: "unauthorized-watch-token",
         failingStreamThreadIds: new Set([failingThreadId]),
+        interruptOnceThreadIds: new Set([interruptedThreadId]),
+        endlessThreadIds: new Map([[endlessThreadId, endlessTailOpened]]),
       });
       const parsedOrigin = new URL(origin);
       yield* persistServerRuntimeState({
@@ -1669,7 +1756,7 @@ it.live(
       const textLines = (yield* TestConsole.logLines).slice(-4).map(String);
       assert.include(textLines[0]!, "run_started  run-live  codex/gpt-5.4");
       assert.include(textLines[1]!, "waiting_for_input  user_input  user_input  req-live");
-      assert.include(textLines[2]!, "message_added  assistant  AAA");
+      assert.include(textLines[2]!, "message_added  assistant  Line 1 AAA");
       assert.include(textLines[3]!, "run_finished  run-live  completed");
 
       const missingError = yield* runCli([
@@ -1688,7 +1775,8 @@ it.live(
         `Could not watch thread ${missingThreadId}`,
       );
 
-      // A failure after the snapshot names the stream, not a missing thread.
+      // A failure after the snapshot names the stream, not a missing thread, after three resumes.
+      const connectionsBeforeStreamFailure = receivedAuthHeaders.length;
       const streamError = yield* runCli([
         "watch",
         failingThreadId,
@@ -1704,6 +1792,37 @@ it.live(
         String((yield* TestConsole.errorLines).at(-1)),
         `The watch stream for thread ${failingThreadId} failed: Failed while streaming`,
       );
+      assert.strictEqual(receivedAuthHeaders.length - connectionsBeforeStreamFailure, 4);
+
+      // A server-side interrupt after delivery is a dropped stream, so the watch resumes.
+      const connectionsBeforeInterrupt = receivedAuthHeaders.length;
+      yield* runCli(["watch", interruptedThreadId, "--json", "--base-dir", baseDir]);
+      assert.strictEqual(receivedAuthHeaders.length - connectionsBeforeInterrupt, 2);
+      const resumedLine = JSON.parse(
+        String((yield* TestConsole.logLines).at(-1)),
+      ) as ThreadWatchEvent;
+      assert.strictEqual(
+        resumedLine.type === "message_added" ? resumedLine.text : null,
+        "Back again",
+      );
+
+      // A local interrupt (Ctrl-C) stops the watch at once instead of resuming or reporting.
+      const connectionsBeforeLocalInterrupt = receivedAuthHeaders.length;
+      const errorLinesBeforeLocalInterrupt = (yield* TestConsole.errorLines).length;
+      const endlessWatch = yield* runCli([
+        "watch",
+        endlessThreadId,
+        "--json",
+        "--base-dir",
+        baseDir,
+      ]).pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(endlessTailOpened);
+      const localExit = yield* Fiber.interrupt(endlessWatch).pipe(
+        Effect.andThen(Fiber.await(endlessWatch)),
+      );
+      assert.isTrue(Exit.isFailure(localExit) && Cause.hasInterruptsOnly(localExit.cause));
+      assert.strictEqual(receivedAuthHeaders.length - connectionsBeforeLocalInterrupt, 1);
+      assert.lengthOf(yield* TestConsole.errorLines, errorLinesBeforeLocalInterrupt);
 
       authHooks.nextToken = "unauthorized-watch-token";
       const unauthorizedError = yield* runCli([
@@ -1717,7 +1836,7 @@ it.live(
       if (unauthorizedError._tag === "ThreadWatchError") {
         assert.strictEqual(unauthorizedError.reason, "unauthorized");
       }
-      assert.lengthOf(authHooks.revokedSessionIds, 5);
+      assert.lengthOf(authHooks.revokedSessionIds, 7);
     }).pipe(
       Effect.scoped,
       Effect.provide(
