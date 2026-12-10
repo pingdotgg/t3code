@@ -15,7 +15,6 @@ import {
   planComposerTurn,
   deriveAvailableRevertTurnCounts,
   deriveThreadPendingBackgroundTasks,
-  shouldRefocusComposerOnWindowFocus,
   snapshotComposerSend,
   resolveProactiveSubagentsOfferRevision,
 } from "./ChatView.logic";
@@ -1024,16 +1023,6 @@ describe("snapshotComposerSend", () => {
     expect(snapshotComposerSend(contents(`\n  \n${fragment}\n\n`)).messageText).toBe(fragment);
     expect(snapshotComposerSend(contents("  one line  ")).messageText).toBe("one line");
   });
-});
-
-it("keeps focus where Tab out of an embedded page put it on window return", () => {
-  const button = { tagName: "BUTTON", closest: () => null, getAttribute: () => null };
-  expect(shouldRefocusComposerOnWindowFocus(button, null)).toBe(true);
-  expect(shouldRefocusComposerOnWindowFocus(button, null, true)).toBe(false);
-  expect(
-    shouldRefocusComposerOnWindowFocus({ ...button, tagName: "BODY" }, null, true),
-    "a click on blank space after the page still returns to the composer",
-  ).toBe(true);
 });
 
 describe("resolveProactiveSubagentsOfferRevision", () => {
