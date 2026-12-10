@@ -682,6 +682,13 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                 subagentBranches: input.subagentBranches,
                 uploadOwner: McpInvocationContext.pendingUploadOwner(scope),
               });
+        const historyItems =
+          input.history === undefined
+            ? undefined
+            : handoffs.readHistory({
+                history: input.history,
+                uploadOwner: McpInvocationContext.pendingUploadOwner(scope),
+              });
         // A moved thread keeps its group only where Thread groups is on.
         const { group, ...moved } = input;
         return yield* imports
@@ -693,6 +700,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             interactionMode,
             linkOrigin,
             ...(workspace === undefined ? {} : { workspace }),
+            ...(historyItems === undefined ? {} : { historyItems }),
           })
           .pipe(
             Effect.mapError((error) =>

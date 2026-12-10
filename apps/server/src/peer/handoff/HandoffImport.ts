@@ -1,5 +1,6 @@
 import {
   OrchestratorMcpFailure,
+  OrchestratorMcpImportedHistory,
   type OrchestratorMcpThreadImportInput,
   type ProjectId,
 } from "@t3tools/contracts";
@@ -10,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 
 import { deletePendingAttachment } from "../../assets/AttachmentUpload.ts";
 import * as PendingUploadOwners from "../../assets/PendingUploadOwners.ts";
@@ -18,6 +20,7 @@ import {
   resolveAttachmentPathById,
 } from "../../attachmentStore.ts";
 import * as ServerConfig from "../../config.ts";
+import * as ImportedHistory from "../../orchestration-v2/importedHistory.ts";
 import type * as ThreadImportService from "../../orchestration-v2/ThreadImportService.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { resolveWorktreesDirectory } from "../../worktreesDirectory.ts";
@@ -40,8 +43,15 @@ export class HandoffImport extends Context.Service<
       readonly bundle: NonNullable<OrchestratorMcpThreadImportInput["bundle"]>;
       readonly subagentBranches?: OrchestratorMcpThreadImportInput["subagentBranches"];
     }) => Effect.Effect<ThreadImportService.ImportedWorkspace, OrchestratorMcpFailure>;
+    /** The moved thread's own history, from its uploaded file. The upload is spent either way. */
+    readonly readHistory: (input: {
+      readonly uploadOwner: string;
+      readonly history: NonNullable<OrchestratorMcpThreadImportInput["history"]>;
+    }) => Effect.Effect<ReadonlyArray<ImportedHistory.PortableTurnItem>, OrchestratorMcpFailure>;
   }
 >()("t3/peer/handoff/HandoffImport") {}
+
+const decodeHistory = Schema.decodeEffect(Schema.fromJsonString(OrchestratorMcpImportedHistory));
 
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
@@ -51,37 +61,71 @@ const make = Effect.gen(function* () {
   const git = yield* HandoffGit.HandoffGit;
   const uploadOwners = yield* PendingUploadOwners.PendingUploadOwners;
 
-  const applyBundle: HandoffImport["Service"]["applyBundle"] = Effect.fn(
-    "HandoffImport.applyBundle",
-  )(function* (input) {
-    if (parseThreadSegmentFromAttachmentId(input.bundle.attachmentId) !== "pending") {
+  /** The path of the caller's own pending upload `attachmentId`, named `what` in refusals. */
+  const pendingUpload = Effect.fn("HandoffImport.pendingUpload")(function* (
+    attachmentId: string,
+    uploadOwner: string,
+    what: string,
+  ) {
+    if (parseThreadSegmentFromAttachmentId(attachmentId) !== "pending") {
       return yield* new OrchestratorMcpFailure({
         code: "invalid_request",
-        message: "The bundle must be a pending upload from t3_attachment_prepare_upload.",
+        message: `The ${what} must be a pending upload from t3_attachment_prepare_upload.`,
       });
     }
-    if (!uploadOwners.owns(input.bundle.attachmentId, input.uploadOwner)) {
+    if (!uploadOwners.owns(attachmentId, uploadOwner)) {
       return yield* new OrchestratorMcpFailure({
         code: "invalid_request",
         message: "Only the caller that prepared a pending upload can import it.",
       });
     }
-    const bundlePath = resolveAttachmentPathById({
+    const uploadPath = resolveAttachmentPathById({
       attachmentsDir: config.attachmentsDir,
-      attachmentId: input.bundle.attachmentId,
+      attachmentId,
     });
-    if (bundlePath === null) {
+    if (uploadPath === null) {
       return yield* new OrchestratorMcpFailure({
         code: "invalid_request",
-        message: "The bundle upload was not found. Upload it again.",
+        message: `The ${what} upload was not found. Upload it again.`,
       });
     }
-    const cleanupPendingUpload = deletePendingAttachment(input.bundle.attachmentId).pipe(
+    return uploadPath;
+  });
+
+  const cleanupPendingUpload = (attachmentId: string) =>
+    deletePendingAttachment(attachmentId).pipe(
       Effect.provideService(ServerConfig.ServerConfig, config),
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.ignore,
-      Effect.andThen(uploadOwners.forget(input.bundle.attachmentId)),
+      Effect.andThen(uploadOwners.forget(attachmentId)),
     );
+
+  const readHistory: HandoffImport["Service"]["readHistory"] = Effect.fn(
+    "HandoffImport.readHistory",
+  )(function* (input) {
+    const historyPath = yield* pendingUpload(
+      input.history.attachmentId,
+      input.uploadOwner,
+      "history",
+    );
+    return yield* fileSystem.readFileString(historyPath).pipe(
+      Effect.flatMap(decodeHistory),
+      Effect.map((history) => history.items.filter(ImportedHistory.isPortableTurnItem)),
+      Effect.mapError(
+        () =>
+          new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "The thread's history could not be read. Move it again.",
+          }),
+      ),
+      Effect.ensuring(cleanupPendingUpload(input.history.attachmentId)),
+    );
+  });
+
+  const applyBundle: HandoffImport["Service"]["applyBundle"] = Effect.fn(
+    "HandoffImport.applyBundle",
+  )(function* (input) {
+    const bundlePath = yield* pendingUpload(input.bundle.attachmentId, input.uploadOwner, "bundle");
     return yield* Effect.gen(function* () {
       const currentSettings = yield* settings.getSettings.pipe(
         Effect.mapError(
@@ -148,10 +192,10 @@ const make = Effect.gen(function* () {
         branch: applied.branch,
         undo: applied.undo,
       } satisfies ThreadImportService.ImportedWorkspace;
-    }).pipe(Effect.ensuring(cleanupPendingUpload));
+    }).pipe(Effect.ensuring(cleanupPendingUpload(input.bundle.attachmentId)));
   });
 
-  return HandoffImport.of({ applyBundle });
+  return HandoffImport.of({ applyBundle, readHistory });
 });
 
 export const layer = Layer.effect(HandoffImport, make).pipe(

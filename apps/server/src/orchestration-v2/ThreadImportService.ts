@@ -86,6 +86,8 @@ export class ThreadImportService extends Context.Service<
         readonly linkOrigin: OrchestrationV2LinkOrigin | undefined;
         /** Prepares the thread's checkout, only when this import creates the thread. */
         readonly workspace?: Effect.Effect<ImportedWorkspace, E>;
+        /** Reads the thread's own history, only when this import creates the thread. */
+        readonly historyItems?: Effect.Effect<ReadonlyArray<ImportedHistory.PortableTurnItem>, E>;
       },
     ) => Effect.Effect<OrchestratorMcpThreadImportResult, ThreadImportError | E>;
   }
@@ -113,16 +115,24 @@ const make = Effect.gen(function* () {
 
   const historyEvents = (
     threadId: ThreadId,
+    items: ReadonlyArray<ImportedHistory.PortableTurnItem>,
     messages: OrchestratorMcpThreadImportInput["messages"],
-  ): ReadonlyArray<OrchestrationV2DomainEvent> =>
-    messages.flatMap((message, index) =>
+  ): ReadonlyArray<OrchestrationV2DomainEvent> => [
+    ...ImportedHistory.importedItemEvents({
+      prefix: IMPORT_EVENT_PREFIX,
+      threadId,
+      firstIndex: 0,
+      items,
+    }),
+    ...messages.flatMap((message, index) =>
       ImportedHistory.importedMessageEvents({
         prefix: IMPORT_EVENT_PREFIX,
         threadId,
-        index,
+        index: items.length + index,
         message,
       }),
-    );
+    ),
+  ];
 
   const importThread: ThreadImportService["Service"]["importThread"] = Effect.fn(
     "ThreadImportService.importThread",
@@ -136,6 +146,8 @@ const make = Effect.gen(function* () {
           .pipe(Effect.orElseSucceed(() => null));
         let landed = existing;
         if (existing === null) {
+          // Read before the checkout, so a history that cannot be read leaves nothing to undo.
+          const items = input.historyItems === undefined ? [] : yield* input.historyItems;
           const workspace = input.workspace === undefined ? undefined : yield* input.workspace;
           const now = yield* DateTime.now;
           const thread: OrchestrationV2AppThread = {
@@ -187,7 +199,7 @@ const make = Effect.gen(function* () {
                   occurredAt: now,
                   payload: thread,
                 },
-                ...historyEvents(threadId, input.messages),
+                ...historyEvents(threadId, items, input.messages),
               ],
             })
             .pipe(

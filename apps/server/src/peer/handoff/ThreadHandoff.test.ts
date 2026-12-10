@@ -198,6 +198,7 @@ const layerOrchestration = (
     ProviderAdapterRegistry.layerSingle(
       makeCapturingCodexAdapter(captured, {
         response: `${name} replied.`,
+        toolCall: { toolName: "Read", input: { path: "app.ts" }, output: `${name} read app.ts` },
         modelSelection,
         ...(holdTurn === undefined ? {} : { holdTurn }),
       }),
@@ -624,6 +625,12 @@ it.live.each([
         expect(there.messages.some((message) => message.text.includes("LAPTOP_QUESTION"))).toBe(
           true,
         );
+        // ...its tool calls too, as history of no run.
+        expect(
+          there.turnItems.filter(
+            (item) => item.type === "dynamic_tool" && item.output === "laptop read app.ts",
+          ),
+        ).toMatchObject([{ runId: null, toolName: "Read", input: { path: "app.ts" } }]);
         const [firstTurn] = yield* Ref.get(boxTurns);
         expect(firstTurn?.text).toContain("LAPTOP_QUESTION");
         expect(firstTurn?.text).toContain("Continue where it left off.");

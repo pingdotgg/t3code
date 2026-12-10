@@ -8,6 +8,8 @@ import {
   ThreadHandoffError,
   type OrchestrationV2AppThread,
   type OrchestrationV2ThreadHandoff,
+  type OrchestrationV2TurnItem,
+  OrchestratorMcpImportedHistory,
   type OrchestratorMcpImportedMessage,
   type ProjectId,
   type RuntimeMode,
@@ -26,6 +28,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as HttpBody from "effect/http/HttpBody";
@@ -36,6 +39,7 @@ import { runtimeModeRank } from "../../mcp/delegatedTaskModes.ts";
 import type * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import { AttachmentToolkit } from "../../mcp/toolkits/attachment/tools.ts";
 import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
+import * as ImportedHistory from "../../orchestration-v2/importedHistory.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
@@ -167,6 +171,54 @@ const checkoutReport = (moved: HandoffGit.HandoffExtra | undefined) => {
   return moved.uncommitted
     ? `${where}, whose last commit holds what was uncommitted when the thread moved.`
     : `${where}.`;
+};
+
+const UNSETTLED_ITEM_STATUSES: ReadonlySet<OrchestrationV2TurnItem["status"]> = new Set([
+  "pending",
+  "running",
+  "waiting",
+]);
+
+const encodeHistory = Schema.encodeEffect(Schema.fromJsonString(OrchestratorMcpImportedHistory));
+
+/** The thread's finished, portable items, without the attachments that stay here. */
+const portableHistory = (
+  items: ReadonlyArray<OrchestrationV2TurnItem>,
+): ReadonlyArray<ImportedHistory.PortableTurnItem> => {
+  const kept = new Set(
+    items
+      .filter(
+        (item) =>
+          ImportedHistory.isPortableTurnItem(item) &&
+          !("streaming" in item && item.streaming) &&
+          // Work still going on here would look unfinished there forever.
+          !UNSETTLED_ITEM_STATUSES.has(item.status),
+      )
+      .map((item) => item.id),
+  );
+  return items.flatMap((item): ReadonlyArray<ImportedHistory.PortableTurnItem> => {
+    // A tool call inside a subagent is part of that subagent's own work.
+    if (
+      !ImportedHistory.isPortableTurnItem(item) ||
+      !kept.has(item.id) ||
+      (item.parentItemId !== null && !kept.has(item.parentItemId))
+    )
+      return [];
+    switch (item.type) {
+      case "user_message":
+        return [{ ...item, attachments: [] }];
+      case "assistant_message": {
+        const { attachments: _attachments, ...rest } = item;
+        return [rest];
+      }
+      case "dynamic_tool": {
+        const { viewedImagePath: _viewedImagePath, ...rest } = item;
+        return [rest];
+      }
+      default:
+        return [item];
+    }
+  });
 };
 
 // History selection keeps or drops whole messages. Keep the branch inventory newest
@@ -526,19 +578,40 @@ const make = Effect.gen(function* () {
         ),
       );
 
-  /** Uploads the bundle there through its signed upload route. */
+  /** The thread's portable history, as the JSON file the move uploads. */
+  const historyFile = (threadId: ThreadId) =>
+    threads.getThreadProjection(threadId).pipe(
+      Effect.flatMap((projection) =>
+        encodeHistory({
+          items: portableHistory(
+            projection.visibleTurnItems
+              .filter((row) => row.visibility !== "synthetic")
+              .map((row) => row.item),
+          ),
+        }),
+      ),
+      Effect.mapError(
+        () =>
+          new ThreadHandoffError({
+            reason: "failed",
+            message: "The thread's history could not be read.",
+          }),
+      ),
+    );
+
+  /** Uploads a file of the move there through its signed upload route. */
   const upload = Effect.fn("ThreadHandoff.upload")(function* (
     scope: McpInvocationContext.McpThreadInvocationScope,
     environmentId: EnvironmentId,
-    packed: HandoffGit.HandoffPackage,
+    file: { readonly name: string; readonly mimeType: string; readonly bytes: Uint8Array },
   ) {
     const prepared = yield* forwarding
       .call(scope, AttachmentToolkit.tools.t3_attachment_prepare_upload, environmentId, {
         upload: {
           type: "file",
-          name: `${packed.snapshot.slice(0, 12)}.bundle`,
-          mimeType: "application/x-git-bundle",
-          sizeBytes: packed.bundleBytes,
+          name: file.name,
+          mimeType: file.mimeType,
+          sizeBytes: file.bytes.byteLength,
         },
       })
       .pipe(Effect.mapError(fromRemote));
@@ -549,19 +622,10 @@ const make = Effect.gen(function* () {
           (error) => new ThreadHandoffError({ reason: "failed", message: error.message }),
         ),
       );
-    const bytes = yield* fileSystem.readFile(packed.bundlePath).pipe(
-      Effect.mapError(
-        () =>
-          new ThreadHandoffError({
-            reason: "failed",
-            message: "The bundle could not be read.",
-          }),
-      ),
-    );
     const response = yield* httpClient
       .execute(
         HttpClientRequest.post(`${resolved.url}${prepared.relativeUrl}`).pipe(
-          HttpClientRequest.setBody(HttpBody.uint8Array(bytes, "application/x-git-bundle")),
+          HttpClientRequest.setBody(HttpBody.uint8Array(file.bytes, file.mimeType)),
         ),
       )
       .pipe(
@@ -692,7 +756,21 @@ const make = Effect.gen(function* () {
       const uploaded =
         packed === undefined
           ? undefined
-          : yield* upload(scope, handoff.environmentId, packed).pipe(
+          : yield* fileSystem.readFile(packed.bundlePath).pipe(
+              Effect.mapError(
+                () =>
+                  new ThreadHandoffError({
+                    reason: "failed",
+                    message: "The bundle could not be read.",
+                  }),
+              ),
+              Effect.flatMap((bytes) =>
+                upload(scope, handoff.environmentId, {
+                  name: `${packed.snapshot.slice(0, 12)}.bundle`,
+                  mimeType: "application/x-git-bundle",
+                  bytes,
+                }),
+              ),
               Effect.map((attachmentId) => ({
                 attachmentId,
                 branch: packed.branch,
@@ -716,6 +794,15 @@ const make = Effect.gen(function* () {
         : extras.some((extra) => extra.commit !== null && extra.lfs)
           ? ` Some moved subagent branches contain Git LFS pointers. ${LFS_DOWNLOAD_GUIDANCE}`
           : "";
+      const reports = subagentReports(subagents, extras);
+      const history = yield* upload(scope, handoff.environmentId, {
+        name: "history.json",
+        mimeType: "application/json",
+        bytes: new TextEncoder().encode(yield* historyFile(threadId)),
+      });
+      const reportedAt = DateTime.formatIso(yield* DateTime.now);
+      // What an older peer, which takes no history file, gets instead.
+      const conversationOnly = yield* conversation(threadId, reports);
       const importArgs = {
         source: {
           environmentId: hereId,
@@ -727,23 +814,41 @@ const make = Effect.gen(function* () {
         modelSelection: thread.modelSelection,
         runtimeMode: yield* modeWithinLink(handoff.environmentId, thread.runtimeMode),
         interactionMode: thread.interactionMode,
-        messages: yield* conversation(threadId, subagentReports(subagents, extras)),
+        history: { attachmentId: history },
+        // The first report holds the summary and newest subagents, so it goes last: newest.
+        messages: reports.toReversed().map((text): OrchestratorMcpImportedMessage => ({
+          role: "assistant",
+          text,
+          createdAt: reportedAt,
+        })),
         continuationPrompt: continuation.slice(0, 120_000 - lfsNotice.length) + lfsNotice,
         ...(subagentBranches.length === 0 ? {} : { subagentBranches }),
         ...(bundle === undefined ? {} : { bundle }),
+        ...(thread.group ? { group: thread.group } : {}),
       };
-      const importWith = (args: typeof importArgs & { readonly group?: ThreadGroup }) =>
+      const importWith = (
+        args: Omit<typeof importArgs, "history" | "group"> & {
+          readonly history?: typeof importArgs.history;
+          readonly group?: ThreadGroup;
+        },
+      ) =>
         forwarding.call(scope, ProjectToolkit.tools.t3_thread_import, handoff.environmentId, args);
-      const group = thread.group;
-      const importThere = group
-        ? importWith({ ...importArgs, group }).pipe(
-            Effect.catchIf(
-              (error) =>
-                refusesArgument(error, "group") && !refusesArgument(error, "subagentBranches"),
-              () => importWith(importArgs),
-            ),
-          )
-        : importWith(importArgs);
+      // An older peer takes neither the group nor the history file: it gets the conversation alone.
+      const importThere = importWith(importArgs).pipe(
+        Effect.catchIf(
+          (error) =>
+            (refusesArgument(error, "group") || refusesArgument(error, "history")) &&
+            !refusesArgument(error, "subagentBranches"),
+          (error) => {
+            const { history, group, ...older } = importArgs;
+            return importWith({
+              ...older,
+              ...(refusesArgument(error, "history") ? { messages: conversationOnly } : { history }),
+              ...(group === undefined || refusesArgument(error, "group") ? {} : { group }),
+            });
+          },
+        ),
+      );
       // Persist the fence before sending an import whose reply may be lost.
       if (handoff.confirmingImport !== true) {
         yield* setHandoff(

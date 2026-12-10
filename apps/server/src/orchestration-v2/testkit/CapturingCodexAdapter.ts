@@ -43,6 +43,12 @@ export const makeCapturingCodexAdapter = (
     readonly modelSelection: ModelSelection;
     /** Holds each turn open until this completes, so a test can act mid-turn. */
     readonly holdTurn?: Effect.Effect<void>;
+    /** A tool call each turn makes before its reply. */
+    readonly toolCall?: {
+      readonly toolName: string;
+      readonly input: unknown;
+      readonly output: unknown;
+    };
   },
 ) =>
   ({
@@ -96,8 +102,39 @@ export const makeCapturingCodexAdapter = (
             const providerTurnId = ProviderTurnId.make(
               `provider-turn:${turnInput.threadId}:${turnInput.runOrdinal}`,
             );
+            const common = {
+              threadId: turnInput.threadId,
+              runId: turnInput.runId,
+              nodeId: turnInput.rootNodeId,
+              providerThreadId: turnInput.providerThread.id,
+              providerTurnId,
+              nativeItemRef: null,
+              parentItemId: null,
+              status: "completed" as const,
+              title: null,
+              startedAt: eventTime,
+              completedAt: eventTime,
+              updatedAt: eventTime,
+            };
             yield* PubSub.publishAll(events, [
               providerTurnUpdate(turnInput, "completed", eventTime, eventTime),
+              ...(options.toolCall === undefined
+                ? []
+                : [
+                    {
+                      type: "turn_item.updated" as const,
+                      driver,
+                      turnItem: {
+                        ...common,
+                        id: TurnItemId.make(
+                          `turn-item:${turnInput.threadId}:${turnInput.runOrdinal}:tool`,
+                        ),
+                        ordinal: turnInput.runOrdinal * 100,
+                        type: "dynamic_tool" as const,
+                        ...options.toolCall,
+                      },
+                    },
+                  ]),
               {
                 type: "turn_item.updated",
                 driver,

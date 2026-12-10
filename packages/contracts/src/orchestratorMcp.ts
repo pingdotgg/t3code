@@ -6,6 +6,7 @@ import { AuthMcpClientAccess } from "./auth.ts";
 import {
   ContextTransferId,
   EnvironmentId,
+  ForwardCompatibleUnionArray,
   GitRefName,
   IsoDateTime,
   MessageId,
@@ -39,6 +40,7 @@ import { LastThreadTitleRegeneration, ThreadTitleRegeneration } from "./threadTi
 import {
   ThreadGroup,
   OrchestrationV2Actor,
+  OrchestrationV2TurnItemJson,
   OrchestrationV2CreationSource,
   OrchestrationV2DelegatedFrom,
   OrchestrationV2RunStatus,
@@ -718,6 +720,15 @@ export const OrchestratorMcpImportedMessage = Schema.Struct({
 });
 export type OrchestratorMcpImportedMessage = typeof OrchestratorMcpImportedMessage.Type;
 
+/**
+ * A moved thread's visible turn items, oldest first. They keep their kind and content; the
+ * receiving environment gives them its own ids and no run. Kinds it does not know are dropped.
+ */
+export const OrchestratorMcpImportedHistory = Schema.Struct({
+  items: ForwardCompatibleUnionArray(OrchestrationV2TurnItemJson.members, "type"),
+});
+export type OrchestratorMcpImportedHistory = typeof OrchestratorMcpImportedHistory.Type;
+
 export const MAX_HANDOFF_SUBAGENT_BRANCHES = 500;
 
 export const OrchestratorMcpThreadImportInput = Schema.Struct({
@@ -757,6 +768,14 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
         commit: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
       }),
     ).check(Schema.isMaxLength(MAX_HANDOFF_SUBAGENT_BRANCHES)),
+  ),
+  /**
+   * The thread's own history, uploaded with t3_attachment_prepare_upload as
+   * `OrchestratorMcpImportedHistory` JSON. It lands ahead of `messages`, which then hold only
+   * what the move adds.
+   */
+  history: Schema.optional(
+    Schema.Struct({ attachmentId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)) }),
   ),
   messages: Schema.Array(OrchestratorMcpImportedMessage).check(Schema.isMaxLength(2_000)),
   /** Sent as the thread's first message here, so its agent picks up where it left off. */
