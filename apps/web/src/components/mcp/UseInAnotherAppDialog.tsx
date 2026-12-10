@@ -18,7 +18,6 @@ import {
 import { useNavigate } from "@tanstack/react-router";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import * as Option from "effect/Option";
-import { Atom } from "effect/reactivity";
 import * as Result from "effect/Result";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { m } from "~/i18n/messages";
@@ -39,7 +38,6 @@ import {
 } from "~/hooks/useCopyToClipboard";
 import { useNowSecond } from "~/hooks/useNowSecond";
 import { readLocalApi } from "~/localApi";
-import { appAtomRegistry } from "~/rpc/atomRegistry";
 import {
   type EnvironmentPresentation,
   useEnvironmentIdentities,
@@ -64,31 +62,14 @@ import { toastManager } from "../ui/toast";
 import { WizardFooter, WizardHeader, WizardPanel, WizardPopup, WizardSteps } from "../ui/wizard";
 import { afterFailedCheck, resolveMcpGate } from "./mcpGate";
 import { MCP_APPS, type McpApp, mcpHandoffAction, OTHER_MCP_APP_STEPS } from "./mcpApps";
+import { closeUseInAnotherApp } from "./useInAnotherAppDialogStore";
 
-const requestAtom = Atom.make<{ readonly environmentId: EnvironmentId | null } | null>(null).pipe(
-  Atom.keepAlive,
-  Atom.withLabel("mcp:use-in-another-app"),
-);
-
-/** Opens the wizard for `environmentId`, or for the one Sharing & access picks when null. */
-export function openUseInAnotherApp(environmentId: EnvironmentId | null): void {
-  appAtomRegistry.set(requestAtom, { environmentId });
-}
-
-const close = () => appAtomRegistry.set(requestAtom, null);
-
-/** Hosted once at the root, so Cmd-K and Settings can open it from anywhere. */
-export function UseInAnotherAppDialogHost() {
-  const request = useAtomValue(requestAtom);
-  return request === null ? null : <UseInAnotherAppDialog requested={request.environmentId} />;
-}
-
-function UseInAnotherAppDialog({ requested }: { readonly requested: EnvironmentId | null }) {
+export function UseInAnotherAppDialog({ requested }: { readonly requested: EnvironmentId | null }) {
   const { environment, label } = useAccessEnvironment(requested);
   const gt = useGT();
   const title = `${gt`Use T3 Code in another app (MCP)`} · ${label ?? "T3 Code"}`;
   return (
-    <Dialog open onOpenChange={(open) => (open ? undefined : close())}>
+    <Dialog open onOpenChange={(open) => (open ? undefined : closeUseInAnotherApp())}>
       <WizardPopup>
         {environment !== null && hasCloudPublicConfig() ? (
           <Wizard key={environment.environmentId} environment={environment} title={title} />
@@ -205,7 +186,7 @@ function Wizard({
             </Button>
           ) : null}
           {step === 2 ? (
-            <Button onClick={close}>
+            <Button onClick={closeUseInAnotherApp}>
               <T>Done</T>
             </Button>
           ) : (
@@ -344,6 +325,8 @@ function useGate(environment: EnvironmentPresentation) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the server to check its tunnel once one exists
   useEffect(() => {
     if (canCheck) queueMicrotask(checkOnce);
+    // A tunnel that went away takes its check with it, so a new one is checked before it opens.
+    else queueMicrotask(() => setCheck("idle"));
   }, [canCheck]);
   // T3 Connect lists machines only once something asks, and a saved machine's gate reads that list.
   const discoverIfUnasked = useEffectEvent(() => {
@@ -353,14 +336,18 @@ function useGate(environment: EnvironmentPresentation) {
   useEffect(() => {
     if (isSignedIn) discoverIfUnasked();
   }, [isSignedIn]);
-  const waiting = gate.kind === "offline" || (connecting && gate.kind === "turn-on");
+  // An opened tunnel ends the attempt, so a tunnel turned off later offers Turn on again.
+  if (connecting && gate.kind === "open") setConnecting(false);
+  // An open gate keeps polling so the URL goes away if the host turns its tunnel off.
+  const polling =
+    gate.kind === "open" || gate.kind === "offline" || (connecting && gate.kind === "turn-on");
   const refreshLinkState = useEffectEvent(() => controller.linkState.refresh());
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the server's link state while the tunnel starts; the server has no push for it
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the server's link state while the tunnel starts or is in use; the server has no push for it
   useEffect(() => {
-    if (!waiting) return;
+    if (!polling) return;
     const interval = window.setInterval(() => refreshLinkState(), 5_000);
     return () => window.clearInterval(interval);
-  }, [waiting]);
+  }, [polling]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- stops showing Connecting once a started tunnel has had time to come up
   useEffect(() => {
     if (!connecting) return;
@@ -369,7 +356,7 @@ function useGate(environment: EnvironmentPresentation) {
   }, [connecting]);
   return {
     gate,
-    connecting: connecting && gate.kind !== "open",
+    connecting,
     check: runReachabilityCheck,
     // A disconnected machine cannot be checked; its list entry says when it is back.
     refreshList: () => void refreshDiscovery(),
@@ -420,7 +407,7 @@ function GateScreen({
           {/* Clerk's sign-in is its own modal, so this dialog closes first. */}
           <Button
             onClick={() => {
-              close();
+              closeUseInAnotherApp();
               openAuthPrompt();
             }}
           >
@@ -900,7 +887,7 @@ function ManageAccessButton({
     <Button
       variant="ghost"
       onClick={() => {
-        close();
+        closeUseInAnotherApp();
         void navigate({ to: "/settings/access", search: { machine: environment.environmentId } });
       }}
     >

@@ -5,6 +5,7 @@ import {
   AuthFilesystemReadScope,
   EnvironmentId,
   SOURCE_CONTROL_MEDIA_ASSET,
+  ThreadId,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import type { downloadAttachmentForPreview } from "../../lib/attachmentDownload";
@@ -39,7 +40,29 @@ vi.mock("./Dialog", () => ({ alert: harness.alert }));
 vi.mock("./Button", () => ({ Button: () => null }));
 vi.mock("./SheetHeader", () => ({ SheetHeader: () => null }));
 vi.mock("./AppText", () => ({ AppText: () => null }));
-vi.mock("../PdfPreview", () => ({ PdfPreview: () => null }));
+vi.mock("../PdfPreview", () => import("../PdfPreview.android"));
+vi.mock("../../features/files/FilePasswordPrompt", () => ({ FilePasswordPrompt: () => null }));
+vi.mock("../../features/files/FilePreviewFeedback", () => ({
+  FilePreviewLoading: ({ message }: { message: string }) => <p>{message}</p>,
+  FilePreviewNotice: ({ title }: { title: string }) => <p>{title}</p>,
+}));
+vi.mock("./ControlPill", () => ({
+  ControlPill: ({ label, onPress }: { label: string; onPress: () => void }) => (
+    <button onClick={onPress}>{label}</button>
+  ),
+}));
+vi.mock("../../lib/openExternalUrl", () => ({ tryOpenExternalUrl: vi.fn() }));
+vi.mock("react-native-pdf-jsi", () => ({
+  default: () => <p>Project manual</p>,
+}));
+vi.mock("expo-file-system", () => ({
+  File: class {
+    open() {
+      return { readBytes: () => new TextEncoder().encode("%PDF-"), close: () => {} };
+    }
+  },
+  FileMode: { ReadOnly: "r" },
+}));
 vi.mock("../MediaPreviewHeader", () => ({
   MediaPreviewHeader: ({ media }: { media: ReturnType<typeof useMediaActions> }) =>
     media.actions
@@ -70,7 +93,7 @@ vi.mock("expo", () => ({ requireNativeModule: vi.fn() }));
 vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn() }));
 vi.mock("expo-haptics", () => ({ notificationAsync: vi.fn() }));
 vi.mock("react-native", () => ({
-  Modal: () => null,
+  Modal: ({ children }: { children: ReactNode }) => children,
   Platform: { OS: "android", Version: 35 },
   View: ({ children }: { children: ReactNode }) => children,
 }));
@@ -236,4 +259,36 @@ it("closes the preview when the selected image cannot be resolved", async () => 
 
   expect(preview.onRequestClose).toHaveBeenCalledOnce();
   expect(harness.alert).toHaveBeenCalledOnce();
+});
+
+it("loads a workspace PDF when retried after reconnecting through a new address", async () => {
+  const unavailableUrl = "https://previous.test/manual.pdf";
+  const currentUrl = "https://reconnected.test/manual.pdf";
+  const localPdf = "file:///cache/manual.pdf";
+  const resource = {
+    _tag: "workspace-file",
+    threadId: ThreadId.make("thread"),
+    path: "/repo/manual.pdf",
+  } as const;
+  const pdf = {
+    kind: "pdf",
+    name: "manual.pdf",
+    uri: unavailableUrl,
+    actionsSource: { name: "manual.pdf", mimeType: "application/pdf", environmentId, resource },
+  } as const;
+  let reachableUrl: string | null = null;
+  harness.refreshAssetUrl.mockImplementation(async () => reachableUrl);
+  harness.download.mockImplementation(async ({ url }) => {
+    if (url !== reachableUrl) throw new Error("Address unreachable");
+    return { uri: localPdf, share: async () => {}, dispose: () => {} };
+  });
+  await using preview = await openGallery(pdf, [], false);
+  expect(preview.container.textContent).toContain("Could not load PDF");
+
+  reachableUrl = currentUrl;
+  const retry = [...preview.container.querySelectorAll("button")].find(
+    (button) => button.textContent === "Try again",
+  )!;
+  await act(async () => retry.click());
+  expect(preview.container.textContent).toBe("Project manual");
 });

@@ -2,8 +2,11 @@ import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as TestClock from "effect/testing/TestClock";
+import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as RpcSession from "../rpc/session.ts";
 import type { ConnectionCatalogEntry } from "./catalog.ts";
 import * as ConnectionDriver from "./driver.ts";
@@ -15,6 +18,7 @@ import {
   SshConnectionTarget,
   type PreparedConnection,
 } from "./model.ts";
+import * as ConnectionResolver from "./resolver.ts";
 
 const sshTarget = (connectionId: string) =>
   new SshConnectionTarget({
@@ -280,6 +284,159 @@ describe("ConnectionDriver", () => {
         ).pipe(Effect.scoped);
 
         expect(lease.prepared).toBe(connection.prepared);
+      }),
+    );
+  });
+
+  describe("direct-header bearer handshake diagnosis", () => {
+    const environmentId = EnvironmentId.make("environment-1");
+    const target = new BearerConnectionTarget({
+      environmentId,
+      label: "Mac mini",
+      connectionId: "bearer-1",
+    });
+    const entry: ConnectionCatalogEntry = {
+      target,
+      profile: Option.none(),
+      enabled: true,
+      alternateRoutes: [],
+    };
+    const transportFailure = new ConnectionTransientError({
+      reason: "transport",
+      detail: "Mac mini could not establish a WebSocket connection.",
+      hop: "server",
+      via: "direct",
+    });
+
+    const makeDriverLayer = (input: {
+      readonly socketHeaders?: Readonly<Record<string, string>>;
+      readonly fetchResponse: () => Promise<Response>;
+    }) => {
+      const fetchCalls: Array<string> = [];
+      const prepared: PreparedConnection = {
+        environmentId,
+        label: "Mac mini",
+        httpBaseUrl: "https://host.example.test",
+        socketUrl: "wss://host.example.test/ws",
+        ...(input.socketHeaders ? { socketHeaders: input.socketHeaders } : {}),
+        httpAuthorization: { _tag: "Bearer", token: "legacy-bearer-token" },
+        target,
+      };
+      const layer = ConnectionDriver.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(ConnectionResolver.ConnectionResolver, {
+              prepare: () => Effect.succeed(prepared),
+              prepareForUpdate: () => Effect.die("unused"),
+            }),
+            Layer.succeed(RpcSession.RpcSessionFactory, {
+              connect: () =>
+                Effect.succeed({
+                  ready: Effect.fail(transportFailure),
+                } as unknown as RpcSession.RpcSession),
+            }),
+            Layer.succeed(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization, {
+              authorizeBearer: () => Effect.die("unused"),
+              rememberCheckedDescriptor: () => Effect.void,
+              authorizeDpop: () => Effect.die("unused"),
+              authorizeDirectDpop: () => Effect.die("unused"),
+              authorizeDirectDpopHttp: () => Effect.die("unused"),
+              authorizeDpopHttp: () => Effect.die("unused"),
+              renewDpopBeforeExpiry: () => Effect.void,
+            }),
+            FetchHttpClient.layer.pipe(
+              Layer.provide(
+                Layer.succeed(FetchHttpClient.Fetch, (url) => {
+                  fetchCalls.push(String(url));
+                  return input.fetchResponse();
+                }),
+              ),
+            ),
+          ),
+        ),
+      );
+      return { layer, fetchCalls };
+    };
+
+    it.effect.each([
+      { credentialFailureReason: "session_expired", expectedCause: "session_expired" },
+      { credentialFailureReason: "session_revoked", expectedCause: "session_revoked" },
+    ] as const)(
+      "probes /api/auth/websocket-ticket/rpc on direct-header bearer handshake failure ($credentialFailureReason)",
+      ({ credentialFailureReason, expectedCause }) =>
+        Effect.gen(function* () {
+          const { layer, fetchCalls } = makeDriverLayer({
+            socketHeaders: { authorization: "Bearer legacy-bearer-token" },
+            fetchResponse: () =>
+              Promise.resolve(
+                Response.json(
+                  {
+                    _tag: "EnvironmentAuthInvalidError",
+                    code: "auth_invalid",
+                    reason: "invalid_credential",
+                    credentialFailureReason,
+                    traceId: `trace-${credentialFailureReason}`,
+                  },
+                  { status: 401 },
+                ),
+              ),
+          });
+
+          const error = yield* Effect.gen(function* () {
+            const driver = yield* ConnectionDriver.ConnectionDriver;
+            return yield* driver.connect(entry, () => Effect.void);
+          }).pipe(Effect.scoped, Effect.provide(layer), Effect.flip);
+
+          expect(error).toMatchObject({
+            _tag: "ConnectionBlockedError",
+            reason: "authentication",
+            failureCause: expectedCause,
+            hop: "server",
+            via: "direct",
+            traceId: `trace-${credentialFailureReason}`,
+          });
+          expect(fetchCalls).toEqual(["https://host.example.test/api/auth/websocket-ticket/rpc"]);
+        }),
+    );
+
+    it.effect(
+      "keeps the transport error when the bearer credential is still valid on the probe",
+      () =>
+        Effect.gen(function* () {
+          const { layer, fetchCalls } = makeDriverLayer({
+            socketHeaders: { authorization: "Bearer legacy-bearer-token" },
+            fetchResponse: () =>
+              Promise.resolve(
+                Response.json({
+                  ticket: "still-valid-ticket",
+                  expiresAt: "2026-06-06T01:00:00.000Z",
+                }),
+              ),
+          });
+
+          const error = yield* Effect.gen(function* () {
+            const driver = yield* ConnectionDriver.ConnectionDriver;
+            return yield* driver.connect(entry, () => Effect.void);
+          }).pipe(Effect.scoped, Effect.provide(layer), Effect.flip);
+
+          expect(error).toBe(transportFailure);
+          expect(fetchCalls).toEqual(["https://host.example.test/api/auth/websocket-ticket/rpc"]);
+        }),
+    );
+
+    it.effect("does not probe on transport failure when socketHeaders are absent", () =>
+      Effect.gen(function* () {
+        const { layer, fetchCalls } = makeDriverLayer({
+          fetchResponse: () => Promise.reject(new Error("unexpected probe")),
+        });
+
+        const error = yield* Effect.gen(function* () {
+          const driver = yield* ConnectionDriver.ConnectionDriver;
+          return yield* driver.connect(entry, () => Effect.void);
+        }).pipe(Effect.scoped, Effect.provide(layer), Effect.flip);
+
+        expect(error).toBe(transportFailure);
+        expect(fetchCalls).toEqual([]);
       }),
     );
   });

@@ -180,6 +180,36 @@ describe("promptStashStore", () => {
       vi.resetModules();
     }
   });
+
+  it("drops entries another tab cleared from storage but keeps them when storage cannot be read", async () => {
+    const sharedStorage = createMemoryStorage();
+    vi.stubGlobal("localStorage", sharedStorage);
+    vi.stubGlobal("window", new EventTarget());
+    vi.resetModules();
+    try {
+      const thisTab = await import("./promptStashStore");
+      thisTab.usePromptStashStore.getState().stashEntry(makeEntry({ id: "kept" }));
+      const getItem = vi.spyOn(sharedStorage, "getItem").mockImplementation(() => {
+        throw new DOMException("denied", "SecurityError");
+      });
+      window.dispatchEvent(Object.assign(new Event("storage"), { key: PROMPT_STASH_STORAGE_KEY }));
+      expect(thisTab.usePromptStashStore.getState().entries.map((entry) => entry.id)).toEqual([
+        "kept",
+      ]);
+      getItem.mockRestore();
+
+      sharedStorage.removeItem(PROMPT_STASH_STORAGE_KEY);
+      window.dispatchEvent(Object.assign(new Event("storage"), { key: null }));
+      expect(thisTab.usePromptStashStore.getState().entries).toEqual([]);
+
+      thisTab.usePromptStashStore.getState().stashEntry(makeEntry({ id: "new" }));
+      const saved = JSON.parse(sharedStorage.getItem(PROMPT_STASH_STORAGE_KEY) as string);
+      expect(saved.state.entries.map((entry: PromptStashEntry) => entry.id)).toEqual(["new"]);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
 });
 
 describe("prompt stash context records", () => {

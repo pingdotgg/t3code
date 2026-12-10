@@ -153,9 +153,14 @@ jobs:
             /etc/apt/blacksmith-ubuntu-mirrors.txt /etc/apt/sources.list.d/ubuntu.sources
           (
             set +e
-            sudo apt-get update -o Acquire::Languages=none \
-              -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false \
-              -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false &&
+            update() {
+              sudo apt-get update -o Acquire::Languages=none \
+                -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false \
+                -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false
+            }
+            # A mirror host mid-sync can serve an index that does not match its InRelease
+            # ("Mirror sync in progress?"). A later try usually reaches a synced host.
+            { update || { sleep 10 && update; } || { sleep 10 && update; }; } &&
               sudo apt-get install -y libsecret-1-dev pkg-config xvfb
             echo "$?" > "$RUNNER_TEMP/apt-status"
           ) > "$RUNNER_TEMP/apt.log" 2>&1 < /dev/null &
@@ -315,9 +320,14 @@ jobs:
             /etc/apt/blacksmith-ubuntu-mirrors.txt /etc/apt/sources.list.d/ubuntu.sources
           (
             set +e
-            sudo apt-get update -o Acquire::Languages=none \
-              -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false \
-              -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false &&
+            update() {
+              sudo apt-get update -o Acquire::Languages=none \
+                -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false \
+                -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false
+            }
+            # A mirror host mid-sync can serve an index that does not match its InRelease
+            # ("Mirror sync in progress?"). A later try usually reaches a synced host.
+            { update || { sleep 10 && update; } || { sleep 10 && update; }; } &&
               sudo apt-get install -y libsecret-1-dev pkg-config
             echo "$?" > "$RUNNER_TEMP/apt-status"
           ) > "$RUNNER_TEMP/apt.log" 2>&1 < /dev/null &

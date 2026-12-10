@@ -318,6 +318,12 @@ function ProjectScriptEditorForm({
   );
 
   const isEditing = request.scriptId != null;
+  // Another window can delete the action and add one with the same name, so the same id. Once
+  // gone it stays gone, so Save never overwrites the replacement.
+  const [removed, setRemoved] = useState(false);
+  if (!removed && isEditing && !scripts.some((script) => script.id === request.scriptId)) {
+    setRemoved(true);
+  }
 
   const close = () => {
     pendingSubmissionRef.current = null;
@@ -370,6 +376,10 @@ function ProjectScriptEditorForm({
       return;
     }
 
+    if (removed) {
+      setValidationError(m(msg("Script not found.")));
+      return;
+    }
     setValidationError(null);
     const createdScriptId = createdScriptIdRef.current;
     const scriptId = request.scriptId ?? createdScriptId;
@@ -618,7 +628,7 @@ function ProjectScriptEditorForm({
             variant="destructive-outline"
             className="mr-auto"
             disabled={isSaving || !canEditActions}
-            onClick={() => onRequestDelete(name)}
+            onClick={() => onRequestDelete(request.initial.name)}
           >
             <T context="verb, delete the action">Delete</T>
           </Button>

@@ -1,4 +1,4 @@
-import { CommandId, type ModelSelection, type ThreadId } from "@t3tools/contracts";
+import { CommandId, type ModelSelection, type RunId, type ThreadId } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -54,6 +54,7 @@ import {
   revertThreadCheckpoint,
   setThreadInteractionMode,
   setThreadRuntimeMode,
+  setThreadGroup,
   setThreadToolOverrides,
   pinThread,
   reorderPinnedThread,
@@ -86,6 +87,7 @@ export type LoadEarlierThreadHistoryInput = {
   readonly workAnchorId?: string;
   readonly detach?: boolean;
   readonly gapSeamItemId?: string;
+  readonly runId?: RunId | null;
 };
 
 function applySettle(
@@ -104,6 +106,7 @@ function applySettle(
         settledAt: thread.settledOverride === "settled" ? (thread.settledAt ?? now) : now,
         unsettledAt: null,
         activeOrderKey: null,
+        activeOrderAt: null,
         pinnedAt: null,
         pinOrderKey: null,
         snoozedAt: null,
@@ -160,11 +163,12 @@ export function createThreadEnvironmentAtoms<R, E>(
       input.threadId,
       input.throughEntryId,
       input.workAnchorId,
-      input.detach === undefined && input.gapSeamItemId === undefined
+      input.detach === undefined && input.gapSeamItemId === undefined && input.runId === undefined
         ? undefined
         : {
             ...(input.detach === undefined ? {} : { detach: input.detach }),
             ...(input.gapSeamItemId === undefined ? {} : { gapSeamItemId: input.gapSeamItemId }),
+            ...(input.runId === undefined ? {} : { runId: input.runId }),
           },
     );
   });
@@ -423,6 +427,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     setInteractionMode: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:set-interaction-mode",
       execute: setThreadInteractionMode,
+      scheduler,
+      concurrency,
+    }),
+    setGroup: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:set-group",
+      execute: setThreadGroup,
       scheduler,
       concurrency,
     }),
@@ -714,9 +724,10 @@ export function createThreadEnvironmentAtoms<R, E>(
       ...thread,
       pinOrderKey: input.orderKey,
     })),
-    reorderActive: optimistic.wrap(commands.reorderActive, (thread, input) => ({
+    reorderActive: optimistic.wrap(commands.reorderActive, (thread, input, now) => ({
       ...thread,
       activeOrderKey: input.orderKey,
+      activeOrderAt: now,
     })),
     // Shown at once, so a composer that releases its accepted pick keeps showing it.
     setModelSelection: optimistic.wrap(commands.setModelSelection, (thread, input) => ({

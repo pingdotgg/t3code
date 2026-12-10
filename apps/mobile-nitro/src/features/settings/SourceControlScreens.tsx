@@ -116,11 +116,23 @@ function IntegrationRow(props: {
           style={{ background: props.ready ? theme.online : theme.iconMuted, cornerRadius: 3.5 }}
         />
         {props.icon}
-        <Text fontSize={16} fontWeight="bold" color={theme.foreground} numberOfLines={1}>
+        <Text
+          fontSize={16}
+          fontWeight="bold"
+          color={theme.foreground}
+          numberOfLines={1}
+          iosRenderer="core-text"
+        >
           {props.label}
         </Text>
         {props.detail ? (
-          <Text fontSize={12} color={theme.secondary} numberOfLines={1} layout={{ flexShrink: 1 }}>
+          <Text
+            fontSize={12}
+            color={theme.secondary}
+            numberOfLines={1}
+            iosRenderer="core-text"
+            layout={{ flexShrink: 1 }}
+          >
             {props.detail}
           </Text>
         ) : null}

@@ -12,6 +12,7 @@ import * as Path from "effect/Path";
 import { Command } from "effect/cli";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
+import * as TestConsole from "effect/testing/TestConsole";
 
 import * as BootService from "../cloud/bootService.ts";
 import { doctorCommand, runDoctor } from "./doctor.ts";
@@ -74,6 +75,47 @@ it.effect("doctor --dry-run leaves the data directory and uploads alone", () =>
       "statev2.sqlite",
     ]);
   }).pipe(Effect.provide(Layer.mergeAll(layerHost, NetService.layer))),
+);
+
+it.effect("doctor names a settings file the server rejects, and why", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-doctor-settings-" });
+    const stateDir = path.join(baseDir, "userdata");
+    const settingsPath = path.join(stateDir, "settings.json");
+    yield* fs.makeDirectory(stateDir, { recursive: true });
+    yield* fs.writeFileString(settingsPath, `{ "backgroundActivityProfile": "custom" }`);
+    yield* SqlClient.SqlClient.pipe(
+      Effect.flatMap((sql) => sql`CREATE TABLE fixture (id INTEGER)`),
+      Effect.provide(NodeSqliteClient.layer({ filename: path.join(stateDir, "statev2.sqlite") })),
+    );
+
+    yield* Command.runWith(doctorCommand, { version: "0.0.0" })([
+      "--base-dir",
+      baseDir,
+      "--dry-run",
+    ]).pipe(
+      Effect.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromEnv({
+            env: {
+              T3CODE_PORT: "3773",
+              T3CODE_TRACE_FILE: path.join(baseDir, "trace", "trace.ndjson"),
+            },
+          }),
+        ),
+      ),
+    );
+
+    const output = (yield* TestConsole.logLines).join("\n");
+    assert.include(output, `Settings file rejected: ${settingsPath}`);
+    assert.include(output, "backgroundActivityProfile");
+    assert.equal(
+      yield* fs.readFileString(settingsPath),
+      `{ "backgroundActivityProfile": "custom" }`,
+    );
+  }).pipe(Effect.provide(Layer.mergeAll(layerHost, NetService.layer, TestConsole.layer))),
 );
 
 it.effect(

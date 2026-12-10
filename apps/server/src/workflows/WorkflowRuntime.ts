@@ -271,9 +271,10 @@ const loadProblem = (
   const cause = error.cause;
   const stack = cause instanceof Error ? (cause.stack ?? "") : "";
   const name = loadedFrom.split(/[\\/]/).at(-1) ?? loadedFrom;
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   // Node names the place as `file:///…/name.ts:12` or `…/name.ts:12:5`, with a `?n` when reloaded.
-  const at = stack.split(name).find((rest) => /^(\?\d+)?:\d+/.test(rest));
-  const line = at === undefined ? undefined : Number(/^(?:\?\d+)?:(\d+)/.exec(at)?.[1]);
+  const match = new RegExp(`(?:^|[\\\\/])${escaped}(?:\\?\\d+)?:(\\d+)`).exec(stack);
+  const line = match === null ? undefined : Number(match[1]);
   return { message: text(cause), file, ...(line === undefined ? {} : { line }) };
 };
 

@@ -16,6 +16,7 @@ import {
   MessageId,
   ModelSelection,
   OrchestrationMessageContext,
+  PastedTextAttachmentSource,
   ProjectId,
   ProviderInteractionMode,
   RuntimeMode,
@@ -57,6 +58,7 @@ const QueuedAttachment = Schema.Struct({
   width: Schema.Number,
   height: Schema.Number,
   thumbnailPath: Schema.String,
+  source: Schema.optional(PastedTextAttachmentSource),
 });
 
 const QueuedNewChat = Schema.Struct({
@@ -358,7 +360,8 @@ function retryOrFail(chat: QueuedNewChat, cause: Cause.Cause<unknown>, fallback:
  * head, as apps/mobile's outbox prepares it; null when that failed and the chat was settled.
  */
 async function pullRequestWorkspace(chat: QueuedNewChat) {
-  if (chat.pullRequestReference === undefined)
+  // Older builds saved the pull request even for a Current checkout chat.
+  if (chat.pullRequestReference === undefined || chat.workspaceMode !== "worktree")
     return { workspaceMode: chat.workspaceMode, branch: chat.branch, worktreePath: null };
   const checkout = await runAtomCommand(
     appAtomRegistry,

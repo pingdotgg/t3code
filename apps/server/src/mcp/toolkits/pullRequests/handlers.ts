@@ -77,6 +77,7 @@ import {
   type ThreadPullRequestEntry,
   alreadyEndedWatchNext,
   CHECKS_ALREADY_PASSED_WATCH_NEXT,
+  snoozedUnwatchNext,
   CHILD_PULL_REQUEST_REPORT_NEXT,
 } from "./tools.ts";
 
@@ -479,7 +480,9 @@ const make = Effect.gen(function* () {
             ? { ...result, next: alreadyEndedWatchNext(result.state) }
             : result.checksState === "passing"
               ? { ...result, next: CHECKS_ALREADY_PASSED_WATCH_NEXT }
-              : result,
+              : result.snoozedUntil !== undefined
+                ? { ...result, next: snoozedUnwatchNext(result.snoozedUntil) }
+                : result,
         ),
         Effect.catchTags({
           PullRequestWatchThreadNotFoundError: (error) =>

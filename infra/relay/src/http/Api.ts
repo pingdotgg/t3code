@@ -27,6 +27,7 @@ import {
   RelayApi,
   RelayAgentActivityPublishProofExpiredError,
   RelayAgentActivityPublishProofInvalidError,
+  RelayAgentActivityPublishRateLimitedError,
   RelayClientAuth,
   RelayClientPrincipal,
   RelayAccessTokenType,
@@ -56,6 +57,7 @@ import {
   RelayHostRequestInvalidError,
   RelayHostRequestNotFoundError,
   RelayHostRequestRateLimitedError,
+  RelayMobileDeviceNotRegisteredError,
 } from "@t3tools/contracts/relay";
 import {
   normalizeRelayIssuer,
@@ -772,15 +774,25 @@ export const layerMobileApi = HttpApiBuilder.group(
       )
       .handle(
         "registerLiveActivity",
-        Effect.fn("relay.api.mobile.registerLiveActivity")(function* (args) {
-          const { payload } = args;
-          const { userId, token } = yield* RelayClientPrincipal;
-          const proofKeyThumbprint = yield* requireDpopPrincipalScope("mobile:registration");
-          yield* requireDpopThumbprint(proofKeyThumbprint, {
-            expectedAccessToken: token,
-          }).pipe(Effect.provideService(DpopProofs.DpopProofReplay, dpopProofs));
-          return yield* registrations.registerLiveActivity({ userId, payload });
-        }, mapRelayCommonApiErrors("invalid_dpop")),
+        Effect.fn("relay.api.mobile.registerLiveActivity")(
+          function* (args) {
+            const { payload } = args;
+            const { userId, token } = yield* RelayClientPrincipal;
+            const proofKeyThumbprint = yield* requireDpopPrincipalScope("mobile:registration");
+            yield* requireDpopThumbprint(proofKeyThumbprint, {
+              expectedAccessToken: token,
+            }).pipe(Effect.provideService(DpopProofs.DpopProofReplay, dpopProofs));
+            return yield* registrations.registerLiveActivity({ userId, payload });
+          },
+          mapRelayCommonApiErrors("invalid_dpop"),
+          mapErrorTags({
+            LiveActivityDeviceNotRegisteredError: (_error, traceId) =>
+              new RelayMobileDeviceNotRegisteredError({
+                code: "mobile_device_not_registered",
+                traceId,
+              }),
+          }),
+        ),
       )
       .handle(
         "getAgentActivitySnapshot",
@@ -1418,6 +1430,7 @@ export const layerServerApi = HttpApiBuilder.group(
   "server",
   Effect.fnUntraced(function* (handlers) {
     const publisher = yield* AgentActivityPublisher.AgentActivityPublisher;
+    const publishRateLimiter = yield* AgentActivityPublisher.AgentActivityPublishRateLimiter;
     const publishSignatures = yield* EnvironmentPublishSignatures.EnvironmentPublishSignatures;
     const heldHooks = yield* HeldHooks.HeldHooks;
     const requireOwnEnvironment =
@@ -1437,6 +1450,18 @@ export const layerServerApi = HttpApiBuilder.group(
           if (principal.environmentId !== params.environmentId) {
             return yield* new HttpApiError.Unauthorized({});
           }
+          if (!(yield* publishRateLimiter.allow(params.environmentId))) {
+            yield* HttpEffect.appendPreResponseHandler((_request, response) =>
+              Effect.succeed(
+                HttpServerResponse.setHeader(
+                  response,
+                  "retry-after",
+                  String(AgentActivityPublisher.AGENT_ACTIVITY_PUBLISH_RATE_LIMIT.periodSeconds),
+                ),
+              ),
+            );
+            return yield* new AgentActivityPublisher.AgentActivityPublishRateLimited({});
+          }
           yield* publishSignatures.verify({
             environmentId: params.environmentId,
             environmentPublicKey: principal.environmentPublicKey,
@@ -1451,6 +1476,13 @@ export const layerServerApi = HttpApiBuilder.group(
           });
         },
         mapErrorTags({
+          AgentActivityPublishRateLimited: (_error, traceId) =>
+            new RelayAgentActivityPublishRateLimitedError({
+              code: "agent_activity_publish_rate_limited",
+              retryAfterSeconds:
+                AgentActivityPublisher.AGENT_ACTIVITY_PUBLISH_RATE_LIMIT.periodSeconds,
+              traceId,
+            }),
           EnvironmentPublishSignatureExpired: (_error, traceId) =>
             new RelayAgentActivityPublishProofExpiredError({
               code: "agent_activity_publish_proof_expired",
@@ -1710,6 +1742,7 @@ const RelayCommonPersistenceError = Schema.Union([
   EnvironmentCredentials.EnvironmentCredentialRevokePersistenceError,
   DpopProofs.DpopProofReplayPersistenceError,
   LiveActivities.LiveActivityTargetListPersistenceError,
+  LiveActivities.LiveActivityEnvironmentTargetListPersistenceError,
   AgentActivityRows.AgentActivityRowUpsertPersistenceError,
   AgentActivityRows.AgentActivityRowDeletePersistenceError,
   AgentActivityRows.AgentActivityRowListPersistenceError,

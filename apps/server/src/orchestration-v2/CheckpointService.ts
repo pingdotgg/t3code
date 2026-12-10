@@ -1046,6 +1046,9 @@ export const layer: Layer.Layer<
               ordinalWithinScope: input.ordinalWithinScope,
               excludePaths: input.nested.get(scope.id),
             }).pipe(
+              Effect.catchTags({
+                VcsUnsupportedOperationError: () => Effect.void,
+              }),
               Effect.catch((cause) =>
                 Effect.logWarning("orchestration V2 repository baseline capture failed", {
                   scopeId: scope.id,

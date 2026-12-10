@@ -61,7 +61,7 @@ export function AboutScreen() {
           icon="atom"
           title={m(msg("Renderer"))}
           // oxlint-disable-next-line t3code/no-untranslated-copy -- framework name and version
-          detail="Nitro UI 0.3.0"
+          detail="Nitro UI 0.4.0"
         />
         <GroupedRow
           icon="cpu"
@@ -272,7 +272,12 @@ export function LicensesScreen() {
                     <Text fontSize={16} color={theme.foreground} numberOfLines={2}>
                       {entry.name}
                     </Text>
-                    <Text fontSize={13} color={theme.secondary} numberOfLines={1}>
+                    <Text
+                      fontSize={13}
+                      color={theme.secondary}
+                      numberOfLines={1}
+                      iosRenderer="core-text"
+                    >
                       {`${m(entry.version)} · ${entry.license}`}
                     </Text>
                   </View>

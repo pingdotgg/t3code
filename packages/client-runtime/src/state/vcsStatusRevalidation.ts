@@ -14,12 +14,16 @@ export interface VcsStatusRevalidationTarget {
  * `subscribeWake` (debounced) and whenever `connected`, if given, is true on
  * mount or turns true. Listening ends with the last subscriber.
  */
-export function createVcsStatusRevalidationAtomFamily<R>(input: {
+export function createVcsStatusRevalidationAtomFamily<
+  R,
+  TInput extends { readonly cwd: string } = { readonly cwd: string },
+>(input: {
   readonly refreshStatus: AtomCommand<
-    { readonly environmentId: EnvironmentId; readonly input: { readonly cwd: string } },
+    { readonly environmentId: EnvironmentId; readonly input: TInput },
     R,
     unknown
   >;
+  readonly makeInput?: (cwd: string) => TInput;
   readonly connected?: (environmentId: EnvironmentId) => Atom.Atom<boolean>;
   readonly subscribeWake?: (wake: () => void) => () => void;
   readonly wakeDebounceMs?: number;
@@ -30,10 +34,11 @@ export function createVcsStatusRevalidationAtomFamily<R>(input: {
     const key = `${environmentId}:${cwd}`;
 
     const refresh = async (registry: AtomRegistry.AtomRegistry) => {
+      const refreshInput = (input.makeInput?.(cwd) ?? { cwd }) as TInput;
       const result = await runAtomCommand(
         registry,
         input.refreshStatus,
-        { environmentId, input: { cwd } },
+        { environmentId, input: refreshInput },
         { reportFailure: false },
       );
       input.onRefreshed?.(result);

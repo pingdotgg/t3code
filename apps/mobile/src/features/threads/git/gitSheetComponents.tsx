@@ -33,7 +33,10 @@ export function statusSummary(
   gitStatus: {
     readonly isRepo?: boolean;
     readonly hasWorkingTreeChanges?: boolean;
-    readonly workingTree?: { readonly files: readonly { readonly path: string }[] };
+    readonly workingTree?: {
+      readonly files: readonly { readonly path: string }[];
+      readonly fileCount?: number | undefined;
+    };
     readonly aheadCount?: number;
     readonly behindCount?: number;
     readonly pr?: { readonly state?: string; readonly number?: number } | null;
@@ -51,7 +54,7 @@ export function statusSummary(
 
   const parts: string[] = [];
   if (gitStatus.hasWorkingTreeChanges) {
-    const fileCount = gitStatus.workingTree?.files.length ?? 0;
+    const fileCount = gitStatus.workingTree?.fileCount ?? gitStatus.workingTree?.files.length ?? 0;
     parts.push(
       resolve(
         msg`${plural(

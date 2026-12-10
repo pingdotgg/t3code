@@ -296,6 +296,7 @@ it("falls back to local file paths when files exceed attachment limits", async (
   const setThreadError = vi.fn();
   const addComposerFilesToDraft = vi.fn(() => ({ addedIds: [], committedIds: [] }));
   const pathsByFile = new Map<File, string>();
+  let reservedCount: number = PROVIDER_SEND_TURN_MAX_ATTACHMENTS;
   const insertLocalFileFallbackPaths = vi.fn<
     (
       entries: ReadonlyArray<LocalFilePathFallbackEntry>,
@@ -330,8 +331,8 @@ it("falls back to local file paths when files exceed attachment limits", async (
     isRevertingCheckpointRef: { current: false },
     setThreadError,
     // Even at full attachment capacity, a local path fallback does not consume an upload slot.
-    countReservedAttachments: () => PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-    addComposerImage: () => [],
+    countReservedAttachments: () => reservedCount,
+    addComposerImage: (image) => [image.id],
     addComposerImagesToDraft: () => [],
     addComposerFilesToDraft,
     removeComposerImageFromDraft: () => {},
@@ -415,5 +416,19 @@ it("falls back to local file paths when files exceed attachment limits", async (
   expect(setThreadError).toHaveBeenLastCalledWith(
     threadId,
     `You can attach up to ${PROVIDER_SEND_TURN_MAX_ATTACHMENTS} files per message.`,
+  );
+
+  // With one slot left and no local path, an image too large to compress does not take the slot from a valid one.
+  reservedCount = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1;
+  compression.prepare.mockReset().mockImplementation(compress);
+  const unpathedHugePng = oversizedFile("huge.png", MAX_COMPRESSIBLE_SOURCE_BYTES + 1, "image/png");
+  const validPng = pastedImage();
+  const oneSlot = await act(() => intake.stageComposerAttachments([unpathedHugePng, validPng]));
+  expect(oneSlot).toEqual({ inserted: false, staged: 1 });
+  expect(compression.prepare).toHaveBeenCalledOnce();
+  expect(compression.prepare.mock.lastCall?.[0]).toBe(validPng);
+  expect(setThreadError).toHaveBeenLastCalledWith(
+    threadId,
+    "'huge.png' is too large to attach, even after compression.",
   );
 });

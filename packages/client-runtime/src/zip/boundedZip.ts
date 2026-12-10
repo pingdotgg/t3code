@@ -102,6 +102,7 @@ export async function boundedZip(
       };
       stream
         .on("data", (chunk) => {
+          if (stopped) return;
           // JSZip defers resume(), so a pause from an abort listener could be undone; check per chunk.
           if (signal?.aborted) return stop(signal.reason);
           total += chunk.length;

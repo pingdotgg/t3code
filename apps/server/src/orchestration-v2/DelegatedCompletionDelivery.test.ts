@@ -58,6 +58,7 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationService from "./ProviderContinuationService.ts";
+import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 
 const layerPlatformTest = Layer.merge(
   Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
@@ -86,12 +87,47 @@ const layerCheckpointStoreTest = CheckpointStore.layer.pipe(
 );
 
 const driver = ProviderDriverKind.make("codex");
+const childSessionCapabilities = {
+  ...CodexProviderCapabilitiesV2,
+  sessions: {
+    ...CodexProviderCapabilitiesV2.sessions,
+    supportsMultipleProviderThreadsPerSession: false,
+  },
+};
+// Like a Claude process running a native subagent it resumed: no roster lists that work.
+const sessionsRunningNativeSubagents = new Set<ProviderSessionId>();
 const orchestrationAdapter = {
   instanceId: modelSelection.instanceId,
   driver,
   getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
-  openSession: () => Effect.die("sessions are not used by delegated completion tests"),
+  openSession: (input) =>
+    Effect.map(
+      DateTime.now,
+      (now) =>
+        ({
+          instanceId: modelSelection.instanceId,
+          driver,
+          providerSessionId: input.providerSessionId,
+          providerSession: {
+            id: input.providerSessionId,
+            driver,
+            providerInstanceId: modelSelection.instanceId,
+            status: "ready",
+            cwd: "/repo",
+            model: modelSelection.model,
+            capabilities: childSessionCapabilities,
+            createdAt: now,
+            updatedAt: now,
+            lastError: null,
+          },
+          events: Stream.never,
+          backgroundTasksEndWithProcess: true,
+          hasPendingBackgroundWork: Effect.sync(() =>
+            sessionsRunningNativeSubagents.has(input.providerSessionId),
+          ),
+        }) as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime,
+    ),
 } as ProviderAdapter.ProviderAdapterV2["Service"];
 const providerInstance = {
   instanceId: modelSelection.instanceId,
@@ -3215,9 +3251,17 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
       pendingBackgroundTasks: [{ taskId: "dev-server", kind: "command" as const }],
       released: false,
     },
+    // regression: #52344
+    {
+      name: "keeps while its process runs a resumed native subagent",
+      key: "-native-subagent",
+      pendingBackgroundTasks: [],
+      runsNativeSubagent: true,
+      released: false,
+    },
   ])(
     "queues a child result without creating a provider history handoff and $name its process",
-    ({ key, pendingBackgroundTasks, released }) =>
+    ({ key, pendingBackgroundTasks, runsNativeSubagent = false, released }) =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const eventSink = yield* EventSink.EventSinkV2;
@@ -3251,33 +3295,19 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
         const providerThreadId = ProviderThreadId.make(
           `provider-thread:result-message${key}-child`,
         );
+        const providerSessionId = ProviderSessionId.make(
+          `provider-session:result-message${key}-child`,
+        );
+        if (runsNativeSubagent) sessionsRunningNativeSubagents.add(providerSessionId);
+        yield* (yield* ProviderSessionManager.ProviderSessionManagerV2).open({
+          threadId: child.childThreadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: null },
+        });
         yield* eventSink.write({
           commandId: CommandId.make(`command:result-message${key}-child-provider`),
           events: [
-            {
-              id: EventId.make(`event:result-message${key}-child-session`),
-              type: "provider-session.attached",
-              threadId: child.childThreadId,
-              occurredAt: now,
-              payload: {
-                id: ProviderSessionId.make(`provider-session:result-message${key}-child`),
-                driver,
-                providerInstanceId: modelSelection.instanceId,
-                status: "ready",
-                cwd: "/repo",
-                model: modelSelection.model,
-                capabilities: {
-                  ...CodexProviderCapabilitiesV2,
-                  sessions: {
-                    ...CodexProviderCapabilitiesV2.sessions,
-                    supportsMultipleProviderThreadsPerSession: false,
-                  },
-                },
-                createdAt: now,
-                updatedAt: now,
-                lastError: null,
-              },
-            },
             {
               id: EventId.make(`event:result-message${key}-child-provider`),
               type: "provider-thread.updated",

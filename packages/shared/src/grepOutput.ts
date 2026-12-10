@@ -31,12 +31,24 @@ const RIPGREP_NUMBERED_LINE = /^\d+:/;
 export function parseGrepOutput(
   output: string,
   root: string,
+  options?: { readonly searchedFile?: boolean },
 ): ReadonlyArray<GrepOutputResult> | undefined {
   const matches: Array<{ fileName: string; line: number; text: string }> = [];
   const notes: string[] = [];
   let file: string | undefined;
   let ripgrepFormat: "heading" | "inline" | undefined;
   const lines = output.split(/\r?\n/);
+  // `searchedFile`: `root` is one file, which ripgrep prints no name for unless `-H` repeats `root`.
+  if (
+    options?.searchedFile === true &&
+    lines.every(
+      (line) =>
+        !line.trim() ||
+        (RIPGREP_NUMBERED_LINE.test(line) && line !== root && !line.startsWith(`${root}:`)),
+    )
+  ) {
+    file = root;
+  }
   for (const [index, line] of lines.entries()) {
     const trimmed = line.trim();
     if (!trimmed) {

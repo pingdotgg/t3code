@@ -29,6 +29,10 @@ describe("composer list continuation", () => {
     );
   });
 
+  it("does not treat a ten-digit number as a list marker", () => {
+    expect(listContinuationForEnter("1234567890. foo", 15)).toBeNull();
+  });
+
   it("exits the list on an empty item", () => {
     expect(applyEdit("1. foo\n2. ", listContinuationForEnter("1. foo\n2. ", 10)!)).toBe("1. foo\n");
     expect(applyEdit("- ", listContinuationForEnter("- ", 2)!)).toBe("");

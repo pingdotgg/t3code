@@ -343,6 +343,8 @@ function SecretRequestField(props: {
         data-1p-ignore
         data-lpignore="true"
         data-bwignore
+        // Edge adds its own reveal button to password inputs; this field has its own toggle.
+        className="[&_input::-ms-reveal]:hidden"
         placeholder={input.placeholder}
         value={props.value}
         disabled={props.disabled}

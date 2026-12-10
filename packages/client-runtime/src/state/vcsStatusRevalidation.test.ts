@@ -75,4 +75,22 @@ describe("createVcsStatusRevalidationAtomFamily", () => {
       vi.useRealTimers();
     }
   });
+  it("forwards custom refresh inputs built by makeInput", () => {
+    const connectedAtom = Atom.make(true);
+    const run = vi.fn(() => Effect.succeed(null));
+    const family = createVcsStatusRevalidationAtomFamily({
+      refreshStatus: { label: "refresh-status", run },
+      connected: () => connectedAtom,
+      makeInput: (cwd) => ({ cwd, omitResult: true as const }),
+    });
+    const registry = AtomRegistry.make();
+    const unmount = registry.mount(family({ environmentId, cwd: "/repo" }));
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledWith(expect.anything(), {
+      environmentId,
+      input: { cwd: "/repo", omitResult: true },
+    });
+    unmount();
+    registry.dispose();
+  });
 });

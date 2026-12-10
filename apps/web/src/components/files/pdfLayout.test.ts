@@ -22,6 +22,8 @@ describe("mixed-height page layout", () => {
     for (const index of [0, 1, 2])
       expect(currentPdfPage(offsets, 3, pdfPageScrollTop(offsets, index))).toBe(index);
     expect(pdfPageScrollTop(offsets, 7)).toBe(0);
+    // Measured pages can come in shorter than estimated, leaving the scroll offset past the end.
+    expect(currentPdfPage(offsets, 3, offsets[3]!)).toBe(2);
   });
 
   it("mounts pages within a viewport above and two below", () => {

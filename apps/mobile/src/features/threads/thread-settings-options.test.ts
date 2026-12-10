@@ -18,6 +18,7 @@ import {
 import {
   RUNTIME_MODE_CHOICES,
   resolveNewThreadRuntimeMode,
+  runtimeModeChoicesForBoth,
   withManagedRuntimeModeLimits,
 } from "./thread-settings-options";
 
@@ -68,6 +69,22 @@ const effortDescriptor: Extract<ProviderOptionDescriptor, { type: "select" }> = 
   currentValue: "high",
   promptInjectedValues: ["ultrathink"],
 };
+
+describe("runtime choices while a model is staged", () => {
+  it("offers only modes the applied model also takes, with its reasons", () => {
+    const choice = (mode: RuntimeMode, disabledReason?: string) => ({
+      ...RUNTIME_MODE_CHOICES.find((entry) => entry.mode === mode)!,
+      ...(disabledReason === undefined ? {} : { disabledReason }),
+    });
+    const staged = [choice("approval-required"), choice("auto"), choice("full-access")];
+    const applied = [choice("approval-required"), choice("full-access", "Capped by policy")];
+
+    expect(runtimeModeChoicesForBoth(staged, applied)).toEqual([
+      choice("approval-required"),
+      choice("full-access", "Capped by policy"),
+    ]);
+  });
+});
 
 describe("fast mode switch", () => {
   // regression: #29729 Cursor reports Fast on by default, but its picker shows an unset fastMode as off

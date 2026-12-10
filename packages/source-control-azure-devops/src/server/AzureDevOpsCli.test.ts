@@ -195,6 +195,46 @@ describe("AzureDevOpsCli.layer", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect.each([
+    "https://dev.azure.com/acme/my%20project/_git/repo",
+    "https://acme@dev.azure.com/acme/my%20project/_git/repo",
+    "https://acme.visualstudio.com/my%20project/_git/repo",
+    "git@ssh.dev.azure.com:v3/acme/my%20project/repo",
+  ])("looks up the organization, project and repository a pasted URL names: %s", (repository) =>
+    Effect.gen(function* () {
+      mockRun.mockReturnValueOnce(
+        Effect.succeed(
+          processOutput(
+            JSON.stringify({
+              name: "repo",
+              webUrl: "https://dev.azure.com/acme/my%20project/_git/repo",
+              remoteUrl: "https://dev.azure.com/acme/my%20project/_git/repo",
+              sshUrl: "git@ssh.dev.azure.com:v3/acme/my%20project/repo",
+              project: { name: "my project" },
+            }),
+          ),
+        ),
+      );
+
+      const az = yield* AzureDevOpsCli.AzureDevOpsCli;
+      yield* az.getRepositoryCloneUrls({ cwd: "/somewhere", repository });
+
+      const args = mockRun.mock.calls.at(-1)?.[0].args ?? [];
+      const orgFlag = args.findIndex((arg) => /^--org(?:anization)?$/u.test(arg));
+      expect({
+        organization: orgFlag === -1 ? null : args[orgFlag + 1],
+        project: args.find((arg) => arg.startsWith("--project=")),
+        repository: args.find((arg) => arg.startsWith("--repository=")),
+      }).toEqual({
+        organization: expect.stringMatching(
+          /^https:\/\/(?:dev\.azure\.com\/acme|acme\.visualstudio\.com)$/u,
+        ),
+        project: "--project=my project",
+        repository: "--repository=repo",
+      });
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("runs az only for a reference that holds a pull request number", () =>
     Effect.gen(function* () {
       const az = yield* AzureDevOpsCli.AzureDevOpsCli;
@@ -298,12 +338,84 @@ describe("azureCliInvocation", () => {
 
   it.effect("runs the install's interpreter in UTF-8 mode", () =>
     Effect.gen(function* () {
-      assert.deepStrictEqual(yield* invocationFor(msi), {
+      const { batchArgs, ...invocation } = yield* invocationFor(msi);
+      assert.deepStrictEqual(invocation, {
         command: msi.interpreter,
         args: ["-X", "utf8", "-IBm", "azure.cli"],
         env: { AZ_INSTALLER: "MSI" },
       });
+      // The batch runs in the same isolated UTF-8 interpreter, so the checkout is never on its path.
+      assert.deepStrictEqual(batchArgs?.slice(0, 4), ["-X", "utf8", "-IB", "-c"]);
     }),
+  );
+});
+
+describe("AzureDevOpsCli.executeAll", () => {
+  const interpreter = "C:\\CLI2\\python.exe";
+  const windows = Layer.mergeAll(
+    layerSupport,
+    Layer.succeed(HostProcess.Platform, "win32"),
+    Layer.succeed(HostProcess.Environment, { PATH: "C:\\tools" }),
+    Layer.succeed(SpawnExecutableResolution, async () => "C:\\CLI2\\wbin\\az.cmd"),
+    Layer.succeed(AzureCliInstallLocation, () => ({ interpreter, installer: "MSI" as const })),
+  );
+  const show = (id: string) => ["repos", "pr", "show", "--detect", "false", "--id", id];
+
+  it.effect("answers reads from one interpreter and asks again for the one that failed", () =>
+    Effect.gen(function* () {
+      mockRun.mockImplementation((input) => {
+        const boundary = input.args.at(-1) ?? "";
+        return Effect.succeed(
+          input.stdin === undefined
+            ? processOutput(`{"again":${input.args.at(-1)}}`)
+            : {
+                // Python writes `\r\n` on Windows; the second command failed and the third ended without a newline.
+                ...processOutput(
+                  `{"id":1}\r\n${boundary} 0\r\n${boundary} 1\r\n{"id":3}${boundary} 0\r\n`,
+                ),
+                stderr: `${boundary} 0\r\nERROR: TF401180\r\n${boundary} 1\r\n${boundary} 0\r\n`,
+              },
+        );
+      });
+      const az = yield* AzureDevOpsCli.AzureDevOpsCli;
+      const results = yield* az.executeAll({
+        cwd: "/repo",
+        concurrency: 2,
+        commands: [show("1"), show("2"), show("3")],
+      });
+
+      const [batch, ...reruns] = mockRun.mock.calls.map(([input]) => input);
+      expect(batch?.command).toBe(interpreter);
+      expect(batch?.args.slice(0, 4)).toEqual(["-X", "utf8", "-IB", "-c"]);
+      expect(JSON.parse(batch?.stdin ?? "")).toEqual([show("1"), show("2"), show("3")]);
+      // The failed read goes through `execute`, which is what classifies its error.
+      expect(reruns.map((input) => input.args.slice(-7))).toEqual([show("2")]);
+      expect(
+        results.map((result) => (result._tag === "Success" ? result.success.stdout.trim() : null)),
+      ).toEqual(['{"id":1}', '{"again":2}', '{"id":3}']);
+    }).pipe(Effect.provide(AzureDevOpsCli.layer.pipe(Layer.provide(windows)))),
+  );
+
+  it.effect("runs one process per read where only the launcher is known", () =>
+    Effect.gen(function* () {
+      mockRun.mockImplementation((input) =>
+        Effect.succeed(processOutput(`{"id":${input.args.at(-1)}}`)),
+      );
+      const az = yield* AzureDevOpsCli.AzureDevOpsCli;
+      const results = yield* az.executeAll({
+        cwd: "/repo",
+        concurrency: 2,
+        commands: [show("1"), show("2")],
+      });
+
+      expect(mockRun.mock.calls.map(([input]) => [input.command, input.stdin])).toEqual([
+        ["az", undefined],
+        ["az", undefined],
+      ]);
+      expect(
+        results.map((result) => (result._tag === "Success" ? result.success.stdout : null)),
+      ).toEqual(['{"id":1}', '{"id":2}']);
+    }).pipe(Effect.provide(layer)),
   );
 });
 

@@ -476,6 +476,22 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(surface.getSelection()).toBe("row 6\nrow 7\nrow 8");
   });
 
+  it("scrolls when the wheel turns over the scrollbar", async () => {
+    const harness = createHarness();
+    const surface = await harness.create();
+    surface.write("\x1b[?1049h");
+    const wheel = Object.assign(new Event("wheel", { cancelable: true }), {
+      deltaY: 100,
+      deltaMode: 0,
+      clientX: 165,
+      clientY: 50,
+      buttons: 0,
+    });
+    surface.scrollbar.dispatchEvent(wheel);
+    expect(wheel.defaultPrevented).toBe(true);
+    expect(harness.onData).toHaveBeenCalledWith(expect.stringContaining("\x1b[B"));
+  });
+
   it.each([
     { scenario: "missing", exists: false },
     { scenario: "file", exists: true },
@@ -603,6 +619,12 @@ describe("isTerminalCopyShortcut", () => {
   it("keeps Ctrl+C available for SIGINT on macOS", () => {
     expect(isTerminalCopyShortcut(event({ ctrlKey: true }), "MacIntel")).toBe(false);
     expect(isTerminalCopyShortcut(event({ metaKey: true }), "MacIntel")).toBe(true);
+  });
+
+  it("copies on Ctrl+Insert but leaves Ctrl+Alt+Insert to the terminal program", () => {
+    const insert = { code: "Insert", key: "Insert", ctrlKey: true };
+    expect(isTerminalCopyShortcut(event(insert), "Win32")).toBe(true);
+    expect(isTerminalCopyShortcut(event({ ...insert, altKey: true }), "Win32")).toBe(false);
   });
 });
 

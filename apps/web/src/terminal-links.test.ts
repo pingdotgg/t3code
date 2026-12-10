@@ -37,6 +37,35 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ["/Users/jane/My App", "/Users/jane/My App/src/index.ts:12:7"],
+    [String.raw`C:\Users\Jane Doe\app`, String.raw`C:\Users\Jane Doe\app\src\index.ts:12`],
+    [String.raw`C:\Work\My App`, "C:/Work/My App/src/index.ts:12"],
+  ])(
+    "finds an unquoted path under the terminal's folder %s, whose name has a space",
+    (folder, text) => {
+      for (const line of [
+        text,
+        `    at run (${text})`,
+        `error at ${text}: failed`,
+        `**${text}**`,
+      ]) {
+        const start = line.indexOf(text);
+        expect(extractTerminalLinks(line, folder)).toEqual([
+          { kind: "path", text, start, end: start + text.length },
+        ]);
+      }
+    },
+  );
+
+  it("does not read a sibling folder as the terminal's folder", () => {
+    expect(
+      extractTerminalLinks("/Users/jane/My Apps/a.ts", "/Users/jane/My App").map(
+        (link) => link.text,
+      ),
+    ).toEqual(["/Users/jane/My", "Apps/a.ts"]);
+  });
+
   it.each(["see README.md, Node.js v22 on 127.0.0.1:3000"])(
     "does not treat prose or unsupported locations as a path: %s",
     (line) => {
@@ -81,6 +110,42 @@ describe("extractTerminalLinks", () => {
       ]);
     },
   );
+
+  it("finds separate URLs in a Markdown label and destination", () => {
+    const label = "https://example.com/?q[0]=1";
+    const destination = "https://example.com/wiki/Foo_(bar)";
+    const line = `[see ${label}](${destination})`;
+    const destinationStart = 7 + label.length;
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "url", text: label, start: 5, end: 5 + label.length },
+      { kind: "url", text: destination, start: destinationStart, end: line.length - 1 },
+    ]);
+  });
+
+  it("finds a local Markdown destination after a URL label", () => {
+    expect(extractTerminalLinks("[https://example.com](./src/main.ts:12)")).toEqual([
+      { kind: "url", text: "https://example.com", start: 1, end: 20 },
+      { kind: "path", text: "./src/main.ts:12", start: 22, end: 38 },
+    ]);
+  });
+
+  it.each([
+    ["    at main (", "file:///tmp/esm/boom.mjs:2:9", ")", "file:///tmp/esm/boom.mjs#L2C9"],
+    ["    at main (", "file:///tmp/esm/boom.mjs#v1:2:9", ")", "file:///tmp/esm/boom.mjs#L2C9"],
+    ["**", "file:///tmp/esm/boom.mjs:2:9", "**", "file:///tmp/esm/boom.mjs#L2C9"],
+    [
+      "    at main (",
+      "file:///c%3A/my%20app/boom.mjs:10:15",
+      ")",
+      "file:///c:/my%20app/boom.mjs#L10C15",
+    ],
+  ])("opens the Node ESM stack frame %s%s%s at its location", (prefix, frame, suffix, target) => {
+    const links = extractTerminalLinks(`${prefix}${frame}${suffix}`);
+    expect(links).toEqual([
+      { kind: "path", text: target, start: prefix.length, end: prefix.length + frame.length },
+    ]);
+    expect(resolveTerminalLinkTarget(links[0]?.text ?? "", "/repo")).toBe(target);
+  });
 
   it.each([
     "src/app/[id]/page.tsx:3:10",
@@ -149,6 +214,34 @@ describe("extractTerminalLinks", () => {
       ]);
     },
   );
+
+  it.each([
+    ["GET https://registry.npmjs.org/left-pad: 404", "https://registry.npmjs.org/left-pad"],
+    ["see http://localhost:8080/a:b", "http://localhost:8080/a:b"],
+  ])("drops only a colon that ends the URL in %s", (line, text) => {
+    const start = line.indexOf(text);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "url", text, start, end: start + text.length },
+    ]);
+  });
+
+  it.each([
+    ['grep -n "TODO" src/app.ts | grep -v "done"', ["src/app.ts"]],
+    ["don't edit src/app.ts — it's generated", ["src/app.ts"]],
+    [String.raw`{"msg":"Failed to load \"src/my app.ts:12:4\" from disk"}`, ["src/my app.ts:12:4"]],
+    [
+      String.raw`copy "..\my dir\" "\\server\my share\" "My Folder\child\"`,
+      ["..\\my dir\\", "\\\\server\\my share\\", "My Folder\\child\\"],
+    ],
+    [`{"msg":"ENOENT: no such file, open '/tmp/my file.txt'"}`, ["/tmp/my file.txt"]],
+    [`echo "it's 'src/my file.ts'"`, ["src/my file.ts"]],
+    ["print(b'my dir/a.txt')", ["my dir/a.txt"]],
+    ["'Program Files/x.txt's", ["Program Files/x.txt"]],
+    [`echo '"' "/my folder/app.ts"`, ["/my folder/app.ts"]],
+    [`end of a wrapped string" then "src/my file.ts"`, ["src/my file.ts"]],
+  ])("pairs only the quotes that enclose a path in %s", (line, texts) => {
+    expect(extractTerminalLinks(line).map((match) => match.text)).toEqual(texts);
+  });
 });
 
 describe("collectWrappedTerminalLinkLine", () => {

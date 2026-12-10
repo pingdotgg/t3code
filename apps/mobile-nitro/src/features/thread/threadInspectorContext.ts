@@ -7,6 +7,7 @@ export type ThreadInspectorPreviewTarget =
       readonly environmentId: EnvironmentId;
       readonly threadId: ThreadId;
       readonly title: string;
+      readonly fromAgents?: boolean;
     }
   | {
       readonly type: "linkedThread";
@@ -15,6 +16,7 @@ export type ThreadInspectorPreviewTarget =
       readonly threadId: ThreadId;
       readonly label: string;
       readonly title?: string | undefined;
+      readonly fromAgents?: boolean;
     }
   | {
       readonly type: "localPreview";

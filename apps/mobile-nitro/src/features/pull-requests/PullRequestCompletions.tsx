@@ -187,11 +187,23 @@ function CompletionRow(props: { readonly completion: PullRequestCompletion }) {
     return (
       <>
         <PullRequestAvatar actor={actor} size={20} />
-        <Text fontSize={16} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
+        <Text
+          fontSize={16}
+          fontWeight="medium"
+          color={theme.foreground}
+          numberOfLines={1}
+          iosRenderer="label"
+        >
           {actor.login}
         </Text>
         {actor.name && actor.name !== actor.login ? (
-          <Text fontSize={12} color={theme.muted} numberOfLines={1} layout={{ flex: 1 }}>
+          <Text
+            fontSize={12}
+            color={theme.muted}
+            numberOfLines={1}
+            iosRenderer="label"
+            layout={{ flex: 1 }}
+          >
             {actor.name}
           </Text>
         ) : null}
@@ -201,10 +213,22 @@ function CompletionRow(props: { readonly completion: PullRequestCompletion }) {
   const { candidate } = completion;
   return (
     <>
-      <Text fontSize={16} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
+      <Text
+        fontSize={16}
+        fontWeight="medium"
+        color={theme.foreground}
+        numberOfLines={1}
+        iosRenderer="label"
+      >
         {candidate.reference}
       </Text>
-      <Text fontSize={14} color={theme.muted} numberOfLines={1} layout={{ flex: 1 }}>
+      <Text
+        fontSize={14}
+        color={theme.muted}
+        numberOfLines={1}
+        iosRenderer="label"
+        layout={{ flex: 1 }}
+      >
         {candidate.title}
       </Text>
       <Text fontSize={12} color={theme.tertiary}>

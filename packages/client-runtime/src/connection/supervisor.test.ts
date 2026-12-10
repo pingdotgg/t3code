@@ -1964,6 +1964,7 @@ describe("EnvironmentSupervisor routes", () => {
   const directEndpointReports = [
     "initial",
     "late",
+    "late-delta",
     "withdrawn",
     "withdrawn-upgrade",
     "omitted",
@@ -2022,13 +2023,25 @@ describe("EnvironmentSupervisor routes", () => {
                   }).pipe(Stream.ensuring(Deferred.succeed(initialProcessed, undefined))),
                   Stream.fromEffect(
                     Deferred.await(finishDiscovery).pipe(
-                      Effect.as({
-                        version: 1 as const,
-                        type: "snapshot" as const,
-                        config: {
-                          directEndpoints: [{ kind: "tailnet", httpBaseUrl: lateAddress }],
-                        } as unknown as ServerConfig,
-                      }),
+                      Effect.as(
+                        discovery === "late-delta"
+                          ? ({
+                              version: 1 as const,
+                              type: "discoveryUpdated" as const,
+                              payload: {
+                                directEndpoints: [
+                                  { kind: "tailnet" as const, httpBaseUrl: lateAddress },
+                                ],
+                              },
+                            } satisfies ServerConfigStreamEvent)
+                          : {
+                              version: 1 as const,
+                              type: "snapshot" as const,
+                              config: {
+                                directEndpoints: [{ kind: "tailnet", httpBaseUrl: lateAddress }],
+                              } as unknown as ServerConfig,
+                            },
+                      ),
                     ),
                   ),
                 ).pipe(

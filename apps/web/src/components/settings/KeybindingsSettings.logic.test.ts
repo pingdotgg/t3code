@@ -5,6 +5,7 @@ import {
   parseKeybindingShortcut,
 } from "@t3tools/shared/keybindings";
 import { resolveShortcutCommand } from "../../keybindings";
+import { type MessageResolver } from "../../i18n/messages";
 
 import {
   buildKeybindingRows,
@@ -35,6 +36,19 @@ describe("KeybindingsSettings.logic", () => {
         (row) => row.command,
       ),
     ).toEqual(["chat.new"]);
+  });
+
+  it("finds an accented label from an unaccented or decomposed query", () => {
+    const rows = buildKeybindingRows(
+      compileResolvedKeybindingsConfig([{ command: "chat.new", key: "mod+shift+o" }]),
+      "Linux x86_64",
+    );
+    const french = (() => "Créer une discussion") as MessageResolver;
+    for (const query of ["creer", "Cre\u0301er"]) {
+      expect(
+        filterKeybindingRows(rows, query, french, "Linux x86_64").map((row) => row.command),
+      ).toEqual(["chat.new"]);
+    }
   });
 
   it("captures platform-specific mod shortcuts", () => {

@@ -1,4 +1,5 @@
 import type { IssueAssigneeCandidate, IssueDetail, IssueLabelCandidate } from "@t3tools/contracts";
+import { foldSearchText } from "@t3tools/shared/path";
 
 import { selectionChanges, type SelectionDraft } from "./pullRequestSelection.ts";
 
@@ -14,14 +15,14 @@ function mergeIssueAssigneeCandidates(
   searched: ReadonlyArray<IssueAssigneeCandidate>,
   query: string,
 ): ReadonlyArray<IssueAssigneeCandidate> {
-  const needle = query.trim().toLowerCase();
+  const needle = foldSearchText(query.trim());
   const known = new Set(loaded.map((candidate) => candidate.id));
   const matched = new Set(searched.map((candidate) => candidate.id));
   return [
     ...loaded.filter(
       (candidate) =>
         matched.has(candidate.id) ||
-        `${candidate.login} ${candidate.name ?? ""}`.toLowerCase().includes(needle),
+        foldSearchText(`${candidate.login} ${candidate.name ?? ""}`).includes(needle),
     ),
     ...searched.filter((candidate) => !known.has(candidate.id)),
   ];
@@ -51,6 +52,18 @@ export function issueAssigneeSearchView(input: {
     pending: searching && (!current || input.search.isPending) && candidates.length === 0,
     error: current && candidates.length === 0 ? input.search.error : null,
   };
+}
+
+/** A label picker's candidates a query matches by name or description, accents ignored, in host order. */
+export function matchingIssueLabels<T extends Pick<IssueLabelCandidate, "name" | "description">>(
+  labels: ReadonlyArray<T>,
+  query: string,
+): ReadonlyArray<T> {
+  const needle = foldSearchText(query.trim());
+  if (needle.length === 0) return labels;
+  return labels.filter((label) =>
+    foldSearchText(`${label.name} ${label.description ?? ""}`).includes(needle),
+  );
 }
 
 /**

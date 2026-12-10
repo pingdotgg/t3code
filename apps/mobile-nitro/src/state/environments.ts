@@ -68,3 +68,15 @@ export const reachesEnvironment = createRuntimeCommand(connectionAtomRuntime, {
       Effect.flatMap((onboarding) => onboarding.reaches(input)),
     ),
 });
+
+export const pairRouteDirectly = createRuntimeCommand(connectionAtomRuntime, {
+  label: "nitro:connection:pair-route-directly",
+  concurrency: {
+    mode: "singleFlight",
+    key: (input: ConnectionOnboarding.DirectPairingInput) => input.routeId,
+  },
+  execute: (input: ConnectionOnboarding.DirectPairingInput) =>
+    ConnectionOnboarding.ConnectionOnboarding.pipe(
+      Effect.flatMap((onboarding) => onboarding.pairDirectly(input)),
+    ),
+});

@@ -3,9 +3,11 @@ import { assert, it } from "@effect/vitest";
 import {
   CommandId,
   EventId,
+  NodeId,
   type OrchestrationV2AppThread,
   ProjectId,
   ProviderInstanceId,
+  RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -525,4 +527,76 @@ it.effect.each([
         });
       }).pipe(Effect.provide(layerServices));
     }).pipe(Effect.provide(layerDatabase)),
+);
+
+it.effect("force-deletes a project without reading its threads' finished-run history", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const projectId = ProjectId.make("project:bounded-force-delete");
+    const threadId = ThreadId.make("thread:bounded-force-delete");
+    const requestId = RuntimeRequestId.make("request:bounded-force-delete:pending");
+    const createdAt = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
+    yield* seedProject(projectId);
+
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const service = yield* ProjectService.make;
+      yield* eventSink.write({
+        events: [
+          nativeThreadCreated(projectId, threadId),
+          {
+            id: EventId.make("event:bounded-force-delete:pending-request"),
+            type: "runtime-request.updated",
+            threadId,
+            nodeId: NodeId.make("old-node"),
+            occurredAt: createdAt,
+            payload: {
+              id: requestId,
+              nodeId: NodeId.make("old-node"),
+              providerTurnId: null,
+              nativeRequestRef: null,
+              kind: "user_input",
+              status: "pending",
+              responseCapability: { type: "message" },
+              createdAt,
+              resolvedAt: null,
+            },
+          },
+        ],
+      });
+      // Rows of a long-finished run and a resolved request; reading them fails, so a bounded delete never does.
+      yield* sql`INSERT INTO orchestration_v2_projection_run_attempts
+        (attempt_id, thread_id, run_id, attempt_ordinal, root_node_id, provider,
+          provider_thread_id, status, payload_json)
+        VALUES ('obsolete-attempt', ${threadId}, 'old-run', 1, 'old-node', 'codex',
+          'old-provider-thread', 'completed', '{"obsolete":true}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_nodes
+        (node_id, thread_id, run_id, root_node_id, kind, status, payload_json)
+        VALUES ('obsolete-tool-call', ${threadId}, 'old-run', 'old-node', 'tool_call',
+          'completed', '{"obsolete":true}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests
+        (runtime_request_id, thread_id, node_id, kind, status, created_at, resolved_at,
+          payload_json)
+        VALUES ('obsolete-resolved-request', ${threadId}, 'old-node', 'user_input', 'resolved',
+          '2026-01-01T00:01:00.000Z', '2026-01-01T00:02:00.000Z', '{"obsolete":true}')`;
+
+      yield* service.delete({
+        commandId: CommandId.make("command:bounded-force-delete"),
+        projectId,
+        force: true,
+      });
+      assert.isTrue(Option.isNone(yield* service.getById(projectId)));
+      assert.isNotNull((yield* projections.getThread(threadId)).deletedAt);
+      const { runtimeRequests } = yield* projections.getThreadRecords(
+        threadId,
+        ["runtimeRequests"],
+        { runtimeRequestStatuses: ["cancelled"] },
+      );
+      assert.deepEqual(
+        runtimeRequests.map((request) => request.id),
+        [requestId],
+      );
+    }).pipe(Effect.provide(layerServices));
+  }).pipe(Effect.provide(layerDatabase)),
 );

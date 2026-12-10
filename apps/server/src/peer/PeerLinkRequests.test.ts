@@ -22,11 +22,13 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as HandoffTestkit from "./handoff/ThreadHandoff.testkit.ts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
 
 import * as ServerConfig from "../config.ts";
@@ -190,6 +192,7 @@ const makeLaptopWith = (
       links: Context.get(linking, PeerLinks.PeerLinks),
       linksSql: Context.get(linking, SqlClient.SqlClient),
       requests: Context.get(here, PeerLinkRequests.PeerLinkRequests),
+      threads: Context.get(here, ThreadManagement.ThreadManagementService),
       orchestrator: Context.get(here, Orchestrator.OrchestratorV2),
       sink: Context.get(here, EventSink.EventSinkV2),
       projections: Context.get(here, ProjectionStore.ProjectionStoreV2),
@@ -340,23 +343,28 @@ const outcomeMessages = (a: Laptop) =>
   );
 
 /** The agent's turn ends; the card outlives it. */
-const endRun = (a: Laptop) =>
+const endRun = (a: Laptop, targetRunId = runId) =>
   Effect.gen(function* () {
     const projection = yield* a.orchestrator.getThreadProjection(threadId);
-    const run = projection.runs.find((candidate) => candidate.id === runId)!;
+    const run = projection.runs.find((candidate) => candidate.id === targetRunId)!;
     const now = yield* DateTime.now;
     yield* a.sink.write({
-      commandId: CommandId.make("command:end-run:laptop"),
+      commandId: CommandId.make(`command:end:${targetRunId}`),
       events: [
         {
-          id: EventId.make("event:end-run"),
+          id: EventId.make(`event:end:${targetRunId}`),
           type: "run.updated",
           threadId,
-          runId,
-          nodeId: rootNode,
+          runId: targetRunId,
+          ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
           providerInstanceId: instanceId,
           occurredAt: now,
-          payload: { ...run, status: "completed", completedAt: now },
+          payload: {
+            ...run,
+            status: "completed",
+            startedAt: run.startedAt ?? now,
+            completedAt: now,
+          },
         },
       ],
     });
@@ -452,6 +460,63 @@ const withBoth = <A, E, R>(body: (a: Laptop, b: ServedPeer) => Effect.Effect<A, 
       return yield* body(a, b);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest));
+
+it.effect("a link answer holds only the follow-up that requested it", () =>
+  Effect.gen(function* () {
+    const a = yield* makeLaptop;
+    yield* seedThread(a);
+    yield* endRun(a);
+    const messageId = MessageId.make("message:request-link");
+    yield* a.orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("command:request-link"),
+      threadId,
+      messageId,
+      text: "Ask me to link a machine.",
+      attachments: [],
+      createdBy: "user",
+      creationSource: "web",
+      dispatchMode: { type: "start_immediately" },
+    });
+    const beforeRequest = yield* a.orchestrator.getThreadProjection(threadId);
+    const askingRun = beforeRequest.runs.find((run) => run.userMessageId === messageId)!;
+    expect((yield* a.call({})).structuredContent).toMatchObject({ status: "pending" });
+    const card = yield* pendingCard(a);
+    expect(card.runId).toBe(askingRun.id);
+    yield* endRun(a, askingRun.id);
+    yield* a.requests.answer({ threadId, turnItemId: card.id, answer: { type: "decline" } });
+
+    const projection = yield* a.orchestrator.getThreadProjection(threadId);
+    const wake = ThreadManagement.latestActiveRun(projection)!;
+    expect(wake.ordinal).toBeGreaterThan(askingRun.ordinal);
+    expect(projection.messages.filter((message) => message.runId === wake.id)).toMatchObject([
+      { notification: { outcome: "cancelled" } },
+    ]);
+
+    const wait = (targetRunId: RunId) =>
+      a.threads.waitForThread({
+        projectId: projection.thread.projectId,
+        threadId,
+        runId: targetRunId,
+        untilDelegatedWorkSettled: true,
+        timeoutMs: 1_000,
+      });
+    const earlier = yield* wait(runId).pipe(Effect.forkChild);
+    const owner = yield* wait(askingRun.id).pipe(Effect.forkChild);
+    yield* TestClock.adjust("1 second");
+    expect(yield* Fiber.join(earlier)).toMatchObject({
+      timedOut: false,
+      resultRun: { id: runId },
+    });
+    expect(yield* Fiber.join(owner)).toMatchObject({ timedOut: true });
+
+    yield* endRun(a, wake.id);
+    expect(yield* wait(askingRun.id)).toMatchObject({
+      timedOut: false,
+      resultRun: { id: wake.id },
+    });
+  }),
+);
 
 it.live("the agent asks without waiting, and the user links the box after its turn ended", () =>
   withBoth((a, b) =>

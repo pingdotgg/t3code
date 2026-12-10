@@ -156,6 +156,36 @@ describe("ProjectCloneTracker", () => {
     }).pipe(Effect.provide(harness.layer));
   });
 
+  it.effect("reports done only after the project settles, and a late cancel keeps it", () => {
+    const settling = Deferred.makeUnsafe<void>();
+    const settled = Deferred.makeUnsafe<void>();
+    const subdirectories: Array<string | null> = [];
+    const harness = makeHarness();
+    const hooks: ProjectCloneTracker.ProjectCloneHooks = {
+      ...harness.hooks,
+      onCloned: (input) =>
+        Effect.gen(function* () {
+          subdirectories.push(input.subdirectory);
+          yield* Deferred.succeed(settling, undefined);
+          yield* Deferred.await(settled);
+        }),
+    };
+    return Effect.gen(function* () {
+      const tracker = yield* ProjectCloneTracker.ProjectCloneTracker;
+      yield* tracker.start({ ...startInput, subdirectory: "apps/web" }, hooks);
+      yield* Deferred.await(settling);
+      expect(subdirectories).toEqual(["apps/web"]);
+      expect((yield* tracker.get(projectId))?.phase).toBe("running");
+
+      const cancelled = yield* tracker.cancel(projectId).pipe(Effect.forkChild);
+      yield* Effect.yieldNow;
+      yield* Deferred.succeed(settled, undefined);
+      expect(yield* Fiber.join(cancelled)).toBe(true);
+      expect((yield* tracker.get(projectId))?.phase).toBe("done");
+      expect(harness.discarded).toEqual([]);
+    }).pipe(Effect.provide(harness.layer));
+  });
+
   it.effect("hands git the credential-bearing URL while snapshots carry the redacted one", () => {
     const cloneUrls: Array<string> = [];
     const harness = makeHarness({

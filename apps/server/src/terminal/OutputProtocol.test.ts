@@ -29,46 +29,123 @@ const eventWith = (
       };
 
 describe("terminal output window", () => {
+  const setupOutputWindow = (tag: string, ackWindow: number) =>
+    Effect.gen(function* () {
+      const group = RpcGroup.make(
+        Rpc.make(tag, { success: TerminalAttachStreamEventSchema, stream: true }),
+      );
+      const output = yield* Queue.unbounded<TerminalAttachStreamEvent>();
+      const responses = yield* Queue.unbounded<RpcMessage.FromServerEncoded>();
+      const receive = yield* Deferred.make<Parameters<RpcServer.Protocol["Service"]["run"]>[0]>();
+      const protocol = yield* RpcServer.Protocol.make((write) =>
+        Effect.gen(function* () {
+          yield* Deferred.succeed(receive, write);
+          const serialization = yield* RpcSerialization.RpcSerialization;
+          return {
+            disconnects: yield* Queue.unbounded<number>(),
+            send: (_clientId, response) => Queue.offer(responses, response),
+            end: () => Effect.void,
+            clientIds: Effect.succeed(new Set([0])),
+            initialMessage: Effect.succeedNone,
+            supportsAck: true,
+            supportsTransferables: false,
+            supportsSpanPropagation: false,
+            supportsNotifications: true,
+            codecFor: serialization.codecFor,
+          };
+        }),
+      );
+      yield* RpcServer.make(group).pipe(
+        Effect.provide(group.toLayerHandler(tag, () => Stream.fromQueue(output))),
+        Effect.provideService(
+          RpcServer.Protocol,
+          ackWindow === 1 ? withOutputWindow(protocol) : withOutputWindow(protocol, { ackWindow }),
+        ),
+        Effect.forkScoped,
+      );
+      const write = yield* Deferred.await(receive);
+      yield* write(0, { _tag: "Request", id: "1", tag, payload: null, headers: [] });
+      return { output, responses, write };
+    });
+
   it.effect.each([
-    { tag: WS_METHODS.terminalAttach, field: "data", size: 1, limit: 8 },
-    { tag: WS_METHODS.terminalAttach, field: "data", size: 64 * 1024, limit: 1 },
-    { tag: ORCHESTRATION_V2_WS_METHODS.subscribeThread, field: "data", size: 64 * 1024, limit: 8 },
-    { tag: WS_METHODS.subscribeTerminalMetadata, field: "data", size: 1, limit: 1 },
+    {
+      tag: WS_METHODS.terminalAttach,
+      field: "data",
+      size: 1,
+      limit: 8,
+      ackWindow: 1,
+      releasedPerAck: 1,
+    },
+    {
+      tag: WS_METHODS.terminalAttach,
+      field: "data",
+      size: 64 * 1024,
+      limit: 1,
+      ackWindow: 1,
+      releasedPerAck: 1,
+    },
+    {
+      tag: ORCHESTRATION_V2_WS_METHODS.subscribeThread,
+      field: "data",
+      size: 64 * 1024,
+      limit: 8,
+      ackWindow: 1,
+      releasedPerAck: 1,
+    },
+    {
+      tag: WS_METHODS.subscribeTerminalMetadata,
+      field: "data",
+      size: 1,
+      limit: 1,
+      ackWindow: 1,
+      releasedPerAck: 1,
+    },
+    {
+      tag: ORCHESTRATION_V2_WS_METHODS.subscribeThread,
+      field: "data",
+      size: 1,
+      limit: 8,
+      ackWindow: 4,
+      releasedPerAck: 4,
+    },
+    {
+      tag: WS_METHODS.subscribeTerminalMetadata,
+      field: "data",
+      size: 1,
+      limit: 8,
+      ackWindow: 4,
+      releasedPerAck: 4,
+    },
+    {
+      tag: WS_METHODS.terminalAttach,
+      field: "data",
+      size: 1,
+      limit: 8,
+      ackWindow: 4,
+      releasedPerAck: 1,
+    },
+    {
+      tag: WS_METHODS.terminalAttach,
+      field: "data",
+      size: 64 * 1024,
+      limit: 1,
+      ackWindow: 4,
+      releasedPerAck: 1,
+    },
+    {
+      tag: WS_METHODS.terminalObserve,
+      field: "data",
+      size: 64 * 1024,
+      limit: 1,
+      ackWindow: 4,
+      releasedPerAck: 1,
+    },
   ] as const)(
-    "limits $tag with $size-byte $field values to $limit pending chunks",
-    ({ tag, field, size, limit }) =>
+    "limits $tag ($size-byte $field, ackWindow=$ackWindow) to $limit pending and releases $releasedPerAck per Ack",
+    ({ tag, field, size, limit, ackWindow, releasedPerAck }) =>
       Effect.gen(function* () {
-        const group = RpcGroup.make(
-          Rpc.make(tag, { success: TerminalAttachStreamEventSchema, stream: true }),
-        );
-        const output = yield* Queue.unbounded<TerminalAttachStreamEvent>();
-        const responses = yield* Queue.unbounded<RpcMessage.FromServerEncoded>();
-        const receive = yield* Deferred.make<Parameters<RpcServer.Protocol["Service"]["run"]>[0]>();
-        const protocol = yield* RpcServer.Protocol.make((write) =>
-          Effect.gen(function* () {
-            yield* Deferred.succeed(receive, write);
-            const serialization = yield* RpcSerialization.RpcSerialization;
-            return {
-              disconnects: yield* Queue.unbounded<number>(),
-              send: (_clientId, response) => Queue.offer(responses, response),
-              end: () => Effect.void,
-              clientIds: Effect.succeed(new Set([0])),
-              initialMessage: Effect.succeedNone,
-              supportsAck: true,
-              supportsTransferables: false,
-              supportsSpanPropagation: false,
-              supportsNotifications: true,
-              codecFor: serialization.codecFor,
-            };
-          }),
-        );
-        yield* RpcServer.make(group).pipe(
-          Effect.provide(group.toLayerHandler(tag, () => Stream.fromQueue(output))),
-          Effect.provideService(RpcServer.Protocol, withOutputWindow(protocol)),
-          Effect.forkScoped,
-        );
-        const write = yield* Deferred.await(receive);
-        yield* write(0, { _tag: "Request", id: "1", tag, payload: null, headers: [] });
+        const { output, responses, write } = yield* setupOutputWindow(tag, ackWindow);
 
         for (let index = 0; index < limit; index++) {
           const value = eventWith(field, String(index).repeat(size));
@@ -81,14 +158,32 @@ describe("terminal output window", () => {
             values: [value],
           });
         }
-        const resumedValue = eventWith(field, "i".repeat(size));
-        yield* Queue.offer(output, resumedValue);
-        yield* TestClock.adjust(0);
-        assert.equal(yield* Queue.size(responses), 0);
-        yield* write(0, { _tag: "Ack", requestId: "1" });
-        const resumed = yield* Queue.take(responses);
-        assert.equal(resumed._tag, "Chunk");
-        if (resumed._tag === "Chunk") assert.deepEqual(resumed.values, [resumedValue]);
+
+        const cycles = releasedPerAck > 1 ? 2 : 1;
+        let nextSeq = limit;
+        for (let cycle = 0; cycle < cycles; cycle++) {
+          const blockedValue = eventWith(field, String(nextSeq++ % 10).repeat(size));
+          yield* Queue.offer(output, blockedValue);
+          yield* TestClock.adjust(0);
+          assert.equal(yield* Queue.size(responses), 0);
+
+          yield* write(0, { _tag: "Ack", requestId: "1" });
+          const resumed = yield* Queue.take(responses);
+          assert.equal(resumed._tag, "Chunk");
+          if (resumed._tag === "Chunk") assert.deepEqual(resumed.values, [blockedValue]);
+
+          for (let index = 1; index < releasedPerAck; index++) {
+            const value = eventWith(field, String(nextSeq++ % 10).repeat(size));
+            yield* Queue.offer(output, value);
+            yield* TestClock.adjust(0);
+            assert.equal(yield* Queue.size(responses), 1);
+            assert.deepEqual(yield* Queue.take(responses), {
+              _tag: "Chunk",
+              requestId: "1",
+              values: [value],
+            });
+          }
+        }
 
         yield* Queue.offer(output, eventWith(field, "j"));
         yield* TestClock.adjust(0);
@@ -97,13 +192,96 @@ describe("terminal output window", () => {
         assert.equal((yield* Queue.take(responses))._tag, "Exit");
       }).pipe(Effect.provide(RpcSerialization.layerJson)),
   );
+
+  it.effect.each([WS_METHODS.terminalAttach, WS_METHODS.terminalObserve] as const)(
+    "preserves 64 KiB byte backpressure on %s across large chunks with a slow reader when ackWindow=4",
+    (tag) =>
+      Effect.gen(function* () {
+        const { output, responses, write } = yield* setupOutputWindow(tag, 4);
+
+        // Two 40 KiB chunks exceed the 64 KiB cap; a third must block until the slow reader Acks.
+        const first = eventWith("data", "a".repeat(40 * 1024));
+        const second = eventWith("data", "b".repeat(40 * 1024));
+        const third = eventWith("data", "c".repeat(40 * 1024));
+        const fourth = eventWith("data", "d".repeat(40 * 1024));
+
+        for (const value of [first, second]) {
+          yield* Queue.offer(output, value);
+          yield* TestClock.adjust(0);
+          assert.deepEqual(yield* Queue.take(responses), {
+            _tag: "Chunk",
+            requestId: "1",
+            values: [value],
+          });
+        }
+        yield* Queue.offer(output, third);
+        yield* TestClock.adjust(0);
+        assert.equal(yield* Queue.size(responses), 0);
+
+        // A single Ack credits only the first chunk (40 KiB), so chunk 2 remains accounted for
+        // and delivering chunk 3 immediately re-engages the 64 KiB cap on chunk 4.
+        yield* write(0, { _tag: "Ack", requestId: "1" });
+        assert.deepEqual(yield* Queue.take(responses), {
+          _tag: "Chunk",
+          requestId: "1",
+          values: [third],
+        });
+        yield* Queue.offer(output, fourth);
+        yield* TestClock.adjust(0);
+        assert.equal(yield* Queue.size(responses), 0);
+
+        // Drain the two in-flight 40 KiB chunks, then verify a 32 KiB + 64 KiB pair never
+        // unblocks early when only the 32 KiB chunk is acknowledged.
+        yield* write(0, { _tag: "Ack", requestId: "1" });
+        assert.deepEqual(yield* Queue.take(responses), {
+          _tag: "Chunk",
+          requestId: "1",
+          values: [fourth],
+        });
+        yield* write(0, { _tag: "Ack", requestId: "1" });
+        yield* write(0, { _tag: "Ack", requestId: "1" });
+
+        const medium = eventWith("data", "m".repeat(32 * 1024));
+        const full = eventWith("data", "f".repeat(64 * 1024));
+        const afterFull = eventWith("data", "z".repeat(32 * 1024));
+        for (const value of [medium, full]) {
+          yield* Queue.offer(output, value);
+          yield* TestClock.adjust(0);
+          assert.deepEqual(yield* Queue.take(responses), {
+            _tag: "Chunk",
+            requestId: "1",
+            values: [value],
+          });
+        }
+        yield* Queue.offer(output, afterFull);
+        yield* TestClock.adjust(0);
+        assert.equal(yield* Queue.size(responses), 0);
+
+        // Acking the 32 KiB chunk still leaves the 64 KiB chunk unacknowledged, so afterFull stays blocked.
+        yield* write(0, { _tag: "Ack", requestId: "1" });
+        yield* TestClock.adjust(0);
+        assert.equal(yield* Queue.size(responses), 0);
+
+        // Only Acking the 64 KiB chunk releases afterFull.
+        yield* write(0, { _tag: "Ack", requestId: "1" });
+        assert.deepEqual(yield* Queue.take(responses), {
+          _tag: "Chunk",
+          requestId: "1",
+          values: [afterFull],
+        });
+
+        yield* write(0, { _tag: "Interrupt", requestId: "1" });
+        assert.equal((yield* Queue.take(responses))._tag, "Exit");
+      }).pipe(Effect.provide(RpcSerialization.layerJson)),
+  );
 });
 
-const output = (data: string): TerminalAttachStreamEvent => ({
+const output = (data: string, sequence?: number): TerminalAttachStreamEvent => ({
   type: "output",
   threadId: "thread-1",
   terminalId: "default",
   data,
+  ...(sequence === undefined ? {} : { sequence }),
 });
 
 const snapshot = (history: string): TerminalAttachStreamEvent => ({
@@ -214,7 +392,7 @@ describe("terminal output stream", () => {
         const write = yield* Deferred.await(receive);
         // Each event arrives after the batching window, so it is sent on its own.
         const publish = (event: TerminalAttachStreamEvent) =>
-          TestClock.adjust("2 millis").pipe(Effect.andThen(publisher.publish(event)));
+          TestClock.adjust("10 millis").pipe(Effect.andThen(publisher.publish(event)));
         const takeChunk = Effect.fnUntraced(function* (queue: typeof stalled) {
           const response = yield* Queue.take(queue);
           assert.equal(response._tag, "Chunk");
@@ -261,7 +439,7 @@ describe("terminal output stream", () => {
       }).pipe(Effect.provide(RpcSerialization.layerJson)),
   );
 
-  it.effect("emits idle output immediately and batches a burst until a fixed deadline", () =>
+  it.effect("emits idle output immediately and coalesces a burst until a fixed deadline", () =>
     Effect.gen(function* () {
       const publisher = makePublisher();
       const pull = yield* Stream.toPull(terminalOutputStream(attach(publisher, "")));
@@ -273,13 +451,55 @@ describe("terminal output stream", () => {
 
       yield* publisher.publish(output("b"));
       const burst = yield* pull.pipe(Effect.forkChild({ startImmediately: true }));
-      yield* TestClock.adjust("1 millis");
+      yield* TestClock.adjust("5 millis");
       assert.isUndefined(burst.pollUnsafe());
       // Arrivals inside the window never push the deadline back.
       yield* publisher.publish(output("c"));
       yield* publisher.publish(output("d"));
-      yield* TestClock.adjust("1 millis");
-      assert.deepEqual(yield* Fiber.join(burst), [output("b"), output("c"), output("d")]);
+      yield* TestClock.adjust("5 millis");
+      assert.deepEqual(yield* Fiber.join(burst), [output("bcd")]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("coalesces consecutive output with latest sequence and preserves barriers", () =>
+    Effect.gen(function* () {
+      const publisher = makePublisher();
+      const pull = yield* Stream.toPull(terminalOutputStream(attach(publisher, "")));
+      assert.deepEqual(yield* pull, [snapshot("")]);
+
+      yield* publisher.publish(output("foo", 2));
+      yield* publisher.publish(output("bar", 3));
+      const activity: TerminalAttachStreamEvent = {
+        type: "activity",
+        threadId: "thread-1",
+        terminalId: "default",
+        sequence: 4,
+        hasRunningSubprocess: true,
+        label: "node",
+      };
+      yield* publisher.publish(activity);
+      yield* publisher.publish(output("baz", 5));
+      yield* publisher.publish(output("qux", 6));
+      yield* publisher.publish({
+        type: "output",
+        threadId: "thread-1",
+        terminalId: "term-2",
+        data: "other",
+        sequence: 7,
+      });
+
+      assert.deepEqual(yield* pull, [
+        output("foobar", 3),
+        activity,
+        output("bazqux", 6),
+        {
+          type: "output",
+          threadId: "thread-1",
+          terminalId: "term-2",
+          data: "other",
+          sequence: 7,
+        },
+      ]);
     }).pipe(Effect.scoped),
   );
 
@@ -311,24 +531,25 @@ describe("terminal output stream", () => {
       const data = "界".repeat(1024);
       for (let index = 0; index < 1024; index++) yield* publisher.publish(output(data));
 
-      // Twenty 3 KiB events fill a 64 KiB batch, so full batches skip the deadline.
-      let delivered = 0;
-      while (delivered < 1020) {
+      // Twenty 3 KiB events fill a 64 KiB batch and coalesce into one output event per batch.
+      let deliveredChars = 0;
+      let batches = 0;
+      while (deliveredChars < 1020 * data.length) {
         const batch = yield* pull;
-        assert.isAtMost(
-          batch.reduce(
-            (bytes, event) => bytes + (event.type === "output" ? Buffer.byteLength(event.data) : 0),
-            0,
-          ),
-          64 * 1024,
-        );
-        delivered += batch.length;
+        assert.lengthOf(batch, 1);
+        const event = batch[0]!;
+        assert.equal(event.type, "output");
+        if (event.type !== "output") throw new Error("Expected output event");
+        assert.isAtMost(Buffer.byteLength(event.data), 64 * 1024);
+        deliveredChars += event.data.length;
+        batches += 1;
       }
-      assert.equal(delivered, 1020);
+      assert.equal(batches, 51);
+      assert.equal(deliveredChars, 1020 * data.length);
       const tail = yield* pull.pipe(Effect.forkChild({ startImmediately: true }));
       assert.isUndefined(tail.pollUnsafe());
-      yield* TestClock.adjust("2 millis");
-      assert.lengthOf(yield* Fiber.join(tail), 4);
+      yield* TestClock.adjust("10 millis");
+      assert.deepEqual(yield* Fiber.join(tail), [output(data.repeat(4))]);
     }),
   );
 

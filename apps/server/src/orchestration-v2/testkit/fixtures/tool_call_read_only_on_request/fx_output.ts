@@ -30,6 +30,12 @@ export function assertToolCallReadOnlyOnRequestFxOutput(
   assert.equal(request?.status, "resolved");
   assert.equal(request?.decision, "accept");
   assert.equal(request?.kind, "file-change");
+  const approval = projection.turnItems.find((item) => item.type === "approval_request");
+  assert.equal(
+    approval?.type === "approval_request" ? approval.prompt : undefined,
+    PROBE_FILE,
+    "the approval card names the file being written",
+  );
 
   const writes = projection.turnItems.filter(
     (item) => item.type === "file_change" && item.fileName.endsWith(PROBE_FILE),

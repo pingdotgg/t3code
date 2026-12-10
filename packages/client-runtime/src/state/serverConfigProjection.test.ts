@@ -1,4 +1,15 @@
-import { type ServerConfig, type ServerConfigStreamEvent } from "@t3tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  compactProviderModelCapabilities,
+  diffServerSettingsWire,
+  encodeSparseServerSettings,
+  type ServerConfig,
+  type ServerConfigStreamEvent,
+} from "@t3tools/contracts";
+import {
+  DEFAULT_RESOLVED_KEYBINDINGS,
+  compileResolvedKeybindingsConfig,
+} from "@t3tools/shared/keybindings";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -109,9 +120,13 @@ describe("expandServerConfigStreamEvent", () => {
     const snapshot = expandServerConfigStreamEvent({
       version: 1,
       type: "compactSnapshot",
-      config: { providers, modelCapabilityProfiles },
+      config: { providers, modelCapabilityProfiles, settings: DEFAULT_SERVER_SETTINGS },
     } as unknown as ServerConfigStreamEvent);
-    expect(snapshot).toEqual({ version: 1, type: "snapshot", config: { providers: expected } });
+    expect(snapshot).toEqual({
+      version: 1,
+      type: "snapshot",
+      config: { providers: expected, settings: DEFAULT_SERVER_SETTINGS },
+    });
 
     const delta = expandServerConfigStreamEvent({
       version: 1,
@@ -123,5 +138,353 @@ describe("expandServerConfigStreamEvent", () => {
       type: "providerStatusDeltas",
       payload: { providers: expected },
     });
+  });
+});
+
+describe("applyServerConfigProjection compact wire events", () => {
+  it("expands compactSnapshot, settingsPatched, modelCapabilityProfiles, and keybinding overrides", () => {
+    const sharedDescriptors = [
+      {
+        id: "effort",
+        label: "Effort",
+        type: "select" as const,
+        currentValue: "high",
+        options: [
+          { id: "low", label: "Low" },
+          { id: "high", label: "High", isDefault: true },
+        ],
+      },
+    ];
+    const fullProviders = [
+      {
+        instanceId: "claudeAgent",
+        driver: "claudeAgent",
+        enabled: true,
+        installed: true,
+        version: "1.0.0",
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt: "2026-04-10T00:00:00.000Z",
+        models: [
+          {
+            slug: "claude-a",
+            name: "Claude A",
+            isCustom: false,
+            capabilities: { optionDescriptors: sharedDescriptors },
+          },
+          {
+            slug: "claude-b",
+            name: "Claude B",
+            isCustom: false,
+            capabilities: { optionDescriptors: sharedDescriptors },
+          },
+        ],
+        slashCommands: [],
+        skills: [],
+      },
+    ] as unknown as ServerConfig["providers"];
+    const compacted = compactProviderModelCapabilities(fullProviders);
+    const initialSettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      idleCompaction: "onReturn" as const,
+      worktreesDirectory: "/worktrees",
+    };
+
+    const initial = applyServerConfigProjection(Option.none(), {
+      version: 1,
+      type: "compactSnapshot",
+      config: {
+        environment: { capabilities: {} },
+        keybindings: [],
+        keybindingsOverridesOnly: true,
+        issues: [],
+        providers: compacted.providers,
+        modelCapabilityProfiles: compacted.modelCapabilityProfiles,
+        sparseSettings: encodeSparseServerSettings(initialSettings),
+      },
+    } as unknown as ServerConfigStreamEvent);
+
+    const projected = Option.getOrThrow(initial);
+    expect(projected.latestEvent.type).toBe("snapshot");
+    expect(projected.config.keybindings).toEqual(DEFAULT_RESOLVED_KEYBINDINGS);
+    expect(projected.config.providers).toEqual(fullProviders);
+    expect(projected.config.settings).toEqual(initialSettings);
+
+    const nextSettings = {
+      ...initialSettings,
+      defaultAutoPull: true,
+      worktreesDirectory: "",
+    };
+    const patched = applyServerConfigProjection(initial, {
+      version: 1,
+      type: "settingsPatched",
+      payload: diffServerSettingsWire(initialSettings, nextSettings),
+    });
+    const afterPatch = Option.getOrThrow(patched);
+    expect(afterPatch.latestEvent.type).toBe("settingsUpdated");
+    expect(afterPatch.config.settings).toEqual(nextSettings);
+
+    const overrideRule = compileResolvedKeybindingsConfig([
+      { key: "mod+alt+y", command: "terminal.toggle" },
+    ]);
+    const afterKeybindings = applyServerConfigProjection(patched, {
+      version: 1,
+      type: "keybindingsUpdated",
+      payload: {
+        keybindings: overrideRule,
+        issues: [{ kind: "keybindings.invalid-entry", index: 0, message: "Bad rule" }],
+        overridesOnly: true,
+      },
+    });
+    const projectedKeybindings = Option.getOrThrow(afterKeybindings).config;
+    expect(projectedKeybindings.keybindings.length).toBe(DEFAULT_RESOLVED_KEYBINDINGS.length);
+    expect(
+      projectedKeybindings.keybindings.filter((rule) => rule.command === "terminal.toggle"),
+    ).toEqual(overrideRule);
+    expect(projectedKeybindings.issues).toEqual([
+      { kind: "keybindings.invalid-entry", index: 0, message: "Bad rule" },
+    ]);
+
+    const updatedProviders = [
+      {
+        ...fullProviders[0]!,
+        checkedAt: "2026-04-10T00:05:00.000Z",
+      },
+    ];
+    const compactedDelta = compactProviderModelCapabilities(updatedProviders);
+    const afterDelta = applyServerConfigProjection(afterKeybindings, {
+      version: 1,
+      type: "providerStatusDeltas",
+      payload: {
+        providers: compactedDelta.providers,
+        ...(compactedDelta.modelCapabilityProfiles === undefined
+          ? {}
+          : { modelCapabilityProfiles: compactedDelta.modelCapabilityProfiles }),
+      },
+    });
+    expect(Option.getOrThrow(afterDelta).config.providers).toEqual(updatedProviders);
+  });
+
+  it("does not merge client default keybindings when server omits overridesOnly markers", () => {
+    const serverFullRules = compileResolvedKeybindingsConfig([
+      { key: "mod+shift+b", command: "sidebar.toggle" },
+    ]);
+    const initial = applyServerConfigProjection(Option.none(), {
+      version: 1,
+      type: "compactSnapshot",
+      config: {
+        environment: { capabilities: {} },
+        keybindings: serverFullRules,
+        issues: [],
+        providers: [],
+        settings: DEFAULT_SERVER_SETTINGS,
+      },
+    } as unknown as ServerConfigStreamEvent);
+    expect(Option.getOrThrow(initial).config.keybindings).toEqual(serverFullRules);
+
+    const updatedServerFullRules = compileResolvedKeybindingsConfig([
+      { key: "mod+alt+b", command: "sidebar.toggle" },
+    ]);
+    const updated = applyServerConfigProjection(initial, {
+      version: 1,
+      type: "keybindingsUpdated",
+      payload: {
+        keybindings: updatedServerFullRules,
+        issues: [],
+      },
+    });
+    expect(Option.getOrThrow(updated).config.keybindings).toEqual(updatedServerFullRules);
+  });
+});
+
+describe("applyServerConfigProjection discoveryUpdated", () => {
+  it("merges discovery fields without disturbing unrelated config sections and clears stale reveal fields", () => {
+    const providers = [{ instanceId: "claude" }] as unknown as ServerConfig["providers"];
+    const settings = DEFAULT_SERVER_SETTINGS;
+    const initial = Option.some({
+      config: {
+        providers,
+        settings,
+        availableEditors: [],
+        remoteOpenTargets: [],
+        directEndpoints: [{ kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" }],
+      } as unknown as ServerConfig,
+      latestEvent: {} as ServerConfigStreamEvent,
+      source: "live" as const,
+    });
+
+    const withEditors = applyServerConfigProjection(initial, {
+      version: 1,
+      type: "discoveryUpdated",
+      payload: {
+        availableEditors: ["file-manager", "zed"],
+        shellRevealInFileManager: true,
+        shellRevealInFileManagerKind: "file-explorer",
+      },
+    });
+    const afterEditors = Option.getOrThrow(withEditors).config;
+    expect(afterEditors.availableEditors).toEqual(["file-manager", "zed"]);
+    expect(afterEditors.shellRevealInFileManager).toBe(true);
+    expect(afterEditors.shellRevealInFileManagerKind).toBe("file-explorer");
+    expect(afterEditors.providers).toBe(providers);
+    expect(afterEditors.settings).toBe(settings);
+
+    const withEndpoints = applyServerConfigProjection(withEditors, {
+      version: 1,
+      type: "discoveryUpdated",
+      payload: {
+        remoteOpenTargets: [{ kind: "mdns", host: "box.local" }],
+        directEndpoints: [{ kind: "tailnet", httpBaseUrl: "https://box.ts.net/" }],
+      },
+    });
+    const afterEndpoints = Option.getOrThrow(withEndpoints).config;
+    expect(afterEndpoints.availableEditors).toBe(afterEditors.availableEditors);
+    expect(afterEndpoints.shellRevealInFileManagerKind).toBe("file-explorer");
+    expect(afterEndpoints.remoteOpenTargets).toEqual([{ kind: "mdns", host: "box.local" }]);
+    expect(afterEndpoints.directEndpoints).toEqual([
+      { kind: "tailnet", httpBaseUrl: "https://box.ts.net/" },
+    ]);
+
+    const repeated = applyServerConfigProjection(withEndpoints, {
+      version: 1,
+      type: "discoveryUpdated",
+      payload: {
+        directEndpoints: [{ kind: "tailnet", httpBaseUrl: "https://box.ts.net/" }],
+      },
+    });
+    expect(Option.getOrThrow(repeated).config).toBe(afterEndpoints);
+
+    const withoutFileManager = applyServerConfigProjection(withEndpoints, {
+      version: 1,
+      type: "discoveryUpdated",
+      payload: { availableEditors: ["zed"] },
+    });
+    const afterClear = Option.getOrThrow(withoutFileManager).config;
+    expect(afterClear.availableEditors).toEqual(["zed"]);
+    expect(afterClear.shellRevealInFileManager).toBeUndefined();
+    expect(afterClear.shellRevealInFileManagerKind).toBeUndefined();
+    expect(afterClear.directEndpoints).toBe(afterEndpoints.directEndpoints);
+  });
+});
+
+describe("applyServerConfigProjection checkStampsUpdated", () => {
+  it("advances provider and usage-limit checkedAt stamps while keeping catalogs and unchanged entries by reference", () => {
+    const models = [{ slug: "gpt-5", name: "GPT-5", isCustom: false, capabilities: null }];
+    const slashCommands = [{ name: "compact" }];
+    const skills = [{ name: "review", path: "/skills/review", enabled: true }];
+    const codex = {
+      instanceId: "codex",
+      driver: "codex",
+      enabled: true,
+      installed: true,
+      version: "1.0.0",
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-10-25T00:00:00.000Z",
+      models,
+      slashCommands,
+      skills,
+      usageLimits: {
+        checkedAt: "2026-10-25T00:00:00.000Z",
+        windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 20 }],
+      },
+      versionAdvisory: {
+        latestVersion: "1.0.0",
+        status: "current",
+        checkedAt: "2026-10-25T00:00:00.000Z",
+      },
+    } as unknown as ServerConfig["providers"][number];
+    const claude = {
+      ...codex,
+      instanceId: "claudeAgent",
+      driver: "claudeAgent",
+    } as unknown as ServerConfig["providers"][number];
+    const hubAccounts = [
+      {
+        id: "acc-1",
+        driver: "codex",
+        models: ["gpt-5"],
+        usageLimits: {
+          checkedAt: "2026-10-25T00:00:00.000Z",
+          windows: [{ id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 35 }],
+        },
+      },
+      {
+        id: "acc-2",
+        driver: "claudeAgent",
+        usageLimits: {
+          checkedAt: "2026-10-25T00:00:00.000Z",
+          windows: [{ id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 50 }],
+        },
+      },
+    ];
+    const initial = Option.some({
+      config: {
+        providers: [codex, claude],
+        usageLimitSources: [
+          {
+            id: "hub",
+            kind: "cliproxy",
+            label: "Hub",
+            checkedAt: "2026-10-25T00:00:00.000Z",
+            accounts: hubAccounts,
+          },
+        ],
+        settings: DEFAULT_SERVER_SETTINGS,
+      } as unknown as ServerConfig,
+      latestEvent: {} as ServerConfigStreamEvent,
+      source: "live" as const,
+    });
+
+    const updated = applyServerConfigProjection(initial, {
+      version: 1,
+      type: "checkStampsUpdated",
+      payload: {
+        providers: [
+          {
+            instanceId: "codex" as ServerConfig["providers"][number]["instanceId"],
+            checkedAt: "2026-10-25T00:05:00.000Z",
+            usageLimitsCheckedAt: "2026-10-25T00:05:00.000Z",
+            versionAdvisoryCheckedAt: "2026-10-25T00:05:00.000Z",
+          },
+        ],
+        usageLimitSources: [
+          {
+            id: "hub" as NonNullable<ServerConfig["usageLimitSources"]>[number]["id"],
+            checkedAt: "2026-10-25T00:05:00.000Z",
+            accounts: [{ index: 0, id: "acc-1", checkedAt: "2026-10-25T00:05:00.000Z" }],
+          },
+        ],
+      },
+    });
+    const config = Option.getOrThrow(updated).config;
+    expect(config.providers[0]?.checkedAt).toBe("2026-10-25T00:05:00.000Z");
+    expect(config.providers[0]?.usageLimits?.checkedAt).toBe("2026-10-25T00:05:00.000Z");
+    expect(config.providers[0]?.versionAdvisory?.checkedAt).toBe("2026-10-25T00:05:00.000Z");
+    expect(config.providers[0]?.models).toBe(models);
+    expect(config.providers[0]?.slashCommands).toBe(slashCommands);
+    expect(config.providers[0]?.skills).toBe(skills);
+    expect(config.providers[1]).toBe(claude);
+    expect(config.usageLimitSources?.[0]?.checkedAt).toBe("2026-10-25T00:05:00.000Z");
+    expect(config.usageLimitSources?.[0]?.accounts[0]?.usageLimits.checkedAt).toBe(
+      "2026-10-25T00:05:00.000Z",
+    );
+    expect(config.usageLimitSources?.[0]?.accounts[0]?.models).toBe(hubAccounts[0]?.models);
+    expect(config.usageLimitSources?.[0]?.accounts[1]).toBe(hubAccounts[1]);
+
+    // A no-op stamp preserves the exact config reference.
+    const unchanged = applyServerConfigProjection(updated, {
+      version: 1,
+      type: "checkStampsUpdated",
+      payload: {
+        providers: [
+          {
+            instanceId: "codex" as ServerConfig["providers"][number]["instanceId"],
+            checkedAt: "2026-10-25T00:05:00.000Z",
+          },
+        ],
+      },
+    });
+    expect(Option.getOrThrow(unchanged).config).toBe(config);
   });
 });

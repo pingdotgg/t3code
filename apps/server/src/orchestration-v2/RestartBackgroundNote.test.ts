@@ -14,6 +14,7 @@ import {
   isRestartNoteContinuation,
   pendingRestartCancelledBackgroundWork,
   pendingStoppedDelegatedTasks,
+  previousTurnInterruptedOnFailure,
   restartContinuationNote,
   stoppedDelegatedTasksNote,
 } from "./RestartBackgroundNote.ts";
@@ -187,4 +188,41 @@ it("tells the next completed turn about delegated tasks its Stop interrupted, on
   );
   // Rolling back the stopped turn itself must not inject a stale note.
   assert.deepEqual(pending([{ ...spawning, status: "rolled_back" }]), []);
+});
+
+it("tells the next turn only after a failed run whose turn T3 interrupted", () => {
+  const at = (seconds: number) => DateTime.makeUnsafe(seconds * 1000);
+  const started = (ordinal: number, extra: Partial<OrchestrationV2Run> = {}) =>
+    run(ordinal, claudeThread, {
+      startedAt: at(ordinal),
+      completedAt: at(ordinal + 0.5),
+      ...extra,
+    });
+  const turn = (source: OrchestrationV2Run, status: "interrupted" | "failed") => ({
+    runAttemptId: source.activeAttemptId!,
+    ordinal: source.ordinal,
+    status,
+  });
+  const failed = started(1, { status: "failed" });
+  const next = run(2, claudeThread, { status: "starting", startedAt: at(2), completedAt: null });
+  const told = (runs: ReadonlyArray<OrchestrationV2Run>, status: "interrupted" | "failed") =>
+    previousTurnInterruptedOnFailure({
+      run: runs.at(-1)!,
+      runs,
+      providerTurns: runs.filter((source) => source.id === failed.id).map((s) => turn(s, status)),
+    });
+
+  assert.isTrue(told([failed, next], "interrupted"));
+  // The provider failed the turn itself, so nothing was presented as the user's.
+  assert.isFalse(told([failed, next], "failed"));
+  // A user Stop interrupts the run, not fails it.
+  assert.isFalse(
+    previousTurnInterruptedOnFailure({
+      run: next,
+      runs: [started(1, { status: "interrupted" }), next],
+      providerTurns: [turn(failed, "interrupted")],
+    }),
+  );
+  const later = run(3, claudeThread, { status: "starting", startedAt: at(3), completedAt: null });
+  assert.isFalse(told([failed, started(2), later], "interrupted"));
 });

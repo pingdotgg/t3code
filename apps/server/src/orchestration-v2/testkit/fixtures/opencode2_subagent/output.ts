@@ -56,6 +56,17 @@ export function assertOpenCode2SubagentOutput(
     child.providerTurns.map((turn) => turn.status),
     ["completed"],
   );
+  const childTurnId = child.providerTurns[0]?.id;
+  assert.isTrue(
+    result.domainEvents.some(
+      (event) =>
+        event.type === "provider-turn.updated" &&
+        event.payload.id === childTurnId &&
+        event.payload.status === "running" &&
+        event.payload.tokenUsage !== undefined,
+    ),
+    "the child shows context usage while its only turn runs",
+  );
   assertUserMessagesInclude(child, [CHILD_PROMPT]);
   assert.isAtLeast(
     child.turnItems.filter((item) => item.type === "dynamic_tool" || item.type === "file_search")

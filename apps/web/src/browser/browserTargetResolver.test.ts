@@ -25,6 +25,7 @@ describe("browser target resolver", () => {
     expect(() =>
       resolveReachableExternalServerUrl(environmentId, "http://localhost:3000/docs"),
     ).toThrow();
+    expect(() => resolveReachableExternalServerUrl(environmentId, "http://[::]:8000/")).toThrow();
     readPreparedConnection.mockReturnValue(undefined);
     expect(() =>
       resolveReachableExternalServerUrl(environmentId, "http://localhost:3000/docs"),
@@ -33,6 +34,9 @@ describe("browser target resolver", () => {
     expect(
       resolveReachableExternalServerUrl(environmentId, "http://localhost:3000/docs?x=1#top"),
     ).toBe("http://192.168.1.25:3000/docs?x=1#top");
+    expect(resolveReachableExternalServerUrl(environmentId, "http://[::]:8000/")).toBe(
+      "http://192.168.1.25:8000/",
+    );
   });
 
   it("maps discovered loopback servers onto a remote environment host", async () => {
@@ -41,6 +45,21 @@ describe("browser target resolver", () => {
     expect(
       resolveDiscoveredServerUrl(EnvironmentId.make("environment-1"), "localhost:3000/app"),
     ).toBe("http://192.168.1.25:3000/app");
+  });
+
+  it("keeps an explicit loopback host when the web client reaches the environment on loopback", async () => {
+    readPreparedConnection.mockReturnValue({ httpBaseUrl: "http://127.0.0.1:3773" });
+    const { resolveReachableExternalServerUrl } = await import("./browserTargetResolver");
+    const environmentId = EnvironmentId.make("environment-1");
+    expect(
+      resolveReachableExternalServerUrl(environmentId, "http://127.0.0.1:8081/config?q=1#top"),
+    ).toBe("http://127.0.0.1:8081/config?q=1#top");
+    expect(resolveReachableExternalServerUrl(environmentId, "http://[::1]:8081/config")).toBe(
+      "http://[::1]:8081/config",
+    );
+    expect(resolveReachableExternalServerUrl(environmentId, "http://0.0.0.0:8081/config")).toBe(
+      "http://localhost:8081/config",
+    );
   });
 
   it("keeps localhost for servers on the desktop's own WSL or primary backend", async () => {
@@ -69,6 +88,13 @@ describe("browser target resolver", () => {
       expect(resolveExternalServerUrl(EnvironmentId.make("environment-1"), "localhost:3001/")).toBe(
         "http://192.168.1.25:3001/",
       );
+      readPreparedConnection.mockReturnValue({
+        httpBaseUrl: "http://127.0.0.1:43123",
+        target: { _tag: "SshConnectionTarget" },
+      });
+      expect(
+        resolveExternalServerUrl(EnvironmentId.make("environment-1"), "http://[::1]:8081/config"),
+      ).toBe("http://localhost:8081/config");
     } finally {
       env.isElectron = false;
     }

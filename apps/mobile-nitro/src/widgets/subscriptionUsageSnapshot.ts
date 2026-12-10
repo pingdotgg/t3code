@@ -72,7 +72,7 @@ const PROVIDER_WIDGET_COLORS = {
 export function createWidgetRefresher<Id>(refresh: (id: Id) => Promise<unknown>) {
   const attempted = new Map<Id, number>();
   const pending = new Set<Id>();
-  return async (connected: ReadonlyArray<Id>, now: number) => {
+  const run = async (connected: ReadonlyArray<Id>, now: number) => {
     await Promise.allSettled(
       connected.map(async (id) => {
         if (pending.has(id) || now - (attempted.get(id) ?? -Infinity) < WIDGET_REFRESH_INTERVAL) {
@@ -88,6 +88,10 @@ export function createWidgetRefresher<Id>(refresh: (id: Id) => Promise<unknown>)
       }),
     );
   };
+  return Object.assign(run, {
+    /** Lets the next run refresh every environment, for a widget the user just added. */
+    resetCooldown: () => attempted.clear(),
+  });
 }
 
 // Widget snapshots must not persist account emails.

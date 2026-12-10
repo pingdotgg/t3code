@@ -61,11 +61,12 @@ function paramsObject(params: URLSearchParams): Record<string, string> {
   return Object.fromEntries(first);
 }
 
+const isFormBody = (request: WebhookRequest) =>
+  (request.headers["content-type"] ?? "").split(";", 1)[0]!.trim().toLowerCase() ===
+  "application/x-www-form-urlencoded";
+
 function parseBody(request: WebhookRequest): unknown {
-  const mediaType = (request.headers["content-type"] ?? "").split(";", 1)[0]!.trim().toLowerCase();
-  if (mediaType === "application/x-www-form-urlencoded") {
-    return paramsObject(parseParams(request.bodyText));
-  }
+  if (isFormBody(request)) return paramsObject(parseParams(request.bodyText));
   // Senders mislabel content types; accept any parseable JSON body.
   try {
     return JSON.parse(request.bodyText) as unknown;
@@ -143,7 +144,9 @@ export function webhookExpressionResolver(
       case "request":
         return segments.length === 0 ? formatWebhookRequest(request) : undefined;
       case "body":
-        return segments.length === 0 ? request.bodyText : lookup(parsedBody(), segments);
+        if (segments.length === 0) return request.bodyText;
+        // Form field names are flat, so a dotted name is one field, as in `query`.
+        return lookup(parsedBody(), isFormBody(request) ? [segments.join(".")] : segments);
       case "headers": {
         if (segments.length === 0) return redactHeaders(request.headers);
         const name = segments.join(".").toLowerCase();
