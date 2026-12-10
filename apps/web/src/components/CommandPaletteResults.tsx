@@ -302,7 +302,11 @@ function CommandPaletteResultRow(props: {
     >
       <CommandPaletteResultContent item={props.item} />
       {props.item.titleTrailingContent}
-      {props.isPending ? <Spinner className="shrink-0" size="sm" tone="muted" /> : null}
+      {props.isPending ? (
+        <span className="inline-flex shrink-0">
+          <Spinner size="sm" tone="muted" />
+        </span>
+      ) : null}
       {props.item.kind === "action" && props.item.pin ? (
         <ProjectPinButton
           name={props.item.pin.name}

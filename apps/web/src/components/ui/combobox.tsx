@@ -132,7 +132,9 @@ function ComboboxSearchInput({
           unstyled
         />
         {pending ? (
-          <Spinner className="pointer-events-none absolute top-1.75 end-0" size="sm" tone="muted" />
+          <span className="pointer-events-none absolute top-1.75 end-0 inline-flex">
+            <Spinner size="sm" tone="muted" />
+          </span>
         ) : null}
       </div>
     </label>

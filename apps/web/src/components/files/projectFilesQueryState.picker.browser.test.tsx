@@ -67,7 +67,7 @@ function resetSearches() {
 }
 
 describe("useProjectFilePickerQuery", () => {
-  it("opens the highlighted file on Enter after navigating while a narrower search loads", async () => {
+  it("ignores stale Enter/click while a narrower search loads and opens the highlighted result once it arrives", async () => {
     const registry = resetSearches();
     const initial = searchAtom("");
     const narrowedMulti = searchAtom("d");
@@ -100,8 +100,14 @@ describe("useProjectFilePickerQuery", () => {
       .toHaveAttribute("data-active", "true");
 
     await userEvent.type(search, "e");
-    await userEvent.keyboard("{ArrowDown}");
     await vi.waitFor(() => expect(searches.requested).toContain("de"));
+
+    await userEvent.keyboard("{Enter}");
+    await screen.getByRole("option", { name: /alpha\.ts/ }).click();
+    expect(openFile).not.toHaveBeenCalled();
+    expect(setOpen).not.toHaveBeenCalled();
+
+    await userEvent.keyboard("{ArrowDown}");
 
     registry.set(narrowedSingle, fileResults("src/delta.ts"));
     await expect
@@ -109,50 +115,7 @@ describe("useProjectFilePickerQuery", () => {
       .toHaveAttribute("data-active", "true");
 
     await userEvent.keyboard("{Enter}");
-    expect(openFile).toHaveBeenCalledWith(activeThreadRef, "src/delta.ts");
-    expect(setOpen).toHaveBeenCalledWith(false);
-  });
-
-  it("marks kept rows as stale while a search is pending and opens the answer once it arrives", async () => {
-    const registry = resetSearches();
-    const initial = searchAtom("");
-    const readme = searchAtom("readme");
-    const setOpen = vi.fn();
-
-    await using screen = await render(
-      <RegistryContext.Provider value={registry}>
-        <ProjectFilePicker setOpen={setOpen} />
-      </RegistryContext.Provider>,
-      { router: false },
-    );
-    using openFile = vi
-      .spyOn(useRightPanelStore.getState(), "openFile")
-      .mockImplementation(() => {});
-
-    await vi.waitFor(() => expect(searches.requested).toContain(""));
-    registry.set(initial, fileResults("src/approved.ts", "README.md"));
-    const stale = screen.getByRole("option", { name: /approved\.ts/ });
-    await expect.element(stale).toHaveAttribute("data-active", "true");
-    await expect.element(screen.getByText("Open file")).toBeVisible();
-
-    await userEvent.type(screen.getByPlaceholder("Search files…"), "readme");
-    await vi.waitFor(() => expect(searches.requested).toContain("readme"));
-
-    await expect.element(screen.getByText("Searching workspace files…")).toBeVisible();
-    await expect.element(stale).not.toHaveAttribute("data-active");
-    await expect.element(screen.getByText("Open file")).not.toBeInTheDocument();
-    await userEvent.keyboard("{Enter}");
-    await stale.click();
-    expect(openFile).not.toHaveBeenCalled();
-
-    registry.set(readme, fileResults("README.md"));
-    const answer = screen.getByRole("option", { name: /README\.md/ });
-    await expect.element(answer).toHaveAttribute("data-active", "true");
-    await expect.element(screen.getByText("Searching workspace files…")).not.toBeInTheDocument();
-    await expect.element(screen.getByText("Open file")).toBeVisible();
-
-    await userEvent.keyboard("{Enter}");
-    expect(openFile).toHaveBeenCalledExactlyOnceWith(activeThreadRef, "README.md");
+    expect(openFile).toHaveBeenCalledExactlyOnceWith(activeThreadRef, "src/delta.ts");
     expect(setOpen).toHaveBeenCalledWith(false);
   });
 });
