@@ -2817,6 +2817,82 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
+  it.effect(
+    "moves t3_submit_output to t3-code-direct when the thread expects structured output",
+    () =>
+      Effect.gen(function* () {
+        const scenario = "launch-mcp-structured-output";
+        yield* (yield* McpProviderSessions.McpProviderSessions).set({
+          environmentId: EnvironmentId.make("environment-codex-mcp"),
+          threadId: ThreadId.make(`thread-${scenario}`),
+          providerSessionId: `provider-session-${scenario}`,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer secret-codex-token",
+          browserToolsAvailable: true,
+          expectsStructuredOutput: Effect.succeed(true),
+        });
+        const requests: Array<{ readonly config?: Record<string, unknown> }> = [];
+        const preamble = codexReplayPreamble({
+          nativeThreadId: "launch-mcp-structured-thread",
+          nativeTurnId: "unused",
+          prompt: "unused",
+        });
+        yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario,
+            entries: [
+              ...preamble.slice(0, 3),
+              {
+                type: "expect_outbound",
+                label: "config/read",
+                frame: { id: 2, method: "config/read", params: { includeLayers: false } },
+              },
+              {
+                type: "emit_inbound",
+                label: "config/read",
+                frame: { id: 2, result: { config: {}, origins: {} } },
+              },
+              ...preamble.slice(3, 5).map((entry) => withReplayRequestId(entry, 3)),
+            ],
+          }),
+          () => Effect.void,
+          (method, params) =>
+            Effect.sync(() => {
+              if (method === "thread/start") {
+                requests.push(params as { readonly config?: Record<string, unknown> });
+              }
+            }),
+        );
+        assert.deepEqual(requests[0]?.config?.["mcp_servers.t3-code"], {
+          url: "http://127.0.0.1:43123/mcp",
+          tool_timeout_sec: 3_900,
+          http_headers: { Authorization: "Bearer secret-codex-token" },
+          disabled_tools: ["t3_thread_wait", "delegate_task", "t3_submit_output"],
+        });
+        assert.deepEqual(requests[0]?.config?.["mcp_servers.t3-code-direct"], {
+          url: "http://127.0.0.1:43123/mcp",
+          tool_timeout_sec: 3_900,
+          http_headers: {
+            Authorization: "Bearer secret-codex-token",
+            "t3-direct-tools": "1",
+          },
+          enabled_tools: ["t3_thread_wait", "delegate_task", "t3_submit_output"],
+          omit_tools_from: ["code_mode", "deferred"],
+        });
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+
   it.effect("adds the user's MCP servers and skill switches as their own config keys", () =>
     Effect.gen(function* () {
       const scenario = "user-mcp-servers";
