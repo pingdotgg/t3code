@@ -2,8 +2,8 @@ export const SELECTION_MULTI_CLICK_INTERVAL_MS = 500;
 const SELECTION_SCROLL_SETTLE_MS = 150;
 const SELECTION_TOOLBAR_GAP = 6;
 const SELECTION_TOOLBAR_MARGIN = 8;
-// Where the cursor lands inside the toolbar: on its first action, past the border and padding.
-const RELEASE_INSET = { x: 16, y: 14 };
+// Lines the first action up under the cursor's tip.
+const RELEASE_INSET_X = 16;
 
 export type SelectionPoint = { x: number; y: number };
 
@@ -19,9 +19,9 @@ export function resolveSelectionToolbarMaxWidth({ bounds, viewport }: SelectionT
 }
 
 /**
- * Places a selection toolbar with its first action under `release`, where a mouse drag let go.
- * Without one (keyboard, multi-click, scroll restore) it sits above the selection at
- * `anchorLeft`, or below when there is no room. It stays inside `bounds` and the window.
+ * Places a selection toolbar just below `release`, where a mouse drag let go, or above it when
+ * there is no room. Without one (keyboard, touch, multi-click, scroll restore) it sits above the
+ * selection at `anchorLeft`, or below it. It stays inside `bounds` and the window.
  */
 export function resolveSelectionToolbarPosition(
   options: SelectionToolbarSpace & {
@@ -38,9 +38,13 @@ export function resolveSelectionToolbarPosition(
   const maxTop = Math.min(bounds.bottom, viewport.height) - SELECTION_TOOLBAR_MARGIN - size.height;
   const x = Math.max(
     minLeft,
-    Math.min(release ? release.x - RELEASE_INSET.x : anchorLeft, maxLeft),
+    Math.min(release ? release.x - RELEASE_INSET_X : anchorLeft, maxLeft),
   );
-  if (release) return { x, y: Math.max(minTop, Math.min(release.y - RELEASE_INSET.y, maxTop)) };
+  if (release) {
+    const below = release.y + SELECTION_TOOLBAR_GAP;
+    const above = release.y - SELECTION_TOOLBAR_GAP - size.height;
+    return { x, y: below <= maxTop ? below : Math.max(minTop, above) };
+  }
   const above = Math.max(selection.top, bounds.top) - SELECTION_TOOLBAR_GAP - size.height;
   const below = Math.min(selection.bottom, bounds.bottom) + SELECTION_TOOLBAR_GAP;
   return {
@@ -83,7 +87,7 @@ export function observeSelectionActions({
    * interval. The action must then sit clear of the spot where a following click lands.
    */
   immediateMultiClick?: boolean;
-  /** `release` is where a single-click drag let go; null for every other way of selecting. */
+  /** `release` is where a single-click mouse or pen drag let go; null for every other selection. */
   onSelection: (release: SelectionPoint | null) => void;
   onDismiss: (reason: "interaction" | "cancel") => void;
 }) {
@@ -95,6 +99,7 @@ export function observeSelectionActions({
   let restorable = false;
   let timer: number | null = null;
   let frame: number | null = null;
+  let touch = false;
 
   const isActionTarget = (target: EventTarget | null) =>
     target !== null && (getActionElement?.()?.contains(target as Node) ?? false);
@@ -150,6 +155,7 @@ export function observeSelectionActions({
     if (target?.closest("button, [role=button]")) return;
     gestureActive = event.button === 0 && !event.defaultPrevented;
     dismissed = !gestureActive;
+    touch = event.pointerType === "touch";
   };
   const onPointerUp = (event: PointerEvent) => {
     // Preventing pointerdown (for example on a toolbar) can suppress mouseup.
@@ -163,7 +169,8 @@ export function observeSelectionActions({
     if (event.detail >= 2) {
       schedule(immediateMultiClick ? 0 : SELECTION_MULTI_CLICK_INTERVAL_MS);
     } else {
-      schedule(0, { x: event.clientX, y: event.clientY });
+      // Under a finger the actions would be hidden.
+      schedule(0, touch ? null : { x: event.clientX, y: event.clientY });
     }
   };
   const onKeyDown = (event: KeyboardEvent) => {

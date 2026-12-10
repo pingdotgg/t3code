@@ -6,7 +6,7 @@ import {
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { MessagesSquareIcon, QuoteIcon, Volume2Icon } from "lucide-react";
-import { use, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type MouseEvent, use, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   captureAssistantTextSelection,
@@ -150,7 +150,7 @@ export function AssistantSelectionToolbar({
         placement: {
           bounds: viewportRect,
           selection: rect,
-          // The message's own edge, so every selection in it shows the actions in one column.
+          // The message's own edge, so selections without a release point share one column.
           anchorLeft: captured.source.getBoundingClientRect().left,
           release,
         },
@@ -203,19 +203,16 @@ export function AssistantSelectionToolbar({
     actionsRef.current?.cancel();
     setSelection(null);
   };
-  const cite = () => {
-    const toolbar = toolbarRef.current?.getBoundingClientRect();
+  const cite = (event: MouseEvent<HTMLButtonElement>) => {
     const source = selection.sourceAnchor.source.getBoundingClientRect();
-    const sourceAnchor = toolbar
-      ? {
-          ...selection.sourceAnchor,
-          action: {
-            x: toolbar.left - source.left,
-            y: toolbar.top - source.top,
-            width: toolbar.width,
-          },
-        }
-      : selection.sourceAnchor;
+    // A keyboard press reports no pointer position (`detail` 0).
+    const sourceAnchor =
+      event.detail > 0
+        ? {
+            ...selection.sourceAnchor,
+            clickedAt: { x: event.clientX - source.left, y: event.clientY - source.top },
+          }
+        : selection.sourceAnchor;
     if (tooLong || !onCite?.(selection.citation, sourceAnchor)) return false;
     view.getSelection()?.removeAllRanges();
     dismiss();
