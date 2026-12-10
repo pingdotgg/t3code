@@ -116,10 +116,8 @@ function McpServerForm({
   const taken = new Set([...names].filter((name) => mode.kind !== "edit" || name !== mode.name));
   // Another client or an agent can remove the server while this is open, and saving would add it
   // back. Once gone it stays gone, so a replacement with the same name is never overwritten.
-  const missing = mode.kind === "edit" && !names.has(mode.name);
-  const [wasRemoved, setWasRemoved] = useState(false);
-  if (missing && !wasRemoved) setWasRemoved(true);
-  const removed = missing || wasRemoved;
+  const [removed, setRemoved] = useState(false);
+  if (!removed && mode.kind === "edit" && !names.has(mode.name)) setRemoved(true);
   const problem = attempted ? draftProblem(draft, taken) : undefined;
 
   const update = (patch: Partial<McpServerDraft>) =>
