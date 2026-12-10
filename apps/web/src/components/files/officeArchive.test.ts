@@ -153,7 +153,7 @@ async function workbookFile(
   sheetPath: string,
   extraRels = "",
   targetMode = "Internal",
-  sheetData = `<row r="1"><c r="A1"><v>42</v></c></row>`,
+  worksheet = `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1"><v>42</v></c></row></sheetData></worksheet>`,
 ) {
   const zip = new JSZip();
   zip.file(
@@ -172,10 +172,7 @@ async function workbookFile(
     "xl/_rels/workbook.xml.rels",
     `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="sheet" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="${target}" TargetMode="${targetMode}"/>${extraRels}</Relationships>`,
   );
-  zip.file(
-    sheetPath,
-    `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${sheetData}</sheetData></worksheet>`,
-  );
+  zip.file(sheetPath, worksheet);
   return zip.generateAsync({ type: "arraybuffer" });
 }
 
@@ -192,6 +189,34 @@ describe("Workbook relationship targets", () => {
       expect(await zip.file(`xl/worksheets/${name}`)?.async("string")).toContain("42");
     },
   );
+});
+
+describe("Worksheet bounding", () => {
+  it("preserves form control and OLE anchors when bounding a worksheet", async () => {
+    const transitional = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+    const strict = "http://purl.oclc.org/ooxml/spreadsheetml/main";
+    const anchor = `<anchor moveWithCells="1"><from><xdr:col>1</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>0</xdr:rowOff></from><to><xdr:col>2</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>1</xdr:row><xdr:rowOff>0</xdr:rowOff></to></anchor>`;
+    const worksheet = `<worksheet xmlns="${transitional}" ${R} xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing">
+      <sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Buy milk</t></is></c><c r="B1"><v>42</v></c></row></sheetData>
+      <oleObjects><mc:AlternateContent><mc:Choice Requires="x14"><oleObject progId="Package" shapeId="1026" r:id="rId4"><objectPr>${anchor}</objectPr></oleObject></mc:Choice></mc:AlternateContent></oleObjects>
+      <controls><mc:AlternateContent><mc:Choice Requires="x14"><control shapeId="1025" r:id="rId3" name="Check Box 1"><controlPr>${anchor}</controlPr></control></mc:Choice></mc:AlternateContent></controls>
+    </worksheet>`;
+    const target = "worksheets/sheet1.xml";
+    const sheetPath = `xl/${target}`;
+    const file = (xml: string) => workbookFile(target, sheetPath, "", "Internal", xml);
+    const result = await prepareOffice(await file(worksheet), "xlsx");
+    const zip = await JSZip.loadAsync(result.bytes);
+    expect(result.truncated).toBe(false);
+    expect(await zip.file(sheetPath)?.async("string")).toBe(worksheet);
+
+    for (const namespace of [transitional, strict, ""]) {
+      const xmlns = namespace ? ` xmlns="${namespace}"` : "";
+      const invalid = `<worksheet${xmlns}><sheetData/><row r="1"/></worksheet>`;
+      await expect(prepareOffice(await file(invalid), "xlsx")).rejects.toMatchObject({
+        code: "workbook-structure",
+      });
+    }
+  });
 });
 
 describe("Case-insensitive XML size limits", () => {
