@@ -15,7 +15,9 @@ If provider status checks time out on a slower machine, set `T3CODE_CODEX_PROBE_
 
 ## Use multiple accounts
 
-Configure multiple CLI logins with a **shadow home** so work and personal accounts can continue the same threads:
+Choose **Add account** in **Settings → Providers**, pick **ChatGPT**, name it, and sign in. If your browser is already signed in to another OpenAI account, switch accounts on the sign-in page. K2 Code gives the new account its own sign-in folder and shares the rest of `~/.codex`, so your accounts can continue the same threads. Removing the account signs it out first.
+
+To set this up by hand, configure multiple CLI logins with a **shadow home**:
 
 ```bash
 mkdir -p ~/.codex_personal

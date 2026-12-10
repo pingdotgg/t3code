@@ -6622,6 +6622,7 @@
   "cb786d50180baabf": "Öppna användning",
   "43bf8f748f083289": "Fokusera nästa område i arbetsytan",
   "b67bb846c01caafa": "Fokusera föregående område i arbetsytan",
+  "0ed4879986a0ea7c": ["Lägg till ", ["provider"], "-konto"],
   "534ca1f3a56c84db": "Öppna inställningar",
   "61baf378ec5ec79b": "Lossa projekt",
   "518bcedca1107e81": "Fäst projekt",
@@ -15537,16 +15538,55 @@
   "357990deea2bcf58": "Agentleverantörer",
   "615119bd425385a3": "Konfigurera routning som inte är hemlig. Headers är endast för skrivning.",
   "ab5a2a5731282a75": "Inaktivera",
+  "98cb7e2d8ef81bd8": "Det gick inte att lägga till kontot",
   "6a2ffa44596f88ca": "Personligt",
   "ec1861cb511607a6": "Lägg till ChatGPT-konto",
   "2586a4f199e1b2ab": "Varje konto har sin egen Codex-instans och inloggning. Välj det andra kontot på inloggningssidan.",
   "0708395b968a9c69": "Codex-körmiljö",
   "67aa733858141cde": "Förbereder hanterad konfiguration.",
   "9c239cd8bbce4799": "Kontonamn",
+  "e42d5f05fc3d1eb2": ["Visas som ", ["name"], " i modellväljaren."],
   "e15b371d6fbeeadd": "Visas i leverantörslistan och modellväljaren.",
   "47ccc853f0820a36": "t.ex. Personligt eller Jobb",
   "512373bedfc9726f": "Lägger till konto…",
+  "826f0752c48fdf14": [
+    "Logga in med kontot du vill använda som ",
+    ["account"],
+    ". Om webbläsaren är inloggad på ett annat konto byter du konto på inloggningssidan."
+  ],
   "dcd0fc3afe1b15d5": "Slutför senare",
+  "9fc1594ba3cee786": "Kontot har lagts till",
+  "6882a318f2c8ebe8": [
+    "Inloggad som",
+    " ",
+    {
+      "t": "RedactedSensitiveText",
+      "i": 1
+    },
+    ". Välj ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " i modellväljaren för att använda det."
+  ],
+  "f606dcbd8e38acab": [
+    "Inloggad. Välj ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " i modellväljaren för att använda det."
+  ],
+  "747ed8bf9966ad16": [
+    "Det här är samma konto som",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Om du vill lägga till ett annat loggar du ut från det i webbläsaren och använder sedan Byt konto i Inställningar."
+  ],
   "05c20e07375e8110": "Rutten lades till",
   "ecf6d25bd856417f": "Miljön ansluten",
   "3b10ff2dab001152": [["environment"], " kan nu nås via SSH ", ["host"], "."],
@@ -15600,8 +15640,10 @@
   "f2c54a3cbb70d886": "Lokal ACP",
   "4d4bae0235d33bf5": "Kunde inte lägga till leverantörsinstansen",
   "bdd4f321d5e8a584": "Uppdateringen av inställningarna misslyckades.",
+  "783bc75769839629": "Lägg till konto",
   "6b2748dff14da0f2": "Leverantörsinstansen lades till",
   "2d287723ff1c491a": [["provider"], "-instansen '", ["instanceId"], "' lades till."],
+  "66b96a337614b022": ["Logga in med ett annat ", ["provider"], "-konto"],
   "df0b1926f0b24578": "Lägg till leverantör",
   "c269e209043238c5": "Visa mer",
   "f26ff5861e819ae9": "Fler leverantörer",
@@ -16204,6 +16246,15 @@
   "ed66a38561f3551f": "Växla synlighet för kontots e-postadress",
   "b7dfcbdfda54b4e4": "Klicka för att visa e-postadressen",
   "7d0ec1fcdf687fe3": "Klicka för att dölja e-postadressen",
+  "019ad85a07e9cff6": [
+    "Lägg till ett konto till på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Dina andra konton förblir inloggade."
+  ],
+  "42f713088c322803": "Förbereder kontot…",
   "41fced39ff944767": "Inloggad med ChatGPT.",
   "fad27a16da82f2b0": "Använd ditt ChatGPT-abonnemang.",
   "d5f214a66343da58": "Försök ansluta igen",
@@ -18133,8 +18184,12 @@
   "f3d22b20bb1626fd": "Leverantörens uppdateringskommando kunde inte startas.",
   "bf8dc75bfb03ff52": "Kunde inte uppdatera leverantörsinstansen",
   "37f256b063265e91": "Miljön stöder inte den här inställningen. Uppdatera K2 Code där.",
+  "136d2ef3b8ce4eab": ["Ta bort kontot ", ["account"], "?"],
+  "bdf9730580801f17": "K2 Code loggar ut det först. Trådhistoriken behålls.",
   "169deb753849aaea": ["Ta bort leverantörsinstansen ", ["provider"], "?"],
   "c7cbf68c5346e288": "Kunde inte ta bort leverantörsinstansen",
+  "aa49b86012ef115a": "Kontot togs bort men loggades inte ut",
+  "9d409f2c95a8c845": "Inloggningen finns fortfarande sparad på den här enheten.",
   "e2b388715f77b641": "Leverantören togs bort, men hanterade filer finns kvar",
   "07d441d36e89e44a": "Rensningen av den hanterade binärfilen misslyckades.",
   "589d377cc1945adc": ["Återställa leverantören ", ["provider"], " till standardvärdena?"],
@@ -20731,13 +20786,13 @@
   "111dbc8f88feacff": "Inga språk matchar.",
   "003aa9115365f752": "Sortera efter",
   "736406a96ddadcd8": "Endast nedladdade",
-  "58132f4f1426d67b": [
-    "Vi rekommenderar inte att du hanterar flera ",
+  "1f93352dd13c62d0": [
+    "Att använda fler än ett konto omfattas av ",
     {
       "i": 1,
       "v": "v"
     },
-    "-konton i K2 Code.",
+    "s villkor.",
     " ",
     {
       "t": "a",

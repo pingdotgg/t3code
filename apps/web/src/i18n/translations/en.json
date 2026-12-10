@@ -6549,6 +6549,7 @@
   "cb786d50180baabf": "Open usage",
   "43bf8f748f083289": "Focus Next Workspace Area",
   "b67bb846c01caafa": "Focus Previous Workspace Area",
+  "0ed4879986a0ea7c": ["Add ", ["provider"], " account"],
   "534ca1f3a56c84db": "Open settings",
   "61baf378ec5ec79b": "Unpin project",
   "518bcedca1107e81": "Pin project",
@@ -15421,16 +15422,55 @@
   "357990deea2bcf58": "Agent providers",
   "615119bd425385a3": "Configure non-secret routing. Headers are write-only.",
   "ab5a2a5731282a75": "Disable",
+  "98cb7e2d8ef81bd8": "Could not add the account",
   "6a2ffa44596f88ca": "Personal",
   "ec1861cb511607a6": "Add ChatGPT account",
   "2586a4f199e1b2ab": "Each account has its own Codex instance and sign-in. Choose the other account on the sign-in page.",
   "0708395b968a9c69": "Codex runtime",
   "67aa733858141cde": "Preparing managed setup.",
   "9c239cd8bbce4799": "Account name",
+  "e42d5f05fc3d1eb2": ["Shows as ", ["name"], " in the model picker."],
   "e15b371d6fbeeadd": "Shown in the provider list and model picker.",
   "47ccc853f0820a36": "e.g. Personal or Work",
   "512373bedfc9726f": "Adding account…",
+  "826f0752c48fdf14": [
+    "Sign in with the account you want to use as ",
+    ["account"],
+    ". If your browser is signed in to a different one, switch accounts on the sign-in page."
+  ],
   "dcd0fc3afe1b15d5": "Finish later",
+  "9fc1594ba3cee786": "Account added",
+  "6882a318f2c8ebe8": [
+    "Signed in as",
+    " ",
+    {
+      "t": "RedactedSensitiveText",
+      "i": 1
+    },
+    ". Pick ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " in the model picker to use it."
+  ],
+  "f606dcbd8e38acab": [
+    "Signed in. Pick ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " in the model picker to use it."
+  ],
+  "747ed8bf9966ad16": [
+    "This is the same account as",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". To add a different one, sign out of it in your browser, then use Change account in Settings."
+  ],
   "05c20e07375e8110": "Route added",
   "ecf6d25bd856417f": "Environment connected",
   "3b10ff2dab001152": [["environment"], " can now be reached over SSH ", ["host"], "."],
@@ -15484,8 +15524,10 @@
   "f2c54a3cbb70d886": "Local ACP",
   "4d4bae0235d33bf5": "Could not add provider instance",
   "bdd4f321d5e8a584": "The settings update failed.",
+  "783bc75769839629": "Add account",
   "6b2748dff14da0f2": "Provider instance added",
   "2d287723ff1c491a": [["provider"], " instance '", ["instanceId"], "' was added."],
+  "66b96a337614b022": ["Sign in with another ", ["provider"], " account"],
   "df0b1926f0b24578": "Add provider",
   "c269e209043238c5": "Show more",
   "f26ff5861e819ae9": "More providers",
@@ -16089,6 +16131,15 @@
   "ed66a38561f3551f": "Toggle account email visibility",
   "b7dfcbdfda54b4e4": "Click to reveal email",
   "7d0ec1fcdf687fe3": "Click to hide email",
+  "019ad85a07e9cff6": [
+    "Add another account on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Your other accounts stay signed in."
+  ],
+  "42f713088c322803": "Preparing the account…",
   "41fced39ff944767": "Signed in with ChatGPT.",
   "fad27a16da82f2b0": "Use your ChatGPT subscription.",
   "d5f214a66343da58": "Retry connection",
@@ -18016,8 +18067,12 @@
   "f3d22b20bb1626fd": "The provider update command could not be started.",
   "bf8dc75bfb03ff52": "Could not update provider instance",
   "37f256b063265e91": "This environment does not support this setting. Update K2 Code on it.",
+  "136d2ef3b8ce4eab": ["Remove the ", ["account"], " account?"],
+  "bdf9730580801f17": "K2 Code signs it out first. Thread history is kept.",
   "169deb753849aaea": ["Remove the ", ["provider"], " provider instance?"],
   "c7cbf68c5346e288": "Could not delete provider instance",
+  "aa49b86012ef115a": "Account removed, but not signed out",
+  "9d409f2c95a8c845": "Its sign-in is still saved on this device.",
   "e2b388715f77b641": "Provider deleted, but managed files remain",
   "07d441d36e89e44a": "Managed binary cleanup failed.",
   "589d377cc1945adc": ["Reset the ", ["provider"], " provider to its defaults?"],
@@ -20587,13 +20642,13 @@
   "111dbc8f88feacff": "No languages match.",
   "003aa9115365f752": "Sort by",
   "736406a96ddadcd8": "Downloaded only",
-  "58132f4f1426d67b": [
-    "We do not recommend managing multiple ",
+  "1f93352dd13c62d0": [
+    "Using more than one account is subject to ",
     {
       "i": 1,
       "v": "v"
     },
-    " accounts in K2 Code.",
+    "'s terms.",
     " ",
     {
       "t": "a",

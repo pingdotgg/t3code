@@ -6,9 +6,11 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import { isManagedAccount, mayHoldSignIn } from "@t3tools/client-runtime/provider-accounts";
 import {
   AuthProvidersManageScope,
   isManagedDriverAllowed,
+  isManagedSettingPath,
   type EnvironmentId,
   type ProviderAuthResponse,
   type ServerProvider,
@@ -28,6 +30,7 @@ import { OpenLink } from "../../ui/OpenLink.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
+import { AddProviderAccount, canAddProviderAccounts } from "./AddProviderAccount.tsx";
 import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts.tsx";
 import { CLAUDE_DRIVER } from "./claudeAccounts.ts";
 import { ActionRow, FieldRow, Note, SettingsPage, TextBlock } from "./controls.tsx";
@@ -91,12 +94,7 @@ function EnvironmentProviders(props: {
   return (
     <GroupedSection title={props.target.label}>
       {accounts.map((provider) => (
-        <ProviderAccount
-          key={provider.instanceId}
-          environmentId={props.target.environmentId}
-          environmentLabel={props.target.label}
-          provider={provider}
-        />
+        <ProviderAccount key={provider.instanceId} target={props.target} provider={provider} />
       ))}
       {accounts.length === 0 ? (
         <TextBlock
@@ -106,17 +104,23 @@ function EnvironmentProviders(props: {
       {claudeAccounts.map((provider) => (
         <ClaudeAccount key={provider.instanceId} environment={props.target} provider={provider} />
       ))}
-      {canAddClaude ? <AddClaudeAccount key="add-claude" environment={props.target} /> : null}
+      {canAddProviderAccounts(props.target) ? (
+        <AddProviderAccount key="add-account" environment={props.target} />
+      ) : null}
+      {canAddClaude && !props.target.serverConfig.environment.capabilities.providerAccounts ? (
+        <AddClaudeAccount key="add-claude" environment={props.target} />
+      ) : null}
     </GroupedSection>
   );
 }
 
 function ProviderAccount(props: {
-  readonly environmentId: EnvironmentId;
-  readonly environmentLabel: string;
+  readonly target: SettingsTarget;
   readonly provider: ServerProvider;
 }) {
-  const { environmentId, provider } = props;
+  const { provider } = props;
+  const environmentId: EnvironmentId = props.target.environmentId;
+  const environmentLabel = props.target.label;
   const m = useMessages();
   const theme = useTheme();
   const instanceId = provider.instanceId;
@@ -225,7 +229,7 @@ function ProviderAccount(props: {
     const choice = await showAlert(
       m(msg("Sign out?")),
       m(
-        msg`Running threads sharing this sign-in on ${{ environment: props.environmentLabel }} will stop. Thread history is kept.`,
+        msg`Running threads sharing this sign-in on ${{ environment: environmentLabel }} will stop. Thread history is kept.`,
       ),
       [
         { title: m(msg("Cancel")), style: "cancel" },
@@ -234,6 +238,33 @@ function ProviderAccount(props: {
     );
     if (choice !== 1) return;
     void run(() => runAtomCommand(appAtomRegistry, serverEnvironment.logoutProviderAuth, target));
+  };
+  const removable =
+    isManagedAccount(props.target.serverConfig.settings.providerInstances[instanceId], provider) &&
+    !isManagedSettingPath(
+      props.target.serverConfig.managedPolicy,
+      `providerInstances.${instanceId}`,
+    );
+  const removeAccount = async () => {
+    const choice = await showAlert(
+      m(msg`Remove ${{ account: name }}?`),
+      m(msg("K2 Code signs it out first. Thread history is kept.")),
+      [
+        { title: m(msg("Cancel")), style: "cancel" },
+        { title: m(msg("Remove")), style: "destructive" },
+      ],
+    );
+    if (choice !== 1) return;
+    void run(async () => {
+      // The account's folder outlives it, so its sign-in must not.
+      if (mayHoldSignIn(provider)) {
+        await runAtomCommand(appAtomRegistry, serverEnvironment.logoutProviderAuth, target);
+      }
+      return runAtomCommand(appAtomRegistry, serverEnvironment.mutateProviderInstance, {
+        environmentId,
+        input: { patch: {}, providerInstanceMutation: { operation: "remove", instanceId } },
+      });
+    });
   };
 
   return (
@@ -384,6 +415,15 @@ function ProviderAccount(props: {
           tint={theme.danger}
           disabled={disabled}
           onPress={() => void signOut()}
+        />
+      ) : null}
+      {removable && !active ? (
+        <GroupedRow
+          icon="trash"
+          title={m(msg("Remove account"))}
+          tint={theme.danger}
+          disabled={pending}
+          onPress={() => void removeAccount()}
         />
       ) : null}
       {error !== null || authError !== null ? (

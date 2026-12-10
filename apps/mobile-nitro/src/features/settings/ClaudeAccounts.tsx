@@ -216,7 +216,7 @@ export function AddClaudeAccount(props: { readonly environment: SettingsTarget }
   );
 }
 
-function AccountField(props: {
+export function AccountField(props: {
   readonly placeholder: string;
   readonly defaultValue: string;
   readonly editable: boolean;

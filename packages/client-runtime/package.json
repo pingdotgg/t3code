@@ -788,6 +788,10 @@
       "types": "./src/providerInstanceIds.ts",
       "default": "./src/providerInstanceIds.ts"
     },
+    "./provider-accounts": {
+      "types": "./src/providerAccounts.ts",
+      "default": "./src/providerAccounts.ts"
+    },
     "./pull-request-references": {
       "types": "./src/pullRequestReferences.ts",
       "default": "./src/pullRequestReferences.ts"

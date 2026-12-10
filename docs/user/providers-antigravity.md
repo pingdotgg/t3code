@@ -47,7 +47,7 @@ API keys are stored outside `settings.json`, and ambient `GEMINI_API_KEY` / Goog
 
 ## Multiple accounts and removal
 
-Add a separate Antigravity instance in **Settings → Providers** for each Google account (runtimes are shared on disk).
+Choose **Add account** in **Settings → Providers**, pick **Antigravity**, name it, and sign in with the Google account it should use. Each account keeps its own sign-in, while runtimes are shared on disk.
 
 | Action                              | Effect                                                                  |
 | ----------------------------------- | ----------------------------------------------------------------------- |

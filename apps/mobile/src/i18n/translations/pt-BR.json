@@ -2306,6 +2306,7 @@
     " primeiro."
   ],
   "a68b246164e32833": "Nome, ex.: Trabalho",
+  "436e4d51647959f9": ["Adiciona ", ["account"], ". Entre pela linha dela quando aparecer."],
   "4453bd64f3953ed4": ["Pasta de configuração, ex.: ", ["path"]],
   "200b118f02777c45": "Adicionar",
   "a7ddc2e3231f2462": "Atualizar ambientes",
@@ -2598,6 +2599,7 @@
     " vão parar. O histórico das threads é mantido."
   ],
   "505a2a9deaa8fa0e": "Sair",
+  "bdf9730580801f17": "O K2 Code sai dela primeiro. O histórico das threads é mantido.",
   "06d3ece653f15dc6": "Documentação",
   "df46d80683a60ebe": ["Digite o código ", ["code"], " na página de login."],
   "667cfc8bcb7590ba": "Abrir a página de login",
@@ -2611,6 +2613,7 @@
   "51a4f2af5676c203": ["Entrar com ", ["method"]],
   "dee7577532a78229": "Trocar de conta",
   "d2c60c72dce56502": "Entrar",
+  "13ff73fc5b7c3003": "Remover conta",
   "e0aa6fd386bfdbbc": "Nova thread a cada execução",
   "8ff45796457632f4": ["Thread ", ["id"]],
   "5d6900d755d9f5f0": "Open a scheduled task form first.",
@@ -3269,6 +3272,8 @@
   "44efb3045fac788d": "Cancelar download",
   "ebaeeffa8f5c215f": "Usar este modelo",
   "1fb72ef67210fc7b": "Informe um nome para esta conta.",
+  "888cd508d79b0bce": "Não foi possível adicionar a conta.",
+  "783bc75769839629": "Adicionar conta",
   "a51bc05af73b61af": [
     "Informe a pasta de configuração do ",
     ["provider"],

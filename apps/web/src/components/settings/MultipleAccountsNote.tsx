@@ -9,12 +9,13 @@ import { Alert, AlertDescription } from "../ui/alert";
 const MULTIPLE_ACCOUNTS_FAQ_URL =
   "https://github.com/solitudum/k2code/blob/main/docs/user/faq.md#can-i-add-a-bunch-of-accounts-for-one-provider";
 
-const PROVIDER_NAMES = new Map<string, string>([
-  ["codex", "Codex"],
-  ["claudeAgent", "Claude"],
+const PROVIDER_COMPANIES = new Map<string, string>([
+  ["codex", "OpenAI"],
+  ["claudeAgent", "Anthropic"],
+  ["antigravity", "Google"],
 ]);
 
-/** Shown while adding a Claude or Codex account when the environment already has one signed in. */
+/** Shown while adding a Claude, Codex, or Antigravity account when the environment already has one signed in. */
 export function MultipleAccountsNote({
   environmentId,
   driver,
@@ -23,9 +24,9 @@ export function MultipleAccountsNote({
   readonly driver: ProviderDriverKind;
 }) {
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
-  const providerName = PROVIDER_NAMES.get(driver);
+  const company = PROVIDER_COMPANIES.get(driver);
   const hasSignedInAccount =
-    providerName !== undefined &&
+    company !== undefined &&
     providers?.some(
       (provider) => provider.driver === driver && provider.auth.status === "authenticated",
     );
@@ -36,7 +37,7 @@ export function MultipleAccountsNote({
       <AlertDescription>
         <p>
           <T>
-            We do not recommend managing multiple <Var>{providerName}</Var> accounts in K2 Code.{" "}
+            Using more than one account is subject to <Var>{company}</Var>'s terms.{" "}
             <a
               href={MULTIPLE_ACCOUNTS_FAQ_URL}
               target="_blank"

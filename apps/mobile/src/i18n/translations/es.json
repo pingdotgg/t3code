@@ -2302,6 +2302,7 @@
     "."
   ],
   "a68b246164e32833": "Nombre, p. ej., Trabajo",
+  "436e4d51647959f9": ["Añade ", ["account"], ". Inicia sesión desde su fila cuando aparezca."],
   "4453bd64f3953ed4": ["Carpeta de configuración, p. ej., ", ["path"]],
   "200b118f02777c45": "Añadir",
   "a7ddc2e3231f2462": "Actualizar entornos",
@@ -2598,6 +2599,7 @@
     ". Se conserva el historial de los hilos."
   ],
   "505a2a9deaa8fa0e": "Cerrar sesión",
+  "bdf9730580801f17": "K2 Code cierra primero su sesión. Se conserva el historial de los hilos.",
   "06d3ece653f15dc6": "Documentación",
   "df46d80683a60ebe": ["Introduce el código ", ["code"], " en la página de inicio de sesión."],
   "667cfc8bcb7590ba": "Abrir la página de inicio de sesión",
@@ -2611,6 +2613,7 @@
   "51a4f2af5676c203": ["Iniciar sesión con ", ["method"]],
   "dee7577532a78229": "Cambiar de cuenta",
   "d2c60c72dce56502": "Iniciar sesión",
+  "13ff73fc5b7c3003": "Quitar cuenta",
   "e0aa6fd386bfdbbc": "Un hilo nuevo en cada ejecución",
   "8ff45796457632f4": ["Hilo ", ["id"]],
   "5d6900d755d9f5f0": "Open a scheduled task form first.",
@@ -3275,6 +3278,8 @@
   "44efb3045fac788d": "Cancelar descarga",
   "ebaeeffa8f5c215f": "Usar este modelo",
   "1fb72ef67210fc7b": "Introduce un nombre para esta cuenta.",
+  "888cd508d79b0bce": "No se pudo añadir la cuenta.",
+  "783bc75769839629": "Añadir cuenta",
   "a51bc05af73b61af": [
     "Introduce la carpeta de configuración de ",
     ["provider"],

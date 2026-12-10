@@ -9,9 +9,11 @@ import {
 import {
   AuthProvidersManageScope,
   isManagedDriverAllowed,
+  isManagedSettingPath,
   type ProviderAuthResponse,
   type ServerProvider,
 } from "@t3tools/contracts";
+import { isManagedAccount, mayHoldSignIn } from "@t3tools/client-runtime/provider-accounts";
 import { useAtomValue } from "@effect/atom-react";
 import { useRef, useState } from "react";
 import { Pressable, ScrollView, TextInput, useWindowDimensions, View } from "react-native";
@@ -35,6 +37,7 @@ import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActi
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
+import { AddProviderAccount, canAddProviderAccounts } from "./AddProviderAccount";
 import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts";
 import { CLAUDE_DRIVER } from "./claude-accounts";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
@@ -118,7 +121,12 @@ function EnvironmentProviders({
       {claudeAccounts.map((provider) => (
         <ClaudeAccount key={provider.instanceId} environment={environment} provider={provider} />
       ))}
-      {canAddClaude ? <AddClaudeAccount environment={environment} /> : null}
+      {canAddProviderAccounts(environment) ? (
+        <AddProviderAccount environment={environment} />
+      ) : null}
+      {canAddClaude && !environment.serverConfig.environment.capabilities.providerAccounts ? (
+        <AddClaudeAccount environment={environment} />
+      ) : null}
     </>
   );
 }
@@ -160,6 +168,7 @@ function ProviderAccount({
   const cancel = useAtomCommand(serverEnvironment.cancelProviderAuth, options);
   const logout = useAtomCommand(serverEnvironment.logoutProviderAuth, options);
   const removeMethod = useAtomCommand(serverEnvironment.removeProviderAuthMethod, options);
+  const mutateInstance = useAtomCommand(serverEnvironment.mutateProviderInstance, options);
   const canRemoveMethod = useAtomValue(
     serverEnvironment.removeProviderAuthMethod.permissionAtom(environmentId),
   );
@@ -312,8 +321,44 @@ function ProviderAccount({
       ],
     );
   }
+  const removable =
+    isManagedAccount(environment.serverConfig.settings.providerInstances[instanceId], provider) &&
+    !isManagedSettingPath(
+      environment.serverConfig.managedPolicy,
+      `providerInstances.${instanceId}`,
+    );
+  function removeAccount() {
+    Dialog.alert(
+      gt`Remove ${{ account: name }}?`,
+      gt`K2 Code signs it out first. Thread history is kept.`,
+      [
+        { text: gt`Cancel`, style: "cancel" },
+        {
+          text: gt`Remove`,
+          style: "destructive",
+          onPress: () => {
+            void run(async () => {
+              // The account's folder outlives it, so its sign-in must not.
+              if (mayHoldSignIn(provider)) await logout(target);
+              return mutateInstance({
+                environmentId,
+                input: { patch: {}, providerInstanceMutation: { operation: "remove", instanceId } },
+              });
+            });
+          },
+        },
+      ],
+    );
+  }
+  const removeAccountAction: MenuAction = {
+    id: "removeAccount",
+    title: gt`Remove account`,
+    image: "trash",
+    attributes: { destructive: true, disabled: disabled || active },
+  };
   function onMenuAction(id: string) {
     if (id === "signOut") signOut();
+    else if (id === "removeAccount") removeAccount();
     // iOS keeps a disabled submenu's children selectable, so sign-in guards here too.
     else if (signInDisabled) return;
     else if (id.startsWith("remove:")) {
@@ -354,8 +399,9 @@ function ProviderAccount({
           },
         ]
       : []),
+    ...(removable ? [removeAccountAction] : []),
   ];
-  const trailing = pending ? (
+  const signInControl = pending ? (
     <View className="h-11 w-11 items-center justify-center">
       <AppActivityIndicator colorClassName="accent-icon" />
     </View>
@@ -418,6 +464,29 @@ function ProviderAccount({
       onPress={() => startSignIn()}
     />
   ) : null;
+  // A signed-in account offers Remove in its menu; one that is not gets a menu of its own.
+  const separateRemove =
+    removable && !pending && !active && !(signedIn && accountActions.length > 0);
+  const trailing = separateRemove ? (
+    <View className="flex-row items-center gap-2">
+      {signInControl}
+      <Menu
+        accessible
+        accessibilityRole="button"
+        accessibilityLabel={gt`${{ provider: name }} account options`}
+        title={name}
+        actions={[removeAccountAction]}
+        onPressAction={({ nativeEvent }) => onMenuAction(nativeEvent.event)}
+      >
+        <ControlPill
+          icon="ellipsis"
+          accessibilityLabel={gt`${{ provider: name }} account options`}
+        />
+      </Menu>
+    </View>
+  ) : (
+    signInControl
+  );
   return (
     <View className={divider ? "border-t border-border-subtle" : undefined}>
       <View

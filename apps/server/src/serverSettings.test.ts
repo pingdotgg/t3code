@@ -357,6 +357,44 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
+  it.effect("gives an account added in the app a sign-in folder of its own", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const path = yield* Path.Path;
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const codexId = ProviderInstanceId.make("codex_work");
+      const claudeId = ProviderInstanceId.make("claudeAgent_work");
+
+      const saved = yield* service.updateProviderInstance({
+        operation: "create",
+        instanceId: codexId,
+        instance: {
+          driver: ProviderDriverKind.make("codex"),
+          config: { setupMode: "existing", managedHome: true },
+        },
+      });
+      assert.propertyVal(
+        saved.providerInstances[codexId]?.config,
+        "shadowHomePath",
+        path.join(config.stateDir, "providers", "codex", codexId, "shadow"),
+      );
+
+      const chosen = yield* service.updateProviderInstance({
+        operation: "create",
+        instanceId: claudeId,
+        instance: {
+          driver: ProviderDriverKind.make("claudeAgent"),
+          config: { managedHome: true, homePath: "/accounts/claude-work" },
+        },
+      });
+      assert.propertyVal(
+        chosen.providerInstances[claudeId]?.config,
+        "homePath",
+        "/accounts/claude-work",
+      );
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("refuses to save over a settings file it cannot parse", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;

@@ -6678,6 +6678,7 @@
   "cb786d50180baabf": "Abrir uso",
   "43bf8f748f083289": "Enfocar la siguiente área de trabajo",
   "b67bb846c01caafa": "Enfocar el área de trabajo anterior",
+  "0ed4879986a0ea7c": ["Añadir cuenta de ", ["provider"]],
   "534ca1f3a56c84db": "Abrir ajustes",
   "61baf378ec5ec79b": "Desfijar proyecto",
   "518bcedca1107e81": "Fijar proyecto",
@@ -15612,16 +15613,55 @@
   "357990deea2bcf58": "Proveedores de agentes",
   "615119bd425385a3": "Configura el enrutamiento no secreto. Los encabezados son de solo escritura.",
   "ab5a2a5731282a75": "Desactivar",
+  "98cb7e2d8ef81bd8": "No se pudo añadir la cuenta",
   "6a2ffa44596f88ca": "Personal",
   "ec1861cb511607a6": "Añadir cuenta de ChatGPT",
   "2586a4f199e1b2ab": "Cada cuenta tiene su propia instancia de Codex y su propio inicio de sesión. Elige la otra cuenta en la página de inicio de sesión.",
   "0708395b968a9c69": "Runtime de Codex",
   "67aa733858141cde": "Preparando la configuración gestionada.",
   "9c239cd8bbce4799": "Nombre de la cuenta",
+  "e42d5f05fc3d1eb2": ["Aparece como ", ["name"], " en el selector de modelos."],
   "e15b371d6fbeeadd": "Se muestra en la lista de proveedores y en el selector de modelos.",
   "47ccc853f0820a36": "p. ej., Personal o Trabajo",
   "512373bedfc9726f": "Añadiendo la cuenta…",
+  "826f0752c48fdf14": [
+    "Inicia sesión con la cuenta que quieres usar como ",
+    ["account"],
+    ". Si tu navegador tiene otra cuenta abierta, cambia de cuenta en la página de inicio de sesión."
+  ],
   "dcd0fc3afe1b15d5": "Terminar más tarde",
+  "9fc1594ba3cee786": "Cuenta añadida",
+  "6882a318f2c8ebe8": [
+    "Sesión iniciada como",
+    " ",
+    {
+      "t": "RedactedSensitiveText",
+      "i": 1
+    },
+    ". Elige ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " en el selector de modelos para usarla."
+  ],
+  "f606dcbd8e38acab": [
+    "Sesión iniciada. Elige ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " en el selector de modelos para usarla."
+  ],
+  "747ed8bf9966ad16": [
+    "Es la misma cuenta que",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Para añadir otra, cierra su sesión en el navegador y usa Cambiar de cuenta en Ajustes."
+  ],
   "05c20e07375e8110": "Ruta añadida",
   "ecf6d25bd856417f": "Entorno conectado",
   "3b10ff2dab001152": ["Ahora se puede acceder a ", ["environment"], " por SSH ", ["host"], "."],
@@ -15675,8 +15715,10 @@
   "f2c54a3cbb70d886": "ACP local",
   "4d4bae0235d33bf5": "No se pudo añadir la instancia del proveedor",
   "bdd4f321d5e8a584": "Falló la actualización de los ajustes.",
+  "783bc75769839629": "Añadir cuenta",
   "6b2748dff14da0f2": "Instancia del proveedor añadida",
   "2d287723ff1c491a": ["Se añadió la instancia '", ["instanceId"], "' de ", ["provider"], "."],
+  "66b96a337614b022": ["Iniciar sesión con otra cuenta de ", ["provider"]],
   "df0b1926f0b24578": "Añadir proveedor",
   "c269e209043238c5": "Mostrar más",
   "f26ff5861e819ae9": "Más proveedores",
@@ -16279,6 +16321,15 @@
   "ed66a38561f3551f": "Mostrar u ocultar el correo de la cuenta",
   "b7dfcbdfda54b4e4": "Clic para mostrar el correo",
   "7d0ec1fcdf687fe3": "Clic para ocultar el correo",
+  "019ad85a07e9cff6": [
+    "Añade otra cuenta en ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Tus otras cuentas siguen con la sesión iniciada."
+  ],
+  "42f713088c322803": "Preparando la cuenta…",
   "41fced39ff944767": "Sesión iniciada con ChatGPT.",
   "fad27a16da82f2b0": "Usa tu suscripción de ChatGPT.",
   "d5f214a66343da58": "Reintentar conexión",
@@ -18229,8 +18280,12 @@
   "f3d22b20bb1626fd": "No se pudo iniciar el comando de actualización del proveedor.",
   "bf8dc75bfb03ff52": "No se pudo actualizar la instancia del proveedor",
   "37f256b063265e91": "Este entorno no admite este ajuste. Actualiza K2 Code en él.",
+  "136d2ef3b8ce4eab": ["¿Quitar la cuenta ", ["account"], "?"],
+  "bdf9730580801f17": "K2 Code cierra primero su sesión. Se conserva el historial de los hilos.",
   "169deb753849aaea": ["¿Quitar la instancia del proveedor ", ["provider"], "?"],
   "c7cbf68c5346e288": "No se pudo eliminar la instancia del proveedor",
+  "aa49b86012ef115a": "Cuenta quitada, pero sin cerrar sesión",
+  "9d409f2c95a8c845": "Su inicio de sesión sigue guardado en este dispositivo.",
   "e2b388715f77b641": "Proveedor eliminado, pero quedan archivos gestionados",
   "07d441d36e89e44a": "Falló la limpieza del binario gestionado.",
   "589d377cc1945adc": [
@@ -20826,13 +20881,13 @@
   "111dbc8f88feacff": "Ningún idioma coincide.",
   "003aa9115365f752": "Ordenar por",
   "736406a96ddadcd8": "Solo descargados",
-  "58132f4f1426d67b": [
-    "No recomendamos gestionar varias cuentas de ",
+  "1f93352dd13c62d0": [
+    "Usar más de una cuenta está sujeto a los términos de ",
     {
       "i": 1,
       "v": "v"
     },
-    " en K2 Code.",
+    ".",
     " ",
     {
       "t": "a",

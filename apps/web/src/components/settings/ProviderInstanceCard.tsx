@@ -1252,9 +1252,12 @@ export function ProviderInstanceCard({
             <span className="flex min-w-0 items-center gap-2">
               <span className="truncate text-sm font-medium text-foreground">{displayName}</span>
               {versionLabel ? (
-                <code className="max-w-24 shrink-0 truncate text-xs text-muted-foreground">
-                  {versionLabel}
-                </code>
+                // Takes only the room the name leaves, and breaks onto a clipped line when that is too
+                // little: the name is what tells two accounts apart.
+                <span className="h-4 max-w-max min-w-0 flex-[1_1_0] overflow-hidden text-xs text-muted-foreground">
+                  {"\u200B"}
+                  <code>{versionLabel}</code>
+                </span>
               ) : null}
               {versionAdvisoryNode}
             </span>

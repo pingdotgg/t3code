@@ -6752,6 +6752,7 @@
   "cb786d50180baabf": "Nutzung öffnen",
   "43bf8f748f083289": "Nächsten Arbeitsbereich fokussieren",
   "b67bb846c01caafa": "Vorherigen Arbeitsbereich fokussieren",
+  "0ed4879986a0ea7c": [["provider"], "-Konto hinzufügen"],
   "534ca1f3a56c84db": "Einstellungen öffnen",
   "61baf378ec5ec79b": "Projekt loslösen",
   "518bcedca1107e81": "Projekt anheften",
@@ -15677,16 +15678,55 @@
   "357990deea2bcf58": "Agentenanbieter",
   "615119bd425385a3": "Nicht geheimes Routing konfigurieren. Header sind nur schreibbar.",
   "ab5a2a5731282a75": "Deaktivieren",
+  "98cb7e2d8ef81bd8": "Das Konto konnte nicht hinzugefügt werden",
   "6a2ffa44596f88ca": "Privat",
   "ec1861cb511607a6": "ChatGPT-Konto hinzufügen",
   "2586a4f199e1b2ab": "Jedes Konto hat eine eigene Codex-Instanz und Anmeldung. Wähle auf der Anmeldeseite das andere Konto.",
   "0708395b968a9c69": "Codex-Laufzeit",
   "67aa733858141cde": "Verwaltete Einrichtung wird vorbereitet.",
   "9c239cd8bbce4799": "Kontoname",
+  "e42d5f05fc3d1eb2": ["Erscheint in der Modellauswahl als ", ["name"], "."],
   "e15b371d6fbeeadd": "Wird in der Anbieterliste und der Modellauswahl angezeigt.",
   "47ccc853f0820a36": "z. B. Privat oder Arbeit",
   "512373bedfc9726f": "Konto wird hinzugefügt…",
+  "826f0752c48fdf14": [
+    "Melde dich mit dem Konto an, das du als ",
+    ["account"],
+    " verwenden möchtest. Wenn dein Browser bei einem anderen angemeldet ist, wechsle auf der Anmeldeseite das Konto."
+  ],
   "dcd0fc3afe1b15d5": "Später abschließen",
+  "9fc1594ba3cee786": "Konto hinzugefügt",
+  "6882a318f2c8ebe8": [
+    "Angemeldet als",
+    " ",
+    {
+      "t": "RedactedSensitiveText",
+      "i": 1
+    },
+    ". Wähle ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " in der Modellauswahl, um es zu verwenden."
+  ],
+  "f606dcbd8e38acab": [
+    "Angemeldet. Wähle ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " in der Modellauswahl, um es zu verwenden."
+  ],
+  "747ed8bf9966ad16": [
+    "Das ist dasselbe Konto wie",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Um ein anderes hinzuzufügen, melde dich im Browser davon ab und nutze dann „Konto wechseln“ in den Einstellungen."
+  ],
   "05c20e07375e8110": "Route hinzugefügt",
   "ecf6d25bd856417f": "Umgebung verbunden",
   "3b10ff2dab001152": [["environment"], " ist jetzt über SSH ", ["host"], " erreichbar."],
@@ -15740,8 +15780,10 @@
   "f2c54a3cbb70d886": "Lokaler ACP",
   "4d4bae0235d33bf5": "Anbieterinstanz konnte nicht hinzugefügt werden",
   "bdd4f321d5e8a584": "Die Aktualisierung der Einstellungen ist fehlgeschlagen.",
+  "783bc75769839629": "Konto hinzufügen",
   "6b2748dff14da0f2": "Anbieterinstanz hinzugefügt",
   "2d287723ff1c491a": [["provider"], "-Instanz '", ["instanceId"], "' wurde hinzugefügt."],
+  "66b96a337614b022": ["Mit einem anderen ", ["provider"], "-Konto anmelden"],
   "df0b1926f0b24578": "Anbieter hinzufügen",
   "c269e209043238c5": "Mehr anzeigen",
   "f26ff5861e819ae9": "Weitere Anbieter",
@@ -16358,6 +16400,15 @@
   "ed66a38561f3551f": "Sichtbarkeit der Konto-E-Mail umschalten",
   "b7dfcbdfda54b4e4": "Klicken, um die E-Mail anzuzeigen",
   "7d0ec1fcdf687fe3": "Klicken, um die E-Mail auszublenden",
+  "019ad85a07e9cff6": [
+    "Füge ein weiteres Konto auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " hinzu. Deine anderen Konten bleiben angemeldet."
+  ],
+  "42f713088c322803": "Konto wird vorbereitet…",
   "41fced39ff944767": "Mit ChatGPT angemeldet.",
   "fad27a16da82f2b0": "Verwende dein ChatGPT-Abo.",
   "d5f214a66343da58": "Verbindung wiederholen",
@@ -18316,8 +18367,12 @@
   "f3d22b20bb1626fd": "Der Update-Befehl des Anbieters konnte nicht gestartet werden.",
   "bf8dc75bfb03ff52": "Anbieterinstanz konnte nicht aktualisiert werden",
   "37f256b063265e91": "Diese Umgebung unterstützt diese Einstellung nicht. Aktualisiere K2 Code dort.",
+  "136d2ef3b8ce4eab": ["Konto ", ["account"], " entfernen?"],
+  "bdf9730580801f17": "K2 Code meldet es vorher ab. Der Thread-Verlauf bleibt erhalten.",
   "169deb753849aaea": ["Die Anbieterinstanz ", ["provider"], " entfernen?"],
   "c7cbf68c5346e288": "Anbieterinstanz konnte nicht gelöscht werden",
+  "aa49b86012ef115a": "Konto entfernt, aber nicht abgemeldet",
+  "9d409f2c95a8c845": "Die Anmeldung ist weiterhin auf diesem Gerät gespeichert.",
   "e2b388715f77b641": "Anbieter gelöscht, aber verwaltete Dateien sind noch vorhanden",
   "07d441d36e89e44a": "Bereinigung der verwalteten Binärdatei fehlgeschlagen.",
   "589d377cc1945adc": ["Den Anbieter ", ["provider"], " auf die Standardwerte zurücksetzen?"],
@@ -20914,13 +20969,13 @@
   "111dbc8f88feacff": "Keine passenden Sprachen.",
   "003aa9115365f752": "Sortieren nach",
   "736406a96ddadcd8": "Nur heruntergeladene",
-  "58132f4f1426d67b": [
-    "Wir raten davon ab, mehrere ",
+  "1f93352dd13c62d0": [
+    "Mehr als ein Konto zu nutzen, unterliegt den Bedingungen von ",
     {
       "i": 1,
       "v": "v"
     },
-    "-Konten in K2 Code zu verwalten.",
+    ".",
     " ",
     {
       "t": "a",

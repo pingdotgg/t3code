@@ -6685,6 +6685,7 @@
   "cb786d50180baabf": "Abrir uso",
   "43bf8f748f083289": "Focar a próxima área do workspace",
   "b67bb846c01caafa": "Focar a área anterior do workspace",
+  "0ed4879986a0ea7c": ["Adicionar conta do ", ["provider"]],
   "534ca1f3a56c84db": "Abrir configurações",
   "61baf378ec5ec79b": "Desafixar projeto",
   "518bcedca1107e81": "Fixar projeto",
@@ -15651,16 +15652,55 @@
   "357990deea2bcf58": "Provedores de agente",
   "615119bd425385a3": "Configure o roteamento não secreto. Os headers são somente gravação.",
   "ab5a2a5731282a75": "Desativar",
+  "98cb7e2d8ef81bd8": "Não foi possível adicionar a conta",
   "6a2ffa44596f88ca": "Pessoal",
   "ec1861cb511607a6": "Adicionar conta do ChatGPT",
   "2586a4f199e1b2ab": "Cada conta tem a própria instância e o próprio login do Codex. Escolha a outra conta na página de login.",
   "0708395b968a9c69": "Runtime do Codex",
   "67aa733858141cde": "Preparando a configuração gerenciada.",
   "9c239cd8bbce4799": "Nome da conta",
+  "e42d5f05fc3d1eb2": ["Aparece como ", ["name"], " no seletor de modelos."],
   "e15b371d6fbeeadd": "Exibido na lista de provedores e no seletor de modelos.",
   "47ccc853f0820a36": "ex.: Pessoal ou Trabalho",
   "512373bedfc9726f": "Adicionando a conta…",
+  "826f0752c48fdf14": [
+    "Entre com a conta que você quer usar como ",
+    ["account"],
+    ". Se o navegador estiver conectado a outra conta, troque de conta na página de login."
+  ],
   "dcd0fc3afe1b15d5": "Concluir depois",
+  "9fc1594ba3cee786": "Conta adicionada",
+  "6882a318f2c8ebe8": [
+    "Conectado como",
+    " ",
+    {
+      "t": "RedactedSensitiveText",
+      "i": 1
+    },
+    ". Escolha ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " no seletor de modelos para usá-la."
+  ],
+  "f606dcbd8e38acab": [
+    "Conectado. Escolha ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " no seletor de modelos para usá-la."
+  ],
+  "747ed8bf9966ad16": [
+    "Esta é a mesma conta de",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Para adicionar outra, saia dela no navegador e use Trocar de conta em Configurações."
+  ],
   "05c20e07375e8110": "Rota adicionada",
   "ecf6d25bd856417f": "Ambiente conectado",
   "3b10ff2dab001152": [["environment"], " agora pode ser acessado via SSH em ", ["host"], "."],
@@ -15714,8 +15754,10 @@
   "f2c54a3cbb70d886": "ACP local",
   "4d4bae0235d33bf5": "Não foi possível adicionar a instância do provedor",
   "bdd4f321d5e8a584": "Falha ao atualizar as configurações.",
+  "783bc75769839629": "Adicionar conta",
   "6b2748dff14da0f2": "Instância do provedor adicionada",
   "2d287723ff1c491a": ["A instância '", ["instanceId"], "' do ", ["provider"], " foi adicionada."],
+  "66b96a337614b022": ["Entrar com outra conta do ", ["provider"]],
   "df0b1926f0b24578": "Adicionar provedor",
   "c269e209043238c5": "Mostrar mais",
   "f26ff5861e819ae9": "Mais provedores",
@@ -16318,6 +16360,15 @@
   "ed66a38561f3551f": "Alternar a visibilidade do e-mail da conta",
   "b7dfcbdfda54b4e4": "Clique para revelar o e-mail",
   "7d0ec1fcdf687fe3": "Clique para ocultar o e-mail",
+  "019ad85a07e9cff6": [
+    "Adicione outra conta em ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Suas outras contas continuam conectadas."
+  ],
+  "42f713088c322803": "Preparando a conta…",
   "41fced39ff944767": "Conectado com o ChatGPT.",
   "fad27a16da82f2b0": "Use sua assinatura do ChatGPT.",
   "d5f214a66343da58": "Tentar conectar novamente",
@@ -18267,8 +18318,12 @@
   "f3d22b20bb1626fd": "Não foi possível iniciar o comando de atualização do provedor.",
   "bf8dc75bfb03ff52": "Não foi possível atualizar a instância do provedor",
   "37f256b063265e91": "Este ambiente não suporta esta configuração. Atualize o K2 Code nele.",
+  "136d2ef3b8ce4eab": ["Remover a conta ", ["account"], "?"],
+  "bdf9730580801f17": "O K2 Code sai dela primeiro. O histórico das threads é mantido.",
   "169deb753849aaea": ["Remover a instância do provedor ", ["provider"], "?"],
   "c7cbf68c5346e288": "Não foi possível excluir a instância do provedor",
+  "aa49b86012ef115a": "Conta removida, mas sem sair",
+  "9d409f2c95a8c845": "O login continua salvo neste dispositivo.",
   "e2b388715f77b641": "Provedor excluído, mas os arquivos gerenciados permanecem",
   "07d441d36e89e44a": "A limpeza do binário gerenciado falhou.",
   "589d377cc1945adc": ["Redefinir o provedor ", ["provider"], " para os padrões?"],
@@ -20858,13 +20913,13 @@
   "111dbc8f88feacff": "Nenhum idioma corresponde.",
   "003aa9115365f752": "Ordenar por",
   "736406a96ddadcd8": "Só baixados",
-  "58132f4f1426d67b": [
-    "Não recomendamos gerenciar várias contas ",
+  "1f93352dd13c62d0": [
+    "Usar mais de uma conta está sujeito aos termos da ",
     {
       "i": 1,
       "v": "v"
     },
-    " no K2 Code.",
+    ".",
     " ",
     {
       "t": "a",
