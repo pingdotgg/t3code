@@ -1,11 +1,12 @@
 import {
   MAX_SCRIPT_ID_LENGTH,
   ProjectIconColor,
+  ProjectMonogramText,
   ProjectScriptIcon,
   type ProjectIconOverride,
   type ProjectScript,
 } from "@t3tools/contracts";
-import { projectMonogram } from "@t3tools/shared/projectMonogram";
+import { countProjectMonogramGraphemes, projectMonogram } from "@t3tools/shared/projectMonogram";
 import type { Html } from "effect/ui/html";
 import * as Schema from "effect/Schema";
 
@@ -27,6 +28,8 @@ import type { M as Messages } from "gt-i18n";
 export const PROJECT_ICON_TEXT_CLASS: Record<ProjectIconColor, string> = PROJECT_ICON_BADGE_CLASSES;
 
 export const PROJECT_ICON_COLORS = ProjectIconColor.literals;
+
+const isProjectMonogramText = Schema.is(ProjectMonogramText);
 
 export const PROJECT_ICON_COLOR_LABELS: Record<ProjectIconColor, Marked> = {
   gray: msg({ context: "colour name, project icon colour" })`Gray`,
@@ -151,10 +154,9 @@ export function firstEmoji(value: string): string | null {
 
 /** One or two letters or digits, as apps/web's `isValidProjectMonogram`. */
 export function isValidProjectMonogram(text: string): boolean {
-  if (!/^[\p{L}\p{N}][\p{L}\p{N}\p{M}\u200C\u200D]*$/u.test(text) || text.length > 32) return false;
-  return (
-    Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text)).length <= 2
-  );
+  if (!isProjectMonogramText(text)) return false;
+  const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  return countProjectMonogramGraphemes(text, segmenter) <= 2;
 }
 
 export const IconDraft = Schema.Struct({
