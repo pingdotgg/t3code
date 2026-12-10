@@ -158,9 +158,8 @@ const definitions = (
             {
               returns: Schema.Number,
               ...once,
-              says: () => {
-                throw new Error("unreadable");
-              },
+              // Workflow files are not type-checked, so `says` can give back any value.
+              says: (value) => value as unknown as string,
             },
             Effect.flatMap(
               Ref.getAndUpdate(failures, (left) => Math.max(0, left - 1)),
@@ -1211,7 +1210,7 @@ it.effect(
             steps.map((step) => [step.name, step.status, step.attempts, step.said]),
             [
               ["before", "completed", 1, "**1** before"],
-              // A `says` that throws costs only its words, not the step.
+              // A `says` that gives no text costs only its words, not the step.
               ["flaky", "completed", 3, null],
             ],
           );
