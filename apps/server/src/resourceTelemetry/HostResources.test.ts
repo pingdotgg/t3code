@@ -601,7 +601,10 @@ describe("pressure levels", () => {
 
 describe("HostResources pressure on Linux", () => {
   const scope = "/agents/owned/t3code-claude-0123abcd.scope";
-  const pressured = (overrides: Record<string, ReadonlyArray<string>>) =>
+  const pressured = (
+    overrides: Record<string, ReadonlyArray<string>>,
+    agentScope: Partial<AgentScope.AgentScopeShape> = {},
+  ) =>
     linuxHost({
       "/proc/pressure/memory": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
       "/proc/pressure/cpu": ["some avg10=90.00 avg60=75.00\nfull avg10=0.00 avg60=0.00\n"],
@@ -618,6 +621,7 @@ describe("HostResources pressure on Linux", () => {
             slice: "/agents",
             scopes: [{ path: scope, threadId: "thread-1", agent: "claude" }],
           }),
+          ...agentScope,
         }),
       ),
     );
@@ -712,6 +716,50 @@ describe("HostResources pressure on Linux", () => {
       ),
     ),
   );
+
+  it.effect("counts a shared agent's tool processes for the thread that started them", () => {
+    const shared = "/agents/owned/t3code-opencode-0123abcd.scope";
+    return Effect.gen(function* () {
+      setup();
+      const pressure = yield* (yield* HostResources.HostResources).readPressure;
+      expect(pressure.memory).toBe("severe");
+      expect(pressure.heaviestAgents).toEqual([
+        { threadId: "thread-2", agent: "opencode", memoryBytes: 1280 * MiB, cpuCores: null },
+        { threadId: "thread-1", agent: "claude", memoryBytes: 960 * MiB, cpuCores: null },
+        { threadId: null, agent: "opencode", memoryBytes: 320 * MiB, cpuCores: null },
+      ]);
+    }).pipe(
+      Effect.provide(
+        pressured(
+          {
+            "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+            "/sys/fs/cgroup/agents/memory.pressure": ["some avg10=80.00\nfull avg10=75.00\n"],
+            [`/sys/fs/cgroup${shared}/memory.current`]: [`${1600 * MiB}\n`],
+            "/proc/41/status": [`Name:\tpython3\nVmRSS:\t   ${1180 * 1024} kB\n`],
+            "/proc/42/status": [`Name:\tbash\nVmRSS:\t   ${100 * 1024} kB\n`],
+          },
+          {
+            controlGroups: Effect.succeed({
+              slice: "/agents",
+              scopes: [
+                { path: scope, threadId: "thread-1", agent: "claude" },
+                { path: shared, threadId: undefined, agent: "opencode" },
+              ],
+            }),
+            threadProcesses: (path) =>
+              Effect.succeed(
+                path === shared
+                  ? [
+                      { pid: 41, threadId: "thread-2" },
+                      { pid: 42, threadId: "thread-2" },
+                    ]
+                  : [],
+              ),
+          },
+        ),
+      ),
+    );
+  });
 
   it.effect("reports a nearly full disk with its free space", () =>
     Effect.gen(function* () {

@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- fake systemd binaries live in a temp dir.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -286,6 +287,57 @@ describe("AgentScope service", () => {
           }),
         { oomPolicy },
       ),
+  );
+
+  it.effect("Force stop kills only a thread's own tool processes in a shared scope", () =>
+    withFakeSystemd(({ scope, units, cgroupRoot, stateDir }) =>
+      Effect.gen(function* () {
+        const tool = (session: string) =>
+          NodeChildProcess.spawn("sleep", ["30"], {
+            env: { ...process.env, OPENCODE_SESSION_ID: session },
+          });
+        const mine = tool("ses_mine");
+        const other = tool("ses_other");
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            mine.kill("SIGKILL");
+            other.kill("SIGKILL");
+          }),
+        );
+        units.set("app-t3code-agents.slice", {
+          activeState: "active",
+          result: "success",
+          controlGroup: "/agents",
+        });
+        const shared = NodePath.join(
+          cgroupRoot,
+          "agents",
+          ownedAgentSlice(stateDir),
+          "t3code-opencode-0123abcd.scope",
+        );
+        NodeFS.mkdirSync(shared, { recursive: true });
+        NodeFS.writeFileSync(
+          NodePath.join(shared, "cgroup.procs"),
+          `${process.pid}\n${mine.pid}\n${other.pid}\n`,
+        );
+        yield* scope.attribute({
+          variable: "OPENCODE_SESSION_ID",
+          threadOf: (session) =>
+            session === "ses_mine" ? "a" : session === "ses_other" ? "b" : undefined,
+        });
+        const path = `/agents/${ownedAgentSlice(stateDir)}/t3code-opencode-0123abcd.scope`;
+        expect(yield* scope.threadProcesses(path)).toEqual([
+          { pid: mine.pid, threadId: "a" },
+          { pid: other.pid, threadId: "b" },
+        ]);
+
+        const exited = new Promise((resolve) => mine.once("exit", (_, signal) => resolve(signal)));
+        expect(yield* scope.kill("a")).toBe(true);
+        expect(yield* Effect.promise(() => exited)).toBe("SIGKILL");
+        expect(other.exitCode).toBeNull();
+        expect(other.signalCode).toBeNull();
+      }).pipe(Effect.scoped),
+    ),
   );
 
   it.effect("follows a live memory or swap change at the next launch", () => {

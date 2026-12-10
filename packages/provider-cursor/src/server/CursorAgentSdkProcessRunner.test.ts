@@ -281,6 +281,7 @@ describe("CursorAgentSdkProcessRunner", () => {
               }),
           }).pipe(
             Effect.provideService(AgentScope, {
+              ...AgentScope.defaultValue(),
               wrap: ({ command, args, name }) =>
                 Effect.succeed({ command, args, unit: `unit-${name}` }),
               oomKilled: () => Effect.succeed(false),
@@ -288,10 +289,6 @@ describe("CursorAgentSdkProcessRunner", () => {
                 Effect.sync(() => {
                   stoppedUnits.push(unit);
                 }),
-              hold: () => Effect.void,
-              kill: () => Effect.succeed(false),
-              controlGroups: Effect.undefined,
-              clear: () => Effect.void,
             }),
           );
 
