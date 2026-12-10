@@ -87,7 +87,13 @@ function mountPages(
     readonly onError: (cause: unknown) => void;
   },
 ) {
-  const scroller = make("div", "relative min-h-0 flex-1 overflow-auto bg-muted/60");
+  const scroller = make(
+    "div",
+    "relative min-h-0 flex-1 overflow-auto bg-muted/60 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+  );
+  // Focusable, so Space and Shift+Space page through it instead of reaching the composer.
+  scroller.tabIndex = 0;
+  scroller.setAttribute("aria-keyshortcuts", "Space Shift+Space");
   scroller.dataset.officePages = "";
   const column = make("div", "flex flex-col items-center gap-4 py-6");
   scroller.append(column);
