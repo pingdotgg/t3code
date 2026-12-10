@@ -22,8 +22,8 @@ import {
   placementReturnTarget,
   placementSelectionOutOfUsage,
   sameEntry,
-  sameSelection,
 } from "@t3tools/shared/placement";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { availableAccountSelection } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -380,7 +380,7 @@ const withAvailableAccount = Effect.fn("ThreadMessageIntake.withAvailableAccount
   if (
     placed.inProfile &&
     command.modelSelection !== undefined &&
-    sameSelection(next, thread.modelSelection)
+    modelSelectionsEqual(next, thread.modelSelection)
   ) {
     const { modelSelection: _ownAccount, ...followsThread } = command;
     return { command: followsThread, fallback: undefined };

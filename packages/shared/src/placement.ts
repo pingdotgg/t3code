@@ -8,9 +8,8 @@ import {
   PLACEMENT_TAG_PREFIX,
   type PlacementActiveHours,
   type PlacementEntry,
-  type PlacementEntryDecision,
   type PlacementPolicy,
-  type PlacementProfileDecision,
+  type PlacementProfileId,
   type ProjectId,
   type ResolvedPlacementProfile,
   resolveProjectProviderInstanceEnabled,
@@ -22,10 +21,51 @@ import {
 
 import * as DateTime from "effect/DateTime";
 
-import { isUsageSpent, modelUsageWindows } from "./usageLimits.ts";
+import { hubModelSlug, isUsageSpent, modelUsageWindows } from "./usageLimits.ts";
 
 const HOUR = 3_600_000;
 const SESSION_HOURS = 5;
+
+type PlacementEntryState =
+  | "ok"
+  | "promoted"
+  | "full"
+  | "over_threshold"
+  | "exhausted"
+  | "disabled"
+  | "unavailable";
+
+interface PlacementWindowReading {
+  readonly usedPercent: number;
+  readonly resetsAt?: string;
+}
+
+/** One entry of a profile as the scheduler sees it now. */
+export interface PlacementEntryDecision {
+  readonly selection: ModelSelection;
+  readonly state: PlacementEntryState;
+  readonly reason: string;
+  readonly session?: PlacementWindowReading;
+  readonly weekly?: PlacementWindowReading;
+  /** Session windows to spare before the weekly reset; absent without `sessionShareOfWeekly`. */
+  readonly weeklySlackSessions?: number;
+  readonly runningThreads: number;
+  /** A live run may stay on an entry that has too little headroom for a new run. */
+  readonly acceptsNewWork?: boolean;
+  /** Local ranking may compact in place before an intentional limit. */
+  readonly compactBeforeLimit?: string;
+  /** Session percent this account is expected to reach by its reset with one more thread. */
+  readonly predictedSessionPercent?: number;
+}
+
+export interface PlacementProfileDecision {
+  readonly id: PlacementProfileId;
+  readonly label: string;
+  /** What a new thread in this profile starts on; null when no entry can run. */
+  readonly next: ModelSelection | null;
+  /** Entries in the order the scheduler tries them. */
+  readonly ranked: ReadonlyArray<PlacementEntryDecision>;
+}
 
 /** The profile a thread runs in, from its `placement:<id>` tag. */
 export function placementProfileOfTags(tags: ReadonlyArray<string> | undefined): string | null {
@@ -100,20 +140,6 @@ export function sameEntry(
   b: Pick<ModelSelection, "instanceId" | "model">,
 ) {
   return a.instanceId === b.instanceId && a.model === b.model;
-}
-
-/** The same account with the same options (reasoning and the like), in any order. */
-export function sameSelection(
-  a: Pick<ModelSelection, "instanceId" | "model" | "options">,
-  b: Pick<ModelSelection, "instanceId" | "model" | "options">,
-) {
-  if (!sameEntry(a, b)) return false;
-  const options = (selection: Pick<ModelSelection, "options">) =>
-    (selection.options ?? [])
-      .map((option) => `${option.id}=${JSON.stringify(option.value)}`)
-      .sort()
-      .join("\n");
-  return options(a) === options(b);
 }
 
 const PLACEMENT_PROVIDER_NAME = "Profiles";
@@ -290,11 +316,10 @@ export function placementWindows(
   sources: ReadonlyArray<UsageLimitSourceSnapshot>,
   now: number,
 ): ReadonlyArray<ServerProviderUsageWindow> | null {
+  const slug = hubModelSlug(sources, selection.model);
   const routed = sources
     .flatMap((source) => source.accounts)
-    .filter(
-      (account) => account.models?.includes(selection.model) && !account.usageLimits.unavailable,
-    );
+    .filter((account) => account.models?.includes(slug) && !account.usageLimits.unavailable);
   if (routed.length > 0) {
     const scored = routed.map((account) => {
       const windows = modelUsageWindows(

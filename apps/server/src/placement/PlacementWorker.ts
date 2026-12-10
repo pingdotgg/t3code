@@ -54,7 +54,6 @@ import {
   PlacementBookRef,
   placementCooldownKey,
   placementLimitedUntil,
-  recordMove,
   recordPlacementLimit,
   recordSessionSample,
 } from "./PlacementBook.ts";
@@ -317,7 +316,6 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
       createdBy: "user",
       creationSource: "server",
     });
-    recordMove(book, { threadId: thread.id, ...move, state: "continued" });
     yield* recordMoveNotice(thread, move);
     yield* notifyParent(thread, move).pipe(
       Effect.catchCause((cause) =>
@@ -420,7 +418,6 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
           Effect.logInfo("placement.interrupt-skipped", { threadId: thread.id, cause }),
         ),
       );
-    recordMove(book, { threadId: thread.id, ...move, state: "continued" });
     yield* recordMoveNotice(thread, move);
     yield* notifyParent(thread, move).pipe(
       Effect.catchCause((cause) =>
@@ -620,7 +617,6 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
       .pipe(Effect.tapError(() => Effect.sync(() => handledFailures.delete(failureKey))));
     restartHistory.set(thread.id, [...history, { runId, at: nowMs, state: "continued" }]);
     const move = { runId, from: thread.modelSelection, to: outcome.to, reason: outcome.reason, at };
-    recordMove(book, { threadId: thread.id, ...move, state: "continued" });
     yield* recordMoveNotice(fresh, { kind: "restart", ...move });
     yield* notifyParent(fresh, move).pipe(
       Effect.catchCause((cause) =>
@@ -637,6 +633,14 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
   const sweepOnce = Effect.fn("PlacementWorker.sweep")(function* () {
     const nowMs = options?.nowMs ? options.nowMs() : DateTime.toEpochMillis(yield* DateTime.now);
     const settings = yield* settingsService.getSettings;
+    // Without profiles, cooldowns only matter to linked environments; skip the shell scan.
+    if (
+      Object.keys(settings.placementProfiles).length === 0 &&
+      !settings.linkedEnvironmentsEnabled
+    ) {
+      queuedMoves.clear();
+      return;
+    }
     const shell = yield* projections.getShellSnapshot({ location: "active" });
     // Share provider rejections across all profile paths.
     for (const thread of shell.threads) {
@@ -670,7 +674,6 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
     }
     const providers = yield* registry.getProviders;
     book.sources = yield* usageSources.current;
-    book.checkedAt = nowMs;
 
     yield* settleQueuedMoves(shell.threads, settings, nowMs, providers);
 

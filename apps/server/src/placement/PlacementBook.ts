@@ -2,8 +2,6 @@ import {
   MAX_PLACEMENT_COOLDOWNS_PER_EXCHANGE,
   type ModelSelection,
   type PlacementCooldown,
-  type PlacementMove,
-  type PlacementProfileDecision,
   type ProjectId,
   type ServerProvider,
   type ServerSettings,
@@ -13,6 +11,7 @@ import {
   placementAcceptsNewWork,
   placementEntryKey,
   type PlacementLoad,
+  type PlacementProfileDecision,
   rankPlacementProfile,
   resolvePlacementProfile,
 } from "@t3tools/shared/placement";
@@ -24,7 +23,6 @@ const HOUR = 3_600_000;
 const BURN_WINDOW_MS = 45 * 60_000;
 const MIN_BURN_SPAN_MS = 10 * 60_000;
 const RECENT_BURN_WINDOW_MS = 15 * 60_000;
-const MAX_MOVES = 50;
 /** No cooldown a linked environment reports is kept for longer than this. */
 const MAX_PEER_COOLDOWN_MS = 8 * 24 * HOUR;
 /** A peer not heard from for this long is forgotten, with what it reported. */
@@ -50,7 +48,7 @@ interface Sample {
 
 /**
  * What the placement worker last saw: hub readings, threads running per account, measured
- * burn rates and recent moves. Thread starts read it to choose an account without waiting on
+ * burn rates. Thread starts read it to choose an account without waiting on
  * a probe, so it is plain memory shared by the worker and the launch paths of one server.
  */
 export interface PlacementBook {
@@ -58,7 +56,6 @@ export interface PlacementBook {
   readonly running: Map<string, number>;
   readonly samples: Map<string, Sample[]>;
   readonly burn: Map<string, number>;
-  readonly moves: PlacementMove[];
   /** Accounts a provider refused here, until their reset. */
   readonly limitedUntilByAccount: Map<string, number>;
   /** Of those, the ones whose provider named no reset, so their end is a guess. */
@@ -71,7 +68,6 @@ export interface PlacementBook {
    * cleared is gone here too.
    */
   readonly peerCooldownsBySource: Map<string, PeerCooldowns>;
-  checkedAt: number;
 }
 
 export function makePlacementBook(): PlacementBook {
@@ -80,12 +76,10 @@ export function makePlacementBook(): PlacementBook {
     running: new Map(),
     samples: new Map(),
     burn: new Map(),
-    moves: [],
     limitedUntilByAccount: new Map(),
     guessedLimitAccounts: new Set(),
     spentUntilByAccount: new Map(),
     peerCooldownsBySource: new Map(),
-    checkedAt: 0,
   };
 }
 
@@ -140,15 +134,6 @@ export function recordSessionSample(
     book.burn.set(key, Math.max(full ?? 0, recent ?? 0));
   }
   return book.burn.get(key);
-}
-
-export function recordMove(book: PlacementBook, move: PlacementMove) {
-  const index = book.moves.findIndex(
-    (entry) => entry.threadId === move.threadId && entry.at === move.at,
-  );
-  if (index >= 0) book.moves.splice(index, 1);
-  book.moves.unshift(move);
-  book.moves.length = Math.min(book.moves.length, MAX_MOVES);
 }
 
 // Gateway Codex and Claude expose several models per named account on one
