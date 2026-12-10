@@ -391,6 +391,7 @@ export function makeAntigravityAcpAdapterFlavor(
             nativeTaskIds,
             childSessionIds,
             parkedChildrenOnly,
+            parkedTaskIds,
           }) =>
             readAntigravityChildrenAtWork({
               profileDirectory,
@@ -398,6 +399,7 @@ export function makeAntigravityAcpAdapterFlavor(
               toolCallIds: nativeTaskIds,
               ...(childSessionIds === undefined ? {} : { childSessionIds }),
               ...(parkedChildrenOnly === undefined ? {} : { parkedChildrenOnly }),
+              ...(parkedTaskIds === undefined ? {} : { parkedTaskIds }),
             }),
           toolMayChangeOutlivingSubagents: antigravityToolMayChangeOutlivingSubagents,
           outlivingSubagentsAtWork: ({ sessionId }) =>

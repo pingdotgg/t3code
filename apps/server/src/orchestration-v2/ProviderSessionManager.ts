@@ -424,6 +424,8 @@ function sessionScopedArtifactThreadId(
       return event.node.runId === null && event.node.runtimeRequestId !== null
         ? event.node.threadId
         : undefined;
+    case "subagent.updated":
+      return event.sessionScoped === true ? event.subagent.threadId : undefined;
     case "turn_item.updated":
       if (event.turnItem.type === "command_execution")
         return event.sessionScoped === true ? event.turnItem.threadId : undefined;
@@ -1890,6 +1892,12 @@ export const layerWithOptions = (
                 );
           const runtimeProcessBound =
             hasPendingRuntimeWork && probedRuntime.backgroundTasksEndWithProcess === true;
+          const delaysRelease =
+            probedRuntime.delaysIdleRelease === undefined
+              ? false
+              : yield* probedRuntime.delaysIdleRelease.pipe(
+                  Effect.catchCause(() => Effect.succeed(false)),
+                );
           // Closing a session stops its agent scope and descendant tracker, which would kill a
           // dev server the agent started while its thread is still active.
           const hasListeningAgentServer = runtimeProcessBound
@@ -1897,6 +1905,7 @@ export const layerWithOptions = (
             : yield* hasListeningAgentServerFor(entry.attachedThreadIds);
           const hasPendingWork =
             hasPendingRuntimeWork ||
+            delaysRelease ||
             hasListeningAgentServer ||
             // Closing now would skip the archive of a child whose parent has not taken its result.
             Option.isSome(
@@ -3503,6 +3512,7 @@ export const layerWithOptions = (
                       if (
                         current?.runtime !== entry.runtime ||
                         ((event.type === "provider_thread.updated" ||
+                          event.type === "subagent.updated" ||
                           (event.type === "turn_item.updated" &&
                             event.turnItem.type === "command_execution")) &&
                           !current.attachedThreadIds.has(threadId))

@@ -4188,119 +4188,138 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
+  /** A synthetic agy profile with one swarm worker parked on the board, and a session on it. */
+  const openParkedSwarmWorker = Effect.fn("openParkedSwarmWorker")(function* (
+    initialToolCalls: ReadonlyArray<EffectAcpSchema.SessionUpdate>,
+  ) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const profile = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: "t3-antigravity-swarm-late-wake-",
+    });
+    const records = (conversationId: string, kind: string) =>
+      path.join(profile, "antigravity-acp", "brain", conversationId, ".system_generated", kind);
+    const writeJson = (directory: string, name: string, value: unknown) =>
+      fileSystem
+        .makeDirectory(directory, { recursive: true })
+        .pipe(
+          Effect.andThen(
+            fileSystem.writeFileString(path.join(directory, name), JSON.stringify(value)),
+          ),
+        );
+    const steps: Array<unknown> = [
+      { step_index: 0, type: "SYSTEM_MESSAGE", status: "DONE", content: "Initial task" },
+    ];
+    const workerReplies = (text: string) => {
+      steps.push({
+        step_index: steps.length,
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        content: text,
+      });
+      return writeJson(records("worker-1", "logs"), "transcript.jsonl", "").pipe(
+        Effect.andThen(
+          fileSystem.writeFileString(
+            path.join(records("worker-1", "logs"), "transcript.jsonl"),
+            `${steps.map((line) => JSON.stringify(line)).join("\n")}\n`,
+          ),
+        ),
+      );
+    };
+    const writeMembers = (worker: Record<string, unknown>) =>
+      writeJson(records("mock-session-1", "swarm"), "members.json", {
+        members: {
+          coordinator: {
+            conversation_id: "mock-session-1",
+            role: "coordinator",
+            wake_mode: "mentions",
+          },
+          author: { conversation_id: "worker-1", role: "worker", phase: "RUNNING", ...worker },
+        },
+      });
+    yield* writeJson(records("mock-session-1", "subagents"), "worker-1.json", {
+      conversationId: "worker-1",
+      subagentDescriptor: { typeName: "self", role: "Swarm Worker (author)" },
+      state: "SUBAGENT_STATE_ALIVE",
+    });
+    yield* writeJson(records("worker-1", "messages"), "launch.json", {
+      sender: "mock-session-1",
+      content: "Initial task",
+      sourceMetadata: {
+        tool: {
+          conversationId: "mock-session-1",
+          toolCall: {
+            id: "call_swarm_author",
+            name: "swarm",
+            argumentsJson: JSON.stringify({
+              action: "add",
+              name: "author",
+              brief: "Initial task",
+            }),
+          },
+        },
+      },
+    });
+    yield* workerReplies("Round 1 completed.");
+    yield* writeMembers({ wake_mode: "mentions" });
+
+    const opened = yield* openSessionWithRunningCommand({}, undefined, undefined, {
+      profileDirectory: profile,
+      initialToolCalls,
+    });
+    const seen: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+    const collect = (done: (event: ProviderAdapter.ProviderAdapterV2Event) => boolean) =>
+      opened.until(done).pipe(Effect.tap((events) => Effect.sync(() => void seen.push(...events))));
+    const worker = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) => {
+      const update = events.findLast(
+        (event) =>
+          event.type === "subagent.updated" &&
+          event.subagent.nativeTaskRef?.nativeId === "call_swarm_author",
+      );
+      return update?.type === "subagent.updated" ? update.subagent : undefined;
+    };
+    const ended = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) => {
+      const terminal = events.at(-1);
+      return terminal?.type === "turn.terminal" ? terminal.status : null;
+    };
+    const workerIs = (status: string) => (event: ProviderAdapter.ProviderAdapterV2Event) =>
+      event.type === "subagent.updated" &&
+      event.subagent.nativeTaskRef?.nativeId === "call_swarm_author" &&
+      event.subagent.status === status;
+    const replied = (text: string) => (event: ProviderAdapter.ProviderAdapterV2Event) =>
+      event.type === "turn_item.updated" &&
+      event.turnItem.type === "assistant_message" &&
+      event.turnItem.text === text;
+    return {
+      ...opened,
+      seen,
+      collect,
+      worker,
+      ended,
+      workerIs,
+      replied,
+      workerReplies,
+      writeMembers,
+    };
+  });
+
   it.effect(
-    "shows a parked swarm worker as parked and revives it when it wakes with no root update",
+    "shows a parked swarm worker as parked, revives it when it wakes with no root update, and unparks it on a quiet kill",
     () =>
       Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const profile = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t3-antigravity-swarm-late-wake-",
-        });
-        const records = (conversationId: string, kind: string) =>
-          path.join(profile, "antigravity-acp", "brain", conversationId, ".system_generated", kind);
-        const writeJson = (directory: string, name: string, value: unknown) =>
-          fileSystem
-            .makeDirectory(directory, { recursive: true })
-            .pipe(
-              Effect.andThen(
-                fileSystem.writeFileString(path.join(directory, name), JSON.stringify(value)),
-              ),
-            );
-        const steps: Array<unknown> = [
-          { step_index: 0, type: "SYSTEM_MESSAGE", status: "DONE", content: "Initial task" },
-        ];
-        const workerReplies = (text: string) => {
-          steps.push({
-            step_index: steps.length,
-            type: "PLANNER_RESPONSE",
-            status: "DONE",
-            content: text,
-          });
-          return writeJson(records("worker-1", "logs"), "transcript.jsonl", "").pipe(
-            Effect.andThen(
-              fileSystem.writeFileString(
-                path.join(records("worker-1", "logs"), "transcript.jsonl"),
-                `${steps.map((line) => JSON.stringify(line)).join("\n")}\n`,
-              ),
-            ),
-          );
-        };
-        const writeMembers = (worker: Record<string, unknown>) =>
-          writeJson(records("mock-session-1", "swarm"), "members.json", {
-            members: {
-              coordinator: {
-                conversation_id: "mock-session-1",
-                role: "coordinator",
-                wake_mode: "mentions",
-              },
-              author: { conversation_id: "worker-1", role: "worker", phase: "RUNNING", ...worker },
-            },
-          });
-        yield* writeJson(records("mock-session-1", "subagents"), "worker-1.json", {
-          conversationId: "worker-1",
-          subagentDescriptor: { typeName: "self", role: "Swarm Worker (author)" },
-          state: "SUBAGENT_STATE_ALIVE",
-        });
-        yield* writeJson(records("worker-1", "messages"), "launch.json", {
-          sender: "mock-session-1",
-          content: "Initial task",
-          sourceMetadata: {
-            tool: {
-              conversationId: "mock-session-1",
-              toolCall: {
-                id: "call_swarm_author",
-                name: "swarm",
-                argumentsJson: JSON.stringify({
-                  action: "add",
-                  name: "author",
-                  brief: "Initial task",
-                }),
-              },
-            },
+        const opened = yield* openParkedSwarmWorker([
+          {
+            sessionUpdate: "tool_call",
+            toolCallId: "call_swarm_author",
+            kind: "other",
+            title: "Run swarm",
+            status: "completed",
+            rawInput: { action: "add", name: "author", brief: "Initial task" },
+            rawOutput: { conversation_id: "worker-1", name: "author" },
           },
-        });
-        yield* workerReplies("Round 1 completed.");
-        yield* writeMembers({ wake_mode: "mentions" });
-
-        const opened = yield* openSessionWithRunningCommand({}, undefined, undefined, {
-          profileDirectory: profile,
-          initialToolCalls: [
-            {
-              sessionUpdate: "tool_call",
-              toolCallId: "call_swarm_author",
-              kind: "other",
-              title: "Run swarm",
-              status: "completed",
-              rawInput: { action: "add", name: "author", brief: "Initial task" },
-              rawOutput: { conversation_id: "worker-1", name: "author" },
-            },
-          ],
-        });
-        const { usage, send, startTurn, until, releaseSteer, offers, offered } = opened;
-        const seen: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
-        const collect = (done: (event: ProviderAdapter.ProviderAdapterV2Event) => boolean) =>
-          until(done).pipe(Effect.tap((events) => Effect.sync(() => void seen.push(...events))));
-        const worker = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) => {
-          const update = events.findLast(
-            (event) =>
-              event.type === "subagent.updated" &&
-              event.subagent.nativeTaskRef?.nativeId === "call_swarm_author",
-          );
-          return update?.type === "subagent.updated" ? update.subagent : undefined;
-        };
-        const ended = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) => {
-          const terminal = events.at(-1);
-          return terminal?.type === "turn.terminal" ? terminal.status : null;
-        };
-        const workerIs = (status: string) => (event: ProviderAdapter.ProviderAdapterV2Event) =>
-          event.type === "subagent.updated" &&
-          event.subagent.nativeTaskRef?.nativeId === "call_swarm_author" &&
-          event.subagent.status === status;
-        const replied = (text: string) => (event: ProviderAdapter.ProviderAdapterV2Event) =>
-          event.type === "turn_item.updated" &&
-          event.turnItem.type === "assistant_message" &&
-          event.turnItem.text === text;
+        ]);
+        const { usage, send, startTurn, releaseSteer, offers, offered, seen } = opened;
+        const { collect, worker, ended, workerIs, replied, workerReplies, writeMembers } = opened;
 
         // Turn 1: the worker parks on the board. It is idle, so the turn ends, but marked parked.
         yield* startTurn(1, false);
@@ -4352,31 +4371,29 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         assert.deepInclude(worker(woken), { runId: RunId.make("run-antigravity-wake-3") });
         yield* collect(replied("Round 3 done after the post ended."));
 
-        // It parks again, then is killed while parked: finished, no longer waiting.
+        // It parks again and the run settles; only idle release waits for the parked worker.
         yield* writeMembers({ wake_mode: "mentions" });
         yield* TestClock.adjust("5 seconds");
         assert.deepInclude(worker(yield* collect(workerIs("idle"))), { parked: true });
-        yield* writeMembers({ wake_mode: "mentions", killed: true });
-        yield* send({
-          sessionUpdate: "tool_call",
-          toolCallId: "call_kill",
-          kind: "other",
-          title: "Run swarm",
-          status: "completed",
-          rawInput: { action: "kill", name: "author" },
-        });
-        const killed = yield* collect(
-          (event) =>
-            event.type === "subagent.updated" &&
-            event.subagent.nativeTaskRef?.nativeId === "call_swarm_author" &&
-            event.subagent.parked !== true,
-        );
-        assert.deepInclude(worker(killed), { status: "idle" });
         yield* send(usage);
         yield* releaseSteer;
         yield* TestClock.adjust("3 seconds");
         const turn3 = yield* collect((event) => event.type === "turn.terminal");
         assert.equal(ended(turn3), "completed");
+        assert.isTrue(yield* opened.session.delaysIdleRelease!);
+        assert.isFalse(yield* opened.session.hasPendingBackgroundWork!);
+
+        // Killed with no turn open and no tool call: the marker clears, persisted without a run.
+        yield* writeMembers({ wake_mode: "mentions", killed: true });
+        yield* TestClock.adjust("3 seconds");
+        const killed = yield* collect(
+          (event) =>
+            event.type === "subagent.updated" &&
+            workerIs("idle")(event) &&
+            event.subagent.parked !== true,
+        );
+        assert.deepInclude(killed.at(-1), { sessionScoped: true });
+        assert.isFalse(yield* opened.session.delaysIdleRelease!);
 
         // Each round is one message in the worker's thread.
         for (const text of [
@@ -4395,6 +4412,66 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           assert.equal(ids.size, 1, text);
         }
         assert.lengthOf(offers, 1, "one wake is one run");
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "adopts a parked swarm worker after a restart and catches its later wake without a new launch",
+    () =>
+      Effect.gen(function* () {
+        // This process never saw the launch; the board post ends while the roster still says parked.
+        const opened = yield* openParkedSwarmWorker([
+          {
+            sessionUpdate: "tool_call",
+            toolCallId: "call_post_after_restart",
+            kind: "other",
+            title: "Run post_message",
+            status: "completed",
+            rawInput: { text: "@author pick it back up" },
+          },
+        ]);
+        const { startTurn, offers, offered, seen, collect, worker, ended } = opened;
+        const { workerIs, replied, workerReplies, writeMembers } = opened;
+        yield* startTurn(1, false);
+        yield* TestClock.adjust("3 seconds");
+        const turn1 = yield* collect((event) => event.type === "turn.terminal");
+        assert.equal(ended(turn1), "completed");
+        const adopted = worker(turn1);
+        assert.deepInclude(adopted, { status: "idle", parked: true });
+
+        yield* workerReplies("Round 2 after the restart.");
+        yield* writeMembers({ wake_mode: "working" });
+        yield* TestClock.adjust("3 seconds");
+        yield* Queue.take(offered);
+        yield* offers[0]!.dispatchIfCurrent!(Effect.void);
+        yield* startTurn(2, true);
+        const revived = worker(yield* collect(workerIs("running")));
+        assert.deepInclude(revived, {
+          runId: RunId.make("run-antigravity-wake-2"),
+          childThreadId: adopted!.childThreadId,
+        });
+        yield* collect(replied("Round 2 after the restart."));
+        yield* Queue.clear(opened.scheduledFinalizes);
+        yield* writeMembers({ wake_mode: "mentions" });
+        yield* TestClock.adjust("5 seconds");
+        yield* Queue.take(opened.scheduledFinalizes);
+        yield* TestClock.adjust("3 seconds");
+        const turn2 = yield* collect((event) => event.type === "turn.terminal");
+        assert.equal(ended(turn2), "completed");
+        assert.deepInclude(worker(turn2), { status: "idle", parked: true });
+
+        const replies = seen.filter(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "assistant_message" &&
+            event.turnItem.text === "Round 2 after the restart.",
+        );
+        assert.equal(
+          new Set(replies.map((event) => event.type === "turn_item.updated" && event.turnItem.id))
+            .size,
+          1,
+        );
+        assert.lengthOf(offers, 1);
       }).pipe(Effect.provide(layerSession)),
   );
 
