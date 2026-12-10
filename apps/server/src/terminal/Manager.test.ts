@@ -48,6 +48,8 @@ import * as Tracer from "effect/Tracer";
 import { expect, vi } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
+import * as QuietRestartAdmission from "../desktopUpdate/QuietRestartAdmission.ts";
+import * as QuietRestartGate from "../desktopUpdate/QuietRestartGate.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -253,11 +255,9 @@ const historyLogPath = (logsDir: string, threadId = "thread-1") =>
 interface CreateManagerOptions {
   shellResolver?: () => string;
   env?: NodeJS.ProcessEnv;
-  subprocessInspector?: (terminalPid: number) => Effect.Effect<{
-    readonly hasRunningSubprocess: boolean;
-    readonly childCommand: string | null;
-    readonly processIds: ReadonlyArray<number>;
-  }>;
+  subprocessInspector?: Parameters<
+    typeof TerminalManager.makeWithOptions
+  >[0]["subprocessInspector"];
   processTable?: Effect.Effect<
     ReadonlyArray<{ readonly pid: number; readonly ppid: number; readonly name: string }>,
     never
@@ -2633,6 +2633,318 @@ it.layer(
       expect(process.killSignals).toEqual([]);
       expect(missingEvents).toEqual([]);
     }),
+  );
+
+  it.effect(
+    "refuses terminal input while a quiet-restart lease is held and accepts writes again after release",
+    () =>
+      Effect.gen(function* () {
+        const admission = yield* QuietRestartAdmission.make();
+        const gate = yield* QuietRestartGate.makeWithDeps(
+          {
+            hasActiveRun: Effect.succeed(false),
+            remoteClientCount: Effect.succeed(0),
+            hasRunningTerminalSubprocess: Effect.succeed(false),
+            publishUpdateMarker: Effect.void,
+          },
+          admission,
+        );
+        const { manager, ptyAdapter } = yield* createManager().pipe(
+          Effect.provideService(QuietRestartAdmission.QuietRestartAdmission, admission),
+        );
+        yield* manager.open(openInput());
+        const target = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
+        const process = ptyAdapter.processes[0]!;
+        process.onKill = () => process.emitExit({ exitCode: 0, signal: 0 });
+
+        const pasteStart = `${TERMINAL_BRACKETED_PASTE_START}partial`;
+        yield* manager.write({ ...target, data: "before\r" });
+        yield* manager.write({ ...target, data: pasteStart, bracketedPaste: "start" }, "paste");
+        expect(process.writes).toEqual(["before\r", pasteStart]);
+
+        const lease = yield* gate.probe({
+          version: 1,
+          type: "quietRestartProbe",
+          requestId: "req-terminal-write",
+        });
+        expect(lease.admitted).toBe(true);
+
+        const refused = yield* manager
+          .write({ ...target, data: "echo blocked\r" })
+          .pipe(Effect.flip);
+        assert.instanceOf(refused, QuietRestartAdmission.QuietRestartDrainingError);
+
+        const refusedReply = yield* manager
+          .write({ ...target, data: "\u001b[1;1R", reply: true })
+          .pipe(Effect.flip);
+        assert.instanceOf(refusedReply, QuietRestartAdmission.QuietRestartDrainingError);
+
+        const refusedContinue = yield* manager
+          .write({ ...target, data: "more", bracketedPaste: "continue" }, "paste")
+          .pipe(Effect.flip);
+        assert.instanceOf(refusedContinue, QuietRestartAdmission.QuietRestartDrainingError);
+
+        const refusedEnd = yield* manager
+          .write(
+            { ...target, data: `tail${TERMINAL_BRACKETED_PASTE_END}`, bracketedPaste: "end" },
+            "paste",
+          )
+          .pipe(Effect.flip);
+        assert.instanceOf(refusedEnd, QuietRestartAdmission.QuietRestartDrainingError);
+
+        expect(process.writes).toEqual(["before\r", pasteStart]);
+
+        yield* manager.write(
+          { ...target, data: TERMINAL_BRACKETED_PASTE_END, bracketedPaste: "abort" },
+          "paste",
+        );
+        expect(process.writes).toEqual(["before\r", pasteStart, TERMINAL_BRACKETED_PASTE_END]);
+
+        yield* gate.releaseLease("req-terminal-write");
+
+        yield* manager.write({ ...target, data: "after\r" });
+        expect(process.writes).toEqual([
+          "before\r",
+          pasteStart,
+          TERMINAL_BRACKETED_PASTE_END,
+          "after\r",
+        ]);
+      }),
+  );
+
+  it.effect(
+    "keeps the quiet restart gate busy after a write until two childless polls, without changing client metadata",
+    () =>
+      Effect.gen(function* () {
+        let inspections = 0;
+        const { manager, ptyAdapter } = yield* createManager(5, {
+          subprocessPollIntervalMs: 1_000,
+          processKillGraceMs: 0,
+          subprocessInspector: () =>
+            Effect.sync(() => {
+              inspections += 1;
+              return { hasRunningSubprocess: false, childCommand: null, processIds: [] };
+            }),
+        });
+        const target = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
+        yield* manager.open(openInput());
+        expect(yield* manager.hasBusyTerminal).toBe(true);
+        expect((yield* manager.listMetadata)[0]?.hasRunningSubprocess).toBe(false);
+
+        // The poller wakes as soon as a shell starts, then polls once per interval.
+        yield* TestClock.adjust("1 second");
+        expect(inspections).toBe(2);
+        expect(yield* manager.hasBusyTerminal).toBe(false);
+
+        let busyChanges = 0;
+        const unsubscribeBusy = yield* manager.subscribeBusyChanges(() => {
+          busyChanges += 1;
+        });
+        yield* Effect.addFinalizer(() => Effect.sync(unsubscribeBusy));
+        const exitedNotified = yield* Deferred.make<void>();
+        const metadataUpserts: boolean[] = [];
+        const unsubscribe = yield* manager.subscribeMetadata((event) =>
+          Effect.gen(function* () {
+            if (event.type !== "upsert" || event.terminal.threadId !== target.threadId) return;
+            metadataUpserts.push(event.terminal.hasRunningSubprocess);
+            if (event.terminal.status === "exited") {
+              yield* Deferred.succeed(exitedNotified, undefined);
+            }
+          }),
+        );
+        yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
+
+        yield* manager.write({ ...target, data: "echo hi\r" });
+        expect(inspections).toBe(2);
+        expect(yield* manager.hasBusyTerminal).toBe(true);
+        expect(busyChanges).toBe(1);
+
+        yield* TestClock.adjust("1 second");
+        expect(inspections).toBe(3);
+        expect(yield* manager.hasBusyTerminal).toBe(true);
+        expect(busyChanges).toBe(1);
+
+        yield* TestClock.adjust("1 second");
+        expect(inspections).toBe(4);
+        expect(yield* manager.hasBusyTerminal).toBe(false);
+        expect(busyChanges).toBe(2);
+        // The same two polls settle the quiet backoff, so a write costs no more scans than on main.
+        yield* TestClock.adjust("1 second");
+        expect(inspections).toBe(4);
+
+        // Clients see only the observed process state, so the check sends them nothing.
+        expect((yield* manager.listMetadata)[0]?.hasRunningSubprocess).toBe(false);
+        expect(metadataUpserts).toEqual([]);
+
+        // Exiting before the next poll also clears the post-write reservation.
+        yield* manager.write({ ...target, data: "exit\r" });
+        expect(yield* manager.hasBusyTerminal).toBe(true);
+        ptyAdapter.processes[0]!.emitExit({ exitCode: 0, signal: null });
+        yield* Deferred.await(exitedNotified);
+        expect(yield* manager.hasBusyTerminal).toBe(false);
+        expect(metadataUpserts).toEqual([false]);
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect(
+    "reports a newly opened terminal as busy until its first successful subprocess poll",
+    () =>
+      Effect.gen(function* () {
+        let inspections = 0;
+        const firstInspectionFailed = yield* Deferred.make<void>();
+        const { manager } = yield* createManager(5, {
+          subprocessPollIntervalMs: 1_000,
+          processKillGraceMs: 0,
+          subprocessInspector: () =>
+            Effect.gen(function* () {
+              inspections += 1;
+              if (inspections === 1) {
+                yield* Deferred.succeed(firstInspectionFailed, undefined);
+                return yield* new TerminalManager.TerminalSubprocessCheckError({
+                  command: "ps",
+                  exitCode: 1,
+                });
+              }
+              return { hasRunningSubprocess: false, childCommand: null, processIds: [] };
+            }),
+        });
+        yield* manager.open(openInput());
+
+        expect(inspections).toBe(0);
+        expect(yield* manager.hasBusyTerminal).toBe(true);
+
+        let busyChanges = 0;
+        const unsubscribe = yield* manager.subscribeBusyChanges(() => {
+          busyChanges += 1;
+        });
+        yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
+
+        // The poller wakes as soon as a shell starts; that first poll fails here.
+        yield* Deferred.await(firstInspectionFailed);
+        yield* Effect.yieldNow;
+        expect(inspections).toBe(1);
+        expect(yield* manager.hasBusyTerminal).toBe(true);
+        expect(busyChanges).toBe(0);
+
+        yield* TestClock.adjust("1 second");
+        expect(inspections).toBe(2);
+        expect(yield* manager.hasBusyTerminal).toBe(true);
+        expect(busyChanges).toBe(0);
+
+        yield* TestClock.adjust("1 second");
+        expect(inspections).toBe(3);
+        expect(yield* manager.hasBusyTerminal).toBe(false);
+        expect(busyChanges).toBe(1);
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect(
+    "does not clear the post-write busy reservation using an inspection that started before the write",
+    () =>
+      Effect.gen(function* () {
+        const inspectStarted = yield* Deferred.make<void>();
+        const releaseInspect = yield* Deferred.make<void>();
+        let inspections = 0;
+        const { manager } = yield* createManager(5, {
+          subprocessPollIntervalMs: 1_000,
+          processKillGraceMs: 0,
+          subprocessInspector: () =>
+            Effect.gen(function* () {
+              inspections += 1;
+              if (inspections === 1) {
+                yield* Deferred.succeed(inspectStarted, undefined);
+                yield* Deferred.await(releaseInspect);
+              }
+              return { hasRunningSubprocess: false, childCommand: null, processIds: [] };
+            }),
+        });
+        const target = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
+        yield* manager.open(openInput());
+
+        yield* TestClock.adjust("1 second");
+        yield* Deferred.await(inspectStarted);
+
+        yield* manager.write({ ...target, data: "sleep 1\r" });
+        expect(yield* manager.hasBusyTerminal).toBe(true);
+
+        yield* Deferred.succeed(releaseInspect, undefined);
+        yield* Effect.yieldNow;
+        expect(inspections).toBe(1);
+        expect(yield* manager.hasBusyTerminal).toBe(true);
+
+        yield* TestClock.adjust("1 second");
+        expect(inspections).toBe(2);
+        expect(yield* manager.hasBusyTerminal).toBe(true);
+
+        yield* TestClock.adjust("1 second");
+        expect(inspections).toBe(3);
+        expect(yield* manager.hasBusyTerminal).toBe(false);
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect(
+    "holds the post-write busy reservation across one childless poll and resets on a newer write",
+    () =>
+      Effect.gen(function* () {
+        let inspections = 0;
+        let runningChild = false;
+        const { manager } = yield* createManager(5, {
+          subprocessPollIntervalMs: 1_000,
+          processKillGraceMs: 0,
+          subprocessInspector: () =>
+            Effect.sync(() => {
+              inspections += 1;
+              return runningChild
+                ? { hasRunningSubprocess: true, childCommand: "sleep", processIds: [1234] }
+                : { hasRunningSubprocess: false, childCommand: null, processIds: [] };
+            }),
+        });
+        const target = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
+        yield* manager.open(openInput());
+
+        yield* TestClock.adjust("1 second");
+        yield* TestClock.adjust("1 second");
+        expect(yield* manager.hasBusyTerminal).toBe(false);
+        const baselineInspections = inspections;
+
+        yield* manager.write({ ...target, data: "echo hi\r" });
+        expect(yield* manager.hasBusyTerminal).toBe(true);
+
+        yield* TestClock.adjust("1 second");
+        expect(inspections).toBe(baselineInspections + 1);
+        expect(yield* manager.hasBusyTerminal).toBe(true);
+
+        yield* TestClock.adjust("1 second");
+        expect(inspections).toBe(baselineInspections + 2);
+        expect(yield* manager.hasBusyTerminal).toBe(false);
+
+        yield* manager.write({ ...target, data: "echo first\r" });
+        expect(yield* manager.hasBusyTerminal).toBe(true);
+
+        yield* TestClock.adjust("1 second");
+        expect(inspections).toBe(baselineInspections + 3);
+        expect(yield* manager.hasBusyTerminal).toBe(true);
+
+        yield* manager.write({ ...target, data: "echo second\r" });
+        expect(yield* manager.hasBusyTerminal).toBe(true);
+
+        yield* TestClock.adjust("1 second");
+        expect(inspections).toBe(baselineInspections + 4);
+        expect(yield* manager.hasBusyTerminal).toBe(true);
+
+        yield* TestClock.adjust("1 second");
+        expect(inspections).toBe(baselineInspections + 5);
+        expect(yield* manager.hasBusyTerminal).toBe(false);
+
+        yield* manager.write({ ...target, data: "sleep 1\r" });
+        runningChild = true;
+        yield* TestClock.adjust("1 second");
+        expect(yield* manager.hasBusyTerminal).toBe(true);
+
+        runningChild = false;
+        yield* TestClock.adjust("1 second");
+        expect(yield* manager.hasBusyTerminal).toBe(false);
+      }).pipe(Effect.provide(TestClock.layer())),
   );
 
   it.effect("clips read-only observe snapshots to maxHistoryBytes while keeping full history", () =>

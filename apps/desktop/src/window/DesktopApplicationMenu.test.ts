@@ -48,6 +48,7 @@ const layerElectronApp = Layer.succeed(ElectronApp.ElectronApp, {
   whenReady: Effect.void,
   requestSingleInstanceLock: Effect.succeed(true),
   quit: Effect.void,
+  hide: Effect.void,
   exit: () => Effect.void,
   relaunch: () => Effect.void,
   setPath: () => Effect.void,
@@ -60,6 +61,7 @@ const layerElectronApp = Layer.succeed(ElectronApp.ElectronApp, {
   setDockIcon: () => Effect.void,
   appendCommandLineSwitch: () => Effect.void,
   onBeforeQuitForUpdate: () => Effect.void,
+  onBrowserWindowCreated: () => Effect.void,
   removeCommandLineSwitch: () => Effect.void,
   on: () => Effect.void,
 } satisfies ElectronApp.ElectronApp["Service"]);
@@ -91,10 +93,17 @@ const layerDesktopUpdates = ({ checkResult }: MenuServices) =>
     disabledReason: Effect.succeedNone,
     configure: Effect.void,
     setChannel: () => Effect.die("unexpected setChannel"),
+    setAutomationMode: () => Effect.die("unexpected setAutomationMode"),
+    getAutomationMode: Effect.die("unexpected getAutomationMode"),
+    armQuietRelaunch: Effect.die("unexpected armQuietRelaunch"),
+    cancelQuietRelaunch: Effect.die("unexpected cancelQuietRelaunch"),
+    isQuietRelaunchArmed: Effect.succeed(false),
+    setQuietRelaunchStatus: () => Effect.void,
     check: () => (checkResult ? Effect.succeed(checkResult) : Effect.die("unexpected check")),
     download: Effect.die("unexpected download"),
     install: Effect.die("unexpected install"),
     installPrepared: () => Effect.die("unexpected installPrepared"),
+    installQuiet: () => Effect.die("unexpected installQuiet"),
   } satisfies DesktopUpdates.DesktopUpdates["Service"]);
 
 const layerDesktopWindow = (selectedAction: Deferred.Deferred<string>) =>

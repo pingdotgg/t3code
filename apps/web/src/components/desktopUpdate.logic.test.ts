@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { DesktopUpdateState } from "@t3tools/contracts";
 
 import {
+  getDesktopQuietRelaunchSummary,
   getDesktopUpdateButtonTooltip,
   getDesktopUpdateActionError,
   installDesktopUpdate,
@@ -88,5 +89,25 @@ describe("desktop update button state", () => {
       downloadedVersion: "1.1.0",
     };
     expect(resolveDesktopUpdateButtonAction(state)).toBe("download");
+  });
+});
+
+describe("quiet relaunch status helpers", () => {
+  it("describes an armed quiet relaunch", () => {
+    const armedState: DesktopUpdateState = {
+      ...baseState,
+      status: "downloaded",
+      availableVersion: "1.1.0",
+      downloadedVersion: "1.1.0",
+      quietRelaunch: {
+        automation: "install-when-idle",
+        armed: true,
+        manual: false,
+        supported: true,
+        blockers: ["window_visible"],
+      },
+    };
+    expect(getDesktopQuietRelaunchSummary(armedState)).toContain("relaunch quietly");
+    expect(getDesktopUpdateButtonTooltip(armedState)).toContain("relaunch quietly when idle");
   });
 });

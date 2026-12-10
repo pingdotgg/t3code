@@ -60,3 +60,10 @@ export class SshPasswordPromptError extends Schema.TaggedError<SshPasswordPrompt
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}
+
+export class SshQuietInstallFenceError extends Schema.TaggedError<SshQuietInstallFenceError>()(
+  "SshQuietInstallFenceError",
+  {
+    message: Schema.String,
+  },
+) {}

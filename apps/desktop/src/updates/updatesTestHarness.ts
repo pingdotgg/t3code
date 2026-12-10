@@ -45,6 +45,11 @@ export interface UpdatesHarnessOptions {
   readonly savedChannel?: DesktopAppSettings.DesktopSettings["updateChannel"];
   /** Adds a WSL backend beside the primary, as on a Windows host with WSL enabled. */
   readonly wslBackend?: boolean;
+  /** Fails writes of the quiet relaunch marker, as on a full or read-only disk. */
+  readonly failQuietRelaunchMarkerWrite?: boolean;
+  readonly activeTunnelCount?: Effect.Effect<number>;
+  readonly acquireQuietInstallFence?: Effect.Effect<boolean>;
+  readonly releaseQuietInstallFence?: Effect.Effect<void>;
 }
 
 export function makeHarness(options: UpdatesHarnessOptions = {}) {
@@ -58,6 +63,9 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
   const listeners = new Map<string, Set<(...args: readonly unknown[]) => void>>();
   const sentStates: DesktopUpdateState[] = [];
   const installSteps: string[] = [];
+  let sshQuietInstallFenceHeld = false;
+  let sshQuietInstallFenceAcquires = 0;
+  let sshQuietInstallFenceReleases = 0;
 
   const addListener = (eventName: string, listener: (...args: readonly unknown[]) => void) => {
     const eventListeners = listeners.get(eventName) ?? new Set();
@@ -130,6 +138,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
   const layerWindow = Layer.succeed(ElectronWindow.ElectronWindow, {
     create: () => Effect.die("unexpected BrowserWindow creation"),
     main: Effect.succeedNone,
+    list: Effect.succeed([]),
     currentMainOrFirst: Effect.succeedNone,
     focusedMainOrFirst: Effect.succeedNone,
     setMain: () => Effect.void,
@@ -147,6 +156,21 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
   } satisfies ElectronWindow.ElectronWindow["Service"]);
 
   const layerSshEnvironment = Layer.mock(DesktopSshEnvironment.DesktopSshEnvironment, {
+    activeTunnelCount: options.activeTunnelCount ?? Effect.succeed(0),
+    acquireQuietInstallFence:
+      options.acquireQuietInstallFence ??
+      Effect.sync(() => {
+        sshQuietInstallFenceAcquires += 1;
+        if (sshQuietInstallFenceHeld) return false;
+        sshQuietInstallFenceHeld = true;
+        return true;
+      }),
+    releaseQuietInstallFence:
+      options.releaseQuietInstallFence ??
+      Effect.sync(() => {
+        sshQuietInstallFenceReleases += 1;
+        sshQuietInstallFenceHeld = false;
+      }),
     closeAllTunnels: Effect.sync(() => {
       installSteps.push("closeSshTunnels");
     }),
@@ -243,6 +267,12 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
                     }),
                   ),
                 ),
+          setUpdateAutomation: (mode) =>
+            Effect.sync(() => {
+              const changed = testSettings.updateAutomation !== mode;
+              testSettings = { ...testSettings, updateAutomation: mode };
+              return { settings: testSettings, changed };
+            }),
           setWslBackendEnabled: () => Effect.die("unexpected WSL backend toggle"),
           setWslDistro: () => Effect.die("unexpected WSL distro change"),
           setCustomFrontend: () => Effect.die("unexpected custom frontend change"),
@@ -280,13 +310,22 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     exists: (path) => Effect.succeed(!deletedFiles.has(path)),
     makeDirectory: () => Effect.void,
     writeFileString: (path, data) =>
-      Effect.sync(() => {
-        if (isInstallRecord(path)) installRecords.set(path, data);
-        else {
-          if (path.endsWith("/desktop-update-restart")) updateRestartMarkers.add(path);
-          updateMarkerContents.set(path, data);
-        }
-      }),
+      options.failQuietRelaunchMarkerWrite && path.includes("desktop-quiet-relaunch.json")
+        ? Effect.fail(
+            PlatformError.systemError({
+              module: "FileSystem",
+              method: "writeFileString",
+              _tag: "PermissionDenied",
+              pathOrDescriptor: path,
+            }),
+          )
+        : Effect.sync(() => {
+            if (isInstallRecord(path)) installRecords.set(path, data);
+            else {
+              if (path.endsWith("/desktop-update-restart")) updateRestartMarkers.add(path);
+              updateMarkerContents.set(path, data);
+            }
+          }),
     rename: (from, to) =>
       Effect.sync(() => {
         const contents = updateMarkerContents.get(from);
@@ -329,9 +368,16 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     checkCount: () => checkCount,
     quitAndInstalls: () => quitAndInstallCount,
     installSteps,
+    sshQuietInstallFenceHeld: () => sshQuietInstallFenceHeld,
+    sshQuietInstallFenceAcquires: () => sshQuietInstallFenceAcquires,
+    sshQuietInstallFenceReleases: () => sshQuietInstallFenceReleases,
     updateRestartMarkers,
     updateInProgressMarker: () =>
       [...updateMarkerContents].find(([path]) => path.endsWith("/desktop-update-in-progress"))?.[1],
+    quietRelaunchMarker: () =>
+      [...updateMarkerContents].find(([path]) =>
+        path.endsWith("/desktop-quiet-relaunch.json"),
+      )?.[1],
     installRecords,
     /** Paths removed behind the app's back, as by a cache cleaner. */
     deletedFiles,

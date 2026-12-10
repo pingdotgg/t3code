@@ -34,6 +34,26 @@ reconnected ready state to distinguish commit from rollback. Desktop updates use
 (prepare token while connected, commit after receiving it) because installing stops the bundled
 backend.
 
+## Quiet desktop updates
+
+The desktop app and its local server always update together. A quiet install is the normal full
+install, run without asking, and only when every window is hidden or the screen is locked and all
+work is idle. Otherwise it waits and checks again when the server reports idle
+([QuietRelaunchObserver.ts](../../apps/desktop/src/updates/QuietRelaunchObserver.ts)).
+
+- Keeping the server running while only the Electron shell is replaced was tried and removed. In a
+  packaged AppImage run, the kept server died with SIGBUS when the old image unmounted. Unit tests
+  did not show it. Test any return of that idea in packaged builds on every platform first.
+- A Linux `.deb` never installs quietly. Its installer asks for a password after the server has
+  stopped, and nobody answers that prompt while the app is hidden or locked.
+- While the restart lease is held, the server refuses new work
+  ([QuietRestartAdmission.ts](../../apps/server/src/desktopUpdate/QuietRestartAdmission.ts)). The
+  refusal is temporary. Code that owns pending work must keep it and try again, not drop it
+  ([ProviderContinuationService.ts](../../apps/server/src/orchestration-v2/ProviderContinuationService.ts)).
+- The terminal manager reports a terminal as busy until two childless polls pass. That state is for
+  the restart gate only. Keep it out of client-facing terminal metadata
+  ([Manager.ts](../../apps/server/src/terminal/Manager.ts), `hasBusyTerminal`).
+
 ## Recovering interrupted threads
 
 - On startup, retire effects tied to the lost process before admitting new work.

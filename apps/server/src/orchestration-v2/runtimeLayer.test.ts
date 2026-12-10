@@ -50,6 +50,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
@@ -60,6 +61,7 @@ import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -114,6 +116,7 @@ import * as TerminalManager from "../terminal/Manager.ts";
 import * as ResourceCleanupService from "./ResourceCleanupService.ts";
 import * as ThreadLaunchService from "./ThreadLaunchService.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
+import * as QuietRestartAdmission from "../desktopUpdate/QuietRestartAdmission.ts";
 import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
@@ -362,26 +365,29 @@ const layerProjectionReplayTest = ProjectionReplay.layer.pipe(
   ),
 );
 
-const layerTest = Layer.mergeAll(
-  RuntimeLayer.layer,
-  layerProjectionReplayTest,
-  RuntimeLayer.layerEventSink,
-  ProjectStore.layer,
-  ProjectionStore.layer,
-  EffectOutbox.layer,
-  ThreadCommandExecutor.layer,
-).pipe(
-  Layer.provide(McpSessionRegistryTestkit.layer),
-  Layer.provide(McpProviderSessions.layer),
-  Layer.provide(SqlitePersistence.layerMemory),
-  Layer.provide(layerCheckpointStoreTest),
-  Layer.provide(layerServerConfig),
-  Layer.provideMerge(ServerSettings.layerTest()),
-  Layer.provide(layerTestProviderInstanceRegistry),
-  Layer.provide(layerGitWorkflowTest),
-  Layer.provide(layerProjectServiceTest),
-  Layer.provide(layerPlatformTest),
-);
+const makeLayerTest = (managedPolicy?: Parameters<typeof ServerSettings.layerTest>[1]) =>
+  Layer.mergeAll(
+    RuntimeLayer.layer,
+    layerProjectionReplayTest,
+    RuntimeLayer.layerEventSink,
+    ProjectStore.layer,
+    ProjectionStore.layer,
+    EffectOutbox.layer,
+    ThreadCommandExecutor.layer,
+  ).pipe(
+    Layer.provide(McpSessionRegistryTestkit.layer),
+    Layer.provide(McpProviderSessions.layer),
+    Layer.provide(SqlitePersistence.layerMemory),
+    Layer.provide(layerCheckpointStoreTest),
+    Layer.provide(layerServerConfig),
+    Layer.provideMerge(ServerSettings.layerTest({}, managedPolicy)),
+    Layer.provide(layerTestProviderInstanceRegistry),
+    Layer.provide(layerGitWorkflowTest),
+    Layer.provide(layerProjectServiceTest),
+    Layer.provide(layerPlatformTest),
+  );
+
+const layerTest = makeLayerTest();
 
 const layerLegacyImportTest = Layer.merge(RuntimeLayer.layer, layerProjectionReplayTest).pipe(
   Layer.provide(McpSessionRegistryTestkit.layer),
@@ -13311,3 +13317,186 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
     );
   },
 );
+
+class QuietRestartRefusals extends Context.Service<QuietRestartRefusals, Queue.Queue<void>>()(
+  "t3/orchestration-v2/runtimeLayer.test/QuietRestartRefusals",
+) {}
+
+const isQuietRestartDraining = Schema.is(QuietRestartAdmission.QuietRestartDrainingError);
+
+const layerQuietRestartAdmissionTest = Layer.effect(
+  QuietRestartAdmission.QuietRestartAdmission,
+  Effect.gen(function* () {
+    const admission = yield* QuietRestartAdmission.make();
+    const refusals = yield* QuietRestartRefusals;
+    return {
+      ...admission,
+      admit: <A, E, R>(kind: Parameters<typeof admission.admit>[0], work: Effect.Effect<A, E, R>) =>
+        admission
+          .admit(kind, work)
+          .pipe(
+            Effect.tapError((error) =>
+              isQuietRestartDraining(error) ? Queue.offer(refusals, undefined) : Effect.void,
+            ),
+          ),
+    };
+  }),
+).pipe(Layer.provideMerge(Layer.effect(QuietRestartRefusals, Queue.unbounded<void>())));
+
+const layerQuietRestartReleaseTest = layerTest.pipe(
+  Layer.provideMerge(layerQuietRestartAdmissionTest),
+);
+
+it.layer(layerQuietRestartReleaseTest)("quiet restart lease release", (it) => {
+  it.effect("holds the queue behind a run that failed while the lease refused its start", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const admission = yield* QuietRestartAdmission.QuietRestartAdmission;
+      const refusals = yield* QuietRestartRefusals;
+      const threadId = ThreadId.make("quiet-restart-release-provider-failure");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${threadId}:create`),
+        threadId,
+        projectId: ProjectId.make(`${threadId}:project`),
+        title: "Quiet restart release",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      const send = (key: string, start: boolean) =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:message:${key}`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:message:${key}`),
+          text: key,
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: start ? "start_immediately" : "queue_after_active" },
+        });
+      const runFor = (key: string) =>
+        Effect.map(orchestrator.getThreadProjection(threadId), ({ runs }) => {
+          const run = runs.find(
+            (candidate) => candidate.userMessageId === MessageId.make(`${threadId}:message:${key}`),
+          );
+          assert.isDefined(run);
+          return run;
+        });
+      yield* send("active", true);
+      yield* send("queued", false);
+      const active = yield* runFor("active");
+      assert.isNotNull(active.rootNodeId);
+
+      yield* Ref.set(admission.lease, "update");
+      const now = yield* DateTime.now;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make(`${threadId}:active:error`),
+            type: "turn-item.updated",
+            threadId,
+            runId: active.id,
+            nodeId: active.rootNodeId,
+            providerInstanceId: active.providerInstanceId,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make(`${threadId}:active:error`),
+              type: "error",
+              threadId,
+              runId: active.id,
+              nodeId: active.rootNodeId,
+              providerThreadId: active.providerThreadId,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 2,
+              status: "failed",
+              title: "Provider failure",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              failure: {
+                class: "provider_error",
+                message: "Provider failed.",
+                code: "provider_failed",
+                retryable: null,
+              },
+            },
+          },
+          {
+            id: EventId.make(`${threadId}:active:failed`),
+            type: "run.updated",
+            threadId,
+            runId: active.id,
+            nodeId: active.rootNodeId,
+            providerInstanceId: active.providerInstanceId,
+            occurredAt: now,
+            payload: { ...active, status: "failed", startedAt: now, completedAt: now },
+          },
+        ],
+      });
+      // The run-end reaction's start is refused while the lease is held.
+      yield* Queue.take(refusals);
+      const refused = yield* runFor("queued");
+      assert.equal(refused.status, "queued");
+      assert.notEqual(refused.queueHeld, true);
+
+      yield* admission.releaseLease("update");
+      const released = yield* runFor("queued");
+      assert.equal(released.status, "queued");
+      assert.isTrue(released.queueHeld);
+    }),
+  );
+});
+
+const layerQuietRestartCeilingTest = makeLayerTest({
+  organization: "Example Corp",
+  lockedSettings: [],
+  limits: { maxRuntimeMode: "auto-accept-edits" },
+}).pipe(Layer.provideMerge(layerQuietRestartAdmissionTest));
+
+it.layer(layerQuietRestartCeilingTest)("quiet restart runtime-mode ceiling", (it) => {
+  it.effect(
+    "commits thread.runtime-mode.set during an active lease without failing on post-commit queue admission",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const admission = yield* QuietRestartAdmission.QuietRestartAdmission;
+        const threadId = ThreadId.make("quiet-restart-runtime-mode-set");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:create`),
+          threadId,
+          projectId: ProjectId.make(`${threadId}:project`),
+          title: "Quiet restart runtime mode",
+          modelSelection,
+          runtimeMode: "auto-accept-edits",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: process.cwd(),
+        });
+
+        yield* Ref.set(admission.lease, "update");
+        yield* Effect.gen(function* () {
+          yield* orchestrator.dispatch({
+            type: "thread.runtime-mode.set",
+            commandId: CommandId.make(`${threadId}:runtime-mode:approval`),
+            threadId,
+            runtimeMode: "approval-required",
+          });
+          const projection = yield* orchestrator.getThreadProjection(threadId);
+          assert.equal(projection.thread.runtimeMode, "approval-required");
+        }).pipe(Effect.ensuring(admission.releaseLease("update")));
+      }),
+  );
+});

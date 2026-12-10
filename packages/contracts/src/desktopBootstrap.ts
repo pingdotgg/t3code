@@ -42,3 +42,7 @@ export const DESKTOP_UPDATE_RESTART_MARKER_FILE = "desktop-update-restart";
 
 export const DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE = "desktop-update-in-progress";
 export const DESKTOP_UPDATE_IN_PROGRESS_TTL_MS = 60_000;
+
+/** Written before an occluded quiet relaunch so the new Electron window boots hidden without stealing focus. */
+export const DESKTOP_QUIET_RELAUNCH_MARKER_FILE = "desktop-quiet-relaunch.json";
+export const DESKTOP_QUIET_RELAUNCH_TTL_MS = 60_000;

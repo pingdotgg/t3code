@@ -339,6 +339,7 @@ import {
   ProjectWriteFileInput,
   ProjectWriteFileResult,
 } from "./project.ts";
+import { QuietRestartDrainingError } from "./ipc.ts";
 import {
   TerminalAttachInput,
   TerminalObserveInput,
@@ -2151,7 +2152,7 @@ const WsTerminalObserveRpc = Rpc.make(WS_METHODS.terminalObserve, {
 
 const WsTerminalWriteRpc = Rpc.make(WS_METHODS.terminalWrite, {
   payload: TerminalWriteInput,
-  error: Schema.Union([TerminalError, EnvironmentAuthorizationError]),
+  error: Schema.Union([TerminalError, QuietRestartDrainingError, EnvironmentAuthorizationError]),
 });
 
 const WsTerminalResizeRpc = Rpc.make(WS_METHODS.terminalResize, {

@@ -34,10 +34,13 @@ import {
   resolveSshPasswordPrompt,
 } from "./methods/sshEnvironment.ts";
 import {
+  armQuietRelaunch,
+  cancelQuietRelaunch,
   checkForUpdate,
   downloadUpdate,
   getUpdateState,
   installUpdate,
+  setUpdateAutomation,
   setUpdateChannel,
 } from "./methods/updates.ts";
 import {
@@ -189,6 +192,9 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(probeRemoteEditors);
   yield* ipc.handle(getUpdateState);
   yield* ipc.handle(setUpdateChannel);
+  yield* ipc.handle(setUpdateAutomation);
+  yield* ipc.handle(armQuietRelaunch);
+  yield* ipc.handle(cancelQuietRelaunch);
   yield* ipc.handle(downloadUpdate);
   yield* ipc.handle(installUpdate);
   yield* ipc.handle(checkForUpdate);

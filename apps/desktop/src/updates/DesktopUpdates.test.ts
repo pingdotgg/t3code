@@ -1,7 +1,9 @@
 import { assert, describe, it } from "@effect/vitest";
 import { DESKTOP_UPDATE_RESTART_MARKER_FILE, DesktopUpdateStateSchema } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
@@ -19,6 +21,10 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
 import * as DesktopUpdates from "./DesktopUpdates.ts";
+import {
+  makeQuietRelaunchController,
+  scheduleChecksOnUpdateChanges,
+} from "./QuietRelaunchObserver.ts";
 import { flushCallbacks, makeHarness } from "./updatesTestHarness.ts";
 
 const encodeUpdateState = Schema.encodeEffect(DesktopUpdateStateSchema);
@@ -394,6 +400,200 @@ describe("DesktopUpdates", () => {
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
+
+  it.effect(
+    "installs a newer release discovered during install refresh even when automatic downloads are enabled",
+    () => {
+      let published = "1.2.4";
+      let installedVersion: string | null | undefined;
+      const harness = makeHarness({
+        checkForUpdates: Effect.sync(() => {
+          harness.emit("update-available", { version: published });
+        }),
+        downloadUpdate: Effect.yieldNow.pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              harness.emit("update-downloaded", { version: published });
+            }),
+          ),
+        ),
+        quitAndInstall: Effect.sync(() => {
+          installedVersion = harness.sentStates.at(-1)?.downloadedVersion;
+        }),
+      });
+
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          yield* updates.check("poll");
+          yield* updates.download;
+          yield* flushCallbacks;
+          assert.equal((yield* updates.getState).downloadedVersion, "1.2.4");
+
+          yield* updates.setAutomationMode("download");
+          published = "1.2.5";
+          const result = yield* updates.install;
+          assert.isTrue(result.accepted);
+          assert.equal(harness.downloadCount(), 2);
+          assert.equal(harness.quitAndInstalls(), 1);
+          assert.equal(installedVersion, "1.2.5");
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    },
+  );
+
+  it.effect("a quiet install re-downloads a missing archive outside the server lease", () =>
+    Effect.gen(function* () {
+      const downloadedFile = "/cache/pending/T3-Code-1.2.4-arm64.zip";
+      const releaseDownload = yield* Deferred.make<void>();
+      const rearmed = yield* Deferred.make<void>();
+      const installed = yield* Deferred.make<void>();
+      let onSettle = () => {};
+      const harness = makeHarness({
+        quitAndInstall: Deferred.succeed(installed, undefined).pipe(Effect.asVoid),
+        checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: "1.2.4" })),
+        downloadUpdate: Effect.suspend(() =>
+          harness.downloadCount() > 1 ? Deferred.await(releaseDownload) : Effect.void,
+        ).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              harness.deletedFiles.delete(downloadedFile);
+              harness.emit("update-downloaded", { version: "1.2.4", downloadedFile });
+            }),
+          ),
+        ),
+      });
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          yield* updates.check("poll");
+          yield* updates.download;
+          yield* flushCallbacks;
+          harness.deletedFiles.add(downloadedFile);
+          // A one-time request in Notify only mode still gets its version downloaded again.
+          yield* updates.armQuietRelaunch;
+          let releases = 0;
+
+          const controller = yield* makeQuietRelaunchController({
+            settleDelay: () => {
+              onSettle();
+              return Duration.seconds(60);
+            },
+            isOccluded: Effect.succeed(true),
+            isScreenLocked: Effect.succeed(false),
+            getActiveTunnelCount: Effect.succeed(0),
+            hasLocalBackend: Effect.succeed(true),
+            getAutomationMode: updates.getAutomationMode,
+            getDownloadedVersion: updates.getState.pipe(
+              Effect.map((state) =>
+                state.status === "downloaded" ? state.downloadedVersion : null,
+              ),
+            ),
+            isManualArmed: updates.isQuietRelaunchArmed,
+            probeServer: (requestId) =>
+              Effect.succeedSome({
+                version: 1 as const,
+                type: "quietRestartProbeResult" as const,
+                requestId,
+                admitted: true,
+                blockers: [],
+              }),
+            releaseServerLease: () =>
+              Effect.sync(() => {
+                releases += 1;
+              }),
+            executeQuietInstall: (expectedVersion) =>
+              updates
+                .installQuiet({ expectedVersion, isStillOccluded: Effect.succeed(true) })
+                .pipe(Effect.map((result) => result.accepted && !result.failed)),
+            publishStatus: updates.setQuietRelaunchStatus,
+          });
+          yield* scheduleChecksOnUpdateChanges(updates, controller.scheduleCheck).pipe(
+            Effect.forkScoped,
+          );
+          yield* flushCallbacks;
+
+          yield* controller.scheduleCheck;
+          yield* TestClock.adjust("60 seconds");
+          yield* flushCallbacks;
+          const releasesWhileDownloading = releases;
+          const downloadsStarted = harness.downloadCount();
+          yield* TestClock.adjust("30 seconds");
+          const downloadsAfterRechecks = harness.downloadCount();
+          onSettle = () => Deferred.doneUnsafe(rearmed, Exit.void);
+          yield* Deferred.succeed(releaseDownload, undefined);
+          assert.equal(releasesWhileDownloading, 1);
+          assert.equal(downloadsStarted, 2);
+          assert.equal(downloadsAfterRechecks, 2);
+          assert.equal(harness.quitAndInstalls(), 0);
+
+          // The finished download re-arms the request and the next check installs it.
+          yield* Deferred.await(rearmed);
+          yield* TestClock.adjust("60 seconds");
+          // The test clock can end the settle while the download still holds the updater; the
+          // refused install then retries through the fast recheck.
+          yield* TestClock.adjust("65 seconds");
+          yield* Deferred.await(installed);
+          assert.equal(harness.quitAndInstalls(), 1);
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    }),
+  );
+
+  it.effect("refuses a quiet install at once while a check runs; a manual install waits", () =>
+    Effect.gen(function* () {
+      const checkStarted = yield* Deferred.make<void>();
+      const releaseCheck = yield* Deferred.make<void>();
+      const harness = makeHarness({
+        checkForUpdates: Deferred.succeed(checkStarted, undefined).pipe(
+          Effect.andThen(Deferred.await(releaseCheck)),
+        ),
+      });
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          const desktopState = yield* DesktopState.DesktopState;
+          yield* updates.configure;
+          harness.emit("update-downloaded", { version: "1.2.4" });
+          yield* flushCallbacks;
+          yield* updates.armQuietRelaunch;
+
+          const checkFiber = yield* updates.check("poll").pipe(Effect.forkScoped);
+          yield* Deferred.await(checkStarted);
+
+          // A quiet install holds the server's restart lease, so it must not wait for the check.
+          let quietSettled = false;
+          const quietFiber = yield* updates
+            .installQuiet({ expectedVersion: "1.2.4", isStillOccluded: Effect.succeed(true) })
+            .pipe(Effect.ensuring(Effect.sync(() => (quietSettled = true))), Effect.forkScoped);
+          yield* flushCallbacks;
+          assert.isTrue(quietSettled);
+          const quiet = yield* Fiber.join(quietFiber);
+          assert.isFalse(quiet.accepted);
+          assert.isFalse(quiet.failed);
+          assert.isFalse(yield* Ref.get(desktopState.quitting));
+
+          let manualSettled = false;
+          const manualFiber = yield* updates.install.pipe(
+            Effect.ensuring(Effect.sync(() => (manualSettled = true))),
+            Effect.forkScoped,
+          );
+          yield* flushCallbacks;
+          assert.isFalse(manualSettled);
+          assert.equal(harness.quitAndInstalls(), 0);
+
+          yield* Deferred.succeed(releaseCheck, undefined);
+          assert.isTrue((yield* Fiber.join(checkFiber)).checked);
+          assert.isTrue((yield* Fiber.join(manualFiber)).accepted);
+          assert.equal(harness.quitAndInstalls(), 1);
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    }),
+  );
 
   it.effect("restores download state and permits retry after interruption", () =>
     Effect.gen(function* () {
@@ -824,6 +1024,362 @@ describe("DesktopUpdates under a managed policy", () => {
         assert.isTrue(stable.enabled);
         assert.isUndefined(stable.channelBlockedByPolicy);
         assert.equal(harness.checkCount(), 1);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect("never installs a Linux .deb quietly, even in Install quietly when idle mode", () => {
+    const harness = makeHarness({ platform: "linux", packageType: "deb" });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        yield* updates.setAutomationMode("install-when-idle");
+        harness.emit("update-downloaded", { version: "1.2.4" });
+        yield* flushCallbacks;
+        yield* updates.armQuietRelaunch;
+        let probes = 0;
+
+        const controller = yield* makeQuietRelaunchController({
+          isOccluded: Effect.succeed(true),
+          isScreenLocked: Effect.succeed(true),
+          getActiveTunnelCount: Effect.succeed(0),
+          hasLocalBackend: Effect.succeed(true),
+          getAutomationMode: updates.getAutomationMode,
+          getDownloadedVersion: Effect.succeed("1.2.4"),
+          isManualArmed: updates.isQuietRelaunchArmed,
+          probeServer: (requestId) =>
+            Effect.sync(() => {
+              probes += 1;
+            }).pipe(
+              Effect.as(
+                Option.some({
+                  version: 1 as const,
+                  type: "quietRestartProbeResult" as const,
+                  requestId,
+                  admitted: true,
+                  blockers: [],
+                }),
+              ),
+            ),
+          releaseServerLease: () => Effect.void,
+          executeQuietInstall: (expectedVersion) =>
+            updates
+              .installQuiet({ expectedVersion, isStillOccluded: Effect.succeed(true) })
+              .pipe(Effect.map((result) => result.accepted && !result.failed)),
+          publishStatus: updates.setQuietRelaunchStatus,
+        });
+        yield* controller.scheduleCheck;
+        yield* TestClock.adjust("10 minutes");
+
+        assert.equal(probes, 0);
+        assert.equal(harness.quitAndInstalls(), 0);
+        const { quietRelaunch } = yield* updates.getState;
+        assert.isFalse(quietRelaunch?.supported);
+        assert.isFalse(quietRelaunch?.armed);
+        assert.equal(quietRelaunch?.automation, "download");
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect("installs one settle period after the windows hide, not two", () => {
+    const harness = makeHarness();
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        harness.emit("update-downloaded", { version: "1.2.4" });
+        yield* flushCallbacks;
+        yield* updates.armQuietRelaunch;
+
+        const controller = yield* makeQuietRelaunchController({
+          settleDelay: () => Duration.seconds(60),
+          isOccluded: Effect.succeed(true),
+          isScreenLocked: Effect.succeed(false),
+          getActiveTunnelCount: Effect.succeed(0),
+          hasLocalBackend: Effect.succeed(false),
+          getAutomationMode: Effect.succeed("notify"),
+          getDownloadedVersion: updates.getState.pipe(
+            Effect.map((state) => (state.status === "downloaded" ? state.downloadedVersion : null)),
+          ),
+          isManualArmed: updates.isQuietRelaunchArmed,
+          probeServer: () => Effect.succeedNone,
+          releaseServerLease: () => Effect.void,
+          executeQuietInstall: (expectedVersion) =>
+            updates
+              .installQuiet({ expectedVersion, isStillOccluded: Effect.succeed(true) })
+              .pipe(Effect.map((result) => result.accepted && !result.failed)),
+          publishStatus: updates.setQuietRelaunchStatus,
+        });
+        yield* scheduleChecksOnUpdateChanges(updates, controller.scheduleCheck).pipe(
+          Effect.forkScoped,
+        );
+        yield* flushCallbacks;
+
+        yield* controller.scheduleCheck;
+        yield* TestClock.adjust("60 seconds");
+        yield* flushCallbacks;
+        assert.equal(harness.quitAndInstalls(), 1);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect(
+    "defers a full quiet install without closing tunnels or writing markers when a tunnel opens after the observer re-read",
+    () => {
+      let activeTunnels = 0;
+      let tunnelReads = 0;
+      let fenceHeld = false;
+      const releasedLeases: string[] = [];
+      const harness = makeHarness({
+        activeTunnelCount: Effect.sync(() => activeTunnels),
+        acquireQuietInstallFence: Effect.sync(() => {
+          if (fenceHeld || activeTunnels > 0) return false;
+          fenceHeld = true;
+          return true;
+        }),
+        releaseQuietInstallFence: Effect.sync(() => {
+          fenceHeld = false;
+        }),
+      });
+
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+
+          harness.emit("update-available", { version: "1.2.4" });
+          harness.emit("update-downloaded", { version: "1.2.4" });
+          yield* flushCallbacks;
+          yield* updates.armQuietRelaunch;
+
+          const controller = yield* makeQuietRelaunchController({
+            isOccluded: Effect.succeed(true),
+            isScreenLocked: Effect.succeed(false),
+            getActiveTunnelCount: Effect.sync(() => {
+              tunnelReads += 1;
+              const sampled = activeTunnels;
+              // Simulate a tunnel opening right after the observer's post-probe re-read.
+              if (tunnelReads === 2) {
+                activeTunnels = 1;
+              }
+              return sampled;
+            }),
+            hasLocalBackend: Effect.succeed(true),
+            getAutomationMode: Effect.succeed("install-when-idle"),
+            getDownloadedVersion: updates.getState.pipe(
+              Effect.map((state) =>
+                state.status === "downloaded" ? state.downloadedVersion : null,
+              ),
+            ),
+            isManualArmed: Effect.succeed(false),
+            probeServer: (requestId) =>
+              Effect.succeedSome({
+                version: 1,
+                type: "quietRestartProbeResult",
+                requestId,
+                admitted: true,
+                blockers: [],
+              }),
+            releaseServerLease: (requestId) =>
+              Effect.sync(() => {
+                releasedLeases.push(requestId);
+              }),
+            executeQuietInstall: (expectedVersion) =>
+              updates
+                .installQuiet({ expectedVersion, isStillOccluded: Effect.succeed(true) })
+                .pipe(Effect.map((result) => result.accepted && !result.failed)),
+            publishStatus: updates.setQuietRelaunchStatus,
+          });
+
+          yield* controller.evaluate;
+
+          assert.equal(harness.quitAndInstalls(), 0);
+          assert.deepEqual(harness.installSteps, []);
+          assert.equal(harness.updateRestartMarkers.size, 0);
+          assert.isUndefined(harness.updateInProgressMarker());
+          assert.isUndefined(harness.quietRelaunchMarker());
+          assert.equal(harness.installRecords.size, 0);
+          assert.isFalse(fenceHeld);
+          assert.deepEqual(releasedLeases, ["quiet-relaunch-1"]);
+          assert.equal((yield* updates.getState).status, "downloaded");
+
+          // Once the tunnel closes, the full quiet install acquires the fence and proceeds.
+          activeTunnels = 0;
+          yield* controller.evaluate;
+          assert.isTrue(fenceHeld);
+          assert.equal(harness.quitAndInstalls(), 1);
+          assert.deepEqual(harness.installSteps, ["closeSshTunnels", "quitAndInstall"]);
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    },
+  );
+
+  it.effect("installQuiet releases the SSH fence on marker failure and install recovery", () => {
+    const markerFailureHarness = makeHarness({ failQuietRelaunchMarkerWrite: true });
+    const installFailureHarness = makeHarness({
+      quitAndInstall: Effect.fail(
+        new ElectronUpdater.ElectronUpdaterQuitAndInstallError({
+          channel: "latest",
+          isSilent: true,
+          isForceRunAfter: true,
+          cause: new Error("installer failed"),
+        }),
+      ),
+    });
+
+    return Effect.gen(function* () {
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          markerFailureHarness.emit("update-available", { version: "1.2.4" });
+          markerFailureHarness.emit("update-downloaded", { version: "1.2.4" });
+          yield* flushCallbacks;
+
+          yield* updates.armQuietRelaunch;
+          const result = yield* updates.installQuiet({
+            expectedVersion: "1.2.4",
+            isStillOccluded: Effect.succeed(true),
+          });
+          assert.isFalse(result.accepted);
+          assert.isFalse(result.failed);
+          assert.equal(markerFailureHarness.sshQuietInstallFenceAcquires(), 1);
+          assert.equal(markerFailureHarness.sshQuietInstallFenceReleases(), 1);
+          assert.isFalse(markerFailureHarness.sshQuietInstallFenceHeld());
+          assert.equal(markerFailureHarness.updateRestartMarkers.size, 0);
+          assert.isUndefined(markerFailureHarness.updateInProgressMarker());
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), markerFailureHarness.layer)));
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          installFailureHarness.emit("update-available", { version: "1.2.4" });
+          installFailureHarness.emit("update-downloaded", { version: "1.2.4" });
+          yield* flushCallbacks;
+
+          yield* updates.armQuietRelaunch;
+          const result = yield* updates.installQuiet({
+            expectedVersion: "1.2.4",
+            isStillOccluded: Effect.succeed(true),
+          });
+          assert.isTrue(result.accepted);
+          assert.isTrue(result.failed);
+          assert.equal(installFailureHarness.sshQuietInstallFenceAcquires(), 1);
+          assert.equal(installFailureHarness.sshQuietInstallFenceReleases(), 1);
+          assert.isFalse(installFailureHarness.sshQuietInstallFenceHeld());
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), installFailureHarness.layer)));
+    });
+  });
+
+  it.effect(
+    "setAutomationMode persists preference and triggers background download when update is available",
+    () => {
+      const harness = makeHarness();
+
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+
+          harness.emit("update-available", { version: "1.2.4" });
+          yield* flushCallbacks;
+          assert.equal(harness.downloadCount(), 0);
+
+          const nextState = yield* updates.setAutomationMode("install-when-idle");
+          assert.equal(nextState.quietRelaunch?.automation, "install-when-idle");
+          yield* flushCallbacks;
+          assert.equal(harness.downloadCount(), 1);
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    },
+  );
+
+  it.effect("cancelQuietRelaunch withdraws a manual Relaunch when idle request", () => {
+    const harness = makeHarness();
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        harness.emit("update-downloaded", { version: "1.2.4" });
+        yield* flushCallbacks;
+
+        const armed = yield* updates.armQuietRelaunch;
+        assert.isTrue(armed.quietRelaunch?.armed);
+        assert.isTrue(armed.quietRelaunch?.manual);
+
+        const cancelled = yield* updates.cancelQuietRelaunch;
+        assert.isFalse(yield* updates.isQuietRelaunchArmed);
+        assert.isFalse(cancelled.quietRelaunch?.armed);
+        assert.isFalse(cancelled.quietRelaunch?.manual);
+
+        // "Notify only" is a way out too.
+        yield* updates.armQuietRelaunch;
+        yield* updates.setAutomationMode("notify");
+        assert.isFalse(yield* updates.isQuietRelaunchArmed);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect("a Relaunch when idle request does not carry over to a newer download", () => {
+    const harness = makeHarness();
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        harness.emit("update-downloaded", { version: "1.2.4" });
+        yield* flushCallbacks;
+        yield* updates.armQuietRelaunch;
+        assert.isTrue(yield* updates.isQuietRelaunchArmed);
+
+        harness.emit("update-available", { version: "1.2.5" });
+        harness.emit("update-downloaded", { version: "1.2.5" });
+        yield* flushCallbacks;
+        assert.equal((yield* updates.getState).downloadedVersion, "1.2.5");
+        assert.isFalse(yield* updates.isQuietRelaunchArmed);
+
+        yield* updates.armQuietRelaunch;
+        assert.isTrue(yield* updates.isQuietRelaunchArmed);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect("retries an automatic download of the same offer after it failed", () => {
+    let failNextDownload = true;
+    const harness = makeHarness({
+      downloadUpdate: Effect.suspend(() => {
+        if (!failNextDownload) return Effect.void;
+        failNextDownload = false;
+        return Effect.fail(
+          new ElectronUpdater.ElectronUpdaterDownloadUpdateError({
+            channel: "latest",
+            cause: new Error("net::ERR_CONNECTION_RESET"),
+          }),
+        );
+      }),
+    });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        yield* updates.setAutomationMode("download");
+
+        harness.emit("update-available", { version: "1.2.4" });
+        yield* flushCallbacks;
+        assert.equal(harness.downloadCount(), 1);
+        assert.equal((yield* updates.getState).status, "available");
+
+        harness.emit("update-available", { version: "1.2.4" });
+        yield* flushCallbacks;
+        assert.equal(harness.downloadCount(), 2);
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });

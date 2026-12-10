@@ -188,6 +188,7 @@ import {
 } from "./GuestShareDecider.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import { withCommandMetrics } from "../observability/Metrics.ts";
+import * as QuietRestartAdmission from "../desktopUpdate/QuietRestartAdmission.ts";
 import type { OrchestrationEffectRequestV2, PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
@@ -1825,6 +1826,7 @@ const hasRunningDelegatedTasks = (subagents: ReadonlyArray<OrchestrationV2Subage
   );
 
 const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(function* () {
+  const restartAdmission = yield* QuietRestartAdmission.optional;
   const checkpointService = yield* CheckpointServiceV2;
   const commandPolicy = yield* CommandPolicyV2;
   const contextHandoffService = yield* ContextHandoffServiceV2;
@@ -3667,11 +3669,34 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   );
 
   // A provider failure hold leaves buffered wakes unheld, so a second pass starts the first one.
-  const startNextQueuedRun = (...args: Parameters<typeof startNextQueuedRunOnce>) =>
-    startNextQueuedRunOnce(...args).pipe(
+  const startNextQueuedRun = (...args: Parameters<typeof startNextQueuedRunOnce>) => {
+    const start = startNextQueuedRunOnce(...args).pipe(
       Effect.flatMap((wakeLeftUnheld) =>
         wakeLeftUnheld === true ? startNextQueuedRunOnce(args[0]) : Effect.void,
       ),
+    );
+    return restartAdmission?.admit("active_run", start) ?? start;
+  };
+
+  // Post-commit queue starts must not fail an already-committed command while draining;
+  // onLeaseReleased restarts any queued run once the quiet-restart lease clears.
+  const startNextQueuedRunAfterCommit = (
+    command: Pick<OrchestrationV2ServerCommand, "commandId" | "type">,
+    ...args: Parameters<typeof startNextQueuedRunOnce>
+  ) =>
+    startNextQueuedRun(...args).pipe(
+      Effect.catchTags({
+        QuietRestartDrainingError: () =>
+          Effect.logDebug(
+            "Deferred post-commit queued run start while quiet restart lease is active",
+            {
+              commandId: command.commandId,
+              commandType: command.type,
+              threadId: args[0],
+            },
+          ),
+      }),
+      mapDispatchError(command),
     );
 
   const readContinuationStartRetry = Effect.fnUntraced(function* (
@@ -4007,6 +4032,51 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }),
     ),
   );
+
+  // A run that ended during a quiet-restart lease had its steer requeue and queued start refused;
+  // on release, redo both as its run-end reaction would, so its failure holds still apply.
+  if (restartAdmission !== undefined) {
+    yield* restartAdmission.onLeaseReleased(
+      Effect.gen(function* () {
+        const threadIds = new Set([
+          ...(yield* projectionStore.getRecoveryThreadIds("unread-steers")),
+          ...(yield* projectionStore.getRecoveryThreadIds("queued-runs")),
+        ]);
+        yield* Effect.forEach(
+          threadIds,
+          (threadId) =>
+            threadDispatch
+              .withLock(
+                threadId,
+                requeueUnreadSteers(threadId).pipe(
+                  Effect.catchCause((cause) =>
+                    Effect.logWarning("Failed to requeue unread steers after quiet restart", {
+                      threadId,
+                      cause,
+                    }),
+                  ),
+                  Effect.andThen(startNextQueuedRun(threadId, { latestRunEnded: true })),
+                ),
+              )
+              .pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("Failed to resume a queued V2 run after quiet restart", {
+                    threadId,
+                    cause,
+                  }),
+                ),
+              ),
+          { discard: true },
+        );
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Failed to resume queued V2 runs after quiet restart release", {
+            cause,
+          }),
+        ),
+      ),
+    );
+  }
 
   const dispatchDelegatedTaskCompletionDeliveryResolution = Effect.fn(
     "Orchestrator.dispatchDelegatedTaskCompletionDeliveryResolution",
@@ -18115,12 +18185,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
     if (command.type === "queue.resume" || command.type === "queued-run.start") {
-      yield* mapDispatchError(command)(
-        startNextQueuedRun(command.threadId, {
-          userStarted: true,
-          ...(command.type === "queued-run.start" ? { queuedRunId: command.runId } : {}),
-        }),
-      );
+      yield* startNextQueuedRunAfterCommit(command, command.threadId, {
+        userStarted: true,
+        ...(command.type === "queued-run.start" ? { queuedRunId: command.runId } : {}),
+      });
     }
     return {
       sequence: receipt.resultSequence,
@@ -18384,12 +18452,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.type === "queued-run.start" ||
       (command.type === "thread.runtime-mode.set" && runtimeModeCeiling !== undefined)
     ) {
-      yield* mapDispatchError(command)(
-        startNextQueuedRun(command.threadId, {
-          userStarted: command.type !== "thread.runtime-mode.set",
-          ...(command.type === "queued-run.start" ? { queuedRunId: command.runId } : {}),
-        }),
-      );
+      yield* startNextQueuedRunAfterCommit(command, command.threadId, {
+        userStarted: command.type !== "thread.runtime-mode.set",
+        ...(command.type === "queued-run.start" ? { queuedRunId: command.runId } : {}),
+      });
     }
     if (
       command.type === "notification.delivery.accept" ||
@@ -18418,9 +18484,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.expected === "pending" &&
         (command.handoff === null || command.handoff.state === "failed"))
     ) {
-      yield* mapDispatchError(command)(
-        startNextQueuedRun(command.threadId, { latestRunEnded: true }),
-      );
+      yield* startNextQueuedRunAfterCommit(command, command.threadId, { latestRunEnded: true });
     }
 
     return {
@@ -18434,6 +18498,35 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const dispatchWithReceiptEffect: typeof dispatchCommandWithReceipt = (...args) => {
     const [command] = args;
     const dispatch = dispatchCommandWithReceipt(...args);
+    if (
+      restartAdmission &&
+      (command.type === "message.dispatch" ||
+        (command.type === "thread.create" && command.initialMessage !== undefined) ||
+        (command.type === "thread.metadata.update" && command.continuation !== undefined) ||
+        command.type === "thread.pull-request-watch.sync" ||
+        command.type === "link_request.record" ||
+        command.type === "runtime-request.respond" ||
+        command.type === "prepared-run.retry" ||
+        command.type === "prepared-run.release" ||
+        command.type === "queued-run.start" ||
+        command.type === "queue.resume" ||
+        command.type === "queued-message.promote-to-steer" ||
+        command.type === "delegated_task.request" ||
+        command.type === "delegated_task.remote.request")
+    ) {
+      return restartAdmission.admit("active_run", dispatch).pipe(
+        Effect.catchTags({
+          QuietRestartDrainingError: (cause) =>
+            Effect.fail(
+              new OrchestratorDispatchError({
+                commandId: command.commandId,
+                commandType: command.type,
+                cause,
+              }),
+            ),
+        }),
+      );
+    }
     if (command.type !== "thread.stop") return dispatch;
     return dispatch.pipe(
       Effect.tap((result) =>

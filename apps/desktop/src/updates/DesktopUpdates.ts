@@ -3,8 +3,10 @@ import {
   DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
   DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
   DesktopUpdateChannelSchema,
+  type DesktopQuietRelaunchStatus,
   type DesktopRuntimeInfo,
   type DesktopUpdateActionResult,
+  type DesktopUpdateAutomationMode,
   type DesktopUpdateChannel,
   type DesktopUpdateCheckResult,
   type DesktopUpdateState,
@@ -19,6 +21,7 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -41,6 +44,7 @@ import * as IpcChannels from "../ipc/channels.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
+import { removeQuietRelaunchMarker, writeQuietRelaunchMarker } from "./quietRelaunchMarker.ts";
 import {
   normalizeDesktopUpdateReleaseNotes,
   releaseNotesOfOfferedVersion,
@@ -223,6 +227,17 @@ export class DesktopUpdates extends Context.Service<
       channel: DesktopUpdateChannel,
       options?: { readonly minimumVersion?: string | undefined },
     ) => Effect.Effect<DesktopUpdateState, DesktopUpdateSetChannelError>;
+    readonly setAutomationMode: (
+      mode: DesktopUpdateAutomationMode,
+    ) => Effect.Effect<DesktopUpdateState, DesktopAppSettings.DesktopSettingsWriteError>;
+    /** The saved automation mode, lowered to "download" where this install cannot update quietly. */
+    readonly getAutomationMode: Effect.Effect<DesktopUpdateAutomationMode>;
+    readonly armQuietRelaunch: Effect.Effect<DesktopUpdateState>;
+    readonly cancelQuietRelaunch: Effect.Effect<DesktopUpdateState>;
+    readonly isQuietRelaunchArmed: Effect.Effect<boolean>;
+    readonly setQuietRelaunchStatus: (
+      status: Omit<DesktopQuietRelaunchStatus, "supported">,
+    ) => Effect.Effect<void>;
     /** `allowDowngrade` is for a guarded track switch, which checked that older release. */
     readonly check: (
       reason: string,
@@ -233,6 +248,11 @@ export class DesktopUpdates extends Context.Service<
     readonly installPrepared: (
       expectedVersion: string,
     ) => Effect.Effect<DesktopPreparedUpdateInstallResult>;
+    readonly installQuiet: (options: {
+      readonly expectedVersion?: string;
+      /** Rechecked before the install writes its markers; false defers the quiet install. */
+      readonly isStillOccluded: Effect.Effect<boolean>;
+    }) => Effect.Effect<DesktopPreparedUpdateInstallResult>;
   }
 >()("@t3tools/desktop/updates/DesktopUpdates") {}
 
@@ -407,11 +427,43 @@ export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
   const policy = yield* DesktopUpdatePolicy.DesktopUpdatePolicy;
+  const markerServices = yield* Effect.context<
+    FileSystem.FileSystem | Path.Path | DesktopEnvironment.DesktopEnvironment
+  >();
   // Any user can set the mock flag, so it never replaces an administrator's update source.
   const mockUpdates = config.mockUpdates && policy.message === null;
 
+  // electron-updater uses this marker to install .deb updates with dpkg.
+  const isDebPackage =
+    environment.platform === "linux" && environment.isPackaged
+      ? yield* fileSystem
+          .readFileString(environment.path.join(environment.resourcesPath, "package-type"))
+          .pipe(
+            Effect.map((packageType) => packageType.trim() === "deb"),
+            Effect.orElseSucceed(() => false),
+          )
+      : false;
+  // A .deb install asks for a password, which nobody answers while the app is hidden or locked.
+  const quietInstallSupported = !isDebPackage;
+  const effectiveAutomationMode = (mode: DesktopUpdateAutomationMode) =>
+    !quietInstallSupported && mode === "install-when-idle" ? "download" : mode;
+  const getAutomationMode = desktopSettings.get.pipe(
+    Effect.map((settings) => effectiveAutomationMode(settings.updateAutomation)),
+  );
+
   const appUpdateYmlConfigRef = yield* Ref.make<Option.Option<AppUpdateYmlConfig>>(Option.none());
   const activeUpdateActionRef = yield* Ref.make<Option.Option<UpdateAction>>(Option.none());
+  const installRefreshDepthRef = yield* Ref.make(0);
+  // The downloaded version a one-time "Relaunch when idle" was requested for; a later download
+  // does not inherit it.
+  const manualQuietRelaunchVersionRef = yield* Ref.make(Option.none<string>());
+  const quietRelaunchStatusRef = yield* Ref.make<DesktopQuietRelaunchStatus>({
+    automation: effectiveAutomationMode(environment.defaultDesktopSettings.updateAutomation),
+    armed: false,
+    manual: false,
+    supported: quietInstallSupported,
+    blockers: [],
+  });
   const installRunningBackendsRef = yield* Ref.make<
     ReadonlyArray<DesktopBackendPool.DesktopBackendInstance>
   >([]);
@@ -454,9 +506,29 @@ export const make = Effect.gen(function* () {
   const setState = (state: DesktopUpdateState): Effect.Effect<void> =>
     stateMutex
       .withPermits(1)(
-        Ref.set(updateStateRef, state).pipe(Effect.andThen(PubSub.publish(stateChanges, state))),
+        Effect.gen(function* () {
+          const quietRelaunch = yield* Ref.get(quietRelaunchStatusRef);
+          const nextState: DesktopUpdateState = {
+            ...state,
+            quietRelaunch: state.quietRelaunch ?? quietRelaunch,
+          };
+          yield* Ref.set(updateStateRef, nextState);
+          yield* PubSub.publish(stateChanges, nextState);
+        }),
       )
       .pipe(Effect.andThen(emitState));
+
+  const isManualQuietRelaunchArmed = Effect.all([
+    Ref.get(manualQuietRelaunchVersionRef),
+    Ref.get(updateStateRef),
+  ]).pipe(
+    Effect.map(
+      ([version, state]) =>
+        quietInstallSupported &&
+        Option.isSome(version) &&
+        version.value === state.downloadedVersion,
+    ),
+  );
 
   const updateState = (
     f: (state: DesktopUpdateState) => DesktopUpdateState,
@@ -468,6 +540,30 @@ export const make = Effect.gen(function* () {
       }),
     );
 
+  // Reads the saved setting, not quietRelaunchStatusRef: the observer rewrites that copy and it
+  // holds defaults until configure runs.
+  const isQuietInstallWanted = Effect.all([getAutomationMode, isManualQuietRelaunchArmed]).pipe(
+    Effect.map(([automation, manual]) => automation === "install-when-idle" || manual),
+  );
+
+  const refreshQuietRelaunchStatus = Effect.fn("desktop.updates.refreshQuietRelaunchStatus")(
+    function* (automation?: DesktopUpdateAutomationMode) {
+      const currentStatus = yield* Ref.get(quietRelaunchStatusRef);
+      const nextAutomation =
+        automation === undefined ? currentStatus.automation : effectiveAutomationMode(automation);
+      const manual = yield* isManualQuietRelaunchArmed;
+      const { status } = yield* Ref.get(updateStateRef);
+      const nextStatus: DesktopQuietRelaunchStatus = {
+        ...currentStatus,
+        automation: nextAutomation,
+        manual,
+        armed: status === "downloaded" && (nextAutomation === "install-when-idle" || manual),
+      };
+      yield* Ref.set(quietRelaunchStatusRef, nextStatus);
+      return yield* updateState((current) => ({ ...current, quietRelaunch: nextStatus }));
+    },
+  );
+
   const readAppUpdateYml = fileSystem.readFileString(environment.appUpdateYmlPath, "utf-8").pipe(
     Effect.option,
     Effect.flatMap(
@@ -477,17 +573,6 @@ export const make = Effect.gen(function* () {
       }),
     ),
   );
-
-  // electron-updater uses this marker to install .deb updates with dpkg.
-  const isDebPackage =
-    environment.platform === "linux" && environment.isPackaged
-      ? yield* fileSystem
-          .readFileString(environment.path.join(environment.resourcesPath, "package-type"))
-          .pipe(
-            Effect.map((packageType) => packageType.trim() === "deb"),
-            Effect.orElseSucceed(() => false),
-          )
-      : false;
 
   const hasUpdateFeedConfig = Ref.get(appUpdateYmlConfigRef).pipe(
     Effect.map(
@@ -914,16 +999,29 @@ export const make = Effect.gen(function* () {
       })),
     );
 
+  const sshQuietInstallFenceHeldRef = yield* Ref.make(false);
+  const releaseSshQuietInstallFence = Ref.getAndSet(sshQuietInstallFenceHeldRef, false).pipe(
+    Effect.flatMap((held) => (held ? sshEnvironment.releaseQuietInstallFence : Effect.void)),
+  );
+
   const resetInstallAction = Effect.all(
     [
-      finishUpdateAction("install"),
-      Ref.set(desktopState.quitting, false),
+      releaseSshQuietInstallFence,
       Ref.set(installRunningBackendsRef, []),
       removeUpdateRestartMarker,
       removeUpdateInProgressMarker,
+      removeQuietRelaunchMarker(environment.baseDir).pipe(Effect.provideContext(markerServices)),
       removeInstallRecord,
     ],
     { discard: true },
+  ).pipe(
+    // Hold the reservation until cleanup ends: an install admitted earlier would have its markers
+    // and install record deleted by this cleanup.
+    Effect.ensuring(
+      Effect.all([finishUpdateAction("install"), Ref.set(desktopState.quitting, false)], {
+        discard: true,
+      }),
+    ),
   );
 
   const recoverFailedInstall = Effect.fn("desktop.updates.recoverFailedInstall")(function* (
@@ -936,9 +1034,13 @@ export const make = Effect.gen(function* () {
     );
     if (!ownsRecovery) return;
 
+    yield* releaseSshQuietInstallFence;
     yield* Ref.set(desktopState.quitting, false);
     yield* removeUpdateRestartMarker;
     yield* removeUpdateInProgressMarker;
+    yield* removeQuietRelaunchMarker(environment.baseDir).pipe(
+      Effect.provideContext(markerServices),
+    );
     yield* removeInstallRecord;
     yield* Effect.gen(function* () {
       const runningInstances = yield* Ref.getAndSet(installRunningBackendsRef, []);
@@ -961,7 +1063,10 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  const installDownloadedUpdate = (expectedVersion?: string) =>
+  const installDownloadedUpdate = (
+    expectedVersion?: string,
+    quietOptions?: { readonly isStillOccluded: Effect.Effect<boolean> },
+  ) =>
     Effect.scoped(
       Effect.gen(function* () {
         const admission = yield* admitAfterCheck(
@@ -979,7 +1084,8 @@ export const make = Effect.gen(function* () {
               return "refused" as const;
             }
             if (Option.isSome(activeAction)) {
-              return activeAction.value === "check"
+              // A quiet install holds the server's restart lease, so it never waits for a check.
+              return activeAction.value === "check" && quietOptions === undefined
                 ? ("wait-for-check" as const)
                 : ("refused" as const);
             }
@@ -1001,9 +1107,60 @@ export const make = Effect.gen(function* () {
         yield* Ref.set(installRunningBackendsRef, []);
 
         return yield* Effect.gen(function* () {
+          const { downloadedVersion } = yield* Ref.get(updateStateRef);
+
+          // A quiet install must not cut an SSH tunnel: the fence refuses while one is open or
+          // still being created.
+          if (quietOptions !== undefined) {
+            const fenceAcquired = yield* Effect.uninterruptible(
+              sshEnvironment.acquireQuietInstallFence.pipe(
+                Effect.tap((acquired) =>
+                  acquired ? Ref.set(sshQuietInstallFenceHeldRef, true) : Effect.void,
+                ),
+              ),
+            );
+            if (!fenceAcquired) {
+              yield* logUpdaterWarning("An SSH tunnel is active; deferring the quiet install.", {
+                version: downloadedVersion,
+              });
+              yield* resetInstallAction;
+              return { accepted: false, completed: false, failed: false };
+            }
+            // The last check before the markers: a window or a cancel can arrive after the
+            // observer's check, and the fence can wait while it retires exited tunnels.
+            if (!(yield* quietOptions.isStillOccluded) || !(yield* isQuietInstallWanted)) {
+              yield* logUpdaterWarning(
+                "A window appeared or the request was cancelled; deferring the quiet install.",
+                { version: downloadedVersion },
+              );
+              yield* resetInstallAction;
+              return { accepted: false, completed: false, failed: false };
+            }
+          }
+
+          if (quietOptions !== undefined && downloadedVersion !== null) {
+            const markerWritten = yield* writeQuietRelaunchMarker(
+              environment.baseDir,
+              downloadedVersion,
+            ).pipe(
+              Effect.provideContext(markerServices),
+              Effect.as(true),
+              Effect.catch((error) =>
+                logUpdaterWarning(
+                  "Could not write the quiet relaunch marker; deferring the quiet install.",
+                  { errorTag: error._tag },
+                ).pipe(Effect.as(false)),
+              ),
+            );
+            // Without the marker the next boot reveals its window, so a quiet install would not be quiet.
+            if (!markerWritten) {
+              yield* resetInstallAction;
+              return { accepted: false, completed: false, failed: false };
+            }
+          }
+
           yield* writeUpdateRestartMarker;
           yield* writeUpdateInProgressMarker;
-          const { downloadedVersion } = yield* Ref.get(updateStateRef);
           if (downloadedVersion !== null) yield* writeInstallRecord(downloadedVersion);
           // Stop pooled backends and SSH tunnels before quitAndInstall can outrun their scope finalizers.
           const instances = yield* pool.list;
@@ -1080,6 +1237,7 @@ export const make = Effect.gen(function* () {
 
   const installWithExpectedVersion = Effect.fn("desktop.updates.install")(function* (
     expectedVersion?: string,
+    quietOptions?: { readonly isStillOccluded: Effect.Effect<boolean> },
   ) {
     if (yield* Ref.get(desktopState.quitting)) {
       return {
@@ -1101,6 +1259,17 @@ export const make = Effect.gen(function* () {
         version: retainedVersion,
       });
       yield* updateState(reduceDesktopUpdateStateOnDownloadLost);
+      // A quiet install holds the server's restart lease, which refuses new work, so it never waits
+      // on a download. The finished download re-arms the observer, which tries again.
+      if (quietOptions !== undefined) {
+        yield* Effect.forkDetach(downloadAvailableUpdate(true, retainedVersion));
+        return {
+          accepted: false,
+          completed: false,
+          failed: false,
+          state: yield* Ref.get(updateStateRef),
+        };
+      }
       const download = yield* downloadAvailableUpdate(true, retainedVersion);
       if (!download.completed) {
         return {
@@ -1114,38 +1283,59 @@ export const make = Effect.gen(function* () {
         installVersion = (yield* Ref.get(updateStateRef)).downloadedVersion ?? expectedVersion;
       }
     } else if (
+      // Quiet relaunch installs the already-verified download directly without re-polling the network.
+      quietOptions === undefined &&
       // A download can be hours old: a release published since replaces it before restarting.
-      retainsExpectedDownload &&
-      (yield* checkForUpdates(
-        "install",
-        "acquire",
-        retained.channel !== desktopUpdateChannelOf(environment.appVersion),
-      )) &&
-      (yield* Ref.get(updateStateRef)).status === "available"
+      retainsExpectedDownload
     ) {
-      const refreshed = yield* Ref.get(updateStateRef);
-      // electron-updater compares a stale feed with the running build, not the retained download.
-      if (
-        refreshed.availableVersion === null ||
-        compareSemverVersions(refreshed.availableVersion, retainedVersion) <= 0
-      ) {
-        yield* setState(retained);
-      } else {
-        const download = yield* downloadAvailableUpdate(false);
-        if (!download.completed) {
-          return {
-            accepted: download.accepted,
-            completed: false,
-            failed: download.accepted,
-            state: yield* Ref.get(updateStateRef),
-          };
-        }
-        if (expectedVersion !== undefined) {
-          installVersion = (yield* Ref.get(updateStateRef)).downloadedVersion ?? expectedVersion;
-        }
+      const earlyReturn = yield* Effect.acquireUseRelease(
+        Ref.update(installRefreshDepthRef, (count) => count + 1),
+        () =>
+          Effect.gen(function* () {
+            const checked = yield* checkForUpdates(
+              "install",
+              "acquire",
+              retained.channel !== desktopUpdateChannelOf(environment.appVersion),
+            );
+            if (!checked || (yield* Ref.get(updateStateRef)).status !== "available") {
+              return Option.none<{
+                readonly accepted: boolean;
+                readonly completed: boolean;
+                readonly failed: boolean;
+                readonly state: DesktopUpdateState;
+              }>();
+            }
+            const refreshed = yield* Ref.get(updateStateRef);
+            // electron-updater compares a stale feed with the running build, not the retained download.
+            if (
+              refreshed.availableVersion === null ||
+              compareSemverVersions(refreshed.availableVersion, retainedVersion) <= 0
+            ) {
+              yield* setState(retained);
+              return Option.none();
+            }
+            const download = yield* downloadAvailableUpdate(false);
+            if (!download.completed) {
+              return Option.some({
+                accepted: download.accepted,
+                completed: false,
+                failed: download.accepted,
+                state: yield* Ref.get(updateStateRef),
+              });
+            }
+            if (expectedVersion !== undefined) {
+              installVersion =
+                (yield* Ref.get(updateStateRef)).downloadedVersion ?? expectedVersion;
+            }
+            return Option.none();
+          }),
+        () => Ref.update(installRefreshDepthRef, (count) => Math.max(0, count - 1)),
+      );
+      if (Option.isSome(earlyReturn)) {
+        return earlyReturn.value;
       }
     }
-    const result = yield* installDownloadedUpdate(installVersion);
+    const result = yield* installDownloadedUpdate(installVersion, quietOptions);
     return {
       accepted: result.accepted,
       completed: result.completed,
@@ -1204,6 +1394,17 @@ export const make = Effect.gen(function* () {
     );
   }).pipe(Effect.withSpan("desktop.updates.startPollers"));
 
+  const startAutomaticDownload = Effect.gen(function* () {
+    if ((yield* Ref.get(installRefreshDepthRef)) > 0) return;
+    const settings = yield* desktopSettings.get;
+    if (
+      settings.updateAutomation === "download" ||
+      settings.updateAutomation === "install-when-idle"
+    ) {
+      yield* Effect.forkDetach(downloadAvailableUpdate(false).pipe(Effect.asVoid));
+    }
+  });
+
   const handleUpdateAvailable = Effect.fn("desktop.updates.handleUpdateAvailable")(function* (
     raw: unknown,
   ) {
@@ -1221,7 +1422,11 @@ export const make = Effect.gen(function* () {
             yield* Ref.set(lastLoggedDownloadMilestoneRef, -1);
             return;
           }
-          if (isOffered(state) && state.availableVersion === info.version) return;
+          if (isOffered(state) && state.availableVersion === info.version) {
+            // A failed download restores the offer to "available"; retry it on the next check.
+            if (state.status === "available") yield* startAutomaticDownload;
+            return;
+          }
 
           const checkedAt = yield* currentIsoTimestamp;
           const { releaseNotes, omittedReleaseCount } = normalizeDesktopUpdateReleaseNotes(
@@ -1246,6 +1451,7 @@ export const make = Effect.gen(function* () {
             releaseNoteGroups: releaseNotes.length,
             omittedReleaseCount,
           });
+          yield* startAutomaticDownload;
         }),
       ),
       Effect.catchCause((cause) => {
@@ -1448,6 +1654,13 @@ export const make = Effect.gen(function* () {
       }
 
       const settings = yield* desktopSettings.get;
+      yield* Ref.set(quietRelaunchStatusRef, {
+        automation: effectiveAutomationMode(settings.updateAutomation),
+        armed: false,
+        manual: false,
+        supported: quietInstallSupported,
+        blockers: [],
+      });
       const disabledReason = yield* resolveDisabledReason;
       // A blocked nightly channel still lets the user switch back to stable, so it stays updatable.
       yield* Ref.set(desktopState.canInstallUpdates, Option.isNone(disabledReason));
@@ -1565,7 +1778,59 @@ export const make = Effect.gen(function* () {
           nextChannel !== desktopUpdateChannelOf(environment.appVersion),
         );
         return yield* Ref.get(updateStateRef);
-      }).pipe(Effect.ensuring(finishUpdateAction("channel")));
+      }).pipe(
+        Effect.ensuring(finishUpdateAction("channel")),
+        // The switch's check held the updater, so its automatic download was refused.
+        Effect.tap((state) =>
+          state.status === "available" ? startAutomaticDownload : Effect.void,
+        ),
+      );
+    }),
+    setAutomationMode: Effect.fn("desktop.updates.setAutomationMode")(function* (
+      mode: DesktopUpdateAutomationMode,
+    ) {
+      yield* desktopSettings.setUpdateAutomation(mode);
+      if (mode === "notify") yield* Ref.set(manualQuietRelaunchVersionRef, Option.none());
+      const nextState = yield* refreshQuietRelaunchStatus(mode);
+      if (
+        (mode === "download" || mode === "install-when-idle") &&
+        nextState.status === "available"
+      ) {
+        yield* Effect.forkDetach(downloadAvailableUpdate(false).pipe(Effect.asVoid));
+      }
+      return nextState;
+    }),
+    getAutomationMode,
+    armQuietRelaunch: Effect.gen(function* () {
+      const { status, downloadedVersion } = yield* Ref.get(updateStateRef);
+      if (quietInstallSupported && status === "downloaded" && downloadedVersion !== null) {
+        yield* Ref.set(manualQuietRelaunchVersionRef, Option.some(downloadedVersion));
+      }
+      return yield* refreshQuietRelaunchStatus();
+    }).pipe(Effect.withSpan("desktop.updates.armQuietRelaunch")),
+    // Publishing the new state reaches QuietRelaunchObserver, whose check clears a pending settle.
+    cancelQuietRelaunch: Ref.set(manualQuietRelaunchVersionRef, Option.none()).pipe(
+      Effect.andThen(refreshQuietRelaunchStatus()),
+      Effect.withSpan("desktop.updates.cancelQuietRelaunch"),
+    ),
+    isQuietRelaunchArmed: isManualQuietRelaunchArmed,
+    setQuietRelaunchStatus: Effect.fn("desktop.updates.setQuietRelaunchStatus")(function* (
+      published: Omit<DesktopQuietRelaunchStatus, "supported">,
+    ) {
+      const status = { ...published, supported: quietInstallSupported };
+      const previous = yield* Ref.get(quietRelaunchStatusRef);
+      const unchanged =
+        previous.automation === status.automation &&
+        previous.armed === status.armed &&
+        previous.manual === status.manual &&
+        previous.blockers.length === status.blockers.length &&
+        previous.blockers.every((blocker, index) => blocker === status.blockers[index]);
+      if (unchanged) return;
+      yield* Ref.set(quietRelaunchStatusRef, status);
+      yield* updateState((current) => ({
+        ...current,
+        quietRelaunch: status,
+      }));
     }),
     check: Effect.fn("desktop.updates.check")(function* (
       reason: string,
@@ -1597,6 +1862,19 @@ export const make = Effect.gen(function* () {
     ),
     installPrepared: Effect.fn("DesktopUpdates.installPrepared")(function (expectedVersion) {
       return installWithExpectedVersion(expectedVersion);
+    }),
+    installQuiet: Effect.fn("DesktopUpdates.installQuiet")(function* (options) {
+      if (!quietInstallSupported) {
+        return {
+          accepted: false,
+          completed: false,
+          failed: false,
+          state: yield* Ref.get(updateStateRef),
+        };
+      }
+      return yield* installWithExpectedVersion(options.expectedVersion, {
+        isStillOccluded: options.isStillOccluded,
+      });
     }),
   });
 });

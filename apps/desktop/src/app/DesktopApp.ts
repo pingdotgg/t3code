@@ -41,6 +41,8 @@ import * as DesktopStartupRecovery from "./DesktopStartupRecovery.ts";
 import * as DesktopState from "./DesktopState.ts";
 import * as DesktopRemoteUpdates from "../updates/DesktopRemoteUpdates.ts";
 import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
+import * as QuietRelaunchObserver from "../updates/QuietRelaunchObserver.ts";
+import { consumeQuietRelaunchMarker } from "../updates/quietRelaunchMarker.ts";
 import * as DesktopSnapShot from "../snapShot/DesktopSnapShot.ts";
 import * as DesktopWslBackend from "../wsl/DesktopWslBackend.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
@@ -379,6 +381,7 @@ const startup = Effect.gen(function* () {
   const preReadyElectronOptions = yield* DesktopPreReadyPlatform.DesktopPreReadyElectronOptions;
   const safeStorage = yield* ElectronSafeStorage.ElectronSafeStorage;
   const updates = yield* DesktopUpdates.DesktopUpdates;
+  const state = yield* DesktopState.DesktopState;
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const previewPasskeys = yield* PreviewPasskeys.PreviewPasskeys;
 
@@ -437,6 +440,19 @@ const startup = Effect.gen(function* () {
     });
   }
   yield* appIdentity.configure;
+  const quietMarker = yield* consumeQuietRelaunchMarker(environment.baseDir).pipe(
+    Effect.catchCause(() => Effect.succeedNone),
+  );
+  // A marker from an install that did not apply must not hide the old version's next start.
+  if (Option.isSome(quietMarker) && quietMarker.value.targetVersion === environment.appVersion) {
+    yield* Ref.set(state.suppressInitialReveal, true);
+    if (environment.platform === "darwin") {
+      yield* electronApp.hide;
+    }
+    yield* logStartupInfo("suppressing initial window reveal after quiet relaunch", {
+      targetVersion: quietMarker.value.targetVersion,
+    });
+  }
   // Sets canInstallUpdates, which the backend bootstrap payload reads.
   yield* updates.configure;
   yield* DesktopRemoteUpdates.listen;
@@ -449,6 +465,7 @@ const startup = Effect.gen(function* () {
   const backendStarted = yield* startLocalBackend.pipe(
     Effect.catchCause((cause) => fatalStartupCause("bootstrap", cause)),
   );
+  yield* QuietRelaunchObserver.listen;
   yield* previewPasskeys.configure;
   yield* Fiber.join(frontendStarted);
   yield* applicationMenu.configure;

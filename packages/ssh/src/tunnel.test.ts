@@ -31,7 +31,12 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { captureLauncher, captureLauncherFor, runLauncher } from "./launcherTestHarness.ts";
 import * as SshAuth from "./auth.ts";
 import { remoteStateKey } from "./command.ts";
-import { SshCommandError, SshPasswordPromptError, SshReadinessError } from "./errors.ts";
+import {
+  SshCommandError,
+  SshPasswordPromptError,
+  SshQuietInstallFenceError,
+  SshReadinessError,
+} from "./errors.ts";
 import * as SshTunnel from "./tunnel.ts";
 
 const isSshCommandError = Schema.is(SshCommandError);
@@ -1511,5 +1516,160 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("remote stop sc
       ).pipe(Effect.provide(layer));
       assert.isFalse(yield* fs.exists(`${stateDir}/pid`), "the stopped server is still on record");
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+});
+
+describe("quiet install fence", () => {
+  const target = { alias: "devbox", hostname: "devbox", username: null, port: null } as const;
+
+  const makeMockTunnelLayer = (spawner: ChildProcessSpawner.ChildProcessSpawner["Service"]) =>
+    Layer.mergeAll(
+      NodeServices.layer,
+      NodeCrypto.layer,
+      Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Layer.succeed(HttpClient.HttpClient, testHttpClient),
+      Layer.succeed(NetService.NetService, testNetService),
+      SshAuth.SshPasswordPrompt.disabledLayer,
+      SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
+    );
+
+  it.effect("refuses while a tunnel is active and admits once all tunnels close", () =>
+    Effect.gen(function* () {
+      const spawner = ChildProcessSpawner.make((command) => {
+        const args = commandArgs(command);
+        if (args.includes("-G")) return Effect.succeed(makeSuccessfulProcess(""));
+        if (args.includes("-N")) return Effect.succeed(makeRunningProcess(() => undefined));
+        return Effect.succeed(makeSuccessfulProcess('{"remotePort":3773}\n'));
+      });
+      yield* Effect.gen(function* () {
+        const manager = yield* SshTunnel.SshEnvironmentManager;
+        yield* manager.ensureEnvironment(target);
+        assert.equal(yield* manager.activeTunnelCount, 1);
+        assert.isFalse(yield* manager.acquireQuietInstallFence);
+
+        yield* manager.closeAllTunnels;
+        assert.equal(yield* manager.activeTunnelCount, 0);
+        assert.isTrue(yield* manager.acquireQuietInstallFence);
+        assert.isFalse(yield* manager.acquireQuietInstallFence);
+
+        yield* manager.releaseQuietInstallFence;
+        assert.isTrue(yield* manager.acquireQuietInstallFence);
+      }).pipe(Effect.provide(makeMockTunnelLayer(spawner)), Effect.scoped);
+    }),
+  );
+
+  it.effect(
+    "admits once an established forward's ssh process has exited without stopping the remote server on closeAllTunnels",
+    () =>
+      Effect.gen(function* () {
+        let forwardAlive = true;
+        let remoteStopSpawns = 0;
+        const spawner = ChildProcessSpawner.make((command) => {
+          const args = commandArgs(command);
+          if (args.includes("-G")) return Effect.succeed(makeSuccessfulProcess(""));
+          if (args.includes("-N")) {
+            return Effect.succeed(
+              ChildProcessSpawner.makeHandle({
+                pid: ChildProcessSpawner.ProcessId(123),
+                stdout: Stream.empty,
+                stderr: Stream.empty,
+                all: Stream.empty,
+                exitCode: Effect.never,
+                exitStatus: Effect.never,
+                isRunning: Effect.sync(() => forwardAlive),
+                kill: () => Effect.void,
+                stdin: Sink.drain,
+                getInputFd: () => Sink.drain,
+                getOutputFd: () => Stream.empty,
+                unref: Effect.succeed(Effect.void),
+              }),
+            );
+          }
+          if (args.includes("-c")) {
+            return Effect.succeed(makeSuccessfulProcess('{"remotePort":3773}\n'));
+          }
+          remoteStopSpawns += 1;
+          return Effect.succeed(makeSuccessfulProcess('{"stopped":true}\n'));
+        });
+        yield* Effect.gen(function* () {
+          const manager = yield* SshTunnel.SshEnvironmentManager;
+          yield* manager.ensureEnvironment(target);
+          assert.equal(yield* manager.activeTunnelCount, 1);
+          assert.isFalse(yield* manager.acquireQuietInstallFence);
+
+          forwardAlive = false;
+          assert.equal(yield* manager.activeTunnelCount, 0);
+          assert.isTrue(yield* manager.acquireQuietInstallFence);
+
+          yield* manager.closeAllTunnels;
+          assert.equal(remoteStopSpawns, 0);
+        }).pipe(Effect.provide(makeMockTunnelLayer(spawner)), Effect.scoped);
+        assert.equal(remoteStopSpawns, 0);
+      }),
+  );
+
+  it.effect("refuses while a tunnel creation is in progress", () =>
+    Effect.gen(function* () {
+      const launchStarted = yield* Deferred.make<void>();
+      const releaseLaunch = yield* Deferred.make<void>();
+      const spawner = ChildProcessSpawner.make((command) => {
+        const args = commandArgs(command);
+        if (args.includes("-G")) return Effect.succeed(makeSuccessfulProcess(""));
+        if (args.includes("-N")) return Effect.succeed(makeRunningProcess(() => undefined));
+        return Deferred.succeed(launchStarted, undefined).pipe(
+          Effect.andThen(Deferred.await(releaseLaunch)),
+          Effect.as(makeSuccessfulProcess('{"remotePort":3773}\n')),
+        );
+      });
+      yield* Effect.gen(function* () {
+        const manager = yield* SshTunnel.SshEnvironmentManager;
+        const ensureFiber = yield* Effect.forkChild(manager.ensureEnvironment(target));
+        yield* Deferred.await(launchStarted);
+
+        assert.equal(yield* manager.activeTunnelCount, 0);
+        assert.isFalse(yield* manager.acquireQuietInstallFence);
+
+        yield* Deferred.succeed(releaseLaunch, undefined);
+        yield* Fiber.join(ensureFiber);
+        assert.equal(yield* manager.activeTunnelCount, 1);
+        assert.isFalse(yield* manager.acquireQuietInstallFence);
+      }).pipe(
+        Effect.ensuring(Deferred.succeed(releaseLaunch, undefined)),
+        Effect.provide(makeMockTunnelLayer(spawner)),
+        Effect.scoped,
+      );
+    }),
+  );
+
+  it.effect("blocks new tunnel creation while held and re-admits after release", () =>
+    Effect.gen(function* () {
+      let spawnCount = 0;
+      const spawner = ChildProcessSpawner.make((command) => {
+        spawnCount += 1;
+        const args = commandArgs(command);
+        if (args.includes("-G")) return Effect.succeed(makeSuccessfulProcess(""));
+        if (args.includes("-N")) return Effect.succeed(makeRunningProcess(() => undefined));
+        return Effect.succeed(makeSuccessfulProcess('{"remotePort":3773}\n'));
+      });
+      yield* Effect.gen(function* () {
+        const manager = yield* SshTunnel.SshEnvironmentManager;
+        assert.isTrue(yield* manager.acquireQuietInstallFence);
+
+        const blocked = yield* Effect.result(
+          manager.ensureEnvironment(target, { claimTunnel: true }),
+        );
+        assert.isTrue(Result.isFailure(blocked));
+        if (Result.isFailure(blocked)) {
+          assert.instanceOf(blocked.failure, SshQuietInstallFenceError);
+        }
+        assert.equal(spawnCount, 0);
+        assert.equal(yield* manager.activeTunnelCount, 0);
+
+        yield* manager.releaseQuietInstallFence;
+        const admitted = yield* manager.ensureEnvironment(target, { claimTunnel: true });
+        assert.isDefined(admitted.tunnelClaim);
+        assert.equal(yield* manager.activeTunnelCount, 1);
+      }).pipe(Effect.provide(makeMockTunnelLayer(spawner)), Effect.scoped);
+    }),
   );
 });

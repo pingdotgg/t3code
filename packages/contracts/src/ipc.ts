@@ -277,6 +277,56 @@ export interface DesktopRuntimeInfo {
   runningUnderArm64Translation: boolean;
 }
 
+export type DesktopUpdateAutomationMode = "notify" | "download" | "install-when-idle";
+
+export const DesktopUpdateAutomationModeSchema = Schema.Literals([
+  "notify",
+  "download",
+  "install-when-idle",
+]);
+
+export type DesktopQuietRestartBlocker =
+  | "active_run"
+  | "remote_client"
+  | "terminal_process"
+  | "ssh_tunnel"
+  | "window_visible";
+
+export const DesktopQuietRestartBlockerSchema = Schema.Literals([
+  "active_run",
+  "remote_client",
+  "terminal_process",
+  "ssh_tunnel",
+  "window_visible",
+]);
+
+export class QuietRestartDrainingError extends Schema.TaggedError<QuietRestartDrainingError>()(
+  "QuietRestartDrainingError",
+  {},
+) {
+  override get message(): string {
+    return "The server is restarting for an update. Try again shortly.";
+  }
+}
+
+export interface DesktopQuietRelaunchStatus {
+  readonly automation: DesktopUpdateAutomationMode;
+  readonly armed: boolean;
+  /** True while a one-time "Relaunch when idle" request covers the downloaded version. */
+  readonly manual: boolean;
+  /** False when this install cannot update without the user, such as a Linux .deb that needs a password. */
+  readonly supported: boolean;
+  readonly blockers: ReadonlyArray<DesktopQuietRestartBlocker>;
+}
+
+export const DesktopQuietRelaunchStatusSchema = Schema.Struct({
+  automation: DesktopUpdateAutomationModeSchema,
+  armed: Schema.Boolean,
+  manual: Schema.Boolean,
+  supported: Schema.Boolean,
+  blockers: Schema.Array(DesktopQuietRestartBlockerSchema),
+});
+
 export interface DesktopUpdateState {
   enabled: boolean;
   status: DesktopUpdateStatus;
@@ -299,6 +349,8 @@ export interface DesktopUpdateState {
   channelBlockedByPolicy?: true;
   /** The check failed only because this build's track differs from the saved `channel`. */
   trackMismatch?: { readonly buildChannel: DesktopUpdateChannel };
+  /** Quiet auto-relaunch policy and the live idle blockers that defer it. */
+  quietRelaunch?: DesktopQuietRelaunchStatus;
 }
 
 export interface DesktopUpdateReleaseNote {
@@ -344,6 +396,7 @@ export const DesktopUpdateStateSchema = Schema.Struct({
   notAppliedVersion: Schema.optionalKey(Schema.String),
   channelBlockedByPolicy: Schema.optionalKey(Schema.Literal(true)),
   trackMismatch: Schema.optionalKey(Schema.Struct({ buildChannel: DesktopUpdateChannelSchema })),
+  quietRelaunch: Schema.optionalKey(DesktopQuietRelaunchStatusSchema),
 });
 
 export const DesktopCliCommandStateSchema = Schema.Struct({
@@ -1260,6 +1313,9 @@ export interface DesktopBridge {
   downloadUpdate: () => Promise<DesktopUpdateActionResult>;
   /** With a version, installs only that downloaded build. */
   installUpdate: (expectedVersion?: string) => Promise<DesktopUpdateActionResult>;
+  setUpdateAutomation?: (mode: DesktopUpdateAutomationMode) => Promise<DesktopUpdateState>;
+  armQuietRelaunch?: () => Promise<DesktopUpdateState>;
+  cancelQuietRelaunch?: () => Promise<DesktopUpdateState>;
   onUpdateState: (listener: (state: DesktopUpdateState) => void) => () => void;
   cliCommand: {
     getState: () => Promise<DesktopCliCommandState>;

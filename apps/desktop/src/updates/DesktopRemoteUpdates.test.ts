@@ -66,9 +66,13 @@ function runRemoteUpdatesTest(
             ),
             Effect.asVoid,
           ),
+        publishQuietRestartProbe: () => Effect.void,
+        publishQuietRestartRelease: () => Effect.void,
         updateRequests: Stream.fromQueue(requests),
         updateCommits: Stream.fromQueue(commits),
         updateCancellations: Stream.fromQueue(cancellations),
+        quietRestartProbeResults: Stream.empty,
+        quietRestartIdleTransitions: Stream.empty,
       });
 
       const updates = yield* DesktopUpdates.DesktopUpdates;

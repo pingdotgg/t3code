@@ -8,7 +8,11 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { HostPowerSnapshot } from "./background.ts";
-import { DesktopUpdateChannelSchema, DesktopUpdateStateSchema } from "./ipc.ts";
+import {
+  DesktopQuietRestartBlockerSchema,
+  DesktopUpdateChannelSchema,
+  DesktopUpdateStateSchema,
+} from "./ipc.ts";
 
 export const RESOURCE_MONITOR_PROTOCOL_VERSION = 3 as const;
 
@@ -475,11 +479,27 @@ export const DesktopShellEnvironmentSnapshot = Schema.Struct({
 });
 export type DesktopShellEnvironmentSnapshot = typeof DesktopShellEnvironmentSnapshot.Type;
 
+export const DesktopQuietRestartProbeRequest = Schema.Struct({
+  version: Schema.Literal(1),
+  type: Schema.Literal("quietRestartProbe"),
+  requestId: TrimmedNonEmptyString,
+});
+export type DesktopQuietRestartProbeRequest = typeof DesktopQuietRestartProbeRequest.Type;
+
+export const DesktopQuietRestartReleaseRequest = Schema.Struct({
+  version: Schema.Literal(1),
+  type: Schema.Literal("quietRestartRelease"),
+  requestId: TrimmedNonEmptyString,
+});
+export type DesktopQuietRestartReleaseRequest = typeof DesktopQuietRestartReleaseRequest.Type;
+
 export const DesktopHostTelemetryMessage = Schema.Union([
   DesktopHostTelemetryHello,
   DesktopShellEnvironmentSnapshot,
   DesktopHostTelemetrySnapshot,
   DesktopUpdateStatusReport,
+  DesktopQuietRestartProbeRequest,
+  DesktopQuietRestartReleaseRequest,
 ]);
 export type DesktopHostTelemetryMessage = typeof DesktopHostTelemetryMessage.Type;
 
@@ -531,6 +551,24 @@ export const DesktopTelemetryServerReady = Schema.Struct({
 });
 export type DesktopTelemetryServerReady = typeof DesktopTelemetryServerReady.Type;
 
+/** Server answer to a desktop quiet-relaunch idle quorum probe. */
+export const DesktopTelemetryQuietRestartProbeResult = Schema.Struct({
+  version: Schema.Literal(1),
+  type: Schema.Literal("quietRestartProbeResult"),
+  requestId: TrimmedNonEmptyString,
+  admitted: Schema.Boolean,
+  blockers: Schema.Array(DesktopQuietRestartBlockerSchema),
+});
+export type DesktopTelemetryQuietRestartProbeResult =
+  typeof DesktopTelemetryQuietRestartProbeResult.Type;
+
+/** Server hint that the work behind a refused quiet-restart probe has ended, so the desktop can probe again. */
+export const DesktopTelemetryIdleTransition = Schema.Struct({
+  version: Schema.Literal(1),
+  type: Schema.Literal("quietRestartIdleChanged"),
+});
+export type DesktopTelemetryIdleTransition = typeof DesktopTelemetryIdleTransition.Type;
+
 /** Selects the file in the running Explorer; `explorer.exe /select` leaves a process behind per reveal. */
 export const DesktopTelemetryRevealItemInFolder = Schema.Struct({
   version: Schema.Literal(1),
@@ -546,6 +584,8 @@ export const DesktopTelemetryControlMessage = Schema.Union([
   DesktopTelemetryRequestDesktopUpdate,
   DesktopTelemetryCommitDesktopUpdate,
   DesktopTelemetryCancelDesktopUpdate,
+  DesktopTelemetryQuietRestartProbeResult,
+  DesktopTelemetryIdleTransition,
 ]);
 export type DesktopTelemetryControlMessage = typeof DesktopTelemetryControlMessage.Type;
 

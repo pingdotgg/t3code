@@ -9,7 +9,10 @@ import {
 import { m } from "../i18n/messages";
 import { toastManager } from "./ui/toast";
 
-type DesktopUpdateShell = Pick<DesktopBridge, "openExternal">;
+type DesktopUpdateShell = Pick<
+  DesktopBridge,
+  "openExternal" | "armQuietRelaunch" | "cancelQuietRelaunch"
+>;
 
 export async function openDesktopUpdateReleaseNotes(
   shell: DesktopUpdateShell | undefined,
@@ -46,17 +49,56 @@ function ReleaseNotesLink({
   );
 }
 
+function ArmQuietRelaunchButton({ shell }: { shell: DesktopUpdateShell }) {
+  if (!shell.armQuietRelaunch) return null;
+  return (
+    <button
+      className="ml-2 inline cursor-pointer text-muted-foreground underline decoration-dotted underline-offset-4 transition-colors hover:text-foreground"
+      onClick={() => {
+        void shell.armQuietRelaunch?.().then((state) => {
+          if (state.quietRelaunch?.armed !== true) return;
+          const cancelQuietRelaunch = shell.cancelQuietRelaunch;
+          const id = toastManager.add({
+            type: "info",
+            title: m(msg("Relaunch scheduled")),
+            description: m(msg("T3 Code will relaunch quietly once hidden and idle.")),
+            ...(cancelQuietRelaunch
+              ? {
+                  actionProps: {
+                    children: m(msg("Cancel")),
+                    onClick: () => {
+                      toastManager.close(id);
+                      void cancelQuietRelaunch();
+                    },
+                  },
+                }
+              : {}),
+          });
+        });
+      }}
+      type="button"
+    >
+      <T>Relaunch when idle</T>
+    </button>
+  );
+}
+
 export function showDesktopUpdateDownloadedToast(
   shell: DesktopUpdateShell,
   state: DesktopUpdateState,
 ): void {
   const releaseUrl = getDesktopUpdateReleaseUrl(getDesktopUpdateDownloadedVersion(state));
+  const showArmAction =
+    Boolean(shell.armQuietRelaunch) &&
+    state.quietRelaunch?.supported !== false &&
+    !state.quietRelaunch?.armed;
   toastManager.add({
     type: "success",
     title: m(msg("Update downloaded")),
     description: (
       <>
         <T>Restart the app from the update button to install it.</T>
+        {showArmAction ? <ArmQuietRelaunchButton shell={shell} /> : null}
         {releaseUrl ? <ReleaseNotesLink releaseUrl={releaseUrl} shell={shell} /> : null}
       </>
     ),

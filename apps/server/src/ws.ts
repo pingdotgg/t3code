@@ -245,6 +245,7 @@ import { invalidateSettingsSecrets } from "./sourceControl/sourceControlHostSecr
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
+import * as QuietRestartAdmission from "./desktopUpdate/QuietRestartAdmission.ts";
 import { makePrepareTerminalLaunch } from "./workspace/restoreMissingWorktree.ts";
 import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtocol.ts";
 import { withSocketHeartbeat } from "./socketHeartbeat.ts";
@@ -4753,6 +4754,7 @@ export const layer = Layer.unwrap(
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
     const sql = yield* SqlClient.SqlClient;
+    const restartAdmission = yield* QuietRestartAdmission.optional;
     return HttpRouter.add(
       "GET",
       "/ws",
@@ -4902,8 +4904,10 @@ export const layer = Layer.unwrap(
             }),
           ),
         );
+        const connect = sessions.markConnected(session.sessionId);
+        const admission = restartAdmission?.admit("remote_client", connect) ?? connect;
         return yield* Effect.acquireUseRelease(
-          sessions.markConnected(session.sessionId),
+          admission,
           () =>
             Effect.raceFirst(
               framedRpcWebSocketHttpEffect,
@@ -4916,6 +4920,14 @@ export const layer = Layer.unwrap(
               ),
             ),
           () => sessions.markDisconnected(session.sessionId),
+        ).pipe(
+          Effect.catchTags({
+            QuietRestartDrainingError: (error) =>
+              HttpServerResponse.json(
+                { code: "server_restarting", message: error.message },
+                { status: 503, headers: { "Retry-After": "1" } },
+              ),
+          }),
         );
       }).pipe(
         Effect.catchTags({

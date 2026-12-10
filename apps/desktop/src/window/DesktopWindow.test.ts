@@ -177,6 +177,7 @@ const layerDesktopClientSettings = Layer.mock(DesktopClientSettings.DesktopClien
 
 const layerElectronApp = Layer.mock(ElectronApp.ElectronApp)({
   quit: Effect.void,
+  hide: Effect.void,
   preferredSystemLanguages: Effect.succeed(["en-US"]),
 });
 
@@ -247,6 +248,7 @@ function layerTest(input: {
   readonly onCopyText?: (text: string) => Effect.Effect<void>;
   readonly onPopupTemplate?: (input: ElectronMenu.ElectronMenuTemplateInput) => Effect.Effect<void>;
   readonly previewZoomReapplies?: number[];
+  readonly onHide?: () => void;
   readonly onReveal?: (window: Electron.BrowserWindow) => void;
   readonly focusedWindow?: Electron.BrowserWindow;
   readonly fallbackWindow?: Electron.BrowserWindow;
@@ -285,6 +287,7 @@ function layerTest(input: {
     setServerExposureMode: () => Effect.die("unexpected server exposure update"),
     setTailscaleServe: () => Effect.die("unexpected Tailscale Serve update"),
     setUpdateChannel: () => Effect.die("unexpected update channel change"),
+    setUpdateAutomation: () => Effect.die("unexpected update automation change"),
     setWslBackendEnabled: () => Effect.die("unexpected WSL backend toggle"),
     setWslDistro: () => Effect.die("unexpected WSL distro change"),
     setWslOnly: () => Effect.die("unexpected WSL-only toggle"),
@@ -304,6 +307,9 @@ function layerTest(input: {
         Effect.as(input.window),
       ),
     main: Ref.get(input.mainWindow),
+    list: Ref.get(input.mainWindow).pipe(
+      Effect.map(Option.match({ onNone: () => [], onSome: (window) => [window] })),
+    ),
     currentMainOrFirst: Ref.get(input.mainWindow).pipe(
       Effect.map(Option.orElse(() => Option.fromNullishOr(input.fallbackWindow ?? null))),
     ),
@@ -343,7 +349,12 @@ function layerTest(input: {
         layerDesktopClientSettings,
         layerDesktopServerExposure,
         DesktopState.layer,
-        layerElectronApp,
+        input.onHide === undefined
+          ? layerElectronApp
+          : Layer.mock(ElectronApp.ElectronApp)({
+              quit: Effect.void,
+              hide: Effect.sync(() => input.onHide?.()),
+            }),
         Layer.succeed(ElectronMenu.ElectronMenu, {
           pasteAndMatchStyle: Effect.void,
           setApplicationMenu: () => Effect.void,
@@ -1004,6 +1015,140 @@ describe("DesktopWindow", () => {
           [SNAP_SHOT_EVENT_CHANNEL, { type: "ready", id: captureOne }],
           [SNAP_SHOT_EVENT_CHANNEL, { type: "failed", id: captureTwo }],
         ]);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+  it.effect("restores saved maximized state on the first activation after a quiet relaunch", () =>
+    Effect.gen(function* () {
+      const fakeWindow = makeFakeBrowserWindow();
+      const createCount = yield* Ref.make(0);
+      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+      const operations: Array<string> = [];
+      fakeWindow.maximize.mockImplementation(() => {
+        operations.push("maximize");
+      });
+      const layer = layerTest({
+        window: fakeWindow.window,
+        createCount,
+        mainWindow,
+        desktopSettings: {
+          ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+          mainWindowMaximized: true,
+        },
+        onReveal: () => {
+          operations.push("reveal");
+        },
+      });
+
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        const state = yield* DesktopState.DesktopState;
+        yield* Ref.set(state.suppressInitialReveal, true);
+
+        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+        fakeWindow.windowListeners.get("ready-to-show")?.();
+        yield* Effect.promise(() => Promise.resolve());
+
+        assert.isFalse(yield* Ref.get(state.suppressInitialReveal));
+        assert.deepEqual(operations, []);
+        assert.equal(fakeWindow.maximize.mock.calls.length, 0);
+
+        yield* desktopWindow.activate;
+        assert.deepEqual(operations, ["maximize", "reveal"]);
+        assert.equal(fakeWindow.maximize.mock.calls.length, 1);
+
+        yield* desktopWindow.activate;
+        assert.deepEqual(operations, ["maximize", "reveal", "reveal"]);
+        assert.equal(fakeWindow.maximize.mock.calls.length, 1);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect(
+    "honors an explicit reveal requested before renderer readiness after a quiet relaunch",
+    () =>
+      Effect.gen(function* () {
+        const fakeWindow = makeFakeBrowserWindow();
+        const createCount = yield* Ref.make(0);
+        const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+        const operations: Array<string> = [];
+        const onHide = vi.fn();
+        fakeWindow.maximize.mockImplementation(() => {
+          operations.push("maximize");
+        });
+        const layer = layerTest({
+          window: fakeWindow.window,
+          createCount,
+          mainWindow,
+          platform: "darwin",
+          desktopSettings: {
+            ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+            mainWindowMaximized: true,
+          },
+          onHide,
+          onReveal: () => {
+            operations.push("reveal");
+          },
+        });
+
+        yield* Effect.gen(function* () {
+          const desktopWindow = yield* DesktopWindow.DesktopWindow;
+          const state = yield* DesktopState.DesktopState;
+          yield* Ref.set(state.suppressInitialReveal, true);
+
+          yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+          yield* desktopWindow.activate;
+
+          assert.deepEqual(operations, []);
+          assert.equal(fakeWindow.maximize.mock.calls.length, 0);
+          assert.equal(onHide.mock.calls.length, 0);
+
+          fakeWindow.windowListeners.get("ready-to-show")?.();
+          yield* Effect.promise(() => Promise.resolve());
+
+          assert.isFalse(yield* Ref.get(state.suppressInitialReveal));
+          assert.deepEqual(operations, ["maximize", "reveal"]);
+          assert.equal(fakeWindow.maximize.mock.calls.length, 1);
+          assert.equal(onHide.mock.calls.length, 0);
+        }).pipe(Effect.provide(layer));
+      }),
+  );
+
+  it.effect("reveals a main window created by activation after a quiet relaunch", () =>
+    Effect.gen(function* () {
+      const fakeWindow = makeFakeBrowserWindow();
+      const createCount = yield* Ref.make(0);
+      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+      const onHide = vi.fn();
+      const onReveal = vi.fn();
+      const layer = layerTest({
+        window: fakeWindow.window,
+        createCount,
+        mainWindow,
+        platform: "darwin",
+        desktopSettings: {
+          ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+          localEnvironmentEnabled: false,
+        },
+        onHide,
+        onReveal,
+      });
+
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        const state = yield* DesktopState.DesktopState;
+        yield* Ref.set(state.suppressInitialReveal, true);
+
+        yield* desktopWindow.activate;
+        assert.equal(yield* Ref.get(createCount), 1);
+        assert.equal(onReveal.mock.calls.length, 0);
+
+        fakeWindow.windowListeners.get("ready-to-show")?.();
+        yield* Effect.promise(() => Promise.resolve());
+
+        assert.isFalse(yield* Ref.get(state.suppressInitialReveal));
+        assert.equal(onReveal.mock.calls.length, 1);
+        assert.equal(onHide.mock.calls.length, 0);
       }).pipe(Effect.provide(layer));
     }),
   );

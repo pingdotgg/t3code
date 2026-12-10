@@ -16,6 +16,7 @@ import {
   SshLaunchError,
   SshPairingError,
   SshPasswordPromptError,
+  SshQuietInstallFenceError,
   SshReadinessError,
 } from "@t3tools/ssh/errors";
 import * as SshTunnel from "@t3tools/ssh/tunnel";
@@ -51,6 +52,7 @@ export type DesktopSshEnvironmentOperationError =
   | SshInvalidTargetError
   | SshLaunchError
   | SshPairingError
+  | SshQuietInstallFenceError
   | SshReadinessError
   | SshPasswordPromptError
   | NetService.NetError;
@@ -74,6 +76,9 @@ export class DesktopSshEnvironment extends Context.Service<
     readonly disconnectEnvironment: (
       target: DesktopSshEnvironmentTarget,
     ) => Effect.Effect<void, DesktopSshEnvironmentOperationError>;
+    readonly activeTunnelCount: Effect.Effect<number>;
+    readonly acquireQuietInstallFence: Effect.Effect<boolean>;
+    readonly releaseQuietInstallFence: Effect.Effect<void>;
     readonly closeAllTunnels: Effect.Effect<void>;
   }
 >()("@t3tools/desktop/ssh/DesktopSshEnvironment") {}
@@ -213,6 +218,9 @@ export const make = Effect.gen(function* () {
       Effect.provideService(SshAuth.SshPasswordPrompt, passwordPrompt),
       Effect.provide(runtimeContext),
     ),
+    activeTunnelCount: manager.activeTunnelCount,
+    acquireQuietInstallFence: manager.acquireQuietInstallFence,
+    releaseQuietInstallFence: manager.releaseQuietInstallFence,
     closeAllTunnels: manager.closeAllTunnels,
   });
 });
