@@ -1734,14 +1734,10 @@ const make = Effect.gen(function* () {
 
   // Touching a WSL share from Windows goes through WSL, so those paths stay as written.
   const withRealPath = (value: string) => {
-    const normalized =
-      isWslSharePath(value) || !path.isAbsolute(value) ? value : path.resolve(value);
-    if (isWslSharePath(normalized) || !path.isAbsolute(normalized)) {
-      return Effect.succeed([normalized]);
-    }
+    if (isWslSharePath(value) || !path.isAbsolute(value)) return Effect.succeed([value]);
+    const normalized = path.resolve(value);
     return realLocation(normalized).pipe(
       Effect.map((real) => (real === normalized ? [normalized] : [normalized, real])),
-      Effect.orElseSucceed(() => [normalized]),
     );
   };
 
@@ -1771,21 +1767,24 @@ const make = Effect.gen(function* () {
     }
     const foundRootPaths = yield* withRealPath(found.root);
     const foundProjectPaths = yield* withRealPath(found.projectPath);
+    const repoPathLists = yield* Effect.forEach(found.repositories, (entry) =>
+      withRealPath(entry.worktreePath),
+    );
     if (pathsMatch(targetPaths, foundRootPaths) || pathsMatch(targetPaths, foundProjectPaths)) {
-      const repoPaths = (yield* Effect.forEach(found.repositories, (entry) =>
-        withRealPath(entry.worktreePath),
-      )).flat();
       return {
         taskFolder: found,
         removedPaths: [
-          ...new Set([...targetPaths, ...foundRootPaths, ...foundProjectPaths, ...repoPaths]),
+          ...new Set([
+            ...targetPaths,
+            ...foundRootPaths,
+            ...foundProjectPaths,
+            ...repoPathLists.flat(),
+          ]),
         ],
         ownerPaths: [] as ReadonlyArray<string>,
       };
     }
-    const repoPathLists = yield* Effect.forEach(found.repositories, (entry) =>
-      withRealPath(entry.worktreePath),
-    );
+    // Removing one of the folder's checkouts breaks a thread working in the folder itself.
     const affectsTaskFolderCheckout =
       repoPathLists.some((repoPaths) => pathsContain(targetPaths, repoPaths)) ||
       (found.projectIsWorktree && pathsContain(targetPaths, foundProjectPaths));
