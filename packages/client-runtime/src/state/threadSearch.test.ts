@@ -20,6 +20,7 @@ import {
   makeThreadSearchKey,
   nextShownOrder,
   threadSearchMatchKey,
+  threadTitleMatchesQuery,
 } from "./threadSearch.ts";
 
 const envA = EnvironmentId.make("env-a");

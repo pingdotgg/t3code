@@ -502,3 +502,42 @@ export * from "./vcsRef.ts";
 export * from "./vcsStatusRevalidation.ts";
 export { type VcsStatusError, type VcsStatusTarget } from "./vcsStatuses.ts";
 export * as VcsStatuses from "./vcsStatuses.ts";
+
+/**
+ * Whether a ref with exactly this name exists in the checkout, for a base branch a draft carries
+ * to another machine. Null when the machine could not answer.
+ */
+export async function readRefExists<E>(
+  registry: AtomRegistry.AtomRegistry,
+  readRefs: AtomCommand<
+    { readonly environmentId: EnvironmentId; readonly input: VcsListRefsInput },
+    VcsListRefsResult,
+    E
+  >,
+  target: { readonly environmentId: EnvironmentId; readonly cwd: string; readonly name: string },
+): Promise<boolean | null> {
+  const signal = AbortSignal.timeout(5_000);
+  let cursor: number | undefined;
+  do {
+    const page = await runAtomCommand(
+      registry,
+      readRefs,
+      {
+        environmentId: target.environmentId,
+        input: {
+          cwd: target.cwd,
+          query: target.name.slice(0, 256),
+          includeMatchingRemoteRefs: true,
+          // Only a refresh confirms a ref created outside T3 Code since the last listing.
+          refresh: cursor === undefined,
+          ...(cursor === undefined ? {} : { cursor }),
+        },
+      },
+      { signal, reportFailure: false },
+    );
+    if (page._tag !== "Success") return null;
+    if (page.value.refs.some((ref) => ref.name === target.name)) return true;
+    cursor = page.value.nextCursor ?? undefined;
+  } while (cursor !== undefined);
+  return false;
+}

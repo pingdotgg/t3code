@@ -7,7 +7,7 @@ import {
   type Word,
   type WordPart,
 } from "unbash";
-import { isPowerShellValueOption } from "./commandLabel.ts";
+import { isPowerShellValueOption, powerShellParameter } from "./commandLabel.ts";
 import type { SyntaxToken } from "./syntaxTokens.ts";
 
 export { keyedLines, wordsOf, type SyntaxToken } from "./syntaxTokens.ts";

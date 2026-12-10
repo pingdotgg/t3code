@@ -125,6 +125,8 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
       order.withPermit,
     );
   const read = update((stored) => stored);
+  // Another tab's change arrives only through storage; the next shell status would be too late.
+  yield* Stream.runForEach(store.changes, () => Effect.ignore(read)).pipe(Effect.forkScoped);
   const shellState = (environmentId: EnvironmentId) =>
     input.shells
       .changes(environmentId)

@@ -489,19 +489,33 @@ export function makeQueuedCountSelector() {
   };
 }
 
+type SubagentsSource = Pick<OrchestrationV2ThreadProjection, "runs" | "subagents">;
+
 /** @public */
-export function makeTurnSubagentsSelector() {
-  let previous: Pick<OrchestrationV2ThreadProjection, "runs" | "subagents"> | null = null;
-  let value: ThreadTurnSubagents | null = null;
-  return (state: EnvironmentThreadState): ThreadTurnSubagents | null => {
+export function makeSubagentsSourceSelector() {
+  let previous: SubagentsSource | null = null;
+  return (state: EnvironmentThreadState): SubagentsSource | null => {
     const projection = Option.getOrNull(state.data);
     if (projection === null) {
       previous = null;
-      value = null;
     } else if (projection.runs !== previous?.runs || projection.subagents !== previous?.subagents) {
-      const { runs, subagents } = projection;
-      previous = { runs, subagents };
-      value = deriveThreadTurnSubagents(previous);
+      previous = { runs: projection.runs, subagents: projection.subagents };
+    }
+    return previous;
+  };
+}
+
+/** @public */
+export function makeTurnSubagentsSelector() {
+  let previous: SubagentsSource | null = null;
+  let value: ThreadTurnSubagents | null = null;
+  return (source: SubagentsSource | null): ThreadTurnSubagents | null => {
+    if (source === null) {
+      previous = null;
+      value = null;
+    } else if (source !== previous) {
+      previous = source;
+      value = deriveThreadTurnSubagents(source);
     }
     return value;
   };
@@ -678,10 +692,17 @@ export function createEnvironmentThreadDetailAtoms<E>(
     "environment-thread-queue-count",
     makeQueuedCountSelector,
   );
-  const turnSubagentsAtomFamily = stateFamily(
-    "environment-thread-turn-subagents",
-    makeTurnSubagentsSelector,
+  const subagentsSourceAtomFamily = stateFamily(
+    "environment-thread-subagents-source",
+    makeSubagentsSourceSelector,
   );
+  const turnSubagentsAtomFamily = Atom.family((key: string) => {
+    const select = makeTurnSubagentsSelector();
+    return Atom.make((get) => select(get(subagentsSourceAtomFamily(key)))).pipe(
+      Atom.setIdleTTL(0),
+      Atom.withLabel(`environment-thread-turn-subagents:${key}`),
+    );
+  });
   const checkpointSummariesAtomFamily = stateFamily(
     "environment-thread-checkpoint-summaries",
     makeCheckpointSummariesSelector,
