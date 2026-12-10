@@ -1,3 +1,7 @@
+import { sha256 } from "@noble/hashes/sha2";
+import { bytesToHex } from "@noble/hashes/utils";
+import { RegistryContext } from "@effect/atom-react";
+import { AsyncResult, AtomRegistry } from "effect/reactivity";
 import {
   EnvironmentId,
   ProjectId,
@@ -35,7 +39,7 @@ const diffAtoms = await vi.hoisted(async () => {
     truncated: false,
     nextCursor: null,
   };
-  const pagedDiffAtom = Atom.family((shortPages: boolean) => {
+  const pagesFor = (shortPages: boolean): Record<string, PullRequestDiffResult> => {
     const pages: Record<string, PullRequestDiffResult> = {
       first: {
         patch: Array.from({ length: shortPages ? 2 : 40 }, (_, index) =>
@@ -50,8 +54,19 @@ const diffAtoms = await vi.hoisted(async () => {
         nextCursor: null,
       },
     };
-    return Atom.family((cursor: string) => Atom.make(AsyncResult.success(pages[cursor]!)));
+    return pages;
+  };
+  const pageResultsFor = Atom.family((shortPages: boolean) => {
+    const pages = pagesFor(shortPages);
+    return Atom.family((cursor: string) =>
+      Atom.make<AsyncResult.AsyncResult<PullRequestDiffResult>>(
+        AsyncResult.success(pages[cursor]!),
+      ),
+    );
   });
+  const pagedDiffAtom = Atom.family((shortPages: boolean) =>
+    Atom.family((cursor: string) => Atom.make((get) => get(pageResultsFor(shortPages)(cursor)))),
+  );
   return {
     // An environment query whose refetch returns equal content hands back the previous value
     // itself, so a refresh publishes a new result around the very same page.
@@ -92,6 +107,8 @@ const diffAtoms = await vi.hoisted(async () => {
       }),
     ),
     pagedDiffAtom,
+    pageResults: pageResultsFor(false),
+    pages: pagesFor(false),
   };
 });
 const {
@@ -101,6 +118,8 @@ const {
   leadingSpaceDiffAtom,
   testFileDiffAtom,
   pagedDiffAtom,
+  pageResults,
+  pages,
 } = diffAtoms;
 
 const mocks = vi.hoisted(() => ({
@@ -112,6 +131,7 @@ const mocks = vi.hoisted(() => ({
   withLeadingSpaceFile: false,
   refreshed: false,
   diffCommits: [] as Array<string | undefined>,
+  diffCursors: [] as Array<string | undefined>,
   viewedPaths: null as ReadonlySet<string> | null,
   viewedListeners: new Set<() => void>(),
 }));
@@ -160,6 +180,7 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
       ...actual.pullRequestEnvironment,
       diff: (({ input }: { input: { cursor?: string; commit?: string } }) => {
         mocks.diffCommits.push(input.commit);
+        mocks.diffCursors.push(input.cursor);
         if (mocks.paged) return pagedDiffAtom(mocks.shortPages)(input.cursor ?? "first");
         if (mocks.onlyTestFiles) return onlyTestFilesDiffAtom;
         if (mocks.whitespaceOnly) return whitespaceOnlyDiffAtom;
@@ -169,7 +190,7 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
     },
   };
 });
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import PullRequestCodeTab from "./PullRequestCodeTab";
 
 const detail: PullRequestDetailView = {
@@ -235,6 +256,7 @@ function setup({ paged }: { paged: boolean }) {
   mocks.withLeadingSpaceFile = false;
   mocks.refreshed = false;
   mocks.diffCommits = [];
+  mocks.diffCursors = [];
   mocks.viewedPaths = null;
   mocks.viewedListeners.clear();
   // The tab remembers folds and scroll per pull request for the session; each test starts fresh.
@@ -334,6 +356,62 @@ it("restores saved Viewed folds, follows cleared marks, and allows explicit expa
   await screen.rerender(tab(1));
   await expect
     .element(screen.getByRole("button", { name: "Collapse diff", exact: true }))
+    .toHaveAttribute("aria-expanded", "true");
+});
+
+it("restarts a refresh without advancing the cursor of the replaced page walk", async () => {
+  const { tab } = setup({ paged: true });
+  const registry = AtomRegistry.make();
+  using _registry = { [Symbol.dispose]: () => registry.dispose() };
+  using _firstPage = { [Symbol.dispose]: registry.mount(pageResults("first")) };
+  const url = `${detail.url}/files#diff-${bytesToHex(sha256(new TextEncoder().encode("late.test.ts")))}R4-R5`;
+  const settled = vi.fn();
+  const content = (token: number, revealUrl?: string) => (
+    <RegistryContext value={registry}>
+      {tab(token, { path: "late.test.ts", nonce: 1 }, revealUrl, settled)}
+    </RegistryContext>
+  );
+  await using screen = await render(content(0), { container: pagedContainer() });
+  await expect.element(screen.getByText("41 files", { exact: true })).toBeVisible();
+
+  await act(() => registry.set(pageResults("first"), AsyncResult.initial()));
+  await screen.rerender(content(1, url));
+  expect(settled).not.toHaveBeenCalled();
+  await act(async () => {
+    registry.set(pageResults("first"), AsyncResult.success(pages.first!));
+    await screen.rerender(content(2, url));
+  });
+
+  await vi.waitFor(() => expect(mocks.diffCursors.at(-1)).toBe("page-2"));
+  await expect.element(screen.getByText("41 files", { exact: true })).toBeVisible();
+  await vi.waitFor(() => expect(settled).toHaveBeenCalledWith(url));
+  await screen.rerender(content(3));
+  await expect.element(screen.getByText("41 files", { exact: true })).toBeVisible();
+  await screen.getByRole("button", { name: "Show file tree" }).click();
+  await expect.element(screen.getByText("early-0.ts", { exact: true }).first()).toBeVisible();
+  await screen.getByRole("button", { name: "Hide file tree" }).click();
+});
+
+// regression: #13279 a Viewed answer that lands after a link reveals a file must not fold it
+it("keeps a revealed file open when its Viewed mark loads afterwards", async () => {
+  const { tab } = setup({ paged: false });
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, diffFilesCollapsed: false });
+  using _preferences = {
+    [Symbol.dispose]() {
+      __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    },
+  };
+  mocks.viewedPaths = new Set();
+  const container = document.createElement("div");
+  container.className = "flex h-[700px] w-[900px]";
+  await using screen = await render(tab(0, { path: "a.ts", nonce: 1 }), { container });
+  await expect.element(screen.getByText("three()", { exact: true })).toBeVisible();
+
+  deliverViewedPaths(new Set(["a.ts"]));
+  await expect.element(screen.getByRole("checkbox", { name: "Viewed" })).toBeChecked();
+
+  await expect
+    .element(screen.getByRole("button", { name: "Collapse diff" }))
     .toHaveAttribute("aria-expanded", "true");
 });
 

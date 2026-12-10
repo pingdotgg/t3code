@@ -744,7 +744,7 @@ export default function DiffPanel({
       ? toolCallDiff(toolCallItem, activeCwd, messages)
       : null;
   const turnSections =
-    selectedTurn && checkpointDiffData
+    selectedTurn && checkpointDiffData && activeCheckpointDiff.error === null
       ? turnDiffSections(checkpointDiffData, threadFolderName)
       : NO_TURN_DIFF_SECTIONS;
   // Sections only matter when a repository changed; otherwise the turn has its one patch.
@@ -761,7 +761,9 @@ export default function DiffPanel({
     : selectedTurn
       ? shownSections.length > 0
         ? shownSections.map((section) => section.diff).join("\n")
-        : checkpointDiffData?.diff
+        : activeCheckpointDiff.error === null
+          ? checkpointDiffData?.diff
+          : undefined
       : gitDiff;
   const isSelectedPatchTruncated =
     toolCallPreview?.truncated === true ||
@@ -909,6 +911,7 @@ export default function DiffPanel({
     ...matchingBaseRefChoices.map(valueForBaseRefChoice),
   ];
   const {
+    family: filePatchFamily,
     isPending: areFilePatchesPending,
     fileStates,
     retry,
@@ -918,6 +921,7 @@ export default function DiffPanel({
     loadNextFiles,
   } = useReviewFilePatches({
     enabled: visible,
+    reviewKey: collapseScopeKey,
     environmentId: activeThread?.environmentId,
     cwd: preview?.cwd,
     source: lazySource,
@@ -1999,10 +2003,11 @@ export default function DiffPanel({
                     projectId={activeThread?.projectId}
                     viewerRef={attachCodeView}
                     onScroll={codeViewScroll.onScroll}
-                    codeViewKey={codeViewMountKey}
+                    codeViewKey={`${codeViewMountKey}:${filePatchFamily}`}
                     className="h-full min-h-0 overflow-auto"
                     files={codeViewFiles}
                     pendingFiles={pendingFiles}
+                    isRefreshingDiff={isRefreshingDiff}
                     renderCodeViewFooter={renderLoadingBoundary}
                     sectionId={reviewSectionId}
                     sectionTitle={reviewSectionTitle}
