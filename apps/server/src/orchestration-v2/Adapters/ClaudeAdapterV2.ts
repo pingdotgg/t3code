@@ -11778,16 +11778,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             message.subtype === "task_started"
           ) {
             const now = yield* DateTime.now;
-            isResumedSubagentTaskStarted = yield* Ref.modify(
+            const reopenedTerminalSubagent = yield* Ref.modify(
               sessionSubagentsByTaskId,
               (current) => {
                 const registered = current.get(message.task_id);
                 if (registered === undefined || registered.task.status === "running") {
-                  return [false, current] as const;
+                  return [undefined, current] as const;
                 }
                 const { progress: _staleProgress, ...priorTask } = registered.task;
                 return [
-                  registered.runToolUseId === message.tool_use_id,
+                  registered,
                   new Map(current).set(message.task_id, {
                     ...registered,
                     confirmedOutcome: undefined,
@@ -11807,6 +11807,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 ] as const;
               },
             );
+            if (reopenedTerminalSubagent !== undefined) {
+              // The replayed task_started finds the task running, so the old lifecycle's Stop goes here.
+              workflowStops.delete(message.task_id);
+              isResumedSubagentTaskStarted =
+                reopenedTerminalSubagent.runToolUseId === message.tool_use_id;
+            }
           }
           const isWakeTurnStart = isClaudeTurnStartMessage(message);
           const isWakeEvidence =
