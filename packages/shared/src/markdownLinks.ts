@@ -1113,8 +1113,8 @@ export function scriptPunctuationAfterAscii(text: string): number {
   return index > 0 && SCRIPT_PUNCTUATION.test(text.charAt(index)) ? index : -1;
 }
 
-// Curly quotes and guillemets wrap a path in prose like straight quotes do.
-const TYPOGRAPHIC_QUOTES = `“”‘’«»„‟‹›`;
+// Curly quotes and guillemets wrap a path in prose like straight quotes do, as German writes ‚…‘.
+const TYPOGRAPHIC_QUOTES = `“”‘’‚‛«»„‟‹›`;
 const PATH_SEPARATOR = `[,;]|${SCRIPT_PUNCTUATION.source}`;
 // A separator right before `/` starts the next path, so `/a.md,/b.md` is two paths.
 const BARE_ABSOLUTE_PATH = new RegExp(
