@@ -230,7 +230,7 @@ const make = Effect.fn("desktop.environment.make")(function* (
     branding,
     displayName,
     appUserModelId: Option.getOrElse(config.appUserModelIdOverride, () =>
-      isDevelopment ? "com.guyvandam.g3code.dev" : "com.guyvandam.g3code",
+      isDevelopment ? "com.guyvandam.gt3code.dev" : "com.guyvandam.gt3code",
     ),
     linuxDesktopEntryName: resolveLinuxDesktopEntryName(isDevelopment),
     linuxApplicationsDir,

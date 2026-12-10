@@ -7,7 +7,7 @@ import {
 } from "./RemoteRequestHeaders.ts";
 
 const packagedPolicy: MainWindowRequestHeaderPolicy = {
-  desktopOrigin: "g3code://app",
+  desktopOrigin: "gt3code://app",
   mainWebContentsId: 42,
   clerkFrontendApiHostname: "clerk.t3.codes",
   clerkAllowedOrigin: "t3code://app",
@@ -23,7 +23,7 @@ describe("RemoteRequestHeaders", () => {
         webContentsId: 42,
         frame: { parent: null },
         requestHeaders: {
-          Origin: "g3code://app",
+          Origin: "gt3code://app",
           "Sec-Fetch-Site": "cross-site",
           "Sec-Fetch-Mode": "cors",
           "Sec-Fetch-Dest": "empty",
@@ -46,7 +46,7 @@ describe("RemoteRequestHeaders", () => {
       webContentsId: 42,
       frame: null,
       requestHeaders: {
-        origin: "g3code://app",
+        origin: "gt3code://app",
         "Sec-Fetch-Site": "cross-site",
         Upgrade: "websocket",
       },
@@ -64,7 +64,7 @@ describe("RemoteRequestHeaders", () => {
         webContentsId: 42,
         frame: { parent: null },
         requestHeaders: {
-          Origin: "g3code://app",
+          Origin: "gt3code://app",
           "Sec-Fetch-Site": "cross-site",
         },
       });
@@ -80,7 +80,7 @@ describe("RemoteRequestHeaders", () => {
         webContentsId: 42,
         responseHeaders: grant,
       }),
-      { "Access-Control-Allow-Origin": ["g3code://app"], Vary: ["Origin"] },
+      { "Access-Control-Allow-Origin": ["gt3code://app"], Vary: ["Origin"] },
     );
     for (const details of [
       { url: "https://remote.example.com/api", webContentsId: 42, responseHeaders: grant },
@@ -114,7 +114,7 @@ describe("RemoteRequestHeaders", () => {
         webContentsId: 42,
         frame: { parent: {} },
         requestHeaders: {
-          Origin: "g3code://app",
+          Origin: "gt3code://app",
           "Sec-Fetch-Site": "cross-site",
         },
       }),
@@ -126,7 +126,7 @@ describe("RemoteRequestHeaders", () => {
         webContentsId: 99,
         frame: { parent: null },
         requestHeaders: {
-          Origin: "g3code://app",
+          Origin: "gt3code://app",
           "Sec-Fetch-Site": "cross-site",
         },
       }),
@@ -138,7 +138,7 @@ describe("RemoteRequestHeaders", () => {
         webContentsId: undefined,
         frame: null,
         requestHeaders: {
-          Origin: "g3code://app",
+          Origin: "gt3code://app",
           "Sec-Fetch-Site": "cross-site",
         },
       }),

@@ -65,7 +65,7 @@ export function codexCallbackUrl(value: string, redirectUri: string, state: stri
 }
 
 export function codexAuthHandoffUrl(input: CodexAuthHandoff, development = false) {
-  const url = new URL(`${development ? "g3code-dev" : "g3code"}://auth/codex`);
+  const url = new URL(`${development ? "gt3code-dev" : "gt3code"}://auth/codex`);
   url.searchParams.set("request", encodeHandoff(input));
   return url.toString();
 }
@@ -75,7 +75,7 @@ export function readCodexAuthHandoff(value: string, development: boolean) {
     const url = new URL(value);
     if (
       value.length > 32_768 ||
-      url.protocol !== (development ? "g3code-dev:" : "g3code:") ||
+      url.protocol !== (development ? "gt3code-dev:" : "gt3code:") ||
       url.host !== "auth" ||
       url.pathname !== "/codex" ||
       url.username ||

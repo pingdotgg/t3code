@@ -16,7 +16,7 @@ export function resolveDesktopBaseDir(input: {
   readonly t3Home: Option.Option<string>;
 }): string {
   return Option.getOrElse(normalizeConfiguredBaseDir(input.t3Home), () =>
-    input.joinPath(input.homeDirectory, ".g3code"),
+    input.joinPath(input.homeDirectory, ".gt3code"),
   );
 }
 

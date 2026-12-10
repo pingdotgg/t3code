@@ -93,7 +93,7 @@ function shouldPreserveOriginHeader(policy: MainWindowRequestHeaderPolicy, url: 
 }
 
 /**
- * Strips Electron's synthetic `Origin` (`g3code://app`) and `Sec-Fetch-*` headers on outbound
+ * Strips Electron's synthetic `Origin` (`gt3code://app`) and `Sec-Fetch-*` headers on outbound
  * main-window requests so origin-checking reverse proxies treat Desktop like native T3 clients.
  * Clerk requests instead carry the origin its instance allows.
  */

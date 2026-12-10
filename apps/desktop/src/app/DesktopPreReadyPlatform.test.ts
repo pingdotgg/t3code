@@ -128,7 +128,7 @@ describe("DesktopPreReadyPlatform", () => {
         assert.include(identity.desktopEntry ?? "", "Exec=/xdg/com.t3tools.T3Code/open-url %U");
         assert.include(identity.handler ?? "", "app='/Applications/current.AppImage'");
         assert.include(identity.desktopEntry ?? "", "Name=GT3 Code");
-        assert.include(identity.desktopEntry ?? "", "MimeType=x-scheme-handler/g3code;");
+        assert.include(identity.desktopEntry ?? "", "MimeType=x-scheme-handler/gt3code;");
         assert.include(
           identity.desktopEntry ?? "",
           "Icon=/xdg/icons/com.t3tools.T3Code.desktop.png",

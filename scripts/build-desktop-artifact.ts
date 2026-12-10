@@ -63,7 +63,7 @@ import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 const LINUX_ICON_SIZES = [16, 22, 24, 32, 48, 64, 128, 256, 512] as const;
-const DESKTOP_APP_ID = "com.guyvandam.g3code";
+const DESKTOP_APP_ID = "com.guyvandam.gt3code";
 const APPLE_TEAM_ID_PATTERN = /^[A-Z0-9]{10}$/u;
 
 const BuildPlatform = Schema.Literals(["mac", "linux", "win"]);
@@ -2932,7 +2932,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       protocols: [
         {
           name: "GT3 Code",
-          schemes: ["g3code", "g3code-dev"],
+          schemes: ["gt3code", "gt3code-dev"],
         },
         {
           name: "Web site URL",
@@ -2985,7 +2985,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       protocols: [
         {
           name: "T3 Code",
-          schemes: ["g3code", "g3code-dev"],
+          schemes: ["gt3code", "gt3code-dev"],
         },
       ],
       desktop: {

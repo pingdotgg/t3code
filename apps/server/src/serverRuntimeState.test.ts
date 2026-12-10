@@ -67,11 +67,11 @@ const startBesideBootService = Effect.fn("test.startBesideBootService")(function
   const [unitPath, unit] =
     input.platform === "darwin"
       ? [
-          path.join(root, "Library", "LaunchAgents", "com.guyvandam.g3code.service.plist"),
+          path.join(root, "Library", "LaunchAgents", "com.guyvandam.gt3code.service.plist"),
           renderBootServicePlist(plan, { homeDir: root, environmentPath: "" }),
         ]
       : [
-          path.join(root, ".config", "systemd", "user", "g3code.service"),
+          path.join(root, ".config", "systemd", "user", "gt3code.service"),
           renderBootServiceUnit(plan),
         ];
   yield* fs.makeDirectory(path.dirname(unitPath), { recursive: true });
@@ -226,7 +226,7 @@ describe("server ownership", () => {
               "launchctl print": { code: 113 },
               "launchctl print-disabled": {
                 code: 0,
-                stdout: '"com.guyvandam.g3code.service" => false',
+                stdout: '"com.guyvandam.gt3code.service" => false',
               },
             },
           },
@@ -306,7 +306,7 @@ describe("server ownership", () => {
               "launchctl print": { code: 113 },
               "launchctl print-disabled": {
                 code: 0,
-                stdout: '"com.guyvandam.g3code.service" => disabled',
+                stdout: '"com.guyvandam.gt3code.service" => disabled',
               },
             },
           },

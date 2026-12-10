@@ -6,7 +6,7 @@ import * as Path from "effect/Path";
 export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPath")(
   function* (input: { readonly appDataDirectory: string; readonly isDevelopment: boolean }) {
     const path = yield* Path.Path;
-    return path.join(input.appDataDirectory, input.isDevelopment ? "g3code-dev" : "g3code");
+    return path.join(input.appDataDirectory, input.isDevelopment ? "gt3code-dev" : "gt3code");
   },
 );
 
