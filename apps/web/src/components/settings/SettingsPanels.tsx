@@ -518,6 +518,15 @@ export function useSettingsRestore(onRestored?: () => void) {
       ? [gt`Contrast`]
       : []),
     ...(settings.glassOpacity !== DEFAULT_UNIFIED_SETTINGS.glassOpacity ? [gt`Glass opacity`] : []),
+    ...(settings.chatBackgroundImageEnabled !== DEFAULT_UNIFIED_SETTINGS.chatBackgroundImageEnabled
+      ? [gt`Background image`]
+      : []),
+    ...(settings.chatBackgroundOpacity !== DEFAULT_UNIFIED_SETTINGS.chatBackgroundOpacity
+      ? [gt`Background opacity`]
+      : []),
+    ...(settings.chatBackgroundOverlay !== DEFAULT_UNIFIED_SETTINGS.chatBackgroundOverlay
+      ? [gt`Background overlay`]
+      : []),
     ...(settings.diffColorScheme !== DEFAULT_UNIFIED_SETTINGS.diffColorScheme
       ? [gt`Diff colors`]
       : []),
@@ -752,6 +761,9 @@ export function useSettingsRestore(onRestored?: () => void) {
       screenReaderWindowTitle: DEFAULT_UNIFIED_SETTINGS.screenReaderWindowTitle,
       environmentIdentificationMode: DEFAULT_UNIFIED_SETTINGS.environmentIdentificationMode,
       glassOpacity: DEFAULT_UNIFIED_SETTINGS.glassOpacity,
+      chatBackgroundImageEnabled: DEFAULT_UNIFIED_SETTINGS.chatBackgroundImageEnabled,
+      chatBackgroundOpacity: DEFAULT_UNIFIED_SETTINGS.chatBackgroundOpacity,
+      chatBackgroundOverlay: DEFAULT_UNIFIED_SETTINGS.chatBackgroundOverlay,
       panelAnimationDurationMs: DEFAULT_UNIFIED_SETTINGS.panelAnimationDurationMs,
       sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,
       sidebarProjectSortOrder: DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder,
