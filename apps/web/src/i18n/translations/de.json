@@ -23268,102 +23268,31 @@
   "3c6389b97a0c96f7": "Nutzungsbalken von 0 % bis 100 % Verbrauch füllen, statt die verbleibende Menge zu leeren.",
   "c63e9a5eafa16acb": "Nutzung Limits Balken Richtung verbraucht verbleibend Kontingent Prozent",
   "8df7cab528d61531": "verbraucht",
-  "e0baa87d79ec7ed5": [
-    [
-      "label"
-    ],
-    ": ",
-    [
-      "used"
-    ],
-    " % verbraucht, ",
-    [
-      "resetsIn"
-    ]
-  ],
-  "ce5c14971ba74aae": [
-    [
-      "label"
-    ],
-    ": ",
-    [
-      "used"
-    ],
-    " % verbraucht"
-  ],
+  "e0baa87d79ec7ed5": [["label"], ": ", ["used"], " % verbraucht, ", ["resetsIn"]],
+  "ce5c14971ba74aae": [["label"], ": ", ["used"], " % verbraucht"],
   "cdf3d054142d3cdc": [
-    [
-      "label"
-    ],
+    ["label"],
     ": ",
-    [
-      "used"
-    ],
+    ["used"],
     " % verbraucht, ",
-    [
-      "timeLeft"
-    ],
+    ["timeLeft"],
     " % des Zeitfensters übrig, ",
-    [
-      "resetsIn"
-    ]
+    ["resetsIn"]
   ],
   "10751469b037b920": [
-    [
-      "label"
-    ],
+    ["label"],
     ": ",
-    [
-      "used"
-    ],
+    ["used"],
     " % verbraucht, ",
-    [
-      "timeLeft"
-    ],
+    ["timeLeft"],
     " % des Zeitfensters übrig"
   ],
-  "1ce8ed8a85af072d": [
-    [
-      "used"
-    ],
-    " % verbraucht · ",
-    [
-      "timeLeft"
-    ],
-    " % des Zeitfensters übrig"
-  ],
-  "aaece382549a115a": [
-    [
-      "name"
-    ],
-    ": ",
-    [
-      "used"
-    ],
-    " % verbraucht"
-  ],
-  "ca834f7ebabb9f37": [
-    [
-      "label"
-    ],
-    ": ",
-    [
-      "used"
-    ],
-    " % verbraucht über ",
-    [
-      "accounts"
-    ],
-    " Konten"
-  ],
+  "1ce8ed8a85af072d": [["used"], " % verbraucht · ", ["timeLeft"], " % des Zeitfensters übrig"],
+  "aaece382549a115a": [["name"], ": ", ["used"], " % verbraucht"],
+  "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % verbraucht über ", ["accounts"], " Konten"],
   "39b83a62239554fc": "Richtung der Nutzungslimit-Balken auf Standard zurücksetzen",
   "1d28859f957f9a4b": "Verbraucht",
-  "4817dcff4ca87b3a": [
-    [
-      "elapsed"
-    ],
-    " % sollten jetzt verbraucht sein"
-  ],
+  "4817dcff4ca87b3a": [["elapsed"], " % sollten jetzt verbraucht sein"],
   "84b62d969ad8102a": [
     [
       "count",

@@ -23205,102 +23205,31 @@
   "3c6389b97a0c96f7": "Preencher as barras de limite de 0% a 100% usado em vez de esvaziar a cota restante.",
   "c63e9a5eafa16acb": "uso limites barras direção usado restante cota porcentagem",
   "8df7cab528d61531": "usado",
-  "e0baa87d79ec7ed5": [
-    [
-      "label"
-    ],
-    ": ",
-    [
-      "used"
-    ],
-    "% usado, ",
-    [
-      "resetsIn"
-    ]
-  ],
-  "ce5c14971ba74aae": [
-    [
-      "label"
-    ],
-    ": ",
-    [
-      "used"
-    ],
-    "% usado"
-  ],
+  "e0baa87d79ec7ed5": [["label"], ": ", ["used"], "% usado, ", ["resetsIn"]],
+  "ce5c14971ba74aae": [["label"], ": ", ["used"], "% usado"],
   "cdf3d054142d3cdc": [
-    [
-      "label"
-    ],
+    ["label"],
     ": ",
-    [
-      "used"
-    ],
+    ["used"],
     "% usado, ",
-    [
-      "timeLeft"
-    ],
+    ["timeLeft"],
     "% da janela restante, ",
-    [
-      "resetsIn"
-    ]
+    ["resetsIn"]
   ],
   "10751469b037b920": [
-    [
-      "label"
-    ],
+    ["label"],
     ": ",
-    [
-      "used"
-    ],
+    ["used"],
     "% usado, ",
-    [
-      "timeLeft"
-    ],
+    ["timeLeft"],
     "% da janela restante"
   ],
-  "1ce8ed8a85af072d": [
-    [
-      "used"
-    ],
-    "% usado · ",
-    [
-      "timeLeft"
-    ],
-    "% da janela restante"
-  ],
-  "aaece382549a115a": [
-    [
-      "name"
-    ],
-    ": ",
-    [
-      "used"
-    ],
-    "% usado"
-  ],
-  "ca834f7ebabb9f37": [
-    [
-      "label"
-    ],
-    ": ",
-    [
-      "used"
-    ],
-    "% usado em ",
-    [
-      "accounts"
-    ],
-    " contas"
-  ],
+  "1ce8ed8a85af072d": [["used"], "% usado · ", ["timeLeft"], "% da janela restante"],
+  "aaece382549a115a": [["name"], ": ", ["used"], "% usado"],
+  "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% usado em ", ["accounts"], " contas"],
   "39b83a62239554fc": "Redefinir a direção das barras de limite de uso para o padrão",
   "1d28859f957f9a4b": "Usado",
-  "4817dcff4ca87b3a": [
-    [
-      "elapsed"
-    ],
-    "% usado até agora"
-  ],
+  "4817dcff4ca87b3a": [["elapsed"], "% usado até agora"],
   "84b62d969ad8102a": [
     [
       "count",

@@ -24832,104 +24832,31 @@
   "3c6389b97a0c96f7": "Wypełniaj paski limitów od 0% do 100% wykorzystania zamiast zmniejszać pozostały limit.",
   "c63e9a5eafa16acb": "użycie limity paski kierunek wykorzystane pozostałe limit procent",
   "8df7cab528d61531": "wykorzystano",
-  "e0baa87d79ec7ed5": [
-    [
-      "label"
-    ],
-    ": wykorzystano ",
-    [
-      "used"
-    ],
-    "%, ",
-    [
-      "resetsIn"
-    ]
-  ],
-  "ce5c14971ba74aae": [
-    [
-      "label"
-    ],
-    ": wykorzystano ",
-    [
-      "used"
-    ],
-    "%"
-  ],
+  "e0baa87d79ec7ed5": [["label"], ": wykorzystano ", ["used"], "%, ", ["resetsIn"]],
+  "ce5c14971ba74aae": [["label"], ": wykorzystano ", ["used"], "%"],
   "cdf3d054142d3cdc": [
-    [
-      "label"
-    ],
+    ["label"],
     ": wykorzystano ",
-    [
-      "used"
-    ],
+    ["used"],
     "%, okna zostało ",
-    [
-      "timeLeft"
-    ],
+    ["timeLeft"],
     "%, ",
-    [
-      "resetsIn"
-    ]
+    ["resetsIn"]
   ],
   "10751469b037b920": [
-    [
-      "label"
-    ],
+    ["label"],
     ": wykorzystano ",
-    [
-      "used"
-    ],
+    ["used"],
     "%, okna zostało ",
-    [
-      "timeLeft"
-    ],
+    ["timeLeft"],
     "%"
   ],
-  "1ce8ed8a85af072d": [
-    "Wykorzystano ",
-    [
-      "used"
-    ],
-    "% · okna zostało ",
-    [
-      "timeLeft"
-    ],
-    "%"
-  ],
-  "aaece382549a115a": [
-    [
-      "name"
-    ],
-    ": wykorzystano ",
-    [
-      "used"
-    ],
-    "%"
-  ],
-  "ca834f7ebabb9f37": [
-    [
-      "label"
-    ],
-    ": wykorzystano ",
-    [
-      "used"
-    ],
-    "% na ",
-    [
-      "accounts"
-    ],
-    " kontach"
-  ],
+  "1ce8ed8a85af072d": ["Wykorzystano ", ["used"], "% · okna zostało ", ["timeLeft"], "%"],
+  "aaece382549a115a": [["name"], ": wykorzystano ", ["used"], "%"],
+  "ca834f7ebabb9f37": [["label"], ": wykorzystano ", ["used"], "% na ", ["accounts"], " kontach"],
   "39b83a62239554fc": "Zresetuj kierunek pasków limitów użycia do domyślnego",
   "1d28859f957f9a4b": "Wykorzystano",
-  "4817dcff4ca87b3a": [
-    "Do tej pory wykorzystano ",
-    [
-      "elapsed"
-    ],
-    "%"
-  ],
+  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"],
   "84b62d969ad8102a": [
     [
       "count",

@@ -22904,102 +22904,24 @@
   "3c6389b97a0c96f7": "Fill usage limit bars from 0% to 100% used instead of draining the remaining allowance.",
   "c63e9a5eafa16acb": "usage limits bars direction used remaining quota percent",
   "8df7cab528d61531": "used",
-  "e0baa87d79ec7ed5": [
-    [
-      "label"
-    ],
-    ": ",
-    [
-      "used"
-    ],
-    "% used, ",
-    [
-      "resetsIn"
-    ]
-  ],
-  "ce5c14971ba74aae": [
-    [
-      "label"
-    ],
-    ": ",
-    [
-      "used"
-    ],
-    "% used"
-  ],
+  "e0baa87d79ec7ed5": [["label"], ": ", ["used"], "% used, ", ["resetsIn"]],
+  "ce5c14971ba74aae": [["label"], ": ", ["used"], "% used"],
   "cdf3d054142d3cdc": [
-    [
-      "label"
-    ],
+    ["label"],
     ": ",
-    [
-      "used"
-    ],
+    ["used"],
     "% used, ",
-    [
-      "timeLeft"
-    ],
+    ["timeLeft"],
     "% of the window left, ",
-    [
-      "resetsIn"
-    ]
+    ["resetsIn"]
   ],
-  "10751469b037b920": [
-    [
-      "label"
-    ],
-    ": ",
-    [
-      "used"
-    ],
-    "% used, ",
-    [
-      "timeLeft"
-    ],
-    "% of the window left"
-  ],
-  "1ce8ed8a85af072d": [
-    [
-      "used"
-    ],
-    "% used · ",
-    [
-      "timeLeft"
-    ],
-    "% of the window left"
-  ],
-  "aaece382549a115a": [
-    [
-      "name"
-    ],
-    ": ",
-    [
-      "used"
-    ],
-    "% used"
-  ],
-  "ca834f7ebabb9f37": [
-    [
-      "label"
-    ],
-    ": ",
-    [
-      "used"
-    ],
-    "% used across ",
-    [
-      "accounts"
-    ],
-    " accounts"
-  ],
+  "10751469b037b920": [["label"], ": ", ["used"], "% used, ", ["timeLeft"], "% of the window left"],
+  "1ce8ed8a85af072d": [["used"], "% used · ", ["timeLeft"], "% of the window left"],
+  "aaece382549a115a": [["name"], ": ", ["used"], "% used"],
+  "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% used across ", ["accounts"], " accounts"],
   "39b83a62239554fc": "Reset usage limit bar direction to default",
   "1d28859f957f9a4b": "Used",
-  "4817dcff4ca87b3a": [
-    [
-      "elapsed"
-    ],
-    "% used by now"
-  ],
+  "4817dcff4ca87b3a": [["elapsed"], "% used by now"],
   "84b62d969ad8102a": [
     [
       "count",

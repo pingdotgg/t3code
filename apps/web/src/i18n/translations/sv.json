@@ -23038,102 +23038,31 @@
   "3c6389b97a0c96f7": "Fyll gränsstaplarna från 0 % till 100 % använt i stället för att tömma den återstående kvoten.",
   "c63e9a5eafa16acb": "användning gränser staplar riktning använt återstående kvot procent",
   "8df7cab528d61531": "använt",
-  "e0baa87d79ec7ed5": [
-    [
-      "label"
-    ],
-    ": ",
-    [
-      "used"
-    ],
-    " % använt, ",
-    [
-      "resetsIn"
-    ]
-  ],
-  "ce5c14971ba74aae": [
-    [
-      "label"
-    ],
-    ": ",
-    [
-      "used"
-    ],
-    " % använt"
-  ],
+  "e0baa87d79ec7ed5": [["label"], ": ", ["used"], " % använt, ", ["resetsIn"]],
+  "ce5c14971ba74aae": [["label"], ": ", ["used"], " % använt"],
   "cdf3d054142d3cdc": [
-    [
-      "label"
-    ],
+    ["label"],
     ": ",
-    [
-      "used"
-    ],
+    ["used"],
     " % använt, ",
-    [
-      "timeLeft"
-    ],
+    ["timeLeft"],
     " % av fönstret kvar, ",
-    [
-      "resetsIn"
-    ]
+    ["resetsIn"]
   ],
   "10751469b037b920": [
-    [
-      "label"
-    ],
+    ["label"],
     ": ",
-    [
-      "used"
-    ],
+    ["used"],
     " % använt, ",
-    [
-      "timeLeft"
-    ],
+    ["timeLeft"],
     " % av fönstret kvar"
   ],
-  "1ce8ed8a85af072d": [
-    [
-      "used"
-    ],
-    " % använt · ",
-    [
-      "timeLeft"
-    ],
-    " % av fönstret kvar"
-  ],
-  "aaece382549a115a": [
-    [
-      "name"
-    ],
-    ": ",
-    [
-      "used"
-    ],
-    " % använt"
-  ],
-  "ca834f7ebabb9f37": [
-    [
-      "label"
-    ],
-    ": ",
-    [
-      "used"
-    ],
-    " % använt över ",
-    [
-      "accounts"
-    ],
-    " konton"
-  ],
+  "1ce8ed8a85af072d": [["used"], " % använt · ", ["timeLeft"], " % av fönstret kvar"],
+  "aaece382549a115a": [["name"], ": ", ["used"], " % använt"],
+  "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % använt över ", ["accounts"], " konton"],
   "39b83a62239554fc": "Återställ riktning för användningsgränsstaplar till standard",
   "1d28859f957f9a4b": "Använt",
-  "4817dcff4ca87b3a": [
-    [
-      "elapsed"
-    ],
-    " % använt vid det här laget"
-  ],
+  "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"],
   "84b62d969ad8102a": [
     [
       "count",

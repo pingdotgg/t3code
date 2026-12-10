@@ -23304,102 +23304,31 @@
   "3c6389b97a0c96f7": "Remplir les barres de limites de 0 % à 100 % utilisés au lieu de vider le quota restant.",
   "c63e9a5eafa16acb": "utilisation limites barres sens utilisé restant quota pourcentage",
   "8df7cab528d61531": "utilisés",
-  "e0baa87d79ec7ed5": [
-    [
-      "label"
-    ],
-    " : ",
-    [
-      "used"
-    ],
-    " % utilisé, ",
-    [
-      "resetsIn"
-    ]
-  ],
-  "ce5c14971ba74aae": [
-    [
-      "label"
-    ],
-    " : ",
-    [
-      "used"
-    ],
-    " % utilisé"
-  ],
+  "e0baa87d79ec7ed5": [["label"], " : ", ["used"], " % utilisé, ", ["resetsIn"]],
+  "ce5c14971ba74aae": [["label"], " : ", ["used"], " % utilisé"],
   "cdf3d054142d3cdc": [
-    [
-      "label"
-    ],
+    ["label"],
     " : ",
-    [
-      "used"
-    ],
+    ["used"],
     " % utilisé, ",
-    [
-      "timeLeft"
-    ],
+    ["timeLeft"],
     " % de la fenêtre restant, ",
-    [
-      "resetsIn"
-    ]
+    ["resetsIn"]
   ],
   "10751469b037b920": [
-    [
-      "label"
-    ],
+    ["label"],
     " : ",
-    [
-      "used"
-    ],
+    ["used"],
     " % utilisé, ",
-    [
-      "timeLeft"
-    ],
+    ["timeLeft"],
     " % de la fenêtre restant"
   ],
-  "1ce8ed8a85af072d": [
-    [
-      "used"
-    ],
-    " % utilisé · ",
-    [
-      "timeLeft"
-    ],
-    " % de la fenêtre restant"
-  ],
-  "aaece382549a115a": [
-    [
-      "name"
-    ],
-    " : ",
-    [
-      "used"
-    ],
-    " % utilisé"
-  ],
-  "ca834f7ebabb9f37": [
-    [
-      "label"
-    ],
-    " : ",
-    [
-      "used"
-    ],
-    " % utilisé sur ",
-    [
-      "accounts"
-    ],
-    " comptes"
-  ],
+  "1ce8ed8a85af072d": [["used"], " % utilisé · ", ["timeLeft"], " % de la fenêtre restant"],
+  "aaece382549a115a": [["name"], " : ", ["used"], " % utilisé"],
+  "ca834f7ebabb9f37": [["label"], " : ", ["used"], " % utilisé sur ", ["accounts"], " comptes"],
   "39b83a62239554fc": "Réinitialiser le sens des barres de limite d’utilisation à la valeur par défaut",
   "1d28859f957f9a4b": "Utilisé",
-  "4817dcff4ca87b3a": [
-    [
-      "elapsed"
-    ],
-    " % utilisé à ce stade"
-  ],
+  "4817dcff4ca87b3a": [["elapsed"], " % utilisé à ce stade"],
   "84b62d969ad8102a": [
     [
       "count",

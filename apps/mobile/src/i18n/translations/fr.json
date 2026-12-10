@@ -14070,125 +14070,61 @@
     },
     "% utilisés"
   ],
-  "38d68ba0b865e92e": [
-    "Segment ",
-    [
-      "index"
-    ],
-    ", ",
-    [
-      "account"
-    ],
-    ", ",
-    [
-      "used"
-    ],
-    " % utilisé"
-  ],
+  "38d68ba0b865e92e": ["Segment ", ["index"], ", ", ["account"], ", ", ["used"], " % utilisé"],
   "97ae0f5d60afd341": [
     "Segment ",
-    [
-      "index"
-    ],
+    ["index"],
     ", ",
-    [
-      "account"
-    ],
+    ["account"],
     ", ",
-    [
-      "used"
-    ],
+    ["used"],
     " % utilisé, ",
-    [
-      "timeLeft"
-    ],
+    ["timeLeft"],
     " % de la fenêtre restant"
   ],
   "9bf9b364249a5911": [
     "Segment ",
-    [
-      "index"
-    ],
+    ["index"],
     ", ",
-    [
-      "account"
-    ],
+    ["account"],
     ", ",
-    [
-      "used"
-    ],
+    ["used"],
     " % utilisé, ",
-    [
-      "resetsIn"
-    ],
+    ["resetsIn"],
     ", ",
     [
       "credits",
       "plural",
       {
-        "one": [
-          [
-            "credits"
-          ],
-          " crédit de réinitialisation en réserve"
-        ],
-        "other": [
-          [
-            "credits"
-          ],
-          " crédits de réinitialisation en réserve"
-        ]
+        "one": [["credits"], " crédit de réinitialisation en réserve"],
+        "other": [["credits"], " crédits de réinitialisation en réserve"]
       }
     ]
   ],
   "de9f2cc636afcbcc": [
     "Segment ",
-    [
-      "index"
-    ],
+    ["index"],
     ", ",
-    [
-      "account"
-    ],
+    ["account"],
     ", ",
-    [
-      "used"
-    ],
+    ["used"],
     " % utilisé, ",
-    [
-      "resetsIn"
-    ]
+    ["resetsIn"]
   ],
   "e5335fa1b7001d1d": [
     "Segment ",
-    [
-      "index"
-    ],
+    ["index"],
     ", ",
-    [
-      "account"
-    ],
+    ["account"],
     ", ",
-    [
-      "used"
-    ],
+    ["used"],
     " % utilisé, ",
     [
       "credits",
       "plural",
       {
-        "one": [
-          [
-            "credits"
-          ],
-          " crédit de réinitialisation en réserve"
-        ],
-        "other": [
-          [
-            "credits"
-          ],
-          " crédits de réinitialisation en réserve"
-        ]
+        "one": [["credits"], " crédit de réinitialisation en réserve"],
+        "other": [["credits"], " crédits de réinitialisation en réserve"]
       }
     ]
   ],
@@ -14199,19 +14135,8 @@
   "5850f79d2878dffd": "restant",
   "60c30249e2f08911": "quota",
   "d3763974939986f2": "pourcentage",
-  "0f31682a17c49180": [
-    [
-      "used"
-    ],
-    " % utilisé"
-  ],
-  "c7f781342da64658": [
-    "Rythme régulier : ",
-    [
-      "elapsed"
-    ],
-    " % utilisés à ce stade"
-  ],
+  "0f31682a17c49180": [["used"], " % utilisé"],
+  "c7f781342da64658": ["Rythme régulier : ", ["elapsed"], " % utilisés à ce stade"],
   "7a394a97cf7b831e": "utilisé",
   "e38451cf750023a4": [
     "Rythme régulier : ",
@@ -14226,18 +14151,8 @@
       "count",
       "plural",
       {
-        "one": [
-          [
-            "count"
-          ],
-          " en cours"
-        ],
-        "other": [
-          [
-            "count"
-          ],
-          " en cours"
-        ]
+        "one": [["count"], " en cours"],
+        "other": [["count"], " en cours"]
       }
     ]
   ],

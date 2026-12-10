@@ -14063,125 +14063,61 @@
     },
     "% verbraucht"
   ],
-  "38d68ba0b865e92e": [
-    "Segment ",
-    [
-      "index"
-    ],
-    ", ",
-    [
-      "account"
-    ],
-    ", ",
-    [
-      "used"
-    ],
-    " % verbraucht"
-  ],
+  "38d68ba0b865e92e": ["Segment ", ["index"], ", ", ["account"], ", ", ["used"], " % verbraucht"],
   "97ae0f5d60afd341": [
     "Segment ",
-    [
-      "index"
-    ],
+    ["index"],
     ", ",
-    [
-      "account"
-    ],
+    ["account"],
     ", ",
-    [
-      "used"
-    ],
+    ["used"],
     " % verbraucht, ",
-    [
-      "timeLeft"
-    ],
+    ["timeLeft"],
     " % des Zeitfensters übrig"
   ],
   "9bf9b364249a5911": [
     "Segment ",
-    [
-      "index"
-    ],
+    ["index"],
     ", ",
-    [
-      "account"
-    ],
+    ["account"],
     ", ",
-    [
-      "used"
-    ],
+    ["used"],
     " % verbraucht, ",
-    [
-      "resetsIn"
-    ],
+    ["resetsIn"],
     ", ",
     [
       "credits",
       "plural",
       {
-        "one": [
-          [
-            "credits"
-          ],
-          " Reset-Guthaben angespart"
-        ],
-        "other": [
-          [
-            "credits"
-          ],
-          " Reset-Guthaben angespart"
-        ]
+        "one": [["credits"], " Reset-Guthaben angespart"],
+        "other": [["credits"], " Reset-Guthaben angespart"]
       }
     ]
   ],
   "de9f2cc636afcbcc": [
     "Segment ",
-    [
-      "index"
-    ],
+    ["index"],
     ", ",
-    [
-      "account"
-    ],
+    ["account"],
     ", ",
-    [
-      "used"
-    ],
+    ["used"],
     " % verbraucht, ",
-    [
-      "resetsIn"
-    ]
+    ["resetsIn"]
   ],
   "e5335fa1b7001d1d": [
     "Segment ",
-    [
-      "index"
-    ],
+    ["index"],
     ", ",
-    [
-      "account"
-    ],
+    ["account"],
     ", ",
-    [
-      "used"
-    ],
+    ["used"],
     " % verbraucht, ",
     [
       "credits",
       "plural",
       {
-        "one": [
-          [
-            "credits"
-          ],
-          " Reset-Guthaben angespart"
-        ],
-        "other": [
-          [
-            "credits"
-          ],
-          " Reset-Guthaben angespart"
-        ]
+        "one": [["credits"], " Reset-Guthaben angespart"],
+        "other": [["credits"], " Reset-Guthaben angespart"]
       }
     ]
   ],
@@ -14192,19 +14128,8 @@
   "5850f79d2878dffd": "übrig",
   "60c30249e2f08911": "kontingent",
   "d3763974939986f2": "prozent",
-  "0f31682a17c49180": [
-    [
-      "used"
-    ],
-    " % verbraucht"
-  ],
-  "c7f781342da64658": [
-    "Gleichmäßiges Tempo: jetzt ",
-    [
-      "elapsed"
-    ],
-    " % verbraucht"
-  ],
+  "0f31682a17c49180": [["used"], " % verbraucht"],
+  "c7f781342da64658": ["Gleichmäßiges Tempo: jetzt ", ["elapsed"], " % verbraucht"],
   "7a394a97cf7b831e": "verbraucht",
   "e38451cf750023a4": [
     "Gleichmäßiges Tempo: ",
@@ -14219,18 +14144,8 @@
       "count",
       "plural",
       {
-        "one": [
-          [
-            "count"
-          ],
-          " läuft"
-        ],
-        "other": [
-          [
-            "count"
-          ],
-          " laufen"
-        ]
+        "one": [["count"], " läuft"],
+        "other": [["count"], " laufen"]
       }
     ]
   ],

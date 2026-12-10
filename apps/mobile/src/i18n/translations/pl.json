@@ -15108,157 +15108,65 @@
     },
     "% wykorzystano"
   ],
-  "38d68ba0b865e92e": [
-    "Segment ",
-    [
-      "index"
-    ],
-    ", ",
-    [
-      "account"
-    ],
-    ", wykorzystano ",
-    [
-      "used"
-    ],
-    "%"
-  ],
+  "38d68ba0b865e92e": ["Segment ", ["index"], ", ", ["account"], ", wykorzystano ", ["used"], "%"],
   "97ae0f5d60afd341": [
     "Segment ",
-    [
-      "index"
-    ],
+    ["index"],
     ", ",
-    [
-      "account"
-    ],
+    ["account"],
     ", wykorzystano ",
-    [
-      "used"
-    ],
+    ["used"],
     "%, pozostało ",
-    [
-      "timeLeft"
-    ],
+    ["timeLeft"],
     "% okna"
   ],
   "9bf9b364249a5911": [
     "Segment ",
-    [
-      "index"
-    ],
+    ["index"],
     ", ",
-    [
-      "account"
-    ],
+    ["account"],
     ", wykorzystano ",
-    [
-      "used"
-    ],
+    ["used"],
     "%, ",
-    [
-      "resetsIn"
-    ],
+    ["resetsIn"],
     ", ",
     [
       "credits",
       "plural",
       {
-        "few": [
-          "zgromadzono ",
-          [
-            "credits"
-          ],
-          " kredyty resetu"
-        ],
-        "many": [
-          "zgromadzono ",
-          [
-            "credits"
-          ],
-          " kredytów resetu"
-        ],
-        "one": [
-          "zgromadzono ",
-          [
-            "credits"
-          ],
-          " kredyt resetu"
-        ],
-        "other": [
-          "zgromadzono ",
-          [
-            "credits"
-          ],
-          " kredytów resetu"
-        ]
+        "few": ["zgromadzono ", ["credits"], " kredyty resetu"],
+        "many": ["zgromadzono ", ["credits"], " kredytów resetu"],
+        "one": ["zgromadzono ", ["credits"], " kredyt resetu"],
+        "other": ["zgromadzono ", ["credits"], " kredytów resetu"]
       }
     ]
   ],
   "de9f2cc636afcbcc": [
     "Segment ",
-    [
-      "index"
-    ],
+    ["index"],
     ", ",
-    [
-      "account"
-    ],
+    ["account"],
     ", wykorzystano ",
-    [
-      "used"
-    ],
+    ["used"],
     "%, ",
-    [
-      "resetsIn"
-    ]
+    ["resetsIn"]
   ],
   "e5335fa1b7001d1d": [
     "Segment ",
-    [
-      "index"
-    ],
+    ["index"],
     ", ",
-    [
-      "account"
-    ],
+    ["account"],
     ", wykorzystano ",
-    [
-      "used"
-    ],
+    ["used"],
     "%, ",
     [
       "credits",
       "plural",
       {
-        "few": [
-          "zgromadzono ",
-          [
-            "credits"
-          ],
-          " kredyty resetu"
-        ],
-        "many": [
-          "zgromadzono ",
-          [
-            "credits"
-          ],
-          " kredytów resetu"
-        ],
-        "one": [
-          "zgromadzono ",
-          [
-            "credits"
-          ],
-          " kredyt resetu"
-        ],
-        "other": [
-          "zgromadzono ",
-          [
-            "credits"
-          ],
-          " kredytów resetu"
-        ]
+        "few": ["zgromadzono ", ["credits"], " kredyty resetu"],
+        "many": ["zgromadzono ", ["credits"], " kredytów resetu"],
+        "one": ["zgromadzono ", ["credits"], " kredyt resetu"],
+        "other": ["zgromadzono ", ["credits"], " kredytów resetu"]
       }
     ]
   ],
@@ -15269,20 +15177,8 @@
   "5850f79d2878dffd": "pozostało",
   "60c30249e2f08911": "limit",
   "d3763974939986f2": "procent",
-  "0f31682a17c49180": [
-    "wykorzystano ",
-    [
-      "used"
-    ],
-    "%"
-  ],
-  "c7f781342da64658": [
-    "Równe tempo: do tej pory wykorzystano ",
-    [
-      "elapsed"
-    ],
-    "%"
-  ],
+  "0f31682a17c49180": ["wykorzystano ", ["used"], "%"],
+  "c7f781342da64658": ["Równe tempo: do tej pory wykorzystano ", ["elapsed"], "%"],
   "7a394a97cf7b831e": "wykorzystano",
   "e38451cf750023a4": [
     "Równe tempo: ",
@@ -15297,30 +15193,10 @@
       "count",
       "plural",
       {
-        "few": [
-          [
-            "count"
-          ],
-          " działają"
-        ],
-        "many": [
-          [
-            "count"
-          ],
-          " działa"
-        ],
-        "one": [
-          [
-            "count"
-          ],
-          " działa"
-        ],
-        "other": [
-          [
-            "count"
-          ],
-          " działa"
-        ]
+        "few": [["count"], " działają"],
+        "many": [["count"], " działa"],
+        "one": [["count"], " działa"],
+        "other": [["count"], " działa"]
       }
     ]
   ],
