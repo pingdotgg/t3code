@@ -25,6 +25,17 @@ it("looks for a favicon at the server's own address, then its registrable domain
   assert.deepStrictEqual(faviconCandidates(new URL("http://localhost:3000/mcp")), [
     "http://localhost:3000/favicon.ico",
   ]);
+  assert.deepStrictEqual(faviconCandidates(new URL("http://app.localhost:3000/mcp")), [
+    "http://app.localhost:3000/favicon.ico",
+  ]);
+  // A hosting platform's shared domain belongs to none of its customers.
+  assert.deepStrictEqual(faviconCandidates(new URL("https://my-mcp.vercel.app/mcp")), [
+    "https://my-mcp.vercel.app/favicon.ico",
+  ]);
+  assert.deepStrictEqual(faviconCandidates(new URL("https://api.my-mcp.vercel.app/mcp")), [
+    "https://api.my-mcp.vercel.app/favicon.ico",
+    "https://my-mcp.vercel.app/favicon.ico",
+  ]);
 });
 
 it("follows a redirect only within the same origin", () => {

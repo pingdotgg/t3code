@@ -3,6 +3,9 @@ import { parseUrl } from "@t3tools/shared/url";
 
 const SKIPPED_TAGS = new Set(["BUTTON", "INPUT", "SCRIPT", "STYLE", "TEMPLATE"]);
 const SKIPPED_CLASS_NAMES = ["select-none", "sr-only"];
+export const MARKDOWN_CHROME_SELECTOR = SKIPPED_CLASS_NAMES.map(
+  (className) => `.${className}`,
+).join(", ");
 const SANITIZED_HTML_SELECTOR = [
   "button",
   "input",
@@ -10,7 +13,7 @@ const SANITIZED_HTML_SELECTOR = [
   "style",
   "svg",
   '[aria-hidden="true"]',
-  ...SKIPPED_CLASS_NAMES.map((className) => `.${className}`),
+  MARKDOWN_CHROME_SELECTOR,
 ].join(", ");
 
 const ALERT_ATTRIBUTE = "data-markdown-alert";
@@ -111,9 +114,10 @@ function serializeTableCell(cell: Element): string {
   return serializeChildren(cell, true).replace(/\n+/g, " ").trim();
 }
 
-function tableSeparatorFor(headerCells: Element[]): string {
+function tableSeparatorFor(headerCells: Array<Element | undefined>): string {
   const markers = headerCells.map((cell) => {
-    const align = (cell as HTMLElement).style?.textAlign ?? cell.getAttribute("align") ?? "";
+    const align =
+      (cell as HTMLElement | undefined)?.style?.textAlign ?? cell?.getAttribute("align") ?? "";
     if (align === "center") return ":---:";
     if (align === "right") return "---:";
     return "---";
@@ -121,30 +125,27 @@ function tableSeparatorFor(headerCells: Element[]): string {
   return `| ${markers.join(" | ")} |`;
 }
 
-// Footers render after the body even when the source puts them first.
-function tableRows(table: Element): Element[] {
-  return [
-    ...table.querySelectorAll(":scope > thead > tr, :scope > tbody > tr, :scope > tr"),
-    ...table.querySelectorAll(":scope > tfoot > tr"),
-  ];
-}
-
 function serializeTable(table: Element): string {
-  const rows = tableRows(table);
+  // Lay cells onto the rendered grid, so values after a merged cell stay under their headers.
+  const rows = tableGrid(table);
   if (rows.length === 0) return "";
-  const lines: string[] = [];
-  let emittedSeparator = false;
-  for (const row of rows) {
-    const cells = [...row.children].filter(
-      (cell) => cell.tagName === "TH" || cell.tagName === "TD",
-    );
-    if (cells.length === 0) continue;
-    lines.push(`| ${cells.map((cell) => serializeTableCell(cell)).join(" | ")} |`);
-    if (!emittedSeparator) {
-      lines.push(tableSeparatorFor(cells));
-      emittedSeparator = true;
-    }
-  }
+  const columns = Math.max(...rows.map((row) => row.length));
+  const seen = new Set<Element>();
+  const lines = rows.map((row) => {
+    const cells = Array.from({ length: columns }, (_, column) => {
+      const cell = row[column]?.cell;
+      // A merged cell's content goes in its first slot; the slots it also covers stay empty.
+      if (!cell || seen.has(cell)) return "";
+      seen.add(cell);
+      return serializeTableCell(cell);
+    });
+    return `| ${cells.join(" | ")} |`;
+  });
+  lines.splice(
+    1,
+    0,
+    tableSeparatorFor(Array.from({ length: columns }, (_, c) => rows[0]![c]?.cell)),
+  );
   return `${BLOCK_GUARD}${lines.join(`\n${BLOCK_GUARD}`)}\n\n`;
 }
 
@@ -251,6 +252,8 @@ function serializeDetails(details: Element): string {
 const INLINE_MARKDOWN =
   /\\(?=[!-/:-@[-`{-~\n]|$)|[`[]|<(?=[A-Za-z/!?])|&(?=#?[A-Za-z0-9]+;)|\*+|_+|~{2,}/g;
 const ESCAPED_PUNCTUATION = /\\([!-/:-@[-`{-~])/g;
+const DRIVE_COLON = /(^|\W)([A-Za-z]):(?=[\\/])/g;
+const ODD_BACKSLASH = /(?:^|[^\\])(?:\\\\)*\\$/;
 
 /** Where a word's unfinished drive path starts, after which backslashes and brackets read literally. */
 function driveStartOf(word: string): number {
@@ -263,8 +266,10 @@ function driveStartOf(word: string): number {
 function escapeProse(text: string): string {
   return text.replace(/\S+/g, (word, wordOffset: number) => {
     const driveStart = driveStartOf(word);
-    return word.replace(INLINE_MARKDOWN, (match: string, offset: number) => {
-      if (offset >= driveStart) return match;
+    let bypassDrive = false;
+    let prefix = "";
+    let prefixCursor = 0;
+    const escaped = word.replace(INLINE_MARKDOWN, (match: string, offset: number) => {
       const before = text[wordOffset + offset - 1];
       const after = text[wordOffset + offset + match.length];
       if (match === "\\" && after !== undefined && /[^\S\n]/.test(after)) return match;
@@ -273,8 +278,21 @@ function escapeProse(text: string): string {
         before !== undefined && after !== undefined && pattern.test(before) && pattern.test(after);
       if (/[*_~]/.test(match[0]!) && between(/\s/)) return match;
       if (match[0] === "_" && between(/[\p{L}\p{N}]/u)) return match;
-      return match.replace(/[\s\S]/g, "\\$&");
+      const replacement = match.replace(/[\s\S]/g, "\\$&");
+      if (offset < driveStart) {
+        prefix += word.slice(prefixCursor, offset) + replacement;
+        prefixCursor = offset + match.length;
+      } else
+        bypassDrive ||=
+          match === "\\"
+            ? after === undefined || after === "\n"
+            : !(match.length === 1 && ODD_BACKSLASH.test(word.slice(0, offset)));
+      return replacement;
     });
+    if (escaped === word) return word;
+    if (driveStart === Infinity || bypassDrive) return escaped.replace(DRIVE_COLON, "$1$2\\:");
+    prefix += word.slice(prefixCursor, driveStart);
+    return prefix.replace(DRIVE_COLON, "$1$2\\:") + word.slice(driveStart);
   });
 }
 
@@ -369,13 +387,19 @@ function markdownAnchor(label: string, href: string, inTableCell: boolean): stri
     href.replace(/[\\()]/g, "\\$&").replaceAll("&", "&amp;"),
     inTableCell,
   );
-  // Prose leaves `]` bare, but inside a label it would end the label. Drive paths stay literal.
+  // Prose leaves `]` bare, but inside a label it would end the label.
+  // Drive paths keep backslash escapes literally, so encode `]` as a character reference there.
   const text = outsideCode(label, (prose) =>
     prose.replace(/\S+/g, (word) => {
       const driveStart = driveStartOf(word);
-      return word.replace(/(?<!\\)(?:\\\\)*\]/g, (match: string, offset: number) =>
-        offset + match.length > driveStart ? match : `${match.slice(0, -1)}\\]`,
-      );
+      return word.replace(/(?<!\\)(?:\\\\)*\]/g, (match: string, offset: number) => {
+        const before = match.slice(0, -1);
+        const inDrive =
+          offset + match.length > driveStart ||
+          (before.length === 0 &&
+            /(?:^|\W)[A-Za-z]:$/.test(word.slice(Math.max(0, offset - 3), offset)));
+        return inDrive ? `${before}&#93;` : `${before}\\]`;
+      });
     }),
   );
   return `[${text}](${destination})`;

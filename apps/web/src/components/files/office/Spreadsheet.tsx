@@ -3,6 +3,7 @@ import { observeResize } from "~/lib/observeResize";
 import { msg, useGT, plural, part } from "gt-react";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { m } from "~/i18n/messages";
+import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import {
   cellAtPoint,
   normalizeRange,
@@ -714,7 +715,7 @@ function SpreadsheetGrid(props: {
         .call("copy", { sheet, range: clipped }, { signal: controller.signal })
         .then((text) => {
           if (text === undefined) throw new Error("No cells");
-          return navigator.clipboard.writeText(text);
+          return writeTextToClipboard(text);
         })
         .catch(() => {
           if (!controller.signal.aborted)
@@ -732,13 +733,13 @@ function SpreadsheetGrid(props: {
         schedule();
         return;
       }
+      if (event.key === "Tab" || event.altKey || event.isComposing) return;
       const command = event.ctrlKey || event.metaKey;
-      if (command && event.key.toLowerCase() === "c") {
+      if (command && !event.shiftKey && event.key.toLowerCase() === "c") {
         event.preventDefault();
         copy();
         return;
       }
-      if (event.key === "Tab" || event.altKey || event.isComposing) return;
       const action = selectionKeyReducer(selection, event, {
         rows: Math.max((layout.used?.bottom ?? 0) + 1, selection.focus.row + 1),
         cols: Math.max((layout.used?.right ?? 0) + 1, selection.focus.col + 1),
@@ -809,6 +810,7 @@ function SpreadsheetGrid(props: {
         ref={scroller}
         dir="ltr"
         tabIndex={0}
+        aria-keyshortcuts="Space Shift+Space"
         role="grid"
         aria-label={layout.info.sheetNames[layout.info.activeSheet]}
         data-sheet={layout.info.activeSheet}

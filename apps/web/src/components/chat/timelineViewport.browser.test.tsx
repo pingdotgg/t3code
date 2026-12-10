@@ -31,4 +31,42 @@ describe("attachTimelineViewport", () => {
     ]);
     viewport.dispose();
   });
+
+  it("reports Shift+Space as upward key navigation without firing on space-activated controls", async () => {
+    await using screen = await render(
+      <div data-testid="timeline" style={{ height: 300, width: 400, overflowY: "auto" }}>
+        <div style={{ height: 900 }} />
+        <a href="https://example.com" data-testid="link">
+          Example
+        </a>
+        <button type="button" data-testid="button">
+          Action
+        </button>
+      </div>,
+      { router: false },
+    );
+    const timeline = screen.getByTestId("timeline").element() as HTMLElement;
+    const link = screen.getByTestId("link").element() as HTMLAnchorElement;
+    const button = screen.getByTestId("button").element() as HTMLButtonElement;
+    const viewport = attachTimelineViewport(timeline);
+    const navigations: unknown[] = [];
+    viewport.subscribe((navigation) => navigations.push(navigation));
+
+    timeline.scrollTop = timeline.scrollHeight;
+    link.focus();
+    await userEvent.keyboard("{Shift>} {/Shift}");
+    await userEvent.keyboard(" ");
+    await userEvent.keyboard("{Shift>}{ArrowUp}{/Shift}");
+    await userEvent.keyboard("{Control>}{Shift>} {/Shift}{/Control}");
+
+    button.focus();
+    await userEvent.keyboard(" ");
+    await userEvent.keyboard("{Shift>} {/Shift}");
+
+    expect(navigations).toEqual([
+      { source: "key", key: " ", direction: "up" },
+      { source: "key", key: " ", direction: "down" },
+    ]);
+    viewport.dispose();
+  });
 });
