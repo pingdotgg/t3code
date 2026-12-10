@@ -142,7 +142,8 @@ describe("getChangeRequest", () => {
               ...NO_BLOBS,
               listPolicyChecks: () => Effect.succeed([]),
               listLabels: () => Effect.succeed([]),
-              listThreads: () => Effect.succeed({ comments: [], reviewThreads: [] }),
+              listThreads: () =>
+                Effect.succeed({ comments: [], reviewThreads: [], overviewThreads: [] }),
             }),
           ),
         );
@@ -187,6 +188,7 @@ describe("getChangeRequestActivity", () => {
         isOutdated: false,
         comments: [remark],
       };
+      const overview = { ...thread, id: "5", path: null, line: null };
       const askedFor: Array<number | undefined> = [];
       const provider = yield* make.pipe(
         Effect.provide(
@@ -210,6 +212,7 @@ describe("getChangeRequestActivity", () => {
                   { ...remark, kind: "review-comment", path: "src/app.ts", reviewState: null },
                 ],
                 reviewThreads: [thread],
+                overviewThreads: [overview],
               });
             },
           }),
@@ -224,10 +227,45 @@ describe("getChangeRequestActivity", () => {
       });
 
       expect(activity.reviewThreads).toEqual([thread]);
+      expect(activity.overviewThreads).toEqual([overview]);
       expect(activity.comments.map((comment) => comment.id)).toEqual(["4:1"]);
       expect(activity.commentsTruncated).toBe(false);
+      expect(activity.reviewThreadsTruncated).toBe(false);
       // The Code tab diffs the latest push, so the lines are the ones that push has.
       expect(askedFor).toEqual([input.trackedTo]);
+    }),
+  );
+
+  it.effect("marks the threads incomplete when they cannot be read", () =>
+    Effect.gen(function* () {
+      const provider = yield* make.pipe(
+        Effect.provide(
+          Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
+            getPullRequest: () => Effect.succeed(PULL_REQUEST),
+            listIterations: () => Effect.succeed([ITERATION]),
+            listThreads: () =>
+              Effect.fail(
+                new AzureDevOpsPullRequestCli.AzureDevOpsPullRequestReadError({
+                  command: "az",
+                  cwd: "/w",
+                  operation: "listThreads",
+                  cause: "unavailable",
+                }),
+              ),
+          }),
+        ),
+      );
+
+      const activity = yield* provider.getChangeRequestActivity({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "dev.azure.com",
+        number: 7,
+      });
+
+      // Agents count unresolved threads from this read; an empty list must not pass for none.
+      expect(activity.reviewThreadsTruncated).toBe(true);
+      expect(activity.reviewThreads).toEqual([]);
     }),
   );
 });

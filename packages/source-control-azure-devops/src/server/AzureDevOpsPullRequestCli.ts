@@ -421,8 +421,11 @@ export const make = Effect.gen(function* () {
   });
 
   /** The extension reads a body only from `--in-file`; Windows has no `/dev/stdin`. */
-  const bodyArgs = (cwd: string, send: RestWrite) =>
-    fileSystem.makeTempFileScoped({ prefix: "t3-azure-devops-", suffix: ".json" }).pipe(
+  const bodyArgs = Effect.fn("AzureDevOpsPullRequestCli.bodyArgs")(function (
+    cwd: string,
+    send: RestWrite,
+  ) {
+    return fileSystem.makeTempFileScoped({ prefix: "t3-azure-devops-", suffix: ".json" }).pipe(
       Effect.tap((path) => fileSystem.writeFileString(path, JSON.stringify(send.body))),
       Effect.map((path) => ["--http-method", send.method, "--in-file", path]),
       Effect.mapError(
@@ -437,6 +440,7 @@ export const make = Effect.gen(function* () {
           }),
       ),
     );
+  });
 
   /** Use the extension's credentials; `az rest` uses the default tenant. */
   const invoke = <A>(input: {
