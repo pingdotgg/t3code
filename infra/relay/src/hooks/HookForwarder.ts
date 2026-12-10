@@ -360,7 +360,12 @@ const make = Effect.gen(function* () {
     };
     // Keep offline outcomes on the enclosing relay.hooks.forward span.
     const holdOrFail = Effect.fnUntraced(function* (status: 503 | 504, error: string) {
-      if (!endpoint.holdWhileOffline) {
+      const holding =
+        endpoint.holdWhileOffline ||
+        (yield* inbox
+          .isHoldingForRestart({ endpointKey: parsed.endpointKey })
+          .pipe(Effect.orElseSucceed(() => false)));
+      if (!holding) {
         yield* outcome(error);
         return errorResponse(status, error);
       }

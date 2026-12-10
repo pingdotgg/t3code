@@ -93,6 +93,7 @@ interface Harness {
   readonly allow?: (key: string) => boolean;
   readonly allowEndpoint?: (endpointKey: string) => boolean;
   readonly inboxCapacity?: number;
+  readonly holdingForRestart?: boolean;
 }
 
 function makeHarness(options: Harness = {}) {
@@ -139,6 +140,7 @@ function makeHarness(options: Harness = {}) {
           }),
         ),
         Layer.mock(HookInbox.HookInbox, {
+          isHoldingForRestart: () => Effect.succeed(options.holdingForRestart ?? false),
           hold: ({ hook, baseUrl }) =>
             Effect.sync(() => {
               if (held.length >= (options.inboxCapacity ?? Infinity)) return false;
@@ -538,6 +540,17 @@ describe("HookForwarder", () => {
         );
         expect(response.status).toBe(503);
         expect(harness.held).toHaveLength(0);
+      }),
+    );
+
+    it.effect("holds without opting in while a planned restart's hold lasts", () =>
+      Effect.gen(function* () {
+        const harness = makeHarness({ execute: offline, holdingForRestart: true });
+        const response = yield* harness.send(
+          new Request(hookUrl(), { method: "POST", body: "{}" }),
+        );
+        expect(response.status).toBe(202);
+        expect(harness.held).toHaveLength(1);
       }),
     );
 

@@ -19,6 +19,30 @@ const wakeHeldHooks = Effect.fn("HeldHooksWaker.wake")(function* () {
   return pending;
 });
 
+/**
+ * Before a planned restart: T3 Connect holds this environment's webhook requests for `seconds`
+ * and delivers them once it is back, even where the link never opted into holding.
+ * Best effort; without a Connect link there is nothing to hold.
+ */
+export const holdHooksForRestart = Effect.fn("HeldHooksWaker.holdForRestart")(
+  function* (seconds: number) {
+    const connection = yield* readRelayConnection;
+    if (connection === null) return;
+    const environmentId = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
+    const client = yield* makeRelayEnvironmentClient(connection);
+    yield* client.server.holdHooksForRestart({ params: { environmentId }, payload: { seconds } });
+  },
+  (effect) =>
+    effect.pipe(
+      Effect.timeout("5 seconds"),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not ask T3 Connect to hold webhooks through the restart", {
+          cause,
+        }),
+      ),
+    ),
+);
+
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const runtime = yield* CloudManagedEndpointRuntime.CloudManagedEndpointRuntime;

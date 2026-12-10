@@ -21,6 +21,9 @@ import * as ServerConfig from "../config.ts";
 import * as DesktopAppUpdate from "../desktopUpdate/DesktopAppUpdate.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { managedUpdateMirror, managedUpdateRefusal } from "../policy/managedUpdates.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { holdHooksForRestart } from "../relay/HeldHooksWaker.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as UpdateReadiness from "./UpdateReadiness.ts";
@@ -44,6 +47,9 @@ const FAST_TIMERS: typeof TIMERS = {
   releaseCheckInterval: Duration.minutes(1),
   deferralDeadline: Duration.minutes(5),
 };
+
+/** How long T3 Connect holds webhooks for a planned restart; the launcher's trial is shorter. */
+const RESTART_HOOK_HOLD_SECONDS = 10 * 60;
 
 /** Target versions a launcher rolled back or failed; kept across restarts so one is tried once. */
 const SKIPPED_VERSIONS_FILE = "automatic-update-skipped";
@@ -89,6 +95,12 @@ export const layer = Layer.effectDiscard(
       Effect.orElseSucceed(() => false),
     );
     const timers = fastTimers ? FAST_TIMERS : TIMERS;
+    const relayContext = yield* Effect.context<
+      ServerEnvironment.ServerEnvironment | ServerSecretStore.ServerSecretStore
+    >();
+    const holdHooks = holdHooksForRestart(RESTART_HOOK_HOLD_SECONDS).pipe(
+      Effect.provideContext(relayContext),
+    );
     const currentVersion = packageJson.version;
     const channel = cliReleaseChannelOf(currentVersion);
     const mirror = managedUpdateMirror(policy);
@@ -191,6 +203,7 @@ export const layer = Layer.effectDiscard(
         // The token lives a few minutes, so prepare again now; the download is already on disk.
         const prepared = yield* selfUpdate.update({ targetVersion: currentVersion });
         if (!(yield* check).ready || prepared.desktopUpdateToken === undefined) return;
+        yield* holdHooks;
         return yield* selfUpdate.commitDesktopUpdate(prepared.desktopUpdateToken);
       }
       let closed = false;
@@ -201,7 +214,7 @@ export const layer = Layer.effectDiscard(
             : // The last moment before the launcher stops this server: look once more.
               check.pipe(
                 Effect.flatMap((recheck) => {
-                  if (recheck.ready) return Effect.void;
+                  if (recheck.ready) return holdHooks;
                   closed = true;
                   return Effect.fail(
                     new ServerSelfUpdateError({

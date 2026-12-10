@@ -122,6 +122,32 @@ export const migrate = Effect.gen(function* () {
       failures INTEGER NOT NULL DEFAULT 0
     )
   `;
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS held_hooks_restart (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      until_ms INTEGER NOT NULL
+    )
+  `;
+});
+
+/** The environment announced a planned restart: hold requests until `untilMs` even without opting in. */
+export const holdForRestart = Effect.fn("HookInboxStore.holdForRestart")(function* (
+  untilMs: number,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    INSERT INTO held_hooks_restart (id, until_ms) VALUES (1, ${untilMs})
+    ON CONFLICT (id) DO UPDATE SET until_ms = excluded.until_ms
+  `;
+});
+
+export const isHoldingForRestart = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ readonly until_ms: number }>`
+    SELECT until_ms FROM held_hooks_restart WHERE id = 1
+  `;
+  const untilMs = rows[0]?.until_ms;
+  return untilMs !== undefined && untilMs > (yield* Clock.currentTimeMillis);
 });
 
 const setTarget = Effect.fn("HookInboxStore.setTarget")(function* (
@@ -228,6 +254,7 @@ export const clear = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`DELETE FROM held_hooks`;
   yield* sql`DELETE FROM held_hooks_target`;
+  yield* sql`DELETE FROM held_hooks_restart`;
 });
 
 export const deliverDue = Effect.fn("HookInboxStore.deliverDue")(function* <R>(

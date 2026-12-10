@@ -24,6 +24,8 @@ export class HookInboxObject extends Cloudflare.DurableObject<
     readonly hold: (hook: HookInboxStore.HeldHook, baseUrl: string) => Call<boolean>;
     readonly wake: (baseUrl: string) => Call<boolean>;
     readonly clear: () => Call<void>;
+    readonly holdForRestart: (untilMs: number) => Call<void>;
+    readonly isHoldingForRestart: () => Call<boolean>;
   }
 >()("HookInboxObject") {}
 
@@ -115,6 +117,13 @@ export const layer = HookInboxObject.make(
           },
           withInboxSpan("relay.inbox.clear", inboxId),
         ),
+        holdForRestart: Effect.fnUntraced(
+          function* (untilMs: number) {
+            yield* run(HookInboxStore.holdForRestart(untilMs));
+          },
+          withInboxSpan("relay.inbox.hold_for_restart", inboxId),
+        ),
+        isHoldingForRestart: () => run(HookInboxStore.isHoldingForRestart),
         alarm: () =>
           run(HookInboxStore.deliverDue(deliver)).pipe(
             // Backoff must not delay an earlier run requested by a concurrent wake.
