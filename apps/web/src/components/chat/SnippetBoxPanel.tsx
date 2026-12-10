@@ -5,7 +5,6 @@ import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, Var, part as gtPart, plural } from "gt-react";
 import {
   BookmarkIcon,
-  TextCursorInputIcon,
   CheckIcon,
   CopyIcon,
   CornerDownLeftIcon,
@@ -336,7 +335,7 @@ export const SnippetBoxPanel = memo(function SnippetBoxPanel({
                         className={
                           editingTitle === snippet.id
                             ? ""
-                            : "group-hover:pe-36 group-focus-within:pe-36"
+                            : "group-hover:pe-28 group-focus-within:pe-28"
                         }
                       >
                         <SnippetTitleField
@@ -385,22 +384,6 @@ export const SnippetBoxPanel = memo(function SnippetBoxPanel({
                             : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100",
                       )}
                     >
-                      {snippet.title && (
-                        <SharedTooltipTrigger
-                          label={gt`Rename snippet`}
-                          render={
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon-xs"
-                              aria-label={gt`Rename snippet`}
-                              onClick={() => setEditingTitle(snippet.id)}
-                            />
-                          }
-                        >
-                          <TextCursorInputIcon className="size-3" />
-                        </SharedTooltipTrigger>
-                      )}
                       {snippet.citation ? (
                         <Popover
                           open={editingCitationId === snippet.id}
