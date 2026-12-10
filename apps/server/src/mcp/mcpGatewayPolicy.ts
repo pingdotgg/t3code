@@ -6,18 +6,85 @@ import { resolveAgentTools } from "./resolveAgentTools.ts";
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+const MAX_FALLBACK_ASSIGNMENT_VARS = 8;
+
+const testTemplateAssignment = (
+  template: string,
+  matches: ReadonlyArray<RegExpExecArray>,
+  emptyVars: ReadonlySet<string>,
+  value: string,
+) => {
+  const capturedNames: Array<string> = [];
+  let pattern = "^";
+  let last = 0;
+  for (const match of matches) {
+    const index = match.index;
+    const name = match[1]!;
+    const fallback = match[2];
+    pattern += escapeRegExp(template.slice(last, index));
+    if (emptyVars.has(name)) {
+      pattern += escapeRegExp(fallback ?? "");
+    } else {
+      const seen = capturedNames.indexOf(name);
+      if (seen === -1) {
+        capturedNames.push(name);
+        pattern += fallback !== undefined ? "([\\s\\S]+?)" : "([\\s\\S]*?)";
+      } else {
+        // Isolate backreferences so a following digit cannot fuse into an octal escape or wrong group.
+        pattern += `(?:\\${seen + 1})`;
+      }
+    }
+    last = index + match[0].length;
+  }
+  return new RegExp(`${pattern}${escapeRegExp(template.slice(last))}$`).test(value);
+};
+
 /** Whether `value` is `template` with each `${NAME}` filled in, one name always the same text. */
 const fillsTemplate = (template: string, value: string) => {
   if (!template.includes("${")) return template === value;
-  const names: Array<string> = [];
+  const matches = [...template.matchAll(REFERENCE)];
+  if (matches.length === 0) return template === value;
+
+  const fallbackVars: Array<string> = [];
+  for (const match of matches) {
+    const name = match[1]!;
+    if (match[2] !== undefined && !fallbackVars.includes(name)) {
+      fallbackVars.push(name);
+    }
+  }
+  if (fallbackVars.length === 0) {
+    return testTemplateAssignment(template, matches, new Set(), value);
+  }
+  if (fallbackVars.length <= MAX_FALLBACK_ASSIGNMENT_VARS) {
+    const count = 1 << fallbackVars.length;
+    for (let mask = 0; mask < count; mask += 1) {
+      const emptyVars = new Set<string>();
+      for (let bit = 0; bit < fallbackVars.length; bit += 1) {
+        if ((mask & (1 << bit)) !== 0) emptyVars.add(fallbackVars[bit]!);
+      }
+      if (testTemplateAssignment(template, matches, emptyVars, value)) return true;
+    }
+    return false;
+  }
+
+  const capturedNames: Array<string> = [];
   let pattern = "^";
   let last = 0;
-  for (const match of template.matchAll(REFERENCE)) {
-    pattern += escapeRegExp(template.slice(last, match.index));
-    const seen = names.indexOf(match[1]!);
-    if (seen === -1) names.push(match[1]!);
-    pattern += seen === -1 ? "([\\s\\S]*?)" : `\\${seen + 1}`;
-    last = match.index + match[0].length;
+  for (const match of matches) {
+    const index = match.index;
+    const name = match[1]!;
+    const fallback = match[2];
+    pattern += escapeRegExp(template.slice(last, index));
+    const seen = capturedNames.indexOf(name);
+    if (seen === -1) {
+      capturedNames.push(name);
+      pattern += "([\\s\\S]*?)";
+    } else if (fallback !== undefined) {
+      pattern += `(?:(?:\\${seen + 1})|${escapeRegExp(fallback)})`;
+    } else {
+      pattern += `(?:\\${seen + 1})`;
+    }
+    last = index + match[0].length;
   }
   return new RegExp(`${pattern}${escapeRegExp(template.slice(last))}$`).test(value);
 };

@@ -123,7 +123,9 @@ function keybindingShortcutContext(rule: KeybindingRule): string | null {
   if (!parsed) return null;
   const encoded = encodeShortcut(parsed);
   if (!encoded) return null;
-  return `${encoded}\u0000${rule.when ?? ""}`;
+  const whenAst = rule.when === undefined ? null : parseKeybindingWhenExpression(rule.when);
+  const when = rule.when === undefined ? "" : whenAst ? encodeWhenAst(whenAst) : rule.when;
+  return `${encoded}\u0000${when}`;
 }
 
 function hasSameShortcutContext(left: KeybindingRule, right: KeybindingRule): boolean {
@@ -710,12 +712,11 @@ const make = Effect.gen(function* () {
   });
 
   const start = Effect.gen(function* () {
-    const alreadyStarted = yield* Ref.get(startedRef);
+    const alreadyStarted = yield* Ref.getAndSet(startedRef, true);
     if (alreadyStarted) {
       return yield* Deferred.await(startedDeferred);
     }
 
-    yield* Ref.set(startedRef, true);
     const startup = Effect.gen(function* () {
       yield* startWatcher;
       yield* syncDefaultKeybindingsOnStartup;

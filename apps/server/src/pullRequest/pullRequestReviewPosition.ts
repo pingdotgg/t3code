@@ -17,7 +17,7 @@ export function reviewPositionInPatch(
   let inHunks = false;
   let oldLine = 0;
   let newLine = 0;
-  for (const text of patch.split("\n")) {
+  for (const text of patch.split(/\r?\n/)) {
     if (text.startsWith("diff --git ")) {
       oldPath = null;
       inFile = false;

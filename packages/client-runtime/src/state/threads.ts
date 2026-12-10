@@ -59,11 +59,11 @@ import {
   clearActiveHistoryLoading,
   EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
   EMPTY_THREAD_HISTORY_META,
-  holdsHistoryCursor,
   mergeOlderHistoryIntoProjection,
   mergeOlderSubagentsIntoProjection,
   nextEarlierHistoryContinuationBudget,
   oldestHistorySeam,
+  type ThreadHistoryGap,
   type ThreadHistoryMeta,
 } from "./threadHistoryMerge.ts";
 import * as ThreadSnapshotLoader from "./threadSnapshotHttp.ts";
@@ -259,7 +259,13 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
   );
   const wakeups = yield* Effect.serviceOption(ConnectionWakeups.ConnectionWakeups);
+  const registry = yield* Effect.serviceOption(EnvironmentRegistry.EnvironmentRegistry);
   const environmentId = supervisor.target.environmentId;
+  const isEnvironmentRegistered = Option.match(registry, {
+    onNone: () => Effect.succeed(true),
+    onSome: (service) =>
+      SubscriptionRef.get(service.entries).pipe(Effect.map((map) => map.has(environmentId))),
+  });
   const candidate = resumeCache?.snapshot;
   const retained =
     candidate &&
@@ -343,7 +349,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         committed.persisted &&
         matchesThreadSnapshot(committed, Option.getOrNull(current.data), sequence, current.history),
     };
-    if (resumeCache?.owner === owner) resumeCache.snapshot = committed;
+    if (resumeCache?.owner === owner) {
+      resumeCache.snapshot = (yield* isEnvironmentRegistered) ? committed : undefined;
+    }
   });
   const persistence = yield* Queue.sliding<OrchestrationV2ThreadDetailSnapshot>(1);
   let queuedSnapshot = Option.getOrUndefined(cached);
@@ -358,6 +366,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     snapshot: OrchestrationV2ThreadDetailSnapshot,
   ) {
     if (resumeCache !== undefined && resumeCache.owner !== owner) return;
+    if (!(yield* isEnvironmentRegistered)) return;
     if (committed.state.status === "deleted") return;
     if (
       committed.persisted &&
@@ -371,20 +380,24 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       return;
     yield* cache.saveThread(environmentId, snapshot).pipe(
       Effect.tap(() =>
-        Effect.sync(() => {
-          savedSnapshot = snapshot;
-          if (
-            !matchesThreadSnapshot(
-              committed,
-              snapshot.projection,
-              snapshot.snapshotSequence,
-              historyMetaFromSnapshot(snapshot),
+        isEnvironmentRegistered.pipe(
+          Effect.map((registered) => {
+            savedSnapshot = snapshot;
+            if (
+              !matchesThreadSnapshot(
+                committed,
+                snapshot.projection,
+                snapshot.snapshotSequence,
+                historyMetaFromSnapshot(snapshot),
+              )
             )
-          )
-            return;
-          committed = { ...committed, persisted: true };
-          if (resumeCache?.owner === owner) resumeCache.snapshot = committed;
-        }),
+              return;
+            committed = { ...committed, persisted: true };
+            if (resumeCache?.owner === owner) {
+              resumeCache.snapshot = registered ? committed : undefined;
+            }
+          }),
+        ),
       ),
       Effect.catch((error) =>
         Effect.logWarning("Could not persist the thread cache.").pipe(
@@ -399,9 +412,13 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   });
 
   yield* Effect.addFinalizer(() =>
-    Effect.suspend(() => {
+    Effect.gen(function* () {
+      if (!(yield* isEnvironmentRegistered)) {
+        if (resumeCache?.owner === owner) resumeCache.snapshot = undefined;
+        return;
+      }
       const { state: current, sequence: snapshotSequence } = committed;
-      return Option.match(current.data, {
+      yield* Option.match(current.data, {
         onNone: () => Effect.void,
         onSome: (projection) =>
           !current.history.expanded
@@ -461,6 +478,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       ),
     );
 
+  let historyEpoch = 0;
+  let historyLoadCounter = 0;
+  let activeHistoryLoadToken: number | null = null;
+
   const setThread = Effect.fn("EnvironmentThreadState.setThread")(function* (
     thread: OrchestrationV2ThreadProjection,
     options?: {
@@ -470,6 +491,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   ) {
     const waiting = yield* Ref.get(awaitingCompletion);
     const sequence = yield* SubscriptionRef.get(lastSequence);
+    if (options?.history !== undefined || options?.resetHistory === true) {
+      historyEpoch += 1;
+      activeHistoryLoadToken = null;
+    }
     // Atomic with concurrent history meta updates: never get-then-set the whole
     // state when only the projection changes. Bounded installs pass history so
     // projection + cursor persist together in one enqueue.
@@ -509,15 +534,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     }
   });
 
-  const patchHistoryMeta = (patch: (history: ThreadHistoryMeta) => ThreadHistoryMeta) =>
-    SubscriptionRef.update(state, (current) => ({
-      ...current,
-      history: patch(current.history),
-    }));
-
   // A 404 can arrive before the thread exists, so a miss asks HTTP again while mounted.
   let httpMisses = 0;
   const setDeleted = Effect.fn("EnvironmentThreadState.setDeleted")(function* () {
+    historyEpoch += 1;
+    activeHistoryLoadToken = null;
     yield* Ref.set(awaitingCompletion, false);
     yield* SubscriptionRef.set(state, {
       data: Option.none(),
@@ -787,50 +808,109 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       Option.getOrNull(latest.data)?.visibleTurnItems.find(
         (row) => row.sourceItemId === workAnchorId,
       )?.item.deferredWork?.cursor ?? null;
-    const current = yield* SubscriptionRef.get(state);
-    const gaps = current.history.gaps ?? [];
-    const gapSeamItemId = workAnchorId === undefined ? range?.gapSeamItemId : undefined;
-    const detach =
-      range?.detach === true && throughEntryId !== undefined && workAnchorId === undefined;
-    // Every row the timeline lacks is older than its lowest gap, so a jump asks from there.
-    const gap =
-      gapSeamItemId === undefined
-        ? detach
-          ? gaps.at(-1)
-          : undefined
-        : gaps.find((candidate) => candidate.seamItemId === gapSeamItemId);
-    const fromGap = gapSeamItemId !== undefined || gap !== undefined;
-    const initialCursor =
-      workAnchorId !== undefined
-        ? workCursor(current)
-        : fromGap
-          ? (gap?.cursor ?? null)
-          : current.history.historyCursor;
-    if (
-      current.status === "deleted" ||
-      Option.isNone(current.data) ||
-      initialCursor === null ||
-      (workAnchorId === undefined && !fromGap && !current.history.hasMoreHistory)
-    )
-      return { _tag: "noop" };
-    if (workAnchorId === undefined && current.history.loading) return { _tag: "busy" };
-    let requestCursor = initialCursor;
-    const isCurrent = (latest: EnvironmentThreadState) =>
-      workAnchorId === undefined
-        ? holdsHistoryCursor(latest.history, requestCursor)
-        : workCursor(latest) === requestCursor;
+    const claim = yield* SubscriptionRef.modify(
+      state,
+      (
+        latest,
+      ): readonly [
+        (
+          | { readonly _tag: "noop" }
+          | { readonly _tag: "busy" }
+          | {
+              readonly _tag: "claimed";
+              readonly initialCursor: string;
+              readonly fromGap: boolean;
+              readonly gap: ThreadHistoryGap | undefined;
+              readonly detach: boolean;
+              readonly loadEpoch: number;
+              readonly loadToken: number | null;
+            }
+        ),
+        EnvironmentThreadState,
+      ] => {
+        const gaps = latest.history.gaps ?? [];
+        const gapSeamItemId = workAnchorId === undefined ? range?.gapSeamItemId : undefined;
+        const detach =
+          range?.detach === true && throughEntryId !== undefined && workAnchorId === undefined;
+        // Every row the timeline lacks is older than its lowest gap, so a jump asks from there.
+        const gap =
+          gapSeamItemId === undefined
+            ? detach
+              ? gaps.at(-1)
+              : undefined
+            : gaps.find((candidate) => candidate.seamItemId === gapSeamItemId);
+        const fromGap = gapSeamItemId !== undefined || gap !== undefined;
+        const initialCursor =
+          workAnchorId !== undefined
+            ? workCursor(latest)
+            : fromGap
+              ? (gap?.cursor ?? null)
+              : latest.history.historyCursor;
+        if (
+          latest.status === "deleted" ||
+          Option.isNone(latest.data) ||
+          initialCursor === null ||
+          (workAnchorId === undefined && !fromGap && !latest.history.hasMoreHistory)
+        ) {
+          return [{ _tag: "noop" }, latest];
+        }
+        if (workAnchorId === undefined) {
+          if (latest.history.loading || activeHistoryLoadToken !== null) {
+            return [{ _tag: "busy" }, latest];
+          }
+          const loadToken = ++historyLoadCounter;
+          activeHistoryLoadToken = loadToken;
+          return [
+            {
+              _tag: "claimed",
+              initialCursor,
+              fromGap,
+              gap,
+              detach,
+              loadEpoch: historyEpoch,
+              loadToken,
+            },
+            {
+              ...latest,
+              history: { ...latest.history, loading: true, error: null },
+            },
+          ];
+        }
+        return [
+          {
+            _tag: "claimed",
+            initialCursor,
+            fromGap,
+            gap,
+            detach,
+            loadEpoch: historyEpoch,
+            loadToken: null,
+          },
+          latest,
+        ];
+      },
+    );
+    if (claim._tag !== "claimed") return claim;
+    const { fromGap, gap, detach, loadEpoch, loadToken } = claim;
+    let requestCursor = claim.initialCursor;
+    const isCurrent = (latest: EnvironmentThreadState) => {
+      if (workAnchorId !== undefined) return workCursor(latest) === requestCursor;
+      if (historyEpoch !== loadEpoch || activeHistoryLoadToken !== loadToken) return false;
+      return fromGap
+        ? (latest.history.gaps ?? []).some((candidate) => candidate.cursor === requestCursor)
+        : latest.history.historyCursor === requestCursor;
+    };
     const staleResult = (
       latest: EnvironmentThreadState,
     ): ThreadHistoryController.ThreadHistoryLoadEarlierResult =>
       workAnchorId !== undefined && workCursor(latest) !== null
         ? { _tag: "error", message: WORK_HISTORY_CHANGED_ERROR }
         : { _tag: "noop" };
-    if (workAnchorId === undefined)
-      yield* patchHistoryMeta((history) =>
-        holdsHistoryCursor(history, requestCursor)
-          ? { ...history, loading: true, error: null }
-          : history,
-      );
+    const releaseLoadToken = () => {
+      if (loadToken !== null && activeHistoryLoadToken === loadToken) {
+        activeHistoryLoadToken = null;
+      }
+    };
     const failLoad = (message: string) =>
       SubscriptionRef.modify(
         state,
@@ -839,19 +919,20 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         ): readonly [
           ThreadHistoryController.ThreadHistoryLoadEarlierResult,
           EnvironmentThreadState,
-        ] =>
-          isCurrent(latest)
-            ? [
-                { _tag: "error", message },
-                {
-                  ...latest,
-                  history:
-                    workAnchorId === undefined
-                      ? { ...latest.history, loading: false, error: message }
-                      : latest.history,
-                },
-              ]
-            : [staleResult(latest), latest],
+        ] => {
+          if (!isCurrent(latest)) return [staleResult(latest), latest];
+          releaseLoadToken();
+          return [
+            { _tag: "error", message },
+            {
+              ...latest,
+              history:
+                workAnchorId === undefined
+                  ? { ...latest.history, loading: false, error: message }
+                  : latest.history,
+            },
+          ];
+        },
       );
 
     // A jump holds its pages back and applies them together, so the timeline lands on the
@@ -920,8 +1001,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               EnvironmentThreadState,
             ] => {
               if (!isCurrent(latest)) return [staleResult(latest), latest];
-              if (Option.isNone(latest.data) || latest.status === "deleted")
+              if (Option.isNone(latest.data) || latest.status === "deleted") {
+                releaseLoadToken();
                 return [{ _tag: "noop" }, { ...latest, history: EMPTY_THREAD_HISTORY_META }];
+              }
               let projection = latest.data.value;
               let history = latest.history;
               let pageCursor = requestCursor;
@@ -954,6 +1037,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                 );
                 pageCursor = entry.nextCursor ?? pageCursor;
               }
+              if (!keepPaging || page.nextCursor === null) releaseLoadToken();
               return [
                 { _tag: "loaded" },
                 {
@@ -975,11 +1059,21 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     });
     return yield* runLoad.pipe(
       Effect.onInterrupt(() =>
-        SubscriptionRef.update(state, (latest) => ({
-          ...latest,
-          history: clearActiveHistoryLoading(requestCursor, latest.history),
-        })),
+        SubscriptionRef.update(state, (latest) => {
+          if (
+            workAnchorId === undefined &&
+            (historyEpoch !== loadEpoch || activeHistoryLoadToken !== loadToken)
+          ) {
+            return latest;
+          }
+          releaseLoadToken();
+          return {
+            ...latest,
+            history: clearActiveHistoryLoading(requestCursor, latest.history),
+          };
+        }),
       ),
+      Effect.ensuring(Effect.sync(releaseLoadToken)),
     );
   });
 
@@ -1317,7 +1411,17 @@ function threadStateChanges(
         makeEnvironmentThreadState(threadId, resumeCache).pipe(Effect.map(SubscriptionRef.changes)),
       ),
     ),
-    environmentRemovals(environmentId).pipe(Stream.as(EMPTY_ENVIRONMENT_THREAD_STATE)),
+    environmentRemovals(environmentId).pipe(
+      Stream.tap(() =>
+        Effect.sync(() => {
+          if (resumeCache !== undefined) {
+            resumeCache.snapshot = undefined;
+            resumeCache.owner = undefined;
+          }
+        }),
+      ),
+      Stream.as(EMPTY_ENVIRONMENT_THREAD_STATE),
+    ),
   );
 }
 

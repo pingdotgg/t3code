@@ -38,7 +38,7 @@ export function oldestHistorySeam(
 }
 
 /** Whether `cursor` still loads rows the timeline lacks: its top, or one of its gaps. */
-export function holdsHistoryCursor(history: ThreadHistoryMeta, cursor: string): boolean {
+function holdsHistoryCursor(history: ThreadHistoryMeta, cursor: string): boolean {
   return (
     history.historyCursor === cursor || (history.gaps ?? []).some((gap) => gap.cursor === cursor)
   );

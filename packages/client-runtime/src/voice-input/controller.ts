@@ -724,6 +724,7 @@ export class VoiceInputController {
   }
 
   private async releaseResources(): Promise<void> {
+    if (this.sessionToken) this.sessionToken.abandoned = true;
     this.transcriptionAbortController?.abort();
     this.postProcessingAbortController?.abort();
     this.rememberRecordingUri(this.recordingUri);
@@ -800,6 +801,9 @@ export class VoiceInputController {
   }
 
   private setState(state: VoiceInputState): void {
+    if ((state.phase === "idle" || state.phase === "error") && this.sessionToken) {
+      this.sessionToken.abandoned = true;
+    }
     this.state = state;
     this.dependencies.onStateChange(state);
   }

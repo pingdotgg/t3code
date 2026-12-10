@@ -1,24 +1,47 @@
+// @effect-diagnostics nodeBuiltinImport:off - synchronous realpath canonicalization keeps withWorkspaceLease free of FileSystem/Path requirements.
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as Semaphore from "effect/Semaphore";
 
 const leases = new Map<string, { semaphore: Semaphore.Semaphore; users: number }>();
+
+const canonicalizeLeaseKey = (cwd: string, platform: NodeJS.Platform): string => {
+  const resolveNearest = (target: string): string => {
+    try {
+      return NodeFS.realpathSync(target);
+    } catch (error) {
+      if (!Predicate.hasProperty(error, "code") || error.code !== "ENOENT") return target;
+      const parent = NodePath.dirname(target);
+      return parent === target
+        ? target
+        : NodePath.join(resolveNearest(parent), NodePath.basename(target));
+    }
+  };
+  const canonical = resolveNearest(NodePath.resolve(cwd));
+  return platform === "win32" ? canonical.toLowerCase() : canonical;
+};
 
 export const withWorkspaceLease = <A, E, R>(
   cwd: string,
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> =>
-  Effect.suspend(() => {
-    const lease = leases.get(cwd) ?? { semaphore: Semaphore.makeUnsafe(1), users: 0 };
-    leases.set(cwd, lease);
+  Effect.flatMap(HostProcess.Platform, (platform) => {
+    const key = canonicalizeLeaseKey(cwd, platform);
+    const lease = leases.get(key) ?? { semaphore: Semaphore.makeUnsafe(1), users: 0 };
+    leases.set(key, lease);
     lease.users++;
     return lease.semaphore.withPermit(effect).pipe(
       Effect.ensuring(
         Effect.sync(() => {
           lease.users--;
-          if (lease.users === 0) leases.delete(cwd);
+          if (lease.users === 0) leases.delete(key);
         }),
       ),
     );
