@@ -249,7 +249,6 @@ export function groupIssues(
     }
   >();
   const listed = new Set<string>();
-  const continued = new Set<string>();
   const reported = new Map<string, EnvironmentId>();
   const needle = query.toLowerCase();
   for (const [environmentId, page] of held) {
@@ -258,17 +257,9 @@ export function groupIssues(
       if (!byTracker.has(key)) byTracker.set(key, { tracker, rows: [], errors: [], more: [] });
       const group = byTracker.get(key)!;
       if (!group.tracker.configured && tracker.configured) group.tracker = tracker;
-      if (
-        Object.keys(page.nextCursors).some(
-          (c) => c.startsWith(`${tracker.host} `) && !continued.has(c),
-        )
-      )
-        group.more.push(environmentId);
     }
-    // Rows of a scope another environment already carries on are dropped as duplicates, so only
-    // the first environment to hold a scope's pages offers its next one.
-    for (const c of [...Object.keys(page.nextCursors), ...Object.keys(page.depth)])
-      continued.add(c);
+    const kept = new Set<string>();
+    const duplicated = new Set<string>();
     for (const entry of page.entries) {
       const key = issueTrackerKey(entry);
       const group = byTracker.get(key);
@@ -282,9 +273,20 @@ export function groupIssues(
       )
         continue;
       // Environments holding the same repository answer the same issue; the first one keeps it.
-      if (listed.has(entry.url)) continue;
+      if (listed.has(entry.url)) {
+        duplicated.add(key);
+        continue;
+      }
       listed.add(entry.url);
+      kept.add(key);
       group.rows.push({ ...entry, environmentId });
+    }
+    for (const tracker of page.answer.trackers) {
+      const key = issueTrackerKey(tracker);
+      // Its next page would only repeat rows another environment lists, as all of these did.
+      if (duplicated.has(key) && !kept.has(key)) continue;
+      if (Object.keys(page.nextCursors).some((c) => c.startsWith(`${tracker.host} `)))
+        byTracker.get(key)!.more.push(environmentId);
     }
     for (const error of page.errors) {
       const project = projects.find(

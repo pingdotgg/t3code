@@ -278,5 +278,34 @@ describe("groupIssues", () => {
     );
     const [group] = groupIssues(held, "", []);
     expect(group!.more).toEqual([environmentId]);
+
+    // Two Linear workspaces can both have an ENG team: the same cursor key, different issues.
+    const linear = { ...github, tracker: "linear", host: "linear.app" } as IssueTrackerSummary;
+    const workspace = (name: string) =>
+      answer({
+        trackers: [linear],
+        entries: [
+          entry({
+            key: "ENG-1",
+            tracker: "linear" as IssueTrackerKind,
+            host: "linear.app",
+            scope: "ENG",
+            url: `https://linear.app/${name}/issue/ENG-1`,
+          }),
+        ],
+        nextCursors: { "linear.app eng": "next" },
+      });
+    const [workspaces] = groupIssues(
+      holdIssuePages(
+        [
+          [environmentId, workspace("acme")],
+          ["env-2" as EnvironmentId, workspace("globex")],
+        ],
+        new Map(),
+      ),
+      "",
+      [],
+    );
+    expect(workspaces!.more).toEqual([environmentId, "env-2"]);
   });
 });
