@@ -644,7 +644,7 @@ function withRateLimitBackoff(
       : { getChangeRequestChecks: wrap("getChangeRequestChecks", api.getChangeRequestChecks) }),
     ...(api.getChangeRequestHead === undefined
       ? {}
-      : { getChangeRequestHead: wrap("getChangeRequestHead", api.getChangeRequestHead) }),
+      : { getChangeRequestHead: interactive("getChangeRequestHead", api.getChangeRequestHead) }),
     ...(api.getChangeRequestSummary === undefined
       ? {}
       : {
