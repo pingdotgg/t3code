@@ -24,6 +24,10 @@ export interface ProviderAuthController {
   ) => Effect.Effect<ProviderAuthState, ProviderSetupError>;
   readonly isChangingCredentials?: Effect.Effect<boolean>;
   readonly invalidate?: Effect.Effect<void>;
+  /** Emits when the account changed outside T3, such as `codex login` in a terminal. */
+  readonly externalChanges?: Stream.Stream<void>;
+  /** For the driver: the account changed outside T3. Ignored while a sign-in here is changing it. */
+  readonly reportExternalChange?: Effect.Effect<void>;
   readonly refreshMethods?: Effect.Effect<void>;
   readonly removeMethod?: (
     methodId: string,

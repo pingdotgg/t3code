@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off - Effect's symlink cannot make the Windows junction.
+import * as NodeFSP from "node:fs/promises";
+
 import { ProviderDriverKind, type CodexSettings } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -183,6 +186,14 @@ function isNotSymlinkError(error: PlatformError.PlatformError): boolean {
   );
 }
 
+function isPermissionDenied(error: PlatformError.PlatformError): boolean {
+  const cause = error.reason.cause;
+  return (
+    error.reason._tag === "PermissionDenied" ||
+    (typeof cause === "object" && cause !== null && "code" in cause && cause.code === "EPERM")
+  );
+}
+
 const readLinkState = Effect.fn("CodexHomeLayout.readLinkState")(function* (input: {
   readonly fileSystem: FileSystem.FileSystem;
   readonly sharedHomePath: string;
@@ -256,7 +267,33 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
     linkPath: link,
   });
 
+  const windows = (yield* HostProcess.Platform) === "win32";
+  // Windows refuses symlinks without Developer Mode. A junction links a folder without that
+  // right; a file gets a hard link, or a copy across volumes, refreshed on every setup.
+  const linkWithoutSymlinkRight = Effect.gen(function* () {
+    const info = yield* input.fileSystem.stat(target);
+    if (info.type === "Directory") {
+      return yield* Effect.tryPromise({
+        try: () => NodeFSP.symlink(target, link, "junction"),
+        catch: (cause) =>
+          PlatformError.systemError({
+            _tag: "Unknown",
+            module: "FileSystem",
+            method: "symlink",
+            pathOrDescriptor: link,
+            cause,
+          }),
+      });
+    }
+    return yield* input.fileSystem
+      .link(target, link)
+      .pipe(Effect.catch(() => input.fileSystem.copyFile(target, link)));
+  });
   const createLink = input.fileSystem.symlink(target, link).pipe(
+    Effect.catchIf(
+      (error) => windows && isPermissionDenied(error),
+      () => linkWithoutSymlinkRight,
+    ),
     Effect.catchTags({
       PlatformError: (cause) =>
         new CodexShadowHomeFileSystemError({
@@ -270,6 +307,31 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
         }),
     }),
   );
+
+  if (state._tag === "NotSymlink" && windows) {
+    const isFile = (filePath: string) =>
+      input.fileSystem.stat(filePath).pipe(
+        Effect.map((info) => info.type === "File"),
+        Effect.orElseSucceed(() => false),
+      );
+    // A hard link or copy from an earlier setup; replace it so the shared file wins again.
+    if ((yield* isFile(link)) && (yield* isFile(target))) {
+      yield* input.fileSystem.remove(link).pipe(
+        Effect.catchTags({
+          PlatformError: (cause) =>
+            new CodexShadowHomeFileSystemError({
+              sharedHomePath: input.sharedHomePath,
+              effectiveHomePath: input.effectiveHomePath,
+              operation: "remove",
+              path: link,
+              entryName: input.entryName,
+              cause,
+            }),
+        }),
+      );
+      return yield* createLink;
+    }
+  }
 
   if (state._tag === "NotSymlink") {
     if (!REPLACEABLE_SHARED_RUNTIME_ENTRIES.has(input.entryName)) {
