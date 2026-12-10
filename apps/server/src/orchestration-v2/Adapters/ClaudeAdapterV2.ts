@@ -2030,6 +2030,13 @@ export const layerQueryRunner: Layer.Layer<
             signal: spawnOptions.signal,
             windowsHide: true,
           });
+          if (unit !== undefined && stopScope !== undefined) {
+            // The job holds what the CLI starts, including work whose shell has exited.
+            const hold = (pid: number) => runFork(agentScope.hold(unit, pid));
+            if (child.pid !== undefined) hold(child.pid);
+            else child.once("spawn", () => child.pid !== undefined && hold(child.pid));
+            child.once("exit", stopScope);
+          }
           child.stderr.setEncoding("utf8").on("data", (chunk: string) => options.stderr?.(chunk));
           return child;
         });

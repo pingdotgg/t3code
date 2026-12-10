@@ -374,7 +374,9 @@ export const OpenInPicker = memo(function OpenInPicker({
             aria-hidden="true"
             className={cn("size-3.5", getOpenInIconClass(primaryOption.kind))}
           />
-        ) : null}
+        ) : (
+          <SquareArrowOutUpRightIcon aria-hidden="true" className="size-3.5" />
+        )}
         <span
           className={
             compact

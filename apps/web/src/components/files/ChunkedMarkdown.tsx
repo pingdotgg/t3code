@@ -48,6 +48,12 @@ const CHUNK_FOOTNOTES_ONLY: MarkdownExtensions = { footnotes: "only" };
 
 const NO_EXTENSIONS: MarkdownExtensions = {};
 
+function chunkExtensions(footnotesMode: "omit" | "omit-seeded" | undefined) {
+  if (footnotesMode === "omit-seeded") return CHUNK_FOOTNOTES_OMIT_SEEDED;
+  if (footnotesMode === "omit") return CHUNK_FOOTNOTES_OMIT;
+  return undefined;
+}
+
 interface LinkBase {
   readonly cwd: string;
   readonly dir: string;
@@ -169,9 +175,18 @@ export function renderedMarkdownText(
   return blocks.join("\0");
 }
 
-// A piece's shown text for find, parsed once. Splitting a file again makes new chunk and
-// footnote objects, so entries for old text are dropped with them.
+// A piece's shown text for find and its fragment ids, parsed once. Splitting a file again makes
+// new chunk and footnote objects, so entries for old text are dropped with them.
 const findTextByPiece = new WeakMap<object, string>();
+const fragmentIdsByPiece = new WeakMap<object, Set<string>>();
+
+function collectFragmentIds(node: Nodes, ids = new Set<string>()): Set<string> {
+  if (node.type !== "element" && node.type !== "root") return ids;
+  const id = node.type === "element" ? node.properties.id : undefined;
+  if (typeof id === "string") ids.add(normalizeMarkdownFragmentId(id));
+  for (const child of node.children) collectFragmentIds(child, ids);
+  return ids;
+}
 
 const savedPositions = createPositionMemory<{
   readonly index: number;
@@ -277,11 +292,7 @@ export function ChunkedMarkdown(props: {
         maskMarkdownFrontmatter(prepared.text),
         math,
         linkBase,
-        prepared.footnotesMode === "omit-seeded"
-          ? CHUNK_FOOTNOTES_OMIT_SEEDED
-          : prepared.footnotesMode === "omit"
-            ? CHUNK_FOOTNOTES_OMIT
-            : undefined,
+        chunkExtensions(prepared.footnotesMode),
       );
     }
     findTextByPiece.set(piece, text);
@@ -289,9 +300,7 @@ export function ChunkedMarkdown(props: {
   };
 
   const handleFragmentClickCapture = (event: ReactMouseEvent<HTMLDivElement>) => {
-    // Without shared footnotes each piece keeps its own section, which ChatMarkdown resolves.
     if (
-      !props.footnotes ||
       event.defaultPrevented ||
       event.button !== 0 ||
       event.metaKey ||
@@ -311,11 +320,16 @@ export function ChunkedMarkdown(props: {
     if (!container) return;
 
     const normalizedId = normalizeMarkdownFragmentId(href);
-    const isFootnoteTarget = FOOTNOTE_TARGET_ID.test(normalizedId);
-    const refMatch = isFootnoteTarget ? null : FOOTNOTE_REF_ID.exec(normalizedId);
-    if (!isFootnoteTarget && !refMatch) return;
+    if (!normalizedId) return;
+    const isFootnoteTarget = Boolean(props.footnotes) && FOOTNOTE_TARGET_ID.test(normalizedId);
+    const refMatch =
+      props.footnotes && !isFootnoteTarget ? FOOTNOTE_REF_ID.exec(normalizedId) : null;
 
-    const local = findScopedFragmentTarget(container, normalizedId);
+    // The clicked piece first: without shared footnotes each piece keeps its own section.
+    const piece = anchor.closest<HTMLElement>(".chat-markdown");
+    const local =
+      (piece && findScopedFragmentTarget(piece, normalizedId)) ??
+      findScopedFragmentTarget(container, normalizedId);
     if (local) {
       event.preventDefault();
       event.stopPropagation();
@@ -326,10 +340,37 @@ export function ChunkedMarkdown(props: {
     let targetIndex: number | null = null;
     if (isFootnoteTarget) {
       targetIndex = footnotesItemIndex;
-    } else if (refMatch) {
+    } else if (props.footnotes && refMatch) {
       const fnNumber = Number(refMatch[1]);
       const occurrence = refMatch[2] ? Number(refMatch[2]) : 1;
       targetIndex = findFootnoteRefChunkIndex(props.footnotes, fnNumber, occurrence);
+    } else {
+      // The target, such as a heading, sits in a piece the list has not mounted.
+      const index = items.findIndex((item) => {
+        if (item.kind !== "chunk" || item.chunk.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS)
+          return false;
+        let ids = fragmentIdsByPiece.get(item.chunk);
+        if (!ids) {
+          const { text, footnotesMode } = prepareMarkdownChunk(
+            item.chunk.text,
+            item.index,
+            props.definitions,
+            props.footnotes,
+          );
+          ids = collectFragmentIds(
+            wordsHast(maskMarkdownFrontmatter(text), {
+              math,
+              breaks: false,
+              escapeHtml: false,
+              insights: false,
+              extensions: chunkExtensions(footnotesMode) ?? NO_EXTENSIONS,
+            }),
+          );
+          fragmentIdsByPiece.set(item.chunk, ids);
+        }
+        return ids.has(normalizedId);
+      });
+      targetIndex = index === -1 ? null : index;
     }
     if (targetIndex === null || !listRef.current) return;
 
@@ -450,12 +491,6 @@ export function ChunkedMarkdown(props: {
             props.definitions,
             props.footnotes,
           );
-          const extensions =
-            prepared.footnotesMode === "omit-seeded"
-              ? CHUNK_FOOTNOTES_OMIT_SEEDED
-              : prepared.footnotesMode === "omit"
-                ? CHUNK_FOOTNOTES_OMIT
-                : undefined;
           return (
             <div className="pb-5" data-markdown-find-row={item.index}>
               <FileMarkdownPreview
@@ -465,7 +500,7 @@ export function ChunkedMarkdown(props: {
                 threadRef={props.threadRef}
                 workspaceMutationId={props.workspaceMutationId}
                 className="mx-auto max-w-4xl px-6"
-                extensions={extensions}
+                extensions={chunkExtensions(prepared.footnotesMode)}
                 onTaskListChange={
                   onTaskListChange &&
                   ((input) =>

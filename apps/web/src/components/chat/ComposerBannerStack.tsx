@@ -107,7 +107,8 @@ function textElementOverflows(
   range: Range,
   recoveredWidth: number,
 ): boolean {
-  if (getComputedStyle(element).position === "absolute") return true;
+  if (getComputedStyle(element).position === "absolute" && Boolean(element.textContent?.trim()))
+    return true;
   const descendants = Array.from(element.querySelectorAll("*"));
   // An open popover inside a title mounts a position:fixed focus guard that stretches ancestor ranges to the viewport origin.
   const fixedGuards = descendants.filter((node) => getComputedStyle(node).position === "fixed");
