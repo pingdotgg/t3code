@@ -900,7 +900,8 @@ export type AcpSubagentSessionEvent =
       readonly type: "state";
       readonly childSessionId: string;
       readonly parentSessionId: string;
-      readonly status: "running" | "completed" | "failed" | "cancelled";
+      /** Omitted leaves the activity unchanged. */
+      readonly status?: "running" | "completed" | "failed" | "cancelled";
       readonly result: string | null;
       /** Omitted leaves the title unchanged. */
       readonly title?: string | null;
@@ -5914,7 +5915,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             child.parentSessionId = event.parentSessionId ?? child.parentSessionId;
             if (event.type === "state") {
               if (event.title !== undefined) child.title = event.title;
-              yield* setNativeChildState(child, event.status, event.result);
+              if (event.status !== undefined)
+                yield* setNativeChildState(child, event.status, event.result);
             } else {
               child.delegationId = event.delegationId;
               child.prompt = event.prompt;
@@ -5941,6 +5943,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             notification.sessionId === (yield* Ref.get(loadingSessionId))
           )
             return false;
+          // Children are announced before their traffic; other sessions keep their own routing.
+          if (!nativeChildren.has(notification.sessionId)) return false;
           if (yield* Ref.get(stoppedRunQuarantine)) return true;
           const update = notification.update;
           nativeChild(notification.sessionId).hasTraffic = true;
