@@ -586,6 +586,29 @@ describe("document preview contents", () => {
     );
   });
 
+  it("hides markers on an ODT list level whose number format is empty, but not on its sub-levels", async () => {
+    const ns =
+      'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"';
+    const archive = new JSZip().file(
+      "content.xml",
+      `<office:document-content ${ns}><office:automatic-styles>
+        <text:list-style style:name="Steps">
+          <text:list-level-style-number text:level="1" style:num-format=""/>
+          <text:list-level-style-number text:level="2" style:num-format="a"/>
+        </text:list-style>
+      </office:automatic-styles><office:body><office:text>
+        <text:list text:style-name="Steps"><text:list-item><text:p>Note</text:p>
+          <text:list><text:list-item><text:p>Letter</text:p></text:list-item></text:list>
+        </text:list-item></text:list>
+      </office:text></office:body></office:document-content>`.replaceAll(/>\s+</g, "><"),
+    );
+    const result = await openDocument(archive, "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      '<ul data-odf-unmarked><li><p>Note</p><ol type="a"><li><p>Letter</p></li></ol></li></ul>',
+    );
+  });
+
   it("keeps an ODP slide's indented bullets at their own levels", async () => {
     const ns =
       'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"';
