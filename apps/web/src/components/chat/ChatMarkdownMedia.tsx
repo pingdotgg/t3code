@@ -64,7 +64,7 @@ export function markdownImageSource(altSource: string, src: string, titleSuffix 
 }
 
 // Raw HTML sources keep spaces and parentheses that a bare Markdown destination cannot hold.
-function markdownDestination(src: string): string {
+export function markdownDestination(src: string): string {
   // Renderers keep escapes inside a drive path literally, so it keeps its backslashes as written.
   const windowsPath = isWindowsAbsolutePath(src);
   // A literal character reference would be decoded once the copy is pasted back, and `&amp;`
