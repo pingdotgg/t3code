@@ -61,8 +61,8 @@ function toolCallPatch(item: Pick<FileChange, "diffStr" | "fileName" | "changes"
 }
 
 // Claude records absolute paths; name files under the workspace relative to it, as other diffs do.
-// Only headers are rewritten: from the start, `diff --git`, `Index:`, or a `---` after an empty line
-// (ACP joins files that way; a hunk has no empty line) up to the first hunk.
+// Only headers are rewritten: from the start, `diff --git`, `Index:`, or a `---`/`+++` pair after an
+// empty line (ACP joins files that way) up to the first hunk.
 function relativeHeaderPaths(patch: string | undefined, workspaceRoot: string | undefined) {
   const windows = /^(?:[A-Za-z]:[\\/]|\\\\)/.test(workspaceRoot ?? "");
   const segments = workspaceRoot?.split(windows ? /[\\/]+/ : /\/+/);
@@ -96,7 +96,12 @@ function relativeHeaderPaths(patch: string | undefined, workspaceRoot: string | 
         return "Index: " + relative(line.slice("Index: ".length));
       }
       if (line.startsWith("@@")) inHeader = false;
-      else if (/^---[ \t]/.test(line) && /^\r?$/.test(lines[index - 1] ?? "")) inHeader = true;
+      else if (
+        /^---[ \t]/.test(line) &&
+        /^\r?$/.test(lines[index - 1] ?? "") &&
+        /^\+\+\+[ \t]/.test(lines[index + 1] ?? "")
+      )
+        inHeader = true;
       const name = inHeader ? /^(---|\+\+\+)(\s+)(.*\r?)$/.exec(line) : null;
       return name ? `${name[1]}${name[2]}${relative(name[3]!)}` : line;
     })
