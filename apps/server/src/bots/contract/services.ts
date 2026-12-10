@@ -227,13 +227,10 @@ export class BuiltInDesk extends Context.Service<
   }
 >()("t3/bots/contract/services/BuiltInDesk") {}
 
-export const templateLoaderLayer = Layer.effect(TemplateLoader, Templates.make).pipe(
+const templateLoaderLayer = Layer.effect(TemplateLoader, Templates.make).pipe(
   Layer.provide(ProcessRunner.layer),
 );
-export const botRegistryLayer = Layer.effect(
-  BotRegistry,
-  Effect.flatMap(TemplateLoader, Registry.make),
-);
+const botRegistryLayer = Layer.effect(BotRegistry, Effect.flatMap(TemplateLoader, Registry.make));
 
 export const botManagementLayer = botRegistryLayer.pipe(
   Layer.provideMerge(templateLoaderLayer),

@@ -150,7 +150,7 @@ const make = Effect.gen(function* () {
   return sql;
 });
 
-export const layerFromHome = (baseDir: string) =>
+const layerFromHome = (baseDir: string) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const path = yield* Path.Path;

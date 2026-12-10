@@ -551,7 +551,7 @@ import {
 import { VcsError } from "./vcs.ts";
 import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
 
-export const BOT_WS_METHODS = {
+const BOT_WS_METHODS = {
   botsList: "bots.list",
   botsSubscribe: "bots.subscribe",
   botRunsSubscribe: "botRuns.subscribe",

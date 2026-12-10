@@ -77,9 +77,10 @@ function BotSettledBanner({ threadRef }: { threadRef: ScopedThreadRef }) {
               environmentId: threadRef.environmentId,
               input: { threadId: threadRef.threadId, reason: "user" },
             });
-          } finally {
-            setRestoring(false);
+          } catch (error) {
+            console.error(error);
           }
+          setRestoring(false);
         }}
       >
         <T>Restore</T>
@@ -123,9 +124,10 @@ function HandoffPicker({
           const result = await handTo({ environmentId, input: { botId, threadId } });
           if (AsyncResult.isSuccess(result)) onDone();
           else setFailed(true);
-        } finally {
-          setSaving(false);
+        } catch {
+          setFailed(true);
         }
+        setSaving(false);
       }}
     >
       <DialogPanel>
