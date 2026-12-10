@@ -149,8 +149,9 @@ export function confirmProjectFileQueryData(
     saved: true,
     confirmingQuery: queryAtom,
   });
-  releaseUnsavedFile(atom);
+  // Refresh first: it restarts the idle read's TTL, so the read never outlives this overlay.
   appAtomRegistry.refresh(queryAtom);
+  releaseUnsavedFile(atom);
   return true;
 }
 

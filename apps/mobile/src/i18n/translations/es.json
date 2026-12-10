@@ -2408,8 +2408,6 @@
   "7649181bd2173f19": "Automático",
   "1c3550ca6f3e631a": "Los agentes también informan por su cuenta de los problemas que encuentran en T3 Code.",
   "7f4410b72f4ab572": ["Beta: ", ["feature"]],
-  "1c1929d5704758d3": "Entornos vinculados",
-  "c7bf5f50c9f01bd4": "Permite que los agentes de una máquina trabajen en tus otras máquinas, y los de ellas en esta. Actívalo en cada máquina. Mientras esté desactivado, no se inicia nada nuevo a través de un vínculo; las tareas en curso terminan.",
   "eaa192350a5a77de": "Checkout rápido de worktrees",
   "852caba091be79ab": "En un Mac, clona los nuevos worktrees desde un checkout en caché en la carpeta de inicio de T3 en lugar de escribir cada archivo. Usa el checkout normal de Git cuando no puede. Al desactivarlo se elimina la caché.",
   "6bcab932555ed08c": "Los informes se envían al equipo de T3. Los que solicitas se te muestran primero en una tarjeta, con un resumen de los turnos recientes. Activa «Incluir la conversación» ahí para añadir los mensajes de los turnos de los que trata el informe.",
@@ -8266,7 +8264,6 @@
   "8596c2ed86e11334": "Respuesta no válida del flujo de voz.",
   "f821e2d5a7b9f13b": "La conexión de voz se cerró. Vuelve a grabar.",
   "08a665e9d68c0120": "No se pudo conectar con la transcripción en directo.",
-  "83d4b58f3b272668": "Las grabaciones de voz están limitadas a cinco minutos.",
   "e5dd1bc7e06d05c5": "No se pudo enviar el audio del micrófono.",
   "2aa7bc5b038bc9b2": "No se pudo terminar la transcripción en directo.",
   "35bce3e0c031e2f9": "Falló la compactación del contexto",
@@ -14106,5 +14103,12 @@
     "% a estas alturas"
   ],
   "ab2a7b7700e6a0ea": "Trabajar en el issue",
-  "53ed925b476e251c": ["Trabajar en ", ["issue"]]
+  "53ed925b476e251c": ["Trabajar en ", ["issue"]],
+  "7a101aceb8045610": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " en ejecución"], "other": [["count"], " en ejecución"] }
+    ]
+  ]
 }

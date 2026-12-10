@@ -1337,7 +1337,10 @@ export function deriveEffectiveComposerModelState(input: {
           input.settings,
           input.providers,
           baseModelCandidate,
-          { preserveUnavailableSelection: preserveThreadModel },
+          {
+            preserveUnavailableSelection: preserveThreadModel,
+            preserveHiddenSelection: preserveThreadModel && input.threadStarted,
+          },
         )
       : null) ??
     // Antigravity has no static model or cross-account catalog fallback.
