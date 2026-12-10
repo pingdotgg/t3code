@@ -136,7 +136,8 @@ export function attachTimelineViewport(
   };
   // Clicking message text can leave DOM focus on body, and keyboard scrolling
   // bypasses wheel and pointer events, so scroll keys are heard app-wide.
-  // Body keys belong to the main timeline; a side chat's hears only its own.
+  // Body keys belong to the main timeline; a side chat's hears only its own,
+  // unless it is a thread pop-out alone in its window.
   const handleKeyDown = (event: KeyboardEvent, consumed: boolean) => {
     const shiftSpace = event.key === " " && event.shiftKey;
     const direction =
@@ -144,10 +145,10 @@ export function attachTimelineViewport(
     if (
       direction === null ||
       consumed ||
-      !(event.target instanceof Node) ||
+      !(event.target instanceof Node || event.target instanceof view.Node) ||
       (!scrollNode.contains(event.target) &&
         ((event.target !== doc.body && event.target !== doc.documentElement) ||
-          isInSideChatPane(scrollNode))) ||
+          (doc === document && isInSideChatPane(scrollNode)))) ||
       event.isComposing ||
       event.altKey ||
       event.ctrlKey ||
