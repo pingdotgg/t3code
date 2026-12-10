@@ -300,7 +300,6 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
                 operation: "start",
                 detail: "The provider did not advertise this sign-in method.",
               });
-            yield* stopSessions.pipe(Effect.ensuring(stopOwnedSessions));
             yield* options.authenticate(methodId, {
               flowId: id,
               expiresAt: flow.expiresAt,
@@ -332,6 +331,8 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
                 });
               }),
             });
+            // Running sessions keep their credentials until a sign-in actually replaces them.
+            yield* stopSessions.pipe(Effect.ensuring(stopOwnedSessions));
           }).pipe(
             Effect.scoped,
             Effect.timeoutOrElse({

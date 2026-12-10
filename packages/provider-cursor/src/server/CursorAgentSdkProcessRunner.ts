@@ -169,8 +169,12 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
           Effect.onError(() => teardownScope()),
           Effect.mapError((cause) => toRunnerError("worker.launch", cause)),
         );
+        const sanitizedHostEnvironment: NodeJS.ProcessEnv = {};
+        for (const [key, value] of Object.entries(hostEnvironment)) {
+          if (key.toUpperCase() !== "CURSOR_API_KEY") sanitizedHostEnvironment[key] = value;
+        }
         const env: NodeJS.ProcessEnv = {
-          ...hostEnvironment,
+          ...sanitizedHostEnvironment,
           ...launch.env,
           ELECTRON_RUN_AS_NODE: "1",
         };

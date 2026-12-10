@@ -59,6 +59,7 @@ import {
   antigravityAuthConfigIssue,
   antigravityAuthLabel,
   antigravityAuthUsesBrowser,
+  antigravityNeedsSshForFileStorage,
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
   prepareAntigravityProfile,
@@ -105,6 +106,7 @@ import {
   mergeProviderInstanceEnvironment,
   withVendorCliInstallPath,
 } from "@t3tools/provider-core/server/instanceEnvironment";
+import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { DeferringFailedCheck } from "@t3tools/provider-core/server/managedProvider";
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
 import { readProviderStatusCache, resolveProviderStatusCachePath } from "../providerStatusCache.ts";
@@ -411,24 +413,31 @@ export const AntigravityDriver: ProviderDriver<
     const currentCatalog = modelCatalog.current(DRIVER);
     const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
     const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
+    const homeDirectory = yield* HostProcess.HomeDirectory;
+    const configuredGac = environment?.findLast(
+      (entry) => entry.name.toUpperCase() === "GOOGLE_APPLICATION_CREDENTIALS",
+    )?.value;
     const settings = { ...config, enabled } satisfies AntigravitySettings;
+    const googleApplicationCredentials =
+      settings.authMethod === "agent-platform" &&
+      typeof configuredGac === "string" &&
+      configuredGac.trim().length > 0
+        ? expandHomePath(configuredGac.trim(), homeDirectory)
+        : undefined;
     const auth: AntigravityAuthConfig = {
       authMethod: settings.authMethod,
       // The instance registry has already read a referenced key from its secret provider.
       apiKey: settingsSecretLiteral(settings.apiKey),
       gcpProject: settings.gcpProject,
       gcpLocation: settings.gcpLocation,
+      ...(googleApplicationCredentials ? { googleApplicationCredentials } : {}),
     };
     const authConfigIssue = antigravityAuthConfigIssue(auth);
     const processEnvironment = yield* withVendorCliInstallPath(
       yield* mergeProviderInstanceEnvironment(environment),
     );
     const hostPlatform = yield* HostProcess.Platform;
-    const userHome = resolveAntigravityUserHome(
-      hostPlatform,
-      processEnvironment,
-      yield* HostProcess.HomeDirectory,
-    );
+    const userHome = resolveAntigravityUserHome(hostPlatform, processEnvironment, homeDirectory);
     const directories = yield* resolveAntigravityInstanceDirectories(
       host.paths.stateDir,
       instanceId,
@@ -607,6 +616,8 @@ export const AntigravityDriver: ProviderDriver<
       cwd: string,
       baseEnv: NodeJS.ProcessEnv,
       profileMcpLogFile?: string,
+      // `--login` keeps the SSH hint on every release; sessions need it only on old runtimes.
+      spoofSshConnection?: boolean,
     ): Effect.fn.Return<
       {
         readonly executable: AntigravityInstallation.AntigravityExecutable;
@@ -635,10 +646,15 @@ export const AntigravityDriver: ProviderDriver<
             }),
         ),
       );
+      const effectiveAuth: AntigravityAuthConfig = {
+        ...auth,
+        spoofSshConnection:
+          spoofSshConnection ?? antigravityNeedsSshForFileStorage(executable.version),
+      };
       const profile = yield* prepareAntigravityProfile({
         profileDirectory,
         baseEnv: processEnvironment,
-        auth,
+        auth: effectiveAuth,
         userHome,
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -678,7 +694,7 @@ export const AntigravityDriver: ProviderDriver<
           profile,
           cwd,
           baseEnv,
-          auth,
+          auth: effectiveAuth,
           logFile,
         }),
       };
@@ -862,7 +878,7 @@ export const AntigravityDriver: ProviderDriver<
               }),
           ),
         );
-      const { spawn } = yield* prepareSpawn(cwd, processEnvironment);
+      const { spawn } = yield* prepareSpawn(cwd, processEnvironment, undefined, true);
       const failed = (detail: string, cause?: unknown) =>
         new ProviderSetupError({ instanceId, operation: "start", detail, cause });
       // Without a display it prints the link only, instead of opening a browser on this machine.
