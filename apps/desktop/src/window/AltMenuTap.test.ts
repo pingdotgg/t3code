@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { makeAltMenuTap } from "./AltMenuTap.ts";
+import { isTypingInPage, makeAltMenuTap } from "./AltMenuTap.ts";
 
 const key = (type: "keyDown" | "keyUp", k: string, code: string, isAutoRepeat = false) => ({
   type,
@@ -67,5 +67,27 @@ describe("makeAltMenuTap", () => {
     tap.onKey(key("keyDown", "Alt", "AltLeft"));
     tap.onKey(key("keyUp", "Alt", "AltLeft"));
     expect(open).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("isTypingInPage", () => {
+  const page = (answer: Promise<unknown>) => ({
+    executeJavaScriptInIsolatedWorld: vi.fn(() => answer),
+  });
+
+  it("reports a focused text field, so a grabbed Alt+<key> leaves the composer focused", async () => {
+    await expect(isTypingInPage(page(Promise.resolve(true)))).resolves.toBe(true);
+  });
+
+  it("reports no text field, so the tap still opens the menu", async () => {
+    await expect(isTypingInPage(page(Promise.resolve(false)))).resolves.toBe(false);
+  });
+
+  it("opens the menu when the page check fails", async () => {
+    await expect(isTypingInPage(page(Promise.reject(new Error("gone"))))).resolves.toBe(false);
+  });
+
+  it("opens the menu when the page does not answer in time", async () => {
+    await expect(isTypingInPage(page(new Promise(() => {})), 10)).resolves.toBe(false);
   });
 });
