@@ -360,6 +360,8 @@ interface TerminalSessionState {
   pendingHistoryControlSequence: string;
   /** Recent queries history omits, by output sequence, for a viewer that missed them. */
   omittedQueries: Array<{ readonly sequence: number; readonly data: string }>;
+  /** Unanswered queries from this shell, or null once non-reply input rules out a saved script. */
+  startupQueries: string | null;
   pendingProcessEvents: Array<PendingProcessEvent | undefined>;
   pendingProcessEventIndex: number;
   processEventDrainRunning: boolean;
@@ -663,10 +665,32 @@ function advanceEventSequence(session: TerminalSessionState): {
 }
 
 function recordOmittedQueries(session: TerminalSessionState, sequence: number, data: string) {
+  if (session.startupQueries !== null && data.length <= MAX_OMITTED_QUERIES_LENGTH) {
+    session.startupQueries = (session.startupQueries + data).slice(-MAX_OMITTED_QUERIES_LENGTH);
+  }
   const queries = [...session.omittedQueries, { sequence, data }];
   let length = queries.reduce((total, query) => total + query.data.length, 0);
   while (length > MAX_OMITTED_QUERIES_LENGTH) length -= queries.shift()!.data.length;
   session.omittedQueries = queries;
+}
+
+// Some clients send unmarked replies. Only a complete answer to an outstanding query can
+// precede a script, regardless of the client's reply flag. Each query allows one answer.
+function consumeStartupReply(queries: string, data: string): string | null {
+  if (!queries || !data.startsWith("\x1b")) return null;
+  let query: string | RegExp;
+  if (/^\x1b\[\d{1,5};\d{1,5}R$/.test(data)) query = "\x1b[6n";
+  else if (data === "\x1b[0n") query = "\x1b[5n";
+  else if (/^\x1b\[\?\d{1,5}(?:;\d{1,5}){0,64}c$/.test(data)) query = /\x1b(?:\[0?c|Z)/;
+  else if (/^\x1b\[>\d{1,5};\d{1,5};\d{1,5}c$/.test(data)) query = /\x1b\[>0?c/;
+  else if (/^\x1b\[\?\d{1,5}u$/.test(data)) query = "\x1b[?u";
+  else if (/^\x1b\[\??\d{1,5};[0-4]\$y$/.test(data)) query = data.slice(0, -4) + "$p";
+  else if (/^\x1b\]1[012];rgb:[\da-f]{4}\/[\da-f]{4}\/[\da-f]{4}(?:\x07|\x1b\\)$/i.test(data)) {
+    const prefix = data.slice(0, 5) + "?";
+    query = prefix + (queries.includes(prefix + "\x07") ? "\x07" : "\x1b\\");
+  } else return null;
+  const remaining = queries.replace(query, "");
+  return remaining === queries ? null : remaining;
 }
 
 /**
@@ -2461,6 +2485,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   >();
   // Output that keeps arriving would otherwise start a probe as soon as the last one ends.
   const rawInputProbeSpacing = "250 millis";
+  // Allow for a startup banner and a throttled prompt probe, even when the editor draws nothing.
+  const shortScriptWait = "1500 millis";
   // Long enough for slow startup files; a shell with no line editor never reads raw.
   const rawInputWait = "60 seconds";
 
@@ -2483,10 +2509,19 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     });
     yield* Effect.gen(function* () {
       let firstWake = true;
-      while (!exited && session.process === process && session.status === "running") {
+      let lastRawQueries = "";
+      while (session.process === process && session.status === "running") {
+        if (exited) return;
         const next = Deferred.makeUnsafe<void>();
         changed = next;
-        if ((yield* canonicalInput(process)) !== true) return;
+        const queries = session.startupQueries;
+        if ((yield* canonicalInput(process)) !== true) {
+          // An rc file can briefly read raw to get a terminal reply. Confirm once after
+          // the next output or idle interval, even if the renderer never answers.
+          const pending = session.startupQueries || queries;
+          if (!pending || pending === lastRawQueries) return;
+          lastRawQueries = pending;
+        }
         yield* Deferred.await(next).pipe(Effect.timeoutOption("1 second"));
         // Check the first prompt immediately. Throttle subsequent output from startup scripts.
         if (!exited && !firstWake) yield* Effect.sleep(rawInputProbeSpacing);
@@ -3548,6 +3583,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             };
             yield* modifyManagerState((state) => {
               session.process = ptyProcess;
+              session.startupQueries = "";
               session.shell = spawnResult.shell;
               session.pid = processPid;
               session.status = "running";
@@ -3956,6 +3992,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         outputDeltaTrailingHighSurrogate: false,
         pendingHistoryControlSequence: "",
         omittedQueries: [],
+        startupQueries: null,
         pendingProcessEvents: [],
         pendingProcessEventIndex: 0,
         processEventDrainRunning: false,
@@ -4651,8 +4688,14 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     }
 
     // Ordinary keystrokes must still reach a startup prompt while a script waits for the shell.
-    const freshScript = input.expectedCheckout !== undefined && session.inputCount === 0;
-    if (!input.reply && canonicalLineBytes !== undefined) {
+    const script = input.expectedCheckout !== undefined;
+    if (script && session.startupQueries === null) return yield* new TerminalProcessChangedError();
+    if (!script && session.startupQueries !== null) {
+      session.startupQueries =
+        phase || input.binary ? null : consumeStartupReply(session.startupQueries, input.data);
+    }
+    const reply = input.reply || (!script && session.startupQueries !== null);
+    if (!reply && canonicalLineBytes !== undefined) {
       // Input after a held line that has no Enter yet continues that line, so it keeps its place.
       let held = heldLines.get(process);
       // Ctrl+C or Ctrl+D cancels the held line and reaches the shell at once.
@@ -4672,10 +4715,10 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       const raw =
         firstInputs.get(process) ??
         (overlong || !watchedInputs.has(process) ? yield* watchRawInput(session, process) : true);
-      if (freshScript && !overlong && raw !== true) {
+      if (script && !overlong && raw !== true) {
         // Otherwise the kernel can echo the script before the shell echoes it again.
         // A shell without a line editor can still accept a short command.
-        yield* Deferred.await(raw).pipe(Effect.timeoutOption(rawInputProbeSpacing));
+        yield* Deferred.await(raw).pipe(Effect.timeoutOption(shortScriptWait));
       }
       if (overlong && raw !== true) {
         // A split write's first chunk stays cancellable even when it happens to end a line.
@@ -4726,13 +4769,14 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       if (
         session.process !== process ||
         session.status !== "running" ||
-        (freshScript && session.inputCount !== 0)
+        (script && session.startupQueries === null)
       ) {
         return yield* new TerminalProcessChangedError();
       }
       if (!activePastes.has(process)) break;
     }
     if (phase !== "start" || viewerId === undefined) {
+      if (script) session.startupQueries = null;
       yield* writeData(input.data, input.binary);
       return true;
     }
