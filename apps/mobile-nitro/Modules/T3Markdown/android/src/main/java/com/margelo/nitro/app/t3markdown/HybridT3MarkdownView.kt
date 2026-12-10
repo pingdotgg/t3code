@@ -1667,7 +1667,7 @@ private constructor(
           autolink != null -> appendLink(sb, autolink, autolink, context)
           mailAutolink != null -> appendLink(sb, mailAutolink, "mailto:$mailAutolink", context)
           bareUrl != null -> {
-            val cleaned = bareUrl.trimEnd('.', ',', ';', ':', ')', ']')
+            val cleaned = bareUrl.trimEnd('.', ',', ';', ':', ')', ']', '…', '”', '’', '»', '›')
             appendLink(sb, cleaned, cleaned, context)
             if (cleaned.length < bareUrl.length) sb.append(bareUrl, cleaned.length, bareUrl.length)
           }

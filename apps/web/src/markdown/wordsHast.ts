@@ -810,20 +810,20 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
       const label = child.children.length === 1 ? child.children[0] : undefined;
       const start = child.position?.start.offset;
       const end = child.position?.end.offset;
-      // GFM ends a bare URL only at whitespace; in prose a curly quote or guillemet ends it too.
+      // GFM keeps a closing curly quote, guillemet or ellipsis at the end of a bare URL.
       if (
         label?.type === "text" &&
         start !== undefined &&
         walk.source.slice(start, end) === label.value
       ) {
-        let kept = label.value.split(/[“”‘’«»„‟‹›]/u, 1)[0]!;
-        while (/[.,;:!?…]$/u.test(kept) || (kept.endsWith(")") && unbalanced(kept))) {
+        let kept = label.value;
+        while (/[.,;:!?…”’»›]$/u.test(kept) || (kept.endsWith(")") && unbalanced(kept))) {
           kept = kept.slice(0, -1);
         }
         const rest = label.value.slice(kept.length);
         // Words percent-encodes the href, so the cut part is matched in that form.
         const encodedRest = encodeURI(rest);
-        if (/[“”‘’«»„‟‹›…]/u.test(rest) && props.href.endsWith(encodedRest)) {
+        if (/[…”’»›]/u.test(rest) && props.href.endsWith(encodedRest)) {
           props.href = props.href.slice(0, -encodedRest.length);
           label.value = kept;
           children.splice(index + 1, 0, { type: "text", value: rest });
