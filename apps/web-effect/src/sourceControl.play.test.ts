@@ -272,6 +272,22 @@ it.effect("issues: detail activity, state changes, labels and comments", () =>
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("issues and pull requests: label pickers find labels typed without their accents", () =>
+  Effect.gen(function* () {
+    const issues = yield* HtmlPlay.make(underI18n(IssuesView), { theme: "dark" });
+    yield* issues.click(HtmlLocator.role("button", { name: /^#98 / }));
+    yield* issues.click(HtmlLocator.role("button", { name: "Change labels" }));
+    yield* issues.type(HtmlLocator.label("Search labels"), "documentacion");
+    yield* issues.expect(Locator.text("documentación")).toExist();
+
+    const pullRequests = yield* HtmlPlay.make(underI18n(PullRequestsView), { theme: "dark" });
+    yield* pullRequests.click(HtmlLocator.role("button", { name: /^#142 / }));
+    yield* pullRequests.click(HtmlLocator.role("button", { name: "Change labels" }));
+    yield* pullRequests.type(HtmlLocator.label("Search labels"), "documentacion");
+    yield* pullRequests.expect(Locator.text("documentación")).toExist();
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("Cmd/Ctrl+Alt+Enter in an issue's comment box does not post", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(underI18n(IssuesView), { theme: "dark" });

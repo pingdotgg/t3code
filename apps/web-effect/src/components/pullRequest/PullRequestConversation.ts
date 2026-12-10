@@ -6,6 +6,7 @@ import { canEditPullRequestComment } from "@t3tools/client-runtime/pull-request-
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { canReactPullRequestComment } from "@t3tools/client-runtime/pull-request-reactions";
 import { mergeReviewerCandidates } from "@t3tools/client-runtime/pull-request-reviewers";
+import { matchingPullRequestLabels } from "@t3tools/client-runtime/pull-request-selection";
 import {
   type EnvironmentId,
   pullRequestConversationThreads,
@@ -509,34 +510,30 @@ function PickerPopover(h: DetailH, model: DetailState, kind: "labels" | "reviewe
       : null;
   const rows =
     kind === "labels"
-      ? (model.labelCandidates ?? [])
-          .filter((entry) => query.length === 0 || entry.name.toLowerCase().includes(query))
-          .map((entry) =>
-            PlainButton(h, {
-              onPress: Msg.PressedToggleLabel({ name: entry.name, applied: !entry.isApplied }),
-            })
-              .key(entry.name)
-              .attr("role", "menuitemcheckbox")
-              .attr("aria-checked", entry.isApplied ? "true" : "false")
-              .class(PICKER_ROW_CLASS)
-              .children(
-                h.span
-                  .attr("aria-hidden", "true")
-                  .class("size-2 shrink-0 rounded-full bg-muted-foreground")
-                  .style(
-                    entry.color ? { backgroundColor: `#${entry.color.replace(/^#/, "")}` } : {},
-                  ),
-                h.span
-                  .class("min-w-0 flex-1 truncate")
-                  .children(
-                    entry.name,
-                    entry.description
-                      ? h.span.class("text-muted-foreground").children(` · ${entry.description}`)
-                      : null,
-                  ),
-                check(entry.isApplied, m(msg({ context: "label is applied" })`Applied`)),
-              ),
-          )
+      ? matchingPullRequestLabels(model.labelCandidates ?? [], model.pickerQuery).map((entry) =>
+          PlainButton(h, {
+            onPress: Msg.PressedToggleLabel({ name: entry.name, applied: !entry.isApplied }),
+          })
+            .key(entry.name)
+            .attr("role", "menuitemcheckbox")
+            .attr("aria-checked", entry.isApplied ? "true" : "false")
+            .class(PICKER_ROW_CLASS)
+            .children(
+              h.span
+                .attr("aria-hidden", "true")
+                .class("size-2 shrink-0 rounded-full bg-muted-foreground")
+                .style(entry.color ? { backgroundColor: `#${entry.color.replace(/^#/, "")}` } : {}),
+              h.span
+                .class("min-w-0 flex-1 truncate")
+                .children(
+                  entry.name,
+                  entry.description
+                    ? h.span.class("text-muted-foreground").children(` · ${entry.description}`)
+                    : null,
+                ),
+              check(entry.isApplied, m(msg({ context: "label is applied" })`Applied`)),
+            ),
+        )
       : mergeReviewerCandidates(model.reviewerCandidates ?? [], [], model.pickerQuery).map(
           (entry) =>
             PlainButton(h, {

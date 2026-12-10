@@ -2,6 +2,7 @@ import { Command, Component, Mount, Query, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 import { issueEventSentence, issueWriteAccess } from "@t3tools/client-runtime/issue-presentation";
 import { foldSearchText } from "@t3tools/shared/path";
+import { matchingIssueLabels } from "@t3tools/client-runtime/issue-selection";
 import {
   IssueCandidates,
   IssueComment,
@@ -963,29 +964,26 @@ export const IssueDetailPanel = Html.component({
 
       const pickerPanel = (kind: "labels" | "assignees") => {
         if (model.picker !== kind) return null;
-        const query = model.pickerQuery.trim().toLowerCase();
         const candidates = model.candidates;
         const rows =
           candidates === null
             ? []
             : kind === "labels"
-              ? candidates.labels
-                  .filter((label) => query.length === 0 || label.name.toLowerCase().includes(query))
-                  .map((label) => {
-                    const applied = detail.labels.some((l) => l.name === label.name);
-                    return Button(h, {
-                      variant: "picker-row",
-                      size: "compact",
-                      onPress: Msg.PressedToggleLabel({ name: label.name }),
-                    })
-                      .key(label.name)
-                      .attr("role", "menuitemcheckbox")
-                      .attr("aria-checked", applied ? "true" : "false")
-                      .children(
-                        h.span.class("w-3 shrink-0").children(applied ? Icons.check(h, 11) : null),
-                        LabelChip(h, label),
-                      );
+              ? matchingIssueLabels(candidates.labels, model.pickerQuery).map((label) => {
+                  const applied = detail.labels.some((l) => l.name === label.name);
+                  return Button(h, {
+                    variant: "picker-row",
+                    size: "compact",
+                    onPress: Msg.PressedToggleLabel({ name: label.name }),
                   })
+                    .key(label.name)
+                    .attr("role", "menuitemcheckbox")
+                    .attr("aria-checked", applied ? "true" : "false")
+                    .children(
+                      h.span.class("w-3 shrink-0").children(applied ? Icons.check(h, 11) : null),
+                      LabelChip(h, label),
+                    );
+                })
               : matchingAssignees(candidates.assignees, model.pickerQuery).map((person) => {
                   const assigned = detail.assignees.some((a) => a.login === person.login);
                   return Button(h, {

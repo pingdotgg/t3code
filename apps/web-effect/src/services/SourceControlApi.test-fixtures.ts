@@ -437,6 +437,7 @@ const memoryLabelCandidates = [
   { name: "effect-ui", color: "7057ff", description: null },
   { name: "ui", color: "0e8a16", description: null },
   { name: "markdown", color: "1d76db", description: null },
+  { name: "documentación", color: "0075ca", description: null },
 ];
 
 const prMatches = (pr: MemoryPullRequest, ref: { readonly number: number }) =>
