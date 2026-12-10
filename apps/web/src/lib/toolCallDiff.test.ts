@@ -149,6 +149,16 @@ describe("toolCallDiff", () => {
     expect(
       paths(toolCallDiff({ fileName: `${root}/a.ts`, diffStr: twoFiles }, root).patch),
     ).toEqual(["a.ts", `backup${root}/b.ts`]);
+    // ACP joins files with an empty line, not `diff --git`; CRLF headers keep their line endings.
+    const acp = `--- ${root}/a.ts\n+++ ${root}/a.ts\n${hunk}\n--- ${root}/b.ts\n+++ ${root}/b.ts\n${hunk}`;
+    expect(paths(toolCallDiff({ fileName: `${root}/a.ts`, diffStr: acp }, root).patch)).toEqual([
+      "a.ts",
+      "b.ts",
+    ]);
+    const crlf = acp.replaceAll("\n", "\r\n");
+    expect(toolCallDiff({ fileName: `${root}/a.ts`, diffStr: crlf }, root).patch).toBe(
+      crlf.replaceAll(`${root}/`, ""),
+    );
     // Only where a name starts: a quoted name with a space before the root.
     expect(
       paths(toolCallDiff({ fileName: `${root}/docs ${root}/a.md`, diffStr: hunk }, root).patch),
