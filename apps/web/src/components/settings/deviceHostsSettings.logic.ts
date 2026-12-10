@@ -57,7 +57,10 @@ const sameDestination = (candidate: SshDeviceHostConfig, other: SshDeviceHostCon
   candidate.port === other.port &&
   candidate.identityFile === other.identityFile;
 
-/** Saving an edit to a host no list holds anymore would add it back. */
+/**
+ * Saving an edit to a host no list holds anymore would add it back or overwrite its replacement.
+ * Another machine holds the same host under its own id only with the same name, as grouping requires.
+ */
 export function deviceHostRemoved(
   lists: ReadonlyArray<ReadonlyArray<SshDeviceHostConfig>>,
   original: SshDeviceHostConfig,
@@ -65,7 +68,11 @@ export function deviceHostRemoved(
   return (
     lists.length > 0 &&
     !lists.some((hosts) =>
-      hosts.some((host) => host.id === original.id || sameDestination(host, original)),
+      hosts.some(
+        (host) =>
+          host.id === original.id ||
+          (host.label === original.label && sameDestination(host, original)),
+      ),
     )
   );
 }
