@@ -10,7 +10,7 @@ import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { Command, Flag } from "effect/cli";
-import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 // Release notes cover web, desktop, and server. Mobile ships its own store notes.
@@ -29,6 +29,11 @@ Lead with new capabilities. Give a bug fix its own bullet only when the source s
 Each bullet has a short feature name and one sentence of at most 20 words. Say what the user can do or what now works. Use product names people see in the app and leave out protocol or implementation details. Describe the shipped behavior at the end of the range. Mark user-accessible Labs or beta features "(beta)". Skip dev-only features. No title, headings, introduction, example prompts, hype, PR numbers, or em dashes.
 
 Return JSON with a "highlights" array. For each highlight, give "label" (plain text, no final period), "detail" (one sentence), and "commits" (the bracketed input numbers of all commits it covers). Use the subjects and PR descriptions as source material. The release script adds the formatting, count of remaining fixes and performance improvements, and contributor credit.`;
+
+// Stable releases also draft the in-app "what's new" entry a maintainer edits into apps/marketing/src/whats-new.
+const WHATS_NEW_INSTRUCTIONS = `
+
+Also return "whatsNew", a draft for the dialog the app shows after this update. Give "headline" (at most 10 words, no final period), "note" (two or three sentences in first person plural, warm and specific about what changed, no hype, no exclamation marks), and "highlights": three to five of your highlights as "title" and "body" (one sentence a user can act on). Use only changes from the input.`;
 
 class EmptyReleaseRangeError extends Schema.TaggedError<EmptyReleaseRangeError>()(
   "EmptyReleaseRangeError",
@@ -89,16 +94,37 @@ const ReleaseHighlights = Schema.Struct({
 });
 const decodeHighlights = Schema.decodeUnknownOption(Schema.fromJsonString(ReleaseHighlights));
 
+const WhatsNewDraft = Schema.Struct({
+  whatsNew: Schema.Struct({
+    headline: Schema.NonEmptyString,
+    note: Schema.NonEmptyString,
+    highlights: Schema.Array(
+      Schema.Struct({ title: Schema.NonEmptyString, body: Schema.NonEmptyString }),
+    ),
+  }),
+});
+const decodeWhatsNewDraft = Schema.decodeUnknownOption(Schema.fromJsonString(WhatsNewDraft));
+
+class SummaryRequestError extends Schema.TaggedError<SummaryRequestError>()("SummaryRequestError", {
+  status: Schema.Number,
+  body: Schema.String,
+}) {}
+
 export function formatReleaseSummary(
   commits: ReadonlyArray<ReleaseCommit>,
   selected: (typeof ReleaseHighlights.Type)["highlights"],
 ): Option.Option<string> {
-  const highlights = selected.slice(0, 7);
+  // A citation out of range or of a mobile-only commit loses that citation, not the summary.
+  const highlights = selected
+    .flatMap((highlight) => {
+      const cited = highlight.commits.filter((id) => {
+        const commit = commits[id - 1];
+        return commit !== undefined && isReleaseNoteCommit(commit);
+      });
+      return cited.length === 0 ? [] : [{ ...highlight, commits: cited }];
+    })
+    .slice(0, 7);
   const covered = new Set(highlights.flatMap((highlight) => highlight.commits));
-  for (const id of covered) {
-    const commit = commits[id - 1];
-    if (!commit || !isReleaseNoteCommit(commit)) return Option.none();
-  }
   const bullets = highlights.map(
     ({ label, detail }) => `- **${label.replace(/\.$/, "")}.** ${detail}`,
   );
@@ -287,18 +313,38 @@ const readFullChangelog = Effect.fn("generateReleaseNotes.readFullChangelog")(fu
   return (yield* decodeJson(GeneratedNotes)(response)).body;
 });
 
-export function readReleaseHighlights(response: typeof SummaryResponse.Type) {
+function readResponseText(response: typeof SummaryResponse.Type) {
   // An incomplete response can carry partial text; publishing it would cut the notes short.
   if (response.status !== "completed") return Option.none();
-  const text = response.output
-    .flatMap((item) => item.content ?? [])
-    .flatMap((part) => (part.type === "output_text" && part.text ? [part.text] : []))
-    .join("")
-    .trim();
-  return Option.map(decodeHighlights(text), ({ highlights }) => highlights);
+  return Option.some(
+    response.output
+      .flatMap((item) => item.content ?? [])
+      .flatMap((part) => (part.type === "output_text" && part.text ? [part.text] : []))
+      .join("")
+      .trim(),
+  );
 }
 
-const summarize = Effect.fn("generateReleaseNotes.summarize")(function* (input: string) {
+export function readReleaseHighlights(response: typeof SummaryResponse.Type) {
+  return Option.map(
+    Option.flatMap(readResponseText(response), decodeHighlights),
+    ({ highlights }) => highlights,
+  );
+}
+
+/** The draft manifest entry for apps/marketing/src/whats-new; a maintainer adds media. */
+function formatWhatsNewDraft(version: string, response: typeof SummaryResponse.Type) {
+  return Option.map(
+    Option.flatMap(readResponseText(response), decodeWhatsNewDraft),
+    ({ whatsNew }) =>
+      `${JSON.stringify({ version: version.replace(/^v/, ""), date: new Date().toISOString().slice(0, 10), ...whatsNew }, null, 2)}\n`,
+  );
+}
+
+const summarize = Effect.fn("generateReleaseNotes.summarize")(function* (
+  input: string,
+  stable: boolean,
+) {
   const apiKey = yield* Config.Redacted("OPENAI_API_KEY");
   const httpClient = yield* HttpClient.HttpClient;
   const response = yield* HttpClientRequest.post("https://api.openai.com/v1/responses").pipe(
@@ -306,13 +352,21 @@ const summarize = Effect.fn("generateReleaseNotes.summarize")(function* (input: 
     HttpClientRequest.bodyJson({
       model: SUMMARY_MODEL,
       reasoning: { effort: "low" },
-      instructions: SUMMARY_INSTRUCTIONS,
+      instructions: stable ? SUMMARY_INSTRUCTIONS + WHATS_NEW_INSTRUCTIONS : SUMMARY_INSTRUCTIONS,
       text: { format: { type: "json_object" } },
       input: `Choose highlights as JSON from these commits:\n${input}`,
     }),
     Effect.flatMap(httpClient.execute),
-    Effect.flatMap(HttpClientResponse.filterStatusOk),
-    Effect.flatMap((response) => response.json),
+    // The API explains a 400 in its body; without it a failed release cannot be diagnosed.
+    Effect.flatMap((response) =>
+      response.status >= 200 && response.status < 300
+        ? response.json
+        : Effect.flatMap(response.text, (body) =>
+            Effect.fail(
+              new SummaryRequestError({ status: response.status, body: body.slice(0, 2000) }),
+            ),
+          ),
+    ),
     Effect.flatMap(Schema.decodeUnknownEffect(SummaryResponse)),
     Effect.timeout("3 minutes"),
   );
@@ -323,7 +377,7 @@ const summarize = Effect.fn("generateReleaseNotes.summarize")(function* (input: 
       outputTokens: response.usage?.output_tokens,
     }),
   );
-  return readReleaseHighlights(response);
+  return response;
 });
 
 const command = Command.make(
@@ -335,8 +389,12 @@ const command = Command.make(
     previousTag: Flag.String("previous-tag").pipe(Flag.withDescription("Previous release tag.")),
     version: Flag.String("version").pipe(Flag.withDescription("Version shown in the header.")),
     output: Flag.String("output").pipe(Flag.withDescription("File to write the notes to.")),
+    whatsNewOutput: Flag.String("whats-new-output").pipe(
+      Flag.withDescription("File for a stable release's draft what's new entry."),
+      Flag.optional,
+    ),
   },
-  ({ repository, tag, ref, previousTag, version, output }) =>
+  ({ repository, tag, ref, previousTag, version, output, whatsNewOutput }) =>
     Effect.gen(function* () {
       const allCommits = yield* readCommits(previousTag, ref);
       // The spawner ignores exit codes, so a failed git log shows up as an empty range.
@@ -359,14 +417,21 @@ const command = Command.make(
         countContributors(allCommits, pullRequests),
       );
       const input = buildSummaryInput(allCommits, pullRequests);
-      const selected = input === "" ? Option.some([]) : yield* summarize(input);
+      const stable = !version.includes("-");
+      const response = input === "" ? undefined : yield* summarize(input, stable);
+      const selected = response === undefined ? Option.some([]) : readReleaseHighlights(response);
+      const fs = yield* FileSystem.FileSystem;
+      const draft =
+        response === undefined || !stable ? Option.none() : formatWhatsNewDraft(version, response);
+      if (Option.isSome(draft) && Option.isSome(whatsNewOutput)) {
+        yield* fs.writeFileString(whatsNewOutput.value, draft.value);
+      }
       const summary = Option.flatMap(selected, (highlights) =>
         formatReleaseSummary(allCommits, highlights),
       );
       if (Option.isNone(summary)) {
         return yield* Effect.logWarning("no release summary, leaving GitHub's notes in place");
       }
-      const fs = yield* FileSystem.FileSystem;
       // Publish uses the file when it exists, so a partial write must never land at `output`.
       yield* fs.writeFileString(
         `${output}.tmp`,
