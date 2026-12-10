@@ -1,6 +1,6 @@
-# RIPARIAN.md — RiparianDev/racode Fork Guide
+# RIPARIAN.md — RiparianDev/racode (RA Code) Fork Guide
 
-This repository (`RiparianDev/racode`) is Riparian's fork of `pingdotgg/t3code`. Read this alongside [AGENTS.md](AGENTS.md) before making changes.
+This repository (`RiparianDev/racode`) is **RA Code (RiparianAi Code)** — RiparianAi's maintained fork of `pingdotgg/t3code`, tailored to work seamlessly with **PCB** and the RiparianAi platform (Cloud, On-Prem, and Air-Gapped). Read this alongside [AGENTS.md](AGENTS.md) before making changes.
 
 ## Hard Rules for This Fork
 
@@ -17,7 +17,8 @@ This repository (`RiparianDev/racode`) is Riparian's fork of `pingdotgg/t3code`.
    - **Cloud mode (`authMode: "clerk"`)**: upstream Clerk + relay flow must continue working unchanged.
    - **On-Prem mode (`authMode: "riparian"`)**: runtime `window.__RIPARIAN_CONFIG__` (injected by `docker/t3code-web-entrypoint.sh` into `/config.js`) switches web/mobile/server to Riparian local auth (`GET /api/v1/auth/relay-token`), private-network Go On-Prem Relay URLs, and customer-hosted `/releases/t3code/install.{sh,ps1}` + `/releases/` download links with zero Clerk/Cloudflare/PlanetScale calls.
 5. **Trademarks & Branding.**
-   - Follow [TRADEMARK.md](TRADEMARK.md): upstream's MIT license covers source code only, not T3 Code trademarks or branding. Do not ship T3 Code marks in customer-facing Riparian releases once branding is applied.
+   - Follow [TRADEMARK.md](TRADEMARK.md): upstream's MIT license covers source code only, not T3 Code trademarks or branding. Do not ship T3 Code marks in customer-facing RiparianAi releases.
+   - Customer-facing branding ("RA Code" / "RiparianAi Code" / "RA Connect") is isolated via `packages/shared/src/riparianBrand.ts`, `apps/web/src/riparian/gtCompat.tsx`, the desktop/mobile `i18n/messages.ts` seams, and the RA Code icons in `assets/prod/` + `apps/web/public/` so weekly upstream merges stay low-conflict.
 
 ## Companion Repository & Container Build
 

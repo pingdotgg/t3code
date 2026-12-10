@@ -1,4 +1,5 @@
 import { resolveLocaleSelection } from "@t3tools/client-runtime/locales";
+import { rebrandCustomerText, rebrandTranslationCatalog } from "@t3tools/shared/riparianBrand";
 import { initializeGT, m as gtM, setLocale, type M } from "gt-i18n";
 import { useSyncExternalStore } from "react";
 
@@ -36,7 +37,7 @@ export function ensureGTInitialized(): Promise<void> {
     locales: [...SUPPORTED_LOCALES],
     loadTranslations: async (locale) => {
       const load = CATALOGS[locale];
-      return load ? (await load()).default : {};
+      return load ? rebrandTranslationCatalog((await load()).default) : {};
     },
   }).catch((error) => {
     gtInitPromise = undefined;
@@ -55,9 +56,11 @@ let requestedGeneration = 0;
 function makeResolver(locale: string): MessageResolver {
   if (locale === DEFAULT_LOCALE) {
     return ((message, values) => {
-      if (message == null || typeof message === "string") return message;
+      if (message == null) return message;
+      if (typeof message === "string") return rebrandCustomerText(message);
       void ensureGTInitialized();
-      return gtM(message, values);
+      const resolved = gtM(message, values);
+      return typeof resolved === "string" ? rebrandCustomerText(resolved) : resolved;
     }) as MessageResolver;
   }
   const plainCache = new Map<string, string>();
@@ -67,11 +70,13 @@ function makeResolver(locale: string): MessageResolver {
     if (typeof message === "string") {
       const cached = plainCache.get(message);
       if (cached !== undefined) return cached;
-      const resolved = gtM(message, values);
+      const raw = gtM(message, values);
+      const resolved = typeof raw === "string" ? rebrandCustomerText(raw) : raw;
       plainCache.set(message, resolved);
       return resolved;
     }
-    return gtM(message, values);
+    const resolved = gtM(message, values);
+    return typeof resolved === "string" ? rebrandCustomerText(resolved) : resolved;
   }) as MessageResolver;
 }
 

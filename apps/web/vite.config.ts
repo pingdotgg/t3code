@@ -384,7 +384,7 @@ function bootstrapTitlePlugin(): Plugin {
         hostedAppChannel: configuredHostedAppChannel,
         development,
       });
-      const title = formatAppDisplayName({ baseName: "T3 Code", stageLabel });
+      const title = formatAppDisplayName({ baseName: "RA Code", stageLabel });
       return html.replace(/<title>[^<]*<\/title>/, `<title>${title}</title>`);
     },
   };
@@ -403,6 +403,13 @@ const clerkReactUpstreamTarget = (() => {
     return NodePath.dirname(requireFromWeb.resolve("@clerk/react/package.json"));
   } catch {
     return requireFromWeb.resolve("@clerk/react");
+  }
+})();
+const gtReactUpstreamTarget = (() => {
+  try {
+    return NodePath.dirname(requireFromWeb.resolve("gt-react/package.json"));
+  } catch {
+    return requireFromWeb.resolve("gt-react");
   }
 })();
 
@@ -499,6 +506,14 @@ export default defineConfig(({ command, mode }) => {
         {
           find: /^@clerk\/react-upstream$/,
           replacement: clerkReactUpstreamTarget,
+        },
+        {
+          find: /^gt-react$/,
+          replacement: NodePath.resolve(import.meta.dirname, "src/riparian/gtCompat.tsx"),
+        },
+        {
+          find: /^gt-react-upstream$/,
+          replacement: gtReactUpstreamTarget,
         },
       ],
     },

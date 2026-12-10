@@ -747,6 +747,10 @@
     "./turnFoldReplies": {
       "types": "./src/turnFoldReplies.ts",
       "import": "./src/turnFoldReplies.ts"
+    },
+    "./riparianBrand": {
+      "types": "./src/riparianBrand.ts",
+      "import": "./src/riparianBrand.ts"
     }
   },
   "scripts": {
