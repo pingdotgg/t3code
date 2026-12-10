@@ -326,16 +326,15 @@ export async function rewindToMessage(input: {
         formatInlineContextReference(terminalContextReference(restored)),
       );
     }
-    // Diff comments go back as drafts too, reminted when the draft already uses the chip id.
+    // Diff comments go back as drafts; the store replaces by id, so a held id gets a fresh one.
     const heldReviewComments = store.getComposerDraft(draftTarget)?.reviewComments ?? [];
     const reviewComments: ReviewCommentContext[] = [];
     for (const candidate of message.context?.records ?? []) {
       const record = asKnownContextRecord(candidate);
       if (record?.kind !== "review-comment") continue;
       const imported = reviewCommentFromRecord(record);
-      const importedContextId = reviewCommentContextId(imported.id);
       const restored = [...heldReviewComments, ...reviewComments].some(
-        (entry) => reviewCommentContextId(entry.id) === importedContextId,
+        (entry) => entry.id === imported.id,
       )
         ? { ...imported, id: randomUUID() }
         : imported;
