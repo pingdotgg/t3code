@@ -2513,6 +2513,14 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
           .pipe(Effect.forkScoped);
         const parentReq = yield* h.harness.awaitRequest();
 
+        yield* h.claude.emitAndWait(
+          F.taskStarted({
+            taskId: "child-worker",
+            toolUseId: "toolu-child-worker",
+            description: "Clean the build",
+            taskType: "local_agent",
+          }),
+        );
         const childPerm = yield* h.claude
           .requestToolPermission({
             toolName: "Bash",
