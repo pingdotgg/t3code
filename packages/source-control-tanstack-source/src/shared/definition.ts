@@ -68,6 +68,14 @@ function canonicalRepositoryKey(key: string): string | null {
     : null;
 }
 
+function sameRepository(left: string, right: string): boolean {
+  const key = (value: string) => {
+    const path = canonicalRepositoryPath(value);
+    return canonicalRepositoryKey(path) ?? path;
+  };
+  return key(left) === key(right);
+}
+
 /** Keys drop the owner's `@`, so a project's repository is `owner/name` as the API names it. */
 function repositoryKeyFromRemote(key: string): string | null {
   // Remote parsing spells the `@` percent-encoded.
@@ -191,16 +199,9 @@ export const definition = defineSourceControl({
     isTanStackSourceHost(hostname)
       ? { kind: KIND, name: "TanStack Source", baseUrl: `https://${TANSTACK_SOURCE_HOST}` }
       : null,
-  isChangeRequestInRepository: (identity, link) => {
-    if (!isChangeRequestOnProjectHost(projectChangeRequestHost(identity, KIND), identity, link))
-      return false;
-    const projectKey = canonicalRepositoryPath(identity.canonicalKey);
-    const linkKey = canonicalRepositoryPath(`${link.host}/${link.repository}`);
-    return (
-      (canonicalRepositoryKey(projectKey) ?? projectKey) ===
-      (canonicalRepositoryKey(linkKey) ?? linkKey)
-    );
-  },
+  isChangeRequestInRepository: (identity, link) =>
+    isChangeRequestOnProjectHost(projectChangeRequestHost(identity, KIND), identity, link) &&
+    sameRepository(identity.canonicalKey, `${link.host}/${link.repository}`),
   canReadChangeRequestOnHost: (identity, link) =>
     isChangeRequestOnProjectHost(projectChangeRequestHost(identity, KIND), identity, link),
   settings,
