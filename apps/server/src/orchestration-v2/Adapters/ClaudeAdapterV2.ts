@@ -6999,6 +6999,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           new Map<string, PendingClaudeRuntimeRequest>(),
         );
         const mcpElicitationSessionGrants = yield* Ref.make(new Set<string>());
+        // Claude ranks a permissions.ask rule above the session allow rule a session approval
+        // returns, so T3 remembers whole-tool session grants for those calls itself.
+        const askRuleSessionGrants = yield* Ref.make(new Set<string>());
         // Background local_bash tasks can trigger wake turns on the query stream with no active provider turn.
         const lastTurnRouteByNativeThread = yield* Ref.make(
           new Map<
@@ -14308,7 +14311,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             } satisfies PermissionResult;
           }
 
-          if (!requiresClaudeApproval(context)) {
+          if (
+            !requiresClaudeApproval(context) ||
+            (callbackOptions.matchedAskRule !== undefined &&
+              (yield* Ref.get(askRuleSessionGrants)).has(toolName))
+          ) {
             return {
               behavior: "allow",
               updatedInput: toolInput,
@@ -14404,7 +14411,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           );
           if (!(yield* Deferred.isDone(decision))) yield* cancelWithdrawnRequest(artifacts);
 
-          return permissionResultFromDecision({
+          const result = permissionResultFromDecision({
             toolName,
             ...resolvedDecision,
             toolInput,
@@ -14414,6 +14421,21 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ? {}
               : { suggestions: callbackOptions.suggestions }),
           });
+          if (
+            callbackOptions.matchedAskRule !== undefined &&
+            result.behavior === "allow" &&
+            result.updatedPermissions?.some(
+              (update) =>
+                update.type === "addRules" &&
+                update.behavior === "allow" &&
+                update.rules.some(
+                  (rule) => rule.toolName === toolName && rule.ruleContent === undefined,
+                ),
+            ) === true
+          ) {
+            yield* Ref.update(askRuleSessionGrants, (current) => new Set(current).add(toolName));
+          }
+          return result;
         });
 
         const canUseTool: CanUseTool = (toolName, toolInput, callbackOptions) =>
