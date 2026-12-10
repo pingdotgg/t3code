@@ -18676,6 +18676,7 @@
   "a844a27ea5562bea": "Sammanslagning kör den senaste nyttolasten en gång när fönstret från den första leveransen stängs. Tomma nycklar körs som vanligt.",
   "3251afd79525a3fd": "Kräv signatur",
   "c44384bc2871dca0": "Avvisa begäranden utan en giltig HMAC-SHA256-signatur av brödtexten.",
+  "b2c855fe7aff25cf": "Kör den",
   "aceef99b454c3fd2": "Kör kl.",
   "06c1387ed52a09c7": "på",
   "c252355a8f2e8f2d": "Kör var",
