@@ -19417,6 +19417,16 @@
       }
     ]
   ],
+  "4982cc81f15d2b83": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "day",
+        "other": "days"
+      }
+    ]
+  ],
   "14c0cbf099871015": "In",
   "449d7c48b8113f6a": "Today",
   "e5ff1b8fe8ba62ee": "Choices in every snooze menu, listed soonest first. Weekdays mean the next one after today.",

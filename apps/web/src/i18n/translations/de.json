@@ -19705,6 +19705,16 @@
       }
     ]
   ],
+  "4982cc81f15d2b83": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Tag",
+        "other": "Tagen"
+      }
+    ]
+  ],
   "14c0cbf099871015": "In",
   "449d7c48b8113f6a": "Heute",
   "e5ff1b8fe8ba62ee": "Auswahlmöglichkeiten in jedem Zurückstellen-Menü, die nächste zuerst. Wochentage meinen den nächsten nach heute.",

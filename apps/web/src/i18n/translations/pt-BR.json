@@ -19666,6 +19666,16 @@
       }
     ]
   ],
+  "4982cc81f15d2b83": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "dia",
+        "other": "dias"
+      }
+    ]
+  ],
   "14c0cbf099871015": "Em",
   "449d7c48b8113f6a": "Hoje",
   "e5ff1b8fe8ba62ee": "Opções de todos os menus de adiar, da mais próxima para a mais distante. Dias da semana significam o próximo depois de hoje.",
