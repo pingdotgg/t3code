@@ -22,6 +22,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as TestClock from "effect/testing/TestClock";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import {
@@ -659,20 +660,72 @@ describe("cached VCS refs", () => {
     }),
   );
 
-  it.effect("surfaces GitCommandError from vcsListRefs instead of retrying forever", () =>
+  it.effect(
+    "surfaces a corrupt-repository GitCommandError from vcsListRefs instead of retrying",
+    () =>
+      Effect.gen(function* () {
+        const calls = yield* Ref.make(0);
+        const gitError = new GitCommandError({
+          operation: "GitVcsDriver.listRefs.snapshotRefs",
+          command: "git",
+          cwd: "/repo",
+          reason: "corrupt_repository",
+          detail:
+            "The Git repository has missing or corrupt objects. Run git fsck in the repository to inspect and repair it.",
+        });
+        const client = {
+          [WS_METHODS.vcsListRefs]: () =>
+            Ref.updateAndGet(calls, (count) => count + 1).pipe(
+              Effect.andThen(Effect.fail(gitError)),
+            ),
+        } as unknown as WsRpcProtocolClient;
+        const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+          target: TARGET,
+          state: yield* SubscriptionRef.make(CONNECTED_CONNECTION_STATE),
+          session: yield* SubscriptionRef.make(Option.some(session(client))),
+          prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
+          connect: Effect.void,
+          disconnect: Effect.void,
+          retryNow: Effect.void,
+        } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+
+        const failure = yield* Stream.unwrap(
+          makeCachedVcsRefsChanges({ cwd: "/repo", limit: 100 }).pipe(
+            Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+            Effect.provideService(Persistence.EnvironmentCacheStore, cacheWithRefs(Option.none())),
+          ),
+        ).pipe(Stream.runCollect, Effect.flip);
+
+        expect(failure).toBe(gitError);
+        expect(yield* Ref.get(calls)).toBe(1);
+      }),
+  );
+
+  it.effect("retries a transient GitCommandError from vcsListRefs", () =>
     Effect.gen(function* () {
       const calls = yield* Ref.make(0);
-      const gitError = new GitCommandError({
-        operation: "GitVcsDriver.listRefs.snapshotRefs",
-        command: "git",
-        cwd: "/repo",
-        reason: "corrupt_repository",
-        detail:
-          "The Git repository has missing or corrupt objects. Run git fsck in the repository to inspect and repair it.",
-      });
+      const firstFailed = yield* Deferred.make<void>();
       const client = {
         [WS_METHODS.vcsListRefs]: () =>
-          Ref.updateAndGet(calls, (count) => count + 1).pipe(Effect.andThen(Effect.fail(gitError))),
+          Ref.updateAndGet(calls, (count) => count + 1).pipe(
+            Effect.flatMap((count) =>
+              count === 1
+                ? Deferred.succeed(firstFailed, undefined).pipe(
+                    Effect.andThen(
+                      Effect.fail(
+                        new GitCommandError({
+                          operation: "GitVcsDriver.listRefs.snapshotRefs",
+                          command: "git",
+                          cwd: "/repo",
+                          reason: "config_locked",
+                          detail: "config locked",
+                        }),
+                      ),
+                    ),
+                  )
+                : Effect.succeed(LIVE_REFS),
+            ),
+          ),
       } as unknown as WsRpcProtocolClient;
       const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
         target: TARGET,
@@ -684,15 +737,17 @@ describe("cached VCS refs", () => {
         retryNow: Effect.void,
       } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
 
-      const failure = yield* Stream.unwrap(
+      const fiber = yield* Stream.unwrap(
         makeCachedVcsRefsChanges({ cwd: "/repo", limit: 100 }).pipe(
           Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
           Effect.provideService(Persistence.EnvironmentCacheStore, cacheWithRefs(Option.none())),
         ),
-      ).pipe(Stream.runCollect, Effect.flip);
+      ).pipe(Stream.runHead, Effect.forkChild);
 
-      expect(failure).toBe(gitError);
-      expect(yield* Ref.get(calls)).toBe(1);
+      yield* Deferred.await(firstFailed);
+      yield* TestClock.adjust("1 second");
+      expect(Option.getOrThrow(yield* Fiber.join(fiber))).toEqual(LIVE_REFS);
+      expect(yield* Ref.get(calls)).toBe(2);
     }),
   );
 

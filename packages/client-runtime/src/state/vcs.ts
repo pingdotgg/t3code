@@ -60,6 +60,15 @@ const VCS_REFS_RETRY_SCHEDULE = Schedule.exponential("1 second").pipe(
   ),
 );
 
+// Locks and spawn hiccups clear on their own; these failures need the user to act.
+function isPermanentVcsRefsFailure(error: { readonly _tag: string; readonly reason?: unknown }) {
+  return (
+    error._tag === "EnvironmentAuthorizationError" ||
+    (error._tag === "GitCommandError" &&
+      (error.reason === "corrupt_repository" || error.reason === "not_a_repository"))
+  );
+}
+
 function canUseVcsRefsCache(input: VcsListRefsInput): boolean {
   return (
     input.query === undefined &&
@@ -227,9 +236,7 @@ export const makeCachedVcsRefsChanges = Effect.fn("CachedVcsRefsState.makeChange
               ),
               Effect.retry({
                 schedule: VCS_REFS_RETRY_SCHEDULE,
-                while: (error) =>
-                  error._tag !== "GitCommandError" &&
-                  error._tag !== "EnvironmentAuthorizationError",
+                while: (error) => !isPermanentVcsRefsFailure(error),
               }),
             ),
           ).pipe(

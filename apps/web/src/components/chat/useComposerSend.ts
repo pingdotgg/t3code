@@ -1096,7 +1096,7 @@ export function useComposerSend(input: ComposerSendInput) {
       freshContext: freshArm !== undefined,
     });
     if (missingWorktreeBaseBranch) {
-      const branchListError = readBranchListError(environmentId, activeProject.workspaceRoot);
+      const branchListError = await readBranchListError(environmentId, activeProject.workspaceRoot);
       const environmentLabel =
         logicalProjectEnvironments.length > 1
           ? (readEnvironmentPresentation(environmentId)?.entry.target.label ?? null)

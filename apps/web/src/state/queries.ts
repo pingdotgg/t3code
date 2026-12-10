@@ -266,14 +266,39 @@ function formatBranchListError(cause: Cause.Cause<unknown>, resolve: MessageReso
   );
 }
 
-export function readBranchListError(
+const BRANCH_LIST_ERROR_WAIT_MS = 3_000;
+
+// Sending can be the first read of refs, so give an in-flight first load a moment to fail.
+export async function readBranchListError(
   environmentId: EnvironmentId,
   cwd: string,
   resolve: MessageResolver = m,
-): string | null {
-  const result = appAtomRegistry.get(
-    vcsRefPageAtom(JSON.stringify([environmentId, cwd, ""]), undefined),
-  );
+): Promise<string | null> {
+  const atom = vcsRefPageAtom(JSON.stringify([environmentId, cwd, ""]), undefined);
+  const isSettled = (result: AsyncResult.AsyncResult<unknown, unknown>) =>
+    !AsyncResult.isInitial(result) && !AsyncResult.isWaiting(result);
+  const result = await new Promise<AsyncResult.AsyncResult<unknown, unknown>>((settle) => {
+    let latest = appAtomRegistry.get(atom);
+    if (isSettled(latest)) {
+      settle(latest);
+      return;
+    }
+    let done = false;
+    let unsubscribe: (() => void) | undefined;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timeout);
+      unsubscribe?.();
+      settle(latest);
+    };
+    const timeout = setTimeout(finish, BRANCH_LIST_ERROR_WAIT_MS);
+    unsubscribe = appAtomRegistry.subscribe(atom, (next) => {
+      latest = next;
+      if (isSettled(next)) finish();
+    });
+    if (done) unsubscribe();
+  });
   return result._tag === "Failure" ? formatBranchListError(result.cause, resolve) : null;
 }
 
