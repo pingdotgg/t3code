@@ -52,6 +52,10 @@ it.live("answers content searches with git grep while a slow content index build
     yield* fileSystem.writeFileString(path.join(cwd, ".ignore"), "out/\n");
     yield* fileSystem.makeDirectory(path.join(cwd, "out/deep"), { recursive: true });
     yield* fileSystem.writeFileString(path.join(cwd, "out/deep/g.txt"), "needle\n");
+    // Oversized untracked files must be excluded before git grep loads them whole into RAM.
+    const oversized = Buffer.alloc(10 * 1024 * 1024 + 64, " ");
+    oversized.write("needle\n", 0, "utf8");
+    yield* fileSystem.writeFile(path.join(cwd, "oversized.txt"), oversized);
 
     let isWarmupComplete = false;
     const grep = vi.fn(async () => ({

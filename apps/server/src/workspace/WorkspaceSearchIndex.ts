@@ -62,6 +62,10 @@ export const WORKSPACE_INDEX_IDLE_TTL = "15 minutes";
 const CONTENT_SEARCH_TIME_BUDGET_MS = 250;
 const CONTENT_SEARCH_MAX_MATCHES_PER_FILE = 100;
 const GIT_GREP_MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
+// Match fff's content cap: git grep loads a whole file before -I detects NUL bytes.
+const GIT_GREP_MAX_FILE_BYTES = 10 * 1024 * 1024;
+const GIT_GREP_MAX_EXCLUDED_OVERSIZED_PATHS = 256;
+const GIT_GREP_STAT_CONCURRENCY = 16;
 // fff's lineContent cap; matches past it are reported without ranges.
 const CONTENT_LINE_MAX_LENGTH = 512;
 const SYMLINK_SCAN_CONCURRENCY = 16;
@@ -1146,6 +1150,108 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     return !contentIndexPending;
   });
 
+  const listOversizedGitGrepPaths = Effect.fn("WorkspaceSearchIndex.listOversizedGitGrepPaths")(
+    function* () {
+      const oversized = new Set<string>();
+      const [tracked, working] = yield* Effect.all(
+        [
+          vcsProcess
+            .run({
+              operation: "WorkspaceSearchIndex.gitGrepSizeCheck",
+              command: "git",
+              args: [
+                "-c",
+                "core.quotePath=false",
+                "-c",
+                "core.fsmonitor=false",
+                "ls-tree",
+                "-r",
+                "-l",
+                "-z",
+                "HEAD",
+                "--",
+                ".",
+              ],
+              cwd,
+              allowNonZeroExit: true,
+              timeoutMs: 10_000,
+              maxOutputBytes: 16 * 1024 * 1024,
+              outputMode: "truncate",
+            })
+            .pipe(Effect.option),
+          vcsProcess
+            .run({
+              operation: "WorkspaceSearchIndex.gitGrepSizeCheck",
+              command: "git",
+              args: [
+                "-c",
+                "core.quotePath=false",
+                "-c",
+                "core.fsmonitor=false",
+                "ls-files",
+                "--others",
+                "--modified",
+                "--exclude-standard",
+                "-z",
+                "--",
+                ".",
+              ],
+              cwd,
+              allowNonZeroExit: true,
+              timeoutMs: 10_000,
+              maxOutputBytes: 16 * 1024 * 1024,
+              outputMode: "truncate",
+            })
+            .pipe(Effect.option),
+        ],
+        { concurrency: 2 },
+      );
+
+      if (Option.isNone(tracked) || Option.isNone(working) || working.value.exitCode !== 0) {
+        return Option.none<ReadonlyArray<string>>();
+      }
+
+      if (tracked.value.exitCode === 0) {
+        if (tracked.value.stdoutTruncated) return Option.none<ReadonlyArray<string>>();
+        for (const entry of tracked.value.stdout.split("\0")) {
+          if (!entry) continue;
+          const tab = entry.indexOf("\t");
+          if (tab === -1) continue;
+          const [, type, , size] = entry.slice(0, tab).split(/ +/);
+          if (type === "blob" && Number(size) > GIT_GREP_MAX_FILE_BYTES) {
+            oversized.add(entry.slice(tab + 1));
+          }
+        }
+      }
+
+      if (working.value.stdoutTruncated) return Option.none<ReadonlyArray<string>>();
+      const candidatePaths = working.value.stdout
+        .split("\0")
+        .filter((relativePath) => relativePath.length > 0 && !oversized.has(relativePath));
+      yield* Effect.forEach(
+        candidatePaths,
+        (relativePath) =>
+          fileSystem.stat(path.join(cwd, relativePath)).pipe(
+            Effect.tap((info) =>
+              Effect.sync(() => {
+                if (info.type === "File" && Number(info.size) > GIT_GREP_MAX_FILE_BYTES) {
+                  oversized.add(relativePath);
+                }
+              }),
+            ),
+            Effect.ignore,
+          ),
+        { concurrency: GIT_GREP_STAT_CONCURRENCY, discard: true },
+      );
+
+      if (oversized.size > GIT_GREP_MAX_EXCLUDED_OVERSIZED_PATHS) {
+        return Option.none<ReadonlyArray<string>>();
+      }
+      return Option.some<ReadonlyArray<string>>([...oversized]);
+    },
+  );
+
+  const gitGrepPermit = yield* Semaphore.make(1);
   const runGitGrep = Effect.fn("WorkspaceSearchIndex.runGitGrep")(function* (
     pattern: string,
     options: {
@@ -1169,6 +1275,9 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
           "grep.column=false",
           "-c",
           "grep.fullName=false",
+          // Cap worker threads so large files cannot multiply in-memory buffers across all cores.
+          "-c",
+          "grep.threads=2",
           "-c",
           "submodule.recurse=false",
           "grep",
@@ -1195,23 +1304,49 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
         maxOutputBytes: GIT_GREP_MAX_OUTPUT_BYTES,
         outputMode: "truncate",
         appendTruncationMarker: false,
+        concurrency: { key: "WorkspaceSearchIndex.gitGrep", limit: 2 },
       });
-    return yield* Effect.gen(function* () {
-      const main = yield* grep([], []);
-      // A truncated first pass ends mid-record, so nothing can follow it.
-      if (reincludedPaths.length === 0 || main.exitCode > 1 || main.stdoutTruncated) return main;
-      const reincluded = yield* grep(
-        ["--no-exclude-standard"],
-        reincludedPaths.map((relativePath) => `:(literal)${relativePath}`),
-      );
-      if (reincluded.exitCode > 1) return reincluded;
-      return {
-        ...main,
-        exitCode: Math.min(main.exitCode, reincluded.exitCode),
-        stdout: main.stdout + reincluded.stdout,
-        stdoutTruncated: reincluded.stdoutTruncated,
-      };
-    }).pipe(Effect.option);
+    return yield* gitGrepPermit.withPermits(1)(
+      Effect.gen(function* () {
+        if (yield* isContentIndexReady()) return Option.none<VcsProcess.VcsProcessOutput>();
+        const oversizedPaths = yield* listOversizedGitGrepPaths();
+        if (Option.isNone(oversizedPaths)) return Option.none<VcsProcess.VcsProcessOutput>();
+        const oversizedExcludes = oversizedPaths.value.map(
+          (relativePath) => `:(exclude,literal)${relativePath}`,
+        );
+        const mainPathspecs = oversizedExcludes.length > 0 ? [".", ...oversizedExcludes] : [];
+        const main = yield* grep([], mainPathspecs).pipe(Effect.option);
+        if (Option.isNone(main)) return main;
+        // A truncated first pass ends mid-record, so nothing can follow it.
+        if (reincludedPaths.length === 0 || main.value.exitCode > 1 || main.value.stdoutTruncated) {
+          return main;
+        }
+        const smallReincluded: string[] = [];
+        for (const relativePath of reincludedPaths) {
+          const info = yield* fileSystem.stat(path.join(cwd, relativePath)).pipe(Effect.option);
+          if (
+            Option.isSome(info) &&
+            info.value.type === "File" &&
+            Number(info.value.size) > GIT_GREP_MAX_FILE_BYTES
+          ) {
+            continue;
+          }
+          smallReincluded.push(`:(literal)${relativePath}`);
+        }
+        if (smallReincluded.length === 0) return main;
+        const reincluded = yield* grep(["--no-exclude-standard"], smallReincluded).pipe(
+          Effect.option,
+        );
+        if (Option.isNone(reincluded)) return reincluded;
+        if (reincluded.value.exitCode > 1) return reincluded;
+        return Option.some({
+          ...main.value,
+          exitCode: Math.min(main.value.exitCode, reincluded.value.exitCode),
+          stdout: main.value.stdout + reincluded.value.stdout,
+          stdoutTruncated: reincluded.value.stdoutTruncated,
+        });
+      }),
+    );
   });
 
   // fff leaves out what `.ignore` files exclude, which git cannot evaluate; the nearest
