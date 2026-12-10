@@ -1679,6 +1679,10 @@ it.live("a thread whose only queued message is held after its turn ended can be 
         projectId: ProjectId.make("project:box"),
       });
       expect(moved.state).toBe("departed");
+      if (moved.state !== "departed") return;
+      // Never sent, so the other machine neither shows it as sent nor continues from it.
+      const there = yield* idle(b.orchestrator, moved.threadId);
+      expect(there.messages.map((message) => message.text)).not.toContain("follow-up");
       // The held message stays behind and cannot start a turn here once the thread left.
       const resumed = yield* a.orchestrator
         .dispatch({
