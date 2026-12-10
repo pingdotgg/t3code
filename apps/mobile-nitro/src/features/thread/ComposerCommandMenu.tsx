@@ -17,6 +17,7 @@ import {
   getProviderSkillsForSlashMenu,
   getProviderSlashCommandsForSlashMenu,
   isProviderSkillUserInvocable,
+  providerSkillSearchText,
   type ProviderSkillSourceKind,
   resolveProviderSkillSourceKind,
   resolveProviderSkillsForCwd,
@@ -189,12 +190,17 @@ const NO_PEER_LINK_NAMES = Atom.make(
 /** apps/mobile's composerSlashSkillSearch: lower is better, null when the skill does not match. */
 function scoreSlashSkillQuery(skill: ServerProviderSkill, query: string): number | null {
   if (!skill.enabled) return null;
+  const normalizedQuery = providerSkillSearchText(query);
   const skillQuery =
-    query === "skill" ? "" : query.startsWith("skill:") ? query.slice("skill:".length) : query;
+    normalizedQuery === "skill"
+      ? ""
+      : normalizedQuery.startsWith("skill:")
+        ? normalizedQuery.slice("skill:".length)
+        : normalizedQuery;
   if (!skillQuery) return 0;
   const scores = [
     scoreQueryMatch({
-      value: skill.name.toLowerCase(),
+      value: providerSkillSearchText(skill.name),
       query: skillQuery,
       exactBase: 0,
       prefixBase: 2,
@@ -203,7 +209,7 @@ function scoreSlashSkillQuery(skill: ServerProviderSkill, query: string): number
       boundaryMarkers: ["-", "_", "/"],
     }),
     scoreQueryMatch({
-      value: skill.displayName?.toLowerCase() ?? "",
+      value: providerSkillSearchText(skill.displayName),
       query: skillQuery,
       exactBase: 1,
       prefixBase: 3,
@@ -211,7 +217,7 @@ function scoreSlashSkillQuery(skill: ServerProviderSkill, query: string): number
       includesBase: 7,
     }),
     scoreQueryMatch({
-      value: skill.shortDescription?.toLowerCase() ?? "",
+      value: providerSkillSearchText(skill.shortDescription),
       query: skillQuery,
       exactBase: 20,
       prefixBase: 22,
@@ -219,7 +225,7 @@ function scoreSlashSkillQuery(skill: ServerProviderSkill, query: string): number
       includesBase: 26,
     }),
     scoreQueryMatch({
-      value: skill.description?.toLowerCase() ?? "",
+      value: providerSkillSearchText(skill.description),
       query: skillQuery,
       exactBase: 30,
       prefixBase: 32,
@@ -333,16 +339,18 @@ function skillItems(trigger: ComposerTrigger, provider: ServerProvider | null, c
       isProviderSkillUserInvocable,
     ),
   );
-  const query = normalizeSearchQuery(trigger.query, { trimLeadingPattern: /^\p{Sc}+/u });
+  const query = providerSkillSearchText(
+    normalizeSearchQuery(trigger.query, { trimLeadingPattern: /^\p{Sc}+/u }),
+  );
   if (!query) {
     return skills.slice(0, 20).map((skill) => skillItem(skill, skill.displayName ?? skill.name));
   }
   const ranked: Array<{ item: ServerProviderSkill; score: number; tieBreaker: string }> = [];
   for (const skill of skills) {
-    const displayLabel = (skill.displayName ?? skill.name).toLowerCase();
+    const displayLabel = providerSkillSearchText(skill.displayName ?? skill.name);
     const scores = [
       scoreQueryMatch({
-        value: skill.name.toLowerCase(),
+        value: providerSkillSearchText(skill.name),
         query,
         exactBase: 0,
         prefixBase: 2,
@@ -361,7 +369,7 @@ function skillItems(trigger: ComposerTrigger, provider: ServerProvider | null, c
         fuzzyBase: 110,
       }),
       scoreQueryMatch({
-        value: skill.shortDescription?.toLowerCase() ?? "",
+        value: providerSkillSearchText(skill.shortDescription),
         query,
         exactBase: 20,
         prefixBase: 22,
@@ -369,7 +377,7 @@ function skillItems(trigger: ComposerTrigger, provider: ServerProvider | null, c
         includesBase: 26,
       }),
       scoreQueryMatch({
-        value: skill.description?.toLowerCase() ?? "",
+        value: providerSkillSearchText(skill.description),
         query,
         exactBase: 30,
         prefixBase: 32,

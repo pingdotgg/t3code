@@ -4,13 +4,16 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as HttpServer from "effect/http/HttpServer";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import * as HandoffGit from "./HandoffGit.ts";
@@ -1884,7 +1887,7 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
     ),
   );
 
-  it.effect("leaves out what a remote not named origin has, and fetches the base from it", () =>
+  it.effect("fetches the bundle base from another remote when origin times out", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -1909,16 +1912,36 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         assert.isTrue(header.split("\n").some((line) => line.startsWith(`-${published}`)));
         assert.equal(packed.baseRemoteUrl, origin);
 
-        const applied = yield* handoff.apply({
-          repoRoot: box,
-          worktreePath: path.join(root, "box-worktree"),
-          handoffId: "gitlab",
-          bundlePath: packed.bundlePath,
-          branch: packed.branch,
-          tip: packed.tip,
-          snapshot: packed.snapshot,
-        });
-        assert.equal(applied.branch, "fix/login");
+        const requested = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const server = yield* HttpServer.serve(
+          Deferred.succeed(requested, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.as(HttpServerResponse.empty({ status: 503 })),
+          ),
+        ).pipe(Layer.provideMerge(NodeHttpServer.layerTest), Layer.fresh, Layer.build);
+        yield* Effect.addFinalizer(() => Deferred.succeed(release, undefined));
+        const address = Context.get(server, HttpServer.HttpServer).address;
+        if (address._tag === "UnixPathAddress") return yield* Effect.die("expected a TCP address");
+        yield* sh(box, ["remote", "add", "origin", `http://127.0.0.1:${address.port}/repo.git`]);
+        const applying = yield* Effect.forkScoped(
+          handoff
+            .apply({
+              repoRoot: box,
+              worktreePath: path.join(root, "box-worktree"),
+              handoffId: "gitlab",
+              bundlePath: packed.bundlePath,
+              branch: packed.branch,
+              tip: packed.tip,
+              snapshot: packed.snapshot,
+            })
+            .pipe(Effect.result),
+        );
+        yield* Deferred.await(requested);
+        yield* TestClock.adjust("2 minutes");
+        const moved = yield* Fiber.join(applying);
+        assert.equal(moved._tag, "Success", moved._tag === "Failure" ? moved.failure.message : "");
+        if (moved._tag === "Success") assert.equal(moved.success.branch, "fix/login");
         assert.isTrue(yield* fileSystem.exists(path.join(root, "box-worktree", "pushed.ts")));
       }),
     ),
