@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, McpAppPresentation, ThreadId, TurnItemId } from "@t3tools/contracts";
 import {
+  mcpAppCollapsedLabel,
   resolveMcpAppPresentation,
   setMcpAppServerPresentation,
   type McpAppReference,
@@ -19,19 +20,19 @@ import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/prefer
 import { ThreadMcpApp } from "./McpAppWebView";
 
 function McpAppCollapsedRow(props: {
-  readonly server: string;
-  readonly tool: string;
+  readonly app: McpAppReference;
   readonly configured: McpAppPresentation;
   readonly onShow: () => void;
 }) {
   const gt = useGT();
   const savePreferences = useAtomCommand(saveMobilePreferences);
-  const { server } = props;
+  const { server } = props.app;
+  const label = mcpAppCollapsedLabel(props.app, gt`Search issues`);
   const next = props.configured === "collapsed" ? "inline" : "collapsed";
   return (
     <View className="mb-2 flex-row items-center gap-2 rounded-lg border border-border py-1 pl-3 pr-1">
       <Text className="flex-1 text-sm text-foreground-muted" numberOfLines={1}>
-        {server} · {props.tool}
+        {label}
       </Text>
       <Button label={gt`Show app`} tone="text" size="compact" onPress={props.onShow} />
       <Menu
@@ -103,8 +104,7 @@ export function ThreadMcpAppRow(props: {
   if (mode === "collapsed") {
     return (
       <McpAppCollapsedRow
-        server={props.app.server}
-        tool={props.app.tool}
+        app={props.app}
         configured={configured}
         onShow={() => setChosen({ configured, mode: "inline" })}
       />

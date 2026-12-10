@@ -18,6 +18,7 @@ import {
   type TurnItemId,
 } from "@t3tools/contracts";
 import {
+  mcpAppCollapsedLabel,
   clampMcpAppHeight,
   resolveMcpAppPresentation,
   setMcpAppServerPresentation,
@@ -657,7 +658,7 @@ export function TimelineMcpApp(props: {
   const m = useMessages();
   const preferences = useAtomValue(preferencesAtom);
   const loaded = useAtomValue(preferencesLoadedAtom);
-  const { server, tool } = props.app;
+  const { server } = props.app;
   const configured = resolveMcpAppPresentation(
     preferences.mcpAppPresentation,
     preferences.mcpAppServerPresentation,
@@ -684,7 +685,7 @@ export function TimelineMcpApp(props: {
           }}
         >
           <Text layout={{ flex: 1 }} fontSize={13} color={theme.muted} numberOfLines={1}>
-            {server} · {tool}
+            {mcpAppCollapsedLabel(props.app, m(msg("Search issues")))}
           </Text>
           <Button
             compact

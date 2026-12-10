@@ -150,6 +150,7 @@ function readEntries<T>(
 export function compactDynamicToolOutput(
   value: unknown,
   toolName?: string | null,
+  input?: unknown,
 ): CompactToolOutput | undefined {
   const readsThread = resolveT3McpToolId(toolName) === "t3_thread_read";
   const budget: ResultReadBudget = {
@@ -194,7 +195,7 @@ export function compactDynamicToolOutput(
     }
     const htmlRender = readHtmlRenderReference(data.htmlRender);
     if (htmlRender !== undefined) output.htmlRender = htmlRender;
-    const mcpApp = readMcpAppReference(data[MCP_APP_OUTPUT_KEY]);
+    const mcpApp = readMcpAppReference(data[MCP_APP_OUTPUT_KEY], data.result, input);
     if (mcpApp !== undefined) output[MCP_APP_OUTPUT_KEY] = mcpApp;
     const thread = Predicate.isObject(data.thread) ? data.thread : undefined;
     const nestedThreadId = boundedId(thread?.threadId);
@@ -245,6 +246,11 @@ export function compactDynamicToolOutput(
     delete output.status;
     delete output.guides;
     delete output.checks;
+  }
+  const labeled = output[MCP_APP_OUTPUT_KEY];
+  if (labeled?.jiraIssue && oversized()) {
+    const { jiraIssue: _label, ...rest } = labeled;
+    output[MCP_APP_OUTPUT_KEY] = rest;
   }
   const app = output[MCP_APP_OUTPUT_KEY];
   if (app?.csp !== undefined && oversized()) {
@@ -327,6 +333,7 @@ export function compactT3McpToolOutput(
 
 /** Accept app references only when server and tool match the item, so tools cannot impersonate another app source. */
 export function mcpAppFromToolItem(item: {
+  readonly input?: unknown;
   readonly toolName: string | null | undefined;
   readonly output?: unknown;
 }): McpAppReference | undefined {
@@ -339,7 +346,7 @@ export function mcpAppFromToolItem(item: {
   ) {
     return undefined;
   }
-  const app = compactDynamicToolOutput(item.output)?.[MCP_APP_OUTPUT_KEY];
+  const app = compactDynamicToolOutput(item.output, toolName, item.input)?.[MCP_APP_OUTPUT_KEY];
   return app !== undefined &&
     (toolName === `${app.server}.${app.tool}` ||
       toolName === claudeMcpToolName(app.server, app.tool))

@@ -95,6 +95,9 @@ describe("McpAppFrame", () => {
             revision="1"
             app={{
               attachmentId: tool,
+              ...(tool === "getJiraIssue"
+                ? { jiraIssue: { key: "DEMO-42", summary: "Retry failed uploads" } }
+                : {}),
               server: tool === "forecast" ? "Weather" : "Atlassian",
               tool,
               resourceUri: "ui://demo/app",
@@ -110,7 +113,7 @@ describe("McpAppFrame", () => {
     await screen.getByRole("button", { name: "Atlassian app options" }).click();
     await page.getByRole("menuitem", { name: "Always collapse Atlassian apps" }).click();
     await screen.rerender(cards(true));
-    await expect.element(screen.getByText("Atlassian · getJiraIssue")).toBeVisible();
+    await expect.element(screen.getByText("DEMO-42 · Retry failed uploads")).toBeVisible();
     await expect.element(screen.getByText("Atlassian · editJiraIssue")).toBeVisible();
     expect(screen.container.querySelectorAll("iframe")).toHaveLength(1);
     expect(getClientSettings().mcpAppServerPresentation).toEqual({ Atlassian: "collapsed" });
@@ -121,12 +124,14 @@ describe("McpAppFrame", () => {
     await screen.unmount();
     __resetClientSettingsPersistenceForTests();
     await using restored = await render(cards(false));
-    await expect.element(restored.getByText("Atlassian · getJiraIssue")).toBeVisible();
+    await expect.element(restored.getByText("DEMO-42 · Retry failed uploads")).toBeVisible();
     await expect.element(restored.getByText("Atlassian · editJiraIssue")).toBeVisible();
     expect(restored.container.querySelectorAll("iframe")).toHaveLength(1);
     await using settings = await render(<McpAppPresentationRow />);
     await settings.getByRole("button", { name: "Remove the exception for Atlassian" }).click();
-    await expect.element(restored.getByText("Atlassian · getJiraIssue")).not.toBeInTheDocument();
+    await expect
+      .element(restored.getByText("DEMO-42 · Retry failed uploads"))
+      .not.toBeInTheDocument();
     await settings.getByRole("combobox", { name: "MCP apps" }).click();
     await page.getByRole("option", { name: "Collapsed" }).click();
     await expect.element(restored.getByText("Weather · forecast")).toBeVisible();

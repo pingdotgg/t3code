@@ -193,6 +193,37 @@ describe("orchestration V2 wire projection", () => {
     expect(projectTurnItemForWire(short)).toBe(short);
   });
 
+  it("projects a Jira card label for stored calls before omitting the tool bodies", () => {
+    const issue = {
+      key: "DEMO-42",
+      fields: { summary: "Retry\nfailed uploads", description: "Private details" },
+    };
+    const app = {
+      attachmentId: "jira-html",
+      server: "Atlassian",
+      tool: "getJiraIssue",
+      resourceUri: "ui://widget/jira-widget.html",
+    };
+    for (const result of [
+      { structuredContent: { issue } },
+      { content: [{ type: "text", text: JSON.stringify(issue) }] },
+    ]) {
+      const projected = projectTurnItemForWire({
+        ...base,
+        toolName: "Atlassian.getJiraIssue",
+        input: { issueIdOrKey: "10012" },
+        output: { t3McpApp: app, result },
+      });
+      expect(projected).toMatchObject({
+        output: {
+          t3McpApp: { ...app, jiraIssue: { key: "DEMO-42", summary: "Retry failed uploads" } },
+        },
+      });
+      expect(JSON.stringify(projected)).not.toContain("Private details");
+      expect(projectTurnItemForWire(projected)).toEqual(projected);
+    }
+  });
+
   it("leaves a screenshot's bytes out of the fetched tool output", () => {
     const data = "A".repeat(600_000);
     const item = {

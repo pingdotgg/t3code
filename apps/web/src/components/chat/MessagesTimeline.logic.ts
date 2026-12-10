@@ -3103,6 +3103,8 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
       return (
         a.createdAt === bm.createdAt &&
         a.revision === bm.revision &&
+        a.mcpApp.jiraIssue?.key === bm.mcpApp.jiraIssue?.key &&
+        a.mcpApp.jiraIssue?.summary === bm.mcpApp.jiraIssue?.summary &&
         mcpAppReferencesEqual(a.mcpApp, bm.mcpApp)
       );
     }

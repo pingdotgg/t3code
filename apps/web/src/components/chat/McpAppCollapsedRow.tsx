@@ -1,9 +1,14 @@
 import type { McpAppPresentation } from "@t3tools/contracts";
-import { setMcpAppServerPresentation } from "@t3tools/shared/mcpApp";
+import {
+  setMcpAppServerPresentation,
+  mcpAppCollapsedLabel,
+  type McpAppReference,
+} from "@t3tools/shared/mcpApp";
 import { T, useGT, Var } from "gt-react";
 import { EllipsisIcon } from "lucide-react";
 
 import { getClientSettings, updateClientSettings } from "~/hooks/useSettings";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 
@@ -20,18 +25,18 @@ function saveServerPresentation(server: string, mode: McpAppPresentation) {
 }
 
 export function McpAppCollapsedRow(props: {
-  readonly server: string;
-  readonly tool: string;
+  readonly app: McpAppReference;
   readonly configured: McpAppPresentation;
   readonly onShow: () => void;
 }) {
   const gt = useGT();
-  const { server } = props;
+  const { server } = props.app;
+  const label = mcpAppCollapsedLabel(props.app, gt`Search issues`);
   return (
     <div className="flex items-center gap-1 rounded-lg border border-border py-1 ps-3 pe-1 text-muted-foreground text-xs">
-      <span className="min-w-0 flex-1 truncate">
-        {server} · {props.tool}
-      </span>
+      <SharedTooltipTrigger render={<span className="min-w-0 flex-1 truncate" />} label={label}>
+        {label}
+      </SharedTooltipTrigger>
       <Button size="xs" variant="ghost" onClick={props.onShow}>
         <T>Show app</T>
       </Button>

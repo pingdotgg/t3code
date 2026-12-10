@@ -2,6 +2,7 @@ import * as NodeVM from "node:vm";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  mcpAppCollapsedLabel,
   resolveMcpAppPresentation,
   setMcpAppServerPresentation,
   withoutMcpAppServerPresentation,
@@ -248,6 +249,37 @@ describe("MCP App cookie bootstrap", () => {
 });
 
 describe("MCP app presentation", () => {
+  it("labels single issues, searches and other apps without guessing from result lists", () => {
+    const app = {
+      attachmentId: "jira-html",
+      server: "Connector",
+      tool: "atlassian_getjiraissue",
+      resourceUri: "ui://widget/jira-widget.html",
+    };
+    const input = { issueIdOrKey: "https://example.atlassian.net/browse/DEMO-42" };
+    const read = (tool: string, result: unknown, args: unknown = input) =>
+      readMcpAppReference({ ...app, tool }, result, args)!;
+    const other = { key: "OTHER-1", summary: "Another ticket" };
+    expect(
+      mcpAppCollapsedLabel(
+        read(app.tool, { isError: true, structuredContent: other }),
+        "Search issues",
+      ),
+    ).toBe("DEMO-42 · atlassian_getjiraissue");
+    expect(
+      read(app.tool, { content: [{ type: "text", text: "unstructured output" }] }).jiraIssue,
+    ).toEqual({ key: "DEMO-42" });
+    expect(
+      read(app.tool, { content: [{ type: "text", text: "unstructured output" }] }, {}).jiraIssue,
+    ).toBeUndefined();
+    const search = read("searchJiraIssuesUsingJql", { structuredContent: { issues: [other] } });
+    expect(search.jiraIssue).toBeUndefined();
+    expect(mcpAppCollapsedLabel(search, "Search issues")).toBe("Jira · Search issues");
+    expect(
+      mcpAppCollapsedLabel(read("forecast", { structuredContent: other }), "Search issues"),
+    ).toBe("Connector · forecast");
+  });
+
   it("stores only exceptions to the default", () => {
     const servers = setMcpAppServerPresentation("inline", {}, "claude.ai Trello", "collapsed");
     expect(resolveMcpAppPresentation("inline", servers, "claude.ai Trello")).toBe("collapsed");

@@ -122,8 +122,7 @@ export function McpAppFrame(props: McpAppFrameProps) {
   if (mode === "collapsed") {
     return (
       <McpAppCollapsedRow
-        server={props.app.server}
-        tool={props.app.tool}
+        app={props.app}
         configured={configured}
         onShow={() => setChosen({ configured, mode: "inline" })}
       />
