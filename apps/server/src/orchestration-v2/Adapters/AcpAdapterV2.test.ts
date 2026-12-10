@@ -4612,18 +4612,43 @@ describe("AcpAdapterV2", () => {
       assert.isTrue(
         items.some((item) => item.type === "reasoning" && item.text === "final thought"),
       );
-      assert.deepInclude(
+      const finalCommands = new Map(
         items.flatMap((item) =>
-          item.type === "command_execution" ? [{ input: item.input, output: item.output }] : [],
+          item.type === "command_execution" ? ([[item.id, item]] as const) : [],
         ),
-        { input: "printf proof", output: "proof" },
       );
-      assert.deepInclude(
-        items.flatMap((item) =>
-          item.type === "command_execution" ? [{ input: item.input, output: item.output }] : [],
-        ),
-        { input: "cat probe.txt", output: "after\n" },
-      );
+      const finalCommandSummaries = [...finalCommands.values()].map((item) => ({
+        nativeId: item.nativeItemRef?.nativeId,
+        input: item.input,
+        output: item.output,
+        status: item.status,
+      }));
+      assert.deepEqual(finalCommandSummaries, [
+        {
+          nativeId: "acp-agent-terminal:standalone-terminal",
+          input: "printf proof",
+          output: "proof",
+          status: "completed",
+        },
+        {
+          nativeId: "terminal-first-after-open",
+          input: "printf 'line-1\\nline-2'",
+          output: "line-1\nline-2",
+          status: "completed",
+        },
+        {
+          nativeId: "terminal-first-before-open",
+          input: "printf early",
+          output: "early-output\n",
+          status: "completed",
+        },
+        {
+          nativeId: "antigravity-shell",
+          input: "cat probe.txt",
+          output: "after\n",
+          status: "completed",
+        },
+      ]);
       assert.isTrue(
         items.some((item) => item.title === "Action required" && item.status === "waiting"),
       );
