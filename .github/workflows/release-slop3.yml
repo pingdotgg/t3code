@@ -94,7 +94,7 @@ jobs:
             rust_target: aarch64-unknown-linux-gnu
           # Node single-executables do not support x64 macOS (see cliRelease.ts).
           - key: darwin-arm64
-            runner: macos-26
+            runner: macos-27
             platform: mac
             arch: arm64
             rust_target: aarch64-apple-darwin
@@ -172,7 +172,7 @@ jobs:
     name: Desktop macOS arm64
     needs: [version]
     # The desktop app's native speech helper needs the macOS 26 SDK.
-    runs-on: macos-26
+    runs-on: macos-27
     timeout-minutes: 90
     env:
       VERSION: ${{ needs.version.outputs.version }}
