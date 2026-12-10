@@ -605,8 +605,8 @@ export function planSidebarThreadDrop(input: {
           : null;
       // An heir on an offline machine cannot take the key, so the group would move with the thread.
       if (heir && !writable.has(heir.id)) return null;
-      if (heir && own != null) {
-        // Machines choose keys alone, so a row next to the group can hold the same key. Equal
+      if (heir && own != null && target.section === "pinned") {
+        // Machines choose pin keys alone, so a row next to the group can hold the same key. Equal
         // keys order by thread identity, and the heir's differs. It takes a key on its own side.
         const at = order.indexOf(heir.id);
         const tied = (id: string) => id !== activeKey && id !== heir.id && keysById.get(id) === own;
