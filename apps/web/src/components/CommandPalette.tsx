@@ -54,6 +54,7 @@ import {
   type DesktopWslState,
   type EnvironmentId,
   type FilesystemBrowseResult,
+  type ProviderInstanceId,
   SourceControlProviderKind,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
   type Project,
@@ -85,6 +86,7 @@ import {
   PinOffIcon,
   PlugIcon,
   SquarePenIcon,
+  TerminalSquareIcon,
   TextSearchIcon,
   UserPlusIcon,
   WorkflowIcon,
@@ -182,6 +184,9 @@ import {
   resolveProjectPathForDispatch,
 } from "@t3tools/client-runtime/state/projects";
 import { resolvePastedPath } from "@t3tools/shared/path";
+import { projectScriptCwd } from "@t3tools/shared/projectScripts";
+import { formatCodexCliProviderLabel, orderCodexCliProviders } from "../lib/codexCli.logic";
+import { launchCodexCliSession } from "../state/codexCliSessions";
 import {
   dispatchCommandPalette,
   getCommandPaletteReturnFocus,
@@ -572,6 +577,9 @@ function OpenCommandPaletteDialog(props: {
   );
   const canShareActiveThreadWithGuest = useAtomValue(
     canShareWithGuestAtom(activeThread?.environmentId ?? ("" as EnvironmentId)),
+  );
+  const canOpenCodexCli = useAtomValue(
+    serverEnvironment.openCodexCli.permissionAtom(activeThread?.environmentId ?? null),
   );
   const activeThreadReferenceCopyTarget =
     referenceThreadRef === null || (pathname === "/pull-requests" && !openPanelPullRequestUrl)
@@ -1761,6 +1769,71 @@ function OpenCommandPaletteDialog(props: {
 
   if (activeThread !== null) {
     const thread = activeThread;
+    const codexCliProviders =
+      currentProject && canOpenCodexCli
+        ? orderCodexCliProviders(
+            providersByEnvironment.get(thread.environmentId) ?? [],
+            thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId,
+          )
+        : [];
+    if (currentProject && codexCliProviders.length > 0) {
+      const threadRef = scopeThreadRef(thread.environmentId, thread.id);
+      const codexWorktreePath = thread.worktreePath;
+      const codexCwd = projectScriptCwd({
+        project: { cwd: currentProject.workspaceRoot },
+        worktreePath: codexWorktreePath,
+      });
+      const openCodexCliForActiveThread = (providerInstanceId: ProviderInstanceId) => {
+        launchCodexCliSession({
+          threadRef,
+          cwd: codexCwd,
+          worktreePath: codexWorktreePath,
+          providerInstanceId,
+        });
+      };
+      if (codexCliProviders.length === 1) {
+        actionItems.push({
+          kind: "action",
+          value: "action:open-codex-cli",
+          searchTerms: ["codex", "cli", "terminal", "tui", "agent"],
+          title: gt`Open Codex CLI`,
+          icon: <TerminalSquareIcon className={ITEM_ICON_CLASS} />,
+          shortcutCommand: "codexCli.open",
+          run: async () => {
+            openCodexCliForActiveThread(codexCliProviders[0]!.instanceId);
+          },
+        });
+      } else {
+        actionItems.push({
+          kind: "submenu",
+          value: "action:open-codex-cli",
+          searchTerms: ["codex", "cli", "terminal", "tui", "agent"],
+          title: gt`Open Codex CLI`,
+          icon: <TerminalSquareIcon className={ITEM_ICON_CLASS} />,
+          addonIcon: <TerminalSquareIcon className={ADDON_ICON_CLASS} />,
+          shortcutCommand: "codexCli.open",
+          groups: [
+            {
+              value: "codex-cli-providers",
+              label: gt`Codex providers`,
+              items: codexCliProviders.map((provider) => {
+                const label = formatCodexCliProviderLabel(provider);
+                return {
+                  kind: "action",
+                  value: `action:open-codex-cli:${provider.instanceId}`,
+                  searchTerms: ["codex", "cli", label, String(provider.instanceId)],
+                  title: label,
+                  icon: <TerminalSquareIcon className={ITEM_ICON_CLASS} />,
+                  run: async () => {
+                    openCodexCliForActiveThread(provider.instanceId);
+                  },
+                };
+              }),
+            },
+          ],
+        });
+      }
+    }
     actionItems.push({
       kind: "action",
       value: "action:restart-agent-session",
