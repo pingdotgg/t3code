@@ -17,7 +17,9 @@ import { useId, useState } from "react";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 
 import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hooks/useSettings";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useServerConfigs } from "../../state/entities";
+import { serverEnvironment } from "../../state/server";
 import {
   checkTextGeneratorConfig,
   rereadTextGeneratorModels,
@@ -186,7 +188,7 @@ export function TextGeneratorsSettings({
         <TextGeneratorWizard
           environmentId={environmentId}
           editing={editing}
-          removed={editing !== "new" && settings.textGenerators[editing.id] === undefined}
+          generators={settings.textGenerators}
           providers={providers}
           onClose={() => setEditing(null)}
           onSave={(id, entry) =>
@@ -274,7 +276,7 @@ const TASKS = [
 function TextGeneratorWizard({
   environmentId,
   editing,
-  removed,
+  generators,
   providers,
   onClose,
   onSave,
@@ -282,8 +284,7 @@ function TextGeneratorWizard({
 }: {
   readonly environmentId: EnvironmentId;
   readonly editing: Editing;
-  /** Another client or an agent removed the generator being edited, and saving would add it back. */
-  readonly removed: boolean;
+  readonly generators: Readonly<Record<ProviderInstanceId, TextGeneratorConfig>>;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly onClose: () => void;
   readonly onSave: (
@@ -335,6 +336,9 @@ function TextGeneratorWizard({
     ? textGeneratorDisplayName(config.value, messages)
     : messages(preset.label);
 
+  // Another client or an agent removed the saved generator; saving would add it back.
+  const removed = savedId !== null && !Object.hasOwn(generators, savedId);
+
   const connect = async () => {
     if (!canConnect || checking || removed) return;
     const id = savedId ?? newId(preset);
@@ -345,6 +349,11 @@ function TextGeneratorWizard({
     setChecking(false);
     if ("error" in result) {
       setCheckError(result.error);
+      return;
+    }
+    // A removal can land during the check, after this render read `generators`.
+    const latest = appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId));
+    if (savedId !== null && latest !== null && !Object.hasOwn(latest.textGenerators, savedId)) {
       return;
     }
     onSave(id, savedId === null ? config.value : { update: config.value });
