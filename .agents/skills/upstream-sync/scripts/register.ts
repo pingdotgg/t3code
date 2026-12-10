@@ -176,15 +176,10 @@ function decodeLossless(bytes: Buffer): string | undefined {
   }
 }
 
-export function diffPaths({
-  cwd,
-  from,
-  to,
-}: {
-  cwd: string;
-  from: string;
-  to: string;
-}): { changed: ReadonlyArray<string>; renameOnly: ReadonlySet<string> } {
+export function diffPaths({ cwd, from, to }: { cwd: string; from: string; to: string }): {
+  changed: ReadonlyArray<string>;
+  renameOnly: ReadonlySet<string>;
+} {
   const tokens = git(cwd, ["diff", "--no-renames", "--raw", "-z", from, to, "--"])
     .stdout.split("\0")
     .filter((token) => token.length > 0);
