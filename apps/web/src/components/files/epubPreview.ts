@@ -856,17 +856,17 @@ export async function openEpub(archive: JSZip) {
         const target = embedded ? null : localPath(archive, base, data);
         const type = normalizeImageMime(node.attrs.type?.trim().toLowerCase());
         const ext = target ? extension(target) : "";
+        const imageType = !type || imageTypes.has(type);
         const imageObject =
           target &&
-          (!type || imageTypes.has(type)) &&
+          imageType &&
           (ext === "svg" || Object.hasOwn(images, ext) || imageTypes.has(media.get(target) ?? ""));
-        const src = embedded
-          ? !type || imageTypes.has(type)
+        const src =
+          embedded && imageType
             ? embeddedAsset(data, "raster")
-            : ""
-          : imageObject
-            ? await resource(target)
-            : "";
+            : imageObject
+              ? await resource(target)
+              : "";
         if (src) {
           // Images use the sanitized image path. Other objects keep their authored fallback.
           const props = await attributes(node, htmlAttrs, base);
