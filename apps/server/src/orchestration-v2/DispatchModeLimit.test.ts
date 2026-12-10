@@ -3,9 +3,15 @@ import {
   CommandId,
   EventId,
   MessageId,
+  NodeId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
+  ProviderThreadId,
+  RunAttemptId,
+  RunId,
+  RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -138,6 +144,141 @@ it.layer(layerTest)("DispatchModeLimit", (it) => {
         .dispatch(fork)
         .pipe(Effect.provideService(DispatchModeLimit, supervised), Effect.flip);
       assert.equal(retried._tag, "OrchestratorDispatchError");
+    }),
+  );
+
+  // A request keeps the attempt that opened it, whichever attempt its run is on now. A subagent's
+  // question can outlive its turn. It then names no run, only the subagent that asked and the root
+  // of the attempt that launched it.
+  it.effect("answers a request only within the modes of the attempt that opened it", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const threadId = ThreadId.make("thread:limit-answer");
+      yield* createThread(threadId);
+      const now = yield* DateTime.now;
+      const runId = RunId.make("run:limit-answer");
+      const providerThreadId = ProviderThreadId.make("provider-thread:limit-answer");
+      const broaderRootNodeId = NodeId.make("node:broader-root");
+      const supervisedRootNodeId = NodeId.make("node:supervised-root");
+      const sharedRootNodeId = NodeId.make("node:shared-root");
+      const providerSessionId = ProviderSessionId.make("provider-session:limit-answer");
+      // The run started with full access, then started again under supervision. Each attempt has
+      // its own root. The last two share one, so a request under it leads to no single attempt.
+      yield* sink.write({
+        events: (
+          [
+            [1, broaderRootNodeId, { ...supervised, runtimeMode: "full-access" }],
+            [2, supervisedRootNodeId, supervised],
+            [3, sharedRootNodeId, supervised],
+            [4, sharedRootNodeId, supervised],
+          ] as const
+        ).map(([attemptOrdinal, rootNodeId, startedModes]) => ({
+          id: EventId.make(`attempt:${attemptOrdinal}`),
+          type: "run-attempt.created" as const,
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: RunAttemptId.make(`attempt:${attemptOrdinal}`),
+            runId,
+            attemptOrdinal,
+            rootNodeId,
+            providerInstanceId: instanceId,
+            providerThreadId,
+            providerTurnId: null,
+            reason: "initial" as const,
+            status: "running" as const,
+            startedAt: now,
+            completedAt: null,
+            startedModes,
+          },
+        })),
+      });
+      const answer = Effect.fnUntraced(function* (
+        name: string,
+        rootNodeId: NodeId,
+        parentNodeId = NodeId.make(`node:task:${name}`),
+        requestRunId: RunId | null = null,
+      ) {
+        const nodeId = NodeId.make(`node:question:${name}`);
+        const requestId = RuntimeRequestId.make(`request:${name}`);
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make(`node:${name}`),
+              type: "node.updated",
+              threadId,
+              nodeId,
+              occurredAt: now,
+              payload: {
+                id: nodeId,
+                threadId,
+                runId: requestRunId,
+                parentNodeId,
+                rootNodeId,
+                kind: "user_input_request",
+                status: "waiting",
+                countsForRun: false,
+                providerThreadId,
+                providerTurnId: null,
+                nativeItemRef: null,
+                runtimeRequestId: requestId,
+                checkpointScopeId: null,
+                startedAt: now,
+                completedAt: null,
+              },
+            },
+            {
+              id: EventId.make(`request:${name}`),
+              type: "runtime-request.updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                id: requestId,
+                nodeId,
+                providerTurnId: null,
+                nativeRequestRef: null,
+                kind: "user_input",
+                status: "pending",
+                responseCapability: { type: "live", providerSessionId },
+                createdAt: now,
+                resolvedAt: null,
+              },
+            },
+          ],
+        });
+        // No provider session is attached here, so an answer let past the limit stops at the
+        // session lookup.
+        const refused = yield* orchestrator
+          .dispatch({
+            type: "runtime-request.respond",
+            commandId: CommandId.make(`respond:${name}`),
+            threadId,
+            requestId,
+            answers: { file: "A" },
+          })
+          .pipe(Effect.provideService(DispatchModeLimit, supervised), Effect.flip);
+        return refused._tag === "OrchestratorDispatchError" ? refused.cause : refused._tag;
+      });
+
+      const allowed = `Provider session ${providerSessionId} was not found.`;
+      const refused = "OrchestratorThreadAboveModeLimitError";
+      assert.equal(yield* answer("supervised", supervisedRootNodeId), allowed);
+      assert.equal(yield* answer("broader", broaderRootNodeId), refused);
+      // No attempt has this root, and a request right under a root is not a subagent's.
+      assert.equal(yield* answer("unknown", NodeId.make("node:no-root")), refused);
+      assert.equal(yield* answer("own", supervisedRootNodeId, supervisedRootNodeId), refused);
+      assert.equal(yield* answer("shared", sharedRootNodeId), refused);
+      // With a run, the request still answers into its own attempt, not the run's current one.
+      assert.equal(
+        yield* answer("run", supervisedRootNodeId, supervisedRootNodeId, runId),
+        allowed,
+      );
+      assert.equal(yield* answer("run-broader", broaderRootNodeId, undefined, runId), refused);
+      assert.equal(
+        yield* answer("other-run", supervisedRootNodeId, undefined, RunId.make("run:other")),
+        refused,
+      );
     }),
   );
 });

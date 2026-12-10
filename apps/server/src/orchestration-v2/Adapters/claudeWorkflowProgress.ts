@@ -184,3 +184,55 @@ export function mergeClaudeWorkflowProgress(input: {
     ...optional("durationMs", count(field(reported, "duration_ms")) ?? previous?.durationMs),
   };
 }
+
+/** Names one attempt of a member. A restart, a new agent id, or a new start time is another one. */
+export const claudeWorkflowMemberRun = (member: {
+  readonly attempt?: number | undefined;
+  readonly agentId?: string | undefined;
+  readonly startedAt?: number | undefined;
+}) => `${member.attempt ?? 1}:${member.agentId}:${member.startedAt}`;
+
+/**
+ * The attempt of each member, by index, that a frame reported as `start` with a start time and an
+ * agent id; a missing or unfamiliar state only displays as running. A member keeps its entry while
+ * the merged workflow shows that same attempt running, so a start never passes to its replacement.
+ */
+export function startedClaudeWorkflowRuns(input: {
+  readonly previous: ReadonlyMap<number, string> | undefined;
+  readonly workflow: OrchestrationV2SubagentWorkflow | undefined;
+  readonly message: unknown;
+}): ReadonlyMap<number, string> {
+  const { previous, workflow, message } = input;
+  const reported = new Map<number, string>();
+  for (const entry of hasClaudeWorkflowSnapshot(message) ? message.workflow_progress : []) {
+    const index = count(field(entry, "index"));
+    const agentId = text(field(entry, "agentId"));
+    const startedAt = timestamp(field(entry, "startedAt"));
+    if (
+      text(field(entry, "type")) !== "workflow_agent" ||
+      field(entry, "state") !== "start" ||
+      // An answer reused from an earlier run is reported as a member, but nothing runs for it.
+      field(entry, "cached") === true ||
+      text(field(entry, "label")) === undefined ||
+      index === undefined ||
+      agentId === undefined ||
+      startedAt === undefined
+    ) {
+      continue;
+    }
+    // A start that names no attempt is the first one, never the attempt the member is on now.
+    const attempt = count(field(entry, "attempt"));
+    reported.set(index, claudeWorkflowMemberRun({ attempt, agentId, startedAt }));
+  }
+  const started = new Map<number, string>();
+  for (const member of workflow?.agents ?? []) {
+    const run = claudeWorkflowMemberRun(member);
+    if (
+      member.state === "running" &&
+      (previous?.get(member.index) === run || reported.get(member.index) === run)
+    ) {
+      started.set(member.index, run);
+    }
+  }
+  return started;
+}
