@@ -18078,7 +18078,6 @@
   "445d87468187ff0e": "Dieser Anmeldelink ist keine Webadresse und wurde daher nicht geöffnet.",
   "fc4d22d805be5987": "Konto",
   "50528e41401a698f": "Anmeldemethode",
-  "1327f20ad8a52cb1": "Anbieterstandard",
   "21ed11c81a6d836a": "Anmeldelink kopieren",
   "d1ed830af3585884": "Der Anmeldelink konnte nicht kopiert werden.",
   "e3149348ae6d1a75": "Anmeldung abbrechen",
@@ -18102,7 +18101,6 @@
       "i": 1
     }
   ],
-  "f507d41f66760d83": "Anbieterstandard",
   "366e370da9d8b04c": "Browser öffnen",
   "50c877d9fa8db3ec": "Anmeldelink kopieren",
   "663df6ba60de573b": "Dokumentation öffnen",
@@ -23285,5 +23283,44 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % verbraucht über ", ["accounts"], " Konten"],
   "39b83a62239554fc": "Richtung der Nutzungslimit-Balken auf Standard zurücksetzen",
   "1d28859f957f9a4b": "Verbraucht",
-  "4817dcff4ca87b3a": [["elapsed"], " % sollten jetzt verbraucht sein"]
+  "4817dcff4ca87b3a": [["elapsed"], " % sollten jetzt verbraucht sein"],
+  "3a0b06ce45547697": "Kostenlose Modelle. Melde dich für Zen & Go oder andere Anbieter an.",
+  "0cc20787d95bab6d": "Kostenlose Modelle ohne Konto. 1-Klick-Anmeldung für Zen & Go.",
+  "61a7e09ecc3d7c50": "OpenCode-Download wird gestartet…",
+  "94f6b0418b3fad68": "Installiert eigenständiges OpenCode 2.",
+  "557302853a6fc25b": ["Alle ", ["count"], " anzeigen"],
+  "314d6f9a948db42e": "OpenCode-Einrichtung fehlgeschlagen. Versuche es erneut.",
+  "89ac6ba706e628ea": "OpenCode-Einrichtung fehlgeschlagen.",
+  "328b7ed7e2479763": "OpenCode wird entpackt.",
+  "3b91e3507e5e0153": "OpenCode wird überprüft.",
+  "6ed40275ada29312": ["Verwendet dein installiertes OpenCode · v", ["version"], "."],
+  "63b707c8e40d7a9d": "Lädt eigenständiges OpenCode 2 herunter (kein Node oder npm erforderlich).",
+  "8c87e99a590ba97b": "OpenCode-Download",
+  "8ee86dbc271f7d0b": [
+    "Die heruntergeladene OpenCode-Laufzeit von ",
+    ["environment"],
+    " entfernen? Gespeicherte Zugangsdaten und Thread-Verlauf bleiben erhalten."
+  ],
+  "1d57aca56b0483b8": "OpenCode-Einrichtung",
+  "e0c364990314baaa": "Eigenständiges OpenCode 2 installieren und verwalten.",
+  "310cafef11133af5": "OpenCode aktualisieren",
+  "c770f9b398055b86": "OpenCode neu installieren",
+  "3a034d557754af1c": "OpenCode installieren",
+  "f83d8e6d38a5fd54": "Die Zwischenablage-API ist beim Kopieren des Geräte-Anmeldecodes nicht verfügbar.",
+  "3bd37c00d23371a6": "Der Geräte-Anmeldecode konnte nicht in die Zwischenablage kopiert werden.",
+  "2aa14d2b86dae6a0": "Gib den folgenden Code in deinem Browser ein.",
+  "181dd2fed9634309": "Öffne die Anmeldeseite und füge deinen Code unten ein.",
+  "faee457c9672619c": ["Angemeldet (", ["label"], ")."],
+  "b716c145b995d001": "Kostenlose Modelle sind bereit. Melde dich mit OpenCode Zen & Go an oder verbinde einen anderen Anbieter.",
+  "51a4f2af5676c203": ["Mit ", ["method"], " anmelden"],
+  "e98ebd11ebec2476": "Der Anmeldecode konnte nicht kopiert werden.",
+  "e7b00b08d7c6713c": ["Alle ", ["count"], " anderen Methoden anzeigen"],
+  "a636e521150b3c51": "Andere Anmeldemethoden",
+  "f82588b7e017fbe7": [
+    "Die heruntergeladene ",
+    ["name"],
+    "-Laufzeit von ",
+    ["environment"],
+    " entfernen? Gespeicherte Zugangsdaten und Thread-Verlauf bleiben erhalten."
+  ]
 }

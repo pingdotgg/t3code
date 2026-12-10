@@ -734,12 +734,14 @@ export const makeOpenCode2CatalogWatch = Effect.fn(
         }
         const requested = Queue.offer(reads, undefined).pipe(Effect.asVoid);
         if (!started) return requested;
+        const setLatest = (catalog: ReadonlyArray<OpenCode2Model> | undefined) =>
+          Effect.suspend(() =>
+            following === watching ? SubscriptionRef.set(latest, catalog) : Effect.void,
+          );
         const rereadAll = Effect.suspend(() =>
           Effect.forEach(
             [
-              ...(watching.machine
-                ? [reread(watching.machine, (catalog) => SubscriptionRef.set(latest, catalog))]
-                : []),
+              ...(watching.machine ? [reread(watching.machine, setLatest)] : []),
               ...Array.from(watching.directories, ([cwd, watched]) =>
                 reread(watched, () => Queue.offer(rescans, cwd)),
               ),
@@ -755,7 +757,7 @@ export const makeOpenCode2CatalogWatch = Effect.fn(
             ? Effect.void
             : reread(
                 machine,
-                (catalog) => SubscriptionRef.set(latest, catalog),
+                setLatest,
                 readSettledOpenCode2Catalog(machine.read, environment).pipe(
                   Effect.map(Option.getOrElse((): ReadonlyArray<OpenCode2Model> => [])),
                 ),
@@ -774,7 +776,7 @@ export const makeOpenCode2CatalogWatch = Effect.fn(
             ),
           ),
           // Unwatched, a catalog kept from an earlier server would override every later check.
-          Effect.catch(() => SubscriptionRef.set(latest, undefined)),
+          Effect.catch(() => setLatest(undefined)),
           Effect.scoped,
           Effect.ensuring(
             Effect.sync(() => {
@@ -795,13 +797,23 @@ export const withOpenCode2Catalog = (
   snapshot: ServerProvider,
   settings: Pick<OpenCodeSettings, "customModels">,
   catalog: ReadonlyArray<OpenCode2Model>,
+  options?: { readonly freeOnly?: boolean },
 ): ServerProvider =>
   snapshot.version === null || snapshot.status === "error" || snapshot.status === "disabled"
     ? snapshot
     : {
         ...snapshot,
         status: "ready",
-        auth: { ...snapshot.auth, status: "authenticated" },
+        auth:
+          options?.freeOnly === true && snapshot.auth.status !== "authenticated"
+            ? {
+                ...snapshot.auth,
+                status: "authenticated",
+                type: "opencode-free",
+                label: "Free models",
+                canLogout: false,
+              }
+            : snapshot.auth,
         message: openCode2ReadyMessage(snapshot.version, catalog.length),
         models: openCode2ProviderModels(settings, catalog),
       };
@@ -899,7 +911,7 @@ export function openCode2CommandsToServerProviderSlashCommands(
   return slashCommands;
 }
 
-// OpenCode has no reviewer; Auto asks like Supervised.
+// Auto leaves the user's own OpenCode permission rules intact.
 const OPENCODE_2_PRESENTATION = {
   ...OPENCODE_PRESENTATION,
   showInteractionModeToggle: true,

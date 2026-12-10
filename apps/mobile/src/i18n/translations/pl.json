@@ -13028,21 +13028,11 @@
   "76a590ec14e574b9": "Nie udało się otworzyć dokumentacji dostawcy.",
   "59c47b8b26ebf553": ["Opcje konta ", ["provider"]],
   "0f76020eb2fe072e": ["Zaloguj się do ", ["provider"]],
-  "6807a49afa0a3a1a": "Zaloguj się przez",
   "ee2a86b9e8fc959c": ["Połącz z ", ["provider"]],
   "f40cc9d7837350f8": "Ukrywa adres e-mail konta",
   "0adc7b8dee7ac46e": "Odsłania adres e-mail konta",
   "16bc6f6dc21e6167": "Wybierz połączone środowisko.",
   "229961ee1c32a532": "Ograniczone uprawnienia",
-  "7cc151a4ae532ee7": "Skonfiguruj dostawcę z logowaniem w aplikacji w Ustawieniach webowych lub desktopowych.",
-  "4072ed310308636f": [
-    "Wpisz kod ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " na stronie logowania."
-  ],
   "b10ae6065e6c2f3f": "Niedostępne na tej platformie",
   "2c4a1f91841daf05": "Jeden wątek, ta sama rozmowa",
   "f6073c3a3b8a7b7a": "Jeden wątek, świeża sesja",
@@ -15196,5 +15186,38 @@
         "other": [["count"], " działa"]
       }
     ]
-  ]
+  ],
+  "e3e3f1508155ea5b": "Nie udało się odczytać stanu instalacji.",
+  "eb7a86da6245fdae": ["Pobieranie ", ["downloaded"], " z ", ["total"], " MB…"],
+  "0c3591c4918b9e43": ["Pobieranie ", ["downloaded"], " MB…"],
+  "c779a650ff56af59": ["Rozpakowywanie ", ["provider"], "…"],
+  "887fc319c9b3e00a": ["Sprawdzanie ", ["provider"], "…"],
+  "04bc886780b74f52": "Wpisz poniższy kod w przeglądarce",
+  "b30dfbd1a4f5d285": "Otwórz stronę logowania, a następnie wklej swój kod poniżej",
+  "35e3ab00b7e6a805": "Wpisz swoje dane logowania poniżej",
+  "e065a0b203f909f3": "Dokończ logowanie w przeglądarce",
+  "eee3f742e787e9b6": "Wyłączone · Darmowe modele i Zen/Go",
+  "2ebd51eff2293cd3": ["Zalogowano · ", ["label"]],
+  "e99d8959239277d6": "Darmowe modele gotowe · Zaloguj się do Zen & Go",
+  "e0ba31a8b02bd1a8": "Włącz",
+  "f39ca7b2a0f96a60": ["Anuluj instalację ", ["provider"]],
+  "d8f78e87d83ce2d9": ["Zainstaluj ", ["provider"]],
+  "b039c5c2ce8c214f": "Skopiowano kod",
+  "e7b00b08d7c6713c": ["Pokaż wszystkie ", ["count"], " inne metody"],
+  "9deda1e8c90d6d82": ["Nie zalogowano · ", ["method"]],
+  "df56c63ff5b235be": ["Włącz ", ["provider"]],
+  "00170ec99e166656": "Zainstaluj",
+  "e98ebd11ebec2476": "Nie udało się skopiować kodu logowania.",
+  "da450271adc7e821": ["Więcej metod logowania dla ", ["provider"]],
+  "83f0f7f1fb6461f4": "Inne metody logowania",
+  "369e415498627f28": ["Więcej metod logowania (", ["count"], ")"],
+  "24fc09978ce4178d": "W tym środowisku nie ma dostawców z konfiguracją w aplikacji.",
+  "baaf42d0cdf0ddc2": [
+    "Kod: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "a636e521150b3c51": "Inne metody logowania"
 }

@@ -4504,6 +4504,21 @@ describe("OpenCodeAdapterV2", () => {
     assert.equal(permissionAction(autoAcceptEdits, "edit"), "allow");
     assert.equal(permissionAction(autoAcceptEdits, "bash"), "ask");
 
+    const autoRules = openCodePermissionRules(
+      runtimePolicy("auto", {
+        workspace: { folders: [], extraRoots: ["/repos/api/"] },
+      }),
+      ["disabled-skill"],
+    );
+    assert.equal(permissionAction(autoRules, "bash"), undefined);
+    assert.equal(permissionAction(autoRules, "edit"), undefined);
+    assert.deepInclude(autoRules, {
+      permission: "external_directory",
+      pattern: "/repos/api/*",
+      action: "allow",
+    });
+    assert.equal(skillAction(autoRules, "disabled-skill"), "deny");
+
     const fullAccess = openCodePermissionRules(runtimePolicy("full-access"));
     assert.equal(permissionAction(fullAccess, "bash"), "allow");
     assert.equal(permissionAction(fullAccess, "edit"), "allow");

@@ -1,5 +1,6 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { T, useGT, Var } from "gt-react-native";
+import * as Clipboard from "expo-clipboard";
 import * as Dialog from "../../components/ui/Dialog";
 import {
   isAtomCommandInterrupted,
@@ -10,6 +11,7 @@ import {
   AuthProvidersManageScope,
   isManagedDriverAllowed,
   type ProviderAuthResponse,
+  type ProviderInstanceConfig,
   type ServerProvider,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
@@ -38,6 +40,10 @@ import { SettingsSection } from "./components/SettingsSection";
 import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts";
 import { CLAUDE_DRIVER } from "./claude-accounts";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
+
+const IN_APP_ENABLEABLE_DRIVERS = new Set(["opencode", "codex", "antigravity", "cursor"]);
+const INITIAL_OTHER_METHODS_VISIBLE = 4;
+const MOBILE_RETURN_URL = "t3code://app/settings/providers";
 
 export function SettingsProviderAccountsRouteScreen() {
   const gt = useGT();
@@ -112,7 +118,7 @@ function EnvironmentProviders({
       ))}
       {accounts.length === 0 ? (
         <Text className="p-4 text-foreground-muted">
-          <T>Configure a provider with in-app sign-in in web or desktop Settings.</T>
+          <T>No providers with in-app setup are available on this environment.</T>
         </Text>
       ) : null}
       {claudeAccounts.map((provider) => (
@@ -135,8 +141,30 @@ function managedProviders(
 
 function canManageProvider(provider: ServerProvider) {
   return Boolean(
-    provider.setup?.canAuthenticate || (provider.driver === "acpRegistry" && provider.installed),
+    provider.setup?.canAuthenticate ||
+    provider.setup?.canInstall ||
+    (provider.driver === "acpRegistry" && provider.installed) ||
+    (!provider.enabled && IN_APP_ENABLEABLE_DRIVERS.has(provider.driver)),
   );
+}
+
+function enabledProviderInstance(
+  provider: ServerProvider,
+  existing: ProviderInstanceConfig | undefined,
+): ProviderInstanceConfig {
+  const baseConfig =
+    existing?.config !== null && typeof existing?.config === "object" ? existing.config : {};
+  const codexSetupPatch =
+    provider.driver === "codex" && !("setupMode" in baseConfig) ? { setupMode: "managed" } : {};
+  return {
+    ...(existing ?? { driver: provider.driver }),
+    enabled: true,
+    config: {
+      ...baseConfig,
+      ...codexSetupPatch,
+      enabled: true,
+    },
+  };
 }
 
 function ProviderAccount({
@@ -152,7 +180,16 @@ function ProviderAccount({
   const environmentId = environment.environmentId;
   const instanceId = provider.instanceId;
   const target = { environmentId, input: { instanceId } };
-  const auth = useEnvironmentQuery(serverEnvironment.providerAuthState(target));
+  const auth = useEnvironmentQuery(
+    provider.enabled && provider.setup?.canAuthenticate !== false
+      ? serverEnvironment.providerAuthState(target)
+      : null,
+  );
+  const install = useEnvironmentQuery(
+    provider.enabled && provider.setup?.canInstall
+      ? serverEnvironment.providerInstallState(target)
+      : null,
+  );
   const options = { reportFailure: false, reportDefect: false };
   const start = useAtomCommand(serverEnvironment.startProviderAuth, options);
   const respond = useAtomCommand(serverEnvironment.respondProviderAuth, options);
@@ -160,6 +197,10 @@ function ProviderAccount({
   const cancel = useAtomCommand(serverEnvironment.cancelProviderAuth, options);
   const logout = useAtomCommand(serverEnvironment.logoutProviderAuth, options);
   const removeMethod = useAtomCommand(serverEnvironment.removeProviderAuthMethod, options);
+  const startInstall = useAtomCommand(serverEnvironment.startProviderInstall, options);
+  const cancelInstall = useAtomCommand(serverEnvironment.cancelProviderInstall, options);
+  const mutateProviderInstance = useAtomCommand(serverEnvironment.mutateProviderInstance, options);
+  const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, options);
   const canRemoveMethod = useAtomValue(
     serverEnvironment.removeProviderAuthMethod.permissionAtom(environmentId),
   );
@@ -168,15 +209,22 @@ function ProviderAccount({
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
+  const [copiedCodeId, setCopiedCodeId] = useState<string | null>(null);
   const [draft, setDraft] = useState({ id: "", values: {} as Record<string, string> });
   const state = auth.data;
+  const installState = install.data;
   const interaction = state?.interaction;
   const draftId = `${state?.flowId ?? ""}:${interaction?.id ?? ""}`;
   const values = draft.id === draftId ? draft.values : {};
   const active =
     state?.phase === "starting" || state?.phase === "waiting" || state?.phase === "verifying";
+  const installActive =
+    installState?.phase === "downloading" ||
+    installState?.phase === "extracting" ||
+    installState?.phase === "verifying";
+  const isFreeOnly = provider.driver === "opencode" && provider.auth.type === "opencode-free";
   const signedIn =
-    provider.auth.status === "authenticated" ||
+    (!isFreeOnly && provider.auth.status === "authenticated") ||
     (provider.auth.status === "unknown" && state?.phase === "succeeded");
   const isDiscovering =
     provider.driver === "acpRegistry" &&
@@ -185,8 +233,11 @@ function ProviderAccount({
     !auth.error &&
     state?.methods === undefined;
   const needsExternalSetup =
+    provider.enabled &&
+    provider.installed &&
     !active &&
     !signedIn &&
+    !isFreeOnly &&
     (provider.setup?.canAuthenticate === false ||
       (provider.driver === "acpRegistry" && state?.methods?.length === 0));
   const url =
@@ -194,6 +245,7 @@ function ProviderAccount({
       ? interaction.url
       : state?.authorizationUrl;
   const disabled = pending || auth.error !== null || isDiscovering;
+
   async function run(command: () => Promise<AtomCommandResult<unknown, unknown>>) {
     if (pendingRef.current) return false;
     pendingRef.current = true;
@@ -213,6 +265,7 @@ function ProviderAccount({
     }
     return false;
   }
+
   function send(response: ProviderAuthResponse) {
     if (!state?.flowId || !interaction) return Promise.resolve(false);
     return run(() =>
@@ -222,6 +275,7 @@ function ProviderAccount({
       }),
     );
   }
+
   function field(name: string, label: string, secret: boolean) {
     return (
       <TextInput
@@ -239,42 +293,81 @@ function ProviderAccount({
       />
     );
   }
+
   const name = provider.displayName ?? provider.driver;
   const email = signedIn && !active && provider.enabled ? provider.auth.email?.trim() : undefined;
   const methods = state?.methods ?? [];
-  // The status line says why a provider that is missing or turned off can't sign in.
+  const primaryMethod = methods[0] ?? null;
+  const otherMethods = methods.slice(1);
   const canSignIn =
     !active &&
+    !installActive &&
     !needsExternalSetup &&
     provider.setup?.canAuthenticate !== false &&
     provider.enabled &&
     provider.installed;
   const signInDisabled = disabled || state === null;
   const canSignOut =
-    !active && signedIn && (provider.auth.canLogout ?? provider.setup?.canAuthenticate);
+    !active &&
+    signedIn &&
+    !isFreeOnly &&
+    (provider.auth.canLogout ?? provider.setup?.canAuthenticate);
   const showCallback =
     Boolean(url) && (interaction?.type === "browser" ? interaction.acceptsCallback : !interaction);
   const usesCredentials =
     provider.driver === "antigravity" &&
     (provider.auth.type === "gemini-api-key" || provider.auth.type === "agent-platform");
-  const status =
-    active || state?.phase === "failed" || state?.phase === "cancelled"
-      ? state.message
+  const installStatusText =
+    installState?.phase === "downloading"
+      ? installState.totalBytes !== null && installState.totalBytes > 0
+        ? gt`Downloading ${{ downloaded: (installState.downloadedBytes / 1_000_000).toFixed(1) }} of ${{ total: (installState.totalBytes / 1_000_000).toFixed(1) }} MB…`
+        : gt`Downloading ${{ downloaded: (installState.downloadedBytes / 1_000_000).toFixed(1) }} MB…`
+      : installState?.phase === "extracting"
+        ? gt`Extracting ${{ provider: name }}…`
+        : installState?.phase === "verifying"
+          ? gt`Checking ${{ provider: name }}…`
+          : null;
+  const status = installActive
+    ? (installStatusText ?? installState?.message)
+    : active || state?.phase === "failed" || state?.phase === "cancelled"
+      ? state.message?.trim() ||
+        (interaction?.type === "deviceCode"
+          ? gt`Enter the code below in your browser`
+          : interaction?.type === "credentials"
+            ? url
+              ? gt`Open the sign-in page, then paste your code below`
+              : gt`Enter your credentials below`
+            : gt`Finish signing in in your browser`)
       : !provider.enabled
-        ? gt`Turned off`
+        ? provider.driver === "opencode"
+          ? gt`Turned off · Free models & Zen/Go`
+          : gt`Turned off`
         : signedIn
-          ? gt`Signed in`
-          : isDiscovering
-            ? gt`Discovering sign-in methods…`
-            : needsExternalSetup
-              ? gt`No in-app sign-in advertised. Follow the provider's docs to finish setup.`
+          ? provider.auth.label?.trim()
+            ? gt`Signed in · ${{ label: provider.auth.label.trim() }}`
+            : gt`Signed in`
+          : isFreeOnly
+            ? gt`Free models ready · Sign in for Zen & Go`
+            : isDiscovering
+              ? gt`Discovering sign-in methods…`
               : !provider.installed
-                ? gt`Not installed`
-                : usesCredentials
-                  ? gt`Connect to load models`
-                  : gt`Not signed in`;
-  // A provider with several sign-in methods picks one from a menu on the same control.
+                ? installState?.phase === "failed" && installState.message?.trim()
+                  ? installState.message.trim()
+                  : gt`Not installed`
+                : needsExternalSetup
+                  ? gt`No in-app sign-in advertised. Follow the provider's docs to finish setup.`
+                  : usesCredentials
+                    ? gt`Connect to load models`
+                    : primaryMethod && methods.length > 1
+                      ? gt`Not signed in · ${{ method: primaryMethod.name }}`
+                      : gt`Not signed in`;
+
   const methodActions: MenuAction[] = methods.map((method) => ({
+    id: `method:${method.id}`,
+    title: method.name,
+  }));
+  const overflowMethods = otherMethods.slice(INITIAL_OTHER_METHODS_VISIBLE);
+  const overflowMethodActions: MenuAction[] = overflowMethods.map((method) => ({
     id: `method:${method.id}`,
     title: method.name,
   }));
@@ -293,9 +386,41 @@ function ProviderAccount({
         },
       ]
     : [];
-  function startSignIn(methodId?: string) {
-    void run(() => start(methodId ? { environmentId, input: { instanceId, methodId } } : target));
+
+  function enableProvider() {
+    const existing = environment.serverConfig.settings.providerInstances[instanceId];
+    void run(() =>
+      mutateProviderInstance({
+        environmentId,
+        input: {
+          patch: {},
+          providerInstanceMutation: {
+            operation: "upsert",
+            instanceId,
+            instance: enabledProviderInstance(provider, existing),
+          },
+        },
+      }),
+    ).then((saved) => {
+      if (saved) {
+        void refreshProviders({ environmentId, input: { instanceId } });
+      }
+    });
   }
+
+  function startSignIn(methodId?: string) {
+    void run(() =>
+      start({
+        environmentId,
+        input: {
+          instanceId,
+          returnUrl: MOBILE_RETURN_URL,
+          ...(methodId ? { methodId } : {}),
+        },
+      }),
+    );
+  }
+
   function signOut() {
     Dialog.alert(
       gt`Sign out?`,
@@ -312,18 +437,20 @@ function ProviderAccount({
       ],
     );
   }
+
   function onMenuAction(id: string) {
     if (id === "signOut") signOut();
-    // iOS keeps a disabled submenu's children selectable, so sign-in guards here too.
-    else if (signInDisabled) return;
     else if (id.startsWith("remove:")) {
-      if (active || !canRemoveMethod) return;
+      if (disabled || active || !canRemoveMethod) return;
       const methodId = id.slice("remove:".length);
       if (!removableMethods.some((method) => method.id === methodId)) return;
       void run(() => removeMethod({ environmentId, input: { instanceId, methodId } }));
-    } else if (id.startsWith("method:")) startSignIn(id.slice("method:".length));
-    else if (id === "change") startSignIn();
+      // iOS keeps a disabled submenu's children selectable, so sign-in guards here too.
+    } else if (signInDisabled) return;
+    else if (id.startsWith("method:")) startSignIn(id.slice("method:".length));
+    else if (id === "change") startSignIn(primaryMethod?.id);
   }
+
   const accountActions: MenuAction[] = [
     ...removeActions,
     ...(canSignIn
@@ -355,10 +482,49 @@ function ProviderAccount({
         ]
       : []),
   ];
+
+  const showOtherMethods =
+    canSignIn &&
+    (!signedIn || provider.driver === "opencode") &&
+    otherMethods.length > 0 &&
+    !signInDisabled;
+  const visibleOtherMethods = otherMethods.slice(0, INITIAL_OTHER_METHODS_VISIBLE);
+  const codeCopied = copiedCodeId !== null && copiedCodeId === draftId;
+
   const trailing = pending ? (
     <View className="h-11 w-11 items-center justify-center">
       <AppActivityIndicator colorClassName="accent-icon" />
     </View>
+  ) : !provider.enabled ? (
+    <ControlPill
+      variant="primary"
+      label={gt`Turn on`}
+      accessibilityLabel={gt`Turn on ${{ provider: name }}`}
+      onPress={enableProvider}
+    />
+  ) : installActive && installState?.operationId ? (
+    <ControlPill
+      variant="pill"
+      label={gt`Cancel`}
+      accessibilityLabel={gt`Cancel ${{ provider: name }} installation`}
+      onPress={() => {
+        void run(() =>
+          cancelInstall({
+            environmentId,
+            input: { instanceId, operationId: installState.operationId! },
+          }),
+        );
+      }}
+    />
+  ) : !provider.installed && provider.setup?.canInstall ? (
+    <ControlPill
+      variant="primary"
+      label={gt`Install`}
+      accessibilityLabel={gt`Install ${{ provider: name }}`}
+      onPress={() => {
+        void run(() => startInstall(target));
+      }}
+    />
   ) : needsExternalSetup && provider.setup?.documentationUrl ? (
     <ControlPill
       variant="pill"
@@ -390,34 +556,52 @@ function ProviderAccount({
     >
       <ControlPill icon="ellipsis" accessibilityLabel={gt`${{ provider: name }} account options`} />
     </Menu>
-  ) : canSignIn && !signedIn && methodActions.length > 1 && !signInDisabled ? (
+  ) : canSignIn && !signedIn ? (
+    <View className="flex-row items-center gap-2">
+      <ControlPill
+        variant="primary"
+        label={usesCredentials ? gt`Connect` : gt`Sign in`}
+        accessibilityLabel={
+          usesCredentials
+            ? gt`Connect to ${{ provider: name }}`
+            : primaryMethod && methods.length > 1
+              ? /^sign in\b/i.test(primaryMethod.name)
+                ? primaryMethod.name
+                : gt`Sign in with ${{ method: primaryMethod.name }}`
+              : gt`Sign in to ${{ provider: name }}`
+        }
+        disabled={signInDisabled}
+        onPress={() => startSignIn(primaryMethod?.id)}
+      />
+      {removeActions.length > 0 ? (
+        <Menu
+          accessible
+          accessibilityRole="button"
+          accessibilityLabel={gt`${{ provider: name }} account options`}
+          title={name}
+          actions={removeActions}
+          onPressAction={({ nativeEvent }) => onMenuAction(nativeEvent.event)}
+        >
+          <ControlPill
+            icon="ellipsis"
+            accessibilityLabel={gt`${{ provider: name }} account options`}
+          />
+        </Menu>
+      ) : null}
+    </View>
+  ) : !signedIn && !active && removeActions.length > 0 ? (
     <Menu
       accessible
       accessibilityRole="button"
-      accessibilityLabel={gt`Sign in to ${{ provider: name }}`}
-      title={gt`Sign in with`}
-      actions={[...methodActions, ...removeActions]}
+      accessibilityLabel={gt`${{ provider: name }} account options`}
+      title={name}
+      actions={removeActions}
       onPressAction={({ nativeEvent }) => onMenuAction(nativeEvent.event)}
     >
-      <ControlPill
-        variant="primary"
-        label={gt`Sign in`}
-        accessibilityLabel={gt`Sign in to ${{ provider: name }}`}
-      />
+      <ControlPill icon="ellipsis" accessibilityLabel={gt`${{ provider: name }} account options`} />
     </Menu>
-  ) : canSignIn && !signedIn ? (
-    <ControlPill
-      variant="primary"
-      label={usesCredentials ? gt`Connect` : gt`Sign in`}
-      accessibilityLabel={
-        usesCredentials
-          ? gt`Connect to ${{ provider: name }}`
-          : gt`Sign in to ${{ provider: name }}`
-      }
-      disabled={signInDisabled}
-      onPress={() => startSignIn()}
-    />
   ) : null;
+
   return (
     <View className={divider ? "border-t border-border-subtle" : undefined}>
       <View
@@ -435,14 +619,28 @@ function ProviderAccount({
       interaction?.type === "credentials" ||
       showCallback ||
       error ||
-      auth.error ? (
+      auth.error ||
+      install.error ? (
         <View className="gap-2 px-4 pb-3">
           {interaction?.type === "deviceCode" ? (
-            <Text selectable className="text-foreground">
-              <T>
-                Enter code <Var>{interaction.userCode}</Var> on the sign-in page.
-              </T>
-            </Text>
+            <View className="gap-2">
+              <Text selectable className="font-mono text-base font-semibold text-foreground">
+                <T>
+                  Code: <Var>{interaction.userCode}</Var>
+                </T>
+              </Text>
+              <SettingsActionRow
+                icon="doc.on.doc"
+                label={codeCopied ? gt`Copied code` : gt`Copy code`}
+                description={interaction.userCode}
+                onPress={() => {
+                  void Clipboard.setStringAsync(interaction.userCode).then(
+                    () => setCopiedCodeId(draftId),
+                    () => setError(gt`Could not copy the sign-in code.`),
+                  );
+                }}
+              />
+            </View>
           ) : null}
           {interaction?.type === "terminal" ? (
             <>
@@ -502,9 +700,9 @@ function ProviderAccount({
               />
             </>
           ) : null}
-          {error || auth.error ? (
+          {error || auth.error || install.error ? (
             <Text accessibilityRole="alert" className="text-danger-foreground">
-              {error ?? auth.error}
+              {error ?? auth.error ?? install.error}
             </Text>
           ) : null}
         </View>
@@ -527,6 +725,40 @@ function ProviderAccount({
             })().catch(() => setError(gt`Could not open the sign-in page.`));
           }}
         />
+      ) : null}
+      {showOtherMethods ? (
+        <View className="border-t border-border-subtle pt-2">
+          <Text textRole="footnote" className="px-4 pb-1 text-foreground-muted">
+            <T>Other sign-in methods</T>
+          </Text>
+          {visibleOtherMethods.map((method) => (
+            <SettingsActionRow
+              key={method.id}
+              icon={method.type === "credentials" ? "person.crop.circle" : "globe"}
+              label={method.name}
+              description={method.description ?? undefined}
+              disabled={signInDisabled}
+              onPress={() => startSignIn(method.id)}
+            />
+          ))}
+          {overflowMethods.length > 0 ? (
+            <Menu
+              accessible
+              accessibilityRole="button"
+              accessibilityLabel={gt`More sign-in methods for ${{ provider: name }}`}
+              title={gt`Other sign-in methods`}
+              actions={overflowMethodActions}
+              onPressAction={({ nativeEvent }) => onMenuAction(nativeEvent.event)}
+            >
+              <SettingsActionRow
+                icon="ellipsis"
+                label={gt`More sign-in methods (${{ count: overflowMethods.length }})`}
+                disabled={signInDisabled}
+                onPress={() => undefined}
+              />
+            </Menu>
+          ) : null}
+        </View>
       ) : null}
     </View>
   );

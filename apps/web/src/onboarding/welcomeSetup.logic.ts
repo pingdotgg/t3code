@@ -172,6 +172,8 @@ export function agentSetupSteps(input: {
   readonly auth: ProviderAuthState | null;
   readonly marks: AgentSetupMarks;
   readonly canAuthenticate: boolean;
+  // OpenCode ships free models out of the box, so installing it does not require a sign-in step.
+  readonly installOnly?: boolean;
 }): { readonly steps: ReadonlyArray<AgentSetupStep>; readonly current: number } {
   const { phase, auth, marks } = input;
   const installing =
@@ -179,6 +181,9 @@ export function agentSetupSteps(input: {
   const install: AgentSetupStep = {
     kind: phase === "terminalInstall" ? "terminalInstall" : "install",
   };
+  if (input.installOnly && installing) {
+    return { steps: [install], current: 0 };
+  }
   const signIn =
     phase === "terminalSignIn" || (installing && !input.canAuthenticate)
       ? [{ kind: "terminalSignIn" } as const]
@@ -239,7 +244,7 @@ function signInSteps(auth: ProviderAuthState | null): ReadonlyArray<AgentSetupSt
         {
           kind: "signIn",
           status: auth.phase === "verifying" ? "verifying" : "starting",
-          message: null,
+          message: auth.message,
         },
       ];
   }

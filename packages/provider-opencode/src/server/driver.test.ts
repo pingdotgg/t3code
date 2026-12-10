@@ -6,7 +6,12 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { ProviderInstanceId, ProviderSessionId, ThreadId } from "@t3tools/contracts";
+import {
+  ProviderAuthState,
+  ProviderInstanceId,
+  ProviderSessionId,
+  ThreadId,
+} from "@t3tools/contracts";
 import type { OpenCodeSettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
@@ -17,6 +22,7 @@ import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as References from "effect/References";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
@@ -25,11 +31,13 @@ import * as UrlParams from "effect/http/UrlParams";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
+import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as ProviderMaintenance from "@t3tools/provider-core/server/maintenanceResolver";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
+import { OpenCodeManagedBinary } from "./OpenCodeManagedBinary.ts";
 import { OpenCodeDriver, openCodeUpdateFor } from "./driver.ts";
 import {
   OPENCODE_2_RESPONSES,
@@ -38,6 +46,7 @@ import {
 } from "./probeResponses.fixture.ts";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 
+const decodeProviderAuthState = Schema.decodeEffect(ProviderAuthState);
 const serverStarts: Array<string> = [];
 const reachedServer = (operation: string) =>
   Effect.sync(() => serverStarts.push(operation)).pipe(
@@ -165,7 +174,13 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
   it.effect("never starts a 1.x server for an OpenCode 2 instance", () =>
     Effect.gen(function* () {
       serverStarts.length = 0;
-      const instance = yield* create({}, noHttp);
+      const host = yield* ProviderHost.ProviderHost;
+      const instance = yield* create({}, noHttp).pipe(
+        Effect.provideService(ProviderHost.ProviderHost, {
+          ...host,
+          awaitServerReady: Effect.never,
+        }),
+      );
       yield* Effect.flip(
         instance.textGeneration.generateThreadTitle({
           cwd: process.cwd(),
@@ -291,6 +306,16 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
         let modelReads = 0;
         const replies = {
           ...OPENCODE_2_RESPONSES,
+          "/api/credential": {
+            status: 200,
+            contentType: "application/json",
+            body: '{"data":[]}',
+          },
+          "/api/integration": {
+            status: 200,
+            contentType: "application/json",
+            body: '{"location":{"directory":"/work"},"data":[]}',
+          },
           "/api/provider": {
             status: 200,
             contentType: "application/json",
@@ -597,6 +622,457 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
         );
       }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
   );
+
+  it.effect(
+    "keeps configured CLI for maintenance on loopback serverUrl when managed binary exists",
+    () =>
+      Effect.gen(function* () {
+        let managedLookups = 0;
+        const instance = yield* OpenCodeDriver.create({
+          instanceId: ProviderInstanceId.make("opencode-loopback-maintenance"),
+          displayName: undefined,
+          environment: [{ name: "PATH", value: "", sensitive: false }],
+          enabled: true,
+          config: {
+            ...OpenCodeDriver.defaultConfig(),
+            serverUrl: "http://127.0.0.1:4096",
+            serverPassword: "secret",
+          },
+        }).pipe(
+          Effect.provideService(
+            HttpClient.HttpClient,
+            replayOpenCodeServer(OPENCODE_2_RESPONSES, "secret"),
+          ),
+          Effect.provideService(OpenCodeManagedBinary, {
+            canInstall: true,
+            resolveBinaryPath: Effect.sync(() => {
+              managedLookups += 1;
+              return "/managed/2.4.6/bin/opencode";
+            }),
+          }),
+        );
+        yield* instance.snapshot.resolveMaintenance({ fresh: true });
+        assert.strictEqual(managedLookups, 0);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("binds OpenCode 2 auth credentials by shared server URL or local database path", () =>
+    Effect.gen(function* () {
+      const makeDisabled = (
+        id: string,
+        config: Partial<OpenCodeSettings>,
+        environment: ReadonlyArray<{
+          readonly name: string;
+          readonly value: string;
+          readonly sensitive: boolean;
+        }> = [],
+      ) =>
+        OpenCodeDriver.create({
+          instanceId: ProviderInstanceId.make(id),
+          displayName: undefined,
+          environment,
+          enabled: false,
+          config: { ...OpenCodeDriver.defaultConfig(), ...config },
+        }).pipe(Effect.provideService(HttpClient.HttpClient, noHttp));
+
+      const remoteA = yield* makeDisabled("opencode-remote-a", {
+        serverUrl: "http://127.0.0.1:4096",
+      });
+      const remoteB = yield* makeDisabled("opencode-remote-b", {
+        serverUrl: "http://127.0.0.1:4096/",
+      });
+      assert.deepStrictEqual(remoteA.auth?.credentialBinding, {
+        owner: "provider",
+        key: "opencode:server:http://127.0.0.1:4096",
+      });
+      assert.deepStrictEqual(remoteA.auth?.credentialBinding, remoteB.auth?.credentialBinding);
+
+      const localA = yield* makeDisabled("opencode-local-a", {}, [
+        { name: "XDG_DATA_HOME", value: "/tmp/opencode-data-a", sensitive: false },
+      ]);
+      const localB = yield* makeDisabled("opencode-local-b", {}, [
+        { name: "XDG_DATA_HOME", value: "/tmp/opencode-data-a", sensitive: false },
+      ]);
+      const localC = yield* makeDisabled("opencode-local-c", {}, [
+        { name: "XDG_DATA_HOME", value: "/tmp/opencode-data-c", sensitive: false },
+      ]);
+      assert.deepStrictEqual(localA.auth?.credentialBinding, localB.auth?.credentialBinding);
+      assert.notDeepEqual(localA.auth?.credentialBinding, localC.auth?.credentialBinding);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("invalidates cached maintenance when managed binary path changes", () =>
+    Effect.gen(function* () {
+      let currentManagedPath: string | null = null;
+      const fs = yield* FileSystem.FileSystem;
+      const dataHome = yield* fs.makeTempDirectoryScoped({ prefix: "opencode-maint-data-" });
+      const host = yield* ProviderHost.ProviderHost;
+      const instance = yield* OpenCodeDriver.create({
+        instanceId: ProviderInstanceId.make("opencode-managed-maintenance-invalidation"),
+        displayName: undefined,
+        environment: [
+          { name: "PATH", value: "", sensitive: false },
+          { name: "XDG_DATA_HOME", value: dataHome, sensitive: false },
+        ],
+        enabled: true,
+        config: OpenCodeDriver.defaultConfig(),
+      }).pipe(
+        Effect.provideService(ProviderHost.ProviderHost, {
+          ...host,
+          awaitServerReady: Effect.never,
+        }),
+        Effect.provideService(HttpClient.HttpClient, noHttp),
+        Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, {
+          ...openCode2Runtime,
+          runOpenCodeCommand: ({ binaryPath }) =>
+            binaryPath === "/managed/2.4.5/bin/opencode"
+              ? Effect.succeed({ stdout: "opencode v2.4.5\n", stderr: "", code: 0 })
+              : Effect.fail(
+                  new OpenCodeRuntime.OpenCodeRuntimeError({
+                    operation: "version",
+                    detail: "ENOENT",
+                  }),
+                ),
+        }),
+        Effect.provideService(OpenCodeManagedBinary, {
+          canInstall: true,
+          resolveBinaryPath: Effect.sync(() => currentManagedPath),
+        }),
+      );
+
+      const beforeInstall = yield* instance.snapshot.resolveMaintenance();
+      assert.strictEqual(beforeInstall.installPath, undefined);
+      assert.strictEqual(beforeInstall.packageName, null);
+
+      currentManagedPath = "/managed/2.4.5/bin/opencode";
+      const afterInstall = yield* instance.snapshot.resolveMaintenance();
+      assert.strictEqual(afterInstall.installPath, "/managed/2.4.5/bin/opencode");
+      assert.strictEqual(afterInstall.packageName, "@opencode/cli");
+
+      currentManagedPath = null;
+      const afterRemoval = yield* instance.snapshot.resolveMaintenance();
+      assert.strictEqual(afterRemoval.installPath, undefined);
+      assert.strictEqual(afterRemoval.packageName, null);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "rejects sibling text generation while a shared peer authenticates and runs uninterruptible cancel teardown in fiber-then-remote order",
+    () =>
+      Effect.gen(function* () {
+        const pollStarted = yield* Deferred.make<void>();
+        const remoteCancelStarted = yield* Deferred.make<void>();
+        const allowRemoteCancel = yield* Deferred.make<void>();
+        const events: Array<string> = [];
+        let sessionRequests = 0;
+
+        const http = HttpClient.make((request) => {
+          const path = new URL(request.url).pathname;
+          const json = (body: unknown) =>
+            Effect.succeed(HttpClientResponse.fromWeb(request, Response.json(body)));
+          if (path === "/api/info") {
+            return json(JSON.parse(OPENCODE_2_RESPONSES["/api/info"].body));
+          }
+          if (path === "/api/credential") {
+            return json({ data: [] });
+          }
+          if (path === "/api/integration") {
+            return json({
+              location: { directory: "/work" },
+              data: [
+                {
+                  id: "opencode",
+                  name: "OpenCode",
+                  methods: [{ id: "console", type: "oauth", label: "Console" }],
+                  connections: [],
+                },
+              ],
+            });
+          }
+          if (path === "/api/integration/opencode/connect/oauth" && request.method === "POST") {
+            return json({
+              location: { directory: "/work" },
+              data: {
+                attemptID: "con_order",
+                url: "https://opencode.ai/auth",
+                instructions: "Sign in",
+                mode: "auto",
+                time: { created: 1, expires: Date.UTC(2030, 0, 1) },
+              },
+            });
+          }
+          if (
+            path === "/api/integration/opencode/connect/oauth/con_order" &&
+            request.method === "GET"
+          ) {
+            return Deferred.succeed(pollStarted, undefined).pipe(
+              Effect.andThen(Effect.never),
+              Effect.onInterrupt(() =>
+                Effect.sync(() => {
+                  events.push("fiber-interrupted");
+                }),
+              ),
+            );
+          }
+          if (
+            path === "/api/integration/opencode/connect/oauth/con_order" &&
+            request.method === "DELETE"
+          ) {
+            return Effect.sync(() => {
+              events.push("remote-cancel-started");
+            }).pipe(
+              Effect.andThen(Deferred.succeed(remoteCancelStarted, undefined)),
+              Effect.andThen(Deferred.await(allowRemoteCancel)),
+              Effect.andThen(
+                Effect.sync(() => {
+                  events.push("remote-cancel-done");
+                }),
+              ),
+              Effect.as(HttpClientResponse.fromWeb(request, new Response(null, { status: 204 }))),
+            );
+          }
+          if (path.startsWith("/api/session")) {
+            sessionRequests += 1;
+          }
+          return json({ location: { directory: "/work" }, data: [] });
+        });
+
+        const baseHost = yield* ProviderHost.ProviderHost;
+        const sharedHost = { ...baseHost, awaitServerReady: Effect.never };
+        const makeSibling = (id: string) =>
+          OpenCodeDriver.create({
+            instanceId: ProviderInstanceId.make(id),
+            displayName: undefined,
+            environment: [],
+            enabled: true,
+            config: {
+              ...OpenCodeDriver.defaultConfig(),
+              serverUrl: "http://127.0.0.1:4096",
+              serverPassword: "secret",
+            },
+          }).pipe(
+            Effect.provideService(ProviderHost.ProviderHost, sharedHost),
+            Effect.provideService(HttpClient.HttpClient, http),
+          );
+
+        const instanceA = yield* makeSibling("opencode-sibling-a");
+        const instanceB = yield* makeSibling("opencode-sibling-b");
+        const started = yield* instanceA.auth!.start(
+          "session-a",
+          Effect.void,
+          "oauth:opencode:console",
+        );
+        yield* Deferred.await(pollStarted);
+
+        const denied = yield* Effect.flip(
+          instanceB.textGeneration.generateThreadTitle({
+            cwd: "/work",
+            message: "hello",
+            modelSelection: { instanceId: instanceB.instanceId, model: "opencode/big-pickle" },
+          }),
+        );
+        assert.include(denied.detail, "sign-in is changing");
+        assert.strictEqual(sessionRequests, 0);
+
+        const cancelFiber = yield* instanceA
+          .auth!.cancel("session-a", started.flowId!)
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(remoteCancelStarted);
+        assert.deepStrictEqual(events, ["fiber-interrupted", "remote-cancel-started"]);
+
+        const interruptCancel = yield* Fiber.interrupt(cancelFiber).pipe(Effect.forkChild);
+        yield* Effect.yieldNow;
+        assert.isTrue(yield* instanceA.auth!.isChangingCredentials!);
+
+        yield* Deferred.succeed(allowRemoteCancel, undefined);
+        yield* Fiber.join(interruptCancel);
+        assert.deepStrictEqual(events, [
+          "fiber-interrupted",
+          "remote-cancel-started",
+          "remote-cancel-done",
+        ]);
+        assert.isFalse(yield* instanceA.auth!.isChangingCredentials!);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "filters untrimmed form keys, rejects malformed auth URLs and oversized device codes, and times out hung connect RPCs",
+    () =>
+      Effect.gen(function* () {
+        const connectKeyStarted = yield* Deferred.make<void>();
+        const oversizedCode = `${"ABCD-".repeat(60)}EFGH`;
+        let oauthConnectCount = 0;
+        let badUrlCancelled = false;
+        const http = HttpClient.make((request) => {
+          const path = new URL(request.url).pathname;
+          const json = (body: unknown) =>
+            Effect.succeed(HttpClientResponse.fromWeb(request, Response.json(body)));
+          if (path === "/api/info") {
+            return json(JSON.parse(OPENCODE_2_RESPONSES["/api/info"].body));
+          }
+          if (path === "/api/credential") {
+            return json({ data: [] });
+          }
+          if (path === "/api/integration") {
+            return json({
+              location: { directory: "/work" },
+              data: [
+                {
+                  id: "opencode",
+                  name: "OpenCode",
+                  methods: [
+                    { id: "console", type: "oauth", label: "Console" },
+                    {
+                      type: "key",
+                      label: "Untrimmed form key",
+                      form: [{ key: " region ", type: "string", title: "Region" }],
+                    },
+                  ],
+                  connections: [],
+                },
+                {
+                  id: "acme",
+                  name: "Acme",
+                  methods: [{ type: "key", label: "API key" }],
+                  connections: [],
+                },
+              ],
+            });
+          }
+          if (path === "/api/integration/opencode/connect/oauth" && request.method === "POST") {
+            oauthConnectCount += 1;
+            return json({
+              location: { directory: "/work" },
+              data:
+                oauthConnectCount === 1
+                  ? {
+                      attemptID: "con_bigcode",
+                      url: "https://opencode.ai/device",
+                      instructions: `Enter code ${oversizedCode}`,
+                      mode: "auto",
+                      time: { created: 1, expires: Date.UTC(2030, 0, 1) },
+                    }
+                  : {
+                      attemptID: "con_badurl",
+                      url: "http:example.com",
+                      instructions: "Sign in",
+                      mode: "auto",
+                      time: { created: 1, expires: Date.UTC(2030, 0, 1) },
+                    },
+            });
+          }
+          if (
+            (path === "/api/integration/opencode/connect/oauth/con_bigcode" ||
+              path === "/api/integration/opencode/connect/oauth/con_badurl") &&
+            request.method === "GET"
+          ) {
+            return json({
+              location: { directory: "/work" },
+              data: { status: "pending", time: { created: 1, expires: Date.UTC(2030, 0, 1) } },
+            });
+          }
+          if (
+            (path === "/api/integration/opencode/connect/oauth/con_bigcode" ||
+              path === "/api/integration/opencode/connect/oauth/con_badurl") &&
+            request.method === "DELETE"
+          ) {
+            if (path.endsWith("/con_badurl")) badUrlCancelled = true;
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(request, new Response(null, { status: 204 })),
+            );
+          }
+          if (path === "/api/integration/acme/connect/key" && request.method === "POST") {
+            return Deferred.succeed(connectKeyStarted, undefined).pipe(
+              Effect.andThen(Effect.never),
+            );
+          }
+          return json({ location: { directory: "/work" }, data: [] });
+        });
+
+        const baseHost = yield* ProviderHost.ProviderHost;
+        const instance = yield* OpenCodeDriver.create({
+          instanceId: ProviderInstanceId.make("opencode-auth-validation"),
+          displayName: undefined,
+          environment: [],
+          enabled: true,
+          config: {
+            ...OpenCodeDriver.defaultConfig(),
+            serverUrl: "http://127.0.0.1:4096",
+            serverPassword: "secret",
+          },
+        }).pipe(
+          Effect.provideService(ProviderHost.ProviderHost, {
+            ...baseHost,
+            awaitServerReady: Effect.never,
+          }),
+          Effect.provideService(HttpClient.HttpClient, http),
+        );
+
+        const waitingBigCodeFiber = yield* instance.auth!.subscribe("session-a").pipe(
+          Stream.filter((entry) => entry.phase === "waiting"),
+          Stream.take(1),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* instance.auth!.start("session-a", Effect.void, "oauth:opencode:console");
+        const [waitingBigCode] = Array.from(yield* Fiber.join(waitingBigCodeFiber));
+        assert.isDefined(waitingBigCode);
+        yield* decodeProviderAuthState(waitingBigCode!);
+        const methodIds = (waitingBigCode!.methods ?? []).map((method) => method.id);
+        assert.include(methodIds, "oauth:opencode:console");
+        assert.include(methodIds, "key:acme");
+        assert.notInclude(methodIds, "key:opencode");
+        assert.strictEqual(waitingBigCode!.authorizationUrl, "https://opencode.ai/device");
+        assert.strictEqual(waitingBigCode!.interaction?.type, "browser");
+        yield* instance.auth!.cancel("session-a", waitingBigCode!.flowId!);
+
+        const failedBadUrlFiber = yield* instance.auth!.subscribe("session-a").pipe(
+          Stream.filter((entry) => entry.phase === "failed"),
+          Stream.take(1),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* instance.auth!.start("session-a", Effect.void, "oauth:opencode:console");
+        const [failedBadUrl] = Array.from(yield* Fiber.join(failedBadUrlFiber));
+        assert.isDefined(failedBadUrl);
+        yield* decodeProviderAuthState(failedBadUrl!);
+        assert.isNull(failedBadUrl!.authorizationUrl);
+        assert.isNull(failedBadUrl!.interaction);
+        assert.include(failedBadUrl!.message ?? "", "valid sign-in URL");
+        assert.isTrue(badUrlCancelled);
+        assert.isFalse(yield* instance.auth!.isChangingCredentials!);
+
+        const waitingKeyFiber = yield* instance.auth!.subscribe("session-a").pipe(
+          Stream.filter(
+            (entry) => entry.phase === "waiting" && entry.interaction?.type === "credentials",
+          ),
+          Stream.take(1),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* instance.auth!.start("session-a", Effect.void, "key:acme");
+        const [waitingKey] = Array.from(yield* Fiber.join(waitingKeyFiber));
+        assert.isDefined(waitingKey?.interaction);
+
+        const failedKeyFiber = yield* instance.auth!.subscribe("session-a").pipe(
+          Stream.filter((entry) => entry.phase === "failed"),
+          Stream.take(1),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* instance.auth!.respond!("session-a", {
+          instanceId: instance.instanceId,
+          flowId: waitingKey!.flowId!,
+          interactionId: waitingKey!.interaction!.id,
+          response: { type: "credentials", values: { key: "sk-test" } },
+        });
+        yield* Deferred.await(connectKeyStarted);
+        yield* TestClock.adjust("31 seconds");
+        const [failedKey] = Array.from(yield* Fiber.join(failedKeyFiber));
+        assert.include(failedKey?.message ?? "", "Timed out connecting to Acme");
+        assert.isFalse(yield* instance.auth!.isChangingCredentials!);
+      }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+  );
 });
 
 // npm links into opencode-ai for 1.x and @opencode/cli for 2.x.
@@ -772,6 +1248,39 @@ it.layer(Layer.mergeAll(layer, Layer.succeed(OpenCodeRuntime.OpenCodeRuntime, op
         assert.strictEqual(unreadable.workspaceModels, undefined);
         assert.strictEqual(unreadable.workspaceModelsPending, true);
       }),
+    );
+
+    it.effect(
+      "hides managed install and in-app auth on OpenCode 1 even without an existing database",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const dataHome = yield* fs.makeTempDirectoryScoped({ prefix: "opencode-v1-nodb-" });
+          const instance = yield* OpenCodeDriver.create({
+            instanceId: ProviderInstanceId.make("opencode-v1-setup"),
+            displayName: undefined,
+            environment: [{ name: "XDG_DATA_HOME", value: dataHome, sensitive: false }],
+            enabled: true,
+            usageAccess: Effect.succeed(false),
+            config: OpenCodeDriver.defaultConfig(),
+          }).pipe(
+            Effect.provideService(HttpClient.HttpClient, noHttp),
+            Effect.provideService(OpenCodeManagedBinary, {
+              canInstall: true,
+              resolveBinaryPath: Effect.succeed(null),
+            }),
+          );
+          const ready = yield* instance.snapshot.streamChanges.pipe(
+            Stream.filter((snapshot) => snapshot.status === "ready"),
+            Stream.take(1),
+            Stream.runCollect,
+            Effect.forkChild,
+          );
+          const [snapshot] = Array.from(yield* Fiber.join(ready));
+          assert.strictEqual(snapshot?.installed, true);
+          assert.strictEqual(snapshot?.setup?.canInstall, false);
+          assert.strictEqual(snapshot?.setup?.canAuthenticate, false);
+        }).pipe(Effect.scoped),
     );
   },
 );

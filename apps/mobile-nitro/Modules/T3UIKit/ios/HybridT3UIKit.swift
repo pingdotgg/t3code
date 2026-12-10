@@ -344,13 +344,6 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
         let confirm = UIAlertAction(title: confirmTitle, style: .default) { _ in
           continuation.resume(returning: take())
         }
-        confirm.isEnabled = false
-        let validate = UIAction { [weak alert, weak confirm] _ in
-          confirm?.isEnabled =
-            alert?.textFields?.allSatisfy {
-              !($0.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            } ?? false
-        }
         for field in fields {
           alert.addTextField { textField in
             textField.placeholder = field.placeholder
@@ -363,7 +356,6 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
             textField.smartDashesType = .no
             textField.smartInsertDeleteType = .no
             textField.textContentType = UITextContentType(rawValue: "")
-            textField.addAction(validate, for: .editingChanged)
             guard field.secure else { return }
             let reveal = UIButton(type: .system)
             reveal.setImage(UIImage(systemName: "eye"), for: .normal)

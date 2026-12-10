@@ -127,6 +127,7 @@ import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as BuiltInDrivers from "./sourceControl/builtInDrivers.ts";
 import * as CodexInstallation from "./provider/CodexInstallation.ts";
+import * as OpenCodeInstallation from "./provider/OpenCodeInstallation.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
 import {
@@ -1631,6 +1632,20 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(CommandOutputHub.CommandOutputHub)({}),
   ThreadViewers.layer,
   Layer.mock(CodexInstallation.CodexInstallation)({ managedDirectory: "/unused" }),
+  Layer.mock(OpenCodeInstallation.OpenCodeInstallation)({
+    managedDirectory: "/unused",
+    canInstall: false,
+    resolveBinaryPath: Effect.succeed(null),
+    acquireLease: () => Effect.succeed(true),
+    probeLocalGeneration: () => Effect.succeed("absent" as const),
+    startWithGuard: () =>
+      Effect.fail(
+        new OpenCodeInstallation.OpenCodeInstallationError({
+          operation: "start",
+          detail: "unused",
+        }),
+      ),
+  }),
   Layer.mock(DeviceService.DeviceService)({}),
   Layer.mock(EnvironmentTheme.EnvironmentThemeService)({}),
   Layer.mock(GitWorkflowService.GitWorkflowService)({}),

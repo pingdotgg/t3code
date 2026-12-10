@@ -2,6 +2,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import {
   isAtomCommandInterrupted,
+  settlePromise,
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
@@ -15,7 +16,7 @@ import type {
 } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { lazy, Suspense, useRef, useState } from "react";
-import { CopyIcon } from "lucide-react";
+import { CheckIcon, CopyIcon } from "lucide-react";
 
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { isWebUrl } from "../../browser/webUrl";
@@ -25,13 +26,14 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SettingsRow } from "./settingsLayout";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { readProviderAuthCallbackMode } from "./providerSignInRouting";
 
 const ProviderAuthTerminal = lazy(() => import("./ProviderAuthTerminal"));
+
+const INITIAL_OTHER_METHODS_VISIBLE = 4;
 
 export function ProviderAuthenticationSection({
   environmentId,
@@ -48,17 +50,22 @@ export function ProviderAuthenticationSection({
 }) {
   const gt = useGT();
   const target = { environmentId, input: { instanceId } };
-  const query = useEnvironmentQuery(serverEnvironment.providerAuthState(target), useMessages());
+  const query = useEnvironmentQuery(
+    readOnly ? null : serverEnvironment.providerAuthState(target),
+    useMessages(),
+  );
   const commands = { reportFailure: false, reportDefect: false };
   const start = useAtomCommand(serverEnvironment.startProviderAuth, commands);
   const respond = useAtomCommand(serverEnvironment.respondProviderAuth, commands);
   const complete = useAtomCommand(serverEnvironment.completeProviderAuth, commands);
   const cancel = useAtomCommand(serverEnvironment.cancelProviderAuth, commands);
   const logout = useAtomCommand(serverEnvironment.logoutProviderAuth, commands);
-  const [methodId, setMethodId] = useState("");
   const [draft, setDraft] = useState({ id: "", values: {} as Record<string, string> });
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [showAllMethods, setShowAllMethods] = useState(false);
+  const [copiedCodeFlowId, setCopiedCodeFlowId] = useState<string | null>(null);
+  const [lastMethodId, setLastMethodId] = useState<string | undefined>(undefined);
   const pendingRef = useRef(false);
   const terminalQueue = useRef<ProviderAuthRespondInput[]>([]);
   const terminalSending = useRef(false);
@@ -66,8 +73,9 @@ export function ProviderAuthenticationSection({
   const interaction = auth?.interaction;
   const active =
     auth?.phase === "starting" || auth?.phase === "waiting" || auth?.phase === "verifying";
+  const isFreeOnly = provider.driver === "opencode" && provider.auth.type === "opencode-free";
   const signedIn =
-    provider.auth.status === "authenticated" ||
+    (!isFreeOnly && provider.auth.status === "authenticated") ||
     (provider.auth.status === "unknown" && auth?.phase === "succeeded");
   const isDiscovering =
     provider.driver === "acpRegistry" &&
@@ -78,64 +86,88 @@ export function ProviderAuthenticationSection({
   const needsExternalSetup =
     !active &&
     !signedIn &&
+    !isFreeOnly &&
     (provider.setup?.canAuthenticate === false ||
       (provider.driver === "acpRegistry" && auth?.methods?.length === 0));
   const usesCredentials =
     provider.driver === "antigravity" &&
     (provider.auth.type === "gemini-api-key" || provider.auth.type === "agent-platform");
-  const accountDescription = active
-    ? auth?.phase === "starting"
-      ? (auth.message ?? (usesCredentials ? gt`Connecting…` : gt`Starting sign-in…`))
-      : auth?.phase === "verifying"
-        ? usesCredentials
-          ? gt`Checking credentials and loading models…`
-          : gt`Checking your account…`
-        : interaction?.type === "terminal"
-          ? gt`Complete sign-in in the terminal below.`
-          : interaction?.type === "credentials"
-            ? gt`Enter your credentials below.`
-            : gt`Finish signing in in your browser.`
-    : signedIn
-      ? gt`Signed in.`
-      : isDiscovering
-        ? gt`Discovering sign-in methods…`
-        : needsExternalSetup
-          ? gt`No in-app sign-in advertised. Follow the provider's docs to finish setup.`
-          : usesCredentials
-            ? gt`Connect on ${{ environment: environmentLabel }} to load models.`
-            : gt`Sign in on ${{ environment: environmentLabel }}.`;
-  const statusMessage = auth?.phase === "failed" ? auth.message : null;
-  const disabled = readOnly || pending || query.error !== null || isDiscovering;
-  const draftId = `${auth?.flowId ?? ""}:${interaction?.id ?? ""}`;
-  const values = draft.id === draftId ? draft.values : {};
   const url =
     interaction?.type === "browser" || interaction?.type === "deviceCode"
       ? interaction.url
       : auth?.authorizationUrl;
+  const providerMessage = auth?.message?.trim() || null;
+  const accountDescription = active
+    ? auth?.phase === "starting"
+      ? (providerMessage ?? (usesCredentials ? gt`Connecting…` : gt`Starting sign-in…`))
+      : auth?.phase === "verifying"
+        ? (providerMessage ??
+          (usesCredentials
+            ? gt`Checking credentials and loading models…`
+            : gt`Checking your account…`))
+        : (providerMessage ??
+          (interaction?.type === "terminal"
+            ? gt`Complete sign-in in the terminal below.`
+            : interaction?.type === "deviceCode"
+              ? gt`Enter the code below in your browser.`
+              : interaction?.type === "credentials"
+                ? url
+                  ? gt`Open the sign-in page, then paste your code below.`
+                  : gt`Enter your credentials below.`
+                : gt`Finish signing in in your browser.`))
+    : signedIn
+      ? provider.auth.label?.trim()
+        ? gt`Signed in (${{ label: provider.auth.label.trim() }}).`
+        : gt`Signed in.`
+      : isFreeOnly
+        ? gt`Free models ready. Sign in with OpenCode Zen & Go or connect another provider.`
+        : isDiscovering
+          ? gt`Discovering sign-in methods…`
+          : needsExternalSetup
+            ? gt`No in-app sign-in advertised. Follow the provider's docs to finish setup.`
+            : usesCredentials
+              ? gt`Connect on ${{ environment: environmentLabel }} to load models.`
+              : gt`Sign in on ${{ environment: environmentLabel }}.`;
+  const statusMessage = auth?.phase === "failed" ? auth.message : null;
+  const disabled = readOnly || pending || query.error !== null || isDiscovering;
+  const draftId = `${auth?.flowId ?? ""}:${interaction?.id ?? ""}`;
+  const values = draft.id === draftId ? draft.values : {};
+  const methods = auth?.methods ?? [];
+  const primaryMethod = methods[0] ?? null;
+  const otherMethods = methods.slice(1);
+  const canStartAuth = !active && !needsExternalSetup && provider.setup?.canAuthenticate !== false;
+  const canStartNow =
+    canStartAuth && !disabled && provider.enabled && provider.installed && Boolean(auth);
+  const visibleOtherMethods = showAllMethods
+    ? otherMethods
+    : otherMethods.slice(0, INITIAL_OTHER_METHODS_VISIBLE);
+  const showOtherMethods =
+    canStartAuth && provider.enabled && provider.installed && otherMethods.length > 0;
+  const copiedCode = copiedCodeFlowId !== null && copiedCodeFlowId === draftId;
 
   async function run(command: () => Promise<AtomCommandResult<unknown, unknown>>) {
     if (pendingRef.current) return false;
     pendingRef.current = true;
     setPending(true);
     setError(null);
-    let succeeded = false;
-    try {
-      const result = await command();
-      if (result._tag === "Success") succeeded = true;
-      else if (!isAtomCommandInterrupted(result)) {
-        const failure = squashAtomCommandFailure(result);
-        setError(
-          failure instanceof Error
-            ? (thrownErrorMessage(failure, m) ?? failure.message)
-            : gt`Provider sign-in failed. Try again.`,
-        );
-      }
-    } catch {
-      setError(gt`Provider sign-in failed. Try again.`);
-    }
+    const settled = await settlePromise(command);
     pendingRef.current = false;
     setPending(false);
-    return succeeded;
+    if (settled._tag === "Failure") {
+      setError(gt`Provider sign-in failed. Try again.`);
+      return false;
+    }
+    const result = settled.value;
+    if (result._tag === "Success") return true;
+    if (!isAtomCommandInterrupted(result)) {
+      const failure = squashAtomCommandFailure(result);
+      setError(
+        failure instanceof Error
+          ? (thrownErrorMessage(failure, m) ?? failure.message)
+          : gt`Provider sign-in failed. Try again.`,
+      );
+    }
+    return false;
   }
 
   async function send(response: ProviderAuthResponse) {
@@ -148,6 +180,20 @@ export function ProviderAuthenticationSection({
     );
   }
 
+  function startMethod(selectedMethodId?: string) {
+    setLastMethodId(selectedMethodId);
+    void run(() =>
+      start({
+        environmentId,
+        input: {
+          instanceId,
+          callbackMode: readProviderAuthCallbackMode(environmentId),
+          ...(selectedMethodId ? { methodId: selectedMethodId } : {}),
+        },
+      }),
+    );
+  }
+
   async function openBrowser() {
     if (!url || readOnly) return;
     if (!isWebUrl(url)) {
@@ -156,25 +202,48 @@ export function ProviderAuthenticationSection({
     }
     const requiresConsent = interaction?.type === "browser" && interaction.requiresConsent;
     // Reserve tabs before awaiting consent; browsers block later opens.
-    const pending = requiresConsent && !window.desktopBridge ? window.open("", "_blank") : null;
-    if (pending) pending.opener = null;
-    try {
-      if (requiresConsent && !(await send({ type: "browser", action: "accept" }))) {
-        pending?.close();
-        return;
-      }
-      if (pending) pending.location.href = url;
-      else await ensureLocalApi().shell.openExternal(url);
-      setError(null);
-    } catch {
-      pending?.close();
-      setError(gt`Could not open the sign-in page. Copy the link and open it in your browser.`);
+    const pendingWindow =
+      requiresConsent && !window.desktopBridge ? window.open("", "_blank") : null;
+    if (pendingWindow) pendingWindow.opener = null;
+    if (requiresConsent && !(await send({ type: "browser", action: "accept" }))) {
+      pendingWindow?.close();
+      return;
     }
+    const opened = await settlePromise(async () => {
+      if (pendingWindow) pendingWindow.location.href = url;
+      else await ensureLocalApi().shell.openExternal(url);
+    });
+    if (opened._tag === "Failure") {
+      pendingWindow?.close();
+      setError(gt`Could not open the sign-in page. Copy the link and open it in your browser.`);
+      return;
+    }
+    setError(null);
   }
 
   function updateDraft(name: string, value: string) {
     setDraft({ id: draftId, values: { ...values, [name]: value } });
   }
+
+  const isRetry = !signedIn && (auth?.phase === "failed" || auth?.phase === "cancelled");
+  const primaryActionMethodId =
+    isRetry && lastMethodId !== undefined && methods.some((method) => method.id === lastMethodId)
+      ? lastMethodId
+      : primaryMethod?.id;
+
+  const primaryButtonLabel = signedIn
+    ? gt`Change account`
+    : isRetry
+      ? usesCredentials
+        ? gt`Retry connection`
+        : gt`Retry sign-in`
+      : primaryMethod && methods.length > 1
+        ? /^sign in\b/i.test(primaryMethod.name)
+          ? primaryMethod.name
+          : gt`Sign in with ${{ method: primaryMethod.name }}`
+        : usesCredentials
+          ? gt`Connect`
+          : gt`Sign in`;
 
   return (
     <SettingsRow
@@ -207,30 +276,6 @@ export function ProviderAuthenticationSection({
       }
       control={
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          {!active && (auth?.methods?.length ?? 0) > 1 ? (
-            <Select
-              value={auth?.methods?.some((method) => method.id === methodId) ? methodId : ""}
-              disabled={disabled}
-              onValueChange={(value) => setMethodId(value ?? "")}
-            >
-              <SelectTrigger size="sm" aria-label={gt`Sign-in method`} className="w-44">
-                <SelectValue>
-                  {auth?.methods?.find((method) => method.id === methodId)?.name ??
-                    gt`Provider default`}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectPopup>
-                <SelectItem value="">
-                  <T>Provider default</T>
-                </SelectItem>
-                {auth?.methods?.map((method) => (
-                  <SelectItem key={method.id} value={method.id}>
-                    {method.name}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-          ) : null}
           {url ? (
             <>
               <Button
@@ -303,35 +348,14 @@ export function ProviderAuthenticationSection({
               >
                 <T>Cancel</T>
               </Button>
-            ) : !active && !needsExternalSetup && provider.setup?.canAuthenticate !== false ? (
+            ) : canStartAuth ? (
               <Button
                 size="sm"
                 variant="outline"
-                disabled={disabled || !provider.enabled || !provider.installed || !auth}
-                onClick={() =>
-                  void run(() =>
-                    start({
-                      environmentId,
-                      input: {
-                        instanceId,
-                        callbackMode: readProviderAuthCallbackMode(environmentId),
-                        ...(methodId && auth?.methods?.some((method) => method.id === methodId)
-                          ? { methodId }
-                          : {}),
-                      },
-                    }),
-                  )
-                }
+                disabled={!canStartNow}
+                onClick={() => startMethod(primaryActionMethodId)}
               >
-                {signedIn
-                  ? gt`Change account`
-                  : auth?.phase === "failed" || auth?.phase === "cancelled"
-                    ? usesCredentials
-                      ? gt`Retry connection`
-                      : gt`Retry sign-in`
-                    : usesCredentials
-                      ? gt`Connect`
-                      : gt`Sign in`}
+                {primaryButtonLabel}
               </Button>
             ) : null}
             {!active && signedIn && (provider.auth.canLogout ?? provider.setup?.canAuthenticate) ? (
@@ -360,19 +384,42 @@ export function ProviderAuthenticationSection({
       interaction?.type === "credentials" ||
       interaction?.type === "deviceCode" ||
       (url && (interaction?.type === "browser" ? interaction.acceptsCallback : !interaction)) ||
+      showOtherMethods ||
       error ||
       query.error ? (
         <>
           {interaction?.type === "deviceCode" ? (
-            <p className="py-2 text-sm text-muted-foreground">
-              <T>
-                Enter code{" "}
-                <code className="select-all font-mono text-foreground">
-                  <Var>{interaction.userCode}</Var>
-                </code>{" "}
-                in your browser.
-              </T>
-            </p>
+            <div className="flex flex-wrap items-center gap-2 py-2 text-sm text-muted-foreground">
+              <span>
+                <T>
+                  Enter code{" "}
+                  <code className="select-all font-mono text-foreground">
+                    <Var>{interaction.userCode}</Var>
+                  </code>{" "}
+                  in your browser.
+                </T>
+              </span>
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={disabled}
+                onClick={() => {
+                  void writeTextToClipboard(interaction.userCode, {
+                    target: "Device sign-in code",
+                    unavailableMessage: msg(
+                      "Clipboard API is unavailable while copying Device sign-in code.",
+                    ),
+                    failureMessage: msg("Failed to copy Device sign-in code to the clipboard."),
+                  }).then(
+                    () => setCopiedCodeFlowId(draftId),
+                    () => setError(gt`Could not copy the sign-in code.`),
+                  );
+                }}
+              >
+                {copiedCode ? <CheckIcon /> : <CopyIcon />}
+                {copiedCode ? gt`Copied` : gt`Copy code`}
+              </Button>
+            </div>
           ) : null}
           {interaction?.type === "terminal" ? (
             <div className="py-2">
@@ -472,16 +519,62 @@ export function ProviderAuthenticationSection({
                   onChange={(event) => updateDraft("callback", event.target.value)}
                 />
               </label>
-              <Button
-                type="submit"
-                size="sm"
-                variant="outline"
-                className="w-fit"
-                disabled={disabled || !values.callback?.trim()}
-              >
-                <T>Continue</T>
-              </Button>
+              <div>
+                <Button
+                  type="submit"
+                  size="sm"
+                  variant="outline"
+                  disabled={disabled || !values.callback?.trim()}
+                >
+                  <T>Continue</T>
+                </Button>
+              </div>
             </form>
+          ) : null}
+          {showOtherMethods ? (
+            <div className="my-2 rounded-md border border-border/60 bg-muted/20 p-2.5">
+              <p className="text-2xs font-medium tracking-wide text-muted-foreground uppercase">
+                <T>Other sign-in methods</T>
+              </p>
+              <div className="mt-2 divide-y divide-border/40">
+                {visibleOtherMethods.map((method) => (
+                  <div
+                    key={method.id}
+                    className="flex items-center justify-between gap-3 py-1.5 first:pt-0 last:pb-0"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-xs font-medium text-foreground">{method.name}</p>
+                      {method.description ? (
+                        <p className="truncate text-2xs text-muted-foreground">
+                          {method.description}
+                        </p>
+                      ) : null}
+                    </div>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      disabled={!canStartNow}
+                      onClick={() => startMethod(method.id)}
+                    >
+                      {method.type === "credentials" ? gt`Connect` : gt`Sign in`}
+                    </Button>
+                  </div>
+                ))}
+              </div>
+              {otherMethods.length > INITIAL_OTHER_METHODS_VISIBLE ? (
+                <div className="mt-2 border-t border-border/40 pt-1.5">
+                  <Button
+                    size="xs"
+                    variant="ghost-muted"
+                    onClick={() => setShowAllMethods((open) => !open)}
+                  >
+                    {showAllMethods
+                      ? gt`Show fewer`
+                      : gt`Show all ${{ count: otherMethods.length }} other methods`}
+                  </Button>
+                </div>
+              ) : null}
+            </div>
           ) : null}
           {error || query.error ? (
             <p role="alert" className="py-2 text-xs text-destructive">
@@ -538,9 +631,11 @@ export function ProviderAuthCredentialsForm({
           />
         </label>
       ))}
-      <Button type="submit" size="sm" variant="outline" className="w-fit" disabled={disabled}>
-        {submitLabel ?? <T>Connect</T>}
-      </Button>
+      <div>
+        <Button type="submit" size="sm" variant="outline" disabled={disabled}>
+          {submitLabel ?? <T>Connect</T>}
+        </Button>
+      </div>
     </form>
   );
 }

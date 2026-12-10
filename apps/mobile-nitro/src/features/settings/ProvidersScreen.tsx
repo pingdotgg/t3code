@@ -9,13 +9,15 @@ import {
 import {
   AuthProvidersManageScope,
   isManagedDriverAllowed,
-  type EnvironmentId,
   type ProviderAuthResponse,
+  type ProviderAuthState,
+  type ProviderInstallState,
+  type ProviderInstanceConfig,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
@@ -27,11 +29,21 @@ import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { OpenLink } from "../../ui/OpenLink.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { showAlert } from "../../ui/uikit.ts";
+import { copyText, promptSecrets, showAlert } from "../../ui/uikit.ts";
 import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts.tsx";
 import { CLAUDE_DRIVER } from "./claudeAccounts.ts";
 import { ActionRow, FieldRow, Note, SettingsPage, TextBlock } from "./controls.tsx";
 import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.tsx";
+
+const IN_APP_ENABLEABLE_DRIVERS = new Set(["opencode", "codex", "antigravity", "cursor"]);
+const INITIAL_OTHER_METHODS_VISIBLE = 4;
+
+const NO_AUTH_STATE_ATOM = Atom.make(AsyncResult.initial<ProviderAuthState>()).pipe(
+  Atom.withLabel("nitro:provider-auth-state:none"),
+);
+const NO_INSTALL_STATE_ATOM = Atom.make(AsyncResult.initial<ProviderInstallState>()).pipe(
+  Atom.withLabel("nitro:provider-install-state:none"),
+);
 
 export function ProvidersScreen() {
   const m = useMessages();
@@ -55,8 +67,30 @@ export function ProvidersScreen() {
 
 function canManageProvider(provider: ServerProvider) {
   return Boolean(
-    provider.setup?.canAuthenticate || (provider.driver === "acpRegistry" && provider.installed),
+    provider.setup?.canAuthenticate ||
+    provider.setup?.canInstall ||
+    (provider.driver === "acpRegistry" && provider.installed) ||
+    (!provider.enabled && IN_APP_ENABLEABLE_DRIVERS.has(provider.driver)),
   );
+}
+
+function enabledProviderInstance(
+  provider: ServerProvider,
+  existing: ProviderInstanceConfig | undefined,
+): ProviderInstanceConfig {
+  const baseConfig =
+    existing?.config !== null && typeof existing?.config === "object" ? existing.config : {};
+  const codexSetupPatch =
+    provider.driver === "codex" && !("setupMode" in baseConfig) ? { setupMode: "managed" } : {};
+  return {
+    ...(existing ?? { driver: provider.driver }),
+    enabled: true,
+    config: {
+      ...baseConfig,
+      ...codexSetupPatch,
+      enabled: true,
+    },
+  };
 }
 
 function EnvironmentProviders(props: {
@@ -91,12 +125,7 @@ function EnvironmentProviders(props: {
   return (
     <GroupedSection title={props.target.label}>
       {accounts.map((provider) => (
-        <ProviderAccount
-          key={provider.instanceId}
-          environmentId={props.target.environmentId}
-          environmentLabel={props.target.label}
-          provider={provider}
-        />
+        <ProviderAccount key={provider.instanceId} environment={props.target} provider={provider} />
       ))}
       {accounts.length === 0 ? (
         <TextBlock
@@ -112,22 +141,43 @@ function EnvironmentProviders(props: {
 }
 
 function ProviderAccount(props: {
-  readonly environmentId: EnvironmentId;
-  readonly environmentLabel: string;
+  readonly environment: SettingsTarget;
   readonly provider: ServerProvider;
 }) {
-  const { environmentId, provider } = props;
+  const { environment, provider } = props;
+  const environmentId = environment.environmentId;
   const m = useMessages();
   const theme = useTheme();
   const instanceId = provider.instanceId;
   const target = { environmentId, input: { instanceId } };
-  const authResult = useAtomValue(serverEnvironment.providerAuthState(target));
-  const state = AsyncResult.getOrElse(authResult, () => null);
+  const shouldSubscribeAuth = provider.enabled && provider.setup?.canAuthenticate !== false;
+  const shouldSubscribeInstall = provider.enabled && Boolean(provider.setup?.canInstall);
+  const authResult = useAtomValue(
+    shouldSubscribeAuth ? serverEnvironment.providerAuthState(target) : NO_AUTH_STATE_ATOM,
+  );
+  const installResult = useAtomValue(
+    shouldSubscribeInstall ? serverEnvironment.providerInstallState(target) : NO_INSTALL_STATE_ATOM,
+  );
+  const state = shouldSubscribeAuth ? AsyncResult.getOrElse(authResult, () => null) : null;
+  const installState = shouldSubscribeInstall
+    ? AsyncResult.getOrElse(installResult, () => null)
+    : null;
   const authError =
-    authResult._tag === "Failure" ? m(msg("Could not read the sign-in state.")) : null;
+    shouldSubscribeAuth && authResult._tag === "Failure"
+      ? m(msg("Could not read the sign-in state."))
+      : null;
+  const installError =
+    shouldSubscribeInstall && installResult._tag === "Failure"
+      ? m(msg("Could not read the installation state."))
+      : null;
   const [pending, setPending] = useState(false);
+  const pendingRef = useRef(false);
+  const [prompting, setPrompting] = useState(false);
+  const promptingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [consented, setConsented] = useState<string | null>(null);
+  const [copiedCodeId, setCopiedCodeId] = useState<string | null>(null);
+  const [showAllMethods, setShowAllMethods] = useState(false);
   const [values, setValues] = useState<{
     readonly id: string;
     readonly fields: Record<string, string>;
@@ -140,8 +190,13 @@ function ProviderAccount(props: {
 
   const active =
     state?.phase === "starting" || state?.phase === "waiting" || state?.phase === "verifying";
+  const installActive =
+    installState?.phase === "downloading" ||
+    installState?.phase === "extracting" ||
+    installState?.phase === "verifying";
+  const isFreeOnly = provider.driver === "opencode" && provider.auth.type === "opencode-free";
   const signedIn =
-    provider.auth.status === "authenticated" ||
+    (!isFreeOnly && provider.auth.status === "authenticated") ||
     (provider.auth.status === "unknown" && state?.phase === "succeeded");
   const discovering =
     provider.driver === "acpRegistry" &&
@@ -150,14 +205,26 @@ function ProviderAccount(props: {
     authError === null &&
     state?.methods === undefined;
   const needsExternalSetup =
+    provider.enabled &&
+    provider.installed &&
     !active &&
     !signedIn &&
+    !isFreeOnly &&
     (provider.setup?.canAuthenticate === false ||
       (provider.driver === "acpRegistry" && state?.methods?.length === 0));
-  const canSignIn = !active && !needsExternalSetup && provider.enabled && provider.installed;
+  const canSignIn =
+    !active &&
+    !installActive &&
+    !needsExternalSetup &&
+    provider.setup?.canAuthenticate !== false &&
+    provider.enabled &&
+    provider.installed;
   const canSignOut =
-    !active && signedIn && (provider.auth.canLogout ?? provider.setup?.canAuthenticate) === true;
-  const disabled = pending || authError !== null || discovering || state === null;
+    !active &&
+    signedIn &&
+    !isFreeOnly &&
+    (provider.auth.canLogout ?? provider.setup?.canAuthenticate) === true;
+  const disabled = pending || prompting || authError !== null || discovering || state === null;
   const url: string | null =
     (interaction?.type === "browser" || interaction?.type === "deviceCode"
       ? interaction.url
@@ -167,12 +234,16 @@ function ProviderAccount(props: {
   const showCallback =
     url !== null &&
     (interaction?.type === "browser" ? interaction.acceptsCallback === true : !interaction);
+  const copiedCode = copiedCodeId !== null && copiedCodeId === draftId;
+  const commandOptions = { reportFailure: false, reportDefect: false };
 
   const run = async (command: () => Promise<AtomCommandResult<unknown, unknown>>) => {
-    if (pending) return false;
+    if (pendingRef.current) return false;
+    pendingRef.current = true;
     setPending(true);
     setError(null);
     const result = await command();
+    pendingRef.current = false;
     setPending(false);
     if (result._tag === "Success") return true;
     if (!isAtomCommandInterrupted(result)) {
@@ -189,10 +260,15 @@ function ProviderAccount(props: {
     const flowId = state?.flowId;
     if (!flowId || !interaction) return Promise.resolve(false);
     return run(() =>
-      runAtomCommand(appAtomRegistry, serverEnvironment.respondProviderAuth, {
-        environmentId,
-        input: { instanceId, flowId, interactionId: interaction.id, response },
-      }),
+      runAtomCommand(
+        appAtomRegistry,
+        serverEnvironment.respondProviderAuth,
+        {
+          environmentId,
+          input: { instanceId, flowId, interactionId: interaction.id, response },
+        },
+        commandOptions,
+      ),
     );
   };
   const start = (methodId?: string) =>
@@ -201,31 +277,147 @@ function ProviderAccount(props: {
         appAtomRegistry,
         serverEnvironment.startProviderAuth,
         methodId === undefined ? target : { environmentId, input: { instanceId, methodId } },
+        commandOptions,
       ),
     );
+  const enableProvider = () => {
+    const existing = environment.serverConfig.settings.providerInstances[instanceId];
+    void run(() =>
+      runAtomCommand(
+        appAtomRegistry,
+        serverEnvironment.mutateProviderInstance,
+        {
+          environmentId,
+          input: {
+            patch: {},
+            providerInstanceMutation: {
+              operation: "upsert",
+              instanceId,
+              instance: enabledProviderInstance(provider, existing),
+            },
+          },
+        },
+        commandOptions,
+      ),
+    ).then((saved) => {
+      if (saved) {
+        void runAtomCommand(
+          appAtomRegistry,
+          serverEnvironment.refreshProviders,
+          { environmentId, input: { instanceId } },
+          commandOptions,
+        );
+      }
+    });
+  };
 
-  const status =
-    active || state?.phase === "failed" || state?.phase === "cancelled"
-      ? state.message
-      : !provider.enabled
-        ? m(msg("Turned off"))
-        : signedIn
-          ? m(msg("Signed in"))
-          : discovering
-            ? m(msg("Discovering sign-in methods…"))
-            : needsExternalSetup
-              ? m(msg("No in-app sign-in advertised. Follow the provider's docs to finish setup."))
-              : !provider.installed
-                ? m(msg("Not installed"))
-                : m(msg("Not signed in"));
-  const methods = state?.methods ?? [];
   const name = provider.displayName ?? provider.driver;
   const email = signedIn && !active && provider.enabled ? provider.auth.email?.trim() : undefined;
+  const methods = state?.methods ?? [];
+  const primaryMethod = methods[0] ?? null;
+  const otherMethods = methods.slice(1);
+  const showOtherMethods = canSignIn && otherMethods.length > 0;
+  const visibleOtherMethods = showAllMethods
+    ? otherMethods
+    : otherMethods.slice(0, INITIAL_OTHER_METHODS_VISIBLE);
+
+  const installStatusText =
+    installState?.phase === "downloading"
+      ? installState.totalBytes !== null && installState.totalBytes > 0
+        ? m(
+            msg`Downloading ${{ downloaded: (installState.downloadedBytes / 1_000_000).toFixed(1) }} of ${{ total: (installState.totalBytes / 1_000_000).toFixed(1) }} MB…`,
+          )
+        : m(
+            msg`Downloading ${{ downloaded: (installState.downloadedBytes / 1_000_000).toFixed(1) }} MB…`,
+          )
+      : installState?.phase === "extracting"
+        ? m(msg`Extracting ${{ provider: name }}…`)
+        : installState?.phase === "verifying"
+          ? m(msg`Checking ${{ provider: name }}…`)
+          : null;
+
+  const status = installActive
+    ? (installStatusText ?? installState?.message)
+    : active || state?.phase === "failed" || state?.phase === "cancelled"
+      ? state.message?.trim() ||
+        (interaction?.type === "deviceCode"
+          ? m(msg("Enter the code below in your browser"))
+          : interaction?.type === "credentials"
+            ? url !== null
+              ? m(msg("Open the sign-in page, then paste your code below"))
+              : m(msg("Enter your credentials below"))
+            : m(msg("Finish signing in in your browser")))
+      : !provider.enabled
+        ? provider.driver === "opencode"
+          ? m(msg("Turned off · Free models & Zen/Go"))
+          : m(msg("Turned off"))
+        : signedIn
+          ? provider.auth.label?.trim()
+            ? m(msg`Signed in · ${{ label: provider.auth.label.trim() }}`)
+            : m(msg("Signed in"))
+          : isFreeOnly
+            ? m(msg("Free models ready · Sign in for Zen & Go"))
+            : discovering
+              ? m(msg("Discovering sign-in methods…"))
+              : !provider.installed
+                ? installState?.phase === "failed" && installState.message?.trim()
+                  ? installState.message.trim()
+                  : m(msg("Not installed"))
+                : needsExternalSetup
+                  ? m(
+                      msg(
+                        "No in-app sign-in advertised. Follow the provider's docs to finish setup.",
+                      ),
+                    )
+                  : m(msg("Not signed in"));
+
+  const credentialFields = interaction?.type === "credentials" ? interaction.fields : [];
+  const visibleCredentialFields = credentialFields.filter((entry) => !entry.secret);
+  const secretCredentialFields = credentialFields.filter((entry) => entry.secret);
+  const submitCredentials = async () => {
+    if (secretCredentialFields.length === 0) {
+      const sent = await send({ type: "credentials", values: fields });
+      if (sent) setValues({ id: "", fields: {} });
+      return;
+    }
+    if (promptingRef.current || pendingRef.current) return;
+    promptingRef.current = true;
+    setPrompting(true);
+    let entered: ReadonlyArray<string> | undefined;
+    try {
+      entered = await promptSecrets({
+        title: name,
+        message: state?.message?.trim() ?? "",
+        fields: secretCredentialFields.map((entry) => ({
+          label: entry.label,
+          placeholder: entry.label,
+          secure: entry.secret,
+        })),
+        confirmText: m(msg("Connect")),
+      });
+    } catch {
+      setError(m(msg("Could not update provider sign-in.")));
+      return;
+    } finally {
+      promptingRef.current = false;
+      setPrompting(false);
+    }
+    if (entered === undefined) return;
+    const secretValues = Object.fromEntries(
+      secretCredentialFields.map((entry, index) => [entry.name, entered[index] ?? ""]),
+    );
+    const sent = await send({
+      type: "credentials",
+      values: { ...fields, ...secretValues },
+    });
+    if (sent) setValues({ id: "", fields: {} });
+  };
+
   const signOut = async () => {
     const choice = await showAlert(
       m(msg("Sign out?")),
       m(
-        msg`Running threads sharing this sign-in on ${{ environment: props.environmentLabel }} will stop. Thread history is kept.`,
+        msg`Running threads sharing this sign-in on ${{ environment: environment.label }} will stop. Thread history is kept.`,
       ),
       [
         { title: m(msg("Cancel")), style: "cancel" },
@@ -233,21 +425,78 @@ function ProviderAccount(props: {
       ],
     );
     if (choice !== 1) return;
-    void run(() => runAtomCommand(appAtomRegistry, serverEnvironment.logoutProviderAuth, target));
+    void run(() =>
+      runAtomCommand(appAtomRegistry, serverEnvironment.logoutProviderAuth, target, commandOptions),
+    );
   };
 
   return (
     <View>
       <ProviderAccountSummary key={email} name={name} status={status} email={email} />
+      {!provider.enabled ? (
+        <ActionRow
+          icon="checkmark.circle"
+          title={m(msg("Turn on"))}
+          busy={pending}
+          disabled={pending}
+          onPress={enableProvider}
+        />
+      ) : installActive && installState?.operationId ? (
+        <ActionRow
+          icon="xmark.circle"
+          title={m(msg`Cancel ${{ provider: name }} installation`)}
+          disabled={pending}
+          onPress={() => {
+            const operationId = installState.operationId;
+            if (!operationId) return;
+            void run(() =>
+              runAtomCommand(
+                appAtomRegistry,
+                serverEnvironment.cancelProviderInstall,
+                { environmentId, input: { instanceId, operationId } },
+                commandOptions,
+              ),
+            );
+          }}
+        />
+      ) : !provider.installed && provider.setup?.canInstall ? (
+        <ActionRow
+          icon="arrow.down.circle"
+          title={m(msg`Install ${{ provider: name }}`)}
+          busy={pending}
+          disabled={pending || installError !== null}
+          onPress={() =>
+            void run(() =>
+              runAtomCommand(
+                appAtomRegistry,
+                serverEnvironment.startProviderInstall,
+                target,
+                commandOptions,
+              ),
+            )
+          }
+        />
+      ) : null}
       {needsExternalSetup && provider.setup?.documentationUrl ? (
         <View layout={{ marginLeft: 18, marginRight: 18, marginBottom: 10 }}>
           <OpenLink url={provider.setup.documentationUrl} label={m(msg("Docs"))} />
         </View>
       ) : null}
       {interaction?.type === "deviceCode" ? (
-        <TextBlock
-          lines={[m(msg`Enter code ${{ code: interaction.userCode }} on the sign-in page.`)]}
-        />
+        <>
+          <TextBlock
+            lines={[m(msg`Enter code ${{ code: interaction.userCode }} on the sign-in page.`)]}
+          />
+          <ActionRow
+            icon="doc.on.doc"
+            title={copiedCode ? m(msg("Copied code")) : m(msg("Copy code"))}
+            disabled={pending}
+            onPress={() => {
+              copyText(interaction.userCode);
+              setCopiedCodeId(draftId);
+            }}
+          />
+        </>
       ) : null}
       {url !== null && !needsConsent ? (
         <>
@@ -292,7 +541,7 @@ function ProviderAccount(props: {
       ) : null}
       {interaction?.type === "credentials" ? (
         <>
-          {interaction.fields.map((entry) => (
+          {visibleCredentialFields.map((entry) => (
             <FieldRow
               key={`${draftId}:${entry.name}`}
               placeholder={entry.label}
@@ -301,14 +550,16 @@ function ProviderAccount(props: {
             />
           ))}
           <ActionRow
-            icon="person.crop.circle"
-            title={m(msg("Connect"))}
-            disabled={disabled}
-            onPress={() =>
-              void send({ type: "credentials", values: fields }).then((sent) => {
-                if (sent) setValues({ id: "", fields: {} });
-              })
+            icon={secretCredentialFields.length > 0 ? "lock" : "person.crop.circle"}
+            title={
+              secretCredentialFields.length > 0 && visibleCredentialFields.length === 0
+                ? secretCredentialFields.length > 1
+                  ? m(msg("Enter values securely"))
+                  : m(msg("Enter securely"))
+                : m(msg("Connect"))
             }
+            disabled={disabled}
+            onPress={() => void submitCredentials()}
           />
         </>
       ) : null}
@@ -329,10 +580,15 @@ function ProviderAccount(props: {
               const callbackUrl = fields.callback;
               if (!flowId || callbackUrl === undefined) return;
               void run(() =>
-                runAtomCommand(appAtomRegistry, serverEnvironment.completeProviderAuth, {
-                  environmentId,
-                  input: { instanceId, flowId, callbackUrl },
-                }),
+                runAtomCommand(
+                  appAtomRegistry,
+                  serverEnvironment.completeProviderAuth,
+                  {
+                    environmentId,
+                    input: { instanceId, flowId, callbackUrl },
+                  },
+                  commandOptions,
+                ),
               );
             }}
           />
@@ -346,36 +602,64 @@ function ProviderAccount(props: {
           onPress={() => {
             const flowId = state.flowId!;
             void run(() =>
-              runAtomCommand(appAtomRegistry, serverEnvironment.cancelProviderAuth, {
-                environmentId,
-                input: { instanceId, flowId },
-              }),
+              runAtomCommand(
+                appAtomRegistry,
+                serverEnvironment.cancelProviderAuth,
+                {
+                  environmentId,
+                  input: { instanceId, flowId },
+                },
+                commandOptions,
+              ),
             );
           }}
         />
       ) : null}
-      {canSignIn && methods.length > 1 ? (
-        methods.map((method) => (
-          <ActionRow
-            key={method.id}
-            icon="person.crop.circle"
-            title={
-              signedIn
-                ? m(msg`Change account: ${{ method: method.name }}`)
-                : m(msg`Sign in with ${{ method: method.name }}`)
-            }
-            disabled={disabled}
-            onPress={() => start(method.id)}
-          />
-        ))
-      ) : canSignIn ? (
+      {canSignIn ? (
         <ActionRow
           icon="person.crop.circle"
-          title={signedIn ? m(msg("Change account")) : m(msg("Sign in"))}
+          title={
+            signedIn
+              ? m(msg("Change account"))
+              : primaryMethod && methods.length > 1
+                ? /^sign in\b/i.test(primaryMethod.name)
+                  ? primaryMethod.name
+                  : m(msg`Sign in with ${{ method: primaryMethod.name }}`)
+                : m(msg("Sign in"))
+          }
           busy={pending}
           disabled={disabled}
-          onPress={() => start()}
+          onPress={() => start(primaryMethod?.id)}
         />
+      ) : null}
+      {showOtherMethods ? (
+        <>
+          {visibleOtherMethods.map((method) => (
+            <ActionRow
+              key={method.id}
+              icon={method.type === "credentials" ? "person.crop.circle" : "globe"}
+              title={
+                signedIn
+                  ? m(msg`Change account: ${{ method: method.name }}`)
+                  : m(msg`Sign in with ${{ method: method.name }}`)
+              }
+              disabled={disabled}
+              onPress={() => start(method.id)}
+            />
+          ))}
+          {otherMethods.length > INITIAL_OTHER_METHODS_VISIBLE ? (
+            <ActionRow
+              icon="ellipsis"
+              title={
+                showAllMethods
+                  ? m(msg("Show fewer"))
+                  : m(msg`Show all ${{ count: otherMethods.length }} other methods`)
+              }
+              disabled={disabled}
+              onPress={() => setShowAllMethods((open) => !open)}
+            />
+          ) : null}
+        </>
       ) : null}
       {canSignOut ? (
         <GroupedRow
@@ -386,8 +670,8 @@ function ProviderAccount(props: {
           onPress={() => void signOut()}
         />
       ) : null}
-      {error !== null || authError !== null ? (
-        <TextBlock lines={[error ?? authError]} tone="danger" />
+      {error !== null || authError !== null || installError !== null ? (
+        <TextBlock lines={[error ?? authError ?? installError]} tone="danger" />
       ) : null}
     </View>
   );

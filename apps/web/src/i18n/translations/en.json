@@ -17779,7 +17779,6 @@
   "445d87468187ff0e": "This sign-in link is not a web address, so it was not opened.",
   "fc4d22d805be5987": "Account",
   "50528e41401a698f": "Sign-in method",
-  "1327f20ad8a52cb1": "Provider default",
   "21ed11c81a6d836a": "Copy sign-in link",
   "d1ed830af3585884": "Could not copy the sign-in link.",
   "e3149348ae6d1a75": "Cancel sign-in",
@@ -17803,7 +17802,6 @@
       "i": 1
     }
   ],
-  "f507d41f66760d83": "Provider default",
   "366e370da9d8b04c": "Open browser",
   "50c877d9fa8db3ec": "Copy sign-in link",
   "663df6ba60de573b": "Open docs",
@@ -22914,5 +22912,44 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% used across ", ["accounts"], " accounts"],
   "39b83a62239554fc": "Reset usage limit bar direction to default",
   "1d28859f957f9a4b": "Used",
-  "4817dcff4ca87b3a": [["elapsed"], "% used by now"]
+  "4817dcff4ca87b3a": [["elapsed"], "% used by now"],
+  "3a0b06ce45547697": "Free models. Sign in for Zen & Go or other providers.",
+  "0cc20787d95bab6d": "Free models, no account. 1-click Zen & Go sign-in.",
+  "61a7e09ecc3d7c50": "Starting OpenCode download…",
+  "94f6b0418b3fad68": "Installs standalone OpenCode 2.",
+  "557302853a6fc25b": ["Show all ", ["count"]],
+  "314d6f9a948db42e": "OpenCode setup failed. Try again.",
+  "89ac6ba706e628ea": "OpenCode setup failed.",
+  "328b7ed7e2479763": "Extracting OpenCode.",
+  "3b91e3507e5e0153": "Checking OpenCode.",
+  "6ed40275ada29312": ["Using your installed OpenCode · v", ["version"], "."],
+  "63b707c8e40d7a9d": "Downloads standalone OpenCode 2 (no Node or npm needed).",
+  "8c87e99a590ba97b": "OpenCode download",
+  "8ee86dbc271f7d0b": [
+    "Remove the downloaded OpenCode runtime from ",
+    ["environment"],
+    "? Stored credentials and thread history are kept."
+  ],
+  "1d57aca56b0483b8": "OpenCode setup",
+  "e0c364990314baaa": "Install and manage standalone OpenCode 2.",
+  "310cafef11133af5": "Update OpenCode",
+  "c770f9b398055b86": "Reinstall OpenCode",
+  "3a034d557754af1c": "Install OpenCode",
+  "f83d8e6d38a5fd54": "Clipboard API is unavailable while copying Device sign-in code.",
+  "3bd37c00d23371a6": "Failed to copy Device sign-in code to the clipboard.",
+  "2aa14d2b86dae6a0": "Enter the code below in your browser.",
+  "181dd2fed9634309": "Open the sign-in page, then paste your code below.",
+  "faee457c9672619c": ["Signed in (", ["label"], ")."],
+  "b716c145b995d001": "Free models ready. Sign in with OpenCode Zen & Go or connect another provider.",
+  "51a4f2af5676c203": ["Sign in with ", ["method"]],
+  "e98ebd11ebec2476": "Could not copy the sign-in code.",
+  "e7b00b08d7c6713c": ["Show all ", ["count"], " other methods"],
+  "a636e521150b3c51": "Other sign-in methods",
+  "f82588b7e017fbe7": [
+    "Remove the downloaded ",
+    ["name"],
+    " runtime from ",
+    ["environment"],
+    "? Stored credentials and thread history are kept."
+  ]
 }

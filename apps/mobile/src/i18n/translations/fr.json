@@ -12076,21 +12076,11 @@
   "76a590ec14e574b9": "Impossible d’ouvrir la documentation du fournisseur.",
   "59c47b8b26ebf553": ["Options du compte ", ["provider"]],
   "0f76020eb2fe072e": ["Se connecter à ", ["provider"]],
-  "6807a49afa0a3a1a": "Se connecter avec",
   "ee2a86b9e8fc959c": ["Se connecter à ", ["provider"]],
   "f40cc9d7837350f8": "Masque l’e-mail du compte",
   "0adc7b8dee7ac46e": "Affiche l’e-mail du compte",
   "16bc6f6dc21e6167": "Sélectionnez un environnement connecté.",
   "229961ee1c32a532": "Autorisations limitées",
-  "7cc151a4ae532ee7": "Configurez un fournisseur avec connexion dans l’app dans les Paramètres web ou bureau.",
-  "4072ed310308636f": [
-    "Saisissez le code ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " sur la page de connexion."
-  ],
   "b10ae6065e6c2f3f": "Indisponible sur cette plateforme",
   "2c4a1f91841daf05": "Un seul fil, même conversation",
   "f6073c3a3b8a7b7a": "Un seul fil, nouvelle session",
@@ -14144,6 +14134,46 @@
     " % utilisé à ce stade"
   ],
   "7a101aceb8045610": [
-    ["count", "plural", { "one": [["count"], " en cours"], "other": [["count"], " en cours"] }]
-  ]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " en cours"],
+        "other": [["count"], " en cours"]
+      }
+    ]
+  ],
+  "e3e3f1508155ea5b": "Impossible de lire l’état d’installation.",
+  "eb7a86da6245fdae": ["Téléchargement de ", ["downloaded"], " sur ", ["total"], " Mo…"],
+  "0c3591c4918b9e43": ["Téléchargement de ", ["downloaded"], " Mo…"],
+  "c779a650ff56af59": ["Extraction de ", ["provider"], "…"],
+  "887fc319c9b3e00a": ["Vérification de ", ["provider"], "…"],
+  "04bc886780b74f52": "Saisissez le code ci-dessous dans votre navigateur",
+  "b30dfbd1a4f5d285": "Ouvrez la page de connexion, puis collez votre code ci-dessous",
+  "35e3ab00b7e6a805": "Saisissez vos identifiants ci-dessous",
+  "e065a0b203f909f3": "Terminez la connexion dans votre navigateur",
+  "eee3f742e787e9b6": "Désactivé · Modèles gratuits et Zen/Go",
+  "2ebd51eff2293cd3": ["Connecté · ", ["label"]],
+  "e99d8959239277d6": "Modèles gratuits prêts · Connectez-vous pour Zen & Go",
+  "e0ba31a8b02bd1a8": "Activer",
+  "f39ca7b2a0f96a60": ["Annuler l’installation de ", ["provider"]],
+  "d8f78e87d83ce2d9": ["Installer ", ["provider"]],
+  "b039c5c2ce8c214f": "Code copié",
+  "e7b00b08d7c6713c": ["Afficher les ", ["count"], " autres méthodes"],
+  "9deda1e8c90d6d82": ["Non connecté · ", ["method"]],
+  "df56c63ff5b235be": ["Activer ", ["provider"]],
+  "00170ec99e166656": "Installer",
+  "e98ebd11ebec2476": "Impossible de copier le code de connexion.",
+  "da450271adc7e821": ["Autres méthodes de connexion pour ", ["provider"]],
+  "83f0f7f1fb6461f4": "Autres méthodes de connexion",
+  "369e415498627f28": ["Autres méthodes de connexion (", ["count"], ")"],
+  "24fc09978ce4178d": "Aucun fournisseur avec configuration intégrée n’est disponible dans cet environnement.",
+  "baaf42d0cdf0ddc2": [
+    "Code : ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "a636e521150b3c51": "Autres méthodes de connexion"
 }

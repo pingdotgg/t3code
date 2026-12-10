@@ -44,11 +44,8 @@ export function welcomeAgentState(
   return state === "checking" && provider.driver === ACP_REGISTRY_DRIVER ? "attention" : state;
 }
 
-/** Claude Code, Codex, and Antigravity head the Welcome page in this order, whatever their state. */
-const FIRST_CLASS_AGENT_DRIVERS = ["claudeAgent", "codex", "antigravity"] as const;
-export type FirstClassAgentDriver = (typeof FIRST_CLASS_AGENT_DRIVERS)[number];
-export const isFirstClassAgentDriver = (driver: string): driver is FirstClassAgentDriver =>
-  (FIRST_CLASS_AGENT_DRIVERS as ReadonlyArray<string>).includes(driver);
+/** Claude Code, Codex, Antigravity, and OpenCode head the Welcome page in this order, whatever their state. */
+const FIRST_CLASS_AGENT_DRIVERS = ["claudeAgent", "codex", "antigravity", "opencode"] as const;
 
 const firstClassAgents = (allowed: ReadonlyArray<ServerProvider>) =>
   FIRST_CLASS_AGENT_DRIVERS.flatMap((driver) => {

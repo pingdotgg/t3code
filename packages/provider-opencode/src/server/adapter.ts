@@ -692,6 +692,25 @@ function openCodeRuntimePermissionRules(
     ];
   }
 
+  // Auto mode defers to the user's own OpenCode permission rules instead of clobbering them with
+  // blanket deny/ask rules, unless an explicit sandbox or approval policy was requested.
+  if (
+    runtimePolicy.runtimeMode === "auto" &&
+    sandboxType === undefined &&
+    rawApprovalPolicy === undefined
+  ) {
+    const rules: PermissionRuleset = [];
+    for (const root of runtimePolicy.workspace?.extraRoots ?? []) {
+      if (/[*?]/.test(root)) continue;
+      rules.push({
+        permission: "external_directory",
+        pattern: `${root.replace(/\/$/, "")}/*`,
+        action: "allow",
+      });
+    }
+    return rules;
+  }
+
   // Children initially inherit only denies; seed them before overrides to protect the policy-install gap.
   const rules: PermissionRuleset = [
     { permission: "*", pattern: "*", action: "deny" },
