@@ -1,6 +1,8 @@
 {
   "eb8939d7f18bd058": "T3 Code 启动失败",
   "eb7a98801da6a8d7": "此 T3 主目录不可用",
+  "fa7fe98847fc349f": [["runningApp"], " 已在运行"],
+  "5b7131a497ad6ea8": ["请先退出 ", ["runningApp"], "，再打开 ", ["requestedApp"], "。"],
   "64e0499bb84f2dbc": "请输入正在此设备、局域网或 Tailscale 网络上运行的 T3 Code 开发服务器的根 URL。",
   "be9c862bf6362cf6": "请输入包含 index.html 的构建目录的完整路径。",
   "2fcf62b16083c240": "无法保存前端偏好设置",

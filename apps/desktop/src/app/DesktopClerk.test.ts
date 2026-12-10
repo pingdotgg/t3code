@@ -39,6 +39,7 @@ vi.mock("@clerk/electron/storage", () => ({
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as ElectronApp from "../electron/ElectronApp.ts";
+import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopClerk from "./DesktopClerk.ts";
@@ -72,6 +73,7 @@ const layerDesktopClerk = (
   options: {
     readonly appVersion?: string;
     readonly appDataDirectory?: string;
+    readonly errorBoxes?: Array<{ readonly title: string; readonly content: string }>;
   } = {},
 ) => {
   const appVersion = options.appVersion ?? "0.1.15";
@@ -83,6 +85,7 @@ const layerDesktopClerk = (
     branding,
     displayName: branding.displayName,
     appDataDirectory: options.appDataDirectory ?? "/tmp/app-data",
+    clientSettingsPath: NodePath.join(stateDir, "client-settings.json"),
     platform,
   } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]);
 
@@ -96,6 +99,9 @@ const layerDesktopClerk = (
         events.push("requestSingleInstanceLock");
         return requestSingleInstanceLockMock(additionalData);
       }),
+    whenReady: Effect.sync(() => {
+      events.push("whenReady");
+    }),
     quit: Effect.sync(() => {
       events.push("quit");
     }),
@@ -112,12 +118,21 @@ const layerDesktopClerk = (
       ).pipe(Effect.asVoid),
   } as unknown as ElectronApp.ElectronApp["Service"];
 
+  const electronDialog = {
+    showErrorBox: (title: string, content: string) =>
+      Effect.sync(() => {
+        events.push(`showErrorBox:${title}`);
+        options.errorBoxes?.push({ title, content });
+      }),
+  } as unknown as ElectronDialog.ElectronDialog["Service"];
+
   return DesktopClerk.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
         NodePathLayer.layerPosix,
         Layer.succeed(DesktopEnvironment.DesktopEnvironment, environment),
         Layer.succeed(ElectronApp.ElectronApp, electronApp),
+        Layer.succeed(ElectronDialog.ElectronDialog, electronDialog),
         Layer.succeed(ElectronShell.ElectronShell, shell),
         fileSystemLayer,
       ),
@@ -191,6 +206,7 @@ describe("DesktopClerk", () => {
       const quit = vi.fn();
       const listeners = new Map<string, (...args: unknown[]) => void>();
       const revealed = Promise.withResolvers<unknown>();
+      const revealCount = vi.fn();
       const window = { id: 1 };
       const electronApp = {
         quit: Effect.sync(quit),
@@ -201,17 +217,29 @@ describe("DesktopClerk", () => {
       } as unknown as ElectronApp.ElectronApp["Service"];
       const electronWindow = {
         currentMainOrFirst: Effect.succeedSome(window),
-        reveal: (value: unknown) => Effect.sync(() => revealed.resolve(value)),
+        reveal: (value: unknown) =>
+          Effect.sync(() => {
+            revealCount();
+            revealed.resolve(value);
+          }),
       } as unknown as ElectronWindow.ElectronWindow["Service"];
 
       return Effect.gen(function* () {
         const clerk = yield* DesktopClerk.DesktopClerk;
-        if (entry === "before configure") listeners.get("second-instance")?.({}, ["t3"]);
+        if (entry === "before configure") {
+          listeners.get("second-instance")?.({}, ["t3"], "/tmp", { suppressReveal: true });
+          listeners.get("second-instance")?.({}, ["t3"]);
+        }
         yield* clerk.configure;
 
         assert.equal(quit.mock.calls.length, 0);
-        if (entry === "after configure") listeners.get("second-instance")!({}, ["t3"]);
+        if (entry === "after configure") {
+          listeners.get("second-instance")!({}, ["t3"], "/tmp", { suppressReveal: true });
+          listeners.get("second-instance")!({}, ["t3"]);
+        }
         assert.strictEqual(yield* Effect.promise(() => revealed.promise), window);
+        yield* Effect.yieldNow;
+        assert.equal(revealCount.mock.calls.length, 1);
       }).pipe(
         Effect.scoped,
         Effect.provide(layerDesktopClerk(true, [], "darwin", undefined, undefined, listeners)),
@@ -335,6 +363,63 @@ describe("DesktopClerk", () => {
         NodeFS.rmSync(appDataDir, { recursive: true, force: true });
       }
     }),
+  );
+
+  it.effect(
+    "shows a conflict dialog and suppresses reveal when another channel holds the lock",
+    () =>
+      Effect.gen(function* () {
+        const appDataDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-clerk-conflict-"));
+        try {
+          const userData = NodePath.join(appDataDir, "t3code-v2");
+          NodeFS.mkdirSync(userData, { recursive: true });
+          NodeFS.writeFileSync(
+            NodePath.join(userData, "instance-owner.json"),
+            JSON.stringify({ pid: process.pid, stageLabel: "Beta", displayName: "T3 Code (Beta)" }),
+          );
+          requestSingleInstanceLockMock.mockReturnValueOnce(false);
+          const events: string[] = [];
+          const errorBoxes: Array<{ readonly title: string; readonly content: string }> = [];
+          const exit = yield* Effect.exit(
+            Effect.scoped(
+              Layer.build(
+                layerDesktopClerk(
+                  false,
+                  events,
+                  "darwin",
+                  DesktopPreReadyFileSystem.layer,
+                  undefined,
+                  undefined,
+                  clerkStateDir,
+                  {
+                    appVersion: "0.1.16-nightly.20261209.6001",
+                    appDataDirectory: appDataDir,
+                    errorBoxes,
+                  },
+                ),
+              ),
+            ),
+          ).pipe(Effect.provideService(HostProcess.Arguments, ["T3 Code (Nightly)"]));
+
+          assert.isTrue(Exit.hasInterrupts(exit));
+          assert.deepEqual(requestSingleInstanceLockMock.mock.calls, [[{ suppressReveal: true }]]);
+          assert.deepEqual(errorBoxes, [
+            {
+              title: "T3 Code (Beta) is already running",
+              content: "Quit T3 Code (Beta) before opening T3 Code (Nightly).",
+            },
+          ]);
+          assert.deepEqual(events, [
+            `setPath:userData:${userData}`,
+            "requestSingleInstanceLock",
+            "whenReady",
+            "showErrorBox:T3 Code (Beta) is already running",
+            "quit",
+          ]);
+        } finally {
+          NodeFS.rmSync(appDataDir, { recursive: true, force: true });
+        }
+      }),
   );
 });
 

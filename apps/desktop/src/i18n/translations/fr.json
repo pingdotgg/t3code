@@ -1,6 +1,8 @@
 {
   "eb8939d7f18bd058": "Échec du démarrage de T3 Code",
   "eb7a98801da6a8d7": "Ce home T3 n’est pas disponible",
+  "fa7fe98847fc349f": [["runningApp"], " est déjà en cours d’exécution"],
+  "5b7131a497ad6ea8": ["Quittez ", ["runningApp"], " avant d’ouvrir ", ["requestedApp"], "."],
   "64e0499bb84f2dbc": "Saisissez l’URL racine d’un serveur de développement T3 Code actif sur cet appareil, votre réseau local ou votre tailnet.",
   "be9c862bf6362cf6": "Saisissez le chemin complet du dossier de compilation contenant index.html.",
   "2fcf62b16083c240": "Impossible d’enregistrer le choix de l’interface",

@@ -1,6 +1,8 @@
 {
   "eb8939d7f18bd058": "T3 Code no pudo iniciarse",
   "eb7a98801da6a8d7": "Este directorio de T3 no está disponible",
+  "fa7fe98847fc349f": [["runningApp"], " ya se está ejecutando"],
+  "5b7131a497ad6ea8": ["Cierra ", ["runningApp"], " antes de abrir ", ["requestedApp"], "."],
   "64e0499bb84f2dbc": "Introduce la URL raíz de un servidor de desarrollo de T3 Code activo en este dispositivo, en tu LAN o en tu tailnet.",
   "be9c862bf6362cf6": "Introduce la ruta completa de una carpeta de compilación que contenga index.html.",
   "2fcf62b16083c240": "No se pudo guardar la preferencia de interfaz",

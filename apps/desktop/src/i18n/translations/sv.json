@@ -1,6 +1,8 @@
 {
   "eb8939d7f18bd058": "T3 Code kunde inte starta",
   "eb7a98801da6a8d7": "Den här T3-hemkatalogen är inte tillgänglig",
+  "fa7fe98847fc349f": [["runningApp"], " körs redan"],
+  "5b7131a497ad6ea8": ["Avsluta ", ["runningApp"], " innan du öppnar ", ["requestedApp"], "."],
   "64e0499bb84f2dbc": "Ange rotadressen till en aktiv T3 Code-utvecklingsserver på den här enheten, i ditt lokala nätverk eller i ditt tailnet.",
   "be9c862bf6362cf6": "Ange hela sökvägen till en byggmapp med index.html.",
   "2fcf62b16083c240": "Det gick inte att spara valet av gränssnitt",

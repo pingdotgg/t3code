@@ -9,10 +9,14 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import { msg } from "gt-i18n";
 
 import { codexAuthDeliveryUrl, readCodexAuthHandoff } from "@t3tools/shared/codexAuthHandoff";
 import { receiveCodexAuthCallback, CodexAuthCallbackError } from "./CodexAuthCallback.ts";
+import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
+import { applyLanguage, m } from "../i18n/messages.ts";
+import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import { providerAuthReturnUrl } from "@t3tools/shared/providerAuthReturnUrl";
 import { promptLinkAppPath } from "@t3tools/shared/promptLinks";
 import { readPairingAppLink } from "@t3tools/shared/remote";
@@ -97,6 +101,30 @@ const SingleInstanceOwnerJson = Schema.fromJsonString(SingleInstanceOwner);
 const decodeSingleInstanceOwner = Schema.decodeUnknownOption(SingleInstanceOwnerJson);
 const encodeSingleInstanceOwner = Schema.encodeUnknownOption(SingleInstanceOwnerJson);
 
+const isSuppressReveal = Schema.is(Schema.Struct({ suppressReveal: Schema.Literal(true) }));
+
+const isProcessAlive = (pid: number) => {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException)?.code === "EPERM";
+  }
+};
+
+const hasForwardedLaunchLink = (argv: readonly string[], isDevelopment: boolean) => {
+  const origin = `${ElectronProtocol.getDesktopScheme(isDevelopment)}://app/`;
+  return argv.some(
+    (v) =>
+      readCodexAuthHandoff(v, isDevelopment) != null ||
+      providerAuthReturnUrl(v)?.startsWith(origin) === true ||
+      promptLinkAppPath(v) !== null ||
+      readPairingAppLink(v) !== null ||
+      DesktopWebLinks.isWebLink(v),
+  );
+};
+
 const acquireInstanceOwnerRecord = Effect.fn("desktop.clerk.acquireInstanceOwnerRecord")(function* (
   userDataPath: string,
 ) {
@@ -150,8 +178,35 @@ export const make = Effect.gen(function* () {
   const userDataPath = yield* DesktopUserData.resolveUserDataPath(environment);
   yield* electronApp.setPath("userData", userDataPath);
 
+  const fs = yield* FileSystem.FileSystem;
+  const args = yield* HostProcess.Arguments;
+  const conflictOwner = hasForwardedLaunchLink(args, environment.isDevelopment)
+    ? Option.none()
+    : Option.flatMap(
+        yield* fs.readFileString(path.join(userDataPath, INSTANCE_OWNER_FILE)).pipe(Effect.option),
+        decodeSingleInstanceOwner,
+      ).pipe(
+        Option.filter(
+          (o) => isProcessAlive(o.pid) && o.stageLabel !== environment.branding.stageLabel,
+        ),
+      );
+  const lockData = Option.isSome(conflictOwner) ? { suppressReveal: true } : undefined;
   // Clerk skips the profile lock on macOS. Interrupt before runtime construction because quit is asynchronous.
-  if (!(yield* electronApp.requestSingleInstanceLock())) {
+  if (!(yield* electronApp.requestSingleInstanceLock(lockData))) {
+    if (Option.isSome(conflictOwner)) {
+      // Before ready, Linux prints an error box to stderr instead of showing it.
+      yield* electronApp.whenReady.pipe(Effect.ignore);
+      const saved = yield* DesktopClientSettings.readClientSettings(
+        fs,
+        environment.clientSettingsPath,
+      ).pipe(Effect.orElseSucceed(Option.none));
+      if (Option.isSome(saved)) yield* applyLanguage(saved.value.language);
+      const runningApp = conflictOwner.value.displayName;
+      yield* (yield* ElectronDialog.ElectronDialog).showErrorBox(
+        m(msg`${{ runningApp }} is already running`),
+        m(msg`Quit ${{ runningApp }} before opening ${{ requestedApp: environment.displayName }}.`),
+      );
+    }
     yield* electronApp.quit;
     return yield* Effect.interrupt;
   }
@@ -166,9 +221,15 @@ export const make = Effect.gen(function* () {
   let handleSecondInstance = (argv: readonly string[]) => {
     pendingSecondInstances.push(argv);
   };
-  yield* electronApp.on("second-instance", (_event: unknown, argv: readonly string[]) => {
-    handleSecondInstance(argv);
-  });
+  yield* electronApp.on(
+    "second-instance",
+    (_event: unknown, argv: readonly string[], _cwd?: string, data?: unknown) => {
+      // Another build channel is showing its conflict dialog; revealing this window would cover it.
+      if (isSuppressReveal(data) && !hasForwardedLaunchLink(argv, environment.isDevelopment))
+        return;
+      handleSecondInstance(argv);
+    },
+  );
   // macOS hands a launch link to open-url, which can fire before configure runs.
   const pendingOpenUrls: Array<string> = [];
   let handleOpenUrl = (url: string) => {

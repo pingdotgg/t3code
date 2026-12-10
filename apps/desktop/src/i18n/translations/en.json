@@ -1,6 +1,8 @@
 {
   "eb8939d7f18bd058": "T3 Code failed to start",
   "eb7a98801da6a8d7": "This T3 home is unavailable",
+  "fa7fe98847fc349f": [["runningApp"], " is already running"],
+  "5b7131a497ad6ea8": ["Quit ", ["runningApp"], " before opening ", ["requestedApp"], "."],
   "64e0499bb84f2dbc": "Enter the root URL of a running T3 Code development server on this device, your LAN or your tailnet.",
   "be9c862bf6362cf6": "Enter the full path to a build folder containing index.html.",
   "2fcf62b16083c240": "Could not save the frontend preference",
