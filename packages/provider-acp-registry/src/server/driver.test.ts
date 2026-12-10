@@ -947,9 +947,11 @@ describe("acpRegistryAdvertisesModelCatalog", () => {
   });
 });
 
+// With a third argument "jcode", it announces jcode's usage extension and answers it.
 const fakeAgentSource = `
 import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
+const jcode = process.argv[3] === "jcode";
 const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\\n");
 createInterface({ input: process.stdin }).on("line", (line) => {
   const { id, method } = JSON.parse(line);
@@ -957,7 +959,26 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (method === "initialize") {
     send({
       id,
-      result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [], agentInfo: { name: "fake", version: "1.5.9" } },
+      result: {
+        protocolVersion: 1,
+        agentCapabilities: jcode ? { _meta: { jcode: { extensions: ["usage"] } } } : {},
+        authMethods: [],
+        agentInfo: { name: jcode ? "jcode" : "fake", version: "1.5.9" },
+      },
+    });
+  } else if (method === "_jcode/account_usage") {
+    send({
+      id,
+      result: {
+        checkedAt: "2026-12-01T10:00:00Z",
+        accounts: [
+          {
+            provider: "anthropic",
+            label: "work",
+            windows: [{ id: "primary", kind: "session", label: "5h", usedPercent: 35 }],
+          },
+        ],
+      },
     });
   } else if (method === "session/new") {
     const modelIds = JSON.parse(readFileSync(process.argv[2], "utf8"));
@@ -1141,7 +1162,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
     }),
   );
 
-  it.effect("keeps a local agent's reported version through the next readiness check", () =>
+  it.effect("keeps a local agent's version and usage through the next readiness check", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -1168,7 +1189,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
           resolve: () =>
             Effect.succeed({
               distribution: "local" as const,
-              spawn: { command: process.execPath, args: [agentPath, modelsPath] },
+              spawn: { command: process.execPath, args: [agentPath, modelsPath, "jcode"] },
             }),
         }),
       );
@@ -1188,6 +1209,10 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       yield* instance.snapshot.refresh;
       const next = yield* Fiber.join(nextPublished);
       expect(Option.map(next, (snapshot) => snapshot.version)).toEqual(Option.some("1.5.9"));
+      // A readiness check reads no usage; it must not clear what the probe read.
+      expect(
+        Option.map(next, (snapshot) => snapshot.usageLimits?.accounts?.map(({ id }) => id)),
+      ).toEqual(Option.some(["work"]));
     }),
   );
 

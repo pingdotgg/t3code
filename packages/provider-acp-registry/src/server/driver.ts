@@ -7,6 +7,7 @@ import {
   type CustomModelSetting,
   type ServerProvider,
   type ServerProviderModel,
+  type ServerProviderUsageLimits,
 } from "@t3tools/contracts";
 import { AcpRegistrySettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -31,6 +32,7 @@ import { createAcpRegistryAdapterV2, type AcpRegistryAdapterV2DriverEnv } from "
 import { makeAcpRegistryTextGeneration } from "./textGeneration.ts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
+import { makeUsageLimits } from "@t3tools/provider-core/server/usageLimits";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import {
   defaultProviderContinuationIdentity,
@@ -763,6 +765,22 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     });
     // A local executable's version comes only from probing it, so readiness checks reuse the last report.
     const reportedLocalVersion = yield* Ref.make<string | null>(null);
+    // Readiness checks cannot read usage, so each one carries the last good reading.
+    const latestUsage = yield* Ref.make<ServerProviderUsageLimits | undefined>(undefined);
+    const rememberUsage = (usage: ServerProviderUsageLimits) =>
+      Ref.modify(latestUsage, (previous) =>
+        previous && Date.parse(usage.checkedAt) < Date.parse(previous.checkedAt)
+          ? ([false, previous] as const)
+          : ([true, usage.unavailable || usage.windows.length === 0 ? previous : usage] as const),
+      );
+    const withLatestUsage = (provider: ServerProvider) =>
+      Ref.get(latestUsage).pipe(
+        Effect.map((usageLimits): ServerProvider =>
+          usageLimits && provider.auth.status !== "unauthenticated"
+            ? { ...provider, usageLimits }
+            : provider,
+        ),
+      );
     const checkProvider = checkAcpRegistryProviderReadiness(readinessInput).pipe(
       Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog),
       Effect.flatMap((provider) =>
@@ -775,6 +793,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         ),
       ),
       Effect.flatMap(withLiveRuntimeState),
+      Effect.flatMap(withLatestUsage),
     );
     const modelsToDiscover = Effect.fn("AcpRegistryDriver.modelsToDiscover")(function* (
       provider: ServerProvider,
@@ -924,6 +943,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         if (effectiveConfig.source === "local" && enriched.status === "ready") {
           yield* Ref.set(reportedLocalVersion, enriched.version);
         }
+        if (enriched.usageLimits) yield* rememberUsage(enriched.usageLimits);
         if (enriched.status === "ready") {
           const completedAt = yield* Clock.currentTimeMillis;
           yield* Ref.update(enrichmentCache, (current) =>
@@ -1161,7 +1181,10 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       environment,
       enabled,
       config,
-      onUsageLimits: snapshot.applyUsageLimits,
+      onUsageLimits: (report) =>
+        (report.complete ? rememberUsage(makeUsageLimits(report)) : Effect.succeed(true)).pipe(
+          Effect.flatMap((current) => (current ? snapshot.applyUsageLimits(report) : Effect.void)),
+        ),
     }).pipe(
       Effect.mapError(
         (cause) =>
