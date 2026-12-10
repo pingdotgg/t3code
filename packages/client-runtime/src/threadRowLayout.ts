@@ -286,6 +286,7 @@ export function withoutSidebarRowItem(
   layout: SidebarRowLayout,
   id: SidebarRowItemId,
 ): SidebarRowLayout {
+  if (findSidebarRowToken(layout, id)?.line === "hidden") return layout;
   return moveSidebarRowToken(layout, id, "hidden", Number.POSITIVE_INFINITY);
 }
 
