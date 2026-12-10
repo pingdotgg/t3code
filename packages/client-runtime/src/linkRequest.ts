@@ -307,7 +307,7 @@ export type LinkPairing =
 /**
  * Codes are created only on a saved machine at this client's own addresses: anything can
  * answer as that machine at an address typed in, so that one gets a code the user fetched.
- * Derived on every render, so minting resumes as soon as the connection and access are ready.
+ * A code typed for the target is always used; asking to paste one counts only until minting can.
  */
 export function linkPairing(input: {
   /** The picked machine, or undefined for an address or a machine not in the list. */
@@ -315,12 +315,23 @@ export function linkPairing(input: {
   readonly needsAddress: boolean;
   readonly prepared: boolean;
   readonly access: LinkMintAccess;
+  /** Creating a code failed while connected; ignored while the machine is unavailable. */
   readonly mintFailed: boolean;
+  /** A code is typed for this target. */
+  readonly pasted: boolean;
+  /** The user asked to paste a code for this target. */
+  readonly pasteChosen: boolean;
 }): LinkPairing {
+  const pairing = automaticPairing(input);
+  return pairing.kind !== "manual" &&
+    (input.pasted || (input.pasteChosen && pairing.kind !== "mint"))
+    ? { kind: "manual", denied: false }
+    : pairing;
+}
+
+const automaticPairing = (input: Parameters<typeof linkPairing>[0]): LinkPairing => {
   const saved = input.machine?.saved ?? null;
-  if (saved === null || input.needsAddress || input.mintFailed) {
-    return { kind: "manual", denied: false };
-  }
+  if (saved === null || input.needsAddress) return { kind: "manual", denied: false };
   if (!saved.enabled) return { kind: "unavailable", reason: "disabled" };
   const { connection } = saved;
   if (connection.phase !== "connected") {
@@ -335,9 +346,10 @@ export function linkPairing(input: {
             : "offline",
     };
   }
+  if (input.mintFailed) return { kind: "manual", denied: false };
   if (!input.prepared || input.access === "pending") return { kind: "checking" };
   return input.access === "granted" ? { kind: "mint" } : { kind: "manual", denied: true };
-}
+};
 
 /** What a link dialog says about a saved machine it cannot create a code on yet. */
 export function linkPairingNotice(

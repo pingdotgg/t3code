@@ -350,19 +350,23 @@ export function LinkEnvironmentDialog({
   const mintDenied = useEnvironmentScopeDenied(targetId, AuthAccessWriteScope);
   // A picked machine that left the list has no address here either.
   const needsAddress = selected !== null && (machine === null || machine.urls.length === 0);
+  const targetKey = `${selected ?? ""}\n${needsAddress ? address.trim() : ""}`;
+  const pairingCode = pasted.key === targetKey ? pasted.code : "";
+  const failedHere = targetId !== null && mintFailed.has(targetId);
   const pairing = linkPairing({
     machine: machine ?? undefined,
     needsAddress,
     prepared: Option.isSome(prepared),
     access: mayMint ? "granted" : mintDenied ? "denied" : "pending",
-    mintFailed: targetId !== null && mintFailed.has(targetId),
+    mintFailed: failedHere,
+    pasted: pairingCode.trim().length > 0,
+    pasteChosen: manualFor === targetKey,
   });
-  const targetKey = `${selected ?? ""}\n${needsAddress ? address.trim() : ""}`;
-  const pairingCode = pasted.key === targetKey ? pasted.code : "";
-  // A code being pasted stays in use; otherwise a code is created once the machine is ready.
-  const pasting =
-    manualFor === targetKey && (pairing.kind !== "mint" || pairingCode.trim().length > 0);
-  const canMint = pairing.kind === "mint" && !pasting;
+  // Dropped during render: a machine that went away while creating a code tries again once back.
+  if (failedHere && pairing.kind === "unavailable") {
+    setMintFailed((failed) => new Set([...failed].filter((id) => id !== targetId)));
+  }
+  const canMint = pairing.kind === "mint";
   // Minting with this client's own session there comes first: it needs no third machine.
   const throughCandidate =
     prefilledThrough ?? (targetId === null || canMint ? null : (routes.get(targetId) ?? null));
@@ -384,7 +388,7 @@ export function LinkEnvironmentDialog({
       ? throughCandidate
       : null;
   const waiting =
-    through === null && !pasting && (pairing.kind === "checking" || pairing.kind === "unavailable")
+    through === null && (pairing.kind === "checking" || pairing.kind === "unavailable")
       ? pairing
       : null;
   const linkBack = useLinkBackOffers(environmentId, targetId === null ? [] : [targetId], open);

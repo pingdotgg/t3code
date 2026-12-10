@@ -275,6 +275,8 @@ describe("linkPairing", () => {
     prepared: true,
     access: "granted" as const,
     mintFailed: false,
+    pasted: false,
+    pasteChosen: false,
   };
 
   it("creates codes only on a saved machine at its own addresses, once it is ready", () => {
@@ -309,6 +311,22 @@ describe("linkPairing", () => {
     });
     expect(reason(saved({ phase: "error" }))).toMatchObject({ reason: "failed" });
     expect(reason(saved({ phase: "connecting" }))).toMatchObject({ reason: "connecting" });
+    // A failed attempt is not a reason to ask for a code while the machine is away.
+    expect(
+      linkPairing({ ...ready, machine: saved({ phase: "reconnecting" }), mintFailed: true }),
+    ).toMatchObject({ kind: "unavailable" });
+  });
+
+  it("uses a typed code across connection changes, and asking to paste only while it must", () => {
+    const offline = { ...ready, machine: saved({ phase: "reconnecting" }) };
+    expect(linkPairing({ ...offline, pasted: true })).toEqual({ kind: "manual", denied: false });
+    expect(linkPairing({ ...ready, pasted: true })).toEqual({ kind: "manual", denied: false });
+    expect(linkPairing({ ...ready, access: "denied", pasted: true })).toEqual({
+      kind: "manual",
+      denied: true,
+    });
+    expect(linkPairing({ ...offline, pasteChosen: true }).kind).toBe("manual");
+    expect(linkPairing({ ...ready, pasteChosen: true })).toEqual({ kind: "mint" });
   });
 });
 

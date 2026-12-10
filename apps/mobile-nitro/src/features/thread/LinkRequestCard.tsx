@@ -320,20 +320,28 @@ function LinkRequestSheet(props: {
   const needsAddress =
     target.kind === "address" || (target.kind === "machine" && target.urls.length === 0);
   const machine = machines.find((candidate) => candidate.environmentId === targetId);
+  const targetKey = `${targetId ?? target.kind}\n${needsAddress ? address.trim() : ""}`;
+  // The code field remounts empty for another target, so a code typed for an earlier one is
+  // dropped during render rather than counted again when the user comes back to it.
+  if (codedFor !== null && codedFor !== targetKey) setCodedFor(null);
+  const hasCode = codedFor === targetKey;
+  const failedHere = targetId !== null && mintFailed.has(targetId);
   const pairing = linkPairing({
     machine,
     needsAddress,
     prepared: Option.isSome(prepared),
     access: mayMint ? "granted" : mintDenied ? "denied" : "pending",
-    mintFailed: targetId !== null && mintFailed.has(targetId),
+    mintFailed: failedHere,
+    pasted: hasCode,
+    pasteChosen: manualFor === targetKey,
   });
-  const targetKey = `${targetId ?? target.kind}\n${needsAddress ? address.trim() : ""}`;
-  const hasCode = codedFor === targetKey;
-  // A code being pasted stays in use; otherwise a code is created once the machine is ready.
-  const pasting = manualFor === targetKey && (pairing.kind !== "mint" || hasCode);
-  const canMint = pairing.kind === "mint" && !pasting;
-  const waiting =
-    !pasting && (pairing.kind === "checking" || pairing.kind === "unavailable") ? pairing : null;
+  // Dropped during render: a machine that went away while creating a code tries again once back.
+  if (failedHere && pairing.kind === "unavailable") {
+    setMintFailed((failed) => new Set([...failed].filter((id) => id !== targetId)));
+    setError(null);
+  }
+  const canMint = pairing.kind === "mint";
+  const waiting = pairing.kind === "checking" || pairing.kind === "unavailable" ? pairing : null;
   const useExisting = target.kind === "machine" && target.linked;
   const ready =
     target.kind !== "none" &&
