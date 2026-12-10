@@ -108,6 +108,14 @@ describe("parseNewThreadLink", () => {
           ] as const,
       ),
       [
+        "https://forgejo.example.com/a/b/src/branch/owner/repo/commit/0123456789abcdef0123456789abcdef01234567",
+        {
+          host: "forgejo.example.com",
+          path: "a/b/src/branch/owner/repo",
+          url: "https://forgejo.example.com/a/b/src/branch/owner/repo",
+        },
+      ],
+      [
         "https://gitlab.com/group/sub/project",
         {
           host: "gitlab.com",
