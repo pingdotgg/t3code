@@ -299,6 +299,8 @@ describe("absoluteFilePathMatches", () => {
       ["see /tmp/draft—final.md now", "/tmp/draft—final.md"],
       ["see /tmp/a—b/file.ts now", "/tmp/a—b/file.ts"],
       ["see /tmp/v1.2—old/file.ts now", "/tmp/v1.2—old/file.ts"],
+      ["see /tmp/a.md—b.md now", "/tmp/a.md—b.md"],
+      ["see /tmp/notes.2024—draft.md now", "/tmp/notes.2024—draft.md"],
     ]) {
       expect(absoluteFilePathMatches(text!).map((match) => match.path)).toEqual([path]);
     }
