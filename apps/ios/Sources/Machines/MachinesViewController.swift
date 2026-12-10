@@ -146,8 +146,11 @@ final class MachinesViewController: ThreadListViewController {
 
     func configure(active: WorkspaceController, machines: [WorkspaceController]) {
         if self.active !== active {
-            // Shared shortcuts look up the current machine when tapped. Others capture their owner.
-            if toolbarActions?.contains(where: { !Self.sharedTools.contains($0) }) == true { toolbarActions = nil }
+            // A custom button can belong to only one toolbar. Compact pushes can
+            // move the whole navigation stack and keep the shared shortcuts.
+            if active.inbox !== self || toolbarActions?.contains(where: { !Self.sharedTools.contains($0) }) == true {
+                toolbarActions = nil
+            }
             pendingReveal = nil
         }
         self.active = active

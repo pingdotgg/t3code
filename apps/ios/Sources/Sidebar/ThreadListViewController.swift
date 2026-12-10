@@ -191,7 +191,8 @@ class ThreadListViewController: UITableViewController {
 
     var revealedRow: IndexPath? {
         guard let revealedSelection, !selecting, !tableView.isTracking, !interactingWithRows, allowsSelectionReveal,
-              let workspace = splitViewController as? WorkspaceController, workspace.displayMode == .oneBesideSecondary,
+              let workspace = splitViewController as? WorkspaceController, !workspace.isCollapsed,
+              workspace.displayMode == .oneBesideSecondary || workspace.displayMode == .oneOverSecondary,
               workspace.recentChatID == revealedSelection else { return nil }
         return tableView.indexPathForSelectedRow
     }
@@ -207,7 +208,9 @@ class ThreadListViewController: UITableViewController {
         guard let pendingReveal, viewIfLoaded?.window != nil,
               let workspace = splitViewController as? WorkspaceController,
               workspace.environment.id == pendingReveal.machine, workspace.displayMode != .automatic else { return }
-        guard !workspace.isCollapsed, workspace.displayMode == .oneBesideSecondary, allowsSelectionReveal,
+        // A recent thread can restore its file first. Wait for the sidebar overlay.
+        if !workspace.isCollapsed, workspace.displayMode == .secondaryOnly { return }
+        guard !workspace.isCollapsed, allowsSelectionReveal,
               !selecting, !interactingWithRows else { self.pendingReveal = nil; return }
         guard let current = workspace.recentChatID else { return }
         guard current == pendingReveal else { self.pendingReveal = nil; return }
