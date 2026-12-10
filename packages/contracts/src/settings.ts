@@ -1537,9 +1537,6 @@ export const ServerSettings = Schema.Struct({
   fallbackModelSelection: Schema.NullOr(ModelSelection).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
-  fallbackToAvailableAccounts: Schema.Boolean.pipe(
-    Schema.withDecodingDefault(Effect.succeed(false)),
-  ),
   /** Ordered model lists a thread tagged `placement:<id>` is scheduled across. */
   placementProfiles: PlacementProfiles.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   autoFavoritePlacementProfiles: Schema.Boolean.pipe(
@@ -2273,7 +2270,6 @@ export const ServerSettingsPatch = Schema.Struct({
   defaultModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   defaultRuntimeMode: Schema.optionalKey(RuntimeMode),
   fallbackModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
-  fallbackToAvailableAccounts: Schema.optionalKey(Schema.Boolean),
   placementProfiles: Schema.optionalKey(PlacementProfilesUpdate),
   autoFavoritePlacementProfiles: Schema.optionalKey(Schema.Boolean),
   placementPolicy: Schema.optionalKey(PlacementPolicy),

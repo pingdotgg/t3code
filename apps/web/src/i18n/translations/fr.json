@@ -17999,9 +17999,6 @@
   "c190142bc3ddfe92": "Modèle de secours",
   "367731ba52fe87d8": "Aucun",
   "c79388eb51b3174d": "Modèle de secours non enregistré",
-  "5152f6f8141e6866": "Lorsque le quota est épuisé, continuer avec le même modèle sur un autre compte, puis chez un autre fournisseur. Les nouveaux fils essaient d’abord le modèle de secours.",
-  "8bbaf8cae77f3cb0": "Réinitialiser le passage aux comptes disponibles",
-  "d92184121a0077d9": "Passer à un compte avec du quota disponible",
   "bd96d1be6b0a3e4e": "Nouveaux fils",
   "557c56510769a334": "Autorisations des nouveaux fils de ce projet.",
   "68ed8b9e3bc92b69": "Autorisations par défaut des nouveaux fils. Les projets peuvent les remplacer.",
@@ -21255,7 +21252,6 @@
   "7faaa0f1c83fec5b": "secours agent fournisseur plus de quota nouveaux fils",
   "95b9b6a1920371ac": "Profils de placement",
   "2e6eb08ec0f16c16": "comptes ordre utilisation limite changer déplacer quota planificateur rotation placement",
-  "46986d51bed82042": "automatique compte fournisseur quota limite nouveaux fils",
   "6d8e3d01a4c7a48f": "nouveau fil mode d’exécution par défaut supervisé approbations acceptation auto des modifications accès complet",
   "07b88f0e514ec75b": "Jeu de couleurs",
   "814fc53dfb629524": "apparence clair sombre système mode",
@@ -23048,73 +23044,6 @@
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
   "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
-  "60b223a4ed49fb07": "La clé de cette machine a changé. Actualisez et comparez à nouveau le code.",
-  "93cd1976850fed52": ["Le relais a refusé la demande de la machine (", ["reason"], ")."],
-  "2bd26446508bc312": "Cette demande de machine n'existe plus.",
-  "c68e969fff89a16e": "Cette demande de machine a déjà été traitée.",
-  "6fc38d4f0413a5d5": "Trop de machines attendent pour cette adresse.",
-  "ee5ae0984a30bebf": "Le chargement des demandes de machines a expiré.",
-  "d9496b9763a7f3b3": "L'ajout de la machine a expiré.",
-  "54466884913fc9fd": "Le refus de la machine a expiré.",
-  "3fee85a44fb6e14e": "Impossible de charger les demandes de machines.",
-  "56aab9a5adf8bd92": "Impossible de charger les demandes de machines :",
-  "64d07c90396d11ae": "Impossible d'ajouter la machine.",
-  "d94081fe7365f85b": "Impossible d'ajouter la machine :",
-  "a91876ba6f77c9da": "Impossible de refuser la machine.",
-  "9d4f6d521e23b390": "Impossible de refuser la machine :",
-  "92ec6fee3f2afee1": "Connectez-vous à T3 Connect avant d'ajouter ou de refuser une machine.",
-  "f86e7e678621647e": "Impossible d'ajouter la machine",
-  "8b883c038d6b98a6": "Impossible de refuser la machine",
-  "d87189f4efe88d9a": "Réessayez dans un instant.",
-  "cd54512f1e4f9f95": "Machines en attente d'ajout",
-  "d0f0ffdbc8828415": [
-    "Indiqué : ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    ", T3 Code ",
-    {
-      "i": 3,
-      "v": "v"
-    }
-  ],
-  "e68641b96cc3941d": [
-    "Vu depuis ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "b8993e80e33c44b6": [
-    "Demandé ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "b8cdfff5c128f754": "Refuser",
-  "826346d0d6895dd7": "Ajouter la machine",
-  "60886391b6fa0380": "La clé de cette demande ne correspond pas. Refusez-la.",
-  "53d86c6c1d6bd54c": "Ajoutez-la uniquement si la machine affiche ce code.",
-  "ed5a32eddd489a9d": "En attente de la connexion de la machine",
-  "90dc1a10c5f91071": ["Impossible de lister les cibles épinglées : ", ["cause"]],
-  "a76c815f75905b7c": ["Impossible d’épingler ou de désépingler la connexion : ", ["cause"]],
-  "2738331b829934c0": "Impossible d’épingler l’environnement",
-  "97f8c83ea826b655": "Impossible de désépingler l’environnement",
-  "fd9d8d170c75cbb5": "Échec de l’épinglage de l’environnement.",
-  "4836930a469c8a9c": "Échec du désépinglage de l’environnement.",
-  "70cf445fcddd0a13": "Désépingler",
-  "a0264063c718257f": "Épingler",
-  "3f48a92617b7e6ce": "Épinglés",
-  "f505b62311ba6476": "Autres environnements",
-  "36fe056f9e13d36f": ["Désépingler ", ["label"]],
-  "b71568956ab7ff02": ["Épingler ", ["label"]],
   "4b3c32488aeb6888": ["La session de cet appareil sur ", ["host"], " a expiré"],
   "4f999b756625e3c9": ["L’accès de cet appareil à ", ["host"], " a été révoqué"],
   "2c0262f6931c8c4d": ["T3 Code sur ", ["host"], " n’a pas reçu la connexion de cet appareil"],

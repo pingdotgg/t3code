@@ -17946,9 +17946,6 @@
   "c190142bc3ddfe92": "Modelo alternativo",
   "367731ba52fe87d8": "Nenhum",
   "c79388eb51b3174d": "Modelo alternativo não salvo",
-  "5152f6f8141e6866": "Quando o uso acabar, continuar com o mesmo modelo em outra conta e depois com outro provedor. Novas conversas tentam primeiro o modelo alternativo.",
-  "8bbaf8cae77f3cb0": "Redefinir a mudança para contas disponíveis",
-  "d92184121a0077d9": "Mudar para uma conta com uso disponível",
   "bd96d1be6b0a3e4e": "Novas threads",
   "557c56510769a334": "Permissões para novas threads neste projeto.",
   "68ed8b9e3bc92b69": "Permissões padrão para novas threads. Os projetos podem substituí-las.",
@@ -21163,7 +21160,6 @@
   "7faaa0f1c83fec5b": "agente alternativo provedor limite de uso novas threads",
   "95b9b6a1920371ac": "Perfis de alocação",
   "2e6eb08ec0f16c16": "contas ordem uso limite trocar mover cota agendador rodízio placement",
-  "46986d51bed82042": "automático conta provedor uso limite novas conversas",
   "6d8e3d01a4c7a48f": "nova thread modo de execução padrão supervisionado aprovações aceitar edições automaticamente acesso total",
   "07b88f0e514ec75b": "Esquema de cores",
   "814fc53dfb629524": "aparência clara escura sistema modo",
@@ -22953,73 +22949,6 @@
   "6d7f7e9d1c304fbf": "O guia de revisão falhou",
   "3c0251c48f1b09b1": "Abrir guia",
   "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão",
-  "60b223a4ed49fb07": "A chave desta máquina mudou. Atualize e compare o código novamente.",
-  "93cd1976850fed52": ["O relay rejeitou a solicitação da máquina (", ["reason"], ")."],
-  "2bd26446508bc312": "Esta solicitação de máquina não existe mais.",
-  "c68e969fff89a16e": "Esta solicitação de máquina já foi tratada.",
-  "6fc38d4f0413a5d5": "Há máquinas demais aguardando para este endereço.",
-  "ee5ae0984a30bebf": "O carregamento das solicitações de máquinas expirou.",
-  "d9496b9763a7f3b3": "A adição da máquina expirou.",
-  "54466884913fc9fd": "A rejeição da máquina expirou.",
-  "3fee85a44fb6e14e": "Não foi possível carregar as solicitações de máquinas.",
-  "56aab9a5adf8bd92": "Não foi possível carregar as solicitações de máquinas:",
-  "64d07c90396d11ae": "Não foi possível adicionar a máquina.",
-  "d94081fe7365f85b": "Não foi possível adicionar a máquina:",
-  "a91876ba6f77c9da": "Não foi possível rejeitar a máquina.",
-  "9d4f6d521e23b390": "Não foi possível rejeitar a máquina:",
-  "92ec6fee3f2afee1": "Entre no T3 Connect antes de adicionar ou rejeitar uma máquina.",
-  "f86e7e678621647e": "Não foi possível adicionar a máquina",
-  "8b883c038d6b98a6": "Não foi possível rejeitar a máquina",
-  "d87189f4efe88d9a": "Tente novamente em instantes.",
-  "cd54512f1e4f9f95": "Máquinas aguardando entrada",
-  "d0f0ffdbc8828415": [
-    "Informado: ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    ", T3 Code ",
-    {
-      "i": 3,
-      "v": "v"
-    }
-  ],
-  "e68641b96cc3941d": [
-    "Visto de ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "b8993e80e33c44b6": [
-    "Solicitado ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "b8cdfff5c128f754": "Rejeitar",
-  "826346d0d6895dd7": "Adicionar máquina",
-  "60886391b6fa0380": "A chave desta solicitação não corresponde. Rejeite-a.",
-  "53d86c6c1d6bd54c": "Adicione-a apenas se a máquina mostrar este código.",
-  "ed5a32eddd489a9d": "Aguardando a máquina se conectar",
-  "90dc1a10c5f91071": ["Não foi possível listar os destinos fixados: ", ["cause"]],
-  "a76c815f75905b7c": ["Não foi possível fixar a conexão: ", ["cause"]],
-  "2738331b829934c0": "Não foi possível fixar o ambiente",
-  "97f8c83ea826b655": "Não foi possível desafixar o ambiente",
-  "fd9d8d170c75cbb5": "Falha ao fixar o ambiente.",
-  "4836930a469c8a9c": "Falha ao desafixar o ambiente.",
-  "70cf445fcddd0a13": "Desafixar",
-  "a0264063c718257f": "Fixar",
-  "3f48a92617b7e6ce": "Fixados",
-  "f505b62311ba6476": "Outros ambientes",
-  "36fe056f9e13d36f": ["Desafixar ", ["label"]],
-  "b71568956ab7ff02": ["Fixar ", ["label"]],
   "4b3c32488aeb6888": ["A sessão deste dispositivo em ", ["host"], " expirou"],
   "4f999b756625e3c9": ["O acesso deste dispositivo a ", ["host"], " foi revogado"],
   "2c0262f6931c8c4d": ["O T3 Code em ", ["host"], " não recebeu o login deste dispositivo"],
