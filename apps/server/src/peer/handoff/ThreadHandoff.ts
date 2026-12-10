@@ -10,6 +10,7 @@ import {
   ThreadHandoffError,
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
+  type OrchestrationV2Run,
   type OrchestrationV2ThreadHandoff,
   type OrchestrationV2ThreadHandoffScratchFolder,
   type OrchestratorMcpImportedMessage,
@@ -169,6 +170,25 @@ const rewatchPrompt = (watched: ReadonlyArray<ThreadPullRequestLink>) =>
       ].join("\n");
 
 const WAKE_GRACE_MS = 10_000;
+
+const HELD_WAKE =
+  "The agent's provider failed before it read the result of its background work. Resume the thread here, then move it.";
+
+/** A wake the queue holds after a provider failure runs neither here nor on the other machine. */
+const holdsWake = (records: {
+  readonly runs: ReadonlyArray<OrchestrationV2Run>;
+  readonly messages: ReadonlyArray<OrchestrationV2ConversationMessage>;
+}) =>
+  records.runs.some(
+    (run) =>
+      run.status === "queued" &&
+      run.queueHeld === true &&
+      records.messages.some(
+        (message) =>
+          message.id === run.userMessageId &&
+          (message.notification !== undefined || message.delegatedCompletion !== undefined),
+      ),
+  );
 
 const MAX_SUBAGENTS_CARRIED = 500;
 const MAX_SUBAGENT_REPORT_CHARS = 8_000;
@@ -1439,9 +1459,12 @@ const make = Effect.gen(function* () {
   const start: ThreadHandoff["Service"]["start"] = Effect.fn("ThreadHandoff.start")(
     function* (input) {
       const records = yield* threads
-        .getThreadRecords(input.threadId, ["runs"])
+        .getThreadRecords(input.threadId, ["runs", "messages"], { messageRoles: ["user"] })
         .pipe(Effect.mapError(notFound));
       const thread = records.thread;
+      if (holdsWake(records)) {
+        return yield* new ThreadHandoffError({ reason: "refused", message: HELD_WAKE });
+      }
       if (thread.archivedAt !== null) {
         return yield* new ThreadHandoffError({
           reason: "refused",
@@ -1649,20 +1672,13 @@ const make = Effect.gen(function* () {
             )
             .map((message) => message.id),
         );
-        // A wake the queue holds after a provider failure runs neither here nor there.
-        if (
-          records.runs.some(
-            (run) =>
-              run.status === "queued" && run.queueHeld === true && wakes.has(run.userMessageId),
-          )
-        ) {
+        if (holdsWake(records)) {
           yield* failMove(threadId, "pending", {
             state: "failed",
             handoffId: handoff.handoffId,
             environmentId: handoff.environmentId,
             label: handoff.label,
-            lastError:
-              "The agent's provider failed before it read the result of its background work. Resume the thread here, then move it.",
+            lastError: HELD_WAKE,
           });
           return;
         }
@@ -1680,8 +1696,10 @@ const make = Effect.gen(function* () {
           yield* setHandoff(threadId, "pending", null, "cancel-by-user", handoff.handoffId);
           return;
         }
-        // A wake queued for the work it waited out runs here first; see startNextQueuedRun.
+        // A wake queued for the work it waited out runs here first; see startNextQueuedRun. The
+        // queue may hold it only after this read, so the move checks again.
         if (records.runs.some((run) => run.status === "queued" && wakes.has(run.userMessageId))) {
+          heldByWork.set(threadId, null);
           return;
         }
         if (yield* waitsOnWork(threadId)) return;
