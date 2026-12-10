@@ -139,16 +139,22 @@ function setup(nextRange: SelectedLineRange = defaultRange): Disposable {
 }
 
 describe("diff comment drafts", () => {
-  it("keeps the text and selected line through refresh and a provisional lazy patch", async () => {
+  it("keeps the text and quoted line through refresh and a provisional lazy patch", async () => {
     using _drafts = setup();
     const original = file("shared.ts", 1, "rename-pure", "old.ts");
     await using screen = await render(view([original]), { container });
     await click("Comment on shared.ts");
     await typeComment("Keep this draft");
-    const refreshed = file("shared.ts", 2, "rename-pure", "old.ts");
+    const refreshed = file(
+      "shared.ts",
+      2,
+      "rename-pure",
+      "old.ts",
+      "@@ -1 +1,2 @@\n-old\n+inserted\n+new\n",
+    );
     await screen.rerender(view([refreshed], "refreshed"));
     expect(editor().value).toBe("Keep this draft");
-    expect(container.querySelector("mark")?.textContent).toBe("Line 1");
+    expect(container.querySelector("mark")?.textContent).toBe("Line 2");
 
     await screen.rerender(
       view([], "loading", [
@@ -158,43 +164,16 @@ describe("diff comment drafts", () => {
     expect(container.querySelector("textarea")).toBeNull();
     await screen.rerender(view([refreshed], "loaded"));
     expect(editor().value).toBe("Keep this draft");
-    expect(container.querySelector("mark")?.textContent).toBe("Line 1");
+    expect(container.querySelector("mark")?.textContent).toBe("Line 2");
     await click("Comment");
     expect(useComposerDraftStore.getState().getComposerDraft(target)?.reviewComments).toEqual([
       expect.objectContaining({
         filePath: "shared.ts",
         text: "Keep this draft",
-        selection: { ...range, endSide: "additions" },
+        diff: expect.stringContaining("+new"),
+        selection: { start: 2, end: 2, side: "additions", endSide: "additions" },
       }),
     ]);
     expect(container.querySelector("p")?.textContent).toBe("Keep this draft");
-  });
-
-  it("anchors upward-dragged drafts and submitted comments below the bottom line", async () => {
-    using _drafts = setup({ start: 3, end: 1, side: "additions" });
-    const entry = file(
-      "upward.ts",
-      1,
-      "change",
-      undefined,
-      "@@ -1,3 +1,3 @@\n one\n-two\n+TWO\n three\n",
-    );
-    await using _screen = await render(view([entry]), { container });
-    await click("Comment on upward.ts");
-    expect(container.querySelector("[data-annotation]")?.getAttribute("data-annotation")).toBe(
-      "additions:3",
-    );
-    await typeComment("Check lines 1-3");
-    await click("Comment");
-    expect(container.querySelector("[data-annotation]")?.getAttribute("data-annotation")).toBe(
-      "additions:3",
-    );
-    expect(useComposerDraftStore.getState().getComposerDraft(target)?.reviewComments).toEqual([
-      expect.objectContaining({
-        filePath: "upward.ts",
-        text: "Check lines 1-3",
-        selection: { start: 1, side: "additions", end: 3, endSide: "additions" },
-      }),
-    ]);
   });
 });

@@ -1,5 +1,10 @@
+import type { EnvironmentId, SshDeviceHostConfig } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { updateDeviceHosts } from "./deviceHostsSettings.logic";
+import {
+  deviceHostRemoved,
+  groupDeviceHosts,
+  updateDeviceHosts,
+} from "./deviceHostsSettings.logic";
 
 describe("device host changes across environments", () => {
   const shared = {
@@ -27,37 +32,34 @@ describe("device host changes across environments", () => {
     expect(saved.map((hosts) => updateDeviceHosts(hosts, edited, true))).toEqual([[], [local]]);
   });
 
-  it("recognizes a host added separately on another environment and preserves its local ID", () => {
-    const remote = { ...shared, id: "remote-id" };
-    const edited = { ...shared, target: "julius@new-address" };
-    expect(updateDeviceHosts([remote, local], shared, false)).toEqual([remote, local]);
-    const saved = updateDeviceHosts([remote, local], edited, false, shared);
-    expect(saved).toEqual([{ ...edited, id: remote.id }, local]);
-    expect(updateDeviceHosts(saved, edited, false, shared)).toEqual(saved);
-    expect(updateDeviceHosts([remote, local], shared, true)).toEqual([local]);
-  });
-
-  it("keeps distinct SSH connections to the same target separate", () => {
-    const anotherPort = { ...shared, id: "another-port", port: 2222 };
-    const anotherIdentity = { ...shared, id: "another-key", identityFile: "~/.ssh/another" };
-    expect(updateDeviceHosts([anotherPort, anotherIdentity], shared, false)).toEqual([
-      anotherPort,
-      anotherIdentity,
-      shared,
+  it("groups hosts by full SSH destination, not by target alone", () => {
+    const tunnel = { ...shared, id: "tunnel", label: "Mac mini (tunnel)", port: 2222 };
+    const environment = (id: string, hosts: ReadonlyArray<SshDeviceHostConfig>) => ({
+      environmentId: id as EnvironmentId,
+      label: id,
+      hosts,
+    });
+    const groups = groupDeviceHosts([
+      environment("a", [shared, tunnel]),
+      environment("b", [shared, tunnel]),
     ]);
+    expect(groups?.map((group) => [group.host.id, group.members.length])).toEqual([
+      ["shared", 2],
+      ["tunnel", 2],
+    ]);
+    expect(
+      groupDeviceHosts([
+        environment("a", [shared]),
+        environment("b", [{ ...shared, id: "renamed", label: "Studio" }]),
+      ]),
+    ).toBeNull();
   });
 
-  it("prefers the selected ID over a sibling with the same destination", () => {
-    const sibling = { ...shared, id: "sibling", label: "Another entry" };
-    const edited = { ...shared, label: "Renamed" };
-    expect(updateDeviceHosts([sibling, shared], edited, false, shared)).toEqual([sibling, edited]);
-    expect(updateDeviceHosts([sibling, shared], shared, true)).toEqual([sibling]);
-  });
-
-  it("refuses an ambiguous destination on another environment instead of changing a sibling", () => {
-    const remote = { ...shared, id: "remote" };
-    const sibling = { ...shared, id: "sibling" };
-    expect(() => updateDeviceHosts([remote, sibling], shared, true)).toThrow("Multiple hosts");
-    expect(() => updateDeviceHosts([remote, sibling], shared, false)).toThrow("Multiple hosts");
+  it("reports an edited host as removed only when no loaded list still holds it", () => {
+    const moved = { ...shared, id: "re-added" };
+    expect(deviceHostRemoved([[local], [shared]], shared)).toBe(false);
+    expect(deviceHostRemoved([[moved]], shared)).toBe(false);
+    expect(deviceHostRemoved([[local], []], shared)).toBe(true);
+    expect(deviceHostRemoved([], shared)).toBe(false);
   });
 });

@@ -63,11 +63,13 @@ import {
   resolveDefaultWorktreeBaseBranch,
   resolveDraftEnvModeAfterBranchChange,
   resolveEffectiveEnvMode,
+  resolveEnvironmentSelectionAfterBranchChange,
   sanitizeNewRefName,
   shouldIncludeBranchPickerItem,
   toBranchActionErrorMessage,
 } from "./BranchToolbar.logic";
 import {
+  ThreadLinkedIssueBadgeControl,
   ThreadPullRequestBadgeControl,
   resolveDisplayedThreadPr,
   useThreadDisplayedPullRequest,
@@ -77,6 +79,7 @@ import { ComboboxItem, ComboboxTrigger } from "./ui/combobox";
 import { ComposerControl } from "./chat/ComposerControl";
 import { MiddleTruncate } from "./ui/middle-truncate";
 import { closeOpenPopups } from "./ui/open-popups";
+import { PickerRowContent } from "./ui/picker-row-content";
 import { BranchPicker, BranchPickerRefItem } from "./BranchPicker";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 
@@ -202,6 +205,7 @@ export function BranchToolbarBranchSelector({
     worktreePath: string | null,
     automatic = false,
     onMetadataFailure?: () => void,
+    remoteBase = false,
   ) => {
     if (
       !activeThreadId ||
@@ -255,7 +259,11 @@ export function BranchToolbarBranchSelector({
       branch,
       worktreePath,
       envMode: nextDraftEnvMode,
-      environmentSelection: automatic ? (draftThread?.environmentSelection ?? "auto") : "manual",
+      environmentSelection: resolveEnvironmentSelectionAfterBranchChange({
+        automatic,
+        remoteBase,
+        current: draftThread?.environmentSelection,
+      }),
       projectRef: scopeProjectRef(environmentId, activeProject.id),
     });
     return true;
@@ -263,6 +271,11 @@ export function BranchToolbarBranchSelector({
 
   const [isBranchMenuOpen, setIsBranchMenuOpen] = useState(false);
   const [branchQuery, setBranchQuery] = useState("");
+  // The server sets started threads' branches; defaulting here would detach the agent from its worktree.
+  const threadStarted = serverSession !== null;
+  const needsDefaultWorktreeBaseBranch =
+    !threadStarted && effectiveEnvMode === "worktree" && !activeWorktreePath && !activeThreadBranch;
+  const shouldLoadBranches = isBranchMenuOpen || needsDefaultWorktreeBaseBranch;
 
   const branchStatusQuery = useEnvironmentQuery(
     branchCwd === null
@@ -273,16 +286,16 @@ export function BranchToolbarBranchSelector({
         }),
   );
   const projectStatusQuery = useEnvironmentQuery(
-    activeProjectCwd === null
-      ? null
-      : vcsEnvironment.status({ environmentId, input: { cwd: activeProjectCwd } }),
+    activeProjectCwd !== null && (isBranchMenuOpen || activeProjectCwd === branchCwd)
+      ? vcsEnvironment.status({ environmentId, input: { cwd: activeProjectCwd } })
+      : null,
   );
   const activeProjectCheckoutRoot = projectStatusQuery.data?.workingTree.rootPath;
   const trimmedBranchQuery = trimAsciiWhitespace(branchQuery);
   const branchRefState = usePaginatedBranches(
     {
       environmentId,
-      cwd: branchCwd,
+      cwd: shouldLoadBranches ? branchCwd : null,
       // Substring search needs sanitized names to detect new-branch collisions; refs cannot contain ASCII
       // spaces.
       query: sanitizeNewRefName(trimmedBranchQuery),
@@ -369,8 +382,15 @@ export function BranchToolbarBranchSelector({
   );
   const listedActiveBranch =
     resolvedActiveBranch === null ? null : (branchByName.get(resolvedActiveBranch) ?? null);
+  const needsRemoteBranchCheck =
+    branchCwd !== null &&
+    resolvedActiveBranch !== null &&
+    listedActiveBranch === null &&
+    effectiveEnvMode === "worktree" &&
+    !activeWorktreePath &&
+    startFromOrigin;
   const activeBranchRefQuery = useEnvironmentQuery(
-    branchCwd !== null && resolvedActiveBranch !== null
+    needsRemoteBranchCheck
       ? vcsEnvironment.listRefs({
           environmentId,
           input: {
@@ -503,11 +523,13 @@ export function BranchToolbarBranchSelector({
   const selectBranch = async (listedRef: VcsRef) => {
     if (!canUpdateThreadBranch || !branchCwd || !activeProjectCwd || isBranchActionPending) return;
     const isCurrentPick = beginBranchPick();
+    const projectCheckoutRoot = activeProjectCheckoutRoot;
+    const projectRefName = projectStatusQuery.data?.refName ?? null;
 
     let latest = readLatestThreadState();
     if (isSelectingWorktreeBase) {
       if (latest.worktreePath) return;
-      setThreadBranch(listedRef.name, null);
+      setThreadBranch(listedRef.name, null, false, undefined, listedRef.isRemote === true);
       handleOpenChange(false);
       onComposerFocusRequest?.();
       return;
@@ -524,7 +546,7 @@ export function BranchToolbarBranchSelector({
     latest = readLatestThreadState();
     const selectionTarget = resolveBranchSelectionTarget({
       activeProjectCwd,
-      activeProjectCheckoutRoot,
+      activeProjectCheckoutRoot: projectCheckoutRoot,
       activeWorktreePath: latest.worktreePath,
       refName,
     });
@@ -591,7 +613,7 @@ export function BranchToolbarBranchSelector({
                 ? [
                     {
                       cwd: selectionTarget.checkoutCwd,
-                      replaces: projectStatusQuery.data?.refName ?? null,
+                      replaces: projectRefName,
                     },
                   ]
                 : []),
@@ -674,7 +696,7 @@ export function BranchToolbarBranchSelector({
 
   const projectCloneDone = useProjectClone(activeProjectRef)?.phase === "done";
   const refreshStaleRefs = useEffectEvent(() => {
-    if (branchCwd === null) return;
+    if (branchCwd === null || !shouldLoadBranches) return;
     void refreshLocalStatusForPicker({
       environmentId,
       input: { cwd: branchCwd },
@@ -695,7 +717,7 @@ export function BranchToolbarBranchSelector({
       if (pickerBranch === null || pickerBranch === branch) return;
       pickerCheckouts.delete(checkoutKey);
     }
-    if (isInitialBranchesLoadPending) return;
+    if (!shouldLoadBranches || isInitialBranchesLoadPending) return;
     if (branchByName.get(branch)?.current !== true) refreshStaleRefs();
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reloads refs from the server once per branch live status reports that they do not list as checked out
@@ -703,8 +725,6 @@ export function BranchToolbarBranchSelector({
     refreshRefsMissingStatusBranch(statusBranch);
   }, [statusBranch]);
 
-  // The server sets started threads' branches; defaulting here would detach the agent from its worktree.
-  const threadStarted = serverSession !== null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes a default base branch to the server thread or draft once branches load for a new worktree thread
   useEffect(() => {
     if (
@@ -808,9 +828,10 @@ export function BranchToolbarBranchSelector({
           value={itemValue}
           onClick={() => selectPickerItem(itemValue)}
         >
-          <div className="flex min-w-0 items-center gap-2 py-1">
-            <SourceControlIcon className="size-3.5 shrink-0 text-muted-foreground" />
-            <span className="flex min-w-0 flex-col items-start">
+          <PickerRowContent
+            className="my-1"
+            icon={<SourceControlIcon className="size-3.5 shrink-0 text-muted-foreground" />}
+            title={
               <span className="truncate font-medium">
                 {gt`Checkout ${select(
                   { term: changeRequestTermKind(sourceControlPresentation.terminology) },
@@ -821,9 +842,11 @@ export function BranchToolbarBranchSelector({
                   },
                 )}`}
               </span>
+            }
+            description={
               <span className="truncate text-muted-foreground text-xs">{prReference}</span>
-            </span>
-          </div>
+            }
+          />
         </ComboboxItem>
       );
     }
@@ -934,6 +957,15 @@ export function BranchToolbarBranchSelector({
             onOpenPullRequest={(event, targetUrl = prUrl) => {
               if (targetUrl) openPrLink(event, targetUrl);
             }}
+          />
+        ) : null}
+        {displayMode !== "panel" && linkedIssues.length > 0 ? (
+          <ThreadLinkedIssueBadgeControl
+            render={<ComposerControl size="xs" className="min-w-0 max-w-28 shrink" />}
+            environmentId={environmentId}
+            threadRef={threadRef}
+            issues={linkedIssues}
+            onOpenList={() => useRightPanelStore.getState().open(threadRef, "pull-requests")}
           />
         ) : null}
         <span

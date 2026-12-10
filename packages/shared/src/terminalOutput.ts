@@ -1,14 +1,17 @@
 import { eastAsianWidth } from "get-east-asian-width";
 
-/** Server/client folds must agree: only the last LIVE_LINES are cursor-addressable, with no wrapping.
- * SGR resets at line boundaries for safe tail cuts; unfinished escapes carry through pending. */
-export interface TerminalOutputState {
-  /** Fixed lines followed by the live window; contains only SGR escapes. */
-  readonly text: string;
+export interface TerminalOutputScreenState {
   readonly truncated: boolean;
   /** An unfinished escape sequence or high surrogate awaiting the next chunk. */
   readonly pending: string;
   readonly screen: TerminalScreen;
+}
+
+/** Server/client folds must agree: only the last LIVE_LINES are cursor-addressable, with no wrapping.
+ * SGR resets at line boundaries for safe tail cuts; unfinished escapes carry through pending. */
+export interface TerminalOutputState extends TerminalOutputScreenState {
+  /** Fixed lines followed by the live window; contains only SGR escapes. */
+  readonly text: string;
 }
 
 /** Canonical SGR parameters; empty means default style. */
@@ -30,11 +33,15 @@ interface TerminalScreen {
   readonly saved: { readonly row: number; readonly col: number; readonly pen?: string } | null;
 }
 
-export const EMPTY_TERMINAL_OUTPUT: TerminalOutputState = {
-  text: "",
+export const EMPTY_TERMINAL_OUTPUT_SCREEN: TerminalOutputScreenState = {
   truncated: false,
   pending: "",
   screen: { settled: ["", ""], lines: [[]], row: 0, col: 0, pen: "", saved: null },
+};
+
+export const EMPTY_TERMINAL_OUTPUT: TerminalOutputState = {
+  ...EMPTY_TERMINAL_OUTPUT_SCREEN,
+  text: "",
 };
 
 /** Default command tail, in UTF-16 code units. */
@@ -65,6 +72,7 @@ function lineLength(line: Line): number {
 const lineWidths = new WeakMap<Line, number>();
 const ZERO_WIDTH = /[\p{Mark}\p{Default_Ignorable_Code_Point}]/u;
 const ASCII = /^[\x00-\x7f]*$/u;
+const LEADING_MARKS = /^[\p{Mark}\p{Default_Ignorable_Code_Point}]*/u;
 
 const DETACHED_MARK = /[\p{Mark}\p{Default_Ignorable_Code_Point}\uDC00-\uDFFF]/u;
 const EMOJI_MODIFIER = /\p{Emoji_Modifier}/u;
@@ -146,7 +154,12 @@ function lineWidth(line: Line): number {
 // Strip oldest styles to bound work on color-per-character output.
 const MAX_LINE_RUNS = 2_048;
 
-function sliceLine(line: Line, start: number, end: number): Array<Run> {
+function sliceLine(
+  line: Line,
+  start: number,
+  end: number,
+  includeLeadingMarks = start === 0 && end > 0,
+): Array<Run> {
   const out: Array<Run> = [];
   let col = 0;
   let base = 0;
@@ -173,7 +186,9 @@ function sliceLine(line: Line, start: number, end: number): Array<Run> {
         baseEnd = col + width;
       }
       if (width === 0) {
-        if (base >= start && base < end && baseEnd <= end) text += character;
+        const keep =
+          baseEnd === 0 ? includeLeadingMarks : base >= start && base < end && baseEnd <= end;
+        if (keep) text += character;
       } else if (col < end && col + width > start) {
         // Overwriting either half of a wide glyph clears that glyph's other cell.
         text +=
@@ -240,10 +255,10 @@ function writeLine(line: Line, col: number, text: string, pen: string): Line {
     return runs;
   }
   const runs: Array<Run> = [];
-  for (const run of sliceLine(line, 0, Math.min(col, length))) pushRun(runs, run);
+  for (const run of sliceLine(line, 0, Math.min(col, length), true)) pushRun(runs, run);
   if (col > length) pushRun(runs, { pen: "", text: " ".repeat(col - length) });
   pushRun(runs, { pen, text });
-  for (const run of sliceLine(line, col + textWidth(text), length)) pushRun(runs, run);
+  for (const run of sliceLine(line, col + textWidth(text), length, false)) pushRun(runs, run);
   return runs;
 }
 
@@ -271,6 +286,25 @@ function serializeLine(line: Line): string {
     out += run.text;
   }
   return current === "" ? out : out + sgr("");
+}
+
+const serializedLineLengths = new WeakMap<Line, number>();
+
+function serializedLineLength(line: Line): number {
+  const cached = serializedLineLengths.get(line);
+  if (cached !== undefined) return cached;
+  let length = 0;
+  let current = "";
+  for (const run of line) {
+    if (run.pen !== current) {
+      length += sgr(run.pen).length;
+      current = run.pen;
+    }
+    length += run.text.length;
+  }
+  if (current !== "") length += sgr("").length;
+  serializedLineLengths.set(line, length);
+  return length;
 }
 
 interface Attributes {
@@ -742,7 +776,7 @@ function styleAt(text: string, index: number): { readonly start: number; readonl
 }
 
 /** Keeps the last `maxChars`, preferring to start on a fresh line. */
-export function terminalOutputTail(
+function terminalOutputTail(
   text: string,
   maxChars: number,
 ): { readonly text: string; readonly truncated: boolean } {
@@ -811,11 +845,11 @@ function terminalOutputTailParts(
   return { parts: [terminalOutputTail(parts.join(""), maxChars).text], truncated: true };
 }
 
-export function appendTerminalOutput(
-  state: TerminalOutputState,
+export function appendTerminalOutputScreen(
+  state: TerminalOutputScreenState,
   chunk: string,
   maxChars: number = TERMINAL_OUTPUT_TAIL_CHARS,
-): TerminalOutputState {
+): TerminalOutputScreenState {
   const input = state.pending + chunk;
   if (input.length === 0) return state;
   const terminal = new Terminal(state.screen, maxChars);
@@ -848,11 +882,21 @@ export function appendTerminalOutput(
   }
   if (terminal.dropped) truncated = true;
   const settled = terminalOutputTailParts([terminal.settledHead, terminal.settledTail], maxChars);
-  const window = terminal.lines.map(serializeLine).join("\n");
-  const tail = terminalOutputTailParts([...settled.parts, window], maxChars);
+  if (settled.truncated) truncated = true;
+  if (!truncated) {
+    let total = 0;
+    for (const part of settled.parts) total += part.length;
+    if (terminal.lines.length > 1) total += terminal.lines.length - 1;
+    for (const line of terminal.lines) {
+      total += serializedLineLength(line);
+      if (total > maxChars) {
+        truncated = true;
+        break;
+      }
+    }
+  }
   return {
-    text: tail.parts.reduce((text, part) => text + part, ""),
-    truncated: truncated || settled.truncated || tail.truncated,
+    truncated,
     pending,
     screen: {
       settled: [settled.parts[0], settled.parts[1] ?? ""],
@@ -865,8 +909,40 @@ export function appendTerminalOutput(
   };
 }
 
+export function formatTerminalOutput(
+  state: TerminalOutputScreenState,
+  maxChars: number = TERMINAL_OUTPUT_TAIL_CHARS,
+): { readonly text: string; readonly truncated: boolean } {
+  const window = state.screen.lines.map(serializeLine).join("\n");
+  const tail = terminalOutputTailParts(
+    state.screen.settled[1] === ""
+      ? [state.screen.settled[0], window]
+      : [state.screen.settled[0], state.screen.settled[1], window],
+    maxChars,
+  );
+  return {
+    text: tail.parts.reduce((text, part) => text + part, ""),
+    truncated: state.truncated || tail.truncated,
+  };
+}
+
+export function appendTerminalOutput(
+  state: TerminalOutputState,
+  chunk: string,
+  maxChars: number = TERMINAL_OUTPUT_TAIL_CHARS,
+): TerminalOutputState {
+  if (state.pending.length === 0 && chunk.length === 0) return state;
+  const next = appendTerminalOutputScreen(state, chunk, maxChars);
+  const formatted = formatTerminalOutput(next, maxChars);
+  return {
+    ...next,
+    text: formatted.text,
+    truncated: formatted.truncated,
+  };
+}
+
 /** Rebuilds state from empty, including cursor/style/pending escapes, so later raw chunks fold identically. */
-export function terminalOutputResumeText(state: TerminalOutputState): string {
+export function terminalOutputResumeText(state: TerminalOutputScreenState): string {
   const { screen } = state;
   const lastRow = screen.lines.length - 1;
   // A full live window can hide retained scrollback from the display tail until the next redraw.
@@ -1098,11 +1174,12 @@ export function terminalOutputSpans(
   return spans;
 }
 
-// Colours and the cursor, erase and mode controls a saved transcript cannot replay.
-const CSI_PATTERN = new RegExp(`${ESC}\\[[0-?]*[ -/]*[@-~]`, "gu");
+// Colours and the cursor, erase and mode controls a saved transcript cannot replay, plus
+// charset designations (`tput sgr0` emits ESC ( B) and cursor save/restore and keypad modes.
+const PLAIN_TEXT_ESCAPES = new RegExp(`${ESC}(?:\\[[0-?]*[ -/]*[@-~]|[ -/]+[0-~]|[78=>])`, "gu");
 
 export function terminalOutputPlainText(text: string): string {
-  return text.replace(CSI_PATTERN, "");
+  return text.replace(PLAIN_TEXT_ESCAPES, "");
 }
 
 // tqdm redraws a progress bar after a carriage return; JupyterLab shows only what the last
@@ -1114,13 +1191,16 @@ function lastFrame(line: string): string {
   // A tab can skip over cells left by an earlier frame.
   if (line.includes("\t")) return replaySavedLine(line, "redraw") ?? row;
   let width = textWidth(row);
+  // Marks before a line's first glyph survive every later repaint, as in appendTerminalOutput.
+  let leadingMarks = "";
   for (const frame of frames.reverse()) {
+    leadingMarks = LEADING_MARKS.exec(frame)![0] + leadingMarks;
     const frameWidth = textWidth(frame);
     if (frameWidth <= width) continue;
-    row += sliceLine([{ pen: "", text: frame }], width, frameWidth)[0]?.text ?? "";
+    row += sliceLine([{ pen: "", text: frame }], width, frameWidth, false)[0]?.text ?? "";
     width = frameWidth;
   }
-  return row;
+  return leadingMarks + row;
 }
 
 export function terminalOutputCollapseRedraws(text: string): string {
@@ -1251,6 +1331,7 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
         else if (command === "u" && savedCol !== undefined) moveTo(savedCol);
         else if (command === "E" || command === "F") moveTo(0);
         else if ("CDGHf".includes(command!)) {
+          if ("CDG".includes(command!)) plainParts = undefined;
           const next =
             command === "C"
               ? col + distance
@@ -1302,7 +1383,10 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
       base = undefined;
       wrotePrefix = false;
       if (point === 0x0d) col = 0;
-      else if (point === 0x08) col = Math.max(0, col - 1);
+      else if (point === 0x08) {
+        plainParts = undefined;
+        col = Math.max(0, col - 1);
+      }
       continue;
     }
     if (point === 0x7f) continue;
@@ -1342,7 +1426,7 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
     length = Math.max(length, end);
   }
 
-  // An apparent erase inside a control string does not activate horizontal replay.
+  // An apparent edit inside a control string does not activate horizontal replay.
   if (plainParts) {
     plainParts.push(line.slice(plainStart));
     return plainParts.join("");

@@ -1,5 +1,6 @@
 import { useIsFocused } from "@react-navigation/native";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { useAudioPlayerStatus } from "expo-audio";
 import { useGT, useMessages } from "gt-react-native";
 import { useContext, useEffect, useRef, useState } from "react";
@@ -10,7 +11,7 @@ import { PierreEntryIcon } from "../../components/PierreEntryIcon";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { useFullscreenVideoOpen, useMediaAudioSessionHold } from "../../lib/videoAudioSession";
-import { useRefreshAssetUrl } from "../../state/assets";
+import { useRefreshAssetUrlSuccess } from "../../state/assets";
 import { ThreadMediaRetainContext, ThreadMediaVisibleContext } from "./ThreadMarkdownVideo";
 import {
   acquireAudioSession,
@@ -32,6 +33,7 @@ type PreviewProps = {
 function FileCardHeader(props: PreviewProps) {
   const gt = useGT();
   const messages = useMessages();
+  const locale = useFormattingLocale();
   return (
     <Pressable
       accessibilityRole="button"
@@ -49,7 +51,7 @@ function FileCardHeader(props: PreviewProps) {
         </Text>
         <Text className="text-xs text-foreground-muted" numberOfLines={1}>
           {props.sizeBytes !== undefined
-            ? gt`Audio · ${{ size: formatAttachmentSize(props.sizeBytes, messages) }}`
+            ? gt`Audio · ${{ size: formatAttachmentSize(props.sizeBytes, messages, locale) }}`
             : gt`Audio`}
         </Text>
       </View>
@@ -65,7 +67,11 @@ function timestamp(seconds: number) {
 
 function InlineAudio(
   props: PreviewProps & {
-    readonly resolveUri: () => Promise<string | null>;
+    readonly resolveUri: () => Promise<{
+      readonly url: string;
+      readonly fileRevision?: string;
+    } | null>;
+    readonly revisioned: boolean;
     readonly onPlaybackActivityChange?: (active: boolean) => void;
   },
 ) {
@@ -79,6 +85,7 @@ function InlineAudio(
   const active = useRef(true);
   const requestGeneration = useRef(0);
   const playRequested = useRef(false);
+  const loadedRevision = useRef<string | undefined>(undefined);
   const audioToken = useRef<ReturnType<typeof acquireAudioSession> | null>(null);
   const [playbackRequested, setPlaybackRequested] = useState(false);
   const requestPlayback = (requested: boolean) => {
@@ -165,17 +172,29 @@ function InlineAudio(
       .then(async () => {
         if (!isCurrentRequest()) return;
         if (!status.isLoaded || status.error) {
-          const uri = await props.resolveUri();
+          const resolved = await props.resolveUri();
           if (!isCurrentRequest() || AppState.currentState !== "active") return;
-          if (!uri) {
+          if (!resolved) {
             requestPlayback(false);
             onPlaybackActivityChange?.(false);
             setError(true);
             return;
           }
-          player.replace({ uri });
+          loadedRevision.current = resolved.fileRevision;
+          player.replace({ uri: resolved.url });
         } else if (status.didJustFinish || status.currentTime >= status.duration) {
-          await player.seekTo(0);
+          // A workspace recording can be overwritten at the same path; replay loads the new bytes.
+          const resolved = props.revisioned ? await props.resolveUri() : null;
+          if (!isCurrentRequest() || AppState.currentState !== "active") return;
+          if (
+            resolved?.fileRevision !== undefined &&
+            resolved.fileRevision !== loadedRevision.current
+          ) {
+            loadedRevision.current = resolved.fileRevision;
+            player.replace({ uri: resolved.url });
+          } else {
+            await player.seekTo(0);
+          }
         }
         if (!isCurrentRequest() || AppState.currentState !== "active") return;
         await activateAudioSession(token);
@@ -248,12 +267,17 @@ function VisibleFilePreview(
 ) {
   // Each mounted preview owns its source; feed streaming must not restart a fetch or player.
   const [source] = useState(props.source);
-  const refresh = useRefreshAssetUrl(
+  const resource = "resource" in source ? source.resource : null;
+  const refresh = useRefreshAssetUrlSuccess(
     "environmentId" in source ? source.environmentId : null,
-    "resource" in source ? source.resource : null,
+    resource,
   );
-  const resolveUri = () => ("uri" in source ? Promise.resolve(source.uri) : refresh());
-  return <InlineAudio {...props} resolveUri={resolveUri} />;
+  const resolveUri = () => ("uri" in source ? Promise.resolve({ url: source.uri }) : refresh());
+  const revisioned =
+    resource?._tag === "media-file" ||
+    resource?._tag === "workspace-file" ||
+    resource?._tag === "draft-workspace-file";
+  return <InlineAudio {...props} resolveUri={resolveUri} revisioned={revisioned} />;
 }
 
 export function ThreadInlineFilePreview(props: PreviewProps) {

@@ -54,11 +54,19 @@ const MENTION = /[\p{Sc}@]|(?<=^|\s)\/(?=[^\s/]+(?:\s|$))|t3-context(?=:)|webhoo
 // The string constructor drops one leading "?", which in bare query or form text is data.
 const parseParams = (text: string) => new URLSearchParams(`?${text}`);
 
+// Match URLSearchParams.get, which named placeholders use: a repeated name keeps its first value.
+function paramsObject(params: URLSearchParams): Record<string, string> {
+  const first = new Map<string, string>();
+  for (const [name, value] of params) if (!first.has(name)) first.set(name, value);
+  return Object.fromEntries(first);
+}
+
+const isFormBody = (request: WebhookRequest) =>
+  (request.headers["content-type"] ?? "").split(";", 1)[0]!.trim().toLowerCase() ===
+  "application/x-www-form-urlencoded";
+
 function parseBody(request: WebhookRequest): unknown {
-  const mediaType = (request.headers["content-type"] ?? "").split(";", 1)[0]!.trim().toLowerCase();
-  if (mediaType === "application/x-www-form-urlencoded") {
-    return Object.fromEntries(parseParams(request.bodyText));
-  }
+  if (isFormBody(request)) return paramsObject(parseParams(request.bodyText));
   // Senders mislabel content types; accept any parseable JSON body.
   try {
     return JSON.parse(request.bodyText) as unknown;
@@ -136,7 +144,11 @@ export function webhookExpressionResolver(
       case "request":
         return segments.length === 0 ? formatWebhookRequest(request) : undefined;
       case "body":
-        return segments.length === 0 ? request.bodyText : lookup(parsedBody(), segments);
+        if (segments.length === 0) return request.bodyText;
+        // Form field names are flat, so a dotted or `[]` name is one field, as in `query`.
+        if (isFormBody(request))
+          return parseParams(request.bodyText).get(segments.join(".")) ?? undefined;
+        return lookup(parsedBody(), segments);
       case "headers": {
         if (segments.length === 0) return redactHeaders(request.headers);
         const name = segments.join(".").toLowerCase();
@@ -144,7 +156,7 @@ export function webhookExpressionResolver(
       }
       case "query": {
         if (segments.length === 0) {
-          return Object.fromEntries(parseParams(redactQuery(request.query)));
+          return paramsObject(parseParams(redactQuery(request.query)));
         }
         return parseParams(request.query).get(segments.join(".")) ?? undefined;
       }

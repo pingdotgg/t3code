@@ -104,8 +104,9 @@ test(
       await screen.getByRole("button", "Worked for", { exact: false }).tap();
       await screen.getByRole("button", "Read 1 file and changed 1 file").tap();
       await screen.getByRole("button", /^Read .*CLAUDE\.md/).tap();
-      await screen.getByText('"# Global instructions"', { exact: true }).waitFor();
       await app.screenshot("read-and-edit-rows");
+      const fileContents = screen.getByRole("region", "File contents");
+      await expect(fileContents).toContainText("# Global instructions");
       await expect(screen.getByText("/~/", { exact: false })).toHaveCount(0);
       await expect(screen.getByText(HOME_PATH, { exact: true })).toHaveCount(2);
     } finally {
