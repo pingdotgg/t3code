@@ -44,9 +44,19 @@
 }
 
 /* ─── Custom utilities ──────────────────────────────────────────────── */
+@utility font-t3-regular {
+  font-family: var(--font-sans);
+  font-weight: 400;
+}
+
 @utility font-t3-medium {
   font-family: var(--font-medium);
   font-weight: 500;
+}
+
+@utility font-t3-semibold {
+  font-family: var(--font-bold);
+  font-weight: 600;
 }
 
 @utility font-t3-bold {
