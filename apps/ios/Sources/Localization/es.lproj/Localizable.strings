@@ -30,6 +30,7 @@
 "%@ · %@ of observed input" = "%@ · %@ de la entrada registrada";
 "%@ · Line %lld" = "%@ · Línea %lld";
 "%@ · Lines %lld–%lld" = "%@ · Líneas %lld–%lld";
+"%@ · Signed in" = "%@ · Sesión iniciada";
 "%lld ahead in queue" = "%lld por delante en la cola";
 "%lld ahead, %lld behind" = "%lld por delante, %lld por detrás";
 "%lld attempts" = "%lld intentos";
@@ -205,6 +206,7 @@
 "Approval request" = "Solicitud de aprobación";
 "Approval" = "Aprobación";
 "Approve" = "Aprobar";
+"Approve access in your browser. Copy the final address and paste it here, even if the page does not load." = "Autoriza el acceso en el navegador. Copia la dirección final y pégala aquí, aunque no se cargue la página.";
 "Approve edits automatically and ask before other actions." = "Aprobar las ediciones automáticamente y pedir confirmación antes de otras acciones.";
 "Approve only if the device you are connecting shows this code.\n\n%@" = "Aprueba solo si el dispositivo que vas a conectar muestra este código.\n\n%@";
 "Approve this device in Sharing & access on the host." = "Aprueba este dispositivo en «Compartir y acceso» en el host.";
@@ -277,6 +279,7 @@
 "Cancel the fresh session" = "Cancelar la nueva sesión";
 "Cancel this run?" = "¿Cancelar esta ejecución?";
 "Cancelled" = "Cancelada";
+"Can’t browse this ZIP" = "No se puede explorar este ZIP";
 "Category" = "Categoría";
 "Change account" = "Cambiar de cuenta";
 "Change project folder" = "Cambiar la carpeta del proyecto";
@@ -298,6 +301,7 @@
 "Check send" = "Comprobar envío";
 "Check sign-in or pairing" = "Comprueba el inicio de sesión o el emparejamiento";
 "Check the connection and reopen the task to get the current URL." = "Comprueba la conexión y vuelve a abrir la tarea para obtener la URL actual.";
+"Check the connection and try signing in again." = "Comprueba la conexión y vuelve a intentar iniciar sesión.";
 "Check the latest limits." = "Consultar los límites actuales.";
 "Check the previous send before changing this draft." = "Antes de cambiar el borrador, comprueba si se envió el mensaje anterior.";
 "Check the prompt. Insert sends text without Return. A program can still act immediately." = "Comprueba la línea de comandos. «Insertar» envía el texto sin pulsar Intro. Un programa puede reaccionar de inmediato.";
@@ -310,6 +314,7 @@
 "Checking model…" = "Comprobando el modelo…";
 "Checking out files" = "Haciendo checkout de archivos";
 "Checking storage…" = "Comprobando el almacenamiento…";
+"Checking…" = "Comprobando…";
 "Checkpoint" = "Punto de control";
 "Checks" = "Comprobaciones";
 "Checks %@" = "Comprobaciones %@";
@@ -443,6 +448,8 @@
 "Disconnect" = "Desconectar";
 "Disconnect this account?" = "¿Desconectar esta cuenta?";
 "Disconnecting removes these project links." = "Al desconectar la cuenta, se eliminarán los vínculos con estos proyectos.";
+"Don’t ask again" = "No volver a preguntar";
+"Download to Share" = "Descargar para compartir";
 "Drag code" = "Arrastrar código";
 "Copy checkout path" = "Copiar ruta del checkout";
 "Copy code" = "Copiar código";
@@ -701,6 +708,7 @@
 "Filter runs" = "Filtrar ejecuciones";
 "Filters" = "Filtros";
 "Filters, repeated requests and delivery history" = "Filtros, solicitudes repetidas e historial de entregas";
+"Final browser address" = "Dirección final del navegador";
 "Final localhost URL" = "URL final de localhost";
 "Find" = "Buscar";
 "Find a branch" = "Buscar una rama";
@@ -711,6 +719,7 @@
 "Finish guide" = "Terminar guía";
 "Finish or cancel pending sends before moving this thread." = "Completa o cancela los envíos pendientes antes de mover este hilo.";
 "Finish review" = "Terminar revisión";
+"Finish sign-in" = "Completar el inicio de sesión";
 "First line %lld. Tap the last line." = "Primera línea %lld. Toca la última línea.";
 "Fit to screen" = "Ajustar a la pantalla";
 "Fixed prefix" = "Prefijo fijo";
@@ -1050,6 +1059,7 @@
 "No workflow runs yet." = "Aún no hay ejecuciones de flujos de trabajo";
 "None" = "Ninguno";
 "Not installed" = "Sin instalar";
+"Not live" = "Actualización manual";
 "Not now" = "Ahora no";
 "Not responding to Stop · Force stop" = "Sin respuesta · Forzar detención";
 "Not responding to Stop" = "No responde a Detener";
@@ -1080,6 +1090,7 @@
 "Only this machine can use this URL." = "Solo este equipo puede usar esta URL.";
 "Open %@" = "Abrir %@";
 "Open Changes" = "Abrir cambios";
+"Open New Checkout" = "Abrir el nuevo checkout";
 "Open on host" = "Abrir en el servidor";
 "Open quote" = "Abrir cita";
 "Open T3 to refresh" = "Abre T3 para actualizar";
@@ -1105,6 +1116,7 @@
 "Open T3 Code link" = "Abrir enlace de T3 Code";
 "Open T3 Native to review before sending." = "Abre T3 Native para revisar el borrador antes de enviarlo.";
 "Open this link outside T3 Code?" = "¿Abrir este enlace fuera de T3 Code?";
+"Open this nested ZIP in another app." = "Abre este ZIP anidado en otra aplicación.";
 "Open this project and choose Save Options from a filename." = "Abre este proyecto y elige «Opciones de guardado» en el menú del nombre de un archivo.";
 "Open thread" = "Abrir hilo";
 "Opened by you" = "Abiertas por ti";
@@ -1280,6 +1292,7 @@
 "Replace the server file with your draft?" = "¿Reemplazar el archivo del servidor por tu borrador?";
 "Replace the webhook?" = "¿Sustituir el webhook?";
 "Replace with server version" = "Reemplazar por la versión del servidor";
+"Replace ZIP with This File" = "Reemplazar ZIP por este archivo";
 "Replacement" = "Texto de reemplazo";
 "Reply" = "Responder";
 "Reply to customer" = "Responder al cliente";
@@ -1555,6 +1568,7 @@
 "Showing the first 512 KB." = "Se muestran los primeros 512 KB.";
 "Shut down device" = "Apagar dispositivo";
 "Sign in" = "Iniciar sesión";
+"Sign in to %@" = "Iniciar sesión en %@";
 "Sign in to T3 Connect again." = "Vuelve a iniciar sesión en T3 Connect.";
 "Sign in with email" = "Iniciar sesión con correo electrónico";
 "Sign in with T3 Connect" = "Iniciar sesión en T3 Connect";
@@ -1623,6 +1637,7 @@
 "Stop setup" = "Detener configuración";
 "Stop sharing" = "Dejar de compartir";
 "Stop sharing?" = "¿Dejar de compartir?";
+"Stop sign-in reminders for %@?" = "¿Dejar de recibir recordatorios para iniciar sesión en %@?";
 "Stop turn" = "Detener turno";
 "Stop watching" = "Dejar de seguir";
 "Stop work in this thread?" = "¿Detener el trabajo en este hilo?";
@@ -1803,9 +1818,11 @@
 "This ends the agent’s session on %@." = "Se cerrará la sesión del agente en %@.";
 "This ends the current guest’s access. The new link lets one person read this thread for 24 hours." = "El invitado actual perderá el acceso. El nuevo enlace permite a una persona leer este hilo durante 24 horas.";
 "This ends the session. For a T3 Connect device, it also revokes the device and ends its other sessions." = "Se cerrará la sesión. Si es un dispositivo de T3 Connect, también se revocará su acceso y se cerrarán sus demás sesiones.";
+"This file exceeds the 10 MiB preview limit." = "Este archivo supera el límite de 10 MiB para la vista previa.";
 "This file is already open for editing." = "Este archivo ya está abierto en el editor.";
 "This file is in a different checkout. Restore the original checkout, then tap Save." = "Este archivo está en otro checkout. Restaura el checkout original y toca «Guardar».";
 "This file is unavailable in the diff. Open the pull request in the browser." = "Este archivo no está disponible en el diff. Abre la pull request en el navegador.";
+"This file moved to a different checkout." = "Este archivo está ahora en otro checkout.";
 "This file would exceed the 1 MiB limit." = "Este archivo superaría el límite de 1 MiB.";
 "This folder protects the original." = "Esta carpeta protege el original.";
 "This folder tracks separate repositories." = "Esta carpeta sigue varios repositorios independientes.";
@@ -1861,6 +1878,11 @@
 "This watch changed. Check the linked thread and try again." = "El seguimiento cambió. Revisa el hilo vinculado y vuelve a intentarlo.";
 "This workspace is no longer available. Choose a workspace before sending." = "Este espacio de trabajo ya no está disponible. Elige otro antes de enviar.";
 "This workspace is no longer open." = "Este espacio de trabajo ya no está abierto.";
+"This ZIP contains a link, an unsafe path or a duplicate name." = "Este ZIP contiene un enlace, una ruta no segura o un nombre duplicado.";
+"This ZIP exceeds the 50 MiB preview limit." = "Este ZIP supera el límite de 50 MiB para la vista previa.";
+"This ZIP exceeds the safe extraction limits." = "Este ZIP supera los límites de seguridad para la extracción.";
+"This ZIP is incomplete or damaged." = "Este ZIP está incompleto o dañado.";
+"This ZIP uses encryption or an unsupported format." = "Este ZIP está cifrado o usa un formato no compatible.";
 "Thread" = "Hilo";
 "Thread actions" = "Acciones del hilo";
 "Thread branch %@" = "Rama del hilo %@";
@@ -1960,6 +1982,7 @@
 "Update the host to stop worktree setup." = "Actualiza el servidor para poder detener la configuración del worktree.";
 "Update this provider on the host." = "Actualiza este proveedor en el servidor.";
 "Update to %@" = "Actualizar a %@";
+"Updated" = "Actualizado";
 "Updated from the server." = "Se ha actualizado el archivo desde el servidor.";
 "Updated to %@." = "Se actualizó a la versión %@.";
 "Updating…" = "Actualizando…";
@@ -2061,6 +2084,7 @@
 "You" = "Tú";
 "You can leave and come back when it’s ready." = "Puedes salir y volver cuando esté lista.";
 "You do not have terminal access." = "No tienes acceso al terminal.";
+"You opened this file on %@. The server is now on %@." = "Abriste este archivo en «%1$@». El servidor ahora usa «%2$@».";
 "Your answer" = "Tu respuesta";
 "Your edit" = "Tu edición";
 "Your messages" = "Tus mensajes";

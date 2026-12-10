@@ -30,6 +30,7 @@
 "%@ · %@ of observed input" = "%@ · %@ of observed input";
 "%@ · Line %lld" = "%@ · Line %lld";
 "%@ · Lines %lld–%lld" = "%@ · Lines %lld–%lld";
+"%@ · Signed in" = "%@ · Signed in";
 "%lld ahead in queue" = "%lld ahead in queue";
 "%lld ahead, %lld behind" = "%lld ahead, %lld behind";
 "%lld attempts" = "%lld attempts";
@@ -160,11 +161,13 @@
 "Saved %@" = "Saved %@";
 "Select at least %lld" = "Select at least %lld";
 "Send this message from %@?" = "Send this message from %@?";
+"Sign in to %@" = "Sign in to %@";
 "Skipped %@. The thread changed." = "Skipped %@. The thread changed.";
 "Skipped %@. Update the host to use offline actions." = "Skipped %@. Update the host to use offline actions.";
 "Some settings are managed by %@." = "Some settings are managed by %@.";
 "Started in %@" = "Started in %@";
 "Stop %@" = "Stop %@";
+"Stop sign-in reminders for %@?" = "Stop sign-in reminders for %@?";
 "Stored securely on %@. The agent does not see the value." = "Stored securely on %@. The agent does not see the value.";
 "Switch to %@" = "Switch to %@";
 "Switch to %@?" = "Switch to %@?";
@@ -206,4 +209,5 @@
 "Use a reset credit for %@?" = "Use a reset credit for %@?";
 "Using %@" = "Using %@";
 "Warnings on %lld machines" = "Warnings on %lld machines";
+"You opened this file on %@. The server is now on %@." = "You opened this file on %@. The server is now on %@.";
 "Zoom (%lld%%)" = "Zoom (%lld%%)";

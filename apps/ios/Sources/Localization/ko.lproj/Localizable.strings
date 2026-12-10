@@ -30,6 +30,7 @@
 "%@ · %@ of observed input" = "%@ · 기록된 입력의 %@";
 "%@ · Line %lld" = "%@ · %lld행";
 "%@ · Lines %lld–%lld" = "%@ · %lld~%lld행";
+"%@ · Signed in" = "%@ · 로그인됨";
 "%lld ahead in queue" = "앞에 %lld개 대기 중";
 "%lld ahead, %lld behind" = "%lld개 앞섬, %lld개 뒤처짐";
 "%lld attempts" = "시도 %lld회";
@@ -205,6 +206,7 @@
 "Approval request" = "승인 요청";
 "Approval" = "승인";
 "Approve" = "승인";
+"Approve access in your browser. Copy the final address and paste it here, even if the page does not load." = "브라우저에서 접근을 허용하세요. 마지막 페이지가 열리지 않더라도 주소창에 표시된 주소를 복사해 여기에 붙여넣으세요.";
 "Approve edits automatically and ask before other actions." = "편집은 자동으로 승인하고 다른 작업은 실행 전에 확인합니다.";
 "Approve only if the device you are connecting shows this code.\n\n%@" = "연결할 기기에 이 코드가 표시될 때만 승인하세요.\n\n%@";
 "Approve this device in Sharing & access on the host." = "호스트의 ‘공유 및 액세스’에서 이 기기를 승인하세요.";
@@ -277,6 +279,7 @@
 "Cancel the fresh session" = "새 세션 취소";
 "Cancel this run?" = "이 실행을 취소할까요?";
 "Cancelled" = "취소됨";
+"Can’t browse this ZIP" = "이 ZIP 파일의 내용을 볼 수 없습니다";
 "Category" = "범주";
 "Change account" = "계정 전환";
 "Change project folder" = "프로젝트 폴더 변경";
@@ -298,6 +301,7 @@
 "Check send" = "전송 확인";
 "Check sign-in or pairing" = "로그인 또는 페어링 확인";
 "Check the connection and reopen the task to get the current URL." = "연결을 확인한 후 작업을 다시 열어 현재 URL을 확인하세요.";
+"Check the connection and try signing in again." = "연결을 확인한 후 다시 로그인해 보세요.";
 "Check the latest limits." = "최신 한도를 확인하세요.";
 "Check the previous send before changing this draft." = "초안을 변경하기 전에 이전 메시지가 전송되었는지 확인하세요.";
 "Check the prompt. Insert sends text without Return. A program can still act immediately." = "명령 프롬프트를 확인하세요. ‘삽입’은 Return 키를 누르지 않고 텍스트를 보냅니다. 프로그램이 즉시 반응할 수 있습니다.";
@@ -310,6 +314,7 @@
 "Checking model…" = "모델 확인 중…";
 "Checking out files" = "파일 체크아웃 중";
 "Checking storage…" = "저장 공간 확인 중…";
+"Checking…" = "확인 중…";
 "Checkpoint" = "체크포인트";
 "Checks" = "검사";
 "Checks %@" = "검사 %@";
@@ -443,6 +448,8 @@
 "Disconnect" = "연결 끊기";
 "Disconnect this account?" = "이 계정의 연결을 끊을까요?";
 "Disconnecting removes these project links." = "연결을 끊으면 이 프로젝트들과의 연결이 해제됩니다.";
+"Don’t ask again" = "다시 묻지 않기";
+"Download to Share" = "다운로드하여 공유";
 "Drag code" = "코드 드래그";
 "Copy checkout path" = "체크아웃 경로 복사";
 "Copy code" = "코드 복사";
@@ -701,6 +708,7 @@
 "Filter runs" = "실행 필터";
 "Filters" = "필터";
 "Filters, repeated requests and delivery history" = "필터, 반복 요청 및 전송 기록";
+"Final browser address" = "브라우저의 최종 주소";
 "Final localhost URL" = "최종 localhost URL";
 "Find" = "찾기";
 "Find a branch" = "브랜치 찾기";
@@ -711,6 +719,7 @@
 "Finish guide" = "가이드 완료";
 "Finish or cancel pending sends before moving this thread." = "대기 중인 메시지 전송을 완료하거나 취소한 후 이 스레드를 이동하세요.";
 "Finish review" = "검토 완료";
+"Finish sign-in" = "로그인 완료";
 "First line %lld. Tap the last line." = "%lld번째 줄부터 선택합니다. 마지막 줄을 탭하세요.";
 "Fit to screen" = "화면에 맞추기";
 "Fixed prefix" = "고정 접두사";
@@ -1050,6 +1059,7 @@
 "No workflow runs yet." = "아직 워크플로 실행이 없습니다";
 "None" = "없음";
 "Not installed" = "설치되지 않음";
+"Not live" = "실시간 업데이트 중지됨";
 "Not now" = "나중에";
 "Not responding to Stop · Force stop" = "중지 요청에 응답 없음 · 강제 중지";
 "Not responding to Stop" = "중지 요청에 응답하지 않음";
@@ -1080,6 +1090,7 @@
 "Only this machine can use this URL." = "이 기기에서만 이 URL을 사용할 수 있습니다.";
 "Open %@" = "%@ 열기";
 "Open Changes" = "변경 사항 열기";
+"Open New Checkout" = "새 체크아웃 열기";
 "Open on host" = "호스트에서 열기";
 "Open quote" = "인용문 열기";
 "Open T3 to refresh" = "T3를 열어 새로 고침";
@@ -1105,6 +1116,7 @@
 "Open T3 Code link" = "T3 Code 링크 열기";
 "Open T3 Native to review before sending." = "T3 Native를 열어 보내기 전에 초안을 확인하세요.";
 "Open this link outside T3 Code?" = "이 링크를 T3 Code 외부에서 열까요?";
+"Open this nested ZIP in another app." = "압축 파일 안에 있는 이 ZIP 파일은 다른 앱에서 여세요.";
 "Open this project and choose Save Options from a filename." = "이 프로젝트를 열고 파일 이름 메뉴에서 ‘저장 옵션’을 선택하세요.";
 "Open thread" = "스레드 열기";
 "Opened by you" = "내가 작성";
@@ -1280,6 +1292,7 @@
 "Replace the server file with your draft?" = "서버 파일을 초안으로 바꿀까요?";
 "Replace the webhook?" = "웹훅을 교체할까요?";
 "Replace with server version" = "서버 버전으로 교체";
+"Replace ZIP with This File" = "ZIP을 이 파일로 교체";
 "Replacement" = "바꿀 내용";
 "Reply" = "답글";
 "Reply to customer" = "고객에게 답변";
@@ -1555,6 +1568,7 @@
 "Showing the first 512 KB." = "처음 512KB를 표시합니다.";
 "Shut down device" = "기기 종료";
 "Sign in" = "로그인";
+"Sign in to %@" = "%@에 로그인";
 "Sign in to T3 Connect again." = "T3 Connect에 다시 로그인하세요.";
 "Sign in with email" = "이메일로 로그인";
 "Sign in with T3 Connect" = "T3 Connect에 로그인";
@@ -1623,6 +1637,7 @@
 "Stop setup" = "설정 중지";
 "Stop sharing" = "공유 중지";
 "Stop sharing?" = "공유를 중지할까요?";
+"Stop sign-in reminders for %@?" = "%@ 로그인 알림을 더 이상 표시하지 않을까요?";
 "Stop turn" = "턴 중지";
 "Stop watching" = "확인 중지";
 "Stop work in this thread?" = "이 스레드의 작업을 중지할까요?";
@@ -1803,9 +1818,11 @@
 "This ends the agent’s session on %@." = "%@에서 에이전트 세션이 종료됩니다.";
 "This ends the current guest’s access. The new link lets one person read this thread for 24 hours." = "현재 게스트의 접근 권한이 사라집니다. 새 링크로 한 사람이 24시간 동안 이 스레드를 읽을 수 있습니다.";
 "This ends the session. For a T3 Connect device, it also revokes the device and ends its other sessions." = "세션을 종료합니다. T3 Connect 기기라면 접근 권한을 취소하고 다른 세션도 종료합니다.";
+"This file exceeds the 10 MiB preview limit." = "이 파일은 미리보기 크기 제한인 10 MiB를 초과합니다.";
 "This file is already open for editing." = "이 파일은 이미 편집 중입니다.";
 "This file is in a different checkout. Restore the original checkout, then tap Save." = "이 파일은 다른 체크아웃에 있습니다. 원래 체크아웃으로 복원한 후 ‘저장’을 탭하세요.";
 "This file is unavailable in the diff. Open the pull request in the browser." = "변경 사항에서 이 파일을 볼 수 없습니다. 브라우저에서 풀 리퀘스트를 여세요.";
+"This file moved to a different checkout." = "이 파일이 다른 체크아웃으로 이동했습니다.";
 "This file would exceed the 1 MiB limit." = "이 파일은 1MiB 제한을 초과하게 됩니다.";
 "This folder protects the original." = "이 폴더에서는 원본이 보호됩니다.";
 "This folder tracks separate repositories." = "이 폴더는 별도의 저장소들을 추적합니다.";
@@ -1861,6 +1878,11 @@
 "This watch changed. Check the linked thread and try again." = "확인 상태가 변경되었습니다. 연결된 스레드를 확인한 후 다시 시도하세요.";
 "This workspace is no longer available. Choose a workspace before sending." = "이 작업 영역은 더 이상 사용할 수 없습니다. 보내기 전에 작업 영역을 선택하세요.";
 "This workspace is no longer open." = "이 작업 영역은 닫혔습니다.";
+"This ZIP contains a link, an unsafe path or a duplicate name." = "이 ZIP 파일에 링크, 안전하지 않은 경로 또는 중복된 이름이 있습니다.";
+"This ZIP exceeds the 50 MiB preview limit." = "이 ZIP 파일은 미리보기 크기 제한인 50 MiB를 초과합니다.";
+"This ZIP exceeds the safe extraction limits." = "이 ZIP 파일은 안전하게 압축을 풀 수 있는 한도를 초과합니다.";
+"This ZIP is incomplete or damaged." = "이 ZIP 파일은 불완전하거나 손상되었습니다.";
+"This ZIP uses encryption or an unsupported format." = "이 ZIP 파일은 암호화되어 있거나 지원하지 않는 형식입니다.";
 "Thread" = "스레드";
 "Thread actions" = "스레드 작업";
 "Thread branch %@" = "스레드 브랜치 %@";
@@ -1960,6 +1982,7 @@
 "Update the host to stop worktree setup." = "워크트리 설정을 중지하려면 호스트를 업데이트하세요.";
 "Update this provider on the host." = "호스트에서 이 제공자를 업데이트하세요.";
 "Update to %@" = "%@ 버전으로 업데이트";
+"Updated" = "업데이트됨";
 "Updated from the server." = "서버의 내용으로 업데이트했습니다.";
 "Updated to %@." = "%@ 버전으로 업데이트했습니다.";
 "Updating…" = "업데이트 중…";
@@ -2061,6 +2084,7 @@
 "You" = "나";
 "You can leave and come back when it’s ready." = "이 화면을 나갔다가 가이드가 준비되면 돌아와도 됩니다.";
 "You do not have terminal access." = "터미널 접근 권한이 없습니다.";
+"You opened this file on %@. The server is now on %@." = "이 파일은 ‘%1$@’에서 열었습니다. 현재 서버는 ‘%2$@’에 있습니다.";
 "Your answer" = "내 답변";
 "Your edit" = "내 수정 내용";
 "Your messages" = "내 메시지";

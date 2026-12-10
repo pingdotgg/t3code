@@ -30,6 +30,7 @@
 "%@ · %@ of observed input" = "%@ · 占已记录输入的 %@";
 "%@ · Line %lld" = "%@ · 第 %lld 行";
 "%@ · Lines %lld–%lld" = "%@ · 第 %lld–%lld 行";
+"%@ · Signed in" = "%@ · 已登录";
 "%lld ahead in queue" = "队列前方还有 %lld 项";
 "%lld ahead, %lld behind" = "领先 %lld，落后 %lld";
 "%lld attempts" = "尝试 %lld 次";
@@ -205,6 +206,7 @@
 "Approval request" = "审批请求";
 "Approval" = "审批";
 "Approve" = "批准";
+"Approve access in your browser. Copy the final address and paste it here, even if the page does not load." = "请在浏览器中授权访问。即使最后的页面无法加载，也请复制地址栏中显示的最终地址，粘贴到这里。";
 "Approve edits automatically and ask before other actions." = "自动批准编辑，执行其他操作前先询问。";
 "Approve only if the device you are connecting shows this code.\n\n%@" = "仅当要连接的设备显示以下代码时才批准。\n\n%@";
 "Approve this device in Sharing & access on the host." = "请在主机的“共享与访问”中批准此设备。";
@@ -277,6 +279,7 @@
 "Cancel the fresh session" = "取消新会话";
 "Cancel this run?" = "要取消此运行吗？";
 "Cancelled" = "已取消";
+"Can’t browse this ZIP" = "无法浏览此 ZIP 文件";
 "Category" = "分类";
 "Change account" = "切换账户";
 "Change project folder" = "更改项目文件夹";
@@ -298,6 +301,7 @@
 "Check send" = "检查发送状态";
 "Check sign-in or pairing" = "检查登录或配对状态";
 "Check the connection and reopen the task to get the current URL." = "请检查连接并重新打开任务，以获取当前 URL。";
+"Check the connection and try signing in again." = "请检查连接，然后重试登录。";
 "Check the latest limits." = "查看最新限额。";
 "Check the previous send before changing this draft." = "修改草稿前，请确认上一条消息是否已发送。";
 "Check the prompt. Insert sends text without Return. A program can still act immediately." = "请检查命令提示符。“插入”只发送文本，不发送回车键。程序仍可能立即作出响应。";
@@ -310,6 +314,7 @@
 "Checking model…" = "正在检查模型…";
 "Checking out files" = "正在检出文件";
 "Checking storage…" = "正在检查存储空间…";
+"Checking…" = "正在检查…";
 "Checkpoint" = "检查点";
 "Checks" = "检查";
 "Checks %@" = "检查 %@";
@@ -443,6 +448,8 @@
 "Disconnect" = "断开连接";
 "Disconnect this account?" = "断开与此账户的连接吗？";
 "Disconnecting removes these project links." = "断开连接后，将移除与这些项目的关联。";
+"Don’t ask again" = "不再询问";
+"Download to Share" = "下载后共享";
 "Drag code" = "拖动代码";
 "Copy checkout path" = "复制工作副本路径";
 "Copy code" = "复制代码";
@@ -701,6 +708,7 @@
 "Filter runs" = "筛选运行";
 "Filters" = "筛选条件";
 "Filters, repeated requests and delivery history" = "筛选条件、重复请求和投递历史";
+"Final browser address" = "浏览器中的最终地址";
 "Final localhost URL" = "最终的 localhost URL";
 "Find" = "查找";
 "Find a branch" = "查找分支";
@@ -711,6 +719,7 @@
 "Finish guide" = "结束导览";
 "Finish or cancel pending sends before moving this thread." = "请先发送或取消待发消息，再移动此会话。";
 "Finish review" = "完成审查";
+"Finish sign-in" = "完成登录";
 "First line %lld. Tap the last line." = "起始行是第 %lld 行。请轻点最后一行。";
 "Fit to screen" = "适应屏幕";
 "Fixed prefix" = "固定前缀";
@@ -1050,6 +1059,7 @@
 "No workflow runs yet." = "还没有工作流运行";
 "None" = "无";
 "Not installed" = "未安装";
+"Not live" = "未实时更新";
 "Not now" = "暂不";
 "Not responding to Stop · Force stop" = "未响应停止请求 · 强制停止";
 "Not responding to Stop" = "未响应停止请求";
@@ -1080,6 +1090,7 @@
 "Only this machine can use this URL." = "只有本机能使用此 URL。";
 "Open %@" = "打开 %@";
 "Open Changes" = "打开更改";
+"Open New Checkout" = "打开新的工作副本";
 "Open on host" = "在主机上打开";
 "Open quote" = "打开引文";
 "Open T3 to refresh" = "打开 T3 以刷新";
@@ -1105,6 +1116,7 @@
 "Open T3 Code link" = "打开 T3 Code 链接";
 "Open T3 Native to review before sending." = "请打开 T3 Native，在发送前检查草稿。";
 "Open this link outside T3 Code?" = "在 T3 Code 外打开此链接？";
+"Open this nested ZIP in another app." = "请使用其他应用打开此嵌套的 ZIP 文件。";
 "Open this project and choose Save Options from a filename." = "打开此项目，在文件名菜单中选择“保存选项”。";
 "Open thread" = "打开会话";
 "Opened by you" = "由你创建";
@@ -1280,6 +1292,7 @@
 "Replace the server file with your draft?" = "用你的草稿替换服务器上的文件？";
 "Replace the webhook?" = "替换 Webhook？";
 "Replace with server version" = "替换为服务器版本";
+"Replace ZIP with This File" = "用此文件替换 ZIP";
 "Replacement" = "替换文本";
 "Reply" = "回复";
 "Reply to customer" = "回复客户";
@@ -1555,6 +1568,7 @@
 "Showing the first 512 KB." = "仅显示前 512 KB。";
 "Shut down device" = "关闭设备";
 "Sign in" = "登录";
+"Sign in to %@" = "登录 %@";
 "Sign in to T3 Connect again." = "请重新登录 T3 Connect。";
 "Sign in with email" = "使用邮箱登录";
 "Sign in with T3 Connect" = "登录 T3 Connect";
@@ -1623,6 +1637,7 @@
 "Stop setup" = "停止设置";
 "Stop sharing" = "停止分享";
 "Stop sharing?" = "停止共享？";
+"Stop sign-in reminders for %@?" = "不再提醒登录 %@ 吗？";
 "Stop turn" = "停止本轮";
 "Stop watching" = "停止关注";
 "Stop work in this thread?" = "停止此会话中的任务？";
@@ -1803,9 +1818,11 @@
 "This ends the agent’s session on %@." = "这会结束智能体在 %@ 上的会话。";
 "This ends the current guest’s access. The new link lets one person read this thread for 24 hours." = "当前访客将失去访问权限。新链接允许一人在 24 小时内阅读此会话。";
 "This ends the session. For a T3 Connect device, it also revokes the device and ends its other sessions." = "这会结束当前会话。如果是 T3 Connect 设备，还会撤销该设备的访问权限并结束其余会话。";
+"This file exceeds the 10 MiB preview limit." = "此文件超过了 10 MiB 的预览上限。";
 "This file is already open for editing." = "此文件已在编辑中。";
 "This file is in a different checkout. Restore the original checkout, then tap Save." = "此文件位于另一个工作副本中。请恢复原工作副本，再轻点“保存”。";
 "This file is unavailable in the diff. Open the pull request in the browser." = "无法在差异中查看此文件。请在浏览器中打开拉取请求。";
+"This file moved to a different checkout." = "此文件已移至其他工作副本。";
 "This file would exceed the 1 MiB limit." = "此文件将超出 1 MiB 的大小限制。";
 "This folder protects the original." = "此文件夹中的原文件受保护。";
 "This folder tracks separate repositories." = "此文件夹跟踪多个独立仓库。";
@@ -1861,6 +1878,11 @@
 "This watch changed. Check the linked thread and try again." = "关注状态已更改。请检查关联的对话，然后重试。";
 "This workspace is no longer available. Choose a workspace before sending." = "此工作区已不可用。请先选择工作区，再发送。";
 "This workspace is no longer open." = "此工作区已关闭。";
+"This ZIP contains a link, an unsafe path or a duplicate name." = "此 ZIP 文件包含链接、不安全的路径或重复的名称。";
+"This ZIP exceeds the 50 MiB preview limit." = "此 ZIP 文件超过了 50 MiB 的预览上限。";
+"This ZIP exceeds the safe extraction limits." = "此 ZIP 文件超出了安全解压限制。";
+"This ZIP is incomplete or damaged." = "此 ZIP 文件不完整或已损坏。";
+"This ZIP uses encryption or an unsupported format." = "此 ZIP 文件已加密或使用了不受支持的格式。";
 "Thread" = "会话";
 "Thread actions" = "会话操作";
 "Thread branch %@" = "会话分支 %@";
@@ -1960,6 +1982,7 @@
 "Update the host to stop worktree setup." = "请更新主机，以便停止工作树设置。";
 "Update this provider on the host." = "请在主机上更新此提供方。";
 "Update to %@" = "更新至 %@";
+"Updated" = "已更新";
 "Updated from the server." = "已从服务器更新文件。";
 "Updated to %@." = "已更新至 %@。";
 "Updating…" = "正在更新…";
@@ -2061,6 +2084,7 @@
 "You" = "你";
 "You can leave and come back when it’s ready." = "你可以先离开，等导览写好后再回来查看。";
 "You do not have terminal access." = "你无权访问终端。";
+"You opened this file on %@. The server is now on %@." = "你在“%1$@”中打开了此文件。服务器现已切换到“%2$@”。";
 "Your answer" = "你的回答";
 "Your edit" = "你的编辑内容";
 "Your messages" = "你的消息";
