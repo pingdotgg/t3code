@@ -41,6 +41,10 @@ import {
 import { startDefaultThemeAdoption } from "./hooks/useDefaultTheme";
 import { startEnvironmentThemeRepaint } from "./hooks/useEnvironmentTheme";
 import { startThemeBackground } from "./themeBackground";
+import {
+  getChatBackgroundImageSnapshot,
+  subscribeChatBackgroundImage,
+} from "./chatBackgroundImage";
 import { readLocalStorageValue, subscribeLocalStorageKey } from "./hooks/useLocalStorage";
 import { startHostEnvironmentLookup } from "./state/primaryEnvironment";
 import {
@@ -76,10 +80,15 @@ function startClientAppearance(): void {
   const root = document.documentElement;
   let applied: ClientSettings | null = null;
   let appliedSeparateFonts: boolean | null = null;
+  let appliedChatBackgroundActive: boolean | null = null;
   const apply = () => {
     const settings = getClientSettings();
     const previous = applied;
     applied = settings;
+    const chatBackgroundActive =
+      settings.chatBackgroundImageEnabled && getChatBackgroundImageSnapshot().hasImage;
+    const previousChatBackgroundActive = appliedChatBackgroundActive;
+    appliedChatBackgroundActive = chatBackgroundActive;
     const separateFonts = readLocalStorageValue(
       TYPOGRAPHY_ADVANCED_STORAGE_KEY,
       false,
@@ -99,12 +108,22 @@ function startClientAppearance(): void {
     if (previous?.appearanceContrast !== settings.appearanceContrast) {
       applyAppearanceContrast(root, settings.appearanceContrast);
     }
-    if (previous?.glassOpacity !== settings.glassOpacity) {
-      root.style.setProperty("--glass-opacity", `${settings.glassOpacity}%`);
-      if (settings.glassOpacity === 100) {
+    if (
+      previous?.glassOpacity !== settings.glassOpacity ||
+      previousChatBackgroundActive !== chatBackgroundActive
+    ) {
+      if (chatBackgroundActive) {
+        root.dataset.chatBackgroundActive = "true";
+        root.style.setProperty("--glass-opacity", "100%");
         root.style.setProperty("--glass-blur", "0px");
       } else {
-        root.style.removeProperty("--glass-blur");
+        delete root.dataset.chatBackgroundActive;
+        root.style.setProperty("--glass-opacity", `${settings.glassOpacity}%`);
+        if (settings.glassOpacity === 100) {
+          root.style.setProperty("--glass-blur", "0px");
+        } else {
+          root.style.removeProperty("--glass-blur");
+        }
       }
     }
     if (
@@ -130,6 +149,7 @@ function startClientAppearance(): void {
     }
   };
   subscribeClientSettings(apply);
+  subscribeChatBackgroundImage(apply);
   subscribeLocalStorageKey(TYPOGRAPHY_ADVANCED_STORAGE_KEY, apply);
   apply();
 }
