@@ -231,15 +231,18 @@ describe("collectComposerInlineTokens", () => {
     expect(composerFileLinksToPlainText("See ([a.md](a.md))")).toBe("See (a.md)");
   });
 
-  it.each(['"', "'", "“”", "‘’", "«»"])("keeps a file link chip wrapped in %s quotes", (quotes) => {
-    const [open = "", close = open] = [...quotes];
-    expect(collectComposerInlineTokens(`See ${open}[a.md](a.md)${close} `)).toEqual([
-      { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 5, end: 17 },
-    ]);
-    expect(composerFileLinksToPlainText(`See ${open}[a.md](a.md)${close}`)).toBe(
-      `See ${open}a.md${close}`,
-    );
-  });
+  it.each(['"', "'", "“”", "‘’", "«»", "»«", "„“", "‚‘"])(
+    "keeps a file link chip wrapped in %s quotes",
+    (quotes) => {
+      const [open = "", close = open] = [...quotes];
+      expect(collectComposerInlineTokens(`See ${open}[a.md](a.md)${close} `)).toEqual([
+        { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 5, end: 17 },
+      ]);
+      expect(composerFileLinksToPlainText(`See ${open}[a.md](a.md)${close}`)).toBe(
+        `See ${open}a.md${close}`,
+      );
+    },
+  );
 
   it("leaves a context reference link alone", () => {
     expect(
