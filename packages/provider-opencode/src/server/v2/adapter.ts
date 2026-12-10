@@ -4178,7 +4178,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         contextWindows.set(directory, windows);
         const variants = modelVariants.get(directory) ?? new Map<string, ReadonlySet<string>>();
         modelVariants.set(directory, variants);
-        let previous = 0;
         return client.model.list({ location: { directory } }).pipe(
           Effect.tap((models) =>
             Effect.sync(() => {
@@ -4190,15 +4189,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             }),
           ),
           Effect.repeat({
-            // Stop once the selected model is listed, or once the catalog stops growing without it.
-            until: (models) => {
-              const count = models.data.length;
-              const settled =
-                count > 0 &&
-                (selected === undefined || windows.has(selected) || count === previous);
-              previous = count;
-              return settled;
-            },
+            until: (models) =>
+              models.data.length > 0 && (selected === undefined || windows.has(selected)),
             schedule: Schedule.spaced("250 millis"),
           }),
           Effect.timeout("5 seconds"),

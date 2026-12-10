@@ -2593,12 +2593,14 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
               // OpenCode 2 answers its first model list with no models while its catalog loads.
               out("model.list", "<any>"),
               reply("model.list", { ...modelCatalog, data: [] }),
-              // Then only part of it, without the selected model.
-              out("model.list", "<any>"),
-              reply("model.list", {
-                ...modelCatalog,
-                data: [{ ...modelCatalog.data[0]!, id: "other-model", modelID: "other-model" }],
-              }),
+              // Then only part of it, unchanged for a while, without the selected model.
+              ...[1, 2, 3, 4].flatMap(() => [
+                out("model.list", "<any>"),
+                reply("model.list", {
+                  ...modelCatalog,
+                  data: [{ ...modelCatalog.data[0]!, id: "other-model", modelID: "other-model" }],
+                }),
+              ]),
               out("model.list", "<any>"),
               reply("model.list", modelCatalog),
             ],
