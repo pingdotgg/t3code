@@ -44,7 +44,6 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   useEffect,
-  useContext,
   useEffectEvent,
   useLayoutEffect,
   useRef,
@@ -85,7 +84,6 @@ import { readLocalApi } from "~/localApi";
 import { confirmTerminalClose } from "~/lib/terminalCloseConfirm";
 import { useClientSettings } from "../hooks/useSettings";
 import { getFileMetadataQueryAtom } from "../hooks/useFileMetadata";
-import { FileMetadataThreadContext } from "../hooks/FileMetadataThreadProvider";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { attachedTerminalSessionAtom } from "../state/terminalSessions";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -553,18 +551,12 @@ function TerminalSessionViewport({
   const canOpenHostEditor = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canReadFilesystem = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   const [hoveredLink, setHoveredLink] = useState<{ text: string; fallback?: string } | null>(null);
-  const metadataThreadRef = useContext(FileMetadataThreadContext);
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const hostname = serverConfig?.hostname;
   const readHostname = useEffectEvent(() => hostname);
   const hoveredMetadataQuery = (text: string | undefined) =>
     text !== undefined && canOpenHostEditor && canReadFilesystem
-      ? getFileMetadataQueryAtom(
-          environmentId,
-          resolveTerminalLinkTarget(text, cwd, hostname),
-          cwd,
-          metadataThreadRef,
-        )
+      ? getFileMetadataQueryAtom(environmentId, resolveTerminalLinkTarget(text, cwd, hostname), cwd)
       : null;
   const linkMetadataQuery = hoveredMetadataQuery(hoveredLink?.text);
   const fallbackMetadataQuery = hoveredMetadataQuery(hoveredLink?.fallback);
@@ -595,7 +587,6 @@ function TerminalSessionViewport({
       environmentId,
       resolveTerminalLinkTarget(text, cwd, hostname),
       cwd,
-      metadataThreadRef,
     );
     if (!query) return false;
     const result = await executeAtomQuery(appAtomRegistry, query, { reportFailure: false });

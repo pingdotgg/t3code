@@ -88,7 +88,9 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
 }: MarkdownFileLinkProps) {
   const gt = useGT();
   const nativeDrag = useNativeFileDrag(environmentId, resolveDragPath);
-  const isDirectory = useFileMetadata(environmentId, iconPath)?.kind === "directory";
+  const isDirectory =
+    useFileMetadata(line !== undefined ? null : environmentId, iconPath, undefined, "kind")
+      ?.kind === "directory";
   const handleOpenInEditor = () => {
     if (!onOpen) {
       return;
@@ -382,6 +384,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
         }
         path={iconPath}
         environmentId={environmentId}
+        knownFile={line !== undefined}
         label={label}
         theme={theme}
       />
@@ -407,6 +410,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
         }
         path={iconPath}
         environmentId={environmentId}
+        knownFile={line !== undefined}
         label={label}
         theme={theme}
       />

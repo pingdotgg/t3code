@@ -4,6 +4,7 @@ import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { useMessages } from "gt-react";
 
 import { useFileMetadata } from "../../hooks/useFileMetadata";
+import { hasSpecificPierreIconForFileName } from "../../pierre-icons";
 import { TooltipPath } from "../ui/tooltip";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 
@@ -11,9 +12,16 @@ export function WorkspaceEntryIcon(props: {
   path: string;
   environmentId?: EnvironmentId | null | undefined;
   cwd?: string | undefined;
+  knownFile?: boolean | undefined;
   theme: "light" | "dark";
 }) {
-  const metadata = useFileMetadata(props.environmentId, props.path, props.cwd);
+  const skipLookup = props.knownFile === true && hasSpecificPierreIconForFileName(props.path);
+  const metadata = useFileMetadata(
+    skipLookup ? null : props.environmentId,
+    props.path,
+    props.cwd,
+    "icon",
+  );
   return (
     <PierreEntryIcon
       pathValue={props.path}

@@ -1,17 +1,12 @@
-import { useAtomValue } from "@effect/atom-react";
 import type { OrchestrationV2ThreadProjection, ScopedThreadRef } from "@t3tools/contracts";
 import { isRepositoryCheckpointScope } from "@t3tools/client-runtime/state/thread-repositories";
 import { resolveWorkspaceFilePath } from "@t3tools/shared/path";
-import { Atom } from "effect/reactivity";
-import { createContext, useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 
 import { projectEnvironment } from "../state/projects";
 import { useAtomCommand } from "../state/use-atom-command";
 
-export const FileMetadataThreadContext = createContext<ScopedThreadRef | null>(null);
-const EMPTY_RETENTION = Atom.make(undefined);
-
-/** Keeps fetched metadata across virtualized message-row unmounts. */
+/** Invalidates cached metadata for files a thread's checkpoints changed. */
 export function FileMetadataThreadProvider(props: {
   threadRef: ScopedThreadRef | null;
   cwd: string | undefined;
@@ -20,7 +15,6 @@ export function FileMetadataThreadProvider(props: {
   children?: ReactNode;
 }) {
   const { threadRef, cwd, checkpoints, checkpointScopes, children } = props;
-  useAtomValue(threadRef ? projectEnvironment.fileMetadataThread(threadRef) : EMPTY_RETENTION);
   const invalidate = useAtomCommand(projectEnvironment.invalidateFileMetadata, {
     reportFailure: false,
   });
@@ -70,5 +64,5 @@ export function FileMetadataThreadProvider(props: {
       void invalidate({ environmentId: threadRef.environmentId, input: { paths: [...paths] } });
   }, [threadRef, cwd, checkpoints, checkpointScopes, invalidate]);
 
-  return <FileMetadataThreadContext value={threadRef}>{children}</FileMetadataThreadContext>;
+  return children;
 }
