@@ -200,6 +200,22 @@ describe("rightPanelStore", () => {
     });
   });
 
+  it.each([
+    { name: "Linked items", surface: { id: "pull-requests", kind: "pull-requests" } as const },
+    { name: "linked pull request", surface: linkedPullRequest },
+  ])(
+    "keeps a closed proactive $name tab closed when the thread is revisited",
+    async ({ surface }) => {
+      const store = useRightPanelStore.getState();
+      expect(store.openProactive(refA, surface, store.getUserActionRevision(refA))).toBe(true);
+
+      store.closeSurface(refA, surface.id);
+      await reloadRightPanelStore();
+      expect(store.openProactive(refA, surface, store.getUserActionRevision(refA))).toBe(false);
+      expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, refA)).toBeNull();
+    },
+  );
+
   it("offers each completed diff once across dismissal, panel changes, and reload", async () => {
     const store = useRightPanelStore.getState();
     expect(store.openProactive(refA, completedDiff, store.getUserActionRevision(refA))).toBe(true);
