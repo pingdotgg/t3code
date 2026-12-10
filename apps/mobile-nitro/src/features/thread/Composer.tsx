@@ -182,17 +182,13 @@ function sameTrigger(a: ComposerTrigger | null, b: ComposerTrigger | null): bool
   );
 }
 
-function formatElapsed(seconds: number): string {
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-}
-
 function RoundButton(props: {
   readonly icon: string;
   readonly onPress: () => void;
   readonly filled: boolean;
   readonly large?: boolean;
   readonly enabled?: boolean;
-  /** A filled button's spinner in place of its icon; presses do nothing. */
+  /** A spinner in place of the icon; presses do nothing. */
   readonly busy?: boolean;
   readonly tone?: "danger";
   /** A native menu over the button, opened by a long press. */
@@ -245,6 +241,8 @@ function RoundButton(props: {
             />
           )}
         </View>
+      ) : busy ? (
+        <ActivityIndicator layout={{ width: iconSize, height: iconSize }} />
       ) : (
         <Icon
           name={props.icon}
@@ -295,23 +293,6 @@ function SendButton(props: {
         ) : null
       }
     />
-  );
-}
-
-function Waveform(props: { readonly levels: ReadonlyArray<number> }) {
-  const theme = useTheme();
-  return (
-    <View layout={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 2, height: 24 }}>
-      {props.levels.map((value, index) => (
-        <View
-          // Bars are positional: index is the slot, its height the level shifting through it.
-          // oxlint-disable-next-line react/no-array-index-key
-          key={index}
-          layout={{ width: 3, height: 3 + value * 21 }}
-          style={{ background: theme.secondary, cornerRadius: 1.5 }}
-        />
-      ))}
-    </View>
   );
 }
 
@@ -648,8 +629,9 @@ export function Composer(props: {
     },
   });
   const phase = dictation.state.phase;
-  const capturing = phase === "preparing" || phase === "recording";
   const transcribing = phase === "transcribing" || phase === "post-processing";
+  const dictating = phase === "preparing" || phase === "recording" || transcribing;
+  const dictationBusy = phase === "preparing" || transcribing;
   const keptAttachments = queuedEdit?.existingAttachments ?? [];
   const attachmentBlock = attachmentSendBlockReason(
     environmentId,
@@ -672,7 +654,7 @@ export function Composer(props: {
     !modelUnavailable &&
     !savingEdit &&
     !uploading;
-  const canSend = hasContent && sendOpen && !capturing && !transcribing;
+  const canSend = hasContent && sendOpen && !dictating;
   // Dictation's send finishes the recording; the draft's content is checked once the transcript lands.
   const canSendDictation =
     sendOpen && (phase === "recording" || transcribing) && !dictation.sendQueued;
@@ -941,7 +923,7 @@ export function Composer(props: {
       : null;
   const editable = !uploading && !savingEdit;
   // apps/mobile's expanded editor: a multi-line draft takes the row and the controls move below.
-  const expanded = textSize.expanded && draft !== "" && !capturing;
+  const expanded = textSize.expanded && draft !== "";
   const editorHeight = Math.min(
     MAX_INPUT_HEIGHT,
     Math.max(BUTTON, textSize.height + 2 * TEXT_INSET),
@@ -1076,7 +1058,7 @@ export function Composer(props: {
   const attachButton = (
     <AttachButton
       size={BUTTON}
-      enabled={editable && !transcribing}
+      enabled={editable && !dictating}
       supportsFiles={hasServerConfig}
       onPick={(source) => void pickDraftAttachments({ key: composerKey, environmentId, source })}
     />
@@ -1097,15 +1079,25 @@ export function Composer(props: {
       <ModelChip threadRef={props.threadRef} compact={!expanded} />
       {expanded ? <View layout={{ flex: 1 }} /> : null}
       {/* apps/mobile hides dictation where no transcriber is available. */}
-      {dictation.isAvailable ? (
+      {dictation.isAvailable || dictating ? (
         <RoundButton
-          icon="mic"
-          onPress={dictation.start}
+          icon={phase === "recording" ? "stop.fill" : "mic"}
+          onPress={phase === "recording" ? dictation.stop : dictation.start}
           filled={false}
           large={usesLargeControls}
+          enabled={!dictation.sendQueued}
+          busy={dictationBusy}
         />
       ) : null}
-      {showStop ? (
+      {dictating ? (
+        <SendButton
+          presentation={presentation}
+          large={usesLargeControls}
+          enabled={canSendDictation}
+          busy={dictation.sendQueued}
+          onSend={sendDictation}
+        />
+      ) : showStop ? (
         <RoundButton
           icon="stop.fill"
           onPress={() => props.run?.onStop()}
@@ -1121,11 +1113,12 @@ export function Composer(props: {
           large={usesLargeControls}
           enabled={!resuming}
         />
-      ) : capturing ? null : (
+      ) : (
         <SendButton
           presentation={presentation}
           large={usesLargeControls}
           enabled={canSend}
+          busy={dictation.sendQueued}
           onSend={(followUp) => void send(followUp)}
         />
       )}
@@ -1153,7 +1146,7 @@ export function Composer(props: {
       <ComposerCommandMenu
         threadRef={props.threadRef}
         draftKey={composerKey}
-        trigger={capturing || transcribing || !editable ? null : trigger}
+        trigger={dictating || !editable ? null : trigger}
         hasThread={props.run !== undefined}
         onEdit={menuEdit}
       />
@@ -1290,133 +1283,92 @@ export function Composer(props: {
           <View
             layout={{
               minHeight,
-              paddingLeft: capturing ? 16 : rowPadding,
+              paddingLeft: rowPadding,
               paddingRight: rowPadding,
               paddingTop: rowPaddingVertical,
               paddingBottom: rowPaddingVertical,
             }}
           >
             <View layout={{ flexDirection: "row", alignItems: "flex-end", gap: 2 }}>
-              {capturing ? (
-                <View
-                  layout={{
-                    flex: 1,
-                    height: BUTTON,
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 10,
-                  }}
-                >
-                  <View
-                    layout={{ width: 8, height: 8 }}
-                    style={{ background: theme.danger, cornerRadius: 4 }}
-                  />
-                  <Text fontSize={15} color={theme.foreground} layout={{ minWidth: 34 }}>
-                    {formatElapsed(dictation.elapsedSeconds)}
-                  </Text>
-                  <Waveform levels={dictation.levels} />
-                </View>
-              ) : (
-                <>
-                  {expanded ? null : attachButton}
-                  <ComposerEditor
-                    placeholder={transcribing ? m(msg("Transcribing")) : placeholder}
-                    textColor={theme.foreground}
-                    placeholderColor={theme.secondary}
-                    fontSize={FONT_SIZE}
-                    font={uiFonts.regular}
-                    lineHeight={LINE_HEIGHT}
-                    contentInsetVertical={TEXT_INSET}
-                    editable={editable}
-                    scrollEnabled={editorScrolls}
-                    enterBehavior={composerEnterBehavior}
-                    submitTitle={presentation.label}
-                    alternateSubmitTitle={
-                      presentation.alternate === null
-                        ? presentation.label
-                        : m(FOLLOW_UP_ACTION_LABEL[presentation.alternate])
-                    }
-                    textPasteThresholdBytes={PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES}
-                    maxInputChars={PROVIDER_SEND_TURN_MAX_INPUT_CHARS}
-                    {...(props.onFocusChange === undefined
-                      ? {}
-                      : { onFocusChange: props.onFocusChange })}
-                    onAttach={(handle) => {
-                      editor.current = handle;
-                      const text = draftRef.current;
-                      const caret = selection.current?.end ?? text.length;
-                      handle.setDocument(
-                        { text, selectionStart: caret, selectionEnd: caret },
-                        chipsFor(text),
-                      );
-                      return () => {
-                        if (editor.current === handle) editor.current = null;
-                        // A removed editor (dictation takes its place) reports no blur of its own.
-                        props.onFocusChange?.(false);
-                      };
-                    }}
-                    onChange={(state) => {
-                      draftRef.current = state.text;
-                      setDraft(state.text);
-                      setComposerDraftText(composerKey, state.text);
-                      track(state.text, { start: state.selectionStart, end: state.selectionEnd });
-                      editor.current?.setChips(state.text, chipsFor(state.text));
-                    }}
-                    onSelectionChange={(state) =>
-                      track(state.text, { start: state.selectionStart, end: state.selectionEnd })
-                    }
-                    onSubmit={(alternate) =>
-                      void send(
-                        alternate && presentation.alternate !== null
-                          ? presentation.alternate
-                          : undefined,
-                      )
-                    }
-                    onPasteImages={(fileURLs) => {
-                      if (editable)
-                        void addPastedImages({ key: composerKey, environmentId, fileURLs });
-                    }}
-                    onPasteText={(text, state) => void pasteText(text, state)}
-                    onChipPress={openChip}
-                    onContentSizeChange={(width, height, viewWidth) =>
-                      setTextSize((size) =>
-                        nextComposerTextSize(size, { width, height, viewWidth }, draftRef.current, {
-                          lineHeight: LINE_HEIGHT,
-                          minMeasurableWidth: MIN_MEASURABLE_WIDTH,
-                        }),
-                      )
-                    }
-                    layout={{
-                      flex: 1,
-                      // apps/mobile's INLINE_EDITOR_MIN_WIDTH: the draft keeps its share of the
-                      // one-row composer unless attachments or the compaction control need it.
-                      minWidth:
-                        expanded || attachments.length > 0 || compactControl !== null ? 0 : "40%",
-                      height: editorHeight,
-                      // apps/mobile's inline editor starts 4 pt after the attach button.
-                      marginLeft: expanded ? EXPANDED_TEXT_INSET - rowPadding : 2,
-                      marginRight: expanded ? EXPANDED_TEXT_INSET - rowPadding : 0,
-                    }}
-                  />
-                </>
-              )}
-              {capturing || transcribing ? (
-                <>
-                  <RoundButton icon="xmark" onPress={dictation.cancel} filled={false} />
-                  <RoundButton
-                    icon="stop.fill"
-                    onPress={dictation.stop}
-                    filled={false}
-                    enabled={phase === "recording" && !dictation.sendQueued}
-                  />
-                  <SendButton
-                    presentation={presentation}
-                    enabled={canSendDictation}
-                    busy={dictation.sendQueued}
-                    onSend={sendDictation}
-                  />
-                </>
-              ) : expanded ? null : (
+              {expanded ? null : attachButton}
+              <ComposerEditor
+                placeholder={transcribing ? m(msg("Transcribing")) : placeholder}
+                textColor={theme.foreground}
+                placeholderColor={theme.secondary}
+                fontSize={FONT_SIZE}
+                font={uiFonts.regular}
+                lineHeight={LINE_HEIGHT}
+                contentInsetVertical={TEXT_INSET}
+                editable={editable}
+                scrollEnabled={editorScrolls}
+                enterBehavior={composerEnterBehavior}
+                submitTitle={presentation.label}
+                alternateSubmitTitle={
+                  presentation.alternate === null
+                    ? presentation.label
+                    : m(FOLLOW_UP_ACTION_LABEL[presentation.alternate])
+                }
+                textPasteThresholdBytes={PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES}
+                maxInputChars={PROVIDER_SEND_TURN_MAX_INPUT_CHARS}
+                {...(props.onFocusChange === undefined
+                  ? {}
+                  : { onFocusChange: props.onFocusChange })}
+                onAttach={(handle) => {
+                  editor.current = handle;
+                  const text = draftRef.current;
+                  const caret = selection.current?.end ?? text.length;
+                  handle.setDocument(
+                    { text, selectionStart: caret, selectionEnd: caret },
+                    chipsFor(text),
+                  );
+                  return () => {
+                    if (editor.current === handle) editor.current = null;
+                    props.onFocusChange?.(false);
+                  };
+                }}
+                onChange={(state) => {
+                  draftRef.current = state.text;
+                  setDraft(state.text);
+                  setComposerDraftText(composerKey, state.text);
+                  track(state.text, { start: state.selectionStart, end: state.selectionEnd });
+                  editor.current?.setChips(state.text, chipsFor(state.text));
+                }}
+                onSelectionChange={(state) =>
+                  track(state.text, { start: state.selectionStart, end: state.selectionEnd })
+                }
+                onSubmit={(alternate) =>
+                  void send(
+                    alternate && presentation.alternate !== null
+                      ? presentation.alternate
+                      : undefined,
+                  )
+                }
+                onPasteImages={(fileURLs) => {
+                  if (editable) void addPastedImages({ key: composerKey, environmentId, fileURLs });
+                }}
+                onPasteText={(text, state) => void pasteText(text, state)}
+                onChipPress={openChip}
+                onContentSizeChange={(width, height, viewWidth) =>
+                  setTextSize((size) =>
+                    nextComposerTextSize(size, { width, height, viewWidth }, draftRef.current, {
+                      lineHeight: LINE_HEIGHT,
+                      minMeasurableWidth: MIN_MEASURABLE_WIDTH,
+                    }),
+                  )
+                }
+                layout={{
+                  flex: 1,
+                  // apps/mobile's INLINE_EDITOR_MIN_WIDTH: the draft keeps its share of the
+                  // one-row composer unless attachments or the compaction control need it.
+                  minWidth:
+                    expanded || attachments.length > 0 || compactControl !== null ? 0 : "40%",
+                  height: editorHeight,
+                  // apps/mobile's inline editor starts 4 pt after the attach button.
+                  marginLeft: expanded ? EXPANDED_TEXT_INSET - rowPadding : 2,
+                  marginRight: expanded ? EXPANDED_TEXT_INSET - rowPadding : 0,
+                }}
+              />
+              {expanded ? null : (
                 <>
                   {attachments.length > 0 && keptAttachments.length === 0 ? (
                     <CompactAttachments
@@ -1437,7 +1389,7 @@ export function Composer(props: {
                 </>
               )}
             </View>
-            {expanded && !transcribing ? (
+            {expanded ? (
               <View layout={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
                 {attachButton}
                 {trailingControls}

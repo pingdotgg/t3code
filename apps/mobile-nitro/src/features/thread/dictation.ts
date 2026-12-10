@@ -14,11 +14,8 @@ const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: n
 export type Dictation = {
   readonly state: VoiceInputState;
   readonly isAvailable: boolean;
-  readonly elapsedSeconds: number;
-  readonly levels: ReadonlyArray<number>;
   readonly start: () => void;
   readonly stop: () => void;
-  readonly cancel: () => void;
   /** A send tapped while dictating waits for the transcript. */
   readonly sendQueued: boolean;
   /** The queued send's transcript is in the draft; claim it with `takeQueuedSend`. */
@@ -60,8 +57,6 @@ export function useDictation(draft: {
   return {
     state,
     isAvailable,
-    elapsedSeconds: isOwner ? global.elapsedSeconds : 0,
-    levels: isOwner ? global.levels : [],
     start: () => {
       const captured = draftRef.current;
       if (voiceInputBlocksSubmission(globalVoiceSession.getSnapshot().state)) return;
@@ -83,7 +78,6 @@ export function useDictation(draft: {
       });
     },
     stop: () => globalVoiceSession.stop(),
-    cancel: () => globalVoiceSession.cancel(draft.ownerKey),
     sendQueued: pendingSend !== null,
     sendReady:
       pendingSend !== null &&
