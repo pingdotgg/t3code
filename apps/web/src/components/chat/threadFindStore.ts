@@ -7,6 +7,7 @@ import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/e
 import {
   findMessagePhrase,
   findSearchTokenRanges,
+  isMessagePhraseMatch,
   isMessageWordAt,
   isMessageWordStartAt,
   messageSearchTokens,
@@ -194,10 +195,12 @@ export function useThreadFindOpen(thread: ScopedThreadRef | null, enabled: boole
  * ("sidebar" in "fix sidebar"), written as the snippet writes it ("Café").
  */
 export function findForMessageMatch(
-  match: Pick<OrchestrationThreadSearchMatch, "snippet" | "messageId">,
+  match: Pick<OrchestrationThreadSearchMatch, "snippet" | "messageId" | "quality">,
   query: string,
 ): PendingThreadFind {
-  const { snippet, messageId } = match;
+  const { snippet, messageId, quality } = match;
+  // The snippet collapses paragraph breaks, which find does not search across.
+  const together = quality === undefined || isMessagePhraseMatch(quality);
   const word =
     messageSearchTokens(query).long.reduce(
       (longest, token) => (token.length > longest.length ? token : longest),
@@ -206,7 +209,7 @@ export function findForMessageMatch(
   const words = findSearchTokenRanges(snippet, word);
   const shown =
     (messageSearchTokens(query).exact ? findSearchTokenRanges(snippet, query)[0] : undefined) ??
-    findMessagePhrase(snippet, query) ??
+    (together ? findMessagePhrase(snippet, query) : null) ??
     // As search ranked it: a whole word ("Café"), then a word start ("Cafeteria"), then "decafe".
     words.find((range) => isMessageWordAt(snippet, range)) ??
     words.find((range) => isMessageWordStartAt(snippet, range)) ??
