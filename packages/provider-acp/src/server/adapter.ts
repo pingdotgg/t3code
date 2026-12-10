@@ -2144,11 +2144,8 @@ interface ActiveAcpTurn {
   foregroundIdle: Deferred.Deferred<void>;
   /** Counts the turn's prompts; only the latest one settles the turn. */
   promptSequence: number;
-  /** Settles the turn with a prompt that returned after a steer superseded it. */
-  supersededPromptSettle: {
-    readonly sequence: number;
-    readonly settle: Effect.Effect<void>;
-  } | null;
+  /** By prompt sequence: settles the turn with a prompt that returned after a steer superseded it. */
+  supersededPromptSettles: Map<number, Effect.Effect<void>>;
   /** The turn already resent a prompt after a resumable outcome failure. */
   outcomeResumed: boolean;
   /** Clock millis just before `session/prompt` was handed to the runtime. */
@@ -11568,12 +11565,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   });
                   // A steer the agent rejects hands the turn back to this prompt.
                   if (superseded()) {
-                    context.supersededPromptSettle = {
+                    context.supersededPromptSettles.set(
                       sequence,
-                      settle: Effect.suspend(() =>
+                      Effect.suspend(() =>
                         Deferred.succeed(context.promptWireSettled, undefined),
                       ).pipe(Effect.andThen(settleTurn)),
-                    };
+                    );
                     return;
                   }
                   yield* settleTurn;
@@ -11616,10 +11613,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         providerTurnId: context.providerTurnId,
                         cause,
                       });
-                      const earlier = context.supersededPromptSettle;
-                      if (earlier === null || earlier.sequence !== sequence - 1) return;
-                      context.supersededPromptSettle = null;
-                      yield* earlier.settle;
+                      const earlier = context.supersededPromptSettles.get(sequence - 1);
+                      if (earlier === undefined) return;
+                      context.supersededPromptSettles.delete(sequence - 1);
+                      yield* earlier;
                       return;
                     }
                     // A resumed prompt stands in for an outcome failure, which always restarts.
@@ -11664,7 +11661,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     );
                   });
                   if (superseded()) {
-                    context.supersededPromptSettle = { sequence, settle: settleFailure };
+                    context.supersededPromptSettles.set(sequence, settleFailure);
                     return;
                   }
                   yield* settleFailure;
@@ -11879,7 +11876,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               promptDispatched,
               foregroundIdle: yield* Deferred.make<void>(),
               promptSequence: 0,
-              supersededPromptSettle: null,
+              supersededPromptSettles: new Map(),
               outcomeResumed: false,
               promptSentAt: null,
               promptStarted,
@@ -12392,14 +12389,20 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       promptParts: null,
                       appContext: steerAppContext,
                       compactSession: undefined,
-                      // A tracked steer stays in pendingPromptSteers, which the turn settles.
-                      declineSteer: previousPromptSettled
-                        ? undefined
-                        : Effect.gen(function* () {
-                            if (!trackSteer || trackedSteer !== undefined) return;
-                            if (!(yield* Deferred.isDone(dispatched))) return;
-                            yield* emitSteerStatus(context, turnInput.message.messageId, "pending");
-                          }),
+                      // Only a steer that replaced an open prompt has one to hand the turn back
+                      // to. A tracked steer stays in pendingPromptSteers, which the turn settles.
+                      declineSteer:
+                        previousPromptSettled || wasPromptSettled || context.promptSequence === 0
+                          ? undefined
+                          : Effect.gen(function* () {
+                              if (!trackSteer || trackedSteer !== undefined) return;
+                              if (!(yield* Deferred.isDone(dispatched))) return;
+                              yield* emitSteerStatus(
+                                context,
+                                turnInput.message.messageId,
+                                "pending",
+                              );
+                            }),
                     },
                   ).pipe(Effect.forkIn(sessionScope));
                   yield* Deferred.succeed(released, undefined);
