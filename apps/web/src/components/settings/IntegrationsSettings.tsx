@@ -3,7 +3,7 @@ import {
   ConnectionTransientError,
 } from "@t3tools/client-runtime/connection";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
-import { EnvironmentRpcUnavailableError, isRpcClientError } from "@t3tools/client-runtime/rpc";
+import { EnvironmentRpcUnavailableError } from "@t3tools/client-runtime/rpc";
 import { DeviceHostUpdates } from "../device/DeviceHostUpdates";
 import { DeviceToolVersions } from "../device/DeviceToolVersions";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
@@ -61,7 +61,10 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { formatEnvironmentQueryError } from "~/state/query";
 import { previewEnvironment } from "~/state/preview";
 import { useServerConfigs } from "~/state/entities";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  isAtomCommandOutcomeUnknown,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import {
   AgentDeviceSetupStatus,
   DeviceHubSetupStatus,
@@ -141,12 +144,9 @@ export interface ServerProfileData {
   readonly clear: (environmentId: EnvironmentId, profileId: string) => Promise<void>;
 }
 
-const isConnectionUnavailable = Schema.is(
+const isEnvironmentUnreachable = Schema.is(
   Schema.Union([ConnectionTransientError, ConnectionBlockedError, EnvironmentRpcUnavailableError]),
 );
-// An RpcClientError is a dropped socket, not an answer from the server.
-const isEnvironmentUnreachable = (cause: unknown) =>
-  isConnectionUnavailable(cause) || isRpcClientError(cause);
 
 /** Environments whose copy was not deleted. `unreachable` copies are left in place on that machine. */
 export interface BrowserProfileDataFailures {
@@ -1248,7 +1248,14 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
       ),
     clear: async (environmentId, profileId) => {
       const result = await runClearServerProfile({ environmentId, input: { profileId } });
-      if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+      if (result._tag !== "Failure") return;
+      // A socket drop or session close mid-call fails as an interrupt or RpcClientError.
+      throw isAtomCommandOutcomeUnknown(result)
+        ? new EnvironmentRpcUnavailableError({
+            environmentId,
+            message: `${environmentId} disconnected before it replied.`,
+          })
+        : squashAtomCommandFailure(result);
     },
   };
   const disconnectedServerEnvironmentIds = serverProfileData.environmentIds.filter(
