@@ -166,22 +166,25 @@ export function SettingsScopeNotice({
       </button>
     ));
   };
+  const choiceSections = choiceGroups.map((group) => ({ group, choices: renderChoices(group) }));
   const notice = (
     <div className="space-y-3">
       <p role="status" className="px-3 text-sm text-muted-foreground sm:px-4">
         {children}
       </p>
-      <div className="space-y-4">
-        {choiceGroups.map((group) =>
-          group?.displayName ? (
-            <SettingsSection key={group.projectKey} title={group.displayName}>
-              {renderChoices(group)}
-            </SettingsSection>
-          ) : (
-            <SettingsGroup key={group?.projectKey ?? target}>{renderChoices(group)}</SettingsGroup>
-          ),
-        )}
-      </div>
+      {choiceSections.some(({ choices }) => choices.length > 0) ? (
+        <div className="space-y-4">
+          {choiceSections.map(({ group, choices }) =>
+            group?.displayName ? (
+              <SettingsSection key={group.projectKey} title={group.displayName}>
+                {choices}
+              </SettingsSection>
+            ) : (
+              <SettingsGroup key={group?.projectKey ?? target}>{choices}</SettingsGroup>
+            ),
+          )}
+        </div>
+      ) : null}
     </div>
   );
   return inline ? notice : <SettingsPageContainer>{notice}</SettingsPageContainer>;
