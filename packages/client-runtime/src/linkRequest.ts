@@ -62,7 +62,7 @@ const parsedUrl = (url: string) => {
 };
 
 /** The http or https origin of an address: what the server links, and nothing else in it. */
-const originOf = (url: string) => {
+export const originOf = (url: string) => {
   const parsed = parsedUrl(url);
   return parsed?.protocol === "http:" || parsed?.protocol === "https:" ? parsed.origin : undefined;
 };
