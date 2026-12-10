@@ -1208,11 +1208,11 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       );
 
       if (Option.isNone(tracked) || Option.isNone(working) || working.value.exitCode !== 0) {
-        return Option.none<ReadonlyArray<string>>();
+        return Option.none<ReadonlySet<string>>();
       }
 
       if (tracked.value.exitCode === 0) {
-        if (tracked.value.stdoutTruncated) return Option.none<ReadonlyArray<string>>();
+        if (tracked.value.stdoutTruncated) return Option.none<ReadonlySet<string>>();
         for (const entry of tracked.value.stdout.split("\0")) {
           if (!entry) continue;
           const tab = entry.indexOf("\t");
@@ -1224,10 +1224,11 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
         }
       }
 
-      if (working.value.stdoutTruncated) return Option.none<ReadonlyArray<string>>();
-      const candidatePaths = working.value.stdout
-        .split("\0")
-        .filter((relativePath) => relativePath.length > 0 && !oversized.has(relativePath));
+      if (working.value.stdoutTruncated) return Option.none<ReadonlySet<string>>();
+      // Git's standard excludes leave out the paths a `.ignore` re-includes; those are grepped too.
+      const candidatePaths = [...working.value.stdout.split("\0"), ...reincludedPaths].filter(
+        (relativePath) => relativePath.length > 0 && !oversized.has(relativePath),
+      );
       yield* Effect.forEach(
         candidatePaths,
         (relativePath) =>
@@ -1245,9 +1246,9 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       );
 
       if (oversized.size > GIT_GREP_MAX_EXCLUDED_OVERSIZED_PATHS) {
-        return Option.none<ReadonlyArray<string>>();
+        return Option.none<ReadonlySet<string>>();
       }
-      return Option.some<ReadonlyArray<string>>([...oversized]);
+      return Option.some<ReadonlySet<string>>(oversized);
     },
   );
 
@@ -1261,6 +1262,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       readonly onlyMatching: boolean;
       readonly wholeWord: boolean;
     },
+    oversizedPaths: ReadonlySet<string>,
   ) {
     const grep = (extraArgs: ReadonlyArray<string>, pathspecs: ReadonlyArray<string>) =>
       vcsProcess.run({
@@ -1306,47 +1308,29 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
         appendTruncationMarker: false,
         concurrency: { key: "WorkspaceSearchIndex.gitGrep", limit: 2 },
       });
-    return yield* gitGrepPermit.withPermits(1)(
-      Effect.gen(function* () {
-        if (yield* isContentIndexReady()) return Option.none<VcsProcess.VcsProcessOutput>();
-        const oversizedPaths = yield* listOversizedGitGrepPaths();
-        if (Option.isNone(oversizedPaths)) return Option.none<VcsProcess.VcsProcessOutput>();
-        const oversizedExcludes = oversizedPaths.value.map(
-          (relativePath) => `:(exclude,literal)${relativePath}`,
-        );
-        const mainPathspecs = oversizedExcludes.length > 0 ? [".", ...oversizedExcludes] : [];
-        const main = yield* grep([], mainPathspecs).pipe(Effect.option);
-        if (Option.isNone(main)) return main;
-        // A truncated first pass ends mid-record, so nothing can follow it.
-        if (reincludedPaths.length === 0 || main.value.exitCode > 1 || main.value.stdoutTruncated) {
-          return main;
-        }
-        const smallReincluded: string[] = [];
-        for (const relativePath of reincludedPaths) {
-          const info = yield* fileSystem.stat(path.join(cwd, relativePath)).pipe(Effect.option);
-          if (
-            Option.isSome(info) &&
-            info.value.type === "File" &&
-            Number(info.value.size) > GIT_GREP_MAX_FILE_BYTES
-          ) {
-            continue;
-          }
-          smallReincluded.push(`:(literal)${relativePath}`);
-        }
-        if (smallReincluded.length === 0) return main;
-        const reincluded = yield* grep(["--no-exclude-standard"], smallReincluded).pipe(
-          Effect.option,
-        );
-        if (Option.isNone(reincluded)) return reincluded;
-        if (reincluded.value.exitCode > 1) return reincluded;
-        return Option.some({
-          ...main.value,
-          exitCode: Math.min(main.value.exitCode, reincluded.value.exitCode),
-          stdout: main.value.stdout + reincluded.value.stdout,
-          stdoutTruncated: reincluded.value.stdoutTruncated,
-        });
-      }),
+    const oversizedExcludes = Array.from(
+      oversizedPaths,
+      (relativePath) => `:(exclude,literal)${relativePath}`,
     );
+    return yield* Effect.gen(function* () {
+      const main = yield* grep([], oversizedExcludes.length > 0 ? [".", ...oversizedExcludes] : []);
+      const smallReincluded = reincludedPaths.filter(
+        (relativePath) => !oversizedPaths.has(relativePath),
+      );
+      // A truncated first pass ends mid-record, so nothing can follow it.
+      if (smallReincluded.length === 0 || main.exitCode > 1 || main.stdoutTruncated) return main;
+      const reincluded = yield* grep(
+        ["--no-exclude-standard"],
+        smallReincluded.map((relativePath) => `:(literal)${relativePath}`),
+      );
+      if (reincluded.exitCode > 1) return reincluded;
+      return {
+        ...main,
+        exitCode: Math.min(main.exitCode, reincluded.exitCode),
+        stdout: main.stdout + reincluded.stdout,
+        stdoutTruncated: reincluded.stdoutTruncated,
+      };
+    }).pipe(Effect.option);
   });
 
   // fff leaves out what `.ignore` files exclude, which git cannot evaluate; the nearest
@@ -1370,6 +1354,10 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
   const searchContentsWithGit = Effect.fn("WorkspaceSearchIndex.searchContentsWithGit")(function* (
     input: Omit<ProjectSearchContentsInput, "cwd">,
   ): Effect.fn.Return<Option.Option<ProjectSearchContentsResult>> {
+    // The index may have finished while this search waited for the permit.
+    if (yield* isContentIndexReady()) return Option.none();
+    const oversizedPaths = yield* listOversizedGitGrepPaths();
+    if (Option.isNone(oversizedPaths)) return Option.none();
     const options = {
       ignoreCase: !input.caseSensitive,
       maxMatchesPerFile: CONTENT_SEARCH_MAX_MATCHES_PER_FILE + 1,
@@ -1381,13 +1369,13 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     };
     let regexMode = input.useRegex;
     let regexFallbackError: string | undefined;
-    let result = yield* runGitGrep(input.query, { ...options, regexMode });
+    let result = yield* runGitGrep(input.query, { ...options, regexMode }, oversizedPaths.value);
     if (regexMode && Option.isSome(result) && result.value.exitCode === 128) {
       if (/USE_LIBPCRE|Perl-compatible/i.test(result.value.stderr)) return Option.none();
       // fff searches an invalid pattern as a literal and reports why.
       regexFallbackError = result.value.stderr.trim().split("\n")[0] || "Invalid regex";
       regexMode = false;
-      result = yield* runGitGrep(input.query, { ...options, regexMode });
+      result = yield* runGitGrep(input.query, { ...options, regexMode }, oversizedPaths.value);
     }
     if (Option.isNone(result) || result.value.exitCode > 1) return Option.none();
 
@@ -1396,7 +1384,11 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     let rangesTruncated = false;
     if (regexMode) {
       // Ranges come from git too: running the user's pattern in JS could backtrack without bound.
-      const ranges = yield* runGitGrep(input.query, { ...options, regexMode, onlyMatching: true });
+      const ranges = yield* runGitGrep(
+        input.query,
+        { ...options, regexMode, onlyMatching: true },
+        oversizedPaths.value,
+      );
       // Without ranges, whole-word filtering would drop every hit and report no matches.
       if (Option.isNone(ranges) || ranges.value.exitCode > 1) return Option.none();
       rangesTruncated = ranges.value.stdoutTruncated;
@@ -1481,7 +1473,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
         matches.length > input.limit || fileCapped || result.value.stdoutTruncated || rangesCutOff,
       ...(regexFallbackError !== undefined ? { regexFallbackError } : {}),
     });
-  });
+  }, gitGrepPermit.withPermits(1));
 
   const runSearch = Effect.fn("WorkspaceSearchIndex.runSearch")(function* <A>(
     query: string,
