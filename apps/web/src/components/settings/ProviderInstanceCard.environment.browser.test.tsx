@@ -119,4 +119,36 @@ describe("ProviderEnvironmentSection external settings writes", () => {
       { name: "GAMMA", value: "3", sensitive: false },
     ]);
   });
+
+  it("does not hand a half-typed value to a variable another tab renamed to its old name", async () => {
+    const onChange = vi.fn();
+    await using screen = await render(
+      <ProviderEnvironmentSection
+        environment={[
+          { name: "ALPHA", value: "1", sensitive: false },
+          { name: "BETA", value: "2", sensitive: false },
+        ]}
+        onChange={onChange}
+      />,
+    );
+
+    await userEvent.fill(
+      screen.getByRole("textbox", { name: "Environment variable name 1" }),
+      "GAMMA",
+    );
+    await userEvent.tab();
+    await userEvent.type(screen.getByLabelText("Environment variable value 1"), "X");
+    await screen.rerender(
+      <ProviderEnvironmentSection
+        environment={[
+          { name: "GAMMA", value: "1", sensitive: false },
+          { name: "ALPHA", value: "2", sensitive: false },
+        ]}
+        onChange={onChange}
+      />,
+    );
+
+    await expect.element(screen.getByLabelText("Environment variable value 1")).toHaveValue("1X");
+    await expect.element(screen.getByLabelText("Environment variable value 2")).toHaveValue("2");
+  });
 });

@@ -118,12 +118,14 @@ type EnvironmentDraftRow = {
   readonly valueRedacted?: boolean;
 };
 
+let savedEnvironmentVariableRowId = 0;
+
 function makeEnvironmentDraftRow(
   variable: ProviderInstanceEnvironmentVariable,
-  occurrence: number,
+  id: string,
 ): EnvironmentDraftRow {
   return {
-    id: `${occurrence}:${variable.name}`,
+    id,
     name: variable.name,
     value: variable.value,
     sensitive: variable.sensitive,
@@ -140,14 +142,26 @@ function environmentRowBlocksPublish(row: EnvironmentDraftRow): boolean {
   );
 }
 
-// Keyed by name, not position, so removing a variable elsewhere doesn't remount the rows below it.
-const toEnvironmentDraftRows = (environment: ReadonlyArray<ProviderInstanceEnvironmentVariable>) =>
-  environment.map((variable, index) =>
-    makeEnvironmentDraftRow(
+// A reseed keeps the id of the row now showing each variable (by its current name, then value), so
+// another tab's edit neither remounts a row mid-typing nor hands its typed value to another variable.
+function toEnvironmentDraftRows(
+  environment: ReadonlyArray<ProviderInstanceEnvironmentVariable>,
+  previousRows: ReadonlyArray<EnvironmentDraftRow> = [],
+) {
+  const unclaimed = [...previousRows];
+  return environment.map((variable) => {
+    const sameName = (row: EnvironmentDraftRow) => row.name === variable.name;
+    let match = unclaimed.findIndex(
+      (row) => sameName(row) && environmentValuesEqual(row.value, variable.value),
+    );
+    if (match < 0) match = unclaimed.findIndex(sameName);
+    const [previous] = match < 0 ? [] : unclaimed.splice(match, 1);
+    return makeEnvironmentDraftRow(
       variable,
-      environment.slice(0, index).filter((earlier) => earlier.name === variable.name).length,
-    ),
-  );
+      previous?.id ?? `saved-env-${savedEnvironmentVariableRowId++}`,
+    );
+  });
+}
 
 function environmentValuesEqual(
   left: ProviderInstanceEnvironmentVariable["value"],
@@ -433,7 +447,7 @@ export function ProviderEnvironmentSection(props: {
     storedDraft,
     props.environment,
     providerEnvironmentsEqual,
-    toEnvironmentDraftRows,
+    (environment) => toEnvironmentDraftRows(environment, storedDraft.rows),
   );
   if (draft.rows !== storedDraft.rows) {
     // Keep rows the server never acknowledged, even across an external reseed.
