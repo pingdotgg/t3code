@@ -724,6 +724,8 @@ export const OrchestratorMcpImportedMessage = Schema.Struct({
   role: Schema.Literals(["user", "assistant"]),
   text: Schema.String.check(Schema.isMaxLength(200_000)),
   createdAt: IsoDateTime,
+  /** The reply that ended its turn there; the rest were progress notes and fold away. */
+  phase: Schema.optional(Schema.Literal("final_answer")),
 });
 export type OrchestratorMcpImportedMessage = typeof OrchestratorMcpImportedMessage.Type;
 
@@ -789,6 +791,17 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
   queuedMessagesHeld: Schema.optional(Schema.Literal(true)),
   /** Auto machine selection placed the thread where it came from, so it stays Auto-placed here. */
   autoPlaced: Schema.optional(Schema.Boolean),
+  /** The pull requests linked to the thread there, linked to it here too. */
+  pullRequests: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        ...ThreadPullRequestKey.fields,
+        url: TrimmedNonEmptyString,
+        source: ThreadPullRequestLinkSource,
+        repositoryWebUrl: Schema.optional(TrimmedNonEmptyString),
+      }),
+    ).check(Schema.isMaxLength(200)),
+  ),
 });
 export type OrchestratorMcpThreadImportInput = typeof OrchestratorMcpThreadImportInput.Type;
 
