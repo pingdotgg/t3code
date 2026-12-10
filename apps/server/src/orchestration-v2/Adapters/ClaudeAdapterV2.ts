@@ -5225,6 +5225,23 @@ export function claudeApprovalPresentation(input: {
   };
 }
 
+/** Identifies the ask rule that forced a prompt, for remembering a session grant the CLI cannot keep. */
+function claudeAskRuleGrantKey(
+  toolName: string,
+  callbackOptions: Parameters<CanUseTool>[2],
+): string | undefined {
+  if (callbackOptions.suppressAlwaysAllowRule === true) return undefined;
+  const rule = callbackOptions.matchedAskRule;
+  if (rule !== undefined) {
+    return [toolName, rule.source, rule.toolName, rule.ruleContent ?? ""].join("\u0000");
+  }
+  // The CLI sends a plain ask-rule prompt as decision_reason_type "rule" without naming the rule,
+  // and the SDK forwards it undeclared in its types.
+  return "decisionReasonType" in callbackOptions && callbackOptions.decisionReasonType === "rule"
+    ? `${toolName}\u0000rule`
+    : undefined;
+}
+
 export function permissionResultFromDecision(input: {
   readonly toolName: string;
   readonly decision: ProviderApprovalDecision;
@@ -14311,16 +14328,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             } satisfies PermissionResult;
           }
 
-          const askRuleGrantKey =
-            callbackOptions.matchedAskRule === undefined ||
-            callbackOptions.suppressAlwaysAllowRule === true
-              ? undefined
-              : [
-                  toolName,
-                  callbackOptions.matchedAskRule.source,
-                  callbackOptions.matchedAskRule.toolName,
-                  callbackOptions.matchedAskRule.ruleContent ?? "",
-                ].join("\u0000");
+          const askRuleGrantKey = claudeAskRuleGrantKey(toolName, callbackOptions);
           if (
             !requiresClaudeApproval(context) ||
             (askRuleGrantKey !== undefined &&

@@ -4893,6 +4893,78 @@ describe("ClaudeAdapterV2 background wake turns", () => {
   );
 
   it.effect(
+    "does not ask again for a tool approved for the session when the CLI reports a plain ask-rule prompt",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarness;
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: "/workspace",
+        });
+        const input = makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-claude-ask-rule-reason-type"),
+          text: "Create three items.",
+          attachments: [],
+          runtimePolicy,
+        });
+        yield* harness.runtime.startTurn(input);
+        const canUseTool = harness.getOpenedOptions()?.canUseTool;
+        assert.isFunction(canUseTool);
+        const toolName = "mcp__example__create_item";
+        const askForItem = (toolUseID: string) =>
+          Effect.gen(function* () {
+            const decision = yield* Effect.promise(() => {
+              // What the CLI sends for a plain permissions.ask match: no matchedAskRule, no suggestions.
+              const callbackOptions = {
+                signal: new AbortController().signal,
+                toolUseID,
+                requestId: `request-${toolUseID}`,
+                decisionReasonType: "rule",
+              };
+              return canUseTool!(toolName, { name: toolUseID }, callbackOptions);
+            }).pipe(Effect.forkScoped);
+            const first = yield* Effect.raceFirst(
+              Queue.take(harness.runtimeRequestReceipts).pipe(
+                Effect.map((event) => ({ type: "request", event }) as const),
+              ),
+              Fiber.join(decision).pipe(
+                Effect.map((result) => ({ type: "decision", result }) as const),
+              ),
+            );
+            return { first, decision };
+          });
+
+        const first = yield* askForItem("create-item-1");
+        assert.equal(first.first.type, "request");
+        if (first.first.type !== "request") return;
+        yield* harness.runtime.respondToRuntimeRequest({
+          requestId: first.first.event.runtimeRequest.id,
+          decision: "acceptForSession",
+        });
+        assert.equal((yield* Fiber.join(first.decision))?.behavior, "allow");
+
+        const second = yield* askForItem("create-item-2");
+        assert.equal(second.first.type, "decision", "the session approval asked again");
+        if (second.first.type !== "decision") return;
+        assert.equal(second.first.result?.behavior, "allow");
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+
+  it.effect(
     "still asks for a session-granted tool when the CLI forbids a standing grant or another ask rule matches",
     () =>
       Effect.gen(function* () {
