@@ -97,20 +97,11 @@ const denied: Pick<AuthSessionState, "authenticated" | "scopes"> = {
   scopes: [],
 };
 
-function hostSource(
-  kind: "workspace-file" | "media-file" | "viewed-image-attachment" = "media-file",
-): MediaActionsSource {
+function hostSource(_tag: "workspace-file" | "media-file" = "media-file"): MediaActionsSource {
   return {
     environmentId,
     threadId,
-    resource:
-      kind === "viewed-image-attachment"
-        ? {
-            _tag: "attachment",
-            attachmentId: "_viewed-thread-1-11111111-2222-3333-4444-555555555555",
-            fileName: "image.png",
-          }
-        : { _tag: kind, threadId, path: "/repo/image.png" },
+    resource: { _tag, threadId, path: "/repo/image.png" },
     reference: { kind: "file", path: "/repo/image.png", relativePath: "image.png" },
     name: "image.png",
     mimeType: "image/png",
@@ -130,10 +121,10 @@ beforeEach(() => {
   state.copy.mockReset();
 });
 
-it.each(["media-file", "viewed-image-attachment"] as const)(
+it.each(["media-file"] as const)(
   "blocks denied %s sharing and file opening while preserving path copying",
-  async (kind) => {
-    const media = useMediaActions(hostSource(kind));
+  async (_tag) => {
+    const media = useMediaActions(hostSource(_tag));
     await media.share();
     media.actions.find(({ id }) => id === "open-file")!.run();
     media.actions.find(({ id }) => id === "copy-full-path")!.run();

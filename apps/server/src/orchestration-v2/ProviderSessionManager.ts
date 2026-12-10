@@ -3476,49 +3476,27 @@ export const layerWithOptions = (
               ),
               Effect.andThen(
                 Effect.gen(function* () {
-                  // Capture viewed-image snapshots once before subscriber fanout and batch coalescing
-                  // so path-only providers keep images deleted mid-turn and sibling runs cannot race.
+                  // Capture viewed-image snapshots once before subscriber fanout so previews
+                  // survive mid-turn deletion of scratch files.
                   let deliveredEvent = event;
                   if (
                     event.type === "turn_item.updated" &&
                     event.turnItem.type === "dynamic_tool" &&
+                    event.turnItem.status === "completed" &&
                     event.turnItem.viewedImagePath !== undefined &&
-                    event.turnItem.viewedImageAttachmentId === undefined
+                    event.turnItem.viewedImageAttachmentId === undefined &&
+                    (yield* Ref.get(entry.eventSubscribers)).size > 0
                   ) {
-                    if (
-                      event.turnItem.status !== "pending" &&
-                      event.turnItem.status !== "running" &&
-                      event.turnItem.status !== "completed"
-                    ) {
-                      yield* viewedImageSnapshot.dropPrefetch({
-                        threadId: event.turnItem.threadId,
-                        itemId: event.turnItem.id,
-                      });
-                    } else if ((yield* Ref.get(entry.eventSubscribers)).size > 0) {
-                      if (event.turnItem.status === "running") {
-                        yield* viewedImageSnapshot.prefetch({
-                          threadId: event.turnItem.threadId,
-                          itemId: event.turnItem.id,
-                          viewedImagePath: event.turnItem.viewedImagePath,
-                          output: event.turnItem.output,
-                        });
-                      } else if (event.turnItem.status === "completed") {
-                        const attachmentId = yield* viewedImageSnapshot.snapshot({
-                          threadId: event.turnItem.threadId,
-                          itemId: event.turnItem.id,
-                          viewedImagePath: event.turnItem.viewedImagePath,
-                          output: event.turnItem.output,
-                        });
-                        if (attachmentId !== null) {
-                          deliveredEvent = {
-                            ...event,
-                            turnItem: {
-                              ...event.turnItem,
-                              viewedImageAttachmentId: attachmentId,
-                            },
-                          };
-                        }
-                      }
+                    const attachmentId = yield* viewedImageSnapshot.snapshot({
+                      threadId: event.turnItem.threadId,
+                      itemId: event.turnItem.id,
+                      viewedImagePath: event.turnItem.viewedImagePath,
+                    });
+                    if (attachmentId !== null) {
+                      deliveredEvent = {
+                        ...event,
+                        turnItem: { ...event.turnItem, viewedImageAttachmentId: attachmentId },
+                      };
                     }
                   }
                   if (

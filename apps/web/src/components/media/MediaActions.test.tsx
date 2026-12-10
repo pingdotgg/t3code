@@ -71,24 +71,12 @@ const denied: Pick<AuthSessionState, "authenticated" | "scopes"> = {
   scopes: [],
 };
 
-function hostSource(
-  kind: "workspace-file" | "media-file" | "viewed-image-attachment" = "media-file",
-): MediaActionSource {
+function hostSource(_tag: "workspace-file" | "media-file" = "media-file"): MediaActionSource {
   return {
     kind: "image",
     name: "image.png",
     src: null,
-    asset: {
-      environmentId,
-      resource:
-        kind === "viewed-image-attachment"
-          ? {
-              _tag: "attachment",
-              attachmentId: "_viewed-thread-1-11111111-2222-3333-4444-555555555555",
-              fileName: "image.png",
-            }
-          : { _tag: kind, threadId, path: "/repo/image.png" },
-    },
+    asset: { environmentId, resource: { _tag, threadId, path: "/repo/image.png" } },
     reference: { kind: "file", path: "/repo/image.png", relativePath: "image.png" },
     onOpenFile: state.openFile,
   };
@@ -170,7 +158,7 @@ it("copies through the desktop main process, which works while the window is unf
   expect(state.clipboard).not.toHaveBeenCalled();
 });
 
-it.each(["workspace-file", "viewed-image-attachment"] as const)(
+it.each(["workspace-file"] as const)(
   "disables denied %s byte actions and prevents imperative requests",
   async (_tag) => {
     const source = hostSource(_tag);

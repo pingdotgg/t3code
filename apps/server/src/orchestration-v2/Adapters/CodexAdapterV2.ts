@@ -1,5 +1,4 @@
 import { pipe } from "effect/Function";
-import * as ViewedImageSnapshot from "../../assets/ViewedImageSnapshot.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import { brokenRuntimeError } from "../../provider/providerCompatibility.ts";
 import {
@@ -2265,7 +2264,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
   adapterOptions: CodexAdapterV2Options,
 ) {
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-  const viewedImageSnapshot = yield* ViewedImageSnapshot.ViewedImageSnapshot;
   // The elicitation handler shows T3 Code's own requests and passes on the person's answer to each.
   yield* mcpSessions.showsApprovalRequests(adapterOptions.instanceId);
   const gatewaySignInRequired = (threadId: ThreadId, server: string) =>
@@ -6209,19 +6207,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 yield* emitImageGenerationItem(context, payload.item, false);
                 yield* emitImageWorkState(context, true);
               }
-              return;
-            }
-
-            if (payload.item.type === "imageView") {
-              const turnItemId = idAllocator.derive.turnItemFromProviderItem({
-                driver: CODEX_PROVIDER,
-                nativeItemId: payload.item.id,
-              });
-              yield* viewedImageSnapshot.prefetch({
-                threadId: context.projectionThreadId,
-                itemId: turnItemId,
-                viewedImagePath: payload.item.path,
-              });
               return;
             }
 

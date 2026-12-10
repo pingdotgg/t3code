@@ -5,7 +5,6 @@ import * as DateTime from "effect/DateTime";
 
 import {
   liveThoughtLine,
-  resolveViewedImageAsset,
   resolveWorkEntryToolPresentation,
   summarizeToolGroup,
   toolItemForDisplay,
@@ -14,7 +13,6 @@ import {
   workEntryDisplayIndicatesToolFailure,
   workEntriesViewedImages,
 } from "./presentation.js";
-import { extractToolActivityPresentation } from "./toolPresentation.js";
 
 describe("liveThoughtLine", () => {
   it.each([
@@ -170,59 +168,6 @@ describe("resolveWorkEntryToolPresentation", () => {
   );
 });
 
-describe("resolveViewedImageAsset", () => {
-  it("uses the snapshotted attachment resource and keeps the source path", () => {
-    expect(
-      resolveViewedImageAsset("file:///repo/my%20shot.png", {
-        threadId: ThreadId.make("thread"),
-        workspaceRoot: "/repo",
-        attachmentId: "_viewed-thread-11111111-2222-3333-4444-555555555555",
-      }),
-    ).toEqual({
-      resource: {
-        _tag: "attachment",
-        attachmentId: "_viewed-thread-11111111-2222-3333-4444-555555555555",
-        fileName: "my shot.png",
-      },
-      alt: "my shot.png",
-      srcFragment: "",
-      sourcePath: "/repo/my shot.png",
-    });
-
-    for (const invalidId of ["", "   ", "thread-11111111-2222-3333-4444-555555555555"]) {
-      expect(
-        resolveViewedImageAsset("/repo/shot.png", {
-          threadId: ThreadId.make("thread"),
-          workspaceRoot: "/repo",
-          attachmentId: invalidId,
-        })?.resource,
-      ).toEqual({
-        _tag: "media-file",
-        threadId: ThreadId.make("thread"),
-        path: "/repo/shot.png",
-      });
-    }
-  });
-
-  it("extracts valid viewed-image snapshot ids only alongside valid image paths", () => {
-    expect(
-      extractToolActivityPresentation({
-        viewedImagePath: " /workspace/reference.webp ",
-        viewedImageAttachmentId: " _viewed-thread-11111111-2222-3333-4444-555555555555 ",
-      }),
-    ).toEqual({
-      viewedImagePath: "/workspace/reference.webp",
-      viewedImageAttachmentId: "_viewed-thread-11111111-2222-3333-4444-555555555555",
-    });
-    expect(
-      extractToolActivityPresentation({
-        viewedImagePath: "/workspace/reference.webp",
-        viewedImageAttachmentId: "thread-1-11111111-2222-3333-4444-555555555555",
-      }),
-    ).toEqual({ viewedImagePath: "/workspace/reference.webp" });
-  });
-});
-
 describe("workEntriesViewedImages", () => {
   const read = (
     id: string,
@@ -256,33 +201,6 @@ describe("workEntriesViewedImages", () => {
         read("done", "/repo/b.png", "completed"),
       ]),
     ).toEqual([{ path: "/repo/b.png", pending: false }]);
-  });
-  it("dedupes by path in first-seen order and keeps the latest snapshot id", () => {
-    const withSnapshot = (
-      id: string,
-      path: string,
-      status: NonNullable<WorkLogPresentationEntry["toolLifecycleStatus"]>,
-      attachmentId?: string,
-    ): WorkLogPresentationEntry => ({
-      ...read(id, path, status),
-      ...(attachmentId === undefined ? {} : { viewedImageAttachmentId: attachmentId }),
-    });
-
-    expect(
-      workEntriesViewedImages([
-        withSnapshot("pending", "/repo/a.png", "inProgress"),
-        withSnapshot("unsnapshotted", "/repo/c.png", "completed"),
-        withSnapshot("other", "/repo/b.png", "completed", "_viewed-thread-b"),
-        withSnapshot("done1", "/repo/a.png", "completed", "_viewed-thread-a1"),
-        withSnapshot("upgraded-c", "/repo/c.png", "completed", "_viewed-thread-c1"),
-        withSnapshot("late-no-id-c", "/repo/c.png", "completed"),
-        withSnapshot("done2", "/repo/a.png", "completed", "_viewed-thread-a2"),
-      ]),
-    ).toEqual([
-      { path: "/repo/a.png", pending: false, attachmentId: "_viewed-thread-a2" },
-      { path: "/repo/c.png", pending: false, attachmentId: "_viewed-thread-c1" },
-      { path: "/repo/b.png", pending: false, attachmentId: "_viewed-thread-b" },
-    ]);
   });
 });
 

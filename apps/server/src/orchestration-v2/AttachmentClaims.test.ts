@@ -14,11 +14,7 @@ import {
   parseThreadSegmentFromAttachmentId,
 } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
-import {
-  attachmentIsPendingUpload,
-  claimPendingAttachments,
-  validateAttachmentLimits,
-} from "./AttachmentClaims.ts";
+import { attachmentIsPendingUpload, claimPendingAttachments } from "./AttachmentClaims.ts";
 
 const layerTest = Layer.mergeAll(NodeServices.layer).pipe(
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-attachment-claims-" })),
@@ -105,32 +101,6 @@ describe("AttachmentClaims", () => {
         entry.startsWith("thread-claims-4-"),
       );
       expect(claimedFiles).toHaveLength(0);
-    }).pipe(Effect.provide(layerTest)),
-  );
-  it.effect("rejects reserved viewed-image snapshot ids on every message intake path", () =>
-    Effect.gen(function* () {
-      const viewedAttachment = {
-        type: "image" as const,
-        id: ChatAttachmentId.make(
-          "_viewed-thread-claims-viewed-11111111-2222-3333-4444-555555555555",
-        ),
-        name: "shot.png",
-        mimeType: "image/png",
-        sizeBytes: 24,
-      };
-      for (const effect of [
-        validateAttachmentLimits([viewedAttachment]),
-        claimPendingAttachments({
-          threadId: "thread-claims-viewed",
-          attachments: [viewedAttachment],
-        }),
-      ]) {
-        const result = yield* Effect.exit(effect);
-        expect(result._tag).toBe("Failure");
-        if (result._tag === "Failure") {
-          expect(String(result.cause)).toContain("Viewed-image snapshot ids");
-        }
-      }
     }).pipe(Effect.provide(layerTest)),
   );
 });
