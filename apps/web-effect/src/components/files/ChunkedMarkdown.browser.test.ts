@@ -208,3 +208,21 @@ it.live(
       yield* Effect.promise(() => expectElement.poll(selected).toEqual([0, "zanzibar".length]));
     }).pipe(Effect.provide(TestLayer)),
 );
+
+it.live("Find counts a file link's chip in a piece not drawn, as apps/web (#50954)", () =>
+  Effect.gen(function* () {
+    const linked = Array.from(
+      { length: PARAGRAPHS },
+      (_, index) =>
+        `Paragraph ${index} says ${index === NEAR || index === FAR ? "see [the spec](docs/zanzibar.md)" : "nothing"} here.\n\n`,
+    ).join("");
+    const { paragraph } = yield* mountPreview(linked);
+    paragraph(0)?.closest<HTMLElement>("[data-virtual-list-viewport]")?.focus();
+    yield* Effect.promise(() => userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}"));
+    yield* Effect.promise(() => userEvent.keyboard("zanzibar.md"));
+    const status = page.getByRole("search", { name: "Find in file" }).getByRole("status");
+    yield* Effect.promise(() =>
+      expectElement.poll(() => status.element().textContent, { timeout: 20_000 }).toBe("1/2"),
+    );
+  }).pipe(Effect.provide(TestLayer)),
+);

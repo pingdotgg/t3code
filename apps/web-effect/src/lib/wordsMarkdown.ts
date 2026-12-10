@@ -22,7 +22,7 @@ import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { msg } from "gt-i18n";
+import { mFallback, msg } from "gt-i18n";
 import {
   Check,
   Code,
@@ -407,14 +407,19 @@ function renderedText(node: Node): string {
  */
 /**
  * The text find reads from `markdown` once drawn, for a piece of a split file outside the DOM.
- * Blocks are joined by "\0", not whitespace, so query spaces never match across blocks. Chips and
- * labels drawing adds are missing; a mounted piece's own count wins.
+ * Blocks are joined by "\0", not whitespace, so query spaces never match across blocks. File chips
+ * are included; other labels drawing adds are missing, and a mounted piece's own count wins.
  */
-export function markdownFindText(markdown: string, footnotes?: FootnoteMode): string {
+export function markdownFindText(
+  markdown: string,
+  cwd: string | undefined,
+  footnotes?: FootnoteMode,
+): string {
   if (typeof document === "undefined") return markdown;
   const root = document.createElement("div");
   root.innerHTML = renderUncachedWordsHtml(markdown, false, false, true, false, false);
   if (footnotes) applyFootnoteMode(root, footnotes);
+  fileChips(root, cwd, "inert", mFallback);
   return collectFindRuns(root, true)
     .map((run) => run.text)
     .join("\0");

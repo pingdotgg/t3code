@@ -56,11 +56,15 @@ const PiecesSchema = Schema.declare(
 );
 
 // Splitting a file takes about 40 ms per MB, so the last few files' pieces are kept.
-const recentPieces: Array<{ readonly text: string; readonly pieces: Pieces }> = [];
+const recentPieces: Array<{
+  readonly text: string;
+  readonly cwd: string;
+  readonly pieces: Pieces;
+}> = [];
 const MAX_RECENT_PIECES = 2;
 
-function piecesOf(text: string): Pieces {
-  const recent = recentPieces.find((entry) => entry.text === text);
+function piecesOf(text: string, cwd: string): Pieces {
+  const recent = recentPieces.find((entry) => entry.text === text && entry.cwd === cwd);
   if (recent) return recent.pieces;
   const split = splitMarkdown(text);
   const footnotes = buildMarkdownFootnotesSection(split.definitions, split.footnotes);
@@ -73,13 +77,13 @@ function piecesOf(text: string): Pieces {
     let shown = "";
     if (chunk === undefined) {
       if (footnotes !== null && row === split.chunks.length) {
-        shown = markdownFindText(footnotes.text, "only");
+        shown = markdownFindText(footnotes.text, cwd, "only");
       }
     } else if (chunk.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS) {
       shown = chunk.text;
     } else {
       const prepared = prepareMarkdownChunk(chunk.text, row, split.definitions, split.footnotes);
-      shown = markdownFindText(prepared.text, prepared.footnotesMode);
+      shown = markdownFindText(prepared.text, cwd, prepared.footnotesMode);
     }
     findText[row] = shown;
     return shown;
@@ -105,7 +109,7 @@ function piecesOf(text: string): Pieces {
     find: { count: split.chunks.length + (footnotes === null ? 0 : 1), text: rowText },
     headingPiece,
   };
-  recentPieces.unshift({ text, pieces });
+  recentPieces.unshift({ text, cwd, pieces });
   recentPieces.length = Math.min(recentPieces.length, MAX_RECENT_PIECES);
   return pieces;
 }
@@ -318,7 +322,7 @@ export const ChunkedMarkdown = Html.component({
   view: (h, model) => {
     const props = h.props;
     const m = messagesFor(h.reads.i18n.locale);
-    const pieces = piecesOf(props.text);
+    const pieces = piecesOf(props.text, props.cwd);
     const { split } = pieces;
     const count = pieces.find.count;
     const spinner = h.div
