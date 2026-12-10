@@ -2936,6 +2936,66 @@ describe("AcpAdapterV2", () => {
     );
   });
 
+  it.live("replaces bidi and zero-width format characters in rejected-option details", () => {
+    const warnings: Array<Logger.Options<unknown>> = [];
+    return Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const selfInvocation = yield* resolveSelfInvocation();
+      const mockAgentPath = yield* bundledMockAgentPath;
+      const instanceId = ProviderInstanceId.make("acp-test-config-option-bidi");
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          makeRuntime: makeMockRuntime({
+            childProcessSpawner,
+            mockAgentPath,
+            environment: { T3_ACP_FAIL_SET_MODE_CONFIG_OPTION: "bidi" },
+          }),
+        },
+        selfInvocation,
+      });
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const runtime = yield* adapter.openSession({
+        threadId: ThreadId.make("thread-acp-config-option-bidi"),
+        providerSessionId: ProviderSessionId.make("provider-session-acp-config-option-bidi"),
+        modelSelection: {
+          instanceId,
+          model: "default",
+          options: [{ id: "mode", value: "architect" }],
+        },
+        runtimePolicy,
+      });
+      assert.equal(runtime.providerSession.status, "ready");
+      const warning = warnings
+        .map((entry) => entry.message)
+        .find(
+          (message) =>
+            Array.isArray(message) &&
+            String(message[0]).includes("ACP session rejected a configuration option value"),
+        );
+      assert.isDefined(warning);
+      const fields = warning[1] as { detail?: string };
+      const sanitized = String(fields.detail).slice("Internal error: ".length);
+      assert.equal(sanitized, "denied gnp.exe payload");
+      assert.notInclude(sanitized, "\u202E");
+      assert.notInclude(sanitized, "\u202C");
+      assert.notInclude(sanitized, "\u200B");
+    }).pipe(
+      Effect.provide(layerTest),
+      Effect.provide(
+        Logger.layer([Logger.make((entry) => warnings.push(entry))], {
+          mergeWithExisting: false,
+        }),
+      ),
+    );
+  });
+
   it.live(
     "retries a transient picked-option failure once without warning or failing the open",
     () => {

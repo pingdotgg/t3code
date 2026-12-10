@@ -200,7 +200,14 @@ const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
 const ACP_ERROR_DETAIL_MAX_CHARS = 512;
 
 function sanitizeAcpErrorDetail(detail: string): string | undefined {
-  const normalized = detail.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " ").trim();
+  // Bidi controls and invisible format characters (Cf) can reorder or hide
+  // text; ZWNJ (U+200C) and ZWJ (U+200D) stay because scripts and emoji use them.
+  const normalized = detail
+    .replace(
+      /[\p{Cc}\p{Zl}\p{Zp}\u061C\u00AD\u200B\u200E\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]+/gu,
+      " ",
+    )
+    .trim();
   if (normalized.length === 0) return undefined;
   if (normalized.length <= ACP_ERROR_DETAIL_MAX_CHARS) return normalized;
   let end = ACP_ERROR_DETAIL_MAX_CHARS - 1;
