@@ -8,7 +8,6 @@ import {
   collectLimitAccounts,
   collectLimitPools,
   displayLimitWindows,
-  paceRemainingPercent,
   remainingPercent,
   usageLimitDisplayPercent,
   type LimitAccount,
@@ -35,13 +34,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { OpenLink } from "../../ui/OpenLink.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import {
-  accountHue,
-  emailInitials,
-  paceTickFraction,
-  refillLabel,
-  resetLabels,
-} from "./limitLabels.ts";
+import { accountHue, emailInitials, refillLabel, resetLabels } from "./limitLabels.ts";
 import { useProviderColors } from "./usageColors.ts";
 import { usageProviderKind } from "./usageProviders.ts";
 import {
@@ -134,28 +127,6 @@ function AccountChip(props: { readonly email: string }) {
 
 const FILL = { position: "absolute", top: 0, bottom: 0, left: 0, right: 0 } as const;
 
-/** Where the window would be at an even burn rate, with a card-colored gap so it reads on any fill. */
-function PaceTick(props: { readonly timeLeft: number | null }) {
-  const theme = useTheme();
-  const fraction = paceTickFraction(props.timeLeft);
-  if (fraction === null) return null;
-  return (
-    <View layout={{ ...FILL, flexDirection: "row" }} isUserInteractionEnabled={false}>
-      <View layout={{ flex: fraction }} />
-      <View
-        layout={{ width: 6, alignItems: "center", paddingTop: 2, paddingBottom: 2 }}
-        style={{ background: theme.groupedCard }}
-      >
-        <View
-          layout={{ width: 2, flex: 1 }}
-          style={{ background: theme.foreground, cornerRadius: 1 }}
-        />
-      </View>
-      <View layout={{ flex: 1 - fraction }} />
-    </View>
-  );
-}
-
 function PoolWindowCard(props: {
   readonly pool: LimitPoolWindow;
   readonly color: string;
@@ -232,7 +203,6 @@ function PoolWindowCard(props: {
           const refillPercent = window.resetsAt
             ? Math.min(100 - remaining, member.refillPercent)
             : 0;
-          const timeLeft = paceRemainingPercent(window, now);
           return (
             <Pressable
               key={account.key}
@@ -266,9 +236,6 @@ function PoolWindowCard(props: {
                   )}
                 </View>
               ) : null}
-              <PaceTick
-                timeLeft={timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed)}
-              />
               <View
                 layout={{ ...FILL, justifyContent: "center", alignItems: "center" }}
                 isUserInteractionEnabled={false}
