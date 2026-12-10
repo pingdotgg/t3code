@@ -231,7 +231,7 @@ describe("collectComposerInlineTokens", () => {
     expect(composerFileLinksToPlainText("See ([a.md](a.md))")).toBe("See (a.md)");
   });
 
-  it.each(['"', "'", "“”", "‘’"])("keeps a file link chip wrapped in %s quotes", (quotes) => {
+  it.each(['"', "'", "“”", "‘’", "«»"])("keeps a file link chip wrapped in %s quotes", (quotes) => {
     const [open = "", close = open] = [...quotes];
     expect(collectComposerInlineTokens(`See ${open}[a.md](a.md)${close} `)).toEqual([
       { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 5, end: 17 },
