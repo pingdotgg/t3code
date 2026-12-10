@@ -65,6 +65,12 @@ function parseAgent(entry: unknown): OrchestrationV2WorkflowAgent | null {
     index,
     label,
     state,
+    // A member the run's stop ended reports `error` too; only this reason tells them apart.
+    ...optional(
+      "stopped",
+      state === "failed" && field(entry, "endedWithRun") === "stopped" ? true : undefined,
+    ),
+    ...optional("cached", field(entry, "cached") === true ? true : undefined),
     ...optional("agentId", text(field(entry, "agentId"))),
     ...optional("phaseIndex", count(field(entry, "phaseIndex"))),
     ...optional("phaseTitle", text(field(entry, "phaseTitle"))),
@@ -120,11 +126,60 @@ function parseClaudeWorkflowProgress(message: unknown): {
   return phases.length === 0 && agents.length === 0 ? null : { phases, agents };
 }
 
+const isSettled = (agent: OrchestrationV2WorkflowAgent | undefined) =>
+  agent?.state === "completed" || agent?.state === "failed";
+
+// Between throttled snapshots Claude sends tool counts alone, as `[{ index, toolCalls }]`. They carry
+// no state or attempt, so they only raise the count of a member that is known and not settled.
+function raisedToolCalls(
+  agents: ReadonlyMap<number, OrchestrationV2WorkflowAgent>,
+  message: unknown,
+): ReadonlyArray<OrchestrationV2WorkflowAgent> {
+  const entries = field(message, "workflow_agent_tool_calls");
+  if (!Array.isArray(entries)) return [];
+  return entries.flatMap((entry) => {
+    const member = agents.get(count(field(entry, "index")) ?? -1);
+    const toolCalls = count(field(entry, "toolCalls"));
+    return member === undefined ||
+      toolCalls === undefined ||
+      isSettled(member) ||
+      toolCalls <= (member.toolCalls ?? 0)
+      ? []
+      : [{ ...member, toolCalls }];
+  });
+}
+
+/** Whether a frame without a snapshot still moves a known member's tool count. */
+export function raisesClaudeWorkflowToolCalls(
+  workflow: OrchestrationV2SubagentWorkflow | undefined,
+  message: unknown,
+): boolean {
+  return (
+    workflow !== undefined &&
+    raisedToolCalls(new Map(workflow.agents.map((agent) => [agent.index, agent])), message).length >
+      0
+  );
+}
+
+const attemptKey = (agent: OrchestrationV2WorkflowAgent) => `${agent.index}:${agent.attempt ?? 1}`;
+
+/** The attempts that have failed so far, for `failedBeforeStop`. */
+export function failedClaudeWorkflowAttempts(
+  workflow: OrchestrationV2SubagentWorkflow,
+): ReadonlySet<string> {
+  return new Set(
+    workflow.agents.flatMap((agent) => (agent.state === "failed" ? [attemptKey(agent)] : [])),
+  );
+}
+
 /** Returns undefined without workflow evidence; progress frames omit task_type and ordinary subagents also emit usage. */
 export function mergeClaudeWorkflowProgress(input: {
   readonly previous: OrchestrationV2SubagentWorkflow | undefined;
   readonly name?: string | undefined;
   readonly runHandles?: OrchestrationV2WorkflowRunHandles | undefined;
+  /** Set once a local Stop took effect: the attempts that had failed before it was requested.
+   * Claude versions that give no stop reason report the members it ended as plain failures. */
+  readonly failedBeforeStop?: ReadonlySet<string> | undefined;
   readonly message: unknown;
 }): OrchestrationV2SubagentWorkflow | undefined {
   const { previous } = input;
@@ -150,25 +205,46 @@ export function mergeClaudeWorkflowProgress(input: {
     const attempt = agent.attempt ?? prior?.attempt ?? 1;
     if (prior !== undefined && attempt < (prior.attempt ?? 1)) continue;
     const restarted = prior !== undefined && attempt > (prior.attempt ?? 1);
+    const settled = !restarted && isSettled(prior);
     const regressed =
       !restarted &&
-      (((prior?.state === "completed" || prior?.state === "failed") &&
-        agent.state !== prior.state) ||
+      ((settled && agent.state !== prior?.state) ||
         (prior?.state === "running" && agent.state === "queued"));
-    agentsByIndex.set(
-      agent.index,
-      regressed
-        ? { ...agent, ...prior }
-        : {
-            ...(restarted
-              ? {
-                  ...optional("phaseIndex", prior.phaseIndex),
-                  ...optional("phaseTitle", prior.phaseTitle),
-                }
-              : prior),
-            ...agent,
-          },
-    );
+    const { stopped: _reported, ...merged } = regressed
+      ? { ...agent, ...prior }
+      : {
+          ...(restarted
+            ? {
+                ...optional("phaseIndex", prior.phaseIndex),
+                ...optional("phaseTitle", prior.phaseTitle),
+              }
+            : prior),
+          ...agent,
+        };
+    // Claude's own reason counts from the frame that carries it, with or without a local Stop.
+    const stopped =
+      merged.state === "failed" &&
+      (agent.stopped === true || (!restarted && prior?.stopped === true));
+    // A throttled snapshot can trail the counts sent between snapshots.
+    const toolCalls = restarted ? 0 : (prior?.toolCalls ?? 0);
+    agentsByIndex.set(agent.index, {
+      ...merged,
+      ...(toolCalls > (merged.toolCalls ?? 0) ? { toolCalls } : {}),
+      ...(stopped ? { stopped } : {}),
+    });
+  }
+  for (const member of raisedToolCalls(agentsByIndex, input.message)) {
+    agentsByIndex.set(member.index, member);
+  }
+  // A Stop that took effect ended every attempt that failed after its request, on any frame.
+  for (const member of agentsByIndex.values()) {
+    if (
+      member.state === "failed" &&
+      member.stopped !== true &&
+      input.failedBeforeStop?.has(attemptKey(member)) === false
+    ) {
+      agentsByIndex.set(member.index, { ...member, stopped: true });
+    }
   }
   const runHandles =
     input.runHandles === undefined

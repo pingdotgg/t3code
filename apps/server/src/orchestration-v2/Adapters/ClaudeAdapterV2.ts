@@ -21,9 +21,11 @@ import {
 } from "../workflowAgentTranscript.ts";
 import {
   CLAUDE_WORKFLOW_TASK_TYPE,
+  failedClaudeWorkflowAttempts,
   hasClaudeWorkflowSnapshot,
   mergeClaudeWorkflowProgress,
   parseClaudeWorkflowRunHandles,
+  raisesClaudeWorkflowToolCalls,
 } from "./claudeWorkflowProgress.ts";
 import {
   claudeAutoMemoryRestores,
@@ -6238,6 +6240,25 @@ function isClaudeTranscriptConversationLine(
   );
 }
 
+/** Folds transcript lines into the closing reply: the text of the last message, unless other work follows it. */
+function claudeTranscriptReply(
+  reply: { readonly messageId: unknown; readonly text: string } | undefined,
+  line: unknown,
+) {
+  if (!isClaudeTranscriptConversationLine(line)) return reply;
+  const text = line.type === "assistant" ? textFromClaudeContent(line.message.content) : "";
+  if (line.type !== "assistant" || text.length === 0) return undefined;
+  const messageId: unknown = line.message.id;
+  // Claude writes the blocks of one message as separate lines.
+  return {
+    messageId,
+    text:
+      typeof messageId === "string" && messageId === reply?.messageId
+        ? `${reply.text}\n${text}`
+        : text,
+  };
+}
+
 interface PendingClaudeSubagentLaunch {
   readonly model?: string;
   readonly effort?: string;
@@ -7161,8 +7182,22 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           string,
           Deferred.Deferred<ProviderAdapter.ProviderAdapterV2SubagentOutcome>
         >();
-        // Claude reports a stopped workflow's members as failed; this is the only evidence it was Stop.
-        const workflowStopRequestedAt = new Map<string, number>();
+        // Older Claude versions report a stopped workflow's members as plain failures; a local Stop is then the only evidence.
+        const workflowStops = new Map<
+          string,
+          {
+            readonly requestedAt: number;
+            readonly failedBefore: ReadonlySet<string>;
+            accepted: boolean;
+          }
+        >();
+        // A rejected Stop ends nothing, so it counts only once Claude took it or the run ended stopped.
+        const failedBeforeWorkflowStop = (taskId: string, endedStopped = false) => {
+          const stop = workflowStops.get(taskId);
+          return stop !== undefined && (stop.accepted || endedStopped)
+            ? stop.failedBefore
+            : undefined;
+        };
         // Buffered idle outcomes must not settle a resumed child again.
         const appliedSubagentOutcomes = new WeakSet<SDKMessage>();
         // A forked skill's frames arrive only after its task_notification; hold that until they are in.
@@ -8932,17 +8967,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               return;
             const memberKey = `${input.coordinator.childThreadId}:agent:${member.index}`;
             const previous = seen.get(memberKey);
-            const stopRequestedAt = workflowStopRequestedAt.get(taskId);
+            const stopRequestedAt = workflowStops.get(taskId)?.requestedAt;
             const status =
               (member.state === "queued" || member.state === "running") &&
               input.coordinator.task.status !== "running"
                 ? input.coordinator.task.status
                 : member.state === "queued"
                   ? "pending"
-                  : member.state === "failed" &&
-                      stopRequestedAt !== undefined &&
-                      // lastProgressAt (completedAt) is the last tick, often before Stop for a blocked tool.
-                      previous?.status !== "failed"
+                  : member.stopped === true
                     ? "cancelled"
                     : member.state;
             const settled = status !== "pending" && status !== "running";
@@ -8974,6 +9006,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               previous?.prompt !== prompt ||
               previous?.model !== model;
             const agentId = member.agentId;
+            // A reused answer's transcript is the earlier run's: its lines derive that run's item ids, so only the closing reply is taken.
+            const ownsTranscript = member.cached !== true;
             const readTranscript =
               settled &&
               transcriptDir !== undefined &&
@@ -8982,7 +9016,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 ? (restarted ? 0 : (previous?.transcriptReadAttempts ?? 0)) < 3
                 : restarted || previous?.finalTranscriptRead !== true);
             const readLiveTranscript =
-              status === "running" && transcriptDir !== undefined && agentId !== undefined;
+              ownsTranscript &&
+              status === "running" &&
+              transcriptDir !== undefined &&
+              agentId !== undefined;
             if (!changed && !readTranscript && !readLiveTranscript) continue;
 
             const nodeId = idAllocator.derive.nodeFromProviderItem({
@@ -9139,6 +9176,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   (DateTime.toEpochMillis(at) - DateTime.toEpochMillis(completedAt));
             // Drain capped reads; settled replies can lie beyond the cap.
             let transcriptDrained = true;
+            let reusedReply: ReturnType<typeof claudeTranscriptReply>;
             if (
               (readTranscript || readLiveTranscript) &&
               transcriptDir !== undefined &&
@@ -9174,7 +9212,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     transcriptMetadata,
                   );
                   for (const line of read.value.lines) {
-                    if (yield* projectSubagentTranscriptLine(target, line)) textShown = true;
+                    if (!ownsTranscript) reusedReply = claudeTranscriptReply(reusedReply, line);
+                    else if (yield* projectSubagentTranscriptLine(target, line)) textShown = true;
                     turnEnded = isClaudeTranscriptTurnEnd(line);
                   }
                   // A line longer than the cap can't advance; stop rather than spin.
@@ -9210,21 +9249,26 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               // Open calls receive no results after their member settles.
               yield* endOpenToolCalls();
               if (
-                !textShown &&
-                !resultShown &&
-                member.result !== undefined &&
-                (!transcriptRead || flushWindowLeft(lastReadAt) <= 0)
+                reusedReply !== undefined ||
+                (!textShown &&
+                  !resultShown &&
+                  member.result !== undefined &&
+                  (!transcriptRead || flushWindowLeft(lastReadAt) <= 0))
               ) {
+                // This id is the member's own, so a reused reply never takes the earlier thread's message.
                 yield* emitSubagentConversationMessage({
                   nativeItemId: `${memberKey}:result:${attempt}`,
                   threadId: childThreadId,
                   rootNodeId: childRootNodeId,
                   role: "assistant",
-                  text: `Partial answer from workflow progress:\n\n${member.result}`,
+                  text:
+                    reusedReply?.text ??
+                    `Partial answer from workflow progress:\n\n${member.result}`,
                   ordinal: target.nextOrdinal(),
                   now,
                 });
-                resultShown = true;
+                if (reusedReply === undefined) resultShown = true;
+                else textShown = true;
               }
             }
 
@@ -9518,6 +9562,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ...(input.workflowRunHandles === undefined
               ? {}
               : { runHandles: input.workflowRunHandles }),
+            failedBeforeStop: failedBeforeWorkflowStop(input.taskId, input.status === "cancelled"),
             message: input.workflowFrame,
           });
           const workflowWithThreads =
@@ -11615,17 +11660,21 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
 
         const applyWorkflowProgressWithoutTurn = Effect.fnUntraced(function* (message: SDKMessage) {
           if (message.type !== "system" || message.subtype !== "task_progress") return;
-          if (!hasClaudeWorkflowSnapshot(message)) return;
           const taskId = message.task_id;
           const registered = (yield* Ref.get(sessionSubagentsByTaskId)).get(taskId);
           if (
             registered === undefined ||
             registered.task.workflow === undefined ||
-            registered.task.status !== "running"
+            registered.task.status !== "running" ||
+            !(
+              hasClaudeWorkflowSnapshot(message) ||
+              raisesClaudeWorkflowToolCalls(registered.task.workflow, message)
+            )
           )
             return;
           const workflow = mergeClaudeWorkflowProgress({
             previous: registered.task.workflow,
+            failedBeforeStop: failedBeforeWorkflowStop(taskId),
             message,
           });
           if (workflow === undefined) return;
@@ -13428,10 +13477,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               liveQuery.nativeThreadId,
               message.task_id,
             );
-            const carriesWorkflowTelemetry = hasClaudeWorkflowSnapshot(message);
-            const isWorkflowCoordinator =
-              (yield* Ref.get(sessionSubagentsByTaskId)).get(message.task_id)?.task.workflow !==
-              undefined;
+            const coordinatorWorkflow = (yield* Ref.get(sessionSubagentsByTaskId)).get(
+              message.task_id,
+            )?.task.workflow;
+            const carriesWorkflowTelemetry =
+              hasClaudeWorkflowSnapshot(message) ||
+              raisesClaudeWorkflowToolCalls(coordinatorWorkflow, message);
+            const isWorkflowCoordinator = coordinatorWorkflow !== undefined;
             if (
               (carriesWorkflowTelemetry || (progress.length > 0 && !isWorkflowCoordinator)) &&
               !context.ignoredTaskIds.has(message.task_id) &&
@@ -16968,7 +17020,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 detail: "No running workflow task belongs to this provider thread",
               });
             }
-            workflowStopRequestedAt.set(taskId, DateTime.toEpochMillis(yield* DateTime.now));
+            const stop = workflowStops.get(taskId) ?? {
+              requestedAt: DateTime.toEpochMillis(yield* DateTime.now),
+              failedBefore: failedClaudeWorkflowAttempts(task.task.workflow),
+              accepted: false,
+            };
+            workflowStops.set(taskId, stop);
             yield* liveQuery.query.stopTask(taskId).pipe(
               Effect.mapError(
                 (cause) =>
@@ -16978,8 +17035,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     cause,
                   }),
               ),
-              Effect.onError(() => Effect.sync(() => workflowStopRequestedAt.delete(taskId))),
+              Effect.onError(() =>
+                Effect.sync(() => {
+                  if (!stop.accepted) workflowStops.delete(taskId);
+                }),
+              ),
             );
+            stop.accepted = true;
           }),
           awaitBackgroundTasks: Effect.fn("ClaudeAdapterV2.awaitBackgroundTasks")(
             function* ({ providerThread, taskIds, awaited, needsUserAction }) {
