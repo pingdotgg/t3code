@@ -13,3 +13,8 @@ it("upsamples an 8 kHz headset to 16 kHz without a seam between capture blocks",
   expect(output).toHaveLength(1_599);
   output.forEach((sample, i) => expect(sample).toBeCloseTo(tone(16_000, i), 1));
 });
+
+it("keeps upsampled audio within the range the server accepts", () => {
+  const output = new PcmResampler(8_000).push(Float32Array.of(0.9, 1.0004, -1.2, 0));
+  expect(output.every((sample) => sample >= -1 && sample <= 1)).toBe(true);
+});

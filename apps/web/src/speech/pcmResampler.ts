@@ -1,5 +1,8 @@
 const TARGET_RATE = 16_000;
 
+// Browsers can deliver microphone samples slightly past ±1; the server rejects those.
+const clamp = (sample: number) => Math.max(-1, Math.min(1, sample));
+
 /**
  * Low-pass before downsampling, preserving filter and sample phase across capture blocks. Slower
  * rates, such as a Bluetooth headset on its 8 kHz call profile, are interpolated up instead.
@@ -37,7 +40,7 @@ export class PcmResampler {
     if (this.ratio < 1) {
       for (const sample of samples) {
         for (; this.phase <= 1; this.phase += this.ratio)
-          output.push(this.previous + (sample - this.previous) * this.phase);
+          output.push(clamp(this.previous + (sample - this.previous) * this.phase));
         this.phase -= 1;
         this.previous = sample;
       }
@@ -53,7 +56,7 @@ export class PcmResampler {
           const index = (this.position - tap + this.history.length) % this.history.length;
           value += this.history[index]! * this.coefficients[tap]!;
         }
-        output.push(Math.max(-1, Math.min(1, value)));
+        output.push(clamp(value));
       }
       this.position = (this.position + 1) % this.history.length;
     }
