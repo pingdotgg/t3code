@@ -14084,5 +14084,12 @@
       "v": "v"
     },
     "% usado até agora"
+  ],
+  "7a101aceb8045610": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " em execução"], "other": [["count"], " em execução"] }
+    ]
   ]
 }
