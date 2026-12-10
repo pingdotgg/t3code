@@ -1864,9 +1864,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       ? {
           instance: providerInstance,
           iconUrl: providerIconUrl,
-          nameLabel: props.outline?.differences.model
-            ? formatModelSlugName(thread.modelSelection.model)
-            : providerNameLabel,
+          nameLabel: providerNameLabel,
+          modelLabel: formatModelSlugName(thread.modelSelection.model),
+          showsModelName: props.outline?.differences.model,
           earlier: props.outline ? [] : providerStack.slice(0, -1),
         }
       : null,
@@ -2401,6 +2401,8 @@ export interface ThreadRowItemContent {
     readonly instance: ThreadRowProviderInstance;
     readonly iconUrl: string | null | undefined;
     readonly nameLabel: string | null;
+    readonly modelLabel: string;
+    readonly showsModelName?: boolean | undefined;
     /** Providers the thread was handed off from, oldest first. */
     readonly earlier?: ReadonlyArray<ThreadListProvider>;
   } | null;
@@ -2607,8 +2609,18 @@ export function threadRowItemNode(
         <View className="flex-row items-center gap-1">{badge}</View>
       );
     }
-    case "agents":
-      return agents ? (
+    case "agents": {
+      if (!agents) return null;
+      // An agent without an official logo is told apart by its name, so the model joins it.
+      const nameLabel =
+        token.form === "wide"
+          ? agents.nameLabel
+            ? `${agents.modelLabel} · ${agents.nameLabel}`
+            : agents.modelLabel
+          : agents.showsModelName
+            ? agents.modelLabel
+            : agents.nameLabel;
+      return (
         <View className="flex-row items-center">
           {agents.earlier?.map((provider) => (
             // Clipped, not covered: the next logo starts 6px in, and a clip holds on any row
@@ -2626,18 +2638,19 @@ export function threadRowItemNode(
             showBadge={agents.instance.showBadge}
             surfaceColor={tone.providerSurfaceColor}
           />
-          {agents.nameLabel ? (
+          {nameLabel ? (
             <Text
-              className={cn("ml-1.5 text-xs", tone.text)}
+              className={cn("ml-1.5 shrink text-xs", tone.text)}
               ellipsizeMode="middle"
               numberOfLines={1}
               style={{ maxWidth: 140 }}
             >
-              {agents.nameLabel}
+              {nameLabel}
             </Text>
           ) : null}
         </View>
-      ) : null;
+      );
+    }
     case "subagents":
       return content.subagents > 0 ? (
         <View className="flex-row items-center gap-1">
@@ -2659,7 +2672,8 @@ export function threadRowItemNode(
 const isTextItem = (token: SidebarRowToken) =>
   token.id === "title" ||
   token.id === "projectName" ||
-  ((token.id === "branch" || token.id === "environment") && token.form !== "compact");
+  ((token.id === "branch" || token.id === "environment") && token.form !== "compact") ||
+  (token.id === "agents" && token.form === "wide");
 
 const VISIBLE_ROW_LINES = ["top", "middle", "bottom"] as const;
 
@@ -2770,7 +2784,15 @@ export function ThreadRowLines(props: {
                     {props.error.text}
                   </Text>
                   {renderItems(
-                    shown.filter((token) => !isTextItem(token) && token.id !== "spacer"),
+                    // The error takes the line's text room, so a provider keeps only its logo.
+                    shown
+                      .filter(
+                        (token) =>
+                          token.id === "agents" || (!isTextItem(token) && token.id !== "spacer"),
+                      )
+                      .map((token) =>
+                        token.id === "agents" ? { ...token, form: "compact" as const } : token,
+                      ),
                     isTitleLine,
                   )}
                 </>

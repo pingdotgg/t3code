@@ -18,10 +18,12 @@ import {
   type SidebarRowToken,
 } from "@t3tools/client-runtime/thread-row-layout";
 import {
+  DEFAULT_PREVIEW_MODEL,
   previewThreads,
   seededPreviewRandom,
 } from "@t3tools/client-runtime/thread-row-preview-threads";
 import { EnvironmentId, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import { formatModelSlugName } from "@t3tools/shared/model";
 import { AsyncResult } from "effect/reactivity";
 import { useGT, useMessages } from "gt-react-native";
 import { useState, type ReactNode } from "react";
@@ -35,6 +37,7 @@ import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { Sheet } from "../../components/ui/Sheet";
 import { cn } from "../../lib/cn";
 import { relativeTime } from "../../lib/time";
+import { useEnvironmentServerConfig } from "../../state/entities";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
 import { presentThreadPr } from "../../state/thread-pr-presentation";
@@ -110,6 +113,7 @@ function useSampleChipContent(): ThreadRowItemContent {
       },
       iconUrl: null,
       nameLabel: null,
+      modelLabel: formatModelSlugName(DEFAULT_PREVIEW_MODEL),
     },
     subagents: 2,
     timeLabel: relativeTime(new Date(SAMPLE_NOW - 3 * HOUR).toISOString(), SAMPLE_NOW, m),
@@ -234,9 +238,14 @@ export function SettingsThreadRowsRouteScreen() {
   const showsEnvironments = several ?? connectionList.length > 1;
   const remoteLabel = gt({ context: "sample machine name" })`Studio Mac`;
 
+  const provider = useEnvironmentServerConfig(primaryEnvironmentId)?.providers.find(
+    (provider) => provider.instanceId === previewProviderInstanceId,
+  );
+  const model = provider?.models.find((model) => model.isDefault) ?? provider?.models[0];
   const samples = previewThreads({
     environmentId: SAMPLE_ENVIRONMENT_ID,
     providerInstanceId: previewProviderInstanceId,
+    model: model?.slug,
     resolve: m,
     now: previewNow,
     random: seed === null ? null : seededPreviewRandom(seed),

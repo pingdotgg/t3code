@@ -708,9 +708,12 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
   const [now] = useState(() => Date.now());
   if (environmentId === null) return null;
   const entries = providerEntries.get(environmentId) ?? EMPTY_PROVIDER_ENTRIES;
+  const provider = entries.values().next().value;
+  const model = provider?.models.find((model) => model.isDefault) ?? provider?.models[0];
   const threads = previewThreads({
     environmentId,
-    providerInstanceId: ProviderInstanceId.make(entries.keys().next().value ?? "codex"),
+    providerInstanceId: provider?.instanceId ?? ProviderInstanceId.make("codex"),
+    model: model?.slug,
     resolve: m,
     now,
     random: seed === null ? null : seededPreviewRandom(seed),

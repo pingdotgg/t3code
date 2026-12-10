@@ -684,6 +684,7 @@ function threadCardProvider(thread: EnvironmentThreadShell, context: CardContext
     instance,
     iconUrl,
     historyDrivers: resolveThreadListV2ProviderDrivers(thread, context.providers).slice(0, -1),
+    modelLabel: formatModelSlugName(thread.modelSelection.model),
     nameLabel: providerInstanceNameLabel({
       provider: instance.driverKind,
       iconUrl,
@@ -798,9 +799,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
             ? {
                 ...provider,
                 historyDrivers: [],
-                ...(outline.differences.model
-                  ? { nameLabel: formatModelSlugName(thread.modelSelection.model) }
-                  : {}),
+                showsModelName: outline.differences.model,
               }
             : provider,
         subagents: thread.runningSubagentCount ?? 0,

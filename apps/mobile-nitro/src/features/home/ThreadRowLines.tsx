@@ -84,7 +84,7 @@ const PROVIDER_ROW_LAYOUT = {
   alignItems: "center" as const,
 };
 const HISTORY_ICON_LAYOUT = { marginRight: -4 } as const;
-const PROVIDER_NAME_LAYOUT = { marginLeft: 6, maxWidth: 140 } as const;
+const PROVIDER_NAME_LAYOUT = { marginLeft: 6, maxWidth: 140, flexShrink: 1 } as const;
 const FLEX_GROW_LAYOUT = { flex: 1 } as const;
 const FLEX_SHRINK_LAYOUT = { flexShrink: 1 } as const;
 const FLEX_NONE_LAYOUT = { flexShrink: 0 } as const;
@@ -143,6 +143,8 @@ export interface ThreadRowItemContent {
     readonly historyDrivers: ReadonlyArray<string>;
     readonly iconUrl: string | undefined;
     readonly nameLabel: string | null;
+    readonly modelLabel: string;
+    readonly showsModelName?: boolean | undefined;
   } | null;
   readonly subagents: number;
   readonly timeLabel: string;
@@ -153,7 +155,8 @@ function isTextItem(token: SidebarRowToken): boolean {
     token.id === "title" ||
     token.id === "projectName" ||
     (token.id === "environment" && token.form !== "compact") ||
-    (token.id === "branch" && token.form !== "compact")
+    (token.id === "branch" && token.form !== "compact") ||
+    (token.id === "agents" && token.form === "wide")
   );
 }
 
@@ -337,7 +340,16 @@ export function renderThreadRowToken(
     }
     case "agents": {
       if (content.agents === null) return null;
-      const { instance, historyDrivers, iconUrl, nameLabel } = content.agents;
+      const { instance, historyDrivers, iconUrl, modelLabel, showsModelName } = content.agents;
+      // An agent without an official logo is told apart by its name, so the model joins it.
+      const nameLabel =
+        token.form === "wide"
+          ? content.agents.nameLabel
+            ? `${modelLabel} · ${content.agents.nameLabel}`
+            : modelLabel
+          : showsModelName
+            ? modelLabel
+            : content.agents.nameLabel;
       return (
         <View layout={PROVIDER_ROW_LAYOUT}>
           {historyDrivers.map((driver, index) => (
@@ -517,7 +529,15 @@ export function ThreadRowLines(props: {
                     {props.error.text}
                   </Text>
                   {renderItems(
-                    shown.filter((token) => !isTextItem(token) && token.id !== "spacer"),
+                    // The error takes the line's text room, so a provider keeps only its logo.
+                    shown
+                      .filter(
+                        (token) =>
+                          token.id === "agents" || (!isTextItem(token) && token.id !== "spacer"),
+                      )
+                      .map((token) =>
+                        token.id === "agents" ? { ...token, form: "compact" as const } : token,
+                      ),
                     isTitleLine,
                   )}
                 </>
