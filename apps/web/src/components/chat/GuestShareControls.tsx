@@ -73,8 +73,9 @@ type CreateState =
 
 /**
  * Whether the link this dialog made is still the thread's unused link. Each source counts once it
- * has the link's creation; until then the new link stays, so it can be copied at once. A shell row
- * without a link proves nothing on older servers, which never send one.
+ * has the link's creation; until then the new link stays, so it can be copied at once. A link
+ * that ended never comes back, so either source can end it: the thread can be a copy that no
+ * longer updates. A shell row without a link proves nothing on older servers, which never send one.
  */
 function isCreatedShareCurrent(input: {
   readonly created: ThreadGuestShare;
@@ -87,16 +88,18 @@ function isCreatedShareCurrent(input: {
   const createdAtMs = Date.parse(created.createdAt);
   if (
     input.threadUpdatedAt !== null &&
-    DateTime.toEpochMillis(input.threadUpdatedAt) >= createdAtMs
+    DateTime.toEpochMillis(input.threadUpdatedAt) >= createdAtMs &&
+    !(threadShare?.id === created.id && threadShare.guestName === null)
   ) {
-    return threadShare?.id === created.id && threadShare.guestName === null;
+    return false;
   }
   if (
     shell !== null &&
     (input.shellSendsLinks || shell.guestLink != null) &&
-    Date.parse(shell.updatedAt) >= createdAtMs
+    Date.parse(shell.updatedAt) >= createdAtMs &&
+    !(shell.guestLink?.expiresAt === created.expiresAt && shell.guestLink.guestName === null)
   ) {
-    return shell.guestLink?.expiresAt === created.expiresAt && shell.guestLink.guestName === null;
+    return false;
   }
   return true;
 }

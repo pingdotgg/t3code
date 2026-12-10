@@ -17,6 +17,8 @@ Choose **Stop sharing** anytime to revoke a link immediately, also before a gues
 
 To see every shared thread on a machine, open **Settings → Sharing & access → Shared threads** (on mobile: **Settings → Environments**, then the machine). Each one has its own **Stop sharing**. An expired link stays in the list until you stop sharing or create a new link.
 
+A machine on an older T3 Code version does not fill this list. To stop one of its links, open the shared thread and choose **Stop sharing** there.
+
 Archiving the thread, generating a new link, or unlinking T3 Connect also ends the link.
 
 ## What guests can see and attach
