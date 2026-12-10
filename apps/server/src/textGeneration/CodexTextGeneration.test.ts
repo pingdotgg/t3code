@@ -757,6 +757,7 @@ it.effect.each(["openrouter", "opencode"] as const)(
           }),
         } as ProviderInstance["snapshot"],
         orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+        investigatesCheckout: true,
         textGeneration: TextGeneration.TextGeneration.of({
           generateCommitMessage: () => Effect.die("unused"),
           generatePrContent: () => Effect.die("unused"),
@@ -788,6 +789,7 @@ it.effect.each(["openrouter", "opencode"] as const)(
             })),
           ),
         },
+        investigatesCheckout: false,
         textGeneration: TextGenerationOperations.fromRunner(
           "OpenCode",
           TextGenerationOperations.withoutInvestigation("OpenCode", () =>
