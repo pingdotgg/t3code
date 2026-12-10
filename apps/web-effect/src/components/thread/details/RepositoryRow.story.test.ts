@@ -51,7 +51,7 @@ it.effect("opens a commit dialog's changed file in the editor the card picked", 
 it.effect("opens a changed file named like `notes:12` as that file, not line 12 (#52094)", () =>
   Effect.gen(function* () {
     const base = yield* Effect.provide(ThreadApi.ThreadApi, ThreadApiFixtures.makeMemory());
-    const opened: Array<{ readonly cwd: string; readonly exactPath?: boolean }> = [];
+    const opened: Array<unknown> = [];
     const api = Layer.succeed(ThreadApi.ThreadApi, {
       ...base,
       openInEditor: (input) => Effect.sync(() => void opened.push(input)),
