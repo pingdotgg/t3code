@@ -112,6 +112,28 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["Edited /tmp/dir/a.ts—the handler", "/tmp/dir/a.ts—the", "/tmp/dir/a.ts"],
+    ["Edited ./src/a.ts–then ran tests", "./src/a.ts–then", "./src/a.ts"],
+    ["Failed at /tmp/dir/a.ts:12:5—see above", "/tmp/dir/a.ts:12:5—see", "/tmp/dir/a.ts:12:5"],
+  ])("reads a path that runs into a dash in %j without the dash", (line, text, fallback) => {
+    expect(extractTerminalLinks(line)).toMatchObject([
+      { kind: "path", text, fallback: { text: fallback } },
+    ]);
+  });
+
+  it("keeps a dash inside a file or folder name", () => {
+    expect(
+      extractTerminalLinks("open /tmp/draft—final.md and /tmp/a—b/c.ts").map((link) => [
+        link.text,
+        link.fallback,
+      ]),
+    ).toEqual([
+      ["/tmp/draft—final.md", undefined],
+      ["/tmp/a—b/c.ts", undefined],
+    ]);
+  });
+
+  it.each([
     ["see ~/Docs/Theo’s/plan.md:3", "~/Docs/Theo’s/plan.md:3"],
     ["See “https://example.com/Theo’s-page” here", "https://example.com/Theo’s-page"],
   ])("keeps a word-internal apostrophe in %j", (line, text) => {
