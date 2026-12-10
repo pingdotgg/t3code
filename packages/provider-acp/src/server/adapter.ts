@@ -2364,8 +2364,7 @@ interface AcpNativeChildSession {
   delegationId: string | null;
   prompt: string;
   title: string | null;
-  hasTraffic: boolean;
-  /** Announced without a state; counts as working only once it sends traffic. */
+  /** Announced without a state; counts as working once it gets work or sends traffic. */
   activityUnset: boolean;
   subagent: ActiveAcpSubagent | undefined;
   owner: ActiveAcpTurn | undefined;
@@ -5663,7 +5662,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               delegationId: null,
               prompt: "",
               title: null,
-              hasTraffic: false,
               activityUnset: false,
               subagent: undefined,
               owner: undefined,
@@ -5741,10 +5739,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const rootSessionId = yield* Ref.get(activeSessionId);
           for (const [sessionId, child] of nativeChildren) {
             if (child.parentSessionId !== rootSessionId) continue;
-            // Wait for the delegation or child traffic, so a launch tool keyed by the
-            // delegation id can claim the child before a card is made from the session alone.
-            if (child.subagent === undefined && (child.delegationId !== null || child.hasTraffic)) {
-              const nativeTaskId = child.delegationId ?? sessionId;
+            // A launch tool keyed by the delegation id claims the child; otherwise the
+            // delegation makes the card.
+            if (child.subagent === undefined && child.delegationId !== null) {
+              const nativeTaskId = child.delegationId;
               const launched = context.subagents.get(nativeTaskId);
               yield* emitSubagent(context, {
                 nativeTaskId,
@@ -5912,10 +5910,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             return false;
           const root = yield* Ref.get(activeSessionId);
           const extracted = flavor.extractSubagentSessionEvent(notification);
-          // A message counts as a delegation only to an announced child; an agent can also
-          // publish the child's reply on the parent session, addressed to the parent.
+          // A message delegates only to an announced child, from its announced parent. Agents
+          // also publish a child's reply on the parent's session, addressed to the parent.
+          const delegated =
+            extracted?.type === "delegation"
+              ? nativeChildren.get(extracted.childSessionId)
+              : undefined;
           const event =
-            extracted?.type === "delegation" && !nativeChildren.has(extracted.childSessionId)
+            extracted?.type === "delegation" &&
+            (delegated === undefined ||
+              (extracted.parentSessionId !== null &&
+                extracted.parentSessionId !== delegated.parentSessionId))
               ? undefined
               : extracted;
           if (event !== undefined) {
@@ -5934,9 +5939,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 child.status = "completed";
               }
             } else {
-              child.parentSessionId ??= event.parentSessionId;
               child.delegationId = event.delegationId;
               child.prompt = event.prompt;
+              if (child.activityUnset) {
+                child.activityUnset = false;
+                child.status = "running";
+              }
             }
             if (context !== null) yield* syncNativeChildren(context);
             const owner = nativeChildOwner(event.childSessionId);
@@ -5965,7 +5973,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (yield* Ref.get(stoppedRunQuarantine)) return true;
           const update = notification.update;
           const trafficChild = nativeChild(notification.sessionId);
-          trafficChild.hasTraffic = true;
           if (trafficChild.activityUnset) {
             trafficChild.activityUnset = false;
             trafficChild.status = "running";
