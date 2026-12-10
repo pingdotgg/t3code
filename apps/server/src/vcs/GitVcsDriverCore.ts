@@ -1655,7 +1655,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           appendTruncationMarker && input.stopAtOutputLimit === true
             ? Effect.suspend(() => {
                 stoppedAtLimit = true;
-                return Effect.ignore(child.kill());
+                return Effect.ignore(child.kill({ forceKillAfter: "1 second" }));
               })
             : undefined;
 
@@ -1683,9 +1683,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               ),
             ),
             child.exitCode.pipe(
+              // Stopping fails with a signal on POSIX and exits 1 through taskkill on Windows.
               Effect.matchEffect({
-                onSuccess: Effect.succeed,
-                // Only the signal from stopping it fails here; a Git error keeps its exit code.
+                onSuccess: (code) =>
+                  Effect.succeed(stoppedAtLimit ? ChildProcessSpawner.ExitCode(0) : code),
                 onFailure: (cause) =>
                   stoppedAtLimit
                     ? Effect.succeed(ChildProcessSpawner.ExitCode(0))
