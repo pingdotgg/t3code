@@ -76,9 +76,11 @@ export function isFreshFirstRunWorkspace(input: FirstRunWorkspaceInput): boolean
   }
 
   const bootstrapProject = input.projects[0];
+  const bootstrapThread = input.threads[0];
   if (bootstrapProject !== undefined) {
+    // A restart reuses the startup project; with no thread in it, nothing has been used yet.
     if (
-      input.bootstrapProjectCreated !== true ||
+      (input.bootstrapProjectCreated !== true && bootstrapThread !== undefined) ||
       input.bootstrapProjectId !== bootstrapProject.id ||
       input.serverCwd === null ||
       bootstrapProject.environmentId !== input.primaryEnvironmentId ||
@@ -89,7 +91,6 @@ export function isFreshFirstRunWorkspace(input: FirstRunWorkspaceInput): boolean
     }
   }
 
-  const bootstrapThread = input.threads[0];
   if (bootstrapThread === undefined) {
     return true;
   }
