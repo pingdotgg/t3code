@@ -1,11 +1,9 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import * as Drizzle from "@alchemy.run/drizzle/Postgres";
 import type { ManagedPolicyDocument } from "@t3tools/contracts";
 import { PLANA_ENVIRONMENT_THEME } from "@t3tools/shared/planaTheme";
 import * as Alchemy from "alchemy";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -14,9 +12,8 @@ import * as HttpRouter from "effect/http/HttpRouter";
 
 import * as PlanaAiGateway from "./aiGateway.ts";
 import { makeClerkTokenVerifier } from "./clerkAuth.ts";
-import * as PolicyCrypto from "./crypto.ts";
-import * as PlanaDbResources from "./db.ts";
 import * as PolicyHttp from "./http.ts";
+import * as OrgPolicyObject from "./orgPolicyObject.ts";
 import * as PolicyControlPlane from "./service.ts";
 
 const POLICY_PROD_DOMAIN = "policy.planasolutions.ai";
@@ -28,32 +25,15 @@ const POLICY_WORKER_OBSERVABILITY = {
 
 export class PolicyApi extends Cloudflare.Worker<PolicyApi, {}>()("PlanaPolicyApi") {}
 
-const OrgTokensEnvSchema = Schema.fromJsonString(
-  Schema.Record(
-    Schema.String,
-    Schema.Struct({
-      read: Schema.optional(Schema.RedactedFromValue(Schema.NonEmptyString)),
-      admin: Schema.optional(Schema.RedactedFromValue(Schema.NonEmptyString)),
-    }),
-  ),
-);
-const decodeOrgTokensEnvExit = Schema.decodeUnknownExit(OrgTokensEnvSchema);
+const nonEmptyStringConfig = (name: string) =>
+  Config.option(Config.String(name)).pipe(
+    Effect.map(Option.filter((value) => value.trim().length > 0)),
+  );
 
-// The decode error is dropped because its message can quote the secret value.
-const parseOrgTokens = Effect.fn("PolicyWorker.parseOrgTokens")(function* (
-  raw: Option.Option<Redacted.Redacted<string>>,
-) {
-  if (Option.isNone(raw)) return undefined;
-  const decoded = decodeOrgTokensEnvExit(Redacted.value(raw.value));
-  if (Exit.isFailure(decoded)) {
-    return yield* Effect.die(
-      'PLANA_POLICY_ORG_TOKENS is not JSON shaped like {"<orgId>": {"read"?: "<token>", "admin"?: "<token>"}} with non-empty tokens',
-    );
-  }
-  return decoded.value;
-});
-
-const DEFAULT_EXECUTOR_MCP_URL = "https://executor-next.planasolutions.ai/mcp";
+const nonEmptyRedactedConfig = (name: string) =>
+  Config.option(Config.Redacted(name)).pipe(
+    Effect.map(Option.filter((value) => Redacted.value(value).trim().length > 0)),
+  );
 
 /**
  * Overlays server-owned read-only defaults onto an org policy:
@@ -112,20 +92,12 @@ export const layer = PolicyApi.make(
       name: stage === "prod" ? "plana-policy-api" : `plana-policy-api-${stage}`,
       main: import.meta.filename,
       compatibility: { date: "2026-09-11", flags: ["nodejs_compat"] },
-      // Co-locate with PlanetScale eu-central so Postgres queries stay in EU.
-      placement: { region: "aws:eu-central-1" as const },
       observability: POLICY_WORKER_OBSERVABILITY,
       ...(stage === "prod" ? { domain: POLICY_PROD_DOMAIN, workersDev: false } : {}),
     })),
   ),
   Effect.gen(function* () {
-    const hyperdrive = yield* Cloudflare.Hyperdrive.Connect(
-      yield* PlanaDbResources.PlanaHyperdrive,
-    );
-    // Named statements collide behind Hyperdrive transaction pooling; use unnamed statements.
-    const db = yield* Drizzle.Postgres(hyperdrive.connectionString, {
-      client: { prepare: false },
-    });
+    const orgPolicyObjects = yield* OrgPolicyObject.OrgPolicyObject;
     // The relay's Clerk values: admins send the same JWT-template token the relay accepts.
     const verifyClerkToken = makeClerkTokenVerifier({
       key: yield* Config.schema(
@@ -141,86 +113,80 @@ export const layer = PolicyApi.make(
       ),
       audience: yield* Config.NonEmptyString("CLERK_JWT_AUDIENCE"),
     });
-    const readToken = Option.filter(
-      yield* Config.option(Config.Redacted("PLANA_POLICY_READ_TOKEN")),
-      (value) => Redacted.value(value).trim().length > 0,
-    );
-    const policySigningKey = Option.filter(
-      yield* Config.option(Config.Redacted("PLANA_POLICY_SIGNING_KEY")),
-      (value) => Redacted.value(value).trim().length > 0,
-    );
-    const orgTokensRaw = yield* Config.option(Config.Redacted("PLANA_POLICY_ORG_TOKENS"));
-    const executorMcpToken = Option.filter(
-      yield* Config.option(Config.Redacted("T3CODE_WORKSPACE_MCP_TOKEN")),
-      (value) => Redacted.value(value).trim().length > 0,
-    );
-    const executorMcpUrl = Option.getOrElse(
-      Option.filter(
-        yield* Config.option(Config.String("PLANA_EXECUTOR_MCP_URL")),
-        (value) => value.trim().length > 0,
-      ),
-      () => DEFAULT_EXECUTOR_MCP_URL,
-    );
+    const primaryInternalToken = yield* nonEmptyRedactedConfig("PLANA_POLICY_INTERNAL_TOKEN");
+    const signingKeyFallback = yield* nonEmptyRedactedConfig("PLANA_POLICY_SIGNING_KEY");
+    const internalToken = Option.orElse(primaryInternalToken, () => signingKeyFallback);
+    const executorMcpToken = yield* nonEmptyRedactedConfig("T3CODE_WORKSPACE_MCP_TOKEN");
+    const executorMcpUrl = yield* nonEmptyStringConfig("PLANA_EXECUTOR_MCP_URL");
+    if (Option.isSome(executorMcpToken) && Option.isNone(executorMcpUrl)) {
+      return yield* Effect.die(
+        "T3CODE_WORKSPACE_MCP_TOKEN is set, so PLANA_EXECUTOR_MCP_URL must also be set",
+      );
+    }
+    const executorOverlay =
+      Option.isSome(executorMcpToken) && Option.isSome(executorMcpUrl)
+        ? { url: executorMcpUrl.value.trim(), token: Redacted.value(executorMcpToken.value).trim() }
+        : undefined;
+
+    const runtimeContext: Alchemy.BaseRuntimeContext = yield* Cloudflare.Worker;
+    const backupTokenKey = yield* nonEmptyRedactedConfig("PLANA_SANDBOX_BACKUP_KEY");
+    const backupConfig: PolicyHttp.PolicyHttpBackupConfig | undefined = Option.isSome(
+      backupTokenKey,
+    )
+      ? {
+          tokenKey: backupTokenKey.value,
+          getParentCredentials: (yield* Cloudflare.R2.S3Credentials(
+            yield* Cloudflare.R2.Bucket.ref("PlanaSandboxBackups", { stack: "PlanaSandboxWake" }),
+            { access: "read-write" },
+          )).pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext)),
+        }
+      : undefined;
+
     const aiGateway = yield* PlanaAiGateway.PlanaAiGateway;
     const aiGatewayRunToken = yield* PlanaAiGateway.PlanaAiGatewayRunToken;
     const aiGatewayAccountId = yield* aiGateway.accountId;
     const aiGatewayId = yield* aiGateway.gatewayId;
     const aiGatewayToken = yield* aiGatewayRunToken.value;
-    const runtimeContext: Alchemy.BaseRuntimeContext = yield* Cloudflare.Worker;
-    const enabledAiGatewayProviders = yield* PlanaAiGateway.EnabledAiGatewayProviders;
 
-    const appLayer = PolicyControlPlane.layerPostgres.pipe(
-      Layer.provide(Layer.succeed(PolicyControlPlane.PlanaDb, db)),
-      Layer.provideMerge(PolicyCrypto.layer()),
+    const appLayer = PolicyControlPlane.layer.pipe(
+      Layer.provide(OrgPolicyObject.layerPolicyStorage(orgPolicyObjects, runtimeContext)),
     );
-
-    const executorOverlay = Option.isSome(executorMcpToken)
-      ? { url: executorMcpUrl.trim(), token: Redacted.value(executorMcpToken.value).trim() }
-      : undefined;
 
     const overlayReadPolicy = Effect.fn("PolicyWorker.overlayReadPolicy")(function* (input: {
       readonly orgId: string;
       readonly document: ManagedPolicyDocument;
     }) {
-      let next = applyPlanaReadOverlay(
+      const withOverlay = applyPlanaReadOverlay(
         input.document,
         executorOverlay === undefined ? {} : { executor: executorOverlay },
       );
-      if (enabledAiGatewayProviders.length > 0) {
-        const [accountId, gatewayId, token] = yield* Effect.all([
-          aiGatewayAccountId,
-          aiGatewayId,
-          aiGatewayToken,
-        ]).pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext));
-        next = PlanaAiGateway.applyAiGatewayPolicy(
-          next,
-          {
-            accountId,
-            gatewayId,
-            gatewayToken: Redacted.value(token),
-            orgId: input.orgId,
-          },
-          enabledAiGatewayProviders,
-        );
-      }
-      return next;
+      const [accountId, gatewayId, token] = yield* Effect.all([
+        aiGatewayAccountId,
+        aiGatewayId,
+        aiGatewayToken,
+      ]).pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext));
+      return PlanaAiGateway.applyAiGatewayPolicy(withOverlay, {
+        accountId,
+        gatewayId,
+        gatewayToken: Redacted.value(token),
+        orgId: input.orgId,
+      });
     });
 
     const fetch = PolicyHttp.layer({
       verifyClerkToken,
-      readToken: Option.getOrUndefined(readToken),
-      policySigningKey: Option.getOrUndefined(policySigningKey),
-      orgTokens: yield* parseOrgTokens(orgTokensRaw),
+      internalToken: Option.getOrUndefined(internalToken),
       overlayReadPolicy,
+      backup: backupConfig,
     }).pipe(
       Layer.provide(appLayer),
       HttpRouter.toHttpEffect,
-      // Org ids may fill the 128-character column; the router's default cap of 100 would 404 them.
+      // Org ids may be up to 128 characters; the router's default cap of 100 would 404 them.
       Effect.provideService(HttpRouter.RouterConfig, { maxParamLength: 512 }),
     );
 
     return { fetch };
-  }).pipe(Effect.provide(Cloudflare.Hyperdrive.ConnectBinding)),
+  }).pipe(Effect.provide(OrgPolicyObject.layerObject)),
 );
 
 export default layer;

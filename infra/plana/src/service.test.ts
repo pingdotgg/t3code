@@ -1,6 +1,10 @@
-import { it, assert } from "@effect/vitest";
+import { assert, it } from "@effect/vitest";
+import {
+  EnvironmentId,
+  type AuditLogEntry,
+  type StoredOrgPolicy,
+} from "@t3tools/contracts";
 import { STARTING_ORG_POLICY } from "@t3tools/shared/planaStartingPolicy";
-import { signPolicyReadToken } from "@t3tools/shared/planaPolicyToken";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -11,13 +15,53 @@ import * as HttpServer from "effect/http/HttpServer";
 import { applyAiGatewayPolicy } from "./aiGateway.ts";
 import { ClerkTokenRejected } from "./clerkAuth.ts";
 import * as PolicyHttp from "./http.ts";
-import * as PolicyCrypto from "./crypto.ts";
-import { PolicyControlPlane, layerMemory } from "./service.ts";
+import { signSandboxBackupToken } from "./sandboxBackup.ts";
+import { PolicyControlPlane, PolicyStorage, computePolicyEtag, layer as policyLayer } from "./service.ts";
 import { applyPlanaReadOverlay } from "./worker.ts";
 
-const makeTestLayer = () => ({
-  layer: layerMemory.pipe(Layer.provideMerge(PolicyCrypto.layer())),
-});
+/** Thin in-memory `PolicyStorage` fake so tests exercise `service.ts` persistence/CAS/ETag logic directly. */
+const layerFakePolicyStorage = () => {
+  const policies = new Map<string, StoredOrgPolicy>();
+  const audit: Array<AuditLogEntry> = [];
+  return {
+    policies,
+    audit,
+    layer: Layer.succeed(
+      PolicyStorage,
+      PolicyStorage.of({
+        getPolicy: (orgId) => Effect.succeed(policies.get(orgId) ?? null),
+        writePolicyAndAudit: ({ orgId, expectedVersion, policy, audit: entry }) =>
+          Effect.sync(() => {
+            const current = policies.get(orgId)?.version ?? null;
+            if (current !== expectedVersion) return "conflict" as const;
+            policies.set(orgId, policy);
+            audit.unshift(entry);
+            return "ok" as const;
+          }),
+        listAuditLog: (orgId, limit) =>
+          Effect.sync(() =>
+            audit.filter((entry) => entry.orgId === orgId).slice(0, limit),
+          ),
+      }),
+    ),
+  };
+};
+
+const makeTestLayer = () => {
+  const fake = layerFakePolicyStorage();
+  return {
+    ...fake,
+    layer: policyLayer.pipe(Layer.provide(fake.layer)),
+  };
+};
+
+const makeClerkVerifier = (tokens: Record<string, { userId: string; orgId: string | null; orgRole: string | null }>) =>
+  (token: string) => {
+    const claims = tokens[token];
+    return claims !== undefined
+      ? Effect.succeed(claims)
+      : Effect.fail(new ClerkTokenRejected({ cause: "test" }));
+  };
 
 it.effect("validates org policies", () =>
   Effect.gen(function* () {
@@ -81,31 +125,33 @@ it.effect("validates org policies", () =>
   }),
 );
 
-it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching ETag", () =>
+it.effect("GET is read-only (version 0 without storage writes), enforces auth, and returns 304 on matching ETag", () =>
   Effect.gen(function* () {
-    const { layer } = makeTestLayer();
-    const policySigningKey = Redacted.make("shared-policy-hmac-secret");
-    const auth = {
-      verifyClerkToken: () => Effect.fail(new ClerkTokenRejected({ cause: "test" })),
-      readToken: Redacted.make("read-secret"),
-      policySigningKey,
-      orgTokens: {
-        acme: {
-          read: Redacted.make("acme-read-secret"),
-          admin: Redacted.make("acme-admin-secret"),
-        },
-        "missing-org": {
-          admin: Redacted.make("missing-admin-secret"),
-        },
+    const { layer, policies, audit } = makeTestLayer();
+    const internalToken = Redacted.make("internal-relay-secret");
+    const backupKey = Redacted.make("backup-hmac-secret");
+    const auth: PolicyHttp.PolicyHttpAuthConfig = {
+      verifyClerkToken: makeClerkVerifier({
+        "acme-admin-jwt": { userId: "user_acme", orgId: "acme", orgRole: "org:admin" },
+        "missing-admin-jwt": { userId: "user_missing", orgId: "missing-org", orgRole: "org:admin" },
+      }),
+      internalToken,
+      backup: {
+        tokenKey: backupKey,
+        getParentCredentials: Effect.succeed({
+          endpoint: "https://acct.eu.r2.cloudflarestorage.com",
+          bucketName: "plana-sandbox-backups",
+          region: "auto",
+          accessKeyId: "r2-key-id",
+          secretAccessKey: "r2-secret",
+        }),
       },
     };
     const { handler } = yield* Effect.acquireRelease(
       Effect.sync(() =>
         HttpRouter.toWebHandler(
           PolicyHttp.layer(auth).pipe(Layer.provide([layer, HttpServer.layerServices])),
-          {
-            disableLogger: true,
-          },
+          { disableLogger: true },
         ),
       ),
       ({ dispose }) => Effect.promise(dispose),
@@ -133,21 +179,36 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
     const unauth = yield* runRequest({ method: "GET", url: "/v1/orgs/acme/policy" });
     assert.equal(unauth.status, 401);
 
+    // Pure read-only GET on uninitialized org returns STARTING_ORG_POLICY with version 0 and writes nothing.
     const started = yield* runRequest({
       method: "GET",
       url: "/v1/orgs/new-org/policy",
-      headers: { authorization: "Bearer read-secret" },
+      headers: { authorization: "Bearer internal-relay-secret" },
     });
     assert.equal(started.status, 200);
-    assert.equal(started.headers.get("x-policy-version"), "1");
+    assert.equal(started.headers.get("x-policy-version"), "0");
     assert.deepEqual(yield* Effect.promise(() => started.json()), STARTING_ORG_POLICY);
+    assert.isFalse(policies.has("new-org"));
+    assert.deepEqual(audit, []);
+
     const startedAgain = yield* runRequest({
       method: "GET",
       url: "/v1/orgs/new-org/policy",
-      headers: { authorization: "Bearer read-secret" },
+      headers: { authorization: "Bearer internal-relay-secret" },
     });
     assert.equal(startedAgain.headers.get("etag"), started.headers.get("etag"));
-    assert.equal(startedAgain.headers.get("x-policy-version"), "1");
+    assert.equal(startedAgain.headers.get("x-policy-version"), "0");
+
+    // Admin reads version 0 policy and saves using its ETag; first PUT persists version 1.
+    const acmeRead0 = yield* runRequest({
+      method: "GET",
+      url: "/v1/orgs/acme/policy",
+      headers: { authorization: "Bearer acme-admin-jwt" },
+    });
+    assert.equal(acmeRead0.status, 200);
+    assert.equal(acmeRead0.headers.get("x-policy-version"), "0");
+    const startingEtag = acmeRead0.headers.get("etag")!;
+    assert.equal(startingEtag, yield* computePolicyEtag(STARTING_ORG_POLICY));
 
     const document = {
       schemaVersion: 1,
@@ -157,12 +218,17 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
     const put = yield* runRequest({
       method: "PUT",
       url: "/v1/orgs/acme/policy",
-      headers: { authorization: "Bearer acme-admin-secret", "x-actor": "minoo@plana.se" },
+      headers: {
+        authorization: "Bearer acme-admin-jwt",
+        "if-match": startingEtag,
+        "x-actor": "minoo@plana.se",
+      },
       body: document,
     });
     assert.equal(put.status, 200);
     const etag = put.headers.get("etag");
     assert.isString(etag);
+    assert.equal(put.headers.get("x-policy-version"), "1");
 
     const preflight = yield* runRequest({
       method: "OPTIONS",
@@ -184,7 +250,7 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
     const getFresh = yield* runRequest({
       method: "GET",
       url: "/v1/orgs/acme/policy",
-      headers: { authorization: "Bearer acme-read-secret", origin: "https://app.plana.se" },
+      headers: { authorization: "Bearer internal-relay-secret", origin: "https://app.plana.se" },
     });
     assert.equal(getFresh.status, 200);
     assert.equal(getFresh.headers.get("etag"), etag);
@@ -197,62 +263,44 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
     const crossOrgDenied = yield* runRequest({
       method: "GET",
       url: "/v1/orgs/other-org/policy",
-      headers: { authorization: "Bearer acme-read-secret" },
+      headers: { authorization: "Bearer acme-admin-jwt" },
     });
     assert.equal(crossOrgDenied.status, 403);
-
-    // HMAC-signed per-sandbox policy token reads its own org, is denied on other orgs, and cannot write.
-    const hmacToken = yield* signPolicyReadToken(policySigningKey, {
-      orgId: "acme",
-      userId: "user_1",
-    });
-    const hmacOwnOrg = yield* runRequest({
-      method: "GET",
-      url: "/v1/orgs/acme/policy",
-      headers: { authorization: `Bearer ${hmacToken}` },
-    });
-    assert.equal(hmacOwnOrg.status, 200);
-    const hmacOtherOrg = yield* runRequest({
-      method: "GET",
-      url: "/v1/orgs/other-org/policy",
-      headers: { authorization: `Bearer ${hmacToken}` },
-    });
-    assert.equal(hmacOtherOrg.status, 403);
-    const hmacWriteDenied = yield* runRequest({
-      method: "PUT",
-      url: "/v1/orgs/acme/policy",
-      headers: { authorization: `Bearer ${hmacToken}` },
-      body: document,
-    });
-    assert.equal(hmacWriteDenied.status, 403);
 
     const malformedPath = yield* runRequest({
       method: "GET",
       url: "/v1/orgs/%20/policy",
-      headers: { authorization: "Bearer acme-admin-secret" },
+      headers: { authorization: "Bearer acme-admin-jwt" },
     });
     assert.equal(malformedPath.status, 400);
 
     const getCached = yield* runRequest({
       method: "GET",
       url: "/v1/orgs/acme/policy",
-      headers: { authorization: "Bearer read-secret", "if-none-match": etag! },
+      headers: { authorization: "Bearer internal-relay-secret", "if-none-match": etag! },
     });
     assert.equal(getCached.status, 304);
     assert.equal(getCached.headers.get("etag"), etag);
 
-    const readTokenCannotWrite = yield* runRequest({
+    // Internal shared secret is strictly read-only: cannot PUT policy or read audit log.
+    const internalCannotWrite = yield* runRequest({
       method: "PUT",
       url: "/v1/orgs/acme/policy",
-      headers: { authorization: "Bearer read-secret" },
+      headers: { authorization: "Bearer internal-relay-secret" },
       body: { schemaVersion: 1, organization: "Acme" },
     });
-    assert.equal(readTokenCannotWrite.status, 403);
+    assert.equal(internalCannotWrite.status, 403);
+    const internalCannotReadAudit = yield* runRequest({
+      method: "GET",
+      url: "/v1/orgs/acme/audit",
+      headers: { authorization: "Bearer internal-relay-secret" },
+    });
+    assert.equal(internalCannotReadAudit.status, 403);
 
     const badNestedClientSetting = yield* runRequest({
       method: "PUT",
       url: "/v1/orgs/acme/policy",
-      headers: { authorization: "Bearer acme-admin-secret" },
+      headers: { authorization: "Bearer acme-admin-jwt" },
       body: {
         schemaVersion: 1,
         organization: "Acme",
@@ -264,7 +312,7 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
     const badNestedServerSetting = yield* runRequest({
       method: "PUT",
       url: "/v1/orgs/acme/policy",
-      headers: { authorization: "Bearer acme-admin-secret" },
+      headers: { authorization: "Bearer acme-admin-jwt" },
       body: {
         schemaVersion: 1,
         organization: "Acme",
@@ -276,7 +324,7 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
     const unmanageableServerSetting = yield* runRequest({
       method: "PUT",
       url: "/v1/orgs/acme/policy",
-      headers: { authorization: "Bearer acme-admin-secret" },
+      headers: { authorization: "Bearer acme-admin-jwt" },
       body: {
         schemaVersion: 1,
         organization: "Acme",
@@ -289,7 +337,7 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
     const credentialSetting = yield* runRequest({
       method: "PUT",
       url: "/v1/orgs/acme/policy",
-      headers: { authorization: "Bearer acme-admin-secret" },
+      headers: { authorization: "Bearer acme-admin-jwt" },
       body: {
         schemaVersion: 1,
         organization: "Acme",
@@ -306,7 +354,7 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
     const unheldOverridePair = yield* runRequest({
       method: "PUT",
       url: "/v1/orgs/acme/policy",
-      headers: { authorization: "Bearer acme-admin-secret" },
+      headers: { authorization: "Bearer acme-admin-jwt" },
       body: {
         schemaVersion: 1,
         organization: "Acme",
@@ -318,7 +366,7 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
     const plaintextSourceControlToken = yield* runRequest({
       method: "PUT",
       url: "/v1/orgs/acme/policy",
-      headers: { authorization: "Bearer acme-admin-secret" },
+      headers: { authorization: "Bearer acme-admin-jwt" },
       body: {
         schemaVersion: 1,
         organization: "Acme",
@@ -337,7 +385,7 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
         method: "PUT",
         url: "/v1/orgs/acme/policy",
         headers: {
-          authorization: "Bearer acme-admin-secret",
+          authorization: "Bearer acme-admin-jwt",
           "if-match": tag,
         },
         body: { schemaVersion: 1, organization: "Acme Stale" },
@@ -348,7 +396,7 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
     const ifMatchStarMissing = yield* runRequest({
       method: "PUT",
       url: "/v1/orgs/missing-org/policy",
-      headers: { authorization: "Bearer missing-admin-secret", "if-match": "*" },
+      headers: { authorization: "Bearer missing-admin-jwt", "if-match": "*" },
       body: { schemaVersion: 1, organization: "Missing" },
     });
     assert.equal(ifMatchStarMissing.status, 412);
@@ -356,7 +404,7 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
     const ifMatchStarExisting = yield* runRequest({
       method: "PUT",
       url: "/v1/orgs/acme/policy",
-      headers: { authorization: "Bearer acme-admin-secret", "if-match": "*" },
+      headers: { authorization: "Bearer acme-admin-jwt", "if-match": "*" },
       body: { schemaVersion: 1, organization: "Acme Exists" },
     });
     assert.equal(ifMatchStarExisting.status, 200);
@@ -366,10 +414,55 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
       method: "PUT",
       url: "/v1/orgs/acme/policy",
       // Weak, the way a browser sends back a tag Cloudflare weakened when compressing.
-      headers: { authorization: "Bearer acme-admin-secret", "if-match": `W/${updatedEtag}` },
+      headers: { authorization: "Bearer acme-admin-jwt", "if-match": `W/${updatedEtag}` },
       body: { schemaVersion: 1, organization: "Acme Fresh" },
     });
     assert.equal(matchingWrite.status, 200);
+
+    // Sandbox backup credentials route on PlanaPolicyApi.
+    const backupUnauth = yield* runRequest({
+      method: "GET",
+      url: "/v1/sandbox-backup-credentials",
+    });
+    assert.equal(backupUnauth.status, 403);
+
+    const envId = EnvironmentId.make("env-0123456789abcdef01234567");
+    const backupToken = yield* signSandboxBackupToken(backupKey, envId);
+    const backupOk = yield* runRequest({
+      method: "GET",
+      url: "/v1/sandbox-backup-credentials",
+      headers: { authorization: backupToken },
+    });
+    assert.equal(backupOk.status, 200);
+    assert.include(backupOk.headers.get("cache-control") ?? "", "no-store");
+    const creds = (yield* Effect.promise(() => backupOk.json())) as Record<string, string>;
+    assert.equal(creds.Bucket, "plana-sandbox-backups");
+    assert.equal(creds.Prefix, `${envId}/`);
+    assert.equal(creds.Endpoint, "https://acct.eu.r2.cloudflarestorage.com");
+    assert.equal(creds.AccessKeyId, "r2-key-id");
+    assert.isString(creds.Token);
+    assert.isString(creds.SecretAccessKey);
+  }),
+);
+
+it.effect("returns 503 for /v1/sandbox-backup-credentials when backups are not configured", () =>
+  Effect.gen(function* () {
+    const { layer } = makeTestLayer();
+    const { handler } = yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        HttpRouter.toWebHandler(
+          PolicyHttp.layer({
+            verifyClerkToken: makeClerkVerifier({}),
+          }).pipe(Layer.provide([layer, HttpServer.layerServices])),
+          { disableLogger: true },
+        ),
+      ),
+      ({ dispose }) => Effect.promise(dispose),
+    );
+    const res = yield* Effect.promise(() =>
+      handler(new Request("https://policy.plana.local/v1/sandbox-backup-credentials")),
+    );
+    assert.equal(res.status, 503);
   }),
 );
 
@@ -380,13 +473,10 @@ it.effect(
       const { layer } = makeTestLayer();
       let gatewayToken = "cf-aig-token-v1";
       const auth: PolicyHttp.PolicyHttpAuthConfig = {
-        verifyClerkToken: () => Effect.fail(new ClerkTokenRejected({ cause: "test" })),
-        orgTokens: {
-          acme: {
-            read: Redacted.make("acme-read-secret"),
-            admin: Redacted.make("acme-admin-secret"),
-          },
-        },
+        verifyClerkToken: makeClerkVerifier({
+          "acme-admin-jwt": { userId: "user_acme", orgId: "acme", orgRole: "org:admin" },
+        }),
+        internalToken: Redacted.make("internal-relay-secret"),
         overlayReadPolicy: ({ orgId, document }) =>
           Effect.sync(() =>
             applyAiGatewayPolicy(document, {
@@ -430,7 +520,7 @@ it.effect(
       const adminRead = yield* runRequest({
         method: "GET",
         url: "/v1/orgs/acme/policy",
-        headers: { authorization: "Bearer acme-admin-secret" },
+        headers: { authorization: "Bearer acme-admin-jwt" },
       });
       assert.equal(adminRead.status, 200);
       const adminEtag = adminRead.headers.get("etag")!;
@@ -442,7 +532,7 @@ it.effect(
       const sandboxRead = yield* runRequest({
         method: "GET",
         url: "/v1/orgs/acme/policy",
-        headers: { authorization: "Bearer acme-read-secret" },
+        headers: { authorization: "Bearer internal-relay-secret" },
       });
       assert.equal(sandboxRead.status, 200);
       const sandboxEtagV1 = sandboxRead.headers.get("etag")!;
@@ -470,7 +560,7 @@ it.effect(
       const cached = yield* runRequest({
         method: "GET",
         url: "/v1/orgs/acme/policy",
-        headers: { authorization: "Bearer acme-read-secret", "if-none-match": sandboxEtagV1 },
+        headers: { authorization: "Bearer internal-relay-secret", "if-none-match": sandboxEtagV1 },
       });
       assert.equal(cached.status, 304);
 
@@ -479,7 +569,7 @@ it.effect(
       const afterRotation = yield* runRequest({
         method: "GET",
         url: "/v1/orgs/acme/policy",
-        headers: { authorization: "Bearer acme-read-secret", "if-none-match": sandboxEtagV1 },
+        headers: { authorization: "Bearer internal-relay-secret", "if-none-match": sandboxEtagV1 },
       });
       assert.equal(afterRotation.status, 200);
       assert.notEqual(afterRotation.headers.get("etag"), sandboxEtagV1);
@@ -489,7 +579,7 @@ it.effect(
       const adminWrite = yield* runRequest({
         method: "PUT",
         url: "/v1/orgs/acme/policy",
-        headers: { authorization: "Bearer acme-admin-secret", "if-match": adminEtag },
+        headers: { authorization: "Bearer acme-admin-jwt", "if-match": adminEtag },
         body: { ...STARTING_ORG_POLICY, organization: "Acme Updated" },
       });
       assert.equal(adminWrite.status, 200);

@@ -1,7 +1,7 @@
 import * as Daytona from "@alchemy.run/daytona";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
-import { SANDBOX_IMAGE_REGION } from "@t3tools/sandbox-core/bootstrap/sandboxBlueprint";
-import { planaSandboxImageBuildArgs } from "@t3tools/sandbox-core/bootstrap/sandboxImage";
+
+import { SANDBOX_IMAGE_REGION, planaSandboxImageBuildArgs } from "./sandboxBlueprint.ts";
 
 /**
  * The image every new sandbox boots from. Its context holds `t3` from this checkout: run

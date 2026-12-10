@@ -2,8 +2,11 @@ import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId } from "@t3tools/contracts";
 import { CLOUDFLARED_VERSION } from "@t3tools/shared/relayClient";
 
-import { buildT3ConnectGrantArgv, planaSandboxInput } from "./sandboxBlueprint.ts";
-import { planaSandboxImageBuildArgs } from "./sandboxImage.ts";
+import {
+  buildT3ConnectGrantArgv,
+  planaSandboxImageBuildArgs,
+  planaSandboxInput,
+} from "./sandboxBlueprint.ts";
 
 describe("sandbox blueprint", () => {
   it("bakes in the cloudflared release the server pins", () => {

@@ -1,5 +1,21 @@
+import type * as Cloudflare from "@alchemy.run/cloudflare";
 import type { ManagedPolicyDocument } from "@t3tools/contracts";
+import {
+  CLERK_ORG_ADMIN_ROLE,
+  PolicyAccessLevel,
+  PolicyActor,
+  PolicyAdminAccess,
+  PolicyBadRequest,
+  PolicyForbidden,
+  PolicyHttpApi,
+  PolicyInternalError,
+  PolicyPreconditionFailed,
+  PolicyReadAccess,
+  PolicyRequestErrors,
+  PolicyUnauthorized,
+} from "@t3tools/contracts";
 import * as Http from "alchemy/Http";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -11,49 +27,51 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as HttpApiMiddleware from "effect/http-api/HttpApiMiddleware";
 import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
 
-import {
-  PolicyAccessLevel,
-  PolicyActor,
-  PolicyAdminAccess,
-  PolicyBadRequest,
-  PolicyForbidden,
-  CLERK_ORG_ADMIN_ROLE,
-  PolicyHttpApi,
-  PolicyInternalError,
-  PolicyPreconditionFailed,
-  PolicyReadAccess,
-  PolicyRequestErrors,
-  PolicyUnauthorized,
-} from "@t3tools/contracts";
-import { verifyPolicyReadToken } from "@t3tools/shared/planaPolicyToken";
 import type { ClerkTokenVerifier } from "./clerkAuth.ts";
-import * as PolicyCrypto from "./crypto.ts";
+import { mintSandboxBackupCredentials, verifySandboxBackupToken } from "./sandboxBackup.ts";
 import * as PolicyControlPlane from "./service.ts";
-
-interface OrgScopedTokens {
-  readonly read?: Redacted.Redacted<string> | undefined;
-  readonly admin?: Redacted.Redacted<string> | undefined;
-}
 
 type ReadPolicyOverlay = (input: {
   readonly orgId: string;
   readonly document: ManagedPolicyDocument;
 }) => Effect.Effect<ManagedPolicyDocument>;
 
+export interface PolicyHttpBackupConfig {
+  readonly tokenKey: Redacted.Redacted<string>;
+  readonly getParentCredentials: Effect.Effect<Cloudflare.R2.S3CredentialsValue>;
+}
+
 export interface PolicyHttpAuthConfig {
   /** Verifies a signed-in user's Clerk token; an organization admin may manage that organization. */
   readonly verifyClerkToken: ClerkTokenVerifier;
-  readonly readToken?: Redacted.Redacted<string> | undefined;
-  /** Shared HMAC secret for org-scoped sandbox policy read tokens minted by `SandboxWake`. */
-  readonly policySigningKey?: Redacted.Redacted<string> | undefined;
-  /** Per-org scoped tokens; a token listed here can only access its own `orgId`. */
-  readonly orgTokens?: Readonly<Record<string, OrgScopedTokens>> | undefined;
+  /** Shared secret for read-only org policy fetches over the private Worker service binding. */
+  readonly internalToken?: Redacted.Redacted<string> | undefined;
   /**
    * Optional policy overlay applied only to read-level callers (sandboxes), never to org admins.
    * Keeps platform-managed gateway routing/tokens out of the admin UI and stored org documents.
    */
   readonly overlayReadPolicy?: ReadPolicyOverlay | undefined;
+  /** Enables `GET /v1/sandbox-backup-credentials` for sandbox boot restores/backups. */
+  readonly backup?: PolicyHttpBackupConfig | undefined;
 }
+
+const encoder = new TextEncoder();
+
+const tokensEqual = Effect.fn("PolicyHttp.tokensEqual")(function* (left: string, right: string) {
+  const [leftDigest, rightDigest] = yield* Effect.promise(() =>
+    Promise.all([
+      crypto.subtle.digest("SHA-256", encoder.encode(left)),
+      crypto.subtle.digest("SHA-256", encoder.encode(right)),
+    ]),
+  );
+  const a = new Uint8Array(leftDigest);
+  const b = new Uint8Array(rightDigest);
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a[i]! ^ b[i]!;
+  }
+  return diff === 0;
+});
 
 // Any origin, like the relay: every route needs a bearer token and none reads cookies. Desktop
 // strips its `Origin` on remote requests, so an origin allowlist would refuse it.
@@ -91,38 +109,13 @@ interface AuthPrincipal {
 const resolveAuthPrincipal = Effect.fn("PolicyHttp.resolveAuthPrincipal")(function* (
   token: string,
   auth: PolicyHttpAuthConfig,
-  crypto: PolicyCrypto.PolicyCrypto["Service"],
 ): Effect.fn.Return<AuthPrincipal | null> {
   if (!token) return null;
   if (
-    auth.readToken !== undefined &&
-    (yield* crypto.tokensEqual(token, Redacted.value(auth.readToken)))
+    auth.internalToken !== undefined &&
+    (yield* tokensEqual(token, Redacted.value(auth.internalToken)))
   ) {
-    return { level: "read", scopedOrgId: null, identity: "read-token" };
-  }
-  for (const [orgId, scoped] of Object.entries(auth.orgTokens ?? {})) {
-    if (
-      scoped.admin !== undefined &&
-      (yield* crypto.tokensEqual(token, Redacted.value(scoped.admin)))
-    ) {
-      return { level: "admin", scopedOrgId: orgId, identity: `org-admin:${orgId}` };
-    }
-    if (
-      scoped.read !== undefined &&
-      (yield* crypto.tokensEqual(token, Redacted.value(scoped.read)))
-    ) {
-      return { level: "read", scopedOrgId: orgId, identity: `org-read:${orgId}` };
-    }
-  }
-  if (auth.policySigningKey !== undefined) {
-    const signed = yield* verifyPolicyReadToken(auth.policySigningKey, token);
-    if (signed !== undefined) {
-      return {
-        level: "read",
-        scopedOrgId: signed.orgId,
-        identity: `sandbox-policy:${signed.orgId}:${signed.userId}`,
-      };
-    }
+    return { level: "read", scopedOrgId: null, identity: "relay-internal" };
   }
   const claims = yield* auth
     .verifyClerkToken(token)
@@ -144,22 +137,17 @@ const sanitizeActorLabel = (identity: string, raw: string | undefined): string =
   return trimmed ? `${identity}(${trimmed})` : identity;
 };
 
-const makeOrgAccess = (
-  auth: PolicyHttpAuthConfig,
-  level: PolicyAccessLevel["Service"],
-  crypto: PolicyCrypto.PolicyCrypto["Service"],
-) => ({
+const makeOrgAccess = (auth: PolicyHttpAuthConfig, level: PolicyAccessLevel["Service"]) => ({
   bearer: Effect.fn("PolicyHttp.orgAccess")(function* <A, E, R>(
     httpEffect: Effect.Effect<A, E, R>,
     { credential }: { readonly credential: Redacted.Redacted<string> },
   ) {
     const { params } = yield* HttpRouter.RouteContext;
     const orgId = params.orgId;
-    // `org_id` is varchar(128); a longer id would fail in Postgres as a 500.
     if (orgId === undefined || orgId.trim().length === 0 || orgId.length > 128) {
       return yield* new PolicyBadRequest({ error: "Malformed orgId path segment" });
     }
-    const principal = yield* resolveAuthPrincipal(Redacted.value(credential).trim(), auth, crypto);
+    const principal = yield* resolveAuthPrincipal(Redacted.value(credential).trim(), auth);
     if (principal === null) return yield* new PolicyUnauthorized({ error: "Unauthorized" });
     if (
       principal.level === "none" ||
@@ -180,14 +168,9 @@ const makeOrgAccess = (
 });
 
 const layerOrgAccess = (auth: PolicyHttpAuthConfig) =>
-  Layer.unwrap(
-    Effect.gen(function* () {
-      const crypto = yield* PolicyCrypto.PolicyCrypto;
-      return Layer.mergeAll(
-        Layer.succeed(PolicyReadAccess, makeOrgAccess(auth, "read", crypto)),
-        Layer.succeed(PolicyAdminAccess, makeOrgAccess(auth, "admin", crypto)),
-      );
-    }),
+  Layer.mergeAll(
+    Layer.succeed(PolicyReadAccess, makeOrgAccess(auth, "read")),
+    Layer.succeed(PolicyAdminAccess, makeOrgAccess(auth, "admin")),
   );
 
 const INVALID_JSON = "Invalid JSON request body";
@@ -232,26 +215,20 @@ const layerOrgsApi = (overlayReadPolicy?: ReadPolicyOverlay) =>
     "orgs",
     Effect.fnUntraced(function* (handlers) {
       const service = yield* PolicyControlPlane.PolicyControlPlane;
-      const crypto = yield* PolicyCrypto.PolicyCrypto;
       return handlers
         .handle(
           "getPolicy",
           Effect.fn("PolicyHttp.getPolicy")(function* ({ params, headers }) {
-            const stored = yield* PolicyControlPlane.getOrStartOrgPolicy(
-              params.orgId,
-              yield* PolicyActor,
-            ).pipe(
-              // Already present at runtime; keeps it out of the per-request type.
-              Effect.provideService(PolicyControlPlane.PolicyControlPlane, service),
-              Effect.catch(toHttpError),
-            );
+            const stored = yield* service.getOrgPolicy(params.orgId).pipe(Effect.catch(toHttpError));
             const accessLevel = yield* PolicyAccessLevel;
             const document =
               accessLevel === "read" && overlayReadPolicy !== undefined
                 ? yield* overlayReadPolicy({ orgId: params.orgId, document: stored.document })
                 : stored.document;
             const etag =
-              document === stored.document ? stored.etag : yield* crypto.policyEtag(document);
+              document === stored.document
+                ? stored.etag
+                : yield* PolicyControlPlane.computePolicyEtag(document);
             const versionHeaders = { etag, "x-policy-version": stored.version };
             if (opaqueEtag(headers["if-none-match"]) === etag) {
               return HttpApiSchema.withHeaders({ body: undefined, headers: versionHeaders });
@@ -300,9 +277,35 @@ const layerOrgsApi = (overlayReadPolicy?: ReadPolicyOverlay) =>
     }),
   );
 
+/** Serves R2 prefix-scoped credentials for sandbox boot restores and Litestream backups. */
+const layerSandboxBackupCredentialsRoute = (backup: PolicyHttpBackupConfig | undefined) =>
+  HttpRouter.add(
+    "GET",
+    "/v1/sandbox-backup-credentials",
+    Effect.gen(function* () {
+      if (backup === undefined) {
+        return HttpServerResponse.text("backups are not configured", { status: 503 });
+      }
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const environmentId = yield* verifySandboxBackupToken(
+        backup.tokenKey,
+        request.headers.authorization ?? "",
+      );
+      if (environmentId === undefined) {
+        return HttpServerResponse.text("unknown sandbox", { status: 403 });
+      }
+      const s3 = yield* backup.getParentCredentials;
+      const now = yield* Clock.currentTimeMillis;
+      const payload = yield* mintSandboxBackupCredentials(s3, `${environmentId}/`, now);
+      return yield* HttpServerResponse.json(payload, {
+        headers: { "cache-control": "private, no-store" },
+      });
+    }),
+  );
+
 /** The policy service's routes, CORS, and fallback 404, ready for `HttpRouter.toHttpEffect`. */
 export const layer = (auth: PolicyHttpAuthConfig) =>
-  Layer.merge(
+  Layer.mergeAll(
     HttpApiBuilder.layer(PolicyHttpApi).pipe(
       Layer.provide([
         layerHealthApi,
@@ -312,5 +315,6 @@ export const layer = (auth: PolicyHttpAuthConfig) =>
       ]),
       Layer.provide([Http.Platform, layerCors]),
     ),
+    layerSandboxBackupCredentialsRoute(auth.backup),
     layerNotFoundRoute,
   );

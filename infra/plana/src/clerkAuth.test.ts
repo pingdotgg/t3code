@@ -1,4 +1,5 @@
-import { it, assert } from "@effect/vitest";
+import { assert, it } from "@effect/vitest";
+import type { AuditLogEntry, StoredOrgPolicy } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -9,12 +10,33 @@ import * as HttpServer from "effect/http/HttpServer";
 
 import { makeClerkTokenVerifier } from "./clerkAuth.ts";
 import * as PolicyHttp from "./http.ts";
-import * as PolicyCrypto from "./crypto.ts";
-import { layerMemory } from "./service.ts";
+import { PolicyStorage, layer as policyLayer } from "./service.ts";
 
 const AUDIENCE = "t3-code-relay";
 
 const base64Url = (bytes: Uint8Array | string): string => Buffer.from(bytes).toString("base64url");
+
+const layerFakePolicyStorage = () => {
+  const policies = new Map<string, StoredOrgPolicy>();
+  const audit: Array<AuditLogEntry> = [];
+  return Layer.succeed(
+    PolicyStorage,
+    PolicyStorage.of({
+      getPolicy: (orgId) => Effect.succeed(policies.get(orgId) ?? null),
+      writePolicyAndAudit: ({ orgId, expectedVersion, policy, audit: entry }) =>
+        Effect.sync(() => {
+          if ((policies.get(orgId)?.version ?? null) !== expectedVersion) {
+            return "conflict" as const;
+          }
+          policies.set(orgId, policy);
+          audit.unshift(entry);
+          return "ok" as const;
+        }),
+      listAuditLog: (orgId, limit) =>
+        Effect.sync(() => audit.filter((entry) => entry.orgId === orgId).slice(0, limit)),
+    }),
+  );
+};
 
 /** A throwaway signing key standing in for a Clerk instance, so `verifyToken` runs for real. */
 const makeClerkInstance = Effect.promise(async () => {
@@ -118,13 +140,13 @@ it.live("rejects tokens that are forged, expired, or minted for another audience
 it.live("lets a Clerk organization admin manage only their own organization", () =>
   Effect.gen(function* () {
     const clerk = yield* makeClerkInstance;
-    const serviceLayer = layerMemory.pipe(Layer.provideMerge(PolicyCrypto.layer()));
+    const serviceLayer = policyLayer.pipe(Layer.provide(layerFakePolicyStorage()));
     const { handler } = yield* Effect.acquireRelease(
       Effect.sync(() =>
         HttpRouter.toWebHandler(
           PolicyHttp.layer({
             verifyClerkToken: clerk.verifier,
-            orgTokens: { org_genova: { read: Redacted.make("genova-read-secret") } },
+            internalToken: Redacted.make("internal-read-secret"),
           }).pipe(Layer.provide([serviceLayer, HttpServer.layerServices])),
           { disableLogger: true },
         ),
@@ -178,7 +200,7 @@ it.live("lets a Clerk organization admin manage only their own organization", ()
     assert.equal(yield* request("PUT", "/v1/orgs/org_genova/policy", noActiveOrg), 403);
 
     assert.equal(yield* request("PUT", "/v1/orgs/org_genova/policy", "not-a-token"), 401);
-    assert.equal(yield* request("PUT", "/v1/orgs/org_genova/policy", "genova-read-secret"), 403);
-    assert.equal(yield* request("GET", "/v1/orgs/org_genova/policy", "genova-read-secret"), 200);
+    assert.equal(yield* request("PUT", "/v1/orgs/org_genova/policy", "internal-read-secret"), 403);
+    assert.equal(yield* request("GET", "/v1/orgs/org_genova/policy", "internal-read-secret"), 200);
   }),
 );

@@ -1,15 +1,7 @@
-import { it, assert } from "@effect/vitest";
+import { assert, it } from "@effect/vitest";
 import { ProviderDriverKind, type ManagedPolicyDocument } from "@t3tools/contracts";
-import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 
-import {
-  MANAGED_AI_GATEWAY_PROVIDERS,
-  aiGatewayProviderBaseUrl,
-  applyAiGatewayPolicy,
-  resolveEnabledAiGatewayProviders,
-  type ManagedAiGatewayProvider,
-} from "./aiGateway.ts";
+import { aiGatewayAnthropicBaseUrl, applyAiGatewayPolicy } from "./aiGateway.ts";
 
 const claude = ProviderDriverKind.make("claudeAgent");
 const codex = ProviderDriverKind.make("codex");
@@ -35,7 +27,7 @@ it("overlays Claude Code AI Gateway pins with org attribution and no x-api-key",
   assert.deepEqual(claudePin?.environment, [
     {
       name: "ANTHROPIC_BASE_URL",
-      value: aiGatewayProviderBaseUrl(gatewayContext, "anthropic"),
+      value: aiGatewayAnthropicBaseUrl(gatewayContext),
     },
     {
       name: "ANTHROPIC_API_KEY",
@@ -101,18 +93,7 @@ it("preserves unrelated org provider pins while forcing gateway env vars and loc
   );
 });
 
-it("skips providers disallowed by limits.providers.allowedDrivers and supports extra catalog entries", () => {
-  const codexProvider: ManagedAiGatewayProvider = {
-    id: "OpenAi",
-    driver: codex,
-    providerSlug: "openai",
-    secretName: "OPENAI_API_KEY",
-    buildEnvironment: (context) => [
-      { name: "OPENAI_BASE_URL", value: aiGatewayProviderBaseUrl(context, "openai") },
-      { name: "OPENAI_API_KEY", value: context.gatewayToken, sensitive: true },
-    ],
-  };
-  const catalog = [...MANAGED_AI_GATEWAY_PROVIDERS, codexProvider];
+it("skips Claude Code AI Gateway overlay when claudeAgent is disallowed by allowedDrivers", () => {
   const codexOnlyPolicy: ManagedPolicyDocument = {
     ...baseDocument,
     limits: {
@@ -122,38 +103,6 @@ it("skips providers disallowed by limits.providers.allowedDrivers and supports e
     },
   };
 
-  const effective = applyAiGatewayPolicy(codexOnlyPolicy, gatewayContext, catalog);
-  assert.isUndefined(effective.limits?.providers?.instances?.[claude]);
-  assert.equal(effective.limits?.providers?.instances?.[codex]?.locked, true);
-  assert.deepEqual(effective.limits?.providers?.instances?.[codex]?.environment, [
-    {
-      name: "OPENAI_BASE_URL",
-      value: "https://gateway.ai.cloudflare.com/v1/cf-account-123/plana/openai",
-    },
-    { name: "OPENAI_API_KEY", value: "cf-aig-run-token", sensitive: true },
-  ]);
+  const effective = applyAiGatewayPolicy(codexOnlyPolicy, gatewayContext);
+  assert.deepEqual(effective, codexOnlyPolicy);
 });
-
-it.effect(
-  "resolves PLANA_AI_GATEWAY_PROVIDERS by driver or slug, supports kill-switch, and rejects typos",
-  () =>
-    Effect.gen(function* () {
-      assert.deepEqual(
-        yield* resolveEnabledAiGatewayProviders(undefined),
-        MANAGED_AI_GATEWAY_PROVIDERS,
-      );
-      assert.deepEqual(yield* resolveEnabledAiGatewayProviders("none"), []);
-      assert.deepEqual(yield* resolveEnabledAiGatewayProviders("  "), []);
-      assert.deepEqual(
-        yield* resolveEnabledAiGatewayProviders("anthropic"),
-        MANAGED_AI_GATEWAY_PROVIDERS,
-      );
-      assert.deepEqual(
-        yield* resolveEnabledAiGatewayProviders("claudeAgent, anthropic"),
-        MANAGED_AI_GATEWAY_PROVIDERS,
-      );
-
-      const invalid = yield* Effect.exit(resolveEnabledAiGatewayProviders("claudeAgent,typo"));
-      assert.isTrue(Exit.isFailure(invalid));
-    }),
-);

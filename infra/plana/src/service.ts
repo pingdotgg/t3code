@@ -1,22 +1,15 @@
 import { settingsHoldCredential } from "@t3tools/client-runtime/settings-credentials";
-import { ManagedPolicyDocument } from "@t3tools/contracts";
+import { ManagedPolicyDocument, type AuditLogEntry, type StoredOrgPolicy } from "@t3tools/contracts";
 import {
   validateManagedClientSettings,
   validateManagedServerSettings,
 } from "@t3tools/shared/managedPolicySettings";
 import { STARTING_ORG_POLICY } from "@t3tools/shared/planaStartingPolicy";
-import { and, desc, eq, sql } from "drizzle-orm";
-import type { EffectPgDatabase } from "drizzle-orm/effect-postgres";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import * as SecureRandom from "effect/crypto/SecureRandom";
-
-import * as PolicyCrypto from "./crypto.ts";
-import type { AuditLogEntry, StoredOrgPolicy } from "@t3tools/contracts";
-import { configAuditLog, orgPolicies } from "./persistence/schema.ts";
 
 export class PolicyValidationError extends Schema.TaggedError<PolicyValidationError>()(
   "PolicyValidationError",
@@ -38,16 +31,36 @@ export class PolicyConflictError extends Schema.TaggedError<PolicyConflictError>
   },
 ) {}
 
-export class PlanaDb extends Context.Service<PlanaDb, EffectPgDatabase>()(
-  "t3code-plana-policy/service/PlanaDb",
-) {}
+export interface EffectiveOrgPolicy {
+  readonly orgId: string;
+  readonly version: number;
+  readonly etag: string;
+  readonly document: ManagedPolicyDocument;
+}
+
+export class PolicyStorage extends Context.Service<
+  PolicyStorage,
+  {
+    readonly getPolicy: (orgId: string) => Effect.Effect<StoredOrgPolicy | null, PolicyStoreError>;
+    readonly writePolicyAndAudit: (input: {
+      readonly orgId: string;
+      readonly expectedVersion: number | null;
+      readonly policy: StoredOrgPolicy;
+      readonly audit: AuditLogEntry;
+    }) => Effect.Effect<"ok" | "conflict", PolicyStoreError>;
+    readonly listAuditLog: (
+      orgId: string,
+      limit: number,
+    ) => Effect.Effect<ReadonlyArray<AuditLogEntry>, PolicyStoreError>;
+  }
+>()("t3code-plana-policy/service/PolicyStorage") {}
 
 export class PolicyControlPlane extends Context.Service<
   PolicyControlPlane,
   {
     readonly getOrgPolicy: (
       orgId: string,
-    ) => Effect.Effect<StoredOrgPolicy | null, PolicyStoreError>;
+    ) => Effect.Effect<EffectiveOrgPolicy, PolicyStoreError>;
     readonly putOrgPolicy: (input: {
       readonly orgId: string;
       readonly document: unknown;
@@ -65,7 +78,20 @@ export class PolicyControlPlane extends Context.Service<
   }
 >()("t3code-plana-policy/service/PolicyControlPlane") {}
 
-const isPolicyConflictError = Schema.is(PolicyConflictError);
+const encoder = new TextEncoder();
+const encodePolicyJson = Schema.encodeEffect(Schema.fromJsonString(ManagedPolicyDocument));
+
+/** Computes a strong 24-hex-char ETag over the canonical JSON encoding of `document`. */
+export const computePolicyEtag = Effect.fn("PolicyControlPlane.computePolicyEtag")(function* (
+  document: ManagedPolicyDocument,
+) {
+  const json = yield* encodePolicyJson(document).pipe(Effect.orDie);
+  const digest = yield* Effect.promise(() => crypto.subtle.digest("SHA-256", encoder.encode(json)));
+  const hex = Array.from(new Uint8Array(digest), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+  return `"${hex.slice(0, 24)}"`;
+});
 
 const decodePolicyStrict = Schema.decodeUnknownEffect(ManagedPolicyDocument, {
   onExcessProperty: "error",
@@ -98,34 +124,6 @@ const validateOrgPolicyDocument = Effect.fn("PolicyControlPlane.validateOrgPolic
   },
 );
 
-/** The organization's policy, created from `STARTING_ORG_POLICY` the first time it is read. */
-export const getOrStartOrgPolicy = Effect.fn("PolicyControlPlane.getOrStartOrgPolicy")(function* (
-  orgId: string,
-  actor: string,
-) {
-  const plane = yield* PolicyControlPlane;
-  const stored = yield* plane.getOrgPolicy(orgId);
-  if (stored !== null) return stored;
-  return yield* plane
-    .putOrgPolicy({ orgId, document: STARTING_ORG_POLICY, actor, expectedEtag: null })
-    .pipe(
-      // A concurrent first read created it.
-      Effect.catchTags({
-        PolicyConflictError: () =>
-          plane.getOrgPolicy(orgId).pipe(
-            Effect.filterOrFail(
-              (created): created is StoredOrgPolicy => created !== null,
-              () =>
-                new PolicyStoreError({
-                  operation: "getOrStartOrgPolicy",
-                  message: "The organization's policy vanished while it was created.",
-                }),
-            ),
-          ),
-      }),
-    );
-});
-
 const policyConflict = () =>
   new PolicyConflictError({ message: "Policy has changed since it was loaded; reload and retry." });
 
@@ -133,198 +131,88 @@ const nowIso = DateTime.now.pipe(Effect.map(DateTime.formatIso));
 
 const auditLimit = (limit = 50) => Math.max(1, Math.min(200, Math.trunc(limit)));
 
-const toStoredPolicy = (row: typeof orgPolicies.$inferSelect): StoredOrgPolicy => ({
-  orgId: row.orgId,
-  version: row.version,
-  etag: row.etag,
-  document: row.documentJson,
-  updatedBy: row.updatedBy,
-  updatedAt: row.updatedAt,
+const make = Effect.gen(function* () {
+  const storage = yield* PolicyStorage;
+
+  const getOrgPolicy = Effect.fn("PolicyControlPlane.getOrgPolicy")(function* (orgId: string) {
+    const stored = yield* storage.getPolicy(orgId);
+    if (stored !== null) {
+      return {
+        orgId: stored.orgId,
+        version: stored.version,
+        etag: stored.etag,
+        document: stored.document,
+      };
+    }
+    return {
+      orgId,
+      version: 0,
+      etag: yield* computePolicyEtag(STARTING_ORG_POLICY),
+      document: STARTING_ORG_POLICY,
+    };
+  });
+
+  const putOrgPolicy = Effect.fn("PolicyControlPlane.putOrgPolicy")(function* (
+    input: Parameters<PolicyControlPlane["Service"]["putOrgPolicy"]>[0],
+  ) {
+    const document = yield* validateOrgPolicyDocument(input.document);
+    const etag = yield* computePolicyEtag(document);
+    const previous = yield* storage.getPolicy(input.orgId);
+
+    const { expectedEtag } = input;
+    if (expectedEtag === "*") {
+      if (previous === null) return yield* policyConflict();
+    } else if (expectedEtag === null) {
+      if (previous !== null) return yield* policyConflict();
+    } else if (typeof expectedEtag === "string") {
+      const currentEtag =
+        previous === null ? yield* computePolicyEtag(STARTING_ORG_POLICY) : previous.etag;
+      if (currentEtag !== expectedEtag) return yield* policyConflict();
+    }
+
+    const timestamp = yield* nowIso;
+    const nextPolicy: StoredOrgPolicy = {
+      orgId: input.orgId,
+      version: (previous?.version ?? 0) + 1,
+      etag,
+      document,
+      updatedBy: input.actor,
+      updatedAt: timestamp,
+    };
+    const audit: AuditLogEntry = {
+      // @effect-diagnostics cryptoRandomUUIDInEffect:off -- Uses WebCrypto randomUUID directly without SecureRandom wrapper.
+      id: crypto.randomUUID(),
+      orgId: input.orgId,
+      scope: "org_policy",
+      action: previous === null ? "create" : "update",
+      key: "policy",
+      actor: input.actor,
+      summary: `Updated org policy to v${nextPolicy.version} (${document.organization}).`,
+      createdAt: timestamp,
+    };
+
+    const outcome = yield* storage.writePolicyAndAudit({
+      orgId: input.orgId,
+      expectedVersion: previous?.version ?? null,
+      policy: nextPolicy,
+      audit,
+    });
+    if (outcome === "conflict") return yield* policyConflict();
+    return nextPolicy;
+  });
+
+  const listAuditLog = Effect.fn("PolicyControlPlane.listAuditLog")(function* (
+    orgId: string,
+    limit?: number,
+  ) {
+    return yield* storage.listAuditLog(orgId, auditLimit(limit));
+  });
+
+  return PolicyControlPlane.of({
+    getOrgPolicy,
+    putOrgPolicy,
+    listAuditLog,
+  });
 });
 
-/** Postgres (via Hyperdrive) is the single authoritative store for org policies. */
-export const layerPostgres = Layer.effect(
-  PolicyControlPlane,
-  Effect.gen(function* () {
-    const db = yield* PlanaDb;
-    const crypto = yield* PolicyCrypto.PolicyCrypto;
-    const newId = (yield* SecureRandom.SecureRandom).uuidV4();
-
-    const queryErr = (operation: string) => (cause: unknown) =>
-      new PolicyStoreError({
-        operation,
-        message: `Database error during ${operation}.`,
-        cause,
-      });
-
-    const getOrgPolicy = Effect.fn("PolicyControlPlane.getOrgPolicy")(function* (orgId: string) {
-      const rows = yield* db
-        .select()
-        .from(orgPolicies)
-        .where(eq(orgPolicies.orgId, orgId))
-        .limit(1)
-        .pipe(Effect.mapError(queryErr("getOrgPolicy")));
-      return rows[0] === undefined ? null : toStoredPolicy(rows[0]);
-    });
-
-    const putOrgPolicy = Effect.fn("PolicyControlPlane.putOrgPolicy")(function* (
-      input: Parameters<PolicyControlPlane["Service"]["putOrgPolicy"]>[0],
-    ) {
-      const document = yield* validateOrgPolicyDocument(input.document);
-      const etag = yield* crypto.policyEtag(document);
-      const timestamp = yield* nowIso;
-      const auditId = yield* newId;
-      const created = {
-        orgId: input.orgId,
-        version: 1,
-        etag,
-        documentJson: document,
-        updatedBy: input.actor,
-        createdAt: timestamp,
-        updatedAt: timestamp,
-      };
-      const changes = {
-        version: sql`${orgPolicies.version} + 1`,
-        etag,
-        documentJson: document,
-        updatedBy: input.actor,
-        updatedAt: timestamp,
-      };
-
-      const row = yield* db
-        .transaction(
-          Effect.fn("PolicyControlPlane.putOrgPolicy.tx")(function* (tx) {
-            const { expectedEtag } = input;
-            const [persisted] =
-              expectedEtag === null
-                ? yield* tx
-                    .insert(orgPolicies)
-                    .values(created)
-                    .onConflictDoNothing({ target: orgPolicies.orgId })
-                    .returning()
-                : expectedEtag === "*"
-                  ? yield* tx
-                      .update(orgPolicies)
-                      .set(changes)
-                      .where(eq(orgPolicies.orgId, input.orgId))
-                      .returning()
-                  : typeof expectedEtag === "string"
-                    ? yield* tx
-                        .update(orgPolicies)
-                        .set(changes)
-                        .where(
-                          and(
-                            eq(orgPolicies.orgId, input.orgId),
-                            eq(orgPolicies.etag, expectedEtag),
-                          ),
-                        )
-                        .returning()
-                    : yield* tx
-                        .insert(orgPolicies)
-                        .values(created)
-                        .onConflictDoUpdate({ target: orgPolicies.orgId, set: changes })
-                        .returning();
-            if (persisted === undefined) return yield* policyConflict();
-            yield* tx.insert(configAuditLog).values({
-              id: auditId,
-              orgId: input.orgId,
-              scope: "org_policy",
-              action: persisted.version === 1 ? "create" : "update",
-              key: "policy",
-              actor: input.actor,
-              summary: `Updated org policy to v${persisted.version} (${document.organization}).`,
-              createdAt: timestamp,
-            });
-            return persisted;
-          }),
-        )
-        .pipe(
-          Effect.mapError((error) =>
-            isPolicyConflictError(error) ? error : queryErr("putOrgPolicy")(error),
-          ),
-        );
-      return toStoredPolicy(row);
-    });
-
-    const listAuditLog = Effect.fn("PolicyControlPlane.listAuditLog")(function* (
-      orgId: string,
-      limit?: number,
-    ) {
-      return yield* db
-        .select()
-        .from(configAuditLog)
-        .where(eq(configAuditLog.orgId, orgId))
-        .orderBy(desc(configAuditLog.createdAt))
-        .limit(auditLimit(limit))
-        .pipe(Effect.mapError(queryErr("listAuditLog")));
-    });
-
-    return PolicyControlPlane.of({
-      getOrgPolicy,
-      putOrgPolicy,
-      listAuditLog,
-    });
-  }),
-);
-
-/** In-memory implementation for deterministic tests. */
-export const layerMemory = Layer.effect(
-  PolicyControlPlane,
-  Effect.gen(function* () {
-    const crypto = yield* PolicyCrypto.PolicyCrypto;
-    const newId = (yield* SecureRandom.SecureRandom).uuidV4();
-
-    const policies = new Map<string, StoredOrgPolicy>();
-    const audit: Array<AuditLogEntry> = [];
-
-    const recordAudit = Effect.fn("PolicyControlPlane.memory.recordAudit")(function* (
-      entry: Omit<AuditLogEntry, "id" | "createdAt">,
-    ) {
-      audit.unshift({ ...entry, id: yield* newId, createdAt: yield* nowIso });
-    });
-
-    return PolicyControlPlane.of({
-      getOrgPolicy: Effect.fn("PolicyControlPlane.memory.getOrgPolicy")((orgId) =>
-        Effect.succeed(policies.get(orgId) ?? null),
-      ),
-      putOrgPolicy: Effect.fn("PolicyControlPlane.memory.putOrgPolicy")(function* (input) {
-        const document = yield* validateOrgPolicyDocument(input.document);
-        const etag = yield* crypto.policyEtag(document);
-        const previous = policies.get(input.orgId);
-        if (input.expectedEtag === "*") {
-          if (previous === undefined) {
-            return yield* policyConflict();
-          }
-        } else if (
-          input.expectedEtag !== undefined &&
-          (previous?.etag ?? null) !== input.expectedEtag
-        ) {
-          return yield* policyConflict();
-        }
-        const stored: StoredOrgPolicy = {
-          orgId: input.orgId,
-          version: (previous?.version ?? 0) + 1,
-          etag,
-          document,
-          updatedBy: input.actor,
-          updatedAt: yield* nowIso,
-        };
-        policies.set(input.orgId, stored);
-        yield* recordAudit({
-          orgId: input.orgId,
-          scope: "org_policy",
-          action: previous ? "update" : "create",
-          key: "policy",
-          actor: input.actor,
-          summary: `Updated org policy to v${stored.version} (${document.organization}).`,
-        });
-        return stored;
-      }),
-      listAuditLog: Effect.fn("PolicyControlPlane.memory.listAuditLog")((orgId, limit) =>
-        Effect.sync(() =>
-          audit.filter((entry) => entry.orgId === orgId).slice(0, auditLimit(limit)),
-        ),
-      ),
-    });
-  }),
-);
+export const layer = Layer.effect(PolicyControlPlane, make);

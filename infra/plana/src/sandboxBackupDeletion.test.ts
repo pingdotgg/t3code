@@ -2,24 +2,19 @@ import type * as Cloudflare from "@alchemy.run/cloudflare";
 import type * as Daytona from "@alchemy.run/daytona";
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentWakeRpcs } from "@t3tools/contracts/sandbox";
-import * as DaytonaSandboxProvisioner from "@t3tools/sandbox-core/daytona/DaytonaSandboxProvisioner";
-import {
-  EnvironmentSandboxRegistry,
-  layerEnvironmentWakeRpcHandlers,
-} from "@t3tools/sandbox-core/wake/SandboxWakeWorker";
 import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import * as Alchemy from "alchemy";
 import { R2Error } from "alchemy/Workers/Workerd/R2";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
+import type * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as RpcTest from "effect/rpc/RpcTest";
 import { expectTypeOf } from "vite-plus/test";
 
-import type * as SandboxWake from "./sandboxWake.ts";
-
+import { makeDaytonaWakeHandlers } from "./daytonaWake.ts";
 import { makeDeleteBackup } from "./sandboxBackupDeletion.ts";
+import type * as SandboxWake from "./sandboxWake.ts";
 
 const runtimeContext: Alchemy.BaseRuntimeContext = {
   Type: "test",
@@ -35,6 +30,7 @@ describe("sandbox backup deletion", () => {
       Extract<Layer.Services<typeof SandboxWake.layer>, Cloudflare.R2.ReadWriteBucket>
     >().toEqualTypeOf<never>();
   });
+
   it.effect(
     "deletes paginated account backups with provisioning off, retries failures and preserves other prefixes",
     () => {
@@ -96,17 +92,11 @@ describe("sandbox backup deletion", () => {
           Effect.succeed({ sandboxes: failure === "sandbox" ? [{ id: "pending" }] : [] }),
         delete: () => Effect.void,
       } as unknown as Daytona.CreateSandboxClient;
-      const handlers = layerEnvironmentWakeRpcHandlers.pipe(
-        Layer.provide(
-          Layer.succeed(EnvironmentSandboxRegistry, { hasSandbox: () => Effect.succeed(false) }),
-        ),
-        Layer.provide(
-          DaytonaSandboxProvisioner.layerDeleter(
-            { client, runtimeContext },
-            makeDeleteBackup(bucket, runtimeContext),
-          ),
-        ),
-      );
+      const handlers = makeDaytonaWakeHandlers({
+        client,
+        runtimeContext,
+        deleteBackup: makeDeleteBackup(bucket),
+      });
       return Effect.gen(function* () {
         const rpc = yield* RpcTest.makeClient(EnvironmentWakeRpcs);
         expect(yield* rpc.ensureSandbox({ userId, linked: true })).toEqual({
