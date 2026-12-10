@@ -25390,7 +25390,7 @@
   "1d39176684bf17b3": "Nie udało się wstawić instrukcji umiejętności. Wybierz kompletny, czytelny lokalny plik umiejętności.",
   "215ec8bfe5df602c": "Nadal trwa wstawianie instrukcji umiejętności do tej wiadomości.",
   "3f03e263cdc77407": "Wyślij ponownie, gdy pojawią się w wersji roboczej.",
-  "29ee35713cee48e3": "T3 home folder",
-  "8b35b7b136a8eba8": ["Effective folder: ", ["location"]],
-  "dbd9b8eb2fa45903": "Absolute folder on the host for new worktrees. Leave empty to use the environment’s location."
+  "29ee35713cee48e3": "Katalog domowy T3",
+  "8b35b7b136a8eba8": ["Efektywny folder: ", ["location"]],
+  "dbd9b8eb2fa45903": "Bezwzględny folder na hoście dla nowych worktree. Zostaw puste, aby użyć lokalizacji środowiska."
 }

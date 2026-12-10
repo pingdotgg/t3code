@@ -46,6 +46,7 @@ import { useSettingsScope } from "./SettingsScopeContext";
 import { useSearchableSetting } from "./settingsSearch";
 import {
   useClearScopedSettings,
+  useScopedSettingSource,
   useScopedSettings,
   useScopedSettingsMixed,
   useUpdateScopedSettings,
@@ -56,11 +57,12 @@ import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 export function WorktreesDirectoryRow() {
   const setting = useSearchableSetting();
   const gt = useGT();
-  const { connectedEnvironments, scope, target, targets } = useSettingsScope();
+  const { connectedEnvironments, scope, targets } = useSettingsScope();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const clearSettings = useClearScopedSettings();
   const mixed = useScopedSettingsMixed(["worktreesDirectory"]);
+  const source = useScopedSettingSource(["worktreesDirectory"]);
   const edited = useRef(false);
   const draft = useRef("");
   const [reset, setReset] = useState(0);
@@ -76,10 +78,9 @@ export function WorktreesDirectoryRow() {
   const scopeKey = targets
     .map(({ environmentId, projectId }) => `${environmentId}:${projectId}`)
     .join(",");
+  const mixedInput = mixed || (isProjectScope && source === "mixed");
   const value =
-    mixed || (isProjectScope && target?.sources.worktreesDirectory !== "project")
-      ? ""
-      : settings.worktreesDirectory;
+    mixedInput || (isProjectScope && source !== "project") ? "" : settings.worktreesDirectory;
   const locations = new Set(
     targets.map(
       ({ settings, environmentId }) =>
@@ -100,8 +101,9 @@ export function WorktreesDirectoryRow() {
       }
       serverScoped
       settingKeys={["worktreesDirectory"]}
+      mixed={mixedInput}
       resetAction={
-        !isProjectScope && (mixed || value !== "") ? (
+        !isProjectScope && (mixedInput || value !== "") ? (
           <SettingResetButton
             ariaLabel={gt`Reset worktree location to default`}
             onClick={() => updateSettings({ worktreesDirectory: "" })}
@@ -111,11 +113,11 @@ export function WorktreesDirectoryRow() {
       control={
         <div className="flex w-full min-w-0 flex-col gap-1 @min-[32rem]/settings-row:w-72">
           <Input
-            key={`${scopeKey}:${mixed}:${value}:${reset}`}
+            key={`${scopeKey}:${mixedInput}:${value}:${reset}`}
             aria-label={gt`Worktree location`}
             autoCapitalize="none"
             spellCheck={false}
-            placeholder={mixed ? gt`Mixed` : isProjectScope ? gt`Inherit` : gt`Default`}
+            placeholder={mixedInput ? gt`Mixed` : isProjectScope ? gt`Inherit` : gt`Default`}
             defaultValue={value}
             onFocus={(event) => {
               draft.current = event.target.value;
@@ -132,7 +134,7 @@ export function WorktreesDirectoryRow() {
               if (!edited.current) return;
               edited.current = false;
               const directory = event.target.value.trim();
-              if (directory === value && !mixed) return;
+              if (directory === value && !mixedInput) return;
               if (directory === "" && isProjectScope) clearSettings(["worktreesDirectory"]);
               else
                 updateSettings(

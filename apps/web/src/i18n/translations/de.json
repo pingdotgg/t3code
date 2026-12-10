@@ -23758,7 +23758,7 @@
   "1d39176684bf17b3": "Die Skill-Anweisungen konnten nicht eingefügt werden. Wähle eine vollständige, lesbare lokale Skill-Datei.",
   "215ec8bfe5df602c": "Die Skill-Anweisungen werden noch in diese Nachricht eingefügt.",
   "3f03e263cdc77407": "Sende erneut, sobald sie im Entwurf erscheinen.",
-  "29ee35713cee48e3": "T3 home folder",
-  "8b35b7b136a8eba8": ["Effective folder: ", ["location"]],
-  "dbd9b8eb2fa45903": "Absolute folder on the host for new worktrees. Leave empty to use the environment’s location."
+  "29ee35713cee48e3": "T3-Home-Ordner",
+  "8b35b7b136a8eba8": ["Effektiver Ordner: ", ["location"]],
+  "dbd9b8eb2fa45903": "Absoluter Ordner auf dem Host für neue Worktrees. Leer lassen, um den Speicherort der Umgebung zu verwenden."
 }

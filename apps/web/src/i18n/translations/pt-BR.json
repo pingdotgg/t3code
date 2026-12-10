@@ -23696,7 +23696,7 @@
   "1d39176684bf17b3": "Não foi possível inserir as instruções da habilidade. Escolha um arquivo de habilidade local completo e legível.",
   "215ec8bfe5df602c": "Ainda inserindo as instruções da habilidade nesta mensagem.",
   "3f03e263cdc77407": "Envie novamente quando elas aparecerem no rascunho.",
-  "29ee35713cee48e3": "T3 home folder",
-  "8b35b7b136a8eba8": ["Effective folder: ", ["location"]],
-  "dbd9b8eb2fa45903": "Absolute folder on the host for new worktrees. Leave empty to use the environment’s location."
+  "29ee35713cee48e3": "Pasta T3 home",
+  "8b35b7b136a8eba8": ["Pasta efetiva: ", ["location"]],
+  "dbd9b8eb2fa45903": "Pasta absoluta no host para novos worktrees. Deixe vazio para usar o local do ambiente."
 }

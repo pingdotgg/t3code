@@ -6,9 +6,38 @@ import * as Path from "effect/Path";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 
 import { parseGitfileTarget } from "./project/worktreeContainer.ts";
-import { makeResolveWorktreeLocation, makeWorktreeOwnership } from "./worktreeOwnership.ts";
+import { makeResolveWorktreeLocation, makeWorktreeOwnershipReader } from "./worktreeOwnership.ts";
 import * as ServerConfig from "./config.ts";
 import * as ServerSettings from "./serverSettings.ts";
+
+// `git worktree remove` skips pnpm junctions on Windows, leaving these behind without a checkout.
+const LEFTOVER_WORKTREE_ENTRIES = new Set(["node_modules", ".next"]);
+
+/** True when a worktree folder holds no `.git` entry and only empty or known leftover directories. */
+export const isLeftoverWorktreeDirectory = (
+  fileSystem: FileSystem.FileSystem,
+  path: Path.Path,
+  worktreePath: string,
+) =>
+  fileSystem.exists(path.join(worktreePath, ".git")).pipe(
+    Effect.flatMap((hasGit) =>
+      hasGit
+        ? Effect.succeed(false)
+        : fileSystem.readDirectory(worktreePath).pipe(
+            Effect.flatMap((entries) =>
+              Effect.forEach(entries, (entry) =>
+                LEFTOVER_WORKTREE_ENTRIES.has(entry)
+                  ? fileSystem
+                      .stat(path.join(worktreePath, entry))
+                      .pipe(Effect.map((info) => info.type === "Directory"))
+                  : Effect.succeed(false),
+              ),
+            ),
+            Effect.map((leftovers) => leftovers.every(Boolean)),
+          ),
+    ),
+    Effect.orElseSucceed(() => false),
+  );
 
 /** Null for filesystem roots or settings not absolute on this host, including synced foreign-platform paths. */
 export function resolveWorktreesDirectory(
@@ -53,11 +82,14 @@ export const makeIsManagedWorktreePath = Effect.gen(function* () {
   const path = yield* Path.Path;
   const serverConfig = yield* ServerConfig.ServerConfig;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
-  const ownership = yield* makeWorktreeOwnership;
+  const ownership = yield* makeWorktreeOwnershipReader;
 
   const realLocation = yield* makeResolveWorktreeLocation;
 
-  return Effect.fn("worktreesDirectory.isManagedWorktreePath")(function* (worktreePath: string) {
+  return Effect.fn("worktreesDirectory.isManagedWorktreePath")(function* (
+    worktreePath: string,
+    options?: { readonly repositoryPath?: string },
+  ) {
     // git resolves a relative path against the project, not the server cwd.
     if (!path.isAbsolute(worktreePath)) return false;
     // Require normalized paths; Git and realPath disagree on .. after symlink traversal.
@@ -89,13 +121,24 @@ export const makeIsManagedWorktreePath = Effect.gen(function* () {
       );
     });
     if (legacy) return true;
-    // Recreating a missing checkout needs only the host record. An interrupted checkout must
-    // also carry its matching Git admin marker, since a manual worktree can reuse the same path.
+    const record = yield* ownership.read(worktreePath);
+    if (record === null) return false;
+    if (options?.repositoryPath !== undefined) {
+      const expectedCommonDir = yield* ownership.resolveRepositoryCommonDir(options.repositoryPath);
+      if (expectedCommonDir === null || record.commonDir !== expectedCommonDir) return false;
+    }
+    // Recreating a missing or leftover-only folder needs the host record for this repository. An
+    // existing checkout must also carry its matching Git admin marker, since a manual worktree can
+    // reuse the same path.
     const exists = yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => true));
-    if (!exists) return (yield* ownership.read(worktreePath)) !== null;
+    if (!exists) return true;
     const parent = yield* realLocation(path.dirname(worktreePath));
     if (candidate !== path.join(parent, path.basename(worktreePath))) return false;
-    const adminDir = yield* fileSystem.readFileString(path.join(worktreePath, ".git")).pipe(
+    const dotGit = path.join(worktreePath, ".git");
+    if (!(yield* fileSystem.exists(dotGit).pipe(Effect.orElseSucceed(() => true)))) {
+      return yield* isLeftoverWorktreeDirectory(fileSystem, path, worktreePath);
+    }
+    const adminDir = yield* fileSystem.readFileString(dotGit).pipe(
       Effect.map(parseGitfileTarget),
       Effect.orElseSucceed(() => undefined),
     );

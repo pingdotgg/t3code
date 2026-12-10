@@ -1,13 +1,27 @@
-// @effect-diagnostics nodeBuiltinImport:off -- recovery hashes a short path without a crypto layer.
-import * as NodeCrypto from "node:crypto";
+import * as Digest from "effect/crypto/Digest";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 
 import * as ServerConfig from "./config.ts";
+import { parseGitfileTarget } from "./project/worktreeContainer.ts";
 
 const markerName = "t3-worktree-owner";
+
+export interface WorktreeOwnershipRecord {
+  readonly raw: string;
+  readonly commonDir: string;
+}
+
+function parseOwnershipRecord(raw: string): WorktreeOwnershipRecord | null {
+  const separator = raw.indexOf("\0");
+  if (separator <= 0) return null;
+  return { raw, commonDir: raw.slice(0, separator) };
+}
 
 // Resolve as Git does, following symlinks in the nearest existing ancestor.
 export const makeResolveWorktreeLocation = Effect.gen(function* () {
@@ -25,43 +39,70 @@ export const makeResolveWorktreeLocation = Effect.gen(function* () {
   return resolve;
 });
 
-export const makeWorktreeOwnership = Effect.gen(function* () {
+export const makeWorktreeOwnershipReader = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const digest = yield* Digest.Digest;
   const { stateDir } = yield* ServerConfig.ServerConfig;
   const resolveLocation = yield* makeResolveWorktreeLocation;
 
   const recordPath = Effect.fnUntraced(function* (worktreePath: string) {
     const parent = yield* resolveLocation(path.dirname(worktreePath));
     const location = path.join(parent, path.basename(worktreePath));
-    const hash = NodeCrypto.createHash("sha256").update(location).digest("hex");
-    return path.join(stateDir, "worktree-ownership", hash);
+    const hash = yield* digest.digest(Digest.sha256, new TextEncoder().encode(location));
+    return path.join(stateDir, "worktree-ownership", Hex.encode(hash));
   });
+
   const read = (worktreePath: string) =>
-    recordPath(worktreePath).pipe(
-      Effect.flatMap((file) => fs.readFileString(file)),
-      Effect.orElseSucceed(() => null),
+    typeof stateDir !== "string"
+      ? Effect.succeed(null)
+      : recordPath(worktreePath).pipe(
+          Effect.flatMap((file) => fs.readFileString(file)),
+          Effect.map(parseOwnershipRecord),
+          Effect.orElseSucceed(() => null),
+        );
+
+  const resolveWorktreeGitDirs = Effect.fnUntraced(function* (worktreePath: string) {
+    const pointer = yield* fs.readFileString(path.join(worktreePath, ".git")).pipe(
+      Effect.map(parseGitfileTarget),
+      Effect.orElseSucceed(() => undefined),
     );
+    if (pointer === undefined) return null;
+    const adminDir = yield* resolveLocation(path.resolve(worktreePath, pointer));
+    const common = (yield* fs
+      .readFileString(path.join(adminDir, "commondir"))
+      .pipe(Effect.orElseSucceed(() => ""))).trim();
+    const commonDir =
+      common === "" ? adminDir : yield* resolveLocation(path.resolve(adminDir, common));
+    return { adminDir, commonDir };
+  });
+
+  const resolveRepositoryCommonDir = Effect.fnUntraced(function* (repositoryPath: string) {
+    let cursor = yield* resolveLocation(path.resolve(repositoryPath));
+    while (true) {
+      const dotGit = path.join(cursor, ".git");
+      const info = yield* fs.stat(dotGit).pipe(Effect.option);
+      if (Option.isSome(info)) {
+        if (info.value.type === "Directory") {
+          return yield* resolveLocation(dotGit);
+        }
+        if (info.value.type === "File") {
+          const dirs = yield* resolveWorktreeGitDirs(cursor);
+          return dirs?.commonDir ?? null;
+        }
+        return null;
+      }
+      const parent = path.dirname(cursor);
+      if (parent === cursor) return null;
+      cursor = parent;
+    }
+  });
 
   return {
+    recordPath,
     read,
-    // The host record survives removal. The matching Git admin marker identifies this checkout
-    // even when another worktree later reuses its path or branch.
-    record: Effect.fn("WorktreeOwnership.record")(function* (
-      worktreePath: string,
-      adminDir: string,
-      commonDir: string,
-    ) {
-      const contents = `${commonDir}\0${NodeCrypto.randomUUID()}`;
-      yield* fs.writeFileString(path.join(adminDir, markerName), contents);
-      yield* writeFileStringAtomically({
-        filePath: yield* recordPath(worktreePath),
-        contents,
-      }).pipe(
-        Effect.provideService(FileSystem.FileSystem, fs),
-        Effect.provideService(Path.Path, path),
-      );
-    }),
+    resolveWorktreeGitDirs,
+    resolveRepositoryCommonDir,
     matches: Effect.fn("WorktreeOwnership.matches")(function* (
       worktreePath: string,
       adminDir: string,
@@ -69,11 +110,60 @@ export const makeWorktreeOwnership = Effect.gen(function* () {
       const stored = yield* read(worktreePath);
       if (stored === null) return false;
       return (
-        stored ===
+        stored.raw ===
         (yield* fs
           .readFileString(path.join(adminDir, markerName))
           .pipe(Effect.orElseSucceed(() => null)))
       );
     }),
+  };
+});
+
+export const makeWorktreeOwnership = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const random = yield* SecureRandom.SecureRandom;
+  const { stateDir } = yield* ServerConfig.ServerConfig;
+  const reader = yield* makeWorktreeOwnershipReader;
+
+  // The host record survives removal. The matching Git admin marker identifies this checkout
+  // even when another worktree later reuses its path or branch.
+  const record = Effect.fn("WorktreeOwnership.record")(function* (
+    worktreePath: string,
+    adminDir: string,
+    commonDir: string,
+  ) {
+    if (typeof stateDir !== "string") return;
+    const contents = `${commonDir}\0${yield* random.uuidV4()}`;
+    yield* fs.writeFileString(path.join(adminDir, markerName), contents);
+    yield* writeFileStringAtomically({
+      filePath: yield* reader.recordPath(worktreePath),
+      contents,
+    }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+    );
+  });
+
+  const recordCheckout = Effect.fn("WorktreeOwnership.recordCheckout")(function* (
+    worktreePath: string,
+  ) {
+    const dirs = yield* reader.resolveWorktreeGitDirs(worktreePath);
+    if (dirs === null) return;
+    yield* record(worktreePath, dirs.adminDir, dirs.commonDir);
+  });
+
+  const forget = Effect.fn("WorktreeOwnership.forget")(function* (worktreePath: string) {
+    if (typeof stateDir !== "string") return;
+    yield* fs.remove(yield* reader.recordPath(worktreePath), { force: true });
+  });
+
+  return {
+    read: reader.read,
+    matches: reader.matches,
+    resolveRepositoryCommonDir: reader.resolveRepositoryCommonDir,
+    record,
+    recordCheckout,
+    forget,
   };
 });
