@@ -2354,11 +2354,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       fileSystem.makeTempDirectory({ directory: objectsPath, prefix: "tmp_objdir-t3code-" }),
       Effect.fnUntraced(function* (privateObjects) {
         const sshEnv = yield* statusFetchSshEnv(fetchCwd, gitCommonDir);
-        const objectDirectories = yield* runGitStdout(
-          "GitVcsDriver.fetchRemoteForStatus.alternates",
-          fetchCwd,
-          ["--git-dir", gitCommonDir, "count-objects", "-v"],
-        );
+        // Git takes alternates from this file and the environment. With neither it would list
+        // none, and this runs for every polled repository.
+        const hasAlternates =
+          Object.keys(yield* HostProcess.Environment).some(
+            (key) => key.toUpperCase() === "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+          ) || (yield* fileSystem.exists(path.join(objectsPath, "info", "alternates")));
+        const objectDirectories = hasAlternates
+          ? yield* runGitStdout("GitVcsDriver.fetchRemoteForStatus.alternates", fetchCwd, [
+              "--git-dir",
+              gitCommonDir,
+              "count-objects",
+              "-v",
+            ])
+          : "";
         const options = (writableObjects: string) => ({
           ...fetchOptions,
           env: {
@@ -3590,8 +3599,27 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // branch's upstream or divergence. `<branch>@{upstream}` rejects a full ref.
     const statusBranch = headRef.startsWith("refs/heads/") && branch ? branch : undefined;
     // `%(upstream:remotename)` is empty exactly when `@{upstream}` does not resolve.
-    const currentUpstreamRef =
-      upstreamRemoteName === "" ? null : yield* readCurrentUpstreamRef(cwd, statusBranch);
+    let currentUpstreamRef: string | null = null;
+    let tipsMatch = false;
+    if (upstreamRemoteName !== "" && statusBranch) {
+      // The same read gives both tips, so a branch level with its upstream needs no history walk.
+      // The flag applies only to the argument after it.
+      const upstreamSpec = `${statusBranch}@{upstream}`;
+      const upstream = yield* executeGit(
+        "GitVcsDriver.resolveCurrentUpstream",
+        cwd,
+        ["rev-parse", headRef, upstreamSpec, "--symbolic-full-name", upstreamSpec],
+        { allowNonZeroExit: true },
+      );
+      const [headTip, upstreamTip, upstreamName] =
+        upstream.exitCode === 0 ? upstream.stdout.split("\n") : [];
+      if (headTip && upstreamTip && upstreamName) {
+        currentUpstreamRef = upstreamName.replace(/^refs\/(?:remotes|heads)\//, "");
+        tipsMatch = headTip === upstreamTip;
+      }
+    } else if (upstreamRemoteName !== "") {
+      currentUpstreamRef = yield* readCurrentUpstreamRef(cwd);
+    }
     let upstreamRef = currentUpstreamRef;
     // Trimming a remote that starts with Unicode whitespace can leave a leading slash.
     if (currentUpstreamRef?.startsWith("/")) {
@@ -3600,7 +3628,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     let aheadCount = 0;
     let behindCount = 0;
 
-    if (upstreamRef) {
+    // Level tips leave both counts at zero.
+    if (upstreamRef && !tipsMatch) {
       const divergence = yield* executeGit(
         "GitVcsDriver.statusDetailsRemote.divergence",
         cwd,
@@ -3631,7 +3660,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           stderrLength: divergence.stderr.length,
         });
       }
-    } else if (branch) {
+    } else if (!upstreamRef && branch) {
       aheadCount = yield* computeAheadCountAgainstBase(
         cwd,
         branch,
@@ -3640,7 +3669,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
 
     const hasPrimaryRemote = yield* hasAnyRemote(cwd);
-    const defaultBranch = hasPrimaryRemote ? yield* resolvePrimaryDefaultBranchName(cwd) : null;
+    // The local status read uses the same cache; a background fetch that sees the remote's
+    // default change drops the entry.
+    const defaultBranchCacheKey = (yield* resolveRepositoryPaths(cwd).pipe(
+      Effect.orElseSucceed(() => null),
+    ))?.gitCommonDir;
+    const defaultBranch = !hasPrimaryRemote
+      ? null
+      : defaultBranchCacheKey
+        ? yield* Cache.get(defaultBranchCache, defaultBranchCacheKey)
+        : yield* resolvePrimaryDefaultBranchName(cwd);
     const isDefaultBranch =
       branch !== null &&
       (branch === defaultBranch ||

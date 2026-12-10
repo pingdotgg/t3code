@@ -6279,6 +6279,26 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("fetches upstream status for a checkout that borrows another's objects", () =>
+      Effect.gen(function* () {
+        const source = yield* makeTmpDir();
+        const cwd = yield* makeTmpDir("git-vcs-driver-shared-");
+        const remote = yield* makeTmpDir("git-vcs-driver-remote-");
+        const { initialBranch } = yield* initRepoWithCommit(source);
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(source, ["push", remote, initialBranch]);
+        yield* git(cwd, ["clone", "--shared", source, "."]);
+        yield* git(cwd, ["remote", "set-url", "origin", remote]);
+        yield* git(source, ["commit", "--allow-empty", "-m", "remote commit"]);
+        yield* git(source, ["push", remote, initialBranch]);
+
+        const status = yield* (yield* GitVcsDriver.GitVcsDriver).statusDetailsRemote(cwd);
+
+        assert.equal(status.behindCount, 1);
+        yield* git(cwd, ["fsck", "--strict"]);
+      }),
+    );
+
     // Cutting a transfer short takes a shell `upload-pack` wrapper.
     describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       "background upstream fetch objects",
