@@ -103,6 +103,7 @@
 "A new draft includes this URL. Check the branch before sending." = "Un borrador nuevo incluye esta URL. Comprueba la rama antes de enviar.";
 "A rule in the agent’s settings requires approval even with full access." = "Una regla en los ajustes del agente exige aprobación incluso con acceso completo.";
 "A view with this name already exists." = "Ya existe una vista con este nombre.";
+"A separate draft includes only files from this device." = "Un borrador independiente solo incluye archivos de este dispositivo.";
 "About" = "Acerca de";
 "Access" = "Acceso";
 "Access changed. Check the list again." = "Los permisos han cambiado. Vuelve a revisar la lista.";
@@ -113,6 +114,8 @@
 "Actions (%lld)" = "Acciones (%lld)";
 "Activity" = "Actividad";
 "Activity included in the report" = "Actividad incluida en el informe";
+"Add a worktree on this thread’s branch" = "Añadir un worktree en la rama de este hilo";
+"Add repository" = "Añadir repositorio";
 "Add route" = "Añadir ruta";
 "Add" = "Añadir";
 "Add %@ to favorites" = "Añadir %@ a favoritos";
@@ -135,6 +138,7 @@
 "Add to message" = "Añadir al mensaje";
 "Add to thread" = "Añadir al hilo";
 "Added" = "Añadido";
+"Adding %@…" = "Añadiendo %@…";
 "Adding this project creates the folder if needed." = "Al añadir el proyecto se creará la carpeta si hace falta.";
 "Address" = "Dirección";
 "After each turn" = "Después de cada turno";
@@ -161,6 +165,7 @@
 "All reviews" = "Todas las revisiones";
 "All states" = "Todos los estados";
 "All threads" = "Todos los hilos";
+"All threads using this folder, including archived threads, will use the new folder and its current branch. Files stay in place." = "Todos los hilos que usan esta carpeta, incluidos los archivados, pasarán a usar la nueva carpeta y su rama actual. Los archivos se quedarán donde están.";
 "Allow commands and edits without asking." = "Permitir comandos y ediciones sin pedir confirmación.";
 "Allow retries and repair" = "Permitir reintentos y reparación";
 "Allow" = "Permitir";
@@ -216,6 +221,7 @@
 "Ask anything" = "Pregunta lo que quieras";
 "Assistant quote" = "Cita del asistente";
 "Attach" = "Adjuntar";
+"Attach output to chat" = "Adjuntar salida al chat";
 "Attach up to 100 files per message." = "Adjunta hasta 100 archivos por mensaje.";
 "Attachment" = "Adjunto";
 "Author" = "Autor";
@@ -403,6 +409,7 @@
 "Could not get a pairing code. Enter a code from that machine." = "No se pudo obtener un código de emparejamiento. Introduce un código de ese equipo.";
 "Could not load linked machines." = "No se pudieron cargar los equipos vinculados.";
 "Could not load linked machines. Close this request and try again." = "No se pudieron cargar los equipos vinculados. Cierra esta solicitud y vuelve a intentarlo.";
+"Couldn’t open this local server. Check the port and preview tunnel, then reload." = "No se pudo abrir este servidor local. Comprueba el puerto y el túnel de vista previa y vuelve a cargar la página.";
 "Couldn’t resume this thread" = "No se pudo reanudar este hilo";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "Crea un vínculo en «Compartir y acceso» en el otro equipo y pega aquí el código.";
 "Current branch %@" = "Rama actual %@";
@@ -599,6 +606,7 @@
 "Enter 1 to 1440 minutes. Leave empty for no limit." = "Indica de 1 a 1440 minutos. Déjalo vacío para no poner límite.";
 "Enter 10 to 3600 seconds. Leave empty for 120." = "Indica de 10 a 3600 segundos. Déjalo vacío para usar 120.";
 "Enter a file name without a path." = "Introduce un nombre de archivo sin ruta.";
+"Enter a local HTTP address with a port, such as localhost:3000." = "Introduce una dirección HTTP local con un puerto, como localhost:3000.";
 "Enter a name for this view." = "Escribe un nombre para esta vista.";
 "Enter a pairing code instead" = "Introducir un código de emparejamiento en su lugar";
 "Enter a path on the host. This connection cannot list folders." = "Escribe una ruta del host. Esta conexión no puede listar carpetas.";
@@ -617,7 +625,6 @@
 "Error" = "Error";
 "Every %@" = "Cada %@";
 "Every filter must match. Use paths such as body.action or headers.x-event." = "Deben coincidir todos los filtros. Usa rutas como body.action o headers.x-event.";
-"Every thread that uses this project folder will use the new folder. Files stay in place." = "Todos los hilos que usan esta carpeta de proyecto pasarán a usar la nueva. Los archivos se quedarán donde están.";
 "Everyone" = "Todos";
 "Excerpt unavailable" = "Fragmento no disponible";
 "Existing guest links will work again. Anyone with a link can read its shared thread." = "Los enlaces de invitado existentes volverán a funcionar. Cualquiera que tenga un enlace podrá leer el hilo compartido.";
@@ -731,6 +738,7 @@
 "Implement" = "Implementar";
 "In one hour" = "En una hora";
 "In one week" = "En una semana";
+"In queue" = "En cola";
 "In Sharing & access on %@, approve this device if the code matches." = "En «Compartir y acceso» en %@, aprueba este dispositivo si el código coincide.";
 "In T3 Code, open Sharing & access and create a pairing link." = "En T3 Code, abre «Compartir y acceso» y crea un enlace de emparejamiento.";
 "In use in another worktree" = "Con checkout en otro worktree";
@@ -836,7 +844,6 @@
 "Loading…" = "Cargando…";
 "Local" = "Local";
 "Local draft. Compare before saving." = "Borrador local. Compara las versiones antes de guardar.";
-"Local servers" = "Servidores locales";
 "Look up repository" = "Buscar repositorio";
 "Looking up repository…" = "Buscando repositorio…";
 "Low disk space" = "Poco espacio en disco";
@@ -962,6 +969,7 @@
 "No matching tools." = "No hay herramientas que coincidan.";
 "No messages yet" = "Aún no hay mensajes";
 "No open terminals." = "No hay sesiones de terminal";
+"No other repositories" = "No hay otros repositorios";
 "No output" = "Sin salida";
 "No permission to read threads" = "Sin permiso para leer hilos";
 "No permission to read usage limits." = "No tienes permiso para ver los límites de uso.";
@@ -1020,6 +1028,7 @@
 "Only the first results are shown. Refine your search to see more." = "Hay más resultados de búsqueda. Afina la búsqueda para verlos.";
 "Open %@" = "Abrir %@";
 "Open Changes" = "Abrir cambios";
+"Open on host" = "Abrir en el servidor";
 "Open quote" = "Abrir cita";
 "Open T3 to refresh" = "Abre T3 para actualizar";
 "Open" = "Abrir";
@@ -1082,12 +1091,17 @@
 "Photos" = "Fotos";
 "Pin" = "Fijar";
 "Pinned" = "Fijados";
+"Place the cursor outside a reference or code block." = "Coloca el cursor fuera de las referencias y los bloques de código.";
 "Plan" = "Plan";
 "Plan actions" = "Acciones del plan";
 "Plan copied" = "Plan copiado";
 "Plan mode" = "Modo de planificación";
 "Post" = "Publicar";
 "Preparing triage on %@…" = "Preparando el diagnóstico en %@…";
+"Preview local server" = "Vista previa del servidor local";
+"Preview local server…" = "Vista previa del servidor local…";
+"Preview on this device" = "Vista previa en este dispositivo";
+"Previous page" = "Página anterior";
 "Previous part" = "Parte anterior";
 "Previous Result" = "Resultado anterior";
 "Previous filters" = "Filtros anteriores";
@@ -1124,6 +1138,7 @@
 "Queue" = "Cola";
 "Queue changed · Review edit" = "La cola cambió · Revisar edición";
 "Queue next" = "Poner en cola";
+"Queue paused" = "Cola en pausa";
 "Queued for delivery" = "En cola para enviar";
 "Queued · %@" = "En cola · %@";
 "Queued · Cancel send" = "En cola · Cancelar envío";
@@ -1201,6 +1216,7 @@
 "Replace All" = "Reemplazar todo";
 "Replace guest link" = "Sustituir enlace de invitado";
 "Replace guest link?" = "¿Sustituir el enlace de invitado?";
+"Replace queued message…" = "Reemplazar mensaje en cola…";
 "Replace selection" = "Reemplazar selección";
 "Replace the server file with your draft?" = "¿Reemplazar el archivo del servidor por tu borrador?";
 "Replace the webhook?" = "¿Sustituir el webhook?";
@@ -1240,6 +1256,7 @@
 "Restart" = "Reiniciar";
 "Restore saved filters" = "Restaurar filtros guardados";
 "Restore the original checkout, then tap Resume." = "Restaura la copia de trabajo original y toca Reanudar.";
+"Restore the original checkout, then try again." = "Restaura la copia de trabajo original e inténtalo de nuevo.";
 "Result" = "Resultado";
 "Resume" = "Reanudar";
 "Resume at reset" = "Reanudar al restablecerse";
@@ -1271,6 +1288,7 @@
 "Review approval" = "Revisar aprobación";
 "Review comment" = "Comentario de revisión";
 "Review copies" = "Revisar copias";
+"Review edit" = "Revisar edición";
 "Review feedback" = "Revisar comentarios";
 "Review guest access and messages." = "Revisa el acceso y los mensajes del invitado.";
 "Review guest messages (%lld)" = "Revisar mensajes de invitado (%lld)";
@@ -1279,6 +1297,7 @@
 "Review prompt" = "Revisar prompt";
 "Review required" = "Revisión necesaria";
 "Review the draft before sending." = "Revisa el borrador antes de enviarlo.";
+"Review the replacement before saving. It keeps the current queued files." = "Revisa el nuevo mensaje antes de guardarlo. Se conservarán los archivos del mensaje en cola.";
 "Review usage access" = "Revisar el acceso a los datos de uso";
 "Review Usage in ChatGPT settings." = "Revisa tus ajustes de uso en ChatGPT.";
 "Review what the T3 team will receive. Sending is optional." = "Revisa lo que recibirá el equipo de T3. El envío es opcional.";
@@ -1317,7 +1336,6 @@
 "Same repository path" = "Misma ruta del repositorio";
 "Save checked edits" = "Guardar cambios verificados";
 "Save securely" = "Guardar de forma segura";
-"Save the current text before restoring this message." = "Guarda el texto actual antes de restaurar este mensaje.";
 "Save" = "Guardar";
 "Save a Copy" = "Guardar una copia";
 "Save a Copy…" = "Guardar una copia…";
@@ -1360,6 +1378,7 @@
 "Schedule" = "Programación";
 "Scheduled task" = "Tarea programada";
 "Scheduled tasks" = "Tareas programadas";
+"Script not sent. Check the branch in Changes." = "No se envió el script. Comprueba la rama en Cambios.";
 "Script not sent. Check the terminal and choose the script again." = "No se envió el script. Comprueba la terminal y vuelve a elegir el script.";
 "Search" = "Buscar";
 "Search issues" = "Buscar issues";
@@ -1380,6 +1399,7 @@
 "Select all" = "Seleccionar todo";
 "Select all that apply" = "Selecciona todas las opciones que correspondan";
 "Select at least %lld" = "Selecciona al menos %lld";
+"Select fewer lines to fit the context limit." = "Selecciona menos líneas para no superar el límite de contexto.";
 "Select lines" = "Seleccionar líneas";
 "Select model" = "Seleccionar modelo";
 "Select Text" = "Seleccionar texto";
@@ -1559,6 +1579,7 @@
 "Tags" = "Etiquetas";
 "Take control" = "Tomar el control";
 "Tap a line in a file to add a review comment." = "Toca una línea de un archivo para añadir un comentario de revisión.";
+"Tap the first and last line to select a range." = "Toca la primera y la última línea para seleccionar un rango.";
 "Tap the first line." = "Toca la primera línea.";
 "Tap to copy" = "Toca para copiar";
 "Tap to mark a point or drag to mark an area." = "Toca para marcar un punto o arrastra para marcar un área.";
@@ -1690,6 +1711,7 @@
 "This machine cannot accept one of the files. Deselect it or choose another machine." = "Este equipo no admite uno de los archivos. Desmárcalo o elige otro equipo.";
 "This machine is already saved. In Settings, hold its name and choose Add route." = "Este equipo ya está guardado. En Ajustes, mantén pulsado su nombre y elige Añadir ruta.";
 "This message is no longer available." = "Este mensaje ya no está disponible.";
+"This page tried to leave the selected server." = "Esta página intentó salir del servidor seleccionado.";
 "This permanently deletes the thread, its side chats, scheduled tasks and terminal history." = "Se eliminarán para siempre el hilo, sus chats secundarios, las tareas programadas y el historial del terminal.";
 "This project cannot create a worktree. Choose a workspace before sending." = "No se puede crear un worktree en este proyecto. Elige un espacio de trabajo antes de enviar.";
 "This project only" = "Solo este proyecto";
@@ -1806,9 +1828,11 @@
 "Update Draft" = "Actualizar borrador";
 "Update queued message" = "Actualizar mensaje en cola";
 "Update saved view" = "Actualizar vista guardada";
+"Update the host to add a worktree." = "Actualiza el servidor para añadir un worktree.";
 "Update the host to change queued messages." = "Actualiza el servidor para modificar los mensajes en cola.";
 "Update the host to resume this thread safely." = "Actualiza el servidor para reanudar este hilo de forma segura.";
 "Update the host to send queued messages." = "Actualiza el servidor para enviar los mensajes en cola.";
+"Update the host to send without resuming the paused queue." = "Actualiza el servidor para enviar mensajes sin reanudar la cola en pausa.";
 "Updated from the server." = "Se ha actualizado el archivo desde el servidor.";
 "URL or localhost:port" = "URL o localhost:puerto";
 "Usage" = "Uso";
@@ -1826,6 +1850,7 @@
 "Use a reset credit for %@?" = "¿Usar un crédito de restablecimiento para %@?";
 "Use a shorter search" = "Usa una búsqueda más corta";
 "Use as draft" = "Usar como borrador";
+"Use as separate draft" = "Usar como borrador independiente";
 "Use credit" = "Usar crédito";
 "Use default" = "Usar valor predeterminado";
 "Use desktop or web for the webhook URL and signature settings." = "Configura la URL del webhook y la firma en la aplicación de escritorio o en la web.";
@@ -1899,6 +1924,7 @@
 "You can leave and come back when it’s ready." = "Puedes salir y volver cuando esté lista.";
 "You do not have terminal access." = "No tienes acceso al terminal.";
 "Your answer" = "Tu respuesta";
+"Your edit" = "Tu edición";
 "Your messages" = "Tus mensajes";
 "Your organization does not allow this provider. Choose another model." = "Tu organización no permite este proveedor. Elige otro modelo.";
 "Your organization requires a lower permission level." = "Tu organización exige un nivel de permisos inferior.";

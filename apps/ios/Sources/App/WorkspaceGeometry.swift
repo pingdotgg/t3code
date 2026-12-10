@@ -88,7 +88,7 @@ private final class BackSwipeObserver: UITapGestureRecognizer, UIGestureRecogniz
         guard let view else { return false }
         let x = touch.location(in: view).x
         let leading = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? view.bounds.maxX - x : x - view.bounds.minX
-        guard leading <= 24, let navigation, let page = navigation.topViewController,
+        guard leading <= 36, let navigation, let page = navigation.topViewController,
               navigation.viewControllers.first !== page || (page as? ChatController)?.workspace?.isCollapsed == true,
               let content = page.viewIfLoaded, let target = touch.view, target.isDescendant(of: content)
         else { return false }
@@ -99,8 +99,10 @@ private final class BackSwipeObserver: UITapGestureRecognizer, UIGestureRecogniz
                 // offset is in bounds. The pan still takes the next drag then.
                 let inset = scroll.adjustedContentInset
                 let bottom = max(-inset.top, scroll.contentSize.height - scroll.bounds.height + inset.bottom)
-                let y = scroll.contentOffset.y
-                if scroll.isDecelerating || y < -inset.top || y > bottom {
+                let right = max(-inset.left, scroll.contentSize.width - scroll.bounds.width + inset.right)
+                let offset = scroll.contentOffset
+                if scroll.isDecelerating || offset.y < -inset.top || offset.y > bottom ||
+                    offset.x < -inset.left || offset.x > right {
                     scroll.stopScrollingAndZooming()
                 }
             }

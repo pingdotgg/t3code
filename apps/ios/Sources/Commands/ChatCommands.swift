@@ -4,6 +4,13 @@ enum MessageDelivery: String, Codable, CaseIterable, Sendable {
     case auto, queue, steer, restart
 }
 
+extension ThreadSummary {
+    func queueCheckout(in directory: String) -> JSON {
+        ["projectId": .string(projectId), "directory": .string(directory),
+         "branch": branch.map(JSON.string) ?? .null, "worktreePath": worktreePath.map(JSON.string) ?? .null]
+    }
+}
+
 private extension RPCClient {
     // Check on the transport actor so a reconnect cannot queue a launch against an old catalog.
     func launchThread(_ payload: JSON, on socketID: Int?) async throws -> JSON {
@@ -85,12 +92,11 @@ struct ChatTurn: Sendable {
             ]
         }
         // Guard the saved model, even if the user picked a different one to get past a usage limit.
-        command["expectedThread"] = [
-            "directory": .string(directory),
-            "projectId": .string(thread.projectId), "branch": thread.branch.map(JSON.string) ?? .null,
-            "worktreePath": thread.worktreePath.map(JSON.string) ?? .null, "modelSelection": model,
-            "runtimeMode": .string(thread.runtimeMode), "interactionMode": .string(thread.interactionMode)
-        ]
+        var expected = thread.queueCheckout(in: directory)
+        expected["modelSelection"] = model
+        expected["runtimeMode"] = .string(thread.runtimeMode)
+        expected["interactionMode"] = .string(thread.interactionMode)
+        command["expectedThread"] = expected
         return command
     }
 }
@@ -180,10 +186,15 @@ struct ChatCommands: Sendable {
 
     func send(thread: ThreadSummary, text: String, selection: ChatSelection,
               attachments: [JSON] = [], context: JSON? = nil, delivery: MessageDelivery? = .auto,
-              freshContext: Bool = false, messageID: String = UUID().uuidString, planID: String? = nil) async throws {
+              freshContext: Bool = false, messageID: String = UUID().uuidString, planID: String? = nil,
+              queueCheckout: JSON? = nil) async throws {
         let turn = ChatTurn(messageID: messageID, text: text, selection: selection, attachments: attachments, context: context)
         try await applyModes(thread: thread, selection: selection, commandID: messageID)
-        let payload = turn.dispatch(threadID: thread.id, delivery: delivery, planID: planID, freshContext: freshContext)
+        var payload = turn.dispatch(threadID: thread.id, delivery: delivery, planID: planID, freshContext: freshContext)
+        if let queueCheckout {
+            payload["queueCheckout"] = queueCheckout
+            payload["preserveHeldQueue"] = true
+        }
         _ = try await rpc.call("orchestration.dispatchCommand", payload, whileActive: subscription)
     }
 
@@ -205,10 +216,10 @@ struct ChatCommands: Sendable {
         }
     }
 
-    func implementPlan(thread: ThreadSummary, planID: String, text: String, selection: ChatSelection) async throws {
+    func implementPlan(thread: ThreadSummary, planID: String, text: String, selection: ChatSelection, queueCheckout: JSON?) async throws {
         var build = selection
         build.interactionMode = "default"
-        try await send(thread: thread, text: text, selection: build, planID: planID)
+        try await send(thread: thread, text: text, selection: build, planID: planID, queueCheckout: queueCheckout)
     }
 
     func stop(threadID: String) async throws {
@@ -266,12 +277,14 @@ struct ChatCommands: Sendable {
         try await dispatch("queued-run.cancel", threadID, ["runId": .string(runID), "expectedMessage": revision.wire])
     }
 
-    func resumeQueue(threadID: String, sequence: Int) async throws {
-        try await dispatch("queue.resume", threadID, ["ifUnchangedSinceSequence": .number(Double(sequence))])
+    func resumeQueue(threadID: String, sequence: Int, checkout: JSON) async throws {
+        try await dispatch("queue.resume", threadID, ["ifUnchangedSinceSequence": .number(Double(sequence)),
+                                                       "queueCheckout": checkout])
     }
 
-    func startQueued(threadID: String, runID: String, revision: QueuedMessageRevision) async throws {
-        try await dispatch("queued-run.start", threadID, ["runId": .string(runID), "expectedMessage": revision.wire])
+    func startQueued(threadID: String, runID: String, revision: QueuedMessageRevision, checkout: JSON) async throws {
+        try await dispatch("queued-run.start", threadID, ["runId": .string(runID), "expectedMessage": revision.wire,
+                                                         "queueCheckout": checkout])
     }
 
     func retryPreparation(threadID: String, runID: String) async throws {

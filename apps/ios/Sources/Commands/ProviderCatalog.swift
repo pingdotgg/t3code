@@ -123,6 +123,7 @@ struct ProviderCatalog: Equatable, Sendable {
     let scratchWorkspaceRoot: String?
     let projectSettingsFolded: Bool
     let guestSharingEnabled: Bool
+    let previewTunnelEnabled: Bool
     let maxFileUploadBytes: Int?
     let supportsTriage: Bool
     let supportsGuardedTriage: Bool
@@ -131,6 +132,7 @@ struct ProviderCatalog: Equatable, Sendable {
     let supportsRootBranchCheck: Bool
     let supportsQueuePreconditions: Bool
     let supportsSingleQueuedStart: Bool
+    let supportsQueueCheckout: Bool
     let supportsThreadWorkspaceMoves: Bool
     let supportsProjectFromScratch: Bool
     let supportsForceStop: Bool
@@ -152,6 +154,7 @@ struct ProviderCatalog: Equatable, Sendable {
         let settings = config["settings"]
         let limits = config["managedPolicy"]["limits"]
         guestSharingEnabled = settings["guestSharingEnabled"].bool == true && limits["connect"].bool != false
+        previewTunnelEnabled = settings["enablePreviewTunnel"].bool != false && limits["previewTunnel"].bool != false
         let capabilities = config["environment"]["capabilities"]
         maxFileUploadBytes = capabilities["fileAttachments"]["maxUploadBytes"].int
         supportsTriage = capabilities["triage"].bool == true
@@ -162,6 +165,7 @@ struct ProviderCatalog: Equatable, Sendable {
         supportsRootBranchCheck = capabilities["rootBranchPrecondition"].bool == true
         supportsQueuePreconditions = capabilities["queuePreconditions"].bool == true
         supportsSingleQueuedStart = capabilities["singleQueuedStart"].bool == true
+        supportsQueueCheckout = capabilities["queueCheckoutPreconditions"].bool == true
         supportsThreadWorkspaceMoves = capabilities["threadWorkspaceMoves"].bool == true &&
             capabilities["threadWorkspaceMovePreconditions"].bool == true
         supportsProjectFromScratch = capabilities["threadProjectFromScratch"].bool == true

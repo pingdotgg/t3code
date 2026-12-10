@@ -427,16 +427,31 @@ const layerBase: Layer.Layer<
       );
       return Effect.forEach(
         events,
-        (event): Effect.Effect<OrchestrationV2DomainEvent, unknown> =>
-          event.type === "turn-item.updated"
-            ? turnItemPositions
-                .normalize(
-                  event.payload,
-                  event.payload.runId === null ? undefined : runOrdinals.get(event.payload.runId),
-                  event.payload.id === moveTurnItemToEnd,
-                )
-                .pipe(Effect.map((payload) => ({ ...event, payload })))
-            : Effect.succeed(event),
+        (event): Effect.Effect<OrchestrationV2DomainEvent, unknown> => {
+          if (event.type === "turn-item.updated") {
+            return turnItemPositions
+              .normalize(
+                event.payload,
+                event.payload.runId === null ? undefined : runOrdinals.get(event.payload.runId),
+                event.payload.id === moveTurnItemToEnd,
+              )
+              .pipe(Effect.map((payload) => ({ ...event, payload })));
+          }
+          // Avoid repeating a full project path in snapshots for every finished turn.
+          // A guarded start already owns the same destination in expectedCheckout.
+          if (
+            event.type === "run.updated" &&
+            event.payload.resumeCheckout &&
+            (event.payload.expectedCheckout ||
+              event.payload.status === "completed" ||
+              event.payload.status === "cancelled" ||
+              event.payload.status === "rolled_back")
+          ) {
+            const { resumeCheckout: _, guardQueuedStart: _guard, ...payload } = event.payload;
+            return Effect.succeed({ ...event, payload });
+          }
+          return Effect.succeed(event);
+        },
         { concurrency: 1 },
       );
     };

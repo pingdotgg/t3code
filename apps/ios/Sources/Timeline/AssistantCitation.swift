@@ -72,9 +72,21 @@ struct AssistantCitation: Sendable {
 
     var label: String {
         let note = comment?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let preview = Self.flatten(note.isEmpty ? text : note)
-        guard preview.utf16.count > 64 else { return preview }
-        return Self.clip(preview.utf16.prefix(64)) + "…"
+        guard !note.isEmpty else { return Self.preview(text) }
+        return "“\(Self.preview(text, limit: 28))” · \(Self.preview(note, limit: 40))"
+    }
+
+    func matchesLabel(_ value: String?) -> Bool {
+        if value == label { return true }
+        // Earlier drafts used only the comment as the visible text.
+        guard let note = comment?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty else { return false }
+        return value == Self.preview(note)
+    }
+
+    private static func preview(_ value: String, limit: Int = 64) -> String {
+        let preview = flatten(value)
+        guard preview.utf16.count > limit else { return preview }
+        return clip(preview.utf16.prefix(limit)) + "…"
     }
 
     private static func flatten(_ value: String) -> String {

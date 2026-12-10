@@ -406,6 +406,32 @@ final class ComposerTests: XCTestCase {
         await rpc.close()
     }
 
+    func testReturningAnOfflineReplyKeepsTheOccupiedDraftAndItsFilesSeparate() throws {
+        let previous = ChatSelection(instanceId: "work", model: "swift")
+        let current = ChatSelection(instanceId: "work", model: "review")
+        let report = ComposerAttachment(id: UUID(), name: "north.txt", mimeType: "text/plain", sizeBytes: 7)
+        let note = ComposerAttachment(id: UUID(), name: "west.txt", mimeType: "text/plain", sizeBytes: 5)
+        let reference = ComposerReference(range: NSRange(location: 7, length: 6),
+                                          record: ComposerReference.machine("host", name: "North"))
+        let reply = DraftMessage(text: "Review @North", attachments: [report], freshContext: false, references: [reference])
+        let send = OfflineSend(environmentID: "host", attempt: PendingSend(threadID: "t", workspace: nil, message: reply),
+                               projectID: "maps", directory: "/maps", branch: "main", selection: previous, previous: previous)
+        var draft = ComposerDraft(text: "Keep West", attachments: [note], choice: current, freshContext: true)
+        let original = draft.message
+        draft.queue = [send]
+        XCTAssertTrue(draft.restoreOffline(send))
+        var reopened = try JSONDecoder().decode(ComposerDraft.self, from: JSONEncoder().encode(draft))
+        XCTAssertEqual(reopened.message, reply)
+        XCTAssertEqual(reopened.choice, previous)
+        XCTAssertTrue(reopened.queue.isEmpty)
+        reopened.acknowledge(reply)
+        XCTAssertEqual(reopened.localFiles, [note])
+        let saved = try XCTUnwrap(reopened.savedMessages?.first)
+        XCTAssertTrue(reopened.takeSavedMessage(saved, discard: false))
+        XCTAssertEqual(reopened.message, original)
+        XCTAssertEqual(reopened.choice, current)
+    }
+
     @MainActor
     func testAQueuedEditKeepsLocalWorkWhenAnotherClientChangesOnlyTheAttachments() async throws {
         let environment = UUID().uuidString
@@ -439,6 +465,13 @@ final class ComposerTests: XCTestCase {
         XCTAssertEqual(recovered.message.text, "Unsent")
         XCTAssertTrue(recovered.message.attachments.isEmpty)
         XCTAssertEqual(SavedDraft.read(key, environmentID: environment)?.messages, [recovered.message, saved.message])
+        let replacement = try saved.replacing(XCTUnwrap(QueuedEdit(run: run, item: item, selection: nil)))
+        let revised = try XCTUnwrap(replacement.edit)
+        let upload: JSON = ["id": "local", "name": "new.txt"]
+        let command = try revised.command(threadID: "example", text: replacement.message.wire.text, choice: nil,
+                                          uploads: [upload], references: replacement.message.context)
+        XCTAssertEqual(command["expectedMessage"]["updatedAt"], item["updatedAt"])
+        XCTAssertEqual(command["attachments"], [item["attachments"][0], upload])
         XCTAssertTrue(recovered.takeSavedMessage(saved, discard: false))
         XCTAssertEqual(recovered.message, localEdit.message)
         recovered.acknowledge(saved.message)

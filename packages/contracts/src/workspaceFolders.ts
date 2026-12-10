@@ -93,6 +93,7 @@ export type WorkspaceTaskFolderInput = typeof WorkspaceTaskFolderInput.Type;
 export const WorkspaceTaskFolderResult = Schema.Struct({
   /** Null for a thread whose worktree is a single checkout. */
   taskFolder: Schema.NullOr(TaskFolder),
+  supportsGuardedAdd: Schema.optionalKey(Schema.Boolean),
 });
 export type WorkspaceTaskFolderResult = typeof WorkspaceTaskFolderResult.Type;
 
@@ -100,6 +101,9 @@ export const WorkspaceAddTaskFolderRepositoryInput = Schema.Struct({
   threadId: ThreadId,
   /** One of the project's tracked Git folders. */
   repositoryPath: NonBlankString,
+  /** A picker can stay open while another client moves the thread. */
+  expectedProjectId: Schema.optionalKey(ProjectId),
+  expectedWorktreePath: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type WorkspaceAddTaskFolderRepositoryInput =
   typeof WorkspaceAddTaskFolderRepositoryInput.Type;

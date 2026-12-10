@@ -266,6 +266,7 @@ export const make = Effect.gen(function* () {
       rootBranchPrecondition: true,
       queuePreconditions: true,
       singleQueuedStart: true,
+      queueCheckoutPreconditions: true,
       threadForceStop: true,
       hostPressure: true,
       environmentThemes: true,

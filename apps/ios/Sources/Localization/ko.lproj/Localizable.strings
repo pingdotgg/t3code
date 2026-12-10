@@ -103,6 +103,7 @@
 "A new draft includes this URL. Check the branch before sending." = "새 초안에 이 URL이 포함됩니다. 보내기 전에 브랜치를 확인하세요.";
 "A rule in the agent’s settings requires approval even with full access." = "에이전트 설정의 규칙에 따라 전체 액세스 권한이 있어도 승인이 필요합니다.";
 "A view with this name already exists." = "같은 이름의 보기가 이미 있습니다.";
+"A separate draft includes only files from this device." = "별도 초안에는 이 기기의 파일만 포함됩니다.";
 "About" = "앱 정보";
 "Access" = "액세스";
 "Access changed. Check the list again." = "접근 권한이 변경되었습니다. 목록을 다시 확인하세요.";
@@ -113,6 +114,8 @@
 "Actions (%lld)" = "작업(%lld개)";
 "Activity" = "활동";
 "Activity included in the report" = "보고서에 포함된 활동";
+"Add a worktree on this thread’s branch" = "이 스레드의 브랜치에 워크트리 추가";
+"Add repository" = "저장소 추가";
 "Add route" = "경로 추가";
 "Add" = "추가";
 "Add %@ to favorites" = "즐겨찾기에 %@ 추가";
@@ -135,6 +138,7 @@
 "Add to message" = "메시지에 추가";
 "Add to thread" = "스레드에 추가";
 "Added" = "추가됨";
+"Adding %@…" = "%@ 추가 중…";
 "Adding this project creates the folder if needed." = "프로젝트 추가 시 필요한 경우 폴더를 만듭니다.";
 "Address" = "주소";
 "After each turn" = "각 턴 이후";
@@ -161,6 +165,7 @@
 "All reviews" = "모든 검토";
 "All states" = "모든 상태";
 "All threads" = "모든 스레드";
+"All threads using this folder, including archived threads, will use the new folder and its current branch. Files stay in place." = "보관된 스레드를 포함하여 이 폴더를 사용하는 모든 스레드가 새 폴더와 해당 폴더의 현재 브랜치를 사용하게 됩니다. 파일은 이동하지 않습니다.";
 "Allow commands and edits without asking." = "확인 없이 명령 실행과 편집을 허용합니다.";
 "Allow retries and repair" = "재시도 및 복구 허용";
 "Allow" = "허용";
@@ -216,6 +221,7 @@
 "Ask anything" = "무엇이든 물어보세요";
 "Assistant quote" = "어시스턴트 답변 인용";
 "Attach" = "첨부";
+"Attach output to chat" = "채팅에 출력 첨부";
 "Attach up to 100 files per message." = "메시지당 파일을 최대 100개까지 첨부할 수 있습니다.";
 "Attachment" = "첨부 파일";
 "Author" = "작성자";
@@ -403,6 +409,7 @@
 "Could not get a pairing code. Enter a code from that machine." = "페어링 코드를 가져올 수 없습니다. 해당 기기에서 받은 코드를 입력하세요.";
 "Could not load linked machines." = "연결된 기기를 불러올 수 없습니다.";
 "Could not load linked machines. Close this request and try again." = "연결된 기기를 불러올 수 없습니다. 이 요청을 닫고 다시 시도하세요.";
+"Couldn’t open this local server. Check the port and preview tunnel, then reload." = "이 로컬 서버를 열 수 없습니다. 포트와 미리보기 터널을 확인한 다음 페이지를 새로 고치세요.";
 "Couldn’t resume this thread" = "이 스레드를 재개할 수 없음";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "다른 기기의 ‘공유 및 액세스’에서 링크를 만든 후 여기에 코드를 붙여 넣으세요.";
 "Current branch %@" = "현재 브랜치 %@";
@@ -599,6 +606,7 @@
 "Enter 1 to 1440 minutes. Leave empty for no limit." = "1~1440분을 입력하세요. 비워 두면 제한이 없습니다.";
 "Enter 10 to 3600 seconds. Leave empty for 120." = "10~3600초를 입력하세요. 비워 두면 120초입니다.";
 "Enter a file name without a path." = "경로를 제외한 파일 이름을 입력하세요.";
+"Enter a local HTTP address with a port, such as localhost:3000." = "localhost:3000처럼 포트가 포함된 로컬 HTTP 주소를 입력하세요.";
 "Enter a name for this view." = "이 보기의 이름을 입력하세요.";
 "Enter a pairing code instead" = "대신 페어링 코드 입력";
 "Enter a path on the host. This connection cannot list folders." = "호스트의 경로를 입력하세요. 이 연결에서는 폴더 목록을 볼 수 없습니다.";
@@ -617,7 +625,6 @@
 "Error" = "오류";
 "Every %@" = "%@마다";
 "Every filter must match. Use paths such as body.action or headers.x-event." = "모든 필터가 일치해야 합니다. body.action 또는 headers.x-event 같은 경로를 사용하세요.";
-"Every thread that uses this project folder will use the new folder. Files stay in place." = "이 프로젝트 폴더를 사용하는 모든 스레드가 새 폴더를 사용하게 됩니다. 파일은 이동하지 않습니다.";
 "Everyone" = "모두";
 "Excerpt unavailable" = "코드 발췌 내용을 볼 수 없음";
 "Existing guest links will work again. Anyone with a link can read its shared thread." = "기존 게스트 링크가 다시 작동합니다. 링크가 있는 사람은 누구나 공유된 스레드를 읽을 수 있습니다.";
@@ -731,6 +738,7 @@
 "Implement" = "구현";
 "In one hour" = "1시간 후";
 "In one week" = "1주 후";
+"In queue" = "대기열의 메시지";
 "In Sharing & access on %@, approve this device if the code matches." = "코드가 일치하면 %@의 ‘공유 및 액세스’에서 이 기기를 승인하세요.";
 "In T3 Code, open Sharing & access and create a pairing link." = "T3 Code에서 ‘공유 및 액세스’를 열고 페어링 링크를 만드세요.";
 "In use in another worktree" = "다른 워크트리에서 체크아웃됨";
@@ -836,7 +844,6 @@
 "Loading…" = "불러오는 중…";
 "Local" = "로컬";
 "Local draft. Compare before saving." = "이 기기의 초안입니다. 저장하기 전에 서버 파일과 비교하세요.";
-"Local servers" = "로컬 서버";
 "Look up repository" = "저장소 조회";
 "Looking up repository…" = "저장소 조회 중…";
 "Low disk space" = "디스크 공간 부족";
@@ -962,6 +969,7 @@
 "No matching tools." = "일치하는 도구가 없습니다.";
 "No messages yet" = "아직 메시지가 없습니다";
 "No open terminals." = "터미널 세션 없음";
+"No other repositories" = "다른 저장소 없음";
 "No output" = "출력이 없습니다";
 "No permission to read threads" = "스레드 읽기 권한 없음";
 "No permission to read usage limits." = "사용 한도를 조회할 권한이 없습니다.";
@@ -1020,6 +1028,7 @@
 "Only the first results are shown. Refine your search to see more." = "검색 결과가 더 있습니다. 보려면 검색어를 구체화하세요.";
 "Open %@" = "%@ 열기";
 "Open Changes" = "변경 사항 열기";
+"Open on host" = "호스트에서 열기";
 "Open quote" = "인용문 열기";
 "Open T3 to refresh" = "T3를 열어 새로 고침";
 "Open" = "열기";
@@ -1082,12 +1091,17 @@
 "Photos" = "사진";
 "Pin" = "고정";
 "Pinned" = "고정됨";
+"Place the cursor outside a reference or code block." = "참조나 코드 블록 밖에 커서를 놓으세요.";
 "Plan" = "계획";
 "Plan actions" = "계획 작업";
 "Plan copied" = "계획 복사됨";
 "Plan mode" = "계획 모드";
 "Post" = "게시";
 "Preparing triage on %@…" = "%@에서 문제 진단 준비 중…";
+"Preview local server" = "로컬 서버 미리보기";
+"Preview local server…" = "로컬 서버 미리보기…";
+"Preview on this device" = "이 기기에서 미리보기";
+"Previous page" = "이전 페이지";
 "Previous part" = "이전 구간";
 "Previous Result" = "이전 검색 결과";
 "Previous filters" = "이전 필터";
@@ -1124,6 +1138,7 @@
 "Queue" = "대기열";
 "Queue changed · Review edit" = "대기열 변경됨 · 수정 내용 검토";
 "Queue next" = "다음 순서로 대기";
+"Queue paused" = "대기열 일시 중지됨";
 "Queued for delivery" = "전송 대기열에 추가됨";
 "Queued · %@" = "대기 중 · %@";
 "Queued · Cancel send" = "대기 중 · 전송 취소";
@@ -1201,6 +1216,7 @@
 "Replace All" = "모두 바꾸기";
 "Replace guest link" = "게스트 링크 교체";
 "Replace guest link?" = "게스트 링크를 교체할까요?";
+"Replace queued message…" = "대기 중인 메시지 바꾸기…";
 "Replace selection" = "선택한 텍스트 바꾸기";
 "Replace the server file with your draft?" = "서버 파일을 초안으로 바꿀까요?";
 "Replace the webhook?" = "웹훅을 교체할까요?";
@@ -1240,6 +1256,7 @@
 "Restart" = "다시 시작";
 "Restore saved filters" = "저장된 필터 복원";
 "Restore the original checkout, then tap Resume." = "기존 체크아웃을 복원한 후 재개를 탭하세요.";
+"Restore the original checkout, then try again." = "기존 체크아웃을 복원한 후 다시 시도하세요.";
 "Result" = "결과";
 "Resume" = "재개";
 "Resume at reset" = "초기화 시 재개";
@@ -1271,6 +1288,7 @@
 "Review approval" = "승인 요청 검토";
 "Review comment" = "검토 댓글";
 "Review copies" = "사본 확인";
+"Review edit" = "수정 내용 검토";
 "Review feedback" = "의견 검토";
 "Review guest access and messages." = "게스트 접근 권한과 메시지를 검토하세요.";
 "Review guest messages (%lld)" = "게스트 메시지 검토 (%lld)";
@@ -1279,6 +1297,7 @@
 "Review prompt" = "프롬프트 검토";
 "Review required" = "검토 필요";
 "Review the draft before sending." = "보내기 전에 초안을 확인하세요.";
+"Review the replacement before saving. It keeps the current queued files." = "저장하기 전에 바꿀 내용을 확인하세요. 대기 중인 메시지의 파일은 그대로 유지됩니다.";
 "Review usage access" = "사용량 접근 권한 검토";
 "Review Usage in ChatGPT settings." = "ChatGPT에서 사용량 설정을 확인하세요.";
 "Review what the T3 team will receive. Sending is optional." = "T3 팀에 전달될 내용을 확인하세요. 전송은 선택 사항입니다.";
@@ -1317,7 +1336,6 @@
 "Same repository path" = "저장소 경로가 같은 프로젝트";
 "Save checked edits" = "확인한 변경 사항 저장";
 "Save securely" = "안전하게 저장";
-"Save the current text before restoring this message." = "메시지를 복원하기 전에 현재 텍스트를 저장하세요.";
 "Save" = "저장";
 "Save a Copy" = "사본 저장";
 "Save a Copy…" = "사본 저장…";
@@ -1360,6 +1378,7 @@
 "Schedule" = "일정";
 "Scheduled task" = "예약된 작업";
 "Scheduled tasks" = "예약된 작업";
+"Script not sent. Check the branch in Changes." = "스크립트를 보내지 않았습니다. 변경 사항에서 브랜치를 확인하세요.";
 "Script not sent. Check the terminal and choose the script again." = "스크립트를 보내지 못했습니다. 터미널을 확인한 후 스크립트를 다시 선택하세요.";
 "Search" = "검색";
 "Search issues" = "이슈 검색";
@@ -1380,6 +1399,7 @@
 "Select all" = "모두 선택";
 "Select all that apply" = "해당하는 항목을 모두 선택하세요";
 "Select at least %lld" = "%lld개 이상 선택하세요";
+"Select fewer lines to fit the context limit." = "컨텍스트 한도에 맞게 줄을 더 적게 선택하세요.";
 "Select lines" = "줄 선택";
 "Select model" = "모델 선택";
 "Select Text" = "텍스트 선택";
@@ -1559,6 +1579,7 @@
 "Tags" = "태그";
 "Take control" = "제어하기";
 "Tap a line in a file to add a review comment." = "파일에서 줄을 탭해 리뷰 댓글을 추가하세요.";
+"Tap the first and last line to select a range." = "범위를 선택하려면 첫 줄과 마지막 줄을 탭하세요.";
 "Tap the first line." = "첫 줄을 탭하세요.";
 "Tap to copy" = "탭하여 복사";
 "Tap to mark a point or drag to mark an area." = "탭하여 지점을 표시하거나 드래그하여 영역을 표시하세요.";
@@ -1690,6 +1711,7 @@
 "This machine cannot accept one of the files. Deselect it or choose another machine." = "이 기기에서 받을 수 없는 파일이 있습니다. 해당 파일의 선택을 해제하거나 다른 기기를 선택하세요.";
 "This machine is already saved. In Settings, hold its name and choose Add route." = "이미 저장된 머신입니다. 설정에서 머신 이름을 길게 누르고 경로 추가를 선택하세요.";
 "This message is no longer available." = "이 메시지는 더 이상 볼 수 없습니다.";
+"This page tried to leave the selected server." = "이 페이지에서 선택한 서버 밖으로 이동하려고 했습니다.";
 "This permanently deletes the thread, its side chats, scheduled tasks and terminal history." = "스레드와 관련 보조 채팅, 예약된 작업 및 터미널 기록을 영구적으로 삭제합니다.";
 "This project cannot create a worktree. Choose a workspace before sending." = "이 프로젝트에서는 워크트리를 만들 수 없습니다. 보내기 전에 작업 영역을 선택하세요.";
 "This project only" = "이 프로젝트만";
@@ -1806,9 +1828,11 @@
 "Update Draft" = "초안 업데이트";
 "Update queued message" = "대기열 메시지 업데이트";
 "Update saved view" = "저장된 보기 업데이트";
+"Update the host to add a worktree." = "워크트리를 추가하려면 호스트를 업데이트하세요.";
 "Update the host to change queued messages." = "대기 중인 메시지를 변경하려면 호스트를 업데이트하세요.";
 "Update the host to resume this thread safely." = "이 스레드를 안전하게 재개하려면 호스트를 업데이트하세요.";
 "Update the host to send queued messages." = "대기 중인 메시지를 보내려면 호스트를 업데이트하세요.";
+"Update the host to send without resuming the paused queue." = "대기열을 일시 중지한 채로 메시지를 보내려면 호스트를 업데이트하세요.";
 "Updated from the server." = "서버의 내용으로 업데이트했습니다.";
 "URL or localhost:port" = "URL 또는 localhost:포트";
 "Usage" = "사용량";
@@ -1826,6 +1850,7 @@
 "Use a reset credit for %@?" = "%@에 초기화 크레딧을 사용할까요?";
 "Use a shorter search" = "검색어를 줄이세요";
 "Use as draft" = "초안으로 사용";
+"Use as separate draft" = "별도 초안으로 사용";
 "Use credit" = "크레딧 사용";
 "Use default" = "기본값 사용";
 "Use desktop or web for the webhook URL and signature settings." = "웹훅 URL 및 서명은 데스크톱 또는 웹에서 설정하세요.";
@@ -1899,6 +1924,7 @@
 "You can leave and come back when it’s ready." = "이 화면을 나갔다가 가이드가 준비되면 돌아와도 됩니다.";
 "You do not have terminal access." = "터미널 접근 권한이 없습니다.";
 "Your answer" = "내 답변";
+"Your edit" = "내 수정 내용";
 "Your messages" = "내 메시지";
 "Your organization does not allow this provider. Choose another model." = "조직에서 이 제공업체를 허용하지 않습니다. 다른 모델을 선택하세요.";
 "Your organization requires a lower permission level." = "조직 정책에 따라 더 낮은 권한 수준을 선택하세요.";

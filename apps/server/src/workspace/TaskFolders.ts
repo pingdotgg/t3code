@@ -13,9 +13,9 @@ import {
   type TaskFolder,
   TaskFolderError,
   type TaskFolderRepository,
-  type ThreadId,
   type VcsCreateWorktreeInput,
   type VcsCreateWorktreeResult,
+  type WorkspaceAddTaskFolderRepositoryInput,
   type WorkspaceLayoutCommandsResult,
   type WorktreeLayoutCommandKind,
   T3_PROJECT_FILE_NAME,
@@ -201,11 +201,11 @@ export class TaskFolders extends Context.Service<
      * Gives a tracked Git folder its worktree in a thread's task folder, on the thread's branch.
      * `startFromOrigin` defaults to the project's setting for new worktrees.
      */
-    readonly addRepository: (input: {
-      readonly threadId: ThreadId;
-      readonly repositoryPath: string;
-      readonly startFromOrigin?: boolean | undefined;
-    }) => Effect.Effect<TaskFolder, TaskFolderError>;
+    readonly addRepository: (
+      input: WorkspaceAddTaskFolderRepositoryInput & {
+        readonly startFromOrigin?: boolean | undefined;
+      },
+    ) => Effect.Effect<TaskFolder, TaskFolderError>;
     /** The task folder that is, or contains, `target`. */
     readonly find: (target: string) => Effect.Effect<TaskFolder | null, TaskFolderError>;
     /**
@@ -1566,9 +1566,11 @@ const make = Effect.gen(function* () {
     "TaskFolders.addRepository",
   )(function* (input) {
     const refuse = (detail: string) => new TaskFolderError({ operation: "add-repository", detail });
-    const thread = yield* projections
-      .getThreadShell(input.threadId)
-      .pipe(Effect.mapError(fail("add-repository", "Could not read the thread")));
+    const readThread = () =>
+      projections
+        .getThreadShell(input.threadId)
+        .pipe(Effect.mapError(fail("add-repository", "Could not read the thread")));
+    const thread = yield* readThread();
     if (thread === null || thread.worktreePath === null || thread.branch === null)
       return yield* refuse("This thread does not work in a worktree.");
     const recordedBranch = thread.branch;
@@ -1580,6 +1582,22 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         // Read again under the lease: another add may have landed.
         const taskFolder = yield* requireTaskFolder("add-repository", found.root);
+        if (input.expectedProjectId !== undefined || input.expectedWorktreePath !== undefined) {
+          const current = yield* readThread();
+          if (
+            current === null ||
+            current.archivedAt != null ||
+            current.deletedAt != null ||
+            current.projectId !== taskFolder.projectId ||
+            current.worktreePath !== taskFolder.projectPath ||
+            (input.expectedProjectId !== undefined &&
+              current.projectId !== input.expectedProjectId) ||
+            (input.expectedWorktreePath !== undefined &&
+              current.worktreePath !== input.expectedWorktreePath)
+          ) {
+            return yield* refuse("The thread's checkout changed. Choose the repository again.");
+          }
+        }
         // The thread's record lags a rename of its branch, so a checkout says which one it is.
         const checkedOut = taskFolder.projectIsWorktree
           ? taskFolder.projectPath

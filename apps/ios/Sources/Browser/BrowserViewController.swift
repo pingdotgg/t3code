@@ -2,11 +2,15 @@ import UIKit
 
 final class BrowserViewController: UIViewController, UITextFieldDelegate {
     var onAttach: ((String, ComposerAttachment) throws -> Void)?
+    var previewEnabled: (() -> Bool)?
     private let rpc: RPCClient
     private let environment: SavedEnvironment
     private let threadID: String
     private var initialURL: URL?
     private var canOperate: Bool { environment.permissions.contains("preview:operate") }
+    private var canPreview: Bool {
+        environment.permissions.contains("terminal:operate") && previewEnabled?() == true
+    }
     private let stream = BrowserStream()
     private let surface = BrowserSurface()
     private lazy var transfers = BrowserTransfers(host: self, stream: stream, environmentID: environment.id, threadID: threadID)
@@ -198,7 +202,7 @@ final class BrowserViewController: UIViewController, UITextFieldDelegate {
                 if state == .connected { subscribe() }
             }
         })
-        if canOperate {
+        if canOperate || canPreview {
             tasks.append(Task { [weak self, rpc] in
                 guard let updates = try? await rpc.stream("subscribeDiscoveredLocalServers") else { return }
                 do {
@@ -452,6 +456,39 @@ final class BrowserViewController: UIViewController, UITextFieldDelegate {
         present(alert, animated: true)
     }
 
+    private func preview(_ target: LocalPreviewTarget) {
+        guard canPreview, watching, navigationController?.topViewController === self else { return }
+        let reader = LocalPreviewViewController(target, environment: environment, rpc: rpc)
+        if canOperate {
+            reader.openOnHost = { [weak self, weak reader] in
+                guard let self, let reader, navigationController?.topViewController === reader, canOperate else { return }
+                initialURL = target.original
+                navigationController?.popViewController(animated: true)
+            }
+        }
+        navigationController?.pushViewController(reader, animated: true)
+    }
+
+    private func askForPreview() {
+        let alert = UIAlertController(title: String(localized: "Preview local server"), message: environment.name, preferredStyle: .alert)
+        alert.addTextField { [weak self] field in
+            field.placeholder = "localhost:3000"
+            field.keyboardType = .URL
+            field.autocorrectionType = .no
+            field.autocapitalizationType = .none
+            if let current = self?.tabs.current?.url, LocalPreviewTarget(current) != nil { field.text = current }
+        }
+        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        alert.addAction(UIAlertAction(title: String(localized: "Open"), style: .default) { [weak self, weak alert] _ in
+            guard let target = LocalPreviewTarget(alert?.textFields?.first?.text ?? "") else {
+                self?.reportFailure(RPCError(String(localized: "Enter a local HTTP address with a port, such as localhost:3000.")))
+                return
+            }
+            self?.preview(target)
+        })
+        present(alert, animated: true)
+    }
+
     private func menu() -> [UIMenuElement] {
         let rows = tabs.tabs.map { tab in
             let action = UIAction(title: tab.label, state: tab.id == activeID ? .on : .off) { [weak self] _ in self?.select(tab.id) }
@@ -459,6 +496,21 @@ final class BrowserViewController: UIViewController, UITextFieldDelegate {
             return action
         }
         var options: [UIMenuElement] = [UIMenu(options: .displayInline, children: rows)]
+        if canPreview {
+            let enter = UIAction(title: String(localized: "Preview local server…"), image: UIImage(systemName: "iphone")) {
+                [weak self] _ in self?.askForPreview()
+            }
+            let servers = self.servers.compactMap(LocalPreviewTarget.init).map { target in
+                UIAction(title: target.original.absoluteString, image: UIImage(systemName: "network")) { [weak self] _ in
+                    self?.preview(target)
+                }
+            }
+            options.append(enter)
+            if !servers.isEmpty {
+                options.append(UIMenu(title: String(localized: "Preview on this device"), image: UIImage(systemName: "iphone"),
+                                      children: servers))
+            }
+        }
         options += transfers.menu()
         if surface.interactive, let id = activeID {
             let select = UIAction(title: String(localized: "Select all"), image: UIImage(systemName: "textformat")) { [weak self] _ in
@@ -491,7 +543,7 @@ final class BrowserViewController: UIViewController, UITextFieldDelegate {
         if canOperate {
             if let tab = tabs.current { options.append(pageOptions(tab)) }
             if !servers.isEmpty {
-                options.append(UIMenu(title: String(localized: "Local servers"), image: UIImage(systemName: "desktopcomputer"),
+                options.append(UIMenu(title: String(localized: "Open on host"), image: UIImage(systemName: "desktopcomputer"),
                                       children: servers.map { url in UIAction(title: url) { [weak self] _ in self?.openTab(url) } }))
             }
             if let id = activeID {

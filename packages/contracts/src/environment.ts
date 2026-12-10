@@ -145,6 +145,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   queuePreconditions: Schema.optionalKey(Schema.Boolean),
   /** Starting a message with expectedMessage leaves the other held messages paused. */
   singleQueuedStart: Schema.optionalKey(Schema.Boolean),
+  /** Guards queued starts and Resume against checkout changes and honors preserveHeldQueue. */
+  queueCheckoutPreconditions: Schema.optionalKey(Schema.Boolean),
   /** Serves `orchestration.forceStopThread`; hide Force stop where it is absent. */
   threadForceStop: Schema.optionalKey(Schema.Boolean),
   /** Sends `hostPressureUpdated` to config subscribers that ask for it. */

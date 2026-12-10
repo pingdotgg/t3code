@@ -44,6 +44,7 @@
 "Access for agents on %@" = "Access for agents on %@";
 "Actions (%lld)" = "Actions (%lld)";
 "Add %@ to favorites" = "Add %@ to favorites";
+"Adding %@…" = "Adding %@…";
 "Agents on %@ will lose access to %@. If it answers, its session will end too." = "Agents on %@ will lose access to %@. If it answers, its session will end too.";
 "Agents · %lld" = "Agents · %lld";
 "Agents · %lld/%lld working" = "Agents · %lld/%lld working";

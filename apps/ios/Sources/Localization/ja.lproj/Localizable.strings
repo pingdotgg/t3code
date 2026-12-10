@@ -103,6 +103,7 @@
 "A new draft includes this URL. Check the branch before sending." = "この URL を含む下書きを作成します。送信前にブランチを確認してください。";
 "A rule in the agent’s settings requires approval even with full access." = "エージェントの設定により、フルアクセスでも承認が必要です。";
 "A view with this name already exists." = "この名前のビューはすでに存在します。";
+"A separate draft includes only files from this device." = "別の下書きには、このデバイス上のファイルのみが含まれます。";
 "About" = "このアプリについて";
 "Access" = "アクセス";
 "Access changed. Check the list again." = "アクセス権が変更されました。リストをもう一度確認してください。";
@@ -113,6 +114,8 @@
 "Actions (%lld)" = "操作（%lld 件）";
 "Activity" = "アクティビティ";
 "Activity included in the report" = "レポートに含まれるアクティビティ";
+"Add a worktree on this thread’s branch" = "このスレッドのブランチにワークツリーを追加";
+"Add repository" = "リポジトリを追加";
 "Add route" = "ルートを追加";
 "Add" = "追加";
 "Add %@ to favorites" = "%@ をお気に入りに追加";
@@ -135,6 +138,7 @@
 "Add to message" = "メッセージに追加";
 "Add to thread" = "スレッドに追加";
 "Added" = "追加";
+"Adding %@…" = "%@ を追加中…";
 "Adding this project creates the folder if needed." = "プロジェクトの追加時に必要に応じてフォルダを作成します。";
 "Address" = "アドレス";
 "After each turn" = "ターンごと";
@@ -161,6 +165,7 @@
 "All reviews" = "すべてのレビュー";
 "All states" = "すべての状態";
 "All threads" = "すべてのスレッド";
+"All threads using this folder, including archived threads, will use the new folder and its current branch. Files stay in place." = "アーカイブ済みのスレッドを含め、このフォルダーを使うすべてのスレッドが、新しいフォルダーとその現在のブランチを使うようになります。ファイルは移動しません。";
 "Allow commands and edits without asking." = "確認せずにコマンドの実行と編集を許可します。";
 "Allow retries and repair" = "再試行と修復を許可";
 "Allow" = "許可";
@@ -216,6 +221,7 @@
 "Ask anything" = "何でも質問";
 "Assistant quote" = "アシスタントの返信からの引用";
 "Attach" = "添付";
+"Attach output to chat" = "出力をチャットに添付";
 "Attach up to 100 files per message." = "添付ファイルは1通につき100個までです。";
 "Attachment" = "添付ファイル";
 "Author" = "作成者";
@@ -403,6 +409,7 @@
 "Could not get a pairing code. Enter a code from that machine." = "ペアリングコードを取得できませんでした。リンク先のマシンで取得したコードを入力してください。";
 "Could not load linked machines." = "リンク済みのマシンを読み込めませんでした。";
 "Could not load linked machines. Close this request and try again." = "リンク済みのマシンを読み込めませんでした。このリクエストを閉じて、もう一度お試しください。";
+"Couldn’t open this local server. Check the port and preview tunnel, then reload." = "このローカルサーバーを開けませんでした。ポートとプレビュー用トンネルを確認してから、ページを再読み込みしてください。";
 "Couldn’t resume this thread" = "このスレッドを再開できませんでした";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "もう一方のマシンの「共有とアクセス」でリンクを作成し、そのコードをここに貼り付けてください。";
 "Current branch %@" = "現在のブランチ %@";
@@ -599,6 +606,7 @@
 "Enter 1 to 1440 minutes. Leave empty for no limit." = "1～1440分で入力してください。空欄なら無制限です。";
 "Enter 10 to 3600 seconds. Leave empty for 120." = "10～3600秒で入力してください。空欄なら120秒です。";
 "Enter a file name without a path." = "パスを含めずにファイル名を入力してください。";
+"Enter a local HTTP address with a port, such as localhost:3000." = "ポートを含むローカル HTTP アドレス（localhost:3000 など）を入力してください。";
 "Enter a name for this view." = "このビューの名前を入力してください。";
 "Enter a pairing code instead" = "代わりにペアリングコードを入力";
 "Enter a path on the host. This connection cannot list folders." = "ホスト上のパスを入力してください。この接続ではフォルダを一覧表示できません。";
@@ -617,7 +625,6 @@
 "Error" = "エラー";
 "Every %@" = "%@ごと";
 "Every filter must match. Use paths such as body.action or headers.x-event." = "すべてのフィルタに一致する必要があります。body.action や headers.x-event などのパスを使ってください。";
-"Every thread that uses this project folder will use the new folder. Files stay in place." = "このプロジェクトフォルダーを使うすべてのスレッドが新しいフォルダーを使うようになります。ファイルは移動しません。";
 "Everyone" = "全員";
 "Excerpt unavailable" = "コードの抜粋を表示できません";
 "Existing guest links will work again. Anyone with a link can read its shared thread." = "既存のゲストリンクが再び有効になります。リンクを持つ人は誰でも共有スレッドを読めます。";
@@ -731,6 +738,7 @@
 "Implement" = "実装";
 "In one hour" = "1 時間後";
 "In one week" = "1 週間後";
+"In queue" = "キュー内";
 "In Sharing & access on %@, approve this device if the code matches." = "コードが一致する場合は、%@ の「共有とアクセス」でこのデバイスを承認してください。";
 "In T3 Code, open Sharing & access and create a pairing link." = "T3 Code で「共有とアクセス」を開き、ペアリングリンクを作成してください。";
 "In use in another worktree" = "別のワークツリーでチェックアウト済み";
@@ -836,7 +844,6 @@
 "Loading…" = "読み込んでいます…";
 "Local" = "ローカル";
 "Local draft. Compare before saving." = "この iPhone の下書きです。保存する前にサーバー上のファイルと比較してください。";
-"Local servers" = "ローカルサーバー";
 "Look up repository" = "リポジトリを検索";
 "Looking up repository…" = "リポジトリを検索しています…";
 "Low disk space" = "ディスク容量不足";
@@ -962,6 +969,7 @@
 "No matching tools." = "一致するツールがありません。";
 "No messages yet" = "メッセージはまだありません";
 "No open terminals." = "ターミナルセッションはありません";
+"No other repositories" = "他のリポジトリはありません";
 "No output" = "出力はありません";
 "No permission to read threads" = "スレッドの閲覧権限がありません";
 "No permission to read usage limits." = "使用上限を表示する権限がありません。";
@@ -1020,6 +1028,7 @@
 "Only the first results are shown. Refine your search to see more." = "他にも検索結果があります。表示するには検索を絞り込んでください。";
 "Open %@" = "%@ を開く";
 "Open Changes" = "変更を開く";
+"Open on host" = "ホストで開く";
 "Open quote" = "引用を開く";
 "Open T3 to refresh" = "T3を開いて更新";
 "Open" = "開く";
@@ -1082,12 +1091,17 @@
 "Photos" = "写真";
 "Pin" = "ピン留め";
 "Pinned" = "ピン留め済み";
+"Place the cursor outside a reference or code block." = "参照やコードブロックの外にカーソルを置いてください。";
 "Plan" = "プラン";
 "Plan actions" = "プランの操作";
 "Plan copied" = "プランをコピーしました";
 "Plan mode" = "プランモード";
 "Post" = "投稿";
 "Preparing triage on %@…" = "%@ で問題の調査を準備中…";
+"Preview local server" = "ローカルサーバーをプレビュー";
+"Preview local server…" = "ローカルサーバーをプレビュー…";
+"Preview on this device" = "このデバイスでプレビュー";
+"Previous page" = "前のページ";
 "Previous part" = "前のパート";
 "Previous Result" = "前の検索結果";
 "Previous filters" = "前のフィルタ";
@@ -1124,6 +1138,7 @@
 "Queue" = "キュー";
 "Queue changed · Review edit" = "キューが変更されました · 編集内容を確認";
 "Queue next" = "次の処理としてキューに追加";
+"Queue paused" = "キューは一時停止中";
 "Queued for delivery" = "送信待ちに追加しました";
 "Queued · %@" = "送信待ち · %@";
 "Queued · Cancel send" = "送信待ち · 送信を取り消す";
@@ -1201,6 +1216,7 @@
 "Replace All" = "すべてを置き換え";
 "Replace guest link" = "ゲストリンクを置換";
 "Replace guest link?" = "ゲストリンクを置き換えますか？";
+"Replace queued message…" = "キュー内のメッセージを置き換える…";
 "Replace selection" = "選択範囲を置き換え";
 "Replace the server file with your draft?" = "サーバー上のファイルを下書きで置き換えますか？";
 "Replace the webhook?" = "Webhook を置き換えますか？";
@@ -1240,6 +1256,7 @@
 "Restart" = "やり直す";
 "Restore saved filters" = "保存した絞り込み条件に戻す";
 "Restore the original checkout, then tap Resume." = "元のチェックアウトに戻してから「再開」をタップしてください。";
+"Restore the original checkout, then try again." = "元のチェックアウトに戻してから、もう一度お試しください。";
 "Result" = "結果";
 "Resume" = "再開";
 "Resume at reset" = "リセット時に再開";
@@ -1271,6 +1288,7 @@
 "Review approval" = "承認リクエストを確認";
 "Review comment" = "レビューコメント";
 "Review copies" = "バックアップを確認";
+"Review edit" = "編集内容を確認";
 "Review feedback" = "フィードバックを確認";
 "Review guest access and messages." = "ゲストのアクセスとメッセージを確認します。";
 "Review guest messages (%lld)" = "ゲストのメッセージを確認（%lld）";
@@ -1279,6 +1297,7 @@
 "Review prompt" = "プロンプトを確認";
 "Review required" = "レビューが必要";
 "Review the draft before sending." = "送信前に下書きを確認してください。";
+"Review the replacement before saving. It keeps the current queued files." = "保存する前に置き換える内容を確認してください。キュー内のメッセージにあるファイルは保持されます。";
 "Review usage access" = "使用状況へのアクセスを確認";
 "Review Usage in ChatGPT settings." = "ChatGPT で使用量の設定を確認してください。";
 "Review what the T3 team will receive. Sending is optional." = "T3 チームに送信される内容を確認してください。送信は任意です。";
@@ -1317,7 +1336,6 @@
 "Same repository path" = "同じリポジトリパス";
 "Save checked edits" = "確認済みの編集を保存";
 "Save securely" = "安全に保存";
-"Save the current text before restoring this message." = "このメッセージを復元する前に、現在のテキストを保存してください。";
 "Save" = "保存";
 "Save a Copy" = "コピーを保存";
 "Save a Copy…" = "コピーを保存…";
@@ -1360,6 +1378,7 @@
 "Schedule" = "スケジュール";
 "Scheduled task" = "スケジュールタスク";
 "Scheduled tasks" = "スケジュールタスク";
+"Script not sent. Check the branch in Changes." = "スクリプトを送信できませんでした。「変更」でブランチを確認してください。";
 "Script not sent. Check the terminal and choose the script again." = "スクリプトは送信されませんでした。ターミナルを確認し、スクリプトを選び直してください。";
 "Search" = "検索";
 "Search issues" = "Issue を検索";
@@ -1380,6 +1399,7 @@
 "Select all" = "すべて選択";
 "Select all that apply" = "該当するものをすべて選択";
 "Select at least %lld" = "%lld 個以上選択してください";
+"Select fewer lines to fit the context limit." = "コンテキストの上限に収まるように、選択する行を減らしてください。";
 "Select lines" = "行を選択";
 "Select model" = "モデルを選択";
 "Select Text" = "テキストを選択";
@@ -1559,6 +1579,7 @@
 "Tags" = "タグ";
 "Take control" = "操作権を取得";
 "Tap a line in a file to add a review comment." = "ファイルの行をタップしてレビューコメントを追加します。";
+"Tap the first and last line to select a range." = "最初と最後の行をタップして範囲を選択してください。";
 "Tap the first line." = "最初の行をタップしてください。";
 "Tap to copy" = "タップしてコピー";
 "Tap to mark a point or drag to mark an area." = "タップして点を、ドラッグして範囲をマークします。";
@@ -1690,6 +1711,7 @@
 "This machine cannot accept one of the files. Deselect it or choose another machine." = "このマシンで受け取れないファイルがあります。そのファイルの選択を解除するか、別のマシンを選んでください。";
 "This machine is already saved. In Settings, hold its name and choose Add route." = "このマシンはすでに保存されています。設定でマシン名を長押しし、「ルートを追加」を選んでください。";
 "This message is no longer available." = "このメッセージは利用できなくなりました。";
+"This page tried to leave the selected server." = "このページは選択したサーバーの外に移動しようとしました。";
 "This permanently deletes the thread, its side chats, scheduled tasks and terminal history." = "スレッド、サイドチャット、スケジュール済みのタスク、ターミナル履歴を完全に削除します。";
 "This project cannot create a worktree. Choose a workspace before sending." = "このプロジェクトではワークツリーを作成できません。送信前にワークスペースを選択してください。";
 "This project only" = "このプロジェクトのみ";
@@ -1806,9 +1828,11 @@
 "Update Draft" = "下書きを更新";
 "Update queued message" = "キュー内のメッセージを更新";
 "Update saved view" = "保存済みビューを更新";
+"Update the host to add a worktree." = "ワークツリーを追加するには、ホストを更新してください。";
 "Update the host to change queued messages." = "送信待ちのメッセージを変更するには、ホストを更新してください。";
 "Update the host to resume this thread safely." = "このスレッドを安全に再開するには、ホストを更新してください。";
 "Update the host to send queued messages." = "送信待ちのメッセージを送るにはホストを更新してください。";
+"Update the host to send without resuming the paused queue." = "キューを一時停止したまま送信するには、ホストを更新してください。";
 "Updated from the server." = "サーバーの内容に更新しました。";
 "URL or localhost:port" = "URL または localhost:ポート";
 "Usage" = "使用量";
@@ -1826,6 +1850,7 @@
 "Use a reset credit for %@?" = "%@ にリセットクレジットを使用しますか？";
 "Use a shorter search" = "検索語を短くしてください";
 "Use as draft" = "下書きとして使用";
+"Use as separate draft" = "別の下書きとして使う";
 "Use credit" = "クレジットを使用";
 "Use default" = "デフォルトを使用";
 "Use desktop or web for the webhook URL and signature settings." = "Webhook URL と署名はデスクトップまたはウェブで設定してください。";
@@ -1899,6 +1924,7 @@
 "You can leave and come back when it’s ready." = "この画面を離れても、ガイドの完成後に戻って確認できます。";
 "You do not have terminal access." = "ターミナルへのアクセス権がありません。";
 "Your answer" = "回答";
+"Your edit" = "自分の編集内容";
 "Your messages" = "自分のメッセージ";
 "Your organization does not allow this provider. Choose another model." = "組織がこのプロバイダーを許可していません。別のモデルを選んでください。";
 "Your organization requires a lower permission level." = "組織のポリシーにより、より低い権限レベルを選んでください。";

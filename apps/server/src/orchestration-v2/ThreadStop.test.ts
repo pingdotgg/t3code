@@ -909,13 +909,38 @@ it.effect("a message the user sends after Stop releases the held queue; an agent
     assert.equal(replay.detail, QUEUE_PAUSED_REFUSAL);
     assert.equal((yield* threadState(threadId)).runs[1], "queued:held");
 
-    // The user is back: the held message follows their run, and a wake that
-    // queues behind it is not held by the old Stop.
+    // A recovered edit sent separately must not run the competing queued version.
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("send-separately"),
+      threadId,
+      messageId: MessageId.make("send-separately"),
+      text: "My saved edit",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "mobile",
+      preserveHeldQueue: true,
+    });
+    const independent = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
+    assert.equal(independent.status, "starting");
+    assert.equal((yield* threadState(threadId)).runs[1], "queued:held");
+    yield* projections.apply({
+      id: EventId.make("event:stop-release:independent-completed"),
+      type: "run.updated",
+      threadId,
+      runId: independent.id,
+      occurredAt: now,
+      payload: { ...independent, status: "completed", completedAt: now },
+    });
+
+    // Older clients still release the queue with a new user send.
     yield* send(threadId, "back", "start_immediately");
     yield* agentSend("task finished");
     assert.deepEqual((yield* threadState(threadId)).runs, [
       "interrupted",
       "queued",
+      "completed",
       "completed",
       "completed",
       "starting",

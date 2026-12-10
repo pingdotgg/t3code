@@ -103,6 +103,7 @@
 "A new draft includes this URL. Check the branch before sending." = "Ett nytt utkast innehåller adressen. Kontrollera grenen innan du skickar.";
 "A rule in the agent’s settings requires approval even with full access." = "En regel i agentens inställningar kräver godkännande även med full åtkomst.";
 "A view with this name already exists." = "Det finns redan en vy med det här namnet.";
+"A separate draft includes only files from this device." = "Ett separat utkast innehåller bara filer från den här enheten.";
 "About" = "Om appen";
 "Access" = "Åtkomst";
 "Access changed. Check the list again." = "Behörigheterna har ändrats. Kontrollera listan igen.";
@@ -113,6 +114,8 @@
 "Actions (%lld)" = "Åtgärder (%lld)";
 "Activity" = "Aktivitet";
 "Activity included in the report" = "Aktivitet i rapporten";
+"Add a worktree on this thread’s branch" = "Lägg till en worktree på trådens gren";
+"Add repository" = "Lägg till repo";
 "Add route" = "Lägg till rutt";
 "Add" = "Lägg till";
 "Add %@ to favorites" = "Lägg till %@ i favoriter";
@@ -135,6 +138,7 @@
 "Add to message" = "Lägg till i meddelandet";
 "Add to thread" = "Lägg till i tråd";
 "Added" = "Tillagd";
+"Adding %@…" = "Lägger till %@…";
 "Adding this project creates the folder if needed." = "När projektet läggs till skapas mappen om det behövs.";
 "Address" = "Adress";
 "After each turn" = "Efter varje tur";
@@ -161,6 +165,7 @@
 "All reviews" = "Alla granskningar";
 "All states" = "Alla tillstånd";
 "All threads" = "Alla trådar";
+"All threads using this folder, including archived threads, will use the new folder and its current branch. Files stay in place." = "Alla trådar som använder den här mappen, även arkiverade trådar, kommer att använda den nya mappen och dess aktuella gren. Filerna ligger kvar.";
 "Allow commands and edits without asking." = "Tillåt kommandon och ändringar utan att fråga.";
 "Allow retries and repair" = "Tillåt nya försök och reparation";
 "Allow" = "Tillåt";
@@ -216,6 +221,7 @@
 "Ask anything" = "Fråga vad som helst";
 "Assistant quote" = "Citat från assistenten";
 "Attach" = "Bifoga";
+"Attach output to chat" = "Bifoga utdata i chatten";
 "Attach up to 100 files per message." = "Bifoga upp till 100 filer per meddelande.";
 "Attachment" = "Bilaga";
 "Author" = "Författare";
@@ -403,6 +409,7 @@
 "Could not get a pairing code. Enter a code from that machine." = "Det gick inte att hämta en parkopplingskod. Ange en kod från den andra datorn.";
 "Could not load linked machines." = "Det gick inte att läsa in länkade datorer.";
 "Could not load linked machines. Close this request and try again." = "Det gick inte att läsa in länkade datorer. Stäng den här begäran och försök igen.";
+"Couldn’t open this local server. Check the port and preview tunnel, then reload." = "Det gick inte att öppna den lokala servern. Kontrollera porten och tunneln för förhandsvisning och läs sedan in sidan igen.";
 "Couldn’t resume this thread" = "Tråden kunde inte återupptas";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "Skapa en länk under Delning och åtkomst på den andra datorn och klistra sedan in koden här.";
 "Current branch %@" = "Aktuell gren %@";
@@ -599,6 +606,7 @@
 "Enter 1 to 1440 minutes. Leave empty for no limit." = "Ange 1 till 1440 minuter. Lämna tomt för ingen gräns.";
 "Enter 10 to 3600 seconds. Leave empty for 120." = "Ange 10 till 3600 sekunder. Lämna tomt för 120.";
 "Enter a file name without a path." = "Ange ett filnamn utan sökväg.";
+"Enter a local HTTP address with a port, such as localhost:3000." = "Ange en lokal HTTP-adress med port, till exempel localhost:3000.";
 "Enter a name for this view." = "Ange ett namn för den här vyn.";
 "Enter a pairing code instead" = "Ange en parkopplingskod i stället";
 "Enter a path on the host. This connection cannot list folders." = "Ange en sökväg på värddatorn. Den här anslutningen kan inte lista mappar.";
@@ -617,7 +625,6 @@
 "Error" = "Fel";
 "Every %@" = "Var %@";
 "Every filter must match. Use paths such as body.action or headers.x-event." = "Alla filter måste matcha. Använd sökvägar som body.action eller headers.x-event.";
-"Every thread that uses this project folder will use the new folder. Files stay in place." = "Alla trådar som använder den här projektmappen kommer att använda den nya mappen. Filerna ligger kvar.";
 "Everyone" = "Alla personer";
 "Excerpt unavailable" = "Utdraget är inte tillgängligt";
 "Existing guest links will work again. Anyone with a link can read its shared thread." = "Befintliga gästlänkar fungerar igen. Alla med en länk kan läsa den delade tråden.";
@@ -731,6 +738,7 @@
 "Implement" = "Genomför";
 "In one hour" = "Om en timme";
 "In one week" = "Om en vecka";
+"In queue" = "I kön";
 "In Sharing & access on %@, approve this device if the code matches." = "Om koden stämmer godkänner du den här enheten under Delning och åtkomst på %@.";
 "In T3 Code, open Sharing & access and create a pairing link." = "Öppna Delning och åtkomst i T3 Code och skapa en parkopplingslänk.";
 "In use in another worktree" = "Utcheckad i en annan worktree";
@@ -836,7 +844,6 @@
 "Loading…" = "Läser in…";
 "Local" = "Lokal";
 "Local draft. Compare before saving." = "Lokalt utkast. Jämför versionerna innan du sparar.";
-"Local servers" = "Lokala servrar";
 "Look up repository" = "Sök efter arkiv";
 "Looking up repository…" = "Söker efter arkiv…";
 "Low disk space" = "Ont om diskutrymme";
@@ -962,6 +969,7 @@
 "No matching tools." = "Inga matchande verktyg.";
 "No messages yet" = "Inga meddelanden än";
 "No open terminals." = "Inga terminalsessioner";
+"No other repositories" = "Inga andra repon";
 "No output" = "Inga utdata";
 "No permission to read threads" = "Behörighet att läsa trådar saknas";
 "No permission to read usage limits." = "Du saknar behörighet att läsa användningsgränser.";
@@ -1020,6 +1028,7 @@
 "Only the first results are shown. Refine your search to see more." = "Fler sökresultat finns. Förfina sökningen för att se dem.";
 "Open %@" = "Öppna %@";
 "Open Changes" = "Öppna ändringar";
+"Open on host" = "Öppna på värddatorn";
 "Open quote" = "Öppna citat";
 "Open T3 to refresh" = "Öppna T3 för att uppdatera";
 "Open" = "Öppna";
@@ -1082,12 +1091,17 @@
 "Photos" = "Bilder";
 "Pin" = "Fäst";
 "Pinned" = "Fästa";
+"Place the cursor outside a reference or code block." = "Placera markören utanför referenser och kodblock.";
 "Plan" = "Abonnemang";
 "Plan actions" = "Planåtgärder";
 "Plan copied" = "Plan kopierad";
 "Plan mode" = "Planeringsläge";
 "Post" = "Publicera";
 "Preparing triage on %@…" = "Förbereder felsökning på %@…";
+"Preview local server" = "Förhandsvisa lokal server";
+"Preview local server…" = "Förhandsvisa lokal server…";
+"Preview on this device" = "Förhandsvisa på den här enheten";
+"Previous page" = "Föregående sida";
 "Previous part" = "Föregående del";
 "Previous Result" = "Föregående träff";
 "Previous filters" = "Föregående filter";
@@ -1124,6 +1138,7 @@
 "Queue" = "Kö";
 "Queue changed · Review edit" = "Kön har ändrats · Granska redigering";
 "Queue next" = "Lägg i kö";
+"Queue paused" = "Kön är pausad";
 "Queued for delivery" = "I kö för att skickas";
 "Queued · %@" = "I kö · %@";
 "Queued · Cancel send" = "I kö · Avbryt sändning";
@@ -1201,6 +1216,7 @@
 "Replace All" = "Ersätt allt";
 "Replace guest link" = "Ersätt gästlänk";
 "Replace guest link?" = "Ersätta gästlänken?";
+"Replace queued message…" = "Ersätt meddelandet i kön…";
 "Replace selection" = "Ersätt markering";
 "Replace the server file with your draft?" = "Ersätta filen på servern med ditt utkast?";
 "Replace the webhook?" = "Ersätta webhooken?";
@@ -1240,6 +1256,7 @@
 "Restart" = "Starta om";
 "Restore saved filters" = "Återställ sparade filter";
 "Restore the original checkout, then tap Resume." = "Återställ den ursprungliga arbetskopian och tryck på Återuppta.";
+"Restore the original checkout, then try again." = "Återställ den ursprungliga arbetskopian och försök igen.";
 "Result" = "Resultat";
 "Resume" = "Återuppta";
 "Resume at reset" = "Återuppta vid återställning";
@@ -1271,6 +1288,7 @@
 "Review approval" = "Granska begäran";
 "Review comment" = "Granskningskommentar";
 "Review copies" = "Granska kopior";
+"Review edit" = "Granska redigering";
 "Review feedback" = "Granska synpunkter";
 "Review guest access and messages." = "Granska gäståtkomst och meddelanden.";
 "Review guest messages (%lld)" = "Granska gästmeddelanden (%lld)";
@@ -1279,6 +1297,7 @@
 "Review prompt" = "Granska instruktionen";
 "Review required" = "Granskning krävs";
 "Review the draft before sending." = "Granska utkastet innan du skickar det.";
+"Review the replacement before saving. It keeps the current queued files." = "Granska det nya meddelandet innan du sparar. Filerna i det köade meddelandet behålls.";
 "Review usage access" = "Granska åtkomst till användningsdata";
 "Review Usage in ChatGPT settings." = "Granska dina användningsinställningar i ChatGPT.";
 "Review what the T3 team will receive. Sending is optional." = "Granska vad T3-teamet får. Det är frivilligt att skicka.";
@@ -1317,7 +1336,6 @@
 "Same repository path" = "Samma sökväg till repo";
 "Save checked edits" = "Spara kontrollerade ändringar";
 "Save securely" = "Spara säkert";
-"Save the current text before restoring this message." = "Spara den nuvarande texten innan du återställer meddelandet.";
 "Save" = "Spara";
 "Save a Copy" = "Spara en kopia";
 "Save a Copy…" = "Spara en kopia…";
@@ -1360,6 +1378,7 @@
 "Schedule" = "Schema";
 "Scheduled task" = "Schemalagd uppgift";
 "Scheduled tasks" = "Schemalagda uppgifter";
+"Script not sent. Check the branch in Changes." = "Skriptet skickades inte. Kontrollera grenen under Ändringar.";
 "Script not sent. Check the terminal and choose the script again." = "Skriptet skickades inte. Kontrollera terminalen och välj skriptet igen.";
 "Search" = "Sök";
 "Search issues" = "Sök ärenden";
@@ -1380,6 +1399,7 @@
 "Select all" = "Markera allt";
 "Select all that apply" = "Välj alla som passar";
 "Select at least %lld" = "Välj minst %lld";
+"Select fewer lines to fit the context limit." = "Markera färre rader för att hålla dig inom kontextgränsen.";
 "Select lines" = "Markera rader";
 "Select model" = "Välj modell";
 "Select Text" = "Markera text";
@@ -1559,6 +1579,7 @@
 "Tags" = "Taggar";
 "Take control" = "Ta kontrollen";
 "Tap a line in a file to add a review comment." = "Tryck på en rad i filen för att lägga till en granskningskommentar.";
+"Tap the first and last line to select a range." = "Tryck på första och sista raden för att markera ett intervall.";
 "Tap the first line." = "Tryck på den första raden.";
 "Tap to copy" = "Tryck för att kopiera";
 "Tap to mark a point or drag to mark an area." = "Tryck för att markera en punkt eller dra för att markera ett område.";
@@ -1690,6 +1711,7 @@
 "This machine cannot accept one of the files. Deselect it or choose another machine." = "Den här datorn kan inte ta emot en av filerna. Avmarkera filen eller välj en annan dator.";
 "This machine is already saved. In Settings, hold its name and choose Add route." = "Den här datorn är redan sparad. Håll ned namnet i Inställningar och välj Lägg till rutt.";
 "This message is no longer available." = "Det här meddelandet är inte längre tillgängligt.";
+"This page tried to leave the selected server." = "Sidan försökte lämna den valda servern.";
 "This permanently deletes the thread, its side chats, scheduled tasks and terminal history." = "Tråden, dess sidokonversationer, schemalagda uppgifter och terminalhistorik raderas permanent.";
 "This project cannot create a worktree. Choose a workspace before sending." = "Det går inte att skapa en worktree för det här projektet. Välj en arbetsyta innan du skickar.";
 "This project only" = "Endast det här projektet";
@@ -1806,9 +1828,11 @@
 "Update Draft" = "Uppdatera utkast";
 "Update queued message" = "Uppdatera köat meddelande";
 "Update saved view" = "Uppdatera sparad vy";
+"Update the host to add a worktree." = "Uppdatera värden för att lägga till en worktree.";
 "Update the host to change queued messages." = "Uppdatera värden för att ändra meddelanden i kön.";
 "Update the host to resume this thread safely." = "Uppdatera värden för att återuppta tråden på ett säkert sätt.";
 "Update the host to send queued messages." = "Uppdatera värden för att skicka köade meddelanden.";
+"Update the host to send without resuming the paused queue." = "Uppdatera värden för att skicka meddelanden utan att återuppta kön.";
 "Updated from the server." = "Filen har uppdaterats från servern.";
 "URL or localhost:port" = "URL eller localhost:port";
 "Usage" = "Användning";
@@ -1826,6 +1850,7 @@
 "Use a reset credit for %@?" = "Använda en återställningskredit för %@?";
 "Use a shorter search" = "Använd en kortare söktext";
 "Use as draft" = "Använd som utkast";
+"Use as separate draft" = "Använd som separat utkast";
 "Use credit" = "Använd kredit";
 "Use default" = "Använd standard";
 "Use desktop or web for the webhook URL and signature settings." = "Ställ in webhookens URL och signatur i datorappen eller på webben.";
@@ -1899,6 +1924,7 @@
 "You can leave and come back when it’s ready." = "Du kan lämna vyn och komma tillbaka när guiden är klar.";
 "You do not have terminal access." = "Du saknar åtkomst till terminalen.";
 "Your answer" = "Ditt svar";
+"Your edit" = "Din redigering";
 "Your messages" = "Dina meddelanden";
 "Your organization does not allow this provider. Choose another model." = "Din organisation tillåter inte den här leverantören. Välj en annan modell.";
 "Your organization requires a lower permission level." = "Din organisation kräver en lägre behörighetsnivå.";

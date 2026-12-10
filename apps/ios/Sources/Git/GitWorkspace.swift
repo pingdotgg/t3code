@@ -41,6 +41,17 @@ struct GitRepository: Equatable {
         }
     }
 
+    static func addable(_ folders: [JSON], to taskFolder: JSON) -> [Self] {
+        guard let root = taskFolder["projectRoot"].string, let entries = taskFolder["repositories"].array else { return [] }
+        var taken = Set(entries.compactMap { $0["repositoryPath"].string })
+        taken.insert(root)
+        return folders.compactMap {
+            guard $0["state"] == "git", $0["hasCommits"] != false,
+                  let path = $0["path"].string, !path.isEmpty, taken.insert(path).inserted else { return nil }
+            return Self(name: $0["name"].string ?? path, path: path)
+        }
+    }
+
     static func review(_ request: JSON, url: URL, projectID: String) -> JSON? {
         guard let host = url.host, let number = request["number"].int else { return nil }
         var parts = url.pathComponents.dropFirst()

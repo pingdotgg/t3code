@@ -846,6 +846,19 @@ const make = Effect.gen(function* () {
     "ThreadManagementService.dispatch",
   )(function* (command) {
     yield* ensureCommandTranscripts(command);
+    if (
+      (command.type === "queued-run.start" || command.type === "queue.resume") &&
+      command.queueCheckout !== undefined &&
+      !(yield* hasReceipt(command.commandId))
+    ) {
+      const { thread } = yield* orchestrator.getThreadRecords(command.threadId, []);
+      if (yield* worktreeRestore.matchesCheckout(thread, command.queueCheckout)) {
+        return yield* orchestrator.dispatch({
+          ...command,
+          [Orchestrator.verifiedCheckout]: command.queueCheckout,
+        });
+      }
+    }
     if (command.type !== "message.dispatch") {
       yield* assertDispatchTargetEnabled(command);
       return yield* orchestrator.dispatch(command);

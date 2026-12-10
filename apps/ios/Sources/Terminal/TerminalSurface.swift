@@ -18,6 +18,7 @@ final class TerminalSurface: UIView, UIScrollViewDelegate, UIContextMenuInteract
     var onPaste: (() -> Void)?
     var onSelectText: ((String) -> Void)?
     var fileActions: ((String) -> [UIMenuElement])?
+    var attachAction: ((String) -> UIAction?)?
     var isWritable = false {
         didSet {
             if !isWritable { keyboard.resignFirstResponder() }
@@ -195,8 +196,11 @@ final class TerminalSurface: UIView, UIScrollViewDelegate, UIContextMenuInteract
     ) -> UIContextMenuConfiguration? {
         let text = visibleText
         let files = fileActions?(diagnosticText) ?? []
+        let attach = attachAction?(text)
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
-            var actions = files + [
+            var actions = files
+            if let attach { actions.append(attach) }
+            actions += [
                 UIAction(title: String(localized: "Select Text"), image: UIImage(systemName: "text.cursor")) { [weak self] _ in
                     self?.onSelectText?(text)
                 },

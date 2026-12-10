@@ -103,6 +103,7 @@
 "A new draft includes this URL. Check the branch before sending." = "Этот URL добавлен в новый черновик. Перед отправкой проверьте ветку.";
 "A rule in the agent’s settings requires approval even with full access." = "Правило в настройках агента требует подтверждения даже при полном доступе.";
 "A view with this name already exists." = "Представление с таким названием уже существует.";
+"A separate draft includes only files from this device." = "В отдельном черновике будут только файлы с этого устройства.";
 "About" = "О приложении";
 "Access" = "Доступ";
 "Access changed. Check the list again." = "Права доступа изменились. Проверьте список ещё раз.";
@@ -113,6 +114,8 @@
 "Actions (%lld)" = "Действия (%lld)";
 "Activity" = "Активность";
 "Activity included in the report" = "Действия в отчёте";
+"Add a worktree on this thread’s branch" = "Добавить рабочее дерево для ветки этого треда";
+"Add repository" = "Добавить репозиторий";
 "Add route" = "Добавить маршрут";
 "Add" = "Добавить";
 "Add %@ to favorites" = "Добавить %@ в избранное";
@@ -135,6 +138,7 @@
 "Add to message" = "Добавить к сообщению";
 "Add to thread" = "Добавить в тред";
 "Added" = "Добавлено";
+"Adding %@…" = "Добавление %@…";
 "Adding this project creates the folder if needed." = "При добавлении проекта папка будет создана при необходимости.";
 "Address" = "Адрес";
 "After each turn" = "После каждого хода";
@@ -161,6 +165,7 @@
 "All reviews" = "Все ревью";
 "All states" = "Все состояния";
 "All threads" = "Все треды";
+"All threads using this folder, including archived threads, will use the new folder and its current branch. Files stay in place." = "Все треды, использующие эту папку, в том числе архивные, перейдут на новую папку и её текущую ветку. Файлы останутся на месте.";
 "Allow commands and edits without asking." = "Разрешать выполнение команд и правки без подтверждения.";
 "Allow retries and repair" = "Разрешить повторные попытки и восстановление";
 "Allow" = "Разрешить";
@@ -216,6 +221,7 @@
 "Ask anything" = "Спросите что угодно";
 "Assistant quote" = "Цитата из ответа ассистента";
 "Attach" = "Прикрепить";
+"Attach output to chat" = "Прикрепить вывод к чату";
 "Attach up to 100 files per message." = "К сообщению можно прикрепить до 100 файлов.";
 "Attachment" = "Вложение";
 "Author" = "Автор";
@@ -403,6 +409,7 @@
 "Could not get a pairing code. Enter a code from that machine." = "Не удалось получить код сопряжения. Введите код с того компьютера.";
 "Could not load linked machines." = "Не удалось загрузить список привязанных компьютеров.";
 "Could not load linked machines. Close this request and try again." = "Не удалось загрузить список привязанных компьютеров. Закройте этот запрос и повторите попытку.";
+"Couldn’t open this local server. Check the port and preview tunnel, then reload." = "Не удалось открыть локальный сервер. Проверьте порт и туннель предпросмотра, затем перезагрузите страницу.";
 "Couldn’t resume this thread" = "Не удалось возобновить диалог";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "На другом компьютере создайте привязку в разделе «Общий доступ» и вставьте её код сюда.";
 "Current branch %@" = "Текущая ветка %@";
@@ -599,6 +606,7 @@
 "Enter 1 to 1440 minutes. Leave empty for no limit." = "Введите от 1 до 1440 минут. Оставьте поле пустым, чтобы не задавать лимит.";
 "Enter 10 to 3600 seconds. Leave empty for 120." = "Введите от 10 до 3600 секунд. Оставьте поле пустым для 120.";
 "Enter a file name without a path." = "Введите имя файла без пути.";
+"Enter a local HTTP address with a port, such as localhost:3000." = "Введите локальный HTTP-адрес с портом, например localhost:3000.";
 "Enter a name for this view." = "Введите название представления.";
 "Enter a pairing code instead" = "Ввести код сопряжения вручную";
 "Enter a path on the host. This connection cannot list folders." = "Введите путь на хосте. Это подключение не позволяет просматривать список папок.";
@@ -617,7 +625,6 @@
 "Error" = "Ошибка";
 "Every %@" = "Каждые %@";
 "Every filter must match. Use paths such as body.action or headers.x-event." = "Должны совпасть все фильтры. Используйте пути вроде body.action или headers.x-event.";
-"Every thread that uses this project folder will use the new folder. Files stay in place." = "Все треды, использующие эту папку проекта, перейдут на новую папку. Файлы останутся на месте.";
 "Everyone" = "Все пользователи";
 "Excerpt unavailable" = "Фрагмент кода недоступен";
 "Existing guest links will work again. Anyone with a link can read its shared thread." = "Существующие гостевые ссылки снова заработают. Любой, у кого есть ссылка, сможет прочитать соответствующий тред.";
@@ -731,6 +738,7 @@
 "Implement" = "Реализовать";
 "In one hour" = "Через час";
 "In one week" = "Через неделю";
+"In queue" = "В очереди";
 "In Sharing & access on %@, approve this device if the code matches." = "Если код совпадает, подтвердите устройство в разделе «Общий доступ» на %@.";
 "In T3 Code, open Sharing & access and create a pairing link." = "В T3 Code откройте раздел «Общий доступ» и создайте ссылку для сопряжения.";
 "In use in another worktree" = "Выбрана в другом рабочем дереве";
@@ -836,7 +844,6 @@
 "Loading…" = "Загрузка…";
 "Local" = "Локально";
 "Local draft. Compare before saving." = "Локальный черновик. Сравните версии перед сохранением.";
-"Local servers" = "Локальные серверы";
 "Look up repository" = "Найти репозиторий";
 "Looking up repository…" = "Поиск репозитория…";
 "Low disk space" = "Мало места на диске";
@@ -962,6 +969,7 @@
 "No matching tools." = "Подходящих инструментов нет.";
 "No messages yet" = "Пока нет сообщений";
 "No open terminals." = "Нет сеансов терминала";
+"No other repositories" = "Нет других репозиториев";
 "No output" = "Нет вывода";
 "No permission to read threads" = "Нет прав на чтение тредов";
 "No permission to read usage limits." = "Нет прав на просмотр лимитов использования.";
@@ -1020,6 +1028,7 @@
 "Only the first results are shown. Refine your search to see more." = "Есть ещё результаты поиска. Уточните запрос, чтобы увидеть их.";
 "Open %@" = "Открыть %@";
 "Open Changes" = "Открыть изменения";
+"Open on host" = "Открыть на хосте";
 "Open quote" = "Открыть цитату";
 "Open T3 to refresh" = "Откройте T3 для обновления";
 "Open" = "Открыть";
@@ -1082,12 +1091,17 @@
 "Photos" = "Фото";
 "Pin" = "Закрепить";
 "Pinned" = "Закреплённые";
+"Place the cursor outside a reference or code block." = "Установите курсор за пределами ссылок и блоков кода.";
 "Plan" = "План";
 "Plan actions" = "Действия с планом";
 "Plan copied" = "План скопирован";
 "Plan mode" = "Режим планирования";
 "Post" = "Опубликовать";
 "Preparing triage on %@…" = "Подготовка диагностики на %@…";
+"Preview local server" = "Предпросмотр локального сервера";
+"Preview local server…" = "Предпросмотр локального сервера…";
+"Preview on this device" = "Предпросмотр на этом устройстве";
+"Previous page" = "Предыдущая страница";
 "Previous part" = "Предыдущая часть";
 "Previous Result" = "Предыдущее совпадение";
 "Previous filters" = "Предыдущие фильтры";
@@ -1124,6 +1138,7 @@
 "Queue" = "Очередь";
 "Queue changed · Review edit" = "Очередь изменилась · Проверить правки";
 "Queue next" = "В очередь";
+"Queue paused" = "Очередь приостановлена";
 "Queued for delivery" = "В очереди на отправку";
 "Queued · %@" = "В очереди · %@";
 "Queued · Cancel send" = "В очереди · Отменить отправку";
@@ -1201,6 +1216,7 @@
 "Replace All" = "Заменить все";
 "Replace guest link" = "Заменить гостевую ссылку";
 "Replace guest link?" = "Заменить гостевую ссылку?";
+"Replace queued message…" = "Заменить сообщение в очереди…";
 "Replace selection" = "Заменить выделенное";
 "Replace the server file with your draft?" = "Заменить файл на сервере вашим черновиком?";
 "Replace the webhook?" = "Заменить вебхук?";
@@ -1240,6 +1256,7 @@
 "Restart" = "Перезапустить";
 "Restore saved filters" = "Восстановить сохранённые фильтры";
 "Restore the original checkout, then tap Resume." = "Восстановите исходную рабочую копию и нажмите «Возобновить».";
+"Restore the original checkout, then try again." = "Восстановите исходную рабочую копию и повторите попытку.";
 "Result" = "Результат";
 "Resume" = "Возобновить";
 "Resume at reset" = "Возобновить после сброса";
@@ -1271,6 +1288,7 @@
 "Review approval" = "Проверить запрос";
 "Review comment" = "Комментарий ревью";
 "Review copies" = "Просмотреть копии";
+"Review edit" = "Проверить правки";
 "Review feedback" = "Проверить отзыв";
 "Review guest access and messages." = "Проверьте доступ и сообщения гостя.";
 "Review guest messages (%lld)" = "Проверить сообщения гостя (%lld)";
@@ -1279,6 +1297,7 @@
 "Review prompt" = "Проверить запрос";
 "Review required" = "Требуется ревью";
 "Review the draft before sending." = "Проверьте черновик перед отправкой.";
+"Review the replacement before saving. It keeps the current queued files." = "Перед сохранением проверьте новый текст. Файлы сообщения в очереди сохранятся.";
 "Review usage access" = "Проверить доступ к данным об использовании";
 "Review Usage in ChatGPT settings." = "Проверьте настройки использования в ChatGPT.";
 "Review what the T3 team will receive. Sending is optional." = "Проверьте, что получит команда T3. Отправка необязательна.";
@@ -1317,7 +1336,6 @@
 "Same repository path" = "Тот же путь к репозиторию";
 "Save checked edits" = "Сохранять проверенные изменения";
 "Save securely" = "Сохранить безопасно";
-"Save the current text before restoring this message." = "Сохраните текущий текст перед восстановлением сообщения.";
 "Save" = "Сохранить";
 "Save a Copy" = "Сохранить копию";
 "Save a Copy…" = "Сохранить копию…";
@@ -1360,6 +1378,7 @@
 "Schedule" = "Расписание";
 "Scheduled task" = "Запланированная задача";
 "Scheduled tasks" = "Запланированные задачи";
+"Script not sent. Check the branch in Changes." = "Скрипт не отправлен. Проверьте ветку в разделе «Изменения».";
 "Script not sent. Check the terminal and choose the script again." = "Скрипт не отправлен. Проверьте терминал и выберите скрипт снова.";
 "Search" = "Поиск";
 "Search issues" = "Поиск issue";
@@ -1380,6 +1399,7 @@
 "Select all" = "Выбрать все";
 "Select all that apply" = "Выберите все подходящие варианты";
 "Select at least %lld" = "Выберите не менее %lld";
+"Select fewer lines to fit the context limit." = "Выберите меньше строк, чтобы уложиться в лимит контекста.";
 "Select lines" = "Выбрать строки";
 "Select model" = "Выбрать модель";
 "Select Text" = "Выделить текст";
@@ -1559,6 +1579,7 @@
 "Tags" = "Теги";
 "Take control" = "Взять управление";
 "Tap a line in a file to add a review comment." = "Нажмите на строку файла, чтобы добавить комментарий к ревью.";
+"Tap the first and last line to select a range." = "Нажмите на первую и последнюю строку, чтобы выбрать диапазон.";
 "Tap the first line." = "Нажмите на первую строку.";
 "Tap to copy" = "Нажмите, чтобы скопировать";
 "Tap to mark a point or drag to mark an area." = "Нажмите, чтобы отметить точку, или проведите пальцем, чтобы выделить область.";
@@ -1690,6 +1711,7 @@
 "This machine cannot accept one of the files. Deselect it or choose another machine." = "Этот компьютер не может принять один из файлов. Снимите с него отметку или выберите другой компьютер.";
 "This machine is already saved. In Settings, hold its name and choose Add route." = "Эта машина уже сохранена. В настройках нажмите и удерживайте её название, затем выберите «Добавить маршрут».";
 "This message is no longer available." = "Это сообщение больше недоступно.";
+"This page tried to leave the selected server." = "Страница попыталась перейти за пределы выбранного сервера.";
 "This permanently deletes the thread, its side chats, scheduled tasks and terminal history." = "Ветка, её боковые чаты, запланированные задачи и история терминала будут удалены навсегда.";
 "This project cannot create a worktree. Choose a workspace before sending." = "В этом проекте нельзя создать рабочее дерево. Перед отправкой выберите рабочую область.";
 "This project only" = "Только этот проект";
@@ -1806,9 +1828,11 @@
 "Update Draft" = "Обновить черновик";
 "Update queued message" = "Обновить сообщение в очереди";
 "Update saved view" = "Обновить сохранённое представление";
+"Update the host to add a worktree." = "Обновите сервер, чтобы добавить рабочее дерево.";
 "Update the host to change queued messages." = "Обновите сервер, чтобы менять сообщения в очереди.";
 "Update the host to resume this thread safely." = "Обновите сервер, чтобы безопасно возобновить этот тред.";
 "Update the host to send queued messages." = "Обновите сервер, чтобы отправить сообщения из очереди.";
+"Update the host to send without resuming the paused queue." = "Обновите сервер, чтобы отправлять сообщения, не возобновляя очередь.";
 "Updated from the server." = "Файл обновлён с сервера.";
 "URL or localhost:port" = "URL или localhost:порт";
 "Usage" = "Использование";
@@ -1826,6 +1850,7 @@
 "Use a reset credit for %@?" = "Использовать кредит сброса для %@?";
 "Use a shorter search" = "Сократите запрос";
 "Use as draft" = "Использовать как черновик";
+"Use as separate draft" = "Использовать как отдельный черновик";
 "Use credit" = "Использовать кредит";
 "Use default" = "По умолчанию";
 "Use desktop or web for the webhook URL and signature settings." = "Настройте URL вебхука и подпись в настольном приложении или веб-версии.";
@@ -1899,6 +1924,7 @@
 "You can leave and come back when it’s ready." = "Можно закрыть этот экран и вернуться, когда гид будет готов.";
 "You do not have terminal access." = "У вас нет доступа к терминалу.";
 "Your answer" = "Ваш ответ";
+"Your edit" = "Ваши правки";
 "Your messages" = "Ваши сообщения";
 "Your organization does not allow this provider. Choose another model." = "Организация не разрешает этого провайдера. Выберите другую модель.";
 "Your organization requires a lower permission level." = "Организация требует более низкого уровня разрешений.";

@@ -21,6 +21,7 @@ final class GitViewController: UITableViewController {
     private var subscription: Task<Void, Never>?
     private var folderRequest: Task<Void, Never>?
     private var taskFolder: JSON = .null
+    private var supportsGuardedAdd = false
     private var statusError: String?
     private var activity: String?
     private var result: String?
@@ -166,17 +167,21 @@ final class GitViewController: UITableViewController {
 
     private func loadTaskFolder() {
         folderRequest?.cancel()
-        guard let project, cwd != project.workspaceRoot, !trackedFolders.isEmpty,
+        guard let project, cwd != project.workspaceRoot,
             permissions.contains("filesystem:read")
         else { return }
         folderRequest = Task { [weak self, rpc, cwd] in
             do {
                 let response = try await rpc.call("workspace.taskFolder", ["worktreePath": .string(cwd)])
                 guard let self, !Task.isCancelled else { return }
-                taskFolder = response["taskFolder"]
+                let folder = response["taskFolder"]
+                taskFolder = folder["projectId"].string == project.id &&
+                    folder["projectPath"].string?.utf8.elementsEqual(cwd.utf8) == true ? folder : .null
+                supportsGuardedAdd = response["supportsGuardedAdd"] == true
                 render()
             } catch {
                 guard let self, !Task.isCancelled else { return }
+                taskFolder = .null
                 result = error.localizedDescription
                 render()
             }
@@ -214,13 +219,16 @@ final class GitViewController: UITableViewController {
         } else if local == .null {
             summary.append(Row(title: String(localized: "Reading repository…"), symbol: "t3-folder"))
         } else if local["isRepo"].bool != true {
-            summary.append(Row(title: String(localized: "No repository"), detail: cwd, symbol: "t3-folder"))
-            if !trackedFolders.isEmpty, threadID != nil, canSwitch {
+            let isTask = taskFolder != .null
+            if !isTask {
+                summary.append(Row(title: String(localized: "No repository"), detail: cwd, symbol: "t3-folder"))
+            }
+            if (isTask || !trackedFolders.isEmpty), threadID != nil, canSwitch {
                 summary.append(
                     Row(
                         title: String(localized: "Worktrees"), detail: result, symbol: "t3-folder",
                         action: activity == nil ? { [weak self] in self?.chooseBranch() } : nil))
-            } else if canWrite && trackedFolders.isEmpty {
+            } else if canWrite && trackedFolders.isEmpty && (project == nil || project?.workspaceRoot == cwd) {
                 summary.append(
                     Row(
                         title: activity ?? String(localized: "Initialize Git repository"), detail: result,
@@ -285,8 +293,46 @@ final class GitViewController: UITableViewController {
                             navigationController?.pushViewController(child, animated: true)
                         }))
             }
+            if taskFolder != .null, threadID != nil, canWrite {
+                summary.append(Row(
+                    title: String(localized: "Add repository"),
+                    detail: supportsGuardedAdd ? nil : String(localized: "Update the host to add a worktree."),
+                    symbol: "folder.badge.plus",
+                    action: supportsGuardedAdd && activity == nil ? { [weak self] in self?.chooseRepository() } : nil))
+            }
         }
         tableView.reloadData()
+    }
+
+    private func chooseRepository() {
+        guard let project, let threadID, let subscription = repositorySubscription else {
+            reportFailure(RPCSubscription.changed)
+            return
+        }
+        let picker = GitRepositoryPicker(rpc: rpc, subscription: subscription, projectID: project.id,
+                                         cwd: cwd) { [weak self, cwd] repository in
+            guard let self, self.cwd.utf8.elementsEqual(cwd.utf8), self.threadID == threadID,
+                  repositorySubscription == subscription else { throw RPCSubscription.changed }
+            let input: JSON = [
+                "threadId": .string(threadID), "repositoryPath": .string(repository.path),
+                "expectedProjectId": .string(project.id), "expectedWorktreePath": .string(cwd)
+            ]
+            let updated = try await rpc.call("workspace.addTaskFolderRepository", input, whileActive: subscription)
+            guard self.cwd.utf8.elementsEqual(cwd.utf8), self.threadID == threadID else { return }
+            folderRequest?.cancel()
+            taskFolder = updated
+            render()
+        }
+        navigationController?.pushViewController(picker, animated: true)
+    }
+
+    private var repositorySubscription: RPCSubscription? {
+        guard canWrite, permissions.contains("filesystem:read"), supportsGuardedAdd, activity == nil,
+              let chat = (navigationController as? ThreadTools)?.activeSource,
+              chat.rpc === rpc, chat.threadID == threadID, chat.thread?.projectId == project?.id,
+              chat.thread?.worktreePath?.utf8.elementsEqual(cwd.utf8) == true,
+              chat.workspace?.changingWorkspace != threadID else { return nil }
+        return chat.activeSubscription
     }
 
     private func addWorkingTree() {

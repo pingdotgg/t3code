@@ -41,6 +41,16 @@ final class ChatController: UIViewController {
         guard canWrite, let activeSubscription else { return nil }
         return ChatCommands(rpc: rpc, subscription: activeSubscription)
     }
+    func queueCheckout() throws -> JSON? {
+        guard let thread else { return nil }
+        if workspace?.catalogReady == true, workspace?.catalog?.supportsQueueCheckout == true {
+            return thread.queueCheckout(in: cwd)
+        }
+        guard detail?.queuedRuns.contains(where: { $0["queueHeld"] == true }) != true else {
+            throw ComposerProblem("Update the host to send without resuming the paused queue.")
+        }
+        return nil
+    }
     private var canOperate: Bool {
         guard let workspace, workspace.canOperate else { return false }
         if let thread { return activeSubscription != nil && workspace.changingWorkspace != thread.id }
@@ -196,14 +206,15 @@ final class ChatController: UIViewController {
         resumeButton.menu = filesButton.menu
         addChild(timeline)
         addChild(composer)
-        timeline.onJumpButton = { [weak self] button in
-            guard let self else { return }
+        timeline.onJumpButton = { [weak self] button, history in
+            guard let self else { return button }
             if canCompose {
-                composer.includeJumpButton(button)
+                return composer.includeJumpButton(button, history: history)
             } else {
                 button.configuration?.title = button.accessibilityLabel
                 button.configuration?.imagePadding = 6
                 controls.addArrangedSubview(button)
+                return button
             }
         }
         view.addSubview(timeline.view)
@@ -640,7 +651,7 @@ final class ChatController: UIViewController {
             guard let self, let thread, thread.id == threadID, let commands = liveCommands else { throw WorkspaceError.unavailable }
             guard let selection = composer.selection else { throw WorkspaceError.noModel }
             try composer.validateSelection(selection)
-            try await commands.implementPlan(thread: thread, planID: planID, text: text, selection: selection)
+            try await commands.implementPlan(thread: thread, planID: planID, text: text, selection: selection, queueCheckout: queueCheckout())
             composer.setInteractionMode("default")
             timeline.followAfterSend()
         }
@@ -665,6 +676,7 @@ final class ChatController: UIViewController {
     private func send(_ submission: DraftSubmission) async throws {
         guard canCompose, canOperate else { throw WorkspaceError.readOnly }
         let commands = ChatCommands(rpc: rpc, subscription: activeSubscription)
+        let destination = thread?.queueCheckout(in: cwd)
         let attempt: PendingSend
         let created: ThreadSummary?
         if let pending = composer.pendingSend,
@@ -681,6 +693,7 @@ final class ChatController: UIViewController {
                 return
             }
             try composer.validateSelection(submission.selection)
+            _ = try queueCheckout()
             let uploads = try await composer.upload(message.attachments)
             guard activeSubscription == commands.subscription else { throw RPCSubscription.changed }
             guard canCompose, canOperate else { throw WorkspaceError.readOnly }
@@ -690,7 +703,7 @@ final class ChatController: UIViewController {
                 : nil
             guard canCompose, canOperate else { throw WorkspaceError.readOnly }
             guard !workspaceMissing else { throw RPCError(String(localized: "Missing folder")) }
-            guard selectedWorkspace == submission.workspace else {
+            guard selectedWorkspace == submission.workspace, thread?.queueCheckout(in: cwd) == destination else {
                 throw ComposerProblem("The workspace changed. Check it before sending.")
             }
             // A reopened composer owns the saved draft and can reconcile any earlier attempt.
@@ -700,11 +713,12 @@ final class ChatController: UIViewController {
                 try composer.validateLaunch(submission.selection)
             }
             try composer.validateSelection(submission.selection)
+            let checkout = try queueCheckout()
             attempt = try composer.beginSend(message, threadID: threadID, workspace: target, selection: submission.selection)
             if let thread {
                 try await commands.send(thread: thread, text: submission.text, selection: submission.selection,
                     attachments: uploads, context: context, delivery: submission.delivery, freshContext: message.freshContext,
-                    messageID: attempt.messageID)
+                    messageID: attempt.messageID, queueCheckout: checkout)
                 created = nil
             } else if let target {
                 updateDirectory()
@@ -745,7 +759,7 @@ final class ChatController: UIViewController {
                   let thread, thread.id == id, thread.archivedAt == nil else { throw WorkspaceError.readOnly }
             guard let selection = composer.selection else { throw WorkspaceError.noModel }
             try composer.validateSelection(selection)
-            try await commands.send(thread: thread, text: text, selection: selection, delivery: .queue)
+            try await commands.send(thread: thread, text: text, selection: selection, delivery: .queue, queueCheckout: queueCheckout())
             timeline.followAfterSend()
         }
     }

@@ -79,11 +79,12 @@ final class TerminalViewController: UIViewController {
 
         surface.alpha = 0
         surface.onInput = { [weak self] text, reply in
-            guard let self, reply || command == nil else { return }
+            guard let self, reply || !isReviewingCommand else { return }
             writer?.write(text, as: reply ? .reply : .keys)
         }
         surface.onPaste = { [weak self] in self?.pasteText() }
         surface.fileActions = { [weak self] in self?.fileActions(in: $0) ?? [] }
+        surface.attachAction = { [weak self] in self?.attachAction(for: $0) }
         surface.onSelectText = { [weak self] text in
             guard let self else { return }
             let controller = TerminalTextSelectionViewController(
@@ -253,8 +254,7 @@ final class TerminalViewController: UIViewController {
                     guard !Task.isCancelled else { return }
                     self?.receive(event, id: id, subscription: subscription)
                     if first, startsScript, let self, let pendingScript {
-                        self.pendingScript = nil
-                        sendScript(pendingScript, to: id, firstEvent: event)
+                        await sendScript(pendingScript, to: id, firstEvent: event)
                     }
                     // Only the first snapshot of a tab created from this review can go straight to Insert.
                     if first, event["type"] == "snapshot", let self, let review, command === review,
@@ -375,7 +375,13 @@ final class TerminalViewController: UIViewController {
         attach(sessions.nextID + "-" + UUID().uuidString, start: true, requestedBy: review, script: script)
     }
 
-    private func sendScript(_ run: TerminalScriptRun, to id: String, firstEvent: JSON) {
+    private func sendScript(_ run: TerminalScriptRun, to id: String, firstEvent: JSON) async {
+        defer {
+            if !Task.isCancelled {
+                pendingScript = nil
+                updateControls()
+            }
+        }
         guard firstEvent["type"] == "snapshot", firstEvent["snapshot"]["status"] == "running",
               let tab = attached?.tab, tab.id == id, selection == id, tab.cwd.utf8.elementsEqual(cwd.utf8),
               tab.worktreePath == worktreePath, view.window != nil, command == nil, let writer,
@@ -386,6 +392,18 @@ final class TerminalViewController: UIViewController {
         }
         guard writer.checksProcess else {
             show(String(localized: "This server cannot verify the terminal process. Copy the command instead."))
+            return
+        }
+        // A shell can switch branches without changing the thread or the terminal's metadata.
+        let status = try? await rpc.call("vcs.refreshStatus", ["cwd": .string(cwd), "localOnly": true],
+                                         whileActive: writer.subscription)
+        guard !Task.isCancelled, self.writer === writer else { return }
+        guard let status, run.matchesCheckout(status) else {
+            show(String(localized: "Script not sent. Check the branch in Changes."))
+            return
+        }
+        guard view.window != nil, selection == id, run.isCurrent(in: activeChat) else {
+            show(String(localized: "Script not sent. Check the terminal and choose the script again."))
             return
         }
         writer.write(input, as: .script)
@@ -427,7 +445,7 @@ final class TerminalViewController: UIViewController {
 
     private func updateControls() {
         refreshReview()
-        surface.isWritable = writer != nil && command == nil
+        surface.isWritable = writer != nil && !isReviewingCommand
         keyboard.isEnabled = surface.isWritable
         navigationItem.title = tabLabel
         var choices = sessions.tabs.map { tab in
@@ -458,7 +476,9 @@ final class TerminalViewController: UIViewController {
         var actions: [UIMenuElement] = [
             UIDeferredMenuElement.uncached { [weak self] done in
                 guard let self else { done([]); return }
-                done(fileActions(in: surface.diagnosticText))
+                var items = fileActions(in: surface.diagnosticText)
+                if let action = attachAction(for: surface.visibleText) { items.append(action) }
+                done(items)
             },
             UIMenu(
                 title: String(localized: "Text size"), options: .displayInline,
@@ -574,11 +594,42 @@ final class TerminalViewController: UIViewController {
         return chat
     }
 
-    private var fileChat: ChatController? {
+    private var terminalChat: ChatController? {
         guard view.window != nil, let chat = activeChat, let attached, attached.tab.id == selection,
               attached.tab.cwd.utf8.elementsEqual(cwd.utf8), attached.tab.worktreePath == worktreePath,
-              let workspace = chat.workspace, workspace.socketID == attached.subscription.socketID,
-              workspace.availableActions(for: chat).contains(.files) else { return nil }
+              chat.workspace?.socketID == attached.subscription.socketID else { return nil }
+        return chat
+    }
+
+    private func attachAction(for text: String) -> UIAction? {
+        guard let chat = terminalChat, chat.canCompose, chat.thread?.archivedAt == nil,
+              let attached, text.contains(where: { !$0.isWhitespace }) else { return nil }
+        let label = tabLabel
+        let disabled = chat.composer.editingQueuedRunID != nil || chat.composer.sendBusy || chat.composer.pendingSend != nil
+        return UIAction(title: String(localized: "Attach output to chat"), image: UIImage(systemName: "paperclip"),
+                        attributes: disabled ? .disabled : []) { [weak self, weak chat] _ in
+            guard let self, let chat, terminalChat === chat, self.attached?.subscription == attached.subscription else { return }
+            surface.endEditing(true)
+            let picker = TerminalContextViewController(text: text, terminalID: attached.tab.id, label: label)
+            picker.onAttach = { [weak self, weak chat, weak picker] record in
+                // A full-screen sheet can detach the terminal stream. The captured lines belong to this chat and tab.
+                guard let self, let chat, activeChat === chat, chat.canCompose, chat.thread?.archivedAt == nil,
+                      selection == attached.tab.id else { throw WorkspaceError.unavailable }
+                try chat.composer.insertTerminalContext(record)
+                picker?.dismiss(animated: true) { [weak self, weak chat] in
+                    guard let self, let chat, activeChat === chat else { return }
+                    (navigationController?.parent as? ToolPane)?.showThread()
+                    chat.focusComposerIfVisible()
+                }
+            }
+            let nav = UINavigationController(rootViewController: picker)
+            (navigationController as? ThreadTools)?.placeSheet(nav)
+            present(nav, animated: true)
+        }
+    }
+
+    private var fileChat: ChatController? {
+        guard let chat = terminalChat, chat.workspace?.availableActions(for: chat).contains(.files) == true else { return nil }
         return chat
     }
 

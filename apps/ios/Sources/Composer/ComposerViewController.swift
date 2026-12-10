@@ -104,7 +104,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     private var lastUpload: (files: [ComposerAttachment], values: [JSON], date: Date)?
     private var sending: Set<String> = []
     private var promoted: [String: String] = [:]
-    private var queuedIDs: Set<String>?
+    private var queuedRuns: [JSON]?
     private var queuedItems: [JSON] = []
     private var savingEdit = false
     private var stopping = false
@@ -134,6 +134,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     private let models = UIButton(type: .system)
     private let stop = UIButton(type: .system)
     private let send = UIButton(type: .system)
+    private weak var messageIndex: UIButton?
     private lazy var actions = UIStackView(arrangedSubviews: [models, stop, send])
     private lazy var surface = ComposerStack(rows: [existingFiles, files], content: [input])
     private lazy var column = ComposerStack(rows: [notice, rewindNotice, freshNotice, editNotice, savedDraft, offlineButton],
@@ -170,7 +171,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         stopping = false
         lastUpload = nil
         workspaceCommands.invalidate()
-        queuedIDs = nil
+        queuedRuns = nil
         queuedItems = []
         let edit = ComposerDrafts.read(draftID + "/edit")
         draft = edit.edit == nil ? ComposerDrafts.read(draftID) : edit
@@ -371,26 +372,13 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     }
 
     private func restoreOffline(_ send: OfflineSend) {
-        guard let key = draftKey, !sendBusy, draft.pendingSend == nil,
-              let index = draft.queue.firstIndex(of: send), ComposerDrafts.readIfValid(key) == draft else { return }
-        let message = send.attempt.message
-        do {
-            try validateRestore(message.attachments)
-            guard draft.text.utf16.count + message.text.utf16.count + (draft.text.isEmpty ? 0 : 2) <= ComposerDraft.maxInputLength else {
-                throw ComposerProblem("Save the current text before restoring this message.")
-            }
-        } catch { self.error(error.localizedDescription); return }
+        let first = draft.queue.first == send
+        guard let key = draftKey, !sendBusy, editor.markedTextRange == nil,
+              ComposerDrafts.readIfValid(key) == draft, draft.restoreOffline(send) else { return }
         let workspace = (parent as? ChatController)?.workspace
-        if index == 0 { workspace?.offlineSends.removeValue(forKey: key)?.cancel() }
-        draft.queue.remove(at: index)
-        // A follow-up may depend on the message being withdrawn.
-        if index < draft.queue.count { draft.queue[index].paused = true }
-        // A cold preview omits provider options. Keep following the live thread on reconnect.
-        if !draft.hasContent && send.cachedModelFingerprint == nil { draft.choice = send.selection }
-        if message.freshContext { draft.freshContext = true }
-        draft.appendText(message.text, references: message.references, first: true)
-        draft.attachments = message.attachments + draft.attachments
+        if first { workspace?.offlineSends.removeValue(forKey: key)?.cancel() }
         error(nil)
+        editor.undoManager?.removeAllActions(withTarget: editor)
         showDraft()
         if threadID == nil { (parent as? ChatController)?.updateWorkspaceTitle() }
         persist()
@@ -743,6 +731,40 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         bind(references, at: offset)
     }
 
+    func insertTerminalContext(_ record: JSON) throws {
+        guard let key = draftKey, threadID != nil, !sendBusy, draft.pendingSend == nil, draft.edit == nil,
+              editor.isEditable, editor.markedTextRange == nil, ComposerDrafts.readIfValid(key) == draft,
+              record["kind"] == "terminal", let label = ComposerReference.label(record),
+              let selection = Range(editor.selectedRange, in: draft.text) else {
+            throw ComposerProblem("Open a writable draft first.")
+        }
+        // Attaching output from another pane must not replace a selection in the composer.
+        let index = selection.upperBound
+        let caret = index.utf16Offset(in: draft.text)
+        let before = draft.text[..<index].last?.isWhitespace == false ? " " : ""
+        let insertion = before + label + " "
+        let range = NSRange(location: caret + before.utf16.count, length: label.utf16.count)
+        var next = draft
+        next.adjustReferences(replacing: NSRange(location: caret, length: 0), delta: insertion.utf16.count)
+        next.text.insert(contentsOf: insertion, at: index)
+        next.references = ((next.references ?? []) + [ComposerReference(range: range, record: record)])
+            .sorted { $0.range.location < $1.range.location }
+        let wire = next.message.wire
+        guard let records = wire.context?["records"].array, records.contains(record),
+              (draft.references?.count ?? 0) + 1 == next.references?.count else {
+            throw ComposerProblem("Place the cursor outside a reference or code block.")
+        }
+        guard records.count <= 200 else { throw ComposerProblem("Remove some references before sending.") }
+        guard wire.text.utf16.count <= ComposerDraft.maxInputLength else {
+            throw ComposerProblem("Messages can contain up to 120,000 characters.")
+        }
+        draft = next
+        displayDraftText()
+        editor.selectedRange = NSRange(location: NSMaxRange(range) + 1, length: 0)
+        textViewDidChange(editor)
+        persist()
+    }
+
     func prefill(_ text: String, selection: ChatSelection? = nil) throws {
         guard target != nil, !isRewinding else { throw ComposerProblem("Open a writable draft first.") }
         try validateRestore([])
@@ -815,10 +837,9 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         editor.textStorage.delegate = self
         view.backgroundColor = .black
         editor.delegate = self
-        let quoteTap = UITapGestureRecognizer(target: self, action: #selector(tapQuote(_:)))
-        quoteTap.delegate = self
-        quoteTap.cancelsTouchesInView = false
-        editor.addGestureRecognizer(quoteTap)
+        let referenceTap = UITapGestureRecognizer(target: self, action: #selector(tapReference(_:)))
+        referenceTap.delegate = self
+        editor.addGestureRecognizer(referenceTap)
         editor.completions = suggestions
         editor.submit = { [weak self] alternate in
             guard let self else { return }
@@ -880,8 +901,12 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         editNotice.accessibilityHint = String(localized: "Cancel editing")
         editNotice.addAction(UIAction { [weak self] _ in self?.cancelEdit() }, for: .touchUpInside)
         savedDraft.accessibilityIdentifier = "composer.savedDraft"
-        savedDraft.showsMenuAsPrimaryAction = true
         savedDraft.preferredMenuElementOrder = .fixed
+        savedDraft.addAction(UIAction { [weak self] _ in
+            guard let self, !savedDraft.showsMenuAsPrimaryAction, let key = draftKey,
+                  let item = draft.savedMessages?.first, item.fromQueue else { return }
+            reviewEdit(item, key: key)
+        }, for: .touchUpInside)
         savedDraft.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
             done(self?.savedDraftMenu() ?? [])
         }])
@@ -923,12 +948,22 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         UIMenuSystem.main.setNeedsRebuild()
     }
 
-    func includeJumpButton(_ button: UIButton) {
-        guard button.superview !== actions else { return }
-        let width = button.widthAnchor.constraint(equalToConstant: 44)
-        width.priority = .init(999)
-        width.isActive = true
-        actions.insertArrangedSubview(button, at: 0)
+    func includeJumpButton(_ button: UIButton, history: UIAction) -> UIView {
+        let index = UIButton(configuration: .plain(), primaryAction: history)
+        index.configuration?.title = nil
+        index.configuration?.contentInsets = .zero
+        index.tintColor = .label
+        index.accessibilityLabel = history.title
+        index.accessibilityIdentifier = "timeline.history"
+        messageIndex = index
+        let group = UIStackView(arrangedSubviews: [index, button])
+        for item in [index, button] {
+            let width = item.widthAnchor.constraint(equalToConstant: 44)
+            width.priority = .init(999)
+            width.isActive = true
+        }
+        actions.insertArrangedSubview(group, at: 0)
+        return group
     }
 
     private func configureInput() {
@@ -984,6 +1019,11 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         let height = view.window?.bounds.height ?? .infinity
         let width = view.bounds.width - 24
         let room = width - 96 - models.intrinsicContentSize.width - (stop.isHidden || send.isHidden ? 0 : 44)
+        if let messageIndex {
+            let hide = width < 410 || room < 196 || editor.textStorage.length > 0 ||
+                traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+            if messageIndex.isHidden != hide { messageIndex.isHidden = hide }
+        }
         let needsRoom: Bool
         if editor.textStorage.length == 0 {
             needsRoom = width > 0 && max(width * 0.35, editor.placeholder.intrinsicContentSize.width + 12) > room
@@ -1907,18 +1947,39 @@ private extension ComposerViewController {
 
 extension ComposerViewController: UIGestureRecognizerDelegate {
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        draft.references?.contains { $0.record["kind"] == "assistant-citation" } == true
+        reference(at: touch.location(in: editor)) != nil
     }
 
+    // Only a tap on an actionable reference takes priority over the text view's caret menu.
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
-                           shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool { true }
+                           shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard let tap = otherGestureRecognizer as? UITapGestureRecognizer, tap.numberOfTapsRequired == 1 else { return false }
+        return tap.view?.isDescendant(of: editor) == true
+    }
 
-    @objc private func tapQuote(_ tap: UITapGestureRecognizer) {
-        let point = tap.location(in: editor)
-        guard let character = editor.characterRange(at: point), editor.firstRect(for: character).contains(point) else { return }
-        let offset = editor.offset(from: editor.beginningOfDocument, to: character.start)
-        guard let ref = draft.references?.first(where: { NSLocationInRange(offset, $0.range) }) else { return }
-        openQuote(ref)
+    private func reference(at point: CGPoint) -> ComposerReference? {
+        guard let references = draft.references, editor.markedTextRange == nil, !sendBusy,
+              let position = editor.closestPosition(to: point) else { return nil }
+        let offset = editor.offset(from: editor.beginningOfDocument, to: position)
+        return references.first { ref in
+            guard ref.record["kind"] == "assistant-citation" || ref.record["kind"] == "terminal",
+                  offset >= ref.range.location, offset <= NSMaxRange(ref.range),
+                  let start = editor.position(from: editor.beginningOfDocument, offset: ref.range.location),
+                  let end = editor.position(from: start, offset: ref.range.length),
+                  let range = editor.textRange(from: start, to: end) else { return false }
+            return editor.selectionRects(for: range).contains {
+                !$0.rect.isEmpty && $0.rect.insetBy(dx: -6, dy: -6).contains(point)
+            }
+        }
+    }
+
+    @objc private func tapReference(_ tap: UITapGestureRecognizer) {
+        guard presentedViewController == nil, let ref = reference(at: tap.location(in: editor)) else { return }
+        if let reader = TerminalContextViewController.reader(for: ref.record) {
+            present(reader, animated: true)
+        } else {
+            openQuote(ref)
+        }
     }
 
     func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
@@ -1952,7 +2013,7 @@ extension ComposerViewController: UIGestureRecognizerDelegate {
 }
 
 extension ComposerViewController {
-    func editQueued(run: JSON, item: JSON) {
+    func editQueued(run: JSON, item: JSON, reviewing saved: ComposerDraft.SavedMessage? = nil) {
         guard !isRewinding, !importing, sending.isEmpty, !deliveringMessage, draft.queue.isEmpty, !savingEdit else { return }
         guard draft.pendingSend == nil else {
             error(String(localized: "Check the previous send before changing this draft."))
@@ -1973,7 +2034,7 @@ extension ComposerViewController {
                     guard self.target?.id == target.id, full["id"].string == id, full["textOmitted"] != true else {
                         throw ComposerProblem("This queued message cannot be edited.")
                     }
-                    editQueued(run: run, item: full)
+                    editQueued(run: run, item: full, reviewing: saved)
                 } catch { self.error(error.localizedDescription) }
             }
             return
@@ -1982,7 +2043,13 @@ extension ComposerViewController {
             ? current
             : catalog?.selection(modelSelection: run["modelSelection"], runtimeMode: current?.runtimeMode,
                                  interactionMode: current?.interactionMode)
-        guard let edit = QueuedEdit(run: run, item: item, selection: choice), isCurrent(edit) else {
+        let edit = QueuedEdit(run: run, item: item, selection: choice)
+        if let saved, let key = draftKey {
+            let queued = edit.flatMap { isCurrent($0) && $0.revision?.id == saved.queuedMessageID ? $0 : nil }
+            presentEditReview(saved, key: key, queued: queued)
+            return
+        }
+        guard let edit, isCurrent(edit) else {
             error(String(localized: "This queued message cannot be edited."))
             return
         }
@@ -1995,19 +2062,19 @@ extension ComposerViewController {
     }
 
     func updateQueuedRuns(_ runs: [JSON], items: [JSON]) {
-        queuedIDs = Set(runs.compactMap { $0["id"].string })
+        queuedRuns = runs
         queuedItems = items
         recoverFinishedEdit()
     }
 
     private func isCurrent(_ edit: QueuedEdit) -> Bool {
-        guard queuedIDs?.contains(edit.runID) == true, let revision = edit.revision,
+        guard queuedRuns?.contains(where: { $0["id"].string == edit.runID }) == true, let revision = edit.revision,
               let item = queuedItems.first(where: { $0["runId"].string == edit.runID }) else { return false }
         return QueuedMessageRevision(item) == revision
     }
 
     private func recoverFinishedEdit() {
-        guard let edit = draft.edit, queuedIDs != nil, !savingEdit, !importing, !isCurrent(edit) else { return }
+        guard let edit = draft.edit, queuedRuns != nil, !savingEdit, !importing, !isCurrent(edit) else { return }
         finishEdit(keepChanges: edit.changed(draft), focusEditor: false)
     }
 
@@ -2018,6 +2085,7 @@ extension ComposerViewController {
         }
         let title = first.fromQueue ? String(localized: "Queue changed · Review edit")
             : messages.count == 1 ? String(localized: "Saved draft") : String(localized: "Saved drafts")
+        savedDraft.showsMenuAsPrimaryAction = !first.fromQueue || messages.count > 1
         if savedDraft.configuration?.title != title {
             var config = UIButton.Configuration.plain()
             config.title = title
@@ -2047,13 +2115,65 @@ extension ComposerViewController {
                 })
                 present(alert, animated: true)
             }
+            if item.fromQueue {
+                return UIAction(title: String(localized: "Review edit"), subtitle: item.preview,
+                                image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
+                    self?.reviewEdit(item, key: key)
+                }
+            }
             return UIMenu(title: item.preview, options: .displayInline, children: [swap, discard])
         }
     }
 
+    private func reviewEdit(_ saved: ComposerDraft.SavedMessage, key: String) {
+        guard draftKey == key, !sendBusy, draft.savedMessages?.contains(saved) == true else { return }
+        if let id = saved.queuedRunID, let run = queuedRuns?.first(where: { $0["id"].string == id }),
+           let item = queuedItems.first(where: { $0["runId"].string == id }), enabled, draft.queue.isEmpty,
+           activeSubscription != nil, catalogReady, catalog?.supportsQueuePreconditions == true {
+            editQueued(run: run, item: item, reviewing: saved)
+        } else {
+            presentEditReview(saved, key: key, queued: nil)
+        }
+    }
+
+    private func presentEditReview(_ saved: ComposerDraft.SavedMessage, key: String, queued: QueuedEdit?) {
+        guard presentedViewController == nil, draftKey == key, draft.savedMessages?.contains(saved) == true else { return }
+        let replace: (() -> Void)? = queued.map { edit in
+            { [weak self, activeSubscription] in
+                guard let self, draftKey == key else { return }
+                guard let activeSubscription, self.activeSubscription == activeSubscription, enabled, !sendBusy,
+                      catalogReady, catalog?.supportsQueuePreconditions == true, draft.queue.isEmpty,
+                      ComposerDrafts.readIfValid(key) == draft, isCurrent(edit) else {
+                    error(String(localized: "The chat changed. Select the message again."))
+                    return
+                }
+                do {
+                    let replacement = try saved.replacing(edit)
+                    guard draft.takeSavedMessage(saved, discard: true) else { return }
+                    save()
+                    draft = replacement
+                    error(nil)
+                    editor.undoManager?.removeAllActions(withTarget: editor)
+                    showDraft()
+                    persist()
+                } catch { self.error(error.localizedDescription) }
+            }
+        }
+        let review = QueueEditReviewController(saved: saved, queued: queued, replace: replace, separate: { [weak self] in
+            self?.takeSavedDraft(saved, key: key, discard: false)
+        }, discard: { [weak self] in
+            self?.takeSavedDraft(saved, key: key, discard: true)
+        })
+        present(UINavigationController(rootViewController: review), animated: true)
+    }
+
     private func takeSavedDraft(_ item: ComposerDraft.SavedMessage, key: String, discard: Bool) {
-        guard !sendBusy, draftKey == key, ComposerDrafts.readIfValid(key) == draft,
-              draft.takeSavedMessage(item, discard: discard) else { return }
+        guard draftKey == key else { return }
+        guard !sendBusy, editor.markedTextRange == nil, ComposerDrafts.readIfValid(key) == draft,
+              draft.takeSavedMessage(item, discard: discard) else {
+            error(String(localized: "The chat changed. Select the message again."))
+            return
+        }
         if discard {
             save()
             updateSend()

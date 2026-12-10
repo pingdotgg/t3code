@@ -5,6 +5,7 @@ struct SentReference: Sendable {
         case machine(String)
         case thread(machine: String, id: String)
         case pullRequest(number: Int, title: String, url: URL)
+        case terminal(JSON)
     }
 
     let label: String
@@ -24,8 +25,10 @@ struct SentReference: Sendable {
         }
         switch record["kind"] {
         case "assistant-citation":
-            guard let citation, citation.label == label else { return nil }
+            guard let citation, citation.matchesLabel(label) else { return nil }
             target = .thread(machine: citation.machine, id: citation.thread)
+        case "terminal":
+            target = .terminal(record)
         case "environment":
             guard let machine = id("environmentId") else { return nil }
             target = .machine(machine)
@@ -132,6 +135,10 @@ extension ChatController {
 
     func inspectReference(_ reference: SentReference) {
         guard workspace?.chat === self, isChatVisible, presentedViewController == nil else { return }
+        if case let .terminal(record) = reference.target {
+            if let reader = TerminalContextViewController.reader(for: record) { present(reader, animated: true) }
+            return
+        }
         // A linked child or older settled thread may be outside the current shell.
         guard case let .thread(id, threadID) = reference.target, let owner = referenceMachine(id),
               owner.shellReady, let socket = owner.socketID, !owner.snapshot.threads.contains(where: { $0.id == threadID }) else {
@@ -201,6 +208,8 @@ extension ChatController {
             return (owner, owner.shellReady ? name : name + " · " + offline)
         }
         switch reference.target {
+        case .terminal:
+            return ReferenceDetails(message: reference.label)
         case .machine(let id):
             guard let (owner, name) = machine(id) else { return unavailable }
             let message = String(localized: "Linked machine") + " · " + name

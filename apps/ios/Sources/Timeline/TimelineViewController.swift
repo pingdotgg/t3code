@@ -44,8 +44,8 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     private let layout = TimelineLayout()
     private lazy var list = UICollectionView(frame: .zero, collectionViewLayout: layout)
     private lazy var listTop = list.topAnchor.constraint(equalTo: view.topAnchor)
-    var onJumpButton: ((UIButton) -> Void)?
-    private(set) var jumpButton: UIButton?
+    var onJumpButton: ((UIButton, UIAction) -> UIView)?
+    private weak var jumpControls: UIView?
     private weak var messageIndex: MessageIndexController?
     private var findSession: TimelineFindSession?
     private var lastQuery: String?
@@ -286,8 +286,8 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
 
     private func updateJump() {
         let hidden = followsEnd || bottom - list.contentOffset.y < max(96, viewport.height / 4)
-        if let jumpButton {
-            if jumpButton.isHidden != hidden { jumpButton.isHidden = hidden }
+        if let jumpControls {
+            if jumpControls.isHidden != hidden { jumpControls.isHidden = hidden }
             return
         }
         guard !hidden, let onJumpButton else { return }
@@ -299,19 +299,17 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         config.cornerStyle = .capsule
         config.contentInsets = .zero
         let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in self?.scrollToBottom() })
-        button.menu = UIMenu(children: [
-            UIAction(title: String(localized: "Your messages"), image: UIImage(systemName: "list.bullet")) {
-                [weak self] _ in self?.showMessageIndex()
-            }
-        ])
+        let history = UIAction(title: String(localized: "Your messages"), image: UIImage(systemName: "list.bullet")) {
+            [weak self] _ in self?.showMessageIndex()
+        }
+        button.menu = UIMenu(children: [history])
         button.accessibilityIdentifier = "timeline.jump"
         button.accessibilityLabel = String(localized: "Jump to latest message")
         button.translatesAutoresizingMaskIntoConstraints = false
         let height = button.heightAnchor.constraint(equalToConstant: 44)
         height.priority = .init(999)
         height.isActive = true
-        jumpButton = button
-        onJumpButton(button)
+        jumpControls = onJumpButton(button, history)
     }
 
     override func viewDidAppear(_ animated: Bool) {

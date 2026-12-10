@@ -65,17 +65,33 @@ struct ComposerDraft: Codable, Equatable {
         let choice: ChatSelection?
         let modelHint: DraftModel?
         let fromQueue: Bool
+        let queuedRunID: String?
+        let queuedMessageID: String?
+        let queuedFileNames: [String]?
 
         init(_ draft: ComposerDraft) {
             message = draft.message
             choice = draft.choice
             modelHint = draft.modelHint
             fromQueue = draft.edit != nil
+            queuedRunID = draft.edit?.runID
+            queuedMessageID = draft.edit?.revision?.id
+            queuedFileNames = draft.edit?.files.compactMap { $0["name"].string }
         }
 
         var preview: String {
             let text = message.text.prefix(85).split(whereSeparator: \.isWhitespace).joined(separator: " ")
             return ([text] + message.attachments.prefix(2).map(\.name)).filter { !$0.isEmpty }.joined(separator: " · ")
+        }
+
+        func replacing(_ edit: QueuedEdit) throws -> ComposerDraft {
+            guard let queuedMessageID, edit.runID == queuedRunID, edit.revision?.id == queuedMessageID else {
+                throw ComposerProblem("The chat changed. Select the message again.")
+            }
+            try ComposerAttachment.validate(message.attachments, existing: edit.files)
+            // Start from the version on screen, including files added since the conflict.
+            return ComposerDraft(text: message.text, references: message.references, attachments: message.attachments,
+                                 choice: edit.originalSelection, edit: edit)
         }
     }
 
@@ -94,18 +110,38 @@ struct ComposerDraft: Codable, Equatable {
         guard edit == nil, pendingSend == nil, var messages = savedMessages,
               let index = messages.firstIndex(of: saved) else { return false }
         messages.remove(at: index)
-        if !discard {
-            if !text.isEmpty || !attachments.isEmpty { messages.insert(SavedMessage(self), at: index) }
-            text = saved.message.text
-            references = saved.message.references
-            attachments = saved.message.attachments
-            freshContext = saved.message.freshContext ? true : nil
-            choice = saved.choice
-            choiceSubmitted = nil
-            modelHint = saved.modelHint
-        }
         savedMessages = messages.isEmpty ? nil : messages
+        if !discard {
+            switchMessage(to: saved.message, choice: saved.choice, hint: saved.modelHint, savingAt: index)
+        }
         return true
+    }
+
+    mutating func restoreOffline(_ send: OfflineSend) -> Bool {
+        guard edit == nil, pendingSend == nil, let index = queue.firstIndex(of: send) else { return false }
+        queue.remove(at: index)
+        // A follow-up may depend on the message being withdrawn.
+        if index < queue.count { queue[index].paused = true }
+        // A cold preview omits provider options. Keep following the live selection unless it was changed explicitly.
+        let followsThread = send.cachedModelFingerprint != nil && send.selection == send.previous
+        let hint = modelHint?.matches(send.selection) == true ? modelHint : nil
+        switchMessage(to: send.attempt.message, choice: followsThread ? nil : send.selection, hint: hint, savingAt: 0)
+        return true
+    }
+
+    private mutating func switchMessage(to message: DraftMessage, choice: ChatSelection?, hint: DraftModel?, savingAt index: Int) {
+        if !text.isEmpty || !attachments.isEmpty {
+            var messages = savedMessages ?? []
+            messages.insert(SavedMessage(self), at: index)
+            savedMessages = messages
+        }
+        text = message.text
+        references = message.references
+        attachments = message.attachments
+        freshContext = message.freshContext ? true : nil
+        self.choice = choice
+        choiceSubmitted = nil
+        modelHint = hint
     }
 
     var message: DraftMessage {
@@ -171,6 +207,7 @@ struct ComposerDraft: Codable, Equatable {
         }
         freshContext = freshContext ?? source.freshContext
         queue += source.queue
+        if let saved = source.savedMessages { savedMessages = (savedMessages ?? []) + saved }
     }
 
     mutating func acknowledge(_ submitted: DraftMessage) {

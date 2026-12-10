@@ -29,6 +29,12 @@ struct TerminalScriptRun {
         return script.isCurrent(in: project, catalog: catalog)
     }
 
+    func matchesCheckout(_ status: JSON) -> Bool {
+        guard let isRepo = status["isRepo"].bool, let ref = status.object?["refName"] else { return false }
+        guard let branch else { return ref == .null }
+        return isRepo && ref.string?.utf8.elementsEqual(branch.utf8) == true
+    }
+
     fileprivate func start(from sender: UIViewController, reviewLines: Bool = true) {
         guard let chat = source, sender.viewIfLoaded?.window != nil,
               sender === chat ? chat.isChatVisible : chat.threadTools?.topViewController === sender else { return }
@@ -76,7 +82,7 @@ extension ChatController {
             let enabled = run != nil && threadTools?.isReviewingCommand != true
             let label = visibleApprovalText(script.label)
             let subtitle = script.input == nil ? String(localized: "Use visible text and line breaks only.") : script.command
-            return UIAction(title: String(localized: "Run \(label)"), subtitle: subtitle, image: UIImage(systemName: script.symbol),
+            return UIAction(title: label, subtitle: subtitle, image: UIImage(systemName: script.symbol),
                             attributes: enabled ? [] : .disabled) { [weak sender] _ in
                 if let sender { run?.start(from: sender) }
             }
@@ -85,7 +91,7 @@ extension ChatController {
             guard terminal != nil else { return nil }
             items.append(UIAction(title: String(localized: "No project scripts"), attributes: .disabled) { _ in })
         }
-        if terminal != nil { return UIMenu(options: .displayInline, children: items) }
-        return UIMenu(title: String(localized: "Run script"), image: UIImage(systemName: "play"), children: items)
+        return UIMenu(title: String(localized: "Run script"), image: UIImage(systemName: "play"),
+                      options: terminal == nil ? [] : .displayInline, children: items)
     }
 }

@@ -965,7 +965,17 @@ it.live("adds a repository to an existing task folder on the thread's branch", (
       const late = yield* repository("shop/tools/late");
       const taken = yield* repository("shop/taken");
 
-      const withWeb = yield* taskFolders.addRepository({ threadId, repositoryPath: web });
+      const addWeb = {
+        threadId,
+        repositoryPath: web,
+        expectedProjectId: projectId,
+        expectedWorktreePath: root,
+      };
+      const stale = yield* taskFolders
+        .addRepository({ ...addWeb, expectedWorktreePath: path.join(tmp, "previous-task") })
+        .pipe(Effect.flip);
+      assert.include(stale.detail, "changed");
+      const withWeb = yield* taskFolders.addRepository(addWeb);
       assert.deepEqual(
         withWeb.repositories.map((entry) => entry.worktreePath),
         [path.join(root, "api"), path.join(root, "web")],

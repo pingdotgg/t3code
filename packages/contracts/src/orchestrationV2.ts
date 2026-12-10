@@ -915,6 +915,13 @@ export const OrchestrationV2RunOutput = Schema.Struct({
 });
 export type OrchestrationV2RunOutput = typeof OrchestrationV2RunOutput.Type;
 
+const RunCheckout = Schema.Struct({
+  projectId: ProjectId,
+  directory: TrimmedNonEmptyString,
+  branch: OrchestrationV2AppThread.fields.branch,
+  worktreePath: OrchestrationV2AppThread.fields.worktreePath,
+});
+
 export const OrchestrationV2Run = Schema.Struct({
   id: RunId,
   threadId: ThreadId,
@@ -954,15 +961,12 @@ export const OrchestrationV2Run = Schema.Struct({
   ),
   delegatedCompletion: Schema.optional(OrchestrationV2DelegatedCompletionCohort),
   workspacePreparation: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
-  /** An offline reply can wait in the host queue across a checkout change or restart. */
-  expectedCheckout: Schema.optional(
-    Schema.Struct({
-      projectId: ProjectId,
-      directory: TrimmedNonEmptyString,
-      branch: OrchestrationV2AppThread.fields.branch,
-      worktreePath: OrchestrationV2AppThread.fields.worktreePath,
-    }),
-  ),
+  /** The checkout the host must verify before sending this turn to a provider. */
+  expectedCheckout: Schema.optional(RunCheckout),
+  /** A later Resume must not silently adopt a different checkout from the thread. */
+  resumeCheckout: Schema.optional(RunCheckout),
+  /** An online reply can still steer its own turn, but needs a checkout check if it starts separately. */
+  guardQueuedStart: Schema.optional(Schema.Literal(true)),
   /** Starts a new provider conversation; earlier runs stay visible but never reach the provider. */
   freshContext: Schema.optional(Schema.Boolean),
   /** The JSON Schema of the result this run was asked to return as data. */
@@ -4000,6 +4004,10 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("message.dispatch"),
+    /** A new message does not approve previously paused work. */
+    preserveHeldQueue: Schema.optional(Schema.Literal(true)),
+    /** Bind an online message to this checkout if it waits in the queue. */
+    queueCheckout: Schema.optional(RunCheckout),
     /** Explicit Resume can release a held queue. Bind it to the state the user reviewed. */
     ifUnchangedSinceSequence: Schema.optional(NonNegativeInt),
     manualContinuationModes: Schema.optional(
@@ -4121,12 +4129,14 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("queue.resume"),
+    queueCheckout: Schema.optional(RunCheckout),
     commandId: CommandId,
     threadId: ThreadId,
     ifUnchangedSinceSequence: Schema.optional(NonNegativeInt),
   }),
   Schema.Struct({
     type: Schema.Literal("queued-run.start"),
+    queueCheckout: Schema.optional(RunCheckout),
     commandId: CommandId,
     threadId: ThreadId,
     runId: RunId,

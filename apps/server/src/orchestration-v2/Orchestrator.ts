@@ -447,13 +447,43 @@ type RunInterruptCommand = Extract<OrchestrationV2Command, { readonly type: "run
 // Only the host's preflight can set this. Git runs before the thread lock, while
 // the decision below owns receipt replay and the check against current thread state.
 export const verifiedCheckout = Symbol("verifiedCheckout");
+type Checkout = NonNullable<OrchestrationV2Run["expectedCheckout"]>;
 type DispatchMessage = Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }> & {
-  readonly [verifiedCheckout]?: OrchestrationV2Run["expectedCheckout"];
+  readonly [verifiedCheckout]?: Checkout;
+};
+type QueueStart = Extract<
+  OrchestrationV2Command,
+  { readonly type: "queued-run.start" | "queue.resume" }
+> & {
+  readonly [verifiedCheckout]?: Checkout;
 };
 type DispatchCommand =
-  | Exclude<OrchestrationV2ServerCommand, { readonly type: "run.interrupt" | "message.dispatch" }>
+  | Exclude<
+      OrchestrationV2ServerCommand,
+      { readonly type: "run.interrupt" | "message.dispatch" | QueueStart["type"] }
+    >
+  | QueueStart
   | DispatchMessage
   | RunInterruptCommand;
+
+function checkoutAt(thread: OrchestrationV2AppThread, directory: string): Checkout {
+  const { projectId, branch, worktreePath } = thread;
+  return { projectId, directory, branch, worktreePath };
+}
+
+function sameCheckout(target: Checkout, original: Checkout): boolean {
+  return (
+    target.projectId === original.projectId &&
+    target.directory === original.directory &&
+    target.branch === original.branch &&
+    target.worktreePath === original.worktreePath
+  );
+}
+
+function canStartInCheckout(run: OrchestrationV2Run, checkout: Checkout): boolean {
+  const original = run.expectedCheckout ?? run.resumeCheckout;
+  return original === undefined || sameCheckout(checkout, original);
+}
 
 export interface OrchestratorV2DispatchResult {
   readonly sequence: number;
@@ -3349,6 +3379,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : "automatic-queue";
       const startingRun: OrchestrationV2Run = {
         ...queuedRun,
+        ...(queuedRun.resumeCheckout &&
+          (queuedRun.guardQueuedStart
+            ? { expectedCheckout: queuedRun.resumeCheckout }
+            : { resumeCheckout: checkoutAt(projection.thread, executionCwd) })),
         providerThreadId: queuedProviderThread.id,
         ordinal,
         status: "starting",
@@ -8072,6 +8106,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: "This thread can no longer be resumed from that run.",
         });
       }
+      if (
+        checkout !== undefined &&
+        (!canStartInCheckout(source, checkout) ||
+          projection.runs.some(
+            (run) =>
+              run.status === "queued" &&
+              run.queueHeld === true &&
+              !canStartInCheckout(run, checkout),
+          ))
+      ) {
+        return yield* new OrchestratorCommandRejectedError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: CHECKOUT_REFUSAL,
+        });
+      }
       if (modes !== undefined) {
         yield* refuseAboveDispatchModeLimit(command, command.threadId, modes);
         // Use the ordinary mode changes, including provider detach. Each change sees the
@@ -8858,8 +8908,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       modelSelection = queueTailModelSelection(projection);
     }
     yield* ensureGoalCommandSupported(command, command, modelSelection.instanceId);
-    // Client messages resume held queues; server continuations and scheduled tasks do not.
-    // Provider failure or usage limits re-hold the queue.
+    // A separate send should not approve an edit kept on hold by another client.
+    // Clients that predate preserveHeldQueue resume the queue with their next send.
     const worktreeSetupUnresolved = checkoutSetupPending(projection);
     const sentByUserFromClient =
       command.steerFollowUpOfRunId === undefined &&
@@ -8867,7 +8917,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (command.creationSource === "web" || command.creationSource === "mobile") &&
       command.scheduledTaskId === undefined;
     const heldRunsToRelease =
-      sentByUserFromClient && startsOrQueuesRun && !worktreeSetupUnresolved
+      sentByUserFromClient &&
+      !command.preserveHeldQueue &&
+      startsOrQueuesRun &&
+      !worktreeSetupUnresolved
         ? projection.runs.filter((run) => run.status === "queued" && run.queueHeld === true)
         : [];
     const releasedAt = yield* DateTime.now;
@@ -8881,9 +8934,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runId: held.id,
         providerInstanceId: held.providerInstanceId,
         occurredAt: releasedAt,
-        payload: { ...held, queueHeld: false },
+        payload: { ...held, queueHeld: false, ...(checkout && { expectedCheckout: checkout }) },
       });
     }
+    // Deferred launches have no checkpoint scope until workspace setup finishes.
+    // Keep their original root in case Stop arrives during preparation.
+    const resumeLocation = Effect.fnUntraced(function* (cwd: string | undefined) {
+      if (!sentByUserFromClient || checkout !== undefined) return {};
+      const thread = projection.thread;
+      const directory =
+        cwd ??
+        thread.worktreePath ??
+        Option.getOrUndefined(yield* projects.get(thread.projectId).pipe(mapDispatchError(command)))
+          ?.workspaceRoot;
+      return directory === undefined ? {} : { resumeCheckout: checkoutAt(thread, directory) };
+    });
     if (shouldQueue) {
       if (pendingMergeBackTransfers.length > 0) {
         return yield* new OrchestratorDispatchError({
@@ -8985,6 +9050,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const queueIsHeld = projection.runs.some(
         (candidate) => candidate.status === "queued" && candidate.queueHeld === true,
       );
+      const location = yield* resumeLocation(checkpointScope?.cwd);
+      if (
+        command.queueCheckout !== undefined &&
+        (location.resumeCheckout === undefined ||
+          !sameCheckout(location.resumeCheckout, command.queueCheckout))
+      ) {
+        return yield* new OrchestratorCommandRejectedError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: CHECKOUT_REFUSAL,
+        });
+      }
       // Buffered wakes need a T3 run for output the CLI already started producing.
       // Stop still holds wakes that arrive before the active run settles.
       const wakeSkipsHold =
@@ -9031,6 +9108,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         rootNodeId,
         activeAttemptId: attemptId,
         status: "queued",
+        ...location,
+        ...(command.queueCheckout === undefined ? {} : { guardQueuedStart: true }),
         ...(command.explicitQueue === true ? { explicitQueue: true as const } : {}),
         ...(steerWhenReadyRunId === undefined ? {} : { steerWhenReadyRunId }),
         // A restart cancels its run; nobody knows whether the provider read the steer, so a person decides.
@@ -9478,6 +9557,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         rootNodeId,
         activeAttemptId: attemptId,
         status: dispatchMode.type === "defer_start" ? "preparing" : "starting",
+        ...(yield* resumeLocation(checkpointScope?.cwd)),
         queuePosition: null,
         requestedAt: now,
         startedAt: null,
@@ -10332,6 +10412,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       status: "starting",
       queuePosition: null,
       requestedAt: now,
+      ...(yield* resumeLocation(checkpointScope.cwd)),
       startedAt: null,
       completedAt: null,
       checkpointId: null,
@@ -14126,7 +14207,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         nodeId: state.rootNode.id,
         providerInstanceId: state.run.providerInstanceId,
         occurredAt: now,
-        payload: { ...state.run, status: "starting" },
+        payload: {
+          ...state.run,
+          ...(state.run.resumeCheckout && {
+            resumeCheckout: checkoutAt(projection.thread, checkpointScope.cwd),
+          }),
+          status: "starting",
+        },
       });
       yield* Ref.update(effects, (existing) => [
         ...existing,
@@ -17858,6 +17945,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             });
           }
         }
+        const checkout = command[verifiedCheckout];
+        if (
+          command.queueCheckout !== undefined &&
+          (checkout === undefined ||
+            !sameCheckout(checkout, checkoutAt(thread, checkout.directory)) ||
+            (command.type === "queued-run.start"
+              ? command.expectedMessage === undefined
+              : command.ifUnchangedSinceSequence === undefined) ||
+            queued.some(
+              (run) =>
+                (selectedRun === undefined || run.id === selectedRun.id) &&
+                !canStartInCheckout(run, checkout),
+            ))
+        ) {
+          return yield* new OrchestratorCommandRejectedError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: CHECKOUT_REFUSAL,
+          });
+        }
         const nextRun = selectedRun ?? queuedRunsInDeliveryOrder(projection)[0];
         const nextInstanceId =
           nextRun === undefined
@@ -17944,6 +18051,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             payload: {
               ...run,
               queueHeld: keepHold,
+              ...(checkout && (selectedRun === undefined || selectedRun.id === run.id)
+                ? { expectedCheckout: checkout }
+                : {}),
               ...(position === -1 ? {} : { queuePosition: position + 1 }),
             },
           });

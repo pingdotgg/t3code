@@ -1,14 +1,14 @@
 import Foundation
 
-// The editor and saved drafts use the visible label and its UTF-16 range. Only a
-// selection from the picker can bind that text to a machine, thread or change.
+// The editor and saved drafts use the visible label and its UTF-16 range.
+// Typing the label alone never adds context to a message.
 struct ComposerReference: Codable, Equatable, Sendable {
     var range: NSRange
     let record: JSON
 
     var citation: AssistantCitation? {
         guard record["kind"] == "assistant-citation", let source = record["source"].string,
-              let citation = AssistantCitation(source), citation.label == record["label"].string else { return nil }
+              let citation = AssistantCitation(source), citation.matchesLabel(record["label"].string) else { return nil }
         return citation
     }
 
@@ -18,6 +18,7 @@ struct ComposerReference: Codable, Equatable, Sendable {
               record["contextId"].string != nil else { return nil }
         switch record["kind"] {
         case "thread", "environment": return "@" + label
+        case "terminal" where record["text"].string != nil: return label
         case "review-comment" where record["pullRequest"]["number"].int != nil: return label
         default: return nil
         }
@@ -36,7 +37,7 @@ struct ComposerReference: Codable, Equatable, Sendable {
             index[id] = index[id] == nil ? record : .null
         }
         var bindings: [(Range<String.Index>, JSON)] = []
-        let pattern = #/\[([^\[\]\n]{0,512})\]\(t3-context:\/\/v1\/(thread|environment|review-comment)\/([A-Za-z0-9_-]{1,128})\)/#
+        let pattern = #/\[([^\[\]\n]{0,512})\]\(t3-context:\/\/v1\/(thread|environment|review-comment|terminal)\/([A-Za-z0-9_-]{1,128})\)/#
         for match in text.matches(of: pattern) {
             guard let record = index[String(match.3)], record["kind"].string == String(match.2),
                   record["label"].string?.utf8.elementsEqual(match.1.utf8) == true else { continue }
@@ -137,6 +138,17 @@ struct ComposerReference: Codable, Equatable, Sendable {
          "contextId": .string(contextID("environment_" + id)), "environmentId": .string(id)]
     }
 
+    static func terminal(id: String, label: String, lines: ClosedRange<Int>, text: String) -> JSON {
+        let name = clean(label, fallback: "Terminal")
+        return [
+            "version": 1, "kind": "terminal", "contextId": .string(UUID().uuidString),
+            "label": .string(ThreadSearchQuery.trim("\(name) · visible lines \(lines.lowerBound)–\(lines.upperBound)")),
+            "terminalId": .string(id), "terminalLabel": .string("\(name) (visible output)"),
+            "lineStart": .number(Double(lines.lowerBound)), "lineEnd": .number(Double(lines.upperBound)),
+            "text": .string(text)
+        ]
+    }
+
     static func pullRequest(_ entry: JSON) -> JSON? {
         guard let number = entry["number"].int, number > 0, let url = ReviewItem.webURL(entry["url"]),
               let title = entry["title"].string, let head = entry["headBranch"].string,
@@ -168,7 +180,7 @@ extension ComposerDraft {
     mutating func setComment(_ comment: String, for reference: ComposerReference) throws -> NSRange {
         guard var bindings = references, let index = bindings.firstIndex(of: reference),
               let span = Range(reference.range, in: text), let citation = reference.citation,
-              text[span].utf8.elementsEqual(citation.label.utf8) else {
+              citation.matchesLabel(String(text[span])) else {
             throw ComposerProblem("The draft changed. Open the quote again.")
         }
         let note = comment.trimmingCharacters(in: .whitespacesAndNewlines)

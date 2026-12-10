@@ -867,7 +867,12 @@ export const layer: Layer.Layer<
           ? projection.messages.find((source) => source.id === resumeSource.userMessageId)
           : undefined;
       const providerMessage = unsentResumeMessage ?? message;
-      const checkout = run.expectedCheckout ?? resumeSource?.expectedCheckout;
+      // An undelivered prompt can span several interrupted Resume attempts. Its
+      // original checkout takes precedence over a later thread snapshot.
+      const checkout =
+        resumeSource?.expectedCheckout ??
+        (run.expectedCheckout && resumeSource?.resumeCheckout) ??
+        run.expectedCheckout;
       const refuseCheckout = Effect.gen(function* () {
         yield* settleRunBeforeStart({
           run,
