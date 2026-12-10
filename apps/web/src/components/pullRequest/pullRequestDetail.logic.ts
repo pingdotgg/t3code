@@ -7,13 +7,16 @@ import {
 import { stripInlineContextReferences } from "~/lib/composerContextReferences";
 import type { Nodes } from "hast";
 import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
+import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 
 import { markdownHtmlComments, markdownTree } from "~/markdown/wordsHast";
 import {
   sourceControlClients,
   type ChangeRequestTerminology,
 } from "@t3tools/client-runtime/source-control-clients";
+import { projectChangeRequestUrl } from "@t3tools/client-runtime/change-request-links";
 import * as Schema from "effect/Schema";
+import type { AsyncResult } from "effect/reactivity";
 import {
   COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
   GitCommandError,
@@ -44,7 +47,6 @@ import {
   type VcsRef,
 } from "@t3tools/contracts";
 import {
-  legacyThreadPullRequestKey,
   resolveThreadCurrentPullRequestLink,
   threadPullRequestKeysEqual,
   visibleThreadPullRequests,
@@ -235,14 +237,6 @@ export function threadPullRequestPanelTarget(thread: {
   readonly branchPullRequest?: ThreadLinkedPullRequest | null | undefined;
 }) {
   const current = resolveThreadCurrentPullRequestLink(thread.pullRequests ?? []);
-  const legacy = thread.linkedPullRequest;
-  if (
-    current !== null &&
-    legacy != null &&
-    threadPullRequestKeysEqual(current, legacyThreadPullRequestKey(legacy))
-  ) {
-    return legacy;
-  }
   if (current !== null) {
     return {
       projectId: thread.projectId,
@@ -252,7 +246,7 @@ export function threadPullRequestPanelTarget(thread: {
       url: current.url,
     };
   }
-  return legacy ?? thread.branchPullRequest ?? null;
+  return thread.linkedPullRequest ?? thread.branchPullRequest ?? null;
 }
 
 export function pullRequestHandoffLabels(inThisThread: boolean, resolve: MessageResolver = m) {
@@ -729,10 +723,12 @@ export type PullRequestLinkSubject =
 const LINK_EXCERPT_LENGTH = 280;
 
 /** The words of a markdown body, without markup, HTML or images, for a short preview. */
-function markdownExcerpt(body: string): string | null {
+function markdownExcerpt(body: string, githubEmoji: boolean): string | null {
   const words: string[] = [];
-  const visit = (node: Nodes) => {
-    if (node.type === "text") words.push(node.value);
+  const visit = (node: Nodes, inCode = false) => {
+    if (node.type === "text") {
+      words.push(githubEmoji && !inCode ? expandGithubEmojiAliases(node.value) : node.value);
+    }
     if (node.type === "element" && (node.tagName === "br" || node.tagName === "img"))
       words.push(" ");
     if (node.type === "element" && node.tagName === "pre") return;
@@ -752,7 +748,8 @@ function markdownExcerpt(body: string): string | null {
         }
       }
     }
-    if ("children" in node) for (const child of node.children) visit(child);
+    const code = inCode || (node.type === "element" && node.tagName === "code");
+    if ("children" in node) for (const child of node.children) visit(child, code);
   };
   visit(markdownTree(body, { skipHtml: true }));
   const text = words.join("").replace(/\s+/gu, " ").trim();
@@ -795,7 +792,11 @@ export function pullRequestLinkSubject(
     author: found.author,
     createdAt: found.createdAt,
     reviewState: comment?.reviewState ?? null,
-    excerpt: markdownExcerpt(found.body),
+    // The comment renders GitHub's emoji shortcodes, so its excerpt does too.
+    excerpt: markdownExcerpt(
+      found.body,
+      sourceControlClients.parseChangeRequestUrl(url)?.definition.kind === "github",
+    ),
   };
 }
 
@@ -1552,7 +1553,7 @@ export function isPullRequestNotFound(failure: unknown): boolean {
   return isPullRequestOperationError(failure) && failure.reason === "not-found";
 }
 
-const OPERATION_PREFIX = /^Pull request operation \w+ failed:\s*/iu;
+const OPERATION_PREFIX = /^(?:Pull request|Issue) operation \w+ failed:\s*/iu;
 
 const HOST_LABELS = sourceControlClients.definitions
   .map((definition) => definition.label.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"))
@@ -1681,6 +1682,36 @@ export function resolvePullRequestReferenceHost(
   return host === null ? reference : { ...reference, host };
 }
 
+/**
+ * The provider that serves a reference and its page there. A reference naming another host than
+ * the project's (a TanStack Source PR in a GitHub checkout) belongs to that host, not the project.
+ */
+export function pullRequestReferenceHostTarget(
+  reference: PullRequestRef,
+  identity: RepositoryIdentity | null | undefined,
+): { readonly provider: SourceControlProviderKind | undefined; readonly url: string | null } {
+  // Only another forge's own public host is foreign: a self-hosted project host has no public
+  // definition, and stays the project's.
+  const definition =
+    reference.host === undefined
+      ? undefined
+      : sourceControlClients.findByPublicHost(reference.host);
+  if (reference.host === undefined || !definition || definition.kind === identity?.provider) {
+    return {
+      provider: identity?.provider,
+      url: projectChangeRequestUrl(identity, reference.repository, reference.number),
+    };
+  }
+  return {
+    provider: definition.kind,
+    url: definition.changeRequestUrl({
+      host: reference.host,
+      repository: reference.repository,
+      number: reference.number,
+    }),
+  };
+}
+
 interface PullRequestDetailSnapshotRef {
   readonly host?: string | undefined;
   readonly projectId: string;
@@ -1773,6 +1804,40 @@ export function resolveDisplayedPullRequestDetail(input: {
   return link !== undefined && (link.authority ?? link.host) === input.reference.host.toLowerCase()
     ? input.cached
     : null;
+}
+
+export type PullRequestActivityTab = "summary" | "guide" | "timeline" | "code";
+
+export function pullRequestTabUsesActivity(tab: PullRequestActivityTab): boolean {
+  return tab !== "guide";
+}
+
+export function shouldLoadPullRequestActivity(input: {
+  readonly activeTab: PullRequestActivityTab;
+  readonly mountedTabs?: ReadonlySet<PullRequestActivityTab> | null;
+  readonly activityIntent?: boolean;
+  readonly backgroundThread?: boolean;
+  readonly hasTimelineReveal?: boolean;
+}): boolean {
+  if (input.backgroundThread === true) return false;
+  if (input.hasTimelineReveal === true || input.activityIntent === true) return true;
+  if (pullRequestTabUsesActivity(input.activeTab)) return true;
+  if (input.mountedTabs != null) {
+    for (const mounted of input.mountedTabs) {
+      if (pullRequestTabUsesActivity(mounted)) return true;
+    }
+  }
+  return false;
+}
+
+export function shouldRefreshPullRequestActivityRead(
+  result: AsyncResult.AsyncResult<unknown, unknown>,
+  staleTimeMs: number,
+  now = Date.now(),
+): boolean {
+  if (result.waiting) return false;
+  if (result._tag === "Failure") return true;
+  return result._tag === "Success" && now - result.timestamp >= staleTimeMs;
 }
 
 const OBSERVATION_STAMPS = new Set(["observedAt", "readAt"]);

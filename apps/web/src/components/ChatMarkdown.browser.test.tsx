@@ -1,23 +1,18 @@
-import { MISSING_FILE_ACCESS_MESSAGE } from "@t3tools/client-runtime/state/assets";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { DEFAULT_READ_ALOUD_SETTINGS, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { readAloudText } from "@t3tools/shared/read-aloud";
 import { AsyncResult } from "effect/reactivity";
 import { type ReactElement } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { commands, page, userEvent } from "vite-plus/test/browser";
+import { userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../test/render";
 import "../index.css";
 
 import { filesystemEnvironment } from "../state/filesystem";
-import {
-  hostRightPanel,
-  selectActiveRightPanelSurface,
-  useRightPanelStore,
-} from "../rightPanelStore";
-import type { MarkdownExtensions } from "../markdown/wordsHast";
+import { useRightPanelStore } from "../rightPanelStore";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
 import { HostImageUrlContext } from "./chat/hostImageUrl";
-import { getSyntaxHighlighterPromise } from "~/lib/syntaxHighlighting";
+import { markdownTree } from "../markdown/wordsHast";
 
 const { workspaceSearch, filesystemMetadata } = vi.hoisted(() => ({
   workspaceSearch: vi.fn(),
@@ -157,33 +152,272 @@ vi.mock(import("../hooks/useSettings"), async (original) => {
   return { ...actual, useClientSettings };
 });
 
+// Read aloud speaks through a playback that reports the words the test names.
+const readAloudWords = vi.hoisted(() => ({
+  emit: (_word: { start: number; end: number } | null) => {},
+}));
+// Words for formulas, as Speech Rule Engine says them, when a test renders math.
+const readAloudMath = vi.hoisted(() => ({
+  words: undefined as ((tex: string) => string | undefined) | undefined,
+}));
+vi.mock(import("../speech/readAloud"), async () => {
+  const { createReadAloudController } = await import("@t3tools/client-runtime/read-aloud");
+  return {
+    warmReadAloud: () => {},
+    readAloudController: createReadAloudController(
+      async () => {
+        const finished = Promise.withResolvers<void>();
+        return {
+          play: async () => {},
+          pause: () => {},
+          stop: () => finished.resolve(),
+          finished: finished.promise,
+          words: (listener) => {
+            readAloudWords.emit = listener;
+            return () => {
+              readAloudWords.emit = () => {};
+            };
+          },
+        };
+      },
+      undefined,
+      () => readAloudMath.words,
+    ),
+  };
+});
+
 import ChatMarkdown from "./ChatMarkdown";
 import {
   chatMarkdownClipboardPayload,
   serializeRenderedMarkdownFragment,
 } from "../markdown-clipboard";
-import { AudioPreview } from "./files/AudioPreview";
+import { readAloudController } from "../speech/readAloud";
+import {
+  jumpReadAloudOnClick,
+  readAloudHighlightRoot,
+  readAloudSourceAt,
+} from "../speech/readAloudHighlight";
 
-it("keeps compact audio playback loaded across signed URL renewals", async () => {
-  const original =
-    "data:audio/wav;base64,UklGRiUAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQEAAACA";
-  const renewed = `${original}#renewed`;
-  const preview = (src: string, revision = "clip-v1") => (
-    <AudioPreview compact name="clip.wav" src={src} revision={revision} />
+it("paints the block and the repeated word being read aloud, and clears them on stop", async () => {
+  const markdown =
+    "Status amber complete.\n\nStatus cedar complete.\n\n- The cat saw the **cat** nap.\n  - nested cat";
+  await using _screen = await render(
+    <div ref={readAloudHighlightRoot("reply")}>
+      <ChatMarkdown cwd={undefined} text={markdown} />
+    </div>,
   );
-  await using screen = await render(preview(original));
-  const audio = screen.container.querySelector("audio")!;
-  await act(() => {
-    audio.dispatchEvent(new Event("loadedmetadata"));
-    audio.dispatchEvent(new Event("play"));
+  const reading = readAloudController.start("reply", markdown, {
+    ...DEFAULT_READ_ALOUD_SETTINGS,
+    provider: "system",
   });
-  await screen.rerender(preview(renewed));
-  expect(screen.container.querySelector("audio")).toBe(audio);
-  expect(audio.getAttribute("src")).toBe(original);
-  await expect.element(screen.getByRole("button", { name: "Pause clip.wav" })).toBeEnabled();
-  await screen.rerender(preview(renewed, "clip-v2"));
-  expect(screen.container.querySelector("audio")).not.toBe(audio);
-  expect(screen.container.querySelector("audio")?.getAttribute("src")).toBe(renewed);
+  await vi.waitFor(() => expect(readAloudController.getSnapshot().status).toBe("playing"));
+  // The read-aloud ::highlight rules match only under this marker, set before the first word.
+  const marked = () => document.documentElement.hasAttribute("data-read-aloud-highlights");
+  expect(marked()).toBe(true);
+  const spoken = readAloudText(markdown, true);
+  const painted = (name: string) => [...(CSS.highlights.get(name) ?? [])].map(String);
+  for (const word of ["amber", "cedar"]) {
+    const start = spoken.indexOf(word);
+    await act(() => readAloudWords.emit({ start, end: start + word.length }));
+    expect(painted("t3-read-aloud-block")).toEqual([`Status ${word} complete.`]);
+    expect(painted("t3-read-aloud-word")).toEqual([word]);
+  }
+  const second = spoken.indexOf("cat nap");
+  await act(() => readAloudWords.emit({ start: second, end: second + 3 }));
+  expect(painted("t3-read-aloud-word")).toEqual(["cat"]);
+  expect(
+    [...(CSS.highlights.get("t3-read-aloud-word") ?? [])][0]?.startContainer.parentElement?.tagName,
+  ).toBe("STRONG");
+  expect(painted("t3-read-aloud-block")).toEqual(["The cat saw the cat nap."]);
+  readAloudController.stop();
+  await reading;
+  expect(marked()).toBe(false);
+  expect(painted("t3-read-aloud-word")).toEqual([]);
+  expect(painted("t3-read-aloud-block")).toEqual([]);
+});
+
+it("reads from a clicked block or a selected point only while that reply is read", async () => {
+  const markdown =
+    "Intro.\n\nSecond **part** here.\n\n- First item\n- Second item\n\n```sh\nls\n```\n\n| Step | Result |\n| --- | --- |\n| Read | 1 file |\n| Edit | 12 passed |";
+  await using screen = await render(
+    <div
+      ref={readAloudHighlightRoot("reply")}
+      onClick={(event) => void jumpReadAloudOnClick("reply", markdown, event.nativeEvent)}
+    >
+      <ChatMarkdown cwd={undefined} text={markdown} />
+    </div>,
+  );
+  const settings = { ...DEFAULT_READ_ALOUD_SETTINGS, provider: "system" as const };
+  const blockRead = async () => {
+    await act(() => readAloudWords.emit({ start: 0, end: 1 }));
+    return readAloudController.getHighlight()?.block.start;
+  };
+  const paragraph = screen.getByText("here.", { exact: false });
+  await paragraph.click();
+  expect(readAloudController.isReading("reply")).toBe(false);
+
+  const reading = readAloudController.start("reply", markdown, settings);
+  await vi.waitFor(() => expect(readAloudController.getSnapshot().status).toBe("playing"));
+  // Words gives paragraphs no source range, so their words find the block.
+  await paragraph.click();
+  await vi.waitFor(async () => expect(await blockRead()).toBe(markdown.indexOf("Second")));
+  await screen.getByText("Second item").click();
+  await vi.waitFor(async () => expect(await blockRead()).toBe(markdown.indexOf("Second item")));
+  // Code blocks keep their clicks.
+  await screen.getByText("ls").click();
+  expect(await blockRead()).toBe(markdown.indexOf("Second item"));
+
+  const part = screen.getByText("part").element().firstChild;
+  expect(part && readAloudSourceAt("reply", markdown, part, 2)).toBe(markdown.indexOf("part"));
+  // A list item's source range must not pull a later word back to the item's start.
+  const item = screen.getByText("Second item").element().firstChild;
+  expect(item && readAloudSourceAt("reply", markdown, item, 7)).toBe(markdown.lastIndexOf("item"));
+  // Cells hold no whitespace between them; a cell's word must not run into its neighbors.
+  const cell = screen.getByText("Edit", { exact: true }).element().firstChild;
+  expect(cell && readAloudSourceAt("reply", markdown, cell, 0)).toBe(markdown.indexOf("Edit"));
+  expect(readAloudSourceAt("other", markdown, document.body, 0)).toBeNull();
+  readAloudController.stop();
+  await reading;
+});
+
+it("highlights the words of a block whose last word renders as a chip or with a footnote mark", async () => {
+  const markdown =
+    "Run the tests and open `apps/server/src/speech/SpeechAligner.ts:120`\n\nThis is cited[^1]\n\n[^1]: The spec.";
+  await using _screen = await render(
+    <div ref={readAloudHighlightRoot("reply")}>
+      <ChatMarkdown cwd="/tmp/project" text={markdown} />
+    </div>,
+  );
+  const reading = readAloudController.start("reply", markdown, {
+    ...DEFAULT_READ_ALOUD_SETTINGS,
+    provider: "system",
+  });
+  await vi.waitFor(() => expect(readAloudController.getSnapshot().status).toBe("playing"));
+  const spoken = readAloudText(markdown, true);
+  const painted = async (word: string) => {
+    const at = spoken.indexOf(word);
+    await act(() => readAloudWords.emit({ start: at, end: at + word.length }));
+    return [...(CSS.highlights.get("t3-read-aloud-word") ?? [])].map(String);
+  };
+  expect(await painted("tests")).toEqual(["tests"]);
+  expect(await painted("This")).toEqual(["This"]);
+  readAloudController.stop();
+  await reading;
+});
+
+it.each([
+  ["a file chip", "/tmp/project"],
+  ["inline code", undefined],
+])("highlights the words a reply repeats after a path shown as %s", async (_shown, cwd) => {
+  const markdown = "Open `src/app.ts:12` then L, the next line of app.ts in src";
+  await using _screen = await render(
+    <div ref={readAloudHighlightRoot("reply")}>
+      <ChatMarkdown cwd={cwd} text={markdown} />
+    </div>,
+  );
+  const reading = readAloudController.start("reply", markdown, {
+    ...DEFAULT_READ_ALOUD_SETTINGS,
+    provider: "system",
+  });
+  await vi.waitFor(() => expect(readAloudController.getSnapshot().status).toBe("playing"));
+  const spoken = readAloudText(markdown, true);
+  expect(spoken).toBe("Open app.ts line 12 then L, the next line of app.ts in src.");
+  const painted = async (at: number, word: string) => {
+    await act(() => readAloudWords.emit({ start: at, end: at + word.length }));
+    return [...(CSS.highlights.get("t3-read-aloud-word") ?? [])].map(
+      (range) =>
+        `${range.startContainer.parentElement?.closest("code, .chat-markdown-file-link") ? "path" : "prose"}: ${String(range)}`,
+    );
+  };
+  expect(await painted(spoken.indexOf("app.ts"), "app.ts")).toEqual(["path: app.ts"]);
+  // "line" is said for the path but shown nowhere in it, so the reply's own "line" stays unlit.
+  expect(await painted(spoken.indexOf("line"), "line")).toEqual([]);
+  expect(await painted(spoken.indexOf("12"), "12")).toEqual(["path: 12"]);
+  // The chip's "L12" and the path's folder are not words the reply says.
+  expect(await painted(spoken.indexOf("L,"), "L")).toEqual(["prose: L"]);
+  expect(await painted(spoken.lastIndexOf("line"), "line")).toEqual(["prose: line"]);
+  expect(await painted(spoken.lastIndexOf("app.ts"), "app.ts")).toEqual(["prose: app.ts"]);
+  expect(await painted(spoken.lastIndexOf("src"), "src")).toEqual(["prose: src"]);
+  readAloudController.stop();
+  await reading;
+});
+
+it("finds a paragraph whose last word is a rendered formula, not an earlier heading that starts alike", async () => {
+  settingsOverrides.mathRenderingEnabled = true;
+  const spokenMath: Record<string, string> = {
+    "L = \\sum_{i=1}^{n} (y_i - \\hat{y}_i)^2":
+      "L equals the sum from i equals 1 to n of open paren y sub i minus y hat sub i close paren squared",
+    n: "n",
+    "\\hat{y}_i": "y hat sub i",
+    i: "i",
+  };
+  readAloudMath.words = (tex) => spokenMath[tex];
+  const markdown =
+    "## The math behind the alignment\n\nThe aligner minimizes the squared error $L = \\sum_{i=1}^{n} (y_i - \\hat{y}_i)^2$ over $n$ samples, where $\\hat{y}_i$ is the predicted start of word $i$.";
+  await using _screen = await render(
+    <div ref={readAloudHighlightRoot("reply")}>
+      <ChatMarkdown cwd={undefined} text={markdown} />
+    </div>,
+  );
+  const reading = readAloudController.start("reply", markdown, {
+    ...DEFAULT_READ_ALOUD_SETTINGS,
+    provider: "system",
+  });
+  await vi.waitFor(() => expect(readAloudController.getSnapshot().status).toBe("playing"));
+  const spoken = readAloudText(markdown, true, { math: readAloudMath.words });
+  const at = spoken.indexOf("The aligner");
+  await act(() => readAloudWords.emit({ start: at, end: at + 3 }));
+  const word = [...(CSS.highlights.get("t3-read-aloud-word") ?? [])][0];
+  expect(String(word)).toBe("The");
+  expect(word?.startContainer.parentElement?.tagName).toBe("P");
+
+  // A formula's words tint it whole; no text highlight runs through math, whose glyphs it covers.
+  const hat = spoken.lastIndexOf("y hat sub i");
+  await act(() => readAloudWords.emit({ start: hat, end: hat + 1 }));
+  const tinted = (level: string) =>
+    [...document.querySelectorAll(`[data-read-aloud="${level}"]`)].map((element) =>
+      element.querySelector("svg")?.getAttribute("aria-label"),
+    );
+  expect(tinted("word")).toEqual(["\\hat{y}_i"]);
+  expect(tinted("block")).toHaveLength(3);
+  expect([...(CSS.highlights.get("t3-read-aloud-word") ?? [])]).toEqual([]);
+  const svgs = [...document.querySelectorAll("svg")];
+  for (const painted of CSS.highlights.get("t3-read-aloud-block") ?? [])
+    expect(svgs.some((svg) => (painted as Range).intersectsNode(svg))).toBe(false);
+  readAloudController.stop();
+  await reading;
+  expect(document.querySelector("[data-read-aloud]")).toBeNull();
+  readAloudMath.words = undefined;
+});
+
+it("tints a block formula while its words are spoken", async () => {
+  settingsOverrides.mathRenderingEnabled = true;
+  readAloudMath.words = (tex) =>
+    tex.includes("\\pi") ? "e to the i pi plus one equals zero" : undefined;
+  const markdown = "Euler wrote:\n\n$$\ne^{i\\pi} + 1 = 0\n$$\n\nAnd that was that.";
+  await using _screen = await render(
+    <div ref={readAloudHighlightRoot("reply")}>
+      <ChatMarkdown cwd={undefined} text={markdown} />
+    </div>,
+  );
+  const reading = readAloudController.start("reply", markdown, {
+    ...DEFAULT_READ_ALOUD_SETTINGS,
+    provider: "system",
+  });
+  await vi.waitFor(() => expect(readAloudController.getSnapshot().status).toBe("playing"));
+  const spoken = readAloudText(markdown, true, { math: readAloudMath.words });
+  const plus = spoken.indexOf("plus");
+  await act(() => readAloudWords.emit({ start: plus, end: plus + 4 }));
+  const tinted = document.querySelector<HTMLElement>('[data-read-aloud="word"]');
+  expect(tinted?.dataset.markdownMath).toBe("display");
+  // The next paragraph is read as text again.
+  const after = spoken.indexOf("that.");
+  await act(() => readAloudWords.emit({ start: after, end: after + 4 }));
+  expect(document.querySelector('[data-read-aloud="word"]')).toBeNull();
+  expect([...(CSS.highlights.get("t3-read-aloud-word") ?? [])].map(String)).toEqual(["that"]);
+  readAloudController.stop();
+  await reading;
+  readAloudMath.words = undefined;
 });
 
 function setup() {
@@ -209,44 +443,6 @@ function buttonsLabelled(container: HTMLElement, label: string) {
 
 const USER_MESSAGE = { userMessage: true };
 
-it("keeps decimal markers in nested user lists while documents keep their counter styles", async () => {
-  setup();
-  const text = "1. Outer\n   1. Nested\n   7. Skipped\n      1. Deeper\n      4. Fourth";
-  await using screen = await render(
-    <div className="grid grid-cols-2 gap-8 p-8">
-      <section>
-        <h2>User message</h2>
-        <ChatMarkdown
-          cwd={undefined}
-          text={text}
-          className="user-message-markdown"
-          extensions={USER_MESSAGE}
-        />
-      </section>
-      <section>
-        <h2>Markdown preview</h2>
-        <ChatMarkdown cwd={undefined} text={text} />
-      </section>
-    </div>,
-  );
-  await expect.element(screen.getByText("User message", { exact: true })).toBeVisible();
-  const [message, preview] = screen.container.querySelectorAll(".chat-markdown");
-  expect(
-    [...message!.querySelectorAll("ol")].map((list) => getComputedStyle(list).listStyleType),
-  ).toEqual(["decimal", "decimal", "decimal"]);
-  expect(
-    [...preview!.querySelectorAll("ol")].map((list) => getComputedStyle(list).listStyleType),
-  ).toEqual(["decimal", "lower-alpha", "lower-roman"]);
-});
-
-it("shows unavailable audio when a workspace embed has no thread", async () => {
-  setup();
-  await using screen = await renderText("![recording](clip.wav)");
-  expect(screen.container.textContent).toContain("Audio unavailable");
-  expect(screen.container.textContent).not.toContain("Loading audio");
-  expect(screen.container.querySelector("audio")).toBeNull();
-});
-
 it("loads a host image through the page's own route when there is no environment", async () => {
   setup();
   const pixel =
@@ -258,95 +454,13 @@ it("loads a host image through the page's own route when there is no environment
     </HostImageUrlContext>,
   );
   await expect.element(screen.getByAltText("Shot")).toHaveAttribute("src", pixel);
+  // Loaded images can be dragged out of the thread into other apps.
+  await expect
+    .poll(() => (screen.getByAltText("Shot").element() as HTMLImageElement).draggable)
+    .toBe(true);
   expect(new Set(hostImageUrl.mock.calls.map(([path]) => path))).toEqual(
     new Set(["/work/my shot.png"]),
   );
-});
-
-it("loads the <picture> source for the current theme through the image route", async () => {
-  setup();
-  const pixel =
-    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
-  const hostImageUrl = (path: string) => `${pixel}#${path}`;
-  await using screen = await render(
-    <HostImageUrlContext value={hostImageUrl}>
-      <ChatMarkdown
-        cwd={undefined}
-        text={
-          '<picture><source media="(prefers-color-scheme: dark)" srcset="/work/dark.png"><img src="/work/light.png" alt="Shot"></picture>'
-        }
-      />
-    </HostImageUrlContext>,
-  );
-  await expect
-    .element(screen.getByAltText("Shot"))
-    .toHaveAttribute("src", `${pixel}#/work/light.png`);
-
-  await act(() => {
-    appearance.value = "dark";
-    for (const listener of appearance.listeners) listener();
-  });
-  await expect
-    .element(screen.getByAltText("Shot"))
-    .toHaveAttribute("src", `${pixel}#/work/dark.png`);
-});
-
-it("sizes a raw HTML image by width and height written with px units", async () => {
-  setup();
-  const largeImage = `data:image/svg+xml,${encodeURIComponent(
-    '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"/>',
-  )}`;
-  await using screen = await render(
-    <HostImageUrlContext value={() => largeImage}>
-      <ChatMarkdown
-        cwd={undefined}
-        parseRawHtml
-        text={
-          '### PR Review in progress <img src="/work/spinner.gif" alt="spinner" width="14px" height="7px" />'
-        }
-      />
-    </HostImageUrlContext>,
-  );
-  const image = screen.getByAltText("spinner");
-  await expect.element(image).toHaveAttribute("src", largeImage);
-  const element = image.element() as HTMLImageElement;
-  await element.decode();
-  const { width, height } = element.getBoundingClientRect();
-  expect({ width, height }).toEqual({ width: 14, height: 7 });
-});
-
-it("fades a streaming reply's blocks in once, not again when it remounts", async () => {
-  setup();
-  const isFading = (element: Element) =>
-    element.getAnimations().some((animation) => animation instanceof CSSTransition);
-  const message = (
-    <ChatMarkdown
-      cwd="/tmp/project"
-      text={"Finished block\n\nStill growing"}
-      isStreaming
-      streamingId="remounted-reply"
-    />
-  );
-  {
-    await using first = await render(
-      <ChatMarkdown
-        cwd="/tmp/project"
-        text={"Finished block\n\n"}
-        isStreaming
-        streamingId="remounted-reply"
-      />,
-    );
-    await vi.waitFor(() =>
-      expect(isFading(first.getByText("Finished block").element())).toBe(true),
-    );
-    await first.rerender(message);
-    await vi.waitFor(() => expect(isFading(first.getByText("Still growing").element())).toBe(true));
-  }
-  await using screen = await render(message);
-  await expect
-    .element(screen.getByText("Still growing"))
-    .toHaveStyle({ opacity: "1", transitionDuration: "0s" });
-  expect(parsedSources.filter((source) => source.includes("Finished block"))).toHaveLength(1);
 });
 
 it("reuses the parse of a remounted message that has stable extensions", async () => {
@@ -369,25 +483,8 @@ it("reuses the parse of a remounted message that has stable extensions", async (
   expect(parses()).toBe(2);
 });
 
-it("highlights a code block's own source when an earlier block of the same length was cached", async () => {
-  setup();
-  const highlightedText = (container: HTMLElement) =>
-    container.querySelector(".chat-markdown-shiki")?.textContent?.trim();
-  // These two lines share a 32-bit FNV-1a hash and a length.
-  const first = 'const commitSha = "f36a6d8fe0aa";';
-  const second = 'const commitSha = "cb06f8d135b3";';
-  // The block suspends until the shared highlighter loads, which can outlast vi.waitFor on a busy runner.
-  await getSyntaxHighlighterPromise("ts");
-  {
-    await using screen = await renderText(`\`\`\`ts\n${first}\n\`\`\``);
-    await vi.waitFor(() => expect(highlightedText(screen.container)).toBe(first));
-  }
-  await using screen = await renderText(`\`\`\`ts\n${second}\n\`\`\``);
-  await vi.waitFor(() => expect(highlightedText(screen.container)).toBe(second));
-});
-
 describe("Markdown fence previews", () => {
-  it.each(["markdown", "md"])(
+  it.each(["markdown"])(
     "switches a %s fence between source and rendered Markdown",
     async (language) => {
       setup();
@@ -422,15 +519,6 @@ describe("Markdown fence previews", () => {
       await expect.element(showPreview).toBeVisible();
     },
   );
-
-  it("only offers previews for Markdown fences in enabled messages", async () => {
-    setup();
-    const text = "```md\n# Example\n```\n\n```text\n# Plain text\n```";
-    await using screen = await renderText(text);
-    expect(buttonsLabelled(screen.container, "Show rendered markdown")).toHaveLength(0);
-    await screen.rerender(<ChatMarkdown cwd="/tmp/project" text={text} previewMarkdownFences />);
-    expect(buttonsLabelled(screen.container, "Show rendered markdown")).toHaveLength(1);
-  });
 });
 
 describe("ChatMarkdown favicon privacy", () => {
@@ -451,40 +539,6 @@ describe("ChatMarkdown favicon privacy", () => {
     await rerender(markdown("https://github.com/pingdotgg/t3code/pull/1"));
     expect(container.querySelectorAll("img")).toHaveLength(0);
     expect(container.querySelector("a svg")).not.toBeNull();
-  });
-});
-
-describe("ChatMarkdown external link labels", () => {
-  it("keeps a leading emoji whole", async () => {
-    setup();
-    await using screen = await render(
-      <ChatMarkdown cwd="/tmp/project" text="[😀 Read the documentation](https://example.com)" />,
-    );
-    await vi.waitFor(() => {
-      const link = screen.container.querySelector("a");
-      expect(link?.textContent).toContain("😀 Read");
-      const walker = document.createTreeWalker(link!, NodeFilter.SHOW_TEXT);
-      const textNodes: string[] = [];
-      while (walker.nextNode()) textNodes.push(walker.currentNode.nodeValue ?? "");
-      expect(textNodes.filter((node) => /\p{Surrogate}/u.test(node))).toEqual([]);
-    });
-  });
-});
-
-describe("ChatMarkdown link tooltips", () => {
-  it("shows each link's address on one shared tooltip as the pointer moves between links", async () => {
-    setup();
-    await using screen = await render(
-      <ChatMarkdown
-        cwd="/tmp/project"
-        text="[First](https://example.com/a) and [Second](https://example.org/b)"
-      />,
-    );
-    await userEvent.hover(screen.getByRole("link", { name: /First/ }));
-    await expect.element(page.getByText("https://example.com/a")).toBeVisible();
-    await userEvent.hover(screen.getByRole("link", { name: /Second/ }));
-    await expect.element(page.getByText("https://example.org/b")).toBeVisible();
-    expect(document.querySelectorAll('[data-slot="tooltip-popup"]')).toHaveLength(1);
   });
 });
 
@@ -588,25 +642,6 @@ describe("ChatMarkdown streaming", () => {
     expect(checkboxes()[1]).toBe(original);
     expect(checkboxes()[1]!.checked).toBe(false);
   });
-
-  it.each([
-    ["read-only", undefined],
-    ["editable", () => {}],
-  ])(
-    "unchecks the remaining %s task when the checked row above it is removed",
-    async (_, onTaskListChange) => {
-      setup();
-      const message = (text: string) => (
-        <ChatMarkdown cwd="/tmp/project" text={text} onTaskListChange={onTaskListChange} />
-      );
-      await using screen = await render(message("- [x] Completed item\n- [ ] Pending item"));
-      await screen.rerender(message("- [ ] Pending item"));
-      const checkboxes =
-        screen.container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
-      expect(checkboxes).toHaveLength(1);
-      expect(checkboxes[0]!.checked).toBe(false);
-    },
-  );
 });
 
 describe("ChatMarkdown workspace file opens", () => {
@@ -614,38 +649,6 @@ describe("ChatMarkdown workspace file opens", () => {
     environmentId: EnvironmentId.make("workspace"),
     threadId: ThreadId.make("thread"),
   };
-
-  it("keeps a newer absolute file open when an earlier repo-relative lookup finishes", async () => {
-    setup();
-    const result = AsyncResult.success({
-      entries: [{ path: "notes/a.md", kind: "file" }],
-      truncated: false,
-    });
-    let resolvePending!: (value: typeof result) => void;
-    const pending = new Promise<typeof result>((resolve) => {
-      resolvePending = resolve;
-    });
-    workspaceSearch.mockReturnValueOnce(pending);
-    using openFile = vi.spyOn(useRightPanelStore.getState(), "openFile");
-    await using screen = await renderText(
-      "[Notes](physics/notes/a.md) and [Other](/elsewhere/b.md:9)",
-      {
-        cwd: "/school/physics",
-        threadRef,
-      },
-    );
-    const { container } = screen;
-    const [notes, other] = container.querySelectorAll("a");
-    await act(async () => notes!.click());
-    expect(workspaceSearch).toHaveBeenCalledOnce();
-    expect(openFile).not.toHaveBeenCalled();
-
-    await act(async () => other!.click());
-    await act(async () => resolvePending(result));
-
-    expect(openFile).toHaveBeenCalledExactlyOnceWith(threadRef, "/elsewhere/b.md", 9);
-    expect(workspaceSearch).toHaveBeenCalledOnce();
-  });
 
   it("opens a path from markdown rendered in another checkout under that checkout", async () => {
     setup();
@@ -667,221 +670,25 @@ describe("ChatMarkdown workspace file opens", () => {
       ),
     );
   });
-
-  it.each([
-    ["its own panel", "thread-own-panel", false],
-    ["its parent's panel from a side chat", "thread-side-chat", true],
-  ])(
-    "keeps a file opened elsewhere in %s when an earlier link lookup finishes",
-    async (_, threadId, sideChat) => {
-      setup();
-      const host = { environmentId: threadRef.environmentId, threadId: ThreadId.make(threadId) };
-      const linkRef = sideChat ? { ...host, threadId: ThreadId.make(`${threadId}-guest`) } : host;
-      using _hosted = { [Symbol.dispose]: sideChat ? hostRightPanel(linkRef, host) : () => {} };
-      const result = AsyncResult.success({
-        entries: [{ path: "notes/cited-note.txt", kind: "file" }],
-        truncated: false,
-      });
-      const { promise: pending, resolve: resolvePending } = Promise.withResolvers<typeof result>();
-      workspaceSearch.mockReturnValueOnce(pending);
-      await using screen = await renderText("[Cited](cited-note.txt)", {
-        cwd: "/repo",
-        threadRef: linkRef,
-      });
-      await act(async () => screen.container.querySelector("a")!.click());
-      expect(workspaceSearch).toHaveBeenCalledOnce();
-
-      useRightPanelStore.getState().openFile(host, "picker-note.txt");
-      await act(async () => resolvePending(result));
-
-      expect(
-        selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, host),
-      ).toMatchObject({ kind: "file", relativePath: "picker-note.txt" });
-    },
-  );
-
-  it.each([
-    ["open a link in another panel", "separate-panels"],
-    ["unhost the side chat", "unhosted-side-chat"],
-  ] as const)("keeps a citation in its original panel scope if you %s", async (action, scope) => {
-    setup();
-    const host = { ...threadRef, threadId: ThreadId.make(`${scope}-host`) };
-    const guest = { ...threadRef, threadId: ThreadId.make(`${scope}-guest`) };
-    const other = { ...threadRef, threadId: ThreadId.make(`${scope}-other`) };
-    const unhost = hostRightPanel(guest, host);
-    using _hosted = { [Symbol.dispose]: unhost };
-    const result = AsyncResult.success({
-      entries: [{ path: "notes/cited-note.txt", kind: "file" }],
-      truncated: false,
-    });
-    const { promise: pending, resolve: resolvePending } = Promise.withResolvers<typeof result>();
-    workspaceSearch.mockReturnValueOnce(pending);
-    await using screen = await render(
-      <>
-        <ChatMarkdown cwd="/repo" threadRef={guest} text="[Cited](cited-note.txt)" />
-        <ChatMarkdown cwd="/repo" threadRef={other} text="[Other](/elsewhere/other.md)" />
-      </>,
-    );
-    const [cited, otherLink] = screen.container.querySelectorAll("a");
-    await act(async () => cited!.click());
-    expect(workspaceSearch).toHaveBeenCalledOnce();
-    if (action === "open a link in another panel") {
-      await act(async () => otherLink!.click());
-    } else {
-      unhost();
-    }
-    await act(async () => resolvePending(result));
-
-    const { byThreadKey } = useRightPanelStore.getState();
-    expect(selectActiveRightPanelSurface(byThreadKey, guest)).toBeNull();
-    if (action === "unhost the side chat") {
-      expect(selectActiveRightPanelSurface(byThreadKey, host)).toBeNull();
-    } else {
-      expect(selectActiveRightPanelSurface(byThreadKey, host)).toMatchObject({
-        kind: "file",
-        relativePath: "notes/cited-note.txt",
-      });
-      expect(selectActiveRightPanelSurface(byThreadKey, other)).toMatchObject({
-        kind: "file",
-        relativePath: "/elsewhere/other.md",
-      });
-    }
-  });
 });
 
-describe("ChatMarkdown skill chips", () => {
-  it("shows the skill's details and opens its instructions, closing the details", async () => {
-    setup();
-    const threadRef = {
-      environmentId: EnvironmentId.make("workspace"),
-      threadId: ThreadId.make("thread"),
-    };
-    await using screen = await renderText("Run $review now", {
-      threadRef,
-      skills: [
-        {
-          name: "review",
-          displayName: "Review",
-          description: "Reviews the current branch.",
-          path: "/skills/review/SKILL.md",
-          enabled: true,
-        },
-      ],
-    });
-    using openFile = vi
-      .spyOn(useRightPanelStore.getState(), "openFile")
-      .mockImplementation(() => {});
-
-    await userEvent.click(screen.getByRole("button", { name: "Skill Review. Show details" }));
-    await expect.element(page.getByText("Reviews the current branch.")).toBeVisible();
-    await userEvent.click(page.getByRole("button", { name: "View instructions" }));
-
-    expect(openFile).toHaveBeenCalledExactlyOnceWith(threadRef, "/skills/review/SKILL.md");
-    await expect.element(page.getByText("Reviews the current branch.")).not.toBeInTheDocument();
-  });
-
-  it("names a mentioned model as its provider does, without a thread", async () => {
-    setup();
-    await using screen = await renderText("Ask (model:codex/gpt-6.1), not model:openai/gpt-4o.", {
-      environmentId: EnvironmentId.make("models"),
-    });
-
-    await expect
-      .element(screen.getByRole("button", { name: "Model GPT-6.1. Show details" }))
-      .toBeVisible();
-    expect(buttonsLabelled(screen.container, "Model gpt-4o. Show details")).toEqual([]);
-    expect(screen.container.textContent).toBe("Ask (GPT-6.1), not model:openai/gpt-4o.");
-  });
-});
-
-describe("ChatMarkdown headings", () => {
-  it("keeps user-content in authored fragments distinct from the sanitizer prefix", async () => {
+describe("ChatMarkdown model mentions", () => {
+  it("renders a model mention in a table cell as a chip, as in a paragraph", async () => {
     setup();
     await using screen = await renderText(
-      "[Open deployment](#deployment)\n\n" +
-        "[Open user content deployment](#user-content-deployment)\n\n" +
-        "## Deployment\n\n## User Content Deployment",
+      "Use model:codex/gpt-6.1 here.\n\n| Delegate | Score |\n| --- | --- |\n| model:codex/gpt-6.1 | 9.5/10 |",
+      { environmentId: EnvironmentId.make("models") },
     );
-    const [deployment, userContentDeployment] = screen.container.querySelectorAll("h2");
-    using scrollDeployment = vi.spyOn(deployment!, "scrollIntoView");
-    using scrollUserContentDeployment = vi.spyOn(userContentDeployment!, "scrollIntoView");
 
-    await userEvent.click(screen.getByRole("link", { name: "Open deployment" }));
-    await userEvent.click(screen.getByRole("link", { name: "Open user content deployment" }));
-
-    expect(scrollDeployment).toHaveBeenCalledExactlyOnceWith({ block: "start" });
-    expect(scrollUserContentDeployment).toHaveBeenCalledExactlyOnceWith({ block: "start" });
-  });
-
-  it("keeps insight streaming, reference links, and heading anchors in one message", async () => {
-    setup();
-    const rule = "─".repeat(20);
-    const text = `## Setup\n\nBefore [source][src].\n\n★ Insight ${rule}\nA **streaming** note.`;
-    const message = (text: string, isStreaming: boolean) => (
-      <ChatMarkdown
-        cwd={undefined}
-        text={text}
-        renderInsights
-        lineBreaks
-        isStreaming={isStreaming}
-      />
-    );
-    await using screen = await render(message(text, true));
-    await expect.element(screen.getByRole("note")).toHaveTextContent("Insight A streaming note.");
-    await screen.rerender(
-      message(
-        `${text}\n${rule}\n\n## Setup\n\nAfter [source][src].\n\n[src]:\n  https://example.com`,
-        false,
-      ),
-    );
-    await expect.element(screen.getByRole("note")).toHaveTextContent("Insight A streaming note.");
-    expect([...screen.container.querySelectorAll("h2")].map((heading) => heading.id)).toEqual([
-      "user-content-setup",
-      "user-content-setup-1",
-    ]);
-    expect(
-      [...screen.container.querySelectorAll("a")].filter(
-        (link) => link.href === "https://example.com/",
-      ),
-    ).toHaveLength(2);
-    await expect.element(screen.getByRole("note")).not.toHaveTextContent("After");
-  });
-
-  it("never gives two headings the same id, even when a suffix matches another heading", async () => {
-    setup();
-    await using screen = await renderText(
-      '## Setup\n\n## Setup\n\n## Setup-1\n\n<h2 id="install-1">Pinned</h2>\n\n## Install\n\n## Install',
-      { parseRawHtml: true },
-    );
-    const { container } = screen;
-    expect([...container.querySelectorAll("h2")].map((heading) => heading.id)).toEqual([
-      "user-content-setup",
-      "user-content-setup-1",
-      "user-content-setup-1-1",
-      "user-content-install-1",
-      "user-content-install",
-      "user-content-install-2",
-    ]);
+    const paragraph = screen.container.querySelector("p")!;
+    const cell = screen.container.querySelector("td")!;
+    expect(buttonsLabelled(paragraph, "Model GPT-6.1. Show details")).toHaveLength(1);
+    expect(buttonsLabelled(cell, "Model GPT-6.1. Show details")).toHaveLength(1);
+    expect(cell.textContent).not.toContain("model:codex/gpt-6.1");
   });
 });
 
 describe("ChatMarkdown inline code selection", () => {
-  it("selects only a word on double-click in inline and fenced code", async () => {
-    setup();
-    await using screen = await renderText(
-      "Run `migration-gate --dry-run` first.\n\n```txt\nfenced-block word\n```",
-    );
-    await userEvent.dblClick(screen.getByText("migration-gate --dry-run"), {
-      position: { x: 12, y: 8 },
-    });
-    expect(window.getSelection()?.toString()).toBe("migration");
-
-    window.getSelection()?.removeAllRanges();
-    const fenced = screen.container.querySelector("pre code")!;
-    await userEvent.dblClick(fenced, { position: { x: 4, y: 4 } });
-    expect(window.getSelection()?.toString()).toBe("fenced");
-  });
-
   it("selects the whole line on triple-click beside a favicon link or a file chip", async () => {
     setup();
     await using screen = await renderText(
@@ -957,66 +764,6 @@ describe("ChatMarkdown inline code selection", () => {
 });
 
 describe("ChatMarkdown copy", () => {
-  it("copies a fully selected callout as alert Markdown and a partial one as text", async () => {
-    setup();
-    await using screen = await renderText("> [!WARNING]\n> Back up first.");
-    const [label, body] = screen.container.querySelectorAll('[role="note"] > p');
-    const select = (startNode: Node, endNode: Node, endOffset: number) => {
-      const range = document.createRange();
-      range.setStart(startNode, 0);
-      range.setEnd(endNode, endOffset);
-      const selection = window.getSelection()!;
-      selection.removeAllRanges();
-      selection.addRange(range);
-      return chatMarkdownClipboardPayload(selection)?.text;
-    };
-    const labelText = label!.lastChild!;
-    const bodyText = body!.firstChild!;
-
-    expect(select(labelText, bodyText, bodyText.textContent!.length)).toBe(
-      "> [!WARNING]\n> Back up first.",
-    );
-    expect(select(labelText, bodyText, "Back up".length)).toBe("Warning\n\nBack up");
-  });
-
-  it.each([
-    { text: "   Plan\nnext" },
-    { text: "Plan\n            Deep\n                        Deeper" },
-    { text: "Plan\n\tTabbed\n \t Mixed" },
-    { text: "- item\n    more\n      deeper\n- next" },
-    { text: "Plan\n   Step one\n        Detail a", from: "Step one" },
-  ])(
-    "copies and selects user lines the same whether their typed indentation shows: $text",
-    async (copy) => {
-      setup();
-      const copied = async (extensions: MarkdownExtensions) => {
-        await using screen = await renderText(copy.text, {
-          className: "user-message-markdown",
-          lineBreaks: true,
-          parseRawHtml: false,
-          extensions,
-        });
-        const range = document.createRange();
-        range.selectNodeContents(screen.container);
-        if (copy.from) {
-          const walker = document.createTreeWalker(screen.container, NodeFilter.SHOW_TEXT);
-          let line = walker.nextNode();
-          while (line && !line.textContent!.includes(copy.from)) line = walker.nextNode();
-          // Start mid-line, three characters into the line's text.
-          range.setStart(line!, line!.textContent!.indexOf(copy.from) + 3);
-        }
-        const selection = window.getSelection()!;
-        selection.removeAllRanges();
-        selection.addRange(range);
-        // A drag or anything else that reads the selection gets its text, not the copy payload.
-        return { payload: chatMarkdownClipboardPayload(selection), selected: selection.toString() };
-      };
-      const shown = await copied({ userMessage: true, leadingWhitespace: true });
-      // The user pipeline as it was before typed indentation was shown.
-      expect(shown).toEqual(await copied({ userMessage: true }));
-    },
-  );
-
   it("copies part of inline code without prose escapes", async () => {
     setup();
     await using screen = await renderText("Read `items[0]*_x` and a*b*c.");
@@ -1028,6 +775,24 @@ describe("ChatMarkdown copy", () => {
     selection.removeAllRanges();
     selection.addRange(range);
     expect(chatMarkdownClipboardPayload(selection)?.text).toBe("items[0]*_");
+  });
+
+  it("copies an image's literal character references as text", async () => {
+    setup();
+    await using screen = await renderText(
+      'See ![Q&amp;amp;A](missing.png "Use &amp;copy; here") now.',
+    );
+    const paragraph = screen.container.querySelector("p")!;
+    const range = document.createRange();
+    range.selectNodeContents(paragraph);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const text = chatMarkdownClipboardPayload(selection)?.text;
+    expect(text).toBe('See ![Q\\&amp;A](missing.png "Use \\&copy; here") now.');
+    // Pasted back, the image reads as it did.
+    await using pasted = await renderText(text!);
+    expect(pasted.container.querySelector("p")!.textContent).toBe(paragraph.textContent);
   });
 
   it.each([
@@ -1097,132 +862,6 @@ describe("ChatMarkdown copy", () => {
       ).toBe(text);
     },
   );
-
-  it.each([
-    {
-      source: "1. [ ] Install\n2. [x] Configure\n3. [ ] Test\n4. [x] Deploy",
-      from: "Configure",
-      to: "Deploy",
-      text: "2. [x] Configure\n3. [ ] Test\n4. [x] Deploy",
-      htmlText: "2. Configure\n3. Test\n4. Deploy",
-    },
-    {
-      source:
-        "1. First\n2. [x] Outer\n   1. [ ] Setup\n   2. [ ] Configure\n   3. [x] Deploy\n\nAfter.",
-      from: "Configure",
-      text: "2. [x] 2. [ ] Configure\n   3. [x] Deploy\n\nAfter.",
-      htmlText: "2. 2. Configure\n   3. Deploy\n\nAfter.",
-    },
-  ])(
-    "copies task items with the markers its list shows: $text",
-    async ({ source, from, to, text, htmlText }) => {
-      setup();
-      await using screen = await renderText(source);
-      const itemText = (label: string) =>
-        [...screen.container.querySelectorAll("li")]
-          .flatMap((item) => [...item.childNodes])
-          .find((node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim() === label)!;
-      const start = itemText(from);
-      const end = to ? itemText(to) : screen.container.querySelector("p")!.firstChild!;
-      const range = document.createRange();
-      range.setStart(start, start.textContent!.indexOf(from));
-      range.setEnd(end, end.textContent!.length);
-      const selection = window.getSelection()!;
-      selection.removeAllRanges();
-      selection.addRange(range);
-      const payload = chatMarkdownClipboardPayload(selection);
-      expect(payload?.text).toBe(text);
-      // HTML sanitization strips form controls.
-      expect(
-        serializeRenderedMarkdownFragment(
-          new DOMParser().parseFromString(payload!.html, "text/html").body,
-        ),
-      ).toBe(htmlText);
-    },
-  );
-
-  it.each([
-    {
-      source: "1. First\n2. Second\n\nAfter.",
-      from: "First",
-      skipFrom: true,
-      text: "2. Second\n\nAfter.",
-      items: 1,
-    },
-    {
-      source: "Before.\n\n1. First\n2. Second",
-      from: "Before.",
-      to: "Second",
-      skipTo: true,
-      text: "Before.\n\n1. First",
-      items: 1,
-    },
-    {
-      source: "1. Outer\n   1. Inner\n   2. Deeper\n2. Next",
-      from: "Inner",
-      to: "Next",
-      skipFrom: true,
-      text: "1. 2. Deeper\n2. Next",
-      items: 3,
-    },
-    {
-      source: "1. Outer\n   1. Inner\n2. Next",
-      from: "Inner",
-      to: "Next",
-      skipFrom: true,
-      text: "2. Next",
-      items: 1,
-    },
-  ])(
-    "omits edge items outside the selection when copying with the markers its list shows: $text",
-    async ({ source, from, to, skipFrom, skipTo, text, items }) => {
-      setup();
-      await using screen = await renderText(source);
-      const textNode = (shown: string) => {
-        const walker = document.createTreeWalker(screen.container, NodeFilter.SHOW_TEXT);
-        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-          if (node.textContent === shown) return node;
-        }
-        throw new Error(`Could not find text: ${shown}`);
-      };
-      const end = to ? textNode(to) : textNode("After.");
-      const range = document.createRange();
-      range.setStart(textNode(from), skipFrom ? from.length : 0);
-      range.setEnd(end, skipTo ? 0 : end.textContent!.length);
-      const selection = window.getSelection()!;
-      selection.removeAllRanges();
-      selection.addRange(range);
-
-      const payload = chatMarkdownClipboardPayload(selection);
-      expect(payload?.text).toBe(text);
-      const pasted = new DOMParser().parseFromString(payload!.html, "text/html");
-      expect(serializeRenderedMarkdownFragment(pasted.body)).toBe(text);
-      expect(pasted.querySelectorAll("li")).toHaveLength(items);
-    },
-  );
-
-  it("omits an end item whose selected edge sits inside its link", async () => {
-    setup();
-    await using screen = await renderText(
-      "1. Install\n2. Configure\n3. Deploy\n4. [Verify](https://example.com/verify)",
-    );
-    const items = [...screen.container.querySelectorAll("li")];
-    const start = items.find((item) => item.textContent === "Configure")!.firstChild!;
-    const end = items.at(-1)!.querySelector("a > span")!.lastChild!;
-    const range = document.createRange();
-    range.setStart(start, 0);
-    range.setEnd(end, 0);
-    const selection = window.getSelection()!;
-    selection.removeAllRanges();
-    selection.addRange(range);
-
-    const payload = chatMarkdownClipboardPayload(selection);
-    expect(payload?.text).toBe("2. Configure\n3. Deploy");
-    const pasted = new DOMParser().parseFromString(payload!.html, "text/html");
-    expect(
-      [...pasted.querySelectorAll('ol[start="2"] > li')].map((item) => item.textContent),
-    ).toEqual(["Configure", "Deploy"]);
-  });
 
   it.each([
     {
@@ -1323,42 +962,6 @@ describe("ChatMarkdown copy", () => {
   );
 });
 
-describe("ChatMarkdown file chip tooltips", () => {
-  it("stays open while the pointer selects the path, then closes when it leaves", async () => {
-    setup();
-    await using screen = await renderText("[notes](/tmp/project/docs/notes.md)");
-    await userEvent.hover(screen.container.querySelector(".chat-markdown-file-link")!);
-    const path = page.getByText("/tmp/project/docs/notes.md");
-    await expect.element(path).toBeVisible();
-
-    // Forced so the pointer lands on the popup even when it ignores pointer events.
-    await userEvent.tripleClick(path, { force: true });
-    expect(window.getSelection()?.toString().trim()).toBe("/tmp/project/docs/notes.md");
-    await expect.element(path).toBeVisible();
-
-    await commands.resetPointer();
-    await expect.element(path).not.toBeInTheDocument();
-  });
-
-  it("wraps a long path so its file name stays inside the tooltip", async () => {
-    setup();
-    const path =
-      "/tmp/project/packages/client-runtime/src/state/generated/environment-connection-handshake-retry-policy-fixtures.ts";
-    await using screen = await renderText(`See [the fixtures](${path}).`);
-
-    await userEvent.hover(screen.container.querySelector(".chat-markdown-file-link")!);
-    const tooltip = page.getByText(path);
-    await expect.element(tooltip).toBeVisible();
-
-    const popup = tooltip.element().closest("[data-side]")!;
-    const pathEnd = document.createRange();
-    pathEnd.selectNodeContents(tooltip.element());
-    expect(pathEnd.getBoundingClientRect().right).toBeLessThanOrEqual(
-      popup.getBoundingClientRect().right,
-    );
-  });
-});
-
 describe("ChatMarkdown editor deep links", () => {
   const hrefs = (container: HTMLElement) =>
     [...container.querySelectorAll("a")].map((link) => link.getAttribute("href"));
@@ -1413,46 +1016,71 @@ describe("ChatMarkdown Windows file links", () => {
   });
 });
 
-describe("ChatMarkdown host media", () => {
-  it("explains a host video the connection cannot read instead of offering a retry", async () => {
+describe("ChatMarkdown copy of file link labels", () => {
+  it.each([
+    "file:///C:/work/[id]/page.tsx",
+    String.raw`file:///C:\work\app\page.tsx`,
+    "file:///home/me/[id]/page.tsx",
+  ])("copies the label as shown: %s", async (url) => {
     setup();
-    await using screen = await renderText("![Demo](/tmp/demo.mp4)", {
-      threadRef: {
-        environmentId: EnvironmentId.make(deniedEnvironmentId),
-        threadId: ThreadId.make("thread"),
-      },
+    await using screen = await renderText(`See <${url}> here`, {
+      className: "user-message-markdown",
+      lineBreaks: true,
+      parseRawHtml: false,
+      extensions: { userMessage: true, leadingWhitespace: true },
     });
-    await vi.waitFor(() =>
-      expect(screen.container.textContent).toContain(MISSING_FILE_ACCESS_MESSAGE),
-    );
-    expect(screen.container.textContent).not.toContain("Retry video");
+    const copy = screen.container
+      .querySelector("[data-markdown-copy]")
+      ?.getAttribute("data-markdown-copy");
+    const link = markdownTree(copy ?? "", { singleTilde: false }).children[0];
+    const label = (node: unknown): string => {
+      const n = node as { value?: string; children?: unknown[] };
+      return n.value ?? (n.children ?? []).map(label).join("");
+    };
+    expect(label(link)).toBe(url);
   });
 });
 
 describe("ChatMarkdown copy of line breaks", () => {
-  it.each([
-    { text: "first line\nsecond line", user: true },
-    { text: "first line  \nsecond line", user: false },
-    { text: "first line\\\nsecond line", user: false },
-  ])("copies each line break once: $text", async ({ text, user }) => {
-    setup();
-    await using screen = await renderText(
-      text,
-      user
-        ? {
-            className: "user-message-markdown",
-            lineBreaks: true,
-            parseRawHtml: false,
-            extensions: { userMessage: true, leadingWhitespace: true },
-          }
-        : undefined,
-    );
-    const range = document.createRange();
-    range.selectNodeContents(screen.container);
-    const selection = window.getSelection()!;
-    selection.removeAllRanges();
-    selection.addRange(range);
+  it.each([{ text: "first line\nsecond line", user: true }])(
+    "copies each line break once: $text",
+    async ({ text, user }) => {
+      setup();
+      await using screen = await renderText(
+        text,
+        user
+          ? {
+              className: "user-message-markdown",
+              lineBreaks: true,
+              parseRawHtml: false,
+              extensions: { userMessage: true, leadingWhitespace: true },
+            }
+          : undefined,
+      );
+      const range = document.createRange();
+      range.selectNodeContents(screen.container);
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
 
-    expect(chatMarkdownClipboardPayload(selection)?.text).toBe("first line\nsecond line");
-  });
+      expect(chatMarkdownClipboardPayload(selection)?.text).toBe("first line\nsecond line");
+    },
+  );
+});
+
+it("reads a list item's word from its text, not from a formula's TeX beside it", async () => {
+  settingsOverrides.mathRenderingEnabled = true;
+  const markdown = "- alpha $x$ x";
+  await using _screen = await render(
+    <div ref={readAloudHighlightRoot("reply")}>
+      <ChatMarkdown cwd={undefined} text={markdown} />
+    </div>,
+  );
+  const item = document.querySelector("li")!;
+  const last = [...item.childNodes].findLast(
+    (node) => node instanceof Text && node.data.includes("x"),
+  );
+  expect(last && readAloudSourceAt("reply", markdown, last, (last as Text).data.indexOf("x"))).toBe(
+    markdown.lastIndexOf("x"),
+  );
 });

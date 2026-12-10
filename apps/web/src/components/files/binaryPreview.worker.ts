@@ -13,11 +13,14 @@ import {
   type BinaryWorkerResult,
 } from "./binaryPreviewProtocol";
 import { isPreviewError, PreviewError } from "./previewFailure";
+import { bytesSource, httpByteSource, listDiskImage, type DiskImageListing } from "./diskImage";
 
 let database: Database | null = null;
 let tables: string[] = [];
 // Entries over the preview limit keep only their size, so their payload is never copied.
 let files = new Map<string, Uint8Array<ArrayBuffer> | number>();
+let diskImage: DiskImageListing | null = null;
+let diskImageEntries: Promise<unknown> = Promise.resolve();
 const reply = (result: BinaryWorkerResult) => self.postMessage(result, { transfer: [] });
 const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
@@ -55,7 +58,10 @@ const GZIP_MAX_FALSE_CUTS = 16;
 
 async function gunzip(bytes: ArrayBuffer) {
   const data = new Uint8Array(bytes);
-  const limit = Math.min(BINARY_PREVIEW_MAX_BYTES, data.length * ARCHIVE_MAX_RATIO);
+  const limit = Math.min(
+    Math.max(BINARY_PREVIEW_MAX_BYTES, data.length),
+    data.length * ARCHIVE_MAX_RATIO,
+  );
   const isHeader = (at: number) => data[at] === 0x1f && data[at + 1] === 0x8b && data[at + 2] === 8;
   const members: Uint8Array<ArrayBuffer>[] = [];
   let length = 0;
@@ -158,7 +164,6 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
       path.length > 1024 ||
       !Number.isSafeInteger(size) ||
       size < 0 ||
-      size > BINARY_PREVIEW_MAX_BYTES ||
       offset + 512 + size > bytes.length
     )
       throw new PreviewError({ code: "archive-entry-damaged" });
@@ -236,6 +241,15 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
 }
 
 async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, password?: string) {
+  if (input.type === "entry" && diskImage) {
+    // Reads finish out of order, but the viewer matches replies to requests by arrival order.
+    const image = diskImage;
+    const read = diskImageEntries.then(() => image.readFile(input.path, ARCHIVE_ENTRY_MAX_BYTES));
+    diskImageEntries = read.catch(() => undefined);
+    const bytes = await read;
+    reply({ type: "entry", path: input.path, bytes });
+    return;
+  }
   if (input.type === "entry") {
     const bytes = files.get(input.path);
     if (bytes === undefined) throw new PreviewError({ code: "archive-entry-unavailable" });
@@ -276,8 +290,20 @@ async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, p
     });
     return;
   }
-  if (input.bytes.byteLength > BINARY_PREVIEW_MAX_BYTES)
-    throw new PreviewError({ code: "file-too-large" });
+  if ("src" in input) {
+    const source = await httpByteSource(
+      input.src,
+      input.fullDownloadLimit ?? BINARY_PREVIEW_MAX_BYTES,
+    );
+    diskImage = await listDiskImage(source);
+    reply({
+      type: "archive",
+      entries: diskImage.entries,
+      volume: diskImage.volume,
+      sizeBytes: source.size,
+    });
+    return;
+  }
   if (input.kind === "sqlite") {
     const [{ default: initSqlJs }, { default: wasmUrl }] = await Promise.all([
       import("sql.js"),
@@ -310,7 +336,11 @@ async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, p
       (input.bytes.byteLength >= 4 &&
         [0x04034b50, 0x06054b50].includes(new DataView(input.bytes).getUint32(0, true)))
     ) {
-      const archive = await boundedZip(input.bytes, BINARY_PREVIEW_MAX_BYTES, { password });
+      const archive = await boundedZip(input.bytes, BINARY_PREVIEW_MAX_BYTES, {
+        password,
+        maxFileBytes: Infinity,
+        totalLimit: Math.max(BINARY_PREVIEW_MAX_BYTES, input.bytes.byteLength),
+      });
       entries = [...archive].map(([path, file]) => {
         files.set(path, file.bytes);
         return {
@@ -340,6 +370,14 @@ async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, p
           entries = [{ path, size: bytes.length, directory: false, modified: null }];
         }
       }
+    } else if (
+      input.bytes.byteLength >= 512 &&
+      new DataView(input.bytes, input.bytes.byteLength - 512).getUint32(0) === 0x6b6f6c79
+    ) {
+      // A disk image whose name did not say so ends in a UDIF "koly" trailer.
+      diskImage = await listDiskImage(bytesSource(new Uint8Array(input.bytes)));
+      reply({ type: "archive", entries: diskImage.entries, volume: diskImage.volume });
+      return;
     } else entries = tarEntries(new Uint8Array(input.bytes));
     reply({ type: "archive", entries });
   }

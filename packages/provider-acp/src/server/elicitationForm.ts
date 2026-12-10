@@ -51,7 +51,28 @@ function choiceOptions(
 ): Option[] | undefined {
   if (!Array.isArray(entries) || entries.length === 0) return undefined;
   const options = entries.map(toOption);
-  return options.every((option) => option !== undefined) ? options : undefined;
+  return options.every((option) => option !== undefined) ? distinctLabels(options) : undefined;
+}
+
+function hasDistinctLabels(options: ReadonlyArray<Option>): boolean {
+  return new Set(options.map((option) => option.label)).size === options.length;
+}
+
+function quotedLabel(option: Option): Option {
+  const label = JSON.stringify(option.value);
+  const description = option.description === option.label ? label : option.description;
+  return { ...option, label, description };
+}
+
+/** Colliding labels show their quoted values; quote every value if those still collide. */
+function distinctLabels(options: Option[]): Option[] {
+  if (hasDistinctLabels(options)) return options;
+  const counts = new Map<string, number>();
+  for (const { label } of options) counts.set(label, (counts.get(label) ?? 0) + 1);
+  const relabeled = options.map((option) =>
+    counts.get(option.label) === 1 ? option : quotedLabel(option),
+  );
+  return hasDistinctLabels(relabeled) ? relabeled : options.map(quotedLabel);
 }
 
 function enumOptions(entries: unknown): Option[] | undefined {
