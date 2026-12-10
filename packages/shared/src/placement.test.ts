@@ -457,6 +457,25 @@ describe("placementReturnTarget", () => {
   it("does nothing when no entry can run", () => {
     expect(placementReturnTarget({ ...decision, next: null }, one, idle)).toBeNull();
   });
+
+  it("keeps a thread on its preferred account when that account only predicts full", () => {
+    const busy = rank({
+      entries: [
+        { selection: alex, enabled: true },
+        { selection: david, enabled: true },
+      ],
+      accounts: [
+        account("claude-alex.json", alex.model, windows(50, 20)),
+        account("claude-david.json", david.model, windows(10, 20)),
+      ],
+      load: (selection) =>
+        selection.model === alex.model
+          ? { running: 4, burnPerThreadPerHour: 6 }
+          : { running: 0, burnPerThreadPerHour: 6 },
+    });
+    expect(busy.next).toEqual(david);
+    expect(placementReturnTarget(busy, alex, idle)).toBeNull();
+  });
 });
 
 describe("placement tags", () => {
