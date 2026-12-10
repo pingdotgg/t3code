@@ -43,11 +43,9 @@ export const isLoopbackHost = (host: string | undefined): boolean => {
 };
 
 /**
- * Container, VM and Kubernetes networks (Docker, libvirt, Hyper-V, macOS's
- * `bridge100`+, kube-proxy's `kube-ipvs0`, Calico's `tunl0`, ...) have private
- * addresses only this machine reaches. A host bridge such as `br0`, `br-lan` or
- * Proxmox's `vmbr0` carries the LAN address, so it stays listed; Docker names
- * its network bridges `br-` plus 12 hex digits of the network ID.
+ * Container, VM and Kubernetes networks have private addresses only this machine
+ * reaches. Docker bridges are `br-` plus 12 hex digits of the network ID; host
+ * bridges such as `br0`, `br-lan` or Proxmox's `vmbr0` carry the LAN address.
  */
 const VIRTUAL_INTERFACE =
   /^(docker|br-[0-9a-f]{12}$|veth|virbr|vmnet|vboxnet|vEthernet|podman|cni|flannel|cali|tunl|kube-ipvs|lxcbr|lxdbr|bridge[1-9]\d\d)/;
