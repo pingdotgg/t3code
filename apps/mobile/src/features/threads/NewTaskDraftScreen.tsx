@@ -29,7 +29,7 @@ import {
   usePreventRemove,
   useRoute,
 } from "@react-navigation/native";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { KeyboardController, KeyboardStickyView } from "react-native-keyboard-controller";
@@ -70,6 +70,7 @@ import { useProjectClone } from "../../state/projectClones";
 import { projectEnvironment } from "../../state/projects";
 import { sourceControlEnvironment } from "../../state/sourceControl";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { vcsEnvironment } from "../../state/vcs";
 import { ProjectCloneBanner } from "./ProjectCloneBanner";
 import {
   describeUnavailableModelSelection,
@@ -223,6 +224,21 @@ export function NewTaskDraftScreen(props: {
     selectedProject.environmentId === props.initialProjectRef.environmentId;
   const cloneBlocksStart =
     awaitingKnownClone || (projectClone !== null && projectClone.phase !== "done");
+  const projectCloneDone = projectClone?.phase === "done";
+  const refreshLocalStatus = useAtomCommand(vcsEnvironment.refreshLocalStatusForPicker, {
+    reportFailure: false,
+  });
+  const refreshClonedRefs = useEffectEvent(() => {
+    if (!selectedProject?.workspaceRoot) return;
+    void refreshLocalStatus({
+      environmentId: selectedProject.environmentId,
+      input: { cwd: selectedProject.workspaceRoot },
+    });
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refs listed while the project was cloning are empty, which leaves a new worktree without a base branch; reload them when the clone finishes
+  useEffect(() => {
+    if (projectCloneDone) refreshClonedRefs();
+  }, [projectCloneDone]);
   const cancelProjectClone = useAtomCommand(sourceControlEnvironment.cancelProjectClone, {
     reportFailure: false,
   });
