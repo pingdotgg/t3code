@@ -704,6 +704,10 @@ describe("Pi service tier", () => {
     await hook.setServiceTier("fast");
     const opus = { provider: "anthropic", id: "claude-opus-5-5", api: "anthropic-messages" };
     assert.deepEqual(hook({ payload }, { model: opus }), { ...payload, speed: "fast" });
+    assert.isUndefined(hook({ payload }, { model: { ...opus, serviceTiers: [] } }));
+    assert.isUndefined(
+      hook({ payload }, { model: { ...opus, serviceTiers: [{ id: "priority" }] } }),
+    );
     const sonnet = { provider: "anthropic", id: "claude-sonnet-4", api: "anthropic-messages" };
     assert.isUndefined(hook({ payload }, { model: sonnet }));
     const advertisedFast = { ...sonnet, serviceTiers: [{ id: "fast" }] };

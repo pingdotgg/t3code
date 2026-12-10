@@ -456,7 +456,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
       tiers.some((tier) => tier?.id === serviceTier);
     // Anthropic's fast mode is the \`speed\` field; its \`service_tier\` means Priority Tier.
     if (serviceTier === "fast" && ctx.model?.api === "anthropic-messages") {
-      if (advertised || ANTHROPIC_FAST_MODE_MODELS.has(ctx.model.id)) {
+      if (advertised || (tiers == null && ANTHROPIC_FAST_MODE_MODELS.has(ctx.model.id))) {
         replacement.speed = "fast";
         changed = true;
       }
