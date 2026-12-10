@@ -125,6 +125,7 @@ const withBaseDir = <A, E>(run: (baseDir: string) => Effect.Effect<A, E>) =>
 function makePort<Event>() {
   const events: Array<Event> = [];
   let deliver: (message: unknown) => void = () => undefined;
+  let vanish = () => {};
   let closed = false;
   let onClosed = () => {};
   const done = new Promise<void>((resolve) => (onClosed = resolve));
@@ -138,7 +139,7 @@ function makePort<Event>() {
       }
     },
     onMessage: (listener) => void (deliver = listener),
-    onClose: () => undefined,
+    onClose: (listener) => void (vanish = listener),
     close: () => {
       closed = true;
       onClosed();
@@ -148,6 +149,8 @@ function makePort<Event>() {
     port,
     events,
     send: (message: unknown) => deliver(message),
+    /** The window is gone: its end of the port closed without a word. */
+    vanish: () => vanish(),
     /** Resolves once the window has been sent this many events. */
     sent: (count: number) =>
       events.length >= count
@@ -563,6 +566,19 @@ describe("gateway transport", () => {
         assert.deepStrictEqual(stalled.events.at(-1), { t: "close", code: 1013, reason: "" });
         assert.lengthOf(flooding.closes, 1);
 
+        // A window that goes away with messages waiting gives the socket up at once.
+        const gone = makePort<DesktopGatewaySocketEvent>();
+        serveGatewaySocket(
+          gone.port,
+          { profileId, url: "wss://box.corp.example/ws", protocols: [] },
+          profiles,
+        );
+        const orphan = browser.sockets[2]!;
+        for (let sent = 0; sent < 65; sent += 1) orphan.handlers.onMessage("m");
+        gone.vanish();
+        assert.lengthOf(orphan.closes, 1);
+        assert.isTrue(gone.isClosed());
+
         // A dropped profile ends its sockets; a profile that is gone opens none.
         const second = makePort<DesktopGatewaySocketEvent>();
         serveGatewaySocket(
@@ -571,7 +587,9 @@ describe("gateway transport", () => {
           profiles,
         );
         yield* profiles.discard(profileId);
-        assert.lengthOf(browser.sockets[2]!.closes, 1);
+        assert.lengthOf(browser.sockets[3]!.closes, 1);
+        // The one the window left was let go then, and is not ended a second time.
+        assert.lengthOf(orphan.closes, 1);
         assert.deepStrictEqual(second.events, [{ t: "close", code: 1006, reason: "" }]);
         const refused = makePort<DesktopGatewaySocketEvent>();
         serveGatewaySocket(
@@ -580,7 +598,7 @@ describe("gateway transport", () => {
           profiles,
         );
         assert.deepStrictEqual(refused.events, [{ t: "close", code: 1006, reason: "" }]);
-        assert.lengthOf(browser.sockets, 3);
+        assert.lengthOf(browser.sockets, 4);
       }),
     ),
   );

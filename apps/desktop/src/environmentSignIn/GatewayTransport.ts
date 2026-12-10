@@ -281,9 +281,12 @@ export function serveGatewaySocket(
       upstream.close(message.code, message.reason);
     }
   });
-  // The window went away without closing the socket.
+  // The window went away without closing the socket. Nobody is left to take what waits.
   port.onClose(() => {
-    if (!finished) upstream.close();
+    if (finished) return;
+    upstream.close();
+    backlog.length = 0;
+    finish(1006, "");
   });
 }
 

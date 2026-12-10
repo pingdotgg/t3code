@@ -245,20 +245,22 @@ export const make = Effect.gen(function* () {
     discard: Effect.fn("desktop.gatewayProfiles.discard")(function* (profileId) {
       const cleared = yield* changes.withPermits(1)(
         Effect.gen(function* () {
-          if (!origins.has(profileId)) return true;
+          const origin = origins.get(profileId);
+          if (origin === undefined) return true;
           // What is in flight through the profile ends with it, and nothing new starts.
           discarded.add(profileId);
           for (const cancel of inUse.get(profileId) ?? []) cancel();
           inUse.delete(profileId);
-          // Forgotten only once its data is gone, so a failed delete is tried again.
-          if (!(yield* browser.clear(profileId))) {
-            yield* save;
-            return false;
-          }
+          // Marked on disk before anything is deleted, so a launch after a failure below
+          // still refuses it. Forgotten only once its data is gone and that is saved too.
+          yield* save;
+          if (!(yield* browser.clear(profileId))) return false;
           origins.delete(profileId);
           discarded.delete(profileId);
-          yield* save;
-          return true;
+          if (yield* save) return true;
+          origins.set(profileId, origin);
+          discarded.add(profileId);
+          return false;
         }),
       );
       if (!cleared) return yield* new GatewayProfileError({ reason: "not-cleared" });
