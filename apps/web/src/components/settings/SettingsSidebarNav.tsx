@@ -287,7 +287,11 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
           setCompactSearchOpen(false);
         }
       }}
-      // A click on blank overlay space moves focus only within the nav, so it closes here.
+      // Safari and macOS Firefox do not focus clicked buttons, so a blur would collapse the
+      // overlay before the click lands; keep focus on the search input instead.
+      onMouseDown={(event) => {
+        if (compactSearchOpen && event.target !== searchInputRef.current) event.preventDefault();
+      }}
       onClick={(event) => {
         if (
           !isSearching &&
