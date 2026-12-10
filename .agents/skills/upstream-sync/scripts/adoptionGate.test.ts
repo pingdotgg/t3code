@@ -227,6 +227,29 @@ describe("adoptionGate adoption items", () => {
     expect(report(fixture, 3).items.slice(2)).toEqual([adoption("adopted/a.txt", "fail", "none")]);
   });
 
+  it("requires an update to the existing row that takes over an edited path", () => {
+    const fallback = tableRow(ADOPTION.with(0, "Fallback").with(2, "`adopted/a.txt`"));
+    using fixture = createFixture(registerText({ extra: fallback }));
+    fixture.commit({ "adopted/a.txt": EDIT });
+    expect(report(fixture, 3).items.slice(2)).toEqual([
+      { ...adoption("adopted/a.txt", "fail", "none"), detail: STALE_DETAIL },
+    ]);
+
+    fixture.commit({
+      [REGISTER]: registerText({ adoption: ADOPTION.with(2, "`adopted/z.txt`"), extra: fallback }),
+    });
+
+    expect(report(fixture, 3).items.slice(2)).toEqual([
+      {
+        id: "adoption:adopted/a.txt",
+        row: "Fallback",
+        status: "fail",
+        via: "none",
+        detail: 'adoption row "Fallback" was not updated and no exception names a behavior check',
+      },
+    ]);
+  });
+
   it("reports a matching reviewed exception when every check is tracked at HEAD", () => {
     using fixture = createFixture();
     fixture.commit({
@@ -379,6 +402,31 @@ describe("adoptionGate checklist and CLI", () => {
     });
     for (const sha of [result.head, result.base, result.upstreamPin])
       expect(sha).toMatch(/^[0-9a-f]{40}$/);
+  });
+
+  it("reports a later passing adoption item after earlier failures", () => {
+    const firstRow = ADOPTION.with(2, "`adopted/a.txt`");
+    const laterRow = ADOPTION.with(0, "Later").with(2, "`adopted/z.txt`");
+    using fixture = createFixture(registerText({ adoption: firstRow, extra: tableRow(laterRow) }));
+    fixture.commit({
+      "uncovered.txt": EDIT,
+      "adopted/a.txt": EDIT,
+      "adopted/z.txt": EDIT,
+      [REGISTER]: registerText({
+        adoption: firstRow,
+        extra: tableRow(laterRow.with(5, "2026-12-10")),
+      }),
+    });
+
+    expect(report(fixture, 3)).toMatchObject({
+      status: "fail",
+      items: [
+        { id: "coverage", status: "fail", detail: expect.stringContaining("uncovered.txt") },
+        { id: "row-agreement", status: "pass" },
+        { ...adoption("adopted/a.txt", "fail", "none"), detail: STALE_DETAIL },
+        adoption("adopted/z.txt", "pass", "row-updated", "Later"),
+      ],
+    });
   });
 
   it.each([20, 21])(
