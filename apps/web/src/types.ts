@@ -1,21 +1,22 @@
 import { imageMimeType } from "@t3tools/shared/image";
-import type {
-  ChatFileAttachment as ContractChatFileAttachment,
-  ChatImageAttachment as ContractChatImageAttachment,
-  ChatUnknownAttachment as ContractChatUnknownAttachment,
-  MessageId,
-  OrchestrationV2Actor,
-  OrchestrationV2CreationSource,
-  OrchestrationV2PlanArtifact,
-  OrchestrationV2UserMessageInputIntent,
-  PlanId,
-  ProjectScript as ContractProjectScript,
-  ProviderInteractionMode,
-  RunId,
-  RuntimeMode,
-  OrchestrationV2LinkedSender,
-  ScheduledTaskId,
-  ThreadId,
+import {
+  DEFAULT_RUNTIME_MODE as CONTRACT_DEFAULT_RUNTIME_MODE,
+  type ChatFileAttachment as ContractChatFileAttachment,
+  type ChatImageAttachment as ContractChatImageAttachment,
+  type ChatUnknownAttachment as ContractChatUnknownAttachment,
+  type MessageId,
+  type OrchestrationV2Actor,
+  type OrchestrationV2CreationSource,
+  type OrchestrationV2PlanArtifact,
+  type OrchestrationV2UserMessageInputIntent,
+  type PlanId,
+  type ProjectScript as ContractProjectScript,
+  type ProviderInteractionMode,
+  type RunId,
+  type RuntimeMode,
+  type OrchestrationV2LinkedSender,
+  type ScheduledTaskId,
+  type ThreadId,
 } from "@t3tools/contracts";
 import type {
   EnvironmentProject,
@@ -28,7 +29,7 @@ import { videoMimeType } from "@t3tools/shared/video";
 export { videoMimeType } from "@t3tools/shared/video";
 
 export type SessionPhase = "disconnected" | "connecting" | "ready" | "running";
-export const DEFAULT_RUNTIME_MODE: RuntimeMode = "full-access";
+export const DEFAULT_RUNTIME_MODE: RuntimeMode = CONTRACT_DEFAULT_RUNTIME_MODE;
 
 export const DEFAULT_INTERACTION_MODE: ProviderInteractionMode = "default";
 export const DEFAULT_THREAD_TERMINAL_HEIGHT = 280;

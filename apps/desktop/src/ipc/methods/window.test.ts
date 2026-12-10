@@ -265,13 +265,24 @@ describe("toLocalBackendPath", () => {
 });
 
 describe("installRelayTelemetryEnabled", () => {
-  // The renderer reads this over sync IPC, so the answer must not wait on the filesystem.
-  const relayTelemetryEnabled = (
+  const setupRelayTelemetryEnabled = (
     env: NodeJS.ProcessEnv,
     policy?: Parameters<typeof DesktopManagedPolicy.layerTest>[0],
-    loginShellEnv: NodeJS.ProcessEnv = {},
+    settingsFile:
+      | { readonly kind: "missing" }
+      | { readonly kind: "contents"; readonly raw: string }
+      | { readonly kind: "unreadable" } = { kind: "missing" },
   ) =>
     Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-relay-telemetry-" });
+      const serverSettingsPath = path.join(tempDir, "settings.json");
+      if (settingsFile.kind === "contents") {
+        yield* fs.writeFileString(serverSettingsPath, settingsFile.raw);
+      } else if (settingsFile.kind === "unreadable") {
+        yield* fs.makeDirectory(serverSettingsPath);
+      }
       const listeners = new Map<string, DesktopIpc.DesktopIpcSyncListener>();
       const ipcMain: DesktopIpc.DesktopIpcMain = {
         removeHandler: () => undefined,
@@ -287,6 +298,9 @@ describe("installRelayTelemetryEnabled", () => {
       };
       yield* installRelayTelemetryEnabled().pipe(
         Effect.provideService(HostProcess.Environment, env),
+        Effect.provideService(DesktopEnvironment.DesktopEnvironment, {
+          serverSettingsPath,
+        } as DesktopEnvironment.DesktopEnvironment["Service"]),
         Effect.provideService(DesktopShellEnvironment.DesktopShellEnvironment, {
           installIntoProcess: Effect.succeed(true),
           awaitDiscovery: Effect.succeed(true),
@@ -298,12 +312,32 @@ describe("installRelayTelemetryEnabled", () => {
           Layer.mergeAll(DesktopIpc.layerTest(ipcMain), DesktopManagedPolicy.layerTest(policy)),
         ),
       );
-      const beforeDiscovery = ask();
-      // The login shell's values land in the process env after startup has installed handlers.
-      Object.assign(env, loginShellEnv);
-      discoveryFinished = true;
-      return { beforeDiscovery, afterDiscovery: ask() };
-    }).pipe(Effect.scoped);
+      return {
+        ask,
+        serverSettingsPath,
+        finishDiscovery: (loginShellEnv: NodeJS.ProcessEnv = {}) => {
+          // The login shell's values land in the process env after startup has installed handlers.
+          Object.assign(env, loginShellEnv);
+          discoveryFinished = true;
+        },
+      };
+    });
+
+  const relayTelemetryEnabled = (
+    env: NodeJS.ProcessEnv,
+    policy?: Parameters<typeof DesktopManagedPolicy.layerTest>[0],
+    loginShellEnv: NodeJS.ProcessEnv = {},
+    settingsFile:
+      | { readonly kind: "missing" }
+      | { readonly kind: "contents"; readonly raw: string }
+      | { readonly kind: "unreadable" } = { kind: "missing" },
+  ) =>
+    Effect.gen(function* () {
+      const harness = yield* setupRelayTelemetryEnabled(env, policy, settingsFile);
+      const beforeDiscovery = harness.ask();
+      harness.finishDiscovery(loginShellEnv);
+      return { beforeDiscovery, afterDiscovery: harness.ask() };
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 
   it.effect("reads the desktop host opt-out before returning the renderer policy", () =>
     Effect.gen(function* () {
@@ -321,6 +355,83 @@ describe("installRelayTelemetryEnabled", () => {
         { beforeDiscovery: null, afterDiscovery: false },
       );
     }),
+  );
+
+  it.effect("reads server settings.json fail-closed for telemetryEnabled", () =>
+    Effect.gen(function* () {
+      assert.deepEqual(
+        yield* relayTelemetryEnabled(
+          {},
+          undefined,
+          {},
+          {
+            kind: "contents",
+            raw: JSON.stringify({ telemetryEnabled: false }),
+          },
+        ),
+        { beforeDiscovery: false, afterDiscovery: false },
+      );
+      assert.deepEqual(
+        yield* relayTelemetryEnabled(
+          {},
+          undefined,
+          {},
+          {
+            kind: "contents",
+            raw: JSON.stringify({ telemetryEnabled: true }),
+          },
+        ),
+        { beforeDiscovery: null, afterDiscovery: true },
+      );
+      assert.deepEqual(
+        yield* relayTelemetryEnabled(
+          {},
+          undefined,
+          {},
+          {
+            kind: "contents",
+            raw: "{not valid json",
+          },
+        ),
+        { beforeDiscovery: false, afterDiscovery: false },
+      );
+      assert.deepEqual(yield* relayTelemetryEnabled({}, undefined, {}, { kind: "unreadable" }), {
+        beforeDiscovery: false,
+        afterDiscovery: false,
+      });
+    }),
+  );
+
+  it.effect(
+    "re-reads server settings.json dynamically so in-session opt-outs apply on reload",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const harness = yield* setupRelayTelemetryEnabled({}, undefined, {
+          kind: "contents",
+          raw: JSON.stringify({ telemetryEnabled: true }),
+        });
+        harness.finishDiscovery();
+        assert.isTrue(harness.ask());
+
+        // Opting out in-session updates settings.json on disk without restarting Electron main.
+        yield* fs.writeFileString(
+          harness.serverSettingsPath,
+          JSON.stringify({ telemetryEnabled: false }),
+        );
+        assert.isFalse(harness.ask());
+
+        // Malformed writes also fail closed on subsequent reloads.
+        yield* fs.writeFileString(harness.serverSettingsPath, "{broken");
+        assert.isFalse(harness.ask());
+
+        // Opting back in restores true on subsequent reloads.
+        yield* fs.writeFileString(
+          harness.serverSettingsPath,
+          JSON.stringify({ telemetryEnabled: true }),
+        );
+        assert.isTrue(harness.ask());
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("turns relay tracing off when the managed policy turns telemetry off", () =>

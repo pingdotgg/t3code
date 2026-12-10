@@ -196,7 +196,7 @@ export function managedCapabilityDenial(
 const IDLE_COMPACTION_MODE_LABELS: Record<IdleCompactionMode | "default", string | Msg> = {
   default: msg("Use default"),
   onReturn: msg("When you return"),
-  beforeCacheExpires: msg("Before the cache expires (beta)"),
+  beforeCacheExpires: msg("Before the cache expires"),
   off: msg({ context: "idle compaction mode" })`Never`,
 };
 

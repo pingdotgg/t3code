@@ -2706,6 +2706,9 @@
   "5289ecdc32c9f73d": "Show the answer when the agent finishes.",
   "edb858c509e59378": "Finished paragraphs",
   "4049cded13bd35e9": "Show each paragraph or code block as it completes.",
+  "0c4adbe4afe90272": "Automatically compact idle threads over 200,000 tokens across supported providers before prompt caches expire.",
+  "8be2688d88f63393": "Compact idle large threads before sending your next message.",
+  "34b869cb44a17a8b": "Do not automatically compact idle threads.",
   "daf7725a67ee91fe": "Use the repository's t3.json, or initialize recursively.",
   "4f2415e4e64f745b": "Recursive",
   "ce56f2b3158d3b23": "Initialize nested submodules too.",
@@ -2751,6 +2754,10 @@
   "1a4a8e845b1c3a17": "Select a project with a checkout on a connected environment.",
   "fcfd9931dae568c4": "Connect an environment to change its settings.",
   "7baeba88b961ec4c": "Environment-wide setting. Select All projects to change it.",
+  "9edee67d23ee10a7": "Send anonymous product usage metrics to help improve T3 Code. Never includes prompts, file paths, or credentials.",
+  "408c27891222a45e": [["organization"], " turned off product usage data."],
+  "cee79c192589647e": ["Disabled by ", ["envVar"], " in the server environment."],
+  "917a4fde1c0f4874": "Update older servers to save this setting.",
   "5f4e3704eb9ccb53": [
     "This connection can view ",
     ["environment"],
@@ -2769,6 +2776,7 @@
   "080216bcb7953282": "Preview browser",
   "cc274ca68179cb42": "Agent browser access",
   "f10b70ce3d236ea6": "Allow agents to use the in-app preview browser.",
+  "7fd508716da071e1": "Compact idle threads",
   "053874d81eaeaa89": "Usage limits",
   "0b9bf3c26e587da8": "Resume after usage limits",
   "537b13fd9a0e132a": "Automatically resume threads when their usage limits reset. You can cancel auto-resume in each thread.",
@@ -2798,6 +2806,8 @@
   "1a4c5a5a50fc2363": "New worktrees",
   "cddc988a3dec56bf": "Uses the latest commit of the base branch’s tracked remote branch, even if its name differs. Otherwise uses the same-named branch on origin. Uses your local branch if that remote branch is missing.",
   "c6cf90f7bf8cd51f": "Worktree submodules",
+  "499860ca38e0c4e4": "Privacy",
+  "3484d82b65f2022d": "Product analytics",
   "ce7cbc4e256df670": "Server and provider updates",
   "474db3fce8eb73f9": "Updates",
   "09f80834666668e9": "Check provider updates",
@@ -2891,6 +2901,9 @@
   "be92b27f88d00bca": "response streaming",
   "1bc077d73c9484de": "browser access",
   "9ee8326c8132871d": "auto-settle",
+  "e859fa868402c235": "compact idle threads",
+  "979febad762ce916": "idle compaction",
+  "64826fe2e30d3932": "prompt cache",
   "e3e59889b55da4b1": "automations",
   "d1b6ae22b856c2b1": "schedule",
   "2a2660f4ff5ab85f": "recurring",
@@ -2916,6 +2929,8 @@
   "231fe0fdc5cf87a1": "restart",
   "75ae5b22718a4133": "manage environments",
   "1c6dd8b2bd4bc368": "keep awake",
+  "c6efdd70bb2f5269": "product analytics",
+  "54e750da52eb3017": "telemetry",
   "65be55ab7a5695a0": "Labs",
   "6200e29a6517a89e": "beta",
   "90e1ef609e516583": "linked environments",
@@ -2930,6 +2945,8 @@
   "e0ab8426cc7201cd": "connection traces",
   "73672a131f583005": "legal",
   "fcb54082db0cc3b1": "privacy",
+  "10b7b33be4f1d446": "usage data",
+  "4206e660b41fff61": "opt out",
   "d6707b91ee1c9dbe": "terms",
   "580025218a9dbc7d": "open source licenses",
   "3da73251e71a30f9": "Archive",
@@ -3223,6 +3240,8 @@
     " config folder this account is signed in with."
   ],
   "5b811fe10c8da6b8": "Not available yet",
+  "2e35cccc2cbb9a4c": "Mixed · Set off",
+  "fc6bbc6194054549": "Mixed · Set on",
   "fc230b458d2e6847": ["No ", ["channel"], " release was found."],
   "eef2e73fa6620cea": "pinned by the markdown fork",
   "5da8957fc626070a": ["vendored in ", ["module"]],
@@ -4406,7 +4425,7 @@
   ],
   "5d32a2f2dc3fa825": "Use default",
   "9166fb07e13f1ba7": "When you return",
-  "6df173423afc9e8e": "Before the cache expires (beta)",
+  "65432c3136a5fa86": "Before the cache expires",
   "1606ea78606fccb5": "Never",
   "173fdc5b4643db9d": "Not installed on this machine.",
   "844111bf06abda7b": "Needs Keychain access to read its cookies.",
@@ -13880,6 +13899,13 @@
     "% used by now"
   ],
   "7a101aceb8045610": [
-    ["count", "plural", { "one": [["count"], " running"], "other": [["count"], " running"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " running"],
+        "other": [["count"], " running"]
+      }
+    ]
   ]
 }

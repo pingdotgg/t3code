@@ -7,8 +7,10 @@ import { useScopedSettingsMixed } from "./useScopedSettings";
 export function ScopedSwitch({
   settingKeys,
   checked,
+  mixed: mixedOverride,
   ...props
 }: ComponentProps<typeof Switch> & { settingKeys: readonly (keyof ServerSettings)[] }) {
-  const mixed = useScopedSettingsMixed(settingKeys);
+  const scopedMixed = useScopedSettingsMixed(settingKeys);
+  const mixed = mixedOverride ?? scopedMixed;
   return <Switch {...props} mixed={mixed} checked={mixed ? false : checked} />;
 }

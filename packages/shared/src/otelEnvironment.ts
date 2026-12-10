@@ -335,16 +335,32 @@ const CI_VARIABLES = [
   "APPVEYOR",
 ] as const;
 
-/** CI runs are not installs, so telemetry is off there unless `T3CODE_TELEMETRY_ENABLED` says otherwise. */
-export const isCiEnvironment = (env: Readonly<Record<string, string | undefined>>) =>
-  CI_VARIABLES.some((name) => {
+const matchingCiVariable = (
+  env: Readonly<Record<string, string | undefined>>,
+): string | undefined =>
+  CI_VARIABLES.find((name) => {
     const value = env[name]?.trim().toLowerCase();
     return value !== undefined && value !== "" && value !== "false" && value !== "0";
   });
 
+/** CI runs are not installs, so telemetry is off there unless `T3CODE_TELEMETRY_ENABLED` says otherwise. */
+export const isCiEnvironment = (env: Readonly<Record<string, string | undefined>>) =>
+  matchingCiVariable(env) !== undefined;
+
 /** The cross-tool `DO_NOT_TRACK=1` convention turns off product analytics and relay tracing. */
 export const isDoNotTrackSet = (env: Readonly<Record<string, string | undefined>>) =>
   T3CODE_TRUE.includes(env.DO_NOT_TRACK?.trim().toLowerCase() ?? "");
+
+/** Environment variable forcing product telemetry off on this server, if any. */
+export const telemetryDisabledByEnv = (
+  env: Readonly<Record<string, string | undefined>>,
+): string | undefined => {
+  if (isDoNotTrackSet(env)) return "DO_NOT_TRACK";
+  const raw = env.T3CODE_TELEMETRY_ENABLED?.trim().toLowerCase();
+  if (raw !== undefined && T3CODE_FALSE.includes(raw)) return "T3CODE_TELEMETRY_ENABLED";
+  if (raw === undefined || !T3CODE_TRUE.includes(raw)) return matchingCiVariable(env);
+  return undefined;
+};
 
 export const isRelayTracingEnabled = (env: Readonly<Record<string, string | undefined>>) =>
   Config.all({

@@ -5687,7 +5687,10 @@ it.effect(
         3,
       );
       assert.isDefined(decodedCompactBootstrap.config.sparseSettings);
-      assert.equal(decodedCompactBootstrap.config.sparseSettings?.idleCompaction, "onReturn");
+      assert.equal(
+        decodedCompactBootstrap.config.sparseSettings?.idleCompaction,
+        "beforeCacheExpires",
+      );
       assert.isAtMost(Object.keys(decodedCompactBootstrap.config.sparseSettings ?? {}).length, 3);
 
       const expandedBootstrap = {

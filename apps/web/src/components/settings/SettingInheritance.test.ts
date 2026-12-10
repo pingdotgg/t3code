@@ -11,31 +11,31 @@ describe("settingInheritanceLayers", () => {
   it("labels idle compaction modes and resolves the default layer", () => {
     const cases = [
       [
-        { ...DEFAULT_SERVER_SETTINGS, idleCompaction: "onReturn" as const },
+        { ...DEFAULT_SERVER_SETTINGS, idleCompaction: "beforeCacheExpires" as const },
         [
           ["environment", "Inherits", false],
-          ["built-in", "When you return", true],
+          ["built-in", "Before the cache expires", true],
         ],
       ],
       [
-        { ...DEFAULT_SERVER_SETTINGS, idleCompaction: "beforeCacheExpires" as const },
+        { ...DEFAULT_SERVER_SETTINGS, idleCompaction: "onReturn" as const },
         [
-          ["environment", "Before the cache expires (beta)", true],
-          ["built-in", "When you return", false],
+          ["environment", "When you return", true],
+          ["built-in", "Before the cache expires", false],
         ],
       ],
       [
         { ...DEFAULT_SERVER_SETTINGS, idleCompaction: "off" as const },
         [
           ["environment", "Never", true],
-          ["built-in", "When you return", false],
+          ["built-in", "Before the cache expires", false],
         ],
       ],
       [
-        { ...DEFAULT_SERVER_SETTINGS, compactIdleThreads: true },
+        { ...DEFAULT_SERVER_SETTINGS, compactIdleThreads: false },
         [
-          ["environment", "Before the cache expires (beta)", true],
-          ["built-in", "When you return", false],
+          ["environment", "When you return", true],
+          ["built-in", "Before the cache expires", false],
         ],
       ],
     ] as const;

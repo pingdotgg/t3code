@@ -19,10 +19,11 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
-import type { ManagedPolicyDocument } from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS, type ManagedPolicyDocument } from "@t3tools/contracts";
 
 import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import { getTelemetryIdentity } from "./Identify.ts";
 import * as AnalyticsService from "./AnalyticsService.ts";
 
@@ -215,6 +216,52 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
         batches.flat().map((event) => event.event),
         ["test.allowed"],
       );
+    }),
+  );
+
+  it.effect("sends nothing when ServerSettings.telemetryEnabled is false", () =>
+    Effect.gen(function* () {
+      const enabledBatches = yield* sendFor(
+        0,
+        respondWithStatus(204),
+        Effect.gen(function* () {
+          const analytics = yield* AnalyticsService.AnalyticsService;
+          yield* analytics.record("test.settings-on");
+          yield* analytics.flush;
+        }),
+        undefined,
+        {},
+      ).pipe(
+        Effect.provideService(HostProcess.Environment, {}),
+        Effect.provide(
+          Layer.mock(ServerSettings.ServerSettingsService)({
+            getSettings: Effect.succeed({ ...DEFAULT_SERVER_SETTINGS, telemetryEnabled: true }),
+          }),
+        ),
+      );
+      const disabledBatches = yield* sendFor(
+        0,
+        respondWithStatus(204),
+        Effect.gen(function* () {
+          const analytics = yield* AnalyticsService.AnalyticsService;
+          yield* analytics.record("test.settings-off");
+          yield* analytics.flush;
+        }),
+        undefined,
+        {},
+      ).pipe(
+        Effect.provideService(HostProcess.Environment, {}),
+        Effect.provide(
+          Layer.mock(ServerSettings.ServerSettingsService)({
+            getSettings: Effect.succeed({ ...DEFAULT_SERVER_SETTINGS, telemetryEnabled: false }),
+          }),
+        ),
+      );
+      assert.deepEqual(
+        enabledBatches.flat().map((event) => event.event),
+        ["test.settings-on"],
+      );
+      assert.deepEqual(disabledBatches, []);
     }),
   );
 

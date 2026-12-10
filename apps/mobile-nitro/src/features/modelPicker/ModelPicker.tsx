@@ -3,6 +3,7 @@ import { rankModelPickerSearch } from "@t3tools/client-runtime/model-search";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 import {
+  DEFAULT_RUNTIME_MODE,
   DEFAULT_SERVER_SETTINGS,
   managedRuntimeModeDenial,
   type EnvironmentId,
@@ -162,7 +163,7 @@ export function useThreadPicks(ref: ThreadRef | null) {
     runtimeMode:
       settings.runtimeMode ??
       shell?.runtimeMode ??
-      (draftProjectId ? defaultNewThreadRuntimeMode(config, project) : "full-access"),
+      (draftProjectId ? defaultNewThreadRuntimeMode(config, project) : DEFAULT_RUNTIME_MODE),
   };
 }
 const NO_SHELL = Atom.make(null);

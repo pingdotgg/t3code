@@ -14,6 +14,10 @@ import {
   presentConnectionState,
   type EnvironmentPresentation,
 } from "@t3tools/client-runtime/connection";
+import {
+  enabledEnvironmentIds,
+  type EnvironmentCatalogState,
+} from "@t3tools/client-runtime/state/connections";
 import { createServerEnvironmentAtoms } from "@t3tools/client-runtime/state/server";
 import { createOutdatedServerUpdateCommand } from "@t3tools/client-runtime/state/outdatedServerUpdate";
 import { createEnvironmentServerConfigsAtom } from "@t3tools/client-runtime/state/shell";
@@ -33,7 +37,9 @@ import { environmentSession } from "./session";
 import { reuseProvidersIgnoringCheckedAt } from "./serverProviders.logic";
 
 export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRuntime, {
-  initialConfigValueAtom: environmentSession.initialConfigValueAtom,
+  initialConfigValueAtom: (environmentId) =>
+    environmentSession.initialConfigValueAtom(environmentId),
+  transportSessionAtom: (environmentId) => environmentSession.transportSessionAtom(environmentId),
   ...WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS,
   omitRefreshedProviders: true,
 });
@@ -85,13 +91,105 @@ export const primaryServerConfigAtom = Atom.make(
   (get): ServerConfig | null => get(primaryServerStateAtom).config,
 ).pipe(Atom.withLabel("web-primary-server-config"));
 
+function isEnvironmentRelayTracingAllowed(
+  initialConfig: ServerConfig,
+  liveConfig: ServerConfig | null,
+): boolean {
+  if (
+    initialConfig.managedPolicy?.limits?.telemetry === false ||
+    liveConfig?.managedPolicy?.limits?.telemetry === false
+  ) {
+    return false;
+  }
+  if (
+    initialConfig.observability.telemetryDisabledByEnv !== undefined ||
+    liveConfig?.observability.telemetryDisabledByEnv !== undefined
+  ) {
+    return false;
+  }
+  if (
+    initialConfig.observability.relayTracingAllowed === false ||
+    liveConfig?.observability.relayTracingAllowed === false
+  ) {
+    return false;
+  }
+  const telemetryEnabled =
+    liveConfig?.settings?.telemetryEnabled ?? initialConfig.settings?.telemetryEnabled;
+  return telemetryEnabled !== false;
+}
+
+interface RelayTracingDecisionState {
+  readonly denied: ReadonlySet<EnvironmentId>;
+  readonly allowed: boolean | null;
+}
+
+/**
+ * Combined relay tracing permission across all active environments. Opted-out environments stay
+ * denied across disconnect until reconnecting with consent or being disabled; unresolved enabled
+ * environments fail closed (`null`).
+ */
+export function createRelayTracingAllowedAtom(input: {
+  readonly primaryEnvironmentIdAtom: Atom.Atom<EnvironmentId | null>;
+  readonly catalogValueAtom: Atom.Atom<EnvironmentCatalogState>;
+  readonly initialConfigValueAtom: (environmentId: EnvironmentId) => Atom.Atom<ServerConfig | null>;
+  readonly liveConfigValueAtom: (environmentId: EnvironmentId) => Atom.Atom<ServerConfig | null>;
+}) {
+  const stateAtom = Atom.make((get): RelayTracingDecisionState => {
+    const environmentIds = new Set<EnvironmentId>();
+    const primaryId = get(input.primaryEnvironmentIdAtom);
+    if (primaryId !== null) {
+      environmentIds.add(primaryId);
+    }
+    for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
+      environmentIds.add(environmentId);
+    }
+
+    const previousDenied = Option.match(get.self<RelayTracingDecisionState>(), {
+      onNone: () => undefined,
+      onSome: (previous) => previous.denied,
+    });
+    const denied = new Set<EnvironmentId>();
+    if (previousDenied !== undefined) {
+      for (const environmentId of previousDenied) {
+        if (environmentIds.has(environmentId)) {
+          denied.add(environmentId);
+        }
+      }
+    }
+
+    let hasResolvedEnvironment = false;
+    let hasUnresolvedEnvironment = false;
+    for (const environmentId of environmentIds) {
+      const initialConfig = get(input.initialConfigValueAtom(environmentId));
+      if (initialConfig === null) {
+        hasUnresolvedEnvironment = true;
+        continue;
+      }
+      hasResolvedEnvironment = true;
+      const liveConfig = get(input.liveConfigValueAtom(environmentId));
+      if (isEnvironmentRelayTracingAllowed(initialConfig, liveConfig)) {
+        denied.delete(environmentId);
+      } else {
+        denied.add(environmentId);
+      }
+    }
+
+    const allowed =
+      denied.size > 0 ? false : !hasResolvedEnvironment || hasUnresolvedEnvironment ? null : true;
+    return { denied, allowed };
+  }).pipe(Atom.keepAlive);
+
+  return Atom.make((get): boolean | null => get(stateAtom).allowed);
+}
+
 // The config cache can outlive the session and predate an opt-out.
-export const primaryRelayTracingAllowedAtom = Atom.make((get): boolean | null => {
-  const environmentId = get(primaryEnvironmentIdAtom);
-  const config =
-    environmentId === null ? null : get(environmentSession.initialConfigValueAtom(environmentId));
-  return config === null ? null : config.observability.relayTracingAllowed !== false;
-}).pipe(Atom.withLabel("web-primary-relay-tracing-allowed"));
+export const relayTracingAllowedAtom = createRelayTracingAllowedAtom({
+  primaryEnvironmentIdAtom,
+  catalogValueAtom: environmentCatalog.catalogValueAtom,
+  initialConfigValueAtom: (environmentId) =>
+    environmentSession.initialConfigValueAtom(environmentId),
+  liveConfigValueAtom: (environmentId) => serverEnvironment.configValueAtom(environmentId),
+}).pipe(Atom.withLabel("web-relay-tracing-allowed"));
 
 export const primaryServerConfigEventAtom = Atom.make(
   (get): ServerConfigStreamEvent | null => get(primaryServerStateAtom).latestEvent,

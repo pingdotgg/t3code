@@ -41,6 +41,9 @@ interface ScopedSettingsEnvironment {
   readonly connection: { readonly phase: EnvironmentConnectionPhase };
   readonly serverConfig: {
     readonly settings: ServerSettings;
+    readonly environment?: {
+      readonly capabilities?: { readonly telemetrySetting?: boolean };
+    };
   } | null;
 }
 
@@ -389,6 +392,14 @@ export function planScopedSettingsPatch(
           ? connectedEnvironments.flatMap((environment) => {
               const previous = environment.serverConfig?.settings;
               if (!previous) return [];
+              const targetServerPatch =
+                serverPatch.telemetryEnabled !== undefined &&
+                environment.serverConfig?.environment?.capabilities?.telemetrySetting !== true
+                  ? (Object.fromEntries(
+                      Object.entries(serverPatch).filter(([key]) => key !== "telemetryEnabled"),
+                    ) as ServerSettingsPatch)
+                  : serverPatch;
+              if (Object.keys(targetServerPatch).length === 0) return [];
               return [
                 {
                   environmentId: environment.environmentId,
@@ -397,25 +408,25 @@ export function planScopedSettingsPatch(
                   patch: forDestination(
                     previous,
                     previous.worktreeCleanup != null &&
-                      serverPatch.storageCleanup &&
-                      Object.keys(serverPatch.storageCleanup).some((key) =>
+                      targetServerPatch.storageCleanup &&
+                      Object.keys(targetServerPatch.storageCleanup).some((key) =>
                         key.startsWith("worktree"),
                       )
                       ? {
-                          ...serverPatch,
+                          ...targetServerPatch,
                           worktreeCleanup: {
                             mode: "custom",
                             rules: {
                               ...resolveWorktreeCleanup(previous, null),
                               ...Object.fromEntries(
-                                Object.entries(serverPatch.storageCleanup).filter(([key]) =>
+                                Object.entries(targetServerPatch.storageCleanup).filter(([key]) =>
                                   key.startsWith("worktree"),
                                 ),
                               ),
                             },
                           },
                         }
-                      : serverPatch,
+                      : targetServerPatch,
                   ),
                 },
               ];
@@ -423,6 +434,14 @@ export function planScopedSettingsPatch(
           : [];
   const hasClientWrite = Object.keys(clientPatch).length > 0;
   const hasWrite = hasClientWrite || serverWrites.length > 0;
+  const telemetryUnsupportedByAll =
+    !isProjectScope &&
+    connectedEnvironments.length > 0 &&
+    serverPatch.telemetryEnabled !== undefined &&
+    !connectedEnvironments.some(
+      (environment) =>
+        environment.serverConfig?.environment?.capabilities?.telemetrySetting === true,
+    );
   const unavailableReason =
     hasWrite || Object.keys(patch).length === 0
       ? null
@@ -430,15 +449,17 @@ export function planScopedSettingsPatch(
         ? scope.message
         : unscopableKeys.length > 0
           ? m(msg("This setting is environment-wide and cannot be overridden by a project."))
-          : isProjectScope
-            ? m(
-                msg(
-                  "Connect the selected checkouts, or update their environments, to save a project override.",
-                ),
-              )
-            : scope.kind === "environment"
-              ? m(msg`Connect ${{ environment: scope.label }} to save this setting.`)
-              : m(msg("Connect an environment to save this setting."));
+          : telemetryUnsupportedByAll
+            ? m(msg("Update older servers to save this setting."))
+            : isProjectScope
+              ? m(
+                  msg(
+                    "Connect the selected checkouts, or update their environments, to save a project override.",
+                  ),
+                )
+              : scope.kind === "environment"
+                ? m(msg`Connect ${{ environment: scope.label }} to save this setting.`)
+                : m(msg("Connect an environment to save this setting."));
   return { clientPatch, hasClientWrite, serverWrites, unavailableReason };
 }
 

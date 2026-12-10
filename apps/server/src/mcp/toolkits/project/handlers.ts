@@ -478,8 +478,12 @@ const launchesThread = McpToolAccess.startsThreads(
           message:
             "Pass modelSelection: the project has no default model. orchestrator_capabilities lists providers and models.",
         });
+      // A linked environment's thread carries its own modes via T3-Mode-Limit (`runtimeMode`),
+      // so only callers outside any thread fall back to the project's defaultRuntimeMode.
       let startedRuntimeMode =
-        projectDefaults !== undefined && input.runtimeMode === undefined
+        projectDefaults !== undefined &&
+        scope.client?.senderThread === undefined &&
+        input.runtimeMode === undefined
           ? yield* resolveRuntimeMode(runtimeMode, projectDefaults.defaultRuntimeMode).pipe(
               Effect.orElseSucceed(() => runtimeMode),
             )

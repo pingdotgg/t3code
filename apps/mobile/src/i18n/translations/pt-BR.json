@@ -2745,6 +2745,9 @@
   "5289ecdc32c9f73d": "Mostra a resposta quando o agente termina.",
   "edb858c509e59378": "Parágrafos concluídos",
   "4049cded13bd35e9": "Mostra cada parágrafo ou bloco de código assim que é concluído.",
+  "0c4adbe4afe90272": "Compactar automaticamente threads ociosas com mais de 200.000 tokens nos provedores compatíveis antes de os caches de prompt expirarem.",
+  "8be2688d88f63393": "Compactar threads ociosas grandes antes de enviar sua próxima mensagem.",
+  "34b869cb44a17a8b": "Não compactar threads ociosas automaticamente.",
   "daf7725a67ee91fe": "Usa o t3.json do repositório ou inicializa recursivamente.",
   "4f2415e4e64f745b": "Recursivo",
   "ce56f2b3158d3b23": "Inicializa também os submódulos aninhados.",
@@ -2790,6 +2793,10 @@
   "1a4a8e845b1c3a17": "Selecione um projeto com checkout em um ambiente conectado.",
   "fcfd9931dae568c4": "Conecte um ambiente para alterar as configurações dele.",
   "7baeba88b961ec4c": "Configuração do ambiente inteiro. Selecione Todos os projetos para alterá-la.",
+  "9edee67d23ee10a7": "Enviar métricas anônimas de uso do produto para ajudar a melhorar o T3 Code. Nunca inclui prompts, caminhos de arquivos ou credenciais.",
+  "408c27891222a45e": [["organization"], " desativou os dados de uso do produto."],
+  "cee79c192589647e": ["Desativado por ", ["envVar"], " no ambiente do servidor."],
+  "917a4fde1c0f4874": "Atualize os servidores mais antigos para salvar esta configuração.",
   "5f4e3704eb9ccb53": [
     "Esta conexão pode ver as configurações de ",
     ["environment"],
@@ -2808,6 +2815,7 @@
   "080216bcb7953282": "Navegador de pré-visualização",
   "cc274ca68179cb42": "Acesso dos agentes ao navegador",
   "f10b70ce3d236ea6": "Permite que os agentes usem o navegador de pré-visualização do app.",
+  "7fd508716da071e1": "Compactar threads ociosas",
   "053874d81eaeaa89": "Limites de uso",
   "0b9bf3c26e587da8": "Retomar após limites de uso",
   "537b13fd9a0e132a": "Retoma as threads automaticamente quando os limites de uso delas forem redefinidos. Você pode cancelar a retomada automática em cada thread.",
@@ -2837,6 +2845,8 @@
   "1a4c5a5a50fc2363": "Novos worktrees",
   "cddc988a3dec56bf": "Usa o commit mais recente do branch remoto rastreado pelo branch base, mesmo que o nome seja diferente. Caso contrário, usa o branch de mesmo nome no origin. Usa seu branch local se esse branch remoto não existir.",
   "c6cf90f7bf8cd51f": "Submódulos do worktree",
+  "499860ca38e0c4e4": "Privacidade",
+  "3484d82b65f2022d": "Análise do produto",
   "ce7cbc4e256df670": "Atualizações do servidor e dos provedores",
   "474db3fce8eb73f9": "Atualizações",
   "09f80834666668e9": "Verificar atualizações dos provedores",
@@ -2930,6 +2940,9 @@
   "be92b27f88d00bca": "streaming de respostas",
   "1bc077d73c9484de": "acesso ao navegador",
   "9ee8326c8132871d": "concluir automaticamente",
+  "e859fa868402c235": "compactar threads ociosas",
+  "979febad762ce916": "compactação ociosa",
+  "64826fe2e30d3932": "cache de prompt",
   "e3e59889b55da4b1": "automações",
   "d1b6ae22b856c2b1": "agendamento",
   "2a2660f4ff5ab85f": "recorrente",
@@ -2955,6 +2968,8 @@
   "231fe0fdc5cf87a1": "reiniciar",
   "75ae5b22718a4133": "gerenciar ambientes",
   "1c6dd8b2bd4bc368": "manter ativo",
+  "c6efdd70bb2f5269": "análise do produto",
+  "54e750da52eb3017": "telemetria",
   "65be55ab7a5695a0": "Labs",
   "6200e29a6517a89e": "beta",
   "90e1ef609e516583": "ambientes vinculados",
@@ -2969,6 +2984,8 @@
   "e0ab8426cc7201cd": "connection traces",
   "73672a131f583005": "jurídico",
   "fcb54082db0cc3b1": "privacidade",
+  "10b7b33be4f1d446": "dados de uso",
+  "4206e660b41fff61": "desativar",
   "d6707b91ee1c9dbe": "termos",
   "580025218a9dbc7d": "licenças de código aberto",
   "3da73251e71a30f9": "Arquivar",
@@ -3272,6 +3289,8 @@
     " com a qual esta conta está conectada."
   ],
   "5b811fe10c8da6b8": "Ainda não disponível",
+  "2e35cccc2cbb9a4c": "Misto · Desativar",
+  "fc6bbc6194054549": "Misto · Ativar",
   "fc230b458d2e6847": ["Nenhuma versão ", ["channel"], " foi encontrada."],
   "eef2e73fa6620cea": "fixado pelo fork de markdown",
   "5da8957fc626070a": ["incluído em ", ["module"]],
@@ -4470,7 +4489,7 @@
   ],
   "5d32a2f2dc3fa825": "Usar padrão",
   "9166fb07e13f1ba7": "Quando você voltar",
-  "6df173423afc9e8e": "Antes de o cache expirar (beta)",
+  "65432c3136a5fa86": "Antes de o cache expirar",
   "1606ea78606fccb5": "Nunca",
   "173fdc5b4643db9d": "Não instalado nesta máquina.",
   "844111bf06abda7b": "Precisa de acesso ao Keychain para ler os cookies.",
@@ -14086,7 +14105,10 @@
     [
       "count",
       "plural",
-      { "one": [["count"], " em execução"], "other": [["count"], " em execução"] }
+      {
+        "one": [["count"], " em execução"],
+        "other": [["count"], " em execução"]
+      }
     ]
   ]
 }

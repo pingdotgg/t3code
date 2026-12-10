@@ -1,4 +1,5 @@
 import {
+  idleCompactionPatch,
   isManagedSettingPath,
   isNullableProjectSettingsOverride,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
@@ -73,7 +74,16 @@ export function planMobileScopedSettingsPatch(
   patch: ServerSettingsPatch,
 ) {
   if (!projectSelected) {
-    return targets.map((target) => ({ environmentId: target.environment.environmentId, patch }));
+    return targets.map((target) => {
+      if (patch.idleCompaction === undefined) {
+        return { environmentId: target.environment.environmentId, patch };
+      }
+      const { idleCompaction, compactIdleThreads: _legacy, ...rest } = patch;
+      return {
+        environmentId: target.environment.environmentId,
+        patch: { ...rest, ...idleCompactionPatch(target.settings, idleCompaction) },
+      };
+    });
   }
   const keys = Object.keys(patch);
   if (

@@ -247,7 +247,7 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
   ["Automatic", msg({ context: "placeholder, chosen automatically when empty" })`Automatic`],
   ["Registry default", msg("Registry default")],
   ["When you return", msg("When you return")],
-  ["Before the cache expires (beta)", msg("Before the cache expires (beta)")],
+  ["Before the cache expires", msg("Before the cache expires")],
   ["Never", msg({ context: "option, never compact idle threads" })`Never`],
   ["Use default", msg("Use default")],
   ["Google account", msg("Google account")],

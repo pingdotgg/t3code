@@ -10,6 +10,24 @@ const MIN_CONTEXT_TOKENS = COMPACTION_SUGGESTION_MIN_TOKENS;
 // Start this long before the cache expires: enough for the session to resume
 // and send the compaction while the cache is still warm.
 const LEAD_MS = 2 * 60_000;
+// Default prompt cache window for eligible drivers that do not report cache expiry directly.
+const DEFAULT_CACHE_TTL_MS = 5 * 60_000;
+
+const IDLE_COMPACTION_DRIVERS: ReadonlySet<string> = new Set([
+  "claudeAgent",
+  "codex",
+  "opencode",
+  "antigravity",
+]);
+
+export function isIdleCompactionDriver(driver: string): boolean {
+  return IDLE_COMPACTION_DRIVERS.has(driver);
+}
+
+/** Antigravity sessions may not advertise `/compact`; skip unless advertised to avoid failed turns. */
+export function requiresAdvertisedCompactCommand(driver: string): boolean {
+  return driver === "antigravity";
+}
 
 export type IdleCompactionRecords = Pick<
   OrchestrationV2ThreadProjection,
@@ -24,10 +42,10 @@ export type IdleCompactionRecords = Pick<
 >;
 
 /**
- * When an idle Claude thread should compact, or null when it should not. The
- * window ends when the prompt cache of Claude's last request expires (1h on
- * subscriptions, 5m on API keys); compacting after that pays a full uncached
- * read.
+ * When an idle thread should compact, or null when it should not. The window
+ * ends when the prompt cache of the last request expires (reported by Claude as
+ * 1h on subscriptions or 5m on API keys, or defaulted to 5m for other eligible
+ * compaction-capable drivers); compacting after that pays a full uncached read.
  */
 export function idleCompactionWindow(
   {
@@ -41,6 +59,7 @@ export function idleCompactionWindow(
     contextTransfers,
   }: IdleCompactionRecords,
   nowMs: number,
+  options?: { readonly compactCommandAdvertised?: boolean },
 ): {
   readonly runId: (typeof runs)[number]["id"];
   readonly startMs: number;
@@ -87,23 +106,83 @@ export function idleCompactionWindow(
   const providerThread = providerThreads.find(
     (candidate) => candidate.id === thread.activeProviderThreadId,
   );
-  // The thread's current selection receives the /compact, so it must still be this Claude session.
+  // The thread's current selection receives the /compact, so it must still be this session.
   if (
-    providerThread?.driver !== "claudeAgent" ||
+    providerThread === undefined ||
+    !isIdleCompactionDriver(providerThread.driver) ||
+    (requiresAdvertisedCompactCommand(providerThread.driver) &&
+      options?.compactCommandAdvertised !== true) ||
     providerThread.id !== latestRun.providerThreadId ||
     providerThread.providerInstanceId !== thread.providerInstanceId ||
     latestRun.providerInstanceId !== thread.providerInstanceId
   )
     return null;
-  const usages = providerTurns
+  const latestCompletedCompaction = turnItems
+    .filter(
+      (item): item is Extract<(typeof turnItems)[number], { readonly type: "compaction" }> =>
+        item.type === "compaction" &&
+        item.status === "completed" &&
+        (item.providerThreadId === null || item.providerThreadId === providerThread.id),
+    )
+    .reduce<Extract<(typeof turnItems)[number], { readonly type: "compaction" }> | undefined>(
+      (latest, item) => {
+        if (latest === undefined) return item;
+        const itemAt = DateTime.toEpochMillis(item.completedAt ?? item.updatedAt);
+        const latestAt = DateTime.toEpochMillis(latest.completedAt ?? latest.updatedAt);
+        return itemAt >= latestAt ? item : latest;
+      },
+      undefined,
+    );
+  const compactedAtMs =
+    latestCompletedCompaction === undefined
+      ? Number.NEGATIVE_INFINITY
+      : DateTime.toEpochMillis(
+          latestCompletedCompaction.completedAt ?? latestCompletedCompaction.updatedAt,
+        );
+  const latestUsageTurn = providerTurns
     .filter((turn) => turn.providerThreadId === providerThread.id && turn.tokenUsage !== undefined)
-    .map((turn) => turn.tokenUsage!)
-    .toSorted((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt));
-  if ((usages[0]?.usedTokens ?? 0) < MIN_CONTEXT_TOKENS) return null;
-  // A request served fully from cache creates no cache entry and reports no
-  // TTL, but it still refreshes the cache. Treat it as unknown and skip.
-  const expiresAt = usages[0]?.promptCacheExpiresAt;
-  const endMs = expiresAt === undefined ? Number.NaN : Date.parse(expiresAt);
+    .toSorted(
+      (left, right) =>
+        Date.parse(right.tokenUsage!.updatedAt) - Date.parse(left.tokenUsage!.updatedAt),
+    )[0];
+  const latestTurnUsage = latestUsageTurn?.tokenUsage;
+  const latestTurnUsageMs =
+    latestTurnUsage === undefined ? Number.NaN : Date.parse(latestTurnUsage.updatedAt);
+  // Pre-compaction usage describes the context compaction discarded; require usage at or after
+  // the latest completed compaction item (matching client contextWindow derivation).
+  const activeTurnUsage =
+    latestTurnUsage !== undefined &&
+    Number.isFinite(latestTurnUsageMs) &&
+    latestTurnUsageMs >= compactedAtMs
+      ? latestTurnUsage
+      : undefined;
+  const providerContextUsageMs =
+    latestTurnUsage !== undefined || providerThread.contextUsage == null
+      ? Number.NaN
+      : DateTime.toEpochMillis(providerThread.updatedAt);
+  const activeProviderContextUsage =
+    latestTurnUsage === undefined &&
+    providerThread.contextUsage != null &&
+    Number.isFinite(providerContextUsageMs) &&
+    providerContextUsageMs >= compactedAtMs
+      ? providerThread.contextUsage
+      : undefined;
+  const usedTokens =
+    activeTurnUsage?.usedTokens ??
+    activeProviderContextUsage?.usedTokens ??
+    latestCompletedCompaction?.afterTokenCount ??
+    0;
+  if (usedTokens < MIN_CONTEXT_TOKENS) return null;
+  // A Claude request served fully from cache creates no cache entry and reports no
+  // TTL, but it still refreshes the cache. Treat it as unknown and skip. Other
+  // eligible drivers do not report cache expiry, so use the default cache window.
+  const expiresAt = activeTurnUsage?.promptCacheExpiresAt;
+  const parsedExpiresAt = expiresAt === undefined ? Number.NaN : Date.parse(expiresAt);
+  const endMs = Number.isFinite(parsedExpiresAt)
+    ? parsedExpiresAt
+    : providerThread.driver === "claudeAgent"
+      ? Number.NaN
+      : DateTime.toEpochMillis(latestRun.completedAt) + DEFAULT_CACHE_TTL_MS;
   if (!Number.isFinite(endMs) || nowMs >= endMs) return null;
   return { runId: latestRun.id, startMs: endMs - LEAD_MS, endMs };
 }

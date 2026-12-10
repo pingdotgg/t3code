@@ -24,6 +24,7 @@ export const environmentSession = createEnvironmentSessionAtoms(connectionAtomRu
  */
 export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRuntime, {
   initialConfigValueAtom: environmentSession.initialConfigValueAtom,
+  transportSessionAtom: environmentSession.transportSessionAtom,
   ...serverConfigOptions,
   omitRefreshedProviders: true,
 });

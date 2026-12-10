@@ -519,6 +519,8 @@ export interface ProjectionRecordFilter {
   readonly turnItemRequestIds?: ReadonlyArray<RuntimeRequestId>;
   readonly turnItemTypes?: ReadonlyArray<OrchestrationV2TurnItem["type"]>;
   readonly turnItemStatuses?: ReadonlyArray<OrchestrationV2TurnItem["status"]>;
+  /** Also keeps the latest completed compaction turn item (scoped to `providerThreadIds` when set). */
+  readonly includeLatestCompletedCompaction?: true;
   readonly omitSettledLeafNodes?: boolean;
   /**
    * Skips ended subagents whose completion was acknowledged, delivered or disposed, unless their
@@ -4735,6 +4737,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           // A command read loads its items once its runs are known.
           promptRuns !== null ||
           (window === undefined &&
+            filter?.includeLatestCompletedCompaction !== true &&
             matchesNothing(
               filter?.turnItemRequestIds,
               filter?.turnItemTypes,
@@ -4758,7 +4761,31 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ORDER BY ordinal ASC, turn_item_id ASC
                 LIMIT 1
               `
-                : yield* sql<PayloadRow>`
+                : filter?.includeLatestCompletedCompaction === true
+                  ? yield* sql<PayloadRow>`
+                SELECT payload_json
+                FROM orchestration_v2_projection_turn_items
+                WHERE rowid IN (
+                  SELECT rowid FROM orchestration_v2_projection_turn_items
+                  WHERE ${turnItemMatch(threadId, filter)}
+                  UNION
+                  SELECT rowid FROM (
+                    SELECT rowid FROM orchestration_v2_projection_turn_items
+                    WHERE thread_id = ${threadId}
+                      AND type = 'compaction'
+                      AND status = 'completed'
+                      ${
+                        filter.providerThreadIds === undefined
+                          ? sql``
+                          : sql`AND (provider_thread_id IS NULL OR provider_thread_id IN (SELECT value FROM json_each(${encodeIdList(filter.providerThreadIds)})))`
+                      }
+                    ORDER BY ordinal DESC, turn_item_id DESC
+                    LIMIT 1
+                  )
+                )
+                ORDER BY ordinal ASC, turn_item_id ASC
+              `
+                  : yield* sql<PayloadRow>`
                 SELECT payload_json
                 FROM orchestration_v2_projection_turn_items
                 ${

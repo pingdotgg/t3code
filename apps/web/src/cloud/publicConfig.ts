@@ -5,8 +5,6 @@ import {
 import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import * as Schema from "effect/Schema";
 
-import { isHostedStaticApp } from "../hostedPairing";
-
 export class CloudPublicConfigMissingError extends Schema.TaggedError<CloudPublicConfigMissingError>()(
   "CloudPublicConfigMissingError",
   {
@@ -75,18 +73,30 @@ export function resolveCloudPublicConfig(): CloudPublicConfig {
 
 let desktopRelayTelemetry: boolean | null = null;
 let serverRelayTelemetry: boolean | null = null;
+let serverRelayEverResolved = false;
+let serverRelayOptedOut = false;
 
 export function setServerRelayTelemetry(allowed: boolean | null): void {
   serverRelayTelemetry = allowed;
+  if (allowed !== null) {
+    serverRelayEverResolved = true;
+    serverRelayOptedOut = !allowed;
+  }
 }
 
 export function relayTelemetryEnabled(): boolean | null {
-  if (typeof window === "undefined") return true;
+  if (typeof window === "undefined") return null;
   if (window.desktopBridge) {
     desktopRelayTelemetry ??= window.desktopBridge.getRelayTelemetryEnabled();
+    if (desktopRelayTelemetry === false || serverRelayTelemetry === false || serverRelayOptedOut) {
+      return false;
+    }
+    if (serverRelayEverResolved && serverRelayTelemetry === null) {
+      return null;
+    }
     return desktopRelayTelemetry;
   }
-  return serverRelayTelemetry ?? (isHostedStaticApp() ? true : null);
+  return serverRelayTelemetry;
 }
 
 export function resolveRelayTracingConfig() {

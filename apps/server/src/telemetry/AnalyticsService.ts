@@ -23,6 +23,7 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import { getTelemetryIdentity, type TelemetryOwner } from "./Identify.ts";
 
 interface BufferedAnalyticsEvent {
@@ -157,11 +158,18 @@ export const make = Effect.gen(function* () {
   // A managed policy can switch analytics off over the environment, never on.
   const policyAllows =
     ManagedPolicy.deniedBy(yield* ManagedPolicy.ManagedPolicy, "telemetry") === undefined;
+  const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+  const settingsAllows = Option.isSome(serverSettings)
+    ? serverSettings.value.getSettings.pipe(
+        Effect.map((current) => current.telemetryEnabled),
+        Effect.orElseSucceed(() => false),
+      )
+    : Effect.succeed(true);
   // A cached PATH does not establish consent from the current login shell.
   const telemetryEnabled = Effect.suspend(() => {
     if (!enabledAtStartup || !policyAllows || isDoNotTrackSet(hostEnvironment))
       return Effect.succeed(false);
-    if (!awaitingShellConsent) return Effect.succeed(true);
+    if (!awaitingShellConsent) return settingsAllows;
     if (hostEnvironment.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING === "1")
       return Effect.succeed(false);
     const preference = hostEnvironment.T3CODE_TELEMETRY_ENABLED;
@@ -174,6 +182,7 @@ export const make = Effect.gen(function* () {
         }),
       ),
       Effect.orElseSucceed(() => false),
+      Effect.flatMap((allowed) => (allowed ? settingsAllows : Effect.succeed(false))),
     );
   });
   const httpClient = yield* HttpClient.HttpClient;

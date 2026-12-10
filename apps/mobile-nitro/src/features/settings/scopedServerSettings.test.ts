@@ -14,12 +14,16 @@ import {
   planAutoSettleSettingsSync,
   planMobileScopedSettingsClear,
   planMobileScopedSettingsPatch,
+  planServerSettingsWrites,
   resolveMobileSettingsTargets,
   toggleSettingsEnvironment,
   uniformMobileSetting,
 } from "./scopedServerSettings.ts";
 
-function makeConfig(overrides: Partial<ServerSettings> = {}): ServerConfig {
+function makeConfig(
+  overrides: Partial<ServerSettings> = {},
+  capabilities: Record<string, unknown> = {},
+): ServerConfig {
   return {
     settings: { ...DEFAULT_SERVER_SETTINGS, ...overrides },
     providers: [],
@@ -28,7 +32,7 @@ function makeConfig(overrides: Partial<ServerSettings> = {}): ServerConfig {
       label: "Mac",
       serverVersion: "1.0.0",
       platform: { os: "darwin", arch: "arm64" },
-      capabilities: {},
+      capabilities,
     },
   } as unknown as ServerConfig;
 }
@@ -128,5 +132,31 @@ describe("scopedServerSettings", () => {
     expect(clampAutoSettleDays(0)).toBe(MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS);
     expect(clampAutoSettleDays(999)).toBe(MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS);
     expect(clampAutoSettleDays(14.4)).toBe(14);
+  });
+
+  it("translates idleCompaction patches and gates telemetryEnabled by capability", () => {
+    const modern = {
+      environmentId: envA,
+      label: "Mac",
+      serverConfig: makeConfig(
+        { idleCompaction: "beforeCacheExpires" },
+        { telemetrySetting: true },
+      ),
+    };
+    const legacy = {
+      environmentId: envB,
+      label: "Legacy",
+      serverConfig: makeConfig({ idleCompaction: undefined, compactIdleThreads: true }, {}),
+    };
+    const targets = resolveMobileSettingsTargets([modern, legacy], null);
+
+    expect(planServerSettingsWrites(targets, false, { idleCompaction: "onReturn" })).toEqual([
+      { environmentId: envA, patch: { idleCompaction: "onReturn" } },
+      { environmentId: envB, patch: { compactIdleThreads: false } },
+    ]);
+
+    expect(planServerSettingsWrites(targets, false, { telemetryEnabled: false })).toEqual([
+      { environmentId: envA, patch: { telemetryEnabled: false } },
+    ]);
   });
 });

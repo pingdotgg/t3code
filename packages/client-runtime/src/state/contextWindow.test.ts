@@ -22,6 +22,8 @@ const claude = ProviderInstanceId.make("claudeAgent");
 const claudeWork = ProviderInstanceId.make("claude_work");
 const claudeOtherHome = ProviderInstanceId.make("claude_other_home");
 const codex = ProviderInstanceId.make("codex");
+const antigravity = ProviderInstanceId.make("antigravity");
+const cursor = ProviderInstanceId.make("cursor");
 const lastTurnAt = "2026-10-30T14:23:02.000Z";
 const returnedAt = "2026-10-30T23:03:21.000Z";
 
@@ -56,6 +58,8 @@ function sendInput(
     { instanceId: claudeWork, driver: "claudeAgent", groupKey: "claude:~/.claude" },
     { instanceId: claudeOtherHome, driver: "claudeAgent", groupKey: "claude:~/.claude-other" },
     { instanceId: codex, driver: "codex", groupKey: "codex:~/.codex" },
+    { instanceId: antigravity, driver: "antigravity", groupKey: "antigravity:~/.ag" },
+    { instanceId: cursor, driver: "cursor", groupKey: "cursor:~/.cursor" },
   ].map(({ instanceId, driver, groupKey }) => ({
     instanceId,
     driver: ProviderDriverKind.make(driver),
@@ -190,7 +194,22 @@ describe("compactBeforeSendTokens", () => {
     { name: "within the fallback TTL", now: "2026-10-30T15:23:02.000Z", expected: false },
     { name: "under 200K", usedTokens: 150_000, expected: false },
     { name: "with idle compaction off", settings: { idleCompaction: "off" }, expected: false },
-    { name: "on a Codex thread", source: codex, selected: codex, expected: false },
+    { name: "on a stale Codex thread after 5m", source: codex, selected: codex, expected: true },
+    {
+      name: "on a Codex thread within 5m",
+      source: codex,
+      selected: codex,
+      now: "2026-10-30T14:26:02.000Z",
+      expected: false,
+    },
+    {
+      name: "on an Antigravity thread without advertised /compact",
+      source: antigravity,
+      selected: antigravity,
+      slashCommands: [],
+      expected: false,
+    },
+    { name: "on an unsupported Cursor thread", source: cursor, selected: cursor, expected: false },
     {
       name: "after Claude's resume dialog was answered Don't ask again",
       dismissed: true,
