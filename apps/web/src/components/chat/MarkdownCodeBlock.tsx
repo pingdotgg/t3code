@@ -1,7 +1,7 @@
 import { useGT } from "gt-react";
 import { PlayIcon, WrapTextIcon, CheckIcon, CopyIcon } from "lucide-react";
 import { toHtml } from "hast-util-to-html";
-import React, { use, useEffect, useState, type ReactNode } from "react";
+import React, { use, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useClientSettings } from "../../hooks/useSettings";
@@ -17,6 +17,7 @@ import {
   hasSpecificPierreIconForFileName,
   syntheticFileNameForLanguageId,
 } from "../../pierre-icons";
+import { showAnchoredCopyErrorToast } from "../ui/anchoredCopyToast";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { HighlightedCodeLines } from "./HighlightedCodeLines";
@@ -153,9 +154,10 @@ export function MarkdownCodeBlock({
   children: ReactNode;
 }) {
   const gt = useGT();
+  const copyButtonRef = useRef<HTMLButtonElement>(null);
   const { copyToClipboard, isCopied: copied } = useCopyToClipboard({
     timeout: 1200,
-    onError: (cause) =>
+    onError: (cause) => {
       reportMarkdownActionFailure(
         {
           operation: "copy-code-block",
@@ -163,7 +165,9 @@ export function MarkdownCodeBlock({
           ...(fenceTitle ? { fenceTitle } : {}),
         },
         cause,
-      ),
+      );
+      showAnchoredCopyErrorToast(copyButtonRef, cause);
+    },
   });
   const defaultWrapped = useClientSettings((settings) => settings.wordWrap);
   const [wrapOverride, setWrapOverride] = useState<boolean | null>(null);
@@ -189,9 +193,11 @@ export function MarkdownCodeBlock({
       label={copyLabel}
       render={
         <Button
+          ref={copyButtonRef}
           type="button"
           variant="ghost-muted"
           size="icon-xs"
+          className="touch-manipulation [@media(pointer:coarse)]:size-9"
           onClick={handleCopy}
           aria-label={copyLabel}
         />

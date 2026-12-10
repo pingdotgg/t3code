@@ -97,6 +97,14 @@ export class ClipboardReadError extends Schema.TaggedError<ClipboardReadError>()
   }
 }
 
+function isIosWebKit(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return (
+    /iP(?:hone|ad|od)/i.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
+  );
+}
+
 function writeTextWithExecCommand(
   value: string,
   extraFlavors?: Readonly<Record<string, string>>,
@@ -106,7 +114,11 @@ function writeTextWithExecCommand(
 
   const textarea = document.createElement("textarea");
   textarea.value = value;
-  textarea.setAttribute("readonly", "");
+  // iOS WebKit refuses document.execCommand("copy") on a readonly textarea;
+  // inputMode="none" prevents the virtual keyboard from flashing during focus.
+  textarea.contentEditable = "true";
+  textarea.readOnly = false;
+  textarea.inputMode = "none";
   textarea.setAttribute("aria-hidden", "true");
   textarea.style.position = "fixed";
   textarea.style.top = "0";
@@ -175,6 +187,15 @@ export async function writeTextToClipboard(
     throw new ClipboardApiUnavailableError(clipboardTargetFields(target, "unavailable"));
   }
 
+  // On iOS WebKit, awaiting navigator.clipboard.writeText consumes the user
+  // gesture before a rejection handler can run execCommand("copy"). Copy
+  // synchronously first for plain-text writes so tap-to-copy stays reliable.
+  const canFallbackExecCommand = !extraFlavors && !options?.requireHtml;
+  const triedExecCommand = canFallbackExecCommand && isIosWebKit();
+  if (triedExecCommand && writeTextWithExecCommand(value)) {
+    return true;
+  }
+
   try {
     if (extraFlavors && typeof ClipboardItem !== "undefined" && focusedClipboard().write) {
       try {
@@ -213,6 +234,9 @@ export async function writeTextToClipboard(
     await focusedClipboard().writeText(value);
     return true;
   } catch (cause) {
+    if (canFallbackExecCommand && !triedExecCommand && writeTextWithExecCommand(value)) {
+      return true;
+    }
     throw new ClipboardWriteError({ ...clipboardTargetFields(target, "failure"), cause });
   }
 }
