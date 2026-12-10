@@ -201,6 +201,14 @@ export const definition = defineSourceControl({
     // Work item URLs on a legacy host leave the collection out.
     return first.toLowerCase() === "defaultcollection" ? repository : first;
   },
+  // `{org}.visualstudio.com/[DefaultCollection/]{project}` is `dev.azure.com/{org}/{project}`.
+  issueScopeKey: ({ host, scope }) => {
+    const key = `${host}/${scope}`.toLowerCase();
+    return key.replace(
+      /^([^./]+)\.visualstudio\.com\/(?:defaultcollection\/)?([^/]+)$/u,
+      "dev.azure.com/$1/$2",
+    );
+  },
   repositoryKeyFromRemote,
   canonicalRepositoryKey,
   isChangeRequestInRepository: (identity, link) => {
