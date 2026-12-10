@@ -29,6 +29,13 @@ describe("projectMonogram", () => {
     expect(projectMonogram("a\u{11133}\u{11108}")).toBe("A\u{11133}\u{11108}");
   });
 
+  it("keeps a Newa conjunct whole instead of joining its virama to another letter", () => {
+    expect(projectMonogram("\u{1140E}\u{11442}\u{11433}\u{1140F}")).toBe(
+      "\u{1140E}\u{11442}\u{11433}\u{1140F}",
+    );
+    expect(projectMonogram("a\u{11442}\u{1140F}")).toBe("A\u{11442}\u{1140F}");
+  });
+
   it("shows a lone Tibetan stack once", () => {
     expect(projectMonogram("སྒྲ")).toBe("སྒྲ");
     expect(projectMonogram("སྐ")).toBe("སྐ");
@@ -51,6 +58,10 @@ describe("countProjectMonogramGraphemes", () => {
     expect(countProjectMonogramGraphemes("\u0CB8\u0CCD\u0CA4\u0CCD\u0CB0\u0CC0", segmenter)).toBe(
       1,
     );
+  });
+
+  it("counts Burmese vowel and tone signs with their letter", () => {
+    expect(countProjectMonogramGraphemes("ကားခါ", segmenter)).toBe(2);
   });
 
   it("still counts separate letters", () => {

@@ -829,7 +829,6 @@ export const make = Effect.gen(function* () {
   ) {
     const background = liveDemand !== undefined;
     const remote = remoteRead?.value ?? null;
-    let pullAttempted = false;
     const read = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       background ? backgroundRemotePolls.withPermit(effect) : effect;
     return yield* Effect.gen(function* () {
@@ -837,6 +836,7 @@ export const make = Effect.gen(function* () {
         concurrency: "unbounded",
       })).some(Boolean);
       if (
+        !remoteRead?.branch ||
         remote === null ||
         !remote.hasUpstream ||
         remote.aheadCount > 0 ||
@@ -846,32 +846,24 @@ export const make = Effect.gen(function* () {
         return null;
       }
 
+      const expectedBranch = remoteRead.branch;
       const pull = Effect.gen(function* () {
         // A queued write may outlive the settings or local status that made it eligible.
         if (liveDemand !== undefined) {
-          if (Duration.isZero(yield* automaticFetchInterval)) return false;
+          if (Duration.isZero(yield* automaticFetchInterval)) return null;
           const currentCwds = [...(yield* Ref.get(liveDemand)).keys()];
           const enabled = yield* Effect.forEach(currentCwds, autoPullPolicy.isEnabled, {
             concurrency: "unbounded",
           });
-          if (!enabled.some(Boolean)) return false;
+          if (!enabled.some(Boolean)) return null;
         }
-        yield* workflow.invalidateLocalStatus(cwd);
-        const local = yield* workflow.localStatus({ cwd });
-        if (
-          !local.isRepo ||
-          !local.isDefaultRef ||
-          local.hasWorkingTreeChanges ||
-          local.refName !== remoteRead?.branch
-        ) {
-          return false;
-        }
-        pullAttempted = true;
-        yield* withoutRoutineSpans(workflow.pullCurrentBranch(cwd));
-        return true;
+        // The workflow owns the checkout lease shared with manual and startup pulls.
+        return yield* withoutRoutineSpans(workflow.autoPullDefaultBranch(cwd, expectedBranch));
       });
-      const started = yield* background ? backgroundAutoPulls.withPermit(pull) : pull;
-      if (!started) return null;
+      const result = yield* background ? backgroundAutoPulls.withPermit(pull) : pull;
+      if (result === null || (typeof result === "string" && result !== "checkout-changed")) {
+        return null;
+      }
       return yield* read(
         Effect.gen(function* () {
           yield* workflow.invalidateStatus(cwd);
@@ -892,7 +884,6 @@ export const make = Effect.gen(function* () {
             cwdLength: cwd.length,
             errorTag: error._tag,
           });
-          if (!pullAttempted) return null;
           // A pull or its follow-up reads can fail after local state has changed.
           // Let a failed reconciliation reach the caller instead of publishing old status.
           return yield* read(
@@ -987,11 +978,14 @@ export const make = Effect.gen(function* () {
           yield* workflow.invalidateStatus(cwd);
           const { remote: remoteRead } = yield* readRemoteStatus(cwd, { refreshUpstream });
           // Without a fetch, the cached behind count cannot justify an automatic pull.
-          const pulled = refreshUpstream
+          const refreshedStatus = refreshUpstream
             ? yield* maybeAutoPull(cwd, remoteRead, [policyCwd])
             : null;
-          if (pulled !== null) {
-            return { status: mergeGitStatusParts(pulled.local, pulled.remote), refs: null };
+          if (refreshedStatus !== null) {
+            return {
+              status: mergeGitStatusParts(refreshedStatus.local, refreshedStatus.remote),
+              refs: null,
+            };
           }
           yield* updateCachedRemoteStatus(cwd, remoteRead, { publish: true });
           // A fetch, ours or not, can move the base used for local Changes totals.
