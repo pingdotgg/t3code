@@ -279,7 +279,11 @@ export const SavedRow = <M>(
         env.unsupported === true && env.serverUpdateRequired === true
           ? OutdatedServerUpdateAction(h, {
               key: `outdated-update:${env.environmentId}`,
-              props: { environmentId: env.environmentId, label: env.label },
+              props: {
+                environmentId: env.environmentId,
+                label: env.label,
+                switchedOn: env.enabled !== false,
+              },
             })
           : null,
         enabled

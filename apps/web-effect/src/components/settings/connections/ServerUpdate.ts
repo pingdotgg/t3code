@@ -496,7 +496,7 @@ class UpdateOutdatedServer extends Command.Service<UpdateOutdatedServer>()(
   );
 }
 
-const OutdatedMessage = UiSchema.TaggedEnum({
+export const OutdatedMessage = UiSchema.TaggedEnum({
   PressedUpdate: {},
   CompletedUpdate: {
     outcome: Schema.Union([
@@ -513,7 +513,11 @@ const OutdatedMessage = UiSchema.TaggedEnum({
  */
 export const OutdatedServerUpdateAction = Html.component({
   name: "OutdatedServerUpdateAction",
-  props: Schema.Struct({ environmentId: EnvironmentId, label: Schema.String }),
+  props: Schema.Struct({
+    environmentId: EnvironmentId,
+    label: Schema.String,
+    switchedOn: Schema.Boolean,
+  }),
   model: Schema.Struct({ pending: Schema.Boolean }),
   message: OutdatedMessage,
   reads: { i18n: I18n },
@@ -560,7 +564,9 @@ export const OutdatedServerUpdateAction = Html.component({
                   id: `server-update:${$.props.environmentId}`,
                   variant: "success",
                   title: m(msg`${{ serverLabel }} updated`),
-                  description: m(msg`Reconnected on t3@${{ version: CLIENT_VERSION }}.`),
+                  ...($.props.switchedOn
+                    ? { description: m(msg`Reconnected on t3@${{ version: CLIENT_VERSION }}.`) }
+                    : {}),
                 },
           ),
         );
