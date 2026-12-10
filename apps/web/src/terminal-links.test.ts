@@ -144,6 +144,17 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks(line).map((link) => link.text)).toEqual([text]);
   });
 
+  it.each([
+    ["Theo's notes.md", `cat: "Theo's notes.md": No such file or directory`],
+    ["Theo's.md", `FileNotFoundError: [Errno 2] No such file or directory: "Theo's.md"`],
+    ["Theo's docs/plan.md", `open "Theo's docs/plan.md"`],
+  ])("finds the double-quoted path %j whose name has an apostrophe", (text, line) => {
+    const start = line.indexOf(text);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + text.length },
+    ]);
+  });
+
   it("finds no path in the tail of a scheme URL with an apostrophe", () => {
     expect(extractTerminalLinks("at s3://bucket/Theo’s/key")).toEqual([]);
   });
