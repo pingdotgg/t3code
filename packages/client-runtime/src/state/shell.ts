@@ -627,9 +627,27 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         continue;
       }
       const authoritative = item.resolvedRepositoryIdentityRoots === undefined;
+      const previousSnapshot = Option.getOrNull(next.snapshot);
+      // Socket rows carry their links. Rows still waiting for deferred HTTP links are replaced,
+      // so a late fill cannot reach them.
+      const snapshot =
+        authoritative && !fromHttp
+          ? reuseUnchangedThreadShells(
+              previousSnapshot === null || pendingLinkRows.size === 0
+                ? previousSnapshot
+                : {
+                    ...previousSnapshot,
+                    threads: previousSnapshot.threads.filter(
+                      (thread) => !pendingLinkRows.has(thread),
+                    ),
+                  },
+              item.snapshot,
+              false,
+            )
+          : item.snapshot;
       const nextSnapshot = mergeShellSnapshotProjects(
-        Option.getOrNull(next.snapshot),
-        item.snapshot,
+        previousSnapshot,
+        snapshot,
         item.resolvedRepositoryIdentityRoots === undefined
           ? undefined
           : { resolvedRepositoryIdentityRoots: item.resolvedRepositoryIdentityRoots },
