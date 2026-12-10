@@ -69,8 +69,14 @@ final class TerminalContextViewController: UITableViewController {
         let text = selection
         let tooLong = text.utf16.count > 64_000
         navigationItem.rightBarButtonItem?.isEnabled = !tooLong && text.contains(where: { !$0.isWhitespace })
-        let message = tooLong ? String(localized: "Select fewer lines to fit the context limit.")
-            : String(localized: "Tap the first and last line to select a range.")
+        let message: String
+        if tooLong {
+            message = String(localized: "Select fewer lines to fit the context limit.")
+        } else if let anchor {
+            message = String(localized: "First line \(anchor + 1). Tap the last line.")
+        } else {
+            message = String(localized: "Tap the first and last line to select a range.")
+        }
         guard (instruction.contentConfiguration as? UIListContentConfiguration)?.text != message else { return }
         var config = UIListContentConfiguration.header()
         config.text = message
@@ -117,6 +123,7 @@ final class TerminalContextViewController: UITableViewController {
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: false)
         let row = indexPath.row
+        let previous = range
         if let anchor {
             range = min(row, anchor)...max(row, anchor)
             self.anchor = nil
@@ -125,6 +132,8 @@ final class TerminalContextViewController: UITableViewController {
             anchor = row
         }
         updateSelection()
-        tableView.reconfigureRows(at: tableView.indexPathsForVisibleRows ?? [])
+        // The frozen screen includes rows that UIKit has prepared just outside the sheet.
+        let changed = lines.indices.filter { previous.contains($0) != range.contains($0) }
+        tableView.reconfigureRows(at: changed.map { IndexPath(row: $0, section: 0) })
     }
 }
