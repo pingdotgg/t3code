@@ -693,9 +693,9 @@ const routesOfAnotherAccount = Effect.fn(
 });
 
 /**
- * Before another person takes over a saved machine. Stops the last one's session, clears what
- * they left, replaces the service that held it in memory and removes `theirRoutes`, which
- * still sign in as them. Leaves the machine off; if the clearing fails, it is back as it was.
+ * Before another person takes over a saved machine. Stops the last one's service, clears what
+ * they left while nothing of it runs, and removes `theirRoutes`, which still sign in as them.
+ * Leaves the machine off; if the clearing fails, it is back as it was.
  */
 const handOverToAnotherAccount = Effect.fn(
   "clientRuntime.connection.onboarding.handOverToAnotherAccount",
@@ -706,10 +706,10 @@ const handOverToAnotherAccount = Effect.fn(
       .setEnabled(environmentId, enabled)
       .pipe(Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void }));
   yield* setEnabled(false);
-  yield* forgetPrivateData(environmentId).pipe(
-    Effect.tapError(() => Effect.ignore(setEnabled(true))),
-  );
-  yield* registry.restart(environmentId);
+  // Cleared only once their service has stopped and saved what it still had to.
+  yield* registry
+    .restart(environmentId, forgetPrivateData(environmentId))
+    .pipe(Effect.tapError(() => Effect.ignore(setEnabled(true))));
   yield* Effect.forEach(
     theirRoutes,
     (route) =>
@@ -799,7 +799,8 @@ const signOutGatewayRoute = Effect.fn("clientRuntime.connection.onboarding.signO
       .setEnabled(environmentId, false)
       .pipe(Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void }));
     // Before anything that cannot be repeated: if this fails, signing out can be tried again.
-    yield* forgetPrivateData(environmentId);
+    // The service is stopped for it, so nothing it still had to save lands after the clearing.
+    yield* registry.restart(environmentId, forgetPrivateData(environmentId));
     const saved = Option.getOrUndefined(yield* credentials.get(profile.connectionId));
     // Only a proxy session can end itself. A paired one is revoked on the host.
     const revoked =

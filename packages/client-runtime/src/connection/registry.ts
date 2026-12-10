@@ -173,10 +173,14 @@ export class EnvironmentRegistry extends Context.Service<
       environmentId: EnvironmentId,
     ) => Effect.Effect<void, Persistence.ConnectionPersistenceError | ConnectionAttemptError>;
     /**
-     * Ends an environment's service and starts a new one, so nothing the last one held in
-     * memory is left for whoever uses the environment next.
+     * Ends an environment's service, waits for all it was still writing, runs `whileStopped`,
+     * and starts a new service whether or not that worked. What `whileStopped` clears stays
+     * cleared: nothing of the old service is left to write it back or to show it from memory.
      */
-    readonly restart: (environmentId: EnvironmentId) => Effect.Effect<void>;
+    readonly restart: <E, R>(
+      environmentId: EnvironmentId,
+      whileStopped: Effect.Effect<void, E, R>,
+    ) => Effect.Effect<void, E, R>;
     /** Applies the name a connected server reports for itself, without reconnecting. */
     readonly followServerLabel: (
       environmentId: EnvironmentId,
@@ -1150,17 +1154,17 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  const restart = Effect.fn("EnvironmentRegistry.restart")(function* (
-    environmentId: EnvironmentId,
-  ) {
-    yield* withLeaseLock(
+  const restart = <E, R>(environmentId: EnvironmentId, whileStopped: Effect.Effect<void, E, R>) =>
+    withLeaseLock(
       environmentId,
       Effect.gen(function* () {
         const entry = (yield* SubscriptionRef.get(entries)).get(environmentId);
-        if (entry !== undefined) yield* installEntryLocked(entry);
+        if (entry === undefined) return yield* whileStopped;
+        // Closing the scope runs its finalizers, which is where a pending snapshot is saved.
+        yield* closeServiceScope(environmentId);
+        return yield* whileStopped.pipe(Effect.ensuring(createServiceScope(entry)));
       }).pipe(Effect.uninterruptible),
-    );
-  });
+    ).pipe(Effect.withSpan("EnvironmentRegistry.restart"));
 
   const followServerLabel = Effect.fn("EnvironmentRegistry.followServerLabel")(function* (
     environmentId: EnvironmentId,

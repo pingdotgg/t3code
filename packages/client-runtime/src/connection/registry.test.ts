@@ -1127,6 +1127,44 @@ describe("EnvironmentRegistry", () => {
     }),
   );
 
+  it.effect("restarts a service around work that needs it stopped", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness([RELAY_TARGET]);
+
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        yield* registry.start;
+        const connected = awaitConnectionState(
+          registry,
+          RELAY_TARGET.environmentId,
+          (state) => state.phase === "connected",
+        );
+        yield* connected;
+
+        // The old service has released its session, finalizers and all, before the work
+        // runs, so nothing of it can write after a clearing done here.
+        const releasedDuring = yield* Ref.make(-1);
+        yield* registry.restart(
+          RELAY_TARGET.environmentId,
+          Ref.get(harness.releasedSessions).pipe(
+            Effect.flatMap((released) => Ref.set(releasedDuring, released)),
+          ),
+        );
+        expect(yield* Ref.get(releasedDuring)).toBe(1);
+
+        // A new service takes over, also when the work failed.
+        yield* connected;
+        expect(
+          yield* registry
+            .restart(RELAY_TARGET.environmentId, Effect.fail("not cleared" as const))
+            .pipe(Effect.flip),
+        ).toBe("not cleared");
+        yield* connected;
+        expect(yield* Ref.get(harness.releasedSessions)).toBe(2);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
   it.effect("re-registering a switched-off environment keeps it off", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness([RELAY_TARGET], [], [], {
