@@ -3476,28 +3476,18 @@ export const layerWithOptions = (
               ),
               Effect.andThen(
                 Effect.gen(function* () {
-                  // Capture viewed-image snapshots once before subscriber fanout so previews
-                  // survive mid-turn deletion of scratch files.
-                  let deliveredEvent = event;
+                  // Snapshot viewed images once before fanout so previews survive scratch file deletion.
                   if (
                     event.type === "turn_item.updated" &&
                     event.turnItem.type === "dynamic_tool" &&
                     event.turnItem.status === "completed" &&
                     event.turnItem.viewedImagePath !== undefined &&
-                    event.turnItem.viewedImageAttachmentId === undefined &&
                     (yield* Ref.get(entry.eventSubscribers)).size > 0
                   ) {
-                    const attachmentId = yield* viewedImageSnapshot.snapshot({
+                    yield* viewedImageSnapshot.snapshot({
                       threadId: event.turnItem.threadId,
-                      itemId: event.turnItem.id,
                       viewedImagePath: event.turnItem.viewedImagePath,
                     });
-                    if (attachmentId !== null) {
-                      deliveredEvent = {
-                        ...event,
-                        turnItem: { ...event.turnItem, viewedImageAttachmentId: attachmentId },
-                      };
-                    }
                   }
                   if (
                     event.type === "provider_thread.updated" &&
@@ -3538,7 +3528,7 @@ export const layerWithOptions = (
                           providerSessionId: entry.runtime.providerSessionId,
                           providerInstanceId: entry.runtime.instanceId,
                           threadId,
-                          event: deliveredEvent,
+                          event,
                         })
                         .pipe(
                           Effect.mapError(
@@ -3555,10 +3545,7 @@ export const layerWithOptions = (
                     yield* releaseLiveOutput;
                     return;
                   }
-                  yield* publishToSubscribers(entry.eventSubscribers, {
-                    type: "event",
-                    event: deliveredEvent,
-                  });
+                  yield* publishToSubscribers(entry.eventSubscribers, { type: "event", event });
                   yield* releaseLiveOutput;
                 }),
               ),

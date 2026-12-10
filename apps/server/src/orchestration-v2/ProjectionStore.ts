@@ -1,9 +1,8 @@
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
 import {
-  applyOrchestrationV2ThreadVisit,
-  findProviderHandoffAtRewindBoundary,
   isIntermediateCheckpointBaseline,
-  isViewedImageAttachmentId,
+  findProviderHandoffAtRewindBoundary,
+  applyOrchestrationV2ThreadVisit,
   pendingGuestMessageCount,
 } from "@t3tools/contracts";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
@@ -115,10 +114,7 @@ import type * as Statement from "effect/sql/Statement";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@t3tools/shared/turnFoldReplies";
-import {
-  threadHtmlRenderAttachmentIds,
-  threadViewedImageAttachmentIds,
-} from "../attachmentStore.ts";
+import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
 import { DELEGATED_TASK_MESSAGE_CONDITION } from "./delegatedTaskMessage.ts";
 import {
   DEFERRED_COMMAND_MESSAGE_CONDITION,
@@ -8237,7 +8233,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       from: number,
       through: number,
     ) {
-      const [messages, renders, viewedImages, answerFiles] = yield* Effect.all([
+      const [messages, renders, answerFiles] = yield* Effect.all([
         sql<{ id: string }>`
       SELECT DISTINCT json_extract(attachment.value, '$.id') AS id
       FROM orchestration_v2_projection_messages AS message,
@@ -8256,15 +8252,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         AND ${runOrdinalBetween("item.run_id", from, through)}
     `,
         sql<{ id: string }>`
-      SELECT DISTINCT json_extract(item.payload_json, '$.viewedImageAttachmentId') AS id
-      FROM orchestration_v2_projection_turn_items AS item
-      WHERE item.thread_id = ${threadId}
-        AND item.type = 'dynamic_tool'
-        AND item.payload_json LIKE '%viewedImageAttachmentId%'
-        AND json_extract(item.payload_json, '$.viewedImageAttachmentId') IS NOT NULL
-        AND ${runOrdinalBetween("item.run_id", from, through)}
-    `,
-        sql<{ id: string }>`
       SELECT DISTINCT json_extract(attachment.value, '$.id') AS id
       FROM orchestration_v2_projection_turn_items AS item,
         json_each(item.payload_json, '$.questionAnswer.attachmentsByQuestionId') AS question,
@@ -8275,8 +8262,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     `,
       ]);
       return [
-        ...messages.map((row) => row.id).filter((id) => !isViewedImageAttachmentId(id)),
-        ...answerFiles.map((row) => row.id).filter((id) => !isViewedImageAttachmentId(id)),
+        ...messages.map((row) => row.id),
+        ...answerFiles.map((row) => row.id),
         ...threadHtmlRenderAttachmentIds(
           threadId,
           renders.map((row) => {
@@ -8286,10 +8273,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               output: item.output,
             };
           }),
-        ),
-        ...threadViewedImageAttachmentIds(
-          threadId,
-          viewedImages.map((row) => ({ viewedImageAttachmentId: row.id })),
         ),
       ];
     });
@@ -8359,7 +8342,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               options?.includeShownByLiveFork ? -1 : afterRun(own.with_fork),
               Number.MAX_SAFE_INTEGER,
             )),
-            ...guestFiles.map((row) => row.id).filter((id) => !isViewedImageAttachmentId(id)),
+            ...guestFiles.map((row) => row.id),
             ...released.flat(),
           ]),
         ];

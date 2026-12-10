@@ -51,7 +51,14 @@ import * as Stream from "effect/Stream";
 import { base64UrlDecodeUtf8, base64UrlEncode } from "../auth/utils.ts";
 import * as AssetSigner from "./AssetSigner.ts";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
-import { parseAttachmentFileExtension, resolveAttachmentPathById } from "../attachmentStore.ts";
+import {
+  createDeterministicAttachmentId,
+  parseAttachmentFileExtension,
+  resolveAttachmentPathById,
+  toSafeThreadAttachmentSegment,
+} from "../attachmentStore.ts";
+import { inferImageExtension, SAFE_IMAGE_FILE_EXTENSIONS } from "../imageMime.ts";
+import { mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 import * as ServerConfig from "../config.ts";
 import { findThemeBackground } from "../environmentTheme.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -166,6 +173,14 @@ const AssetClaimsSchema = Schema.Union([
     mimeType: Schema.optionalKey(Schema.String),
     renderIntent: Schema.optionalKey(Schema.Literal("mcp-app")),
     mcpAppDocumentId: Schema.optionalKey(Schema.String),
+    expiresAt: Schema.Number,
+  }),
+  Schema.Struct({
+    version: Schema.Literal(1),
+    kind: Schema.Literal("viewed-image-snapshot"),
+    relativePath: Schema.String,
+    download: Schema.optionalKey(Schema.Boolean),
+    fileName: Schema.String,
     expiresAt: Schema.Number,
   }),
   Schema.Struct({
@@ -458,6 +473,35 @@ const resolveGuardedCanonicalFile = Effect.fn("AssetAccess.resolveGuardedCanonic
   },
 );
 
+const VIEWED_IMAGES_SUBDIR = "viewed-images";
+const VIEWED_IMAGE_SNAPSHOT_RELATIVE_PATH_REGEX = /^[a-z0-9_-]+\/[a-z0-9_-]+\.[a-z0-9]+$/;
+
+export function viewedImageThreadDir(attachmentsDir: string, threadId: string): string | null {
+  const segment = toSafeThreadAttachmentSegment(threadId);
+  return segment === null ? null : `${attachmentsDir}/${VIEWED_IMAGES_SUBDIR}/${segment}`;
+}
+
+export function viewedImageSnapshotLocation(input: {
+  readonly attachmentsDir: string;
+  readonly threadId: string;
+  readonly requestedPath: string;
+  readonly extension: string;
+  readonly platform: string;
+  readonly path: Path.Path;
+}): { readonly relativePath: string; readonly fullPath: string } | null {
+  const segment = toSafeThreadAttachmentSegment(input.threadId);
+  if (segment === null || !SAFE_IMAGE_FILE_EXTENSIONS.has(input.extension)) return null;
+  const resolved = input.path.resolve(input.requestedPath);
+  const key = input.platform === "win32" ? resolved.toLowerCase() : resolved;
+  const fileId = createDeterministicAttachmentId(input.threadId, `viewed-image:${key}`);
+  if (fileId === null) return null;
+  const relativePath = `${segment}/${fileId}${input.extension}`;
+  return {
+    relativePath,
+    fullPath: input.path.join(input.attachmentsDir, VIEWED_IMAGES_SUBDIR, relativePath),
+  };
+}
+
 export const resolveCanonicalMediaFilePath = Effect.fn("AssetAccess.resolveCanonicalMediaFilePath")(
   function* <E = never, R = never>(input: {
     readonly rawPath: string;
@@ -480,10 +524,11 @@ export const resolveCanonicalMediaFilePath = Effect.fn("AssetAccess.resolveCanon
       }
       requestedPath = path.resolve(normalizedRoot, requestedPath);
     }
-    return yield* resolveGuardedCanonicalFile({
+    const canonicalFile = yield* resolveGuardedCanonicalFile({
       requestedPath,
       workspaceRoot: normalizedRoot,
     });
+    return canonicalFile === null ? null : { requestedPath, canonicalFile };
   },
 );
 
@@ -727,7 +772,51 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
         workspaceRoot: input.workspaceRoot,
         resource: input.resource,
         expiresAt,
-      });
+      }).pipe(
+        Effect.catchTags({
+          AssetWorkspaceAssetNotFoundError: Effect.fnUntraced(function* (notFound) {
+            if (input.resource._tag !== "media-file" || !input.resource.threadId) {
+              return yield* notFound;
+            }
+            const mimeType = mediaMimeTypeFromExtension(path.extname(requestedPath));
+            if (mimeType === null || !mimeType.startsWith("image/")) return yield* notFound;
+            const extension = inferImageExtension({ mimeType, fileName: requestedPath });
+            const config = yield* ServerConfig.ServerConfig;
+            const platform = yield* HostProcess.Platform;
+            const location = viewedImageSnapshotLocation({
+              attachmentsDir: config.attachmentsDir,
+              threadId: input.resource.threadId,
+              requestedPath,
+              extension,
+              platform,
+              path,
+            });
+            if (location === null) return yield* notFound;
+            const info = yield* ProjectFaviconResolver.optionOnNotFound(
+              fileSystem.stat(location.fullPath),
+            ).pipe(Effect.orElseSucceed(() => Option.none()));
+            if (Option.isNone(info) || info.value.type !== "File") return yield* notFound;
+            const dimensions = HEADER_IMAGE_EXTENSIONS.has(extension)
+              ? yield* readImageDimensionsFromHeader(location.fullPath)
+              : null;
+            const download = input.resource.disposition === "attachment";
+            const name = path.basename(requestedPath);
+            return {
+              claims: {
+                version: 1 as const,
+                kind: "viewed-image-snapshot" as const,
+                relativePath: location.relativePath,
+                ...(download ? { download: true } : {}),
+                fileName: name,
+                expiresAt,
+              },
+              fileName: name,
+              fileRevision: undefined,
+              imageDimensions: dimensions,
+            };
+          }),
+        }),
+      );
       claims = finalized.claims;
       fileName = finalized.fileName;
       imageDimensions = finalized.imageDimensions;
@@ -1121,6 +1210,28 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
       ...(Option.isSome(mcpAppDocumentProof)
         ? { mcpAppDocumentProof: mcpAppDocumentProof.value }
         : {}),
+    } satisfies ResolvedAsset;
+  }
+
+  if (claims.kind === "viewed-image-snapshot") {
+    if (!VIEWED_IMAGE_SNAPSHOT_RELATIVE_PATH_REGEX.test(claims.relativePath)) return null;
+    const config = yield* ServerConfig.ServerConfig;
+    const path = yield* Path.Path;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const snapshotPath = path.join(
+      config.attachmentsDir,
+      VIEWED_IMAGES_SUBDIR,
+      claims.relativePath,
+    );
+    const info = yield* ProjectFaviconResolver.optionOnNotFound(fileSystem.stat(snapshotPath)).pipe(
+      Effect.orElseSucceed(() => Option.none()),
+    );
+    if (Option.isNone(info) || info.value.type !== "File") return null;
+    return {
+      kind: "file",
+      path: snapshotPath,
+      ...(claims.download ? { download: true } : {}),
+      fileName: claims.fileName,
     } satisfies ResolvedAsset;
   }
 

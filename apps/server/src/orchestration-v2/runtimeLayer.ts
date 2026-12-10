@@ -399,6 +399,7 @@ const layerEffectExecutorProvided = EffectWorker.layerExecutor.pipe(
       layerThreadManagementProvided,
       ProjectionStore.layer,
       layerProjectionMaintenanceProvided,
+      layerViewedImageSnapshot,
     ),
   ),
 );

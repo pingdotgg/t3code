@@ -81,7 +81,6 @@ export interface WorkLogEntry {
   readonly toolTitle?: string;
   readonly toolCallId?: string;
   readonly viewedImagePath?: string;
-  readonly viewedImageAttachmentId?: string;
   readonly toolSurface?: ToolActivitySurface;
   readonly toolIcon?: ToolActivityIcon;
   readonly toolSource?: ToolActivitySource;

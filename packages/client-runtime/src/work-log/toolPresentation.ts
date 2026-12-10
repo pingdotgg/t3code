@@ -1,16 +1,14 @@
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { COMPUTER_USE_TOOL_SOURCE, dynamicToolSurface } from "@t3tools/shared/toolActivity";
-import {
-  isViewedImageAttachmentId,
-  type ToolActivityIcon,
-  type ToolActivityNativeAppReference,
-  type ToolActivitySource,
-  type ToolActivitySurface,
+import type {
+  ToolActivityIcon,
+  ToolActivityNativeAppReference,
+  ToolActivitySource,
+  ToolActivitySurface,
 } from "@t3tools/contracts";
 
 export interface ExtractedToolActivityPresentation {
   readonly viewedImagePath?: string;
-  readonly viewedImageAttachmentId?: string;
   readonly toolSurface?: ToolActivitySurface;
   readonly toolIcon?: ToolActivityIcon;
   readonly toolSource?: ToolActivitySource;
@@ -132,19 +130,10 @@ export function extractToolActivityPresentation(
       : retainedSource;
   const toolIcon = activityIcon(payload?.toolIcon);
   const viewedImagePath = viewedImagePreviewPath(payload?.viewedImagePath);
-  const rawViewedImageAttachmentId = viewedImagePath
-    ? trimmedString(payload?.viewedImageAttachmentId, 256)
-    : undefined;
-  const viewedImageAttachmentId =
-    rawViewedImageAttachmentId !== undefined &&
-    isViewedImageAttachmentId(rawViewedImageAttachmentId)
-      ? rawViewedImageAttachmentId
-      : undefined;
   return {
     ...(toolSurface ? { toolSurface } : {}),
     ...(toolIcon ? { toolIcon } : {}),
     ...(toolSource ? { toolSource } : {}),
     ...(viewedImagePath ? { viewedImagePath } : {}),
-    ...(viewedImageAttachmentId ? { viewedImageAttachmentId } : {}),
   };
 }

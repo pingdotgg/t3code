@@ -1,8 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  resolveViewedImageAsset,
-  type ViewedImage as ViewedImageEntry,
-} from "@t3tools/client-runtime/work-log/presentation";
+import { resolveViewedImageAsset } from "@t3tools/client-runtime/work-log/presentation";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { fileBasename } from "@t3tools/shared/path";
 import { msg } from "gt-i18n";
@@ -81,11 +78,7 @@ export function ViewedImage(props: {
   const theme = useTheme();
   const m = useMessages();
   const state = useAssetUrlState(props.environmentId, props.asset.resource);
-  const resourceKey =
-    props.asset.resource._tag === "attachment"
-      ? `attachment:${props.asset.resource.attachmentId}`
-      : props.asset.resource.path;
-  const cacheKey = `${props.environmentId}:${resourceKey}`;
+  const cacheKey = `${props.environmentId}:${props.asset.resource.path}`;
   if (state._tag === "Success" && state.imageDimensions !== undefined) {
     rememberImageDimensions(cacheKey, state.imageDimensions);
   }
@@ -112,7 +105,7 @@ export function ViewedImage(props: {
   return (
     <Image
       image={
-        /\.svg$/i.test(props.asset.sourcePath)
+        /\.svg$/i.test(props.asset.resource.path)
           ? svgImageLoaderFor(url, SVG_THUMBNAIL_PIXEL_SIZE)
           : imageLoaderFor(url)
       }
@@ -126,7 +119,7 @@ export function ViewedImage(props: {
 /** apps/mobile's viewed-images row: images a tool read, two to a row. */
 export function ViewedImages(props: {
   readonly threadRef: ScopedThreadRef;
-  readonly images: ReadonlyArray<ViewedImageEntry>;
+  readonly images: ReadonlyArray<{ readonly path: string; readonly pending: boolean }>;
 }) {
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
@@ -140,13 +133,7 @@ export function ViewedImages(props: {
   const width = Math.floor((useTimelineEmbedWidth() - GAP) / 2);
   const resolved = props.images.map((entry) => ({
     ...entry,
-    asset: entry.pending
-      ? null
-      : resolveViewedImageAsset(entry.path, {
-          threadId,
-          workspaceRoot,
-          attachmentId: entry.attachmentId,
-        }),
+    asset: entry.pending ? null : resolveViewedImageAsset(entry.path, { threadId, workspaceRoot }),
   }));
   const galleryItems: ReadonlyArray<ImageGalleryItem> = resolved.flatMap((entry) =>
     entry.asset !== null && !/\.svg$/i.test(entry.path)
@@ -172,10 +159,8 @@ export function ViewedImages(props: {
                 (item) =>
                   "resource" in item &&
                   item.resource._tag === asset.resource._tag &&
-                  (asset.resource._tag === "attachment"
-                    ? "attachmentId" in item.resource &&
-                      item.resource.attachmentId === asset.resource.attachmentId
-                    : "path" in item.resource && item.resource.path === asset.resource.path),
+                  "path" in item.resource &&
+                  item.resource.path === asset.resource.path,
               );
         return (
           <View key={path} layout={{ width }}>
