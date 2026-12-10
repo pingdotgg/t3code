@@ -22,6 +22,7 @@ import {
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
   readHtmlRenderContentHeight,
+  readHtmlRenderImageRequest,
   readHtmlRenderKeyDown,
   readHtmlRenderLinkRequest,
 } from "@t3tools/shared/htmlRender";
@@ -53,6 +54,7 @@ import { isElectron } from "../../lib/desktop.ts";
 import * as ThreadApi from "../../services/ThreadApi.ts";
 import { buttonClass } from "../../ui/Button.ts";
 import { Confirmations } from "../../ui/Confirmations.ts";
+import { ImageLightbox } from "../../ui/ImageLightbox.ts";
 import { mergeClasses } from "../../ui/internal.ts";
 import { attachMcpAppDocumentLink } from "./mcpAppDocumentLink.ts";
 
@@ -101,9 +103,11 @@ export const MountHtmlRender = Mount.makeStream(
     },
   },
   (node: HTMLElement, initial, changes) =>
-    Stream.callback<HtmlRenderEvent, never, ThreadApi.ThreadApi>((queue) =>
+    Stream.callback<HtmlRenderEvent, never, ThreadApi.ThreadApi | ImageLightbox>((queue) =>
       Effect.gen(function* () {
         const api = yield* ThreadApi.ThreadApi;
+        const lightbox = yield* ImageLightbox;
+        const runFork = Effect.runForkWith(yield* Effect.context<never>());
         const fullscreen = initial.fullscreen === true;
         node.style.height = `${initial.height}px`;
         const url =
@@ -158,6 +162,22 @@ export const MountHtmlRender = Mount.makeStream(
           if (link !== undefined) {
             window.open(link.url, "_blank", "noopener,noreferrer");
             frame.contentWindow?.postMessage(htmlRenderResult(link.id), "*");
+            return;
+          }
+          // A pressed image opens the viewer with the page's other images, as apps/web.
+          const image = readHtmlRenderImageRequest(event.data);
+          if (image !== undefined) {
+            runFork(
+              lightbox.show({
+                items: image.images.map(({ src, name }) => ({
+                  src,
+                  name,
+                  kind: "image",
+                  remote: /^https?:/i.test(src),
+                })),
+                index: image.index,
+              }),
+            );
           }
         };
         yield* Effect.acquireRelease(
