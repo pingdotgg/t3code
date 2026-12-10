@@ -125,6 +125,7 @@ async function applyClientTracingConfig(): Promise<void> {
               window.removeEventListener("pageshow", show);
             };
           },
+          storage: window.sessionStorage,
           resource: CLIENT_TRACING_RESOURCE,
         }),
       ),

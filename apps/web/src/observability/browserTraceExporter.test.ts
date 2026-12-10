@@ -33,6 +33,7 @@ const setup = Effect.fnUntraced(function* (respond: (attempt: number) => Effect.
       return () => {};
     },
     subscribePageHidden: () => () => {},
+    storage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
   }).pipe(
     Effect.provideService(HttpClient.HttpClient, http),
     Effect.provide(OtlpSerialization.layerJson),
