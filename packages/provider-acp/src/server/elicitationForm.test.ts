@@ -180,6 +180,27 @@ describe("parseElicitationForm", () => {
     );
     assert.isUndefined(form.content({ extras: "true", tier: "pro" }));
   });
+  it("keeps the request message when the field has its own description", () => {
+    const message =
+      "The migration can run online or during a maintenance window. Online is slower but avoids downtime.";
+    const form = parseElicitationForm(
+      {
+        type: "object",
+        properties: {
+          strategy: {
+            type: "string",
+            title: "Migration strategy",
+            description: "Which strategy should I use?",
+            enum: ["Online", "Maintenance window"],
+          },
+        },
+        required: ["strategy"],
+      },
+      message,
+    );
+    assert(form !== undefined);
+    assert.include(JSON.stringify(form), message);
+  });
 });
 
 describe("withOptionalChoices", () => {
