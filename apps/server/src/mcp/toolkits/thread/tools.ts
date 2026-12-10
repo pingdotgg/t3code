@@ -17,6 +17,7 @@ import {
   RuntimeRequestId,
   ProviderUserInputAnswers,
   OrchestratorMcpFailure,
+  OrchestratorMcpModelSelection,
   OrchestrationV2DispatchCommandResult,
   ThreadGroup,
   ThreadId,
@@ -153,7 +154,7 @@ const ThreadConfigureTool = Tool.make("t3_thread_configure", {
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
-    modelSelection: Schema.optional(ModelSelection),
+    modelSelection: Schema.optional(OrchestratorMcpModelSelection),
   }),
   success: Schema.Union([threadConfiguration, OrchestrationV2DispatchCommandResult]),
   dependencies: [...commandTool.dependencies, ProviderRegistry.ProviderRegistry],

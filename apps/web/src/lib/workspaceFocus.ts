@@ -98,17 +98,26 @@ function revealInScrollers(target: HTMLElement) {
   }
 }
 
+interface RememberedFocus {
+  readonly ref: WeakRef<HTMLElement>;
+  readonly tagName: string;
+  readonly id: string;
+  readonly ariaLabel: string | null;
+  readonly buttonText: string | null;
+}
+
 /** Keeps area focus local, like VS Code's layout service focusPart/visible-neighbour actions. */
 export function createWorkspaceFocusController(doc: Document) {
-  const lastFocused = new Map<string, HTMLElement>();
+  // WeakRef lets detached panel DOM and React Fiber trees GC while keeping string identity for remount restore.
+  const lastFocused = new Map<string, RememberedFocus>();
   let lastArea: string | undefined;
   // An area that took focus itself from the keyboard, or the non-tabbable default (the
   // conversation's scroller) standing in for it. Chromium's :focus-visible also matches a
   // clicked area after any later key press, so the ring and window return read this mark.
-  let keyboardArea: HTMLElement | undefined;
-  let previousTarget: EventTarget | null = null;
+  let keyboardArea: WeakRef<HTMLElement> | undefined;
+  let previousTarget: WeakRef<EventTarget> | undefined;
   const unmarkKeyboardArea = () => {
-    keyboardArea?.removeAttribute("data-workspace-keyboard-focus");
+    keyboardArea?.deref()?.removeAttribute("data-workspace-keyboard-focus");
     keyboardArea = undefined;
   };
   const standsInFor = (element: HTMLElement, area: HTMLElement) =>
@@ -116,14 +125,14 @@ export function createWorkspaceFocusController(doc: Document) {
     (element.tabIndex < 0 && element.hasAttribute("data-workspace-focus-default"));
   const markKeyboardArea = (target: HTMLElement) => {
     if (!target.matches(":focus-visible")) return;
-    keyboardArea = target;
+    keyboardArea = new WeakRef(target);
     target.setAttribute("data-workspace-keyboard-focus", "");
   };
   const remember = (event: FocusEvent) => {
-    if (event.target !== keyboardArea) unmarkKeyboardArea();
+    if (event.target !== keyboardArea?.deref()) unmarkKeyboardArea();
     // Window activation refocuses the same element; only focus arriving from elsewhere counts.
-    const arrived = event.target !== previousTarget;
-    previousTarget = event.target;
+    const arrived = event.target !== (previousTarget?.deref() ?? null);
+    previousTarget = event.target ? new WeakRef(event.target) : undefined;
     if (!(event.target instanceof HTMLElement)) return;
     const area = workspaceArea(event.target);
     if (!area?.dataset.workspaceArea) return;
@@ -133,15 +142,24 @@ export function createWorkspaceFocusController(doc: Document) {
     lastFocused.delete(key);
     // Custom file trees retarget focusin to their nonfocusable shadow host.
     const target = event.composedPath().find((element) => element instanceof HTMLElement);
-    lastFocused.set(key, target instanceof HTMLElement ? target : event.target);
-    // Surface history must not retain an unbounded number of detached panel trees.
+    const element = target instanceof HTMLElement ? target : event.target;
+    lastFocused.set(key, {
+      ref: new WeakRef(element),
+      tagName: element.tagName,
+      id: element.id,
+      ariaLabel: element.getAttribute("aria-label"),
+      buttonText:
+        element.matches("button") && element.textContent?.trim() ? element.textContent : null,
+    });
     if (lastFocused.size > 64) lastFocused.delete(lastFocused.keys().next().value!);
   };
   doc.addEventListener("focusin", remember);
 
   const focusArea = (area: HTMLElement, restore = true, nested = true, keepScroll = false) => {
     const key = area.dataset.workspaceFocusKey ?? area.dataset.workspaceArea!;
-    const previous = restore ? lastFocused.get(key) : undefined;
+    const remembered = restore ? lastFocused.get(key) : undefined;
+    const previous = remembered?.ref.deref();
+    const previousConnected = previous?.isConnected === true ? previous : undefined;
     // Recovering from a removed row lands on a control already in view instead of
     // scrolling the list back to its first one.
     const usable = (element: HTMLElement) =>
@@ -165,17 +183,15 @@ export function createWorkspaceFocusController(doc: Document) {
     // Panel surfaces may unmount when hidden. Recover the same named control when
     // it mounts again, without sharing focus history between different surface tabs.
     const restored =
-      previous && !previous.isConnected
+      remembered && !previousConnected
         ? Array.from(area.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).find(
             (element) =>
               belongs(element) &&
-              element.tagName === previous.tagName &&
-              ((previous.id && element.id === previous.id) ||
-                (previous.getAttribute("aria-label") &&
-                  element.getAttribute("aria-label") === previous.getAttribute("aria-label")) ||
-                (previous.matches("button") &&
-                  previous.textContent?.trim() &&
-                  element.textContent === previous.textContent)),
+              element.tagName === remembered.tagName &&
+              ((remembered.id && element.id === remembered.id) ||
+                (remembered.ariaLabel &&
+                  element.getAttribute("aria-label") === remembered.ariaLabel) ||
+                (remembered.buttonText && element.textContent === remembered.buttonText)),
           )
         : undefined;
     const surface = area.querySelector<HTMLElement>("[data-right-panel-surface-content]");
@@ -189,11 +205,11 @@ export function createWorkspaceFocusController(doc: Document) {
     // area is only the fallback it was then, so controls mounted since take precedence.
     const isConversation = area.dataset.workspaceArea === "conversation";
     const targets = new Set([
-      previous &&
-      previous !== area &&
-      belongs(previous) &&
-      (!isConversation || isInScrollView(previous))
-        ? previous
+      previousConnected &&
+      previousConnected !== area &&
+      belongs(previousConnected) &&
+      (!isConversation || isInScrollView(previousConnected))
+        ? previousConnected
         : undefined,
       isConversation ? undefined : restored,
       preferred,

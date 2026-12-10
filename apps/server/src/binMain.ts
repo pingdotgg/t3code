@@ -17,7 +17,10 @@ export async function runCliCommand() {
     await import("./outboundHttp.ts");
   ignoreMacosTypeOfServiceEinval();
   extendConnectionAttemptTimeout();
-  if (command === "__document-text") {
+  if (command === "__remove-worktree-contents") {
+    const { removeWorktreeContents } = await import("./vcs/worktreeContentsWorker.ts");
+    await removeWorktreeContents(process.argv[3]!);
+  } else if (command === "__document-text") {
     const { extractDocumentText } = await import("./provider/documentTextWorker.ts");
     try {
       process.stdout.write(await extractDocumentText(process.argv[3]!, process.argv[4]!));
@@ -37,6 +40,9 @@ export async function runCliCommand() {
   } else if (command === "fork-exec") {
     const { runForkExec } = await import("./cli/forkExec.ts");
     process.exitCode = await runForkExec(process.argv.slice(3));
+  } else if (command === "__shell-open") {
+    const { runWindowsShellOpenWorker } = await import("./process/windowsShellOpenWorker.ts");
+    runWindowsShellOpenWorker();
   } else if (command === "__peer-name-lookup") {
     const { runPeerNameLookupWorker } = await import("./peer/peerNameLookupWorker.ts");
     runPeerNameLookupWorker();

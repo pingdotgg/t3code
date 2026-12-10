@@ -24,6 +24,7 @@ import {
 } from "@t3tools/contracts";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import { trimMessageText } from "@t3tools/shared/model";
+import { hasStoppedDelegatedTasks } from "@t3tools/shared/orchestrationV2DelegatedTaskLifecycle";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
@@ -104,6 +105,7 @@ export function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelection |
     },
     resumableRunId: deriveResumableRunId(projection, runtime),
     queueHeld: workflow?.isHeld === true,
+    stoppedTasks: hasStoppedDelegatedTasks(projection),
     runtimeMode: projection.thread.runtimeMode,
     interactionMode: projection.thread.interactionMode,
     modelSelection,
@@ -113,6 +115,7 @@ export function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelection |
     setInteractionMode: command(threadEnvironment.setInteractionMode),
     startTurn: command(threadEnvironment.startTurn),
     resumeQueue: command(threadEnvironment.resumeThreadQueue),
+    resumeStopped: command(threadEnvironment.resumeStoppedThread),
   });
 }
 

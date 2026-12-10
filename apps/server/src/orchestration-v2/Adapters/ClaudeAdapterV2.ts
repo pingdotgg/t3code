@@ -97,6 +97,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { applyClaudePromptEffortPrefix } from "@t3tools/shared/model";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { compareSemverVersions } from "@t3tools/shared/semver";
+import { boundPersistedCommandOutput } from "@t3tools/shared/commandOutput";
 import {
   CLAUDE_RESUME_COMPACTION_COMPACT_ANSWER,
   CLAUDE_RESUME_COMPACTION_NEVER_ANSWER,
@@ -1584,6 +1585,10 @@ function claudeMessagesBeforeTrailingAborts(messages: ReadonlyArray<ClaudeHistor
   }
   return end;
 }
+
+// Claude Code's own resume prompt. An empty one leaves the request ending on the cut reply, which
+// models without prefill reject; Claude Code then turns tool search off for the session.
+const CLAUDE_RESUME_PROMPT = "Continue from where you left off.";
 
 export function claudeResumeSessionAt(
   messages: ReadonlyArray<ClaudeHistoryMessage>,
@@ -8612,7 +8617,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const outputValue = claudeNativeToolOutputValue(input.output);
           const outputText =
             itemType === "command_execution"
-              ? claudeCommandOutputText(input.output)
+              ? boundPersistedCommandOutput(claudeCommandOutputText(input.output))
               : itemType === "file_change"
                 ? claudeFileChangeText(input.output)
                 : claudeNativeToolOutputText(input.output);
@@ -8877,6 +8882,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const projectClaudeWorkflowMembers = Effect.fnUntraced(function* (input: {
           readonly coordinator: ActiveClaudeSubagent;
           readonly workflow: OrchestrationV2SubagentWorkflow;
+          readonly runningMembersOnly?: boolean;
         }) {
           const parentThread = input.coordinator.childThread;
           const taskId = input.coordinator.task.nativeTaskRef?.nativeId;
@@ -8905,6 +8911,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     ? "cancelled"
                     : member.state;
             const settled = status !== "pending" && status !== "running";
+            if (input.runningMembersOnly === true && status !== "running") continue;
             const prompt = member.prompt ?? member.label;
             const model = member.model ?? parentThread.modelSelection.model;
             const attempt = member.attempt ?? previous?.attempt ?? 1;
@@ -9233,6 +9240,38 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               subagent: input.coordinator.task,
             });
           }
+        });
+
+        // Claude throttles full workflow snapshots, so follow running members' transcripts between them.
+        const followingWorkflowMemberTranscripts = new Set<string>();
+        const followWorkflowMemberTranscripts = Effect.fnUntraced(function* (taskId: string) {
+          if (followingWorkflowMemberTranscripts.has(taskId)) return;
+          followingWorkflowMemberTranscripts.add(taskId);
+          yield* Effect.gen(function* () {
+            while (true) {
+              yield* Effect.sleep(CLAUDE_SUBAGENT_TRANSCRIPT_POLL);
+              const running = yield* sdkMessageLock.withPermits(1)(
+                Effect.gen(function* () {
+                  const coordinator = (yield* Ref.get(sessionSubagentsByTaskId)).get(taskId);
+                  if (
+                    coordinator?.task.workflow === undefined ||
+                    coordinator.task.status !== "running"
+                  )
+                    return false;
+                  yield* projectClaudeWorkflowMembers({
+                    coordinator,
+                    workflow: coordinator.task.workflow,
+                    runningMembersOnly: true,
+                  });
+                  return true;
+                }),
+              );
+              if (!running) return;
+            }
+          }).pipe(
+            Effect.ensuring(Effect.sync(() => followingWorkflowMemberTranscripts.delete(taskId))),
+            Effect.forkIn(sessionScope),
+          );
         });
 
         const confirmedSubagentOutcome = (task: OrchestrationV2Subagent | undefined) => {
@@ -9711,6 +9750,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               workflow: workflowWithThreads,
             });
             if ((yield* Ref.get(sessionSubagentsByTaskId)).get(input.taskId) !== subagent) return;
+            if (task.status === "running") yield* followWorkflowMemberTranscripts(input.taskId);
           }
           yield* emitProviderEvent({
             type: "turn_item.updated",
@@ -10161,6 +10201,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 (yield* gatewaySignInRequired(context.input.threadId, status.name)));
             if (!needsSignIn) continue;
             if (announcedMcpSignIns.has(key)) continue;
+            if (yield* ServerSettings.mcpSignInNoticeDismissed(serverSettings, status.name))
+              continue;
             announcedMcpSignIns.add(key);
             const nativeItemId = `mcp-sign-in:${context.providerTurnId}:${status.name}`;
             const now = yield* DateTime.now;
@@ -15707,7 +15749,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 : turnInput.resume
                   ? {
                       type: "user" as const,
-                      message: { role: "user" as const, content: [] },
+                      message: {
+                        role: "user" as const,
+                        content: [{ type: "text" as const, text: CLAUDE_RESUME_PROMPT }],
+                      },
                       parent_tool_use_id: null,
                       uuid: promptUuid,
                     }

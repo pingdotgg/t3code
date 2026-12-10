@@ -196,10 +196,42 @@ export function shouldOpenProactivePullRequest(
   return targetKey !== null && targetKey !== previousTargetKey;
 }
 
+export function shouldOpenProactiveSubagents(
+  previousSubagentsKey: string | null | undefined,
+  subagentsKey: string | null,
+): boolean {
+  return subagentsKey !== null && subagentsKey !== previousSubagentsKey;
+}
+
+export function resolveProactiveSubagentsOfferRevision(input: {
+  readonly previousSubagentsKey: string | null | undefined;
+  readonly nextSubagentsKey: string;
+  readonly activeSubagentsKey: string | null;
+  readonly panelIsOpen: boolean;
+  readonly observedUserActionRevision: number;
+  readonly currentUserActionRevision: number;
+}): number {
+  if (
+    input.previousSubagentsKey == null ||
+    input.panelIsOpen ||
+    input.activeSubagentsKey === null ||
+    input.nextSubagentsKey === input.previousSubagentsKey
+  ) {
+    return input.observedUserActionRevision;
+  }
+  const previousIds = new Set(input.previousSubagentsKey.split(",").filter((id) => id.length > 0));
+  const activeIds = new Set(input.activeSubagentsKey.split(",").filter((id) => id.length > 0));
+  const hasNewActiveId = input.nextSubagentsKey
+    .split(",")
+    .some((id) => id.length > 0 && !previousIds.has(id) && activeIds.has(id));
+  return hasNewActiveId ? input.currentUserActionRevision : input.observedUserActionRevision;
+}
+
 interface ProactivePanelObservation {
   threadKey: string;
   runningTurnId: RunId | null | undefined;
   targetKey: string | null | undefined;
+  subagentsKey: string | null | undefined;
   userActionTurnId: RunId | null;
   userActionRevision: number;
 }
@@ -215,6 +247,7 @@ export function observeProactivePanelUserChoice(
     threadKey: input.threadKey,
     runningTurnId: sameThread ? previous.runningTurnId : undefined,
     targetKey: sameThread ? previous.targetKey : undefined,
+    subagentsKey: sameThread ? previous.subagentsKey : undefined,
     userActionTurnId: input.runningTurnId ?? (sameThread ? previous.userActionTurnId : null),
     userActionRevision:
       !sameThread || newTurn ? input.userActionRevision : previous.userActionRevision,
@@ -374,26 +407,59 @@ export type HeldThreadTimeline<T extends readonly unknown[]> = {
   entries: T;
 };
 
-const MAX_REMEMBERED_THREAD_TIMELINES = 16;
+const MAX_REMEMBERED_THREAD_TIMELINES = 6;
+// Matches client-runtime's THREAD_SNAPSHOT_IDLE_TTL_MS so stale timelines do not pin old threads in heap.
+const REMEMBERED_THREAD_TIMELINE_TTL_MS = 5 * 60_000;
 
-let rememberedThreadTimelines = new Map<string, HeldThreadTimeline<readonly unknown[]>>();
-let rememberedThreadTimelineOrder: string[] = [];
+interface RememberedThreadTimeline {
+  readonly held: HeldThreadTimeline<readonly unknown[]>;
+  readonly rememberedAt: number;
+}
+
+let rememberedThreadTimelines = new Map<string, RememberedThreadTimeline>();
+let rememberedTimelineSweepTimer: ReturnType<typeof setTimeout> | undefined;
+
+function scheduleRememberedTimelineSweep(now: number): void {
+  if (rememberedTimelineSweepTimer !== undefined) {
+    clearTimeout(rememberedTimelineSweepTimer);
+    rememberedTimelineSweepTimer = undefined;
+  }
+  const oldest = rememberedThreadTimelines.values().next().value;
+  if (oldest === undefined) {
+    return;
+  }
+  const delayMs = Math.max(0, oldest.rememberedAt + REMEMBERED_THREAD_TIMELINE_TTL_MS - now);
+  rememberedTimelineSweepTimer = setTimeout(() => {
+    rememberedTimelineSweepTimer = undefined;
+    pruneExpiredRememberedTimelines(Date.now());
+  }, delayMs);
+}
+
+function pruneExpiredRememberedTimelines(now: number): void {
+  const cutoff = now - REMEMBERED_THREAD_TIMELINE_TTL_MS;
+  for (const [key, entry] of rememberedThreadTimelines) {
+    if (entry.rememberedAt <= cutoff) {
+      rememberedThreadTimelines.delete(key);
+    } else {
+      break;
+    }
+  }
+  scheduleRememberedTimelineSweep(now);
+}
 
 function rememberThreadTimelineEntries(held: HeldThreadTimeline<readonly unknown[]>): void {
   if (held.threadKey === null) {
     return;
   }
-  rememberedThreadTimelines.set(held.threadKey, held);
-  rememberedThreadTimelineOrder = [
-    ...rememberedThreadTimelineOrder.filter((key) => key !== held.threadKey),
-    held.threadKey,
-  ];
-  while (rememberedThreadTimelineOrder.length > MAX_REMEMBERED_THREAD_TIMELINES) {
-    const evicted = rememberedThreadTimelineOrder.shift();
-    if (evicted !== undefined) {
-      rememberedThreadTimelines.delete(evicted);
-    }
+  const now = Date.now();
+  rememberedThreadTimelines.delete(held.threadKey);
+  rememberedThreadTimelines.set(held.threadKey, { held, rememberedAt: now });
+  while (rememberedThreadTimelines.size > MAX_REMEMBERED_THREAD_TIMELINES) {
+    const evicted = rememberedThreadTimelines.keys().next().value;
+    if (evicted === undefined) break;
+    rememberedThreadTimelines.delete(evicted);
   }
+  pruneExpiredRememberedTimelines(now);
 }
 
 export function rememberReadyThreadTimeline<T extends readonly unknown[]>(
@@ -411,12 +477,24 @@ export function peekRememberedThreadTimeline<T extends readonly unknown[]>(
   if (threadKey === null) {
     return null;
   }
-  return (rememberedThreadTimelines.get(threadKey)?.entries as T | undefined) ?? null;
+  const entry = rememberedThreadTimelines.get(threadKey);
+  if (entry === undefined) {
+    return null;
+  }
+  const now = Date.now();
+  if (now - entry.rememberedAt >= REMEMBERED_THREAD_TIMELINE_TTL_MS) {
+    pruneExpiredRememberedTimelines(now);
+    return null;
+  }
+  return entry.held.entries as T;
 }
 
 export function resetHeldThreadTimeline(): void {
+  if (rememberedTimelineSweepTimer !== undefined) {
+    clearTimeout(rememberedTimelineSweepTimer);
+    rememberedTimelineSweepTimer = undefined;
+  }
   rememberedThreadTimelines = new Map();
-  rememberedThreadTimelineOrder = [];
 }
 
 export function resolveThreadSwitchTimeline<T extends readonly unknown[]>(input: {

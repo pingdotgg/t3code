@@ -33,6 +33,16 @@ const legacyPermissionEnvironmentsAtom = Atom.make((get) =>
   }),
 ).pipe(Atom.withLabel("web-legacy-permission-environments"));
 
+/** Environments not yet known to have scoped permissions; any other shown notice is withdrawn. */
+const unscopedEnvironmentIdsAtom = Atom.make((get) =>
+  get(environmentSummaries.environmentIdsAtom).filter((environmentId) => {
+    const session = get(environmentSession.sessionStateAtom(environmentId));
+    return (
+      session._tag !== "Success" || session.waiting || sessionHasLegacyPermissions(session.value)
+    );
+  }),
+).pipe(Atom.withLabel("web-unscoped-permission-environment-ids"));
+
 const dismissalKey = (environmentId: EnvironmentId) =>
   `t3code:permission-update:v1:${environmentId}`;
 
@@ -83,7 +93,7 @@ function showPermissionNotice(
 
 /**
  * Asks once per environment, until dismissed, to re-pair a connection that predates scoped
- * permissions. Removing the environment withdraws its notice.
+ * permissions. Removing it, or pairing it again with scoped permissions, withdraws its notice.
  */
 export function startPermissionUpdateNotices(router: AnyRouter): () => void {
   const shown = new Map<EnvironmentId, () => void>();
@@ -102,7 +112,7 @@ export function startPermissionUpdateNotices(router: AnyRouter): () => void {
     { immediate: true },
   );
   const stopWithdrawing = appAtomRegistry.subscribe(
-    environmentSummaries.environmentIdsAtom,
+    unscopedEnvironmentIdsAtom,
     (environmentIds) => {
       const present = new Set(environmentIds);
       for (const [environmentId, withdraw] of shown) {

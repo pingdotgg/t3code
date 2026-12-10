@@ -1,4 +1,5 @@
 import {
+  chunkTerminalWrite,
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
   type EnvironmentId,
   type TerminalAttachInput,
@@ -8,6 +9,7 @@ import {
   type TerminalResizeInput,
   type TerminalSummary,
   type TerminalWriteInput,
+  terminalWritePhase,
   type ThreadId,
   WS_METHODS,
 } from "@t3tools/contracts";
@@ -66,8 +68,17 @@ export function createTerminalEnvironmentAtoms<R, E>(
     readonly input: { readonly threadId: string; readonly terminalId?: string | undefined };
   }) => JSON.stringify([environmentId, input.threadId, input.terminalId ?? null]);
   const lifecycleConcurrency = { mode: "serial" as const, key: terminalThreadKey };
-  const MAX_CACHED_TERMINAL_BUFFERS = 64;
+  const MAX_CACHED_TERMINAL_BUFFERS = 16;
+  const MAX_CACHED_TERMINAL_BUFFER_TOTAL_BYTES = 4 * 1024 * 1024;
   const cachedBuffers = new Map<string, CachedTerminalBuffer>();
+  let cachedBufferBytes = 0;
+  const deleteCachedBuffer = (key: string) => {
+    const existing = cachedBuffers.get(key);
+    if (!existing) return undefined;
+    cachedBuffers.delete(key);
+    cachedBufferBytes = Math.max(0, cachedBufferBytes - existing.buffer.output.retainedBytes);
+    return existing;
+  };
   const attachLaunchSignature = (
     input: EnvironmentRpcInput<typeof WS_METHODS.terminalAttach>,
   ): string => {
@@ -98,16 +109,21 @@ export function createTerminalEnvironmentAtoms<R, E>(
     buffer: TerminalBufferState,
     attachSignature?: string,
   ) => {
-    const existingSignature = cachedBuffers.get(key)?.attachSignature;
-    cachedBuffers.delete(key);
+    const existingSignature = deleteCachedBuffer(key)?.attachSignature;
     if (buffer.version === 0 || buffer.status === "closed") return;
-    cachedBuffers.set(key, {
+    const entry: CachedTerminalBuffer = {
       buffer,
       attachSignature: attachSignature ?? existingSignature,
-    });
-    if (cachedBuffers.size > MAX_CACHED_TERMINAL_BUFFERS) {
+    };
+    cachedBuffers.set(key, entry);
+    cachedBufferBytes += buffer.output.retainedBytes;
+    while (
+      cachedBuffers.size > MAX_CACHED_TERMINAL_BUFFERS ||
+      (cachedBuffers.size > 1 && cachedBufferBytes > MAX_CACHED_TERMINAL_BUFFER_TOTAL_BYTES)
+    ) {
       const oldest = cachedBuffers.keys().next().value;
-      if (oldest !== undefined) cachedBuffers.delete(oldest);
+      if (oldest === undefined) break;
+      deleteCachedBuffer(oldest);
     }
   };
   const incrementalCursor = (buffer: TerminalBufferState) =>
@@ -432,6 +448,26 @@ export function createTerminalSession(
   // Only a successful resize of the current measured grid may release initial input.
   let shellResized: ReturnType<typeof runAtomCommand> | null = null;
 
+  const writeInitialInput = async (registry: AtomRegistry.AtomRegistry, data: string) => {
+    const chunks = chunkTerminalWrite(data);
+    for (const [index, chunk] of chunks.entries()) {
+      const phase = terminalWritePhase(index, chunks.length);
+      const result = await runAtomCommand(registry, atoms.write, {
+        environmentId,
+        input: { threadId, terminalId, data: chunk, ...(phase ? { plainWrite: phase } : {}) },
+      });
+      if (result._tag === "Success") continue;
+      // A split write the server may have started must be closed, or later input waits behind it.
+      if (phase) {
+        void runAtomCommand(registry, atoms.write, {
+          environmentId,
+          input: { threadId, terminalId, data: "", plainWrite: "abort" },
+        });
+      }
+      return;
+    }
+  };
+
   const sendResize = (retry = false) => {
     const registry = commandRegistry;
     if (generation === null || registry === null || !options.canOperate()) return;
@@ -464,10 +500,7 @@ export function createTerminalSession(
       )
         return;
       initialInputPending = false;
-      void runAtomCommand(registry, atoms.write, {
-        environmentId,
-        input: { threadId, terminalId, data },
-      });
+      void writeInitialInput(registry, data);
     });
   };
 

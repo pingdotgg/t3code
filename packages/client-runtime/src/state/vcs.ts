@@ -34,7 +34,7 @@ import {
   refreshVcsBranch,
   type EnvironmentRpcInput,
 } from "../rpc/client.ts";
-import { followStreamInEnvironment } from "./runtime.ts";
+import { type AtomCommand, followStreamInEnvironment, runAtomCommand } from "./runtime.ts";
 import { vcsCommandConcurrency, vcsCommandScheduler } from "./vcsCommandScheduler.ts";
 import {
   invalidateCachedVcsRefs,
@@ -43,8 +43,36 @@ import {
   withVcsRefsPersistenceLock,
 } from "./vcsRefInvalidation.ts";
 
-// Share freshness across search and pagination keys, but keep it local to this registry.
-const serverRefsRevisionAtom = Atom.family((_key: string) => Atom.make(0).pipe(Atom.keepAlive));
+// Share freshness across search and pagination keys per registry without pinning old worktrees forever.
+const MAX_SERVER_REFS_REVISION_KEYS = 128;
+const serverRefsRevisionsByRegistry = new WeakMap<AtomRegistry.AtomRegistry, Map<string, number>>();
+
+function getServerRefsRevision(registry: AtomRegistry.AtomRegistry, key: string): number {
+  const revisions = serverRefsRevisionsByRegistry.get(registry);
+  const value = revisions?.get(key);
+  if (value === undefined) return 0;
+  revisions!.delete(key);
+  revisions!.set(key, value);
+  return value;
+}
+
+function setServerRefsRevision(
+  registry: AtomRegistry.AtomRegistry,
+  key: string,
+  revision: number,
+): void {
+  let revisions = serverRefsRevisionsByRegistry.get(registry);
+  if (revisions === undefined) {
+    revisions = new Map();
+    serverRefsRevisionsByRegistry.set(registry, revisions);
+  }
+  revisions.delete(key);
+  revisions.set(key, revision);
+  if (revisions.size > MAX_SERVER_REFS_REVISION_KEYS) {
+    const oldest = revisions.keys().next().value;
+    if (oldest !== undefined) revisions.delete(oldest);
+  }
+}
 
 type VcsRefsTarget = {
   readonly environmentId: EnvironmentId;
@@ -161,13 +189,11 @@ export const makeCachedVcsRefsChanges = Effect.fn("CachedVcsRefsState.makeChange
         )
       : Option.none<VcsListRefsResult>();
   const refresh = Effect.fn("CachedVcsRefsState.refresh")(function* () {
-    const revisionAtom = serverRefsRevisionAtom(
-      `${environmentId.length}:${environmentId}${input.cwd}`,
-    );
+    const revisionKey = `${environmentId.length}:${environmentId}${input.cwd}`;
     const bypassServerSnapshot =
       expectedRevision !== undefined &&
       registry !== undefined &&
-      expectedRevision > registry.get(revisionAtom);
+      expectedRevision > getServerRefsRevision(registry, revisionKey);
     const refs = yield* request(
       WS_METHODS.vcsListRefs,
       bypassServerSnapshot ? { ...input, refresh: true } : input,
@@ -194,7 +220,9 @@ export const makeCachedVcsRefsChanges = Effect.fn("CachedVcsRefsState.makeChange
       expectedRevision,
       persist: useCache,
     });
-    if (committed && bypassServerSnapshot) registry.set(revisionAtom, expectedRevision);
+    if (committed && bypassServerSnapshot) {
+      setServerRefsRevision(registry, revisionKey, expectedRevision);
+    }
     return committed ? Option.some(refs) : Option.none<VcsListRefsResult>();
   });
 
@@ -594,3 +622,42 @@ export * from "./gitActions.ts";
 export * from "./vcsAction.ts";
 export * from "./vcsRef.ts";
 export * from "./vcsStatusRevalidation.ts";
+
+/**
+ * Whether a ref with exactly this name exists in the checkout, for a base branch a draft carries
+ * to another machine. Null when the machine could not answer.
+ */
+export async function readRefExists<E>(
+  registry: AtomRegistry.AtomRegistry,
+  readRefs: AtomCommand<
+    { readonly environmentId: EnvironmentId; readonly input: VcsListRefsInput },
+    VcsListRefsResult,
+    E
+  >,
+  target: { readonly environmentId: EnvironmentId; readonly cwd: string; readonly name: string },
+): Promise<boolean | null> {
+  const signal = AbortSignal.timeout(5_000);
+  let cursor: number | undefined;
+  do {
+    const page = await runAtomCommand(
+      registry,
+      readRefs,
+      {
+        environmentId: target.environmentId,
+        input: {
+          cwd: target.cwd,
+          query: target.name.slice(0, 256),
+          includeMatchingRemoteRefs: true,
+          // Only a refresh confirms a ref created outside T3 Code since the last listing.
+          refresh: cursor === undefined,
+          ...(cursor === undefined ? {} : { cursor }),
+        },
+      },
+      { signal, reportFailure: false },
+    );
+    if (page._tag !== "Success") return null;
+    if (page.value.refs.some((ref) => ref.name === target.name)) return true;
+    cursor = page.value.nextCursor ?? undefined;
+  } while (cursor !== undefined);
+  return false;
+}

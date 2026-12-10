@@ -1,6 +1,7 @@
 import type { ContextMenuItem, KeybindingCommand, ScopedThreadRef } from "@t3tools/contracts";
 import {
   ArchiveIcon,
+  CheckIcon,
   CircleCheckIcon,
   ClockIcon,
   CopyIcon,
@@ -107,6 +108,13 @@ export function useCommandPaletteThreadActions(input: {
       kind: "action",
       ...(shortcutCommand ? { shortcutCommand } : {}),
       ...(item.checked !== undefined ? { checked: item.checked } : {}),
+      ...(item.checked
+        ? {
+            titleTrailingContent: (
+              <CheckIcon className="ms-auto size-4 shrink-0 text-muted-foreground/70" />
+            ),
+          }
+        : {}),
       run: () => menu.run(item.id),
     };
   };

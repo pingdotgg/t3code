@@ -2317,6 +2317,15 @@ describe("OrchestratorMcpService provider resolution", () => {
           },
         ],
       };
+      const claudeInstanceId = ProviderInstanceId.make("claude_extra");
+      const claude = providerSnapshot({
+        instanceId: claudeInstanceId,
+        driver: ProviderDriverKind.make("claudeAgent"),
+        model: "claude-sonnet-4-6",
+      });
+      const { workspaceSnapshots: _workspaceSnapshots, ...opencodeUnscanned } = opencode;
+      const scannedInstances: Array<ProviderInstanceId> = [];
+      let workspaceScanned = false;
       const commands: Array<unknown> = [];
       const task = {
         id: taskId,
@@ -2350,13 +2359,23 @@ describe("OrchestratorMcpService provider resolution", () => {
         }),
         ServerSettings.layerTest(),
         Layer.mock(ProviderRegistry.ProviderRegistry)({
-          getProviders: Effect.succeed([opencode]),
-          refreshInstance: () => Effect.succeed([opencode]),
-          refreshWorkspaceSnapshot: () => Effect.succeed([opencode]),
+          getProviders: Effect.sync(() => [
+            workspaceScanned ? opencode : opencodeUnscanned,
+            claude,
+          ]),
+          refreshInstance: () =>
+            Effect.succeed([workspaceScanned ? opencode : opencodeUnscanned, claude]),
+          refreshWorkspaceSnapshot: (input) =>
+            Effect.sync(() => {
+              scannedInstances.push(input.instanceId);
+              if (input.instanceId === opencodeInstanceId) workspaceScanned = true;
+              return [workspaceScanned ? opencode : opencodeUnscanned, claude];
+            }),
         }),
-        adapterRegistryLayer([opencodeInstanceId]),
+        adapterRegistryLayer([opencodeInstanceId, claudeInstanceId]),
         Layer.mock(ProjectService.ProjectService)({
           getById: () => Effect.succeedSome({ id: projectId, workspaceRoot } as never),
+          workspaceScanDirectory: (cwd) => Effect.succeed(cwd),
         }),
         Layer.mock(SecretRequests.SecretRequests)({}),
         Layer.mock(RemoteDelegation.RemoteDelegation)({}),
@@ -2365,6 +2384,7 @@ describe("OrchestratorMcpService provider resolution", () => {
       yield* Effect.gen(function* () {
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
         const capabilities = yield* service.capabilities(scope, { search: "local" });
+        assert.deepEqual(scannedInstances, [opencodeInstanceId]);
         assert.deepEqual(
           capabilities.providers
             .find((provider) => provider.providerInstanceId === opencodeInstanceId)
@@ -3896,6 +3916,11 @@ describe("OrchestratorMcpService provider resolution", () => {
               expected: "a".repeat(80),
             },
             {
+              // Segmenter splits the Myanmar vowel sign ာ off its letter, so the letter goes too.
+              prompt: `${"a".repeat(76)}\u1000\u102c and more work.`,
+              expected: `${"a".repeat(76)}...`,
+            },
+            {
               title: "Auth review",
               prompt: "Review the auth flow\nmore",
               expected: "Auth review",
@@ -4493,6 +4518,26 @@ describe("OrchestratorMcpService provider resolution", () => {
           listed.tasks.map((summary) => [summary.webhookUrl, summary.webhookSignature]),
           [[undefined, "none"]],
         );
+      }),
+    );
+
+    it.effect("lists tasks without their prompts unless one task is named", () =>
+      Effect.gen(function* () {
+        const upserted = yield* Ref.make(0);
+        const named = task({});
+        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+          Effect.provide(service([named], null, upserted)),
+        );
+        const listed = yield* mcp.listScheduledTasks(supervisedClient, { projectId });
+        assert.deepEqual(
+          listed.tasks.map((summary) => [summary.scheduledTaskId, summary.prompt]),
+          [[named.id, undefined]],
+        );
+        const one = yield* mcp.listScheduledTasks(supervisedClient, {
+          projectId,
+          scheduledTaskId: named.id,
+        });
+        assert.equal(one.tasks[0]?.prompt, named.prompt);
       }),
     );
 

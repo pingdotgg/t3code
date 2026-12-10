@@ -23,9 +23,11 @@ import {
   normalizeToolInput,
   normalizeToolName,
   pastedText,
+  ranCalls,
   type SampleRun,
   shellRequest,
   summarize,
+  t3Default,
   t3SystemAppend,
   withDevices,
 } from "./run.ts";

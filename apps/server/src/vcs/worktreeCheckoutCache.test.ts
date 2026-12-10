@@ -79,6 +79,7 @@ const sh = (cwd: string, args: ReadonlyArray<string>) =>
   NodeChildProcess.execFileSync("git", args, {
     cwd,
     encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
     env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
   }).replace(/\r?\n$/u, "");
 
@@ -561,26 +562,23 @@ describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
-  it.effect("moves a cached checkout to a commit whose list of changes passes 1 MB", () =>
+  it.effect("moves the cached checkout when the list of changes is larger than 1 MB", () =>
     Effect.gen(function* () {
       const fixture = yield* setup();
       yield* fixture.build(yield* fixture.create("base", "main", false));
-      const folder = `${"x".repeat(200)}/${"y".repeat(200)}`;
-      const files = Array.from(
-        { length: 1800 },
-        (_, index) => `${folder}/${index}-${"z".repeat(200)}`,
-      );
-      assert.isAbove(
-        files.reduce((bytes, file) => bytes + Buffer.byteLength(`A\0${file}\0`), 0),
-        1024 * 1024,
-      );
-      NodeFS.mkdirSync(NodePath.join(fixture.repo, folder), { recursive: true });
-      for (const file of files) NodeFS.writeFileSync(NodePath.join(fixture.repo, file), "");
+      const folder = NodePath.join(fixture.repo, "f".repeat(200));
+      NodeFS.mkdirSync(folder);
+      for (let index = 0; index < 6_000; index++) {
+        NodeFS.writeFileSync(NodePath.join(folder, `${index}.txt`), "x\n");
+      }
       sh(fixture.repo, ["add", "-A"]);
-      sh(fixture.repo, ["commit", "-qm", "long paths"]);
+      sh(fixture.repo, ["commit", "-qm", "many long paths"]);
 
-      const fast = yield* fixture.create("fast");
+      // Uninterruptible, as TaskFolders creates each repository's worktree.
+      const fast = yield* Effect.uninterruptible(fixture.create("fast"));
       assert.isFalse(fixture.checkedOutWithGit("fast"));
+      const stock = yield* fixture.create("stock", "main", false);
+      assert.deepStrictEqual(snapshot(fast), snapshot(stock));
       assert.equal(sh(fast, ["status", "--porcelain"]), "");
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
