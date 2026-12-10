@@ -3673,12 +3673,31 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }
             context.lastProgressAt = yield* Clock.currentTimeMillis;
           });
-        const closeAgentRequest = (agentRequests: Set<string>, requestId: string) =>
-          Effect.suspend(() =>
-            agentRequests.delete(requestId) && agentRequests === openAgentRequests
-              ? notePromptProgress()
-              : Effect.void,
-          );
+        const closeAgentRequest = (
+          runtimeGeneration: number,
+          agentRequests: Set<string>,
+          requestId: string,
+        ) =>
+          Effect.suspend(() => {
+            if (!agentRequests.delete(requestId) || agentRequests !== openAgentRequests) {
+              return Effect.void;
+            }
+            return notePromptProgress().pipe(
+              Effect.andThen(
+                openAgentRequests.size === 0 && unsettledReplyVerifyGraceMillis !== undefined
+                  ? runRuntimeCallbackAtGeneration(
+                      runtimeGeneration,
+                      Effect.gen(function* () {
+                        const context = yield* Ref.get(activeTurn);
+                        if (context !== null && !context.replyOpen) {
+                          yield* scheduleUnsettledReplyVerification(context);
+                        }
+                      }),
+                    ).pipe(Effect.forkIn(sessionScope), Effect.asVoid)
+                  : Effect.void,
+              ),
+            );
+          });
         // Released commands die with their agent; nothing else ends their rows.
         const endReleasedTools = Effect.fnUntraced(function* (
           terminalStatus: "failed" | "interrupted",
@@ -3890,7 +3909,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   ),
                   updated,
                 ] as const;
-              }).pipe(Effect.flatten, Effect.andThen(closeAgentRequest(agentRequests, requestId))),
+              }).pipe(
+                Effect.flatten,
+                Effect.andThen(closeAgentRequest(runtimeGeneration, agentRequests, requestId)),
+              ),
             onOutgoingResponse: (requestId) =>
               Ref.modify(nativeResponseAcknowledgements, (current) => {
                 const entry = current.get(requestId);
@@ -3919,7 +3941,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   ),
                   updated,
                 ] as const;
-              }).pipe(Effect.flatten, Effect.andThen(closeAgentRequest(agentRequests, requestId))),
+              }).pipe(
+                Effect.flatten,
+                Effect.andThen(closeAgentRequest(runtimeGeneration, agentRequests, requestId)),
+              ),
             ...(nativeLogging?.requestLogger === undefined
               ? {}
               : { requestLogger: nativeLogging.requestLogger }),
@@ -7841,8 +7866,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                 yield* cancelUnsettledReplyVerification(context);
                               }
                               context.steerBoundary?.onReplyResumed?.();
-                            } else if (flavor.replyEndsWithUsageUpdate === true) {
-                              yield* scheduleUnsettledReplyVerification(context);
                             }
                             yield* rearmDeferredFinalize(context);
                           }
@@ -9381,7 +9404,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           rawNotification: EffectAcpSchema.SessionNotification,
         ) =>
           Effect.suspend(() => {
-            if (ACP_PROMPT_ACTIVITY_UPDATES.has(rawNotification.update.sessionUpdate)) {
+            if (
+              ACP_PROMPT_ACTIVITY_UPDATES.has(rawNotification.update.sessionUpdate) &&
+              extractMultiplexedSubagentToolSessionId(
+                rawNotification,
+                rawNotification.sessionId,
+              ) === undefined
+            ) {
               promptActivitySeq += 1;
             }
             return runRuntimeCallbackAtGeneration(
