@@ -328,8 +328,11 @@ export function createSidebarSortingStrategy(input: {
         // Each boundary cancels the list's 1px gap with a negative margin.
         return (rect?.height ?? 0) - 1;
       }
+      // A group drag shows no drop hints, so its placeholders keep their empty height.
       return item.kind === "marker" && item.marker.endsWith("placeholder")
-        ? slimHeight
+        ? active.kind === "group"
+          ? (rect?.height ?? 0)
+          : slimHeight
         : moved
           ? fallback
           : (rect?.height ?? fallback);

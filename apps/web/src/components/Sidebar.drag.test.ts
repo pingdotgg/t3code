@@ -454,6 +454,30 @@ describe("sidebar drag projection", () => {
     const lifted = preview(input, "heading", "a");
     expect(["a", "g1", "g2"].map((id) => lifted.get(id)?.y)).toEqual([111, -83, -83]);
   });
+
+  // regression: #52953 a group drag counted an empty shelf's hint and lifted the bottom shelves
+  it("keeps bottom-pinned shelves in place while a group moves", () => {
+    const items: SidebarListItem[] = [
+      pinnedHeader,
+      divider,
+      thread("a", "active"),
+      { kind: "group", key: "heading", section: "active", group: "G" },
+      { kind: "thread", key: "g1", section: "active", group: "G" },
+      settledHeader,
+      marker("settled-placeholder"),
+    ];
+    const strategy = createSidebarSortingStrategy({
+      items,
+      settledOrder: [],
+      settledExpanded: true,
+    });
+    const args = layout(items, "heading", "a");
+    // The shelf sits at the bottom of a taller list, below empty space.
+    const rects = args.rects.map((rect, index) =>
+      index < 5 ? rect : { ...rect, top: rect.top + 300, bottom: rect.bottom + 300 },
+    );
+    expect(strategy({ ...args, rects, index: 5 })?.y).toBe(0);
+  });
 });
 
 describe("lifted card clearance", () => {
