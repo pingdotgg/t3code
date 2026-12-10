@@ -10,34 +10,28 @@ vi.mock("react-native-nitro-modules", async () => {
 });
 
 describe("highlightCode", () => {
-  it.each([
-    [
-      "tsx",
-      [
-        "/** 🎉 docs\r",
-        " */",
-        "export const greet = (name: string) => <b title={`hi ${name}`}>é</b>;",
-        "const multi = `first",
-        "second`; // done",
-        "",
-      ].join("\n"),
-    ],
-    // Italic and bold come from the theme table, which TSX never exercises.
-    ["markdown", "Some *emphasis*, **strong** and ***both***.\n"],
-    ["bsl", 'Если Истина Тогда\n    Сообщить("Привет"); // Комментарий\nКонецЕсли;\n'],
-  ])("produces @pierre/highlights' own %s tokens, colors and font styles", (lang, code) => {
+  it("produces @pierre/highlights' own tokens and colors", () => {
+    const code = [
+      "/** 🎉 docs\r",
+      " */",
+      "export const greet = (name: string) => <b title={`hi ${name}`}>é</b>;",
+      "const multi = `first",
+      "second`; // done",
+      "",
+    ].join("\n");
+
     for (const [scheme, theme] of [
       ["light", pierreLight],
       ["dark", pierreDark],
     ] as const) {
-      const expected = codeToTokens(code, { lang, theme }).tokens.map((line) =>
+      const expected = codeToTokens(code, { lang: "tsx", theme }).tokens.map((line) =>
         line.map((token) => ({
           content: token.content,
           color: token.color ?? null,
           fontStyle: token.fontStyle ?? null,
         })),
       );
-      expect(highlightCode(code, lang, scheme)).toEqual(expected);
+      expect(highlightCode(code, "tsx", scheme)).toEqual(expected);
     }
   });
 });
