@@ -1143,6 +1143,11 @@ it.live("a move of a thread on main names every branch blocker on the other mach
       yield* git(boxRepo, ["add", "."]);
       yield* git(boxRepo, ["commit", "--quiet", "-m", "box-only work"]);
 
+      // The picker already says why, before anyone accepts the move.
+      const [offered] = yield* a.handoff.options(threadId);
+      expect(offered).toMatchObject({ environmentId: box.environmentId, projectId: null });
+      expect(offered?.reason).toContain("commits the handed-off work lacks");
+
       const failed = yield* a.handoff
         .start({ threadId, environmentId: box.environmentId })
         .pipe(Effect.flip);

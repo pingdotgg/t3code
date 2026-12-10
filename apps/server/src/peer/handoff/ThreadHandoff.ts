@@ -903,11 +903,18 @@ const make = Effect.gen(function* () {
                   "This thread's folder is not a Git repository with a commit, so it cannot move.",
               };
             }
+            const scope = scopeFor(records.thread);
             return yield* inspectRemoteProject(
-              scopeFor(records.thread),
+              scope,
               link.environmentId,
               records.thread.projectId,
             ).pipe(
+              // A branch there that would refuse the move disables it before anyone accepts.
+              Effect.tap((match) =>
+                match.projectId === null || cwd === undefined
+                  ? Effect.void
+                  : checkRemoteBranch(scope, link.environmentId, match.projectId, cwd),
+              ),
               Effect.map((match) => ({ ...destination, ...match })),
               Effect.catch((error) =>
                 Effect.succeed({ ...destination, projectId: null, reason: error.message }),
