@@ -1786,7 +1786,7 @@ const make = Effect.gen(function* () {
       threadManagement.getRunCount(shell.id),
     ]).pipe(Effect.mapError(threadManagementFailure));
     const { providerTurns } =
-      runLimit === 0 || records.runs.length === 0
+      records.runs.length === 0
         ? { providerTurns: [] }
         : yield* threadManagement
             .getProjectThreadRecords(input, ["providerTurns"], {
