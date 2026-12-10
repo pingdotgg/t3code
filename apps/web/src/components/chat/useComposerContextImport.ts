@@ -296,16 +296,20 @@ export function useComposerContextImport(input: {
         (image) => composerImageDedupKey(image) === composerImageDedupKey(stagedImage),
       );
     }
+    let compared = false;
     for (const candidate of candidates) {
-      if (
-        isSameFile(candidate, file, record.attachmentId, sourceEnvironmentId) ||
-        (candidate.file !== null && (await composerFilesHaveSameBytes(candidate.file, file)))
-      ) {
+      if (isSameFile(candidate, file, record.attachmentId, sourceEnvironmentId)) {
+        held = candidate;
+        break;
+      }
+      if (candidate.file === null) continue;
+      compared = true;
+      if (await composerFilesHaveSameBytes(candidate.file, file)) {
         held = candidate;
         break;
       }
     }
-    if (candidates.length > 0) {
+    if (compared) {
       // The paste has inserted its chip by now; the user may have removed it or the held file.
       if (!ownsAttachment()) return;
       if (held && !getComposerDraft(attachmentDraftTarget)?.files.some((f) => f.id === held?.id))

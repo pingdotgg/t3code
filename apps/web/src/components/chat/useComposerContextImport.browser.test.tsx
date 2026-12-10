@@ -444,10 +444,15 @@ it.each([
   },
 );
 
-it.each([{ cached: true }, { cached: false }])(
-  "keeps a pasted file beside a held edit of the same size (cached: $cached)",
-  async ({ cached }) => {
-    const target = DraftId.make(`clipboard-same-size-${cached}`);
+it.each([
+  { held: "edit", cached: true },
+  { held: "edit", cached: false },
+  { held: "upload", cached: true },
+] as const)(
+  "keeps a pasted file beside a held $held of the same size (cached: $cached)",
+  async ({ held, cached }) => {
+    const target = DraftId.make(`clipboard-same-size-${held}-${cached}`);
+    const sourceEnvironmentId = EnvironmentId.make("clipboard-source");
     const store = useComposerDraftStore.getState();
     using _draft = { [Symbol.dispose]: () => store.clearComposerContent(target) };
     store.addFiles(target, [
@@ -457,10 +462,15 @@ it.each([{ cached: true }, { cached: false }])(
         name: "notes.txt",
         mimeType: "text/plain",
         sizeBytes: 5,
-        file: new File(["edits"], "notes.txt", { type: "text/plain" }),
+        ...(held === "edit"
+          ? { file: new File(["edits"], "notes.txt", { type: "text/plain" }) }
+          : {
+              file: null,
+              uploadedAttachmentId: "other-upload",
+              uploadEnvironmentId: sourceEnvironmentId,
+            }),
       },
     ]);
-    const sourceEnvironmentId = EnvironmentId.make("clipboard-source");
     rememberCopiedComposerAttachments(
       sourceEnvironmentId,
       new Map(
@@ -532,7 +542,7 @@ it.each([{ cached: true }, { cached: false }])(
     expect(pasted?.id).not.toBe("edited");
     expect(await pasted?.file?.text()).toBe("notes");
     expect(await Promise.all(draft.files.map((file) => file.file?.text()))).toEqual([
-      "edits",
+      held === "edit" ? "edits" : undefined,
       "notes",
     ]);
   },
