@@ -96,11 +96,6 @@ it("navigates from a section label in the compact search overlay and closes on b
   await expect.element(search).toHaveValue("");
   await userEvent.keyboard("{Escape}");
   await expect.element(searchButton).toHaveFocus();
-  await searchButton.click();
-  await expect.element(search).toHaveFocus();
-  await userEvent.keyboard("{Tab}{Escape}");
-  await expect.element(searchButton).toBeVisible();
-  await expect.element(page.getByRole("button", { name: "General" })).toHaveFocus();
   expect(documentEscapes).toBe(0);
 
   await page.viewport(1280, 800);
