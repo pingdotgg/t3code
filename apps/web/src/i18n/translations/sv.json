@@ -23044,5 +23044,22 @@
   "007f73c5d87edd12": "Ångring begärd",
   "466f2ac3a789c993": "Det gick inte att begära att åtgärden ångras.",
   "3edce43a1013c875": "Nyare",
-  "49907284853c4fab": "Äldre"
+  "49907284853c4fab": "Äldre",
+  "921e3bd5a8662117": "Avgjort",
+  "d2cc69cb85d54dcb": "Inget väntar på beslut.",
+  "814b2b1f76713514": "Inga beslut ännu.",
+  "3ae2880d82d60bfd": "Det gick inte att läsa in poster i inkorgen.",
+  "d0e9c1761938a95c": "Det gick inte att spara beslutet.",
+  "b8700002110a0455": "Ett beslut har redan fattats för den här posten.",
+  "e05d9a5c94ccb7c2": "Föreslagen åtgärd",
+  "fc513ac6e9cf62f3": "Godkänn",
+  "f574e91662aef3a8": "Avslå",
+  "5c3dff72c952ec24": "Godkänt",
+  "2658694e4e3791d5": "Avslaget",
+  "247f1deec437296b": "Skäl för avslag",
+  "01c747556afc38ff": "Ange ett skäl för att avslå den här posten.",
+  "57bdea7fccae55fd": "Källkonversationen har tagits bort.",
+  "4c1896ca985c7cf8": "Du har inte åtkomst till källkonversationen.",
+  "eaea728fdc959d01": "Den här posten har ingen källkonversation.",
+  "7c8a4a6a2070fef0": "Det gick inte att läsa in källkonversationen."
 }

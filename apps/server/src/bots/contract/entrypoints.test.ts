@@ -122,6 +122,27 @@ it("provisions an independent Bot database and exposes the CLI and MCP stubs on 
       status: "running",
       finish_summary: "Fixture",
     });
+
+    const inbox = JSON.parse(
+      await cli(
+        "bot",
+        "emit",
+        "refresh.inbox",
+        JSON.stringify({
+          title: "Fixture Inbox item",
+          detail: "Details",
+          basis: "Evidence",
+          proposedAction: "Proceed",
+        }),
+      ),
+    );
+    const inboxList = await mcp("tools/call", {
+      name: REFRESH_BOTS_MCP_TOOL,
+      arguments: { action: "listInbox", state: "pending", page: { limit: 1 } },
+    });
+    expect(inboxList.result).toMatchObject({
+      structuredContent: { result: [{ message: inbox.message, decision: null }] },
+    });
   });
 });
 

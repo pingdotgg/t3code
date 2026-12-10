@@ -23213,5 +23213,22 @@
   "007f73c5d87edd12": "Solicitação para desfazer enviada",
   "466f2ac3a789c993": "Não foi possível solicitar que a ação fosse desfeita.",
   "3edce43a1013c875": "Mais recentes",
-  "49907284853c4fab": "Mais antigas"
+  "49907284853c4fab": "Mais antigas",
+  "921e3bd5a8662117": "Decidido",
+  "d2cc69cb85d54dcb": "Não há itens aguardando decisão.",
+  "814b2b1f76713514": "Ainda não há decisões.",
+  "3ae2880d82d60bfd": "Não foi possível carregar os itens da caixa de entrada.",
+  "d0e9c1761938a95c": "Não foi possível registrar a decisão.",
+  "b8700002110a0455": "Já foi tomada uma decisão sobre este item.",
+  "e05d9a5c94ccb7c2": "Ação proposta",
+  "fc513ac6e9cf62f3": "Aceitar",
+  "f574e91662aef3a8": "Rejeitar",
+  "5c3dff72c952ec24": "Aceito",
+  "2658694e4e3791d5": "Rejeitado",
+  "247f1deec437296b": "Motivo da rejeição",
+  "01c747556afc38ff": "Informe um motivo para rejeitar este item.",
+  "57bdea7fccae55fd": "A conversa de origem foi excluída.",
+  "4c1896ca985c7cf8": "Você não tem acesso à conversa de origem.",
+  "eaea728fdc959d01": "Este item não tem conversa de origem.",
+  "7c8a4a6a2070fef0": "Não foi possível carregar a conversa de origem."
 }

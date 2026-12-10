@@ -13,6 +13,7 @@ import { BotDatabase } from "../../../bots/BotDatabase.ts";
 import * as TopicBusLive from "../../../bots/bus/TopicBus.ts";
 import * as BotServices from "../../../bots/contract/services.ts";
 import * as Desk from "../../../bots/desk/BuiltInDesk.ts";
+import { listInbox } from "../../../bots/desk/inbox.ts";
 import * as BotProbe from "../../../bots/run/BotProbe.ts";
 import type { ManagedProjectFolders } from "../../../project/ManagedProjectFolders.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -144,6 +145,11 @@ export const layer = McpToolAccess.toLayer(
             Effect.flatMap(result),
             Effect.provide(services),
           );
+        case "listInbox":
+          return listInbox(request.state, request.page).pipe(
+            Effect.flatMap(result),
+            Effect.provide(services),
+          );
         default:
           return unavailable(request);
       }
@@ -179,5 +185,6 @@ export const layer = McpToolAccess.toLayer(
 // DD-784 extends trigger waiting and Schedule recovery through BotRunService.
 // DD-785 guards existing thread tools; no extra refresh_bots action.
 
+// DD-786 listActivity and probe.
 // DD-787 listInbox.
 // DD-788 plugin callers use ctx.bus and ctx.bots.

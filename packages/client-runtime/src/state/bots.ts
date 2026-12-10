@@ -91,5 +91,27 @@ export function createBotEnvironmentAtoms<R, E>(
     activityList,
     activityGet,
     activityUndo,
+    inbox: createInboxEnvironmentAtoms(runtime),
   };
+}
+
+function createInboxEnvironmentAtoms<R, E>(runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>) {
+  const pendingCount = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+    label: "environment-data:inbox:pending-count",
+    tag: WS_METHODS.botInboxPendingCount,
+  });
+  const list = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:inbox:list",
+    tag: WS_METHODS.botInboxList,
+    refreshTrigger: ({ environmentId }) => pendingCount({ environmentId, input: {} }),
+  });
+  const source = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:inbox:source",
+    tag: WS_METHODS.botInboxSourceOf,
+  });
+  const decide = createEnvironmentRpcCommand(runtime, {
+    label: "inbox:decide",
+    tag: WS_METHODS.botInboxDecide,
+  });
+  return { list, source, decide, pendingCount };
 }

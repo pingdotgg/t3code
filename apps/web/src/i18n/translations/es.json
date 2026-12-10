@@ -23195,5 +23195,22 @@
   "007f73c5d87edd12": "Se solicitó deshacer la acción",
   "466f2ac3a789c993": "No se pudo solicitar que se deshiciera la acción.",
   "3edce43a1013c875": "Más recientes",
-  "49907284853c4fab": "Más antiguas"
+  "49907284853c4fab": "Más antiguas",
+  "921e3bd5a8662117": "Resuelto",
+  "d2cc69cb85d54dcb": "No hay decisiones pendientes.",
+  "814b2b1f76713514": "Aún no hay decisiones.",
+  "3ae2880d82d60bfd": "No se pudieron cargar los elementos de la bandeja de entrada.",
+  "d0e9c1761938a95c": "No se pudo registrar la decisión.",
+  "b8700002110a0455": "Ya se tomó una decisión sobre este elemento.",
+  "e05d9a5c94ccb7c2": "Acción propuesta",
+  "fc513ac6e9cf62f3": "Aceptar",
+  "f574e91662aef3a8": "Rechazar",
+  "5c3dff72c952ec24": "Aceptado",
+  "2658694e4e3791d5": "Rechazado",
+  "247f1deec437296b": "Motivo del rechazo",
+  "01c747556afc38ff": "Introduce un motivo para rechazar este elemento.",
+  "57bdea7fccae55fd": "Se eliminó la conversación de origen.",
+  "4c1896ca985c7cf8": "No tienes acceso a la conversación de origen.",
+  "eaea728fdc959d01": "Este elemento no tiene conversación de origen.",
+  "7c8a4a6a2070fef0": "No se pudo cargar la conversación de origen."
 }

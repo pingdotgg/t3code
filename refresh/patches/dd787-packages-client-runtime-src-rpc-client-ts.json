@@ -1,0 +1,7 @@
+{
+  "id": "dd787-packages-client-runtime-src-rpc-client-ts",
+  "upstreamPath": "packages/client-runtime/src/rpc/client.ts",
+  "summary": "Expose the pending Inbox count as a typed client subscription.",
+  "reason": "Refresh owns Inbox decisions and source navigation while this behavior is absent upstream.",
+  "exitCondition": "Remove when the upstream Inbox supports decisions, live counts and source conversation navigation through this surface."
+}

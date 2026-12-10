@@ -3,6 +3,7 @@ import {
   type AlreadyDecidedError,
   type AlreadyUndoneError,
   type ActivityItem,
+  type ActivityUndoneNotification,
   type ActivitySummary,
   type Bot,
   type BotBusyError,
@@ -28,6 +29,7 @@ import {
   type DeskFilter,
   type DeskPage,
   type EmitInput,
+  type InboxDecidedNotification,
   type InboxItem,
   type InboxSource,
   type InboxState,
@@ -66,7 +68,6 @@ export { parseCredentialRef } from "../credentials/parseCredentialRef.ts";
 
 // Preserve the frozen business error channels while these implementations are absent.
 const notImplemented = () => Effect.die(BotNotImplementedError.stub);
-const notImplementedStream = () => Stream.fromEffect(notImplemented());
 const reject = () => Promise.reject(BotNotImplementedError.stub);
 const unsupported = (): never => {
   throw BotNotImplementedError.stub;
@@ -114,6 +115,8 @@ export class TopicBus extends Context.Service<
     readonly read: (topic: string, page: TopicPage) => Effect.Effect<readonly TopicMessage[]>;
     readonly subscribe: (topic: string) => Stream.Stream<TopicMessage>;
     readonly activityRevision: () => Stream.Stream<number>;
+    readonly notifyActivityUndone: (item: ActivityUndoneNotification) => Effect.Effect<void>;
+    readonly notifyInboxDecided: (item: InboxDecidedNotification) => Effect.Effect<void>;
   }
 >()("t3/bots/contract/services/TopicBus") {}
 
@@ -251,15 +254,7 @@ export const botRunLayer = Layer.effect(BotRunService, Runs.make).pipe(
   Layer.provide(Layer.merge(botManagementLayer, BotDatabase.layer)),
 );
 
-export const builtInDeskLayer = Layer.provide(
-  Desk.layer(BuiltInDesk, {
-    listInbox: notImplemented,
-    decide: notImplemented,
-    pendingInboxCount: notImplementedStream,
-    sourceOf: notImplemented,
-  }),
-  topicBusLayer,
-);
+export const builtInDeskLayer = Layer.provide(Desk.layer(BuiltInDesk), topicBusLayer);
 
 export const layer = Layer.mergeAll(
   botManagementLayer,

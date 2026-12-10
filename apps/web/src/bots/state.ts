@@ -24,6 +24,13 @@ export const primaryBotsAtom = Atom.make((get) => {
   return environmentId ? get(botEnvironment.list({ environmentId, input: {} })) : null;
 });
 
+export const inboxEnvironment = botEnvironment.inbox;
+
+export const primaryInboxPendingCountAtom = Atom.make((get) => {
+  const environmentId = get(primaryEnvironmentIdAtom);
+  return environmentId ? get(inboxEnvironment.pendingCount({ environmentId, input: {} })) : null;
+});
+
 type DialogView = "manage" | "activity" | "conversation" | "new";
 export const botDialog = Atom.make<{
   view: DialogView;

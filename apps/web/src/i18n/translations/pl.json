@@ -24836,5 +24836,22 @@
   "007f73c5d87edd12": "Zgłoszono prośbę o cofnięcie",
   "466f2ac3a789c993": "Nie udało się poprosić o cofnięcie działania.",
   "3edce43a1013c875": "Nowsze",
-  "49907284853c4fab": "Starsze"
+  "49907284853c4fab": "Starsze",
+  "921e3bd5a8662117": "Rozstrzygnięte",
+  "d2cc69cb85d54dcb": "Brak spraw oczekujących na decyzję.",
+  "814b2b1f76713514": "Brak decyzji.",
+  "3ae2880d82d60bfd": "Nie udało się wczytać elementów skrzynki odbiorczej.",
+  "d0e9c1761938a95c": "Nie udało się zapisać decyzji.",
+  "b8700002110a0455": "Decyzja w tej sprawie już zapadła.",
+  "e05d9a5c94ccb7c2": "Proponowane działanie",
+  "fc513ac6e9cf62f3": "Zatwierdź",
+  "f574e91662aef3a8": "Odrzuć",
+  "5c3dff72c952ec24": "Zatwierdzono",
+  "2658694e4e3791d5": "Odrzucono",
+  "247f1deec437296b": "Powód odrzucenia",
+  "01c747556afc38ff": "Podaj powód odrzucenia tego elementu.",
+  "57bdea7fccae55fd": "Rozmowa źródłowa została usunięta.",
+  "4c1896ca985c7cf8": "Nie masz dostępu do rozmowy źródłowej.",
+  "eaea728fdc959d01": "Ten element nie ma rozmowy źródłowej.",
+  "7c8a4a6a2070fef0": "Nie udało się wczytać rozmowy źródłowej."
 }

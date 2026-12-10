@@ -16,6 +16,7 @@ import * as Schema from "effect/Schema";
 import { BotDatabase } from "../BotDatabase.ts";
 import { toMessage, type MessageRow } from "../bus/TopicBus.ts";
 import { TopicBus, type BuiltInDesk } from "../contract/services.ts";
+import * as Inbox from "./inbox.ts";
 
 const activity = "refresh.activity";
 const decodePayload = Schema.decodeUnknownSync(ActivityPayload);
@@ -116,16 +117,7 @@ export const make = Effect.gen(function* () {
           if (decision === undefined) return yield* new AlreadyUndoneError({ messageId });
 
           const undone = { at, by: "user" as const };
-          yield* bus
-            .emit(
-              { kind: "host" },
-              {
-                topic: "refresh.activity.undone",
-                dedupeKey: messageId,
-                payload: { message: item.message, undone },
-              },
-            )
-            .pipe(Effect.orDie);
+          yield* bus.notifyActivityUndone({ message: item.message, undone });
           return { message: item.message, undone };
         }),
       )
@@ -141,11 +133,12 @@ export const make = Effect.gen(function* () {
   };
 });
 
-export const layer = (
-  tag: typeof BuiltInDesk,
-  inbox: Pick<BuiltInDesk["Service"], "listInbox" | "decide" | "pendingInboxCount" | "sourceOf">,
-) =>
+export const layer = (tag: typeof BuiltInDesk) =>
   Layer.effect(
     tag,
-    Effect.map(make, (activity) => ({ ...activity, ...inbox })),
+    Effect.gen(function* () {
+      const activity = yield* make;
+      const inbox = yield* Inbox.make;
+      return { ...activity, ...inbox };
+    }),
   );

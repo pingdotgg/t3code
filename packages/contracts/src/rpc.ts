@@ -23,6 +23,12 @@ import {
   DeskFilter,
   DeskPage,
   NotUndoableError,
+  AlreadyDecidedError,
+  DecideInboxInput,
+  InboxItem,
+  InboxSource,
+  InboxState,
+  ReasonRequiredError,
 } from "./bots.ts";
 import {
   OrchestrationV2SearchThreadError,
@@ -2819,6 +2825,26 @@ export const BotManagementWsRpcs = [
     payload: Schema.Struct({ messageId: Schema.String }),
     success: ActivityItem,
     error: Schema.Union([NotUndoableError, AlreadyUndoneError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.botInboxList, {
+    payload: Schema.Struct({ state: InboxState, page: DeskPage }),
+    success: Schema.Array(InboxItem),
+    error: EnvironmentAuthorizationError,
+  }),
+  Rpc.make(WS_METHODS.botInboxDecide, {
+    payload: Schema.Struct({ messageId: Schema.String, decision: DecideInboxInput }),
+    success: InboxItem,
+    error: Schema.Union([AlreadyDecidedError, ReasonRequiredError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.botInboxPendingCount, {
+    payload: Schema.Struct({}),
+    success: Schema.Number,
+    error: EnvironmentAuthorizationError,
+    stream: true,
+  }),
+  Rpc.make(WS_METHODS.botInboxSourceOf, {
+    payload: Schema.Struct({ messageId: Schema.String }),
+    success: InboxSource,
   }),
 ] as const;
 

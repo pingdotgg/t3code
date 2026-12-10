@@ -111,6 +111,28 @@ export const botsMessages = {
   // DD-787
   inbox: msg("Inbox"),
   openInbox: msg("Open Inbox"),
+  inboxPending: msg("Pending"),
+  inboxDecided: msg("Decided"),
+  inboxEmptyPending: msg("Nothing waiting for a decision."),
+  inboxEmptyDecided: msg("No decisions yet."),
+  inboxLoadFailed: msg("Could not load Inbox items."),
+  inboxDecisionFailed: msg("Could not record the decision."),
+  inboxAlreadyDecided: msg("This item has already been decided."),
+  inboxBasis: msg("Basis"),
+  inboxProposedAction: msg("Proposed action"),
+  inboxAdopt: msg("Adopt"),
+  inboxReject: msg("Reject"),
+  inboxAdopted: msg("Adopted"),
+  inboxRejected: msg("Rejected"),
+  inboxReason: msg("Reason for rejection"),
+  inboxReasonRequired: msg("Enter a reason to reject this item."),
+  inboxOpenSource: msg("Open source conversation"),
+  inboxSourceDeleted: msg("The source conversation was deleted."),
+  inboxSourceForbidden: msg("You don't have access to the source conversation."),
+  inboxSourceNone: msg("This item has no source conversation."),
+  inboxSourceFailed: msg("Could not load the source conversation."),
+  inboxPrevious: msg("Previous page"),
+  inboxNext: msg("Next page"),
   // DD-788 reserves no standalone UI.
 } as const;
 

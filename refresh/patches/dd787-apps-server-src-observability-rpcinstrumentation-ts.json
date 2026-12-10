@@ -1,0 +1,7 @@
+{
+  "id": "dd787-apps-server-src-observability-rpcinstrumentation-ts",
+  "upstreamPath": "apps/server/src/observability/RpcInstrumentation.ts",
+  "summary": "Attribute Inbox WebSocket methods to the Bot domain.",
+  "reason": "Refresh owns Inbox decisions and source navigation while this behavior is absent upstream.",
+  "exitCondition": "Remove when the upstream Inbox supports decisions, live counts and source conversation navigation through this surface."
+}

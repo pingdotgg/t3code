@@ -9,8 +9,10 @@ import {
   BuiltInDesk,
   TemplateLoader,
 } from "./bots/contract/services.ts";
+import { CanReadInboxSourceThread } from "./bots/desk/inbox.ts";
 import {
   AgentToolsListError,
+  AuthOrchestrationReadScope,
   BotManagementWsRpcs,
   BotRunWsRpcs,
   isBuiltInBotTemplateId,
@@ -1246,6 +1248,7 @@ const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
     const conversations = yield* BotConversations;
     const runs = yield* BotRunService;
     const desk = yield* BuiltInDesk;
+    const canReadInboxSourceThread = yield* CanReadInboxSourceThread;
     return {
       [WS_METHODS.botsList]: () => bots.list(),
       [WS_METHODS.botsSubscribe]: () =>
@@ -1284,6 +1287,13 @@ const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
       [WS_METHODS.botActivityGet]: ({ messageId }) => desk.getActivity(messageId),
       [WS_METHODS.botActivitySubscribe]: () => desk.activityRevision(),
       [WS_METHODS.botActivityUndo]: ({ messageId }) => desk.undo(messageId),
+      [WS_METHODS.botInboxList]: ({ state, page }) => desk.listInbox(state, page),
+      [WS_METHODS.botInboxDecide]: ({ messageId, decision }) => desk.decide(messageId, decision),
+      [WS_METHODS.botInboxPendingCount]: () => desk.pendingInboxCount(),
+      [WS_METHODS.botInboxSourceOf]: ({ messageId }) =>
+        desk
+          .sourceOf(messageId)
+          .pipe(Effect.provideService(CanReadInboxSourceThread, canReadInboxSourceThread)),
     };
   }),
 );
@@ -4781,6 +4791,14 @@ export const layerWsRpc = (
   ).pipe(
     Layer.merge(
       layerBotManagementWsRpc.pipe(
+        Layer.provide(
+          Layer.succeedContext(
+            Context.make(
+              CanReadInboxSourceThread,
+              currentSession.scopes.includes(AuthOrchestrationReadScope),
+            ),
+          ),
+        ),
         Layer.provide(botServices ? Layer.succeedContext(botServices) : botWsLayer),
       ),
     ),

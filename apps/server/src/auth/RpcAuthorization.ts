@@ -64,6 +64,10 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.botRunsTrigger]: BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botRunsTrigger],
   [WS_METHODS.botRunsGet]: AuthOrchestrationReadScope,
   [WS_METHODS.botRunsList]: AuthOrchestrationReadScope,
+  [WS_METHODS.botInboxList]: AuthOrchestrationReadScope,
+  [WS_METHODS.botInboxDecide]: BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botInboxDecide],
+  [WS_METHODS.botInboxPendingCount]: AuthOrchestrationReadScope,
+  [WS_METHODS.botInboxSourceOf]: AuthOrchestrationReadScope,
   [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.getWorkflowScript]: AuthOrchestrationReadScope,
   [ORCHESTRATION_V2_WS_METHODS.getNativeChildWork]: AuthOrchestrationReadScope,
@@ -354,6 +358,8 @@ const requiredScopesForRpcCall = (
   method: string,
   payload: unknown,
 ): ReadonlyArray<AuthEnvironmentScope> => {
+  // The Inbox source handler checks the read scope and returns the typed forbidden result.
+  if (method === WS_METHODS.botInboxSourceOf) return [];
   if (method === WS_METHODS.botTemplatesImport) {
     return [AuthSettingsWriteScope, AuthFilesystemReadScope];
   }

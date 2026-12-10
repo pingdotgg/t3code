@@ -1,0 +1,7 @@
+{
+  "id": "dd787-apps-server-src-auth-rpcauthorization-ts",
+  "upstreamPath": "apps/server/src/auth/RpcAuthorization.ts",
+  "summary": "Authorize Inbox reads and decisions and distinguish inaccessible source threads.",
+  "reason": "Refresh owns Inbox decisions and source navigation while this behavior is absent upstream.",
+  "exitCondition": "Remove when the upstream Inbox supports decisions, live counts and source conversation navigation through this surface."
+}

@@ -335,7 +335,6 @@ it.effect("imports a Template independently of its source and versions fresh fil
 
 it.effect("calls the remaining frozen server stubs through the service layer", () =>
   Effect.gen(function* () {
-    const desk = yield* Contract.BuiltInDesk;
     const guard = yield* Contract.BotThreadGuard;
 
     const stubs = {
@@ -344,11 +343,6 @@ it.effect("calls the remaining frozen server stubs through the service layer", (
       "BotThreadGuard.check": guard.check(botId, threadId, "end"),
       "BotThreadGuard.recordLaunched": guard.recordLaunched(botId, threadId),
       "BotThreadGuard.handTo": guard.handTo(botId, threadId, by),
-      // DD-787
-      "BuiltInDesk.listInbox": desk.listInbox("pending", page),
-      "BuiltInDesk.decide": desk.decide("message", { kind: "adopted" }),
-      "BuiltInDesk.pendingInboxCount": Stream.runHead(desk.pendingInboxCount()),
-      "BuiltInDesk.sourceOf": desk.sourceOf("message"),
     };
 
     type Stub = (typeof stubs)[keyof typeof stubs];
@@ -462,7 +456,7 @@ it.effect("S13 atomically marks activity undone and publishes exactly one origin
     const first = yield* record(
       {
         summary: "Changed a label",
-        basis: "Requested by owner",
+        basis: "x".repeat(65_400),
         undo: { hint: "Restore the old label" },
       },
       "undoable",
@@ -508,6 +502,7 @@ it.effect("S13 atomically marks activity undone and publishes exactly one origin
         payload: applied?.success,
       }),
     ]);
+    expect(Buffer.byteLength(JSON.stringify(notifications[0]?.payload))).toBeGreaterThan(64 * 1024);
     expect(yield* Fiber.join(subscriber)).toEqual(Option.some(notifications[0]));
   }).pipe(withBotServices),
 );

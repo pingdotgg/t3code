@@ -1,0 +1,7 @@
+{
+  "id": "dd787-apps-web-src-i18n-translations-en-json",
+  "upstreamPath": "apps/web/src/i18n/translations/en.json",
+  "summary": "Localize the Inbox decision controls and conversation-source statuses.",
+  "reason": "Refresh owns Inbox decisions and source navigation while this behavior is absent upstream.",
+  "exitCondition": "Remove when the upstream Inbox supports decisions, live counts and source conversation navigation through this surface."
+}

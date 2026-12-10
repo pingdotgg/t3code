@@ -9,9 +9,11 @@ import {
   MessageSource,
   PayloadInvalidError,
   TopicNotAllowedError,
+  type ActivityUndoneNotification,
   type BotId,
   type BotRunId,
   type EmitInput,
+  type InboxDecidedNotification,
   type ThreadId,
   type TopicPage,
 } from "@t3tools/contracts";
@@ -86,7 +88,7 @@ export const readBySource = Effect.fn("TopicBus.readBySource")(function* (
   return rows.map(toMessage);
 });
 
-const encodePayload = (topic: string, payload: unknown, wrapsMessage: boolean) => {
+const encodePayload = (topic: string, payload: unknown) => {
   if (!isJson(payload)) {
     throw new PayloadInvalidError({ message: "The topic payload must be JSON." });
   }
@@ -97,7 +99,7 @@ const encodePayload = (topic: string, payload: unknown, wrapsMessage: boolean) =
     throw new PayloadInvalidError({ message: `Invalid payload for ${topic}.` });
   }
   const json = stableStringify(payload);
-  if (!wrapsMessage && Buffer.byteLength(json, "utf8") > payloadLimit) {
+  if (Buffer.byteLength(json, "utf8") > payloadLimit) {
     throw new PayloadInvalidError({ message: "The topic payload exceeds 64 KB." });
   }
   return json;
@@ -140,33 +142,13 @@ export const make = Effect.gen(function* () {
   // The stream reads committed rows by cursor, so one wake-up can cover several commits.
   const committed = yield* PubSub.sliding<void>(1);
 
-  const emit = Effect.fn("TopicBus.emit")(function* (source: MessageSource, input: EmitInput) {
-    const { topic } = input;
-    if (
-      !topicName.test(topic) ||
-      (source.kind !== "host" &&
-        topic.startsWith("refresh.") &&
-        topic !== "refresh.activity" &&
-        topic !== "refresh.inbox")
-    ) {
-      return yield* new TopicNotAllowedError({ topic });
-    }
-
-    // Host notifications can wrap an original payload that already occupies the full limit.
-    const wrapsMessage =
-      source.kind === "host" &&
-      (topic === "refresh.activity.undone" || topic === "refresh.inbox.decided");
-    const payload = yield* Effect.try({
-      try: () => encodePayload(topic, input.payload, wrapsMessage),
-      catch: (error) =>
-        isPayloadError(error)
-          ? error
-          : new PayloadInvalidError({ message: "The topic payload must be JSON." }),
-    });
+  const persistMessage = Effect.fn("TopicBus.persistMessage")(function* (
+    source: MessageSource,
+    topic: string,
+    payload: string,
+    dedupeKey: string,
+  ) {
     const key = sourceKey(source);
-    const dedupeKey =
-      input.dedupeKey ?? NodeCrypto.createHash("sha256").update(payload).digest("hex");
-
     const persist = Effect.gen(function* () {
       if (source.kind === "bot_run") {
         const [bot] = yield* sql<{
@@ -213,6 +195,48 @@ export const make = Effect.gen(function* () {
     });
     return yield* sql.withTransaction(persist).pipe(Effect.catchTags({ SqlError: Effect.die }));
   });
+
+  const emit = Effect.fn("TopicBus.emit")(function* (source: MessageSource, input: EmitInput) {
+    const { topic } = input;
+    if (
+      !topicName.test(topic) ||
+      (source.kind !== "host" &&
+        topic.startsWith("refresh.") &&
+        topic !== "refresh.activity" &&
+        topic !== "refresh.inbox")
+    ) {
+      return yield* new TopicNotAllowedError({ topic });
+    }
+
+    const payload = yield* Effect.try({
+      try: () => encodePayload(topic, input.payload),
+      catch: (error) =>
+        isPayloadError(error)
+          ? error
+          : new PayloadInvalidError({ message: "The topic payload must be JSON." }),
+    });
+    const dedupeKey =
+      input.dedupeKey ?? NodeCrypto.createHash("sha256").update(payload).digest("hex");
+    return yield* persistMessage(source, topic, payload, dedupeKey);
+  });
+
+  // Desk notifications include the full accepted message and can exceed the emit limit.
+  const notifyDesk = (
+    topic: "refresh.activity.undone" | "refresh.inbox.decided",
+    item: ActivityUndoneNotification | InboxDecidedNotification,
+  ) =>
+    persistMessage({ kind: "host" }, topic, stableStringify(item), item.message.id).pipe(
+      Effect.orDie,
+      Effect.asVoid,
+    );
+
+  const notifyActivityUndone = Effect.fn("TopicBus.notifyActivityUndone")(
+    (item: ActivityUndoneNotification) => notifyDesk("refresh.activity.undone", item),
+  );
+
+  const notifyInboxDecided = Effect.fn("TopicBus.notifyInboxDecided")(
+    (item: InboxDecidedNotification) => notifyDesk("refresh.inbox.decided", item),
+  );
 
   const read = Effect.fn("TopicBus.read")(function* (topic: string, page: TopicPage) {
     const rows = yield* sql<MessageRow>`
@@ -271,5 +295,5 @@ export const make = Effect.gen(function* () {
       ),
     );
 
-  return { emit, read, subscribe, activityRevision };
+  return { emit, read, subscribe, activityRevision, notifyActivityUndone, notifyInboxDecided };
 });

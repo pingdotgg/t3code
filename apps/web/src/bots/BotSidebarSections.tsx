@@ -17,7 +17,13 @@ import { useThreadRouteRef } from "../hooks/useThreadRouteTarget";
 import { BotAvatar } from "./BotAvatar";
 import { isThreadRoutePathname } from "../threadRoutes";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { botEnvironment, openBotDialog, primaryBotsAtom, useOpenBotConversation } from "./state";
+import {
+  botEnvironment,
+  openBotDialog,
+  primaryBotsAtom,
+  primaryInboxPendingCountAtom,
+  useOpenBotConversation,
+} from "./state";
 import { botsMessages } from "./messages";
 
 export function SidebarBotInbox() {
@@ -25,6 +31,7 @@ export function SidebarBotInbox() {
   const navigate = useNavigate();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const selected = useLocation({ select: ({ pathname }) => pathname === "/inbox" });
+  const pendingCount = useAtomValue(primaryInboxPendingCountAtom);
   return (
     <SidebarMenu className="mt-2" data-sidebar-inbox>
       <SidebarMenuItem>
@@ -38,6 +45,11 @@ export function SidebarBotInbox() {
         >
           <InboxIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" />
           <span>{m(botsMessages.inbox)}</span>
+          {pendingCount && AsyncResult.isSuccess(pendingCount) && (
+            <span className="ml-auto rounded-md bg-accent px-1.5 text-xs tabular-nums">
+              {pendingCount.value}
+            </span>
+          )}
         </SidebarMenuButton>
       </SidebarMenuItem>
     </SidebarMenu>
