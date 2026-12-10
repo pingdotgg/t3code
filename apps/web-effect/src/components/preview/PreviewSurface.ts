@@ -279,6 +279,8 @@ export const PreviewSurfaceModel = Schema.Struct({
     Schema.Struct({ need: Schema.Literals(["sandbox", "libraries"]), command: Schema.String }),
   ),
   refused: Schema.Boolean,
+  /** Why the server's browser cannot start, until Try again. */
+  unavailable: Schema.NullOr(Schema.String),
   /** Bumped by Try again; a new key reconnects the stream. */
   attempt: Schema.Number,
   deviceToolbarOpen: Schema.Boolean,
@@ -497,6 +499,7 @@ export const PreviewSurfaceNoDeps = Html.component({
       control: null,
       hostSetup: null,
       refused: false,
+      unavailable: null,
       attempt: 0,
       deviceToolbarOpen: false,
       moreMenuOpen: false,
@@ -816,13 +819,20 @@ export const PreviewSurfaceNoDeps = Html.component({
           ),
         Downloaded: (download) => $.evolve({ download }),
         NeededHostSetup: (hostSetup) => $.evolve({ hostSetup }),
+        BrowserUnavailable: ({ reason }) => $.evolve({ unavailable: reason }),
         RefusedAccess: () => $.evolve({ refused: true }),
         PaintedFirstFrame: () => $.model,
         HandledCommand: ({ seq }) =>
           $.model.command?.seq === seq ? $.evolve({ command: null }) : $.model,
       }),
     PressedTryAgain: ($) =>
-      $.evolve({ refused: false, hostSetup: null, attempt: (n) => n + 1, control: null }),
+      $.evolve({
+        refused: false,
+        hostSetup: null,
+        unavailable: null,
+        attempt: (n) => n + 1,
+        control: null,
+      }),
     PressedSaveDownload: ($) => {
       const download = $.model.download;
       if (download === null) return $;
@@ -1300,59 +1310,79 @@ export const PreviewSurfaceNoDeps = Html.component({
               .children(dialog.message, " ", m(msg("Take control to respond.")))
           : null;
 
-    const page = model.hostSetup
-      ? Empty(h, {
-          size: "compact",
-          title: m(msg("Browser connection was refused.")),
-          description: previewStreamHostSetupMessage(model.hostSetup, m),
-          children: [
-            CodeBlock(h, { wrap: true }).children(model.hostSetup.command),
-            Button(h, {
-              variant: "outline",
-              size: "sm",
-              onPress: PreviewSurfaceMessage.PressedTryAgain(),
-            }).children(m(msg("Try again"))),
-          ],
-        })
-      : model.refused
-        ? Empty(h, {
-            size: "compact",
-            title: m(msg("Browser connection was refused.")),
-            children: [
+    const unavailablePage =
+      model.unavailable === null
+        ? null
+        : h.div
+            .class(
+              "flex min-h-0 flex-1 flex-col items-center justify-center gap-3 bg-background p-4 text-center",
+            )
+            .children(
+              h.p
+                .attr("role", "alert")
+                .class("max-w-sm text-sm text-muted-foreground")
+                .children(model.unavailable),
               Button(h, {
                 variant: "outline",
                 size: "sm",
                 onPress: PreviewSurfaceMessage.PressedTryAgain(),
-              }).children(m(msg("Reconnect"))),
+              }).children(m(msg("Try again"))),
+            );
+    const page = unavailablePage
+      ? unavailablePage
+      : model.hostSetup
+        ? Empty(h, {
+            size: "compact",
+            title: m(msg("Browser connection was refused.")),
+            description: previewStreamHostSetupMessage(model.hostSetup, m),
+            children: [
+              CodeBlock(h, { wrap: true }).children(model.hostSetup.command),
+              Button(h, {
+                variant: "outline",
+                size: "sm",
+                onPress: PreviewSurfaceMessage.PressedTryAgain(),
+              }).children(m(msg("Try again"))),
             ],
           })
-        : failed?.download !== undefined
-          ? h.div.class("flex min-h-0 flex-1 bg-background").children(
-              PreviewFileNotShown(h, {
-                url: failed.url,
-                fileName: failed.download.fileName,
-                onDownload: native
-                  ? null
-                  : PreviewSurfaceMessage.PressedDownloadFile({
-                      id: failed.download.id,
-                      fileName: failed.download.fileName,
-                    }),
-                m,
-              }),
-            )
-          : failed
+        : model.refused
+          ? Empty(h, {
+              size: "compact",
+              title: m(msg("Browser connection was refused.")),
+              children: [
+                Button(h, {
+                  variant: "outline",
+                  size: "sm",
+                  onPress: PreviewSurfaceMessage.PressedTryAgain(),
+                }).children(m(msg("Reconnect"))),
+              ],
+            })
+          : failed?.download !== undefined
             ? h.div.class("flex min-h-0 flex-1 bg-background").children(
-                PreviewUnreachable(h, {
+                PreviewFileNotShown(h, {
                   url: failed.url,
-                  code: failed.code,
-                  description: failed.description,
-                  showDetails: model.errorDetails,
-                  onToggleDetails: PreviewSurfaceMessage.ToggledErrorDetails(),
-                  onReload: PreviewSurfaceMessage.PressedReload(),
+                  fileName: failed.download.fileName,
+                  onDownload: native
+                    ? null
+                    : PreviewSurfaceMessage.PressedDownloadFile({
+                        id: failed.download.id,
+                        fileName: failed.download.fileName,
+                      }),
                   m,
                 }),
               )
-            : null;
+            : failed
+              ? h.div.class("flex min-h-0 flex-1 bg-background").children(
+                  PreviewUnreachable(h, {
+                    url: failed.url,
+                    code: failed.code,
+                    description: failed.description,
+                    showDetails: model.errorDetails,
+                    onToggleDetails: PreviewSurfaceMessage.ToggledErrorDetails(),
+                    onReload: PreviewSurfaceMessage.PressedReload(),
+                    m,
+                  }),
+                )
+              : null;
 
     return (
       h.div

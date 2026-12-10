@@ -36,6 +36,8 @@ export const ServerBrowserEvent = UiSchema.TaggedEnum({
   CopiedPageText: { text: Schema.String },
   Downloaded: { fileName: Schema.String, url: Schema.String },
   NeededHostSetup: { need: Schema.Literals(["sandbox", "libraries"]), command: Schema.String },
+  /** The server's browser cannot start (not installed, still installing, unsupported). */
+  BrowserUnavailable: { reason: Schema.String },
   RefusedAccess: {},
   PaintedFirstFrame: {},
   HandledCommand: { seq: Schema.Number },
@@ -273,6 +275,8 @@ export const StreamServerBrowser = Mount.makeStream(
                         report(ServerBrowserEvent.ChangedConnection({ connected }));
                       },
                       onHostSetup: (setup) => report(ServerBrowserEvent.NeededHostSetup(setup)),
+                      onUnavailable: (reason) =>
+                        report(ServerBrowserEvent.BrowserUnavailable({ reason })),
                       onUnauthorized: () => Deferred.doneUnsafe(refused, Effect.succeed(painted)),
                     },
                   ),
