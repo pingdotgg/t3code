@@ -1,5 +1,6 @@
 {
   "58340a699c9ec941": "Chat paralelo",
+  "80b5e637e4e2b99b": "Os comentários devem estar vinculados a uma linha dentro do diff.",
   "ee478f4526b4ca8f": "Thread",
   "e059497cb4d3306a": ["Thread em ", ["machine"]],
   "921d084f1108785b": "Máquina",
@@ -3897,7 +3898,6 @@
   "8596c2ed86e11334": "Resposta inválida do stream de fala.",
   "f821e2d5a7b9f13b": "A conexão de voz foi encerrada. Grave novamente.",
   "08a665e9d68c0120": "Não foi possível conectar à transcrição ao vivo.",
-  "83d4b58f3b272668": "As gravações de voz são limitadas a cinco minutos.",
   "e5dd1bc7e06d05c5": "Não foi possível enviar o áudio do microfone.",
   "2aa7bc5b038bc9b2": "Não foi possível concluir a transcrição ao vivo.",
   "35bce3e0c031e2f9": "Falha ao compactar o contexto",
@@ -6399,6 +6399,9 @@
   "7d4bb884e519b298": "Os arquivos são copiados depois que o clone termina. Pastas que o git ignora por inteiro, como node_modules, ficam de fora.",
   "10da7d087cc8511f": "Fechar",
   "68c3fc91482c027e": "Fechar (Esc)",
+  "cfbdf75fdb0c8102": "Frontend personalizado",
+  "3fe91fa543770231": "Configurar…",
+  "a348c948219c6dbf": "Restaurar o frontend incluído",
   "9cf217639b7829ef": "Alternar barra lateral principal",
   "5a5871ff4f304d82": ["Alternar barra lateral principal (", ["shortcut"], ")"],
   "3d57efc5e941cd4b": "Threads",
@@ -11511,6 +11514,8 @@
   "5608ecc50b01947d": "Máquinas guardadas não podem ir em uma resposta",
   "ef4cb923bcc27e45": "Os arquivos guardados pertencem a outro ambiente",
   "accf62d0df299c53": "Restaure este prompt no ambiente que recebeu os arquivos dele.",
+  "3a642798c6a63f6d": "As menções a threads guardadas pertencem a outro ambiente",
+  "766a05f89d701f65": "Restaure este prompt em um ambiente que consiga ler essas threads.",
   "0fd73b26bb7d56d5": "Restaure este prompt quando as imagens dele forem salvas.",
   "ba7c2c6a906261d5": "O prompt restaurado pode reaparecer nos guardados",
   "8cab6f88570418eb": "O armazenamento do navegador rejeitou a atualização, então este item ainda pode estar lá após recarregar.",
@@ -15835,16 +15840,16 @@
   "e15dec65e9af7991": "Nenhuma thread arquivada",
   "d0091af66f464127": "Verificando os ambientes conectados.",
   "733f2678bd120c7e": "As threads arquivadas aparecerão aqui.",
-  "d0f1c09ce8cffc05": [
+  "5792186af998d39a": [
     "Arquivada ",
     {
       "i": 1,
-      "v": "rt"
+      "v": "v"
     },
     " · Criada ",
     {
       "i": 2,
-      "v": "rt"
+      "v": "v"
     }
   ],
   "71b051cc106b540c": [
@@ -16676,6 +16681,8 @@
   "0b94a344e96fcd76": "Já disponível localmente",
   "6f07262f55e55748": "Conectado",
   "d0ff3301635f91ab": "Mostrar erro",
+  "2a2a42b92a143046": "Este host de dispositivos não existe mais.",
+  "ab997b43212e2afa": "Este host de dispositivos não existe mais.",
   "22ae7f418a124cfb": "Salvar host",
   "95ba87d3f22e9cdd": "A lista de dispositivos pode estar incompleta",
   "265a9156386708bf": "A lista de iOS pode estar incompleta",
@@ -17504,16 +17511,6 @@
     },
     ". Desativar encerra todos os links de convidado."
   ],
-  "bff0033ea41eb38e": [
-    "Permite que os agentes daqui trabalhem nas suas outras máquinas, e os delas aqui. Ative em cada máquina e depois vincule-as em",
-    " ",
-    {
-      "t": "Link",
-      "i": 1,
-      "c": "Conexões"
-    },
-    ". Enquanto desativado, nada novo começa por um vínculo; as tarefas em execução terminam."
-  ],
   "ce6a3933a976ac7e": [
     "Permite que o painel Dispositivo reserve simuladores e emuladores do seu próprio pool",
     " ",
@@ -17722,6 +17719,7 @@
   "c684ff9c409fc8c0": "Segredo do cliente",
   "2645be659a9140fb": "Emissor, se não for o do servidor",
   "7cdd2d273988c65d": "Endpoint de token, se não estiver no endereço do emissor",
+  "ef9d2fa913e924e7": "Este servidor MCP não existe mais.",
   "27b44316eab62b46": "Adicionar servidor",
   "47ad995f980033f7": "O T3 Code já tem um servidor com este nome.",
   "d5ae1220fef464ca": "Use letras minúsculas, dígitos, - e _, começando com uma letra.",
@@ -18810,6 +18808,7 @@
   "a844a27ea5562bea": "O agrupamento executa o payload mais recente uma vez quando a janela iniciada pela primeira entrega fecha. Chaves vazias executam normalmente.",
   "3251afd79525a3fd": "Exigir assinatura",
   "c44384bc2871dca0": "Rejeita requisições sem uma assinatura HMAC-SHA256 válida do corpo.",
+  "b2c855fe7aff25cf": "Executar em",
   "aceef99b454c3fd2": "Executar às",
   "06c1387ed52a09c7": "em",
   "c252355a8f2e8f2d": "Executar a cada",
@@ -19664,6 +19663,16 @@
       }
     ]
   ],
+  "4982cc81f15d2b83": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "dia",
+        "other": "dias"
+      }
+    ]
+  ],
   "14c0cbf099871015": "Em",
   "449d7c48b8113f6a": "Hoje",
   "e5ff1b8fe8ba62ee": "Opções de todos os menus de adiar, da mais próxima para a mais distante. Dias da semana significam o próximo depois de hoje.",
@@ -20296,6 +20305,7 @@
   "2e487089c231536b": "Serviço",
   "c732b08a5fa8c3d7": "URL base",
   "3953d1cccd71ab7e": "Nome (opcional)",
+  "ab87d14b862648c5": "Este gerador de texto não existe mais.",
   "9d9bb2b3999c408b": [
     {
       "i": 1,
@@ -21083,7 +21093,6 @@
   "c5fe746ec731243f": "acessibilidade a11y leitor de tela nvda jaws voiceover orca narrador fala anunciar ler em voz alta mensagens atividade etapas",
   "6a6e92b79568d715": "acessibilidade a11y leitor de tela nvda jaws voiceover orca narrador título da janela título da aba alt tab barra de tarefas status da thread ordem trabalhando aprovação",
   "88a0f175a2ee5030": "beta compartilhar convidado convite link colega acompanhar t3 connect túnel",
-  "5100b41c18d510a4": "beta vincular outra máquina vps par agentes trabalham lá delegar",
   "250a9fc4b7e8bbda": "beta workflow execuções duráveis automação etapas agendamento webhook pasta",
   "ad9c3407cab83d7a": "workflow histórico retenção excluir antigas execuções ignoradas webhook history retention skipped runs",
   "7e4e0b984dd8e00d": "beta tab autocompletar prever próxima mensagem claude codex texto fantasma",
@@ -22004,7 +22013,7 @@
     }
   ],
   "8bd6f07136317c8f": "Nenhum provedor nos ambientes selecionados informa limites de assinatura.",
-  "87f5d0c61b335f38": "Veja o uso no ChatGPT com sua conta conectada.",
+  "2bebb2c9c65ced7b": "O T3 Code não consegue mostrar os limites das conexões do ChatGPT. Veja seu uso no ChatGPT ou use um login de assinatura do Codex CLI para ver os limites aqui.",
   "d57eef71f53204b9": "Custo",
   "794c799ae95f95cd": "Sem preço",
   "f22f04439026c7a9": "Tokens",

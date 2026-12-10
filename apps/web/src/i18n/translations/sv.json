@@ -1,5 +1,6 @@
 {
   "58340a699c9ec941": "Sidochatt",
+  "80b5e637e4e2b99b": "Kommentarer måste förankras på en rad i diffen.",
   "ee478f4526b4ca8f": "Tråd",
   "e059497cb4d3306a": ["Tråd på ", ["machine"]],
   "921d084f1108785b": "Dator",
@@ -3862,7 +3863,6 @@
   "8596c2ed86e11334": "Ogiltigt svar från talströmmen.",
   "f821e2d5a7b9f13b": "Röstanslutningen stängdes. Spela in igen.",
   "08a665e9d68c0120": "Kunde inte ansluta till livetranskribering.",
-  "83d4b58f3b272668": "Röstinspelningar är begränsade till fem minuter.",
   "e5dd1bc7e06d05c5": "Kunde inte skicka ljud från mikrofonen.",
   "2aa7bc5b038bc9b2": "Kunde inte slutföra livetranskriberingen.",
   "35bce3e0c031e2f9": "Kontextkomprimeringen misslyckades",
@@ -6342,6 +6342,9 @@
   "7d4bb884e519b298": "Filerna kopieras när kloningen är klar. Mappar som git ignorerar helt, som node_modules, utelämnas.",
   "10da7d087cc8511f": "Stäng",
   "68c3fc91482c027e": "Stäng (Esc)",
+  "cfbdf75fdb0c8102": "Anpassat gränssnitt",
+  "3fe91fa543770231": "Konfigurera…",
+  "a348c948219c6dbf": "Återställ det medföljande gränssnittet",
   "9cf217639b7829ef": "Växla huvudsidofält",
   "5a5871ff4f304d82": ["Växla huvudsidofält (", ["shortcut"], ")"],
   "3d57efc5e941cd4b": "Trådar",
@@ -11435,6 +11438,8 @@
   "5608ecc50b01947d": "Undanlagda datorer kan inte ingå i ett svar",
   "ef4cb923bcc27e45": "Undanlagda filer tillhör en annan miljö",
   "accf62d0df299c53": "Återställ den här prompten i miljön som tog emot dess filer.",
+  "3a642798c6a63f6d": "Undanlagda trådomnämnanden tillhör en annan miljö",
+  "766a05f89d701f65": "Återställ den här prompten i en miljö som kan läsa de trådarna.",
   "0fd73b26bb7d56d5": "Återställ den här prompten när dess bilder har sparats.",
   "ba7c2c6a906261d5": "Den återställda prompten kan dyka upp bland de undanlagda igen",
   "8cab6f88570418eb": "Webbläsarens lagring avvisade uppdateringen, så posten kan finnas kvar efter en omladdning.",
@@ -15721,16 +15726,16 @@
   "e15dec65e9af7991": "Inga arkiverade trådar",
   "d0091af66f464127": "Kontrollerar anslutna miljöer.",
   "733f2678bd120c7e": "Arkiverade trådar visas här.",
-  "d0f1c09ce8cffc05": [
+  "5792186af998d39a": [
     "Arkiverad ",
     {
       "i": 1,
-      "v": "rt"
+      "v": "v"
     },
     " · Skapad ",
     {
       "i": 2,
-      "v": "rt"
+      "v": "v"
     }
   ],
   "71b051cc106b540c": [
@@ -16550,6 +16555,8 @@
   "0b94a344e96fcd76": "Redan tillgänglig lokalt",
   "6f07262f55e55748": "Ansluten",
   "d0ff3301635f91ab": "Visa fel",
+  "2a2a42b92a143046": "Enhetsvärden finns inte längre.",
+  "ab997b43212e2afa": "Enhetsvärden finns inte längre.",
   "22ae7f418a124cfb": "Spara värd",
   "95ba87d3f22e9cdd": "Enhetslistan kan vara ofullständig",
   "265a9156386708bf": "iOS-listan kan vara ofullständig",
@@ -17377,16 +17384,6 @@
     },
     ". Om du stänger av det stoppas alla gästlänkar."
   ],
-  "bff0033ea41eb38e": [
-    "Låt agenter här arbeta på dina andra datorer, och deras här. Aktivera det på varje dator och länka dem sedan under",
-    " ",
-    {
-      "t": "Link",
-      "i": 1,
-      "c": "Anslutningar"
-    },
-    ". När det är av startar inget nytt via en länk; pågående uppgifter slutförs."
-  ],
   "ce6a3933a976ac7e": [
     "Låt enhetspanelen hyra simulatorer och emulatorer från din egen",
     " ",
@@ -17589,6 +17586,7 @@
   "c684ff9c409fc8c0": "Klienthemlighet",
   "2645be659a9140fb": "Utfärdare, om det inte är serverns egen",
   "7cdd2d273988c65d": "Tokenslutpunkt, om den inte finns på utfärdarens adress",
+  "ef9d2fa913e924e7": "MCP-servern finns inte längre.",
   "27b44316eab62b46": "Lägg till server",
   "47ad995f980033f7": "T3 Code har redan en server med det här namnet.",
   "d5ae1220fef464ca": "Använd gemener, siffror, - och _, och börja med en bokstav.",
@@ -18675,6 +18673,7 @@
   "a844a27ea5562bea": "Sammanslagning kör den senaste nyttolasten en gång när fönstret från den första leveransen stängs. Tomma nycklar körs som vanligt.",
   "3251afd79525a3fd": "Kräv signatur",
   "c44384bc2871dca0": "Avvisa begäranden utan en giltig HMAC-SHA256-signatur av brödtexten.",
+  "b2c855fe7aff25cf": "Kör den",
   "aceef99b454c3fd2": "Kör kl.",
   "06c1387ed52a09c7": "på",
   "c252355a8f2e8f2d": "Kör var",
@@ -19529,6 +19528,16 @@
       }
     ]
   ],
+  "4982cc81f15d2b83": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "dag",
+        "other": "dagar"
+      }
+    ]
+  ],
   "14c0cbf099871015": "Om",
   "449d7c48b8113f6a": "I dag",
   "e5ff1b8fe8ba62ee": "Val i varje snooze-meny, närmast först. Veckodagar betyder nästa efter i dag.",
@@ -20158,6 +20167,7 @@
   "2e487089c231536b": "Tjänst",
   "c732b08a5fa8c3d7": "Bas-URL",
   "3953d1cccd71ab7e": "Namn (valfritt)",
+  "ab87d14b862648c5": "Textgeneratorn finns inte längre.",
   "9d9bb2b3999c408b": [
     {
       "i": 1,
@@ -20950,7 +20960,6 @@
   "c5fe746ec731243f": "tillgänglighet a11y skärmläsare nvda jaws voiceover orca skärmläsaren tal meddela läs upp meddelanden aktivitet steg",
   "6a6e92b79568d715": "tillgänglighet a11y skärmläsare nvda jaws voiceover orca skärmläsaren fönstertitel fliktitel alt tab aktivitetsfält trådstatus ordning arbetar godkännande",
   "88a0f175a2ee5030": "beta dela gäst bjud in länk kollega titta t3 connect tunnel",
-  "5100b41c18d510a4": "beta länka en annan dator vps peer agenter arbetar där delegera",
   "250a9fc4b7e8bbda": "beta arbetsflöde workflow beständiga körningar automatisering steg schema webhook mapp",
   "ad9c3407cab83d7a": "arbetsflöde historik lagring ta bort gamla överhoppade körningar webhook workflow history retention skipped runs",
   "7e4e0b984dd8e00d": "beta tabb autokomplettering förutsäg nästa meddelande claude codex spöktext",
@@ -21865,7 +21874,7 @@
     }
   ],
   "8bd6f07136317c8f": "Ingen leverantör i de valda miljöerna rapporterar abonnemangsgränser.",
-  "87f5d0c61b335f38": "Visa användning i ChatGPT med ditt anslutna konto.",
+  "2bebb2c9c65ced7b": "T3 Code kan inte visa gränser för ChatGPT-anslutningar. Visa din användning i ChatGPT eller använd en prenumerationsinloggning i Codex CLI för att se gränserna här.",
   "d57eef71f53204b9": "Kostnad",
   "794c799ae95f95cd": "Utan pris",
   "f22f04439026c7a9": "Token",
