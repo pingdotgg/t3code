@@ -19424,6 +19424,7 @@
   "c684ff9c409fc8c0": "Sekret klienta",
   "2645be659a9140fb": "Wystawca, jeśli inny niż serwer",
   "7cdd2d273988c65d": "Endpoint tokenów, jeśli nie pod adresem wystawcy",
+  "ef9d2fa913e924e7": "Ten serwer MCP już nie istnieje.",
   "27b44316eab62b46": "Dodaj serwer",
   "47ad995f980033f7": "T3 Code ma już serwer o tej nazwie.",
   "d5ae1220fef464ca": "Użyj małych liter, cyfr, - i _, zaczynając od litery.",
@@ -20758,6 +20759,7 @@
   "a844a27ea5562bea": "Scalanie uruchamia najnowszy ładunek raz, po zamknięciu okna liczonym od pierwszej dostawy. Puste klucze działają normalnie.",
   "3251afd79525a3fd": "Wymagaj podpisu",
   "c44384bc2871dca0": "Odrzucaj żądania bez prawidłowego podpisu HMAC-SHA256 treści.",
+  "b2c855fe7aff25cf": "Uruchom dnia",
   "aceef99b454c3fd2": "Uruchom o",
   "06c1387ed52a09c7": "w",
   "c252355a8f2e8f2d": "Uruchamiaj co",
@@ -21942,6 +21944,18 @@
     ]
   ],
   "10a85bb6ce4c7947": [
+    [
+      "count",
+      "plural",
+      {
+        "few": "dni",
+        "many": "dni",
+        "one": "dzień",
+        "other": "dni"
+      }
+    ]
+  ],
+  "4982cc81f15d2b83": [
     [
       "count",
       "plural",

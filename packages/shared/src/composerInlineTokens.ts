@@ -58,24 +58,36 @@ const FILE_LINK_DESTINATION_REGEX = new RegExp(
   "uy",
 );
 const FILE_LINK_DESTINATION_RUN_REGEX = /[^)\s]*/y;
-const TRAILING_TOKEN_DELIMITER_REGEX = new RegExp(`^[${FILE_LINK_TRAILING_CHARS}]*$`);
+const MENTION_TRAILING_CHARS = ".,!?;:…’”»";
+// One class, disjoint from SCRIPT_PUNCTUATION, so the repetition cannot backtrack exponentially.
+const TRAILING_TOKEN_DELIMITER_REGEX = new RegExp(
+  `^(?:[${FILE_LINK_TRAILING_CHARS}${MENTION_TRAILING_CHARS}]|${SCRIPT_PUNCTUATION.source})*$`,
+  "u",
+);
 const URI_SCHEME_REGEX = /^[A-Za-z][A-Za-z0-9+.-]*:/;
 const WINDOWS_DRIVE_PATH_REGEX = /^[A-Za-z]:[\\/]/;
 const SCOPED_PACKAGE_REFERENCE_REGEX =
   /^[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._-]*(?:\/[^\s@"]+)*$/;
 const DECORATOR_CALL_REFERENCE_REGEX = /^[\p{ID_Start}_$][\p{ID_Continue}.$\u200c\u200d]*\(/u;
+const MENTION_TRAILING_PUNCTUATION_REGEX = new RegExp(
+  `[${MENTION_TRAILING_CHARS}]|${SCRIPT_PUNCTUATION.source}`,
+  "u",
+);
 
 function stripTrailingMentionPunctuation(path: string): string {
   let end = path.length;
-  let extraCloseParens = 0;
+  const extraCloseParens = { ")": 0, "）": 0 };
   for (const char of path) {
-    if (char === ")") extraCloseParens += 1;
-    else if (char === "(") extraCloseParens -= 1;
+    if (char === ")" || char === "）") extraCloseParens[char] += 1;
+    else if (char === "(") extraCloseParens[")"] -= 1;
+    else if (char === "（") extraCloseParens["）"] -= 1;
   }
   while (end > 0) {
     const char = path[end - 1] ?? "";
-    if (char === ")" && extraCloseParens > 0) extraCloseParens -= 1;
-    else if (!/[.,!?;:]/.test(char)) break;
+    if (char === ")" || char === "）") {
+      if (extraCloseParens[char] <= 0) break;
+      extraCloseParens[char] -= 1;
+    } else if (char === "（" || !MENTION_TRAILING_PUNCTUATION_REGEX.test(char)) break;
     end -= 1;
   }
   return path.slice(0, end);
