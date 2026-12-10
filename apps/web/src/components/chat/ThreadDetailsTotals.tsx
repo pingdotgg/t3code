@@ -1,88 +1,36 @@
-import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, OrchestrationV2ThreadSpendThread, ThreadId } from "@t3tools/contracts";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { keptProviderTurns } from "@t3tools/client-runtime/state/context-window";
+import {
+  addLiveTurns,
+  liveTurnsOf,
+  sumThreadTotals,
+  type ThreadTotals,
+} from "@t3tools/shared/threadSpend";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { ChevronDownIcon } from "lucide-react";
 
 import { cn } from "../../lib/utils";
-import { useChildThreadInputs, useQuietThreadProjection } from "../../state/entities";
+import { useChildThreadInputs } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import {
   formatUsd,
-  parsePriceTable,
-  addLiveTurns,
-  liveTurnsOf,
   mergeTotals,
+  priceTableFromRates,
   priceThread,
-  sumThreadTotals,
+  totalsFromSpend,
   type CostParts,
   type PriceTable,
   type ThreadCost,
-  type LiveTurn,
-  type ThreadTotals,
 } from "./ThreadDetailsTotals.logic";
-import {
-  observeLiveTurns,
-  reportThreadTotals,
-  saveThreadCost,
-  useLiveEstimates,
-  useReportedTotals,
-} from "./threadCostStore";
+import { observeLiveTurns, saveThreadCost, useLiveEstimates } from "./threadCostStore";
 
-const PRICES_URL =
-  "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json";
-const CACHE_KEY = "custom-ui:litellm-prices:v1";
-const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
-
-let pricePromise: Promise<PriceTable> | null = null;
-
-function loadPrices(): Promise<PriceTable> {
-  pricePromise ??= (async () => {
-    try {
-      const cached = JSON.parse(localStorage.getItem(CACHE_KEY) ?? "null") as {
-        at: number;
-        doc: unknown;
-      } | null;
-      if (cached && Date.now() - cached.at < CACHE_TTL_MS) return parsePriceTable(cached.doc);
-    } catch {
-      // Storage can be unavailable; fall through to the network.
-    }
-    const response = await fetch(PRICES_URL);
-    if (!response.ok) throw new Error(`prices ${response.status}`);
-    const doc: unknown = await response.json();
-    try {
-      localStorage.setItem(CACHE_KEY, JSON.stringify({ at: Date.now(), doc }));
-    } catch {
-      // Too large or blocked: the table still works for this session.
-    }
-    return parsePriceTable(doc);
-  })().catch((error) => {
-    pricePromise = null;
-    throw error;
-  });
-  return pricePromise;
-}
-
-export function usePriceTable(): PriceTable | null {
-  const [table, setTable] = useState<PriceTable | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the shared LiteLLM price table (network + localStorage cache) while mounted.
-  useEffect(() => {
-    let live = true;
-    loadPrices().then(
-      (next) => live && setTable(next),
-      () => undefined,
-    );
-    return () => {
-      live = false;
-    };
-  }, []);
-  return table;
-}
+const SUBAGENT_POLL_MS = 5_000;
 
 const compact = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
 const full = new Intl.NumberFormat();
@@ -200,14 +148,19 @@ function SpendBar({ cost }: { readonly cost: ThreadCost }) {
   );
 }
 
-function useNowSeconds(active: boolean) {
+/** Ticks every second until `until`, then stops, so an expired countdown stops rendering. */
+function useNowUntil(until: number | null) {
   const [now, setNow] = useState(() => Date.now());
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a one-second timer that ticks the cache countdown while mounted.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a one-second timer that ticks the cache countdown until it expires.
   useEffect(() => {
-    if (!active) return;
-    const id = setInterval(() => setNow(Date.now()), 1000);
+    if (until === null || until <= Date.now()) return;
+    const id = setInterval(() => {
+      const next = Date.now();
+      setNow(next);
+      if (next >= until) clearInterval(id);
+    }, 1000);
     return () => clearInterval(id);
-  }, [active]);
+  }, [until]);
   return now;
 }
 
@@ -225,7 +178,7 @@ function CacheStatus({ totals }: { readonly totals: ThreadTotals }) {
   const hit = totals.inputTokens > 0 ? (totals.cachedInputTokens / totals.inputTokens) * 100 : null;
   const hitPercent = hit === null ? null : Math.round(hit);
   const expiresAt = totals.cacheExpiresAt;
-  const now = useNowSeconds(expiresAt !== null);
+  const now = useNowUntil(expiresAt);
   const remaining = expiresAt === null ? null : expiresAt - now;
   const warm = remaining !== null && remaining > 0;
   const closing = warm && remaining < 60_000;
@@ -300,17 +253,12 @@ function CacheStatus({ totals }: { readonly totals: ThreadTotals }) {
               : "bg-foreground/[0.06] text-muted-foreground dark:bg-foreground/[0.08]",
           )}
         >
-          <span className="relative flex size-1.5 shrink-0">
-            {closing ? (
-              <span className="animate-status-ping absolute inline-flex size-full rounded-full bg-warning opacity-60" />
-            ) : null}
-            <span
-              className={cn(
-                "relative inline-flex size-1.5 rounded-full",
-                warm ? (closing ? "bg-warning" : "bg-success") : "bg-muted-foreground/60",
-              )}
-            />
-          </span>
+          <span
+            className={cn(
+              "inline-flex size-1.5 shrink-0 rounded-full",
+              warm ? (closing ? "bg-warning" : "bg-success") : "bg-muted-foreground/60",
+            )}
+          />
           <span>{warm ? gt`Warm` : gt`Cold`}</span>
           {warm ? <span className="tabular-nums">{formatCountdown(remaining)}</span> : null}
         </div>
@@ -407,78 +355,9 @@ function ShareBar({
   );
 }
 
-type ThreadLike = Pick<OrchestrationV2ThreadShell, "id" | "title" | "lineage" | "modelSelection">;
-
-interface SubagentRef {
-  readonly environmentId: EnvironmentId;
-  readonly id: ThreadId;
-  readonly title: string;
-  readonly model: string;
-}
-
-/** Every subagent thread under `rootId`, nested ones included, from the family and live shells. */
-function collectSubagents(
-  environmentId: EnvironmentId,
-  rootId: ThreadId,
-  threads: ReadonlyArray<ThreadLike>,
-): SubagentRef[] {
-  const byParent = new Map<string, ThreadLike[]>();
-  for (const thread of threads) {
-    if (thread.lineage.relationshipToParent !== "subagent") continue;
-    const parent = thread.lineage.parentThreadId;
-    if (parent === null) continue;
-    byParent.set(parent, [...(byParent.get(parent) ?? []), thread]);
-  }
-  const found: SubagentRef[] = [];
-  const queue: string[] = [rootId];
-  const seen = new Set<string>(queue);
-  while (queue.length > 0) {
-    for (const thread of byParent.get(queue.shift()!) ?? []) {
-      if (seen.has(thread.id)) continue;
-      seen.add(thread.id);
-      queue.push(thread.id);
-      found.push({
-        environmentId,
-        id: thread.id,
-        title: thread.title,
-        model: thread.modelSelection.model,
-      });
-    }
-  }
-  return found;
-}
-
-/** Loads one subagent thread and hands its totals to the store; it draws nothing itself. */
-function ChildAgentReporter({
-  environmentId,
-  threadId,
-  model,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-  readonly model: string;
-}) {
-  const detail = useQuietThreadProjection(scopeThreadRef(environmentId, threadId));
-  const projection = detail?.projection ?? null;
-  const turns = projection ? keptProviderTurns(projection) : null;
-  const liveTurns = turns ? liveTurnsOf(turns) : [];
-  const estimates = useLiveEstimates();
-  const totals = turns
-    ? addLiveTurns(sumThreadTotals(turns, model), liveTurns, estimates, model)
-    : null;
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records this subagent's in-flight usage snapshots in the shared live store.
-  useEffect(() => {
-    observeLiveTurns(liveTurns);
-  }, [liveTurns]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands this subagent thread's totals to the parent card through the shared store.
-  useEffect(() => {
-    if (totals)
-      reportThreadTotals(scopedThreadKey(scopeThreadRef(environmentId, threadId)), totals);
-  }, [environmentId, threadId, totals]);
-
-  return null;
+interface Subagent {
+  readonly spend: OrchestrationV2ThreadSpendThread;
+  readonly totals: ThreadTotals;
 }
 
 function AgentBreakdown({
@@ -488,7 +367,7 @@ function AgentBreakdown({
   totalUsd,
   prices,
 }: {
-  readonly subagents: ReadonlyArray<SubagentRef>;
+  readonly subagents: ReadonlyArray<Subagent>;
   readonly totals: ThreadTotals;
   readonly cost: ThreadCost | null;
   readonly totalUsd: number;
@@ -496,11 +375,11 @@ function AgentBreakdown({
 }) {
   const gt = useGT();
   const [expanded, setExpanded] = useState(false);
-  const reported = useReportedTotals();
-  const hasOther = totals.otherInputTokens + totals.otherOutputTokens > 0;
-  if (!hasOther && subagents.length === 0) return null;
-
   const otherTokens = totals.otherInputTokens + totals.otherOutputTokens;
+  const hasOther = otherTokens > 0;
+  const threads = subagents.filter((subagent) => subagent.totals.turns > 0);
+  if (!hasOther && threads.length === 0) return null;
+
   const segments: ShareSegment[] = [
     {
       key: "self",
@@ -518,19 +397,16 @@ function AgentBreakdown({
       tokens: otherTokens,
     });
   }
-  const threads = subagents.flatMap((thread) => {
-    const entry = reported.get(scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)));
-    if (!entry || entry.turns === 0) return [];
-    return [
-      {
-        key: thread.id,
-        label: thread.title,
-        usd: prices ? priceThread(entry, prices).usd : 0,
-        tokens: entry.totalTokens,
-      },
-    ];
-  });
-  segments.push(...threads.toSorted((a, b) => b.usd - a.usd));
+  segments.push(
+    ...threads
+      .map((subagent) => ({
+        key: subagent.spend.threadId,
+        label: subagent.spend.title,
+        usd: prices ? priceThread(subagent.totals, prices).usd : 0,
+        tokens: subagent.totals.totalTokens,
+      }))
+      .toSorted((a, b) => b.usd - a.usd),
+  );
 
   return (
     <div className="border-t border-border/50 pt-2.5">
@@ -550,15 +426,6 @@ function AgentBreakdown({
           className={cn("size-3.5 shrink-0 transition-transform", !expanded && "-rotate-90")}
         />
       </button>
-      {/* Reporters stay mounted while collapsed: they feed the spend figure above. */}
-      {subagents.map((thread) => (
-        <ChildAgentReporter
-          key={thread.id}
-          environmentId={thread.environmentId}
-          threadId={thread.id}
-          model={thread.model}
-        />
-      ))}
       {expanded ? (
         <div className="mt-2">
           <ShareBar segments={segments} total={totalUsd} label={gt`Spend by agent`} />
@@ -571,50 +438,66 @@ function AgentBreakdown({
 export function ThreadDetailsTotals({
   environmentId,
   threadId,
-  totals: settled,
-  liveTurns,
+  projection,
   model,
 }: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
-  readonly totals: ThreadTotals;
-  readonly liveTurns: ReadonlyArray<LiveTurn>;
+  readonly projection: Parameters<typeof keptProviderTurns>[0];
   readonly model: string | null;
 }) {
   const gt = useGT();
-  const prices = usePriceTable();
+  const threadKey = scopedThreadKey(scopeThreadRef(environmentId, threadId));
+  const turns = keptProviderTurns(projection);
+  const settled = sumThreadTotals(turns, model);
+  const liveTurns = liveTurnsOf(turns);
   const estimates = useLiveEstimates();
   const totals = addLiveTurns(settled, liveTurns, estimates, model);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records this thread's in-flight usage snapshots in the shared live store.
   useEffect(() => {
-    observeLiveTurns(liveTurns);
-  }, [liveTurns]);
+    observeLiveTurns(threadKey, liveTurns);
+  }, [threadKey, liveTurns]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops this thread's live usage state from the shared store when the card closes.
+  useEffect(() => () => observeLiveTurns(threadKey, []), [threadKey]);
 
-  const children = useChildThreadInputs(scopeThreadRef(environmentId, threadId));
-  // Shells leave out idle subagents, so the thread family fills in the finished ones.
-  const family = useEnvironmentQuery(
-    orchestrationEnvironment.threadFamily({ environmentId, input: { threadId } }),
+  const models = [...totals.byModel.keys()].toSorted();
+  const spend = useEnvironmentQuery(
+    orchestrationEnvironment.threadSpend({ environmentId, input: { threadId, models } }),
   );
-  const liveCount = children.length;
-  const refreshFamily = family.refresh;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refetches the server's thread family when a subagent starts, so finished ones stay counted.
+  // Subagent totals are settled on the server, so refetch when a turn here or a subagent's run state changes.
+  const children = useChildThreadInputs(scopeThreadRef(environmentId, threadId));
+  const refreshKey = `${settled.turns}|${children
+    .map((child) => `${child.id}:${child.latestRun?.runId ?? ""}:${child.latestRun?.status ?? ""}`)
+    .join(",")}`;
+  const lastRefreshKey = useRef(refreshKey);
+  const refreshSpend = spend.refresh;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refetches the server's subagent spend when this thread or a subagent settles work.
   useEffect(() => {
-    if (liveCount > 0) refreshFamily();
-  }, [liveCount, refreshFamily]);
+    if (lastRefreshKey.current === refreshKey) return;
+    lastRefreshKey.current = refreshKey;
+    refreshSpend();
+  }, [refreshKey, refreshSpend]);
 
-  const known = new Map<string, ThreadLike>();
-  for (const thread of family.data?.threads ?? []) known.set(thread.id, thread);
-  for (const thread of children) known.set(thread.id, thread);
-  const subagents = collectSubagents(environmentId, threadId, [...known.values()]);
-  const reported = useReportedTotals();
-  const loaded = subagents.flatMap((thread) => {
-    const entry = reported.get(scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)));
-    return entry ? [entry] : [];
-  });
+  // A running subagent's live snapshot is only on the server, so poll while one is working.
+  const subagentRunning = spend.data?.subagents.some((subagent) => subagent.running) === true;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the server's subagent spend while a subagent turn is in flight.
+  useEffect(() => {
+    if (!subagentRunning) return;
+    const id = setInterval(refreshSpend, SUBAGENT_POLL_MS);
+    return () => clearInterval(id);
+  }, [subagentRunning, refreshSpend]);
+
+  const pricesUnavailable =
+    spend.data === null ? spend.error !== null : spend.data.pricingStatus === "unavailable";
+  const prices = spend.data && !pricesUnavailable ? priceTableFromRates(spend.data.rates) : null;
+  const subagents = (spend.data?.subagents ?? []).map((entry) => ({
+    spend: entry,
+    totals: totalsFromSpend(entry),
+  }));
   // The cost bar and cache status describe this thread; spend and models add its subagent threads.
-  const combined = loaded.reduce(mergeTotals, totals);
+  const combined = subagents.reduce((sum, subagent) => mergeTotals(sum, subagent.totals), totals);
   const cost = prices ? priceThread(totals, prices) : null;
   const combinedCost = prices ? priceThread(combined, prices) : null;
   const approx = combined.partial || (combinedCost?.unpriced.length ?? 0) > 0;
@@ -622,20 +505,17 @@ export function ThreadDetailsTotals({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors the computed spend into the persisted cost store that the sidebar reads.
   useEffect(() => {
     if (!combinedCost || combined.turns === 0) return;
-    saveThreadCost(scopedThreadKey(scopeThreadRef(environmentId, threadId)), {
+    saveThreadCost(threadKey, {
       usd: combinedCost.usd,
       tokens: combined.totalTokens,
       approx,
     });
-  }, [approx, combinedCost, environmentId, threadId, combined.totalTokens, combined.turns]);
+  }, [approx, combinedCost, threadKey, combined.totalTokens, combined.turns]);
 
   const notes = [
     combined.partial ? gt`Some turns reported no usage, so totals may undercount.` : null,
     combinedCost && combinedCost.unpriced.length > 0
       ? gt`No list price for ${{ models: combinedCost.unpriced.join(", ") }}, counted as $0.`
-      : null,
-    loaded.length < subagents.length
-      ? gt`${{ loaded: loaded.length }} of ${{ total: subagents.length }} subagent threads have loaded.`
       : null,
   ].filter((entry): entry is string => entry !== null);
 
@@ -669,7 +549,7 @@ export function ThreadDetailsTotals({
                 <T>Spend</T>
               </span>
               <span className="text-xl leading-tight font-semibold tracking-tight text-foreground tabular-nums">
-                {combinedCost ? formatUsd(combinedCost.usd) : "…"}
+                {combinedCost ? formatUsd(combinedCost.usd) : pricesUnavailable ? "–" : "…"}
               </span>
               <span className="text-2xs text-muted-foreground tabular-nums">
                 {combined.turns === 1
@@ -678,6 +558,20 @@ export function ThreadDetailsTotals({
               </span>
             </div>
           </Hint>
+
+          {pricesUnavailable ? (
+            <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
+              <span>{gt`List prices are unavailable right now.`}</span>
+              <button
+                type="button"
+                onClick={() => spend.refresh()}
+                disabled={spend.isPending}
+                className="shrink-0 rounded-md px-1 py-0.5 font-medium text-foreground hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none disabled:opacity-50"
+              >
+                {gt`Retry`}
+              </button>
+            </div>
+          ) : null}
 
           {cost && cost.usd > 0 ? (
             <div className="flex flex-col gap-1.5">

@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-import type { LiveTokens, LiveTurn, ThreadTotals } from "./ThreadDetailsTotals.logic";
+import type { LiveTokens, LiveTurn } from "@t3tools/shared/threadSpend";
 
 /**
  * Remembers each thread's last computed cost so the sidebar can show it for threads that are not
@@ -71,35 +71,11 @@ export function useSavedThreadCost(key: string): SavedThreadCost | null {
   );
 }
 
-/** Totals of subagent threads, reported by their rows so the parent card can add them up. */
-let reported: ReadonlyMap<string, ThreadTotals> = new Map();
-
-export function reportThreadTotals(key: string, next: ThreadTotals) {
-  const previous = reported.get(key);
-  if (
-    previous &&
-    previous.totalTokens === next.totalTokens &&
-    previous.turns === next.turns &&
-    previous.partial === next.partial
-  ) {
-    return;
-  }
-  reported = new Map(reported).set(key, next);
-  for (const listener of listeners) listener();
-}
-
-export function useReportedTotals(): ReadonlyMap<string, ThreadTotals> {
-  return useSyncExternalStore(
-    subscribe,
-    () => reported,
-    () => reported,
-  );
-}
-
 /**
  * Running sum of a turn's model requests. The provider's live snapshot is only the latest request,
  * and a new request is recognised by its input size changing. Requests seen before this card
- * opened are not recoverable, so a late start counts only what it watched.
+ * opened are not recoverable, so a late start counts only what it watched. State is kept per
+ * thread and dropped once a turn is no longer live, so it never outgrows the running turns.
  */
 interface LiveState {
   base: LiveTokens;
@@ -107,16 +83,20 @@ interface LiveState {
   updatedAt: number;
 }
 
-const liveStates = new Map<string, LiveState>();
+const liveStates = new Map<string, ReadonlyMap<string, LiveState>>();
 let liveEstimates: ReadonlyMap<string, LiveTokens> = new Map();
 
-export function observeLiveTurns(turns: ReadonlyArray<LiveTurn>) {
-  let changed = false;
-  const next = new Map(liveEstimates);
+export function observeLiveTurns(threadKey: string, turns: ReadonlyArray<LiveTurn>) {
+  const previous = liveStates.get(threadKey) ?? new Map<string, LiveState>();
+  const states = new Map<string, LiveState>();
+  let changed = previous.size !== turns.length;
   for (const turn of turns) {
     const updatedAt = Date.parse(turn.usage.updatedAt);
-    const state = liveStates.get(turn.id);
-    if (state && updatedAt <= state.updatedAt) continue;
+    const state = previous.get(turn.id);
+    if (state && updatedAt <= state.updatedAt) {
+      states.set(turn.id, state);
+      continue;
+    }
     const last: LiveTokens = {
       inputTokens: turn.usage.inputTokens,
       cachedInputTokens: turn.usage.cachedInputTokens,
@@ -131,23 +111,30 @@ export function observeLiveTurns(turns: ReadonlyArray<LiveTurn>) {
             outputTokens: state.base.outputTokens + state.last.outputTokens,
           }
       : { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 };
-    liveStates.set(turn.id, { base, last, updatedAt });
-    next.set(turn.id, {
-      inputTokens: base.inputTokens + last.inputTokens,
-      cachedInputTokens: base.cachedInputTokens + last.cachedInputTokens,
-      outputTokens: base.outputTokens + last.outputTokens,
-    });
+    states.set(turn.id, { base, last, updatedAt });
     changed = true;
   }
   if (!changed) return;
+  if (states.size === 0) liveStates.delete(threadKey);
+  else liveStates.set(threadKey, states);
+  const next = new Map<string, LiveTokens>();
+  for (const threadStates of liveStates.values()) {
+    for (const [id, { base, last }] of threadStates) {
+      next.set(id, {
+        inputTokens: base.inputTokens + last.inputTokens,
+        cachedInputTokens: base.cachedInputTokens + last.cachedInputTokens,
+        outputTokens: base.outputTokens + last.outputTokens,
+      });
+    }
+  }
   liveEstimates = next;
   for (const listener of listeners) listener();
 }
 
+export function getLiveEstimates(): ReadonlyMap<string, LiveTokens> {
+  return liveEstimates;
+}
+
 export function useLiveEstimates(): ReadonlyMap<string, LiveTokens> {
-  return useSyncExternalStore(
-    subscribe,
-    () => liveEstimates,
-    () => liveEstimates,
-  );
+  return useSyncExternalStore(subscribe, getLiveEstimates, getLiveEstimates);
 }

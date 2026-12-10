@@ -12,6 +12,8 @@ import {
   type UsageProviderKind,
   type UsageSource,
   type UsagePricing,
+  type UsagePricingStatus,
+  type OrchestrationV2ModelRate,
   UsageSummary,
   type UsageSummaryInput,
   UsageReadError,
@@ -60,6 +62,7 @@ import {
 import {
   createOverrideRateTable,
   isUnlistedModel,
+  lookupRate,
   parseRateTable,
   type RateTable,
 } from "./usagePricing.ts";
@@ -303,6 +306,11 @@ export class UsageService extends Context.Service<
   {
     readonly readSummary: (input: UsageSummaryInput) => Effect.Effect<UsageSummary, UsageReadError>;
     readonly refreshRates: Effect.Effect<UsagePricing>;
+    /** Standard list rates for `models`, with price overrides applied; unknown models are left out. */
+    readonly modelRates: (models: ReadonlyArray<string>) => Effect.Effect<{
+      readonly pricingStatus: UsagePricingStatus;
+      readonly rates: ReadonlyArray<OrchestrationV2ModelRate>;
+    }>;
   }
 >()("t3/usage/UsageService") {}
 
@@ -2388,7 +2396,33 @@ export const make = Effect.gen(function* () {
     return summary;
   });
 
-  return { readSummary, refreshRates, awaitPersisted } as const;
+  const modelRates = Effect.fn("UsageService.modelRates")(function* (
+    models: ReadonlyArray<string>,
+  ) {
+    const requested = new Set(models.map((model) => model.trim()).filter((model) => model !== ""));
+    yield* ensureRates(false);
+    yield* refreshForUnlistedModels(requested);
+    const overrides = yield* settingsService.getSettings.pipe(
+      Effect.map((settings) => createOverrideRateTable(settings.usagePriceOverrides)),
+      Effect.orElseSucceed((): RateTable => new Map()),
+    );
+    const found = [...requested].flatMap((model) => {
+      const rate = overrides.get(model) ?? lookupRate(rates, model);
+      if (rate === null || rate === undefined) return [];
+      return [
+        {
+          model,
+          inputCostPerToken: rate.inputCostPerToken,
+          outputCostPerToken: rate.outputCostPerToken,
+          cacheReadCostPerToken: rate.cacheReadCostPerToken,
+          cacheCreationCostPerToken: rate.cacheCreationCostPerToken,
+        },
+      ];
+    });
+    return { pricingStatus: ratesStatus, rates: found };
+  });
+
+  return { readSummary, refreshRates, modelRates, awaitPersisted } as const;
 });
 
 const encodeRevisionPayload = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));

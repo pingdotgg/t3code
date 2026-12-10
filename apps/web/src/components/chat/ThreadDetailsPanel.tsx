@@ -31,7 +31,6 @@ import {
   type ThreadDetailsUsageInput,
 } from "./ThreadDetailsUsage";
 import { ThreadDetailsTotals } from "./ThreadDetailsTotals";
-import type { LiveTurn } from "./ThreadDetailsTotals.logic";
 import { ThreadDetailsTasks } from "./ThreadDetailsTasks";
 import type { TaskListPlan } from "../../session-logic";
 import { ThreadDetailsItemsMenuItems } from "./ThreadDetailsItemsMenu";
@@ -101,8 +100,6 @@ interface ThreadDetailsPanelProps extends Pick<
   usage: ThreadDetailsUsageInput;
   taskList: TaskListPlan | null;
 }
-
-const EMPTY_LIVE_TURNS: ReadonlyArray<LiveTurn> = [];
 
 export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
   const visible = useClientSettings(resolveThreadDetailsVisibility);
@@ -319,17 +316,16 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
             <ThreadDetailsUsage {...props.usage} environmentId={props.environmentId} />
           ) : null,
           context:
-            visible.context && (props.usage.contextWindow || props.usage.totals) ? (
+            visible.context && (props.usage.contextWindow || props.usage.totalsProjection) ? (
               <>
                 {props.usage.contextWindow ? (
                   <ThreadDetailsContext usage={props.usage.contextWindow} />
                 ) : null}
-                {props.usage.totals ? (
+                {props.usage.totalsProjection ? (
                   <ThreadDetailsTotals
                     environmentId={props.environmentId}
                     threadId={props.threadId}
-                    totals={props.usage.totals}
-                    liveTurns={props.usage.liveTurns ?? EMPTY_LIVE_TURNS}
+                    projection={props.usage.totalsProjection}
                     model={props.usage.totalsModel ?? null}
                   />
                 ) : null}

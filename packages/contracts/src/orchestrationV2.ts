@@ -98,6 +98,7 @@ import {
   ToolActivitySource,
 } from "./providerRuntime.ts";
 import { ThreadTokenUsageSnapshot } from "./providerRuntime.ts";
+import { UsagePricingStatus } from "./usage.ts";
 
 export const OrchestrationV2Actor = Schema.Literals(["user", "agent", "system"]);
 export type OrchestrationV2Actor = typeof OrchestrationV2Actor.Type;
@@ -4539,6 +4540,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   searchThreadStream: "orchestration.searchThreadStream",
   getArchivedShellSnapshot: "orchestration.getArchivedShellSnapshot",
   getThreadFamily: "orchestration.getThreadFamily",
+  getThreadSpend: "orchestration.getThreadSpend",
   getThreadTitles: "orchestration.getThreadTitles",
   getThreadLinkMetadata: "orchestration.getThreadLinkMetadata",
   getWorktreeThreadIds: "orchestration.getWorktreeThreadIds",
@@ -4745,6 +4747,60 @@ export const OrchestrationV2ThreadFamily = withCompactShellWire(
   }),
 );
 export type OrchestrationV2ThreadFamily = typeof OrchestrationV2ThreadFamily.Type;
+
+export const OrchestrationV2GetThreadSpendInput = Schema.Struct({
+  threadId: ThreadId,
+  /** Extra models to return rates for, such as ones only the caller's live turns have used. */
+  models: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+});
+export type OrchestrationV2GetThreadSpendInput = typeof OrchestrationV2GetThreadSpendInput.Type;
+
+/** Input counts include cache reads and writes, matching `TurnTokenUsage`. */
+export const OrchestrationV2ThreadSpendModel = Schema.Struct({
+  model: TrimmedNonEmptyString,
+  inputTokens: NonNegativeInt,
+  cachedInputTokens: NonNegativeInt,
+  cacheCreationTokens: NonNegativeInt,
+  outputTokens: NonNegativeInt,
+});
+export type OrchestrationV2ThreadSpendModel = typeof OrchestrationV2ThreadSpendModel.Type;
+
+/**
+ * Token totals of one subagent thread, from turns outside rewound runs. A turn still in flight
+ * counts its latest usage snapshot, the current model request only, while `running` is true.
+ */
+export const OrchestrationV2ThreadSpendThread = Schema.Struct({
+  threadId: ThreadId,
+  title: Schema.String,
+  running: Schema.Boolean,
+  turns: NonNegativeInt,
+  partial: Schema.Boolean,
+  otherInputTokens: NonNegativeInt,
+  otherOutputTokens: NonNegativeInt,
+  models: Schema.Array(OrchestrationV2ThreadSpendModel),
+});
+export type OrchestrationV2ThreadSpendThread = typeof OrchestrationV2ThreadSpendThread.Type;
+
+/** Standard per-token list rates, with the user's price overrides applied. */
+export const OrchestrationV2ModelRate = Schema.Struct({
+  model: TrimmedNonEmptyString,
+  inputCostPerToken: Schema.Number,
+  outputCostPerToken: Schema.Number,
+  cacheReadCostPerToken: Schema.Number,
+  cacheCreationCostPerToken: Schema.Number,
+});
+export type OrchestrationV2ModelRate = typeof OrchestrationV2ModelRate.Type;
+
+/**
+ * A thread's subagent threads (nested ones included) with their settled token totals, and rates for
+ * every model they and the requested `models` used. A model with no rate is absent from `rates`.
+ */
+export const OrchestrationV2ThreadSpend = Schema.Struct({
+  pricingStatus: UsagePricingStatus,
+  subagents: Schema.Array(OrchestrationV2ThreadSpendThread),
+  rates: Schema.Array(OrchestrationV2ModelRate),
+});
+export type OrchestrationV2ThreadSpend = typeof OrchestrationV2ThreadSpend.Type;
 
 export const OrchestrationV2GetThreadTitlesInput = Schema.Struct({
   threadIds: Schema.Array(ThreadId),
@@ -5347,6 +5403,10 @@ export const OrchestrationV2RpcSchemas = {
   getThreadFamily: {
     input: OrchestrationV2GetThreadFamilyInput,
     output: OrchestrationV2ThreadFamily,
+  },
+  getThreadSpend: {
+    input: OrchestrationV2GetThreadSpendInput,
+    output: OrchestrationV2ThreadSpend,
   },
   getThreadTitles: {
     input: OrchestrationV2GetThreadTitlesInput,

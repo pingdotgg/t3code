@@ -366,7 +366,6 @@ import {
 } from "./chat/PanelLayoutControls";
 import type { ExpandedImagePreview } from "./chat/ExpandedImagePreview";
 import { ThreadDetailsPanel } from "./chat/ThreadDetailsPanel";
-import { liveTurnsOf, sumThreadTotals, type LiveTurn } from "./chat/ThreadDetailsTotals.logic";
 import { NoActiveThreadState } from "./NoActiveThreadState";
 import {
   offersWorkspaceModes,
@@ -467,7 +466,6 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<string> = new Set([
 ]);
 const EMPTY_PROVIDER_MODELS: ServerProvider["models"] = [];
 const EMPTY_USAGE_LIMIT_SOURCES: UsageLimitSourceSnapshots = [];
-const EMPTY_LIVE_TURNS: ReadonlyArray<LiveTurn> = [];
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 
 const EMPTY_FEEDBACK_SUBMISSIONS: ReadonlyArray<CodexFeedbackSubmission> = [];
@@ -1770,12 +1768,6 @@ export default function ChatView(props: ChatViewProps) {
     activeThreadLiveTokenUsage,
     activeProviderThread,
   );
-  const threadLiveTurns = serverProjection
-    ? liveTurnsOf(keptProviderTurns(serverProjection))
-    : EMPTY_LIVE_TURNS;
-  const threadTotals = serverProjection
-    ? sumThreadTotals(keptProviderTurns(serverProjection), activeUsageModel ?? null)
-    : null;
   const pendingBackgroundTasks = deriveThreadPendingBackgroundTasks(
     serverProjection,
     serverThreadShell,
@@ -4555,8 +4547,7 @@ export default function ChatView(props: ChatViewProps) {
                     providers: providerStatuses,
                     sources: serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,
                     contextWindow: activeContextWindow,
-                    totals: threadTotals,
-                    liveTurns: threadLiveTurns,
+                    totalsProjection: serverProjection,
                     totalsModel: activeUsageModel ?? null,
                   }}
                   taskList={detailsTaskList}

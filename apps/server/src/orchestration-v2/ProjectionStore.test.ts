@@ -3104,6 +3104,72 @@ it.effect("SQL shells read a subagent family and a worktree's threads", () =>
       [...(yield* store.listActiveSubagentThreadIds())],
       [id("child"), id("grandchild")],
     );
+
+    // Spend reads every subagent below a thread, nested ones included, without rewound runs' turns.
+    const addTurn = (thread: string, ordinal: number, inputTokens: number, attempt?: string) =>
+      store.apply({
+        id: EventId.make(`event:family:turn:${thread}:${ordinal}`),
+        type: "provider-turn.updated",
+        threadId: id(thread),
+        occurredAt: now,
+        payload: {
+          id: ProviderTurnId.make(`turn:family:${thread}:${ordinal}`),
+          providerThreadId: ProviderThreadId.make(`provider-thread:family:${thread}`),
+          nodeId: NodeId.make(`node:family:${thread}`),
+          runAttemptId: attempt === undefined ? null : RunAttemptId.make(attempt),
+          nativeTurnRef: null,
+          ordinal,
+          status: "completed",
+          startedAt: now,
+          completedAt: now,
+          turnTokenUsage: {
+            usageScope: "main_agent",
+            usageStatus: "complete",
+            hasSubagents: false,
+            inputTokens,
+            outputTokens: 1,
+          },
+        },
+      });
+    yield* addTurn("child", 1, 100);
+    yield* addTurn("child", 2, 999, "attempt:family:rewound");
+    yield* addTurn("grandchild", 1, 10);
+    const nowIso = DateTime.formatIso(now);
+    yield* sql`INSERT INTO orchestration_v2_projection_runs (
+        run_id, thread_id, ordinal, provider, provider_thread_id, status, requested_at,
+        completed_at, payload_json
+      ) VALUES (
+        'run:family:rewound', ${id("child")}, 1, 'codex', NULL, 'rolled_back', ${nowIso},
+        ${nowIso}, '{}'
+      )`;
+    yield* sql`INSERT INTO orchestration_v2_projection_run_attempts (
+        attempt_id, thread_id, run_id, attempt_ordinal, root_node_id, provider,
+        provider_thread_id, provider_turn_id, status, payload_json
+      ) VALUES (
+        'attempt:family:rewound', ${id("child")}, 'run:family:rewound', 1, 'node:family:child',
+        'codex', 'provider-thread:family:child', NULL, 'completed', '{}'
+      )`;
+    const spendInputs = (threadId: ThreadId) =>
+      store
+        .getSubagentUsageTurns(threadId)
+        .pipe(
+          Effect.map((subagents) =>
+            subagents.map((subagent) => [
+              subagent.threadId,
+              subagent.providerTurns.map((turn) => turn.turnTokenUsage?.inputTokens),
+            ]),
+          ),
+        );
+    // The malformed sibling row above is skipped, not a failed read; archived subagents still count.
+    assert.sameDeepMembers(
+      [...(yield* spendInputs(id("root")))],
+      [
+        [id("child"), [100]],
+        [id("grandchild"), [10]],
+        [id("archived-child"), []],
+      ],
+    );
+    assert.deepEqual([...(yield* spendInputs(id("child")))], [[id("grandchild"), [10]]]);
   }).pipe(Effect.provide(layerTest)),
 );
 
