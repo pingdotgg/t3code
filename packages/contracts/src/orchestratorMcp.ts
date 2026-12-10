@@ -727,12 +727,6 @@ export const OrchestratorMcpCapabilitiesInput = Schema.Struct({
 });
 export type OrchestratorMcpCapabilitiesInput = typeof OrchestratorMcpCapabilitiesInput.Type;
 
-export const OrchestratorMcpProjectModelsInput = Schema.Struct({
-  projectId: ProjectId,
-  search: OrchestratorMcpCapabilitiesInput.fields.search,
-});
-export type OrchestratorMcpProjectModelsInput = typeof OrchestratorMcpProjectModelsInput.Type;
-
 export const OrchestratorMcpModelOption = Schema.Struct({
   id: Schema.String,
   values: Schema.Array(ProviderOptionSelectionValue),

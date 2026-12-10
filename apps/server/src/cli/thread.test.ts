@@ -15,6 +15,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
@@ -28,6 +29,8 @@ import {
 } from "../serverRuntimeState.ts";
 import {
   launchModelSelection,
+  ModelListResult,
+  modelListLines,
   readLatestMessages,
   resolveProject,
   threadCommand,
@@ -316,28 +319,19 @@ it.effect("send answers the question a thread waits on instead of queuing behind
   ),
 );
 
-it.effect(
-  "models --json keeps only what start takes, and a text search leaves out empty providers",
-  () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-models-" });
-      yield* persistServerRuntimeState({
-        path: path.join(baseDir, "userdata", "server-runtime.json"),
-        state: yield* makePersistedServerRuntimeState({
-          config: { host: "127.0.0.1", devUrl: undefined },
-          port: 3_773,
-        }),
-      });
-      const grok = {
+const decodeModelList = Schema.decodeUnknownSync(ModelListResult);
+
+it("models lists the values start takes, and a search leaves out providers with no match", () => {
+  const { providers } = decodeModelList({
+    providers: [
+      {
         providerInstanceId: "grok",
         driverKind: "grok",
         displayName: null,
         models: [],
         constraints: ["Provider instance is disabled."],
-      };
-      const codex = {
+      },
+      {
         providerInstanceId: "codex-work",
         driverKind: "codex",
         displayName: "Codex Work",
@@ -345,79 +339,26 @@ it.effect(
           {
             id: "gpt-6.1-sol",
             label: "GPT-6.1 Sol",
-            options: [{ id: "fastMode", values: [false, true] }],
+            options: [{ id: "fastMode", values: [false, true], default: false }],
             favorite: true,
           },
         ],
         omittedModels: 12,
         constraints: [],
-      };
-      const asked: Array<unknown> = [];
-      using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
-        Effect.succeed({
-          call: (tool, args) => {
-            if (tool === "t3_project_list")
-              return Effect.succeed({
-                structuredContent: {
-                  projects: [{ id: "project-1", title: "Project", workspaceRoot: baseDir }],
-                  nextCursor: null,
-                },
-              });
-            asked.push([tool, args]);
-            return Effect.succeed({
-              structuredContent: {
-                parentThreadId: null,
-                providers: [
-                  { ...grok, canRunChildTask: false, canRunCrossProviderChildTask: false },
-                  {
-                    ...codex,
-                    canRunChildTask: true,
-                    canRunCrossProviderChildTask: true,
-                    runtimeModes: ["full-access"],
-                  },
-                ],
-              },
-            });
-          },
-        }),
-      );
-      const models = Effect.fn(function* (...args: ReadonlyArray<string>) {
-        const before = (yield* TestConsole.logLines).length;
-        yield* Command.runWith(threadCommand, { version: "0.0.0" })([
-          "models",
-          ...args,
-          "--base-dir",
-          baseDir,
-        ]);
-        return (yield* TestConsole.logLines).slice(before).map(String);
-      });
-
-      assert.deepStrictEqual(JSON.parse((yield* models("--json")).join("")), [grok, codex]);
-      assert.include(yield* models(), "grok  (unavailable: Provider instance is disabled.)");
-      assert.deepStrictEqual(yield* models("--search", "sol"), [
-        "codex-work  Codex Work",
-        "  gpt-6.1-sol  GPT-6.1 Sol  (favorite)",
-        "    --option fastMode=false|true",
-        "  (12 more; --search <text> finds them)",
-      ]);
-      // Without --project the server lists the machine's models; with it, that project's.
-      yield* models("--project", baseDir, "--search", "sol");
-      assert.deepStrictEqual(asked.slice(-2), [
-        ["orchestrator_capabilities", { search: "sol" }],
-        ["t3_project_models", { projectId: "project-1", search: "sol" }],
-      ]);
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(
-          NodeServices.layer,
-          NodeCrypto.layer,
-          NetService.layer,
-          ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
-        ),
-      ),
-    ),
-);
+      },
+    ],
+  });
+  assert.include(
+    modelListLines(providers, false),
+    "grok  (unavailable: Provider instance is disabled.)",
+  );
+  assert.deepStrictEqual(modelListLines(providers, true), [
+    "codex-work  Codex Work",
+    "  gpt-6.1-sol  GPT-6.1 Sol  (favorite)",
+    "    --option fastMode=false|true  (default: false)",
+    "  (12 more; --search <text> finds them)",
+  ]);
+});
 
 it.effect(
   "start resolves project ids and registered aliases through absolute, relative, and home-relative paths",

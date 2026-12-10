@@ -2290,7 +2290,7 @@ describe("OrchestratorMcpService provider resolution", () => {
     }),
   );
 
-  it.effect("lists a project's own models for a caller outside a thread that names it", () =>
+  it.effect("lists a named project's own models for a caller outside a thread", () =>
     Effect.gen(function* () {
       const workspaceRoot = "/work/local-models";
       const opencode = providerSnapshot({
@@ -2298,30 +2298,19 @@ describe("OrchestratorMcpService provider resolution", () => {
         driver: ProviderDriverKind.make("opencode"),
         model: "oc/shared",
       });
-      const local = { slug: "uni/medium-gpt", name: "Medium", isCustom: false, capabilities: null };
+      const models = [{ ...opencode.models[0]!, slug: "uni/medium-gpt" }];
+      const snapshot = { cwd: workspaceRoot, checkedAt: opencode.checkedAt, models };
       const dependencies = Layer.mergeAll(
         NodeServices.layer,
         NodeCrypto.layer,
         Layer.mock(ThreadManagementService.ThreadManagementService)({}),
         ServerSettings.layerTest({}),
         providerRegistryLayer([
-          {
-            ...opencode,
-            workspaceSnapshots: [
-              {
-                cwd: workspaceRoot,
-                checkedAt: opencode.checkedAt,
-                slashCommands: [],
-                skills: [],
-                models: [...opencode.models, local],
-              },
-            ],
-          },
+          { ...opencode, workspaceSnapshots: [{ ...snapshot, slashCommands: [], skills: [] }] },
         ]),
         adapterRegistryLayer([opencode.instanceId]),
         Layer.mock(ProjectService.ProjectService)({
-          getById: () =>
-            Effect.succeedSome({ id: projectId, title: "local", workspaceRoot } as never),
+          getById: () => Effect.succeedSome({ id: projectId, workspaceRoot } as never),
         }),
         Layer.mock(SecretRequests.SecretRequests)({}),
         Layer.mock(RemoteDelegation.RemoteDelegation)({}),
@@ -2329,16 +2318,11 @@ describe("OrchestratorMcpService provider resolution", () => {
       );
       yield* Effect.gen(function* () {
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-        const outside: McpInvocationScope = {
-          ...scope,
-          thread: undefined,
-          client: { sessionId: "cli", label: "t3 thread", access: "full-access" },
-        };
-        const models = ({ providers }: OrchestratorMcpCapabilitiesResult) =>
+        const outside = { ...scope, thread: undefined };
+        const listed = ({ providers }: OrchestratorMcpCapabilitiesResult) =>
           providers[0]?.models.map(({ id }) => id);
-        assert.deepEqual(models(yield* service.capabilities(outside)), ["oc/shared"]);
-        assert.deepEqual(models(yield* service.capabilities(outside, { projectId })), [
-          "oc/shared",
+        assert.deepEqual(listed(yield* service.capabilities(outside)), ["oc/shared"]);
+        assert.deepEqual(listed(yield* service.capabilities(outside, { projectId })), [
           "uni/medium-gpt",
         ]);
       }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));

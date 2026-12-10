@@ -191,7 +191,7 @@ const ProjectListResult = Schema.Struct({
   nextCursor: Schema.NullOr(Schema.Int),
 });
 
-const ModelListResult = Schema.Struct({
+export const ModelListResult = Schema.Struct({
   providers: Schema.Array(
     OrchestratorMcpProviderCapability.mapFields(
       Struct.omit(["runtimeModes", "canRunChildTask", "canRunCrossProviderChildTask"]),
@@ -1335,34 +1335,55 @@ const threadConfigureCommand = Command.make("configure", {
   ),
 );
 
+export const modelListLines = (
+  providers: (typeof ModelListResult.Type)["providers"],
+  searching: boolean,
+) => {
+  const lines: Array<string> = [];
+  for (const provider of providers) {
+    // A search still returns every provider; only the ones with a match are worth a line.
+    if (searching && provider.models.length === 0) continue;
+    const displayName =
+      provider.displayName?.toLowerCase() !== provider.providerInstanceId.toLowerCase() &&
+      provider.displayName;
+    const unavailable =
+      provider.constraints.length > 0 && `(unavailable: ${provider.constraints.join(" ")})`;
+    lines.push([provider.providerInstanceId, displayName, unavailable].filter(Boolean).join("  "));
+    for (const model of provider.models) {
+      lines.push(
+        [`  ${model.id}`, model.label, model.favorite && "(favorite)"].filter(Boolean).join("  "),
+      );
+      for (const option of model.options ?? []) {
+        const suffix = option.default === undefined ? "" : `  (default: ${option.default})`;
+        lines.push(`    --option ${option.id}=${option.values.join("|")}${suffix}`);
+      }
+    }
+    if ((provider.omittedModels ?? 0) > 0) {
+      lines.push(`  (${provider.omittedModels} more; --search <text> finds them)`);
+    }
+  }
+  return lines;
+};
+
 const threadModelsCommand = Command.make("models", {
   ...projectLocationFlags,
   project: Flag.String("project").pipe(
-    Flag.withDescription(
-      "Project id or a path inside the project. Adds the models only that project has.",
-    ),
+    Flag.withDescription("Project id or a path inside it. Adds models only that project has."),
     Flag.optional,
   ),
   search: Flag.String("search").pipe(
     Flag.withSchema(TrimmedNonEmptyString),
-    Flag.withDescription(
-      "Only models whose id or name matches, including ones a long list leaves out.",
-    ),
+    Flag.withDescription("Only models whose id or name matches, even ones a long list omits."),
     Flag.optional,
   ),
   json: jsonFlag,
 }).pipe(
-  Command.withDescription(
-    "List the providers, models, and options that `t3 thread start` accepts.",
-  ),
+  Command.withDescription("List the providers, models, and options `t3 thread start` accepts."),
   Command.withHandler((flags) =>
     withThreadTools(
       flags,
       Effect.fn("cli.thread.models")(function* (tools) {
-        const search = Option.match(flags.search, {
-          onNone: () => ({}),
-          onSome: (search) => ({ search }),
-        });
+        const search = Option.isSome(flags.search) ? { search: flags.search.value } : {};
         const { providers } = Option.isSome(flags.project)
           ? yield* tools.call(
               "t3_project_models",
@@ -1373,31 +1394,8 @@ const threadModelsCommand = Command.make("models", {
         if (flags.json) {
           return yield* printJson(providers);
         }
-        for (const provider of providers) {
-          // A search still returns every provider; only the ones with a match are worth a line.
-          if (Option.isSome(flags.search) && provider.models.length === 0) continue;
-          const displayName =
-            provider.displayName?.toLowerCase() !== provider.providerInstanceId.toLowerCase() &&
-            provider.displayName;
-          const unavailable =
-            provider.constraints.length > 0 && `(unavailable: ${provider.constraints.join(" ")})`;
-          yield* Console.log(
-            [provider.providerInstanceId, displayName, unavailable].filter(Boolean).join("  "),
-          );
-          for (const model of provider.models) {
-            yield* Console.log(
-              [`  ${model.id}`, model.label, model.favorite && "(favorite)"]
-                .filter(Boolean)
-                .join("  "),
-            );
-            for (const option of model.options ?? []) {
-              const suffix = option.default === undefined ? "" : `  (default: ${option.default})`;
-              yield* Console.log(`    --option ${option.id}=${option.values.join("|")}${suffix}`);
-            }
-          }
-          if ((provider.omittedModels ?? 0) > 0) {
-            yield* Console.log(`  (${provider.omittedModels} more; --search <text> finds them)`);
-          }
+        for (const line of modelListLines(providers, Option.isSome(flags.search))) {
+          yield* Console.log(line);
         }
       }),
     ).pipe(reportThreadErrors),
