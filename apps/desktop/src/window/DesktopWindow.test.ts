@@ -99,6 +99,11 @@ function makeFakeBrowserWindow() {
     on: vi.fn((eventName: string, listener: (...args: readonly unknown[]) => void) => {
       webContentsListeners.set(eventName, listener);
     }),
+    off: vi.fn((eventName: string, listener: (...args: readonly unknown[]) => void) => {
+      if (webContentsListeners.get(eventName) === listener) {
+        webContentsListeners.delete(eventName);
+      }
+    }),
     once: vi.fn<(eventName: string, listener: (...args: readonly unknown[]) => void) => void>(),
     openDevTools: vi.fn(),
     reload: vi.fn(),
@@ -1036,6 +1041,46 @@ describe("DesktopWindow", () => {
         if (typeof overlay === "object") {
           assert.equal(overlay.height, expectedHeight);
         }
+      }),
+  );
+
+  it.effect.each([{ platform: "win32" as const }, { platform: "linux" as const }])(
+    "attaches input-event on $platform only while an Alt menu tap is armed",
+    ({ platform }) =>
+      Effect.gen(function* () {
+        const fakeWindow = makeFakeBrowserWindow();
+        const layer = layerTest({
+          window: fakeWindow.window,
+          createCount: yield* Ref.make(0),
+          mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+          platform,
+        });
+
+        yield* Effect.gen(function* () {
+          const desktopWindow = yield* DesktopWindow.DesktopWindow;
+          yield* desktopWindow.createMain;
+
+          assert.isFalse(fakeWindow.webContentsListeners.has("input-event"));
+
+          const beforeInput = fakeWindow.webContentsListeners.get("before-input-event");
+          assert.isDefined(beforeInput);
+          const altDown = {
+            type: "keyDown",
+            key: "Alt",
+            code: "AltLeft",
+            control: false,
+            shift: false,
+            meta: false,
+            alt: true,
+            isAutoRepeat: false,
+          };
+          beforeInput?.({ preventDefault: () => undefined }, altDown);
+          assert.isTrue(fakeWindow.webContentsListeners.has("input-event"));
+
+          const inputEvent = fakeWindow.webContentsListeners.get("input-event");
+          inputEvent?.({}, { type: "mouseDown" });
+          assert.isFalse(fakeWindow.webContentsListeners.has("input-event"));
+        }).pipe(Effect.provide(layer));
       }),
   );
 });

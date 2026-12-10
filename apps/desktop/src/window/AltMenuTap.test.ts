@@ -68,4 +68,19 @@ describe("makeAltMenuTap", () => {
     tap.onKey(key("keyUp", "Alt", "AltLeft"));
     expect(open).toHaveBeenCalledTimes(1);
   });
+
+  it("reports armed state transitions only when arming or disarming", () => {
+    const open = vi.fn();
+    const armedStates: boolean[] = [];
+    const tap = makeAltMenuTap(open, (armed) => armedStates.push(armed));
+    tap.onKey(key("keyDown", "Alt", "AltLeft"));
+    tap.onKey(key("keyDown", "Alt", "AltLeft", true));
+    tap.disarm();
+    tap.disarm();
+    tap.onKey(key("keyUp", "Alt", "AltLeft"));
+    tap.onKey(key("keyDown", "Alt", "AltLeft"));
+    tap.onKey(key("keyUp", "Alt", "AltLeft"));
+    expect(armedStates).toEqual([true, false, true, false]);
+    expect(open).toHaveBeenCalledTimes(1);
+  });
 });

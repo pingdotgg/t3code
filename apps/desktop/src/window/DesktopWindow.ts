@@ -911,6 +911,23 @@ export const make = Effect.gen(function* () {
     };
     // A committed load replaces the page. A link that `will-navigate` cancels does not.
     window.webContents.on("did-navigate", closeThreadPopouts);
+    // Attaching input-event permanently marshals every mousemove into the main process; off macOS
+    // it is only needed to disarm a held Alt tap on click or wheel.
+    const altInputTargets = new Set<Electron.WebContents>();
+    const onAltDisarmInputEvent = (_event: Electron.Event, input: Electron.InputEvent) => {
+      if (window.isDestroyed()) return;
+      if (input.type === "mouseDown" || input.type === "mouseWheel") altMenuTap?.disarm();
+    };
+    const syncAltInputEventListeners = (armed: boolean) => {
+      for (const target of altInputTargets) {
+        if (target.isDestroyed()) {
+          altInputTargets.delete(target);
+          continue;
+        }
+        if (armed) target.on("input-event", onAltDisarmInputEvent);
+        else target.off("input-event", onAltDisarmInputEvent);
+      }
+    };
     const altMenuTap =
       environment.platform === "darwin"
         ? undefined
@@ -924,20 +941,23 @@ export const make = Effect.gen(function* () {
                   ? WINDOWS_TITLEBAR_HEIGHT
                   : WORKSPACE_TOPBAR_HEIGHT,
             });
-          });
+          }, syncAltInputEventListeners);
     if (altMenuTap) {
+      altInputTargets.add(window.webContents);
       window.on("blur", altMenuTap.reset);
       // A focused Browser page receives the keys instead of the app page.
       window.webContents.on("did-attach-webview", (_event, contents) => {
+        altInputTargets.add(contents);
+        if (altMenuTap.isArmed()) contents.on("input-event", onAltDisarmInputEvent);
+        contents.once("destroyed", () => {
+          altInputTargets.delete(contents);
+        });
         contents.on("before-input-event", (_inputEvent, input) => {
           // Agent input reaches unfocused pages too; only a page holding keyboard focus counts.
           if (window.isDestroyed() || !contents.isFocused() || contents.focusedFrame === null) {
             return;
           }
           altMenuTap.onKey(input);
-        });
-        contents.on("input-event", (_inputEvent, input) => {
-          if (input.type === "mouseDown" || input.type === "mouseWheel") altMenuTap.disarm();
         });
       });
     }
@@ -957,15 +977,6 @@ export const make = Effect.gen(function* () {
       const modifier = environment.platform === "darwin" ? input.meta : input.control;
       if (modifier && !input.alt && !input.shift && input.key.toLowerCase() === "w") {
         event.preventDefault();
-      }
-    });
-    window.webContents.on("input-event", (_event, input) => {
-      if (window.isDestroyed()) return;
-      if (input.type === "mouseDown" || input.type === "mouseWheel") altMenuTap?.disarm();
-      if (input.type === "gestureScrollBegin") {
-        window.webContents.send(TRACKPAD_SCROLL_BEGIN_CHANNEL);
-      } else if (input.type === "gestureScrollEnd") {
-        window.webContents.send(TRACKPAD_SCROLL_END_CHANNEL);
       }
     });
     // Ctrl+wheel bypasses menus; guest contents emit their own zoom-changed event.
@@ -990,6 +1001,14 @@ export const make = Effect.gen(function* () {
     });
 
     if (environment.platform === "darwin") {
+      window.webContents.on("input-event", (_event, input) => {
+        if (window.isDestroyed()) return;
+        if (input.type === "gestureScrollBegin") {
+          window.webContents.send(TRACKPAD_SCROLL_BEGIN_CHANNEL);
+        } else if (input.type === "gestureScrollEnd") {
+          window.webContents.send(TRACKPAD_SCROLL_END_CHANNEL);
+        }
+      });
       // Mouse drivers can deliver Back/Forward as macOS swipe gestures instead of buttons.
       window.on("swipe", (_event, direction) => {
         const history = window.webContents.navigationHistory;
