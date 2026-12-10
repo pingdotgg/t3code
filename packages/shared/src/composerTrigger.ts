@@ -90,7 +90,7 @@ export function isPathWord(
  * token regexes already refuse to render as skills, plus the punctuation prose puts after
  * one (`$10k.`, `($5)`).
  */
-export function isCurrencyAmountQuery(query: string): boolean {
+function isCurrencyAmountQuery(query: string): boolean {
   return /^\.?[0-9][0-9,._]*(?:[kKmMbBtT]|[eE][0-9]+)?[.,;:!?)]*$/.test(query);
 }
 
@@ -112,6 +112,20 @@ const SKILL_AFTER_SCRIPT_PUNCTUATION = new RegExp(
   String.raw`(?<=${SCRIPT_PUNCTUATION.source})\p{Sc}(?=(?:(?!${SCRIPT_PUNCTUATION.source})\S)*$)`,
   "u",
 );
+
+/** `undefined` when the token is not a skill; `null` when it is a currency amount. */
+export function detectComposerSkillTrigger(token: string, tokenStart: number, cursor: number) {
+  const skillPrefix = SKILL_AFTER_SCRIPT_PUNCTUATION.exec(token) ?? /^\p{Sc}/u.exec(token);
+  if (!skillPrefix) return undefined;
+  const query = token.slice(skillPrefix.index + skillPrefix[0].length);
+  if (isCurrencyAmountQuery(query)) return null;
+  return {
+    kind: "skill" as const,
+    query,
+    rangeStart: tokenStart + skillPrefix.index,
+    rangeEnd: cursor,
+  };
+}
 
 export function detectComposerTrigger(
   text: string,
@@ -138,17 +152,8 @@ export function detectComposerTrigger(
   }
   const pullRequestTrigger = detectComposerPullRequestTrigger(token, cursor);
   if (pullRequestTrigger) return pullRequestTrigger;
-  const skillPrefix = SKILL_AFTER_SCRIPT_PUNCTUATION.exec(token) ?? /^\p{Sc}/u.exec(token);
-  if (skillPrefix) {
-    const query = token.slice(skillPrefix.index + skillPrefix[0].length);
-    if (isCurrencyAmountQuery(query)) return null;
-    return {
-      kind: "skill",
-      query,
-      rangeStart: tokenStart + skillPrefix.index,
-      rangeEnd: cursor,
-    };
-  }
+  const skillTrigger = detectComposerSkillTrigger(token, tokenStart, cursor);
+  if (skillTrigger !== undefined) return skillTrigger;
   if (!token.startsWith("@")) {
     return null;
   }
