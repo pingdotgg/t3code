@@ -36,6 +36,7 @@ import { resolveSpeechPostProcessingModelSelection } from "@t3tools/shared/serve
 import {
   cloudSpeechLanguages,
   recommendSpeechModels,
+  sarvamSpeechLanguages,
   speechModelDownloadPercent,
   type SpeechRecommendationRole,
 } from "@t3tools/shared/speech";
@@ -1663,7 +1664,9 @@ export function VoiceSettingsPanel() {
                   destination.device
                     ? { languages: appleSpeechLanguages, supportsLanguageDetection: true }
                     : destination.cloudProvider
-                      ? cloudSpeechLanguages
+                      ? destination.cloudProvider === "sarvam"
+                        ? sarvamSpeechLanguages
+                        : cloudSpeechLanguages
                       : model
                 }
               />

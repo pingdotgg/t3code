@@ -1,4 +1,9 @@
-import { elevenLabsIcon, openRouterIcon, xaiIcon } from "@t3tools/client-runtime/provider-clients";
+import {
+  elevenLabsIcon,
+  openRouterIcon,
+  sarvamIcon,
+  xaiIcon,
+} from "@t3tools/client-runtime/provider-clients";
 import {
   CLOUD_SPEECH_LABELS,
   ProviderDriverKind,
@@ -21,6 +26,8 @@ export function SpeechProviderIcon({
     return <ProviderPackageIcon icon={openRouterIcon} aria-hidden className="size-4 shrink-0" />;
   if (provider === "elevenlabs")
     return <ProviderPackageIcon icon={elevenLabsIcon} aria-hidden className="size-4 shrink-0" />;
+  if (provider === "sarvam")
+    return <ProviderPackageIcon icon={sarvamIcon} aria-hidden className="size-4 shrink-0" />;
   if (provider === "xai")
     return <ProviderPackageIcon icon={xaiIcon} aria-hidden className="size-4 shrink-0" />;
   return (
