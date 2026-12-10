@@ -102,6 +102,15 @@ const decodeSingleInstanceOwner = Schema.decodeUnknownOption(SingleInstanceOwner
 const encodeSingleInstanceOwner = Schema.encodeUnknownOption(SingleInstanceOwnerJson);
 
 const isSuppressReveal = Schema.is(Schema.Struct({ suppressReveal: Schema.Literal(true) }));
+const decodeLegacyRuntime = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      pid: Schema.Int,
+      serviceManaged: Schema.optional(Schema.Boolean),
+      serverVersion: Schema.optional(Schema.String),
+    }),
+  ),
+);
 
 const isProcessAlive = (pid: number) => {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -180,16 +189,38 @@ export const make = Effect.gen(function* () {
 
   const fs = yield* FileSystem.FileSystem;
   const args = yield* HostProcess.Arguments;
-  const conflictOwner = hasForwardedLaunchLink(args, environment.isDevelopment)
+  const recordedOwner = hasForwardedLaunchLink(args, environment.isDevelopment)
     ? Option.none()
     : Option.flatMap(
         yield* fs.readFileString(path.join(userDataPath, INSTANCE_OWNER_FILE)).pipe(Effect.option),
         decodeSingleInstanceOwner,
       ).pipe(
-        Option.filter(
-          (o) => isProcessAlive(o.pid) && o.stageLabel !== environment.branding.stageLabel,
-        ),
+        Option.filter((o) => isProcessAlive(o.pid)),
+        Option.map(({ stageLabel, displayName }) => ({ stageLabel, displayName })),
       );
+  // Older builds only write server-runtime.json.
+  const owner =
+    Option.isSome(recordedOwner) || hasForwardedLaunchLink(args, environment.isDevelopment)
+      ? recordedOwner
+      : Option.flatMap(
+          yield* fs
+            .readFileString(path.join(environment.stateDir, "server-runtime.json"))
+            .pipe(Effect.option),
+          decodeLegacyRuntime,
+        ).pipe(
+          Option.flatMap((o) => {
+            const appVersion = o.serverVersion?.trim();
+            if (o.serviceManaged || !isProcessAlive(o.pid) || !appVersion) return Option.none();
+            const { stageLabel, displayName } = DesktopEnvironment.resolveDesktopAppBranding({
+              isDevelopment: environment.isDevelopment,
+              appVersion,
+            });
+            return Option.some({ stageLabel, displayName });
+          }),
+        );
+  const conflictOwner = owner.pipe(
+    Option.filter((o) => o.stageLabel !== environment.branding.stageLabel),
+  );
   const lockData = Option.isSome(conflictOwner) ? { suppressReveal: true } : undefined;
   // Clerk skips the profile lock on macOS. Interrupt before runtime construction because quit is asynchronous.
   if (!(yield* electronApp.requestSingleInstanceLock(lockData))) {

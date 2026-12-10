@@ -365,61 +365,77 @@ describe("DesktopClerk", () => {
     }),
   );
 
-  it.effect(
-    "shows a conflict dialog and suppresses reveal when another channel holds the lock",
-    () =>
-      Effect.gen(function* () {
-        const appDataDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-clerk-conflict-"));
-        try {
-          const userData = NodePath.join(appDataDir, "t3code-v2");
-          NodeFS.mkdirSync(userData, { recursive: true });
-          NodeFS.writeFileSync(
-            NodePath.join(userData, "instance-owner.json"),
-            JSON.stringify({ pid: process.pid, stageLabel: "Beta", displayName: "T3 Code (Beta)" }),
-          );
-          requestSingleInstanceLockMock.mockReturnValueOnce(false);
-          const events: string[] = [];
-          const errorBoxes: Array<{ readonly title: string; readonly content: string }> = [];
-          const exit = yield* Effect.exit(
-            Effect.scoped(
-              Layer.build(
-                layerDesktopClerk(
-                  false,
-                  events,
-                  "darwin",
-                  DesktopPreReadyFileSystem.layer,
-                  undefined,
-                  undefined,
-                  clerkStateDir,
-                  {
-                    appVersion: "0.1.16-nightly.20261209.6001",
-                    appDataDirectory: appDataDir,
-                    errorBoxes,
-                  },
-                ),
+  it.effect.each([
+    {
+      name: "instance-owner.json",
+      seed: (appDataDir: string) => {
+        const userData = NodePath.join(appDataDir, "t3code-v2");
+        NodeFS.mkdirSync(userData, { recursive: true });
+        NodeFS.writeFileSync(
+          NodePath.join(userData, "instance-owner.json"),
+          JSON.stringify({ pid: process.pid, stageLabel: "Beta", displayName: "T3 Code (Beta)" }),
+        );
+      },
+    },
+    {
+      name: "legacy server-runtime.json",
+      seed: (_appDataDir: string, stateDir: string) =>
+        NodeFS.writeFileSync(
+          NodePath.join(stateDir, "server-runtime.json"),
+          JSON.stringify({ version: 1, pid: process.pid, port: 3773, serverVersion: "0.1.15" }),
+        ),
+    },
+  ])("shows a conflict dialog and suppresses reveal ($name)", ({ seed }) =>
+    Effect.gen(function* () {
+      const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-clerk-conflict-"));
+      try {
+        const appDataDir = NodePath.join(root, "app-data");
+        const stateDir = NodePath.join(root, "state");
+        NodeFS.mkdirSync(stateDir, { recursive: true });
+        seed(appDataDir, stateDir);
+        requestSingleInstanceLockMock.mockReturnValueOnce(false);
+        const events: string[] = [];
+        const errorBoxes: Array<{ readonly title: string; readonly content: string }> = [];
+        const exit = yield* Effect.exit(
+          Effect.scoped(
+            Layer.build(
+              layerDesktopClerk(
+                false,
+                events,
+                "darwin",
+                DesktopPreReadyFileSystem.layer,
+                undefined,
+                undefined,
+                stateDir,
+                {
+                  appVersion: "0.1.16-nightly.20261209.6001",
+                  appDataDirectory: appDataDir,
+                  errorBoxes,
+                },
               ),
             ),
-          ).pipe(Effect.provideService(HostProcess.Arguments, ["T3 Code (Nightly)"]));
+          ),
+        ).pipe(Effect.provideService(HostProcess.Arguments, ["T3 Code (Nightly)"]));
 
-          assert.isTrue(Exit.hasInterrupts(exit));
-          assert.deepEqual(requestSingleInstanceLockMock.mock.calls, [[{ suppressReveal: true }]]);
-          assert.deepEqual(errorBoxes, [
-            {
-              title: "T3 Code (Beta) is already running",
-              content: "Quit T3 Code (Beta) before opening T3 Code (Nightly).",
-            },
-          ]);
-          assert.deepEqual(events, [
-            `setPath:userData:${userData}`,
-            "requestSingleInstanceLock",
-            "whenReady",
-            "showErrorBox:T3 Code (Beta) is already running",
-            "quit",
-          ]);
-        } finally {
-          NodeFS.rmSync(appDataDir, { recursive: true, force: true });
-        }
-      }),
+        assert.isTrue(Exit.hasInterrupts(exit));
+        assert.deepEqual(requestSingleInstanceLockMock.mock.calls, [[{ suppressReveal: true }]]);
+        assert.deepEqual(errorBoxes, [
+          {
+            title: "T3 Code (Beta) is already running",
+            content: "Quit T3 Code (Beta) before opening T3 Code (Nightly).",
+          },
+        ]);
+        assert.deepEqual(events, [
+          `setPath:userData:${NodePath.join(appDataDir, "t3code-v2")}`,
+          "requestSingleInstanceLock",
+          "whenReady",
+          "showErrorBox:T3 Code (Beta) is already running",
+          "quit",
+        ]);
+      } finally {
+        NodeFS.rmSync(root, { recursive: true, force: true });
+      }
+    }),
   );
 });
 
