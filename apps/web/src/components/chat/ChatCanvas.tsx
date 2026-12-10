@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ComponentProps, type CSSProperties } from "react";
 import { useStore } from "zustand";
 import { ChatCanvasContext, ChatCanvasTimelineContext } from "./ChatCanvasContext";
+import { ChatBackgroundLayer } from "./ChatBackgroundLayer";
 import type { ChatCanvasPreview } from "./chatCanvasLayout";
 import {
   resolveChatCanvasModel,
@@ -203,6 +204,7 @@ export function ChatCanvas({
           } as CSSProperties
         }
       >
+        <ChatBackgroundLayer />
         <div
           ref={widthProbeRef}
           aria-hidden
