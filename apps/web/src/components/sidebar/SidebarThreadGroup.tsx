@@ -27,8 +27,9 @@ import {
   ChevronDownIcon,
   CircleCheckIcon,
   EllipsisIcon,
-  ListTreeIcon,
   PencilIcon,
+  PinIcon,
+  PinOffIcon,
   SquarePenIcon,
   Undo2Icon,
   UngroupIcon,
@@ -77,7 +78,15 @@ export const outlineGroupId = (rowId: string) => /^group:[a-z]+:(.+)$/.exec(rowI
 /** The section a heading's row id lists in. */
 export const outlineSection = (rowId: string) => /^group:([a-z]+):/.exec(rowId)?.[1];
 
-// One outline for each group in each section. `collapsed` holds group ids.
+// Pinned and Active cannot list the same group together, so sharing the bare group id
+// preserves collapse state across pin/unpin and keeps existing saved entries working.
+// Parked shelves (Snoozed, Settled) keep section-scoped keys so toggling there never
+// collapses or expands the same group above the viewport.
+function collapseKey(section: SidebarSection, groupId: string) {
+  return section === "pinned" || section === "active" ? groupId : `group:${section}:${groupId}`;
+}
+
+// One outline for each group in each section. `collapsed` holds collapse keys.
 function sidebarOutlines(
   sections: ReadonlyArray<readonly [SidebarSection, readonly Thread[]]>,
   collapsed: ReadonlySet<string>,
@@ -103,7 +112,7 @@ function sidebarOutlines(
         partial:
           section === "settled" && (settledGroups.get(groupId)?.length ?? 0) > members.length,
         active: activeKey !== null && keys.includes(activeKey),
-        collapsed: collapsed.has(groupId),
+        collapsed: collapsed.has(collapseKey(section, groupId)),
         differences: groupDifferences(members, projectKey),
         sharedWakeAt:
           section === "snoozed" && members.every((t) => t.snoozedUntil === members[0]!.snoozedUntil)
@@ -142,18 +151,15 @@ export function useSidebarOutlines(input: {
     NO_COLLAPSED_GROUPS,
     CollapsedGroupIds,
   );
-  // Opening a thread in a collapsed group shows the group and keeps the saved choice.
-  const [revealedGroupId, setRevealedGroupId] = useState<string | null>(null);
-  const collapsed = new Set(stored.filter((id) => id !== revealedGroupId));
-  const toggleGroup = (groupId: string) => {
-    if (collapsed.has(groupId)) {
-      setStored((ids) => ids.filter((id) => id !== groupId));
-    } else if (revealedGroupId === groupId && stored.includes(groupId)) {
-      setRevealedGroupId(null);
-    } else {
-      // The list can hide a group's threads, so ids it does not show stay saved. The cap bounds storage.
-      setStored((ids) => [...ids, groupId].slice(-MAX_COLLAPSED_GROUPS));
-    }
+  const collapsed = new Set(stored);
+  const toggleGroup = (section: SidebarSection, groupId: string) => {
+    const key = collapseKey(section, groupId);
+    // The list can hide a group's threads, so ids it does not show stay saved. The cap bounds storage.
+    setStored((ids) =>
+      ids.includes(key)
+        ? ids.filter((id) => id !== key)
+        : [...ids, key].slice(-MAX_COLLAPSED_GROUPS),
+    );
   };
   const outlines = sidebarOutlines(
     input.sections,
@@ -162,13 +168,6 @@ export function useSidebarOutlines(input: {
     input.projects,
     input.settledThreads,
   );
-  // The route can arrive before its thread loads, so it stays pending until its row is listed.
-  const [previousRoute, setPreviousRoute] = useState<string | null>(null);
-  if (previousRoute !== routeKey) {
-    const outline = routeKey ? outlines.get(routeKey) : null;
-    if (outline?.collapsed) setRevealedGroupId(outline.group.id);
-    if (routeKey === null || outline || threadKeys.includes(routeKey)) setPreviousRoute(routeKey);
-  }
   return {
     /** By thread key. */
     outlines,
@@ -182,7 +181,7 @@ export function useSidebarOutlines(input: {
     orderedThreadKeys:
       collapsed.size === 0
         ? threadKeys
-        : // The open thread stays, so settling it still finds the thread after it.
+        : // A collapsed group still shows the open thread's row, so settling it finds the thread after it.
           threadKeys.filter((key) => key === routeKey || !outlines.get(key)?.collapsed),
   };
 }
@@ -191,6 +190,9 @@ export function SidebarThreadGroup(props: {
   outline: Outline;
   canEdit: boolean;
   canSettle: boolean;
+  canPin: boolean;
+  /** Pins the threads under the heading, or in Pinned unpins every pinned thread of the group. */
+  onPin: (outlineId: string) => void;
   /** Dragging the heading moves the group. */
   draggable: boolean;
   /** The drag left the list, so the heading stays in place. */
@@ -210,10 +212,20 @@ export function SidebarThreadGroup(props: {
   const { group, active, collapsed, members, id, section } = props.outline;
   const settled = section === "settled";
   const snoozed = section === "snoozed";
+  // Pinning promotes snoozed and settled threads, so those sections do not offer it.
+  const pinnable = !settled && !snoozed;
   const m = useMessages();
   const [presets, setPresets] = useState<readonly SnoozePreset[]>([]);
   const [destinations, setDestinations] = useState<readonly ThreadGroupDestination[]>([]);
   const { environmentId } = members[0]!;
+  const [menuOpen, setMenuOpen] = useState(false);
+  // Right click opens the menu at the pointer; the ⋯ button opens it under the button.
+  const [menuPoint, setMenuPoint] = useState<{ x: number; y: number } | null>(null);
+  const prepareMenu = () => {
+    setDestinations(props.newThreadDestinations());
+    if (!snoozed)
+      setPresets(resolveSnoozePresets(new Date(), props.timestampFormat, environmentId, m));
+  };
   const sharedWake = props.outline.sharedWakeAt
     ? snoozeWakeLabel(props.outline.sharedWakeAt, { now: props.snoozeNow }, m)
     : null;
@@ -252,7 +264,23 @@ export function SidebarThreadGroup(props: {
         transition,
         visibility: !dragging && transform?.scaleY === 0 ? "hidden" : undefined,
       }}
-      {...listeners}
+      // React bubbles events from the portaled menu here; only the heading's own DOM counts.
+      onPointerDown={(event) => {
+        if (event.currentTarget.contains(event.target as Node)) listeners?.onPointerDown?.(event);
+      }}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        if (!event.currentTarget.contains(event.target as Node)) return;
+        const bounds = event.currentTarget.getBoundingClientRect();
+        // The keyboard menu key reports no pointer position.
+        setMenuPoint(
+          event.clientX === 0 && event.clientY === 0
+            ? { x: bounds.left, y: bounds.bottom }
+            : { x: event.clientX, y: event.clientY },
+        );
+        prepareMenu();
+        setMenuOpen(true);
+      }}
     >
       <button
         type="button"
@@ -264,13 +292,14 @@ export function SidebarThreadGroup(props: {
         onClick={props.onToggle}
         className={cn(
           "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-1.5 text-left text-sm font-medium outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-          active ? "text-thread-group" : "text-sidebar-foreground",
+          active
+            ? "text-sidebar-foreground"
+            : "text-sidebar-foreground/75 hover:text-sidebar-foreground",
         )}
       >
         <ChevronDownIcon
           className={cn("size-3 shrink-0 text-icon-muted", collapsed && "-rotate-90")}
         />
-        <ListTreeIcon className="size-4 shrink-0" />
         <span className="min-w-0 flex-1 truncate">{group.name}</span>
         {dot ? (
           <span
@@ -298,11 +327,13 @@ export function SidebarThreadGroup(props: {
         </span>
       </button>
       <Menu
+        open={menuOpen}
         onOpenChange={(open) => {
-          if (!open) return;
-          setDestinations(props.newThreadDestinations());
-          if (!snoozed)
-            setPresets(resolveSnoozePresets(new Date(), props.timestampFormat, environmentId, m));
+          if (open) {
+            setMenuPoint(null);
+            prepareMenu();
+          }
+          setMenuOpen(open);
         }}
       >
         <MenuTrigger
@@ -317,7 +348,18 @@ export function SidebarThreadGroup(props: {
         >
           <EllipsisIcon />
         </MenuTrigger>
-        <MenuPopup align="end">
+        <MenuPopup
+          align={menuPoint ? "start" : "end"}
+          {...(menuPoint
+            ? {
+                sideOffset: 0,
+                anchor: {
+                  getBoundingClientRect: () =>
+                    DOMRect.fromRect({ x: menuPoint.x, y: menuPoint.y, width: 0, height: 0 }),
+                },
+              }
+            : {})}
+        >
           {destinations.length > 1 ? (
             <MenuSub>
               <MenuSubTrigger>
@@ -349,6 +391,12 @@ export function SidebarThreadGroup(props: {
             </MenuItem>
           )}
           <MenuSeparator />
+          {pinnable ? (
+            <MenuItem disabled={!props.canPin} onClick={() => props.onPin(id)}>
+              {section === "pinned" ? <PinOffIcon /> : <PinIcon />}
+              {section === "pinned" ? <T>Unpin group</T> : <T>Pin group</T>}
+            </MenuItem>
+          ) : null}
           <MenuItem disabled={!props.canSettle} onClick={props.onSettle}>
             {settled ? <Undo2Icon /> : <CircleCheckIcon />}
             {settled ? <T>Reopen group</T> : <T>Settle group</T>}

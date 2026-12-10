@@ -2,6 +2,7 @@ import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/cont
 import { useEffect, useEffectEvent } from "react";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { resolveChatShortcutCommand, type ShortcutMatchContext } from "../../keybindings";
+import { isElementOfAnyWindow } from "../../lib/ownerWindow";
 import { isTerminalCloseConfirmPending } from "../../lib/terminalCloseConfirm";
 import {
   preventRepeatedTerminalCloseShortcut,
@@ -46,7 +47,7 @@ const PORTALLED_POPUP = `${OPEN_LAYER}:not([data-slot="sidebar"])`;
 
 // Popups portal out of the side chat pane, so DOM ancestry cannot name their chat;
 // the embedded pane that last took focus or a pointer press owns them instead.
-let popupOwner: Element | null = null;
+const popupOwners = new WeakMap<Document, Element>();
 const embeddedPanes = new Set<Element>();
 
 function isInsidePortalledPopup(target: Element): boolean {
@@ -54,13 +55,19 @@ function isInsidePortalledPopup(target: Element): boolean {
 }
 
 function trackPopupOwner(target: EventTarget | null) {
-  if (!(target instanceof Element) || target.hasAttribute("data-base-ui-focus-guard")) return;
+  if (!isElementOfAnyWindow(target) || target.hasAttribute("data-base-ui-focus-guard")) return;
   const pane = target.closest("[data-side-chat-pane]");
   if (pane === null && isInsidePortalledPopup(target)) return;
-  popupOwner = pane && embeddedPanes.has(pane) ? pane : null;
+  if (pane && embeddedPanes.has(pane)) popupOwners.set(target.ownerDocument, pane);
+  else popupOwners.delete(target.ownerDocument);
 }
 
 const onPopupOwnerEvent = (event: Event) => trackPopupOwner(event.target);
+
+/** A thread pop-out's pane is alone in its window, so a key on the bare page is its key too. */
+function isOwnBarePage(pane: HTMLElement | null, target: EventTarget | null): boolean {
+  return pane !== null && pane.ownerDocument !== document && target === pane.ownerDocument.body;
+}
 
 /** Whether a key event belongs to a side chat: pressed in its pane or in a popup it opened. */
 export function isSideChatShortcutTarget(target: EventTarget | null): boolean {
@@ -73,15 +80,16 @@ export function isSideChatShortcutTarget(target: EventTarget | null): boolean {
  */
 export function isSideChatCommandTarget(target: EventTarget | null): boolean {
   return (
-    target instanceof Element &&
+    isElementOfAnyWindow(target) &&
     (target.closest("[data-side-chat-pane]") !== null || isInsideComposerFloatingLayer(target))
   );
 }
 
 function sideChatOwnerFor(target: EventTarget | null): Element | null {
-  if (!(target instanceof Element)) return null;
+  if (!isElementOfAnyWindow(target)) return null;
   const pane = target.closest("[data-side-chat-pane]");
   if (pane) return pane;
+  const popupOwner = popupOwners.get(target.ownerDocument);
   return popupOwner?.isConnected &&
     isInsidePortalledPopup(target) &&
     popupOwner.closest("[inert]") === null
@@ -161,16 +169,12 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     }
 
     const command = resolveChatShortcutCommand(event, keybindings, input.scriptKeybindings, {
-      ...(input.scriptKeybindings.length === 0
-        ? {
-            matchCommand: (candidate) =>
-              inSideChatPane
-                ? SIDE_CHAT_PANE_COMMANDS.has(candidate)
-                : input.commands[candidate] !== undefined ||
-                  COMPOSER_SHORTCUT_COMMANDS.has(candidate) ||
-                  input.fallback(candidate) !== undefined,
-          }
-        : {}),
+      matchCommand: (candidate) =>
+        inSideChatPane
+          ? SIDE_CHAT_PANE_COMMANDS.has(candidate)
+          : input.commands[candidate] !== undefined ||
+            COMPOSER_SHORTCUT_COMMANDS.has(candidate) ||
+            input.fallback(candidate) !== undefined,
       readContext: getShortcutContext,
     });
     if (!command || (inSideChatPane && !SIDE_CHAT_PANE_COMMANDS.has(command))) return;
@@ -193,7 +197,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       composerShortcutCommands(input.composerRef, input.branchToolbarRef)[command] ??
       input.fallback(command);
     if (!run) return;
-    if (!inSideChatPane) popupOwner = null;
+    if (!inSideChatPane) popupOwners.delete(document);
     const handled = run({ event, terminalFocusOwner });
     if (
       handled === false &&
@@ -204,7 +208,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     event.preventDefault();
     event.stopPropagation();
   });
-  const dismissFind = useEffectEvent((event: KeyboardEvent) => {
+  const dismissFind = useEffectEvent((event: KeyboardEvent, pane: HTMLElement | null) => {
     if (
       event.key !== "Escape" ||
       !input.threadFindActive ||
@@ -212,7 +216,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       event.isComposing ||
       event.keyCode === 229 ||
       isCommandPaletteOpen() ||
-      (sideChatOwnerFor(event.target) !== null) !== embedded
+      (sideChatOwnerFor(event.target) !== null || isOwnBarePage(pane, event.target)) !== embedded
     )
       return;
     const context = input.getShortcutContext(event.target);
@@ -224,18 +228,31 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
   });
   const handleSideChatShortcut = useEffectEvent((event: KeyboardEvent, pane: HTMLElement) => {
     if (event.defaultPrevented || isCommandPaletteOpen()) return;
-    if (sideChatOwnerFor(event.target) !== pane || !isSideChatCommandTarget(event.target)) return;
+    if (
+      !isOwnBarePage(pane, event.target) &&
+      (sideChatOwnerFor(event.target) !== pane || !isSideChatCommandTarget(event.target))
+    )
+      return;
     const command = resolveChatShortcutCommand(event, input.keybindings, input.scriptKeybindings, {
-      ...(input.scriptKeybindings.length === 0
-        ? {
-            matchCommand: (candidate) =>
-              SIDE_CHAT_OWN_COMMANDS.has(candidate) || COMPOSER_SHORTCUT_COMMANDS.has(candidate),
-          }
-        : {}),
+      matchCommand: (candidate) =>
+        SIDE_CHAT_OWN_COMMANDS.has(candidate) ||
+        COMPOSER_SHORTCUT_COMMANDS.has(candidate) ||
+        (candidate === "thread.stop" && pane.ownerDocument !== document),
       readContext: () => input.getShortcutContext(event.target),
     });
     let run: ChatShortcutHandler | undefined;
-    if (command && SIDE_CHAT_OWN_COMMANDS.has(command)) run = input.commands[command];
+    // A thread pop-out is the only chat in its window, so its stop shortcut stops its thread.
+    // Escape still closes find or an open layer first.
+    const stopsOwnThread =
+      command === "thread.stop" &&
+      pane.ownerDocument !== document &&
+      !(
+        event.key === "Escape" &&
+        (input.threadFindActive ||
+          pane.ownerDocument.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null)
+      );
+    if (command && (SIDE_CHAT_OWN_COMMANDS.has(command) || stopsOwnThread))
+      run = input.commands[command];
     else if (
       command &&
       (isInsideComposerFloatingLayer(event.target) ||
@@ -256,28 +273,34 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       ? pane
       : window;
     if (!target) return;
+    // A thread pop-out's pane is in its own window, which gets its own keys and focus events.
+    const paneWindow = pane?.ownerDocument.defaultView ?? window;
+    const hasPaneInWindow = () =>
+      [...embeddedPanes].some((other) => other.ownerDocument.defaultView === paneWindow);
     if (pane) {
-      if (embeddedPanes.size === 0) {
-        window.addEventListener("focusin", onPopupOwnerEvent, true);
-        window.addEventListener("pointerdown", onPopupOwnerEvent, true);
+      if (!hasPaneInWindow()) {
+        paneWindow.addEventListener("focusin", onPopupOwnerEvent, true);
+        paneWindow.addEventListener("pointerdown", onPopupOwnerEvent, true);
       }
       embeddedPanes.add(pane);
-      trackPopupOwner(document.activeElement);
+      trackPopupOwner(paneWindow.document.activeElement);
     }
     const onKeyDownCapture = (event: KeyboardEvent) =>
       pane ? handleSideChatShortcut(event, pane) : handleShortcut(event);
-    const onKeyDown = (event: KeyboardEvent) => dismissFind(event);
-    window.addEventListener("keydown", onKeyDownCapture, true);
-    target.addEventListener("keydown", onKeyDown);
+    const onKeyDown = (event: KeyboardEvent) => dismissFind(event, pane);
+    // A pop-out's bare page is outside its pane, so its window hears find's Escape.
+    const dismissTarget = pane && paneWindow !== window ? paneWindow : target;
+    paneWindow.addEventListener("keydown", onKeyDownCapture, true);
+    dismissTarget.addEventListener("keydown", onKeyDown);
     return () => {
-      window.removeEventListener("keydown", onKeyDownCapture, true);
-      target.removeEventListener("keydown", onKeyDown);
+      paneWindow.removeEventListener("keydown", onKeyDownCapture, true);
+      dismissTarget.removeEventListener("keydown", onKeyDown);
       if (pane) {
         embeddedPanes.delete(pane);
-        if (popupOwner === pane) popupOwner = null;
-        if (embeddedPanes.size === 0) {
-          window.removeEventListener("focusin", onPopupOwnerEvent, true);
-          window.removeEventListener("pointerdown", onPopupOwnerEvent, true);
+        if (popupOwners.get(pane.ownerDocument) === pane) popupOwners.delete(pane.ownerDocument);
+        if (!hasPaneInWindow()) {
+          paneWindow.removeEventListener("focusin", onPopupOwnerEvent, true);
+          paneWindow.removeEventListener("pointerdown", onPopupOwnerEvent, true);
         }
       }
     };
