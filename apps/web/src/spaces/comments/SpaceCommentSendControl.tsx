@@ -19,6 +19,78 @@ import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { useProjects, useVisibleThreadShells } from "~/state/entities";
 import type { SpaceCommentSendChoice } from "./useSpaceCommentActions";
 
+/** Recent sessions, a search over them and a project to start a new one in. */
+export function SpaceSessionChoices({
+  environmentId,
+  enabled = true,
+  onPick,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly enabled?: boolean;
+  readonly onPick: (target: SpaceCommentSendChoice["target"], title: string) => void;
+}) {
+  const resolveSpaceCopy = useMessages();
+  const gt = useGT();
+
+  const [query, setQuery] = useState("");
+  const [now] = useState(() => Date.now());
+  const shells = useVisibleThreadShells(enabled);
+  const projects = useProjects().filter((project) => project.environmentId === environmentId);
+  const choices = spaceCommentThreadChoices(
+    { shells, environmentId, query, now },
+    resolveSpaceCopy,
+  );
+  return (
+    <>
+      <Input
+        type="search"
+        size="sm"
+        placeholder={gt`Find a session`}
+        aria-label={gt`Find a session`}
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+      />
+      <ul className="flex max-h-48 flex-col overflow-y-auto" aria-label={gt`Sessions`}>
+        {choices.map((choice) => (
+          <li key={choice.id}>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="w-full justify-start"
+              onClick={() =>
+                onPick({ kind: "thread", threadId: choice.thread.threadId }, choice.label)
+              }
+            >
+              <span className="truncate">{choice.label}</span>
+            </Button>
+          </li>
+        ))}
+      </ul>
+      {projects.length > 0 ? (
+        <Select
+          value={null}
+          onValueChange={(projectId) => {
+            const project = projects.find((candidate) => candidate.id === projectId);
+            if (project) onPick({ kind: "new", projectId: project.id }, project.title);
+          }}
+          items={projects.map((project) => ({ value: project.id, label: project.title }))}
+        >
+          <SelectTrigger size="sm" aria-label={gt`New session in`}>
+            <SelectValue placeholder={gt`New session in…`} />
+          </SelectTrigger>
+          <SelectPopup>
+            {projects.map((project) => (
+              <SelectItem key={project.id} value={project.id}>
+                {project.title}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      ) : null}
+    </>
+  );
+}
+
 /** Where a comment goes: an existing session or a new one in a project, in a chosen mode. */
 export function SpaceCommentSendControl({
   environmentId,
@@ -31,23 +103,10 @@ export function SpaceCommentSendControl({
   readonly trigger?: ReactNode;
   readonly onPick: (choice: SpaceCommentSendChoice & { readonly title: string }) => void;
 }) {
-  const resolveSpaceCopy = useMessages();
   const gt = useGT();
 
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<SpaceCommentDispatchMode>("edit");
-  const [query, setQuery] = useState("");
-  const [now] = useState(() => Date.now());
-  const shells = useVisibleThreadShells(open);
-  const projects = useProjects().filter((project) => project.environmentId === environmentId);
-  const choices = spaceCommentThreadChoices(
-    { shells, environmentId, query, now },
-    resolveSpaceCopy,
-  );
-  const pick = (choice: SpaceCommentSendChoice & { readonly title: string }) => {
-    onPick(choice);
-    setOpen(false);
-  };
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
@@ -79,60 +138,14 @@ export function SpaceCommentSendControl({
               <T>Just message</T>
             </ToggleGroupItem>
           </ToggleGroup>
-          <Input
-            type="search"
-            size="sm"
-            placeholder={gt`Find a session`}
-            aria-label={gt`Find a session`}
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
+          <SpaceSessionChoices
+            environmentId={environmentId}
+            enabled={open}
+            onPick={(target, title) => {
+              onPick({ mode, target, title });
+              setOpen(false);
+            }}
           />
-          <ul className="flex max-h-48 flex-col overflow-y-auto" aria-label={gt`Sessions`}>
-            {choices.map((choice) => (
-              <li key={choice.id}>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="w-full justify-start"
-                  onClick={() =>
-                    pick({
-                      mode,
-                      target: { kind: "thread", threadId: choice.thread.threadId },
-                      title: choice.label,
-                    })
-                  }
-                >
-                  <span className="truncate">{choice.label}</span>
-                </Button>
-              </li>
-            ))}
-          </ul>
-          {projects.length > 0 ? (
-            <Select
-              value={null}
-              onValueChange={(projectId) => {
-                const project = projects.find((candidate) => candidate.id === projectId);
-                if (project)
-                  pick({
-                    mode,
-                    target: { kind: "new", projectId: project.id },
-                    title: project.title,
-                  });
-              }}
-              items={projects.map((project) => ({ value: project.id, label: project.title }))}
-            >
-              <SelectTrigger size="sm" aria-label={gt`New session in`}>
-                <SelectValue placeholder={gt`New session in…`} />
-              </SelectTrigger>
-              <SelectPopup>
-                {projects.map((project) => (
-                  <SelectItem key={project.id} value={project.id}>
-                    {project.title}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-          ) : null}
         </div>
       </PopoverPopup>
     </Popover>

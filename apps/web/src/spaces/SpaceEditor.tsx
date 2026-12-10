@@ -156,6 +156,8 @@ export function SpaceEditor({
   readonly onOpenThread?: ((thread: ScopedThreadRef) => void) | undefined;
   readonly images?: SpaceImageUploads;
   readonly targetBlockId?: SpaceBlockId | undefined;
+  /** Blocks agents changed since the viewer last looked; shown with a soft highlight. */
+  readonly agentChanges?: ReadonlySet<SpaceBlockId> | undefined;
   readonly current?: (() => boolean) | undefined;
   readonly sourceOwner?: { current(): boolean } | null | undefined;
   readonly renderChild?: ((block: SpaceBlock, captionInEditor?: boolean) => ReactNode) | undefined;
