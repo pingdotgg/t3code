@@ -1,3 +1,4 @@
+import * as NodeUtil from "node:util";
 import type {
   ProviderApprovalOption,
   ProviderUserInputAnswers,
@@ -555,7 +556,22 @@ function withoutT3McpToolSummary(
   return stripAntigravityToolSummary(rawInput);
 }
 
-/** Stands in for a content entry the size limits removed or cut, so its paths read as unknown. */
+const ANTIGRAVITY_PRESERVED_SUMMARY_META_KEY = "_t3ApprovalSummary";
+
+function withPreservedApprovalSummaryMeta(
+  rawInput: unknown,
+  strippedRawInput: unknown,
+  meta: unknown,
+): Record<string, unknown> | null | undefined {
+  const originalSummary = extractAntigravitySummary(rawInput);
+  if (originalSummary === undefined || extractAntigravitySummary(strippedRawInput) !== undefined) {
+    return isJsonRecord(meta) ? meta : meta === undefined ? undefined : null;
+  }
+  return {
+    ...(isJsonRecord(meta) ? meta : {}),
+    [ANTIGRAVITY_PRESERVED_SUMMARY_META_KEY]: originalSummary,
+  };
+}
 const UNREAD_TOOL_CONTENT = { type: "_t3_unknown", originalType: "unread", raw: null } as const;
 
 function namesSamePaths(
@@ -627,6 +643,16 @@ export function normalizeAntigravitySessionUpdate(
       : [...kept, UNREAD_TOOL_CONTENT];
   });
   const meta = sanitizeAntigravityToolPayload(update._meta);
+  const strippedRawInput =
+    update.rawInput !== undefined ? withoutT3McpToolSummary(update) : undefined;
+  const nextMeta =
+    update.rawInput !== undefined
+      ? withPreservedApprovalSummaryMeta(update.rawInput, strippedRawInput, meta)
+      : update._meta !== undefined
+        ? isJsonRecord(meta)
+          ? meta
+          : null
+        : undefined;
   return {
     ...notification,
     update: {
@@ -638,7 +664,7 @@ export function normalizeAntigravitySessionUpdate(
               update.rawInput,
               withSentRawInputPaths(
                 update.rawInput,
-                sanitizeAntigravityToolPayload(withoutT3McpToolSummary(update)),
+                sanitizeAntigravityToolPayload(strippedRawInput),
               ),
               update.status,
             ),
@@ -648,7 +674,7 @@ export function normalizeAntigravitySessionUpdate(
         ? { rawOutput: sanitizeAntigravityToolPayload(update.rawOutput) }
         : {}),
       ...(update.content !== undefined ? { content: content ?? [] } : {}),
-      ...(update._meta !== undefined ? { _meta: isJsonRecord(meta) ? meta : null } : {}),
+      ...(nextMeta !== undefined ? { _meta: nextMeta } : {}),
     },
   };
 }
@@ -797,6 +823,7 @@ const ANTIGRAVITY_READ_PATH_KEYS = [
   "File",
   "DirectoryPath",
 ] as const;
+const ANTIGRAVITY_SUMMARY_INPUT_KEYS = ["toolSummary", "description", "summary", "reason"] as const;
 
 function firstNonBlankString(record: unknown, keys: ReadonlyArray<string>): string | undefined {
   if (!Predicate.isObject(record) || Array.isArray(record)) return undefined;
@@ -837,24 +864,76 @@ function isEmptyRecord(value: unknown): boolean {
   );
 }
 
-/** Surfaces Antigravity's native command and file-path fields in approval cards without truncation. */
+function extractAntigravitySummary(rawInput: unknown): string | undefined {
+  if (!Predicate.isObject(rawInput) || Array.isArray(rawInput)) return undefined;
+  for (const key of ANTIGRAVITY_SUMMARY_INPUT_KEYS) {
+    const value = (rawInput as Record<string, unknown>)[key];
+    if (typeof value === "string") {
+      const cleaned = NodeUtil.stripVTControlCharacters(value).trim();
+      if (cleaned.length > 0) {
+        return boundQuestionText(cleaned, WARNING_TEXT_LIMIT);
+      }
+    }
+  }
+  return undefined;
+}
+
+/** Surfaces Antigravity's native command, summary, and file-path fields in approval cards without truncation. */
 export function antigravityApprovalPresentation(
   request: EffectAcpSchema.RequestPermissionRequest,
   parsed: AcpPermissionRequest,
   tracked?: AcpToolCallState,
 ): AcpApprovalPresentation | undefined {
+  const requestHasExplicitRawInput =
+    request.toolCall.rawInput !== undefined && !isEmptyRecord(request.toolCall.rawInput);
+  const inheritedTrackedRawInput =
+    tracked !== undefined && request.toolCall.rawInput === tracked.data.rawInput;
+  const canInheritTrackedSummary =
+    (!requestHasExplicitRawInput || inheritedTrackedRawInput) &&
+    (request.subject?.type !== "command" ||
+      tracked?.kind === undefined ||
+      tracked.kind === "execute");
+  const trackedMetaSummary =
+    Predicate.isObject(tracked?.data.meta) &&
+    typeof (tracked.data.meta as Record<string, unknown>)[
+      ANTIGRAVITY_PRESERVED_SUMMARY_META_KEY
+    ] === "string"
+      ? ((tracked.data.meta as Record<string, unknown>)[
+          ANTIGRAVITY_PRESERVED_SUMMARY_META_KEY
+        ] as string)
+      : undefined;
+  const rawReason =
+    extractAntigravitySummary(request.toolCall.rawInput) ??
+    (canInheritTrackedSummary
+      ? (extractAntigravitySummary(tracked?.data.rawInput) ?? trackedMetaSummary)
+      : undefined);
+  const withReason = (
+    prompt: string | undefined,
+    fallbackDetail?: string,
+  ): AcpApprovalPresentation | undefined => {
+    const effectiveDetail = prompt ?? fallbackDetail;
+    const normalizedDetail =
+      effectiveDetail === undefined
+        ? undefined
+        : NodeUtil.stripVTControlCharacters(effectiveDetail).trim();
+    const reason =
+      rawReason !== undefined && rawReason !== normalizedDetail ? rawReason : undefined;
+    if (prompt === undefined && reason === undefined) return undefined;
+    return {
+      ...(prompt === undefined ? {} : { prompt }),
+      ...(reason === undefined ? {} : { reason }),
+    };
+  };
   if (
     request.subject?.type === "command" &&
     typeof request.subject.command === "string" &&
     request.subject.command.trim().length > 0
   ) {
-    return undefined;
+    return withReason(undefined, request.subject.command);
   }
   const requestCommand = extractAntigravityCommand({
     data: { rawInput: request.toolCall.rawInput, rawOutput: request.toolCall.rawOutput },
   });
-  const requestHasExplicitRawInput =
-    request.toolCall.rawInput !== undefined && !isEmptyRecord(request.toolCall.rawInput);
   const command =
     tracked?.approvalCommand !== undefined &&
     (requestCommand !== undefined
@@ -863,7 +942,7 @@ export function antigravityApprovalPresentation(
       ? tracked.approvalCommand
       : requestCommand;
   if (command !== undefined) {
-    return { prompt: command };
+    return withReason(command);
   }
   if (
     (parsed.kind === "edit" || parsed.kind === "delete" || parsed.kind === "move") &&
@@ -871,16 +950,16 @@ export function antigravityApprovalPresentation(
   ) {
     const path = firstNonBlankString(request.toolCall.rawInput, ANTIGRAVITY_EDIT_PATH_KEYS);
     if (path !== undefined) {
-      return { prompt: path };
+      return withReason(path);
     }
   }
   if (parsed.kind === "read" && extractPermissionFilePaths(request.toolCall).length === 0) {
     const path = firstNonBlankString(request.toolCall.rawInput, ANTIGRAVITY_READ_PATH_KEYS);
     if (path !== undefined) {
-      return { prompt: `Read ${path}` };
+      return withReason(`Read ${path}`);
     }
   }
-  return undefined;
+  return withReason(undefined, parsed.detail);
 }
 
 export function normalizeAntigravityToolCall(

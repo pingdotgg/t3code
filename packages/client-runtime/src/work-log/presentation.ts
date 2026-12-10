@@ -279,7 +279,12 @@ export function genericCommandStatusLabel(
   );
 }
 
-const GENERIC_COMMAND_TITLES = new Set(["Ran command", "Run command", "Command"]);
+const GENERIC_COMMAND_TITLES = new Set([
+  "Ran command",
+  "Run command",
+  "Running command",
+  "Command",
+]);
 
 export function commandlessCommandLabel(
   entry: Pick<
