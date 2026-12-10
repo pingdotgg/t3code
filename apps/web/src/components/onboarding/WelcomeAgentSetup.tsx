@@ -62,18 +62,18 @@ const STEP_SETTLE_TIMEOUT_MS = 45_000;
  * server gives a running install or sign-in to a second start too. Reads the holder again after
  * each wait, since a newer start can take over meanwhile.
  */
-async function stopUnlessHeld(
+async function stopUnlessHeld<R>(
   holder: () => Promise<string | null> | undefined,
   id: string,
-  stop: () => unknown,
+  stop: () => R,
 ) {
   for (let held = holder(); held !== undefined;) {
-    if ((await held) === id) return;
+    if ((await held) === id) return undefined;
     const latest = holder();
     if (latest === held) break;
     held = latest;
   }
-  stop();
+  return stop();
 }
 
 // Rows share one icon column, so names, checkboxes, and steps line up down the page.
@@ -389,18 +389,8 @@ export function useWelcomeSetup({
     heldFlowsRef.current.set(instanceId, request.then(runningId));
     const result = await request;
     setStartingSignIn((current) => withId(current, instanceId, false));
-    if (attemptOf(instanceId) !== attempt) {
-      // The stop could not see this flow while it was starting, so stop it now.
-      const flowId = runningId(result);
-      if (flowId !== null) {
-        void stopUnlessHeld(
-          () => heldFlowsRef.current.get(instanceId),
-          flowId,
-          () => cancelAuth({ environmentId, input: { instanceId, flowId } }),
-        );
-      }
-      return;
-    }
+    // A stop during the start already waited for this flow and stopped it.
+    if (attemptOf(instanceId) !== attempt) return;
     if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
     const message =
       commandFailureMessage(result) ??
@@ -418,11 +408,19 @@ export function useWelcomeSetup({
   // Resolves with why the running sign-in did not stop, or null once nothing runs.
   const cancelRunningSignIn = async (instanceId: ProviderInstanceId) => {
     attemptsRef.current.set(instanceId, attemptOf(instanceId) + 1);
+    const starting = heldFlowsRef.current.get(instanceId);
     heldFlowsRef.current.delete(instanceId);
     const state = readAuth(instanceId);
-    if (state === null || !isAuthRunning(state) || !state.flowId) return null;
-    const result = await cancelAuth({ environmentId, input: { instanceId, flowId: state.flowId } });
-    return result._tag === "Success" || isAtomCommandInterrupted(result)
+    // A sign-in still starting shows no flow yet; its start answers with the one to stop.
+    const flowId =
+      (state !== null && isAuthRunning(state) ? state.flowId : null) || ((await starting) ?? null);
+    if (!flowId) return null;
+    const result = await stopUnlessHeld(
+      () => heldFlowsRef.current.get(instanceId),
+      flowId,
+      () => cancelAuth({ environmentId, input: { instanceId, flowId } }),
+    );
+    return result === undefined || result._tag === "Success" || isAtomCommandInterrupted(result)
       ? null
       : (commandFailureMessage(result) ?? gt`Could not sign in. Try again.`);
   };
