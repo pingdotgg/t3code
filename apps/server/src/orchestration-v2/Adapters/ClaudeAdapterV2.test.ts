@@ -3473,6 +3473,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       "mcpServerStatus" | "readMcpResource" | "callMcpTool"
     > &
       Partial<Pick<ClaudeAdapterV2.ClaudeAgentSdkQuerySession, "listPermissionRules">>;
+    readonly reconnectMcpServer?: ClaudeAdapterV2.ClaudeAgentSdkQuerySession["reconnectMcpServer"];
     readonly environment?: NodeJS.ProcessEnv;
     readonly onSessionInit?: (cwd: string) => Effect.Effect<void>;
     readonly subagentLaunchToolUseId?: string;
@@ -3660,7 +3661,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                   options?.mcp?.callMcpTool ?? (() => Effect.die("unexpected MCP tool call")),
                 mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
                 mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
-                reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
+                reconnectMcpServer:
+                  options?.reconnectMcpServer ?? (() => Effect.die("unexpected MCP reconnect")),
                 listPermissionRules: options?.mcp?.listPermissionRules ?? Effect.succeed([]),
                 stopTask: options?.stopTask ?? (() => Effect.void),
                 interrupt: options?.interrupt ?? Effect.void,
@@ -3762,6 +3764,68 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       };
     });
   const makeWakeHarness = makeWakeHarnessWithOptions();
+
+  it.effect("reconnects T3's MCP server before a live query's first turn that owes output", () =>
+    Effect.gen(function* () {
+      let owesOutput = false;
+      const reconnects: Array<{ readonly server: string; readonly promptsBefore: number }> = [];
+      let promptsOffered = () => 0;
+      const harness = yield* makeWakeHarnessWithOptions({
+        reconnectMcpServer: (server) =>
+          Effect.sync(() => {
+            reconnects.push({ server, promptsBefore: promptsOffered() });
+          }),
+      });
+      promptsOffered = () => harness.offeredMessages.length;
+      yield* (yield* McpProviderSessions.McpProviderSessions).set({
+        environmentId: EnvironmentId.make("environment-claude-structured-output"),
+        threadId: harness.threadId,
+        providerSessionId: "mcp-session-claude-structured-output",
+        providerInstanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer secret-claude-token",
+        browserToolsAvailable: true,
+        expectsStructuredOutput: Effect.sync(() => owesOutput),
+      });
+      const runTurn = Effect.fnUntraced(function* (ordinal: number) {
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make(`attempt-structured-output-${ordinal}`),
+            providerTurnOrdinal: ordinal,
+            text: "Report the result.",
+            attachments: [],
+          }),
+        );
+        yield* harness.offerAndWait(
+          makeResultFrame({ uuid: `structured-output-result-${ordinal}`, result: "Done." }),
+        );
+        yield* Queue.take(harness.terminalReceipts);
+      });
+
+      yield* runTurn(1);
+      assert.deepEqual(reconnects, []);
+
+      owesOutput = true;
+      yield* runTurn(2);
+      // Claude Code re-lists T3's tools on reconnect, so the prompt sees alwaysLoad.
+      assert.deepEqual(reconnects, [{ server: "t3-code", promptsBefore: 1 }]);
+
+      yield* runTurn(3);
+      assert.lengthOf(reconnects, 1);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
 
   describe("ClaudeAdapterV2 session title sync", () => {
     type TitleSyncHarness = Effect.Success<ReturnType<typeof makeWakeHarnessWithOptions>>;

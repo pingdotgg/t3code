@@ -6079,6 +6079,9 @@ interface ClaudeLiveQueryContext {
   receivedInit: boolean;
   // Init listed a server still connecting or needing a sign-in; a result checks which it was.
   checkMcpSignIns: boolean;
+  // Claude Code keeps the tool list it read at connect, so t3_submit_output's alwaysLoad
+  // reaches it only after the T3 server reconnects once the thread owes structured output.
+  t3ToolsListedForOutput: boolean;
   // From system/init; feature-detects control requests such as MCP Apps.
   capabilities: ReadonlySet<string>;
   claudeCodeVersion: string | undefined;
@@ -14923,6 +14926,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           queryPolicy: Effect.Success<ReturnType<typeof queryPolicyForTurn>>,
         ) {
           const mcpSession = yield* mcpSessions.read(turnInput.threadId);
+          const owesOutput =
+            mcpSession?.expectsStructuredOutput === undefined
+              ? Effect.succeed(false)
+              : mcpSession.expectsStructuredOutput;
           // Claude Code defers its goal Stop hook only for its own background tasks, so a goal
           // re-prompts in a loop while T3 work that will wake this thread is still running.
           const onStop: HookCallback = (hookInput) =>
@@ -15099,6 +15106,23 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                         : Effect.fail(error),
                   }),
                 );
+            }
+            if (
+              mcpSession !== undefined &&
+              !existing.t3ToolsListedForOutput &&
+              (yield* owesOutput)
+            ) {
+              yield* existing.query.reconnectMcpServer(CLAUDE_T3_MCP_SERVER).pipe(
+                Effect.andThen(
+                  Effect.sync(() => {
+                    existing.t3ToolsListedForOutput = true;
+                  }),
+                ),
+                // ToolSearch still finds the deferred tool.
+                Effect.catch((cause) =>
+                  Effect.logWarning("orchestration-v2.claude-t3-mcp-reconnect-failed", { cause }),
+                ),
+              );
             }
             if ((yield* Ref.get(queryContext)) === existing && !existing.stopping) {
               return existing;
@@ -15310,6 +15334,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             resumed: shouldResume,
             receivedInit: false,
             checkMcpSignIns: false,
+            t3ToolsListedForOutput: yield* owesOutput,
             capabilities: new Set(),
             claudeCodeVersion: undefined,
             permissionMode: queryOptions.permissionMode,
