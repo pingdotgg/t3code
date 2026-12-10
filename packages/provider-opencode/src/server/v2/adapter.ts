@@ -4177,7 +4177,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         contextWindows.set(directory, windows);
         const variants = modelVariants.get(directory) ?? new Map<string, ReadonlySet<string>>();
         modelVariants.set(directory, variants);
+        // A fresh server lists no models for its first moments.
         return client.model.list({ location: { directory } }).pipe(
+          Effect.repeat({
+            until: (models) => models.data.length > 0,
+            schedule: Schedule.spaced("250 millis"),
+          }),
           Effect.timeout("5 seconds"),
           Effect.tap((models) =>
             Effect.sync(() => {

@@ -2597,7 +2597,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
               reply("model.list", modelCatalog),
             ],
           },
-        );
+        ).pipe(TestClock.withLive);
         const events = yield* runtime.events.pipe(
           Stream.takeUntil((event) => event.type === "turn.terminal"),
           Stream.runCollect,
