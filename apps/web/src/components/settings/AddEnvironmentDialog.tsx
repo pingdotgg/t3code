@@ -55,6 +55,7 @@ import {
   connectSshEnvironment as connectSshEnvironmentAtom,
 } from "~/connection/onboarding";
 import { useEnvironmentQuery } from "~/state/query";
+import { requestConfirmDialog } from "~/confirmDialog";
 import { desktopSshHostsStateAtom, filterDiscoveredSshHosts } from "~/state/desktopSshHosts";
 import { type EnvironmentPresentation, useRelayEnvironmentDiscovery } from "~/state/environments";
 import type { AddEnvironmentPrefill } from "~/state/linkedThreadView";
@@ -366,11 +367,29 @@ export function AddEnvironmentDialog({
         return;
       }
       const session = savedBackendSessionRef.current;
+      const grant = remoteStep.withCode
+        ? ({ kind: "pairing", pairingCode } as const)
+        : ({ kind: "proxy" } as const);
       signInSavingRef.current = true;
-      const result = await completeGatewaySignIn({
+      // Whoever chose Switch account has already been told what it clears.
+      let result = await completeGatewaySignIn({
         signIn,
-        grant: remoteStep.withCode ? { kind: "pairing", pairingCode } : { kind: "proxy" },
+        grant,
+        acceptAnotherAccount: prefill?.gateway === "switch-account",
       });
+      // Someone else is signed in on this machine here. Taking it over clears what this
+      // device stored for them, so that is asked first.
+      if (result._tag === "Success" && Option.isNone(result.value)) {
+        const confirmed = await requestConfirmDialog(
+          gt`Use ${{ environment: signIn.label }} as a different account?
+You signed in as someone else. What this device stored for the last account is cleared.`,
+        );
+        if (confirmed !== true) {
+          signInSavingRef.current = false;
+          return;
+        }
+        result = await completeGatewaySignIn({ signIn, grant, acceptAnotherAccount: true });
+      }
       signInSavingRef.current = false;
       const dialogClosed = session !== savedBackendSessionRef.current;
       if (result._tag === "Failure") {

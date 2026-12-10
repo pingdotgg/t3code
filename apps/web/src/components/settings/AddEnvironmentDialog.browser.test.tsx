@@ -15,9 +15,7 @@ const mocks = vi.hoisted(() => ({
     AsyncResult.success(undefined),
   ),
   beginGatewaySignIn: vi.fn<(input: unknown) => Promise<AtomCommandResult<unknown, Error>>>(),
-  completeGatewaySignIn: vi.fn<(input: unknown) => Promise<AtomCommandResult<void, Error>>>(
-    async () => AsyncResult.success(undefined),
-  ),
+  completeGatewaySignIn: vi.fn<(input: unknown) => Promise<AtomCommandResult<unknown, Error>>>(),
   cancelGatewaySignIn: vi.fn<(input: unknown) => Promise<AtomCommandResult<void, Error>>>(
     async () => AsyncResult.success(undefined),
   ),
@@ -81,7 +79,10 @@ function setup(bridge: object = {}) {
   mocks.connectSshEnvironment.mockClear();
   mocks.connectPairing.mockClear();
   mocks.beginGatewaySignIn.mockReset();
-  mocks.completeGatewaySignIn.mockClear();
+  mocks.completeGatewaySignIn.mockReset();
+  mocks.completeGatewaySignIn.mockResolvedValue(
+    AsyncResult.success(Option.some("environment-box")),
+  );
   mocks.cancelGatewaySignIn.mockClear();
   return stubGlobal("desktopBridge", bridge);
 }
@@ -166,6 +167,27 @@ describe("AddEnvironmentDialog", () => {
     });
     // Saved, so the sign-in is the route's now and is not forgotten when the dialog closes.
     await expect.element(dialog()).not.toBeInTheDocument();
+    expect(mocks.cancelGatewaySignIn).not.toHaveBeenCalled();
+  });
+
+  it("saves nothing over someone else's sign-in until the person agrees", async () => {
+    using _bridge = setup({ gateway: {} });
+    mocks.beginGatewaySignIn.mockResolvedValue(
+      AsyncResult.success(Option.some(signedIn("optional"))),
+    );
+    // The machine is saved under another person. No confirmation is given in this test.
+    mocks.completeGatewaySignIn.mockResolvedValue(AsyncResult.success(Option.none()));
+    await using _screen = await render(<Owner />);
+
+    await openAndContinueWith("box.example.com");
+    await userEvent.click(dialog().getByRole("button", { name: "Connect" }));
+    await vi.waitFor(() => expect(mocks.completeGatewaySignIn).toHaveBeenCalledOnce());
+    expect(mocks.completeGatewaySignIn.mock.calls[0]![0]).toMatchObject({
+      acceptAnotherAccount: false,
+    });
+    // Not agreed to: the dialog stays, the sign-in is kept for another try, nothing is retried.
+    await expect.element(dialog().getByRole("button", { name: "Connect" })).toBeEnabled();
+    expect(mocks.completeGatewaySignIn).toHaveBeenCalledOnce();
     expect(mocks.cancelGatewaySignIn).not.toHaveBeenCalled();
   });
 

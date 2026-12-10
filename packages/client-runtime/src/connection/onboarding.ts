@@ -179,12 +179,17 @@ export class ConnectionOnboarding extends Context.Service<
     readonly beginGateway: (
       input: GatewaySignInInput,
     ) => Effect.Effect<Option.Option<GatewaySignIn>, ConnectionAttemptError>;
-    /** Gets a T3 session with `grant` and saves the route with its sign-in. */
+    /**
+     * Gets a T3 session with `grant` and saves the route with its sign-in. None when that
+     * would take the machine over from someone signed in on it: nothing was saved; ask, then
+     * complete again with `acceptAnotherAccount`, which clears what this device stored for them.
+     */
     readonly completeGateway: (
       signIn: GatewaySignIn,
       grant: GatewayGrant,
+      options?: { readonly acceptAnotherAccount?: boolean },
     ) => Effect.Effect<
-      EnvironmentId,
+      Option.Option<EnvironmentId>,
       ConnectionAttemptError | Persistence.ConnectionPersistenceError
     >;
     /** Forgets a sign-in that was not completed, and what the gateway stored for it. */
@@ -578,28 +583,49 @@ const gatewayRegistration = Effect.fn("clientRuntime.connection.onboarding.gatew
 );
 
 const completeGatewaySignIn = Effect.fn("clientRuntime.connection.onboarding.completeGateway")(
-  function* (signIn: GatewaySignIn, grant: GatewayGrant) {
+  function* (
+    signIn: GatewaySignIn,
+    grant: GatewayGrant,
+    options?: { readonly acceptAnotherAccount?: boolean },
+  ) {
     const platform = yield* Effect.fromOption(yield* GatewayAccess, gatewayUnsupportedError);
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
+    const accepted = options?.acceptAnotherAccount === true;
+    const replaced = Option.getOrUndefined(
+      yield* credentials.get(bearerConnectionId(signIn.environmentId, signIn.httpBaseUrl)),
+    );
+    // A pairing code names nobody, so taking a signed-in route's place it counts as someone
+    // else. The exchange spends the code, so this is asked before it is sent.
+    const pairsOverSignIn =
+      grant.kind === "pairing" && replaced?._tag === "ProxyConnectionCredential";
+    if (pairsOverSignIn && !accepted) return Option.none<EnvironmentId>();
     // The T3 exchange rides the same sign-in the person just completed.
     const registration = yield* gatewayRegistration(signIn, grant).pipe(
       throughGatewayProfile(platform, signIn.profileId),
     );
     const environmentId = registration.target.environmentId;
     const next = registration.credential;
-    const replaced = Option.getOrUndefined(
-      yield* credentials.get(registration.target.connectionId),
-    );
+    const endIssuedSession =
+      next._tag === "ProxyConnectionCredential"
+        ? revokeProxyCredential(signIn.httpBaseUrl, next).pipe(
+            throughGatewayProfile(platform, signIn.profileId),
+            Effect.ignore,
+          )
+        : Effect.void;
     // One machine, one person: whoever else is signed in on any of its routes hands it over.
-    // A pairing code names nobody, so taking a signed-in route's place it counts as someone else.
     const lastAccount =
       next._tag === "ProxyConnectionCredential"
         ? yield* routesOfAnotherAccount(environmentId, next.principalId)
-        : replaced?._tag === "ProxyConnectionCredential"
+        : pairsOverSignIn
           ? yield* routesOfAnotherAccount(environmentId, null)
           : [];
     if (lastAccount.length > 0) {
+      // Nobody agreed to take the machine over, so the session issued for that is ended.
+      if (!accepted) {
+        yield* endIssuedSession;
+        return Option.none<EnvironmentId>();
+      }
       // What the last one left here is cleared first, or nothing is saved and the session
       // just issued is ended.
       yield* handOverToAnotherAccount(
@@ -607,16 +633,7 @@ const completeGatewaySignIn = Effect.fn("clientRuntime.connection.onboarding.com
         lastAccount.filter(
           (route) => connectionRouteId(route.target) !== connectionRouteId(registration.target),
         ),
-      ).pipe(
-        Effect.tapError(() =>
-          next._tag === "ProxyConnectionCredential"
-            ? revokeProxyCredential(signIn.httpBaseUrl, next).pipe(
-                throughGatewayProfile(platform, signIn.profileId),
-                Effect.ignore,
-              )
-            : Effect.void,
-        ),
-      );
+      ).pipe(Effect.tapError(() => endIssuedSession));
     }
     // Route, credential and profile are saved together or not at all.
     const registered = yield* Effect.uninterruptible(
@@ -636,7 +653,7 @@ const completeGatewaySignIn = Effect.fn("clientRuntime.connection.onboarding.com
         .setEnabled(environmentId, true)
         .pipe(Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void }));
     }
-    return environmentId;
+    return Option.some(environmentId);
   },
 );
 
@@ -1180,10 +1197,10 @@ export const make = Effect.gen(function* () {
     ),
     // One at a time for a machine: a sign-in still finishing must not save a session after a
     // sign-out for the same machine has run.
-    completeGateway: Effect.fnUntraced(function* (signIn, grant) {
+    completeGateway: Effect.fnUntraced(function* (signIn, grant, options) {
       return yield* gatewayLocks.withLock(
         signIn.environmentId,
-        completeGatewaySignIn(signIn, grant),
+        completeGatewaySignIn(signIn, grant, options),
       );
     }, provideGatewayServices),
     cancelGateway: Effect.fn("ConnectionOnboarding.cancelGateway")(function* (signIn) {

@@ -319,9 +319,9 @@ describe("signing in through a company gateway", () => {
         ["/.well-known/t3/environment", "/.well-known/t3/environment"],
       );
 
-      assert.strictEqual(
+      assert.deepStrictEqual(
         yield* onboarding.completeGateway(signIn, { kind: "proxy" }),
-        ENVIRONMENT_ID,
+        Option.some(ENVIRONMENT_ID),
       );
       const request = gateway.requests.at(-1)!;
       assert.strictEqual(request.path, "/api/auth/proxy-session");
@@ -670,42 +670,42 @@ describe("signing in through a company gateway", () => {
       const onboarding = yield* Onboarding.ConnectionOnboarding;
       const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
       yield* onboarding.completeGateway(Option.getOrThrow(yield* begin()), { kind: "proxy" });
-      const setUpAgain = Effect.gen(function* () {
-        const signIn = Option.getOrThrow(
-          yield* onboarding.beginGateway({
-            host: "box.corp.example",
-            expectedEnvironmentId: ENVIRONMENT_ID,
-          }),
-        );
-        yield* onboarding.completeGateway(signIn, { kind: "proxy" });
-      });
+      const setUpAgain = (host: string, grant: Onboarding.GatewayGrant, accept: boolean) =>
+        Effect.gen(function* () {
+          const signIn = Option.getOrThrow(
+            yield* onboarding.beginGateway({ host, expectedEnvironmentId: ENVIRONMENT_ID }),
+          );
+          return yield* onboarding.completeGateway(signIn, grant, {
+            acceptAnotherAccount: accept,
+          });
+        });
+      const savedPerson = Effect.map(
+        credentials.get("bearer:environment-box:https://box.corp.example"),
+        (saved) => {
+          const credential = Option.getOrThrow(saved);
+          return credential._tag === "ProxyConnectionCredential" ? credential.principalId : null;
+        },
+      );
 
-      // The same person again: nothing of theirs is cleared.
-      yield* setUpAgain;
+      // The same person again: nothing of theirs is cleared, and nothing is asked.
+      assert.isTrue(Option.isSome(yield* setUpAgain("box.corp.example", { kind: "proxy" }, false)));
       assert.deepStrictEqual(cleared, []);
 
-      // Switch account: the access denied to one person is asked for as another.
+      // Someone else, and nobody has agreed to take the machine over: nothing is saved or
+      // cleared, and the session the host issued for them is ended.
       gateway.signInAs("principal-bob");
-      yield* setUpAgain;
-      assert.deepStrictEqual(cleared, [ENVIRONMENT_ID]);
-      const saved = Option.getOrThrow(
-        yield* credentials.get("bearer:environment-box:https://box.corp.example"),
-      );
-      assert.strictEqual(
-        saved._tag === "ProxyConnectionCredential" ? saved.principalId : null,
-        "principal-bob",
-      );
+      assert.isTrue(Option.isNone(yield* setUpAgain("box.corp.example", { kind: "proxy" }, false)));
+      assert.strictEqual(gateway.requests.at(-1)?.path, "/api/auth/proxy-session/revoke");
+      assert.deepStrictEqual([cleared, yield* savedPerson], [[], "principal-alice"]);
+
+      // Agreed to: the last person's data is cleared, and the session saved is the new one's.
+      assert.isTrue(Option.isSome(yield* setUpAgain("box.corp.example", { kind: "proxy" }, true)));
+      assert.deepStrictEqual([cleared, yield* savedPerson], [[ENVIRONMENT_ID], "principal-bob"]);
 
       // Someone else again, over another address of the same machine. One machine, one
       // person: the last one's data is cleared and the route that signs in as them goes.
       gateway.signInAs("principal-carol");
-      const other = Option.getOrThrow(
-        yield* onboarding.beginGateway({
-          host: "box-b.corp.example",
-          expectedEnvironmentId: ENVIRONMENT_ID,
-        }),
-      );
-      yield* onboarding.completeGateway(other, { kind: "proxy" });
+      yield* setUpAgain("box-b.corp.example", { kind: "proxy" }, true);
       // Cleared for the hand-over, and again as the last person's only route is removed.
       assert.deepStrictEqual(cleared, [ENVIRONMENT_ID, ENVIRONMENT_ID, ENVIRONMENT_ID]);
       const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
@@ -723,14 +723,13 @@ describe("signing in through a company gateway", () => {
       assert.isTrue(entry.enabled);
 
       // A pairing code in a signed-in route's place names nobody, so it is a hand-over too.
+      // It is asked before the code is sent, since sending it spends it.
       const clearedBefore = cleared.length;
-      const paired = Option.getOrThrow(
-        yield* onboarding.beginGateway({
-          host: "box-b.corp.example",
-          expectedEnvironmentId: ENVIRONMENT_ID,
-        }),
-      );
-      yield* onboarding.completeGateway(paired, { kind: "pairing", pairingCode: "ABC-123" });
+      const code = { kind: "pairing", pairingCode: "ABC-123" } as const;
+      assert.isTrue(Option.isNone(yield* setUpAgain("box-b.corp.example", code, false)));
+      assert.notStrictEqual(gateway.requests.at(-1)?.path, "/oauth/token");
+      assert.strictEqual(cleared.length, clearedBefore);
+      yield* setUpAgain("box-b.corp.example", code, true);
       assert.isAbove(cleared.length, clearedBefore);
       assert.strictEqual(
         Option.getOrThrow(

@@ -84,9 +84,14 @@ export const completeGatewaySignIn = createRuntimeCommand(connectionAtomRuntime,
   execute: (input: {
     readonly signIn: ConnectionOnboarding.GatewaySignIn;
     readonly grant: ConnectionOnboarding.GatewayGrant;
+    readonly acceptAnotherAccount?: boolean;
   }) =>
     ConnectionOnboarding.ConnectionOnboarding.pipe(
-      Effect.flatMap((onboarding) => onboarding.completeGateway(input.signIn, input.grant)),
+      Effect.flatMap((onboarding) =>
+        onboarding.completeGateway(input.signIn, input.grant, {
+          acceptAnotherAccount: input.acceptAnotherAccount === true,
+        }),
+      ),
     ),
 });
 
