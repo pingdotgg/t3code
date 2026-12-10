@@ -8,6 +8,7 @@ import {
   githubHeadingSlug,
   normalizeMarkdownFragmentId,
 } from "~/components/chat/markdownFragments";
+import { hastPlainTextDeep } from "~/components/chat/markdownHast.logic";
 import { Spinner } from "~/components/ui/spinner";
 import { useClientSettings } from "~/hooks/useSettings";
 import { type MarkdownExtensions, wordsHast } from "~/markdown/wordsHast";
@@ -198,7 +199,7 @@ function collectFragments(node: Nodes, fragments: PieceFragment[] = []): PieceFr
     const id = normalizeMarkdownFragmentId(rawId);
     const slug =
       node.type === "element" && HEADING_TAG.test(node.tagName)
-        ? githubHeadingSlug(plainText(node))
+        ? githubHeadingSlug(hastPlainTextDeep(node))
         : "";
     const derived =
       slug !== "" &&
