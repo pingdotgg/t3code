@@ -15615,119 +15615,118 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
           yield* querySession.messages.pipe(
             Stream.runForEach((message) =>
-              sdkMessageLock
-                .withPermits(1)(
-                  Effect.gen(function* () {
-                    let firstInit = false;
+              sdkMessageLock.withPermits(1)(
+                Effect.gen(function* () {
+                  let firstInit = false;
+                  if (
+                    (message.type === "assistant" || message.type === "user") &&
+                    message.parent_tool_use_id === null &&
+                    message.uuid !== undefined
+                  ) {
+                    context.emittedMessageUuids.add(message.uuid);
+                  }
+                  if (message.type === "assistant") {
+                    for (const key of claudeBackgroundWaitKeys(message)) {
+                      shiftClaudeBackgroundWaitFrames(context.backgroundWaitFramesAhead, key, 1);
+                    }
+                  }
+                  if (
+                    !context.stopping &&
+                    message.type === "system" &&
+                    message.subtype === "init" &&
+                    message.session_id.length > 0 &&
+                    message.session_id !== context.nativeThreadId
+                  ) {
+                    yield* adoptNativeSessionId(context, message.session_id);
+                  }
+                  if (
+                    !context.stopping &&
+                    message.type === "system" &&
+                    message.subtype === "init" &&
+                    !context.receivedInit
+                  ) {
+                    firstInit = true;
+                    context.openedPermissionMode =
+                      message.permissionMode ?? context.openedPermissionMode;
+                    context.receivedInit = true;
+                    context.capabilities = new Set(message.capabilities ?? []);
+                    context.claudeCodeVersion = message.claude_code_version;
                     if (
-                      (message.type === "assistant" || message.type === "user") &&
-                      message.parent_tool_use_id === null &&
-                      message.uuid !== undefined
+                      shouldResume &&
+                      !claudeResumeRestoresModelLedger(message.claude_code_version)
                     ) {
-                      context.emittedMessageUuids.add(message.uuid);
+                      context.modelLedger = new Map();
                     }
-                    if (message.type === "assistant") {
-                      for (const key of claudeBackgroundWaitKeys(message)) {
-                        shiftClaudeBackgroundWaitFrames(context.backgroundWaitFramesAhead, key, 1);
+                  }
+                  if (message.type === "system" && message.subtype === "init") {
+                    for (const server of message.mcp_servers ?? []) {
+                      if (server.status === "connected") {
+                        announcedMcpSignIns.delete(
+                          mcpSignInKey(context.nativeThreadId, server.name),
+                        );
                       }
                     }
-                    if (
-                      !context.stopping &&
-                      message.type === "system" &&
-                      message.subtype === "init" &&
-                      message.session_id.length > 0 &&
-                      message.session_id !== context.nativeThreadId
-                    ) {
-                      yield* adoptNativeSessionId(context, message.session_id);
+                    // Recorded frames from older CLIs can omit the list.
+                    context.checkMcpSignIns = (message.mcp_servers ?? []).some(
+                      (server) =>
+                        (server.status === "pending" ||
+                          server.status === "needs-auth" ||
+                          // A server T3 relays fails when T3 must sign it in again.
+                          server.status === "failed") &&
+                        // claude.ai connectors the user never connected need a sign-in too.
+                        !server.name.startsWith("claude.ai "),
+                    );
+                  }
+                  if (
+                    message.type === "system" &&
+                    (message.subtype === "init" || message.subtype === "status") &&
+                    message.permissionMode !== undefined
+                  ) {
+                    context.permissionMode = message.permissionMode;
+                  }
+                  if (message.type === "result") {
+                    const ledger = claudeModelLedger(message.modelUsage);
+                    const growth = claudeLedgerDelta(context.modelLedger, ledger);
+                    if (growth !== undefined) resultLedgerUsage.set(message, growth);
+                    // A ledger that went backwards cannot anchor the next turn's growth.
+                    context.modelLedger =
+                      growth === undefined && context.modelLedger !== undefined
+                        ? undefined
+                        : ledger;
+                    // A stopping process's late result must not replace its successor's anchor.
+                    if (!context.stopping) {
+                      if (context.modelLedger === undefined)
+                        modelLedgers.delete(context.nativeThreadId);
+                      else modelLedgers.set(context.nativeThreadId, context.modelLedger);
                     }
-                    if (
-                      !context.stopping &&
-                      message.type === "system" &&
-                      message.subtype === "init" &&
-                      !context.receivedInit
-                    ) {
-                      firstInit = true;
-                      context.openedPermissionMode =
-                        message.permissionMode ?? context.openedPermissionMode;
-                      context.receivedInit = true;
-                      context.capabilities = new Set(message.capabilities ?? []);
-                      context.claudeCodeVersion = message.claude_code_version;
-                      if (
-                        shouldResume &&
-                        !claudeResumeRestoresModelLedger(message.claude_code_version)
-                      ) {
-                        context.modelLedger = new Map();
+                    for (const [model, window] of claudeReportedContextWindows(
+                      message.modelUsage,
+                    )) {
+                      if (reportedContextWindows.get(model) === window) continue;
+                      reportedContextWindows.set(model, window);
+                      resultsReportingNewContextWindow.add(message);
+                    }
+                  }
+                  const isInit = message.type === "system" && message.subtype === "init";
+                  const reportedCwd = turnInput.runtimePolicy.cwd;
+                  if (firstInit) {
+                    const live =
+                      !context.stopping && (yield* Ref.get(queryContext))?.query === querySession;
+                    if (live) {
+                      yield* markOpenedNativeThread(context.nativeThreadId);
+                      if (reportedCwd !== null && adapterOptions.onSessionInit) {
+                        yield* adapterOptions.onSessionInit(reportedCwd);
                       }
                     }
-                    if (message.type === "system" && message.subtype === "init") {
-                      for (const server of message.mcp_servers ?? []) {
-                        if (server.status === "connected") {
-                          announcedMcpSignIns.delete(
-                            mcpSignInKey(context.nativeThreadId, server.name),
-                          );
-                        }
-                      }
-                      // Recorded frames from older CLIs can omit the list.
-                      context.checkMcpSignIns = (message.mcp_servers ?? []).some(
-                        (server) =>
-                          (server.status === "pending" ||
-                            server.status === "needs-auth" ||
-                            // A server T3 relays fails when T3 must sign it in again.
-                            server.status === "failed") &&
-                          // claude.ai connectors the user never connected need a sign-in too.
-                          !server.name.startsWith("claude.ai "),
-                      );
-                    }
-                    if (
-                      message.type === "system" &&
-                      (message.subtype === "init" || message.subtype === "status") &&
-                      message.permissionMode !== undefined
-                    ) {
-                      context.permissionMode = message.permissionMode;
-                    }
-                    if (message.type === "result") {
-                      const ledger = claudeModelLedger(message.modelUsage);
-                      const growth = claudeLedgerDelta(context.modelLedger, ledger);
-                      if (growth !== undefined) resultLedgerUsage.set(message, growth);
-                      // A ledger that went backwards cannot anchor the next turn's growth.
-                      context.modelLedger =
-                        growth === undefined && context.modelLedger !== undefined
-                          ? undefined
-                          : ledger;
-                      // A stopping process's late result must not replace its successor's anchor.
-                      if (!context.stopping) {
-                        if (context.modelLedger === undefined)
-                          modelLedgers.delete(context.nativeThreadId);
-                        else modelLedgers.set(context.nativeThreadId, context.modelLedger);
-                      }
-                      for (const [model, window] of claudeReportedContextWindows(
-                        message.modelUsage,
-                      )) {
-                        if (reportedContextWindows.get(model) === window) continue;
-                        reportedContextWindows.set(model, window);
-                        resultsReportingNewContextWindow.add(message);
-                      }
-                    }
-                    const isInit = message.type === "system" && message.subtype === "init";
-                    const reportedCwd = turnInput.runtimePolicy.cwd;
-                    if (firstInit) {
-                      const live =
-                        !context.stopping && (yield* Ref.get(queryContext))?.query === querySession;
-                      if (live) {
-                        yield* markOpenedNativeThread(context.nativeThreadId);
-                        if (reportedCwd !== null && adapterOptions.onSessionInit) {
-                          yield* adapterOptions.onSessionInit(reportedCwd);
-                        }
-                      }
-                    }
-                    yield* handleSdkMessage({ query: querySession, message });
-                    if (isInit) {
-                      const turn = yield* Ref.get(activeTurn);
-                      if (turn !== null) yield* announceAutoFallback(turn, context);
-                    }
-                  }),
-                )
-                .pipe(Effect.ensuring(wakeBackgroundWaits)),
+                  }
+                  yield* handleSdkMessage({ query: querySession, message });
+                  if (isInit) {
+                    const turn = yield* Ref.get(activeTurn);
+                    if (turn !== null) yield* announceAutoFallback(turn, context);
+                  }
+                  yield* wakeBackgroundWaits;
+                }),
+              ),
             ),
             Effect.exit,
             Effect.flatMap(

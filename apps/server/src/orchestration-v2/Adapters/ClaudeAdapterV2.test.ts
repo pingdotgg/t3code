@@ -11708,6 +11708,28 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       session_id: WAKE_NATIVE_SESSION,
     });
 
+  const backgroundWaitCallFrame = (taskIds: ReadonlyArray<string>) =>
+    claudeSdkFrame({
+      type: "assistant",
+      uuid: "00000000-0000-4000-8000-000000000412",
+      session_id: WAKE_NATIVE_SESSION,
+      parent_tool_use_id: null,
+      message: {
+        id: "msg_background_wait_call",
+        type: "message",
+        role: "assistant",
+        model: "claude-sonnet-4-6",
+        content: [
+          {
+            type: "tool_use",
+            id: "toolu-background-wait-call",
+            name: "mcp__t3-code__t3_background_wait",
+            input: { taskIds },
+          },
+        ],
+      },
+    });
+
   it.effect("holds only the background tasks the agent marks awaited, until they end", () =>
     Effect.gen(function* () {
       const harness = yield* makeWakeHarness;
@@ -11859,80 +11881,14 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("registers a background wait that arrives before the stream delivers its task", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeWakeHarness;
-      const now = yield* DateTime.now;
-      const awaitBackgroundTasks = harness.runtime.awaitBackgroundTasks;
-      if (awaitBackgroundTasks === undefined) {
-        throw new Error("Claude adapter runtime must expose awaitBackgroundTasks.");
-      }
-      yield* harness.runtime.startTurn(
-        makeClaudeTestTurnInput({
-          threadId: harness.threadId,
-          providerThread: harness.providerThread,
-          now,
-          attemptId: RunAttemptId.make("attempt-claude-await-before-roster"),
-          text: "Run the tests in the background.",
-          attachments: [],
-        }),
-      );
-      // The MCP call reaches the server on its own channel, ahead of the unread SDK stream.
-      const wait = yield* awaitBackgroundTasks({
-        providerThread: harness.providerThread,
-        taskIds: [WAKE_TASK_ID],
-        awaited: true,
-      }).pipe(Effect.forkScoped);
-      yield* Effect.yieldNow;
-      yield* Queue.offer(
-        harness.sdkMessages,
-        claudeSdkFrame({
-          type: "system",
-          subtype: "background_tasks_changed",
-          tasks: [{ task_id: WAKE_TASK_ID, task_type: "local_bash", description: WAKE_TASK_ID }],
-          uuid: "00000000-0000-4000-8000-000000000401",
-          session_id: WAKE_NATIVE_SESSION,
-        }),
-      );
-      assert.deepStrictEqual((yield* Fiber.join(wait)).matched, [WAKE_TASK_ID]);
-      yield* Queue.offer(harness.sdkMessages, turnOneResult);
-      yield* Queue.take(harness.terminalReceipts);
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
-        ),
-      ),
-    ),
-  );
-
-  const backgroundWaitCallFrame = (taskIds: ReadonlyArray<string>) =>
-    claudeSdkFrame({
-      type: "assistant",
-      uuid: "00000000-0000-4000-8000-000000000412",
-      session_id: WAKE_NATIVE_SESSION,
-      parent_tool_use_id: null,
-      message: {
-        id: "msg_background_wait_call",
-        type: "message",
-        role: "assistant",
-        model: "claude-sonnet-4-6",
-        content: [
-          {
-            type: "tool_use",
-            id: "toolu-background-wait-call",
-            name: "mcp__t3-code__t3_background_wait",
-            input: { taskIds },
-          },
-        ],
-      },
-    });
-
   it.effect.each([
+    {
+      name: "registers a wait that arrives before the stream delivers its task",
+      taskIds: [WAKE_TASK_ID],
+      read: [],
+      unread: [roster([WAKE_TASK_ID], "00000000-0000-4000-8000-000000000401")],
+      matched: [WAKE_TASK_ID],
+    },
     {
       name: "refuses a task that never started once the stream reads the waiting call",
       taskIds: ["never-started"],
