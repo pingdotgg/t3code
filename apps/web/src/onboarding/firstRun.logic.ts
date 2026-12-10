@@ -27,8 +27,6 @@ interface FirstRunWorkspaceInput {
     readonly id: string;
     readonly projectId: string;
     readonly environmentId: string;
-    readonly createdBy: string;
-    readonly creationSource: string;
     readonly latestRun: unknown;
     readonly latestUserMessageAt: string | null;
     readonly runtime: unknown;
@@ -79,15 +77,10 @@ export function isFreshFirstRunWorkspace(input: FirstRunWorkspaceInput): boolean
 
   const bootstrapProject = input.projects[0];
   const bootstrapThread = input.threads[0];
-  // A restart reuses the startup project and thread, so a thread the server made at startup
-  // proves the workspace came from a first run as well as one made by this start.
-  const threadFromStartup =
-    bootstrapThread === undefined ||
-    input.bootstrapThreadCreated === true ||
-    (bootstrapThread.createdBy === "system" && bootstrapThread.creationSource === "server");
   if (bootstrapProject !== undefined) {
+    // A restart reuses the startup project; with no thread in it, nothing has been used yet.
     if (
-      (input.bootstrapProjectCreated !== true && !threadFromStartup) ||
+      (input.bootstrapProjectCreated !== true && bootstrapThread !== undefined) ||
       input.bootstrapProjectId !== bootstrapProject.id ||
       input.serverCwd === null ||
       bootstrapProject.environmentId !== input.primaryEnvironmentId ||
@@ -104,7 +97,7 @@ export function isFreshFirstRunWorkspace(input: FirstRunWorkspaceInput): boolean
 
   return (
     bootstrapProject !== undefined &&
-    threadFromStartup &&
+    input.bootstrapThreadCreated === true &&
     input.bootstrapThreadId === bootstrapThread.id &&
     bootstrapThread.environmentId === input.primaryEnvironmentId &&
     bootstrapThread.projectId === bootstrapProject.id &&
