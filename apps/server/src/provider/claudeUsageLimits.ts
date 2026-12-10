@@ -194,9 +194,11 @@ function isUncountedWeeklyWindow(
   const weekly = rateLimits.seven_day;
   if (!session || !weekly || weekly.utilization !== 0) return false;
   if (typeof session.utilization !== "number" || session.utilization <= 0) return false;
-  const sessionStart = Date.parse(session.resets_at ?? "") - SESSION_MINS * 60_000;
-  const weekStart = Date.parse(weekly.resets_at ?? "") - WEEK_MINS * 60_000;
-  if (!Number.isFinite(sessionStart) || !Number.isFinite(weekStart)) return false;
+  const sessionReset = session.resets_at ? DateTime.make(session.resets_at) : Option.none();
+  const weekReset = weekly.resets_at ? DateTime.make(weekly.resets_at) : Option.none();
+  if (Option.isNone(sessionReset) || Option.isNone(weekReset)) return false;
+  const sessionStart = DateTime.toEpochMillis(sessionReset.value) - SESSION_MINS * 60_000;
+  const weekStart = DateTime.toEpochMillis(weekReset.value) - WEEK_MINS * 60_000;
   return weekStart <= sessionStart;
 }
 
