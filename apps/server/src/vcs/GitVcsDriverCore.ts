@@ -653,6 +653,10 @@ const GIT_FAILURE_REASON_PATTERNS: ReadonlyArray<readonly [RegExp, GitCommandFai
   // The same prefix also reports permission errors, which retrying cannot fix.
   [/could not lock config file .+: File exists/i, "config_locked"],
   [
+    /object file .+ is empty|loose object [0-9a-f]+ .*is corrupt|missing object [0-9a-f]+ for refs\//i,
+    "corrupt_repository",
+  ],
+  [
     /(?:authentication failed|could not read Username|could not read Password|permission denied \([a-z-]+(?:,[a-z-]+)*\)|permission denied, please try again)/i,
     "authentication_failed",
   ],
@@ -688,13 +692,15 @@ const GIT_FAILURE_REASON_DETAILS: Partial<Record<GitCommandFailureReason, string
     "The remote has commits this branch doesn't have. Pull or rebase, then push again.",
   config_locked:
     "Another Git process kept the repository's config locked. Wait for it to finish, then retry.",
+  corrupt_repository:
+    "The Git repository has missing or corrupt objects. Run git fsck in the repository to inspect and repair it.",
 };
 
-function gitFailureDetail(reason: GitCommandFailureReason | null): string {
-  return (
-    (reason === null ? undefined : GIT_FAILURE_REASON_DETAILS[reason]) ??
-    "Git command exited with a non-zero status."
-  );
+function gitFailureDetail(
+  reason: GitCommandFailureReason | null,
+  fallback = "Git command exited with a non-zero status.",
+): string {
+  return (reason === null ? undefined : GIT_FAILURE_REASON_DETAILS[reason]) ?? fallback;
 }
 
 // Existing non-commit objects share the missing-ref fatal diagnostic; Git
@@ -1851,7 +1857,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           new GitCommandError({
             ...gitCommandContext({ operation, cwd, args }),
             ...(reason === null ? {} : { reason }),
-            detail: options.fallbackErrorDetail ?? gitFailureDetail(reason),
+            detail: gitFailureDetail(reason, options.fallbackErrorDetail),
             ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
             stdoutLength: result.stdout.length,
             stderrLength: result.stderr.length,

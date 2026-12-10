@@ -2,6 +2,7 @@ import { vi } from "vite-plus/test";
 import {
   EnvironmentId,
   AuthSourceControlWriteScope,
+  GitCommandError,
   WS_METHODS,
   type VcsListRefsInput,
   type VcsListRefsResult,
@@ -21,6 +22,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as TestClock from "effect/testing/TestClock";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import {
@@ -655,6 +657,46 @@ describe("cached VCS refs", () => {
       ).pipe(Stream.take(2), Stream.runCollect);
 
       expect(refs).toEqual([CACHED_REFS, LIVE_REFS]);
+    }),
+  );
+
+  it.effect("reports a Git failure that outlasts its retries instead of loading forever", () =>
+    Effect.gen(function* () {
+      const failures = yield* Queue.unbounded<void>();
+      const gitError = new GitCommandError({
+        operation: "GitVcsDriver.listRefs.snapshotRefs",
+        command: "git",
+        cwd: "/repo",
+        detail: "Git ref snapshot enumeration failed.",
+      });
+      const client = {
+        [WS_METHODS.vcsListRefs]: () =>
+          Queue.offer(failures, undefined).pipe(Effect.andThen(Effect.fail(gitError))),
+      } as unknown as WsRpcProtocolClient;
+      const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+        target: TARGET,
+        state: yield* SubscriptionRef.make(CONNECTED_CONNECTION_STATE),
+        session: yield* SubscriptionRef.make(Option.some(session(client))),
+        prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
+        connect: Effect.void,
+        disconnect: Effect.void,
+        retryNow: Effect.void,
+      } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+
+      const fiber = yield* Stream.unwrap(
+        makeCachedVcsRefsChanges({ cwd: "/repo", limit: 100 }).pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          Effect.provideService(Persistence.EnvironmentCacheStore, cacheWithRefs(Option.none())),
+        ),
+      ).pipe(Stream.runDrain, Effect.flip, Effect.forkChild);
+
+      // A lock clears within a retry or two; both are spent before the failure is reported.
+      yield* Queue.take(failures);
+      yield* TestClock.adjust("30 seconds");
+      yield* Queue.take(failures);
+      yield* TestClock.adjust("30 seconds");
+      yield* Queue.take(failures);
+      expect(yield* Fiber.join(fiber)).toBe(gitError);
     }),
   );
 

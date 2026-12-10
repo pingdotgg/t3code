@@ -31,10 +31,15 @@ import {
   type ThreadSearchResultsState,
   type ThreadSearchScope,
 } from "@t3tools/client-runtime/state/thread-search";
-import { THREAD_SEARCH_QUERY_MAX_LENGTH, trimAsciiWhitespace } from "@t3tools/contracts";
+import {
+  GitCommandError,
+  THREAD_SEARCH_QUERY_MAX_LENGTH,
+  trimAsciiWhitespace,
+} from "@t3tools/contracts";
 import { messageSearchTokens } from "@t3tools/shared/paletteSearch";
 import { useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
+import * as Schema from "effect/Schema";
 import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -61,6 +66,7 @@ const THREAD_SEARCH_MULTI_ENV_DEBOUNCE_MS = 180;
 const VCS_REF_LIST_LIMIT = 100;
 const EMPTY_REFS: ReadonlyArray<VcsRef> = [];
 const INITIAL_BRANCH_CURSORS = [undefined] as const;
+const isGitCommandError = Schema.is(GitCommandError);
 const EMPTY_THREAD_SEARCH_MATCHES: ReadonlyArray<EnvironmentThreadSearchMatch> = Object.freeze([]);
 const EMPTY_THREAD_SEARCH_ATOM = Atom.make<ThreadSearchResultsState>({
   matches: EMPTY_THREAD_SEARCH_MATCHES,
@@ -436,6 +442,8 @@ export function usePaginatedBranches(
     failed?._tag === "Failure"
       ? (() => {
           const cause = Cause.squash(failed.cause);
+          // A Git failure's message leads with its operation and cwd; the detail is the part to read.
+          if (isGitCommandError(cause)) return cause.detail;
           return cause instanceof Error && cause.message.trim().length > 0
             ? cause.message
             : resolve(msg("Failed to load refs."));

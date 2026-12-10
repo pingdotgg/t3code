@@ -21,6 +21,7 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import type { DraftAttachment } from "../../state/composerAttachments.ts";
+import { formatQueryError } from "../../state/forge.ts";
 import { readEnvironmentReady } from "../../state/threadOutbox.ts";
 import {
   type NewChatDraft,
@@ -244,6 +245,9 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     const ready = environmentId !== null && readEnvironmentReady(environmentId);
     if (ready && branchesResult._tag === "Initial" && project !== null && !isScratchDraft)
       return m(msg("Still reading the project's branches."));
+    // A failed read says nothing about the project being a repository, so nothing starts on it.
+    if (ready && branchesResult._tag === "Failure" && branchList === null && !isScratchDraft)
+      return formatQueryError(branchesResult.cause, mNow);
     setSubmitting(true);
     const result = await startNewChat({
       draft: effective,

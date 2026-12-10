@@ -60,6 +60,8 @@ const VCS_REFS_RETRY_SCHEDULE = Schedule.exponential("1 second").pipe(
   ),
 );
 
+const VCS_REFS_GIT_FAILURE_RETRIES = 2;
+
 function canUseVcsRefsCache(input: VcsListRefsInput): boolean {
   return (
     input.query === undefined &&
@@ -209,33 +211,40 @@ export const makeCachedVcsRefsChanges = Effect.fn("CachedVcsRefsState.makeChange
   const refreshedRefs = SubscriptionRef.changes(supervisor.session).pipe(
     Stream.map(Option.getOrNull),
     Stream.changes,
-    Stream.switchMap((session) =>
-      session === null
-        ? Stream.empty
-        : Stream.fromEffect(
-            refresh().pipe(
-              // Session removal can precede switchMap cancelling this refresh.
-              Effect.catchTags({ EnvironmentRpcUnavailableError: () => Effect.never }),
-              Effect.tapError((error) =>
-                Effect.logWarning("Could not refresh Git refs.").pipe(
-                  Effect.annotateLogs({
-                    environmentId,
-                    cwd: input.cwd,
-                    ...safeErrorLogAttributes(error),
-                  }),
-                ),
-              ),
-            ),
-          ).pipe(
-            Stream.retry(VCS_REFS_RETRY_SCHEDULE),
-            Stream.filterMap((refs) =>
-              Option.match(refs, {
-                onNone: () => Result.failVoid,
-                onSome: Result.succeed,
+    Stream.switchMap((session) => {
+      if (session === null) return Stream.empty;
+      let gitFailures = 0;
+      return Stream.fromEffect(
+        refresh().pipe(
+          // Session removal can precede switchMap cancelling this refresh.
+          Effect.catchTags({ EnvironmentRpcUnavailableError: () => Effect.never }),
+          Effect.tapError((error) =>
+            Effect.logWarning("Could not refresh Git refs.").pipe(
+              Effect.annotateLogs({
+                environmentId,
+                cwd: input.cwd,
+                ...safeErrorLogAttributes(error),
               }),
             ),
           ),
-    ),
+          // A connection heals by itself, so those failures retry for as long as the list is open.
+          // Git answering with an error is the repository's state: past a lock's lifetime it is
+          // reported, or the list would stay loading with nothing to tell the user why.
+          Effect.retry({
+            schedule: VCS_REFS_RETRY_SCHEDULE,
+            while: (error) =>
+              error._tag !== "GitCommandError" || ++gitFailures <= VCS_REFS_GIT_FAILURE_RETRIES,
+          }),
+        ),
+      ).pipe(
+        Stream.filterMap((refs) =>
+          Option.match(refs, {
+            onNone: () => Result.failVoid,
+            onSome: Result.succeed,
+          }),
+        ),
+      );
+    }),
   );
 
   return Stream.concat(cachedRefs, refreshedRefs);

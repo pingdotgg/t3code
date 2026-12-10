@@ -741,15 +741,19 @@ export function NewTaskDraftScreen(props: {
   // an empty loading surface here flashes between two already-cached threads.
   if (!selectedProject) return null;
 
+  const needsBaseBranch =
+    flow.workspaceMode === "worktree" &&
+    (!flow.isGitRepoKnown || (flow.isGitRepo && !flow.selectedBranchName));
+  // With no branches to pick from, asking for one would hide why there are none.
+  const baseBranchError = needsBaseBranch ? flow.branchesError : null;
   const setupBlockReason =
     isIncomingShareReady && !isImportingShare
       ? cloneBlocksStart
         ? gt`Wait for the project clone to finish.`
         : flow.submitting
           ? gt`Starting the thread…`
-          : flow.workspaceMode === "worktree" &&
-              (!flow.isGitRepoKnown || (flow.isGitRepo && !flow.selectedBranchName))
-            ? gt`Choose a base branch before creating a worktree.`
+          : needsBaseBranch
+            ? (baseBranchError ?? gt`Choose a base branch before creating a worktree.`)
             : null
       : gt`Wait for shared content to finish importing.`;
   const chooseProject = () => {
@@ -1028,6 +1032,11 @@ export function NewTaskDraftScreen(props: {
       ) : null}
       {viewportHeight < SHORT_DRAFT_VIEWPORT_HEIGHT ? contextControls : null}
       {flow.canChooseWorkspace ? workspaceControls : null}
+      {flow.canChooseWorkspace && baseBranchError !== null ? (
+        <Text accessibilityRole="alert" className="px-4 pt-1 text-sm text-danger-foreground">
+          {baseBranchError}
+        </Text>
+      ) : null}
     </View>
   );
 

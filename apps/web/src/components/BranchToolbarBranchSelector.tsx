@@ -412,19 +412,21 @@ export function BranchToolbarBranchSelector({
         : null;
   const [isBranchActionPending, startBranchActionTransition] = useTransition();
   const totalBranchCount = branchRefState.data?.totalCount ?? 0;
-  const branchStatusText = branchRefState.isLoadingFirstPage
-    ? gt`Loading refs...`
-    : isFetchingNextPage
-      ? gt`Loading more refs...`
-      : hasNextPage
-        ? gt`${plural(
-            { total: totalBranchCount },
-            {
-              one: part`Showing ${{ shown: refs.length }} of ${{ total: totalBranchCount }} refs`,
-              other: part`Showing ${{ shown: refs.length }} of ${{ total: totalBranchCount }} refs`,
-            },
-          )}`
-        : null;
+  const branchStatusText =
+    branchRefState.error ??
+    (branchRefState.isLoadingFirstPage
+      ? gt`Loading refs...`
+      : isFetchingNextPage
+        ? gt`Loading more refs...`
+        : hasNextPage
+          ? gt`${plural(
+              { total: totalBranchCount },
+              {
+                one: part`Showing ${{ shown: refs.length }} of ${{ total: totalBranchCount }} refs`,
+                other: part`Showing ${{ shown: refs.length }} of ${{ total: totalBranchCount }} refs`,
+              },
+            )}`
+          : null);
 
   const copyBranchName = (branchName: string) => {
     void writeTextToClipboard(branchName, {
@@ -749,6 +751,8 @@ export function BranchToolbarBranchSelector({
   const handleOpenChange = (open: boolean) => {
     setIsBranchMenuOpen(open);
     if (open && !isBranchMenuOpen && branchCwd !== null) {
+      // A failed list has no digest for the status refresh to compare, so it is asked for again.
+      if (branchRefState.error !== null) branchRefState.refresh();
       void refreshLocalStatusForPicker({
         environmentId,
         input: { cwd: branchCwd },

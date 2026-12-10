@@ -143,6 +143,7 @@ import {
   fileAttachmentCapabilityBlockReason,
 } from "./composerAttachmentFiles";
 import { useLinkedEnvironments } from "../../state/peerLinks";
+import { readBranchListError } from "../../state/queries";
 import { readEnvironmentScope, readPreparedConnection } from "../../state/session";
 import { ensureWorktreeLayoutApproved } from "../../worktreeLayoutApproval";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
@@ -1095,9 +1096,11 @@ export function useComposerSend(input: ComposerSendInput) {
       freshContext: freshArm !== undefined,
     });
     if (missingWorktreeBaseBranch) {
+      // With no branches to pick from, asking for one would hide why there are none.
       setThreadError(
         threadIdForSend,
-        m(msg("Select a base branch before sending in New worktree mode.")),
+        readBranchListError(environmentId, activeProject.workspaceRoot) ??
+          m(msg("Select a base branch before sending in New worktree mode.")),
       );
       return;
     }

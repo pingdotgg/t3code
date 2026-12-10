@@ -536,6 +536,37 @@ it.effect.each(["origin"] as const)(
     }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("names a corrupt object behind a ref when listing refs fails", () =>
+  Effect.gen(function* () {
+    const driver = yield* GitVcsDriver.GitVcsDriver;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const pathService = yield* Path.Path;
+    const cwd = yield* makeTmpDir();
+    const { initialBranch } = yield* initRepoWithCommit(cwd);
+    yield* git(cwd, ["checkout", "-b", "remote-tip"]);
+    yield* git(cwd, ["commit", "--allow-empty", "-m", "remote tip"]);
+    const remoteSha = (yield* git(cwd, ["rev-parse", "HEAD"])).trim();
+    yield* git(cwd, ["checkout", initialBranch]);
+    yield* git(cwd, ["update-ref", "refs/remotes/origin/main", remoteSha]);
+    yield* git(cwd, ["branch", "-D", "remote-tip"]);
+    // What an unclean shutdown leaves: the ref survives, its loose object is zero bytes.
+    const objectPath = pathService.join(
+      cwd,
+      ".git",
+      "objects",
+      remoteSha.slice(0, 2),
+      remoteSha.slice(2),
+    );
+    yield* fileSystem.chmod(objectPath, 0o644);
+    yield* fileSystem.writeFileString(objectPath, "");
+
+    const error = yield* driver.listRefs({ cwd, refresh: true }).pipe(Effect.flip);
+
+    assert.deepInclude(error, { reason: "corrupt_repository" });
+    assert.include(error.detail, "git fsck");
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect.each([{ hookExitCode: 0, commonDirFailure: "none" }])(
   "invalidates sibling worktree refs and status after checkout hook exit $hookExitCode with common-dir failure $commonDirFailure",
   ({ hookExitCode, commonDirFailure }) =>

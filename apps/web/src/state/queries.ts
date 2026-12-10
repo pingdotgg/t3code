@@ -16,6 +16,7 @@ import {
   type ThreadSearchScope,
 } from "@t3tools/client-runtime/state/thread-search";
 import {
+  GitCommandError,
   ProjectSearchContentsError,
   PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH,
   THREAD_SEARCH_QUERY_MAX_LENGTH,
@@ -252,6 +253,26 @@ const vcsRefPagesAtom = Atom.family((pagesKey: string) => {
   );
 });
 
+const isGitCommandError = Schema.is(GitCommandError);
+
+// A Git failure's message leads with its operation and cwd; the detail is the part to read.
+function branchListErrorText(cause: Cause.Cause<unknown>, resolve: MessageResolver): string {
+  const error = Cause.squash(cause);
+  if (isGitCommandError(error)) return error.detail;
+  return (
+    (error instanceof Error ? errorDisplayMessage(error, resolve) : null) ??
+    resolve(msg("Failed to load refs."))
+  );
+}
+
+/** Why the branch list a mounted picker reads for this checkout failed to load, if it did. */
+export function readBranchListError(environmentId: EnvironmentId, cwd: string): string | null {
+  const result = appAtomRegistry.get(
+    vcsRefPageAtom(JSON.stringify([environmentId, cwd, ""]), undefined),
+  );
+  return result._tag === "Failure" ? branchListErrorText(result.cause, m) : null;
+}
+
 export function usePaginatedBranches(target: VcsRefTarget, resolve: MessageResolver = m) {
   // Leave unkeyed; mismatches already reset cursors, and a seeded key would break caching across the hook.
   const [pagination, setPagination] = useState<{
@@ -301,16 +322,7 @@ export function usePaginatedBranches(target: VcsRefTarget, resolve: MessageResol
   }
   const shownData = isLoadingFirstPage && settled?.sourceKey === sourceKey ? settled.data : data;
   const isFetchingNextPage = isPaginatedBranchesNextPagePending(results);
-  const error =
-    failed?._tag === "Failure"
-      ? (() => {
-          const cause = Cause.squash(failed.cause);
-          return (
-            (cause instanceof Error ? errorDisplayMessage(cause, resolve) : null) ??
-            resolve(msg("Failed to load refs."))
-          );
-        })()
-      : null;
+  const error = failed?._tag === "Failure" ? branchListErrorText(failed.cause, resolve) : null;
   const refresh = () => {
     setPagination({ targetKey, cursors: INITIAL_BRANCH_CURSORS });
     if (targetKey !== null) {
