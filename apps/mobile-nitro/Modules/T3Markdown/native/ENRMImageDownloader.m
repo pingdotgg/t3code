@@ -56,9 +56,18 @@ static UIImage *T3MarkdownLoadLocalImage(NSString *url)
   NSRange comma = [url rangeOfString:@","];
   if (comma.location == NSNotFound) return nil;
   NSString *meta = [[url substringToIndex:comma.location] lowercaseString];
-  NSString *payload = [[[url substringFromIndex:comma.location + 1] componentsSeparatedByString:@"#"] firstObject];
+  NSString *payload = [url substringFromIndex:comma.location + 1];
   BOOL base64 = [[meta componentsSeparatedByString:@";"] containsObject:@"base64"];
   BOOL svgText = !base64 && [[[meta componentsSeparatedByString:@";"] firstObject] isEqualToString:@"data:image/svg+xml"];
+  NSUInteger fragmentStart = 0;
+  if (svgText) {
+    NSRange literalEnd = [payload rangeOfString:@">" options:NSBackwardsSearch];
+    NSRange encodedEnd = [payload rangeOfString:@"%3e" options:NSBackwardsSearch | NSCaseInsensitiveSearch];
+    if (literalEnd.location != NSNotFound) fragmentStart = literalEnd.location;
+    if (encodedEnd.location != NSNotFound) fragmentStart = MAX(fragmentStart, encodedEnd.location);
+  }
+  NSRange fragment = [payload rangeOfString:@"#" options:0 range:NSMakeRange(fragmentStart, payload.length - fragmentStart)];
+  if (fragment.location != NSNotFound) payload = [payload substringToIndex:fragment.location];
   NSData *bytes = T3MarkdownDataImagePayload(payload, svgText);
   if (bytes == nil) return nil;
   NSData *data = base64

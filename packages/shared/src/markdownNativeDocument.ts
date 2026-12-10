@@ -759,11 +759,20 @@ export function markdownReferenceDefinitionsForFragments(
     const labels = new Set(
       [...flattened.matchAll(/\[((?:\\.|[^\]\\[])*)\]/g)].map((match) => match[1]!),
     );
-    const identifiers = new Set(
-      [...labels].every((label) => /^[a-z0-9_-]+$/i.test(label))
-        ? [...labels].map((label) => label.toLowerCase())
-        : firstDefinitions.keys(),
-    );
+    const identifiers = new Set<string>();
+    for (const label of labels) {
+      // Raw scans include quote prefixes that mdast removes from continued labels.
+      for (const candidate of [label, label.replace(/(\r\n|[\r\n])[ \t]*(?:>[ \t]*)+/g, "$1")]) {
+        const identifier = candidate
+          .replaceAll("\0", "\uFFFD")
+          .replace(/[\t\n\r ]+/g, " ")
+          .replace(/^ | $/g, "")
+          .toLowerCase()
+          .toUpperCase()
+          .toLowerCase();
+        if (firstDefinitions.has(identifier)) identifiers.add(identifier);
+      }
+    }
     const candidates = [...identifiers]
       .flatMap((identifier) => {
         const definition = firstDefinitions.get(identifier);

@@ -257,8 +257,7 @@ const MarkdownText = memo(function MarkdownText(props: {
       }
       if (imagePress !== undefined) {
         view.setOnImagePress((url) => {
-          const href = imageHrefByUrl.get(url) ?? url;
-          imagePress(authoredImageHrefByUrl?.get(href) ?? href);
+          imagePress(authoredImageHrefByUrl?.get(url) ?? imageHrefByUrl.get(url) ?? url);
         });
       }
       if (onTaskListItemPress !== undefined) {

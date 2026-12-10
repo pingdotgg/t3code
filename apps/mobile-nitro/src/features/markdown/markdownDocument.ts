@@ -384,6 +384,7 @@ export type MarkdownPart =
       readonly line: number;
       readonly text: string;
       readonly imageHrefByUrl?: ReadonlyMap<string, string>;
+      readonly images?: ReadonlyArray<MarkdownImage>;
     }
   | {
       readonly kind: "image";
@@ -807,14 +808,15 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
     const part = parts[partIndex];
     if (part?.kind !== "markdown") continue;
     const imageHrefByUrl = new Map<string, string>();
+    const images =
+      hiddenImageUrls.size > 0 ? extractInlineMarkdownImages(part.text, definitions) : undefined;
     const [bom, text] = splitLeadingBom(
       rewriteImageUrls(
         part.text,
         hiddenImageUrls,
         false,
-        (href, rendered, serialized) => {
-          if (href !== rendered) imageHrefByUrl.set(rendered, href);
-          if (href !== serialized) imageHrefByUrl.set(serialized, href);
+        (href, rendered) => {
+          imageHrefByUrl.set(rendered, href);
         },
         undefined,
         undefined,
@@ -826,6 +828,7 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
       ...part,
       text: `${bom}${prefix}${text}`,
       ...(imageHrefByUrl.size > 0 ? { imageHrefByUrl } : {}),
+      ...(images !== undefined ? { images } : {}),
     };
   }
   return parts;
@@ -835,12 +838,15 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
  * Extracts inline markdown image destinations that remained inside a markdown text part
  * (e.g. inside bullet lists, blockquotes, tables, or mid-sentence prose), outside fenced code.
  */
-export function extractInlineMarkdownImages(markdown: string): ReadonlyArray<MarkdownImage> {
+export function extractInlineMarkdownImages(
+  markdown: string,
+  referenceDefinitions?: ReadonlyMap<string, string>,
+): ReadonlyArray<MarkdownImage> {
   if (!markdown.includes("![") && !/<img(?=[\s/>])/i.test(markdown)) return [];
   const rawLines = markdown.split(/\r\n|[\r\n]/);
-  const definitions = markdown.includes("]:")
-    ? collectReferenceDefinitions(markdown)
-    : new Map<string, string>();
+  const definitions =
+    referenceDefinitions ??
+    (markdown.includes("]:") ? collectReferenceDefinitions(markdown) : new Map<string, string>());
   const images: MarkdownImage[] = [];
   const seen = new Set<string>();
   const skipCode = codeSkipper(markdown);
@@ -1006,7 +1012,9 @@ function rewriteImageUrls(
             const destination = replacement ?? parsed.image.url;
             onRewrittenImage?.(
               parsed.image.url,
-              decodeMarkdownDestination(destination),
+              isWindowsAbsolutePath(destination)
+                ? decodeHtmlAttr(destination)
+                : decodeMarkdownDestination(destination),
               destination,
             );
           }

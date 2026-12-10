@@ -1331,7 +1331,7 @@ private constructor(
             },
           )
           i += 2
-          while (i < lines.size && lines[i].isNotBlank() && lines[i].contains("|") &&
+          while (i < lines.size && lines[i].isNotBlank() &&
             !UL_RE.matches(lines[i]) && !OL_RE.matches(lines[i]) && !startsBlock(lines[i].trim()) &&
             (!lines[i].trimStart().startsWith("<") || htmlBlockEnd(lines, i, if (tableInList) tableContent else 0) == i) &&
             (!tableInList || indentation(lines[i]) >= tableContent)) {
@@ -1545,14 +1545,41 @@ private constructor(
         while (at >= 0 && markdown[at] != '\r' && markdown[at] != '\n') at--
         return at + 1
       }
+      fun startsTailTable(headerStart: Int, headerEnd: Int, delimiterStart: Int, delimiterEnd: Int): Boolean {
+        val rawHeader = markdown.substring(headerStart, headerEnd)
+        val header = rawHeader.replaceFirst(TASK_QUOTE_PREFIX_RE, "")
+        val parsed = tableHeader(header) ?: return false
+        var ownerContent = 0
+        if (parsed.markers.isEmpty()) {
+          val quoteDepth = TASK_QUOTE_PREFIX_RE.find(rawHeader)!!.value.count { it == '>' }
+          var minimumIndent = indentation(header)
+          var cursor = headerStart
+          while (cursor > 0 && minimumIndent > 0) {
+            var previousEnd = cursor - 1
+            if (previousEnd > 0 && markdown[previousEnd] == '\n' && markdown[previousEnd - 1] == '\r') previousEnd--
+            val previousStart = lineStart(previousEnd - 1)
+            val raw = markdown.substring(previousStart, previousEnd)
+            cursor = previousStart
+            if (raw.isBlank()) continue
+            val prefix = TASK_QUOTE_PREFIX_RE.find(raw)!!.value
+            if (prefix.count { it == '>' } != quoteDepth) break
+            val body = raw.substring(prefix.length)
+            if (body.isBlank()) continue
+            val marker = tableHeader(body)?.markers?.lastOrNull { it.content <= minimumIndent }
+            if (marker != null) {
+              ownerContent = marker.content
+              break
+            }
+            minimumIndent = minOf(minimumIndent, indentation(body))
+          }
+        }
+        return startsTable(listOf(header, markdown.substring(delimiterStart, delimiterEnd).replaceFirst(TASK_QUOTE_PREFIX_RE, "")), 0, ownerContent)
+      }
       val lastStart = lineStart(end - 1)
       var previousEnd = lastStart - 1
       if (previousEnd > 0 && markdown[previousEnd] == '\n' && markdown[previousEnd - 1] == '\r') previousEnd--
       val previousStart = lineStart(previousEnd - 1)
-      val delimiter = previousEnd > 0 && startsTable(listOf(
-        markdown.substring(previousStart, previousEnd).replaceFirst(TASK_QUOTE_PREFIX_RE, ""),
-        markdown.substring(lastStart, end).replaceFirst(TASK_QUOTE_PREFIX_RE, ""),
-      ), 0)
+      val delimiter = previousEnd > 0 && startsTailTable(previousStart, previousEnd, lastStart, end)
       if (isTableRow(markdown, lastStart, end) && !delimiter) {
         var rowEnd = end
         while (rowEnd > lastStart && markdown[rowEnd - 1].isWhitespace()) rowEnd--
@@ -1569,7 +1596,7 @@ private constructor(
           val previousIsRow = previousEnd > 0 && (
             isTableRow(markdown, previousStart, previousEnd) ||
               TABLE_SEP_RE.matches(markdown.substring(previousStart, previousEnd).trim().trimStart('>', ' ')) ||
-              startsTable(listOf(markdown.substring(previousStart, previousEnd).replaceFirst(TASK_QUOTE_PREFIX_RE, ""), markdown.substring(rowStart, textEnd).replaceFirst(TASK_QUOTE_PREFIX_RE, "")), 0)
+              (if (rowStart == lastStart) delimiter else startsTailTable(previousStart, previousEnd, rowStart, textEnd))
             )
           if (!previousIsRow) end = rowStart
         }

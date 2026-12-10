@@ -193,6 +193,7 @@ describe("desktop-local media fallback", () => {
   // The remote is missing every file; the desktop has one at every absolute path.
   const makeFallback = Effect.fn("TestAssetUrl.makeFallback")(function* (expiresAt: number) {
     const calls: Array<EnvironmentId> = [];
+    let localMints = 0;
     const supervisor = (environmentId: EnvironmentId) =>
       Effect.gen(function* () {
         const session = {
@@ -203,7 +204,9 @@ describe("desktop-local media fallback", () => {
                 return environmentId === remote
                   ? Effect.fail(new AssetWorkspaceAssetNotFoundError({ resource }))
                   : Effect.succeed({
-                      relativeUrl: "/api/assets/t/local.png",
+                      relativeUrl:
+                        "/api/assets/t/local.png" +
+                        (localMints++ === 0 ? "" : `?mint=${localMints}`),
                       expiresAt,
                       fileRevision: "local-file",
                     });
@@ -259,14 +262,13 @@ describe("desktop-local media fallback", () => {
       Atom.runtime(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry)),
       Atom.make({ environmentId: local, httpBaseUrl: "https://media-local.test" }),
     );
-    const load = (source: string) => {
+    const load = (source: string, refresh = false) => {
       const media = resolveMediaSource(source, { threadId, workspaceRoot: "/tmp/repo" });
       if (media?.access !== "environment") throw new Error(`${source} is not host media`);
       calls.length = 0;
-      return AtomRegistry.getResult(
-        registry,
-        atoms.createUrl({ environmentId: remote, input: { resource: media.resource } }),
-      ).pipe(
+      const query = atoms.createUrl({ environmentId: remote, input: { resource: media.resource } });
+      if (refresh) registry.refresh(query);
+      return AtomRegistry.getResult(registry, query, { suspendOnWaiting: true }).pipe(
         Effect.result,
         Effect.map((result) => ({
           loaded: result._tag === "Success",
@@ -296,7 +298,7 @@ describe("desktop-local media fallback", () => {
       recordServerClock(remote, { serverTimeMs: 7_200_000, requestedAtMs: 0, receivedAtMs: 0 });
       recordServerClock(local, { serverTimeMs: -3_600_000, requestedAtMs: 0, receivedAtMs: 0 });
       try {
-        const fallback = yield* load("/tmp/repo/docs/report.png");
+        let fallback = yield* load("/tmp/repo/docs/report.png");
         expect(fallback).toMatchObject({
           loaded: true,
           calls: [remote, local],
@@ -308,6 +310,10 @@ describe("desktop-local media fallback", () => {
           },
         });
         expect((fallback.asset?.expiresAt ?? 0) - toServerClock(remote, clientNow)).toBe(3_600_000);
+        const refreshedFallback = yield* load("/tmp/repo/docs/report.png", true);
+        expect(refreshedFallback.asset?.relativeUrl).not.toBe(fallback.asset?.relativeUrl);
+        expect(refreshedFallback.calls).toEqual([remote, local]);
+        fallback = refreshedFallback;
         recordServerClock(remote, { serverTimeMs: 0, requestedAtMs: 0, receivedAtMs: 0 });
         expect((fallback.asset?.expiresAt ?? 0) - toServerClock(remote, clientNow)).toBe(3_600_000);
         expect(fallback.state?._tag === "Success" ? fallback.state.expiresAt : null).toBe(

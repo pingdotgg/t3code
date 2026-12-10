@@ -7,11 +7,15 @@ internal fun decodeDataImage(url: String): ByteArray? {
   val comma = url.indexOf(',')
   if (comma < 5) return null
   val meta = url.substring(5, comma)
-  val payload = url.substring(comma + 1).substringBefore('#')
-  if (meta.endsWith(";base64", ignoreCase = true)) {
+  val base64 = meta.endsWith(";base64", ignoreCase = true)
+  val literalPercent = !base64 && meta.substringBefore(';').equals("image/svg+xml", ignoreCase = true)
+  val raw = url.substring(comma + 1)
+  val markupEnd = if (literalPercent) maxOf(raw.lastIndexOf('>'), raw.lowercase().lastIndexOf("%3e"), 0) else 0
+  val fragment = raw.indexOf('#', markupEnd)
+  val payload = if (fragment >= 0) raw.substring(0, fragment) else raw
+  if (base64) {
     return Base64.decode(Uri.decode(payload), Base64.DEFAULT)
   }
-  val literalPercent = meta.substringBefore(';').equals("image/svg+xml", ignoreCase = true)
   val encoded = payload.toByteArray(Charsets.UTF_8)
   val decoded = ByteArray(encoded.size)
   var read = 0

@@ -34,6 +34,21 @@ describe("reuseUnchanged", () => {
     expect(next[0]!.models).toBe(previous[0]!.models);
     const dropped = reuseUnchanged({ a: 1, b: 2 }, { a: 1 });
     expect(dropped).toEqual({ a: 1 });
+    let clock = 1;
+    let reads = 0;
+    const live = {
+      get deadline() {
+        reads++;
+        return clock;
+      },
+    };
+    const shared = reuseUnchanged({ value: { deadline: 0 } }, { value: live });
+    expect(reads).toBe(0);
+    clock = 2;
+    expect(shared.value.deadline).toBe(2);
+    const fixed = reuseUnchanged(live, { deadline: 2 });
+    clock = 3;
+    expect(fixed.deadline).toBe(2);
   });
 });
 

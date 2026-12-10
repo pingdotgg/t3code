@@ -53,15 +53,16 @@ it("keeps a signed table image associated with its original gallery entry per re
     const original = `- Results\n\n  | Plot |\n  | --- |\n  | ![Plot][p] |\n\n![Outside](./outside.png)\n\n<details>\n[p]: ${spelling}\n</details>`;
     const fragment = markdownParts(original)[0];
     if (fragment?.kind !== "markdown") throw new Error("Missing retained table");
-    const plot = extractInlineMarkdownImages(fragment.text)
-      .map((image) => ({ ...image, url: fragment.imageHrefByUrl?.get(image.url) ?? image.url }))
-      .find((image) => image.alt === "Plot");
+    const plot = (fragment.images ?? extractInlineMarkdownImages(fragment.text)).find(
+      (image) => image.alt === "Plot",
+    );
     if (!plot) throw new Error("Missing reference image");
     const fragmentDocument = nativeMarkdownDocument(fragment.text);
-    for (const href of fragmentDocument.imageHrefByUrl.values()) {
-      if (fragment.imageHrefByUrl?.has(href))
-        expect(fragment.imageHrefByUrl.get(href)).toBe(plot.url);
-    }
+    const canonicalUrl = [...fragmentDocument.imageHrefByUrl.keys()].find(
+      (url) => fragment.imageHrefByUrl?.get(url) === plot.url,
+    );
+    expect(canonicalUrl).toBeDefined();
+    expect(fragment.imageHrefByUrl?.get(canonicalUrl!)).toBe(plot.url);
     const resolved = resolveMessageMedia(plot.url, plot.alt, baseContext);
     expect(resolved.kind).toBe("environment-image");
     if (resolved.kind !== "environment-image") throw new Error("Missing workspace image");

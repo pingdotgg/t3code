@@ -99,8 +99,14 @@ internal class TableGrid(
   val padH: Int,
   val padV: Int,
 ) {
-  val width = columnWidths.sum() + border
-  val height = rowHeights.sum() + border
+  val columnOffsets = IntArray(columnWidths.size + 1).also { offsets ->
+    for (index in columnWidths.indices) offsets[index + 1] = offsets[index] + columnWidths[index]
+  }
+  val rowOffsets = IntArray(rowHeights.size + 1).also { offsets ->
+    for (index in rowHeights.indices) offsets[index + 1] = offsets[index] + rowHeights[index]
+  }
+  val width = columnOffsets.last() + border
+  val height = rowOffsets.last() + border
 }
 
 internal class TableSegment(
@@ -569,12 +575,7 @@ private class TableGridView(context: Context) : View(context) {
         row, 1, column, 1, row == 0,
       ))
       node.isHeading = row == 0
-      var left = shown.border / 2f
-      for (index in 0 until column) left += shown.columnWidths[index]
-      var top = shown.border / 2f
-      for (index in 0 until row) top += shown.rowHeights[index]
-      node.setBoundsInParent(Rect(left.roundToInt(), top.roundToInt(),
-        (left + shown.columnWidths[column]).roundToInt(), (top + shown.rowHeights[row]).roundToInt()))
+      node.setBoundsInParent(cellBounds(shown, row, column))
       val actions = cellActions(id)
       if (actions.isNotEmpty()) {
         node.isClickable = true
@@ -583,6 +584,15 @@ private class TableGridView(context: Context) : View(context) {
       for ((index, action) in actions.withIndex()) {
         node.addAction(AccessibilityNodeInfoCompat.AccessibilityActionCompat(CELL_ACTION_START + index, action.label))
       }
+    }
+
+    override fun onVirtualViewKeyboardFocusChanged(id: Int, hasFocus: Boolean) {
+      if (!hasFocus) return
+      val shown = grid ?: return
+      val columns = shown.columnWidths.size
+      val cellId = id - virtualIdBase
+      if (columns == 0 || cellId !in 0 until shown.rowHeights.size * columns) return
+      requestRectangleOnScreen(cellBounds(shown, cellId / columns, cellId % columns), true)
     }
 
     override fun onPerformActionForVirtualView(id: Int, action: Int, arguments: Bundle?): Boolean {
@@ -596,6 +606,12 @@ private class TableGridView(context: Context) : View(context) {
       sendEventForVirtualView(id, AccessibilityEvent.TYPE_VIEW_CLICKED)
       return true
     }
+  }
+
+  private fun cellBounds(shown: TableGrid, row: Int, column: Int): Rect {
+    val half = shown.border / 2f
+    return Rect((shown.columnOffsets[column] + half).roundToInt(), (shown.rowOffsets[row] + half).roundToInt(),
+      (shown.columnOffsets[column + 1] + half).roundToInt(), (shown.rowOffsets[row + 1] + half).roundToInt())
   }
 
   private fun cellText(source: CharSequence): String {
