@@ -359,6 +359,10 @@ it.effect("the settings scope offers an offline environment, whose pages ask to 
       .toExist();
     yield* play.expect(Locator.text("Reconnect Build box to change its settings.")).toExist();
 
+    // Scheduled tasks shows a disconnected machine itself and keeps an open editor.
+    yield* router.push(AppRoute.SettingsSection({ params: { section: "scheduled-tasks" } }));
+    yield* play.expect(Locator.text("Reconnect Build box to change its settings.")).toBeAbsent();
+
     // Device pages and Projects show whatever the scope.
     yield* router.push(
       AppRoute.SettingsSection({

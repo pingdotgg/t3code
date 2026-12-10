@@ -1189,9 +1189,12 @@ const SettingsViewBase = SettingsDef.make({
             onPick: (environmentId) => SettingsMessage.SelectedEnvironment({ environmentId }),
           })
         : null;
-    // apps/web's SettingsScopeBoundary renders device pages and Projects whatever the scope.
+    // apps/web's SettingsScopeBoundary renders device pages, Projects and Scheduled tasks, which
+    // shows disconnected machines itself and keeps an open editor's draft, whatever the scope.
     const offlineScope =
-      showScope && activeSection !== "projects" ? offlineScopeOf(h.props) : undefined;
+      showScope && activeSection !== "projects" && activeSection !== "scheduled-tasks"
+        ? offlineScopeOf(h.props)
+        : undefined;
     const targetNotice = searchTargetNotice(h, m, h.props, model, scopeEnvironments, {
       agentFeedback: agentFeedbackSupport(h.queries.environmentConfigs),
     });
