@@ -86,6 +86,7 @@ import {
   acpToolCallDiffPatch,
   makeAcpAdapterV2,
   type AcpAdapterV2Flavor,
+  type AcpPromptBackgroundActivity,
   type AcpAdapterV2RuntimeInput,
 } from "@t3tools/provider-acp/server/adapter";
 
@@ -5451,29 +5452,30 @@ describe("AcpAdapterV2", () => {
     "extends the prompt inactivity deadline while background activity progresses or holds the deadline, and retires once it stops or defects",
     () =>
       Effect.gen(function* () {
-        let activity:
-          | { readonly holdsDeadline: boolean; readonly progressToken: string }
-          | undefined = { holdsDeadline: false, progressToken: "worker-1:10:0" };
+        let activity: AcpPromptBackgroundActivity | undefined = {
+          holdsDeadline: false,
+          progressTokens: ["worker-1:10:0", "worker-2:5:0"],
+        };
         const harness = yield* makePromptInactivityHarness({
           environment: () => ({ T3_ACP_HANG_PROMPT_FOREVER: "1" }),
           readPromptBackgroundActivity: () => Effect.sync(() => activity),
         });
         yield* harness.startTurn(1);
 
-        // Changing progressToken extends the deadline past 15 minutes.
-        activity = { holdsDeadline: false, progressToken: "worker-1:40:1" };
+        // An advancing worker extends the deadline past 15 minutes.
+        activity = { holdsDeadline: false, progressTokens: ["worker-1:40:1", "worker-2:5:0"] };
         yield* TestClock.adjust("15 minutes");
         assert.equal(yield* Queue.take(harness.inactivityChecks), "rearm");
         assert.isTrue(yield* harness.nextTurnRejected(2));
 
-        // holdsDeadline: true keeps the turn alive even with an unchanged progressToken.
-        activity = { holdsDeadline: true, progressToken: "worker-1:40:1" };
+        // holdsDeadline: true keeps the turn alive even with unchanged progress.
+        activity = { holdsDeadline: true, progressTokens: ["worker-1:40:1", "worker-2:5:0"] };
         yield* TestClock.adjust("15 minutes");
         assert.equal(yield* Queue.take(harness.inactivityChecks), "rearm");
         assert.isTrue(yield* harness.nextTurnRejected(2));
 
-        // Clearing holdsDeadline with no further progress retires after 15 minutes.
-        activity = { holdsDeadline: false, progressToken: "worker-1:40:1" };
+        // A worker that parks is not progress: the stalled one left retires after 15 minutes.
+        activity = { holdsDeadline: false, progressTokens: ["worker-2:5:0"] };
         yield* TestClock.adjust("15 minutes");
         assert.equal(yield* Queue.take(harness.inactivityChecks), "retired");
         const [silent] = yield* harness.terminals(1);
@@ -5497,7 +5499,7 @@ describe("AcpAdapterV2", () => {
           environment: () => ({ T3_ACP_HANG_PROMPT_FOREVER: "1" }),
           watchPromptOutcome: () => Effect.succeed(() => Effect.succeed("completed" as const)),
           readPromptBackgroundActivity: () =>
-            Effect.succeed({ holdsDeadline: false, progressToken: "worker-1:40:1" }),
+            Effect.succeed({ holdsDeadline: false, progressTokens: ["worker-1:40:1"] }),
         });
         yield* stalledHarness.startTurn(1);
         yield* TestClock.adjust("15 minutes");
@@ -5506,6 +5508,66 @@ describe("AcpAdapterV2", () => {
         assert.equal(stalled?.status, "failed");
         assert.include(stalled?.failure?.message, "15 minutes");
       }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
+  it.effect("bounds a hung background activity read and never holds Stop behind it", () =>
+    Effect.gen(function* () {
+      const reads = yield* Queue.unbounded<void>();
+      const hungRead = () =>
+        Queue.offer(reads, undefined).pipe(
+          Effect.andThen(Effect.promise(() => new Promise<never>(() => {}))),
+        );
+      // A hung baseline delays the send by the read bound, and a hung check still retires.
+      const hung = yield* makePromptInactivityHarness({
+        environment: () => ({ T3_ACP_HANG_PROMPT_FOREVER: "1" }),
+        readPromptBackgroundActivity: hungRead,
+      });
+      const sending = yield* hung.startTurn(1).pipe(Effect.forkScoped);
+      yield* Queue.take(reads);
+      yield* TestClock.adjust("5 seconds");
+      yield* Fiber.join(sending);
+      yield* TestClock.adjust("15 minutes");
+      yield* Queue.take(reads);
+      yield* TestClock.adjust("5 seconds");
+      assert.equal(yield* Queue.take(hung.inactivityChecks), "retired");
+      const [retired] = yield* hung.terminals(1);
+      assert.equal(retired?.status, "failed");
+      assert.include(retired?.failure?.message, "15 minutes");
+
+      // Stop completes while the deadline check's read is still pending.
+      let hangChecks = false;
+      const cancelled = yield* Deferred.make<void>();
+      const stoppable = yield* makePromptInactivityHarness({
+        environment: () => ({}),
+        cancelled,
+        wrapPrompt: () => (_payload, options) =>
+          (options?.dispatched === undefined
+            ? Effect.void
+            : Deferred.succeed(options.dispatched, undefined)
+          ).pipe(
+            Effect.andThen(Deferred.await(cancelled)),
+            Effect.as({ stopReason: "cancelled" as const }),
+          ),
+        readPromptBackgroundActivity: () => (hangChecks ? hungRead() : Effect.undefined),
+      });
+      yield* stoppable.startTurn(1);
+      const running = yield* stoppable.runtime.events.pipe(
+        Stream.filter((event) => event.type === "provider_turn.updated"),
+        Stream.runHead,
+      );
+      if (Option.isNone(running) || running.value.type !== "provider_turn.updated") {
+        throw new Error("Missing active turn");
+      }
+      hangChecks = true;
+      yield* TestClock.adjust("15 minutes");
+      yield* Queue.take(reads);
+      yield* stoppable.runtime.interruptTurn({
+        providerThread: stoppable.providerThread,
+        providerTurnId: running.value.providerTurn.id,
+      });
+      const [stopped] = yield* stoppable.terminals(1);
+      assert.equal(stopped?.status, "interrupted");
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
   // regression: #34160 a turn failed as silent right after the computer woke from sleep

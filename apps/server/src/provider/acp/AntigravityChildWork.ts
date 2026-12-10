@@ -1440,36 +1440,74 @@ interface DiskSwarmMember {
 }
 
 const BACKGROUND_TASK_STARTED = /^Tool is running as a background task with task id: (\S+)$/mu;
-const BACKGROUND_TASK_ENDED = /Task id "([^"]+)" finished with result|Task "([^"]+)" cancelled/gu;
+const BACKGROUND_TASK_FINISHED = /^Task id "([^"]+)" finished with result:/u;
+const BACKGROUND_TASK_CANCELLED =
+  /^(?:Created At: .*\nCompleted At: .*\n)*Task "([^"]+)" cancelled\.\s*$/u;
 const RUNNING_STEP_STATUSES = new Set(["RUNNING", "PENDING", "IN_PROGRESS"]);
 const isRunningStep = (step: TranscriptStep) =>
   RUNNING_STEP_STATUSES.has(step.status?.trim().toUpperCase() ?? "");
+const recordedSince = (step: TranscriptStep, agentStartedAt: number) => {
+  const createdAt = parseTranscriptTimestamp(step.created_at);
+  return createdAt !== undefined && DateTime.toEpochMillis(createdAt) >= agentStartedAt;
+};
+
+/**
+ * The task a system finish notice is from. The notice's header is its first `[Message] ` line,
+ * and the task sends it itself, so the sender is the task id. The result text after it can quote
+ * anything.
+ */
+function finishedBackgroundTask(content: string) {
+  const start = content.startsWith("[Message] ") ? 0 : content.indexOf("\n[Message] ") + 1;
+  if (start === 0 && !content.startsWith("[Message] ")) return undefined;
+  const end = content.indexOf("\n", start);
+  const header = content.slice(start, end === -1 ? undefined : end);
+  const contentAt = header.indexOf(" content=");
+  if (contentAt === -1) return undefined;
+  const sender = header
+    .slice(0, contentAt)
+    .split(" ")
+    .find((field) => field.startsWith("sender="))
+    ?.slice("sender=".length);
+  const taskId = BACKGROUND_TASK_FINISHED.exec(header.slice(contentAt + " content=".length))?.[1];
+  return taskId !== undefined && taskId === sender ? taskId : undefined;
+}
 
 /**
  * agy returns a backgrounded command to the model as a `RUNNING` step that names a task id,
- * and never rewrites that step. The end arrives later as a finish notice or a cancel result.
- * A task announced before `agentStartedAt` belonged to an earlier agent process and died with it.
+ * and never rewrites that step. The end arrives later as a system finish notice or as the result
+ * of a `manage_task` cancel call. A task announced before `agentStartedAt` belonged to an earlier
+ * agent process and died with it.
  */
 function hasLiveBackgroundTask(steps: ReadonlyArray<TranscriptStep>, agentStartedAt: number) {
   const live = new Set<string>();
+  let calls: ReadonlyArray<string | undefined> = [];
+  let resultIndex = 0;
   for (const step of steps) {
-    // Model and user text can quote these lines.
-    if (step.type === "PLANNER_RESPONSE" || step.type === "USER_INPUT") continue;
+    if (step.type === "CHECKPOINT") continue;
+    // Results pair 1-to-1 with the planner's calls in order, as in the transcript projection.
+    if (NON_TOOL_RESULT_STEP_TYPES.has(step.type)) {
+      calls =
+        step.type === "PLANNER_RESPONSE" ? (step.tool_calls ?? []).map((call) => call.name) : [];
+      resultIndex = 0;
+      const finished =
+        step.type === "SYSTEM_MESSAGE" && step.content !== undefined
+          ? finishedBackgroundTask(step.content)
+          : undefined;
+      if (finished !== undefined) live.delete(finished);
+      continue;
+    }
+    const call = calls[resultIndex];
+    resultIndex += 1;
     const content = step.content;
     if (content === undefined) continue;
-    for (const ended of content.matchAll(BACKGROUND_TASK_ENDED)) {
-      live.delete(ended[1] ?? ended[2] ?? "");
+    if (call === "manage_task") {
+      const cancelled = BACKGROUND_TASK_CANCELLED.exec(content)?.[1];
+      if (cancelled !== undefined) live.delete(cancelled);
+      continue;
     }
-    if (!isRunningStep(step)) continue;
+    if (!isRunningStep(step) || !recordedSince(step, agentStartedAt)) continue;
     const taskId = BACKGROUND_TASK_STARTED.exec(content)?.[1];
-    const startedAt = parseTranscriptTimestamp(step.created_at);
-    if (
-      taskId !== undefined &&
-      startedAt !== undefined &&
-      DateTime.toEpochMillis(startedAt) >= agentStartedAt
-    ) {
-      live.add(taskId);
-    }
+    if (taskId !== undefined) live.add(taskId);
   }
   return live.size > 0;
 }
@@ -2008,20 +2046,27 @@ export const readAntigravityDetachedChildrenAtWork = Effect.fn(
   }).pipe(Effect.orElseSucceed(() => []));
 });
 
+interface WorkerTranscriptProgress {
+  readonly bytes: number;
+  readonly lastStepIndex: number;
+  readonly hasOpenToolCall: boolean;
+  /** A command the worker started is still running, also while the worker is parked. */
+  readonly hasRunningCommand: boolean;
+  /** A running command with no timestamp, which counts as progress but holds nothing. */
+  readonly hasUntimedRunningCommand: boolean;
+}
+
 async function readWorkerTranscriptProgress(
   profileRoot: string,
   conversationId: string,
   agentStartedAt: number,
-): Promise<
-  | {
-      readonly bytes: number;
-      readonly lastStepIndex: number;
-      readonly hasOpenToolCall: boolean;
-      readonly hasLiveBackgroundTask: boolean;
-    }
-  | undefined
-> {
-  const empty = { lastStepIndex: -1, hasOpenToolCall: false, hasLiveBackgroundTask: false };
+): Promise<WorkerTranscriptProgress | undefined> {
+  const empty = {
+    lastStepIndex: -1,
+    hasOpenToolCall: false,
+    hasRunningCommand: false,
+    hasUntimedRunningCommand: false,
+  };
   const transcript = await antigravityManagedPath(
     profileRoot,
     ["antigravity-acp", "brain", conversationId, ".system_generated", "logs", "transcript.jsonl"],
@@ -2070,21 +2115,28 @@ async function readWorkerTranscriptProgress(
       if (step.type === "PLANNER_RESPONSE") planner = step;
       break;
     }
-    // Results pair 1-to-1 with the planner's calls in order, as in the transcript projection.
-    // A worker blocked in `swarm_wait` waits on peers, so it does not hold the deadline.
-    // Without its planner in the tail a result's call is unknown, so only progress counts.
+    // Results pair 1-to-1 with the planner's calls in order. `swarm_wait` waits on peers and
+    // holds nothing. Without its planner in the tail a result's call is unknown. A call planned
+    // before the current agent process started died with it; an untimed one only counts as progress.
+    const calls = planner?.tool_calls ?? [];
+    const current = planner !== undefined && recordedSince(planner, agentStartedAt);
     const hasOpenToolCall =
-      planner !== undefined &&
-      (planner.tool_calls ?? []).some((call, callIndex) => {
+      current &&
+      calls.some((call, callIndex) => {
         if (call.name === "swarm_wait") return false;
         const result = resultSteps[callIndex];
         return result === undefined || isRunningStep(result);
       });
+    const runsCommand = calls.some((call, callIndex) => {
+      const result = resultSteps[callIndex];
+      return call.name === "run_command" && result !== undefined && isRunningStep(result);
+    });
     return {
       bytes: stat.size,
       lastStepIndex,
       hasOpenToolCall,
-      hasLiveBackgroundTask: hasLiveBackgroundTask(steps, agentStartedAt),
+      hasRunningCommand: (current && runsCommand) || hasLiveBackgroundTask(steps, agentStartedAt),
+      hasUntimedRunningCommand: runsCommand && planner?.created_at === undefined,
     };
   } finally {
     await handle.close();
@@ -2093,7 +2145,7 @@ async function readWorkerTranscriptProgress(
 
 /**
  * Native swarm work the watchdog cannot see over ACP. A worker the roster marks working counts by
- * its transcript progress and open tool call; any live worker counts while its background command
+ * its transcript progress and open tool call; any live worker counts while a command it started
  * runs. A parked roster entry alone reports nothing. Fails closed to `undefined`.
  */
 export const readAntigravityPromptBackgroundActivity = Effect.fn(
@@ -2118,9 +2170,7 @@ export const readAntigravityPromptBackgroundActivity = Effect.fn(
       )
       .sort();
     if (memberIds.length === 0 || memberIds.length > MAX_DETACHED_CHILDREN) return undefined;
-    let holdsDeadline = false;
-    let atWork = false;
-    const progress: Array<string> = [];
+    const transcripts: Array<[string, WorkerTranscriptProgress]> = [];
     for (const conversationId of memberIds) {
       const subagent = await readDetachedSubagent(profileRoot, input.rootSessionId, conversationId);
       if (subagent?.state === "SUBAGENT_STATE_KILLED") continue;
@@ -2129,17 +2179,30 @@ export const readAntigravityPromptBackgroundActivity = Effect.fn(
         conversationId,
         input.agentStartedAt,
       ).catch(() => undefined);
-      if (transcript === undefined) continue;
-      const working = swarmMembers.get(conversationId)?.working === true;
-      if (!working && !transcript.hasLiveBackgroundTask) continue;
+      if (transcript !== undefined) transcripts.push([conversationId, transcript]);
+    }
+    // A worker woken during the reads counts; one parked in both samples stays inert.
+    const latestMembers = await readDiskSwarmMembersByConversationId(
+      profileRoot,
+      input.rootSessionId,
+    );
+    let holdsDeadline = false;
+    let atWork = false;
+    const progressTokens: Array<string> = [];
+    for (const [conversationId, transcript] of transcripts) {
+      const working =
+        swarmMembers.get(conversationId)?.working === true ||
+        latestMembers.get(conversationId)?.working === true;
+      const tracked = working || transcript.hasUntimedRunningCommand;
+      if (!tracked && !transcript.hasRunningCommand) continue;
       atWork = true;
-      holdsDeadline ||= transcript.hasLiveBackgroundTask || (working && transcript.hasOpenToolCall);
-      if (working) {
-        progress.push(`${conversationId}:${transcript.bytes}:${transcript.lastStepIndex}`);
+      holdsDeadline ||= transcript.hasRunningCommand || (working && transcript.hasOpenToolCall);
+      if (tracked) {
+        progressTokens.push(`${conversationId}:${transcript.bytes}:${transcript.lastStepIndex}`);
       }
     }
     if (!atWork) return undefined;
-    return { holdsDeadline, progressToken: progress.join(",") };
+    return { holdsDeadline, progressTokens };
   };
   return yield* Effect.tryPromise({
     try: read,

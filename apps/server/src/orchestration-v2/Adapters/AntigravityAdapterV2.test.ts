@@ -3049,7 +3049,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
             step_index: 6,
             type: "SYSTEM_MESSAGE",
             status: "DONE",
-            content: `sender=${taskId} content=Task id "${taskId}" finished with result:`,
+            content: `[Message] timestamp=2026-12-06T06:00:00Z sender=${taskId} priority=MESSAGE_PRIORITY_HIGH content=Task id "${taskId}" finished with result:`,
           })}\n`,
         );
         yield* TestClock.adjust("15 minutes");

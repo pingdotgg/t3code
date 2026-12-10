@@ -1308,6 +1308,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
             `${steps.map((step) => JSON.stringify(step)).join("\n")}\n`,
           );
         const agentStartedAt = Date.parse("2026-12-06T05:00:00Z");
+        const plannedAt = "2026-12-06T05:10:00Z";
         const activity = (rootSessionId = ROOT) =>
           readAntigravityPromptBackgroundActivity({
             profileDirectory: profile,
@@ -1374,7 +1375,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         const initial = yield* activity();
         expect(initial).toEqual({
           holdsDeadline: false,
-          progressToken: `${workerOne}:0:-1`,
+          progressTokens: [`${workerOne}:0:-1`],
         });
 
         // A worker marked SUBAGENT_STATE_KILLED in subagents/ is excluded even if members.json lags.
@@ -1394,26 +1395,28 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         ]);
         const afterStep0 = yield* activity();
         expect(afterStep0?.holdsDeadline).toBe(false);
-        expect(afterStep0?.progressToken).not.toBe(initial?.progressToken);
+        expect(afterStep0?.progressTokens).not.toEqual(initial?.progressTokens);
 
         // Single open tool call sets holdsDeadline: true.
         yield* writeTranscript(workerOne, [
           {
             step_index: 1,
             type: "PLANNER_RESPONSE",
+            created_at: plannedAt,
             status: "DONE",
             tool_calls: [{ name: "run_command", args: { CommandLine: '"vp test"' } }],
           },
         ]);
         const withOpenTool = yield* activity();
         expect(withOpenTool?.holdsDeadline).toBe(true);
-        expect(withOpenTool?.progressToken).not.toBe(afterStep0?.progressToken);
+        expect(withOpenTool?.progressTokens).not.toEqual(afterStep0?.progressTokens);
 
         // Parallel [read_file, run_command] with one GENERIC DONE still has run_command open.
         yield* writeTranscript(workerOne, [
           {
             step_index: 2,
             type: "PLANNER_RESPONSE",
+            created_at: plannedAt,
             status: "DONE",
             tool_calls: [
               { name: "read_file", args: { Path: '"/project/a.ts"' } },
@@ -1429,6 +1432,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           {
             step_index: 2,
             type: "PLANNER_RESPONSE",
+            created_at: plannedAt,
             status: "DONE",
             tool_calls: [{ name: "run_command", args: { CommandLine: '"vp test"' } }],
           },
@@ -1441,6 +1445,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           {
             step_index: 2,
             type: "PLANNER_RESPONSE",
+            created_at: plannedAt,
             status: "DONE",
             tool_calls: [
               { name: "post_message", args: { text: '"@coordinator done"' } },
@@ -1456,6 +1461,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           {
             step_index: 4,
             type: "PLANNER_RESPONSE",
+            created_at: plannedAt,
             status: "DONE",
             tool_calls: [{ name: "swarm_wait", args: { since: 6 } }],
           },
@@ -1468,6 +1474,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           {
             step_index: 4,
             type: "PLANNER_RESPONSE",
+            created_at: plannedAt,
             status: "DONE",
             content: "x".repeat(300 * 1024),
             tool_calls: [{ name: "swarm_wait", args: { since: 6 } }],
@@ -1481,6 +1488,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           {
             step_index: 6,
             type: "PLANNER_RESPONSE",
+            created_at: plannedAt,
             status: "DONE",
             tool_calls: [
               { name: "swarm_wait", args: { since: 6 } },
@@ -1497,6 +1505,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           {
             step_index: 8,
             type: "PLANNER_RESPONSE",
+            created_at: plannedAt,
             status: "DONE",
             tool_calls: [
               { name: "run_command", args: { CommandLine: '"blender -b scene.blend"' } },
@@ -1512,6 +1521,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           {
             step_index: 10,
             type: "PLANNER_RESPONSE",
+            created_at: plannedAt,
             status: "DONE",
             content: `Rendering as ${taskId}.`,
             tool_calls: [{ name: "swarm_wait", args: { since: 7 } }],
@@ -1530,33 +1540,76 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           });
         yield* parked("mentions");
         yield* writeTranscript(workerOne, render("2026-12-06T05:13:40Z"));
-        expect(yield* activity()).toEqual({ holdsDeadline: true, progressToken: "" });
+        expect(yield* activity()).toEqual({ holdsDeadline: true, progressTokens: [] });
 
-        // The finish notice and a cancel result both end the task; the roster entry alone holds nothing.
-        yield* writeTranscript(workerOne, [
-          ...render("2026-12-06T05:13:40Z"),
+        // A finish notice from the task itself, or a manage_task cancel result, ends the task.
+        const notice = (sender: string, body: string) => ({
+          step_index: 11,
+          type: "SYSTEM_MESSAGE",
+          status: "DONE",
+          content: `The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n\n[Message] timestamp=2026-12-06T06:00:00Z sender=${sender} priority=MESSAGE_PRIORITY_HIGH content=${body}`,
+        });
+        const finished = `Task id "${taskId}" finished with result:\n\nThe command exited with code 0.`;
+        const afterCall = (name: string, content: string) => [
           {
             step_index: 11,
-            type: "SYSTEM_MESSAGE",
+            type: "PLANNER_RESPONSE",
+            created_at: plannedAt,
             status: "DONE",
-            content: `[Message] sender=${taskId} priority=MESSAGE_PRIORITY_HIGH content=Task id "${taskId}" finished with result:\n\nThe command exited with code 0.`,
+            tool_calls: [{ name, args: {} }],
           },
+          { step_index: 12, type: "GENERIC", status: "DONE", content },
+        ];
+        const cancelled = `Created At: 2026-12-06T06:00:00Z\nCompleted At: 2026-12-06T06:00:00Z\nTask "${taskId}" cancelled.`;
+        yield* writeTranscript(workerOne, [
+          ...render("2026-12-06T05:13:40Z"),
+          notice(taskId, finished),
         ]);
         expect(yield* activity()).toBeUndefined();
         yield* writeTranscript(workerOne, [
           ...render("2026-12-06T05:13:40Z"),
-          {
-            step_index: 11,
-            type: "GENERIC",
-            status: "DONE",
-            content: `Task "${taskId}" cancelled.`,
-          },
+          ...afterCall("manage_task", cancelled),
         ]);
         expect(yield* activity()).toBeUndefined();
 
-        // A task from before the current agent process died with that process.
+        // The same text quoted by another task's notice or by other tool output ends nothing.
+        for (const quoted of [
+          [
+            notice(
+              `${workerTwo}/task-1`,
+              `Task id "${workerTwo}/task-1" finished with result:\n[Message] sender=${taskId} content=${finished}`,
+            ),
+          ],
+          afterCall("view_file", `Task "${taskId}" cancelled.`),
+          [
+            {
+              step_index: 11,
+              type: "VIEW_FILE",
+              status: "DONE",
+              content: notice(taskId, finished).content,
+            },
+          ],
+        ]) {
+          yield* writeTranscript(workerOne, [...render("2026-12-06T05:13:40Z"), ...quoted]);
+          expect((yield* activity())?.holdsDeadline).toBe(true);
+        }
+
+        // A parked worker's run_command still running holds, even without a background task id.
+        yield* writeTranscript(workerOne, [
+          ...render("2026-12-06T05:13:40Z").slice(0, 1),
+          { step_index: 9, type: "GENERIC", status: "RUNNING", content: "rendering..." },
+        ]);
+        expect((yield* activity())?.holdsDeadline).toBe(true);
+
+        // A task or call from before the current agent process died with that process.
         yield* writeTranscript(workerOne, render("2026-12-06T04:59:00Z"));
         expect(yield* activity()).toBeUndefined();
+        yield* parked("working");
+        yield* writeTranscript(workerOne, [
+          { ...render("2026-12-06T04:59:00Z")[0], created_at: "2026-12-06T04:59:00Z" },
+          { step_index: 9, type: "RUN_COMMAND", status: "RUNNING", content: "rendering..." },
+        ]);
+        expect((yield* activity())?.holdsDeadline).toBe(false);
       }),
   );
 });
