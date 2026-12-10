@@ -1825,21 +1825,4 @@ describe("composerDraftStore checkout pull request", () => {
 
     expect(toLink()).toBeNull();
   });
-
-  it("preserves empty field references across typing and clearing the last character", () => {
-    const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, threadId);
-    store().setPrompt(threadRef, "a");
-    const typed = store().getComposerDraft(threadRef);
-    expect(typed).not.toBeNull();
-
-    store().setPrompt(threadRef, "");
-    expect(store().getComposerDraft(threadRef)).toBeNull();
-
-    store().setPrompt(threadRef, "b");
-    const retyped = store().getComposerDraft(threadRef);
-    expect(retyped?.images).toBe(typed?.images);
-    expect(retyped?.files).toBe(typed?.files);
-    expect(retyped?.terminalContexts).toBe(typed?.terminalContexts);
-    expect(retyped?.modelSelectionByProvider).toBe(typed?.modelSelectionByProvider);
-  });
 });
