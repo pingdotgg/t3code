@@ -5067,17 +5067,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       let pendingRequests = projection.runtimeRequests.filter(
         (request) => request.status === "pending",
       );
-      let stoppedForSettle = false;
+      const blocksSettle = (request: (typeof pendingRequests)[number]) =>
+        request.kind !== "user_input" || request.responseCapability.type !== "message";
       // Settling says the user is done with the thread. A question or approval still open ends
       // with it, the way Stop ends it, instead of holding the thread open until it is answered.
       // A settle guarded on the latest run is the agent's own and never interrupts a turn.
       if (
         command.expectedLatestRunId === undefined &&
         runningRunExists &&
-        pendingRequests.some(
-          (request) =>
-            request.kind !== "user_input" || request.responseCapability.type !== "message",
-        )
+        pendingRequests.some(blocksSettle)
       ) {
         const stopEvents = yield* Ref.make<Array<OrchestrationV2DomainEvent>>([]);
         const stopEffects = yield* Ref.make<Array<PendingOrchestrationEffectV2>>([]);
@@ -5097,7 +5095,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ),
         );
         if (Exit.isSuccess(stopped)) {
-          stoppedForSettle = true;
           const written = yield* Ref.get(stopEvents);
           yield* Ref.update(events, (existing) => [...existing, ...written]);
           const writtenEffects = yield* Ref.get(stopEffects);
@@ -5114,11 +5111,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 : [],
             ),
           );
-          runningRunExists = projection.runs.some(
-            (run) =>
-              ["preparing", "starting", "running", "waiting"].includes(run.status) &&
-              !endedRunIds.has(run.id),
-          );
+          // A live turn ends when its provider confirms the interrupt. This commits the Stop, and
+          // settleAfterStop settles the thread once the turn has ended.
+          if (projection.runs.some((run) => isActiveRun(run) && !endedRunIds.has(run.id))) return;
+          runningRunExists = false;
           pendingRequests = pendingRequests.filter((request) => !closedRequestIds.has(request.id));
         } else {
           yield* Effect.logWarning("thread.settle could not stop the turn waiting on the user", {
@@ -5159,12 +5155,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
       const settledAt = yield* DateTime.now;
       for (const request of pendingRequests) {
-        // A request that can no longer be answered is closed as an interrupted run closes it.
-        // After the stop, a live request would answer into a turn that was just interrupted.
-        if (
-          request.responseCapability.type === "not_resumable" ||
-          (stoppedForSettle && request.responseCapability.type === "live")
-        ) {
+        // No turn is running, so a request only a live turn could take is closed as it stands.
+        if (blocksSettle(request)) {
           yield* emit(
             events,
             command,
@@ -18547,8 +18539,51 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
 
+  const settlesAfterStop = yield* FiberSet.make();
+  // A settle that stopped a live turn committed only the Stop; it settles once that turn ends.
+  const settleAfterStop = Effect.fn("Orchestrator.settleAfterStop")(function* (
+    command: Extract<DispatchCommand, { readonly type: "thread.settle" }>,
+    afterSequence: number,
+  ) {
+    if (command.expectedLatestRunId !== undefined) return;
+    const { thread, runs } = yield* projectionStore
+      .getThreadRecords(command.threadId, ["runs"])
+      .pipe(mapDispatchError(command));
+    const stopping = runs.findLast(isActiveRun);
+    if (thread.settledOverride === "settled" || stopping === undefined) return;
+    yield* eventSink
+      .stream({ threadId: command.threadId, afterSequence, eventType: "run.updated" })
+      .pipe(
+        Stream.filter(
+          (stored) =>
+            stored.event.type === "run.updated" &&
+            stored.event.payload.id === stopping.id &&
+            !isActiveRun(stored.event.payload),
+        ),
+        Stream.runHead,
+        Effect.andThen(
+          dispatchWithReceipt({
+            type: "thread.settle",
+            commandId: CommandId.make(`${command.commandId}:after-stop`),
+            threadId: command.threadId,
+            expectedLatestRunId: stopping.id,
+          }),
+        ),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("thread.settle could not settle after stopping the turn", {
+            threadId: command.threadId,
+            cause,
+          }),
+        ),
+        FiberSet.run(settlesAfterStop),
+      );
+  });
+
   // dispatchCommandWithReceipt owns the dispatch span; this wrapper selects the thread locks.
-  const dispatchWithReceipt = Effect.fnUntraced(function* (command: DispatchCommand) {
+  // Annotated because settleAfterStop dispatches through it, which would make its type recursive.
+  const dispatchWithReceipt = Effect.fnUntraced(function* (
+    command: DispatchCommand,
+  ): Effect.fn.Return<OrchestratorV2DispatchResult, OrchestratorV2Error> {
     // The latest stable run is the one with a checkpoint. Wait for a just-completed run's capture,
     // outside the locks its commit takes, so a fork right after a turn starts from that turn.
     if (
@@ -18627,6 +18662,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? withSubagentParentLock(message.threadId, dispatch)
           : dispatch,
       );
+    if (command.type === "thread.settle") {
+      const result = yield* dispatch;
+      if (result.replayed !== true) yield* settleAfterStop(command, result.sequence);
+      return result;
+    }
     // Answering a message-mode question can also start a follow-up.
     return yield* command.type === "runtime-request.respond"
       ? withSubagentParentLock(command.threadId, dispatch)
