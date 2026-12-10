@@ -1,6 +1,9 @@
 package com.margelo.nitro.app.t3uikit
 
 import android.view.Menu
+import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.Button
 import android.widget.PopupMenu
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.callAndForget
@@ -61,6 +64,14 @@ private constructor(
     val view = nativeState.view
     view.isClickable = true
     view.isLongClickable = true
+    // A NitroViewGroup reports no role, so TalkBack would not announce this as a button.
+    view.accessibilityDelegate =
+      object : View.AccessibilityDelegate() {
+        override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+          super.onInitializeAccessibilityNodeInfo(host, info)
+          info.className = Button::class.java.name
+        }
+      }
     view.setOnClickListener {
       if (opensOnLongPress) {
         onPressListener?.callAndForget()
