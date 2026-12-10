@@ -165,6 +165,7 @@ import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
 import * as FeedbackStore from "./feedback/FeedbackStore.ts";
+import * as CodexCliSessions from "./vanator/codexCli/CodexCliSessions.ts";
 import * as DesktopActions from "./vanator/desktop/DesktopActions.ts";
 import * as DesktopPolicyService from "./vanator/policy/DesktopPolicyService.ts";
 import * as PolicyCheckpoint from "./vanator/policy/PolicyCheckpoint.ts";
@@ -2077,6 +2078,7 @@ export const layerWsRpc = (
       const policyCheckpoint = yield* PolicyCheckpoint.PolicyCheckpoint;
       const desktopPolicy = yield* DesktopPolicyService.DesktopPolicyService;
       const desktopActions = yield* DesktopActions.DesktopActions;
+      const codexCli = yield* CodexCliSessions.CodexCliSessions;
       const guestShares = yield* GuestShareService.GuestShareService;
       const pullRequests = yield* PullRequestService.PullRequestService;
       const issues = yield* IssueService.IssueService;
@@ -3237,6 +3239,18 @@ export const layerWsRpc = (
             "desktop_policy.consent_granted": input.granted,
           }).pipe(Effect.andThen(desktopPolicy.setConsent(input))),
         [WS_METHODS.desktopStopAll]: () => desktopActions.stopAll(),
+        [WS_METHODS.codexCliOpen]: (input) =>
+          Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
+            Effect.andThen(codexCli.open(input)),
+          ),
+        [WS_METHODS.codexCliStop]: (input) =>
+          Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
+            Effect.andThen(codexCli.stop(input)),
+          ),
+        [WS_METHODS.codexCliStatus]: (input) =>
+          Effect.annotateCurrentSpan(
+            input.threadId === undefined ? {} : { "orchestration_v2.thread_id": input.threadId },
+          ).pipe(Effect.andThen(codexCli.status(input))),
         [WS_METHODS.agentFeedbackAnswerRequest]: (input) => feedbackStore.answer(input),
         [WS_METHODS.scheduledTasksListWebhookDeliveries]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
@@ -4774,6 +4788,7 @@ export const layer = Layer.unwrap(
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
     const desktopPolicy = yield* DesktopPolicyService.DesktopPolicyService;
     const desktopActions = yield* DesktopActions.DesktopActions;
+    const codexCli = yield* CodexCliSessions.CodexCliSessions;
     const sql = yield* SqlClient.SqlClient;
     return HttpRouter.add(
       "GET",
@@ -4888,9 +4903,10 @@ export const layer = Layer.unwrap(
               Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),
               Layer.provide(Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff)),
               Layer.provide(
-                Layer.merge(
+                Layer.mergeAll(
                   Layer.succeed(DesktopPolicyService.DesktopPolicyService, desktopPolicy),
                   Layer.succeed(DesktopActions.DesktopActions, desktopActions),
+                  Layer.succeed(CodexCliSessions.CodexCliSessions, codexCli),
                 ),
               ),
               Layer.provide(

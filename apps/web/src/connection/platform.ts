@@ -53,6 +53,7 @@ import {
   type PrimaryEnvironmentTarget,
 } from "../environments/primary/target";
 import { clearComposerDraftsEnvironment } from "../composerDraftStore";
+import { useCodexCliSessionsStore } from "../state/codexCliSessionsStore";
 import { isHostedStaticApp } from "../hostedPairing";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { randomUUID } from "../lib/utils";
@@ -880,6 +881,7 @@ const layerEnvironmentOwnedDataCleanup = Layer.succeed(
       return Effect.sync(() => {
         clearComposerDraftsEnvironment(environmentId);
         clearIssueCommentDraftsEnvironment(appAtomRegistry, environmentId);
+        useCodexCliSessionsStore.getState().clearEnvironment(environmentId);
       }).pipe(
         Effect.andThen(
           Effect.ignore(browserThreadTriageOutboxStore.clearEnvironment(environmentId)),

@@ -17,6 +17,7 @@ import {
   type TerminalSessionState,
 } from "@t3tools/client-runtime/state/terminal";
 import {
+  ChevronDown,
   Plus,
   Square,
   SquareSplitHorizontal,
@@ -50,6 +51,17 @@ import {
   useRef,
   useState,
 } from "react";
+import {
+  Menu,
+  MenuItem,
+  MenuPopup,
+  MenuSeparator,
+  MenuShortcut,
+  MenuSub,
+  MenuSubPopup,
+  MenuSubTrigger,
+  MenuTrigger,
+} from "~/components/ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import { Button } from "~/components/ui/button";
 import { PanelTabCloseButton } from "~/components/ui/panel-tab-close-button";
@@ -65,6 +77,7 @@ import { type GhosttyColor, type GhosttyTheme } from "~/terminal/ghostty/core";
 import { useOpenInPreferredEditor } from "../editorPreferences";
 import { isTerminalUrl, resolveTerminalLinkTarget } from "../terminal-links";
 import {
+  isCodexCliOpenShortcut,
   isDiffToggleShortcut,
   isTerminalClearShortcut,
   isTerminalNewShortcut,
@@ -76,6 +89,7 @@ import {
   terminalDeleteShortcutData,
   terminalNavigationShortcutData,
 } from "../keybindings";
+import { formatCodexCliProviderLabel, type CodexCliProviderCandidate } from "../lib/codexCli.logic";
 import {
   DEFAULT_THREAD_TERMINAL_HEIGHT,
   MAX_TERMINALS_PER_GROUP,
@@ -499,12 +513,49 @@ interface TerminalViewportProps {
   worktreePath?: string | null;
   runtimeEnv?: Record<string, string>;
   providerInstanceId?: ProviderInstanceId;
+  /** Attach only to an already-open server PTY instead of spawning a default shell on miss. */
+  attachExistingOnly?: boolean;
+  /** Show a static starting notice while this Codex CLI terminal has produced no output yet. */
+  codexCliStartingHint?: boolean;
   onSessionExited: () => void;
   onAddTerminalContext?: (selection: TerminalContextSelection) => void;
   /** Focuses the viewport when it mounts; otherwise focus arrives through `focusTerminal`. */
   autoFocus?: boolean;
   visible: boolean;
   keybindings: ResolvedKeybindingsConfig;
+}
+
+function hasTerminalSessionOutput(
+  session: Pick<TerminalSessionState, "output" | "error" | "status">,
+): boolean {
+  return (
+    session.output.nextOffset > 0 ||
+    session.output.chunks.length > 0 ||
+    session.error !== null ||
+    session.status === "error" ||
+    session.status === "closed" ||
+    session.status === "exited"
+  );
+}
+
+function CodexCliStartingNotice({ overlay = false }: { readonly overlay?: boolean }) {
+  return (
+    <div
+      className={cn(
+        "flex flex-col items-center justify-center gap-1.5 px-4 text-center",
+        overlay
+          ? "pointer-events-none absolute inset-0 z-10 bg-(--terminal-background)/90"
+          : "h-full w-full bg-(--terminal-background)",
+      )}
+    >
+      <p className="text-sm text-foreground/90">
+        <T>Starting Codex CLI…</T>
+      </p>
+      <p className="text-xs text-muted-foreground">
+        <T>The first time, sign in inside the Codex CLI.</T>
+      </p>
+    </div>
+  );
 }
 
 interface TerminalLaunchLocation {
@@ -521,6 +572,7 @@ export function TerminalViewport(props: TerminalViewportProps) {
     props.cwd,
     props.worktreePath ?? null,
     runtimeEnvSignature(props.runtimeEnv),
+    props.attachExistingOnly ?? false,
   ]);
   return <TerminalSessionViewport key={sessionKey} {...props} />;
 }
@@ -535,6 +587,8 @@ function TerminalSessionViewport({
   worktreePath,
   runtimeEnv,
   providerInstanceId,
+  attachExistingOnly = false,
+  codexCliStartingHint = false,
   onSessionExited,
   onAddTerminalContext,
   autoFocus = false,
@@ -648,15 +702,28 @@ function TerminalSessionViewport({
     }),
   );
   const terminalFontRef = useRef({ family: terminalFontFamily, size: terminalFontSize });
-  // Keyed by the launch (see TerminalViewport), so the atom is fixed for this surface.
-  const terminalSessionAtom = attachedTerminalSessionAtom(environmentId, {
-    threadId,
-    terminalId,
-    cwd,
-    ...(worktreePath !== undefined ? { worktreePath } : {}),
-    ...(runtimeEnv ? { env: runtimeEnv } : {}),
-    ...(providerInstanceId ? { providerInstanceId } : {}),
+  const [startingHintCleared, setStartingHintCleared] = useState(false);
+  const startingHintClearedRef = useRef(false);
+  const clearStartingHint = useEffectEvent(() => {
+    if (!startingHintClearedRef.current) {
+      startingHintClearedRef.current = true;
+      setStartingHintCleared(true);
+    }
   });
+  // Keyed by the launch (see TerminalViewport), so the atom is fixed for this surface.
+  const terminalSessionAtom = attachedTerminalSessionAtom(
+    environmentId,
+    attachExistingOnly
+      ? { threadId, terminalId }
+      : {
+          threadId,
+          terminalId,
+          cwd,
+          ...(worktreePath !== undefined ? { worktreePath } : {}),
+          ...(runtimeEnv ? { env: runtimeEnv } : {}),
+          ...(providerInstanceId ? { providerInstanceId } : {}),
+        },
+  );
   // Attaching starts with the viewport, while the WASM surface is still loading;
   // the surface reads the session itself, so output chunks never re-render here.
   useAtomMount(terminalSessionAtom);
@@ -813,6 +880,9 @@ function TerminalSessionViewport({
         writeTerminalOutputUpdate(terminal, initialOutput);
       }
       outputCursorRef.current = initialOutput.cursor;
+      if (codexCliStartingHint && hasTerminalSessionOutput(latestSession)) {
+        clearStartingHint();
+      }
       if (latestSession.error !== null) writeSystemMessage(terminal, latestSession.error);
       synchronizedStatusRef.current = null;
       synchronizeTerminalStatus(terminal, latestSession.status, latestSession.version);
@@ -846,6 +916,13 @@ function TerminalSessionViewport({
             session,
             outputCursorRef.current,
           );
+          if (
+            codexCliStartingHint &&
+            !startingHintClearedRef.current &&
+            hasTerminalSessionOutput(session)
+          ) {
+            clearStartingHint();
+          }
         }),
       );
       if (
@@ -1146,6 +1223,7 @@ function TerminalSessionViewport({
           isTerminalSplitShortcut(event, currentKeybindings, options) ||
           isTerminalSplitVerticalShortcut(event, currentKeybindings, options) ||
           isTerminalNewShortcut(event, currentKeybindings, options) ||
+          isCodexCliOpenShortcut(event, currentKeybindings, options) ||
           isTerminalCycleShortcut(event, currentKeybindings, options) ||
           isDiffToggleShortcut(event, currentKeybindings, options) ||
           // Match Sidebar's context, or a key it will reject skips the shell.
@@ -1299,7 +1377,7 @@ function TerminalSessionViewport({
         mount.focus({ preventScroll: true });
       }
     };
-  }, [cwd, environmentId, terminalId, terminalSessionAtom, threadId]);
+  }, [codexCliStartingHint, cwd, environmentId, terminalId, terminalSessionAtom, threadId]);
 
   const attachContainer = (mount: HTMLDivElement) => {
     containerRef.current = mount;
@@ -1328,12 +1406,20 @@ function TerminalSessionViewport({
       containerRef.current = null;
     };
   };
+  if (!codexCliStartingHint) {
+    return (
+      <div
+        ref={attachContainer}
+        tabIndex={-1}
+        className="relative h-full w-full overflow-hidden bg-(--terminal-background)"
+      />
+    );
+  }
   return (
-    <div
-      ref={attachContainer}
-      tabIndex={-1}
-      className="relative h-full w-full overflow-hidden bg-(--terminal-background)"
-    />
+    <div className="relative h-full w-full overflow-hidden bg-(--terminal-background)">
+      <div ref={attachContainer} tabIndex={-1} className="h-full w-full" />
+      {!startingHintCleared && <CodexCliStartingNotice overlay />}
+    </div>
   );
 }
 
@@ -1355,6 +1441,11 @@ interface ThreadTerminalDrawerProps {
   onSplitTerminal: () => void;
   onSplitTerminalVertical: () => void;
   onNewTerminal: () => void;
+  codexCliProviders?: ReadonlyArray<CodexCliProviderCandidate>;
+  onOpenCodexCli?: ((providerInstanceId: ProviderInstanceId) => void) | undefined;
+  codexCliShortcutLabel?: string | undefined;
+  startingCodexCliTerminalIds?: ReadonlySet<string>;
+  codexCliTerminalIds?: ReadonlySet<string>;
   splitShortcutLabel?: string | undefined;
   splitVerticalShortcutLabel?: string | undefined;
   newShortcutLabel?: string | undefined;
@@ -1412,12 +1503,84 @@ function TerminalActionButton({
   );
 }
 
+function NewTerminalOptionsMenu({
+  className,
+  disabled,
+  newShortcutLabel,
+  codexCliShortcutLabel,
+  codexCliProviders,
+  onNewTerminal,
+  onOpenCodexCli,
+}: {
+  readonly className: string;
+  readonly disabled: boolean;
+  readonly newShortcutLabel: string | undefined;
+  readonly codexCliShortcutLabel: string | undefined;
+  readonly codexCliProviders: ReadonlyArray<CodexCliProviderCandidate>;
+  readonly onNewTerminal: () => void;
+  readonly onOpenCodexCli: (providerInstanceId: ProviderInstanceId) => void;
+}) {
+  const gt = useGT();
+  const optionsLabel = gt`New terminal options`;
+  return (
+    <Menu>
+      <MenuTrigger
+        disabled={disabled}
+        render={
+          <button
+            type="button"
+            className={cn(className, disabled && "opacity-64 cursor-not-allowed")}
+            aria-label={optionsLabel}
+            aria-disabled={disabled}
+          />
+        }
+      >
+        <ChevronDown className="size-3" />
+      </MenuTrigger>
+      <MenuPopup align="end">
+        <MenuItem onClick={onNewTerminal}>
+          <Plus />
+          <span>{gt`New Terminal`}</span>
+          {newShortcutLabel ? <MenuShortcut>{newShortcutLabel}</MenuShortcut> : null}
+        </MenuItem>
+        <MenuSeparator />
+        {codexCliProviders.length === 1 ? (
+          <MenuItem onClick={() => onOpenCodexCli(codexCliProviders[0]!.instanceId)}>
+            <TerminalSquare />
+            <span>{gt`Codex CLI`}</span>
+            {codexCliShortcutLabel ? <MenuShortcut>{codexCliShortcutLabel}</MenuShortcut> : null}
+          </MenuItem>
+        ) : (
+          <MenuSub>
+            <MenuSubTrigger>
+              <TerminalSquare />
+              <span>{gt`Codex CLI`}</span>
+            </MenuSubTrigger>
+            <MenuSubPopup>
+              {codexCliProviders.map((provider) => (
+                <MenuItem
+                  key={provider.instanceId}
+                  onClick={() => onOpenCodexCli(provider.instanceId)}
+                >
+                  {formatCodexCliProviderLabel(provider)}
+                </MenuItem>
+              ))}
+            </MenuSubPopup>
+          </MenuSub>
+        )}
+      </MenuPopup>
+    </Menu>
+  );
+}
+
 function TerminalSplitPanes({
   terminalIds,
   splitDirection,
   activeTerminalId,
   terminalLabelById,
   resolveLaunchLocation,
+  startingCodexCliTerminalIds,
+  codexCliTerminalIds,
   onActiveTerminalChange,
   onCloseTerminal,
   advancedTypography,
@@ -1432,6 +1595,8 @@ function TerminalSplitPanes({
   activeTerminalId: string;
   terminalLabelById: ReadonlyMap<string, string>;
   resolveLaunchLocation: (terminalId: string) => TerminalLaunchLocation;
+  startingCodexCliTerminalIds: ReadonlySet<string> | undefined;
+  codexCliTerminalIds: ReadonlySet<string> | undefined;
   onActiveTerminalChange: (terminalId: string) => void;
   onCloseTerminal: (terminalId: string, threadRef?: ScopedThreadRef) => void;
   advancedTypography: boolean;
@@ -1457,6 +1622,8 @@ function TerminalSplitPanes({
     >
       {terminalIds.map((terminalId) => {
         const terminalLaunchLocation = resolveLaunchLocation(terminalId);
+        const isStartingCodexCli = startingCodexCliTerminalIds?.has(terminalId) === true;
+        const isCodexCli = codexCliTerminalIds?.has(terminalId) === true;
         return (
           <div
             key={terminalId}
@@ -1472,24 +1639,29 @@ function TerminalSplitPanes({
             }}
           >
             <div className="h-full">
-              <TerminalViewport
-                advancedTypography={advancedTypography}
-                threadRef={threadRef}
-                threadId={threadId}
-                terminalId={terminalId}
-                terminalLabel={terminalLabelById.get(terminalId) ?? gt`Terminal`}
-                cwd={terminalLaunchLocation.cwd}
-                {...(terminalLaunchLocation.worktreePath !== undefined
-                  ? { worktreePath: terminalLaunchLocation.worktreePath }
-                  : {})}
-                {...(terminalLaunchLocation.runtimeEnv
-                  ? { runtimeEnv: terminalLaunchLocation.runtimeEnv }
-                  : {})}
-                onSessionExited={() => onCloseTerminal(terminalId, threadRef)}
-                onAddTerminalContext={onAddTerminalContext}
-                visible={visible}
-                keybindings={keybindings}
-              />
+              {isStartingCodexCli ? (
+                <CodexCliStartingNotice />
+              ) : (
+                <TerminalViewport
+                  advancedTypography={advancedTypography}
+                  threadRef={threadRef}
+                  threadId={threadId}
+                  terminalId={terminalId}
+                  terminalLabel={terminalLabelById.get(terminalId) ?? gt`Terminal`}
+                  cwd={terminalLaunchLocation.cwd}
+                  {...(terminalLaunchLocation.worktreePath !== undefined
+                    ? { worktreePath: terminalLaunchLocation.worktreePath }
+                    : {})}
+                  {...(terminalLaunchLocation.runtimeEnv
+                    ? { runtimeEnv: terminalLaunchLocation.runtimeEnv }
+                    : {})}
+                  {...(isCodexCli ? { attachExistingOnly: true, codexCliStartingHint: true } : {})}
+                  onSessionExited={() => onCloseTerminal(terminalId, threadRef)}
+                  onAddTerminalContext={onAddTerminalContext}
+                  visible={visible}
+                  keybindings={keybindings}
+                />
+              )}
             </div>
           </div>
         );
@@ -1617,6 +1789,11 @@ export default function ThreadTerminalDrawer({
   onSplitTerminal,
   onSplitTerminalVertical,
   onNewTerminal,
+  codexCliProviders,
+  onOpenCodexCli,
+  codexCliShortcutLabel,
+  startingCodexCliTerminalIds,
+  codexCliTerminalIds,
   splitShortcutLabel,
   splitVerticalShortcutLabel,
   newShortcutLabel,
@@ -1814,6 +1991,14 @@ export default function ThreadTerminalDrawer({
     if (!canOperateTerminal) return;
     onNewTerminal();
   };
+  const availableCodexCliProviders =
+    !isPanel && onOpenCodexCli && codexCliProviders && codexCliProviders.length > 0
+      ? codexCliProviders
+      : null;
+  const onOpenCodexCliAction = (providerInstanceId: ProviderInstanceId) => {
+    if (!canOperateTerminal || !onOpenCodexCli) return;
+    onOpenCodexCli(providerInstanceId);
+  };
   const confirmCloseTerminal = (terminalId: string) => {
     if (!canOperateTerminal) return;
     const label = terminalLabelById.get(terminalId) ?? getTerminalLabel(terminalId, m);
@@ -1945,14 +2130,53 @@ export default function ThreadTerminalDrawer({
           <p>
             <T>No terminal sessions for this thread yet.</T>
           </p>
-          <Button
-            size="xs"
-            variant="outline"
-            onClick={onNewTerminalAction}
-            disabled={!canOperateTerminal}
-          >
-            {newTerminalActionLabel}
-          </Button>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={onNewTerminalAction}
+              disabled={!canOperateTerminal}
+            >
+              {newTerminalActionLabel}
+            </Button>
+            {availableCodexCliProviders ? (
+              availableCodexCliProviders.length === 1 ? (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() => onOpenCodexCliAction(availableCodexCliProviders[0]!.instanceId)}
+                  disabled={!canOperateTerminal}
+                >
+                  {gt`Codex CLI`}
+                </Button>
+              ) : (
+                <Menu>
+                  <MenuTrigger
+                    disabled={!canOperateTerminal}
+                    render={<Button size="xs" variant="outline" disabled={!canOperateTerminal} />}
+                  >
+                    {gt`Codex CLI`}
+                    <ChevronDown />
+                  </MenuTrigger>
+                  <MenuPopup>
+                    {availableCodexCliProviders.map((provider) => (
+                      <MenuItem
+                        key={provider.instanceId}
+                        onClick={() => onOpenCodexCliAction(provider.instanceId)}
+                      >
+                        {formatCodexCliProviderLabel(provider)}
+                      </MenuItem>
+                    ))}
+                  </MenuPopup>
+                </Menu>
+              )
+            ) : null}
+          </div>
+          {availableCodexCliProviders ? (
+            <p className="text-xs text-muted-foreground">
+              <T>The first time, sign in inside the Codex CLI.</T>
+            </p>
+          ) : null}
         </div>
       </aside>
     );
@@ -2009,6 +2233,17 @@ export default function ThreadTerminalDrawer({
             >
               <Plus className="size-3.25" />
             </TerminalActionButton>
+            {availableCodexCliProviders ? (
+              <NewTerminalOptionsMenu
+                disabled={!canOperateTerminal}
+                className="inline-flex items-center px-0.5 py-1 text-foreground/90 transition-colors hover:bg-accent"
+                newShortcutLabel={newShortcutLabel}
+                codexCliShortcutLabel={codexCliShortcutLabel}
+                codexCliProviders={availableCodexCliProviders}
+                onNewTerminal={onNewTerminalAction}
+                onOpenCodexCli={onOpenCodexCliAction}
+              />
+            ) : null}
             <div className="h-4 w-px bg-border/80" />
             <TerminalActionButton
               disabled={!canOperateTerminal}
@@ -2036,6 +2271,8 @@ export default function ThreadTerminalDrawer({
               activeTerminalId={resolvedActiveTerminalId}
               terminalLabelById={terminalLabelById}
               resolveLaunchLocation={resolveTerminalLaunchLocation}
+              startingCodexCliTerminalIds={startingCodexCliTerminalIds}
+              codexCliTerminalIds={codexCliTerminalIds}
               onActiveTerminalChange={onActiveTerminalChange}
               onCloseTerminal={onCloseTerminal}
               advancedTypography={advancedTypography}
@@ -2084,6 +2321,17 @@ export default function ThreadTerminalDrawer({
                   >
                     <Plus className="size-3.25" />
                   </TerminalActionButton>
+                  {availableCodexCliProviders ? (
+                    <NewTerminalOptionsMenu
+                      disabled={!canOperateTerminal}
+                      className="inline-flex h-full items-center px-0.5 text-foreground/90 transition-colors hover:bg-accent/70"
+                      newShortcutLabel={newShortcutLabel}
+                      codexCliShortcutLabel={codexCliShortcutLabel}
+                      codexCliProviders={availableCodexCliProviders}
+                      onNewTerminal={onNewTerminalAction}
+                      onOpenCodexCli={onOpenCodexCliAction}
+                    />
+                  ) : null}
                   <TerminalActionButton
                     disabled={!canOperateTerminal}
                     className="inline-flex h-full items-center border-l border-border/70 px-1 text-foreground/90 transition-colors hover:bg-accent/70"

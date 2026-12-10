@@ -502,6 +502,14 @@ import {
   DesktopStopAllInput,
   DesktopStopAllResult,
 } from "./desktopPolicy.ts";
+import {
+  CodexCliError,
+  CodexCliOpenInput,
+  CodexCliStatusInput,
+  CodexCliStatusResult,
+  CodexCliStopInput,
+  CodexCliStopResult,
+} from "./codexCli.ts";
 import { AgentFeedbackAnswerInput, AgentFeedbackRequestError } from "./agentFeedback.ts";
 import {
   ProjectCloneActionInput,
@@ -721,6 +729,9 @@ export const WS_METHODS = {
   desktopPolicySetLists: "desktop.policy.setLists",
   desktopConsentSet: "desktop.consent.set",
   desktopStopAll: "desktop.stopAll",
+  codexCliOpen: "codexCli.open",
+  codexCliStop: "codexCli.stop",
+  codexCliStatus: "codexCli.status",
   agentFeedbackAnswerRequest: "agentFeedback.answerRequest",
   guestShareCreate: "guestShare.create",
   scheduledTasksListWebhookDeliveries: "scheduledTasks.listWebhookDeliveries",
@@ -2716,6 +2727,23 @@ const WsDesktopStopAllRpc = Rpc.make(WS_METHODS.desktopStopAll, {
   error: EnvironmentAuthorizationError,
 });
 
+const WsCodexCliOpenRpc = Rpc.make(WS_METHODS.codexCliOpen, {
+  payload: CodexCliOpenInput,
+  error: Schema.Union([CodexCliError, EnvironmentAuthorizationError]),
+});
+
+const WsCodexCliStopRpc = Rpc.make(WS_METHODS.codexCliStop, {
+  payload: CodexCliStopInput,
+  success: CodexCliStopResult,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsCodexCliStatusRpc = Rpc.make(WS_METHODS.codexCliStatus, {
+  payload: CodexCliStatusInput,
+  success: CodexCliStatusResult,
+  error: EnvironmentAuthorizationError,
+});
+
 const WsAgentFeedbackAnswerRequestRpc = Rpc.make(WS_METHODS.agentFeedbackAnswerRequest, {
   payload: AgentFeedbackAnswerInput,
   error: Schema.Union([AgentFeedbackRequestError, EnvironmentAuthorizationError]),
@@ -2871,6 +2899,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsDesktopPolicySetListsRpc,
   WsDesktopConsentSetRpc,
   WsDesktopStopAllRpc,
+  WsCodexCliOpenRpc,
+  WsCodexCliStopRpc,
+  WsCodexCliStatusRpc,
   WsAgentFeedbackAnswerRequestRpc,
   WsScheduledTasksListWebhookDeliveriesRpc,
   WsScheduledTasksGetWebhookDeliveryRpc,

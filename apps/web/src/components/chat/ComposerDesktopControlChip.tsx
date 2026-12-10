@@ -5,6 +5,10 @@ import { useGT } from "gt-react";
 import { MonitorIcon, SquareIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import { m } from "../../i18n/messages";
+import { residualProcessesWarningMessage } from "../../lib/codexCli.logic";
+import { markEnvironmentStartingCodexCliSessionsClosed } from "../../state/codexCliSessions";
+import { useCodexCliSessionsStore } from "../../state/codexCliSessionsStore";
 import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -145,13 +149,25 @@ export function ComposerDesktopControlChip(props: {
   const handleStopAll = async () => {
     if (!canStopAll || busy) return;
     setBusy(true);
+    const undoStartingClosed = markEnvironmentStartingCodexCliSessionsClosed(environmentId);
     const result = await stopAll({ environmentId, input: {} });
     setBusy(false);
     if (result._tag === "Failure") {
+      undoStartingClosed();
       toastManager.add({
         type: "error",
         title: gt`Could not stop desktop control`,
         description: formatEnvironmentQueryError(result.cause),
+      });
+      return;
+    }
+    useCodexCliSessionsStore.getState().clearEnvironment(environmentId);
+    const residualCount = result.value.residualPids?.length ?? 0;
+    if (residualCount > 0) {
+      toastManager.add({
+        type: "warning",
+        title: gt`Desktop control stopped with remaining processes`,
+        description: residualProcessesWarningMessage(residualCount, m),
       });
       return;
     }

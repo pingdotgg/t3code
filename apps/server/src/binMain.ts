@@ -11,6 +11,12 @@ export async function runCliCommand() {
     printCliVersion();
     return;
   }
+  if (command === "__codex-delete-guard") {
+    // Runs on every Codex PreToolUse command; bypass socket guards and the full server graph.
+    const { runCodexDeleteGuardHook } = await import("./vanator/codexCli/codexDeleteGuardHook.ts");
+    await runCodexDeleteGuardHook();
+    return;
+  }
   // Install the socket guards before importing code that can open outbound connections.
   // Fast paths such as the Cursor SDK worker never reach runCli, so they need these here too.
   const { extendConnectionAttemptTimeout, ignoreMacosTypeOfServiceEinval } =

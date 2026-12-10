@@ -119,6 +119,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.desktopPolicySetLists]: AuthOrchestrationOperateScope,
   [WS_METHODS.desktopConsentSet]: AuthOrchestrationOperateScope,
   [WS_METHODS.desktopStopAll]: AuthOrchestrationOperateScope,
+  // Starts or stops a CLI in a terminal on this machine.
+  [WS_METHODS.codexCliOpen]: AuthTerminalOperateScope,
+  [WS_METHODS.codexCliStop]: AuthTerminalOperateScope,
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 

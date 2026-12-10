@@ -182,6 +182,7 @@ import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
 import * as FeedbackStore from "./feedback/FeedbackStore.ts";
+import * as CodexCliSessions from "./vanator/codexCli/CodexCliSessions.ts";
 import * as DesktopActions from "./vanator/desktop/DesktopActions.ts";
 import * as DesktopPolicyService from "./vanator/policy/DesktopPolicyService.ts";
 import * as PolicyCheckpoint from "./vanator/policy/PolicyCheckpoint.ts";
@@ -1683,6 +1684,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(PolicyCheckpoint.PolicyCheckpoint)({}),
   Layer.mock(DesktopPolicyService.DesktopPolicyService)({}),
   Layer.mock(DesktopActions.DesktopActions)({}),
+  Layer.mock(CodexCliSessions.CodexCliSessions)({}),
   Layer.mock(SecretResolver.SecretResolver)({}),
   Layer.mock(GuestShareService.GuestShareService)({}),
   Layer.mock(ServerLifecycleEvents.ServerLifecycleEvents)({}),

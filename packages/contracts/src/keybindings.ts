@@ -68,6 +68,7 @@ export const STATIC_KEYBINDING_COMMANDS = [
   "terminal.close",
   "terminal.previous",
   "terminal.next",
+  "codexCli.open",
   "rightPanel.toggle",
   "rightPanel.new",
   "threadPanel.toggle",

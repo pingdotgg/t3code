@@ -2652,6 +2652,25 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:desktop:stop-all",
       tag: WS_METHODS.desktopStopAll,
     }),
+    openCodexCli: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:codex-cli:open",
+      tag: WS_METHODS.codexCliOpen,
+      concurrency: {
+        mode: "singleFlight",
+        // Per terminal: a reopen after closing a starting tab must not join the doomed open.
+        key: ({ environmentId, input }) =>
+          JSON.stringify([environmentId, input.threadId, input.terminalId]),
+      },
+    }),
+    stopCodexCli: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:codex-cli:stop",
+      tag: WS_METHODS.codexCliStop,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) =>
+          JSON.stringify([environmentId, input.threadId, input.terminalId]),
+      },
+    }),
     answerFeedbackRequest: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:agent-feedback:answer-request",
       tag: WS_METHODS.agentFeedbackAnswerRequest,
