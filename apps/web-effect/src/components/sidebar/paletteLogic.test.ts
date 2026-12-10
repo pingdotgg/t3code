@@ -212,6 +212,26 @@ describe("command palette rows", () => {
     ]);
   });
 
+  it("keep the open thread below an exact phrase in another thread's messages, as apps/web", () => {
+    const open = thread("Flaky test");
+    const phrase = thread("Unrelated");
+    const groups = buildPaletteGroups(
+      input({
+        activeThread: open.ref,
+        threads: [open, phrase],
+        query: "flaky test",
+        messageMatches: [{ thread: phrase.ref, snippet: "the flaky test failed", quality: 1.25 }],
+      }),
+    );
+    const threadGroups = groups
+      .filter((group) => group.items.some((item) => item.thread))
+      .map((group) => [group.id, group.items.map((item) => item.label)]);
+    assert.deepStrictEqual(threadGroups.slice(0, 2), [
+      ["message-phrases", ["Unrelated"]],
+      ["threads", ["Flaky test"]],
+    ]);
+  });
+
   it("list forwarded ports with their actions, and forward a thread's server or a typed port", () => {
     assert.notInclude(ids(input()), "action:port-forwards");
     const remote = EnvironmentId.make("devbox");

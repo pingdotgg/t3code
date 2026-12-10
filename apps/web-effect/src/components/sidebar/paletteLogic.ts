@@ -1234,6 +1234,8 @@ function threadItem(input: PaletteContext, thread: SidebarThread, group: string)
     },
     ...(statusPill === null ? {} : { status: statusPill }),
     ...(trailing.length > 0 ? { trailing: trailing.join(" · ") } : {}),
+    // Last in its group: picking the thread already open does nothing.
+    ...(sameThreadRef(thread.ref, input.activeThread) ? { secondary: true } : {}),
     keywords: [],
     thread,
     ...(project ? { projectTitle: project.title } : {}),
@@ -1853,7 +1855,8 @@ function searchGroups(
       (left, right) => Number(left.item.secondary ?? false) - Number(right.item.secondary ?? false),
     )) {
       if (exact.length + rest.length >= limit) break;
-      const wholeName = phraseThreads.size > 0 && isWholeNameMatch(match.quality);
+      const wholeName =
+        !item.secondary && phraseThreads.size > 0 && isWholeNameMatch(match.quality);
       if (!wholeName && item.thread && phraseThreads.has(item.thread)) continue;
       const explain = "explain" in match ? match.explain : undefined;
       const hint = item.thread && typeof explain === "function" ? explain() : undefined;
