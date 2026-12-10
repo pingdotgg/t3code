@@ -106,6 +106,29 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     }
   }
 
+  func windowControlsInset(content: any HybridViewControllerSpec) throws -> WindowControlsInset? {
+    guard let hybrid = content as? HybridViewController else { return nil }
+    return MainActor.assumeIsolated {
+      guard #available(iOS 26.0, *) else { return nil }
+      let view = hybrid.viewController.view!
+      let plain = view.safeAreaInsets
+      let horizontal = view.edgeInsets(for: .safeArea(cornerAdaptation: .horizontal))
+      let vertical = view.edgeInsets(for: .safeArea(cornerAdaptation: .vertical))
+      // Same check as apps/mobile's T3LayoutMetricsView: window controls push the top down and
+      // one side in. Symmetric display corners on iPhones and full-screen iPads fail it.
+      let extraLeft = max(0, horizontal.left - plain.left)
+      let extraRight = max(0, horizontal.right - plain.right)
+      guard vertical.top - plain.top > 1, abs(extraLeft - extraRight) > 1 else { return nil }
+      if view.traitCollection.horizontalSizeClass == .regular {
+        return WindowControlsInset(
+          top: 0,
+          left: extraLeft > extraRight ? horizontal.left : 0,
+          right: extraRight > extraLeft ? horizontal.right : 0)
+      }
+      return WindowControlsInset(top: vertical.top, left: 0, right: 0)
+    }
+  }
+
   func chooseOption(title: String, options: [ChoiceOption]) throws -> any Promise<Double> {
     return .async { @MainActor in
       guard let presenter = topViewController() else { return -1 }
