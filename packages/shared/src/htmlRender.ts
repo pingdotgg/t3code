@@ -356,7 +356,19 @@ function readHtmlRenderImage(src: unknown, name: unknown): HtmlRenderImage | und
   const trimmed = typeof name === "string" ? name.trim() : "";
   // The page sends any alt text; never end the label on half an emoji.
   const last = trimmed.charCodeAt(HTML_RENDER_MAX_TITLE_LENGTH - 1);
-  const end = HTML_RENDER_MAX_TITLE_LENGTH - (last >= 0xd800 && last <= 0xdbff ? 1 : 0);
+  let end = HTML_RENDER_MAX_TITLE_LENGTH - (last >= 0xd800 && last <= 0xdbff ? 1 : 0);
+  // Hermes has no Intl.Segmenter, so retain surrogate-safe truncation there.
+  if (trimmed.length > HTML_RENDER_MAX_TITLE_LENGTH && typeof Intl.Segmenter !== "undefined") {
+    // oxlint-disable-next-line t3code/no-hermes-unsupported-apis -- guarded above; Hermes retains the surrogate-safe fallback
+    for (const { index, segment } of new Intl.Segmenter(undefined, {
+      granularity: "grapheme",
+    }).segment(trimmed)) {
+      if (index + segment.length > HTML_RENDER_MAX_TITLE_LENGTH) {
+        end = index;
+        break;
+      }
+    }
+  }
   const label = trimmed.slice(0, end);
   return { src, name: label || "Image" };
 }
