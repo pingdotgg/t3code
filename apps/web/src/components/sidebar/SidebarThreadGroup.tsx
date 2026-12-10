@@ -151,19 +151,15 @@ export function useSidebarOutlines(input: {
     NO_COLLAPSED_GROUPS,
     CollapsedGroupIds,
   );
-  // Opening a thread in a collapsed group shows that section's outline and keeps the saved choice.
-  const [revealedKey, setRevealedKey] = useState<string | null>(null);
-  const collapsed = new Set(stored.filter((id) => id !== revealedKey));
+  const collapsed = new Set(stored);
   const toggleGroup = (section: SidebarSection, groupId: string) => {
     const key = collapseKey(section, groupId);
-    if (collapsed.has(key)) {
-      setStored((ids) => ids.filter((id) => id !== key));
-    } else if (revealedKey === key && stored.includes(key)) {
-      setRevealedKey(null);
-    } else {
-      // The list can hide a group's threads, so ids it does not show stay saved. The cap bounds storage.
-      setStored((ids) => [...ids, key].slice(-MAX_COLLAPSED_GROUPS));
-    }
+    // The list can hide a group's threads, so ids it does not show stay saved. The cap bounds storage.
+    setStored((ids) =>
+      ids.includes(key)
+        ? ids.filter((id) => id !== key)
+        : [...ids, key].slice(-MAX_COLLAPSED_GROUPS),
+    );
   };
   const outlines = sidebarOutlines(
     input.sections,
@@ -172,13 +168,6 @@ export function useSidebarOutlines(input: {
     input.projects,
     input.settledThreads,
   );
-  // The route can arrive before its thread loads, so it stays pending until its row is listed.
-  const [previousRoute, setPreviousRoute] = useState<string | null>(null);
-  if (previousRoute !== routeKey) {
-    const outline = routeKey ? outlines.get(routeKey) : null;
-    if (outline?.collapsed) setRevealedKey(collapseKey(outline.section, outline.group.id));
-    if (routeKey === null || outline || threadKeys.includes(routeKey)) setPreviousRoute(routeKey);
-  }
   return {
     /** By thread key. */
     outlines,
@@ -192,7 +181,7 @@ export function useSidebarOutlines(input: {
     orderedThreadKeys:
       collapsed.size === 0
         ? threadKeys
-        : // The open thread stays, so settling it still finds the thread after it.
+        : // A collapsed group still shows the open thread's row, so settling it finds the thread after it.
           threadKeys.filter((key) => key === routeKey || !outlines.get(key)?.collapsed),
   };
 }
@@ -275,9 +264,13 @@ export function SidebarThreadGroup(props: {
         transition,
         visibility: !dragging && transform?.scaleY === 0 ? "hidden" : undefined,
       }}
-      {...listeners}
+      // React bubbles events from the portaled menu here; only the heading's own DOM counts.
+      onPointerDown={(event) => {
+        if (event.currentTarget.contains(event.target as Node)) listeners?.onPointerDown?.(event);
+      }}
       onContextMenu={(event) => {
         event.preventDefault();
+        if (!event.currentTarget.contains(event.target as Node)) return;
         const bounds = event.currentTarget.getBoundingClientRect();
         // The keyboard menu key reports no pointer position.
         setMenuPoint(

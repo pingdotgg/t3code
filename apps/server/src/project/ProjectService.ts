@@ -157,6 +157,15 @@ export class ProjectService extends Context.Service<
       ProjectServiceError
     >;
     readonly update: (input: ProjectUpdateInput) => Effect.Effect<Project, ProjectServiceError>;
+    /**
+     * Settles a freshly cloned project on its folder: `subdirectory` when the checkout has it,
+     * the checkout itself otherwise.
+     */
+    readonly finishClone: (input: {
+      readonly projectId: ProjectId;
+      readonly workspaceRoot: string;
+      readonly subdirectory: string | null;
+    }) => Effect.Effect<Project, ProjectServiceError>;
     readonly delete: (input: ProjectDeleteInput) => Effect.Effect<Project, ProjectServiceError>;
     readonly getById: (
       projectId: ProjectId,
@@ -774,6 +783,32 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  const finishClone: ProjectService["Service"]["finishClone"] = Effect.fn(
+    "ProjectService.finishClone",
+  )(function* (input) {
+    const nested =
+      input.subdirectory === null ? null : path.join(input.workspaceRoot, input.subdirectory);
+    const inside =
+      nested !== null &&
+      isWithinRoot(path, nested, input.workspaceRoot) &&
+      (yield* fileSystem.stat(nested).pipe(
+        Effect.map((stat) => stat.type === "Directory"),
+        Effect.orElseSucceed(() => false),
+      ));
+    const workspaceRoot = inside ? nested : input.workspaceRoot;
+    yield* projectEnrichment.refreshRepositoryIdentity(workspaceRoot);
+    const project = yield* update({
+      commandId: CommandId.make(`project-clone-done:${input.projectId}`),
+      projectId: input.projectId,
+      workspaceRoot,
+    });
+    // The folder was empty when the project was created, so the cached
+    // enrichment says "no repository" and clients cannot group it yet.
+    yield* projectEnrichment.invalidate([workspaceRoot]);
+    yield* projectEnrichment.request(workspaceRoot);
+    return project;
+  });
+
   const bootstrap: ProjectService["Service"]["bootstrap"] = Effect.fn("ProjectService.bootstrap")(
     function* (input) {
       const existing = yield* getByWorkspaceRoot(input.workspaceRoot);
@@ -979,6 +1014,7 @@ export const make = Effect.gen(function* () {
     create,
     bootstrap,
     update,
+    finishClone,
     delete: deleteProject,
     getById,
     getByWorkspaceRoot,

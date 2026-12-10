@@ -467,7 +467,7 @@ export function UsageLimitsSection(props: {
       ))}
       {externalLinks.map((link) => (
         <View
-          key={link.url}
+          key={`${link.driver}:${link.url}`}
           layout={{ gap: 8, padding: 16, borderWidth: 1 }}
           style={{ borderColor: theme.border, cornerRadius: 12 }}
         >

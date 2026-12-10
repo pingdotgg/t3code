@@ -1,6 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
-  VOICE_RECORDING_LIMIT_SECONDS,
   VoiceInputController,
   VoiceTranscriptionError,
   throwIfVoiceTranscriptionAborted,
@@ -165,8 +164,8 @@ class GlobalVoiceSession {
     prepareToRecordAsync: async () => {
       this.recorder.uri = await getNativeVoice().prepareRecording();
     },
-    record: ({ forDuration }) => {
-      getNativeVoice().startRecording(forDuration);
+    record: () => {
+      getNativeVoice().startRecording();
     },
     stop: () => getNativeVoice().stopRecording(),
   };
@@ -316,10 +315,7 @@ class GlobalVoiceSession {
     const levels = levelsChanged
       ? [...this.snapshot.levels.slice(1), nextLevel]
       : this.snapshot.levels;
-    const elapsedSeconds = Math.min(
-      VOICE_RECORDING_LIMIT_SECONDS,
-      Math.max(0, Math.floor(sample.durationMillis / 1_000)),
-    );
+    const elapsedSeconds = Math.max(0, Math.floor(sample.durationMillis / 1_000));
     if (levelsChanged || elapsedSeconds !== this.snapshot.elapsedSeconds) {
       this.publish({ ...this.snapshot, levels, elapsedSeconds });
     }
