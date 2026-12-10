@@ -3184,6 +3184,47 @@ it.effect("does not start a turn whose run settled during the app context read",
   }),
 );
 
+it.effect("closes the event consumer when Stop cancels startup during the app context read", () =>
+  Effect.gen(function* () {
+    const contextReadStarted = yield* Deferred.make<void>();
+    const consumerStarted = yield* Deferred.make<void>();
+    const providerCalls = yield* Ref.make(0);
+    const key = "stop-during-context-read";
+    yield* captureRootRunTermination({
+      key,
+      shouldFinalizeRun: () => Effect.succeed(true),
+      // The session stays open, so only cancelling the consumer ends its subscription.
+      events: () =>
+        Stream.fromEffect(Deferred.succeed(consumerStarted, undefined)).pipe(
+          Stream.drain,
+          Stream.concat(Stream.never),
+        ),
+      appContext: Deferred.succeed(contextReadStarted, undefined).pipe(
+        Effect.andThen(Effect.never),
+        Effect.as([]),
+      ),
+      cancelStartWhen: Effect.all([
+        Deferred.await(contextReadStarted),
+        Deferred.await(consumerStarted),
+      ]).pipe(Effect.asVoid),
+      startTurn: () => Ref.update(providerCalls, (count) => count + 1),
+      afterStart: (closed) =>
+        Effect.gen(function* () {
+          assert.equal(yield* Ref.get(providerCalls), 0);
+          assert.isTrue(
+            yield* Deferred.isDone(closed),
+            "cancelled startup must close its event subscription",
+          );
+          const activity = yield* PreviewAgentActivity.PreviewAgentActivity;
+          assert.isFalse(
+            yield* activity.active(ThreadId.make(`thread:${key}`)),
+            "cancelled startup must end its preview activity",
+          );
+        }),
+    });
+  }),
+);
+
 it.effect.each(["completed", "failed"] as const)(
   "persists a background-task roster clear that arrives after a %s turn",
   (status) =>
@@ -3260,6 +3301,8 @@ function captureRootRunTermination(input: {
   ) => Effect.Effect<void>;
   readonly refreshAfterTurn?: Effect.Effect<void>;
   readonly onSubscriptionClose?: Effect.Effect<void>;
+  /** Cancels startup when this completes, as the outbox worker does for a committed Stop. */
+  readonly cancelStartWhen?: Effect.Effect<void>;
   readonly shouldStartProviderTurn?: RunExecutionService.RunExecutionServiceV2StartRootRunInput["shouldStartProviderTurn"];
   readonly appContext?: ReturnType<McpAppModelContext.McpAppModelContext["Service"]["forThread"]>;
   readonly ingestNormalized?: ProviderEventIngestor.ProviderEventIngestorV2["Service"]["ingestNormalized"];
@@ -3512,9 +3555,15 @@ function captureRootRunTermination(input: {
           },
         },
       });
-      yield* start.pipe(
-        Effect.catch((error) => input.onStartFailure?.(error) ?? Effect.fail(error)),
-      );
+      if (input.cancelStartWhen === undefined) {
+        yield* start.pipe(
+          Effect.catch((error) => input.onStartFailure?.(error) ?? Effect.fail(error)),
+        );
+      } else {
+        const startFiber = yield* Effect.forkChild(start);
+        yield* input.cancelStartWhen;
+        yield* Fiber.interrupt(startFiber);
+      }
       yield* input.afterStart?.(ingestionDone) ?? Effect.void;
       yield* Deferred.await(ingestionDone);
       const activity = yield* PreviewAgentActivity.PreviewAgentActivity;
