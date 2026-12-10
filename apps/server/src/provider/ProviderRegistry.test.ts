@@ -2187,6 +2187,7 @@ it.layer(
           yield* registry.refreshUpdates();
           assert.strictEqual(yield* Ref.get(second.invalidations), invalidationsBeforeUpdates + 1);
           assert.strictEqual(yield* Ref.get(second.probes), probesBeforeUpdates + 1);
+          assert.strictEqual(yield* readCachedVersion("codex_second-package", "4.0.0"), "4.0.0");
 
           yield* first.takeMaintenanceReads;
           yield* Ref.set(updateEvents, []);
