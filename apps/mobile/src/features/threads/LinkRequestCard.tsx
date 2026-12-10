@@ -1,5 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  StackActions,
+  useNavigation,
+  usePreventRemove,
+  useRoute,
+  type StaticScreenProps,
+} from "@react-navigation/native";
+import {
   ANOTHER_ADDRESS,
   type LinkableMachine,
   linkDestination,
@@ -21,26 +28,42 @@ import {
   type AuthMcpClientAccess,
   type EnvironmentId,
   type OrchestrationV2ProjectedTurnItem,
+  type ThreadId,
+  type TurnItemId,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
-import { useMemo, useRef, useState } from "react";
-import { Pressable, ScrollView, View, type ColorValue } from "react-native";
+import { useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  Keyboard,
+  Platform,
+  Pressable,
+  ScrollView,
+  View,
+  type ColorValue,
+  type ScrollViewInstance,
+} from "react-native";
+import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import type { MessageResolver } from "../../i18n/messages";
+import { orchestrationEnvironment } from "../../state/orchestration";
 import { peerLinkEnvironment, useLinkableMachines } from "../../state/peerLinks";
 import { mintPairingCodeOn } from "../../state/peerPairingCode";
+import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { Button } from "../../components/ui/Button";
-import { Sheet } from "../../components/ui/Sheet";
+import { ScreenContent } from "../../components/ui/ScreenContent";
+import { SheetHeader } from "../../components/ui/SheetHeader";
+import { useHardwareBack } from "../../lib/backHandler";
+import { useEnvironmentThread } from "../../state/threads";
 import { RUNTIME_MODE_CHOICES } from "./thread-settings-options";
 
 /** The same five levels as web's access picker: read-only, then the runtime modes. */
@@ -109,7 +132,7 @@ function PendingLinkRequest(props: {
   const gt = useGT();
   const m = useMessages();
   const { item } = props;
-  const [open, setOpen] = useState(false);
+  const navigation = useNavigation();
   const [declining, setDeclining] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const answer = useAtomCommand(peerLinkEnvironment.answerRequest, {
@@ -159,7 +182,13 @@ function PendingLinkRequest(props: {
           <Button
             label={picksMachine(item) ? gt`Choose machine…` : gt`Review link…`}
             disabled={declining}
-            onPress={() => setOpen(true)}
+            onPress={() =>
+              navigation.navigate("ThreadLinkRequest", {
+                environmentId: props.environmentId,
+                threadId: item.threadId,
+                itemId: item.id,
+              })
+            }
             tone="primary"
             fullWidth
           />
@@ -183,13 +212,88 @@ function PendingLinkRequest(props: {
           <T>Only a session that manages access here can answer this.</T>
         </Text>
       )}
-      {open ? (
-        <LinkRequestSheet
-          environmentId={props.environmentId}
-          item={item}
-          onClose={() => setOpen(false)}
-        />
-      ) : null}
+    </View>
+  );
+}
+
+export function LinkRequestRouteScreen({
+  route,
+}: StaticScreenProps<{
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly itemId: TurnItemId;
+}>) {
+  const gt = useGT();
+  const m = useMessages();
+  const navigation = useNavigation();
+  const { key: routeKey } = useRoute();
+  const { environmentId, threadId, itemId } = route.params;
+  const thread = useEnvironmentThread(environmentId, threadId);
+  const projected = Option.getOrNull(thread.data)?.turnItems.find((item) => item.id === itemId);
+  const lookup = useEnvironmentQuery(
+    projected === undefined
+      ? orchestrationEnvironment.turnItem({ environmentId, input: { threadId, itemId } })
+      : null,
+  );
+  const item = projected ?? lookup.successResult?.value.item;
+  const pending = item?.type === "link_request" && item.linkStatus === "pending" ? item : null;
+  const [lastPending, setLastPending] = useState(pending);
+  // A bounded snapshot can drop the request while the form is open.
+  if (pending !== null && pending !== lastPending) setLastPending(pending);
+  const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
+  const beginSubmit = () => {
+    if (inFlight.current) return false;
+    inFlight.current = true;
+    setBusy(true);
+    return true;
+  };
+  const endSubmit = () => {
+    inFlight.current = false;
+    setBusy(false);
+  };
+  useHardwareBack(busy, () => true);
+  usePreventRemove(busy, ({ data }) => {
+    if (!inFlight.current) navigation.dispatch(data.action);
+  });
+  const close = () => {
+    const state = navigation.getState();
+    if (state === undefined || state.routes[state.index]?.key !== routeKey || inFlight.current)
+      return;
+    navigation.dispatch({ ...StackActions.pop(), source: routeKey, target: state.key });
+  };
+  const formItem = pending ?? (item === undefined || busy ? lastPending : null);
+  const lookupStatus =
+    item === undefined ? (
+      <View className="gap-2">
+        <Text accessibilityLiveRegion="polite" className="text-sm text-foreground-muted">
+          {lookup.error ?? gt`Loading…`}
+        </Text>
+        {lookup.error === null ? null : <Button label={gt`Retry`} onPress={lookup.refresh} />}
+      </View>
+    ) : null;
+  return formItem !== null ? (
+    <LinkRequestSheet
+      environmentId={environmentId}
+      item={formItem}
+      busy={busy}
+      onSubmitStart={beginSubmit}
+      onSubmitEnd={endSubmit}
+      lookupStatus={lookupStatus}
+      onClose={close}
+    />
+  ) : (
+    <View className="flex-1 bg-sheet">
+      <SheetHeader title={gt`Link a machine`} onClose={close} />
+      <ScreenContent>
+        <View className="p-5">
+          {lookupStatus || (
+            <Text className="text-sm text-foreground-muted">
+              {m(msg("Request no longer waiting"))}
+            </Text>
+          )}
+        </View>
+      </ScreenContent>
     </View>
   );
 }
@@ -197,11 +301,15 @@ function PendingLinkRequest(props: {
 function LinkRequestSheet(props: {
   readonly environmentId: EnvironmentId;
   readonly item: LinkRequestItem;
+  readonly busy: boolean;
+  readonly onSubmitStart: () => boolean;
+  readonly onSubmitEnd: () => void;
+  readonly lookupStatus: ReactNode;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const { item } = props;
+  const { item, busy } = props;
   const insets = useSafeAreaInsets();
   const pickMachine = picksMachine(item);
   const listed = useLinkableMachines(props.environmentId, true);
@@ -210,11 +318,12 @@ function LinkRequestSheet(props: {
   const [address, setAddress] = useState(item.url ?? "");
   const [access, setAccess] = useState<AuthMcpClientAccess>(() => linkRequestDefaultAccess(item));
   const [pairingCode, setPairingCode] = useState("");
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const scrollView = useRef<ScrollViewInstance>(null);
   const [mintFailed, setMintFailed] = useState<ReadonlySet<EnvironmentId>>(new Set());
-  // Submit then a tap can both run before a re-render; this guard is synchronous.
-  const inFlight = useRef(false);
+  const canAnswer = useAtomValue(
+    peerLinkEnvironment.answerRequest.permissionAtom(props.environmentId),
+  );
   const answer = useAtomCommand(peerLinkEnvironment.answerRequest, {
     label: "answer link request",
     // The failure cause holds the request, and with it the code; keep it out of the console.
@@ -237,14 +346,13 @@ function LinkRequestSheet(props: {
   // This phone mints a code there when it is connected with a session that may
   // create pairing links, and only for its own addresses: anything can answer
   // as that machine at one typed in, so that one gets a code the user fetched.
+  const needsManualCode = targetId !== null && mintFailed.has(targetId);
   const canMint =
-    targetId !== null &&
-    !needsAddress &&
-    Option.isSome(connected) &&
-    mayMint &&
-    !mintFailed.has(targetId);
+    targetId !== null && !needsAddress && Option.isSome(connected) && mayMint && !needsManualCode;
   const useExisting = target.kind === "machine" && target.linked;
   const ready =
+    canAnswer &&
+    props.lookupStatus === null &&
     target.kind !== "none" &&
     (useExisting ||
       ((!needsAddress || address.trim().length > 0) && (canMint || pairingCode.trim().length > 0)));
@@ -262,7 +370,7 @@ function LinkRequestSheet(props: {
       const minted = await mintPairingCodeOn(targetId, access);
       if (Result.isFailure(minted)) {
         setMintFailed((failed) => new Set(failed).add(targetId));
-        setError(linkRequestFailureMessage(minted.failure, m));
+        showError(linkRequestFailureMessage(minted.failure, m));
         return null;
       }
       code = minted.success;
@@ -275,40 +383,82 @@ function LinkRequestSheet(props: {
     });
   };
 
+  const showError = (message: string) => {
+    Keyboard.dismiss();
+    setError(message);
+    scrollView.current?.scrollTo({ y: 0, animated: true });
+  };
+
   const submit = async () => {
-    if (inFlight.current || target.kind === "none") return;
-    inFlight.current = true;
-    setBusy(true);
+    if (!ready || !props.onSubmitStart()) return;
     setError(null);
-    const input = await prepareAnswer();
-    const result =
-      input === null ? null : await answer({ environmentId: props.environmentId, input });
-    inFlight.current = false;
-    setBusy(false);
+    const result = await prepareAnswer()
+      .then((input) =>
+        input === null ? null : answer({ environmentId: props.environmentId, input }),
+      )
+      .finally(props.onSubmitEnd);
     if (result === null) return;
     if (result._tag === "Success") {
       setPairingCode("");
       props.onClose();
     } else if (!isAtomCommandInterrupted(result)) {
-      setError(linkRequestFailureMessage(squashAtomCommandFailure(result), m));
+      showError(linkRequestFailureMessage(squashAtomCommandFailure(result), m));
     }
   };
 
-  return (
-    <Sheet
-      title={pickMachine || targetName === null ? gt`Link a machine` : gt`Link ${{ targetName }}`}
-      onClose={props.onClose}
-      // An answer that lands after a close would still link, and would close a reopened sheet.
-      dismissDisabled={busy}
-    >
+  const pairingCodeField = (
+    <View className="gap-2">
+      <TextInput
+        accessibilityLabel={gt`Pairing code`}
+        placeholder={gt`Paste the code`}
+        value={pairingCode}
+        onChangeText={setPairingCode}
+        editable={!busy}
+        autoCorrect={false}
+        autoCapitalize="none"
+        autoComplete="one-time-code"
+        textContentType="oneTimeCode"
+        spellCheck={false}
+      />
+      <Text className="font-sans text-xs text-foreground-muted">
+        {targetName === null ? (
+          <T>
+            Create a link on a machine: Settings → Sharing & access → Authorized clients → Create
+            link, then paste its code here.
+          </T>
+        ) : (
+          <T>
+            Create a link on <Var>{targetName}</Var>: Settings → Sharing & access → Authorized
+            clients → Create link, then paste its code here.
+          </T>
+        )}
+      </Text>
+    </View>
+  );
+  const showCodeAfterMintFailure = needsManualCode && !needsAddress && !useExisting;
+  const content = (
+    <ScreenContent>
       <ScrollView
+        ref={scrollView}
         nestedScrollEnabled
         className="flex-1 bg-sheet-solid"
         contentInsetAdjustmentBehavior="automatic"
         contentContainerClassName="gap-5 p-5"
         contentContainerStyle={{ paddingBottom: insets.bottom + 20 }}
         keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
       >
+        {props.lookupStatus}
+        {error !== null ? (
+          <Text
+            accessibilityRole="alert"
+            accessibilityLiveRegion="polite"
+            className="font-sans text-sm text-danger-foreground"
+          >
+            {error}
+          </Text>
+        ) : null}
+        {showCodeAfterMintFailure ? pairingCodeField : null}
         <View className="gap-1">
           <Text className="font-sans text-sm leading-5 text-foreground-muted">
             <T>
@@ -401,35 +551,7 @@ function LinkRequestSheet(props: {
           </Text>
         ) : target.kind === "none" ? null : (
           <>
-            {canMint ? null : (
-              <View className="gap-2">
-                <TextInput
-                  accessibilityLabel={gt`Pairing code`}
-                  placeholder={gt`Paste the code`}
-                  value={pairingCode}
-                  onChangeText={setPairingCode}
-                  editable={!busy}
-                  autoCorrect={false}
-                  autoCapitalize="none"
-                  autoComplete="one-time-code"
-                  textContentType="oneTimeCode"
-                  spellCheck={false}
-                />
-                <Text className="font-sans text-xs text-foreground-muted">
-                  {targetName === null ? (
-                    <T>
-                      Create a link on a machine: Settings → Sharing & access → Authorized clients →
-                      Create link, then paste its code here.
-                    </T>
-                  ) : (
-                    <T>
-                      Create a link on <Var>{targetName}</Var>: Settings → Sharing & access →
-                      Authorized clients → Create link, then paste its code here.
-                    </T>
-                  )}
-                </Text>
-              </View>
-            )}
+            {canMint || showCodeAfterMintFailure ? null : pairingCodeField}
             <SettingsSection title={gt`What agents here may do there`}>
               {LINK_ACCESS_CHOICES.map((choice, index) => (
                 <SettingsChoiceRow
@@ -451,37 +573,42 @@ function LinkRequestSheet(props: {
             </Text>
           </>
         )}
-        {error !== null ? (
-          <Text
-            accessibilityRole="alert"
-            accessibilityLiveRegion="polite"
-            className="font-sans text-sm text-danger-foreground"
-          >
-            {error}
-          </Text>
-        ) : null}
-        <Button
-          label={
-            busy
-              ? gt`Linking…`
-              : useExisting
-                ? gt`Use this link`
-                : gt({ context: "verb, confirms linking the machine" })`Link`
-          }
-          disabled={busy || !ready}
-          onPress={() => void submit()}
-          tone="primary"
-          fullWidth
-        />
-        <Button
-          label={gt`Cancel`}
-          tone="secondary"
-          disabled={busy}
-          onPress={props.onClose}
-          fullWidth
-        />
       </ScrollView>
-    </Sheet>
+    </ScreenContent>
+  );
+
+  const header = (
+    <SheetHeader
+      title={pickMachine || targetName === null ? gt`Link a machine` : gt`Link ${{ targetName }}`}
+      onCancel={props.onClose}
+      dismissDisabled={busy}
+      confirm={{
+        label: busy
+          ? gt`Linking…`
+          : useExisting
+            ? gt`Use this link`
+            : gt({ context: "verb, confirms linking the machine" })`Link`,
+        disabled: busy || !ready,
+        loading: busy,
+        onPress: () => void submit(),
+      }}
+    />
+  );
+  return Platform.OS === "android" ? (
+    <KeyboardAvoidingView
+      automaticOffset
+      behavior="padding"
+      collapsable={false}
+      className="flex-1 flex-col-reverse bg-sheet"
+    >
+      {content}
+      {header}
+    </KeyboardAvoidingView>
+  ) : (
+    <View collapsable={false} className="flex-1 bg-sheet">
+      {header}
+      {content}
+    </View>
   );
 }
 
