@@ -984,10 +984,11 @@ function isIgnoredPath(
   relativePath: string,
   hostIsWindows: boolean,
 ): boolean {
+  const posixPath = trimDirectorySeparator(toPosixPath(relativePath, hostIsWindows));
+  // fff skips `.git` folders but indexes the `.git` file of a linked worktree or submodule.
+  if (posixPath.split("/").includes(".git")) return true;
   if (ignoredPaths.size === 0) return false;
-  let candidate: string | undefined = trimDirectorySeparator(
-    toPosixPath(relativePath, hostIsWindows),
-  );
+  let candidate: string | undefined = posixPath;
   while (candidate) {
     if (ignoredPaths.has(candidate)) return true;
     candidate = parentPathOf(candidate);
@@ -1731,10 +1732,10 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     while (true) {
       const fetchSize = size;
       const result = yield* runSearch(query, fetchSize, operation, () => execute(fetchSize));
-      if (ignoredPaths.size === 0) return result;
       const items = result.items.filter(
         (item) => !isIgnoredPath(ignoredPaths, pathOf(item), hostIsWindows),
       );
+      if (ignoredPaths.size === 0 && items.length === result.items.length) return result;
       if (
         items.length >= pageSize ||
         result.items.length >= result.totalMatched ||
