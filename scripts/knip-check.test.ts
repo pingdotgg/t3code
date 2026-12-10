@@ -133,22 +133,22 @@ it("reuses Knip's cache until the install layout or root lockfile changes", () =
     expect(analysisFile).toBeDefined();
     const gitignoreCache = NodePath.join(cache, gitignoreFile!);
     const analysisCache = NodePath.join(cache, analysisFile!);
-    const oldTime = new Date("2000-01-01T00:00:00Z");
-    NodeFS.utimesSync(gitignoreCache, oldTime, oldTime);
-    NodeFS.utimesSync(analysisCache, oldTime, oldTime);
+    const oldTimeSeconds = 946684800;
+    NodeFS.utimesSync(gitignoreCache, oldTimeSeconds, oldTimeSeconds);
+    NodeFS.utimesSync(analysisCache, oldTimeSeconds, oldTimeSeconds);
 
     expect(runKnip(cwd)).toEqual(first);
     // Knip rewrites the analysis cache on each cached run, but only flushes gitignore data on a miss.
-    expect(NodeFS.statSync(analysisCache).mtimeMs).toBeGreaterThan(oldTime.getTime());
-    expect(NodeFS.statSync(gitignoreCache).mtimeMs).toBe(oldTime.getTime());
+    expect(NodeFS.statSync(analysisCache).mtimeMs).toBeGreaterThan(oldTimeSeconds * 1000);
+    expect(NodeFS.statSync(gitignoreCache).mtimeMs).toBe(oldTimeSeconds * 1000);
     expect(NodeFS.readFileSync(stamp, "utf8")).toBe(initial);
     expect(NodeFS.readFileSync(cacheEntry, "utf8")).toBe("reusable cache");
 
     // Knip validates the gitignore mtime even though the wrapper fingerprints its contents.
-    NodeFS.utimesSync(NodePath.join(cwd, ".gitignore"), oldTime, oldTime);
+    NodeFS.utimesSync(NodePath.join(cwd, ".gitignore"), oldTimeSeconds, oldTimeSeconds);
     expect(runKnip(cwd)).toEqual(first);
     expect(NodeFS.readFileSync(stamp, "utf8")).toBe(initial);
-    expect(NodeFS.statSync(gitignoreCache).mtimeMs).toBeGreaterThan(oldTime.getTime());
+    expect(NodeFS.statSync(gitignoreCache).mtimeMs).toBeGreaterThan(oldTimeSeconds * 1000);
 
     for (const [install, copy] of [
       [NodePath.join(cwd, "node_modules"), NodePath.join(cwd, ".installs/root")],
