@@ -101,6 +101,19 @@ describe("detectComposerTrigger", () => {
     });
   });
 
+  it.each(["请用 $review，", "完成。", "（"])(
+    "detects a skill right after the punctuation in %j",
+    (prefix) => {
+      const text = `${prefix}$impl`;
+      expect(detectComposerTrigger(text, text.length)).toEqual({
+        kind: "skill",
+        query: "impl",
+        rangeStart: prefix.length,
+        rangeEnd: text.length,
+      });
+    },
+  );
+
   it.each(["budget $9.99"])("does not open the skill menu for the amount in %j", (text) =>
     expect(detectComposerTrigger(text, text.length)).toBeNull(),
   );

@@ -227,6 +227,19 @@ describe("detectComposerTrigger", () => {
     }
   });
 
+  it.each(["请用 $review，", "完成。", "（"])(
+    "detects a skill right after the punctuation in %j",
+    (prefix) => {
+      const text = `${prefix}$impl`;
+      expect(detectComposerTrigger(text, text.length)).toEqual({
+        kind: "skill",
+        query: "impl",
+        rangeStart: prefix.length,
+        rangeEnd: text.length,
+      });
+    },
+  );
+
   it.each([
     ["Run /tmp/build.sh", "Run /tmp/build.sh".length],
     ["/etc/hosts", "/etc/hosts".length],
