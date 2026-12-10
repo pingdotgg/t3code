@@ -4200,7 +4200,9 @@ export default function ChatView(props: ChatViewProps) {
               data-chat-composer-overlay="true"
               className={
                 isDraftHeroState
-                  ? "pointer-events-none absolute inset-0 z-20 flex flex-col before:basis-[max(0px,calc(50%-5rem))] *:shrink-0 [@media(max-height:34rem)]:before:basis-[max(0px,calc(100%-12rem))]"
+                  ? // A tall draft lifts the headline past the top of the pane, over the header. Clip that edge only:
+                    // a composer taller than the pane still runs past the bottom, where the column scrolls to it.
+                    "pointer-events-none absolute inset-0 z-20 flex flex-col [clip-path:inset(0_-100vmax_-100vmax)] before:basis-[max(0px,calc(50%-5rem))] *:shrink-0 [@media(max-height:34rem)]:before:basis-[max(0px,calc(100%-12rem))]"
                   : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 sm:pt-2"
               }
             >
