@@ -73,6 +73,43 @@ it.each<{ focus: string; control: ReactNode; toggles: boolean }>([
   },
 );
 
+it.each([
+  { state: "the thread is read-only", disabled: true, respondingRequestIds: [] },
+  {
+    state: "its answer is sending",
+    disabled: false,
+    respondingRequestIds: [prompt.requestId],
+  },
+])("Dismiss is inert while $state", async ({ disabled, respondingRequestIds }) => {
+  const onDismiss = vi.fn();
+  await using screen = await render(
+    <ComposerPendingUserInputPanel
+      pendingUserInputs={[{ ...prompt, dismissible: true }]}
+      cwd={undefined}
+      threadRef={threadRef}
+      disabled={disabled}
+      respondingRequestIds={respondingRequestIds}
+      answers={{}}
+      questionIndex={0}
+      onToggleOption={vi.fn(() => true)}
+      onAdvance={vi.fn()}
+      onDismiss={onDismiss}
+    />,
+  );
+  const dismiss = screen.getByLabelText("Dismiss question without answering");
+
+  await userEvent.click(dismiss, { force: true });
+  (dismiss.element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter} ");
+
+  expect(onDismiss).not.toHaveBeenCalled();
+  await expect
+    .element(screen.getByTitle("Hide the question and its options"))
+    .toHaveAttribute("data-pending-user-input-toggle", "expanded");
+  await expect.element(dismiss).toHaveAttribute("aria-disabled", "true");
+  await expect.element(dismiss).toHaveAttribute("tabindex", "-1");
+});
+
 it("picks an option with Alt+1 from the answer box while keeping bare digits typing", async () => {
   const onToggleOption = vi.fn(() => true);
   await using screen = await render(
