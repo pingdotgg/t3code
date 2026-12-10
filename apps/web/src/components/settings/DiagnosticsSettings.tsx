@@ -76,7 +76,7 @@ function isStaleProcessSignalMessage(message: string | undefined): boolean {
   return message?.includes("not a live descendant") ?? false;
 }
 
-export function StatBlock({
+function StatBlock({
   label,
   value,
   tooltip,

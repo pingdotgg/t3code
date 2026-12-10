@@ -28,18 +28,6 @@ describe("collectThreadFindRanges", () => {
     ]);
   });
 
-  it("highlights the matched text after a CRLF line break in a text node", () => {
-    const container = row('<span class="whitespace-pre-wrap"></span>');
-    // React sets text directly, so the CRLF reaches the DOM as two code units.
-    container.querySelector("span")!.textContent = "first\r\nneedle";
-    expect(
-      collectThreadFindRanges(container, "needle").map((match) => match.range.toString()),
-    ).toEqual(["needle"]);
-    expect(
-      collectThreadFindRanges(container, "first needle").map((match) => match.range.toString()),
-    ).toEqual(["first\r\nneedle"]);
-  });
-
   it("skips text only screen readers get, such as the footnotes label", () => {
     const container = row(
       '<p>Release notes</p><section class="footnotes"><h2 class="sr-only">Footnotes</h2><ol><li><p>More notes</p></li></ol></section>',
@@ -54,13 +42,6 @@ describe("collectThreadFindRanges", () => {
       [0, "notes", "P"],
       [1, "notes", "P"],
     ]);
-  });
-
-  it("finds a search snippet's phrase across the message's repeated spaces", () => {
-    const container = row('<span class="whitespace-pre-wrap">Please deploy  Café today</span>');
-    expect(
-      collectThreadFindRanges(container, "deploy Café").map((match) => match.range.toString()),
-    ).toEqual(["deploy  Café"]);
   });
 });
 

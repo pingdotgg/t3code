@@ -588,11 +588,3 @@ export function resolveT3McpSummaryAction(
   const fields = asSummaryInput(input);
   return (fields && summarize?.(fields)) ?? definition.summaryAction;
 }
-
-export function resolveT3McpToolPresentation(
-  toolName: string | null | undefined,
-  input?: unknown,
-): T3McpToolPresentation | null {
-  const definition = resolveT3McpToolDefinition(toolName, input);
-  return definition === null ? null : { displayName: definition.displayName, logo: "t3-code" };
-}

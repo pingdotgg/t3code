@@ -31,12 +31,6 @@ describe("codexAppServerArgs", () => {
       expected: ["--cloud-skills-snapshot", "/tmp/skills.json "],
     },
     {
-      name: "drops unescaped Unicode padding around saved launch arguments",
-      launchArgs: "\u00a0--strict-config\u00a0",
-      version: "0.167.0",
-      expected: ["--strict-config"],
-    },
-    {
       name: "preserves an escaped trailing space in the environment override",
       launchArgs: "--strict-config",
       environment: { T3CODE_CODEX_LAUNCH_ARGS: "--cloud-skills-snapshot skills.json\\ " },

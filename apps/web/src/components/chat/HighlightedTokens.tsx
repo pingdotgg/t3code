@@ -77,7 +77,7 @@ export function HighlightedTokens({
 }
 
 /** Restore CRLF from source; Shiki strips both line-ending forms. */
-export function keyedLines<Token extends SyntaxToken>(
+function keyedLines<Token extends SyntaxToken>(
   code: string,
   lines: ReadonlyArray<ReadonlyArray<Token>>,
 ) {

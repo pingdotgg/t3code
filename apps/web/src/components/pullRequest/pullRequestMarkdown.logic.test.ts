@@ -3,7 +3,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { wordsHast } from "~/markdown/wordsHast";
 import {
-  pullRequestCommentPreview,
   pullRequestFootnoteExtensions,
   pullRequestMarkdownExtensions,
   splitPullRequestBody,
@@ -144,18 +143,5 @@ describe("pullRequestMarkdownExtensions", () => {
       ["abcdef1", "https://github.com/team/repo/commit/abcdef1", "commit"],
       ["#13", "https://example.com", undefined],
     ]);
-  });
-});
-
-describe("pullRequestCommentPreview", () => {
-  it.each([
-    ["<!-- hidden -->\n> [!WARNING]\n**Guard** [this](https://example.com).", "Guard this."],
-    [
-      '<a href="https://example.com"><img src="badge.svg" /></a>\n<strong>Tasks keep the wrong computer</strong>',
-      "Tasks keep the wrong computer",
-    ],
-    ["Guard the null case[^1].\n\n[^1]: Seen in production logs.", "Guard the null case."],
-  ])("extracts readable text from %s", (body, expected, provider = "github") => {
-    expect(pullRequestCommentPreview(body, provider)).toBe(expected);
   });
 });

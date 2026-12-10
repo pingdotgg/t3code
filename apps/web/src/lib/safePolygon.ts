@@ -80,7 +80,7 @@ function containsTarget(container: HTMLElement, target: EventTarget | null) {
   return target instanceof Node && container.contains(target);
 }
 
-export function isPointInSafePolygon(input: {
+function isPointInSafePolygon(input: {
   readonly point: SafePolygonPoint;
   readonly origin: SafePolygonPoint;
   readonly refRect: SafePolygonRect;

@@ -1,7 +1,7 @@
 import { useState } from "react";
 
 /** Sorts `items` into `order` by key. Items missing from `order` follow, in their own order. */
-export function keepOrder<T>(
+function keepOrder<T>(
   items: ReadonlyArray<T>,
   order: ReadonlyArray<string> | null,
   key: (item: T) => string,

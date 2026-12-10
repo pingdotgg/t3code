@@ -37,7 +37,7 @@ const decodeTraceSpanLine = Schema.decodeUnknownOption(
   ),
 );
 
-export function makeTraceSpanSummary(window?: { nowMs: number; duration: Duration.Duration }) {
+function makeTraceSpanSummary(window?: { nowMs: number; duration: Duration.Duration }) {
   const sinceMs = window ? window.nowMs - Duration.toMillis(window.duration) : -Infinity;
   const sinceNanos =
     window && Duration.isFinite(window.duration)

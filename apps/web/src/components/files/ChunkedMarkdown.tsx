@@ -85,7 +85,7 @@ function fileChipMeta(node: Nodes, base: LinkBase): MarkdownFileLinkMeta | null 
  * "\0", not whitespace, so query spaces never match across blocks. File chips are included; other
  * labels components add are missing, and a mounted piece's own count corrects that.
  */
-export function renderedMarkdownText(
+function renderedMarkdownText(
   markdown: string,
   math: boolean,
   base: LinkBase,
