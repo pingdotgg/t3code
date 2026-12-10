@@ -32,6 +32,8 @@ describe("commandProgramName", () => {
     // Bash's `-O` takes a shopt name; zsh's is a flag
     ["bash -O extglob -c 'git status'", "git"],
     ["zsh -O -c 'git status'", "git"],
+    // zsh's `--emulate` takes the emulation mode as the next word
+    ["zsh --emulate sh -c 'git status'", "git"],
   ])("unwraps shell scripts without executing them: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
@@ -158,12 +160,12 @@ describe("commandProgramName", () => {
 });
 
 describe("commandDisplayText with shell option terminators", () => {
-  it.each([['bash -eo pipefail -c "printf ok"', "printf ok"]])(
-    "shows %j as %j",
-    (input, expected) => {
-      expect(commandDisplayText(input)).toBe(expected);
-    },
-  );
+  it.each([
+    ['bash -eo pipefail -c "printf ok"', "printf ok"],
+    ["zsh --emulate sh -c 'printf ok'", "printf ok"],
+  ])("shows %j as %j", (input, expected) => {
+    expect(commandDisplayText(input)).toBe(expected);
+  });
 });
 
 describe("commandDisplayText with redacted Codex commands", () => {
