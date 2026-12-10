@@ -703,3 +703,24 @@ it.each([["default", CHAT_MARKDOWN_REMARK_PLUGINS]] as const)(
     expect(links(`\`\`\`\n${path}\n\`\`\``)).toEqual([]);
   },
 );
+
+it("links each of two absolute paths joined by punctuation without a space", () => {
+  const processor = unified().use(remarkParse).use(CHAT_MARKDOWN_REMARK_PLUGINS);
+  const links = (markdown: string) => {
+    const urls: string[] = [];
+    const visit = (node: Root | RootContent) => {
+      if (node.type === "link") urls.push(node.url);
+      if ("children" in node) node.children.forEach(visit);
+    };
+    visit(processor.runSync(processor.parse(markdown), markdown) as Root);
+    return urls;
+  };
+  for (const [first, separator, second] of [
+    ["/Users/me/Documents/文件一.md", "，", "/Users/me/Documents/文件二.md"],
+    ["/Users/me/Documents/a.md", ",", "/Users/me/Documents/b.md"],
+    ["/Users/me/Documents/a.md", ";", "/Users/me/Documents/b.md"],
+    ["/Users/me/Documents/a.md", "，", "/Users/me/Documents/b.md"],
+  ]) {
+    expect(links(`${first}${separator}${second}`)).toEqual([first, second]);
+  }
+});
