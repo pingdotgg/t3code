@@ -510,6 +510,15 @@ it.effect.each([
         if (type === "subagent.stop") {
           // A client that missed the cancel, such as one resumed from an older cache, still
           // shows the task as running. Its Stop gets the ended task back.
+          // Resending the ended task is not activity, so a settled parent keeps its place.
+          yield* orchestrator.dispatch({
+            type: "thread.settle",
+            commandId: CommandId.make(`settle-orphan-parent:${childState}`),
+            threadId: parentThreadId,
+          });
+          const settled = yield* orchestrator.getThreadProjection(parentThreadId);
+          assert.isNotNull(settled.thread.settledAt);
+          yield* TestClock.adjust("1 hour");
           const eventStore = yield* EventStore.EventStoreV2;
           const afterSequence = yield* eventStore.latestSequence({ threadId: parentThreadId });
           yield* orchestrator.dispatch({
@@ -519,6 +528,14 @@ it.effect.each([
             runId: original.runId!,
             subagentId: taskId,
           });
+          assert.deepEqual(
+            (yield* orchestrator.getThreadProjection(parentThreadId)).thread.updatedAt,
+            settled.thread.updatedAt,
+          );
+          assert.deepEqual(
+            (yield* orchestrator.getThreadShell(parentThreadId))?.updatedAt,
+            settled.thread.updatedAt,
+          );
           const resent = yield* eventStore
             .read({ threadId: parentThreadId, afterSequence })
             .pipe(Stream.runCollect);

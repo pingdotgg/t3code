@@ -1218,20 +1218,73 @@ const isThreadBookkeepingEvent = (event: OrchestrationV2DomainEvent) =>
   event.type === "provider-session.detached" ||
   (event.type === "turn-item.updated" && event.payload.type === "run_interrupt_request");
 
+interface SubagentRecordEnd {
+  readonly status: string;
+  readonly completedAt: DateTime.Utc | string | null;
+}
+
+// An ended subagent's task, node or turn item being written: the only writes that can repeat it.
+const endedSubagentRecordWrite = (event: OrchestrationV2DomainEvent) =>
+  (event.type === "subagent.updated" ||
+    (event.type === "node.updated" && event.payload.kind === "subagent") ||
+    (event.type === "turn-item.updated" && event.payload.type === "subagent")) &&
+  event.payload.status !== "pending" &&
+  event.payload.status !== "running" &&
+  event.payload.status !== "waiting"
+    ? event.payload
+    : undefined;
+
+const endedAtMillis = (completedAt: DateTime.Utc | string | null) =>
+  completedAt === null
+    ? null
+    : typeof completedAt === "string"
+      ? Date.parse(completedAt)
+      : DateTime.toEpochMillis(completedAt);
+
+// Stop resends an ended task's records to clients holding stale copies; that is not activity.
+const repeatsEndedSubagentRecord = (
+  previous: SubagentRecordEnd | undefined,
+  next: SubagentRecordEnd,
+) =>
+  previous !== undefined &&
+  previous.status === next.status &&
+  endedAtMillis(previous.completedAt) === endedAtMillis(next.completedAt);
+
+const previousSubagentRecord = (
+  projection: OrchestrationV2ThreadProjection,
+  event: OrchestrationV2DomainEvent,
+): SubagentRecordEnd | undefined =>
+  event.type === "subagent.updated"
+    ? projection.subagents.find((task) => task.id === event.payload.id)
+    : event.type === "node.updated"
+      ? projection.nodes.find((node) => node.id === event.payload.id)
+      : event.type === "turn-item.updated"
+        ? projection.turnItems.find((item) => item.id === event.payload.id)
+        : undefined;
+
+interface SubagentRecordEndRow {
+  readonly status: string;
+  readonly completed_at: string | null;
+}
+
 export function applyToProjection(
   projection: OrchestrationV2ThreadProjection,
   event: OrchestrationV2DomainEvent,
 ): OrchestrationV2ThreadProjection {
-  const base = isThreadBookkeepingEvent(event)
-    ? projection
-    : {
-        ...projection,
-        thread: {
-          ...projection.thread,
+  const record = endedSubagentRecordWrite(event);
+  const base =
+    isThreadBookkeepingEvent(event) ||
+    (record !== undefined &&
+      repeatsEndedSubagentRecord(previousSubagentRecord(projection, event), record))
+      ? projection
+      : {
+          ...projection,
+          thread: {
+            ...projection.thread,
+            updatedAt: event.occurredAt,
+          },
           updatedAt: event.occurredAt,
-        },
-        updatedAt: event.occurredAt,
-      };
+        };
 
   switch (event.type) {
     case "thread.pull-request-link-updated":
@@ -2808,6 +2861,31 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       { readonly sequence: number; readonly index: TimelineIndex }
     >();
 
+    const storedSubagentRecord = Effect.fnUntraced(function* (event: OrchestrationV2DomainEvent) {
+      const rows =
+        event.type === "subagent.updated"
+          ? yield* sql<SubagentRecordEndRow>`
+              SELECT status, json_extract(payload_json, '$.completedAt') AS completed_at
+              FROM orchestration_v2_projection_subagents
+              WHERE subagent_id = ${event.payload.id}
+            `
+          : event.type === "node.updated"
+            ? yield* sql<SubagentRecordEndRow>`
+                SELECT status, json_extract(payload_json, '$.completedAt') AS completed_at
+                FROM orchestration_v2_projection_nodes
+                WHERE node_id = ${event.payload.id}
+              `
+            : event.type === "turn-item.updated"
+              ? yield* sql<SubagentRecordEndRow>`
+                  SELECT status, json_extract(payload_json, '$.completedAt') AS completed_at
+                  FROM orchestration_v2_projection_turn_items
+                  WHERE turn_item_id = ${event.payload.id}
+                `
+              : [];
+      const row = rows[0];
+      return row === undefined ? undefined : { status: row.status, completedAt: row.completed_at };
+    });
+
     const apply: ProjectionStoreV2Shape["apply"] =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(
@@ -2832,6 +2910,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             batch.threadTouches.delete(rewrittenThreadId);
             yield* writeThreadTouches(sql, new Map([[rewrittenThreadId, deferredUpdatedAt]]));
           }
+          const record = endedSubagentRecordWrite(event);
+          const repeatsEndedRecord =
+            record !== undefined &&
+            repeatsEndedSubagentRecord(yield* storedSubagentRecord(event), record);
           switch (event.type) {
             case "thread.pull-request-link-updated": {
               const thread = yield* getThread(event.threadId);
@@ -3773,7 +3855,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             event.type !== "thread.model-selection-updated" &&
             event.type !== "thread.provider-switched" &&
             event.type !== "thread.guest-share-updated" &&
-            !isThreadBookkeepingEvent(event)
+            !isThreadBookkeepingEvent(event) &&
+            !repeatsEndedRecord
           ) {
             const updatedAt = yield* encodeThreadUpdatedAt(event.occurredAt);
             if (batch !== undefined) batch.threadTouches.set(event.threadId, updatedAt);
