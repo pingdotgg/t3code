@@ -1270,7 +1270,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "stagehand-browser",
-    title: msg("Stagehand browser"),
+    title: msg("Use Stagehand for browser automation"),
     to: "/settings/browser",
     scope: "environment",
     stagehandBrowserOnly: true,

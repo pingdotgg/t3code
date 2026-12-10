@@ -25002,12 +25002,12 @@
   "41c31c6ea26aba37": "Organizuj",
   "cdba86ce40c29852": "Przekaż",
   "5cf08c9abb5121c2": "To połączenie nie ma uprawnień do zarządzania backendem przeglądarki.",
-  "a93c218286c6bfac": "Stagehand obsługuje karty, którymi agent steruje w odizolowanych profilach przeglądarki. Aby zastosować zmiany, uruchom ponownie host T3.",
-  "92707a421a5ddd86": "Przeglądarka Stagehand",
+  "5266fe02c5ac82d0": "Karty agentów otwierają się w odizolowanym profilu przeglądarki. Uruchom ponownie host T3, aby zastosować zmiany.",
+  "31bb3bb8a1196c26": "Używaj Stagehand do automatyzacji przeglądarki",
   "b694ff672feb79d1": "Plik wykonywalny przeglądarki",
   "508b2b76612df903": "Pozostaw pole puste, aby użyć przeglądarki Google Chrome zainstalowanej na tym hoście. Jeśli Chrome nie jest zainstalowana, zainstaluj ją lub podaj bezwzględną ścieżkę do pliku wykonywalnego zgodnej przeglądarki opartej na Chromium.",
   "c9250a6e7445b595": "Zainstalowana przeglądarka Google Chrome",
-  "47f519f44bd2ed5e": "Wybierz jedno środowisko, w którym chcesz skonfigurować Stagehand.",
+  "f9b7b236c57e5733": "Wybierz środowisko, aby skonfigurować automatyzację przeglądarki.",
   "b43620d5c6fc232e": "zainstalowana przeglądarka Google Chrome Chromium Dia plik wykonywalny własna ścieżka podgląd automatyzacja",
   "cb548bad2164d201": "Wpisz bezwzględną ścieżkę do pliku wykonywalnego przeglądarki na hoście T3."
 }
