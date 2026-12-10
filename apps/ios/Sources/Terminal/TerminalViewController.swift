@@ -92,6 +92,9 @@ final class TerminalViewController: UIViewController {
         retry.addAction(UIAction { [weak self] _ in self?.retryConnection() }, for: .touchUpInside)
         retry.setContentCompressionResistancePriority(.required, for: .horizontal)
         retry.setContentHuggingPriority(.required, for: .horizontal)
+        let minimumHeight = retry.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
+        minimumHeight.priority = .init(999)
+        minimumHeight.isActive = true
         notice.isLayoutMarginsRelativeArrangement = true
         notice.directionalLayoutMargins = .init(top: 0, leading: 10, bottom: 0, trailing: 10)
 
