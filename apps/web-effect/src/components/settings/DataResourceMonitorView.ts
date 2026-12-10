@@ -44,8 +44,10 @@ import {
 import type { LucideIconNode } from "../../ui/index.ts";
 import {
   formatBytes,
+  formatCpuPercent,
   formatCpuTime,
   formatDurationMicros,
+  formatDurationSeconds,
   formatHistoryWindowLabel,
   formatRate,
 } from "./DataFormat.ts";
@@ -414,7 +416,7 @@ const AggregateCard = <M>(
       h.div
         .class("mt-3.5 grid grid-cols-2 gap-x-4 gap-y-2.5")
         .children(
-          MetricPair(h, m(msg("CPU")), `${aggregate.currentCpuPercent.toFixed(1)}%`),
+          MetricPair(h, m(msg("CPU")), `${formatCpuPercent(aggregate.currentCpuPercent)}%`),
           MetricPair(h, m(msg("Memory")), formatBytes(aggregate.currentRssBytes)),
           MetricPair(h, m(msg("Read")), formatRate(aggregate.ioReadBytesPerSecond)),
           MetricPair(h, m(msg("Write")), formatRate(aggregate.ioWriteBytesPerSecond)),
@@ -501,8 +503,8 @@ const ResourceHistoryChart = <M>(
             .attr(
               "title",
               [
-                m(msg`CPU avg ${{ percent: bucket.avgCpuPercent.toFixed(1) }}%`),
-                m(msg`CPU peak ${{ percent: bucket.maxCpuPercent.toFixed(1) }}%`),
+                m(msg`CPU avg ${{ percent: formatCpuPercent(bucket.avgCpuPercent) }}%`),
+                m(msg`CPU peak ${{ percent: formatCpuPercent(bucket.maxCpuPercent) }}%`),
                 m(msg`Read ${{ bytes: formatBytes(bucket.ioReadBytes) }}`),
                 m(msg`Write ${{ bytes: formatBytes(bucket.ioWriteBytes) }}`),
               ].join("\n"),
@@ -653,7 +655,7 @@ const HistoryProcessTable = <M>(
               .class("truncate px-3 py-2 text-2xs text-muted-foreground")
               .children(categoryLabel(process.category, m)),
             h.td.class(TD_NUM).children(formatCpuTime(process.cpuTimeMs / 1_000, m)),
-            h.td.class(TD_NUM).children(`${process.maxCpuPercent.toFixed(1)}%`),
+            h.td.class(TD_NUM).children(`${formatCpuPercent(process.maxCpuPercent)}%`),
             h.td.class(TD_NUM).children(formatBytes(process.peakRssBytes)),
             h.td.class(`${TD_NUM} text-info-foreground`).children(formatBytes(process.ioReadBytes)),
             h.td
@@ -805,7 +807,7 @@ export const ResourceMonitorSections = <M>(
           IconStat(h, {
             icon: Cpu,
             label: m(msg("Current CPU")),
-            value: allT3 ? `${allT3.currentCpuPercent.toFixed(1)}%` : "...",
+            value: allT3 ? `${formatCpuPercent(allT3.currentCpuPercent)}%` : "...",
             detail: allT3
               ? m(msg`${{ time: formatCpuTime(allT3.cpuTimeMs / 1_000, m) }} observed CPU time`)
               : undefined,
@@ -1108,7 +1110,7 @@ export const ResourceMonitorSections = <M>(
         h.td
           .class("truncate px-3 py-2 text-2xs text-muted-foreground")
           .children(categoryLabel(process.category, m)),
-        h.td.class(TD_NUM).children(`${process.cpuPercent.toFixed(1)}%`),
+        h.td.class(TD_NUM).children(`${formatCpuPercent(process.cpuPercent)}%`),
         h.td.class(TD_NUM).children(formatCpuTime(process.cpuTimeMs / 1_000, m)),
         h.td.class(TD_NUM).children(formatBytes(process.residentBytes)),
         h.td
@@ -1264,7 +1266,7 @@ const AttributionTable = <M>(
               h.td.class(TD_NUM).children(String(entry.count)),
               h.td
                 .class(`${TD_NUM} text-muted-foreground sm:pr-5`)
-                .children(`${(entry.durationMs / 1_000).toFixed(2).replace(/\.0+$/, "")}s`),
+                .children(`${formatDurationSeconds(entry.durationMs / 1_000)}s`),
             ),
         ),
       ),

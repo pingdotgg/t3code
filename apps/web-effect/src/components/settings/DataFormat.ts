@@ -50,18 +50,33 @@ export function formatBytes(value: number): string {
 
 export const formatRate = (value: number) => `${formatBytes(value)}/s`;
 
-const trimZeros = (value: string) => value.replace(/\.0+$/, "");
+/** Database space, as apps/web's DatabaseStorageNotice words it. */
+export const formatGiB = (bytes: number) => `${formatFixed(bytes / 1024 ** 3, 1)} GiB`;
+
+/** A CPU percentage in the app language, rounded like toFixed (ICU rounds ties such as 0.15 up). */
+export const formatCpuPercent = (value: number) => formatFixed(Number(value.toFixed(1)), 1);
+
+/** A count with the app language's thousands separator. */
+export const formatCount = (value: number) => new Intl.NumberFormat(currentLocale()).format(value);
+
+/** Rounded to `digits`, without the decimals when the result is whole. */
+const formatTrimmed = (value: number, digits: number) => {
+  const rounded = Number(value.toFixed(digits));
+  return formatFixed(rounded, Number.isInteger(rounded) ? 0 : digits);
+};
+
+export const formatDurationSeconds = (value: number) => formatTrimmed(value, 2);
 
 export function formatDurationMicros(value: number): string {
   if (value < 1_000) return `${Math.round(value)} µs`;
-  if (value < 1_000_000) return `${trimZeros((value / 1_000).toFixed(2))} ms`;
-  return `${trimZeros((value / 1_000_000).toFixed(2))} s`;
+  if (value < 1_000_000) return `${formatDurationSeconds(value / 1_000)} ms`;
+  return `${formatDurationSeconds(value / 1_000_000)} s`;
 }
 
 export function formatDiagnosticsDuration(value: number): string {
   const milliseconds = Math.round(value);
   if (milliseconds < 1_000) return `${milliseconds} ms`;
-  return `${trimZeros((value / 1_000).toFixed(value >= 10_000 ? 1 : 2))} s`;
+  return `${formatTrimmed(value / 1_000, value >= 10_000 ? 1 : 2)} s`;
 }
 
 export function formatHistoryWindowLabel(windowMs: number, m: M): string {
@@ -73,19 +88,18 @@ export function formatHistoryWindowLabel(windowMs: number, m: M): string {
 }
 
 export function formatCpuTime(seconds: number, m: M): string {
-  const format = (value: number) => trimZeros(value.toFixed(value >= 10 ? 1 : 2));
+  const digitsFor = (value: number) => (value >= 10 ? 1 : 2);
   // Pick the unit after rounding so 59.97 seconds never renders as "60s".
-  const shortSeconds = format(seconds);
-  if (Number(shortSeconds) < 60) {
-    return m(msg({ context: "CPU time in seconds" })`${{ value: shortSeconds }}s`);
+  if (Number(seconds.toFixed(digitsFor(seconds))) < 60) {
+    const value = formatTrimmed(seconds, digitsFor(seconds));
+    return m(msg({ context: "CPU time in seconds" })`${{ value }}s`);
   }
-  const shortMinutes = format(seconds / 60);
-  if (Number(shortMinutes) < 60) {
-    return m(msg({ context: "CPU time in minutes" })`${{ value: shortMinutes }}m`);
+  const minutes = seconds / 60;
+  if (Number(minutes.toFixed(digitsFor(minutes))) < 60) {
+    const value = formatTrimmed(minutes, digitsFor(minutes));
+    return m(msg({ context: "CPU time in minutes" })`${{ value }}m`);
   }
-  return m(
-    msg({ context: "CPU time in hours" })`${{ value: trimZeros((seconds / 3_600).toFixed(2)) }}h`,
-  );
+  return m(msg({ context: "CPU time in hours" })`${{ value: formatTrimmed(seconds / 3_600, 2) }}h`);
 }
 
 /** A past or upcoming run, as apps/web's ScheduledRelativeLabel words it. */

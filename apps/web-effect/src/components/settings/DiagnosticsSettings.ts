@@ -46,6 +46,8 @@ import {
 } from "./DataResourceMonitorView.ts";
 import {
   formatBytes,
+  formatCount,
+  formatCpuPercent,
   formatCpuTime,
   formatDiagnosticsDuration,
   formatHistoryWindowLabel,
@@ -341,9 +343,6 @@ const fetchTimeline = (windowMs: number) => {
 
 const isStaleProcessSignalMessage = (message: string | null) =>
   message?.includes("not a live descendant") ?? false;
-
-const NUMBER_FORMAT = new Intl.NumberFormat();
-const formatCount = (value: number) => NUMBER_FORMAT.format(value);
 
 function formatProcessName(command: string): string {
   const firstToken = command.trim().split(/\s+/)[0];
@@ -942,7 +941,7 @@ export const DiagnosticsSettings = Html.component({
             ),
             h.td
               .class("px-3 py-2 text-right align-middle font-mono tabular-nums")
-              .children(`${process.cpuPercent.toFixed(1)}%`),
+              .children(`${formatCpuPercent(process.cpuPercent)}%`),
             h.td
               .class("px-3 py-2 text-right align-middle font-mono tabular-nums")
               .children(formatBytes(process.rssBytes)),
@@ -1056,7 +1055,7 @@ export const DiagnosticsSettings = Html.component({
               StatBlock(h, {
                 m,
                 label: m(msg("CPU")),
-                value: processes ? `${processes.totalCpuPercent.toFixed(1)}%` : "...",
+                value: processes ? `${formatCpuPercent(processes.totalCpuPercent)}%` : "...",
                 tooltip: m(
                   msg(
                     "Total CPU across live child processes of the current server process. The desktop shell and other parent processes are not included.",
@@ -1198,8 +1197,8 @@ export const DiagnosticsSettings = Html.component({
                   (history?.buckets ?? []).map((bucket, index) => {
                     const peakHeight = Math.max(2, (bucket.maxCpuPercent / maxCpuPercent) * 100);
                     const averageHeight = Math.max(2, (bucket.avgCpuPercent / maxCpuPercent) * 100);
-                    const average = bucket.avgCpuPercent.toFixed(1);
-                    const peak = bucket.maxCpuPercent.toFixed(1);
+                    const average = formatCpuPercent(bucket.avgCpuPercent);
+                    const peak = formatCpuPercent(bucket.maxCpuPercent);
                     // apps/web shows this in a tooltip; the src/ui Tooltip takes only a <button>.
                     return h.div
                       .key(`${bucket.startedAt}:${index}`)
@@ -1310,9 +1309,9 @@ export const DiagnosticsSettings = Html.component({
                           ),
                       ),
                       h.td.class(num).children(formatCpuTime(process.cpuSeconds, m)),
-                      h.td.class(num).children(`${process.currentCpuPercent.toFixed(1)}%`),
-                      h.td.class(num).children(`${process.avgCpuPercent.toFixed(1)}%`),
-                      h.td.class(num).children(`${process.maxCpuPercent.toFixed(1)}%`),
+                      h.td.class(num).children(`${formatCpuPercent(process.currentCpuPercent)}%`),
+                      h.td.class(num).children(`${formatCpuPercent(process.avgCpuPercent)}%`),
+                      h.td.class(num).children(`${formatCpuPercent(process.maxCpuPercent)}%`),
                       h.td.class(num).children(formatBytes(process.maxRssBytes)),
                       h.td
                         .class("px-3 py-2 align-middle text-muted-foreground")

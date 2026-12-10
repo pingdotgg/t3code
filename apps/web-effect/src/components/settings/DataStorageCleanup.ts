@@ -14,7 +14,7 @@ import * as Stream from "effect/Stream";
 import * as SettingsDataApi from "../../services/SettingsDataApi.ts";
 import { storedJson } from "../../lib/storage.ts";
 import { formatRelativeTimeLabel } from "../../lib/time.ts";
-import { formatBytes } from "./DataFormat.ts";
+import { formatBytes, formatGiB } from "./DataFormat.ts";
 import {
   clampRetentionDays,
   DataRetentionControl,
@@ -486,7 +486,7 @@ export const DataStorageCleanup = Html.component({
               children: [
                 Settings.Row(h, {
                   title: m(
-                    msg`${{ amount: formatBytes(database.reclaimableBytes) }} on ${{ environment: h.props.environmentLabel }}`,
+                    msg`${{ amount: formatGiB(database.reclaimableBytes) }} on ${{ environment: h.props.environmentLabel }}`,
                   ),
                   description:
                     database.canReclaim === true
