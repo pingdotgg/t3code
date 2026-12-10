@@ -78,14 +78,15 @@ describe("renderWebhookPrompt", () => {
 
   it("addresses form-encoded bodies and leaves other bodies to {{body}}", () => {
     const form = renderWebhookPrompt(
-      "{{body.text}} by {{body.user_name}}",
+      "{{body.event.type}} by {{body.user_name}}",
       {
         ...githubPullRequest,
         headers: { "content-type": "application/x-www-form-urlencoded" },
-        bodyText: "text=deploy+prod&user_name=alice",
+        bodyText: "event.type=deploy+prod&user_name=alice",
       },
       "id",
     );
+    assert.deepEqual(form.missing, []);
     assert.equal(
       form.prompt,
       `<webhook-data-id>deploy prod</webhook-data-id> by <webhook-data-id>alice</webhook-data-id>${NOTE}`,
