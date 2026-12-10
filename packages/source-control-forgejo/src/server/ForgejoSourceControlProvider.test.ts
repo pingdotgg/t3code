@@ -1730,3 +1730,21 @@ it.effect(
     });
   },
 );
+
+it("matches an SSH remote to a gt login whose ssh_host names the default port", () => {
+  const login = {
+    name: "git.example.com",
+    url: "https://git.example.com",
+    user: "maria",
+    default: "true",
+    ssh_host: "git-ssh.example.com:22",
+  };
+  for (const remoteUrl of [
+    "git@git-ssh.example.com:owner/repo.git",
+    "ssh://git@git-ssh.example.com/owner/repo.git",
+  ]) {
+    const remote = ForgejoCli.parseForgejoRemote(remoteUrl);
+    assert.isNotNull(remote);
+    assert.deepStrictEqual(ForgejoCli.matchForgejoLogin([login], remote!), login, remoteUrl);
+  }
+});
