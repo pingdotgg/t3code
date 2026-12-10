@@ -374,12 +374,13 @@ const resumed = (
     readonly resolveExtractedTextPath?: (path: string) => Effect.Effect<string | undefined>;
     readonly fileSystem?: FileSystem.FileSystem;
     readonly onPrompt?: (input: unknown) => void;
+    readonly opening?: ReadonlyArray<ProviderReplayEntry>;
   },
 ) =>
   Effect.gen(function* () {
     const runtime = yield* openCode2ReplayRuntime(
       [
-        ...opening,
+        ...(options?.opening ?? opening),
         out("session.get", { sessionID: SESSION }),
         replyData("session.get", sessionInfo()),
         ...noOpenRequests,
@@ -2559,6 +2560,62 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       assert.lengthOf(offers, 0);
       assert.isFalse(yield* runtime.hasPendingBackgroundWorkForThread!(thread));
     }).pipe(Effect.scoped),
+  );
+
+  // regression: #52700 a cold OpenCode server lists no models at first, so the context meter lost its limit
+  it.effect(
+    "reports the context limit on the first turn after a cold server listed no models",
+    () =>
+      Effect.gen(function* () {
+        const { runtime, thread } = yield* resumed(
+          [
+            out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+            promptAccepted,
+            event("session.step.started", {
+              sessionID: SESSION,
+              assistantMessageID: "msg_cold_step",
+              agent: "build",
+              model: { id: "big-pickle", providerID: "opencode", variant: "default" },
+              started: 1,
+            }),
+            event("session.step.ended", {
+              sessionID: SESSION,
+              assistantMessageID: "msg_cold_step",
+              finish: "stop",
+              cost: 0,
+              tokens: { input: 100, output: 10, reasoning: 0, cache: { read: 0, write: 0 } },
+            }),
+            event("session.execution.succeeded", { sessionID: SESSION }),
+          ],
+          {
+            opening: [
+              out("event.subscribe"),
+              // OpenCode 2 answers its first model list with no models while its catalog loads.
+              out("model.list", "<any>"),
+              reply("model.list", { ...modelCatalog, data: [] }),
+              out("model.list", "<any>"),
+              reply("model.list", modelCatalog),
+            ],
+          },
+        );
+        const events = yield* runtime.events.pipe(
+          Stream.takeUntil((event) => event.type === "turn.terminal"),
+          Stream.runCollect,
+          Effect.forkScoped,
+        );
+        yield* runtime.startTurn(turnInput(thread));
+        const collected = yield* Fiber.join(events);
+        const limits = collected.flatMap((event) =>
+          event.type === "provider_turn.updated" && event.providerTurn.tokenUsage !== undefined
+            ? [event.providerTurn.tokenUsage?.maxTokens]
+            : [],
+        );
+        assert.isNotEmpty(limits);
+        assert.deepEqual(
+          limits,
+          limits.map(() => 160000),
+        );
+      }),
   );
 
   it.effect("sends a $skill that appears once OpenCode finishes scanning the directory", () =>
