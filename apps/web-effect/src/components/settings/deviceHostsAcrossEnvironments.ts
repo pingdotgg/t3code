@@ -29,25 +29,22 @@ export function groupSshHosts(
     { host: SshDeviceHostConfig; holders: Array<EnvironmentId>; ids: Record<string, string> }
   >();
   const identities = new Map<string, string>();
-  const configurations = new Map<string, string>();
   for (const member of members) {
     const destinations = new Set<string>();
     for (const host of member.hosts.ssh) {
       const key = destination(host);
       const configuration = JSON.stringify([host.label, host.target, host.port, host.identityFile]);
       const previousConfiguration = identities.get(host.id);
-      const targetConfiguration = configurations.get(host.target);
+      const group = groups.get(key);
       if (
         destinations.has(key) ||
         (previousConfiguration !== undefined && previousConfiguration !== configuration) ||
-        (targetConfiguration !== undefined && targetConfiguration !== configuration)
+        (group !== undefined && group.host.label !== host.label)
       ) {
         return null;
       }
       destinations.add(key);
       identities.set(host.id, configuration);
-      configurations.set(host.target, configuration);
-      const group = groups.get(key);
       if (group) {
         group.holders.push(member.environmentId);
         group.ids[member.environmentId] = host.id;
