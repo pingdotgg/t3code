@@ -148,7 +148,7 @@ export function useProjectScriptSettings(
         },
       });
       if (result._tag === "Failure") return reportScriptFailure(result);
-      settings = result.value ?? settings;
+      settings = result.value;
       savedSettings.set(environmentId, settings);
       onSettingsSaved?.();
       const changedIds = scriptId
