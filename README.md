@@ -27,6 +27,10 @@ It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, M
 - **Fast.** Performance is a feature here. We measure it, and we treat a dropped frame as a bug.
 - **Open.** Source code is MIT licensed. If you don't like something, fork it under your own branding (see [Trademarks and forks](#trademarks-and-forks)).
 
+## Install the Mac app
+
+On an Apple Silicon Mac, download the DMG from the [latest release](https://github.com/solitudum/k2code/releases/latest). The app updates itself when a new release is published.
+
 ## Build the Mac app
 
 On an Apple Silicon Mac, run this from the repository root after installing dependencies:
