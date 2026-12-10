@@ -785,7 +785,8 @@ describe("Working shelf (beta)", () => {
           thread("g2", 4, "p", "G"),
           thread("u1", 0, null, "G"),
           thread("u2", 6, null, "G"),
-          thread("p2", 7, "t"),
+          // Another machine gave this pin the key of g1. Equal keys order by id: g1, g1b, g2.
+          thread("g1b", 7, "h"),
         ];
         const listPinned = (rows: typeof threads) => {
           const pinned = rows.filter((entry) => entry.pinnedAt !== null);
@@ -796,7 +797,7 @@ describe("Working shelf (beta)", () => {
           return adjacentGroupMembers(sortPinnedThreadsByOrderKey(pinned)).map((entry) => entry.id);
         };
         const listed = listPinned(threads);
-        expect(listed).toEqual(["p1", "g1", "g2", "u1", "u2", "p2"]);
+        expect(listed).toEqual(["p1", "g1", "g2", "u1", "u2", "g1b"]);
         const member = (key: string) =>
           ({ kind: "thread", key, section: "pinned", group: "G" }) as const;
         const list = [
@@ -804,7 +805,7 @@ describe("Working shelf (beta)", () => {
           row("p1", "pinned"),
           { kind: "group", key: "heading", section: "pinned", group: "G" } as const,
           ...listed.slice(1, -1).map(member),
-          row("p2", "pinned"),
+          row("g1b", "pinned"),
           marker("pinned-divider"),
         ];
         /** Drops `drag` on `over`, and checks that the sort lists the order the drop shows. */
@@ -838,11 +839,14 @@ describe("Working shelf (beta)", () => {
           expect(listPinned(dropped)).toEqual(target.pinnedOrder);
           return { order: target.pinnedOrder.join(" "), wrote: [...keys.keys()].sort() };
         };
-        expect(drop("u1", "u2")).toEqual({ order: "p1 g1 g2 u2 u1 p2", wrote: ["u1", "u2"] });
-        // The first member leaves its place: the next member takes its key.
-        expect(drop("g1", "u1")).toEqual({ order: "p1 g2 u1 g1 u2 p2", wrote: ["g1", "g2", "u1"] });
+        expect(drop("u1", "u2")).toEqual({ order: "p1 g1 g2 u2 u1 g1b", wrote: ["u1", "u2"] });
+        // The first member leaves its place: the next member takes a key that holds it, above g1b.
+        expect(drop("g1", "u1")).toEqual({
+          order: "p1 g2 u1 g1 u2 g1b",
+          wrote: ["g1", "g2", "u1"],
+        });
         // A drop on its own row moves nothing, so it pins nothing.
-        expect(drop("u2", "u2")).toEqual({ order: "p1 g1 g2 u1 u2 p2", wrote: [] });
+        expect(drop("u2", "u2")).toEqual({ order: "p1 g1 g2 u1 u2 g1b", wrote: [] });
       });
 
       // regression: the list holds a hidden placeholder before the first Active row. A drop on it
