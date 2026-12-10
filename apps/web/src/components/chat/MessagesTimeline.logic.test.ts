@@ -579,6 +579,77 @@ describe("deriveMessagesTimelineRows", () => {
     ]);
   });
 
+  it("folds Stop-hook continuation work below the hook notice, not above the first reply", () => {
+    const runId = RunId.make("stop-hook-run");
+    const time = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
+    const message = (
+      id: string,
+      second: number,
+      role: "user" | "assistant",
+      phase?: "final_answer",
+    ): TimelineEntry => ({
+      kind: "message",
+      id,
+      createdAt: time(second),
+      message: {
+        id: MessageId.make(id),
+        role,
+        text: id,
+        runId,
+        ...(role === "user" ? { inputIntent: "turn_start" as const } : {}),
+        createdAt: time(second),
+        updatedAt: time(second),
+        streaming: false,
+      },
+      ...(role === "assistant"
+        ? {
+            projectedItem: {
+              item: { type: "assistant_message", status: "completed", ...(phase ? { phase } : {}) },
+            } as never,
+          }
+        : {}),
+    });
+    const work = (id: string, second: number, notification = false): TimelineEntry => ({
+      kind: "work",
+      id,
+      createdAt: time(second),
+      entry: {
+        id,
+        createdAt: time(second),
+        runId,
+        label: id,
+        tone: notification ? "info" : "tool",
+        ...(notification ? { itemType: "notification" as const } : {}),
+      },
+    });
+    const ids = deriveMessagesTimelineRows({
+      timelineEntries: [
+        message("prompt", 0, "user"),
+        message("reply-1", 2, "assistant", "final_answer"),
+        work("stop-hook-notice", 3, true),
+        work("bash-after-hook", 5),
+        message("reply-2", 12, "assistant"),
+      ],
+      latestRun: {
+        runId,
+        status: "completed",
+        startedAt: time(0),
+        completedAt: time(12),
+      },
+      isWorking: false,
+      expandedRunIds: new Set(),
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    }).map((row) => row.id);
+
+    // Reply #1 ran no tools, so nothing should fold above it.
+    expect(ids.indexOf("reply-1")).toBe(ids.indexOf("prompt") + 1);
+    // The continuation's work is represented between the hook notice and reply #2.
+    const notice = ids.indexOf("stop-hook-notice");
+    const reply2 = ids.indexOf("reply-2");
+    expect(reply2 - notice).toBeGreaterThan(1);
+  });
+
   it("keeps the previous turn folded while a newly sent message awaits its turn", () => {
     const rows = deriveMessagesTimelineRows({
       timelineEntries: [
