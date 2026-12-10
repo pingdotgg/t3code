@@ -9,6 +9,7 @@ import {
   linkOriginIsFenced,
   MessageId,
   OrchestratorMcpFailure,
+  OrchestrationV2TurnItem,
   type OrchestrationV2ThreadProjection,
   type Project,
   type TaskFolder,
@@ -27,6 +28,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { FetchHttpClient } from "effect/http";
 
@@ -1609,6 +1611,15 @@ it.live("a move accepted while startup recovery runs departs when its turn ends"
   ).pipe(Effect.provide(layerTestHost)),
 );
 
+const encodeTurnItem = Schema.encodeUnknownEffect(OrchestrationV2TurnItem);
+/** A move card as clients built before `failure` decode it. */
+const decodeBeforeFailure = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    type: Schema.Literal("handoff_request"),
+    handoffStatus: Schema.Literals(["pending", "accepted", "declined", "cancelled"]),
+  }),
+);
+
 it.live("an agent's accepted move that then fails does not read as accepted", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -1682,11 +1693,16 @@ it.live("an agent's accepted move that then fails does not read as accepted", ()
         (projection) => projection.thread.handoff?.state === "failed",
       );
       expect(failed.thread.handoff).toMatchObject({ state: "failed" });
-      // The agent that asked reads the card, not the thread's move: it must not say accepted.
-      expect((yield* card).handoffStatus).not.toBe("accepted");
+      // The agent that asked reads the card, not the thread's move: it must carry the failure.
       const lastError =
         failed.thread.handoff?.state === "failed" ? failed.thread.handoff.lastError : "";
-      expect(yield* card).toMatchObject({ handoffStatus: "failed", failure: lastError });
+      expect(yield* card).toMatchObject({ handoffStatus: "accepted", failure: lastError });
+      // Clients built before `failure` existed still decode the card: they knew only these statuses.
+      const encoded = yield* encodeTurnItem(yield* card);
+      expect(yield* decodeBeforeFailure(encoded)).toEqual({
+        type: "handoff_request",
+        handoffStatus: "accepted",
+      });
       // The agent ended its turn waiting for the move, so the failure wakes it.
       const woken = yield* until(a.orchestrator, threadId, (projection) =>
         projection.messages.some((message) => message.notification?.outcome === "failed"),

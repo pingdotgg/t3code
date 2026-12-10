@@ -11381,7 +11381,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           if (
             request.type !== "handoff_request" ||
             request.handoffStatus !== "accepted" ||
-            request.acceptedHandoffId !== failed.handoffId
+            request.acceptedHandoffId !== failed.handoffId ||
+            request.failure !== undefined
           ) {
             continue;
           }
@@ -11399,7 +11400,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             occurredAt: now,
             payload: {
               ...request,
-              handoffStatus: "failed",
               failure: failed.lastError,
               updatedAt: now,
             },

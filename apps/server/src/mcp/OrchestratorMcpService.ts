@@ -1329,9 +1329,9 @@ function turnItemText(item: OrchestrationV2TurnItem): string | null {
       return `Asked the user to approve a ${item.preview.kind} report about ${item.preview.subject} for the T3 team: ${item.feedbackStatus}.`;
     case "handoff_request":
       return `Asked the user to move this thread${item.label === undefined ? "" : ` to ${item.label}`}: ${
-        item.handoffStatus === "failed"
-          ? `accepted, but the move failed: ${item.failure ?? "unknown error"}`
-          : `${item.handoffStatus}.`
+        item.failure === undefined
+          ? `${item.handoffStatus}.`
+          : `${item.handoffStatus}, but the move failed: ${item.failure}`
       }`;
     case "link_request":
       return item.linkStatus === "linked"

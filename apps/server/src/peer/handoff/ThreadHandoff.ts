@@ -267,8 +267,8 @@ const make = Effect.gen(function* () {
       const asked = records.turnItems.some(
         (item) =>
           item.type === "handoff_request" &&
-          item.handoffStatus === "failed" &&
-          item.acceptedHandoffId === failed.handoffId,
+          item.acceptedHandoffId === failed.handoffId &&
+          item.failure !== undefined,
       );
       if (!asked || records.thread.archivedAt !== null || records.thread.deletedAt !== null) {
         return;
