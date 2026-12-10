@@ -5,6 +5,7 @@ import type { Html } from "effect/ui/html";
 import { canEditPullRequestComment } from "@t3tools/client-runtime/pull-request-editing";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { canReactPullRequestComment } from "@t3tools/client-runtime/pull-request-reactions";
+import { mergeReviewerCandidates } from "@t3tools/client-runtime/pull-request-reviewers";
 import {
   type EnvironmentId,
   pullRequestConversationThreads,
@@ -536,9 +537,8 @@ function PickerPopover(h: DetailH, model: DetailState, kind: "labels" | "reviewe
                 check(entry.isApplied, m(msg({ context: "label is applied" })`Applied`)),
               ),
           )
-      : (model.reviewerCandidates ?? [])
-          .filter((entry) => query.length === 0 || entry.login.toLowerCase().includes(query))
-          .map((entry) =>
+      : mergeReviewerCandidates(model.reviewerCandidates ?? [], [], model.pickerQuery).map(
+          (entry) =>
             PlainButton(h, {
               onPress: Msg.PressedToggleReviewer({
                 id: entry.id,
@@ -557,7 +557,7 @@ function PickerPopover(h: DetailH, model: DetailState, kind: "labels" | "reviewe
                   : null,
                 check(entry.isRequested, m(msg("Already asked"))),
               ),
-          );
+        );
   return Popover.Root(h, {
     key: `picker:${kind}`,
     props: { open: model.picker === kind, side: "bottom", align: "start", modal: true },
