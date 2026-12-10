@@ -1,4 +1,5 @@
 import { sha1 } from "@noble/hashes/legacy";
+import { graphemeCutIndex } from "@t3tools/shared/String";
 import { parseUrl } from "@t3tools/shared/url";
 import type JSZip from "jszip";
 import {
@@ -190,12 +191,15 @@ const attr = (name: string, value: string | undefined) =>
   value === undefined ? "" : ` ${name}="${escape(value)}"`;
 const urlFragment = (href: string) => /#.*/s.exec(href.trim())?.[0] ?? "";
 const extension = (path: string) => path.split(".").at(-1)?.toLowerCase() ?? "";
-const shortTitle = (value: string) =>
-  value
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 120)
-    .replace(/[\uD800-\uDBFF]$/, "") || undefined;
+const shortTitle = (value: string) => {
+  const characters = Array.from(value.replace(/\s+/g, " ").trim().slice(0, 122));
+  let end = 0;
+  for (let length = 0; end < characters.length; end++) {
+    length += characters[end]!.length;
+    if (length > 120) break;
+  }
+  return characters.slice(0, graphemeCutIndex(characters, end)).join("") || undefined;
+};
 
 function navLabelText(node: XmlNode): string {
   if (node.name === "br") return " ";
