@@ -77,7 +77,7 @@ const make = Effect.gen(function* () {
               type: "system_notice",
               message: requested
                 ? `Sign in to ${server} to finish setting it up.`
-                : `Sign in to ${server} in T3 Code for the agent to use it.`,
+                : `Sign in to ${server} in GT3 Code for the agent to use it.`,
               mcpSignIn: requested ? { server, requested: true } : { server },
             },
           },

@@ -380,8 +380,8 @@ describe("BrowserSession", () => {
         );
       }
 
-      // `clipboard-write` is not a real Electron permission — the async write API
-      // uses `clipboard-sanitized-write` — so the stale name must not be granted,
+      // `clipboard-write` is not a real Electron permission - the async write API
+      // uses `clipboard-sanitized-write` - so the stale name must not be granted,
       // and unrelated permissions stay denied.
       for (const permission of [
         "clipboard-write",
@@ -591,7 +591,7 @@ describe("BrowserSession", () => {
       // Only the microphone is blocked, so the message does not send the user looking for Camera.
       assert.strictEqual(
         showMessageBox.mock.calls[2]?.[0].message,
-        "macOS blocked T3 Code from using your microphone",
+        "macOS blocked GT3 Code from using your microphone",
       );
       assert.isFalse(yield* requestMedia("https://second.test/", ["video", "audio"]));
       assert.strictEqual(showMessageBox.mock.calls.length, 3);

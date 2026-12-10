@@ -172,11 +172,11 @@ function McpServerForm({
             ? gt`Add an MCP server`
             : mode.kind === "edit"
               ? gt`Edit ${{ server: mode.name }}`
-              : gt`Add ${{ server: mode.name }} to T3 Code`}
+              : gt`Add ${{ server: mode.name }} to GT3 Code`}
         </DialogTitle>
         <DialogDescription>
           {mode.kind === "import" ? (
-            <T>Every agent gets it from T3 Code. The agent's own config stays as it is.</T>
+            <T>Every agent gets it from GT3 Code. The agent's own config stays as it is.</T>
           ) : (
             <T>Every agent in this environment gets it.</T>
           )}
@@ -204,7 +204,7 @@ function McpServerForm({
           </Field>
           {mode.kind === "add" ? (
             <ToggleGroup
-              aria-label={gt`How T3 Code reaches it`}
+              aria-label={gt`How GT3 Code reaches it`}
               value={[draft.kind]}
               onValueChange={(values) => {
                 const kind = values[0];
@@ -320,12 +320,12 @@ function McpServerForm({
                 {draft.oauth.manual ? (
                   <T>
                     Use a client you registered with the server, for servers such as Google's that
-                    don't let T3 Code register one.
+                    don't let GT3 Code register one.
                   </T>
                 ) : (
                   <T>
-                    T3 Code registers a client itself when the server signs in with OAuth and allows
-                    it.
+                    GT3 Code registers a client itself when the server signs in with OAuth and
+                    allows it.
                   </T>
                 )}
               </p>
@@ -399,7 +399,7 @@ function McpServerForm({
           ) : null}
           {mode.kind === "import" && mode.server.dropped.length > 0 ? (
             <p className="text-xs text-muted-foreground">
-              {gt`T3 Code doesn't keep these settings: ${{ settings: mode.server.dropped.join(", ") }}.`}
+              {gt`GT3 Code doesn't keep these settings: ${{ settings: mode.server.dropped.join(", ") }}.`}
             </p>
           ) : null}
           {removed ? (
@@ -449,7 +449,7 @@ function ProblemText({ problem }: { readonly problem: McpServerDraftProblem }) {
     switch (problem.field) {
       case "name":
         return problem.reason === "taken" ? (
-          <T>T3 Code already has a server with this name.</T>
+          <T>GT3 Code already has a server with this name.</T>
         ) : (
           <T>Use lowercase letters, digits, - and _, starting with a letter.</T>
         );

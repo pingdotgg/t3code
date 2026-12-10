@@ -365,7 +365,7 @@ export const isProviderTurnStartRunStateMissingError = Schema.is(
 const RESUME_PROMPT = "Continue where you left off.";
 
 const START_GAVE_UP_MESSAGE =
-  "T3 Code could not start this turn. Send the message again; if it keeps failing, check the server logs.";
+  "GT3 Code could not start this turn. Send the message again; if it keeps failing, check the server logs.";
 
 const startFailureMessage = (error: Error): string => {
   const nestedCause = "cause" in error ? error.cause : undefined;
@@ -1197,7 +1197,7 @@ export const layer: Layer.Layer<
       if (abandonedTurn !== undefined) {
         const liveSession = yield* providerSessions.get(providerSessionId);
         if (Option.isSome(liveSession)) {
-          // The run already ended without stopping its provider — a failed start, an
+          // The run already ended without stopping its provider - a failed start, an
           // ignored Stop, or an interrupt that never confirmed. Recover that exact
           // turn before reusing its native conversation.
           const recovered = yield* Effect.result(

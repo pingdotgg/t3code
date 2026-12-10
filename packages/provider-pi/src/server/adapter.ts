@@ -3439,7 +3439,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           // Pi before 0.99 acknowledges a handled extension command without a disposition.
           const disposition = recordString(result, "disposition");
           if (disposition !== undefined && disposition !== "handled") {
-            return yield* protocolError("T3 Code's Pi extension did not apply the service tier");
+            return yield* protocolError("GT3 Code's Pi extension did not apply the service tier");
           }
           serviceTierMayBeSet = serviceTier !== null;
         }
@@ -4877,7 +4877,7 @@ const rpivField = (input: unknown, key: string) =>
 
 const rpivOptionLine = (option: unknown, index: number) =>
   // oxlint-disable-next-line t3code/no-em-dash-copy -- Matches the extension's option line format.
-  `${index + 1}. ${rpivField(option, "label")} — ${rpivField(option, "description")}`;
+  `${index + 1}. ${rpivField(option, "label")} - ${rpivField(option, "description")}`;
 
 /** The extension folds option previews into the select title, the only place clients show them. */
 const rpivPreviewBlock = (options: ReadonlyArray<unknown>) => {
@@ -4903,7 +4903,7 @@ const rpivDecoded = (value: unknown, isShape: (parsed: unknown) => boolean) => {
 
 /**
  * @juicesharp/rpiv-ask-user-question asks a single-select question over RPC as a select of
- * "N. label — description" lines plus a trailing "Type something." entry. Rebuild the question
+ * "N. label - description" lines plus a trailing "Type something." entry. Rebuild the question
  * from the tool call's arguments; each option answers with its original line, which the extension
  * maps back to that option.
  */

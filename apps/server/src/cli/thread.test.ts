@@ -296,7 +296,7 @@ it.effect("send answers the question a thread waits on instead of queuing behind
     );
     assert.strictEqual(
       error.message,
-      `Thread ${threadId} is waiting on 2 questions. Answer them in T3 Code.`,
+      `Thread ${threadId} is waiting on 2 questions. Answer them in GT3 Code.`,
     );
     assert.deepStrictEqual(calls.at(-1)?.args, {
       action: "read",

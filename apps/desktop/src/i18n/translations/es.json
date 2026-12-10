@@ -1,7 +1,7 @@
 {
-  "eb8939d7f18bd058": "T3 Code no pudo iniciarse",
-  "eb7a98801da6a8d7": "Este directorio de T3 no está disponible",
-  "64e0499bb84f2dbc": "Introduce la URL raíz de un servidor de desarrollo de T3 Code activo en este dispositivo, en tu LAN o en tu tailnet.",
+  "d58df8b3cacaacc1": "GT3 Code no pudo iniciarse",
+  "e1eda4dcc4a9abe3": "Este directorio de T3 no está disponible",
+  "b7a481c1ee84d378": "Introduce la URL raíz de un servidor de desarrollo de GT3 Code activo en este dispositivo, en tu LAN o en tu tailnet.",
   "be9c862bf6362cf6": "Introduce la ruta completa de una carpeta de compilación que contenga index.html.",
   "2fcf62b16083c240": "No se pudo guardar la preferencia de interfaz",
   "e65bbe9fcd576a10": "Aceptar",
@@ -12,17 +12,17 @@
     " está disponible. Puede incluir una corrección."
   ],
   "72dea87608e4858d": ["Actualizar a ", ["version"]],
-  "f5d6ce2d99bfd656": [
+  "7f25790c24da51de": [
     "Descargando ",
     ["version"],
-    ". T3 Code se reiniciará cuando termine la descarga."
+    ". GT3 Code se reiniciará cuando termine la descarga."
   ],
-  "0bd4046617777107": [
+  "da385835e7b7847a": [
     "Descargando ",
     ["version"],
     " (",
     ["percent"],
-    " %). T3 Code se reiniciará cuando termine la descarga."
+    " %). GT3 Code se reiniciará cuando termine la descarga."
   ],
   "bf2b26aeee1552f1": [
     "La versión ",
@@ -32,53 +32,53 @@
   "518893f91e445430": ["Descargar ", ["version"]],
   "60372d4553a730fd": "Consigue otra versión en la página de versiones.",
   "c53bda742e62e95f": "Abrir versiones",
-  "d9798df2bfdb7606": "La política gestionada de tu organización impidió que T3 Code se iniciara. Envía los detalles de abajo a tu administrador de TI.",
-  "c92718b6fe31d19d": "T3 Code no pudo iniciarse",
+  "03cfeb1e428eedfe": "La política gestionada de tu organización impidió que GT3 Code se iniciara. Envía los detalles de abajo a tu administrador de TI.",
+  "4a3753a2281b488d": "GT3 Code no pudo iniciarse",
   "2a1bb6d6e945a5e9": "Copiar detalles",
   "36376190a4b2e0fa": "Salir",
   "8ac85f6f6b935f15": "El servidor no escribió ninguna salida.",
-  "c7854618856ecd2f": [
+  "7334e00f1b767bb1": [
     "Versión ",
     ["version"],
-    ". T3 Code lo vuelve a intentar en segundo plano. Registros: ",
+    ". GT3 Code lo vuelve a intentar en segundo plano. Registros: ",
     ["logDir"]
   ],
   "4f12f349194f1c68": "El backend de WSL sigue sin estar disponible",
-  "1f0546c43b56fda7": "T3 Code usará el backend de Windows en este inicio y volverá a intentar WSL la próxima vez que se abra la app.",
+  "54f51c7e8d1e7b7c": "GT3 Code usará el backend de Windows en este inicio y volverá a intentar WSL la próxima vez que se abra la app.",
   "1d2cdba7f33a334f": "No se pudo iniciar el backend de WSL",
-  "c3833e8fb4e7d79b": "Se usa el backend de Windows para que T3 Code pueda abrirse. Vuelve a activar el backend de WSL en Ajustes > Compartir y acceso cuando la distro de WSL esté arreglada.",
-  "f2fcf18e12c0e62e": "Otro servidor de T3 Code, como el servicio en segundo plano, está usando este directorio de datos, o hay configurado un servicio en segundo plano antiguo para él. Detén ese servidor o prueba `t3 update`. Si el lanzador antiguo no puede actualizarse, ejecuta `t3 service uninstall` y, si quieres, reinstálalo con `t3 service install` desde una CLI actual. Usa `npx t3@latest` si falta `t3` o está desactualizado, y pasa `--base-dir` con el directorio de T3 del servicio a cada comando. Después vuelve a abrir T3 Code. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución.",
-  "f8a451b31416092a": [
-    "El servicio en segundo plano de T3 Code está usando este directorio de T3 (PID ",
+  "1df32473d69edf54": "Se usa el backend de Windows para que GT3 Code pueda abrirse. Vuelve a activar el backend de WSL en Ajustes > Compartir y acceso cuando la distro de WSL esté arreglada.",
+  "148a2a7785dbcd88": "Otro servidor de GT3 Code, como el servicio en segundo plano, está usando este directorio de datos, o hay configurado un servicio en segundo plano antiguo para él. Detén ese servidor o prueba `t3 update`. Si el lanzador antiguo no puede actualizarse, ejecuta `t3 service uninstall` y, si quieres, reinstálalo con `t3 service install` desde una CLI actual. Usa `npx t3@latest` si falta `t3` o está desactualizado, y pasa `--base-dir` con el directorio de T3 del servicio a cada comando. Después vuelve a abrir GT3 Code. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución.",
+  "c876acc64cff8834": [
+    "El servicio en segundo plano de GT3 Code está usando este directorio de T3 (PID ",
     ["pid"],
     ", puerto ",
     ["port"],
     ", versión ",
     ["version"],
-    "). Detenlo con `t3 service uninstall`, pasando `--base-dir` con este directorio de T3, y vuelve a abrir T3 Code. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución."
+    "). Detenlo con `g3 service uninstall`, pasando `--base-dir` con este directorio de T3, y vuelve a abrir GT3 Code. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución."
   ],
-  "d330689bf4d09b3c": [
-    "El servicio en segundo plano de T3 Code está usando este directorio de T3 (PID ",
+  "4396701acd10ce6f": [
+    "El servicio en segundo plano de GT3 Code está usando este directorio de T3 (PID ",
     ["pid"],
     ", puerto ",
     ["port"],
-    "). Detenlo con `t3 service uninstall`, pasando `--base-dir` con este directorio de T3, y vuelve a abrir T3 Code. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución."
+    "). Detenlo con `g3 service uninstall`, pasando `--base-dir` con este directorio de T3, y vuelve a abrir GT3 Code. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución."
   ],
-  "57a607f86f2e172e": [
-    "Otro servidor de T3 Code (por ejemplo, `t3 serve` o uno iniciado por SSH) está usando este directorio de T3 (PID ",
+  "2085457c1171944b": [
+    "Otro servidor de GT3 Code (por ejemplo, `g3 serve` o uno iniciado por SSH) está usando este directorio de T3 (PID ",
     ["pid"],
     ", puerto ",
     ["port"],
     ", versión ",
     ["version"],
-    "). Si lo inició por SSH una app de T3 Code en otra máquina, esa app lo reinicia: quita o desconecta allí ese entorno SSH, o cierra esa app. Después detén el servidor y vuelve a abrir T3 Code. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución."
+    "). Si lo inició por SSH una app de GT3 Code en otra máquina, esa app lo reinicia: quita o desconecta allí ese entorno SSH, o cierra esa app. Después detén el servidor y vuelve a abrir GT3 Code. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución."
   ],
-  "ced465c680b76749": [
-    "Otro servidor de T3 Code (por ejemplo, `t3 serve` o uno iniciado por SSH) está usando este directorio de T3 (PID ",
+  "76eeaded5858bced": [
+    "Otro servidor de GT3 Code (por ejemplo, `g3 serve` o uno iniciado por SSH) está usando este directorio de T3 (PID ",
     ["pid"],
     ", puerto ",
     ["port"],
-    "). Si lo inició por SSH una app de T3 Code en otra máquina, esa app lo reinicia: quita o desconecta allí ese entorno SSH, o cierra esa app. Después detén el servidor y vuelve a abrir T3 Code. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución."
+    "). Si lo inició por SSH una app de GT3 Code en otra máquina, esa app lo reinicia: quita o desconecta allí ese entorno SSH, o cierra esa app. Después detén el servidor y vuelve a abrir GT3 Code. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución."
   ],
   "8d0e24a49eef1cd1": "Comprueba el servidor de desarrollo y vuelve a intentarlo.",
   "84da4a267b180590": "Compila la app web en esta carpeta. La ventana se recarga cuando aparece index.html.",
@@ -89,17 +89,17 @@
   "bec9cd92b8557fb9": "Configurar Accesibilidad",
   "b4083a48aa3b4572": "Configurar Acceso total al disco",
   "399c67c8d01fcfa7": "Cerrar el asistente de permisos",
-  "66f4021184b218f3": "↑ Arrastra T3 Code a la lista de arriba",
-  "0ba0dfc92fae4ea6": "Arrastra T3 Code a Ajustes del Sistema o haz clic para mostrarlo en el Finder",
+  "993adb5af150889e": "↑ Arrastra GT3 Code a la lista de arriba",
+  "401a3118b4f4c3c5": "Arrastra GT3 Code a Ajustes del Sistema o haz clic para mostrarlo en el Finder",
   "8930286b4c6e67d8": "Ninguna autoridad de confianza emitió este certificado.",
   "fafa28a9a0c86ad8": "Este certificado no es para esta dirección.",
   "534feb3050ddeb82": "Este certificado ha caducado o aún no es válido.",
   "b5c3a0e2519a5be0": [["origin"], " quiere usar tu cámara y tu micrófono"],
   "b1ae3d5ae4066f18": [["origin"], " quiere usar tu micrófono"],
   "fae6dfa023d0a4a4": [["origin"], " quiere usar tu cámara"],
-  "30a8ef3bc97aaaae": "macOS ha impedido que T3 Code use tu cámara y tu micrófono",
-  "124158efd50f261b": "macOS ha impedido que T3 Code use tu micrófono",
-  "f000bce73720651f": "macOS ha impedido que T3 Code use tu cámara",
+  "9ff14242b2ef6214": "macOS ha impedido que GT3 Code use tu cámara y tu micrófono",
+  "129da9a6a84e1ffd": "macOS ha impedido que GT3 Code use tu micrófono",
+  "348912685c9de424": "macOS ha impedido que GT3 Code use tu cámara",
   "c345d00924a92be1": "Abrir",
   "744985ab3a0d1e4e": "Cancelar",
   "7fbe6d61df6b59b8": ["¿Abrir este enlace ", ["protocol"], "?"],
@@ -112,12 +112,12 @@
   "b6885e2f5a4dda1a": ["Huella digital: ", ["fingerprint"]],
   "adb80c5e0028772a": "Confía en él solo si sabes que este certificado pertenece al sitio. Al borrar las cookies de este perfil del navegador se olvida.",
   "08b5d738539b7463": ["No se pudo confiar en el certificado de ", ["host"]],
-  "ee00a5e4bf95c9bf": "T3 Code no pudo guardar esta aprobación, así que la página sigue bloqueada. Comprueba que el disco no está lleno y que se puede escribir en su carpeta de datos y vuelve a intentarlo.",
+  "bd991b6466055d26": "GT3 Code no pudo guardar esta aprobación, así que la página sigue bloqueada. Comprueba que el disco no está lleno y que se puede escribir en su carpeta de datos y vuelve a intentarlo.",
   "68efd8afc5acda41": "Permitir",
   "b99b41c2bbd45a69": "Bloquear",
   "50f30c68d9047924": [["origin"], " quiere conocer tu ubicación"],
   "d2531b5fc19c58b3": [["origin"], " quiere ver el texto y las imágenes copiados al portapapeles"],
-  "3e5d36d1fd7f2bf4": "Permite T3 Code en Ajustes del Sistema › Privacidad y seguridad y, después, reinicia T3 Code.",
+  "9792058fe0ffe067": "Permite GT3 Code en Ajustes del Sistema › Privacidad y seguridad y, después, reinicia GT3 Code.",
   "3dc72d36f773ee32": "Salir",
   "21da1557b49dac2b": "Permanecer",
   "91e43e48467582a4": "¿Salir de esta página?",
@@ -129,20 +129,20 @@
   "936b24e87270b744": "Nightly",
   "e0b83984bb26f730": "Estable",
   "401d077e95c45668": "¡Estás al día!",
-  "8fad8b3d58041567": ["T3 Code ", ["version"], " es la versión más reciente disponible."],
+  "80bade59e5212c20": ["GT3 Code ", ["version"], " es la versión más reciente disponible."],
   "bc180ba81f137d59": "Actualización disponible",
-  "a26766a65f6111e3": "Hay una nueva versión de T3 Code disponible.",
-  "e63b9fa18a099b0c": ["T3 Code ", ["version"], " está disponible."],
-  "ea99dc48faea2f7d": ["Estás usando T3 Code ", ["version"], "."],
+  "7a48e57705005dc5": "Hay una nueva versión de GT3 Code disponible.",
+  "5c3292b7bf5c688c": ["GT3 Code ", ["version"], " está disponible."],
+  "eae4354e2c9b625c": ["Estás usando GT3 Code ", ["version"], "."],
   "716c7a6c7bba40ad": "Descargar",
   "e821adbeb7085e2f": "Más tarde",
   "6b1b0f96f8c91702": "Descargando actualización",
-  "c9d7dc5db1cde9e3": "Ya se está descargando una nueva versión de T3 Code.",
-  "5145d26d268fab9c": ["Ya se está descargando T3 Code ", ["version"], "."],
+  "754b1f34f110c764": "Ya se está descargando una nueva versión de GT3 Code.",
+  "944830aa37233473": ["Ya se está descargando GT3 Code ", ["version"], "."],
   "e53efea34895f488": "Actualización lista",
-  "5565c71b971fc3dd": "Una nueva versión de T3 Code está lista para instalarse.",
-  "302750b9666e25e9": ["T3 Code ", ["version"], " está listo para instalarse."],
-  "20e91b9d22c2f46f": "T3 Code se reiniciará para instalarla. Las tareas en ejecución se interrumpirán.",
+  "f2d79f24a44b0b82": "Una nueva versión de GT3 Code está lista para instalarse.",
+  "b13adb7a802f5a8d": ["GT3 Code ", ["version"], " está listo para instalarse."],
+  "58dc12ec3b0a6f35": "GT3 Code se reiniciará para instalarla. Las tareas en ejecución se interrumpirán.",
   "2a756fa33474e953": "Reiniciar",
   "ff98238d55935e08": "Error al buscar actualizaciones",
   "fd5639b545281ae6": "No se pudo buscar actualizaciones.",
@@ -203,7 +203,7 @@
   "212f81a832f97856": "Traer todo al frente",
   "b6cdad5a66a21f36": "Ayuda",
   "cfbdf75fdb0c8102": "Interfaz personalizada",
-  "a2177e063575e325": "T3 Code cargará esta interfaz al iniciarse. Puedes volver a la anterior desde Ver.",
+  "4ba0fad4bcd0048b": "GT3 Code cargará esta interfaz al iniciarse. Puedes volver a la anterior desde Ver.",
   "8186594f19285dea": "URL del servidor de desarrollo o carpeta de compilación",
   "d0e24bc088b596e9": "Explorar…",
   "823f1de841139edb": "Usa solo código de confianza.",

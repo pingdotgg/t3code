@@ -127,7 +127,7 @@ export function renderAppImageUrlHandler(input: {
 }): string {
   return [
     "#!/bin/sh",
-    "# Written by T3 Code: opens links in the AppImage without mounting it again.",
+    "# Written by GT3 Code: opens links in the AppImage without mounting it again.",
     `app=${shellWord(input.appImagePath)}`,
     `exe=${shellWord(input.executablePath)}`,
     `pid=${input.pid}`,
@@ -214,7 +214,7 @@ export const make = Effect.gen(function* () {
     // Distribution packages that run on a shared Electron set
     // T3CODE_DESKTOP_LAUNCHER_PATH, because process.execPath is that Electron.
     // Inside the mounted AppImage, process.execPath points at a transient
-    // /tmp/.mount_* path — the handler must reach the AppImage itself.
+    // /tmp/.mount_* path - the handler must reach the AppImage itself.
     const launcherPath = Option.getOrUndefined(environment.desktopLauncherPath);
     const appImagePath = Option.getOrUndefined(environment.appImagePath);
     let execTarget = launcherPath ?? process.execPath;

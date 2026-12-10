@@ -1,6 +1,6 @@
 # Projects with several repositories
 
-A single T3 Code project can span multiple Git repositories so one thread can read and edit all of them. This supports:
+A single GT3 Code project can span multiple Git repositories so one thread can read and edit all of them. This supports:
 
 - A plain folder containing multiple repositories (e.g. `shop/api` and `shop/web`)
 - A repository paired with external sibling repositories anywhere on disk
@@ -10,9 +10,9 @@ The project folder itself does not need to be a Git repository.
 
 ## Discovery and configuration
 
-T3 Code automatically discovers every Git repository inside the project folder—one level down, plus one level deeper inside non-repo folders (such as `src/` or `packages/`). Cloned or deleted repos update automatically; worktrees of other repos are ignored. View covered repos in **Settings → Projects → Repositories**.
+GT3 Code automatically discovers every Git repository inside the project folder-one level down, plus one level deeper inside non-repo folders (such as `src/` or `packages/`). Cloned or deleted repos update automatically; worktrees of other repos are ignored. View covered repos in **Settings → Projects → Repositories**.
 
-- **Add external folders**: Use **Add folder** in **Settings → Projects → Repositories** (web/desktop), import entries from a `.code-workspace` file (web/desktop/mobile), or run `t3 project add <path> --track <folder>`. Added folders are per machine (up to 128 folders per project); removing one never deletes files.
+- **Add external folders**: Use **Add folder** in **Settings → Projects → Repositories** (web/desktop), import entries from a `.code-workspace` file (web/desktop/mobile), or run `g3 project add <path> --track <folder>`. Added folders are per machine (up to 128 folders per project); removing one never deletes files.
 - **Ignore a repository**: Add relative paths to `t3.json` in the project folder (applies on every machine):
 
 ```json
@@ -26,7 +26,7 @@ T3 Code automatically discovers every Git repository inside the project folder�
 ## Review, commit, and open pull requests
 
 - **Turn diffs**: Each turn groups changed files by repository. In the Diff pane (web/desktop), **Uncommitted**, **Changes**, and **Commits** read one repository at a time via the repository picker. See [Review turn changes](./source-control.md#review-turn-changes).
-- **Git actions**: Commit, push, and PR actions run per repository—expand a repository in the thread details panel (web/desktop) or open **Git controls** (mobile). Use **Other repositories…** to include untouched repos. PRs link under their own repository.
+- **Git actions**: Commit, push, and PR actions run per repository-expand a repository in the thread details panel (web/desktop) or open **Git controls** (mobile). Use **Other repositories…** to include untouched repos. PRs link under their own repository.
 
 ## Worktree threads
 
@@ -35,7 +35,7 @@ T3 Code automatically discovers every Git repository inside the project folder�
 - Choose repositories from the repositories control next to the workspace picker before sending (all repos are selected by default when there are 8 or fewer; none when more; repos with no commits are excluded).
 - Add more repositories to a running thread from **Other repositories…** (web/desktop) or the mobile Git sheet.
 - Each repository branches from the thread's base branch if it has one, otherwise its own default branch.
-- In a plain project folder, files outside repositories are linked (shared) rather than copied—editing them affects all threads.
+- In a plain project folder, files outside repositories are linked (shared) rather than copied-editing them affects all threads.
 
 ### Custom worktree layout
 
@@ -65,7 +65,7 @@ Requirements for layout scripts:
 
 - Create linked worktrees on `T3_WORKTREE_BRANCH` via `git worktree add` (clones or other branches are rejected).
 - `create` must be idempotent (if re-run when a folder is missing, check out the existing branch). Failed `create` runs roll back created checkouts.
-- `remove` (optional) runs before T3 Code cleans up and should handle partially missing folders and delete generated files.
+- `remove` (optional) runs before GT3 Code cleans up and should handle partially missing folders and delete generated files.
 
 Example (`sh`) for a single repo that also initializes submodules:
 
@@ -79,7 +79,7 @@ Example (`sh`) for a single repo that also initializes submodules:
 
 #### Command approval and security
 
-T3 Code prompts you to approve the exact `create` and `remove` command strings on web/desktop before running them (manage approvals in **Settings → Projects → Worktree layout**; requires `terminal:operate`). Approvals are stored per environment and invalidated if the command string in `t3.json` changes.
+GT3 Code prompts you to approve the exact `create` and `remove` command strings on web/desktop before running them (manage approvals in **Settings → Projects → Worktree layout**; requires `terminal:operate`). Approvals are stored per environment and invalidated if the command string in `t3.json` changes.
 
 - Unapproved commands block worktree creation from mobile, scheduled tasks, and agents.
 - Agents can never approve commands and must be in **Full access** to trigger `worktreeLayout` or worktree-creation setup scripts.

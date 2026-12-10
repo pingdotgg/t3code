@@ -170,7 +170,7 @@ const make = Effect.gen(function* () {
         return "server" in input
           ? m(
               msg(
-                "Enter the root URL of a running T3 Code development server on this device, your LAN or your tailnet.",
+                "Enter the root URL of a running GT3 Code development server on this device, your LAN or your tailnet.",
               ),
             )
           : m(msg("Enter the full path to a build folder containing index.html."));

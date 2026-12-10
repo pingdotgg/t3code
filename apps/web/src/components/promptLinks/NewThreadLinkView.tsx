@@ -147,7 +147,7 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
       replace: true,
     }).catch(() => null);
     if (opened === null) {
-      setState({ status: "failed", message: gt`T3 Code could not open a new thread.` });
+      setState({ status: "failed", message: gt`GT3 Code could not open a new thread.` });
       return;
     }
     setState({ status: "opened" });
@@ -222,7 +222,7 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
     if (environmentId === null || serverConfig === null || newProjectsRoot === null) {
       setState({
         status: "failed",
-        message: gt`This machine cannot clone from a link. Update T3 Code on it, or clone the repository from the command palette.`,
+        message: gt`This machine cannot clone from a link. Update GT3 Code on it, or clone the repository from the command palette.`,
       });
       return;
     }

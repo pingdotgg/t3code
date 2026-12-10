@@ -299,7 +299,7 @@ export const PullRequestCapabilities = Schema.Struct({
   mergeMethods: ForwardCompatibleArray(PullRequestMergeMethod),
   deleteBranch: Schema.optional(Schema.Boolean),
   /**
-   * Absent where it cannot at all, which is every host that has not said otherwise — so a
+   * Absent where it cannot at all, which is every host that has not said otherwise - so a
    * provider that says nothing offers nothing.
    */
   updateMethods: Schema.optional(ForwardCompatibleArray(PullRequestUpdateMethod)),
@@ -629,7 +629,7 @@ export type PullRequestFilterOptions = typeof PullRequestFilterOptions.Type;
 
 /**
  * A separate request rather than a flag on the reads, so an explicit "refresh" one person
- * presses is the only thing that spends host requests — every ordinary read shares.
+ * presses is the only thing that spends host requests - every ordinary read shares.
  */
 export const PullRequestInvalidateInput = Schema.Struct({
   reference: Schema.optional(PullRequestRef),
@@ -1096,9 +1096,9 @@ export class PullRequestUnavailableError extends Schema.TaggedError<PullRequestU
         return "Change requests cannot be browsed for this project's host yet.";
       case "repository-without-project":
         if (this.host !== undefined) {
-          return `No project in T3 Code is on ${this.host}. Add any ${this.host} project to read its change requests.`;
+          return `No project in GT3 Code is on ${this.host}. Add any ${this.host} project to read its change requests.`;
         }
-        return `${this.repository ?? "This repository"} is not a project in T3 Code. Add it as a project to read its change requests.`;
+        return `${this.repository ?? "This repository"} is not a project in GT3 Code. Add it as a project to read its change requests.`;
     }
   }
 }

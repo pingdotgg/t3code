@@ -447,7 +447,7 @@ const NODE_PTY_BINARY_MISSING_EXIT_CODE = 4;
 
 const formatNodePtyProbeFailureReason = (exitCode: number): string | null =>
   exitCode === NODE_PTY_BINARY_MISSING_EXIT_CODE
-    ? "WSL support is missing from this T3 Code build: the packaged Linux node-pty binary was not included. Install a build that includes WSL support."
+    ? "WSL support is missing from this GT3 Code build: the packaged Linux node-pty binary was not included. Install a build that includes WSL support."
     : null;
 
 // Capture login-shell PATH because the server launches provider CLIs by name.
@@ -746,7 +746,7 @@ const ensureNodePtyImpl = Effect.fn("DesktopWslEnvironment.ensureNodePtyImpl")(f
 
   if (options.allowBuild !== true) {
     // Packaged builds ship a prebuilt Linux node-pty, so no compiler, node-gyp,
-    // or network is needed — and we must not nag the user to install build
+    // or network is needed - and we must not nag the user to install build
     // tools they don't need.
     const nodeOnlyReason = formatMissingToolsReason(
       {

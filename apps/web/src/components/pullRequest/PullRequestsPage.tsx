@@ -158,7 +158,7 @@ function getShortcutContext() {
 
 /**
  * One whole page from the host and no more: every provider asks for one row beyond the page as
- * its "is there more" probe, and GitHub serves a hundred per request — so asking for ninety-nine
+ * its "is there more" probe, and GitHub serves a hundred per request - so asking for ninety-nine
  * costs one round trip where a hundred costs two.
  */
 const PAGE_SIZE = 99;
@@ -349,8 +349,8 @@ export function PullRequestsPage() {
     size: number;
     cursors: Readonly<Record<string, PullRequestListCursors>> | null;
     /**
-     * An environment can say it has more without saying where to carry on from — its provider has
-     * no cursor to give — and a continuation naming only the others would strand its rows on the
+     * An environment can say it has more without saying where to carry on from - its provider has
+     * no cursor to give - and a continuation naming only the others would strand its rows on the
      * host forever.
      */
     regrown: ReadonlyArray<string>;
@@ -625,7 +625,7 @@ export function PullRequestsPage() {
     return entries.length === 0 ? null : { ...loaded.data, entries };
   })();
   // A grown page is read by the list and nothing else: the baseline always asks for one page, so
-  // a host with no cursor to continue from — where "more" means asking for a longer page — would
+  // a host with no cursor to continue from - where "more" means asking for a longer page - would
   // have its extra rows thrown away for the ninety-nine the baseline keeps answering with.
   const activeQuery =
     sentQuery.length === 0 && sentCursors === null && pageSize === PAGE_SIZE
@@ -682,7 +682,7 @@ export function PullRequestsPage() {
 
   // From this question's own answer, never from the rows being held while it travels: a
   // continuation is a boundary in one listing, and carrying one across a search would ask the new
-  // question to start where the old one stopped — skipping its newest matches entirely.
+  // question to start where the old one stopped - skipping its newest matches entirely.
   const nextCursors = answered?.nextCursors ?? {};
   const regrown = (answered?.truncatedEnvironments ?? []).filter(
     (environmentId) => nextCursors[environmentId] === undefined,
@@ -1310,7 +1310,7 @@ export function PullRequestsPage() {
       ) : !pullRequestsSupported ? (
         <PullRequestsUnavailableState
           title={gt`Pull requests unavailable`}
-          error={gt`Update your T3 Code servers to browse pull requests.`}
+          error={gt`Update your GT3 Code servers to browse pull requests.`}
         />
       ) : firstLoad ? (
         <PullRequestListGhost rows={7} caption={gt`Loading pull requests…`} />
