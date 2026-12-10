@@ -47,7 +47,12 @@ export function markdownImageCopy(alt: string, src: string, title: string | unde
     title === undefined
       ? ""
       : ` "${title.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replace(CHARACTER_REFERENCE, "\\&")}"`;
-  return `![${escapedAlt}](${markdownDestination(src)}${titleSuffix})`;
+  return markdownImageSource(escapedAlt, src, titleSuffix);
+}
+
+/** Builds an image from alt that is already Markdown source, such as a link's label. */
+export function markdownImageSource(altSource: string, src: string, titleSuffix = ""): string {
+  return `![${altSource}](${markdownDestination(src)}${titleSuffix})`;
 }
 
 // Raw HTML sources keep spaces and parentheses that a bare Markdown destination cannot hold.
