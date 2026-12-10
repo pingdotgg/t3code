@@ -19,7 +19,7 @@ permissions:
 jobs:
   publish:
     name: Build & Push (t3code-web)
-    if: github.repository == 'RiparianDev/t3code'
+    if: github.repository == 'RiparianDev/racode'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

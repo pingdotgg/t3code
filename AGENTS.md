@@ -1,4 +1,4 @@
-> **Riparian fork:** Read [RIPARIAN.md](RIPARIAN.md) first for fork-specific rules (always target `RiparianDev/t3code`, never `upstream`).
+> **Riparian fork:** Read [RIPARIAN.md](RIPARIAN.md) first for fork-specific rules (always target `RiparianDev/racode`, never `upstream`).
 
 # T3 Code
 

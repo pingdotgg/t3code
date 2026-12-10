@@ -1,11 +1,11 @@
-# RIPARIAN.md — RiparianDev/t3code Fork Guide
+# RIPARIAN.md — RiparianDev/racode Fork Guide
 
-This repository (`RiparianDev/t3code`) is Riparian's fork of `pingdotgg/t3code`. Read this alongside [AGENTS.md](AGENTS.md) before making changes.
+This repository (`RiparianDev/racode`) is Riparian's fork of `pingdotgg/t3code`. Read this alongside [AGENTS.md](AGENTS.md) before making changes.
 
 ## Hard Rules for This Fork
 
 1. **NEVER push or open PRs against `upstream` (`pingdotgg/t3code`).**
-   - Always push to `origin` (`RiparianDev/t3code`) and pass `--repo RiparianDev/t3code` when using `gh`.
+   - Always push to `origin` (`RiparianDev/racode`) and pass `--repo RiparianDev/racode` when using `gh`.
    - `gh repo clone` may default `gh` commands to `pingdotgg/t3code` — double-check the target repository every time.
 2. **Keep upstream diffs minimal for weekly syncs.**
    - `.github/workflows/sync-upstream.yml` syncs `pingdotgg/t3code` into this fork via PR.
@@ -23,4 +23,4 @@ This repository (`RiparianDev/t3code`) is Riparian's fork of `pingdotgg/t3code`.
 
 - **Companion repo**: `RiparianDev/RiparianAi-V2` (hosts Riparian local auth, `/api/v1/auth/relay-token`, Go On-Prem Relay, `/releases/t3code/install.{sh,ps1}`, and `deploy/compose.onprem.yaml` / `deploy/compose.airgap.yaml`).
 - **Web container**: `docker build -f docker/t3code-web.Dockerfile -t riparian/t3code-web:dev .` serves the static web bundle via Caddy on port `80` and generates `/config.js` at startup from `RIPARIAN_AUTH_MODE`, `RIPARIAN_AUTH_BASE_URL`, and `RIPARIAN_RELAY_URL`.
-- **CI runner note**: Upstream workflows in `.github/workflows/ci.yml` target `blacksmith-*` self-hosted runners that are not provisioned on `RiparianDev/t3code`, so those jobs will remain queued on fork PRs until replaced or supplemented by a fork workflow on `ubuntu-latest`. Verify typecheck and tests locally (or via the `builder` stage of `docker/t3code-web.Dockerfile`) before merging.
+- **CI runner note**: Upstream workflows in `.github/workflows/ci.yml` target `blacksmith-*` self-hosted runners that are not provisioned on `RiparianDev/racode`, so those jobs will remain queued on fork PRs until replaced or supplemented by a fork workflow on `ubuntu-latest`. Verify typecheck and tests locally (or via the `builder` stage of `docker/t3code-web.Dockerfile`) before merging.
