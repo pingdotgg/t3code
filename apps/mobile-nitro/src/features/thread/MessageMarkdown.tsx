@@ -138,7 +138,7 @@ function linkedThreadRef(link: ThreadLink, messageEnvironmentId: EnvironmentId):
  * apps/mobile's useOpenThreadLink: the thread a link names opens in place where this app is
  * connected to its environment, else read-only through the linking thread's environment.
  */
-function openThreadLink(navigation: Navigation, via: ScopedThreadRef, link: ThreadLink) {
+export function openThreadLink(navigation: Navigation, via: ScopedThreadRef, link: ThreadLink) {
   const ref = linkedThreadRef(link, via.environmentId);
   const state = navigation.getState();
   const step = threadLinkStep(state.routes, state.index, ref);

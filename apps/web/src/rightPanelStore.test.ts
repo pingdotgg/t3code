@@ -12,6 +12,7 @@ import {
   withPullRequestUrlHost,
   selectActiveRightPanel,
   selectActiveRightPanelSurface,
+  selectThreadPanelOpen,
   selectThreadRightPanelState,
   useRightPanelStore,
 } from "./rightPanelStore";
@@ -280,6 +281,68 @@ describe("rightPanelStore", () => {
 
     expect(store.openProactive(refA, completedDiff, revision)).toBe(true);
     expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, refA)).toBe("diff");
+  });
+
+  it("opens subagents proactively once per key, preserves dismissal across reload, and allows proactive diff after settle", async () => {
+    const store = useRightPanelStore.getState();
+    const activePanel = () =>
+      selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, refA);
+    const rev = () => store.getUserActionRevision(refA);
+    const initialRevision = rev();
+
+    expect(store.openProactive(refA, { kind: "subagents", key: "c1" }, initialRevision)).toBe(true);
+    expect(activePanel()).toBe("subagents");
+    expect(store.openProactive(refA, completedDiff, initialRevision)).toBe(true);
+    expect(activePanel()).toBe("diff");
+    store.open(refA, "subagents");
+    expect(
+      store.openProactive(refA, { kind: "diff", turnId: RunId.make("turn-2") }, initialRevision),
+    ).toBe(false);
+    expect(activePanel()).toBe("subagents");
+
+    store.closeSurface(refA, "diff");
+    store.closeSurface(refA, "subagents");
+    await reloadRightPanelStore();
+    expect(store.openProactive(refA, { kind: "subagents", key: "c1" }, rev())).toBe(false);
+    expect(activePanel()).toBeNull();
+    expect(store.openProactive(refA, { kind: "subagents", key: "c1,c2" }, rev())).toBe(true);
+    expect(activePanel()).toBe("subagents");
+
+    store.close(refA);
+    expect(store.openProactive(refA, { kind: "subagents", key: "c1,c2" }, rev())).toBe(false);
+    expect(store.openProactive(refA, { kind: "subagents", key: "c1,c2,c3" }, rev())).toBe(true);
+    expect(activePanel()).toBe("subagents");
+
+    store.closeSurface(refA, "subagents");
+    expect(store.openProactive(refA, { kind: "subagents", key: "c1,c2" }, rev())).toBe(false);
+    expect(activePanel()).toBeNull();
+    // A follow-up joins its child's entry, which was offered under its spawn record id.
+    expect(
+      store.openProactive(refA, { kind: "subagents", key: "c1|c4|thread:k1,c2,c3" }, rev()),
+    ).toBe(false);
+    // Its child stays seen once the spawn record drops out of the loaded window.
+    expect(store.openProactive(refA, { kind: "subagents", key: "c4|thread:k1" }, rev())).toBe(
+      false,
+    );
+    expect(activePanel()).toBeNull();
+  });
+
+  it("closes an open thread details popover when opening a thread tab while the panel is open", () => {
+    const store = useRightPanelStore.getState();
+    const popoverOpen = () =>
+      selectThreadPanelOpen(
+        useRightPanelStore.getState().threadPanelVisibilityByThreadKey,
+        refA,
+        "popover",
+      );
+    store.open(refA, "subagents");
+    store.setThreadPanelOpen(refA, "popover", true);
+    expect(popoverOpen()).toBe(true);
+    store.openThread(refA, ThreadId.make("child-1"));
+    expect(popoverOpen()).toBe(false);
+    expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)?.id).toBe(
+      "thread:child-1",
+    );
   });
 
   it("keeps saved linked threads it can show and drops surfaces it cannot", () => {

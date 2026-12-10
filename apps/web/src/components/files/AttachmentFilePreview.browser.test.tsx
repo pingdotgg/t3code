@@ -90,7 +90,7 @@ import { ToastProvider } from "~/components/ui/toast";
 // when the full browser project runs concurrently on CI.
 describe("bounded binary previews", () => {
   it("names archive folders whose paths have leading slashes, repeated slashes or ./", async () => {
-    const bytes = new Uint8Array(3584);
+    const bytes = new Uint8Array(4608);
     const write = (offset: number, value: string) =>
       bytes.set(new TextEncoder().encode(value), offset);
     const member = (offset: number, name: string, content: string, type = "0") => {
@@ -111,9 +111,10 @@ describe("bounded binary previews", () => {
     member(0, "/a//hello.txt", "nested hello");
     member(1024, "a/hello.txt", "plain hello");
     // `tar cf x.tar .` names every member from "./"; `tar cf x.tar a/./dot.txt` keeps the inner one.
-    member(2048, "./a/./dot.txt", "dot hello");
+    member(2048, "./a/./dot.ipynb", "dot hello");
     // ...and starts with a directory member for the root itself, named ".".
     member(3072, ".", "", "5");
+    member(3584, "a/notes.rtf", "{\\rtf1 rtf hello}");
     const src = URL.createObjectURL(new Blob([bytes]));
     try {
       await using screen = await render(<BinaryViewer src={src} name="paths.tar" kind="archive" />);
@@ -126,7 +127,9 @@ describe("bounded binary previews", () => {
       const preview = () => screen.container.querySelector("pre")?.textContent;
       await vi.waitFor(() => expect(rows()).toEqual(["a"]), 10_000);
       await act(() => buttons()[0]!.click());
-      await vi.waitFor(() => expect(rows()).toEqual(["dot.txt", "hello.txt", "hello.txt"]));
+      await vi.waitFor(() =>
+        expect(rows()).toEqual(["dot.ipynb", "hello.txt", "hello.txt", "notes.rtf"]),
+      );
       await act(() => buttons()[1]!.click());
       await vi.waitFor(() => expect(preview()).toContain("nested hello"), 10_000);
       await act(() => back().click());
@@ -136,7 +139,12 @@ describe("bounded binary previews", () => {
       await act(() => buttons()[0]!.click());
       await vi.waitFor(() => expect(preview()).toContain("dot hello"), 10_000);
       await act(() => back().click());
-      await vi.waitFor(() => expect(rows()).toEqual(["dot.txt", "hello.txt", "hello.txt"]));
+      await act(() => buttons()[3]!.click());
+      await vi.waitFor(() => expect(preview()).toContain("rtf hello"), 10_000);
+      await act(() => back().click());
+      await vi.waitFor(() =>
+        expect(rows()).toEqual(["dot.ipynb", "hello.txt", "hello.txt", "notes.rtf"]),
+      );
       const parent = () =>
         screen.container.querySelector<HTMLButtonElement>('[aria-label="Parent folder"]')!;
       await act(() => parent().click());
@@ -633,6 +641,40 @@ it("toggles a Mermaid attachment between diagram and source through the lazy pre
     expect(screen.container.querySelector("[data-markdown-mermaid] svg path")).not.toBeNull(),
   );
   expect(screen.container.querySelector('[role="alert"]')).toBeNull();
+});
+
+it("finds text in a rendered Markdown attachment while focus is on the panel header", async () => {
+  const file = new Blob(
+    ["# Notes\n\nThe **quarter**master signs.\n\nA second quartermaster waits.\n"],
+    { type: "text/markdown" },
+  );
+  await using screen = await render(
+    <div data-preview-panel-mode="inline">
+      <AttachmentFilePreview
+        name="notes.md"
+        mimeType={file.type}
+        sizeBytes={file.size}
+        file={file}
+      />
+    </div>,
+  );
+  await expect.element(screen.getByText("A second quartermaster waits.")).toBeVisible();
+  // Where focus is after "Show rendered markdown": on the header, outside the rendered text.
+  (screen.getByRole("button", { name: "Show markdown source" }).element() as HTMLElement).focus();
+  await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
+  const find = screen.getByRole("searchbox", { name: "Find in file" });
+  await expect.element(find).toHaveFocus();
+  // The first match starts in bold text and ends outside it.
+  await userEvent.keyboard("quartermaster");
+  await expect.element(screen.getByRole("status")).toHaveTextContent("1/2");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(screen.getByRole("status")).toHaveTextContent("2/2");
+  // The match styles in index.css apply only under this marker.
+  const marked = () => document.querySelector("[data-file-find-highlights]");
+  expect(marked()?.textContent).toContain("A second quartermaster waits.");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(find).not.toBeInTheDocument();
+  expect(marked()).toBeNull();
 });
 
 it("keeps a workspace PDF open across URL renewals and reloads it when the file changes", async () => {

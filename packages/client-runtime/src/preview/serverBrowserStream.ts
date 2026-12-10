@@ -2,6 +2,7 @@
 import { type DeviceHubAccess, withDeviceHubQuery } from "../device/hubAccess.ts";
 import {
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
+  PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE,
   type PreviewStreamHostSetup,
   type PreviewViewportSetting,
 } from "@t3tools/contracts";
@@ -240,6 +241,8 @@ export interface PreviewStreamEvents {
   readonly onUnauthorized: () => void;
   readonly onGone?: () => void;
   readonly onHostSetup?: (setup: PreviewStreamHostSetup) => void;
+  /** The server's browser cannot start; `reason` says why. */
+  readonly onUnavailable?: (reason: string) => void;
 }
 
 export interface PreviewStreamClient {
@@ -298,6 +301,7 @@ export function createPreviewStreamClient(
     socket = ws;
     let opened = false;
     let hostSetup: PreviewStreamHostSetup | null = null;
+    let unavailable: string | null = null;
     ws.addEventListener("open", () => {
       if (socket !== ws) return;
       opened = true;
@@ -345,9 +349,12 @@ export function createPreviewStreamClient(
         tabId,
         options,
         selectedIndex,
+        message: reason,
       } = message as Record<string, unknown>;
       if (type === "hostSetup") {
         hostSetup = decodeHostSetup(event.data);
+      } else if (type === "unavailable" && typeof reason === "string") {
+        unavailable = reason;
       } else if (
         type === "fileChooser" &&
         typeof id === "string" &&
@@ -449,6 +456,11 @@ export function createPreviewStreamClient(
       if (event.code === PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE) {
         stopped = true;
         events.onHostSetup?.(hostSetup ?? decodeHostSetup(event.reason));
+        return;
+      }
+      if (event.code === PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE) {
+        stopped = true;
+        events.onUnavailable?.(unavailable ?? event.reason);
         return;
       }
       // Rejected upgrades surface as 1006 before open for both cookies and tickets.
