@@ -523,6 +523,33 @@ describe("Markdown fence previews", () => {
   );
 });
 
+describe("ChatMarkdown code block language", () => {
+  it("labels a gitignore fence as gitignore while it highlights as ini", async () => {
+    setup();
+    await using screen = await render(
+      <ChatMarkdown cwd="/tmp/project" text={"```gitignore\n# deps\nnode_modules/\n```"} />,
+    );
+
+    await expect.element(screen.getByText("gitignore", { exact: true })).toBeVisible();
+    expect(screen.container.querySelector("[aria-label='Language: ini']")).toBeNull();
+    expect(screen.container.querySelector("[data-language]")?.getAttribute("data-language")).toBe(
+      "gitignore",
+    );
+    // Plain-text fallback paints every token one colour; ini colours the comment apart.
+    await expect
+      .poll(
+        () =>
+          new Set(
+            Array.from(
+              screen.container.querySelectorAll<HTMLElement>(".chat-markdown-shiki span[style]"),
+              (span) => span.style.color,
+            ).filter(Boolean),
+          ).size,
+      )
+      .toBeGreaterThan(1);
+  });
+});
+
 describe("ChatMarkdown favicon privacy", () => {
   it("suppresses private link images while preserving public links across updates", async () => {
     setup();
