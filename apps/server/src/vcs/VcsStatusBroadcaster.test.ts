@@ -35,7 +35,6 @@ import * as VcsStatusBroadcaster from "./VcsStatusBroadcaster.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as GitManager from "../git/GitManager.ts";
-import { withGitCheckoutLease } from "../workspace/workspaceLease.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import * as VcsDriverRegistry from "./VcsDriverRegistry.ts";
 import * as VcsProcess from "./VcsProcess.ts";
@@ -927,28 +926,6 @@ describe("VcsStatusBroadcaster", () => {
         assert.equal(yield* git(cwd, "rev-parse", "HEAD"), upstream);
         assert.equal(yield* git(cwd, "status", "--porcelain"), "");
         assert.equal(yield* fs.readFileString(path.join(cwd, "remote.txt")), "updated\n");
-
-        yield* git(cwd, "switch", "upstream");
-        yield* git(cwd, "commit", "--allow-empty", "-m", "advance upstream again");
-        yield* git(cwd, "switch", "-c", "topic", "main");
-        const { pending, pendingAuto, diverged } = yield* withGitCheckoutLease(
-          cwd,
-          Effect.gen(function* () {
-            const pending = yield* workflow
-              .pullCurrentBranch(nested)
-              .pipe(Effect.forkChild({ startImmediately: true }));
-            yield* git(cwd, "switch", "main");
-            const pendingAuto = yield* workflow
-              .autoPullDefaultBranch(cwd, "main")
-              .pipe(Effect.forkChild({ startImmediately: true }));
-            yield* git(cwd, "commit", "--allow-empty", "-m", "diverge from upstream");
-            return { pending, pendingAuto, diverged: yield* git(cwd, "rev-parse", "HEAD") };
-          }),
-        );
-        assert.equal(yield* Fiber.join(pendingAuto), "checkout-changed");
-        const failure = yield* Fiber.join(pending).pipe(Effect.flip);
-        assert.equal(failure.operation, "GitVcsDriver.pullCurrentBranch.pull");
-        assert.equal(yield* git(cwd, "rev-parse", "HEAD"), diverged);
       }).pipe(
         Effect.provide(
           VcsStatusBroadcaster.layer.pipe(

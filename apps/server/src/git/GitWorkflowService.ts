@@ -267,13 +267,10 @@ export const make = Effect.gen(function* () {
     return handle;
   });
 
-  const withPullCheckoutLease = Effect.fn("GitWorkflowService.withPullCheckoutLease")(function* <
-    A,
-    E,
-  >(cwd: string, pull: Effect.Effect<A, E>) {
-    const { repository } = yield* ensureGitCommand("GitWorkflowService.pullCurrentBranch", cwd);
-    return yield* withCheckoutLease(repository.rootPath, pull);
-  });
+  const withPullCheckoutLease = <A, E>(operation: string, cwd: string, pull: Effect.Effect<A, E>) =>
+    ensureGitCommand(operation, cwd).pipe(
+      Effect.flatMap(({ repository }) => withCheckoutLease(repository.rootPath, pull)),
+    );
 
   const detectGitRepositoryForStatus = Effect.fn("GitWorkflowService.detectGitRepositoryForStatus")(
     function* (operation: string, cwd: string) {
@@ -454,11 +451,16 @@ export const make = Effect.gen(function* () {
         );
     }),
     pullCurrentBranch: Effect.fn("GitWorkflowService.pullCurrentBranch")(function (cwd) {
-      return withPullCheckoutLease(cwd, git.pullCurrentBranch(cwd));
+      return withPullCheckoutLease(
+        "GitWorkflowService.pullCurrentBranch",
+        cwd,
+        git.pullCurrentBranch(cwd),
+      );
     }),
     autoPullDefaultBranch: Effect.fn("GitWorkflowService.autoPullDefaultBranch")(
       function (cwd, expectedBranch) {
         return withPullCheckoutLease(
+          "GitWorkflowService.autoPullDefaultBranch",
           cwd,
           Effect.gen(function* () {
             const local = yield* git.statusDetailsLocal(cwd);
