@@ -5484,6 +5484,12 @@ html:root[data-theme-id="t3-code-classic"] .surface-palette {
     --table-header-fill: var(--style-container-fill);
     --bubble-fill: var(--style-container-fill);
     --composer-banner-fill: var(--style-container-fill);
+    /* The ghost hover's split, averaged into one smooth fall for faces taller than a line. */
+    --ghost-smooth-fill: linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--foreground) 11%, transparent),
+      color-mix(in srgb, var(--foreground) 6%, transparent)
+    );
     --well-fill: linear-gradient(
       180deg in srgb,
       light-dark(
@@ -5530,6 +5536,19 @@ html:root[data-theme-id="t3-code-classic"] .surface-palette {
   :root:is([data-surface-style="aqua-gloss-full"], [data-surface-style="aqua-blue"])
     .chat-markdown-table-container {
     --well-fill: var(--style-container-fill);
+  }
+
+  /* Two-line cards and notes take the split's smooth twin when selected or hovered: a split at
+     half height would run between their lines. Single-line rows keep the split. */
+  :root:is([data-surface-style="aqua-gloss-full"], [data-surface-style="aqua-blue"])
+    :where([data-slot="provider-card"], [role="radio"].rounded-card, p.surface-selected-soft):not(
+      [data-surface-preview] *
+    ),
+  :is([data-surface-preview="aqua-gloss-full"], [data-surface-preview="aqua-blue"])
+    :where([data-slot="provider-card"], [role="radio"].rounded-card, p.surface-selected-soft) {
+    --selected-fill: var(--ghost-smooth-fill);
+    --selected-soft-fill: var(--ghost-smooth-fill);
+    --ghost-hover-fill: var(--ghost-smooth-fill);
   }
 }
 
