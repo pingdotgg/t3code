@@ -165,6 +165,8 @@ export function findFileChips(node: ParentNode, cwd: string | undefined): Array<
     }
   }
   for (const code of node.querySelectorAll(":not(pre) > code")) {
+    // Code in a link's label is part of that link, so it is no chip and shares no label.
+    if (code.closest("a") !== null) continue;
     const text = code.textContent ?? "";
     const chip = resolveInlineCodeChip(text, cwd);
     if (chip !== null) found.push({ element: code, chip, copy: `\`${text}\``, spoken: true });

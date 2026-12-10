@@ -1,7 +1,7 @@
 import { expect, it } from "vite-plus/test";
 
 import { renderWordsHtml } from "../wordsMarkdown.ts";
-import { findFileChips } from "./fileLinks.ts";
+import { fileChipLabels, findFileChips } from "./fileLinks.ts";
 
 const rendered = (markdown: string) => {
   const template = document.createElement("template");
@@ -19,3 +19,15 @@ it.each([
   expect(found?.element.textContent).toBe(url);
   expect(rendered(found?.copy ?? "").querySelector("a")?.textContent).toBe(url);
 });
+
+it.each([
+  "[`./a/shared.ts`](https://x.dev) `./b/shared.ts`",
+  "![[`./a/shared.ts`](y) `./c.ts`](i.png) `./b/shared.ts`",
+])(
+  "code in a link or image label is no chip and leaves other labels alone, as apps/web (#50882): %s",
+  (markdown) => {
+    const found = findFileChips(rendered(markdown), "/repo");
+    expect(found.map(({ chip }) => chip.filePath)).toEqual(["/repo/b/shared.ts"]);
+    expect(fileChipLabels(found.map(({ chip }) => chip))).toEqual(["shared.ts"]);
+  },
+);
