@@ -1,4 +1,3 @@
-import { extractAcpV2SubagentSessionEvent } from "./acpV2Subagents.ts";
 import { extractClaudeSubagentUpdate, isClaudeProvisionalSubagentTool } from "./claudeAcp.ts";
 import {
   normalizeDevinSessionUpdate,
@@ -11,6 +10,7 @@ import { extractDroidElicitationForm } from "./droidAcp.ts";
 import { makeKimiPromptOutcomeWatch } from "./kimiAcp.ts";
 import { extractOmpElicitationForm } from "./ompAcp.ts";
 import { extractOpenCodeElicitationForm } from "./opencodeAcp.ts";
+import { extractAcpSubagentSessionEvent } from "./subagentSessions.ts";
 import {
   copilotClientCapabilitiesMeta,
   extractCopilotSubagentUpdate,
@@ -303,9 +303,9 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
             ),
         }),
     ...(isVibe ? { registerExtensions: registerMistralVibeAcpExtensions } : {}),
-    // Takes effect only when the agent negotiates ACP v2.
+    // Both take effect only when the agent negotiates ACP v2.
     followAgentWorkState: true,
-    extractSubagentSessionEvent: extractAcpV2SubagentSessionEvent,
+    extractSubagentSessionEvent: extractAcpSubagentSessionEvent,
     ...(isClaude
       ? {
           extractSubagentUpdate: extractClaudeSubagentUpdate,
