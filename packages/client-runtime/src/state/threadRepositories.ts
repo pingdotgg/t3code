@@ -746,7 +746,7 @@ export function repositorySectionSummary(
   return {
     branch: status.refName,
     isRepository: status.isRepo,
-    changedFiles: status.workingTree.files.length,
+    changedFiles: status.workingTree.fileCount ?? status.workingTree.files.length,
     insertions: status.workingTree.insertions,
     deletions: status.workingTree.deletions,
     pullRequest: status.pr,

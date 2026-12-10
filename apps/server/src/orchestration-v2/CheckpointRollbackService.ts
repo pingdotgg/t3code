@@ -509,6 +509,8 @@ export const layer: Layer.Layer<
               occurredAt: now,
               payload: {
                 ...snapshot.providerThread,
+                // Usage measured before the rewind counts discarded turns; the kept turns' reports remain.
+                contextUsage: null,
                 ...(intermediateBaseline
                   ? { firstRunOrdinal: providerThread.firstRunOrdinal }
                   : {}),
@@ -550,6 +552,20 @@ export const layer: Layer.Layer<
                 providerInstanceId: providerThread.providerInstanceId,
                 occurredAt: now,
                 payload: { ...staleCheckpoint, status: "stale" },
+              }),
+            );
+          }
+          // Every reader skips superseded plans, so the discarded turn's tasks and plan stop showing.
+          for (const plan of context.discardedPlans ?? []) {
+            events.push(
+              yield* makeEvent({
+                type: "plan.updated",
+                threadId: input.threadId,
+                ...(plan.runId === null ? {} : { runId: plan.runId }),
+                nodeId: plan.nodeId,
+                providerInstanceId: providerThread.providerInstanceId,
+                occurredAt: now,
+                payload: { ...plan, status: "superseded" },
               }),
             );
           }

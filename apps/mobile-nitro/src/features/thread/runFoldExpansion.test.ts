@@ -234,4 +234,27 @@ describe("runFoldExpansion", () => {
     expect(requested).toEqual(["anchor-a", "anchor-b", "anchor-a", "anchor-a"]);
     controller.dispose();
   });
+
+  it("works again after dispose and activate, ignoring loads started before dispose", async () => {
+    const staleRunId = RunId.make("run-stale");
+    const runId = RunId.make("run-reactivated");
+    const pending: Array<(ok: boolean) => void> = [];
+    const controller = createRunFoldExpansionController({
+      loadAnchor: () => new Promise<boolean>((resolve) => pending.push(resolve)),
+      onStateChange: () => {},
+    });
+
+    controller.toggle(staleRunId, ["anchor-stale"]);
+    controller.dispose();
+    controller.activate();
+    controller.toggle(runId, ["anchor-1"]);
+    expect(controller.getState().expandedRuns.has(runId)).toBe(true);
+    expect(pending).toHaveLength(2);
+
+    pending[0]!(false);
+    pending[1]!(false);
+    await drainPromises();
+    expect([...controller.getState().failedAnchorsByRun.keys()]).toEqual([runId]);
+    controller.dispose();
+  });
 });

@@ -1321,7 +1321,7 @@ export function getThemePreferenceMode(theme: ThemePreference): ThemeAppearance 
 }
 
 export function themeIdFromName(name: string): string {
-  const label = name.trim().toLowerCase();
+  const label = name.trim().normalize("NFC").toLowerCase();
   const normalized = label
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")

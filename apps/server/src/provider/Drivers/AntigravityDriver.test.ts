@@ -1046,6 +1046,25 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
   );
 
   it.effect.skipIf(windowsHost)(
+    "shows a missing Node.js runtime on the provider instead of asking for the API key",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({
+          config: { authMethod: "gemini-api-key", apiKey: "test-key" },
+          environment: [{ name: "PATH", value: "/nonexistent-t3-node-free-bin" }],
+        });
+        yield* h.instance.snapshot.refresh;
+        const error = yield* h
+          .refresh()
+          .pipe(Effect.provideService(HostProcess.IsExecutable, true), Effect.flip);
+        expect(error.detail).toContain("requires Node.js");
+        const snapshot = yield* h.instance.snapshot.getSnapshot;
+        expect(snapshot.message).toContain("requires Node.js");
+        expect(snapshot.status).toBe("error");
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
     "never copies unrecognized agent error details into the refresh error",
     () =>
       Effect.gen(function* () {
@@ -1462,7 +1481,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       // A failed health check cannot publish limits, so it must not be what clears them.
       h.controls.failResolution = true;
       // What the registry runs when the permission changes; the clock stays inside the throttle.
-      yield* h.instance.snapshot.refreshUsage!;
+      yield* h.instance.snapshot.refreshUsage!({ fresh: true });
       const after = yield* usageLimitsMatching(h, (limits) => limits.needsUsageAccess === true);
       expect(after.usageLimits?.windows).toEqual([]);
       expect(usageArgs()).toEqual([["usage", "--json"]]);
