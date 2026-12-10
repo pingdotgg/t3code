@@ -17,6 +17,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Context from "effect/Context";
@@ -1605,6 +1606,83 @@ it.live("a move accepted while startup recovery runs departs when its turn ends"
         threadId,
         (projection) => projection.thread.handoff?.state === "departed",
       );
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a thread whose only queued message is held after its turn ended can be moved", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const turnEnds = yield* Deferred.make<void>();
+      const a = yield* makeLaptop(laptopRepo, turns, Deferred.await(turnEnds));
+      yield* linkTo(a.links, b, "full-access");
+      yield* createThread(a, laptopRepo);
+      const send = (id: string, dispatchMode: "start_immediately" | "queue_after_active") =>
+        a.orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`command:send:${id}`),
+          threadId,
+          messageId: MessageId.make(`message:${id}`),
+          text: id,
+          attachments: [],
+          dispatchMode: { type: dispatchMode },
+        });
+      yield* send("first", "start_immediately");
+      yield* until(a.orchestrator, threadId, (projection) =>
+        projection.runs.some((run) => run.status === "running"),
+      );
+      yield* send("follow-up", "queue_after_active");
+      const queued = (yield* a.orchestrator.getThreadProjection(threadId)).runs.find(
+        (run) => run.userMessageId === "message:follow-up",
+      );
+      if (queued?.status !== "queued") return yield* Effect.die("follow-up not queued");
+      // As after a failed turn: the queue is held until the user releases or removes it.
+      yield* a.sink.write({
+        events: [
+          {
+            id: EventId.make("event:hold-follow-up"),
+            type: "run.updated",
+            threadId,
+            runId: queued.id,
+            occurredAt: yield* DateTime.now,
+            payload: { ...queued, queueHeld: true },
+          },
+        ],
+      });
+      yield* Deferred.succeed(turnEnds, undefined);
+      const settled = yield* until(
+        a.orchestrator,
+        threadId,
+        (projection) =>
+          projection.runs.every(
+            (run) =>
+              (run.status === "queued" && run.queueHeld === true) ||
+              !["queued", "starting", "running", "waiting", "preparing"].includes(run.status),
+          ) && projection.providerTurns.every((turn) => turn.status !== "running"),
+      );
+      expect(settled.runs.map((run) => [run.status, run.queueHeld ?? null])).toEqual([
+        ["completed", null],
+        ["queued", true],
+      ]);
+
+      const outcome = yield* a.handoff
+        .start({
+          threadId,
+          environmentId: box.environmentId,
+          projectId: ProjectId.make("project:box"),
+        })
+        .pipe(
+          Effect.as(null),
+          Effect.catch((error) => Effect.succeed(error.message)),
+        );
+      // No turn runs, so the move must not be refused as if one did.
+      expect(outcome).not.toBe("The thread is running a turn. Stop it, then move it.");
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
