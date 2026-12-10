@@ -721,6 +721,23 @@ describe("signing in through a company gateway", () => {
         ["https://box-b.corp.example/"],
       );
       assert.isTrue(entry.enabled);
+
+      // A pairing code in a signed-in route's place names nobody, so it is a hand-over too.
+      const clearedBefore = cleared.length;
+      const paired = Option.getOrThrow(
+        yield* onboarding.beginGateway({
+          host: "box-b.corp.example",
+          expectedEnvironmentId: ENVIRONMENT_ID,
+        }),
+      );
+      yield* onboarding.completeGateway(paired, { kind: "pairing", pairingCode: "ABC-123" });
+      assert.isAbove(cleared.length, clearedBefore);
+      assert.strictEqual(
+        Option.getOrThrow(
+          yield* credentials.get("bearer:environment-box:https://box-b.corp.example"),
+        )._tag,
+        "BearerConnectionCredential",
+      );
     }).pipe(Effect.provide(layerOnboarding(gateway, [], cleared)));
   });
 

@@ -581,17 +581,24 @@ const completeGatewaySignIn = Effect.fn("clientRuntime.connection.onboarding.com
   function* (signIn: GatewaySignIn, grant: GatewayGrant) {
     const platform = yield* Effect.fromOption(yield* GatewayAccess, gatewayUnsupportedError);
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+    const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
     // The T3 exchange rides the same sign-in the person just completed.
     const registration = yield* gatewayRegistration(signIn, grant).pipe(
       throughGatewayProfile(platform, signIn.profileId),
     );
     const environmentId = registration.target.environmentId;
     const next = registration.credential;
+    const replaced = Option.getOrUndefined(
+      yield* credentials.get(registration.target.connectionId),
+    );
     // One machine, one person: whoever else is signed in on any of its routes hands it over.
+    // A pairing code names nobody, so taking a signed-in route's place it counts as someone else.
     const lastAccount =
       next._tag === "ProxyConnectionCredential"
         ? yield* routesOfAnotherAccount(environmentId, next.principalId)
-        : [];
+        : replaced?._tag === "ProxyConnectionCredential"
+          ? yield* routesOfAnotherAccount(environmentId, null)
+          : [];
     if (lastAccount.length > 0) {
       // What the last one left here is cleared first, or nothing is saved and the session
       // just issued is ended.
@@ -670,10 +677,13 @@ const forgetPrivateData = Effect.fn("clientRuntime.connection.onboarding.forgetP
   },
 );
 
-/** The saved gateway routes of a machine that someone other than `principalId` is signed in on. */
+/**
+ * The saved gateway routes of a machine that someone other than `principalId` is signed in on.
+ * For null, every route anyone is signed in on.
+ */
 const routesOfAnotherAccount = Effect.fn(
   "clientRuntime.connection.onboarding.routesOfAnotherAccount",
-)(function* (environmentId: EnvironmentId, principalId: string) {
+)(function* (environmentId: EnvironmentId, principalId: string | null) {
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
   const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
   const saved = (yield* SubscriptionRef.get(registry.entries)).get(environmentId);

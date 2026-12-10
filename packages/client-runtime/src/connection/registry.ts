@@ -1162,7 +1162,15 @@ export const make = Effect.gen(function* () {
         if (entry === undefined) return yield* whileStopped;
         // Closing the scope runs its finalizers, which is where a pending snapshot is saved.
         yield* closeServiceScope(environmentId);
-        return yield* whileStopped.pipe(Effect.ensuring(createServiceScope(entry)));
+        // A new reference for the same entry: followers switch supervisors when it changes.
+        const next = { ...entry };
+        return yield* whileStopped.pipe(
+          Effect.ensuring(
+            SubscriptionRef.update(entries, (current) =>
+              new Map(current).set(environmentId, next),
+            ).pipe(Effect.andThen(createServiceScope(next))),
+          ),
+        );
       }).pipe(Effect.uninterruptible),
     ).pipe(Effect.withSpan("EnvironmentRegistry.restart"));
 

@@ -1141,6 +1141,27 @@ describe("EnvironmentRegistry", () => {
         );
         yield* connected;
 
+        // Whoever follows the environment moves to the new service with it.
+        const followed = yield* Ref.make<ReadonlyArray<unknown>>([]);
+        const firstService = yield* Deferred.make<void>();
+        const secondService = yield* Deferred.make<void>();
+        yield* registry
+          .followStream(
+            RELAY_TARGET.environmentId,
+            Stream.fromEffect(EnvironmentSupervisor.EnvironmentSupervisor),
+          )
+          .pipe(
+            Stream.runForEach((supervisor) =>
+              Ref.updateAndGet(followed, (seen) => [...seen, supervisor]).pipe(
+                Effect.flatMap((seen) =>
+                  Deferred.succeed(seen.length === 1 ? firstService : secondService, undefined),
+                ),
+              ),
+            ),
+            Effect.forkScoped,
+          );
+        yield* Deferred.await(firstService);
+
         // The old service has released its session, finalizers and all, before the work
         // runs, so nothing of it can write after a clearing done here.
         const releasedDuring = yield* Ref.make(-1);
@@ -1151,6 +1172,9 @@ describe("EnvironmentRegistry", () => {
           ),
         );
         expect(yield* Ref.get(releasedDuring)).toBe(1);
+        yield* Deferred.await(secondService);
+        const [before, after] = yield* Ref.get(followed);
+        expect(before).not.toBe(after);
 
         // A new service takes over, also when the work failed.
         yield* connected;
