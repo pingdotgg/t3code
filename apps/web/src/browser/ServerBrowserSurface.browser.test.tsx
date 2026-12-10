@@ -9,7 +9,6 @@ import type {
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-import { toastManager } from "~/components/ui/toast";
 import { act, fakeTimers, render } from "../../test/render";
 
 const mocks = vi.hoisted(() => ({
@@ -127,27 +126,18 @@ describe("ServerBrowserSurface page copies without the async clipboard", () => {
     await using _screen = screen;
     const handlers = mocks.createClient.mock.calls.at(-1)![1];
     // Insecure origins (a LAN or tailnet address over plain http) have no async clipboard.
-    const original = Object.getOwnPropertyDescriptor(Navigator.prototype, "clipboard");
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+    using _restore = {
+      [Symbol.dispose]: () => Reflect.deleteProperty(navigator, "clipboard"),
+    };
     const copied: string[] = [];
     using _execCommand = vi.spyOn(document, "execCommand").mockImplementation(() => {
       copied.push((document.activeElement as HTMLTextAreaElement).value);
       return true;
     });
-    using add = vi.spyOn(toastManager, "add");
-    using _restore = {
-      [Symbol.dispose]: () => {
-        Reflect.deleteProperty(navigator, "clipboard");
-        if (original) Object.defineProperty(Navigator.prototype, "clipboard", original);
-      },
-    };
 
     await act(() => handlers.onClipboard?.("copied from the page"));
-    // A refused write offers a Copy button; pressing it is a fresh gesture.
-    await vi.waitFor(() => expect(copied.length + add.mock.calls.length).toBeGreaterThan(0));
-    const offered = add.mock.calls.at(-1)?.[0];
-    if (copied.length === 0) await act(() => offered?.actionProps?.onClick?.({} as never));
-    expect(copied).toEqual(["copied from the page"]);
+    await vi.waitFor(() => expect(copied).toEqual(["copied from the page"]));
   });
 });
 
