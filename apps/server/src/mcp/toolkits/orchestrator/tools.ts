@@ -1,4 +1,4 @@
-import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
   OrchestrationV2StopWorkflowInput,
   OrchestrationV2ForceStopThreadResult,
@@ -24,7 +24,6 @@ import {
   OrchestratorMcpRequestSecretResult,
   OrchestratorMcpFailure,
   OrchestratorMcpListScheduledTasksInput,
-  OrchestratorMcpProjectModelsInput,
   OrchestratorMcpListScheduledTasksResult,
   OrchestratorMcpSaveScheduledTaskInput,
   OrchestratorMcpScheduleTaskResult,
@@ -101,7 +100,10 @@ const OrchestratorCapabilitiesTool = Tool.make("orchestrator_capabilities", {
 const ProjectModelsTool = Tool.make("t3_project_models", {
   description:
     "List providers, models, and options for a project's threads, including models its own provider config adds. Short list. `search` finds others.",
-  parameters: OrchestratorMcpProjectModelsInput,
+  parameters: Schema.Struct({
+    projectId: ProjectId,
+    search: OrchestratorMcpCapabilitiesInput.fields.search,
+  }),
   success: OrchestratorMcpCapabilitiesResult,
   failure: OrchestratorMcpFailure,
   failureMode: "return",
@@ -110,9 +112,7 @@ const ProjectModelsTool = Tool.make("t3_project_models", {
   .annotate(Tool.Title, "List a project's models")
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
-  .annotate(Tool.Idempotent, true)
-  // A thread's agent gets its own project's models from `orchestrator_capabilities`, so only
-  // outside clients and the CLI, which have no thread, are offered this.
+  // A thread's agent lists its own project's models with `orchestrator_capabilities`.
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromThreads);
 
 const DelegateTaskTool = Tool.make("delegate_task", {
