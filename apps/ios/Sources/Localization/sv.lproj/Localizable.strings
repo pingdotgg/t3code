@@ -28,6 +28,8 @@
 "%@ · %@\nThis review includes %lld inline comments." = "%@ · %@\nGranskningen innehåller %lld radkommentarer.";
 "%@ · %@ for reasoning" = "%@ · varav %@ för resonemang";
 "%@ · %@ of observed input" = "%@ · %@ av registrerade indata";
+"%@ · Line %lld" = "%@ · Rad %lld";
+"%@ · Lines %lld–%lld" = "%@ · Rader %lld–%lld";
 "%lld ahead in queue" = "%lld före i kön";
 "%lld ahead, %lld behind" = "%lld före, %lld efter";
 "%lld attempts" = "%lld försök";
@@ -246,6 +248,9 @@
 "Branch changes" = "Grenändringar";
 "Branch commits" = "Incheckningar i grenen";
 "Branch name" = "Grennamn";
+"Branch naming" = "Namngivning av grenar";
+"Branch naming instructions" = "Instruktioner för grennamn";
+"Branch prefix" = "Grenprefix";
 "Branches" = "Grenar";
 "Branches and worktrees" = "Grenar och worktrees";
 "Branches and worktrees…" = "Grenar och worktrees…";
@@ -430,6 +435,7 @@
 "Create a credential" = "Skapa inloggningsuppgifter";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "Skapa en länk under Delning och åtkomst på den andra datorn och klistra sedan in koden här.";
 "Current branch %@" = "Aktuell gren %@";
+"Custom instructions" = "Egna instruktioner";
 "Delete thread…" = "Radera tråd…";
 "Delivery unconfirmed" = "Leverans ej bekräftad";
 "Detached HEAD" = "Frikopplad HEAD";
@@ -630,6 +636,7 @@
 "Enter a file name without a path." = "Ange ett filnamn utan sökväg.";
 "Enter a local HTTP address with a port, such as localhost:3000." = "Ange en lokal HTTP-adress med port, till exempel localhost:3000.";
 "Enter a name for this view." = "Ange ett namn för den här vyn.";
+"Enter a number from 1 to 90." = "Ange ett tal från 1 till 90.";
 "Enter a pairing code instead" = "Ange en parkopplingskod i stället";
 "Enter a path on the host. This connection cannot list folders." = "Ange en sökväg på värddatorn. Den här anslutningen kan inte lista mappar.";
 "Enter a reason for this answer." = "Ange en anledning till svaret.";
@@ -706,6 +713,7 @@
 "Finish review" = "Avsluta granskningen";
 "First line %lld. Tap the last line." = "Start på rad %lld. Tryck på den sista raden.";
 "Fit to screen" = "Anpassa till skärmen";
+"Fixed prefix" = "Fast prefix";
 "Folder" = "Mapp";
 "Folder path" = "Sökväg till mappen";
 "Follow text size" = "Följ textstorleken";
@@ -996,6 +1004,7 @@
 "No devices are open in this thread." = "Inga enheter är öppna i den här tråden.";
 "No final newline" = "Ingen avslutande radbrytning";
 "No groups" = "Inga grupper";
+"No instructions" = "Inga instruktioner";
 "No limit" = "Ingen gräns";
 "No lines" = "Inga rader";
 "No linked machines" = "Inga länkade datorer";
@@ -1013,6 +1022,7 @@
 "No output" = "Inga utdata";
 "No permission to read threads" = "Behörighet att läsa trådar saknas";
 "No permission to read usage limits." = "Du saknar behörighet att läsa användningsgränser.";
+"No prefix" = "Inget prefix";
 "No preview available" = "Ingen förhandsvisning";
 "No project" = "Inget projekt";
 "No project scripts" = "Inga projektskript";
@@ -1128,7 +1138,6 @@
 "Paused" = "Pausad";
 "Paused · %lld queued" = "Pausad · %lld i kö";
 "Permissions" = "Behörigheter";
-"Permissions and workspace" = "Behörigheter och arbetsyta";
 "Photos" = "Bilder";
 "Pin" = "Fäst";
 "Pinned" = "Fästa";
@@ -1151,6 +1160,7 @@
 "Product" = "Produkt";
 "Progress" = "Förlopp";
 "Project" = "Projekt";
+"Project defaults" = "Projektets standardvärden";
 "Project name" = "Projektnamn";
 "Project settings" = "Projektinställningar";
 "Project settings changed. Reopen this page and try again." = "Projektinställningarna har ändrats. Öppna sidan igen och försök på nytt.";
@@ -1465,6 +1475,7 @@
 "Select threads" = "Välj trådar";
 "Select Tokens to see activity." = "Välj Token för att se aktiviteten.";
 "Select up to 128 additional folders." = "Välj högst 128 ytterligare mappar.";
+"Semantic prefix" = "Semantiskt prefix";
 "Send a message in a Codex thread before submitting feedback." = "Skicka ett meddelande i en Codex-tråd innan du skickar synpunkter.";
 "Send feedback" = "Skicka synpunkter";
 "Send feedback to OpenAI?" = "Skicka synpunkter till OpenAI?";
@@ -1854,6 +1865,7 @@
 "Thread settings" = "Trådinställningar";
 "Thread updates stopped. Tap to retry." = "Tråden uppdateras inte längre. Tryck för att försöka igen.";
 "Threads" = "Trådar";
+"Threads, worktrees and Git" = "Trådar, arbetskataloger och Git";
 "Time" = "Tid";
 "Time of day" = "Tid på dagen";
 "Title" = "Titel";

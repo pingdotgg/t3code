@@ -237,13 +237,12 @@ final class ServerSettingsViewController: SettingsList {
     }
 
     private func threads() -> [Section] {
-        let modes: [(JSON, String)] = [
-            ("approval-required", String(localized: "Supervised")), ("auto-accept-edits", String(localized: "Auto-accept edits")),
-            ("auto", String(localized: "Auto")), ("full-access", String(localized: "Full access"))
-        ]
+        let modes = ProjectThreadDefaults.Field.permissions.choices
         let allowed = Set(providers.flatMap(\.runtimeModes))
-        let days: [(JSON, String)] = [(.null, String(localized: "Never")), (1, String(localized: "1 day"))] + [3, 7, 14, 30, 60, 90].map {
-            (.number(Double($0)), String(localized: "\($0) days"))
+        let days = ProjectThreadDefaults.Field.settleDays
+        let custom = UIAction(title: String(localized: "Custom…")) { [weak self] _ in
+            guard let self, let page = active as? SettingsList else { return }
+            page.editSettleDays(settings[days.rawValue].int) { [weak self] value in self?.save(days.rawValue, .number(Double(value))) }
         }
         var defaults = [
             modelRow(String(localized: "Default model"), key: "defaultModelSelection"),
@@ -253,12 +252,11 @@ final class ServerSettingsViewController: SettingsList {
             defaults.append(choice(String(localized: "Default permissions"), "defaultRuntimeMode",
                                    modes.filter { allowed.contains($0.0.string ?? "") }))
         }
-        defaults.append(choice(String(localized: "Show replies"), "responseStreamingMode", [
-            ("paragraph", String(localized: "By paragraph")), ("turn", String(localized: "After each turn"))
-        ]))
+        let replies = ProjectThreadDefaults.Field.replies
+        defaults.append(choice(replies.title, replies.rawValue, replies.choices))
         return [
             Section(String(localized: "New threads"), defaults),
-            Section(String(localized: "Thread list"), [choice(String(localized: "Settle inactive threads"), "sidebarAutoSettleAfterDays", days)] + switches([
+            Section(String(localized: "Thread list"), [choice(days.title, days.rawValue, days.choices, extra: [custom])] + switches([
                 ("sidebarAutoSettleKeepPullRequests", String(localized: "Keep threads with open pull requests")),
                 ("sidebarAutoSettleOnMerge", String(localized: "Settle after merge")),
                 ("snoozeLimitedThreads", String(localized: "Snooze rate-limited threads")),
@@ -269,6 +267,25 @@ final class ServerSettingsViewController: SettingsList {
 
     private func worktrees() -> [Section] {
         let inherit = String(localized: "Use project default")
+        let naming = ProjectThreadDefaults.Field.naming
+        var branches = [choice(naming.title, naming.rawValue, naming.choices)]
+        let mode = settings[naming.rawValue]
+        if mode == "static" || mode == "custom" {
+            let field: ProjectThreadDefaults.Field = mode == "static" ? .prefix : .instructions
+            let key = field.rawValue
+            let value = settings[key]
+            let canEdit = editable(key)
+            branches.append(Row(field.title, detail: field.label(value), accessory: canEdit ? .disclosure : .none,
+                                action: canEdit ? { [weak self] in
+                (self?.active as? SettingsList)?.editBranchSetting(field, value: value.string ?? "") { [weak self] text in
+                    guard let self, let page = active as? SettingsList else { return }
+                    guard settings[key] == value, settings[naming.rawValue] == mode else {
+                        return page.failure(ProjectThreadDefaults.changed.localizedDescription)
+                    }
+                    save(key, .string(text))
+                }
+            } : nil))
+        }
         return [
             Section(String(localized: "Workspace"), [
                 choice(String(localized: "New threads"), "defaultThreadEnvMode", [
@@ -283,6 +300,7 @@ final class ServerSettingsViewController: SettingsList {
                 ("defaultAutoPull", String(localized: "Pull clean default branches automatically")),
                 ("ghqCloneLayout", String(localized: "Clone into host folders"))
             ])),
+            Section(nil, settings[naming.rawValue] == .null ? [] : branches),
             Section(String(localized: "Pull requests"), [
                 choice(String(localized: "Merge method"), "pullRequestMergeMethod", [
                     (.null, String(localized: "Automatic")), ("merge", String(localized: "Merge")),
@@ -470,13 +488,13 @@ final class ServerSettingsViewController: SettingsList {
         active.present(alert, animated: true)
     }
 
-    private func choice(_ name: String, _ key: String, _ items: [(JSON, String)]) -> Row {
+    private func choice(_ name: String, _ key: String, _ items: [(JSON, String)], extra: [UIAction] = []) -> Row {
         let selected = settings[key]
         let label = items.first { $0.0 == selected }?.1 ?? selected.string ?? selected.int?.formatted() ?? "–"
         let actions = items.map { value, title in
             UIAction(title: title, state: selected == value ? .on : .off) { [weak self] _ in self?.save(key, value) }
         }
-        return Row(name, accessory: .menu(label, editable(key) ? UIMenu(children: actions) : nil))
+        return Row(name, accessory: .menu(label, editable(key) ? UIMenu(children: actions + extra) : nil))
     }
 }
 

@@ -28,6 +28,8 @@
 "%@ · %@\nThis review includes %lld inline comments." = "%@ · %@\nThis review includes %lld inline comments.";
 "%@ · %@ for reasoning" = "%@ · %@ for reasoning";
 "%@ · %@ of observed input" = "%@ · %@ of observed input";
+"%@ · Line %lld" = "%@ · Line %lld";
+"%@ · Lines %lld–%lld" = "%@ · Lines %lld–%lld";
 "%lld ahead in queue" = "%lld ahead in queue";
 "%lld ahead, %lld behind" = "%lld ahead, %lld behind";
 "%lld attempts" = "%lld attempts";

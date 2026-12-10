@@ -28,6 +28,8 @@
 "%@ · %@\nThis review includes %lld inline comments." = "%@ · %@\n이 리뷰에는 인라인 댓글이 %lld개 있습니다.";
 "%@ · %@ for reasoning" = "%@ · 이 중 추론에 %@ 사용";
 "%@ · %@ of observed input" = "%@ · 기록된 입력의 %@";
+"%@ · Line %lld" = "%@ · %lld행";
+"%@ · Lines %lld–%lld" = "%@ · %lld~%lld행";
 "%lld ahead in queue" = "앞에 %lld개 대기 중";
 "%lld ahead, %lld behind" = "%lld개 앞섬, %lld개 뒤처짐";
 "%lld attempts" = "시도 %lld회";
@@ -246,6 +248,9 @@
 "Branch changes" = "브랜치 변경 사항";
 "Branch commits" = "브랜치 커밋";
 "Branch name" = "브랜치 이름";
+"Branch naming" = "브랜치 이름 지정";
+"Branch naming instructions" = "브랜치 이름 지정 지침";
+"Branch prefix" = "브랜치 접두사";
 "Branches" = "브랜치";
 "Branches and worktrees" = "브랜치 및 워크트리";
 "Branches and worktrees…" = "브랜치 및 워크트리…";
@@ -430,6 +435,7 @@
 "Create a credential" = "자격 증명 만들기";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "다른 기기의 ‘공유 및 액세스’에서 링크를 만든 후 여기에 코드를 붙여 넣으세요.";
 "Current branch %@" = "현재 브랜치 %@";
+"Custom instructions" = "사용자 지정 지침";
 "Delete thread…" = "스레드 삭제…";
 "Delivery unconfirmed" = "전달 여부 미확인";
 "Detached HEAD" = "분리된 HEAD";
@@ -630,6 +636,7 @@
 "Enter a file name without a path." = "경로를 제외한 파일 이름을 입력하세요.";
 "Enter a local HTTP address with a port, such as localhost:3000." = "localhost:3000처럼 포트가 포함된 로컬 HTTP 주소를 입력하세요.";
 "Enter a name for this view." = "이 보기의 이름을 입력하세요.";
+"Enter a number from 1 to 90." = "1에서 90 사이의 숫자를 입력하세요.";
 "Enter a pairing code instead" = "대신 페어링 코드 입력";
 "Enter a path on the host. This connection cannot list folders." = "호스트의 경로를 입력하세요. 이 연결에서는 폴더 목록을 볼 수 없습니다.";
 "Enter a reason for this answer." = "이 답변의 이유를 입력하세요.";
@@ -706,6 +713,7 @@
 "Finish review" = "검토 완료";
 "First line %lld. Tap the last line." = "%lld번째 줄부터 선택합니다. 마지막 줄을 탭하세요.";
 "Fit to screen" = "화면에 맞추기";
+"Fixed prefix" = "고정 접두사";
 "Folder" = "폴더";
 "Folder path" = "폴더 경로";
 "Follow text size" = "텍스트 크기에 맞추기";
@@ -996,6 +1004,7 @@
 "No devices are open in this thread." = "이 스레드에 열려 있는 기기가 없습니다.";
 "No final newline" = "마지막 줄 바꿈 없음";
 "No groups" = "그룹 없음";
+"No instructions" = "지침 없음";
 "No limit" = "제한 없음";
 "No lines" = "줄 없음";
 "No linked machines" = "연결된 기기 없음";
@@ -1013,6 +1022,7 @@
 "No output" = "출력이 없습니다";
 "No permission to read threads" = "스레드 읽기 권한 없음";
 "No permission to read usage limits." = "사용 한도를 조회할 권한이 없습니다.";
+"No prefix" = "접두사 없음";
 "No preview available" = "미리 보기 없음";
 "No project" = "프로젝트 없음";
 "No project scripts" = "프로젝트 스크립트 없음";
@@ -1128,7 +1138,6 @@
 "Paused" = "일시 중지됨";
 "Paused · %lld queued" = "일시 중지됨 · 대기 중 %lld개";
 "Permissions" = "권한";
-"Permissions and workspace" = "권한 및 작업 영역";
 "Photos" = "사진";
 "Pin" = "고정";
 "Pinned" = "고정됨";
@@ -1151,6 +1160,7 @@
 "Product" = "제품";
 "Progress" = "진행 상황";
 "Project" = "프로젝트";
+"Project defaults" = "프로젝트 기본값";
 "Project name" = "프로젝트 이름";
 "Project settings" = "프로젝트 설정";
 "Project settings changed. Reopen this page and try again." = "프로젝트 설정이 변경되었습니다. 이 페이지를 다시 열고 시도하세요.";
@@ -1465,6 +1475,7 @@
 "Select threads" = "스레드 선택";
 "Select Tokens to see activity." = "활동을 보려면 ‘토큰’을 선택하세요.";
 "Select up to 128 additional folders." = "폴더를 최대 128개까지 추가로 선택할 수 있습니다.";
+"Semantic prefix" = "의미 기반 접두사";
 "Send a message in a Codex thread before submitting feedback." = "의견을 보내기 전에 Codex 스레드에서 메시지를 보내세요.";
 "Send feedback" = "의견 보내기";
 "Send feedback to OpenAI?" = "OpenAI에 의견을 보낼까요?";
@@ -1854,6 +1865,7 @@
 "Thread settings" = "스레드 설정";
 "Thread updates stopped. Tap to retry." = "스레드 업데이트가 중단되었습니다. 탭하여 다시 시도하세요.";
 "Threads" = "스레드";
+"Threads, worktrees and Git" = "스레드, 워크트리 및 Git";
 "Time" = "시간";
 "Time of day" = "시각";
 "Title" = "제목";

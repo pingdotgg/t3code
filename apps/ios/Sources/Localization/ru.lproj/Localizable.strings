@@ -28,6 +28,8 @@
 "%@ · %@\nThis review includes %lld inline comments." = "%@ · %@\nКомментариев к строкам в этом ревью: %lld.";
 "%@ · %@ for reasoning" = "%@ · из них %@ на рассуждение";
 "%@ · %@ of observed input" = "%@ · %@ учтённого ввода";
+"%@ · Line %lld" = "%@ · Строка %lld";
+"%@ · Lines %lld–%lld" = "%@ · Строки %lld–%lld";
 "%lld ahead in queue" = "В очереди впереди: %lld";
 "%lld ahead, %lld behind" = "Впереди на %lld, позади на %lld";
 "%lld attempts" = "Попыток: %lld";
@@ -246,6 +248,9 @@
 "Branch changes" = "Изменения ветки";
 "Branch commits" = "Коммиты ветки";
 "Branch name" = "Имя ветки";
+"Branch naming" = "Имена веток";
+"Branch naming instructions" = "Инструкции по выбору имени ветки";
+"Branch prefix" = "Префикс ветки";
 "Branches" = "Ветки";
 "Branches and worktrees" = "Ветки и рабочие деревья";
 "Branches and worktrees…" = "Ветки и рабочие деревья…";
@@ -430,6 +435,7 @@
 "Create a credential" = "Создать данные доступа";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "На другом компьютере создайте привязку в разделе «Общий доступ» и вставьте её код сюда.";
 "Current branch %@" = "Текущая ветка %@";
+"Custom instructions" = "Свои инструкции";
 "Delete thread…" = "Удалить ветку…";
 "Delivery unconfirmed" = "Доставка не подтверждена";
 "Detached HEAD" = "Отсоединённый HEAD";
@@ -630,6 +636,7 @@
 "Enter a file name without a path." = "Введите имя файла без пути.";
 "Enter a local HTTP address with a port, such as localhost:3000." = "Введите локальный HTTP-адрес с портом, например localhost:3000.";
 "Enter a name for this view." = "Введите название представления.";
+"Enter a number from 1 to 90." = "Введите число от 1 до 90.";
 "Enter a pairing code instead" = "Ввести код сопряжения вручную";
 "Enter a path on the host. This connection cannot list folders." = "Введите путь на хосте. Это подключение не позволяет просматривать список папок.";
 "Enter a reason for this answer." = "Укажите причину такого ответа.";
@@ -706,6 +713,7 @@
 "Finish review" = "Завершить ревью";
 "First line %lld. Tap the last line." = "Начало на строке %lld. Нажмите на последнюю строку.";
 "Fit to screen" = "По размеру экрана";
+"Fixed prefix" = "Фиксированный префикс";
 "Folder" = "Папка";
 "Folder path" = "Путь к папке";
 "Follow text size" = "Подстраивать под размер текста";
@@ -996,6 +1004,7 @@
 "No devices are open in this thread." = "В этом треде нет открытых устройств.";
 "No final newline" = "Нет переноса строки в конце";
 "No groups" = "Без группировки";
+"No instructions" = "Нет инструкций";
 "No limit" = "Без ограничений";
 "No lines" = "Нет строк";
 "No linked machines" = "Нет привязанных компьютеров";
@@ -1013,6 +1022,7 @@
 "No output" = "Нет вывода";
 "No permission to read threads" = "Нет прав на чтение тредов";
 "No permission to read usage limits." = "Нет прав на просмотр лимитов использования.";
+"No prefix" = "Без префикса";
 "No preview available" = "Предпросмотр недоступен";
 "No project" = "Без проекта";
 "No project scripts" = "Нет скриптов проекта";
@@ -1128,7 +1138,6 @@
 "Paused" = "Приостановлен";
 "Paused · %lld queued" = "Пауза · В очереди (%lld)";
 "Permissions" = "Разрешения";
-"Permissions and workspace" = "Разрешения и рабочая область";
 "Photos" = "Фото";
 "Pin" = "Закрепить";
 "Pinned" = "Закреплённые";
@@ -1151,6 +1160,7 @@
 "Product" = "Продукт";
 "Progress" = "Ход работы";
 "Project" = "Проект";
+"Project defaults" = "Настройки проекта по умолчанию";
 "Project name" = "Название проекта";
 "Project settings" = "Настройки проекта";
 "Project settings changed. Reopen this page and try again." = "Настройки проекта изменились. Заново откройте эту страницу и повторите попытку.";
@@ -1465,6 +1475,7 @@
 "Select threads" = "Выбрать треды";
 "Select Tokens to see activity." = "Выберите «Токены», чтобы увидеть активность.";
 "Select up to 128 additional folders." = "Выберите не более 128 дополнительных папок.";
+"Semantic prefix" = "Смысловой префикс";
 "Send a message in a Codex thread before submitting feedback." = "Перед отправкой отзыва отправьте сообщение в треде Codex.";
 "Send feedback" = "Отправить отзыв";
 "Send feedback to OpenAI?" = "Отправить отзыв в OpenAI?";
@@ -1854,6 +1865,7 @@
 "Thread settings" = "Настройки треда";
 "Thread updates stopped. Tap to retry." = "Тред перестал обновляться. Нажмите, чтобы повторить.";
 "Threads" = "Треды";
+"Threads, worktrees and Git" = "Обсуждения, рабочие деревья и Git";
 "Time" = "Время";
 "Time of day" = "Время суток";
 "Title" = "Заголовок";

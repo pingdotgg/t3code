@@ -165,6 +165,34 @@ class SettingsList: UITableViewController {
         }
     }
 
+    func editMultiline(_ heading: String, value: String, apply: @escaping (String) -> Void) {
+        let page = UIViewController()
+        page.title = heading
+        let editor = UITextView()
+        editor.text = value
+        editor.accessibilityLabel = heading
+        editor.font = .preferredFont(forTextStyle: .body)
+        editor.adjustsFontForContentSizeCategory = true
+        editor.backgroundColor = .black
+        editor.textContainerInset = .init(top: 12, left: 16, bottom: 12, right: 16)
+        editor.translatesAutoresizingMaskIntoConstraints = false
+        page.view.addSubview(editor)
+        NSLayoutConstraint.activate([
+            editor.leadingAnchor.constraint(equalTo: page.view.safeAreaLayoutGuide.leadingAnchor),
+            editor.trailingAnchor.constraint(equalTo: page.view.safeAreaLayoutGuide.trailingAnchor),
+            editor.topAnchor.constraint(equalTo: page.view.safeAreaLayoutGuide.topAnchor),
+            editor.bottomAnchor.constraint(equalTo: page.view.keyboardLayoutGuide.topAnchor)
+        ])
+        page.navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak page] _ in
+            page?.dismiss(animated: true)
+        })
+        page.navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak page] _ in
+            let text = editor.text ?? ""
+            page?.dismiss(animated: true) { apply(text) }
+        })
+        present(UINavigationController(rootViewController: page), animated: true) { editor.becomeFirstResponder() }
+    }
+
     func failure(_ message: String) {
         let alert = UIAlertController(title: String(localized: "Couldn’t complete this request"),
                                       message: message, preferredStyle: .alert)

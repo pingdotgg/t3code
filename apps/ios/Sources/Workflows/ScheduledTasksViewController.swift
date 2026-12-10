@@ -378,30 +378,10 @@ private final class ScheduledTaskViewController: SettingsList {
     }
 
     private func editPrompt() {
-        let page = UIViewController()
-        page.title = String(localized: "Prompt")
-        let editor = UITextView()
-        editor.text = draft.prompt
-        editor.accessibilityLabel = page.title
-        editor.font = .preferredFont(forTextStyle: .body)
-        editor.adjustsFontForContentSizeCategory = true
-        editor.backgroundColor = .black
-        editor.textContainerInset = .init(top: 12, left: 16, bottom: 12, right: 16)
-        editor.translatesAutoresizingMaskIntoConstraints = false
-        page.view.addSubview(editor)
-        NSLayoutConstraint.activate([
-            editor.leadingAnchor.constraint(equalTo: page.view.safeAreaLayoutGuide.leadingAnchor),
-            editor.trailingAnchor.constraint(equalTo: page.view.safeAreaLayoutGuide.trailingAnchor),
-            editor.topAnchor.constraint(equalTo: page.view.topAnchor),
-            editor.bottomAnchor.constraint(equalTo: page.view.keyboardLayoutGuide.topAnchor)
-        ])
-        page.navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak page] _ in page?.dismiss(animated: true) })
-        page.navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self, weak page] _ in
-            self?.draft.prompt = editor.text
+        editMultiline(String(localized: "Prompt"), value: draft.prompt) { [weak self] text in
+            self?.draft.prompt = text
             self?.render()
-            page?.dismiss(animated: true)
-        })
-        present(UINavigationController(rootViewController: page), animated: true) { editor.becomeFirstResponder() }
+        }
     }
 
     private func menu(_ title: String, value: String, options: [(String, String)], enabled: Bool,

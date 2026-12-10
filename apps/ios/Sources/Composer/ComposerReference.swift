@@ -187,9 +187,12 @@ struct ComposerReference: Codable, Equatable, Sendable {
 
     static func terminal(id: String, label: String, lines: ClosedRange<Int>, text: String) -> JSON {
         let name = clean(label, fallback: "Terminal")
+        let title = lines.lowerBound == lines.upperBound
+            ? String(localized: "\(name) · Line \(lines.lowerBound)")
+            : String(localized: "\(name) · Lines \(lines.lowerBound)–\(lines.upperBound)")
         return [
             "version": 1, "kind": "terminal", "contextId": .string(UUID().uuidString),
-            "label": .string(ThreadSearchQuery.trim("\(name) · visible lines \(lines.lowerBound)–\(lines.upperBound)")),
+            "label": .string(ThreadSearchQuery.trim(title)),
             "terminalId": .string(id), "terminalLabel": .string("\(name) (visible output)"),
             "lineStart": .number(Double(lines.lowerBound)), "lineEnd": .number(Double(lines.upperBound)),
             "text": .string(text)

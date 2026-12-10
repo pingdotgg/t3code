@@ -28,6 +28,8 @@
 "%@ · %@\nThis review includes %lld inline comments." = "%@ · %@\n本次审核包含 %lld 条行内评论。";
 "%@ · %@ for reasoning" = "%@ · 其中 %@ 用于推理";
 "%@ · %@ of observed input" = "%@ · 占已记录输入的 %@";
+"%@ · Line %lld" = "%@ · 第 %lld 行";
+"%@ · Lines %lld–%lld" = "%@ · 第 %lld–%lld 行";
 "%lld ahead in queue" = "队列前方还有 %lld 项";
 "%lld ahead, %lld behind" = "领先 %lld，落后 %lld";
 "%lld attempts" = "尝试 %lld 次";
@@ -246,6 +248,9 @@
 "Branch changes" = "分支更改";
 "Branch commits" = "分支提交";
 "Branch name" = "分支名称";
+"Branch naming" = "分支命名";
+"Branch naming instructions" = "分支命名说明";
+"Branch prefix" = "分支前缀";
 "Branches" = "分支";
 "Branches and worktrees" = "分支与工作树";
 "Branches and worktrees…" = "分支与工作树…";
@@ -430,6 +435,7 @@
 "Create a credential" = "创建凭据";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "请在另一台机器的“共享与访问”中创建关联，然后将配对码粘贴到这里。";
 "Current branch %@" = "当前分支 %@";
+"Custom instructions" = "自定义说明";
 "Delete thread…" = "删除对话…";
 "Delivery unconfirmed" = "尚未确认送达";
 "Detached HEAD" = "HEAD 已分离";
@@ -630,6 +636,7 @@
 "Enter a file name without a path." = "请输入不含路径的文件名。";
 "Enter a local HTTP address with a port, such as localhost:3000." = "请输入包含端口的本地 HTTP 地址，例如 localhost:3000。";
 "Enter a name for this view." = "请输入此视图的名称。";
+"Enter a number from 1 to 90." = "请输入 1 到 90 之间的数字。";
 "Enter a pairing code instead" = "改为输入配对码";
 "Enter a path on the host. This connection cannot list folders." = "输入主机上的路径。此连接无法列出文件夹。";
 "Enter a reason for this answer." = "请输入选择此答案的原因。";
@@ -706,6 +713,7 @@
 "Finish review" = "完成审查";
 "First line %lld. Tap the last line." = "起始行是第 %lld 行。请轻点最后一行。";
 "Fit to screen" = "适应屏幕";
+"Fixed prefix" = "固定前缀";
 "Folder" = "文件夹";
 "Folder path" = "文件夹路径";
 "Follow text size" = "跟随文字大小";
@@ -996,6 +1004,7 @@
 "No devices are open in this thread." = "此会话中没有打开的设备。";
 "No final newline" = "末尾无换行符";
 "No groups" = "不分组";
+"No instructions" = "无说明";
 "No limit" = "不限";
 "No lines" = "没有任何行";
 "No linked machines" = "没有已关联的机器";
@@ -1013,6 +1022,7 @@
 "No output" = "没有输出";
 "No permission to read threads" = "无权读取会话";
 "No permission to read usage limits." = "无权查看使用限额。";
+"No prefix" = "无前缀";
 "No preview available" = "无法预览";
 "No project" = "无项目";
 "No project scripts" = "没有项目脚本";
@@ -1128,7 +1138,6 @@
 "Paused" = "已暂停";
 "Paused · %lld queued" = "已暂停 · %lld 条排队中";
 "Permissions" = "权限";
-"Permissions and workspace" = "权限和工作区";
 "Photos" = "照片";
 "Pin" = "置顶";
 "Pinned" = "已置顶";
@@ -1151,6 +1160,7 @@
 "Product" = "产品";
 "Progress" = "进度";
 "Project" = "项目";
+"Project defaults" = "项目默认设置";
 "Project name" = "项目名称";
 "Project settings" = "项目设置";
 "Project settings changed. Reopen this page and try again." = "项目设置已更改。请重新打开此页面后重试。";
@@ -1465,6 +1475,7 @@
 "Select threads" = "选择会话";
 "Select Tokens to see activity." = "选择“token”查看活动。";
 "Select up to 128 additional folders." = "最多可额外选择 128 个文件夹。";
+"Semantic prefix" = "语义前缀";
 "Send a message in a Codex thread before submitting feedback." = "提交反馈前，请先在 Codex 会话中发送一条消息。";
 "Send feedback" = "发送反馈";
 "Send feedback to OpenAI?" = "向 OpenAI 发送反馈？";
@@ -1854,6 +1865,7 @@
 "Thread settings" = "会话设置";
 "Thread updates stopped. Tap to retry." = "会话已停止更新。轻点重试。";
 "Threads" = "会话";
+"Threads, worktrees and Git" = "会话、工作树和 Git";
 "Time" = "时间";
 "Time of day" = "每日时间";
 "Title" = "标题";

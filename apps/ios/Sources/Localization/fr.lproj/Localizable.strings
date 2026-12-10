@@ -28,6 +28,8 @@
 "%@ · %@\nThis review includes %lld inline comments." = "%@ · %@\nCette revue comprend %lld commentaires en ligne.";
 "%@ · %@ for reasoning" = "%@ · dont %@ pour le raisonnement";
 "%@ · %@ of observed input" = "%@ · %@ des entrées enregistrées";
+"%@ · Line %lld" = "%@ · Ligne %lld";
+"%@ · Lines %lld–%lld" = "%@ · Lignes %lld–%lld";
 "%lld ahead in queue" = "%lld avant dans la file";
 "%lld ahead, %lld behind" = "%lld d’avance, %lld de retard";
 "%lld attempts" = "%lld tentatives";
@@ -246,6 +248,9 @@
 "Branch changes" = "Modifications de la branche";
 "Branch commits" = "Commits de la branche";
 "Branch name" = "Nom de la branche";
+"Branch naming" = "Nommage des branches";
+"Branch naming instructions" = "Instructions de nommage des branches";
+"Branch prefix" = "Préfixe de branche";
 "Branches" = "Branches";
 "Branches and worktrees" = "Branches et worktrees";
 "Branches and worktrees…" = "Branches et worktrees…";
@@ -430,6 +435,7 @@
 "Create a credential" = "Créer des identifiants";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "Sur l’autre machine, créez un lien dans « Partage et accès », puis collez son code ici.";
 "Current branch %@" = "Branche actuelle %@";
+"Custom instructions" = "Instructions personnalisées";
 "Delete thread…" = "Supprimer le fil…";
 "Delivery unconfirmed" = "Envoi non confirmé";
 "Detached HEAD" = "HEAD détachée";
@@ -630,6 +636,7 @@
 "Enter a file name without a path." = "Saisissez un nom de fichier sans chemin.";
 "Enter a local HTTP address with a port, such as localhost:3000." = "Saisissez une adresse HTTP locale avec un port, par exemple localhost:3000.";
 "Enter a name for this view." = "Saisissez un nom pour cette vue.";
+"Enter a number from 1 to 90." = "Saisissez un nombre entre 1 et 90.";
 "Enter a pairing code instead" = "Saisir plutôt un code d’appairage";
 "Enter a path on the host. This connection cannot list folders." = "Saisissez un chemin sur l’hôte. Cette connexion ne peut pas afficher les dossiers.";
 "Enter a reason for this answer." = "Indiquez la raison de cette réponse.";
@@ -706,6 +713,7 @@
 "Finish review" = "Terminer la revue";
 "First line %lld. Tap the last line." = "Début à la ligne %lld. Touchez la dernière ligne.";
 "Fit to screen" = "Ajuster à l’écran";
+"Fixed prefix" = "Préfixe fixe";
 "Folder" = "Dossier";
 "Folder path" = "Chemin du dossier";
 "Follow text size" = "Suivre la taille du texte";
@@ -996,6 +1004,7 @@
 "No devices are open in this thread." = "Aucun appareil n’est ouvert dans ce fil.";
 "No final newline" = "Pas de saut de ligne final";
 "No groups" = "Sans regroupement";
+"No instructions" = "Aucune instruction";
 "No limit" = "Sans limite";
 "No lines" = "Aucune ligne";
 "No linked machines" = "Aucune machine associée";
@@ -1013,6 +1022,7 @@
 "No output" = "Aucune sortie";
 "No permission to read threads" = "Lecture des fils non autorisée";
 "No permission to read usage limits." = "Vous n’avez pas accès aux limites d’utilisation.";
+"No prefix" = "Sans préfixe";
 "No preview available" = "Aucun aperçu disponible";
 "No project" = "Aucun projet";
 "No project scripts" = "Aucun script de projet";
@@ -1128,7 +1138,6 @@
 "Paused" = "En pause";
 "Paused · %lld queued" = "En pause · %lld en attente";
 "Permissions" = "Autorisations";
-"Permissions and workspace" = "Autorisations et espace de travail";
 "Photos" = "Photos";
 "Pin" = "Épingler";
 "Pinned" = "Épinglés";
@@ -1151,6 +1160,7 @@
 "Product" = "Produit";
 "Progress" = "Progression";
 "Project" = "Projet";
+"Project defaults" = "Réglages par défaut du projet";
 "Project name" = "Nom du projet";
 "Project settings" = "Paramètres du projet";
 "Project settings changed. Reopen this page and try again." = "Les paramètres du projet ont changé. Rouvrez cette page et réessayez.";
@@ -1465,6 +1475,7 @@
 "Select threads" = "Sélectionner des fils";
 "Select Tokens to see activity." = "Sélectionnez « Tokens » pour voir l’activité.";
 "Select up to 128 additional folders." = "Sélectionnez jusqu’à 128 dossiers supplémentaires.";
+"Semantic prefix" = "Préfixe sémantique";
 "Send a message in a Codex thread before submitting feedback." = "Envoyez un message dans un fil Codex avant d’envoyer vos commentaires.";
 "Send feedback" = "Envoyer les commentaires";
 "Send feedback to OpenAI?" = "Envoyer vos commentaires à OpenAI ?";
@@ -1854,6 +1865,7 @@
 "Thread settings" = "Paramètres du fil";
 "Thread updates stopped. Tap to retry." = "Le fil ne se met plus à jour. Touchez pour réessayer.";
 "Threads" = "Conversations";
+"Threads, worktrees and Git" = "Fils, worktrees et Git";
 "Time" = "Heure";
 "Time of day" = "Heure";
 "Title" = "Titre";
