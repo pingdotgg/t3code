@@ -3740,13 +3740,13 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           reply("session.instructions.entry.put", null),
           ...prompt,
           succeeded,
+          // Settings drop docs_wiki and OpenCode keeps it: a deny outranks the `docs_*` allow.
+          userToolRules(["docs"], ["grill-me"], ["docs_wiki"]),
+          reply("session.update", null),
           removeUserMcp("docs_wiki"),
           reply("mcp.remove", { status: 500, body: { message: "busy" } }),
           ...addUserMcp("docs"),
           ...listMcp([userMcpName("docs"), userMcpName("docs_wiki")]),
-          // Settings drop docs_wiki and OpenCode keeps it: a deny outranks the `docs_*` allow.
-          userToolRules(["docs"], ["grill-me"], ["docs_wiki"]),
-          reply("session.update", null),
           ...prompt,
           // An external server keeps its MCP servers while T3's event stream reconnects.
           ...reconnected({}, "succeeded"),
@@ -3791,6 +3791,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
       yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
       const configured = ["browse", "docs", "opencode", "offline"];
+      const kept = ["docs", "opencode", "offline"];
       yield* setUserTools(configured, []);
       const prompt = [
         out("session.prompt", { sessionID: SESSION, id: PROMPT_ID, text: "<any>" }),
@@ -3843,11 +3844,15 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           reply("session.update", null),
           ...prompt,
           succeeded,
-          // Until the session has its browse back, T3's copy stays: unload leaves the thread loaded.
-          userToolRules(configured, []),
+          // Settings drop browse: the session gets its own back before T3's copy goes, and a
+          // failed write stops the turn there.
+          userToolRules(kept, [], ["browse"]),
+          reply("session.update", { status: 500, body: { message: "busy" } }),
+          // Until the session has its browse back, T3's copies stay: unload leaves the thread loaded.
+          userToolRules(kept, [], ["browse"]),
           reply("session.update", { status: 500, body: { message: "busy" } }),
           // Shutdown retries, and removes T3's copies only once the session has browse back.
-          userToolRules(configured, []),
+          userToolRules(kept, [], ["browse"]),
           reply("session.update", null),
           ...configured.map(removeUserMcp),
           ...configured.map(() => reply("mcp.remove", null)),
@@ -3867,6 +3872,8 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         yield* Fiber.join(started);
         assert.equal((yield* Fiber.join(terminal))?.status, "completed");
       }
+      yield* setUserTools(kept, []);
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(runtime.startTurn(turnInput(thread)))));
       yield* runtime.unloadThread!({ providerThread: thread });
     }),
   );

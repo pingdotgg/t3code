@@ -407,6 +407,8 @@ interface ThreadState {
   userMcp: Array<{ readonly name: string; readonly directory: string }>;
   /** The user's own OpenCode MCP servers hidden behind a connected T3 copy of the same name. */
   shadowedMcp: { readonly directory: string; readonly names: ReadonlyArray<string> } | undefined;
+  /** Whether a session of the thread may still hold a deny for the user's own server. */
+  shadowWritten: boolean;
   instructions: string | undefined;
 }
 
@@ -1042,6 +1044,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       mcp: undefined,
       userMcp: [],
       shadowedMcp: undefined,
+      shadowWritten: false,
       instructions: undefined,
     });
 
@@ -4301,7 +4304,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           staleMcpServers: registered
             .map((mcp) => mcp.name)
             .filter((name) => !mcpServers.includes(name)),
-          shadowedMcp,
+          // One settings dropped is shown again before T3 removes its copy.
+          shadowedMcp: shadowedMcp.filter((name) => servers.some((server) => server.name === name)),
           disabledSkills: tools?.disabledSkills ?? [],
         },
       );
@@ -4309,14 +4313,19 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
     const writeRules = Effect.fnUntraced(function* (state: ThreadState, policy: RulesPolicy) {
       const root = rootOf(state);
+      const shadowed =
+        root.shadowedMcp?.directory === state.directory ? root.shadowedMcp.names : [];
       const rules = yield* rulesFor(
         state,
         policy,
         root.providerThread.appThreadId,
         root.userMcp,
-        root.shadowedMcp?.directory === state.directory ? root.shadowedMcp.names : [],
+        shadowed,
       );
+      // A failed or timed-out write may still land, so it counts and the next write repeats it.
+      if (shadowed.length > 0) root.shadowWritten = true;
       if (!sameRules(state.rules, rules)) {
+        state.rules = undefined;
         yield* client.session.update({
           sessionID: Session.ID.make(state.sessionId),
           permissions: rules,
@@ -4324,6 +4333,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         state.rules = rules;
       }
       state.policy = policy;
+    });
+
+    // Running subagent updates are best effort because they outlive the turn.
+    const writeTurnRules = Effect.fnUntraced(function* (state: ThreadState, policy: RulesPolicy) {
+      yield* writeRules(state, policy);
+      for (const call of runningCalls(state)) {
+        if (call.child === undefined) continue;
+        yield* writeRules(call.child, policy).pipe(
+          Effect.timeout(REQUEST_REPLY_TIMEOUT),
+          Effect.ignore({ log: true }),
+        );
+      }
     });
 
     const writeTitle = Effect.fnUntraced(function* (state: ThreadState, title: string) {
@@ -4654,9 +4675,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
      * again. Until every session takes that, T3's copies stay, or neither copy would be usable.
      */
     const clearShadowedMcp = Effect.fnUntraced(function* (root: ThreadState) {
-      const shadowed = root.shadowedMcp;
-      if (shadowed === undefined) return true;
       root.shadowedMcp = undefined;
+      if (!root.shadowWritten) return true;
       const cleared = yield* Effect.forEach(
         sessionsOf(root),
         (session) =>
@@ -4673,9 +4693,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           ),
         { concurrency: 8 },
       );
-      if (cleared.every(Boolean)) return true;
-      root.shadowedMcp = shadowed;
-      return false;
+      if (!cleared.every(Boolean)) return false;
+      root.shadowWritten = false;
+      return true;
     });
 
     yield* Effect.addFinalizer(() =>
@@ -5500,6 +5520,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 });
                 state.agent = agent;
               }
+              // Refresh stale mode rules, and show a server settings dropped before its copy goes.
+              yield* writeTurnRules(state, turnInput.runtimePolicy);
               // A root thread's seed or generated title is left to OpenCode, which titles the session itself.
               if (
                 turnInput.appThread.titleRenamed === true ||
@@ -5518,16 +5540,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               yield* cancelStrandedSteers(state);
               if (stagedReverts.has(sessionId)) yield* clearRevert(sessionId);
               yield* prepareTurn(sessionId, state, turnInput);
-              // After prepareTurn, which decides which of the user's servers T3's copies hide.
-              // Running subagent updates are best effort because they outlive this turn.
-              yield* writeRules(state, turnInput.runtimePolicy);
-              for (const call of runningCalls(state)) {
-                if (call.child === undefined) continue;
-                yield* writeRules(call.child, turnInput.runtimePolicy).pipe(
-                  Effect.timeout(REQUEST_REPLY_TIMEOUT),
-                  Effect.ignore({ log: true }),
-                );
-              }
+              // prepareTurn decides which of the user's servers T3's copies hide.
+              yield* writeTurnRules(state, turnInput.runtimePolicy);
               const turn = yield* begin;
               turn.unsent = true;
               yield* lock.withPermit(takeRunningWake(state));
