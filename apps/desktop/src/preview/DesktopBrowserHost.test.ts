@@ -115,7 +115,11 @@ const makeDebuggee = (
   });
   let destroyed = false;
   let nativeCaptures = 0;
+  let reloads = 0;
   const webContents = Object.assign(new NodeEvents.EventEmitter(), {
+    reload: () => {
+      reloads += 1;
+    },
     capturePage: () => {
       nativeCaptures += 1;
       if (options.capturesStall?.()) return new Promise(() => {});
@@ -135,6 +139,20 @@ const makeDebuggee = (
     },
     emit: (method: string, params: unknown) => emitter.emit("message", {}, method, params, ""),
     navigate: () => webContents.emit("did-navigate"),
+    reloads: () => reloads,
+    /** The page's unsaved-changes guard blocks an unload, as Electron reports it; true if let through. */
+    blockUnload: () => {
+      let prevented = false;
+      emitter.emit("message", {}, "Page.javascriptDialogOpening", { type: "beforeunload" }, "");
+      webContents.emit("will-prevent-unload", {
+        defaultPrevented: false,
+        preventDefault: () => {
+          prevented = true;
+        },
+      });
+      emitter.emit("message", {}, "Page.javascriptDialogClosed", { result: prevented }, "");
+      return prevented;
+    },
     domReady: () => webContents.emit("dom-ready"),
     destroy: () => {
       destroyed = true;
@@ -526,6 +544,83 @@ describe("DesktopBrowserHost", () => {
       expect(debuggee.nativeCaptures()).toBe(9);
       debuggee.releaseFirst();
       expect(yield* Queue.take(reattached)).toBe(7);
+    }).pipe(Effect.scoped),
+  );
+
+  // regression: #51945 Playwright's setup of an iframe that went away kept capturing for days
+  it.effect("stops prodding for a command sent to a frame that detached unanswered", () =>
+    Effect.gen(function* () {
+      const host = yield* makeDrawnHost;
+      const debuggee = makeDebuggee();
+      host.attach(key, debuggee.tab);
+      yield* watchReplies(host);
+      debuggee.emit("Target.attachedToTarget", {
+        sessionId: "FRAME-SESSION",
+        targetInfo: { targetId: "FRAME", type: "iframe" },
+      });
+
+      // No agent turn is running: Playwright sets up each new frame on its own.
+      yield* host.handleCommandLine(
+        encodeJson({
+          type: "cdp",
+          ...key,
+          message: encodeJson({
+            id: 1,
+            method: "Runtime.runIfWaitingForDebugger",
+            params: { id: 1 },
+            sessionId: "FRAME-SESSION",
+          }),
+        }),
+      );
+      yield* settle;
+      expect(debuggee.sessionIds).toEqual(["FRAME-SESSION"]);
+      debuggee.emit("Target.detachedFromTarget", { sessionId: "FRAME-SESSION" });
+      yield* TestClock.adjust("10 seconds");
+      const afterDetach = debuggee.nativeCaptures();
+
+      yield* TestClock.adjust("1 hour");
+      expect(debuggee.nativeCaptures()).toBe(afterDetach);
+    }).pipe(Effect.scoped),
+  );
+
+  // Each focus hold re-took Chromium's "Capturing" wake lock, so an idle page kept the display on.
+  it.effect("leaves an idle guest unfocused while Playwright sets up targets the page starts", () =>
+    Effect.gen(function* () {
+      const host = yield* makeDrawnHost;
+      const debuggee = makeDebuggee();
+      host.attach(key, debuggee.tab);
+      yield* watchReplies(host);
+      const send = (id: number, method: string, sessionId: string) =>
+        host.handleCommandLine(
+          encodeJson({
+            type: "cdp",
+            ...key,
+            message: encodeJson({ id, method, params: { id }, sessionId }),
+          }),
+        );
+
+      // What Playwright sends, outside any turn, for a worker the page starts...
+      debuggee.emit("Target.attachedToTarget", {
+        sessionId: "WORKER-SESSION",
+        targetInfo: { targetId: "WORKER", type: "worker" },
+      });
+      yield* send(1, "Runtime.enable", "WORKER-SESSION");
+      yield* send(2, "Network.enable", "WORKER-SESSION");
+      yield* send(3, "Runtime.runIfWaitingForDebugger", "WORKER-SESSION");
+      yield* send(4, "Target.setAutoAttach", "WORKER-SESSION");
+      // ...and for a target it does not drive, such as a service worker.
+      yield* send(5, "Runtime.runIfWaitingForDebugger", "SERVICE-WORKER-SESSION");
+      yield* send(6, "Target.detachFromTarget", "t3-preview-page");
+      yield* settle;
+      expect(debuggee.sent).toEqual([1, 2, 3, 4, 5, 6]);
+
+      yield* TestClock.adjust("1 hour");
+      expect(debuggee.focusEmulation).toEqual([]);
+      expect(debuggee.nativeCaptures()).toBe(0);
+
+      yield* command(host, 7, "Runtime.evaluate");
+      yield* settle;
+      expect(debuggee.focusEmulation).toEqual([true]);
     }).pipe(Effect.scoped),
   );
 
@@ -976,5 +1071,73 @@ describe("DesktopBrowserHost", () => {
       expect(debuggee.methods).toHaveLength(2);
       expect(refusals).toEqual([10, 11, 12]);
     }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "lets a viewer answer the dialog of a reload the page's unsaved-changes guard blocks",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* DesktopBrowserHost.make;
+        const debuggee = makeDebuggee();
+        host.attach(key, debuggee.tab);
+        const dialogEvents: Array<string> = [];
+        yield* host.events.pipe(
+          Stream.map((line) => decodeEvent(new TextDecoder().decode(line))),
+          Stream.runForEach((event) =>
+            Effect.sync(() => {
+              if (event.type !== "cdp") return;
+              const { method, sessionId } = decodeCdpMessage(event.message);
+              if (method?.includes("Dialog") && sessionId === "t3-preview-page") {
+                dialogEvents.push(method.slice("Page.javascriptDialog".length));
+              }
+            }),
+          ),
+          Effect.forkScoped,
+        );
+        yield* Effect.yieldNow;
+        const raw = (message: Record<string, unknown>) =>
+          host.handleCommandLine(encodeJson({ type: "cdp", ...key, message: encodeJson(message) }));
+        yield* raw({ id: 1, method: "Target.setAutoAttach", params: {} });
+        yield* raw({ id: 2, method: "Target.attachToTarget", params: { targetId: "GUEST" } });
+        yield* settle;
+        // A streamed viewer reloads on its own session; the dialog is answered on the page's.
+        const reload = (id: number) =>
+          raw({ id, method: "Page.reload", params: {}, sessionId: "t3-preview-page-1" });
+        const answer = (id: number, accept: boolean) =>
+          raw({
+            id,
+            method: "Page.handleJavaScriptDialog",
+            params: { accept },
+            sessionId: "t3-preview-page",
+          });
+
+        // Electron closes the dialog at once; the server must still see it open.
+        yield* reload(10);
+        yield* settle;
+        expect(debuggee.blockUnload()).toBe(false);
+        expect(dialogEvents).toEqual(["Opening"]);
+
+        // Stay: the dialog closes and the page is left alone.
+        yield* answer(11, false);
+        yield* settle;
+        expect(dialogEvents).toEqual(["Opening", "Closed"]);
+        expect(debuggee.reloads()).toBe(1);
+
+        // Leave: the reload is sent again and passes the guard without a second dialog.
+        yield* reload(20);
+        yield* settle;
+        expect(debuggee.blockUnload()).toBe(false);
+        yield* answer(21, true);
+        yield* settle;
+        expect(dialogEvents).toEqual(["Opening", "Closed", "Opening", "Closed"]);
+        expect(debuggee.reloads()).toBe(3);
+        expect(debuggee.blockUnload()).toBe(true);
+        expect(dialogEvents).toHaveLength(4);
+
+        // An unload no server command asked for stays blocked, and its dialog closes as before.
+        expect(debuggee.blockUnload()).toBe(false);
+        expect(dialogEvents.slice(4)).toEqual(["Opening", "Closed"]);
+        expect(debuggee.methods).not.toContain("Page.handleJavaScriptDialog");
+      }).pipe(Effect.scoped),
   );
 });

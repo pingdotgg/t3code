@@ -20,6 +20,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import * as NodeUtil from "node:util";
 import {
   GitActionProgressEvent,
   GitActionProgressPhase,
@@ -232,6 +233,14 @@ export class GitManager extends Context.Service<
         readonly includeHeadRepository?: boolean;
       },
     ) => Effect.Effect<GitBranchPullRequest | null, GitManagerServiceError>;
+    /**
+     * The pull request whose head the primary remote publishes at this commit, for a checkout
+     * that is on no branch. Null when the host publishes no such ref or none is at the commit.
+     */
+    readonly commitPullRequest: (input: {
+      readonly cwd: string;
+      readonly commit: string;
+    }) => Effect.Effect<GitBranchPullRequest | null, GitManagerServiceError>;
     /** Whether T3 checked this pull request out onto the branch, which ties it to later threads. */
     readonly checkedOutPullRequest: (input: {
       readonly cwd: string;
@@ -738,7 +747,8 @@ function sanitizeCommitMessage(
 }
 
 function sanitizeProgressText(value: string): string | null {
-  const trimmed = value.trim();
+  // Hooks often colour their output; the progress line shows plain text.
+  const trimmed = NodeUtil.stripVTControlCharacters(value).trim();
   if (trimmed.length === 0) {
     return null;
   }
@@ -3924,6 +3934,45 @@ export const make = Effect.gen(function* () {
     };
   }, withBranchPullRequestGitReads);
 
+  const commitPullRequest: GitManager["Service"]["commitPullRequest"] = Effect.fn(
+    "GitManager.commitPullRequest",
+  )(function* ({ cwd, commit }) {
+    const provider = yield* sourceControlProvider(cwd);
+    const headRef = sourceControlDefinitions.get(provider.kind).changeRequestHeadRef;
+    if (headRef === undefined) return null;
+    let number: number | null = null;
+    // Git cannot ask a remote for the refs at a commit, so the listing is read line by line.
+    yield* gitCore.execute({
+      operation: "GitManager.commitPullRequest.remoteRefs",
+      cwd,
+      args: ["ls-remote", "--refs", "--", yield* gitCore.resolvePrimaryRemoteName(cwd)],
+      timeoutMs: 20_000,
+      maxOutputBytes: 64 * 1024,
+      appendTruncationMarker: true,
+      keepLineCallbacksAfterTruncation: true,
+      progress: {
+        onStdoutLine: (line) =>
+          Effect.sync(() => {
+            const [objectName, ref] = line.trim().split("\t");
+            if (number !== null || objectName !== commit || ref === undefined) return;
+            const candidate = Number(/\d+/.exec(ref)?.[0]);
+            if (Number.isSafeInteger(candidate) && headRef(candidate) === ref) number = candidate;
+          }),
+      },
+    });
+    if (number === null) return null;
+    const pullRequest = toPullRequestInfo(
+      yield* provider.getChangeRequest({ cwd, reference: String(number) }),
+    );
+    return {
+      ...toStatusPr(pullRequest),
+      closedAt: pullRequest.closedAt ?? null,
+      mergedAt: pullRequest.mergedAt ?? null,
+      headSha: pullRequest.headSha ?? null,
+      repositoryKey: pullRequestRepositoryKey(pullRequest.url),
+    };
+  });
+
   const checkedOutPullRequestKey = (branch: string) => `branch.${branch}.t3-pull-request`;
 
   const branchPullRequest: GitManager["Service"]["branchPullRequest"] = Effect.fn(
@@ -4893,6 +4942,7 @@ export const make = Effect.gen(function* () {
     remoteStatus,
     status,
     branchPullRequest,
+    commitPullRequest,
     checkedOutPullRequest,
     pullRequestDetail,
     invalidateLocalStatus,

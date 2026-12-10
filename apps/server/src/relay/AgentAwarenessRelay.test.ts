@@ -265,6 +265,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
     streamStoredEvents: Stream.empty,
     streamStoredEventsFrom: () => Stream.empty,
     streamDomainEvents: options.domainEvents ?? Stream.empty,
+    streamDomainEventsFrom: () => Stream.empty,
   });
   const publications: Array<{
     readonly url: string;
@@ -320,6 +321,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
       create: unused,
       bootstrap: unused,
       update: unused,
+      finishClone: unused,
       delete: unused,
       getByWorkspaceRoot: unused,
       workspaceScanDirectory: unused,
@@ -378,6 +380,79 @@ describe("AgentAwarenessRelay", () => {
       yield* relay.drain;
       assert.equal(publications.length, 4);
       assert.equal(publications[3]?.state?.phase, "completed");
+    }),
+  );
+
+  it.effect("alerts once while a finished subagent waits on the user to act", () =>
+    Effect.gen(function* () {
+      const login = { taskId: "login", kind: "command" as const, awaited: true as const };
+      const shells = yield* Ref.make(
+        new Map<ThreadId, OrchestrationV2ThreadShell>([
+          [
+            THREAD_ID,
+            shell({
+              status: "completed",
+              pendingBackgroundTasks: [
+                { taskId: "child", kind: "subagent", childThreadId: CHILD_THREAD_ID },
+              ],
+            }),
+          ],
+          [CHILD_THREAD_ID, waitingChild({ activityRunStatus: null, pendingRuntimeRequest: null })],
+        ]),
+      );
+      const setChild = (overrides: Partial<OrchestrationV2ThreadShell>) =>
+        Ref.update(shells, (current) =>
+          new Map(current).set(
+            CHILD_THREAD_ID,
+            waitingChild({ activityRunStatus: null, pendingRuntimeRequest: null, ...overrides }),
+          ),
+        );
+      const { relay, publications } = yield* makeTestRelay({
+        readShell: (threadId) =>
+          Ref.get(shells).pipe(Effect.map((current) => current.get(threadId) ?? null)),
+      });
+      yield* relay.publishThread(THREAD_ID);
+      yield* setChild({ pendingBackgroundTasks: [{ ...login, needsUserAction: true }] });
+      yield* relay.publishThread(CHILD_THREAD_ID);
+      assert.deepEqual(
+        publications.map((publication) => publication.state?.phase),
+        ["running", "waiting_for_input"],
+      );
+
+      // Roster churn on the same wait does not alert again.
+      yield* setChild({
+        pendingBackgroundTasks: [
+          { ...login, needsUserAction: true },
+          { taskId: "dev", kind: "command" },
+        ],
+        updatedAt: DateTime.makeUnsafe("2026-09-04T12:01:00.000Z"),
+      });
+      yield* relay.publishThread(CHILD_THREAD_ID);
+      assert.equal(publications.length, 2);
+
+      // A newer mark behind the first one in the roster is a new wait and alerts again.
+      yield* setChild({
+        pendingBackgroundTasks: [
+          { ...login, needsUserAction: true, needsUserActionAt: "2026-09-04T12:00:10.000Z" },
+          {
+            taskId: "dev",
+            kind: "command",
+            awaited: true,
+            needsUserAction: true,
+            needsUserActionAt: "2026-09-04T12:00:20.000Z",
+          },
+        ],
+        updatedAt: DateTime.makeUnsafe("2026-09-04T12:02:00.000Z"),
+      });
+      yield* relay.publishThread(CHILD_THREAD_ID);
+      assert.equal(publications.length, 3);
+      assert.equal(publications[2]?.state?.phase, "waiting_for_input");
+      assert.equal(publications[2]?.state?.updatedAt, "2026-09-04T12:02:00.000Z");
+
+      yield* setChild({ pendingBackgroundTasks: [] });
+      yield* relay.publishThread(CHILD_THREAD_ID);
+      assert.equal(publications.length, 4);
+      assert.equal(publications[3]?.state?.phase, "running");
     }),
   );
 
@@ -502,6 +577,64 @@ describe("AgentAwarenessRelay", () => {
       yield* relay.publishThread(THREAD_ID);
       assert.equal(publications.length, 2);
       assert.equal(publications[1]?.state?.threadTitle, "Renamed thread");
+    }),
+  );
+
+  it.effect(
+    "re-publishes a long running thread every few minutes so its card never goes stale",
+    () =>
+      Effect.gen(function* () {
+        const { relay, publications } = yield* makeTestRelay({
+          respond: (attempt) =>
+            attempt === 3
+              ? new Response("unavailable", { status: 503 })
+              : Response.json({ ok: true, deliveries: [] }),
+        });
+        yield* relay.start();
+        yield* relay.publishThread(THREAD_ID);
+        assert.equal(publications.length, 1);
+
+        yield* TestClock.adjust("3 minutes");
+        yield* relay.drain;
+        assert.equal(publications.length, 1);
+
+        yield* TestClock.adjust("1 minute");
+        yield* relay.drain;
+        assert.equal(publications.length, 2);
+        assert.equal(publications[1]?.state?.phase, "running");
+        assert.notEqual(publications[1]?.state?.updatedAt, publications[0]?.state?.updatedAt);
+
+        // A heartbeat the relay rejects is retried, not left for the next sweep.
+        yield* TestClock.adjust("4 minutes");
+        yield* relay.drain;
+        assert.equal(publications.length, 3);
+        yield* TestClock.adjust("1 second");
+        yield* relay.drain;
+        assert.equal(publications.length, 4);
+        assert.equal(publications[3]?.state?.phase, "running");
+      }),
+  );
+
+  it.effect("does not heartbeat a thread that is waiting, so alerts do not repeat", () =>
+    Effect.gen(function* () {
+      const { relay, currentShell, publications } = yield* makeTestRelay();
+      yield* relay.start();
+      yield* Ref.set(
+        currentShell,
+        shell({
+          pendingRuntimeRequest: {
+            id: RuntimeRequestId.make("parent-request"),
+            kind: "command",
+            createdAt: DateTime.makeUnsafe(NOW),
+          },
+        }),
+      );
+      yield* relay.publishThread(THREAD_ID);
+      assert.equal(publications[0]?.state?.phase, "waiting_for_approval");
+      const before = publications.length;
+      yield* TestClock.adjust("12 minutes");
+      yield* relay.drain;
+      assert.equal(publications.length, before);
     }),
   );
 
@@ -673,6 +806,38 @@ describe("AgentAwarenessRelay", () => {
       assert.equal(publications.length, 2);
     }),
   );
+
+  it.effect("pauses all publishing for the relay's retry-after, then publishes once", () =>
+    Effect.gen(function* () {
+      let rateLimited = true;
+      const { relay, publications } = yield* makeTestRelay({
+        respond: () =>
+          rateLimited
+            ? Response.json(
+                {
+                  _tag: "RelayAgentActivityPublishRateLimitedError",
+                  code: "agent_activity_publish_rate_limited",
+                  retryAfterSeconds: 60,
+                  traceId: "trace",
+                },
+                { status: 429 },
+              )
+            : Response.json({ ok: true, deliveries: [] }),
+      });
+      yield* relay.publishThread(THREAD_ID);
+      assert.equal(publications.length, 1);
+
+      // Neither the usual 1 s retry nor a fresh update reaches the relay during the pause.
+      rateLimited = false;
+      yield* TestClock.adjust("30 seconds");
+      yield* relay.publishThread(THREAD_ID);
+      assert.equal(publications.length, 1);
+
+      yield* TestClock.adjust("30 seconds");
+      yield* relay.drain;
+      assert.equal(publications.length, 2);
+    }),
+  );
 });
 
 it.effect("catches up after startup without polling after success", () =>
@@ -703,7 +868,8 @@ it.effect("catches up after startup without polling after success", () =>
     assert.equal(catchUp.activitySnapshotReads, 2);
 
     const readsBeforeIdle = secretReads.length;
-    yield* TestClock.adjust("10 minutes");
+    // Stay under the heartbeat interval: a running thread is re-published every few minutes.
+    yield* TestClock.adjust("3 minutes");
     assert.equal(catchUp.activitySnapshotReads, 2);
     assert.equal(secretReads.length, readsBeforeIdle);
 

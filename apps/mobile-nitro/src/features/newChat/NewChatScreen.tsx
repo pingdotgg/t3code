@@ -88,7 +88,7 @@ function InlineControl(props: {
         fontWeight="medium"
         color={theme.muted}
         numberOfLines={1}
-        iosRenderer="core-text"
+        iosRenderer="label"
         ellipsizeMode="tail"
         layout={{ flexShrink: 1 }}
       >
@@ -155,17 +155,25 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     }
   }, [draft.projectId, fallbackProject]);
 
+  // Also while the first read is in flight: its answer may predate the repository.
+  const awaitsRepositoryChoice =
+    !isScratchDraft &&
+    (project?.trackedFolders?.length ?? 0) > 0 &&
+    (context.repositoryChoices === null || context.repositoryChoices.length === 0);
   const offersNoRepositoryChoice =
     workspaceMode === "worktree" && context.repositoryChoices?.length === 0;
   const refreshRepositoryChoices = useEffectEvent(context.refreshRepositoryChoices);
-  // A hidden repository picker has nothing to press; re-read on entry or app return.
+  // A hidden repository picker has nothing to press; re-read when it is offered.
   useEffect(() => {
-    if (!offersNoRepositoryChoice) return;
-    refreshRepositoryChoices();
+    if (offersNoRepositoryChoice) refreshRepositoryChoices();
+  }, [offersNoRepositoryChoice]);
+  // A tracked folder may have become a repository outside the app, whatever mode the draft holds.
+  useEffect(() => {
+    if (!awaitsRepositoryChoice) return;
     return onAppStateChange((state) => {
       if (state === "active") refreshRepositoryChoices();
     });
-  }, [offersNoRepositoryChoice]);
+  }, [awaitsRepositoryChoice]);
 
   const effective: NewChatDraft = {
     ...draft,
@@ -327,7 +335,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
         fontSize={14}
         color={theme.muted}
         numberOfLines={1}
-        iosRenderer="core-text"
+        iosRenderer="label"
         ellipsizeMode="tail"
         layout={{ flexShrink: 1 }}
       >
@@ -378,7 +386,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
             fontSize={14}
             color={theme.muted}
             numberOfLines={1}
-            iosRenderer="core-text"
+            iosRenderer="label"
             ellipsizeMode="tail"
           >
             {m(msg("Each repository starts from its own default branch"))}
@@ -507,12 +515,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
               <View layout={{ flexDirection: "row", alignItems: "center" }}>
                 <Text {...headingText}>{headingLead}</Text>
                 <Pressable onPress={chooseProject} layout={{ maxWidth: 250, flexShrink: 1 }}>
-                  <Text
-                    {...headingText}
-                    numberOfLines={1}
-                    iosRenderer="core-text"
-                    ellipsizeMode="tail"
-                  >
+                  <Text {...headingText} numberOfLines={1} iosRenderer="label" ellipsizeMode="tail">
                     {projectLabel ?? project.title}
                   </Text>
                   <View layout={{ height: 1 }} style={{ background: theme.muted }} />

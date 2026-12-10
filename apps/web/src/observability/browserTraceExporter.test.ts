@@ -12,7 +12,20 @@ import { HttpClient, type HttpClientRequest, HttpClientResponse } from "effect/h
 import { OtlpExporter, OtlpSerialization, type OtlpTracer } from "effect/observability";
 import { makeBrowserTraceExporter } from "./browserTraceExporter";
 
-const setup = Effect.fnUntraced(function* (respond: (attempt: number) => Effect.Effect<number>) {
+const memoryStorage = () => {
+  const items = new Map<string, string>();
+  return {
+    items,
+    getItem: (key: string) => items.get(key) ?? null,
+    setItem: (key: string, value: string) => void items.set(key, value),
+    removeItem: (key: string) => void items.delete(key),
+  };
+};
+
+const setup = Effect.fnUntraced(function* (
+  respond: (attempt: number) => Effect.Effect<number>,
+  storage = memoryStorage(),
+) {
   const requests: Array<HttpClientRequest.HttpClientRequest> = [];
   const sent = yield* Deferred.make<void>();
   const http = HttpClient.make((request) =>
@@ -24,6 +37,7 @@ const setup = Effect.fnUntraced(function* (respond: (attempt: number) => Effect.
     }),
   );
   let update!: Parameters<Parameters<typeof makeBrowserTraceExporter>[0]["subscribe"]>[0];
+  let pageHidden!: (hidden: boolean) => void;
   const tracer = yield* makeBrowserTraceExporter({
     url: "http://localhost/api/observability/v1/traces",
     resource: { serviceName: "test" },
@@ -32,6 +46,11 @@ const setup = Effect.fnUntraced(function* (respond: (attempt: number) => Effect.
       update = listener;
       return () => {};
     },
+    subscribePageHidden: (listener) => {
+      pageHidden = listener;
+      return () => {};
+    },
+    storage,
   }).pipe(
     Effect.provideService(HttpClient.HttpClient, http),
     Effect.provide(OtlpSerialization.layerJson),
@@ -62,7 +81,7 @@ const setup = Effect.fnUntraced(function* (respond: (attempt: number) => Effect.
       );
     });
   const { flush } = yield* OtlpExporter.Flusher;
-  return { requests, sent, update, routine, spans, flush };
+  return { requests, sent, update, pageHidden, routine, spans, flush };
 });
 
 const local = { gzip: true, sampleRoutineSpans: true };
@@ -171,5 +190,34 @@ it.effect("flushes multiple batches on close before the first scheduled upload",
     yield* Scope.close(scope, Exit.void);
     expect(requests).toHaveLength(3);
     expect(new Set(spans().map((span) => span.spanId)).size).toBe(130);
+  }).pipe(Effect.provide(OtlpExporter.layerFlusher)),
+);
+
+it.effect("stores queued and in-flight uploads on pagehide and sends them on the next load", () =>
+  Effect.gen(function* () {
+    const storage = memoryStorage();
+    const unload = yield* Deferred.make<void>();
+    const first = yield* setup(() => Deferred.await(unload).pipe(Effect.as(204)), storage);
+    first.update(legacy);
+    yield* TestClock.adjust(750);
+    first.routine("in-flight").end(10_000_000n, Exit.void);
+    yield* TestClock.adjust(1000);
+    yield* Deferred.await(first.sent);
+    for (let i = 0; i < 70; i++) first.routine("queued").end(10_000_000n, Exit.void);
+    first.pageHidden(true);
+    const storedOnHide = storage.items.size;
+
+    const next = yield* setup(() => Effect.succeed(204), storage);
+    // Both exporters share a flusher, so the first upload must settle before either shuts down.
+    yield* Effect.addFinalizer(() => Deferred.succeed(unload, undefined));
+    expect(storedOnHide).toBe(1);
+    next.update(legacy);
+    yield* TestClock.adjust(750);
+    yield* Deferred.await(next.sent);
+    yield* TestClock.adjust(0);
+    expect(storage.items.size).toBe(0);
+    const names = next.spans().map((span) => span.name);
+    expect(names.filter((name) => name === "in-flight")).toHaveLength(1);
+    expect(names.filter((name) => name === "queued")).toHaveLength(70);
   }).pipe(Effect.provide(OtlpExporter.layerFlusher)),
 );
