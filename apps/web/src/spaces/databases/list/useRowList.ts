@@ -17,7 +17,7 @@ import {
 import * as Schema from "effect/Schema";
 
 import type { RowOpenMode } from "../data/actions";
-import { Latest } from "../data/latest";
+import { Latest } from "../../latest";
 import { useNestedSubItems, useSubItems } from "../data/useSubItems";
 import { useViewQuery } from "../data/useViewQuery";
 import { useDatabase, useDatabaseActions } from "../shell/context";

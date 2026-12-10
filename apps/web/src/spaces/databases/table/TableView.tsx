@@ -18,7 +18,7 @@ import * as Schema from "effect/Schema";
 import { Button } from "~/components/ui/button";
 import { Skeleton } from "~/components/ui/skeleton";
 import { editorKind } from "../cells/CellEditor";
-import { Latest } from "../data/latest";
+import { Latest } from "../../latest";
 import { useNestedSubItems, useSubItems } from "../data/useSubItems";
 import { useViewQuery } from "../data/useViewQuery";
 import { useDatabase, useDatabaseActions } from "../shell/context";

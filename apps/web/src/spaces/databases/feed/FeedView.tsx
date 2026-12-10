@@ -3,7 +3,7 @@ import { feedPreviewBlocks, feedWindowLimit } from "@t2code/client-runtime/space
 import { useLayoutEffect, useState } from "react";
 import type { SpacePageId } from "@t2code/contracts/spaces";
 
-import { Latest } from "../data/latest";
+import { Latest } from "../../latest";
 import { useViewQuery } from "../data/useViewQuery";
 import { RowsError, RowsFooter, RowsLoading } from "../list/ListStates";
 import { VIEWER_ZONE } from "../list/useRowList";

@@ -27,7 +27,7 @@ import * as Schema from "effect/Schema";
 
 import { Button } from "~/components/ui/button";
 import { Skeleton } from "~/components/ui/skeleton";
-import { Latest } from "../data/latest";
+import { Latest } from "../../latest";
 import { useViewQuery } from "../data/useViewQuery";
 import { useDatabase, useDatabaseActions } from "../shell/context";
 import type { DatabaseViewProps } from "../shell/viewTypes";

@@ -11,7 +11,7 @@ import { useContext, useEffect, useState, useSyncExternalStore } from "react";
 
 import type { SubItemTreeInput } from "../table/gridItems";
 import { useDatabase } from "../shell/context";
-import { Latest } from "./latest";
+import { Latest } from "../../latest";
 import { databasePorts } from "./ports";
 import { databaseStores } from "./stores";
 import { viewInputOf } from "./useViewQuery";

@@ -15,7 +15,7 @@ type TimelineLayout = Extract<SpaceKnownDatabaseView, { type: "timeline" }>["lay
 import { Button } from "~/components/ui/button";
 import { Skeleton } from "~/components/ui/skeleton";
 import { dateProperties, isDateProperty, isWritableDateProperty } from "../calendar/dateProperties";
-import { Latest } from "../data/latest";
+import { Latest } from "../../latest";
 import { useViewQuery } from "../data/useViewQuery";
 import { OptionSelect } from "../controls/OptionSelect";
 import { PropertyPicker } from "../primitives/PropertyPicker";

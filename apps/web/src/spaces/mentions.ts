@@ -115,7 +115,7 @@ export class SpaceMentionController {
     },
     selection: SpaceMentionSelection,
   ) {
-    if (!this.current() || !selection.current()) return false;
+    if (!this.supported() || !selection.current()) return false;
     const target = { environmentId: this.#environmentId, pageId: hit.page.id };
     const mark: SpaceMentionMark = hit.blockId
       ? { type: "block_mention", version: 1, target: { ...target, blockId: hit.blockId } }
@@ -129,7 +129,7 @@ export class SpaceMentionController {
     thread: { readonly threadId: ThreadId; readonly title: string },
     selection: SpaceMentionSelection,
   ) {
-    if (!selection.current()) return false;
+    if (!this.current() || !selection.current()) return false;
     return selection.insert(
       {
         type: "thread_mention",

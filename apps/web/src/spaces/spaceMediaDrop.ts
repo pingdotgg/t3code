@@ -20,7 +20,7 @@ export function rootBlockIdAt(doc: ProseMirrorNode, pos: number): SpaceBlockId |
 }
 
 /** Where a pasted file goes: after the root block of the caret, or of the selected block. */
-export function selectionAnchor(state: EditorState): SpaceBlockId | null {
+function selectionAnchor(state: EditorState): SpaceBlockId | null {
   const { selection } = state;
   if (selection instanceof NodeSelection && selection.$from.depth === 0)
     return blockIdOf(selection.node);

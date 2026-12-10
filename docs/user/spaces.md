@@ -127,7 +127,7 @@ Choose **Duplicate** in a page's **…** menu, a sidebar row's **…** menu or a
 - Databases on the page become linked views of the original database; rows are not copied.
 - Comments, favorites, shares, form links and the template mark are not copied.
 - A copy is made from the saved page. The page's own menu saves open edits first; a sidebar or library **Duplicate** does not, so wait for the page to finish saving.
-- Blocks that cannot be copied are skipped, and the toast says how many.
+- Blocks that cannot be copied, such as a synced reference whose original was deleted, are skipped without a notice, so check the copy.
 - A copy can include up to 25 pages and 1,000 blocks. A larger page is refused before anything is created.
 - A page that is a database row cannot be duplicated.
 

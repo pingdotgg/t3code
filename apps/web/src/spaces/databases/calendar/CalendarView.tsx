@@ -16,7 +16,7 @@ import type { SpaceCellValue, SpaceKnownDatabaseView, SpacePageId } from "@t2cod
 import { Button } from "~/components/ui/button";
 import { Skeleton } from "~/components/ui/skeleton";
 import { useViewQuery } from "../data/useViewQuery";
-import { Latest } from "../data/latest";
+import { Latest } from "../../latest";
 import { PropertyPicker } from "../primitives/PropertyPicker";
 import { useDatabase, useDatabaseActions } from "../shell/context";
 import type { DatabaseViewProps } from "../shell/viewTypes";

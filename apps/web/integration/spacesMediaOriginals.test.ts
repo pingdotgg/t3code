@@ -13,7 +13,6 @@ import { spaceDocumentBlocks } from "../src/spaces/document.ts";
 import {
   environmentId,
   fixture,
-  signal,
   savedParagraph,
   savedUndoFixture,
   savedView,
@@ -946,10 +945,10 @@ it.effect(
               view.dispatch(view.state.tr.setMeta("blur", { event: {} }));
               assert.isTrue(selection.current());
               const mentions = new SpaceMentionController(h.sources, environmentId, () => true);
-              await mentions.search("Second");
-              const window = await mentions.search("Second");
-              if (window.status !== "ready") throw Error(window.status);
-              assert.isTrue(await mentions.choose(window, 0, selection));
+              await h.sources.search("Second");
+              const found = await h.sources.search("Second");
+              if (found.status !== "ready") throw Error(found.status);
+              assert.isTrue(mentions.insertHit(found.result.items[0]!, selection));
               const inserted = controller.session.getSnapshot().blocks[0]!;
               assert.include(JSON.stringify(inserted.content), '"type":"page_mention"');
               assert.include(JSON.stringify(inserted.content), '"type":"bold"');
@@ -993,13 +992,14 @@ it.effect(
                 ),
               );
               const blockSelection = view.bridge.mentionInsertion(() => view.state, view.dispatch);
-              const blockWindow = await mentions.search("after");
+              await h.sources.search("after");
+              const blockWindow = await h.sources.search("after");
               if (blockWindow.status !== "ready") throw Error(blockWindow.status);
-              const blockIndex = blockWindow.result.items.findIndex(
+              const blockHit = blockWindow.result.items.find(
                 (hit) => hit.blockId === C.SpaceBlockId.make("mention-edit"),
               );
-              assert.isAtLeast(blockIndex, 0);
-              assert.isTrue(await mentions.choose(blockWindow, blockIndex, blockSelection));
+              assert.isDefined(blockHit);
+              assert.isTrue(mentions.insertHit(blockHit!, blockSelection));
               assert.include(
                 JSON.stringify(controller.session.getSnapshot().blocks),
                 '"type":"block_mention"',
@@ -1034,7 +1034,7 @@ it.effect.each([
   "flag",
   "connection",
   "route",
-] as const)("refuses mention insertion when %s changes during real source resolution", (mode) =>
+] as const)("refuses mention insertion when %s changes after the search", (mode) =>
   Effect.scoped(
     fixture((service) =>
       Effect.gen(function* () {
@@ -1048,7 +1048,6 @@ it.effect.each([
           await controller.save();
           const view = savedView(controller),
             peer = savedView(controller);
-          const gate = { ...signal(), reply: signal() };
           let current = true;
           try {
             view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1)));
@@ -1058,46 +1057,35 @@ it.effect.each([
               () => current,
             );
             const mentions = new SpaceMentionController(h.sources, environmentId);
-            await mentions.search("Second");
-            const window = await mentions.search("Second");
-            if (window.status !== "ready") throw Error(window.status);
-            h.control.resolveGate = gate;
-            const choosing = mentions.choose(window, 0, selection);
-            try {
-              await gate.promise;
-              if (mode === "selection" || mode === "away-back") {
-                view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 2)));
-                if (mode === "away-back")
-                  view.dispatch(
-                    view.state.tr.setSelection(TextSelection.create(view.state.doc, 1)),
-                  );
-              } else if (mode === "text") {
-                peer.dispatch(peer.state.tr.insertText("other view", 1));
-              } else if (mode === "write") view.bridge.setWritable(false);
-              else if (mode === "read") h.control.access = { ...h.control.access, canRead: false };
-              else if (mode === "flag")
-                h.control.access = {
-                  ...h.control.access,
-                  capability: {
-                    version: 2,
-                    limits: h.capability.limits,
-                    features: { search: true },
-                  },
-                };
-              else if (mode === "connection")
-                h.control.access = { ...h.control.access, session: {} };
-              else current = false;
-            } finally {
-              gate.reply.resolve();
-            }
+            await h.sources.search("Second");
+            const found = await h.sources.search("Second");
+            if (found.status !== "ready") throw Error(found.status);
+            if (mode === "selection" || mode === "away-back") {
+              view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 2)));
+              if (mode === "away-back")
+                view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1)));
+            } else if (mode === "text") {
+              peer.dispatch(peer.state.tr.insertText("other view", 1));
+            } else if (mode === "write") view.bridge.setWritable(false);
+            else if (mode === "read") h.control.access = { ...h.control.access, canRead: false };
+            else if (mode === "flag")
+              h.control.access = {
+                ...h.control.access,
+                capability: {
+                  version: 2,
+                  limits: h.capability.limits,
+                  features: { search: true },
+                },
+              };
+            else if (mode === "connection") h.control.access = { ...h.control.access, session: {} };
+            else current = false;
             const before = controller.session.getSnapshot(),
               doc = view.state.doc;
-            assert.isFalse(await choosing);
+            assert.isFalse(mentions.insertHit(found.result.items[0]!, selection));
             assert.strictEqual(controller.session.getSnapshot(), before);
             assert.strictEqual(view.state.doc, doc);
             assert.notInclude(JSON.stringify(before.blocks), '"page_mention"');
           } finally {
-            gate.reply.resolve();
             view.stop();
             peer.stop();
             opened.release();

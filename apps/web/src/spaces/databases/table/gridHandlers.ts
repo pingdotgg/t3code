@@ -11,7 +11,7 @@ import type {
 import { editorKind } from "../cells/CellEditor";
 import { localeDecimal, parseCell } from "@t2code/client-runtime/spaces";
 import type { DatabaseActions } from "../data/actions";
-import type { Latest } from "../data/latest";
+import type { Latest } from "../../latest";
 import { GridEditStore } from "./gridEditStore";
 import type { GridLayout } from "./gridItems";
 import { nextCell } from "./gridNavigation";

@@ -24,7 +24,7 @@ import { Button } from "~/components/ui/button";
 import type { DatabaseBlockActions } from "../blocks/actions";
 import type { DatabaseLayout, DatabaseSurfaceHost } from "../blocks/DatabaseBlockHost";
 import { createDatabaseActions, type ActionsState } from "../data/actions";
-import { Latest } from "../data/latest";
+import { Latest } from "../../latest";
 import { databaseStores } from "../data/stores";
 import type { DatabaseModel } from "../data/useDatabaseModel";
 import { RowPeekContext } from "../row/rowPeekContext";

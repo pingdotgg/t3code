@@ -7256,8 +7256,27 @@
   ],
   "bea831d808c58a30": "Échec de la mise à jour du serveur :",
   "7d58eea9b7b3617b": "Impossible de synchroniser les données de l’environnement.",
-  "1f18ce565b54190e": [["count", "plural", { "one": [["count"], " sous-agent lancé"], "other": [["count"], " sous-agents lancés"] }]],
-  "8dcc303435fdb484": [["count", "plural", { "one": [["count"], " sous-agent exécuté"], "other": [["count"], " sous-agents exécutés"] }]],
+  "0b98a0ffafeee75e": "Ce serveur ne prend pas en charge les liens de formulaire.",
+  "1f18ce565b54190e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " sous-agent lancé"],
+        "other": [["count"], " sous-agents lancés"]
+      }
+    ]
+  ],
+  "8dcc303435fdb484": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " sous-agent exécuté"],
+        "other": [["count"], " sous-agents exécutés"]
+      }
+    ]
+  ],
   "a70213a92747bc79": [["count"], " en cours"],
   "5cd31e4a180d5252": [["count"], " terminé(s)"],
   "b68af0dcf56ec1c2": [["count"], " en échec"],
@@ -11124,7 +11143,7 @@
   "e5df9effd3315f2a": "Search this environment",
   "13f36dafdb715c45": "Search requires a live compatible connection and read access.",
   "87cdf1594c1d940e": "Searching…",
-  "55c45c90e1943dc5": "Results changed. Request First results again.",
+  "843948050a7e9070": "Les résultats ont changé. Relancez la recherche.",
   "c64b8bc0f5bd41de": "Titles and snippets belong to this search window. Open current source resolves the latest identity and title.",
   "9f7549e6accbe22f": "This Spaces link is invalid.",
   "eef24cb79de55217": "Choose an environment to browse its Spaces.",
@@ -11149,6 +11168,14 @@
   "5fd82520ca692519": "Could not load the original.",
   "43eeacc7f47ba9dd": "Loading the original…",
   "8b604ea28030a4dd": "The original is longer than this preview. Open it on its page to read the rest.",
+  "729facf6f05bcc5b": "Modèles de départ",
+  "79602411f98c8df7": "Vos modèles",
+  "d5bd17a4a5b06683": "Chargement des modèles…",
+  "76fee4c7e4e71dad": "Impossible de charger vos modèles.",
+  "c8a05dbf90adc074": "Aucun modèle pour l’instant. Marquez une page comme modèle sur ordinateur.",
+  "10328280c2056c7c": "Impossible de créer la page.",
+  "15b80a0b362df948": "Nouvelle page à partir d’un modèle",
+  "8d835de810181e54": "À partir d’un modèle",
   "2d57431fcd618869": "The original synced block was deleted.",
   "51ba106966f01aea": "The original is unavailable (it may be in Trash).",
   "cdb991183d0b6df8": "Core block actions are unavailable",
@@ -11169,6 +11196,28 @@
   "9d7cb65aeb0185c0": "Current-source opening requires live read access and reference resolution.",
   "d54c0c749cfbe87d": "Current source is stale, deleted, in trash or unavailable. The reference is retained.",
   "3265a1edfdb06532": "Environment settings",
+  "e400401d5051a2ee": "Notes de réunion",
+  "547edce7ff40577b": "Participants",
+  "2ae5d50bb13c1c3a": "Ordre du jour",
+  "5d70d8f4b4a9f151": "Notes",
+  "dec483183bf76768": "Actions à mener",
+  "15ecf7229f8d57d7": "Note de cadrage du projet",
+  "498919a0542a5d2b": "Objectif",
+  "726e44c1a56e4a44": "Contexte",
+  "d290cf921347d28d": "Périmètre",
+  "4f2a710fb2bfebc8": "Jalons",
+  "7952efcffb955f3b": "Risques",
+  "c598f84efb5ae251": "Journal des décisions",
+  "c4e01d33913b8197": "Consignez une décision par page pour que le raisonnement reste facile à retrouver.",
+  "5933fca88a9e6e44": "Contexte",
+  "e6a26e148e451b3e": "Décision",
+  "e5aa6ed2c0beaf43": "Conséquences",
+  "f1e9f5b3fbd30a44": "Runbook",
+  "b4b1f66b68ba3d94": "Objet",
+  "0256ec335c0e4b0c": "Prérequis",
+  "e04f13145dc71ca0": "Étapes",
+  "b517676dd430d303": "Retour arrière",
+  "4dacb32f99ed46c8": "Contacts",
   "06714781700eb884": "Affichage de la sortie du terminal.",
   "a2921f05005996dc": "Terminal natif indisponible. Utilisation de la version texte.",
   "44cf6b259a833938": "Ouvrez le terminal pour démarrer un shell.",

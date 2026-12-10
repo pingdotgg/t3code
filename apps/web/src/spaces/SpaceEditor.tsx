@@ -36,7 +36,7 @@ import { SpaceMentionLayer } from "./SpaceMentionLayer";
 import { SpaceMediaIntake } from "./spaceMediaIntake";
 import { spaceMediaDropExtension } from "./spaceMediaDrop";
 import { SpaceUploadStatus } from "./SpaceUploadStatus";
-import { Latest } from "./databases/data/latest";
+import { Latest } from "./latest";
 import { spaceCommentsPlugin } from "./comments/commentsPlugin";
 import type { SpaceCommentsController } from "./comments/commentsController";
 import { SpaceCommentsLayer } from "./comments/SpaceCommentsLayer";

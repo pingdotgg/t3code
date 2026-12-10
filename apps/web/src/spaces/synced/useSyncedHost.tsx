@@ -15,7 +15,7 @@ import {
 } from "~/components/ui/alert-dialog";
 import { Button } from "~/components/ui/button";
 import { toastManager } from "~/components/ui/toast";
-import type { Latest } from "../databases/data/latest";
+import type { Latest } from "../latest";
 import type { SpaceDocumentController } from "../documentController";
 import type { SyncedHost } from "./SyncedContext";
 import { unsyncCopies } from "./syncedActions";

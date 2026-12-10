@@ -265,6 +265,7 @@ describe("SpaceEditor", () => {
   it("splits a block at the caret and joins it back from the handle menu", async () => {
     await using screen = await render(<SpaceEditor adapter={adapter()} />, { router: false });
     await userEvent.click(screen.getByText("Hello page"));
+    await expect.element(screen.getByRole("textbox", { name: "Page editor" })).toHaveFocus();
     await userEvent.keyboard("{Home}{ArrowRight}{ArrowRight}{ArrowRight}{ArrowRight}{ArrowRight}");
     await userEvent.hover(screen.getByText("Hello page"));
     await userEvent.click(screen.getByRole("button", { name: "Block menu" }));

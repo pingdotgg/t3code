@@ -22,7 +22,7 @@ import { useEnvironment } from "../../../state/environments";
 import { useEnvironmentQuery } from "../../../state/query";
 import { AddPropertyButton } from "../controls/AddPropertyButton";
 import { createDatabaseActions, type ActionsState } from "../data/actions";
-import { Latest } from "../data/latest";
+import { Latest } from "../../latest";
 import { databasePorts } from "../data/ports";
 import { databaseStores } from "../data/stores";
 import { useDatabaseModel, type DatabaseModel } from "../data/useDatabaseModel";

@@ -7,13 +7,13 @@ import type { SpaceBlockId, SpacePageTarget } from "@t2code/contracts/spaces";
 
 export type SpaceMediaChoice = "image" | "pdf" | "video";
 
-export const SPACE_MEDIA_ACCEPT: Readonly<Record<SpaceMediaChoice, string>> = {
+const SPACE_MEDIA_ACCEPT: Readonly<Record<SpaceMediaChoice, string>> = {
   image: "image/png,image/jpeg,image/gif,image/webp",
   pdf: "application/pdf",
   video: "video/mp4,video/webm",
 };
 
-export const SPACE_MEDIA_BATCH_LIMIT = 10;
+const SPACE_MEDIA_BATCH_LIMIT = 10;
 
 export interface SpaceMediaPlaceholder {
   readonly id: string;

@@ -28,7 +28,7 @@ import { useContext, useEffect, useState, useSyncExternalStore } from "react";
 import { useDatabase } from "../shell/context";
 import type { DatabaseModel } from "./useDatabaseModel";
 import { databaseErrorMessage } from "@t2code/client-runtime/spaces";
-import { Latest } from "./latest";
+import { Latest } from "../../latest";
 import { databaseStores } from "./stores";
 import { connectViewSession, createViewSession } from "./viewSession";
 
