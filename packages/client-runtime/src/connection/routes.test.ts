@@ -86,7 +86,7 @@ describe("connection routes", () => {
     expect(routeKeepsItsHost(RELAY)).toBe(false);
   });
 
-  it("takes large uploads only on loopback and Tailscale routes it reaches itself", () => {
+  it("takes large uploads on loopback, LAN and Tailscale routes it reaches itself", () => {
     const connection = (route: ConnectionRoute, httpBaseUrl: string) => ({
       target: route.target,
       httpBaseUrl,
@@ -95,7 +95,7 @@ describe("connection routes", () => {
     expect(direct("http://127.0.0.1:3773/")).toBe(true);
     expect(direct("https://desk.tail1234.ts.net/")).toBe(true);
     expect(direct("http://100.101.102.103:3773/")).toBe(true);
-    expect(direct("http://192.168.1.10:3773/")).toBe(false);
+    expect(direct("http://192.168.1.10:3773/")).toBe(true);
     expect(direct("https://desk.example.com/")).toBe(false);
     // A short MagicDNS name also resolves on a LAN, so only the server's view of the peer counts.
     expect(direct("http://desk:3773/")).toBe(false);
