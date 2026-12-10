@@ -989,7 +989,11 @@ const make = Effect.gen(function* () {
         timeout: MANAGED_ENDPOINT_PROVISION_REQUEST_TIMEOUT,
       });
       yield* setCliDesiredCloudLink(true, mode).pipe(withSecrets);
-      yield* installLink(relayUrl, link, { confirmedOrigin: parsedOrigin.origin });
+      yield* installLink(
+        relayUrl,
+        managedTunnelsEnabled ? link : { ...link, endpointRuntime: null },
+        { confirmedOrigin: parsedOrigin.origin },
+      );
       return mode;
     },
     Effect.catchIf(ServerSecretStore.isSecretStoreError, internalError("persist-desired-link")),
