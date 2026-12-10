@@ -1123,6 +1123,37 @@ it.live.each(["branch diverged"] as const)(
     ).pipe(Effect.provide(layerTestHost)),
 );
 
+it.live("a move of a thread on main names every branch blocker on the other machine at once", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+      // The laptop's thread works on main in the project root and commits.
+      yield* fileSystem.writeFileString(path.join(laptopRepo, "app.ts"), "export const v = 2;\n");
+      yield* git(laptopRepo, ["commit", "--quiet", "-am", "laptop fix"]);
+      // The box's primary checkout is on main with a commit of its own.
+      yield* fileSystem.writeFileString(path.join(boxRepo, "box.ts"), "export const b = 1;\n");
+      yield* git(boxRepo, ["add", "."]);
+      yield* git(boxRepo, ["commit", "--quiet", "-m", "box-only work"]);
+
+      const failed = yield* a.handoff
+        .start({ threadId, environmentId: box.environmentId })
+        .pipe(Effect.flip);
+      // Both blockers in one refusal, so the user does not learn of the second only on retry.
+      expect(failed.message).toContain("checked out");
+      expect(failed.message).toContain("commits the handed-off work lacks");
+      // Read on the laptop, "here" would point at the laptop; the blockers are on the box.
+      expect(failed.message).not.toMatch(/\bhere\b/);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
 it.live("a refused retry of a move whose import reply was lost releases the source thread", () =>
   Effect.scoped(
     Effect.gen(function* () {
