@@ -61,9 +61,11 @@ const MATHML_NS = "http://www.w3.org/1998/Math/MathML";
 const SVG_NS = "http://www.w3.org/2000/svg";
 const ODF_DRAW_NS = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0";
 const ODF_DRAW_OOO_NS = "http://openoffice.org/2010/draw";
+const ODF_PRESENTATION_NS = "urn:oasis:names:tc:opendocument:xmlns:presentation:1.0";
 const ODF_STYLE_NS = "urn:oasis:names:tc:opendocument:xmlns:style:1.0";
 const ODF_TEXT_NS = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
 const ODF_OFF_SCREEN_DISPLAY = /^[\t\n\r ]*(?:none|printer)[\t\n\r ]*$/u;
+const ODP_NOTES_PLACEHOLDERS = new Set(["page", "page-number", "date-time", "header", "footer"]);
 const XML_SCHEMA_TRUE = /^[\t\n\r ]*(?:true|1)[\t\n\r ]*$/u;
 type TextPart =
   | string
@@ -711,7 +713,12 @@ function xml(
           ["root", "sld", "AlternateContent", "Choice", "Fallback"].includes(ancestor.name),
         )) ||
       (extension === ".odp" &&
-        node.name === "page-thumbnail" &&
+        (node.name === "page-thumbnail" ||
+          (node.name === "frame" &&
+            namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS &&
+            ODP_NOTES_PLACEHOLDERS.has(
+              odfAttribute(tag.attributes, "class", [...stack, node], ODF_PRESENTATION_NS) ?? "",
+            ))) &&
         stack.some((ancestor) => ancestor.name === "notes")) ||
       // Drawings anchored in a cell, even inline in its text, are not cell data.
       (extension === ".ods" &&
