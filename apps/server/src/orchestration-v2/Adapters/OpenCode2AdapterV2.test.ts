@@ -2160,6 +2160,50 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("asks a multiselect form for at least its minItems choices", () =>
+    Effect.gen(function* () {
+      const { runtime, thread } = yield* resumed([
+        out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+        promptAccepted,
+        event("form.created", {
+          form: {
+            ...colorForm,
+            fields: [
+              {
+                key: "colors",
+                title: "Colors",
+                type: "multiselect",
+                required: true,
+                minItems: 2,
+                options: [
+                  { value: "red", label: "Red" },
+                  { value: "blue", label: "Blue" },
+                ],
+              },
+            ],
+          },
+        }),
+      ]);
+      const asked = yield* runtime.events.pipe(
+        Stream.filter(
+          (event) =>
+            event.type === "turn_item.updated" && event.turnItem.type === "user_input_request",
+        ),
+        Stream.runHead,
+        Effect.map(Option.getOrUndefined),
+        Effect.forkScoped,
+      );
+      yield* runtime.startTurn(turnInput(thread));
+      const item = yield* Fiber.join(asked);
+      assert.equal(
+        item?.type === "turn_item.updated" && item.turnItem.type === "user_input_request"
+          ? item.turnItem.questions[0]?.minSelections
+          : undefined,
+        2,
+      );
+    }),
+  );
+
   it.effect("asks a subagent's permission request on the parent thread's turn", () =>
     Effect.gen(function* () {
       const child = "ses_f0e5aa64cffelFnoQRL0DAA9BH";
