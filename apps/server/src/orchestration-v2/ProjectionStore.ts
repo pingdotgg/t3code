@@ -1241,7 +1241,8 @@ const endedAtMillis = (completedAt: DateTime.Utc | string | null) =>
       ? Date.parse(completedAt)
       : DateTime.toEpochMillis(completedAt);
 
-// Stop resends an ended task's records to clients holding stale copies; that is not activity.
+// Stop cancels stale tasks and resends ended ones to clients holding stale copies. Neither is
+// activity; a subagent completing or failing still is.
 const repeatsEndedSubagentRecord = (
   previous: SubagentRecordEnd | undefined,
   next: SubagentRecordEnd,
@@ -1275,7 +1276,8 @@ export function applyToProjection(
   const base =
     isThreadBookkeepingEvent(event) ||
     (record !== undefined &&
-      repeatsEndedSubagentRecord(previousSubagentRecord(projection, event), record))
+      (record.status === "cancelled" ||
+        repeatsEndedSubagentRecord(previousSubagentRecord(projection, event), record)))
       ? projection
       : {
           ...projection,
@@ -2911,9 +2913,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             yield* writeThreadTouches(sql, new Map([[rewrittenThreadId, deferredUpdatedAt]]));
           }
           const record = endedSubagentRecordWrite(event);
-          const repeatsEndedRecord =
+          const subagentCleanup =
             record !== undefined &&
-            repeatsEndedSubagentRecord(yield* storedSubagentRecord(event), record);
+            (record.status === "cancelled" ||
+              repeatsEndedSubagentRecord(yield* storedSubagentRecord(event), record));
           switch (event.type) {
             case "thread.pull-request-link-updated": {
               const thread = yield* getThread(event.threadId);
@@ -3856,7 +3859,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             event.type !== "thread.provider-switched" &&
             event.type !== "thread.guest-share-updated" &&
             !isThreadBookkeepingEvent(event) &&
-            !repeatsEndedRecord
+            !subagentCleanup
           ) {
             const updatedAt = yield* encodeThreadUpdatedAt(event.occurredAt);
             if (batch !== undefined) batch.threadTouches.set(event.threadId, updatedAt);
