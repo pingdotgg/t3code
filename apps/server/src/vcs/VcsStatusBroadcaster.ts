@@ -17,6 +17,7 @@ import * as Ref from "effect/Ref";
 import * as References from "effect/References";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 import type {
@@ -47,6 +48,7 @@ const VCS_STATUS_REFRESH_FAILURE_BASE_DELAY = Duration.seconds(30);
 const VCS_STATUS_REFRESH_FAILURE_MAX_DELAY = Duration.minutes(15);
 // Polls that publish nothing back off up to this; any published change resumes the interval.
 const VCS_STATUS_IDLE_POLL_MAX_DELAY = Duration.minutes(5);
+const VCS_STATUS_BACKGROUND_POLL_CONCURRENCY = 4;
 const VCS_STATUS_CACHE_CAPACITY = 256;
 const MAX_FAILURE_DIAGNOSTIC_VALUES = 8;
 // A held index.lock fails the read, and its removal moves no HEAD to trigger another.
@@ -450,6 +452,7 @@ export const make = Effect.gen(function* () {
           else activeRemoteReads.set(cwd, remaining);
         }).pipe(Effect.andThen(trimCachedStatuses)),
     );
+  const backgroundRemotePolls = yield* Semaphore.make(VCS_STATUS_BACKGROUND_POLL_CONCURRENCY);
   const pollersRef = yield* SynchronizedRef.make(new Map<string, ActiveRemotePoller>());
   const headWatchersRef = yield* SynchronizedRef.make(new Map<string, ActiveHeadWatcher>());
   // A refresh that started after a request saw every change that request could mean, so queued
@@ -1026,27 +1029,42 @@ export const make = Effect.gen(function* () {
         return activeInterval;
       }
 
-      const demandCwds = yield* Ref.get(demandCwdsRef);
-      const shouldRun =
-        needsInitialRefresh ||
-        (yield* Effect.forEach(
-          [...demandCwds.keys()],
-          (demandCwd) =>
-            backgroundPolicy.shouldRunScopeWork({
-              type: "vcs-status",
-              cwd: demandCwd,
-            }),
-          { concurrency: "unbounded" },
-        )).some(Boolean);
-      if (!shouldRun) {
-        return activeInterval;
-      }
+      const admitted = yield* backgroundRemotePolls.withPermit(
+        Effect.gen(function* () {
+          // Configuration and demand may have changed while a different checkout held a permit.
+          const pollInterval = yield* automaticFetchInterval;
+          const interval = Duration.isZero(pollInterval)
+            ? DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL
+            : pollInterval;
+          if (Duration.isZero(pollInterval) && !needsInitialRefresh) {
+            return { interval, exit: null };
+          }
 
-      const exit = yield* refreshRemoteStatus(cwd, {
-        refreshUpstream: !Duration.isZero(configuredInterval),
-        policyCwds: [...demandCwds.keys()],
-        inputsAtLocalRead: inputsAtLocalReadRef,
-      }).pipe(Effect.exit);
+          const demandCwds = yield* Ref.get(demandCwdsRef);
+          if (demandCwds.size === 0) return { interval, exit: null };
+          const shouldRun =
+            needsInitialRefresh ||
+            (yield* Effect.forEach(
+              [...demandCwds.keys()],
+              (demandCwd) =>
+                backgroundPolicy.shouldRunScopeWork({
+                  type: "vcs-status",
+                  cwd: demandCwd,
+                }),
+              { concurrency: "unbounded" },
+            )).some(Boolean);
+          if (!shouldRun) return { interval, exit: null };
+
+          const exit = yield* refreshRemoteStatus(cwd, {
+            refreshUpstream: !Duration.isZero(pollInterval),
+            policyCwds: [...demandCwds.keys()],
+            inputsAtLocalRead: inputsAtLocalReadRef,
+          }).pipe(Effect.exit);
+          return { interval, exit };
+        }),
+      );
+      const { interval: effectiveInterval, exit } = admitted;
+      if (exit === null) return effectiveInterval;
       const changes = activity.changes;
       if (Exit.isSuccess(exit)) {
         yield* Ref.set(needsInitialRefreshRef, false);
@@ -1056,7 +1074,7 @@ export const make = Effect.gen(function* () {
           ticks: 0,
           activity: changes,
         });
-        return activeInterval;
+        return effectiveInterval;
       }
       yield* Ref.set(idleRef, { streak: 0, ticks: 0, activity: changes });
 
@@ -1069,7 +1087,7 @@ export const make = Effect.gen(function* () {
         consecutiveFailuresRef,
         (count) => count + 1,
       );
-      const nextDelay = remoteRefreshFailureDelay(consecutiveFailures, activeInterval);
+      const nextDelay = remoteRefreshFailureDelay(consecutiveFailures, effectiveInterval);
       yield* Effect.logWarning("VCS remote status refresh failed", {
         cwdLength: cwd.length,
         ...remoteRefreshFailureDiagnostics(exit.cause),
