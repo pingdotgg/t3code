@@ -397,6 +397,8 @@ it("splits long replies without losing content or cutting surrogate pairs", () =
     "我修复了这个错误。测试全部通过。",
     "现在可以合并了。",
   ]);
+  const ar = "هل فشل الاختبار؟ هل كان المنفذ مشغولا الآن؟";
+  expect(splitReadAloudText(ar, 30)).toEqual(["هل فشل الاختبار؟", "هل كان المنفذ مشغولا الآن؟"]);
 });
 
 it("picks speech up from the start of a word's sentence, unless that runs too long", () => {
@@ -404,6 +406,11 @@ it("picks speech up from the start of a word's sentence, unless that runs too lo
   expect(readAloudSentenceStart(text, text.indexOf("terminal"))).toBe(text.indexOf("Streams"));
   expect(readAloudSentenceStart(text, text.indexOf("manifest"))).toBe(text.indexOf("Reads"));
   expect(readAloudSentenceStart(text, 2)).toBe(0);
+  for (const [spoken, word, sentence] of [
+    ["هل فشل الاختبار؟ نعم، كان المنفذ مشغولا.", "المنفذ", "نعم"],
+    ["ٹیسٹ ناکام ہوا۔ سرور دوبارہ شروع کریں۔", "دوبارہ", "سرور"],
+  ] as const)
+    expect(readAloudSentenceStart(spoken, spoken.indexOf(word))).toBe(spoken.indexOf(sentence));
   const long = `${"word ".repeat(100)}end`;
   expect(readAloudSentenceStart(long, long.indexOf("end"))).toBe(long.indexOf("end"));
 });
