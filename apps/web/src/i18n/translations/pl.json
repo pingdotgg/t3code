@@ -24848,5 +24848,19 @@
   "ca834f7ebabb9f37": [["label"], ": wykorzystano ", ["used"], "% na ", ["accounts"], " kontach"],
   "39b83a62239554fc": "Zresetuj kierunek pasków limitów użycia do domyślnego",
   "1d28859f957f9a4b": "Wykorzystano",
-  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"]
+  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"],
+  "b4f9f143138dc20f": ["Nie udało się usunąć danych w ", ["environments"], "."],
+  "66530f7f50333506": ["Nie udało się połączyć z ", ["environments"], "."],
+  "f278a5dceb56b6ad": ["Nie udało się usunąć danych w ", ["environments"], ". Spróbuj ponownie."],
+  "05f2ddb1aacbc3b4": [
+    "Nie udało się połączyć z ",
+    ["environments"],
+    ", więc dane tam nie zostały usunięte. Wybierz „Usuń mimo to”, aby je tam zostawić."
+  ],
+  "6834025c038f028b": "Usuń mimo to",
+  "071d7c6a39a1c08f": [
+    "Brak połączenia: ",
+    ["environments"],
+    ". Dane tego profilu nie zostaną tam usunięte."
+  ]
 }

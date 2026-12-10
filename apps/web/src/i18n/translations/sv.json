@@ -23054,5 +23054,15 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % använt över ", ["accounts"], " konton"],
   "39b83a62239554fc": "Återställ riktning för användningsgränsstaplar till standard",
   "1d28859f957f9a4b": "Använt",
-  "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"]
+  "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"],
+  "b4f9f143138dc20f": ["Data på ", ["environments"], " kunde inte tas bort."],
+  "66530f7f50333506": ["Kunde inte nå ", ["environments"], "."],
+  "f278a5dceb56b6ad": ["Data på ", ["environments"], " kunde inte tas bort. Försök igen."],
+  "05f2ddb1aacbc3b4": [
+    "Kunde inte nå ",
+    ["environments"],
+    ", så data där togs inte bort. Välj ”Ta bort ändå” för att lämna kvar den."
+  ],
+  "6834025c038f028b": "Ta bort ändå",
+  "071d7c6a39a1c08f": ["Inte ansluten: ", ["environments"], ". Profilens data där tas inte bort."]
 }

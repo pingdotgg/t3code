@@ -23221,5 +23221,23 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% usado em ", ["accounts"], " contas"],
   "39b83a62239554fc": "Redefinir a direção das barras de limite de uso para o padrão",
   "1d28859f957f9a4b": "Usado",
-  "4817dcff4ca87b3a": [["elapsed"], "% usado até agora"]
+  "4817dcff4ca87b3a": [["elapsed"], "% usado até agora"],
+  "b4f9f143138dc20f": ["Não foi possível excluir os dados em ", ["environments"], "."],
+  "66530f7f50333506": ["Não foi possível conectar a ", ["environments"], "."],
+  "f278a5dceb56b6ad": [
+    "Não foi possível excluir os dados em ",
+    ["environments"],
+    ". Tente novamente."
+  ],
+  "05f2ddb1aacbc3b4": [
+    "Não foi possível conectar a ",
+    ["environments"],
+    ", então os dados lá não foram excluídos. Escolha “Remover mesmo assim” para deixá-los onde estão."
+  ],
+  "6834025c038f028b": "Remover mesmo assim",
+  "071d7c6a39a1c08f": [
+    "Não conectado: ",
+    ["environments"],
+    ". Os dados deste perfil lá não serão excluídos."
+  ]
 }

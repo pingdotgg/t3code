@@ -23320,5 +23320,23 @@
   "ca834f7ebabb9f37": [["label"], " : ", ["used"], " % utilisé sur ", ["accounts"], " comptes"],
   "39b83a62239554fc": "Réinitialiser le sens des barres de limite d’utilisation à la valeur par défaut",
   "1d28859f957f9a4b": "Utilisé",
-  "4817dcff4ca87b3a": [["elapsed"], " % utilisé à ce stade"]
+  "4817dcff4ca87b3a": [["elapsed"], " % utilisé à ce stade"],
+  "b4f9f143138dc20f": ["Impossible de supprimer ses données sur ", ["environments"], "."],
+  "66530f7f50333506": ["Impossible de joindre ", ["environments"], "."],
+  "f278a5dceb56b6ad": [
+    "Impossible de supprimer ses données sur ",
+    ["environments"],
+    ". Réessayez."
+  ],
+  "05f2ddb1aacbc3b4": [
+    "Impossible de joindre ",
+    ["environments"],
+    ", ses données n’y ont donc pas été supprimées. Choisissez « Supprimer quand même » pour les y laisser."
+  ],
+  "6834025c038f028b": "Supprimer quand même",
+  "071d7c6a39a1c08f": [
+    "Non connecté : ",
+    ["environments"],
+    ". Les données de ce profil n’y seront pas supprimées."
+  ]
 }

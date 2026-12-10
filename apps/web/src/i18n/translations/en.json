@@ -22913,5 +22913,19 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% used across ", ["accounts"], " accounts"],
   "39b83a62239554fc": "Reset usage limit bar direction to default",
   "1d28859f957f9a4b": "Used",
-  "4817dcff4ca87b3a": [["elapsed"], "% used by now"]
+  "4817dcff4ca87b3a": [["elapsed"], "% used by now"],
+  "b4f9f143138dc20f": ["Its data on ", ["environments"], " could not be deleted."],
+  "66530f7f50333506": ["Couldn't reach ", ["environments"], "."],
+  "f278a5dceb56b6ad": ["Its data on ", ["environments"], " could not be deleted. Try again."],
+  "05f2ddb1aacbc3b4": [
+    "Couldn't reach ",
+    ["environments"],
+    ", so its data there was not deleted. Remove anyway to leave that data in place."
+  ],
+  "6834025c038f028b": "Remove anyway",
+  "071d7c6a39a1c08f": [
+    "Not connected: ",
+    ["environments"],
+    ". This profile's data there won't be deleted."
+  ]
 }
