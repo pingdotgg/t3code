@@ -203,6 +203,7 @@ import {
 import {
   applyToProjection,
   emptyProjection,
+  isSilentRunForShell,
   isSnoozed,
   threadShellFromProjection,
   ProjectionStoreV2,
@@ -8277,7 +8278,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : run.id === command.restartContinuationOfRunId,
     )?.delegatedTaskId;
 
-    if (projection.thread.settledOverride !== null) {
+    // A scheduled check keeps the thread's override: a settled thread stays settled until
+    // wakeSettledThread reopens it, and a reopened one stays open.
+    if (projection.thread.settledOverride !== null && command.scheduledTaskId === undefined) {
       const now = yield* DateTime.now;
       const thread: OrchestrationV2AppThread = {
         ...projection.thread,
@@ -18905,6 +18908,70 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
   });
+  // A scheduled check leaves a settled thread settled. The thread returns, as a dispatch would
+  // return it, once a run from after the settle reports or fails, or a question comes up.
+  // A settled thread cannot be running, so only a run that kept it settled is that new. The
+  // ended run decides for itself, so a newer queued check cannot hide its report.
+  const wakeSettledThread = (threadId: ThreadId, endedRunId?: RunId) =>
+    threadDispatch
+      .withLock(
+        threadId,
+        Effect.gen(function* () {
+          const thread = yield* projectionStore.getThread(threadId);
+          const settledAt = thread.settledOverride === "settled" ? thread.settledAt : null;
+          if (settledAt === null) return;
+          const since = (at: DateTime.Utc | null | undefined) =>
+            at != null && !DateTime.isLessThan(at, settledAt);
+          if (endedRunId === undefined) {
+            const shell = yield* projectionStore.getThreadShell(threadId);
+            if (!since(shell?.pendingRuntimeRequest?.createdAt)) return;
+          } else {
+            const records = yield* projectionStore.getThreadRecords(
+              threadId,
+              ["runs", "messages", "turnItems"],
+              {
+                runIds: [endedRunId],
+                messageRunIds: [endedRunId],
+                turnItemRunIds: [endedRunId],
+                turnItemTypes: ["compaction"],
+                turnItemStatuses: ["failed"],
+              },
+            );
+            const run = records.runs.find((candidate) => candidate.id === endedRunId);
+            const reported =
+              run !== undefined &&
+              (run.status === "completed" || run.status === "failed") &&
+              since(run.requestedAt) &&
+              !isSilentRunForShell(run, records);
+            if (!reported) return;
+          }
+          const now = yield* DateTime.now;
+          yield* writeSystemEvents([
+            {
+              type: "thread.unsettled",
+              threadId,
+              providerInstanceId: thread.providerInstanceId,
+              occurredAt: now,
+              payload: {
+                ...thread,
+                settledOverride: null,
+                settledAt: null,
+                unsettledAt: now,
+                updatedAt: now,
+              },
+            },
+          ]);
+        }),
+      )
+      .pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Failed to reopen a settled thread for a scheduled run", {
+            threadId,
+            cause,
+          }),
+        ),
+      );
+
   const handleRunUpdate = Effect.fn("Orchestrator.handleRunUpdate")(
     function* (stored: OrchestrationV2StoredEvent, afterCaptureFailure = false) {
       if (stored.event.type !== "run.updated") return;
@@ -18914,6 +18981,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // while writing child events, so nesting parent inside child would invert the order.
       // The keyed semaphores are neither reentrant nor deadlock-aware.
       const terminal = delegatedTaskTerminalStatus(run.status) !== null;
+      if (terminal) yield* wakeSettledThread(threadId, run.id);
       const awaitingCapture = terminal && (yield* awaitsCheckpointCapture(run));
       if (awaitingCapture) yield* reactAfterFailedCapture(stored);
       if (terminal && !awaitingCapture) {
@@ -19059,6 +19127,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       withoutParentSpan,
       Effect.forkScoped,
     );
+
+  // A question or approval needs the user while its run still works.
+  yield* Stream.merge(
+    eventSink.stream({
+      afterSequence: terminalEventsAfterSequence,
+      eventType: "runtime-request.updated",
+    }),
+    eventSink.stream({
+      afterSequence: terminalEventsAfterSequence,
+      eventType: "turn-item.updated",
+    }),
+  ).pipe(
+    Stream.filter(
+      ({ event }) =>
+        (event.type === "runtime-request.updated" && event.payload.status === "pending") ||
+        (event.type === "turn-item.updated" &&
+          event.payload.status === "waiting" &&
+          (event.payload.type === "secret_request" || event.payload.type === "link_request")),
+    ),
+    Stream.runForEach(({ event }) =>
+      threadReactions.run(event.threadId, wakeSettledThread(event.threadId)),
+    ),
+    withoutParentSpan,
+    Effect.forkScoped,
+  );
 
   yield* eventSink
     .stream({ afterSequence: terminalEventsAfterSequence, eventType: "provider-turn.updated" })

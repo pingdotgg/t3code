@@ -2103,9 +2103,10 @@ export function threadShellFromProjection(
         (left, right) =>
           DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
       )[0] ?? null;
-  // T3 Code's own idle compactions stay out of the shell unless they fail, so thread lists,
-  // notifications and the relay keep presenting the user's last turn.
-  const runs = projection.runs.filter((run) => !isSilentRunForShell(run, projection));
+  // T3 Code's own idle compactions and scheduled runs that said nothing stay out of the shell
+  // unless they fail, so thread lists, notifications and the relay keep presenting the last turn.
+  const silentRuns = projection.runs.filter((run) => isSilentRunForShell(run, projection));
+  const runs = projection.runs.filter((run) => !silentRuns.includes(run));
   const latestRun =
     usageLimitRunPresentedAsLatest(
       runs,
@@ -2131,7 +2132,12 @@ export function threadShellFromProjection(
   );
 
   const userMessages = projection.messages
-    .filter((message) => message.role === "user" && idleCompactionOf(message) === undefined)
+    .filter(
+      (message) =>
+        message.role === "user" &&
+        idleCompactionOf(message) === undefined &&
+        !silentRuns.some((run) => run.userMessageId === message.id),
+    )
     .toSorted(
       (left, right) =>
         DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
@@ -2334,17 +2340,41 @@ function activeProviderGoalForShell(
   return providerThreads.find((thread) => thread.id === activeProviderThreadId)?.goal ?? null;
 }
 
-function isSilentRunForShell(
+/** A run the shell leaves out, so the thread stays where its earlier turn left it. */
+export function isSilentRunForShell(
   run: OrchestrationV2ThreadProjection["runs"][number],
   projection: Pick<OrchestrationV2ThreadProjection, "messages" | "turnItems">,
 ): boolean {
   return (
-    run.status !== "failed" &&
+    (run.status !== "failed" &&
+      projection.messages.some(
+        (message) => message.id === run.userMessageId && idleCompactionOf(message) !== undefined,
+      ) &&
+      !projection.turnItems.some(
+        (item) => item.runId === run.id && item.type === "compaction" && item.status === "failed",
+      )) ||
+    isEmptyScheduledRunForShell(run, projection)
+  );
+}
+
+/**
+ * A scheduled run that completed without a report, such as a monitor that found nothing. It
+ * keeps its history, but the thread stays where its earlier turn left it. A steer or an answer
+ * in the run makes it a normal turn.
+ */
+function isEmptyScheduledRunForShell(
+  run: OrchestrationV2ThreadProjection["runs"][number],
+  projection: Pick<OrchestrationV2ThreadProjection, "messages">,
+): boolean {
+  return (
+    run.status === "completed" &&
+    run.output === undefined &&
     projection.messages.some(
-      (message) => message.id === run.userMessageId && idleCompactionOf(message) !== undefined,
+      (message) => message.id === run.userMessageId && message.scheduledTaskId !== undefined,
     ) &&
-    !projection.turnItems.some(
-      (item) => item.runId === run.id && item.type === "compaction" && item.status === "failed",
+    !projection.messages.some(
+      (message) =>
+        message.runId === run.id && message.id !== run.userMessageId && message.text.trim() !== "",
     )
   );
 }
@@ -10430,15 +10460,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ),
         );
 
-    // Mirror idleCompactionOf, including JavaScript trim whitespace.
+    // A message's text with JavaScript trim whitespace removed.
+    const trimmedText = (
+      payload: Statement.Fragment,
+    ) => sql`trim(json_extract(${payload}, '$.text'),
+      char(9, 10, 11, 12, 13, 32, 160, 5760, 8192, 8193, 8194, 8195,
+        8196, 8197, 8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288, 65279)
+    )`;
+    // Mirror idleCompactionOf.
     const isIdleCompactionMessage = (alias: string) => {
       const payload = sql.literal(`${alias}.payload_json`);
       return sql`(
         ${sql.literal(`${alias}.role`)} = 'user'
-        AND lower(trim(json_extract(${payload}, '$.text'),
-          char(9, 10, 11, 12, 13, 32, 160, 5760, 8192, 8193, 8194, 8195,
-            8196, 8197, 8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288, 65279)
-        )) = ${IDLE_COMPACTION_TEXT}
+        AND lower(${trimmedText(payload)}) = ${IDLE_COMPACTION_TEXT}
         AND coalesce(json_array_length(${payload}, '$.attachments'), 0) = 0
         AND (
           json_extract(${payload}, '$.idleCompaction') IS NOT NULL
@@ -10449,10 +10483,28 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         )
       )`;
     };
+    // Mirrors isEmptyScheduledRunForShell.
+    const isEmptyScheduledShellRun = (alias: string) => {
+      const run = sql.literal(alias);
+      return sql`(
+        ${run}.status = 'completed'
+        AND json_extract(${run}.payload_json, '$.output') IS NULL
+        AND EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_messages scheduled_prompt
+          WHERE scheduled_prompt.message_id = json_extract(${run}.payload_json, '$.userMessageId')
+            AND json_extract(scheduled_prompt.payload_json, '$.scheduledTaskId') IS NOT NULL
+        ) AND NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_messages run_message
+          WHERE run_message.run_id = ${run}.run_id
+            AND run_message.message_id <> json_extract(${run}.payload_json, '$.userMessageId')
+            AND ${trimmedText(sql.literal("run_message.payload_json"))} <> ''
+        )
+      )`;
+    };
     // Mirrors isSilentRunForShell.
     const isSilentShellRun = (alias: string) => {
       const run = sql.literal(alias);
-      return sql`(
+      return sql`((
         ${run}.status <> 'failed'
         AND EXISTS (
           SELECT 1 FROM orchestration_v2_projection_messages prompt
@@ -10463,6 +10515,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           WHERE compaction.thread_id = ${run}.thread_id AND compaction.run_id = ${run}.run_id
             AND compaction.type = 'compaction'
             AND compaction.status = 'failed'
+        )
+      ) OR ${isEmptyScheduledShellRun(alias)})`;
+    };
+    // The prompt of a scheduled run that said nothing, which the shell leaves out with its run.
+    const isEmptyScheduledPrompt = (alias: string) => {
+      const message = sql.literal(alias);
+      return sql`(
+        json_extract(${message}.payload_json, '$.scheduledTaskId') IS NOT NULL
+        AND EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_runs prompted_run
+          WHERE prompted_run.run_id = ${message}.run_id
+            AND json_extract(prompted_run.payload_json, '$.userMessageId') = ${message}.message_id
+            AND ${isEmptyScheduledShellRun("prompted_run")}
         )
       )`;
     };
@@ -10678,6 +10743,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 WHERE message.thread_id = t.thread_id
                   AND message.role = 'user'
                   AND NOT ${isIdleCompactionMessage("message")}
+                  AND NOT ${isEmptyScheduledPrompt("message")}
                 ORDER BY message.updated_at DESC, message.message_id DESC
                 LIMIT 1
               ) AS latest_user_message_at,
@@ -11035,6 +11101,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 FROM orchestration_v2_projection_messages message
                 WHERE message.thread_id = t.thread_id AND message.role = 'user'
                   AND NOT ${isIdleCompactionMessage("message")}
+                  AND NOT ${isEmptyScheduledPrompt("message")}
                 ORDER BY message.updated_at DESC, message.message_id DESC
                 LIMIT 1
               ) AS latest_user_message_at,

@@ -205,10 +205,11 @@ export function createInboxReturnTracker() {
     string,
     {
       working: boolean;
-      pending: { deadline: number; completedAt: number | null } | null;
+      pending: { deadline: number; completedAt: number | null; fellBack: boolean } | null;
       placement: string | null;
       endedAt: number | null;
       orderedAt: string | null;
+      workingRequestedAt: number | null;
     }
   >();
   const returns = new Map<string, number>();
@@ -233,7 +234,7 @@ export function createInboxReturnTracker() {
         for (const [key, state] of states) {
           if (state.pending !== null && state.pending.deadline <= at) {
             state.working = false;
-            returns.set(key, state.pending.completedAt ?? at);
+            if (!state.pending.fellBack) returns.set(key, state.pending.completedAt ?? at);
             state.pending = null;
           }
         }
@@ -309,12 +310,22 @@ export function createInboxReturnTracker() {
         // Background work can return without a new completion, so keep its observed return time.
         const completedAt =
           endedAt !== previous?.endedAt ? endedAt : (previous.pending?.completedAt ?? null);
+        // A run that said nothing leaves the shell on an earlier run, so the thread did not return.
+        const requestedAt = toSortableTimestamp(thread.latestRun?.requestedAt ?? undefined);
+        const fellBack =
+          !actual &&
+          previous?.workingRequestedAt != null &&
+          (requestedAt ?? 0) < previous.workingRequestedAt;
         const pending =
           !actual && previous?.working && !actionable && !moved && !excluded && !endedLongAgo
-            ? { deadline: previous.pending?.deadline ?? at + WORKING_EXIT_GRACE_MS, completedAt }
+            ? {
+                deadline: previous.pending?.deadline ?? at + WORKING_EXIT_GRACE_MS,
+                completedAt,
+                fellBack,
+              }
             : null;
         const working = actual || (pending !== null && pending.deadline > at);
-        if (previous?.working && !working) returns.set(key, completedAt ?? at);
+        if (previous?.working && !working && !fellBack) returns.set(key, completedAt ?? at);
         // A move seen after the return replaces it, whatever the client and server clocks say.
         const orderedAt = thread.activeOrderAt ?? null;
         if (previous !== undefined && previous.orderedAt !== orderedAt) returns.delete(key);
@@ -324,6 +335,11 @@ export function createInboxReturnTracker() {
           placement,
           endedAt,
           orderedAt,
+          workingRequestedAt: actual
+            ? requestedAt
+            : working
+              ? (previous?.workingRequestedAt ?? null)
+              : null,
         });
       }
       for (const key of states.keys()) {
