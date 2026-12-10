@@ -23219,9 +23219,9 @@
   "db00c929f2ff47c0": "Direcionar ou iniciar",
   "8f978068b714399f": "Direciona o turno atual quando ele pode receber novas instruções. Caso contrário, funciona como “Enfileirar”, que inicia um novo turno quando a thread está ociosa.",
   "59d9c903ef654530": "Apenas direcionar",
-  "2749811b5f261fac": "Direciona o turno atual, como ao direcionar pelo editor de mensagens. Sem turno para direcionar, nada é enviado e a execução falha. A primeira execução inicia a thread.",
+  "ed02c575209bfd0a": "Direciona o turno atual, como ao direcionar pelo editor de mensagens. Se a thread estiver ociosa, nada é enviado e a execução falha. Se o turno terminar bem quando o prompt chegar, o prompt inicia um novo turno. Uma tarefa que ainda não tem thread inicia uma.",
   "0b6bdf8ad971a35b": "Reiniciar",
-  "4a48d9f96b887c5c": "Para o turno atual e recomeça com este prompt, como ao reiniciar pelo editor de mensagens. Sem turno para reiniciar, nada é enviado e a execução falha. A primeira execução inicia a thread.",
+  "8a3b95a046dadcd0": "Para o turno atual e recomeça com este prompt, como ao reiniciar pelo editor de mensagens. Se a thread estiver ociosa, nada é enviado e a execução falha. Se o turno terminar bem quando o prompt chegar, o prompt inicia um novo turno. Uma tarefa que ainda não tem thread inicia uma.",
   "7434809c62781474": "Na fila",
   "bbf04c5214fca9bb": "Entrega"
 }

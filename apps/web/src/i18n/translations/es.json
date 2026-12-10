@@ -23211,9 +23211,9 @@
   "db00c929f2ff47c0": "Redirigir o iniciar",
   "8f978068b714399f": "Redirige el turno actual cuando puede recibir nuevas instrucciones. Si no, funciona como «En cola», que inicia un turno nuevo cuando el hilo está inactivo.",
   "59d9c903ef654530": "Solo redirigir",
-  "2749811b5f261fac": "Redirige el turno actual, como al redirigir desde el cuadro de mensaje. Si no hay ningún turno que redirigir, no se envía nada y la ejecución falla. La primera ejecución inicia el hilo.",
+  "ed02c575209bfd0a": "Redirige el turno actual, como al redirigir desde el cuadro de mensaje. Si el hilo está inactivo, no se envía nada y la ejecución falla. Si el turno termina justo cuando llega el prompt, el prompt inicia un turno nuevo. Una tarea que aún no tiene hilo inicia uno.",
   "0b6bdf8ad971a35b": "Reiniciar",
-  "4a48d9f96b887c5c": "Detiene el turno actual y empieza de nuevo con este prompt, como al reiniciar desde el cuadro de mensaje. Si no hay ningún turno que reiniciar, no se envía nada y la ejecución falla. La primera ejecución inicia el hilo.",
+  "8a3b95a046dadcd0": "Detiene el turno actual y empieza de nuevo con este prompt, como al reiniciar desde el cuadro de mensaje. Si el hilo está inactivo, no se envía nada y la ejecución falla. Si el turno termina justo cuando llega el prompt, el prompt inicia un turno nuevo. Una tarea que aún no tiene hilo inicia uno.",
   "7434809c62781474": "En cola",
   "bbf04c5214fca9bb": "Entrega"
 }

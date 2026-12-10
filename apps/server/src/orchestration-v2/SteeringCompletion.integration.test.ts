@@ -16,6 +16,7 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   RuntimeRequestId,
+  ScheduledTaskId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   ThreadId,
   TurnItemId,
@@ -2908,6 +2909,88 @@ it.effect("refuses an agent's steer into a turn blocked on a live question", () 
       yield* orchestrator.dispatch(send("relay", "mcp"));
       yield* worker.drain();
       assert.lengthOf(steered, 2);
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
+it.effect("a scheduled steer waits behind a request that lands after the scheduler's check", () =>
+  Effect.gen(function* () {
+    const { steered, layer, startFirstTurn } = yield* nextTurnSelectionHarness("scheduled-request");
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const threadId = yield* startFirstTurn;
+      const now = yield* DateTime.now;
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      const turn = projection.providerTurns[0]!;
+      const activeRunId = projection.runs[0]!.id;
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          {
+            id: EventId.make("approval"),
+            type: "runtime-request.updated",
+            threadId,
+            occurredAt: now,
+            payload: {
+              id: RuntimeRequestId.make("request:approval"),
+              nodeId: turn.nodeId,
+              providerTurnId: turn.id,
+              nativeRequestRef: null,
+              kind: "command",
+              status: "pending",
+              responseCapability: {
+                type: "live",
+                providerSessionId: projection.providerSessions[0]!.id,
+              },
+              createdAt: now,
+              resolvedAt: null,
+            },
+          },
+        ],
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("scheduled"),
+        threadId,
+        messageId: MessageId.make("message:scheduled"),
+        scheduledTaskId: ScheduledTaskId.make("task:watchdog"),
+        text: "Check on the subagents.",
+        attachments: [],
+        dispatchMode: { type: "steer_active", targetRunId: activeRunId },
+        deliveryIntent: "auto",
+        createdBy: "user",
+        creationSource: "server",
+      });
+      yield* worker.drain();
+      const queued = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+        (run) => run.status === "queued",
+      );
+      assert.isDefined(queued);
+      assert.deepEqual(steered, []);
+
+      const promote = (name: string, unattended: boolean) =>
+        orchestrator.dispatch({
+          type: "queued-message.promote-to-steer",
+          commandId: CommandId.make(name),
+          threadId,
+          queuedRunId: queued!.id,
+          targetRunId: activeRunId,
+          ...(unattended ? { unattended } : {}),
+        });
+      // The next occurrence's retry leaves the copy queued, in place.
+      yield* promote("retry", true).pipe(Effect.flip);
+      yield* worker.drain();
+      assert.deepEqual(steered, []);
+      const kept = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+        (run) => run.id === queued!.id,
+      );
+      assert.equal(kept?.status, "queued");
+      assert.equal(kept?.queuePosition, queued!.queuePosition);
+
+      // Send now from a person still steers it.
+      yield* promote("send-now", false);
+      yield* worker.drain();
+      assert.lengthOf(steered, 1);
     }).pipe(Effect.provide(layer));
   }),
 );

@@ -48,6 +48,7 @@ import {
   MAX_WEBHOOK_FILTERS,
   MIN_SCHEDULED_TASK_INTERVAL_MS,
   ProviderInstanceId,
+  reportedScheduledRunStatus,
   resolveEnvironmentMachineKind,
   scheduledTaskThreadMode,
   trimAsciiWhitespace,
@@ -870,7 +871,7 @@ function ScheduledTaskRow({
               gt`Not scheduled`
             )}
           </span>
-          {task.lastRunStatus === "succeeded" && task.lastRunQueued === true ? (
+          {reportedScheduledRunStatus(task) === "queued" ? (
             <Badge variant="outline">{gt({ context: "scheduled task run status" })`Queued`}</Badge>
           ) : task.lastRunStatus !== "never" ? (
             <Badge variant={statusVariant(task.lastRunStatus)}>

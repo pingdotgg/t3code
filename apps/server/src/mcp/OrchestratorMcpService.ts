@@ -70,6 +70,7 @@ import {
   resolveProjectProviderInstanceEnabled,
   liveQuestionRequestIds,
   SECRET_REQUEST_UNSAVED_NOTE,
+  reportedScheduledRunStatus,
 } from "@t3tools/contracts";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -334,10 +335,7 @@ function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): Orchestrato
     sendMode: task.sendMode,
     schedule: task.schedule,
     nextRunAt: task.nextRunAt,
-    lastRunStatus:
-      task.lastRunStatus === "succeeded" && task.lastRunQueued === true
-        ? "queued"
-        : task.lastRunStatus,
+    lastRunStatus: reportedScheduledRunStatus(task),
     ...(task.webhook?.url == null || !mayRun || task.blockedByPolicy !== undefined
       ? {}
       : { webhookUrl: task.webhook.url }),

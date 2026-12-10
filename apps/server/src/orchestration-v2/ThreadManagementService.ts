@@ -515,9 +515,8 @@ export interface ThreadManagementServiceShape {
     input: ThreadManagementSendInput,
   ) => Effect.Effect<ThreadManagementSendResult, ThreadManagementFailure>;
   /**
-   * Send now for a queued run, for automatic senders: moves its message into the running turn.
-   * False when a steer-or-start send would wait too: no turn is running, its provider takes new
-   * input only by restarting the turn, or a pending request would be answered by the message.
+   * Send now for a scheduled task's queued run: moves its message into the running turn only
+   * when it steers that turn as is. False, or a refused dispatch, leaves the message queued.
    */
   readonly steerQueuedRun: (input: {
     readonly threadId: ThreadId;
@@ -1079,10 +1078,15 @@ const make = Effect.gen(function* () {
       "providerSessions",
     ]);
     const steerableRun = latestSteerableRun(target);
+    // Early exits only; the orchestrator decides again under the thread lock.
     if (
       steerableRun === undefined ||
       target.runtimeRequests.some((request) => request.status === "pending") ||
-      providerTurnCapabilities(target, steerableRun)?.supportsActiveSteering !== true
+      providerTurnCapabilities(target, steerableRun)?.supportsActiveSteering !== true ||
+      !(yield* isProviderInstanceEnabledForProject({
+        projectId: target.thread.projectId,
+        instanceId: steerableRun.providerInstanceId,
+      }))
     ) {
       return false;
     }
@@ -1092,6 +1096,7 @@ const make = Effect.gen(function* () {
       threadId: input.threadId,
       queuedRunId: input.queuedRunId,
       targetRunId: steerableRun.id,
+      unattended: true,
     });
     return true;
   });

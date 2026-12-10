@@ -20,13 +20,13 @@ export const SCHEDULED_TASK_SEND_MODE_COPY: Record<
   steer: {
     label: msg({ context: "scheduled task delivery mode" })`Steer only`,
     description: msg(
-      "Steers the current turn, like steering from the composer. With no turn to steer, nothing is sent and the run fails. The first run starts the thread.",
+      "Steers the current turn, like steering from the composer. If the thread is idle, nothing is sent and the run fails. If the turn ends just as the prompt arrives, the prompt starts a new turn. A task with no thread yet starts one.",
     ),
   },
   restart: {
     label: msg({ context: "scheduled task delivery mode" })`Restart`,
     description: msg(
-      "Stops the current turn and starts over with this prompt, like restarting from the composer. With no turn to restart, nothing is sent and the run fails. The first run starts the thread.",
+      "Stops the current turn and starts over with this prompt, like restarting from the composer. If the thread is idle, nothing is sent and the run fails. If the turn ends just as the prompt arrives, the prompt starts a new turn. A task with no thread yet starts one.",
     ),
   },
 };

@@ -866,19 +866,18 @@ export const OrchestratorMcpScheduleTaskInput = Schema.Struct({
   bindToCurrentThread: Schema.optional(
     Schema.Boolean.annotate({
       description:
-        "Post here, else new thread per run. Unset: true in own project, else false; updates keep it.",
+        "Post here, else new thread per run. Unset: true in own project; updates keep it.",
     }),
   ),
   freshSession: Schema.optional(
     Schema.Boolean.annotate({
-      description:
-        "Runs share one thread but each starts a fresh session. Unbound: the first run makes the thread.",
+      description: "Runs share one thread, each in a fresh session.",
     }),
   ),
   sendMode: Schema.optional(
     Schema.Literals(["queue", "auto"]).annotate({
       description:
-        "Bound thread mid-turn: `queue` (default) waits for the turn to end; `auto` steers it. Use `auto` when its agent waits in one long turn. Not for freshSession.",
+        "`auto` steers the bound thread's running turn. Use it when its agent waits in one long turn.",
     }),
   ),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),

@@ -24844,9 +24844,9 @@
   "db00c929f2ff47c0": "Steruj lub rozpocznij",
   "8f978068b714399f": "Steruje bieżącą turą, gdy może ona przyjąć nowe dane. W przeciwnym razie działa jak Kolejkuj, czyli rozpoczyna nową turę, gdy wątek jest bezczynny.",
   "59d9c903ef654530": "Tylko steruj",
-  "2749811b5f261fac": "Steruje bieżącą turą, tak jak sterowanie z kompozytora. Gdy nie ma tury do sterowania, nic nie zostaje wysłane, a uruchomienie kończy się niepowodzeniem. Pierwsze uruchomienie rozpoczyna wątek.",
+  "ed02c575209bfd0a": "Steruje bieżącą turą, tak jak sterowanie z kompozytora. Gdy wątek jest bezczynny, nic nie zostaje wysłane, a uruchomienie kończy się niepowodzeniem. Jeśli tura kończy się w chwili, gdy dociera prompt, prompt rozpoczyna nową turę. Zadanie, które nie ma jeszcze wątku, rozpoczyna go.",
   "0b6bdf8ad971a35b": "Uruchom ponownie",
-  "4a48d9f96b887c5c": "Zatrzymuje bieżącą turę i zaczyna od nowa z tym promptem, tak jak ponowne uruchomienie z kompozytora. Gdy nie ma tury do ponownego uruchomienia, nic nie zostaje wysłane, a uruchomienie kończy się niepowodzeniem. Pierwsze uruchomienie rozpoczyna wątek.",
+  "8a3b95a046dadcd0": "Zatrzymuje bieżącą turę i zaczyna od nowa z tym promptem, tak jak ponowne uruchomienie z kompozytora. Gdy wątek jest bezczynny, nic nie zostaje wysłane, a uruchomienie kończy się niepowodzeniem. Jeśli tura kończy się w chwili, gdy dociera prompt, prompt rozpoczyna nową turę. Zadanie, które nie ma jeszcze wątku, rozpoczyna go.",
   "7434809c62781474": "W kolejce",
   "bbf04c5214fca9bb": "Dostarczanie"
 }
