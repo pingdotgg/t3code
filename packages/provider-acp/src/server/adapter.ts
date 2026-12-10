@@ -110,6 +110,7 @@ import {
   withTrackedChangedPaths,
   withUnknownChangedPaths,
   withTrackedPermissionToolCall,
+  type AcpPermissionRequest,
   type AcpPlanUpdate,
   type AcpAgentTerminalState,
   type AcpSessionModeState,
@@ -456,6 +457,11 @@ type AcpPromptOutcomeCheck = (
   options?: { readonly retired?: boolean },
 ) => Effect.Effect<AcpPromptOutcomeFailure | "completed" | undefined>;
 
+export interface AcpApprovalPresentation {
+  readonly requestKind?: ProviderRequestKind;
+  readonly prompt?: string;
+}
+
 export interface AcpAdapterV2Flavor {
   readonly buildAttachmentPrompt?: (input: {
     readonly text: string;
@@ -613,6 +619,12 @@ export interface AcpAdapterV2Flavor {
   readonly approvalOptions?: (
     request: EffectAcpSchema.RequestPermissionRequest,
   ) => ReadonlyArray<ProviderApprovalOption>;
+  /** Overrides card kind or prompt from vendor-specific permission fields without altering policy grants. */
+  readonly approvalPresentation?: (
+    request: EffectAcpSchema.RequestPermissionRequest,
+    parsed: AcpPermissionRequest,
+    tracked?: AcpToolCallState,
+  ) => AcpApprovalPresentation | undefined;
   /** Options T3 may answer with; the rest (e.g. Devin's bypass-permissions plan exit) are never sent. */
   readonly answerablePermissionOptions?: (
     request: EffectAcpSchema.RequestPermissionRequest,
@@ -888,8 +900,11 @@ export type AcpSubagentSessionEvent =
       readonly type: "state";
       readonly childSessionId: string;
       readonly parentSessionId: string;
-      readonly status: "running" | "completed" | "failed" | "cancelled";
+      /** Omitted leaves the activity unchanged. */
+      readonly status?: "running" | "completed" | "failed" | "cancelled";
       readonly result: string | null;
+      /** Omitted leaves the title unchanged. */
+      readonly title?: string | null;
     }
   | {
       readonly type: "delegation";
@@ -1262,6 +1277,10 @@ function acpUserMcpServers(
   );
 }
 
+function isGatewayRoutedHttpMcpServer(server: ResolvedMcpServer, endpoint: string): boolean {
+  return server.transport.type === "http" && server.transport.url.startsWith(`${endpoint}/up/`);
+}
+
 export function acpMcpContext(
   session: McpProviderSession.McpProviderSessionConfig | undefined,
   self: SelfInvocation,
@@ -1280,10 +1299,9 @@ export function acpMcpContext(
   const userServers = acpUserMcpServers(session.tools?.servers ?? [], resolveCommand);
   // The MCP gateway serves servers T3 signed in to at `<endpoint>/up/<name>`, with the session's
   // own bearer. Agents without HTTP MCP drop those, so they reach them through the stdio bridge.
-  const gatewayPrefix = `${session.endpoint}/up/`;
   const sourceServers = session.tools?.servers ?? [];
   const isRouted = (server: ResolvedMcpServer) =>
-    server.transport.type === "http" && server.transport.url.startsWith(gatewayPrefix);
+    isGatewayRoutedHttpMcpServer(server, session.endpoint);
   const bridgedUserServers: ReadonlyArray<EffectAcpSchema.McpServer> = [
     ...acpUserMcpServers(
       sourceServers.filter((server) => !isRouted(server)),
@@ -2345,6 +2363,9 @@ interface AcpNativeChildSession {
   result: string | null;
   delegationId: string | null;
   prompt: string;
+  title: string | null;
+  /** Announced without a state; counts as working once it gets work or sends traffic. */
+  activityUnset: boolean;
   subagent: ActiveAcpSubagent | undefined;
   owner: ActiveAcpTurn | undefined;
   readonly pending: Array<EffectAcpSchema.SessionNotification>;
@@ -2947,7 +2968,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const agentRequests = new Set<object>();
         const nativeChildren = new Map<string, AcpNativeChildSession>();
         const extractSubagentUpdate = (tool: AcpToolCallState) =>
-          flavor.extractSubagentSessionEvent !== undefined && !followsAgentWorkState
+          flavor.isProvisionalSubagentTool !== undefined && !followsAgentWorkState
             ? undefined
             : flavor.extractSubagentUpdate?.(tool);
         let turnAttached = yield* Deferred.make<boolean>();
@@ -5640,6 +5661,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               result: null,
               delegationId: null,
               prompt: "",
+              title: null,
+              activityUnset: false,
               subagent: undefined,
               owner: undefined,
               pending: [],
@@ -5716,20 +5739,24 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const rootSessionId = yield* Ref.get(activeSessionId);
           for (const [sessionId, child] of nativeChildren) {
             if (child.parentSessionId !== rootSessionId) continue;
+            // A launch tool keyed by the delegation id claims the child; otherwise the
+            // delegation makes the card.
             if (child.subagent === undefined && child.delegationId !== null) {
-              const subagent = context.subagents.get(child.delegationId);
+              const nativeTaskId = child.delegationId;
+              const launched = context.subagents.get(nativeTaskId);
+              yield* emitSubagent(context, {
+                nativeTaskId,
+                childSessionId: sessionId,
+                prompt: launched?.task.prompt ?? child.prompt,
+                title: launched?.task.title ?? child.title,
+                model: launched?.task.model ?? null,
+                status: "running",
+                result: child.result,
+              });
+              const subagent = context.subagents.get(nativeTaskId);
               if (subagent !== undefined) {
                 child.subagent = subagent;
                 child.owner = context;
-                yield* emitSubagent(context, {
-                  nativeTaskId: child.delegationId,
-                  childSessionId: sessionId,
-                  prompt: subagent.task.prompt,
-                  title: subagent.task.title,
-                  model: subagent.task.model,
-                  status: "running",
-                  result: child.result,
-                });
               }
             }
             const subagent = child.subagent;
@@ -5882,16 +5909,42 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (!followsAgentWorkState || flavor.extractSubagentSessionEvent === undefined)
             return false;
           const root = yield* Ref.get(activeSessionId);
-          const event = flavor.extractSubagentSessionEvent(notification);
+          const extracted = flavor.extractSubagentSessionEvent(notification);
+          // A message delegates only to an announced child, from its announced parent. Agents
+          // also publish a child's reply on the parent's session, addressed to the parent.
+          const delegated =
+            extracted?.type === "delegation"
+              ? nativeChildren.get(extracted.childSessionId)
+              : undefined;
+          const event =
+            extracted?.type === "delegation" &&
+            (delegated === undefined ||
+              (extracted.parentSessionId !== null &&
+                extracted.parentSessionId !== delegated.parentSessionId))
+              ? undefined
+              : extracted;
           if (event !== undefined) {
             if (yield* Ref.get(stoppedRunQuarantine)) return true;
+            const known = nativeChildren.has(event.childSessionId);
             const child = nativeChild(event.childSessionId);
-            child.parentSessionId = event.parentSessionId ?? child.parentSessionId;
             if (event.type === "state") {
-              yield* setNativeChildState(child, event.status, event.result);
+              // Only the announcement on the parent session sets ownership; a sender does not.
+              child.parentSessionId = event.parentSessionId;
+              if (event.title !== undefined) child.title = event.title;
+              if (event.status !== undefined) {
+                child.activityUnset = false;
+                yield* setNativeChildState(child, event.status, event.result);
+              } else if (!known) {
+                child.activityUnset = true;
+                child.status = "completed";
+              }
             } else {
               child.delegationId = event.delegationId;
               child.prompt = event.prompt;
+              if (child.activityUnset) {
+                child.activityUnset = false;
+                child.status = "running";
+              }
             }
             if (context !== null) yield* syncNativeChildren(context);
             const owner = nativeChildOwner(event.childSessionId);
@@ -5915,8 +5968,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             notification.sessionId === (yield* Ref.get(loadingSessionId))
           )
             return false;
+          // Children are announced before their traffic; other sessions keep their own routing.
+          if (!nativeChildren.has(notification.sessionId)) return false;
           if (yield* Ref.get(stoppedRunQuarantine)) return true;
           const update = notification.update;
+          const trafficChild = nativeChild(notification.sessionId);
+          if (trafficChild.activityUnset) {
+            trafficChild.activityUnset = false;
+            trafficChild.status = "running";
+          }
           if (update.sessionUpdate === "state_update") {
             const child = nativeChild(notification.sessionId);
             const unfinishedMessage =
@@ -6827,6 +6887,44 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               completedAt: now,
               updatedAt: now,
             },
+          });
+        });
+
+        /**
+         * The runtime leaves unbridged http servers out for an agent that does not accept http.
+         * Said once per native session, and again when the skipped set changes.
+         */
+        const noticedSkippedMcpServers = new Map<string, string>();
+        const emitSkippedMcpServersNotice = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
+          const setup = yield* Ref.get(activeSessionSetup);
+          if (
+            setup === null ||
+            (setup.acceptsHttpMcpServers ??
+              AcpSessionRuntime.acceptsHttpMcpServers(setup.initializeResult))
+          ) {
+            return;
+          }
+          const session = yield* mcpSessions.read(context.input.threadId);
+          const names =
+            session === undefined
+              ? []
+              : (session.tools?.servers ?? [])
+                  .filter(
+                    (server) =>
+                      server.transport.type === "http" &&
+                      !isGatewayRoutedHttpMcpServer(server, session.endpoint),
+                  )
+                  .map((server) => server.name);
+          const key = names.join("\n");
+          if (key === (noticedSkippedMcpServers.get(context.nativeThreadId) ?? "")) return;
+          noticedSkippedMcpServers.set(context.nativeThreadId, key);
+          if (names.length === 0) return;
+          yield* emitNotice(context, {
+            severity: "warning",
+            // The row shows one truncated line, so the names come first.
+            title: `MCP servers skipped: ${names.join(", ")}`,
+            description:
+              "This agent does not accept MCP servers that connect over HTTP, so T3 Code left them out of this session. Local command servers and signed-in servers routed through the Labs MCP gateway still work.",
           });
         });
 
@@ -8183,6 +8281,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         ) {
           yield* closeTextStreams(context);
           const parsed = parsePermissionRequest(params);
+          const tracked =
+            params.sessionId === (yield* Ref.get(activeSessionId))
+              ? context.tools.get(params.toolCall.toolCallId)
+              : undefined;
+          const presentation = flavor.approvalPresentation?.(params, parsed, tracked);
           const approvalOptions = flavor.approvalOptions?.(params);
           const nativeRequestId = params.toolCall.toolCallId;
           const requestId = yield* idAllocator.allocate.runtimeRequest({
@@ -8202,7 +8305,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           );
           const now = yield* DateTime.now;
           const nodeId = idAllocator.derive.approvalNode({ requestId });
-          const requestKind = providerRequestKind(parsed.kind);
+          const requestKind = presentation?.requestKind ?? providerRequestKind(parsed.kind);
+          const prompt = presentation?.prompt ?? parsed.detail;
           const nativeItemRef = { driver, nativeId: nativeRequestId, strength: "weak" as const };
           const ordinal = yield* resolveItemOrdinal(
             context,
@@ -8257,7 +8361,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             type: "approval_request",
             requestId,
             requestKind,
-            ...(parsed.detail === undefined ? {} : { prompt: parsed.detail }),
+            ...(prompt === undefined ? {} : { prompt }),
             ...(approvalOptions === undefined ? {} : { options: approvalOptions }),
           };
           yield* Ref.update(pendingRuntimeRequests, (current) => {
@@ -9224,7 +9328,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               // callers pass no tool for another session's request.
               const policyRequest = (knownTool: AcpToolCallState | undefined) =>
                 withTrackedChangedPaths(
-                  params.toolCall.kind == null && knownTool?.kind !== undefined
+                  params.toolCall.kind == null &&
+                    knownTool?.kind !== undefined &&
+                    (params.subject?.type !== "command" || knownTool.kind === "execute")
                     ? { ...params, toolCall: { ...params.toolCall, kind: knownTool.kind } }
                     : params,
                   unreadToolCalls.has(params.sessionId, params.toolCall.toolCallId)
@@ -11811,6 +11917,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               createdAt: startedAt,
               updatedAt: startedAt,
             });
+            yield* emitSkippedMcpServersNotice(context);
             if (followsAgentWorkState)
               yield* runtimeCallbackPermit.withPermit(syncNativeChildren(context));
             if (

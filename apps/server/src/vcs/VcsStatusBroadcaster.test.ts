@@ -16,6 +16,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
+import * as References from "effect/References";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import type {
@@ -947,6 +948,89 @@ describe("VcsStatusBroadcaster", () => {
         (yield* broadcaster.getStatus({ cwd: "/repo" })).branchChanges,
         state.currentLocalStatus.branchChanges,
       );
+    }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
+  });
+
+  it.effect("backs off idle remote polls and resumes the interval after a change", () => {
+    const state: Parameters<typeof layerTestFor>[0] = {
+      currentLocalStatus: baseLocalStatus,
+      currentRemoteStatus: baseRemoteStatus,
+      localStatusCalls: 0,
+      remoteStatusCalls: 0,
+      localInvalidationCalls: 0,
+      remoteInvalidationCalls: 0,
+    };
+
+    return Effect.gen(function* () {
+      const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+      yield* broadcaster.getStatus({ cwd: "/repo" });
+      const subscribed = yield* Deferred.make<void>();
+      yield* broadcaster.streamStatus({ cwd: "/repo" }).pipe(
+        Stream.runForEach((event) =>
+          event._tag === "snapshot" ? Deferred.succeed(subscribed, undefined) : Effect.void,
+        ),
+        Effect.forkScoped,
+      );
+      yield* Deferred.await(subscribed);
+      // Adjusting the clock runs each woken tick until it sleeps again.
+      const pollsOverTicks = Effect.fn(function* (ticks: number) {
+        const polled: Array<boolean> = [];
+        for (let index = 0; index < ticks; index++) {
+          const before = state.remoteStatusCalls;
+          yield* TestClock.adjust("30 seconds");
+          polled.push(state.remoteStatusCalls > before);
+        }
+        return polled;
+      });
+
+      // The first poll publishes the fetched remote status; each unchanged poll after it doubles
+      // the wait: 1, 2, 4, then 8 intervals.
+      const idle = [true, true, false, true, false, false, false, true];
+      assert.deepStrictEqual(yield* pollsOverTicks(16), [...idle, ...Array(7).fill(false), true]);
+
+      state.currentLocalStatus = { ...baseLocalStatus, hasWorkingTreeChanges: true };
+      yield* broadcaster.refreshLocalStatus("/repo");
+      assert.deepStrictEqual(yield* pollsOverTicks(3), [true, true, false]);
+    }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
+  });
+
+  it.effect("marks background poll spans routine but not an explicit refresh", () => {
+    const routineReads: Array<boolean> = [];
+    const state: Parameters<typeof layerTestFor>[0] = {
+      currentLocalStatus: baseLocalStatus,
+      currentRemoteStatus: baseRemoteStatus,
+      localStatusCalls: 0,
+      remoteStatusCalls: 0,
+      localInvalidationCalls: 0,
+      remoteInvalidationCalls: 0,
+      beforeRemoteStatus: Effect.flatMap(References.TracerSpanAnnotations, (annotations) =>
+        Effect.sync(() => {
+          routineReads.push(annotations["t3.trace.routine"] === true);
+        }),
+      ),
+    };
+
+    return Effect.gen(function* () {
+      const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+      yield* broadcaster.refreshStatus("/repo");
+      assert.deepStrictEqual(routineReads, [false]);
+
+      const subscribed = yield* Deferred.make<void>();
+      const remoteUpdates = yield* Queue.unbounded<void>();
+      yield* broadcaster.streamStatus({ cwd: "/repo" }).pipe(
+        Stream.runForEach((event) => {
+          if (event._tag === "snapshot") return Deferred.succeed(subscribed, undefined);
+          if (event._tag === "remoteUpdated") return Queue.offer(remoteUpdates, undefined);
+          return Effect.void;
+        }),
+        Effect.forkScoped,
+      );
+      yield* Deferred.await(subscribed);
+      routineReads.length = 0;
+      state.currentRemoteStatus = remoteStatusWithPr;
+      yield* TestClock.adjust("30 seconds");
+      yield* Queue.take(remoteUpdates);
+      assert.isTrue(routineReads.length > 0 && routineReads.every(Boolean));
     }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
   });
 

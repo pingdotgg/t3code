@@ -3388,6 +3388,32 @@ it.effect("a desktop tab reports the size the desktop draws after a resize", () 
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("tells a desktop tab's viewers when the desktop closes a dialog", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { viewer, context, cdp } = yield* openDesktopViewer;
+      context.page.emit("dialog", {
+        type: () => "beforeunload",
+        message: () => "",
+        defaultValue: () => "",
+        accept: async () => undefined,
+        dismiss: async () => undefined,
+      });
+      expect(yield* Queue.clear(viewer.output)).toContainEqual(
+        expect.objectContaining({
+          _tag: "control",
+          dialog: expect.objectContaining({ type: "beforeunload" }),
+        }),
+      );
+      // The person at the desktop answered it there, so no viewer did.
+      yield* Effect.promise(() => cdp.emitAsync("Page.javascriptDialogClosed"));
+      expect(yield* Queue.clear(viewer.output)).toContainEqual(
+        expect.objectContaining({ _tag: "control", dialog: null }),
+      );
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("a stalled desktop viewer still gets its size, control and reconnect", () =>
   Effect.scoped(
     Effect.gen(function* () {

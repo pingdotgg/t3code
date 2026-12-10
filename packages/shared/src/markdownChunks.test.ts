@@ -366,6 +366,28 @@ describe("withMarkdownDefinitions", () => {
 });
 
 describe("chunked Markdown footnotes", () => {
+  it.each([
+    ["> [^1]: Footnote one\n> $$x = 1$$ continues the note.", false],
+    ["> [^1]: Footnote one\n> $$x = 1$$ continues the note.", true],
+    ["> [^1]: Footnote one\n$$x = 1$$ continues the note.", false],
+    ["> [^1]: Footnote one\n$$x = 1$$ continues the note.", true],
+  ] as const)(
+    "keeps a quoted footnote line that starts with inline double-dollar math: %j, math %s",
+    (note, math) => {
+      const filler = "Filler words here. ".repeat(300);
+      const { chunks, definitions, footnotes } = splitMarkdown(
+        `Body ref[^1].\n\n${filler}\n\n${note}\n`,
+        undefined,
+        { math },
+      );
+      expect(chunks.length).toBeGreaterThan(1);
+      expect(footnotes!.definitions).toBe(note);
+      expect(buildMarkdownFootnotesSection(definitions, footnotes)?.text).toContain(
+        "$$x = 1$$ continues the note.",
+      );
+    },
+  );
+
   it("collects footnote definitions and per-chunk references across pieces", () => {
     const paragraphs = Array.from(
       { length: 60 },
@@ -374,9 +396,11 @@ describe("chunked Markdown footnotes", () => {
     );
     const text = [
       "A footnote reference.[^1] Escaped \\[^1], code `[^1]`, [link](https://example.com/[^1]), HTML <?x [^1] ?><![CDATA[ [^1] ]]><!X [^1]>.",
+      `[a](/u "See [^1]") [b](/u 'See [^1]') [c](/u (See [^1])) [d](<a b> "[^1]") [e]( /u#[^1] )`,
+      "[f](https://en.wikipedia.org/wiki/Markdown_(markup)#[^1])",
       "",
       ...paragraphs.slice(0, 35).flatMap((p) => [p, ""]),
-      "Second ref[^note] and repeat[^1].",
+      'Second [ref[^note]](/u "[^1]") and repeat[^1].',
       "",
       ...paragraphs.slice(35).flatMap((p) => [p, ""]),
       "```md",
@@ -533,6 +557,16 @@ describe("chunked Markdown footnotes", () => {
       "math pipes inside link destination",
       "| [a](https://example.com/$|$) | b |\n| --- | --- |\n| y | z | [^1] |",
       ["1"],
+    ],
+    [
+      "footnote after an unclosed angle link destination",
+      "| a | b |\n| --- | --- |\n| [a](<x[^1]) | y |",
+      ["1"],
+    ],
+    [
+      "footnote after an empty angle destination with trailing characters",
+      '| a | b |\n| --- | --- |\n| [a](<>[^1]) [b](<>x "[^1]") [c](<> "[^1]") | y |',
+      ["1", "1"],
     ],
     [
       "math pipes inside autolink",
