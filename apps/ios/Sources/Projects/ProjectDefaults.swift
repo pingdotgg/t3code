@@ -209,14 +209,18 @@ final class ProjectDefaultsPage: SettingsList {
     }
 
     // Reloading the menu must not replace the measured heights above it with estimates.
-    private var measured: [IndexPath: CGFloat] = [:]
+    private var measured: [IndexPath: (title: String, width: CGFloat, size: UIContentSizeCategory, height: CGFloat)] = [:]
 
     override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
-        measured[indexPath] = cell.bounds.height
+        let row = sections[indexPath.section].rows[indexPath.row]
+        measured[indexPath] = (row.title, tableView.bounds.width, traitCollection.preferredContentSizeCategory, cell.bounds.height)
     }
 
     override func tableView(_ tableView: UITableView, estimatedHeightForRowAt indexPath: IndexPath) -> CGFloat {
-        measured[indexPath] ?? tableView.estimatedRowHeight
+        guard let row = measured[indexPath], row.width == tableView.bounds.width,
+              row.size == traitCollection.preferredContentSizeCategory,
+              row.title == sections[indexPath.section].rows[indexPath.row].title else { return tableView.estimatedRowHeight }
+        return row.height
     }
 
     private func modes(_ owner: WorkspaceController) -> Set<String> {

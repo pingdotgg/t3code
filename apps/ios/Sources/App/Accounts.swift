@@ -7,6 +7,7 @@ final class AccountsViewController: UITableViewController {
     var isEnabled: ((String) -> Bool)?
     var onSetEnabled: ((String, Bool) -> Void)?
     var status: ((String) -> String?)?
+    var activeRoute: ((String) -> SavedEnvironment?)?
 
     private weak var original: WorkspaceController?
     // Settings can stay open while the user disables or reauthorizes this machine.
@@ -77,6 +78,7 @@ final class AccountsViewController: UITableViewController {
         updateWelcomeButton()
         tableView.reloadData()
         (navigationController?.topViewController as? ConnectViewController)?.refreshConnections()
+        (navigationController?.topViewController as? RoutesViewController)?.refreshConnection()
     }
 
     private func updateWelcomeButton() {
@@ -101,7 +103,7 @@ final class AccountsViewController: UITableViewController {
     func connectionLabel(_ machine: SavedEnvironment) -> String {
         let id = machine.id
         let state = enabled(id) ? status?(id) ?? String(localized: "Connecting…") : String(localized: "Off")
-        let active = workspace?.sessions?.machine(id)?.environment ?? machine
+        let active = activeRoute?(id) ?? machine
         let address = machine.isCloud ? String(localized: "Saved address") + " " + machine.address : active.address
         return state + " · " + address
     }
@@ -349,30 +351,46 @@ final class AccountsViewController: UITableViewController {
 private final class RoutesViewController: SettingsList {
     private let accounts: AccountsViewController
     private var routes: [SavedEnvironment]
+    private var inUse: SavedEnvironment?
     private var checking: Task<Void, Never>?
 
     init(accounts: AccountsViewController, routes: [SavedEnvironment]) {
         self.accounts = accounts
         self.routes = routes
         super.init(style: .insetGrouped)
-        render()
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    private func render() {
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        refreshConnection(reload: true)
+    }
+
+    func refreshConnection(reload: Bool = false) {
         guard let selected = routes.first else { return }
-        title = accounts.machineName(selected)
-        var rows = [Row(selected.settingsRoute, detail: selected.settingsOrigin)]
-        rows += routes.dropFirst().map { route in
-            Row(route.settingsRoute, detail: route.settingsOrigin) { [weak self] in
+        let active = accounts.activeRoute?(selected.id)
+        guard reload || active != inUse else { return }
+        inUse = active
+        if checking == nil { title = accounts.machineName(selected) }
+        var rows = routes.map { route in
+            var label = route.settingsRoute
+            if route == selected { label += " · " + String(localized: "Preferred") }
+            if route == inUse { label += " · " + String(localized: "In use") }
+            if route == selected { return Row(label, detail: route.settingsOrigin) }
+            return Row(label, detail: route.settingsOrigin) { [weak self] in
                 self?.check(route, replacing: selected)
             }
+        }
+        // Connect can renew a moved address while its previous socket is still active.
+        if let inUse, !routes.contains(inUse) {
+            rows.append(Row(inUse.settingsRoute + " · " + String(localized: "In use"), detail: inUse.settingsOrigin))
         }
         rows.append(Row(String(localized: "Add route"), symbol: "plus", accessory: .disclosure) { [weak self] in
             self?.accounts.addRoute(to: selected)
         })
-        sections = [Section(String(localized: "Routes"), rows)]
+        let footer = inUse == nil ? String(localized: "No active connection") : nil
+        sections = [Section(String(localized: "Routes"), rows, footer: footer)]
     }
 
     private func check(_ route: SavedEnvironment, replacing selected: SavedEnvironment) {
@@ -414,20 +432,29 @@ private final class RoutesViewController: SettingsList {
         let route = routes[path.row]
         let remove = UIContextualAction(style: .destructive, title: String(localized: "Remove")) { [weak self] _, _, done in
             done(false)
-            guard let self else { return }
-            let alert = UIAlertController(title: String(localized: "Remove \(route.settingsRoute)?"),
-                                          message: route.settingsOrigin, preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-            alert.addAction(UIAlertAction(title: String(localized: "Remove"), style: .destructive) { [weak self] _ in
-                self?.performAction {
-                    try await EnvironmentAuth.shared.removeInactiveRoute(route)
-                    self?.routes.removeAll { $0 == route }
-                    self?.render()
-                }
-            })
-            present(alert, animated: true)
+            self?.performAction { try await self?.confirmRemoval(route) }
         }
         return UISwipeActionsConfiguration(actions: [remove])
+    }
+
+    private func confirmRemoval(_ route: SavedEnvironment) async throws {
+        let confirmation = try await EnvironmentAuth.shared.prepareRouteRemoval(route)
+        guard navigationController?.topViewController === self, checking == nil, presentedViewController == nil,
+              let origin = route.settingsOrigin else { return }
+        let warning = String(localized: "Removing this address may disconnect you from this machine.")
+        let alert = UIAlertController(title: String(localized: "Remove \(route.settingsRoute)?"),
+                                      message: confirmation.inUse ? origin + "\n\n" + warning : origin, preferredStyle: .alert)
+        let cancel = UIAlertAction(title: String(localized: "Cancel"), style: .cancel)
+        alert.addAction(cancel)
+        alert.preferredAction = cancel
+        alert.addAction(UIAlertAction(title: String(localized: "Remove"), style: .destructive) { [weak self] _ in
+            self?.performAction {
+                try await EnvironmentAuth.shared.removeInactiveRoute(route, confirmation: confirmation)
+                self?.routes.removeAll { $0 == route }
+                self?.refreshConnection(reload: true)
+            }
+        })
+        present(alert, animated: true)
     }
 }
 

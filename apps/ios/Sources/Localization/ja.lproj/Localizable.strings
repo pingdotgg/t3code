@@ -775,6 +775,7 @@
 "In queue" = "キュー内";
 "In Sharing & access on %@, approve this device if the code matches." = "コードが一致する場合は、%@ の「共有とアクセス」でこのデバイスを承認してください。";
 "In T3 Code, open Sharing & access and create a pairing link." = "T3 Code で「共有とアクセス」を開き、ペアリングリンクを作成してください。";
+"In use" = "使用中";
 "In use in another worktree" = "別のワークツリーでチェックアウト済み";
 "Include all current changes in this repository." = "このリポジトリの現在の変更をすべて含めます。";
 "Include changes in the selected files (%lld)." = "選択したファイル（%lld 件）の変更を含めます。";
@@ -1147,6 +1148,7 @@
 "Plan copied" = "プランをコピーしました";
 "Plan mode" = "プランモード";
 "Post" = "投稿";
+"Preferred" = "優先";
 "Preparing triage on %@…" = "%@ で問題の調査を準備中…";
 "Preview local server" = "ローカルサーバーをプレビュー";
 "Preview local server…" = "ローカルサーバーをプレビュー…";
@@ -1258,6 +1260,7 @@
 "Remove mark" = "マークを削除";
 "Remove “ultrathink” from the message to change this option." = "メッセージから「ultrathink」を削除すると、この設定を変更できます。";
 "Removed" = "削除";
+"Removing this address may disconnect you from this machine." = "このアドレスを削除すると、このマシンとの接続が切れる場合があります。";
 "Rename" = "名前を変更";
 "Rename thread" = "スレッドの名前を変更";
 "Rename view" = "ビューの名前を変更";
@@ -1688,6 +1691,7 @@
 "The chat changed. Select the message again." = "スレッドが変更されました。巻き戻すメッセージをもう一度選択してください。";
 "The chat modes changed. Review your message before sending." = "チャットのモードが変更されました。送信前にメッセージを確認してください。";
 "The checkout changed. Check each repository before running the script again." = "チェックアウトが変更されました。各リポジトリを確認してから、スクリプトを再実行してください。";
+"The connection changed. Check the routes and try again." = "接続が変わりました。ルートを確認して、もう一度お試しください。";
 "The connection changed. Check the thread and try again." = "接続が変わりました。スレッドを確認してから、もう一度お試しください。";
 "The conversation and code will move. This copy will become read-only." = "会話とコードを移動します。このコピーは読み取り専用になります。";
 "The conversation stays with the thread. Files stay in their current folder." = "会話はスレッドに残ります。ファイルは現在のフォルダーに残ります。";

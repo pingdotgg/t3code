@@ -16,7 +16,7 @@ struct SavedEnvironment: Codable, Hashable, Identifiable, Sendable {
 
 enum EnvironmentAuthError: LocalizedError, Equatable {
     case invalidLink, missingCode, differentEnvironment, differentAddress, incompatibleServer, keychain
-    case approvalPending, unauthorized, notPaired, invalidResponse, http(Int)
+    case approvalPending, unauthorized, notPaired, routeChanged, invalidResponse, http(Int)
 
     var errorDescription: String? {
         switch self {
@@ -29,6 +29,7 @@ enum EnvironmentAuthError: LocalizedError, Equatable {
         case .approvalPending: String(localized: "Approve this device in Sharing & access on the host.")
         case .unauthorized: String(localized: "The server rejected this connection. Reconnect with T3 Connect or use a new pairing code.")
         case .notPaired: String(localized: "Connect to this environment first.")
+        case .routeChanged: String(localized: "The connection changed. Check the routes and try again.")
         case .invalidResponse: String(localized: "The server did not send a valid T3 Code response.")
         case .http(let status): String(localized: "The server returned HTTP \(status).")
         }
@@ -213,8 +214,24 @@ actor EnvironmentAuth {
         resetRoutes(route.id)
     }
 
-    func removeInactiveRoute(_ route: SavedEnvironment) throws {
-        guard try session(route.id).environment != route else { throw EnvironmentAuthError.notPaired }
+    struct RouteRemoval: Equatable, Sendable {
+        fileprivate let route: SavedEnvironment
+        fileprivate let version: Int?
+        fileprivate let socketID: UUID?
+        var inUse: Bool { socketID != nil }
+    }
+
+    func prepareRouteRemoval(_ route: SavedEnvironment) throws -> RouteRemoval {
+        guard try routes(for: route.id).dropFirst().contains(route) else { throw EnvironmentAuthError.routeChanged }
+        let fallback = fallbacks[route.id]?.socket
+        return RouteRemoval(route: route, version: routeVersions[route.id],
+                            socketID: fallback?.environment == route ? fallback?.id : nil)
+    }
+
+    func removeInactiveRoute(_ route: SavedEnvironment, confirmation: RouteRemoval? = nil) throws {
+        // A reconnect can start using this address while the confirmation is open.
+        let current = try prepareRouteRemoval(route)
+        guard confirmation.map({ $0 == current }) ?? !current.inUse else { throw EnvironmentAuthError.routeChanged }
         try save(sessions().filter { $0.environment != route })
         routeVersions[route.id, default: 0] += 1
         renewals.removeValue(forKey: route)?.cancel()
@@ -592,6 +609,7 @@ actor EnvironmentAuth {
 
     // Only a workspace socket owns the HTTP route. A linked attachment can open a second RPC client.
     final class SocketRoute: Sendable {
+        fileprivate let id = UUID()
         let environment: SavedEnvironment
         fileprivate let retire: @Sendable () -> Void
 

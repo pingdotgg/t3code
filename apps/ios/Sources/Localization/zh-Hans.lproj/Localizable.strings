@@ -775,6 +775,7 @@
 "In queue" = "队列中";
 "In Sharing & access on %@, approve this device if the code matches." = "如果验证码一致，请在 %@ 的“共享与访问”中批准此设备。";
 "In T3 Code, open Sharing & access and create a pairing link." = "在 T3 Code 中打开“共享与访问”，创建配对链接。";
+"In use" = "使用中";
 "In use in another worktree" = "已在另一个工作树中检出";
 "Include all current changes in this repository." = "包含此仓库的所有当前更改。";
 "Include changes in the selected files (%lld)." = "包含所选文件（%lld 个）中的更改。";
@@ -1147,6 +1148,7 @@
 "Plan copied" = "已复制计划";
 "Plan mode" = "计划模式";
 "Post" = "发布";
+"Preferred" = "首选";
 "Preparing triage on %@…" = "正在 %@ 上准备问题诊断…";
 "Preview local server" = "预览本地服务器";
 "Preview local server…" = "预览本地服务器…";
@@ -1258,6 +1260,7 @@
 "Remove mark" = "移除标记";
 "Remove “ultrathink” from the message to change this option." = "如需更改此选项，请从消息中删除“ultrathink”。";
 "Removed" = "已删除";
+"Removing this address may disconnect you from this machine." = "移除此地址可能会断开与这台机器的连接。";
 "Rename" = "重命名";
 "Rename thread" = "重命名会话";
 "Rename view" = "重命名视图";
@@ -1688,6 +1691,7 @@
 "The chat changed. Select the message again." = "会话已更改。请选择一条消息重新回退。";
 "The chat modes changed. Review your message before sending." = "聊天模式已更改。请在发送前检查消息。";
 "The checkout changed. Check each repository before running the script again." = "工作副本已更改。请先检查每个仓库，再重新运行脚本。";
+"The connection changed. Check the routes and try again." = "连接已更改。请检查线路后重试。";
 "The connection changed. Check the thread and try again." = "连接已更改。请先查看会话，再重试。";
 "The conversation and code will move. This copy will become read-only." = "对话和代码将一起迁移。此副本将变为只读。";
 "The conversation stays with the thread. Files stay in their current folder." = "对话记录将随会话一起保留。文件仍留在当前文件夹中。";

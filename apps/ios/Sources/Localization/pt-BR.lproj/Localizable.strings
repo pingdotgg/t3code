@@ -775,6 +775,7 @@
 "In queue" = "Na fila";
 "In Sharing & access on %@, approve this device if the code matches." = "Se o código for igual, aprove este dispositivo em “Compartilhamento e acesso” em %@.";
 "In T3 Code, open Sharing & access and create a pairing link." = "No T3 Code, abra “Compartilhamento e acesso” e crie um link de pareamento.";
+"In use" = "Em uso";
 "In use in another worktree" = "Em checkout em outro worktree";
 "Include all current changes in this repository." = "Incluir todas as alterações atuais deste repositório.";
 "Include changes in the selected files (%lld)." = "Incluir alterações nos arquivos selecionados (%lld).";
@@ -1147,6 +1148,7 @@
 "Plan copied" = "Plano copiado";
 "Plan mode" = "Modo de planejamento";
 "Post" = "Publicar";
+"Preferred" = "Preferencial";
 "Preparing triage on %@…" = "Preparando diagnóstico em %@…";
 "Preview local server" = "Prévia do servidor local";
 "Preview local server…" = "Prévia do servidor local…";
@@ -1258,6 +1260,7 @@
 "Remove mark" = "Remover marcação";
 "Remove “ultrathink” from the message to change this option." = "Remova “ultrathink” da mensagem para alterar esta opção.";
 "Removed" = "Removido";
+"Removing this address may disconnect you from this machine." = "Remover este endereço pode desconectar você desta máquina.";
 "Rename" = "Renomear";
 "Rename thread" = "Renomear thread";
 "Rename view" = "Renomear visualização";
@@ -1688,6 +1691,7 @@
 "The chat changed. Select the message again." = "A thread mudou. Selecione uma mensagem para voltar novamente.";
 "The chat modes changed. Review your message before sending." = "Os modos do chat mudaram. Revise a mensagem antes de enviar.";
 "The checkout changed. Check each repository before running the script again." = "O checkout mudou. Confira cada repositório antes de executar o script novamente.";
+"The connection changed. Check the routes and try again." = "A conexão mudou. Confira as rotas e tente novamente.";
 "The connection changed. Check the thread and try again." = "A conexão mudou. Confira a thread e tente novamente.";
 "The conversation and code will move. This copy will become read-only." = "A conversa e o código serão movidos. Esta cópia ficará disponível apenas para leitura.";
 "The conversation stays with the thread. Files stay in their current folder." = "A conversa fica na thread. Os arquivos permanecem na pasta atual.";

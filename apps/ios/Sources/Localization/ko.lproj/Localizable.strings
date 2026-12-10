@@ -775,6 +775,7 @@
 "In queue" = "대기열의 메시지";
 "In Sharing & access on %@, approve this device if the code matches." = "코드가 일치하면 %@의 ‘공유 및 액세스’에서 이 기기를 승인하세요.";
 "In T3 Code, open Sharing & access and create a pairing link." = "T3 Code에서 ‘공유 및 액세스’를 열고 페어링 링크를 만드세요.";
+"In use" = "사용 중";
 "In use in another worktree" = "다른 워크트리에서 체크아웃됨";
 "Include all current changes in this repository." = "이 저장소의 모든 현재 변경 사항을 포함합니다.";
 "Include changes in the selected files (%lld)." = "선택한 파일(%lld개)의 변경 사항을 포함합니다.";
@@ -1147,6 +1148,7 @@
 "Plan copied" = "계획 복사됨";
 "Plan mode" = "계획 모드";
 "Post" = "게시";
+"Preferred" = "기본 경로";
 "Preparing triage on %@…" = "%@에서 문제 진단 준비 중…";
 "Preview local server" = "로컬 서버 미리보기";
 "Preview local server…" = "로컬 서버 미리보기…";
@@ -1258,6 +1260,7 @@
 "Remove mark" = "표시 지우기";
 "Remove “ultrathink” from the message to change this option." = "이 옵션을 변경하려면 메시지에서 ‘ultrathink’를 삭제하세요.";
 "Removed" = "삭제됨";
+"Removing this address may disconnect you from this machine." = "이 주소를 삭제하면 이 컴퓨터와의 연결이 끊길 수 있습니다.";
 "Rename" = "이름 바꾸기";
 "Rename thread" = "스레드 이름 바꾸기";
 "Rename view" = "보기 이름 변경";
@@ -1688,6 +1691,7 @@
 "The chat changed. Select the message again." = "스레드가 변경되었습니다. 되감을 메시지를 다시 선택하세요.";
 "The chat modes changed. Review your message before sending." = "채팅 모드가 변경되었습니다. 보내기 전에 메시지를 확인하세요.";
 "The checkout changed. Check each repository before running the script again." = "체크아웃이 변경되었습니다. 각 저장소를 확인한 후 스크립트를 다시 실행하세요.";
+"The connection changed. Check the routes and try again." = "연결이 변경되었습니다. 경로를 확인하고 다시 시도하세요.";
 "The connection changed. Check the thread and try again." = "연결이 변경되었습니다. 스레드를 확인한 후 다시 시도하세요.";
 "The conversation and code will move. This copy will become read-only." = "대화와 코드가 이동합니다. 이 사본은 읽기 전용이 됩니다.";
 "The conversation stays with the thread. Files stay in their current folder." = "대화는 스레드에 남고 파일은 현재 폴더에 그대로 유지됩니다.";

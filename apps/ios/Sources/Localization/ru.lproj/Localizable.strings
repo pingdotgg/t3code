@@ -775,6 +775,7 @@
 "In queue" = "В очереди";
 "In Sharing & access on %@, approve this device if the code matches." = "Если код совпадает, подтвердите устройство в разделе «Общий доступ» на %@.";
 "In T3 Code, open Sharing & access and create a pairing link." = "В T3 Code откройте раздел «Общий доступ» и создайте ссылку для сопряжения.";
+"In use" = "Используется";
 "In use in another worktree" = "Выбрана в другом рабочем дереве";
 "Include all current changes in this repository." = "Включить все текущие изменения репозитория.";
 "Include changes in the selected files (%lld)." = "Включить изменения выбранных файлов (%lld).";
@@ -1147,6 +1148,7 @@
 "Plan copied" = "План скопирован";
 "Plan mode" = "Режим планирования";
 "Post" = "Опубликовать";
+"Preferred" = "Предпочтительный";
 "Preparing triage on %@…" = "Подготовка диагностики на %@…";
 "Preview local server" = "Предпросмотр локального сервера";
 "Preview local server…" = "Предпросмотр локального сервера…";
@@ -1258,6 +1260,7 @@
 "Remove mark" = "Убрать отметку";
 "Remove “ultrathink” from the message to change this option." = "Чтобы изменить этот параметр, удалите «ultrathink» из сообщения.";
 "Removed" = "Удалено";
+"Removing this address may disconnect you from this machine." = "При удалении этого адреса соединение с машиной может прерваться.";
 "Rename" = "Переименовать";
 "Rename thread" = "Переименовать тред";
 "Rename view" = "Переименовать представление";
@@ -1688,6 +1691,7 @@
 "The chat changed. Select the message again." = "Тред изменился. Выберите сообщение, чтобы откатиться снова.";
 "The chat modes changed. Review your message before sending." = "Режимы чата изменились. Проверьте сообщение перед отправкой.";
 "The checkout changed. Check each repository before running the script again." = "Рабочая копия изменилась. Проверьте каждый репозиторий, прежде чем снова запускать скрипт.";
+"The connection changed. Check the routes and try again." = "Подключение изменилось. Проверьте маршруты и повторите попытку.";
 "The connection changed. Check the thread and try again." = "Подключение изменилось. Проверьте тред и попробуйте ещё раз.";
 "The conversation and code will move. This copy will become read-only." = "Чат и код будут перенесены. Эта копия станет доступна только для чтения.";
 "The conversation stays with the thread. Files stay in their current folder." = "Переписка останется в треде. Файлы останутся в текущей папке.";

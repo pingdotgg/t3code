@@ -775,6 +775,7 @@
 "In queue" = "I kön";
 "In Sharing & access on %@, approve this device if the code matches." = "Om koden stämmer godkänner du den här enheten under Delning och åtkomst på %@.";
 "In T3 Code, open Sharing & access and create a pairing link." = "Öppna Delning och åtkomst i T3 Code och skapa en parkopplingslänk.";
+"In use" = "Används";
 "In use in another worktree" = "Utcheckad i en annan worktree";
 "Include all current changes in this repository." = "Ta med alla aktuella ändringar i arkivet.";
 "Include changes in the selected files (%lld)." = "Ta med ändringar i valda filer (%lld).";
@@ -1147,6 +1148,7 @@
 "Plan copied" = "Plan kopierad";
 "Plan mode" = "Planeringsläge";
 "Post" = "Publicera";
+"Preferred" = "Förvald";
 "Preparing triage on %@…" = "Förbereder felsökning på %@…";
 "Preview local server" = "Förhandsvisa lokal server";
 "Preview local server…" = "Förhandsvisa lokal server…";
@@ -1258,6 +1260,7 @@
 "Remove mark" = "Ta bort markering";
 "Remove “ultrathink” from the message to change this option." = "Ta bort ”ultrathink” från meddelandet för att ändra det här alternativet.";
 "Removed" = "Borttagen";
+"Removing this address may disconnect you from this machine." = "Om du tar bort den här adressen kan anslutningen till datorn brytas.";
 "Rename" = "Byt namn";
 "Rename thread" = "Byt namn på tråd";
 "Rename view" = "Byt namn på vy";
@@ -1688,6 +1691,7 @@
 "The chat changed. Select the message again." = "Tråden har ändrats. Välj ett meddelande för att spola tillbaka igen.";
 "The chat modes changed. Review your message before sending." = "Chattlägena har ändrats. Granska meddelandet innan du skickar det.";
 "The checkout changed. Check each repository before running the script again." = "Arbetskopian har ändrats. Kontrollera varje repo innan du kör skriptet igen.";
+"The connection changed. Check the routes and try again." = "Anslutningen har ändrats. Kontrollera rutterna och försök igen.";
 "The connection changed. Check the thread and try again." = "Anslutningen har ändrats. Kontrollera tråden och försök igen.";
 "The conversation and code will move. This copy will become read-only." = "Samtalet och koden flyttas. Den här kopian blir skrivskyddad.";
 "The conversation stays with the thread. Files stay in their current folder." = "Konversationen följer med tråden. Filerna ligger kvar i sin nuvarande mapp.";
