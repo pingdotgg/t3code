@@ -11,11 +11,10 @@ import {
 } from "@t3tools/shared/assistantCitations";
 import {
   detectComposerPullRequestTrigger,
-  isCurrencyAmountQuery,
+  detectComposerSkillTrigger,
   isLineReferenceQuery,
   isPathWord,
 } from "@t3tools/shared/composerTrigger";
-import { SCRIPT_PUNCTUATION } from "@t3tools/shared/markdownLinks";
 import {
   splitPromptIntoComposerSegments,
   type ComposerPromptSegment,
@@ -135,12 +134,6 @@ function clampCursor(text: string, cursor: number): number {
 function isWhitespace(char: string): boolean {
   return /\s/.test(char);
 }
-
-// Skill chips also start right after full-width punctuation, as in `请用，$review`.
-const SKILL_TRIGGER_PATTERN = new RegExp(
-  String.raw`(?:^|(?<=${SCRIPT_PUNCTUATION.source}))\p{Sc}((?:(?!${SCRIPT_PUNCTUATION.source})\S)*)$`,
-  "u",
-);
 
 function tokenStartForCursor(text: string, cursor: number): number {
   let index = cursor - 1;
@@ -304,17 +297,8 @@ export function detectComposerTrigger(text: string, cursorInput: number): Compos
   }
   const pullRequestTrigger = detectComposerPullRequestTrigger(token, cursor);
   if (pullRequestTrigger) return pullRequestTrigger;
-  const skillToken = SKILL_TRIGGER_PATTERN.exec(token);
-  if (skillToken) {
-    const query = skillToken[1] ?? "";
-    if (isCurrencyAmountQuery(query)) return null;
-    return {
-      kind: "skill",
-      query,
-      rangeStart: tokenStart + skillToken.index,
-      rangeEnd: cursor,
-    };
-  }
+  const skillTrigger = detectComposerSkillTrigger(token, tokenStart, cursor);
+  if (skillTrigger !== undefined) return skillTrigger;
   if (!token.startsWith("@") || isLineReferenceQuery(token.slice(1))) {
     return null;
   }
