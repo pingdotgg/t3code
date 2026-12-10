@@ -177,7 +177,8 @@ export const make = Effect.gen(function* () {
     const timerRuns = new Map<ThreadId, { readonly ordinal: number }>();
     yield* forkParked(
       Stream.runForEach(orchestrator.streamDomainEvents, (event) => {
-        if (event.type !== "run.updated" || event.payload.status !== "completed") return Effect.void;
+        if (event.type !== "run.updated" || event.payload.status !== "completed")
+          return Effect.void;
         const { threadId, payload: run } = event;
         const waiting = timerRuns.get(threadId);
         if (waiting && run.ordinal < waiting.ordinal && FiberMap.hasUnsafe(timers, threadId))
