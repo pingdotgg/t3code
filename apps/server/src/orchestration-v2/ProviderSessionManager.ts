@@ -3968,8 +3968,15 @@ export const layerWithOptions = (
             ),
         ),
         release: releaseEntry,
-        holdForTurnStart: (input, effect) =>
-          Effect.acquireUseRelease(
+        holdForTurnStart: Effect.fn("ProviderSessionManager.holdForTurnStart")(function* <A, E, R>(
+          input: {
+            readonly providerSessionId: ProviderSessionId;
+            readonly providerThreadId: ProviderThreadId;
+            readonly runOrdinal: number;
+          },
+          effect: Effect.Effect<A, E, R>,
+        ): Effect.fn.Return<A, E, R> {
+          return yield* Effect.acquireUseRelease(
             Effect.gen(function* () {
               const entry = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));
               if (entry === undefined) return false;
@@ -3986,7 +3993,8 @@ export const layerWithOptions = (
                     Effect.ignore,
                   )
                 : Effect.void,
-          ),
+          );
+        }),
         releaseUnlessBusy: Effect.fn("ProviderSessionManager.releaseUnlessBusy")(function* (input) {
           const key = sessionKey(input.providerSessionId);
           const before = (yield* Ref.get(sessions)).get(key);
