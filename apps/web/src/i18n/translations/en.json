@@ -15604,16 +15604,17 @@
   "e15dec65e9af7991": "No archived threads",
   "d0091af66f464127": "Checking connected environments.",
   "733f2678bd120c7e": "Archived threads will appear here.",
-  "d0f1c09ce8cffc05": [
-    "Archived ",
+  "5792186af998d39a": [
+    "Archived",
+    " ",
     {
       "i": 1,
-      "v": "rt"
+      "v": "v"
     },
     " · Created ",
     {
       "i": 2,
-      "v": "rt"
+      "v": "v"
     }
   ],
   "71b051cc106b540c": [
