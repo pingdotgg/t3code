@@ -20,6 +20,7 @@ import { McpSchema, McpServer } from "effect/ai";
 
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as CodexCliSessions from "../vanator/codexCli/CodexCliSessions.ts";
 import * as DesktopActions from "../vanator/desktop/DesktopActions.ts";
 import * as DesktopRuntime from "../vanator/desktop/DesktopRuntime.ts";
 import { DesktopRuntimeError } from "../vanator/desktop/DesktopRuntimeError.ts";
@@ -292,11 +293,17 @@ function makeHarness(options?: {
       ? Layer.mergeAll(McpHttpServer.layerDesktopToolkit, McpHttpServer.layerToolSearch)
       : McpHttpServer.layerDesktopToolkit;
 
+    const codexCliLayer = Layer.mock(CodexCliSessions.CodexCliSessions)({
+      stopAll: Effect.succeed({ stoppedSessions: 0, failedSessions: 0, residualPids: [] }),
+    });
+
     const fullLayer = registration.pipe(
       Layer.provideMerge(DesktopActions.layer),
       Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
       Layer.provideMerge(threadsLayer),
-      Layer.provide(Layer.mergeAll(runtimeLayer, checkpointLayer, storeLayer, settingsLayer)),
+      Layer.provide(
+        Layer.mergeAll(runtimeLayer, codexCliLayer, checkpointLayer, storeLayer, settingsLayer),
+      ),
     );
 
     return {
