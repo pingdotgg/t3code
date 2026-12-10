@@ -281,3 +281,38 @@ it.effect("uploads to OpenRouter only for a listed exact model, as zero-retentio
     expect(wav.readInt16LE(46)).toBe(16384);
   }),
 );
+
+const openRouterCatalog = (ids: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const upstream = vi.fn<typeof fetch>(async () =>
+      Response.json({ data: ids.map((id) => ({ id })) }),
+    );
+    const service = yield* CloudSpeech.CloudSpeech.pipe(
+      Effect.provide(
+        CloudSpeech.layer.pipe(
+          Layer.provide(NodeServices.layer),
+          Layer.provide(FetchHttpClient.layer),
+          Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
+          Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
+        ),
+      ),
+    );
+    const models = yield* service.models.pipe(
+      Effect.provideService(FetchHttpClient.Fetch, upstream),
+    );
+    return { url: new URL(String(upstream.mock.calls[0]![0])), ids: models.map(({ id }) => id) };
+  });
+
+it.effect("leaves OpenRouter's catalog to the account's own privacy settings", () =>
+  Effect.gen(function* () {
+    const { url } = yield* openRouterCatalog(["google/gemini-3.5-transcribe"]);
+    expect(url.searchParams.has("zdr")).toBe(false);
+  }),
+);
+
+it.effect("lists OpenRouter transcription model variants such as :free", () =>
+  Effect.gen(function* () {
+    const { ids } = yield* openRouterCatalog(["fish-audio/transcribe-2-pro:free"]);
+    expect(ids).toEqual(["fish-audio/transcribe-2-pro:free"]);
+  }),
+);
