@@ -13227,6 +13227,81 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         if (autoResume) {
           assert.equal(settle._tag, "Failure");
           assert.notEqual(settled.settledOverride, "settled");
+          const projections = yield* ProjectionStore.ProjectionStoreV2;
+          const candidate = (yield* projections.getLimitRecoveryCandidates({
+            threadId,
+            now,
+            autoResume: true,
+            snooze: false,
+          }))[0]!;
+          const arm = limitRecoveryCommand(candidate, true, DateTime.toEpochMillis(now));
+          assert(arm?.type === "thread.metadata.update" && arm.limitRecovery != null);
+          const automaticArm = {
+            commandId: arm.commandId,
+            threadId,
+            limitRecovery: arm.limitRecovery,
+          };
+          yield* orchestrator.autoArmLimitRecovery(automaticArm);
+          const armed = (yield* orchestrator.getThreadProjection(threadId)).thread;
+          assert.equal(
+            DateTime.toEpochMillis(armed.updatedAt),
+            DateTime.toEpochMillis(thread.updatedAt),
+          );
+          const armFirst = yield* orchestrator
+            .dispatch({
+              type: "thread.auto-settle",
+              commandId: CommandId.make(`${key}:auto-settle-after-arm`),
+              threadId,
+              snapshotAt: thread.updatedAt,
+            })
+            .pipe(Effect.flip);
+          assert(armFirst._tag === "OrchestratorDispatchError");
+          assert.equal(armFirst.cause, "The delegated thread is waiting for usage-limit recovery.");
+          assert.isTrue(
+            (yield* orchestrator.getThreadProjection(threadId)).thread.limitRecovery?.autoResume,
+          );
+
+          let requestId = armed.limitRecovery?.requestId;
+          for (const attempt of [1, 2]) {
+            yield* orchestrator.dispatch({
+              type: "thread.metadata.update",
+              commandId: CommandId.make(`${key}:clear:${attempt}`),
+              threadId,
+              limitRecovery: null,
+            });
+            assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.limitRecovery);
+            yield* orchestrator.autoArmLimitRecovery(automaticArm);
+            const restored = (yield* orchestrator.getThreadProjection(threadId)).thread
+              .limitRecovery;
+            assert.deepInclude(restored, { runId: run.id, autoResume: true });
+            assert.isDefined(restored?.requestId);
+            assert.notEqual(restored?.requestId, requestId);
+            assert.notEqual(restored?.requestId, arm.commandId);
+            requestId = restored?.requestId;
+            yield* orchestrator.autoArmLimitRecovery(automaticArm);
+            assert.equal(
+              (yield* orchestrator.getThreadProjection(threadId)).thread.limitRecovery?.requestId,
+              requestId,
+            );
+          }
+          yield* orchestrator.dispatch({
+            type: "thread.stop",
+            commandId: CommandId.make(`${key}:stop`),
+            threadId,
+          });
+          yield* orchestrator.autoArmLimitRecovery(automaticArm);
+          const stopped = (yield* orchestrator.getThreadProjection(threadId)).thread;
+          assert.deepInclude(stopped.limitRecovery, { runId: run.id, autoResume: false });
+          assert.equal(stopped.limitRecovery?.requestId, CommandId.make(`${key}:stop`));
+          yield* TestClock.adjust("1 hour");
+          assert.isNull(
+            limitRecoveryCommand(
+              { ...candidate, limitRecovery: stopped.limitRecovery },
+              true,
+              DateTime.toEpochMillis(yield* DateTime.now),
+            ),
+          );
+          assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 1);
         } else {
           assert.equal(settle._tag, "Success");
           assert.equal(settled.settledOverride, "settled");
