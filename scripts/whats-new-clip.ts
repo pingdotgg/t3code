@@ -63,11 +63,12 @@ const formatBytes = (bytes: number) =>
     ? `${(bytes / 1024 / 1024).toFixed(2)} MB`
     : `${Math.round(bytes / 1024)} KB`;
 
-// A UI recording changes a few percent of the frame at most: a row swap scores about 0.003 and a
-// one-second timer tick about 0.0001 at this analysis width. Whole-frame freeze detection treats
-// both as frozen, so activity is read from per-frame scene scores instead.
+// A UI recording changes a few percent of the frame at most. At this analysis width a row swap
+// scores about 0.003, a hover highlight about 0.0004, and a one-second timer tick about 0.0001.
+// Whole-frame freeze detection treats all three as frozen, so activity is read from per-frame
+// scene scores instead.
 const ANALYSIS_WIDTH = 640;
-const ACTIVITY_SCORE = 0.0005;
+const ACTIVITY_SCORE = 0.0003;
 // The cursor glides for 300 ms before the change it causes, and those frames score below the
 // threshold, so each change keeps a little more than that before it.
 const LEAD_SECONDS = 0.35;
