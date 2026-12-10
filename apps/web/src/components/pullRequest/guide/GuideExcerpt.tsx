@@ -254,7 +254,6 @@ function ExcerptDiff({
     unsafeCSS: EXCERPT_UNSAFE_CSS,
     enableGutterUtility: interactive,
     enableLineSelection: interactive,
-    // A gutter click also ends a selection, so only the selection explains a missing anchor.
     onGutterUtilityClick: (range: SelectedLineRange | null) => beginComment(range),
     onLineSelectionEnd: (range: SelectedLineRange | null) => beginComment(range, true),
     ...(loadExcerptFiles === null

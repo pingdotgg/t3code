@@ -96,7 +96,6 @@ function submitKeys(input: {
   };
 }
 
-// Expanded unchanged lines outside the host's hunks still get a gutter button but have no anchor.
 export function explainUnanchoredReviewSelection() {
   toastManager.add({
     type: "info",
