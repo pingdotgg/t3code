@@ -114,6 +114,7 @@ import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
 import * as EnvironmentTheme from "../src/environmentTheme.ts";
 import { eventStreamResponse } from "../src/eventStreamResponse.ts";
 import * as FeedbackStore from "../src/feedback/FeedbackStore.ts";
+import * as CodexCliSessions from "../src/vanator/codexCli/CodexCliSessions.ts";
 import * as DesktopActions from "../src/vanator/desktop/DesktopActions.ts";
 import * as DesktopPolicyService from "../src/vanator/policy/DesktopPolicyService.ts";
 import * as PolicyCheckpoint from "../src/vanator/policy/PolicyCheckpoint.ts";
@@ -1387,6 +1388,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(PolicyCheckpoint.PolicyCheckpoint)({}),
         Layer.mock(DesktopPolicyService.DesktopPolicyService)({}),
         Layer.mock(DesktopActions.DesktopActions)({}),
+        Layer.mock(CodexCliSessions.CodexCliSessions)({}),
         Layer.mock(SecretResolver.SecretResolver)({}),
         Layer.mock(GuestShareService.GuestShareService)({}),
         Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({
