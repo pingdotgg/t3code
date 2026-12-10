@@ -86,10 +86,13 @@ type Diffs = typeof import("@pierre/diffs");
 let diffsModule: Promise<Diffs> | undefined;
 
 // Pierre is a third of the startup bundle and a thread paints without it, so each view loads it
-// on mount.
+// on mount, with the shared extension mappings (CUDA, Luau, upper-case names) apps/web registers.
 export const loadDiffs = Effect.promise(
   () =>
-    (diffsModule ??= import("@pierre/diffs").then((diffs) => {
+    (diffsModule ??= Promise.all([
+      import("@pierre/diffs"),
+      import("@t3tools/client-runtime/highlighting-extensions"),
+    ]).then(([diffs]) => {
       diffs.registerCustomTheme(
         READABLE_LIGHT_THEME,
         (): Promise<ZedTheme> =>
