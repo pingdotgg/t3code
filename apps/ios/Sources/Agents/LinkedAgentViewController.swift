@@ -96,7 +96,7 @@ final class LinkedAgentViewController: UIViewController {
         addChild(timeline)
         timeline.view.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(timeline.view)
-        let notice = promptLabel(String(localized: "Linked thread · Read only"), style: .footnote)
+        let notice = promptLabel(label + " · " + String(localized: "Linked thread · Read only"), style: .footnote)
         notice.textAlignment = .center
         notice.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(notice)
@@ -141,10 +141,12 @@ final class LinkedAgentViewController: UIViewController {
         let messages = UIAction(title: String(localized: "Your messages"), image: UIImage(systemName: "list.bullet")) { [weak self] _ in
             self?.timeline.showMessageIndex()
         }
-        navigationItem.rightBarButtonItems = [
-            UIBarButtonItem(systemItem: .refresh, primaryAction: UIAction { [weak self] _ in self?.load() }),
-            UIBarButtonItem(primaryAction: messages)
-        ]
+        let refresh = UIAction(title: String(localized: "Refresh"), image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in
+            self?.load()
+        }
+        let actions = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [messages, refresh]))
+        actions.accessibilityLabel = String(localized: "Thread actions")
+        navigationItem.rightBarButtonItem = actions
         load()
     }
 
