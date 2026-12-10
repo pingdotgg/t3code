@@ -268,12 +268,12 @@ function formatBranchListError(cause: Cause.Cause<unknown>, resolve: MessageReso
 
 const BRANCH_LIST_ERROR_WAIT_MS = 3_000;
 
-// Sending can be the first read of refs, so give an in-flight first load a moment to fail.
-export async function readBranchListError(
+// Sending can be the first read of refs, so give an in-flight first load a moment to settle.
+export async function readBranchListState(
   environmentId: EnvironmentId,
   cwd: string,
   resolve: MessageResolver = m,
-): Promise<string | null> {
+): Promise<"loaded" | "loading" | { readonly error: string }> {
   const atom = vcsRefPageAtom(JSON.stringify([environmentId, cwd, ""]), undefined);
   const isSettled = (result: AsyncResult.AsyncResult<unknown, unknown>) =>
     !AsyncResult.isInitial(result) && !AsyncResult.isWaiting(result);
@@ -299,7 +299,8 @@ export async function readBranchListError(
     });
     if (done) unsubscribe();
   });
-  return result._tag === "Failure" ? formatBranchListError(result.cause, resolve) : null;
+  if (result._tag === "Failure") return { error: formatBranchListError(result.cause, resolve) };
+  return isSettled(result) ? "loaded" : "loading";
 }
 
 export function usePaginatedBranches(target: VcsRefTarget, resolve: MessageResolver = m) {

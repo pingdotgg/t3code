@@ -143,7 +143,7 @@ import {
   fileAttachmentCapabilityBlockReason,
 } from "./composerAttachmentFiles";
 import { useLinkedEnvironments } from "../../state/peerLinks";
-import { readBranchListError } from "../../state/queries";
+import { readBranchListState } from "../../state/queries";
 import { readEnvironmentScope, readPreparedConnection } from "../../state/session";
 import { ensureWorktreeLayoutApproved } from "../../worktreeLayoutApproval";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
@@ -1096,20 +1096,22 @@ export function useComposerSend(input: ComposerSendInput) {
       freshContext: freshArm !== undefined,
     });
     if (missingWorktreeBaseBranch) {
-      const branchListError = await readBranchListError(environmentId, activeProject.workspaceRoot);
+      const branchList = await readBranchListState(environmentId, activeProject.workspaceRoot);
       const environmentLabel =
         logicalProjectEnvironments.length > 1
           ? (readEnvironmentPresentation(environmentId)?.entry.target.label ?? null)
           : null;
       setThreadError(
         threadIdForSend,
-        branchListError === null
+        branchList === "loaded"
           ? m(msg("Select a base branch before sending in New worktree mode."))
-          : environmentLabel !== null
-            ? m(
-                msg`Could not load branches on ${{ environment: environmentLabel }}: ${{ error: branchListError }}`,
-              )
-            : m(msg`Could not load branches: ${{ error: branchListError }}`),
+          : branchList === "loading"
+            ? m(msg("Loading refs..."))
+            : environmentLabel !== null
+              ? m(
+                  msg`Could not load branches on ${{ environment: environmentLabel }}: ${{ error: branchList.error }}`,
+                )
+              : m(msg`Could not load branches: ${{ error: branchList.error }}`),
       );
       return;
     }
