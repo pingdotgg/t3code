@@ -116,8 +116,9 @@ describe("detectComposerTrigger", () => {
     expect(detectComposerTrigger("价格，$5", "价格，$5".length)).toBeNull();
   });
 
-  it.each(["budget $9.99"])("does not open the skill menu for the amount in %j", (text) =>
-    expect(detectComposerTrigger(text, text.length)).toBeNull(),
+  it.each(["budget $9.99", "*about $20/month*", "**Total: $5**", "~~was $10~~"])(
+    "does not open the skill menu for the amount in %j",
+    (text) => expect(detectComposerTrigger(text, text.length)).toBeNull(),
   );
 
   it.each(["$"])("still detects the skill prefix %j", (text) => {
