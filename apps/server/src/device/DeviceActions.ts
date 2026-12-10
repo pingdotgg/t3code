@@ -542,17 +542,20 @@ const readAndroid = Effect.fn("DeviceActions.readAndroid")(function* (run: Runne
     quiet(
       adb(run, serial, ["shell", ...args], args[0] ?? "shell").pipe(Effect.map((s) => s.trim())),
     );
-  const [night, fontScale, animator, wifi, focus] = yield* Effect.all(
+  const [night, fontScale, animator, wifi, mobileData, focus] = yield* Effect.all(
     [
       shell(["cmd", "uimode", "night"]),
       shell(["settings", "get", "system", "font_scale"]),
       shell(["settings", "get", "global", "animator_duration_scale"]),
       shell(["settings", "get", "global", "wifi_on"]),
+      shell(["settings", "get", "global", "mobile_data"]),
       // API 36 dropped focus from `dumpsys window windows`; use the unfiltered dump.
       shell(["dumpsys", "window"]),
     ],
-    { concurrency: 5 },
+    { concurrency: 6 },
   );
+  // Network is off only when every radio that `setToggle` disables reads as off.
+  const radios = [wifi, mobileData].filter((value) => value === "1" || value === "0");
   const scale = fontScale && fontScale !== "null" ? Number(fontScale) : Number.NaN;
   const focused = focus?.match(/m(?:CurrentFocus|FocusedApp)=\w+\{[^ ]+ u\d+ ([^/ ]+)\//);
   const settings: DeviceSettings = {
@@ -565,7 +568,7 @@ const readAndroid = Effect.fn("DeviceActions.readAndroid")(function* (run: Runne
     ...(animator !== undefined && animator !== "null"
       ? { reduceMotion: Number(animator) === 0 }
       : {}),
-    ...(wifi === "1" || wifi === "0" ? { networkEnabled: wifi === "1" } : {}),
+    ...(radios.length > 0 ? { networkEnabled: radios.includes("1") } : {}),
   };
   return {
     settings,
