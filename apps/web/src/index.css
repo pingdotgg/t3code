@@ -4830,11 +4830,12 @@ html:root[data-theme-id="t3-code-classic"] .surface-palette {
     --composer-shadow: 0px 1px 2px 0px rgb(0 0 0 / 0.4);
   }
 
-  /* Gradient rim everywhere: Every button gets the lit edge that fades out, primary included. Pen dab3W (light), n7XZa (dark).
+  /* Outline (pen I71Cep "Gradient rim everywhere"): every control and the composer draw one even line.
    No shadow is spelled 0 0 #0000, not none: shared recipes (focus rings, slider rails) append these to their own shadows. */
   :root[data-surface-style="gradient-rim-everywhere"] > body,
   [data-surface-preview="gradient-rim-everywhere"] {
     --ss-background: var(--background);
+    --outline-control-alpha: 12%;
     --lit-fill: linear-gradient(
       oklch(from var(--primary) calc(l + 0.009) c h),
       oklch(from var(--primary) calc(l + 0.009) c h)
@@ -4853,12 +4854,8 @@ html:root[data-theme-id="t3-code-classic"] .surface-palette {
       oklch(from var(--ss-background) calc(l + 0.03) c h)
     );
     --raised-hover-fill: var(--ss-hover-layer), var(--raised-fill);
-    --raised-rim: linear-gradient(180deg in srgb, rgb(0 0 0 / 0.133) 0%, rgb(0 0 0 / 0.012) 100%);
-    --raised-hover-rim: linear-gradient(
-      180deg in srgb,
-      rgb(0 0 0 / 0.133) 0%,
-      rgb(0 0 0 / 0.012) 100%
-    );
+    --raised-rim: var(--outline-control-edge);
+    --raised-hover-rim: var(--outline-control-edge);
     --raised-shadow: 0 0 #0000;
     --raised-hover-shadow: 0 0 #0000;
     --raised-label: oklch(from var(--foreground) calc(l - 0.069) c h);
@@ -4876,34 +4873,31 @@ html:root[data-theme-id="t3-code-classic"] .surface-palette {
     --destructive-shadow: 0 0 #0000;
     --destructive-label: #fff;
     --danger-hover-fill: var(--ss-hover-layer), var(--raised-fill);
-    --danger-hover-rim: linear-gradient(
-      180deg in srgb,
-      rgb(0 0 0 / 0.133) 0%,
-      rgb(0 0 0 / 0.012) 100%
-    );
+    --danger-hover-rim: var(--outline-control-edge);
     --pill-fill: linear-gradient(
       oklch(from var(--ss-background) calc(l - 0.018) c h),
       oklch(from var(--ss-background) calc(l - 0.018) c h)
     );
-    --pill-rim: linear-gradient(180deg in srgb, rgb(0 0 0 / 0.133) 0%, rgb(0 0 0 / 0.012) 100%);
+    --pill-rim: var(--outline-control-edge);
     --pill-shadow: 0 0 #0000;
     --tray-fill: linear-gradient(
       oklch(from var(--ss-background) calc(l + 0.015) c h),
       oklch(from var(--ss-background) calc(l + 0.015) c h)
     );
-    --tray-stroke: rgb(0 0 0 / 0.031);
+    --tray-stroke: transparent;
     --tray-shadow: none;
     --composer-fill: linear-gradient(
       oklch(from var(--ss-background) calc(l + 0.03) c h),
       oklch(from var(--ss-background) calc(l + 0.03) c h)
     );
-    --composer-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.133);
+    --composer-shadow: inset 0 0 0 1px var(--outline-control-line);
   }
 
   :root.dark[data-surface-style="gradient-rim-everywhere"] > body,
   :root.dark [data-surface-preview="gradient-rim-everywhere"],
   :root.black-chrome[data-surface-style="gradient-rim-everywhere"] [data-chrome-scope] {
     --ss-background: oklch(from var(--background) max(l, 0.195734) c h);
+    --outline-control-alpha: 10%;
     --lit-fill: linear-gradient(
       oklch(from var(--primary) calc(l - 0.006) c h),
       oklch(from var(--primary) calc(l - 0.006) c h)
@@ -4922,16 +4916,8 @@ html:root[data-theme-id="t3-code-classic"] .surface-palette {
       oklch(from var(--ss-background) calc(l + 0.065) c h)
     );
     --raised-hover-fill: var(--ss-hover-layer), var(--raised-fill);
-    --raised-rim: linear-gradient(
-      180deg in srgb,
-      rgb(255 255 255 / 0.22) 0%,
-      rgb(255 255 255 / 0.02) 100%
-    );
-    --raised-hover-rim: linear-gradient(
-      180deg in srgb,
-      rgb(255 255 255 / 0.22) 0%,
-      rgb(255 255 255 / 0.02) 100%
-    );
+    --raised-rim: var(--outline-control-edge);
+    --raised-hover-rim: var(--outline-control-edge);
     --raised-shadow: 0 0 #0000;
     --raised-hover-shadow: 0 0 #0000;
     --raised-label: oklch(from var(--foreground) calc(l + 0.055) c h);
@@ -4949,32 +4935,24 @@ html:root[data-theme-id="t3-code-classic"] .surface-palette {
     --destructive-shadow: 0 0 #0000;
     --destructive-label: #fff;
     --danger-hover-fill: var(--ss-hover-layer), var(--raised-fill);
-    --danger-hover-rim: linear-gradient(
-      180deg in srgb,
-      rgb(255 255 255 / 0.22) 0%,
-      rgb(255 255 255 / 0.02) 100%
-    );
+    --danger-hover-rim: var(--outline-control-edge);
     --pill-fill: linear-gradient(
       oklch(from var(--ss-background) calc(l - 0.032) c h),
       oklch(from var(--ss-background) calc(l - 0.032) c h)
     );
-    --pill-rim: linear-gradient(
-      180deg in srgb,
-      rgb(255 255 255 / 0.22) 0%,
-      rgb(255 255 255 / 0.02) 100%
-    );
+    --pill-rim: var(--outline-control-edge);
     --pill-shadow: 0 0 #0000;
     --tray-fill: linear-gradient(
       oklch(from var(--ss-background) calc(l + 0.026) c h),
       oklch(from var(--ss-background) calc(l + 0.026) c h)
     );
-    --tray-stroke: rgb(255 255 255 / 0.051);
+    --tray-stroke: transparent;
     --tray-shadow: none;
     --composer-fill: linear-gradient(
       oklch(from var(--ss-background) calc(l + 0.065) c h),
       oklch(from var(--ss-background) calc(l + 0.065) c h)
     );
-    --composer-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.22);
+    --composer-shadow: inset 0 0 0 1px var(--outline-control-line);
   }
 
   :root.dark[data-surface-style]:not(
@@ -5595,6 +5573,15 @@ html:root[data-theme-id="t3-code-classic"] .surface-palette {
   :root[data-surface-style="gradient-rim-everywhere"] > body,
   [data-surface-preview="gradient-rim-everywhere"],
   :root.black-chrome[data-surface-style="gradient-rim-everywhere"] [data-chrome-scope] {
+    --outline-control-line: color-mix(
+      in srgb,
+      var(--foreground) calc(var(--outline-control-alpha) + var(--appearance-contrast-border-boost)),
+      transparent
+    );
+    --outline-control-edge: linear-gradient(
+      var(--outline-control-line),
+      var(--outline-control-line)
+    );
     --popover-rim: var(--raised-rim);
     --card-fill: var(--raised-fill);
     --card-settings-fill: var(--card-fill);
