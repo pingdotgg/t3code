@@ -393,7 +393,8 @@ export function useWelcomeSetup({
     heldFlowsRef.current.set(instanceId, held);
     pendingFlowsRef.current.set(instanceId, held);
     const result = await request;
-    if (pendingFlowsRef.current.get(instanceId) === held) pendingFlowsRef.current.delete(instanceId);
+    if (pendingFlowsRef.current.get(instanceId) === held)
+      pendingFlowsRef.current.delete(instanceId);
     setStartingSignIn((current) => withId(current, instanceId, false));
     // A stop during the start already waited for this flow and stopped it.
     if (attemptOf(instanceId) !== attempt) return;
