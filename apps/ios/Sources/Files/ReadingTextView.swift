@@ -20,17 +20,22 @@ final class PlainReadingTextView: UITextView {
 
 extension UITextView {
     // Anchor to a character so lines above the viewport can wrap without moving the reader.
-    func preservingReadingPosition(_ update: () -> Void) {
+    func preservingReadingPosition(replacingWith replacement: String? = nil, _ update: () -> Void) {
         guard hasText else {
             update()
             return
         }
         let top = contentOffset.y + adjustedContentInset.top
         let start = top > 0 ? closestPosition(to: CGPoint(x: textContainerInset.left, y: top)) : nil
-        let anchor = start.map {
-            (character: offset(from: beginningOfDocument, to: $0), distance: caretRect(for: $0).minY - top)
+        func relocated(_ range: NSRange) -> NSRange {
+            guard let replacement, range.location != NSNotFound else { return range }
+            return Self.relocate(range, from: textStorage.mutableString, to: replacement as NSString)
         }
-        let selection = selectedRange
+        let anchor = start.map {
+            let range = NSRange(location: offset(from: beginningOfDocument, to: $0), length: 0)
+            return (character: relocated(range).location, distance: caretRect(for: $0).minY - top)
+        }
+        let selection = relocated(selectedRange)
         update()
         if selection != selectedRange, NSMaxRange(selection) <= textStorage.length { selectedRange = selection }
         layoutIfNeeded()
@@ -41,5 +46,23 @@ extension UITextView {
         let minimum = -adjustedContentInset.top
         let maximum = contentSize.height - bounds.height + adjustedContentInset.bottom
         contentOffset.y = max(minimum, min(y + minimum, maximum))
+    }
+
+    // A host edit above the viewport shifts both the first visible line and any selection.
+    // Only follow an exact, unambiguous passage. Never select unrelated replacement text.
+    private static func relocate(_ range: NSRange, from old: NSString, to new: NSString) -> NSRange {
+        guard range.location > 0 || range.length > 0, NSMaxRange(range) <= old.length else { return range }
+        let start = max(0, range.location - 48)
+        let end = min(old.length, NSMaxRange(range) + 80)
+        let context = old.rangeOfComposedCharacterSequences(for: NSRange(start..<end))
+        let sample = old.substring(with: context)
+        let match = new.range(of: sample, options: .literal)
+        if match.location != NSNotFound, match == new.range(of: sample, options: [.backwards, .literal]) {
+            return NSRange(location: match.location + range.location - context.location, length: range.length)
+        }
+        let offset = range.location < new.length ? new.rangeOfComposedCharacterSequence(at: range.location).location : new.length
+        if offset == range.location, NSMaxRange(range) <= new.length,
+           new.compare(old.substring(with: range), options: .literal, range: range) == .orderedSame { return range }
+        return NSRange(location: offset, length: 0)
     }
 }

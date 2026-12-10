@@ -33,6 +33,7 @@ struct WorkspaceDocument {
     let editable: Bool
     let truncated: Bool
     let writes: FileWriteOptions
+    let watchVersion: String?
     var source: String { writes.hasBOM ? "\u{feff}" + text : text }
     var bytes: Data { Data(source.utf8) }
     static let formattingLimit = 256 * 1024
@@ -42,6 +43,7 @@ struct WorkspaceDocument {
         if json["invalidUtf8Base64"] != .null { throw try DamagedFile(json) }
         guard let text = json["contents"].string else { throw CocoaError(.fileReadCorruptFile) }
         self.text = text
+        watchVersion = json["watchVersion"].string
         truncated = json["truncated"].bool != false
         editable = !truncated && json["readOnly"].bool != true
         // The host decodes away one UTF-8 BOM but reports the original byte count.
@@ -52,6 +54,7 @@ struct WorkspaceDocument {
     }
 
     init(saved: String, using options: FileWriteOptions) {
+        watchVersion = nil
         let prefixed = saved.utf8.starts(with: Self.bom)
         text = prefixed ? String(decoding: saved.utf8.dropFirst(Self.bom.count), as: UTF8.self) : saved
         var options = options
@@ -149,8 +152,9 @@ enum FileEditConflict {
 }
 
 extension WorkspaceFiles {
-    func read(_ path: String, forDraft: Bool = false) async throws -> WorkspaceDocument {
+    func read(_ path: String, forDraft: Bool = false, watching: Bool = false) async throws -> WorkspaceDocument {
         var input: JSON = ["cwd": .string(cwd), "relativePath": .string(path)]
+        if watching { input["includeWatchVersion"] = true }
         if forDraft { input["includeInvalidUtf8"] = true }
         if !Self.isAbsolute(path), environment.permissions.contains("filesystem:write") {
             input["includeCheckout"] = true
@@ -180,15 +184,21 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             if let document, !document.truncated, let edit, document.writes.matches(edit) {
                 self.edit?.hasBOM = document.writes.hasBOM
             }
+            watchIfVisible()
         }
     }
     private var hasRecovery = false
     private var renderedMarkdown = false
     private var width: CGFloat = 0
     private var request: Task<Void, Never>? {
-        didSet { refresh?.cancel() }
+        didSet {
+            refresh?.cancel()
+            if request == nil { refreshChangedFile() }
+        }
     }
     private var connection: Task<Void, Never>?
+    private var fileWatch: Task<Void, Never>?
+    private var fileChanged = false
     private var refresh: Task<Void, Never>?
     private var refreshNotice = false
     private var offlineNotice = false
@@ -227,7 +237,9 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     // A host save sends the text from the tap. The live editor and its local
     // recovery file can keep changing until the host confirms those bytes.
     private enum Operation { case idle, local, sending }
-    private var operation = Operation.idle
+    private var operation = Operation.idle {
+        didSet { if !saving { refreshChangedFile() } }
+    }
     private var saving: Bool { operation != .idle }
     private lazy var saveButton: UIBarButtonItem = {
         let button = UIButton(type: .system)
@@ -341,6 +353,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     deinit {
         request?.cancel()
         connection?.cancel()
+        fileWatch?.cancel()
         refresh?.cancel()
         render?.cancel()
     }
@@ -404,6 +417,8 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                                                name: UIApplication.didEnterBackgroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(checkForChanges),
                                                name: UIApplication.willEnterForegroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(watchIfVisible),
+                                               name: UIApplication.didBecomeActiveNotification, object: nil)
         // Replace All registers its undo after the text change. Keyboard shortcuts can also change either stack.
         for name in [Notification.Name.NSUndoManagerDidCloseUndoGroup, .NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
             NotificationCenter.default.addObserver(self, selector: #selector(historyChanged(_:)), name: name, object: nil)
@@ -451,12 +466,14 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             }
         }
         appeared = true
+        watchIfVisible()
     }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         connection?.cancel()
         connection = nil
+        stopWatching()
         refresh?.cancel()
         if edit != nil {
             persist(immediate: true)
@@ -505,19 +522,56 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             : String(localized: "Offline. Reconnect to save on the server.")
     }
 
+    @objc private func watchIfVisible() {
+        guard !serverCopy, connection != nil, fileWatch == nil, document?.watchVersion != nil,
+              viewIfLoaded?.window != nil, UIApplication.shared.applicationState != .background else { return }
+        fileWatch = Task { [weak self, files, path] in
+            defer { if !Task.isCancelled { self?.fileWatch = nil } }
+            let input: JSON = ["cwd": .string(files.cwd), "relativePath": .string(path)]
+            do {
+                for try await version in try await files.rpc.stream("subscribeProjectFile", input) {
+                    guard let self, !Task.isCancelled else { return }
+                    if let current = document?.watchVersion, version.string == current { continue }
+                    fileChanged = true
+                    refreshChangedFile()
+                }
+            } catch {
+                // A host without a working file watch still rechecks on return, Edit and Save.
+            }
+        }
+    }
+
+    private func stopWatching() {
+        fileWatch?.cancel()
+        fileWatch = nil
+        fileChanged = false
+    }
+
+    private func refreshChangedFile() {
+        guard fileChanged, !saving, request == nil, !openingEditor, !text.isDragging, !text.isDecelerating else { return }
+        fileChanged = false
+        checkForChanges()
+    }
+
+    private var openingEditor: Bool { edit == nil && Self.editors.contains(self) }
+
     // A retained pane can outlive its connection. Refresh readers in place.
     // In an editor only the server baseline may change. Keep the text and Undo.
     @objc private func checkForChanges() {
-        guard viewIfLoaded?.window != nil, request == nil, !saving else { return }
+        guard viewIfLoaded?.window != nil, request == nil, !saving, !openingEditor else { return }
         if edit == nil, document == nil {
-            if !Self.editors.contains(self) { read(keepingPosition: true) }
+            read(keepingPosition: true)
             return
         }
         refresh?.cancel()
-        refresh = Task { [weak self, files, path, pending = edit] in
+        refresh = Task { [weak self, files, path, serverCopy, pending = edit] in
             do {
-                let latest = try await files.read(path, forDraft: pending != nil)
+                let latest = try await files.read(path, forDraft: pending != nil, watching: !serverCopy)
                 guard let self, !Task.isCancelled, !saving else { return }
+                if text.isDragging || text.isDecelerating {
+                    fileChanged = true
+                    return
+                }
                 if refreshNotice { hideNotice() }
                 if edit != nil {
                     refreshEditor(latest, pending: pending)
@@ -586,12 +640,12 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         navigationItem.titleMenuProvider = { [weak self] _ in self?.fileMenu([]) }
         if !keepingPosition { text.attributedText = nil }
         contentUnavailableConfiguration = UIContentUnavailableConfiguration.loading()
-        request = Task { [weak self, files, path, editKey] in
+        request = Task { [weak self, files, path, editKey, serverCopy] in
             let recovery = await FileEdits.shared.contains(editKey)
             guard !Task.isCancelled else { return }
             self?.hasRecovery = recovery && self?.serverCopy == false && !WorkspaceFiles.isAbsolute(path)
             do {
-                let result = try await files.read(path)
+                let result = try await files.read(path, watching: !serverCopy)
                 guard let self, !Task.isCancelled else { return }
                 contentUnavailableConfiguration = nil
                 document = result
@@ -837,7 +891,8 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                 source, markdown: markdown, indexed: indexed, language: language, font: font,
                 sizes: sizes, category: category, width: available)
             guard let self, !Task.isCancelled, text.markedTextRange == nil else { return }
-            text.preservingReadingPosition {
+            let replacing = edit == nil && !markdown && !text.text.utf8.elementsEqual(source.utf8)
+            text.preservingReadingPosition(replacingWith: replacing ? source : nil) {
                 if self.edit != nil || (!self.search.isHidden && self.text.text.utf8.elementsEqual(styled.string.utf8)) {
                     self.text.applyCodeStyle(styled)
                 } else {
@@ -896,11 +951,13 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             }
             // Reserve the file before reading so two panes cannot claim one draft.
             Self.editors.add(self)
+            refresh?.cancel()
             defer {
                 if edit == nil {
                     Self.editors.remove(self)
                     if document == nil && request == nil { read() }
                 }
+                refreshChangedFile()
             }
             let recovered: FileEdits.Draft?
             (editKey, recovered) = try await FileEdits.shared.open(editKey)
@@ -923,8 +980,22 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                 refreshNotice = true
                 checkForChanges()
             } else if editable != nil {
-                beginEditing(nil)
-                checkForChanges()
+                var offline = true
+                if await files.rpc.connectedSocketID != nil {
+                    do {
+                        let latest = try await files.read(path, watching: true)
+                        guard viewIfLoaded?.window != nil, presentedViewController == nil, request == nil else { return }
+                        document = latest
+                        guard editable != nil else { display(); return }
+                        offline = false
+                    } catch {
+                        guard !Task.isCancelled, await files.rpc.connectedSocketID == nil else { throw error }
+                    }
+                }
+                guard viewIfLoaded?.window != nil, presentedViewController == nil, request == nil, editable != nil else { return }
+                if refreshNotice { hideNotice() }
+                beginEditing(nil, offline: offline)
+                if offline { checkForChanges() }
             } else {
                 read()
             }
@@ -951,7 +1022,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         let replace = !text.text.utf8.elementsEqual(draft.text.utf8) || renderedMarkdown
         if recovered == nil, replace || !text.hasLineNumbers {
             let font = ReadingSizes.current.codeFont(for: traitCollection.preferredContentSizeCategory, base: 14)
-            text.preservingReadingPosition {
+            text.preservingReadingPosition(replacingWith: replace && !renderedMarkdown ? draft.text : nil) {
                 if replace {
                     self.text.font = font
                     self.text.textColor = .label
@@ -1325,6 +1396,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         text.rememberReadingPosition()
         (navigationController as? ThreadTools)?.activeSource?.workspace?.rememberTool()
         if needsRecovery { persist() }
+        refreshChangedFile()
     }
 
     private func persist(immediate: Bool = false) {
@@ -1356,6 +1428,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     }
 
     @objc private func flushEdits() {
+        stopWatching()
         persist(immediate: true)
         guard let writing else { return }
         BackgroundSave.run("Save file edits") { await writing.value }
