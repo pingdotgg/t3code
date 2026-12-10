@@ -222,9 +222,11 @@ export function gatewayRecovery(
 ): GatewayRecovery | null {
   const route = gatewayRoute(entry);
   if (route === undefined) return null;
+  // Connected over another of its routes, the environment needs nothing from the person.
+  if (connection.phase === "connected") return null;
   const { httpBaseUrl } = route.profile;
   if (route.gateway.signedOut === true) return { action: "sign-in", through: "setup", httpBaseUrl };
-  if (!entry.enabled || connection.phase === "connected") return null;
+  if (!entry.enabled) return null;
   const paired = route.gateway.grant === "pairing";
   switch (connection.failureCause) {
     case "gateway_sign_in_required":

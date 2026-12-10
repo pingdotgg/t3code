@@ -163,8 +163,11 @@ const dialDestination = Effect.fn("LoopbackTunnel.dialDestination")(function* (
   const profiles = Option.getOrUndefined(
     yield* Effect.serviceOption(GatewayProfiles.GatewayProfiles),
   );
-  const profileId = profiles?.ownerOf(url.href);
-  const use = profileId === undefined ? undefined : profiles?.use(profileId, url.href);
+  // The app window names the sign-in profile of the route it uses, as the address's fragment.
+  // It is never guessed here: a second sign-in for the same origin may be under way.
+  const profileId = url.hash.slice(1);
+  url.hash = "";
+  const use = profileId === "" ? undefined : profiles?.use(profileId, url.href);
   const cookie = yield* Effect.promise(
     async () => (await use?.cookieHeader().catch(() => undefined)) ?? undefined,
   );

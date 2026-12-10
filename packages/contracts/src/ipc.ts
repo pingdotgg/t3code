@@ -1015,7 +1015,10 @@ export interface DesktopPreviewTunnelAccessRequest {
 
 export const DesktopPreviewTunnelAccessResolutionInputSchema = Schema.Struct({
   requestId: Schema.String,
-  /** The environment's tunnel WebSocket URL with its ticket, or null when it cannot be reached. */
+  /**
+   * The environment's tunnel WebSocket URL with its ticket, or null when it cannot be reached.
+   * For a route through a company gateway, its fragment is the route's sign-in profile.
+   */
   url: Schema.NullOr(Schema.String),
 });
 

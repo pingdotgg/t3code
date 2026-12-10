@@ -171,7 +171,12 @@ export class EnvironmentRegistry extends Context.Service<
     /** Marks an environment's gateway routes as signed out. The addresses stay saved. */
     readonly markGatewaySignedOut: (
       environmentId: EnvironmentId,
-    ) => Effect.Effect<void, Persistence.ConnectionPersistenceError>;
+    ) => Effect.Effect<void, Persistence.ConnectionPersistenceError | ConnectionAttemptError>;
+    /**
+     * Ends an environment's service and starts a new one, so nothing the last one held in
+     * memory is left for whoever uses the environment next.
+     */
+    readonly restart: (environmentId: EnvironmentId) => Effect.Effect<void>;
     /** Applies the name a connected server reports for itself, without reconnecting. */
     readonly followServerLabel: (
       environmentId: EnvironmentId,
@@ -1133,7 +1138,26 @@ export const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const entry = (yield* SubscriptionRef.get(entries)).get(environmentId);
         if (entry === undefined) return;
-        yield* replaceRoutesLocked(entry, connectionRoutes(entry).map(routeAfterGatewaySignOut));
+        const routes = connectionRoutes(entry);
+        const signedOut = routes.map(routeAfterGatewaySignOut);
+        // Routes are saved as targets; the mark lives on the profile, which is saved apart.
+        for (const [index, route] of signedOut.entries()) {
+          const profile = Option.getOrUndefined(route.profile);
+          if (profile !== undefined && route !== routes[index]) yield* profiles.put(profile);
+        }
+        yield* replaceRoutesLocked(entry, signedOut);
+      }).pipe(Effect.uninterruptible),
+    );
+  });
+
+  const restart = Effect.fn("EnvironmentRegistry.restart")(function* (
+    environmentId: EnvironmentId,
+  ) {
+    yield* withLeaseLock(
+      environmentId,
+      Effect.gen(function* () {
+        const entry = (yield* SubscriptionRef.get(entries)).get(environmentId);
+        if (entry !== undefined) yield* installEntryLocked(entry);
       }).pipe(Effect.uninterruptible),
     );
   });
@@ -1392,6 +1416,7 @@ export const make = Effect.gen(function* () {
     reorderRoutes,
     followServerLabel,
     markGatewaySignedOut,
+    restart,
     removeRelayEnvironments,
     retryNow,
     setEnabled,

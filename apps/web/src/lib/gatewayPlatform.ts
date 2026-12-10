@@ -96,6 +96,8 @@ class BridgedWebSocket extends EventTarget {
   isPaused = false;
   readonly #control: ReturnType<GatewayBridge["openSocket"]>;
   readonly #held: Array<string | Uint8Array> = [];
+  // A close that arrived behind held messages. It is dispatched once they have been read.
+  #heldClose: (() => void) | undefined;
 
   constructor(
     bridge: GatewayBridge,
@@ -116,10 +118,14 @@ class BridgedWebSocket extends EventTarget {
         },
         onMessage: (data) => (this.isPaused ? void this.#held.push(data) : this.#deliver(data)),
         onClose: (code, reason) => {
-          // A socket that never opened failed, as a browser's does.
-          if (this.readyState === 0) this.dispatchEvent(new Event("error"));
-          this.readyState = 3;
-          this.dispatchEvent(new CloseEvent("close", { code, reason, wasClean: code === 1000 }));
+          const close = () => {
+            // A socket that never opened failed, as a browser's does.
+            if (this.readyState === 0) this.dispatchEvent(new Event("error"));
+            this.readyState = 3;
+            this.dispatchEvent(new CloseEvent("close", { code, reason, wasClean: code === 1000 }));
+          };
+          if (this.#held.length === 0) close();
+          else this.#heldClose = close;
         },
       },
     );
@@ -147,6 +153,9 @@ class BridgedWebSocket extends EventTarget {
   resume() {
     this.isPaused = false;
     while (!this.isPaused && this.#held.length > 0) this.#deliver(this.#held.shift()!);
+    if (this.#held.length > 0) return;
+    this.#heldClose?.();
+    this.#heldClose = undefined;
   }
 }
 

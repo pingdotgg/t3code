@@ -192,10 +192,6 @@ describe("gateway sign-in profiles", () => {
                 [`${ORIGIN}/api/projects`, `${ORIGIN}/ws`, undefined, undefined, undefined],
               );
               assert.isUndefined(profiles.use("missing", `${ORIGIN}/`));
-              assert.strictEqual(
-                profiles.ownerOf("wss://box.corp.example/api/preview/tunnel"),
-                profileId,
-              );
               return profileId;
             }),
           );
@@ -222,7 +218,6 @@ describe("gateway sign-in profiles", () => {
               );
               assert.strictEqual(cancelled, 1);
               assert.isUndefined(profiles.use(profileId, `${ORIGIN}/`));
-              assert.isUndefined(profiles.ownerOf(`${ORIGIN}/`));
               assert.deepStrictEqual(yield* profiles.list, [profileId]);
               // Whoever was still setting up when it was dropped is told at once.
               use.onDiscard(() => void (cancelled += 100));
@@ -369,11 +364,13 @@ describe("gateway transport", () => {
     ),
   );
 
-  it.effect("loads an image or takes an upload on the app's own origin, through the profile", () =>
+  it.effect("loads only signed addresses on the app's own origin, through the profile", () =>
     withProfile(({ profiles, profileId, browser }) =>
-      Effect.promise(async () => {
+      Effect.gen(function* () {
         const app = (path: string, init?: RequestInit) =>
-          serveGatewayNativeLoad(new Request(`t3code://app/.gateway/${path}`, init), profiles);
+          Effect.promise(() =>
+            serveGatewayNativeLoad(new Request(`t3code://app/.gateway/${path}`, init), profiles),
+          );
         browser.answerWith(
           async () =>
             new Response("png", {
@@ -381,11 +378,11 @@ describe("gateway transport", () => {
               headers: { "content-type": "image/png", "set-cookie": "session=rotated" },
             }),
         );
-        const image = await app(`${profileId}/api/assets/a%20b.png?ticket=t`, {
+        const image = yield* app(`${profileId}/api/assets/a%20b.png?ticket=t`, {
           headers: { range: "bytes=0-2", cookie: "from=page", referer: "t3code://app/" },
         });
         assert.deepStrictEqual(
-          [image.status, [...image.headers], await image.text()],
+          [image.status, [...image.headers], yield* Effect.promise(() => image.text())],
           [206, [["content-type", "image/png"]], "png"],
         );
         const [load] = browser.requests;
@@ -399,26 +396,62 @@ describe("gateway transport", () => {
           ],
         );
 
-        await app(`${profileId}/api/uploads?ticket=u`, { method: "POST", body: "bytes" });
+        yield* app(`${profileId}/api/attachments/upload/ticket`, { method: "POST", body: "bytes" });
         const upload = browser.requests.at(-1)?.init;
         assert.deepStrictEqual(
           [upload?.method, new TextDecoder().decode(upload?.body as Uint8Array)],
           ["POST", "bytes"],
         );
 
+        // A cached image that has not changed is still that, and no failed sign-in.
+        browser.answerWith(async () => new Response(null, { status: 304 }));
+        assert.strictEqual((yield* app(`${profileId}/api/assets/a.png`)).status, 304);
         // A gateway asking for its login fails the load. Nothing follows it out of the profile.
         browser.answerWith(
           async () => new Response(null, { status: 302, headers: { location: "https://login/" } }),
         );
-        const challenged = await app(`${profileId}/api/assets/a.png`);
+        const challenged = yield* app(`${profileId}/api/assets/a.png`);
         assert.deepStrictEqual([challenged.status, [...challenged.headers]], [401, []]);
 
-        // A path cannot name another host, and a profile that is gone loads nothing.
+        // Knowing a profile is not being the person in it: nothing but a signed address is
+        // loaded, and only by its own method.
         const sent = browser.requests.length;
-        await app(`${profileId}//login.corp.example/steal`);
-        assert.strictEqual(browser.requests.at(-1)?.url, `${ORIGIN}//login.corp.example/steal`);
-        assert.strictEqual((await app("missing/api/assets/a.png")).status, 404);
-        assert.lengthOf(browser.requests, sent + 1);
+        for (const [path, init] of [
+          [`${profileId}/api/auth/proxy-session`, { method: "POST" }],
+          [`${profileId}/api/assets/../auth/proxy-session`, { method: "POST" }],
+          [`${profileId}/api/assets/a.png`, { method: "POST" }],
+          [`${profileId}/api/attachments/upload/ticket`, {}],
+          [`${profileId}//login.corp.example/api/assets/a.png`, {}],
+          ["missing/api/assets/a.png", {}],
+        ] as const) {
+          assert.strictEqual((yield* app(path, init)).status, 404, path);
+        }
+        assert.lengthOf(browser.requests, sent);
+
+        // A download still on its way ends with its profile.
+        let ended: unknown;
+        browser.answerWith(async (init) => {
+          const signal = init.signal!;
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start: (controller) => {
+                controller.enqueue(Uint8Array.of(1));
+                signal.addEventListener("abort", () => {
+                  ended = "aborted";
+                  controller.error(signal.reason);
+                });
+              },
+            }),
+          );
+        });
+        const download = yield* app(`${profileId}/api/assets/big.bin`);
+        const reader = download.body!.getReader();
+        assert.deepStrictEqual(
+          (yield* Effect.promise(() => reader.read())).value,
+          Uint8Array.of(1),
+        );
+        yield* profiles.discard(profileId);
+        assert.strictEqual(ended, "aborted");
       }),
     ),
   );

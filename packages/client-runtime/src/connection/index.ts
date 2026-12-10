@@ -8,6 +8,7 @@ export {
   GatewayAccess,
   gatewayFetch,
   type GatewayPlatform,
+  gatewayProfileIdFor,
   type GatewayRecovery,
   gatewayRecovery,
   gatewayRecoveryText,

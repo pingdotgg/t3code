@@ -23120,5 +23120,7 @@
     ["environment"],
     "?\nDen stängs av och dess inloggning, autentiseringsuppgifter och cachade trådar tas bort från den här enheten. Du loggas inte ut från ditt företagskonto."
   ],
-  "1d3935102f67b5c4": "Logga ut…"
+  "1d3935102f67b5c4": "Logga ut…",
+  "c28949da3e8e162a": "Företagsinloggningen finns kvar på den här enheten",
+  "2c6a866b469b7b2a": "Den kunde inte tas bort nu. T3 Code försöker igen nästa gång det startar."
 }

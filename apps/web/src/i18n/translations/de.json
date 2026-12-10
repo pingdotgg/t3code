@@ -23352,5 +23352,7 @@
     ["environment"],
     " abmelden?\nDadurch wird es ausgeschaltet, und seine Anmeldung, Anmeldedaten und zwischengespeicherten Threads werden von diesem Gerät entfernt. Dein Firmenkonto bleibt angemeldet."
   ],
-  "1d3935102f67b5c4": "Abmelden…"
+  "1d3935102f67b5c4": "Abmelden…",
+  "c28949da3e8e162a": "Die Firmenanmeldung ist noch auf diesem Gerät",
+  "2c6a866b469b7b2a": "Sie konnte jetzt nicht entfernt werden. T3 Code versucht es beim nächsten Start erneut."
 }

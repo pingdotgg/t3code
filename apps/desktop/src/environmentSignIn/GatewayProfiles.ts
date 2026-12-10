@@ -117,8 +117,6 @@ export class GatewayProfiles extends Context.Service<
      * is gone, or an address off the origin it was opened for.
      */
     readonly use: (profileId: string, url: string) => GatewayProfileUse | undefined;
-    /** The newest profile whose origin `url` is on, for main-process sockets that know only a URL. */
-    readonly ownerOf: (url: string) => string | undefined;
     /** The one origin a live profile reaches. */
     readonly originOf: (profileId: string) => string | undefined;
   }
@@ -275,14 +273,6 @@ export const make = Effect.gen(function* () {
         },
       };
     },
-    ownerOf: (url) => {
-      const target = httpsAddress(url);
-      let owner: string | undefined;
-      for (const [profileId, origin] of origins) {
-        if (origin === target?.origin && !discarded.has(profileId)) owner = profileId;
-      }
-      return owner;
-    },
     originOf: live,
   });
 });
@@ -292,6 +282,5 @@ export const layer = Layer.effect(GatewayProfiles, make);
 /** No profiles, so nothing passes through one. */
 export const layerTest = Layer.mock(GatewayProfiles)({
   use: () => undefined,
-  ownerOf: () => undefined,
   originOf: () => undefined,
 });

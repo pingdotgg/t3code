@@ -22978,5 +22978,7 @@
     ["environment"],
     "?\nThis switches it off and removes its sign-in, credentials, and cached threads from this device. This does not sign you out of your company account."
   ],
-  "1d3935102f67b5c4": "Sign out…"
+  "1d3935102f67b5c4": "Sign out…",
+  "c28949da3e8e162a": "The company sign-in is still on this device",
+  "2c6a866b469b7b2a": "It could not be removed now. T3 Code tries again when it next starts."
 }

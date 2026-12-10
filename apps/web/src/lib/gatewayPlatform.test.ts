@@ -162,6 +162,22 @@ describe("the desktop gateway platform", () => {
     socket.resume();
     expect([events.slice(2), call.acks]).toEqual([["two", Uint8Array.of(3)], 3]);
 
+    // A close behind held messages waits for them: what was sent before it is still read.
+    const ending = host.platform.openWebSocket(
+      "profile-1",
+      "wss://box.corp.example/ws",
+    ) as typeof socket;
+    const last: Array<unknown> = [];
+    ending.addEventListener("message", (event) => last.push(event.data));
+    ending.addEventListener("close", (event) => last.push(["close", event.code]));
+    host.sockets[1]!.handlers.onOpen("");
+    ending.pause();
+    host.sockets[1]!.handlers.onMessage("last words");
+    host.sockets[1]!.handlers.onClose(1000, "");
+    expect(last).toEqual([]);
+    ending.resume();
+    expect(last).toEqual(["last words", ["close", 1000]]);
+
     socket.send("ping");
     socket.close(1000, "done");
     expect([call.sent, call.closes]).toEqual([["ping"], [[1000, "done"]]]);
@@ -173,7 +189,7 @@ describe("the desktop gateway platform", () => {
     const refusal: Array<string> = [];
     refused.addEventListener("error", () => refusal.push("error"));
     refused.addEventListener("close", () => refusal.push("close"));
-    host.sockets[1]!.handlers.onClose(1006, "");
+    host.sockets[2]!.handlers.onClose(1006, "");
     expect(refusal).toEqual(["error", "close"]);
   });
 });

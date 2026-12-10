@@ -24877,7 +24877,7 @@
   "d99136a4ca38b013": "Odmowa dostępu",
   "b439f527c95fbb52": "Odmowa dostępu dla tego konta.",
   "17d92bc7d0d96b75": "Przełącz konto",
-  "001e9940713697a4": "Parowanie tego urządzenia zostało zakończone.",
+  "001e9940713697a4": "Parowanie tego urządzenia nie jest już ważne.",
   "db4804c2122ac711": "Sparuj ponownie",
   "6ac112d1fd762a45": "Wylogowano",
   "eed4e37d77bf78f7": "Wylogowano z tego środowiska.",
@@ -24915,5 +24915,7 @@
     ["environment"],
     "?\nŚrodowisko zostanie wyłączone, a jego logowanie, dane uwierzytelniające i wątki z pamięci podręcznej zostaną usunięte z tego urządzenia. Nie wylogowuje to z konta firmowego."
   ],
-  "1d3935102f67b5c4": "Wyloguj…"
+  "1d3935102f67b5c4": "Wyloguj…",
+  "c28949da3e8e162a": "Logowanie firmowe nadal jest na tym urządzeniu",
+  "2c6a866b469b7b2a": "Nie udało się go teraz usunąć. T3 Code spróbuje ponownie przy następnym uruchomieniu."
 }

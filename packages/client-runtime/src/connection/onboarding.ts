@@ -41,6 +41,7 @@ import {
   BearerConnectionRegistration,
   type ConnectionCatalogEntry,
   type ConnectionCredential,
+  type ConnectionRoute,
   DpopConnectionCredential,
   type ProxyConnectionCredential,
   SshConnectionProfile,
@@ -580,29 +581,33 @@ const completeGatewaySignIn = Effect.fn("clientRuntime.connection.onboarding.com
   function* (signIn: GatewaySignIn, grant: GatewayGrant) {
     const platform = yield* Effect.fromOption(yield* GatewayAccess, gatewayUnsupportedError);
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-    const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
     // The T3 exchange rides the same sign-in the person just completed.
     const registration = yield* gatewayRegistration(signIn, grant).pipe(
       throughGatewayProfile(platform, signIn.profileId),
     );
     const environmentId = registration.target.environmentId;
-    const previous = Option.getOrUndefined(
-      yield* credentials.get(registration.target.connectionId),
-    );
     const next = registration.credential;
-    if (
-      previous?._tag === "ProxyConnectionCredential" &&
-      next._tag === "ProxyConnectionCredential" &&
-      previous.principalId !== next.principalId
-    ) {
-      // Another person now. What the last one left here is cleared first, or nothing is saved
-      // and the session just issued is ended.
-      yield* handOverToAnotherAccount(environmentId).pipe(
+    // One machine, one person: whoever else is signed in on any of its routes hands it over.
+    const lastAccount =
+      next._tag === "ProxyConnectionCredential"
+        ? yield* routesOfAnotherAccount(environmentId, next.principalId)
+        : [];
+    if (lastAccount.length > 0) {
+      // What the last one left here is cleared first, or nothing is saved and the session
+      // just issued is ended.
+      yield* handOverToAnotherAccount(
+        environmentId,
+        lastAccount.filter(
+          (route) => connectionRouteId(route.target) !== connectionRouteId(registration.target),
+        ),
+      ).pipe(
         Effect.tapError(() =>
-          revokeProxyCredential(signIn.httpBaseUrl, next).pipe(
-            throughGatewayProfile(platform, signIn.profileId),
-            Effect.ignore,
-          ),
+          next._tag === "ProxyConnectionCredential"
+            ? revokeProxyCredential(signIn.httpBaseUrl, next).pipe(
+                throughGatewayProfile(platform, signIn.profileId),
+                Effect.ignore,
+              )
+            : Effect.void,
         ),
       );
     }
@@ -665,15 +670,36 @@ const forgetPrivateData = Effect.fn("clientRuntime.connection.onboarding.forgetP
   },
 );
 
+/** The saved gateway routes of a machine that someone other than `principalId` is signed in on. */
+const routesOfAnotherAccount = Effect.fn(
+  "clientRuntime.connection.onboarding.routesOfAnotherAccount",
+)(function* (environmentId: EnvironmentId, principalId: string) {
+  const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+  const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
+  const saved = (yield* SubscriptionRef.get(registry.entries)).get(environmentId);
+  const found: Array<ConnectionRoute> = [];
+  for (const route of saved === undefined ? [] : connectionRoutes(saved)) {
+    const profile = Option.getOrUndefined(route.profile);
+    if (profile?._tag !== "BearerConnectionProfile" || profile.gateway === undefined) continue;
+    const credential = Option.getOrUndefined(yield* credentials.get(profile.connectionId));
+    if (
+      credential?._tag === "ProxyConnectionCredential" &&
+      credential.principalId !== principalId
+    ) {
+      found.push(route);
+    }
+  }
+  return found;
+});
+
 /**
- * Before another person takes over a saved machine: the last one's session stops, so that a
- * socket still open cannot write their data back, and what they left here is cleared. The
- * machine is off afterwards; saving the next session switches it on. If the clearing fails,
- * the machine is back as it was.
+ * Before another person takes over a saved machine. Stops the last one's session, clears what
+ * they left, replaces the service that held it in memory and removes `theirRoutes`, which
+ * still sign in as them. Leaves the machine off; if the clearing fails, it is back as it was.
  */
 const handOverToAnotherAccount = Effect.fn(
   "clientRuntime.connection.onboarding.handOverToAnotherAccount",
-)(function* (environmentId: EnvironmentId) {
+)(function* (environmentId: EnvironmentId, theirRoutes: ReadonlyArray<ConnectionRoute>) {
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
   const setEnabled = (enabled: boolean) =>
     registry
@@ -682,6 +708,18 @@ const handOverToAnotherAccount = Effect.fn(
   yield* setEnabled(false);
   yield* forgetPrivateData(environmentId).pipe(
     Effect.tapError(() => Effect.ignore(setEnabled(true))),
+  );
+  yield* registry.restart(environmentId);
+  yield* Effect.forEach(
+    theirRoutes,
+    (route) =>
+      registry.removeRoute(environmentId, connectionRouteId(route.target)).pipe(
+        Effect.catchTags({
+          EnvironmentNotRegisteredError: () => Effect.void,
+          PlatformEnvironmentRemovalError: () => Effect.void,
+        }),
+      ),
+    { discard: true },
   );
 });
 
@@ -726,7 +764,11 @@ const resumeGatewaySignIn = Effect.fn("clientRuntime.connection.onboarding.resum
         }
         // What the last person left on this device is not the next person's to see. If it
         // cannot be cleared, the session just issued for the next one is ended and none saved.
-        yield* handOverToAnotherAccount(input.environmentId).pipe(
+        const theirs = yield* routesOfAnotherAccount(input.environmentId, next.principalId);
+        yield* handOverToAnotherAccount(
+          input.environmentId,
+          theirs.filter((route) => connectionRouteId(route.target) !== profile.connectionId),
+        ).pipe(
           Effect.tapError(() =>
             revokeProxyCredential(profile.httpBaseUrl, next).pipe(Effect.ignore),
           ),
@@ -1125,14 +1167,17 @@ export const make = Effect.gen(function* () {
       Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
       Effect.provideService(HttpClient.HttpClient, httpClient),
     ),
+    // One at a time for a machine: a sign-in still finishing must not save a session after a
+    // sign-out for the same machine has run.
     completeGateway: Effect.fnUntraced(function* (signIn, grant) {
-      return yield* completeGatewaySignIn(signIn, grant);
+      return yield* gatewayLocks.withLock(
+        signIn.environmentId,
+        completeGatewaySignIn(signIn, grant),
+      );
     }, provideGatewayServices),
     cancelGateway: Effect.fn("ConnectionOnboarding.cancelGateway")(function* (signIn) {
       if (Option.isSome(gateway)) yield* discardGatewayProfile(gateway.value, signIn.profileId);
     }),
-    // One at a time for a machine: a sign-in still finishing must not save a session after a
-    // sign-out for the same machine has run.
     resumeGateway: Effect.fnUntraced(function* (input) {
       return yield* gatewayLocks.withLock(input.environmentId, resumeGatewaySignIn(input));
     }, provideGatewayServices),

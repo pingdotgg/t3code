@@ -786,6 +786,13 @@ function ConnectionsSettingsContent({
       );
       return false;
     }
+    if (!result.value.signInRemoved) {
+      toastManager.add({
+        type: "warning",
+        title: gt`The company sign-in is still on this device`,
+        description: gt`It could not be removed now. T3 Code tries again when it next starts.`,
+      });
+    }
     if (!result.value.revoked) {
       toastManager.add({
         type: "warning",

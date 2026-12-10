@@ -135,6 +135,16 @@ const isWithheldNativeHeader = (name: string) =>
   name === "upgrade-insecure-requests" ||
   name.startsWith("sec-fetch-");
 
+// Only what carries a signed ticket of its own in its address may be loaded this way. A
+// request here names nobody: Electron hands a scheme handler no Origin or Referer, and a frame
+// the app only displays reaches it too. So knowing a profile's id must never be enough to act
+// as the person signed in to it.
+const NATIVE_LOADS: ReadonlyArray<readonly [prefix: string, methods: ReadonlySet<string>]> = [
+  ["/api/assets/", new Set(["GET", "HEAD"])],
+  ["/api/attachments/upload/", new Set(["POST"])],
+];
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
 /** Answers one native load from the app window through the profile its path names. */
 export async function serveGatewayNativeLoad(
   request: Request,
@@ -144,10 +154,16 @@ export async function serveGatewayNativeLoad(
   const [profileId = "", ...path] = url.pathname.slice(GATEWAY_NATIVE_PATH.length).split("/");
   const origin = profiles.originOf(profileId);
   const use =
-    origin === undefined || !HTTP_METHODS.has(request.method)
+    origin === undefined
       ? undefined
       : profiles.use(profileId, `${origin}/${path.join("/")}${url.search}`);
-  if (use === undefined) return new Response(null, { status: 404 });
+  // Checked on the address as the profile will request it, after any `..` has been resolved.
+  const allowed =
+    use !== undefined &&
+    NATIVE_LOADS.some(
+      ([prefix, methods]) => use.url.pathname.startsWith(prefix) && methods.has(request.method),
+    );
+  if (use === undefined || !allowed) return new Response(null, { status: 404 });
   const abort = new AbortController();
   request.signal.addEventListener("abort", () => abort.abort(), { once: true });
   const stopWaitingForDiscard = use.onDiscard(() => abort.abort());
@@ -155,26 +171,46 @@ export async function serveGatewayNativeLoad(
     const response = await use.fetch({
       method: request.method,
       headers: [...request.headers].filter(([name]) => !isWithheldNativeHeader(name)),
-      ...(request.method === "GET" || request.method === "HEAD"
-        ? {}
-        : { body: new Uint8Array(await request.arrayBuffer()) }),
+      ...(request.method === "POST" ? { body: new Uint8Array(await request.arrayBuffer()) } : {}),
       redirect: "manual",
       signal: abort.signal,
     });
     // The gateway asking for its login. An image that followed it would load the login page
     // outside the profile, so the load fails here and the route's own check reports it.
-    if (response.status >= 300 && response.status < 400) {
+    if (REDIRECT_STATUSES.has(response.status)) {
+      await response.body?.cancel().catch(() => undefined);
+      stopWaitingForDiscard();
       return new Response(null, { status: 401 });
     }
-    return new Response(response.body, {
+    // A dropped profile ends a download still on its way, so the wait lasts as long as the body.
+    const reader = response.body?.getReader();
+    if (reader === undefined) stopWaitingForDiscard();
+    const body =
+      reader === undefined
+        ? null
+        : new ReadableStream<Uint8Array>({
+            pull: async (controller) => {
+              const next = await reader.read().catch((cause: unknown) => {
+                controller.error(cause);
+                return undefined;
+              });
+              if (next === undefined || next.done) stopWaitingForDiscard();
+              if (next?.done === true) controller.close();
+              else if (next !== undefined) controller.enqueue(next.value);
+            },
+            cancel: (reason) => {
+              stopWaitingForDiscard();
+              return reader.cancel(reason);
+            },
+          });
+    return new Response(body, {
       status: response.status,
       statusText: response.statusText,
       headers: responseHeaders(response),
     });
   } catch {
-    return new Response(null, { status: 502 });
-  } finally {
     stopWaitingForDiscard();
+    return new Response(null, { status: 502 });
   }
 }
 

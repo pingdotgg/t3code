@@ -23244,7 +23244,7 @@
   "d99136a4ca38b013": "Acceso denegado",
   "b439f527c95fbb52": "Acceso denegado para esta cuenta.",
   "17d92bc7d0d96b75": "Cambiar de cuenta",
-  "001e9940713697a4": "El emparejamiento de este dispositivo ha terminado.",
+  "001e9940713697a4": "El emparejamiento de este dispositivo ya no es válido.",
   "db4804c2122ac711": "Volver a emparejar",
   "6ac112d1fd762a45": "Sesión cerrada",
   "eed4e37d77bf78f7": "Cerraste sesión en este entorno.",
@@ -23280,5 +23280,7 @@
     ["environment"],
     "?\nEsto lo apaga y quita su inicio de sesión, credenciales e hilos en caché de este dispositivo. No cierra la sesión de tu cuenta de empresa."
   ],
-  "1d3935102f67b5c4": "Cerrar sesión…"
+  "1d3935102f67b5c4": "Cerrar sesión…",
+  "c28949da3e8e162a": "El inicio de sesión de empresa sigue en este dispositivo",
+  "2c6a866b469b7b2a": "No se pudo quitar ahora. T3 Code lo intentará de nuevo la próxima vez que se inicie."
 }

@@ -16,6 +16,7 @@ import {
   BearerConnectionCredential,
   BearerConnectionProfile,
   BearerConnectionRegistration,
+  type ConnectionProfile,
   type ConnectionRegistration,
 } from "./catalog.ts";
 import * as Connectivity from "./connectivity.ts";
@@ -34,6 +35,7 @@ import { BearerConnectionTarget } from "./model.ts";
 import * as Onboarding from "./onboarding.ts";
 import * as ConnectionProfileStore from "./profileStore.ts";
 import * as EnvironmentRegistry from "./registry.ts";
+import { connectionRoutes } from "./routes.ts";
 import * as ConnectionWakeups from "./wakeups.ts";
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-box");
@@ -193,6 +195,9 @@ function makeGateway(options?: {
   };
 }
 
+/** Profiles written apart from their route, as a sign-out's mark is. Reset by each test that reads it. */
+const storedProfiles: Array<ConnectionProfile> = [];
+
 function layerOnboarding(
   gateway: ReturnType<typeof makeGateway>,
   saved: Array<ConnectionRegistration> = [],
@@ -254,7 +259,9 @@ function layerOnboarding(
               }),
             ),
     }),
-    Layer.mock(ConnectionProfileStore.ConnectionProfileStore)({}),
+    Layer.mock(ConnectionProfileStore.ConnectionProfileStore)({
+      put: (profile) => Effect.sync(() => void storedProfiles.push(profile)),
+    }),
     Layer.mock(ClientCapabilities.SshEnvironmentGateway)({}),
     Layer.succeed(
       Connectivity.Connectivity,
@@ -286,6 +293,7 @@ describe("signing in through a company gateway", () => {
   let cleared: Array<EnvironmentId> = [];
   beforeEach(() => {
     cleared = [];
+    storedProfiles.length = 0;
   });
 
   it.effect("gets a session for the signed-in person, with no pairing code", () => {
@@ -627,6 +635,13 @@ describe("signing in through a company gateway", () => {
       );
       const off = yield* entry;
       assert.strictEqual(off.enabled, false);
+      // The mark is on the saved profile, so the next launch knows it too.
+      assert.deepStrictEqual(
+        storedProfiles.map((profile) =>
+          profile._tag === "BearerConnectionProfile" ? profile.gateway : undefined,
+        ),
+        [{ profileId: signIn.profileId, grant: "proxy", signedOut: true }],
+      );
       assert.deepStrictEqual(gatewayRecovery(off, { phase: "available" }), {
         action: "sign-in",
         through: "setup",
@@ -680,6 +695,32 @@ describe("signing in through a company gateway", () => {
         saved._tag === "ProxyConnectionCredential" ? saved.principalId : null,
         "principal-bob",
       );
+
+      // Someone else again, over another address of the same machine. One machine, one
+      // person: the last one's data is cleared and the route that signs in as them goes.
+      gateway.signInAs("principal-carol");
+      const other = Option.getOrThrow(
+        yield* onboarding.beginGateway({
+          host: "box-b.corp.example",
+          expectedEnvironmentId: ENVIRONMENT_ID,
+        }),
+      );
+      yield* onboarding.completeGateway(other, { kind: "proxy" });
+      // Cleared for the hand-over, and again as the last person's only route is removed.
+      assert.deepStrictEqual(cleared, [ENVIRONMENT_ID, ENVIRONMENT_ID, ENVIRONMENT_ID]);
+      const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+      const entry = (yield* SubscriptionRef.get(registry.entries)).get(ENVIRONMENT_ID)!;
+      assert.deepStrictEqual(
+        connectionRoutes(entry).map((route) =>
+          Option.match(route.profile, {
+            onNone: () => null,
+            onSome: (profile) =>
+              profile._tag === "BearerConnectionProfile" ? profile.httpBaseUrl : null,
+          }),
+        ),
+        ["https://box-b.corp.example/"],
+      );
+      assert.isTrue(entry.enabled);
     }).pipe(Effect.provide(layerOnboarding(gateway, [], cleared)));
   });
 

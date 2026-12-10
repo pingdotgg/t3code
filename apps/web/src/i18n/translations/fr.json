@@ -23386,5 +23386,7 @@
     ["environment"],
     " ?\nCela l’éteint et retire sa connexion, ses identifiants et ses fils en cache de cet appareil. Cela ne vous déconnecte pas de votre compte d’entreprise."
   ],
-  "1d3935102f67b5c4": "Se déconnecter…"
+  "1d3935102f67b5c4": "Se déconnecter…",
+  "c28949da3e8e162a": "La connexion d’entreprise est toujours sur cet appareil",
+  "2c6a866b469b7b2a": "Elle n’a pas pu être retirée maintenant. T3 Code réessaiera à son prochain démarrage."
 }
