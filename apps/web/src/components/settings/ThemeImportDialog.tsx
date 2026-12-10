@@ -67,7 +67,7 @@ function escapeJsonHtml(value: string): string {
 
 function highlightJson(value: string): string {
   const tokenPattern =
-    /"(?:\\.|[^"\\])*"|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null/g;
+    /"(?:\\.|[^"\\])*"|\/\/[^\r\n]*|\/\*[\s\S]*?(?:\*\/|$)|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null/g;
   let highlighted = "";
   let cursor = 0;
 
@@ -77,7 +77,9 @@ function highlightJson(value: string): string {
     highlighted += escapeJsonHtml(value.slice(cursor, index));
 
     let tokenClass = "text-[var(--app-theme-secondary-foreground,var(--color-amber-600))]";
-    if (token.startsWith('"')) {
+    if (token.startsWith("/")) {
+      tokenClass = "text-muted-foreground";
+    } else if (token.startsWith('"')) {
       tokenClass = /^\s*:/.test(value.slice(index + token.length))
         ? "text-[var(--app-theme-accent,var(--color-blue-600))]"
         : "text-[var(--app-theme-message-action,var(--color-emerald-600))]";
