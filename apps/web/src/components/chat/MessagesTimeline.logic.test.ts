@@ -601,7 +601,12 @@ describe("deriveMessagesTimelineRows", () => {
         streaming: false,
       },
     });
-    const work = (id: string, second: number, itemType?: "notification"): TimelineEntry => ({
+    const work = (
+      id: string,
+      second: number,
+      itemType?: "notification",
+      sourceKind: "system" | "command" | "background_task" = "system",
+    ): TimelineEntry => ({
       kind: "work",
       id,
       createdAt: time(second),
@@ -611,7 +616,17 @@ describe("deriveMessagesTimelineRows", () => {
         runId,
         label: id,
         tone: itemType === "notification" ? "info" : "tool",
-        ...(itemType ? { itemType } : {}),
+        ...(itemType
+          ? {
+              itemType,
+              structuredPayload: {
+                type: "notification",
+                source: { kind: sourceKind },
+                outcome: "updated",
+                summary: id,
+              } as never,
+            }
+          : {}),
       },
     });
     const replyOne = "The change looks correct and the configuration is valid. ".repeat(4).trim();
@@ -663,6 +678,90 @@ describe("deriveMessagesTimelineRows", () => {
       notificationId,
       `turn-fold:${segmentKey}`,
       "bash-after-hook",
+      "reply-2",
+    ]);
+  });
+
+  it("does not split a settled turn at a non-continuation notification", () => {
+    const runId = RunId.make("background-report-run");
+    const time = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
+    const message = (
+      id: string,
+      second: number,
+      role: "user" | "assistant",
+      text = id,
+    ): Extract<TimelineEntry, { kind: "message" }> => ({
+      kind: "message",
+      id,
+      createdAt: time(second),
+      message: {
+        id: MessageId.make(id),
+        role,
+        text,
+        runId,
+        createdAt: time(second),
+        updatedAt: time(second),
+        streaming: false,
+      },
+    });
+    const notification = (id: string, second: number): TimelineEntry => ({
+      kind: "work",
+      id,
+      createdAt: time(second),
+      entry: {
+        id,
+        createdAt: time(second),
+        runId,
+        label: id,
+        tone: "info",
+        itemType: "notification",
+        structuredPayload: {
+          type: "notification",
+          source: { kind: "command" },
+          outcome: "completed",
+          summary: id,
+        } as never,
+      },
+    });
+    const tool = (id: string, second: number): TimelineEntry => ({
+      kind: "work",
+      id,
+      createdAt: time(second),
+      entry: { id, createdAt: time(second), runId, label: id, tone: "tool" },
+    });
+    const notificationId = "background-report";
+    const rows = (expandedRunIds: ReadonlySet<RunId>) =>
+      deriveMessagesTimelineRows({
+        timelineEntries: [
+          message("prompt", 0, "user"),
+          message("reply-1", 5, "assistant", "Working on it."),
+          notification(notificationId, 10),
+          tool("bash-after-report", 15),
+          message("reply-2", 20, "assistant", "All checks pass."),
+        ],
+        latestRun: { runId, status: "completed", startedAt: time(0), completedAt: time(20) },
+        isWorking: false,
+        expandedRunIds,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+      });
+
+    const collapsed = rows(new Set());
+    expect(collapsed.map((row) => row.id)).toEqual([
+      "prompt",
+      `turn-fold:${runId}`,
+      notificationId,
+      "reply-2",
+    ]);
+    expect(collapsed.map((row) => row.id)).not.toContain(
+      `turn-fold:${runId}:notification:${notificationId}`,
+    );
+    expect(rows(new Set([runId])).map((row) => row.id)).toEqual([
+      "prompt",
+      `turn-fold:${runId}`,
+      "reply-1",
+      notificationId,
+      "bash-after-report",
       "reply-2",
     ]);
   });

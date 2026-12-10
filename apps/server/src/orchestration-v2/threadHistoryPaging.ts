@@ -141,6 +141,7 @@ type HistoryRow = Pick<
     readonly input?: unknown;
     readonly isWorkspacePreparation?: boolean | undefined;
     readonly isWorkflowSubagent?: boolean | undefined;
+    readonly notificationSourceKind?: string | undefined;
   };
 };
 /** What a caller that passes only the newest part of a history knows about the rows it left out. */
@@ -478,6 +479,10 @@ export type TurnFoldCandidateRun = {
   readonly runId: string;
 };
 
+function isContinuationNotificationItem(item: HistoryRow["item"]): boolean {
+  return item.type === "notification" && item.notificationSourceKind === "system";
+}
+
 /**
  * Selects only the completed runs that need turn-fold classification metadata to plan a page
  * from lightweight identity/ordering rows, avoiding loading reply bodies for runs outside the page.
@@ -508,7 +513,7 @@ export function selectTurnFoldCandidateRuns<Row extends HistoryRow>(input: {
     const { item } = row;
     if (item.runId == null) continue;
     const runKey = `${row.sourceThreadId}:${item.runId}`;
-    if (item.type === "user_message" || item.type === "notification") {
+    if (item.type === "user_message" || isContinuationNotificationItem(item)) {
       segments.set(runKey, (segments.get(runKey) ?? 0) + 1);
     }
     if (blocked.has(item.runId)) continue;
@@ -627,7 +632,7 @@ export function planDeferredWorkGroups<Row extends HistoryRow>(
     const item = row.item;
     if (item.runId == null) continue;
     const runKey = `${row.sourceThreadId}:${item.runId}`;
-    if (item.type === "user_message" || item.type === "notification") {
+    if (item.type === "user_message" || isContinuationNotificationItem(item)) {
       segments.set(runKey, (segments.get(runKey) ?? 0) + 1);
     }
     if (blocked.has(item.runId)) continue;

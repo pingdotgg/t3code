@@ -1399,10 +1399,7 @@ export function messageFoldRunId(
         ? segmentKey
         : runId;
     }
-    if (
-      entry.type === "activity-group" &&
-      entry.activities.some((activity) => activity.projectedItem.item.type === "notification")
-    ) {
+    if (feedEntryIsContinuationNotification(entry)) {
       const runId = feedEntryFoldRunId(entry, runlessKey);
       if (runId !== null) {
         lastSegmentByRunId.set(runId, { kind: "notification", id: entry.id });
@@ -1486,6 +1483,16 @@ interface FeedRunGroup {
   }>;
 }
 
+function feedEntryIsContinuationNotification(entry: ThreadFeedEntry): boolean {
+  return (
+    entry.type === "activity-group" &&
+    entry.activities.some((activity) => {
+      const item = activity.projectedItem.item;
+      return item.type === "notification" && item.source.kind === "system";
+    })
+  );
+}
+
 /** Groups each run's output under the run it folds with. Also returns the last prompt's runless key. */
 function groupFeedEntriesByRun(feed: ReadonlyArray<ThreadFeedEntry>): {
   groupsByRunId: Map<RunId, FeedRunGroup>;
@@ -1541,8 +1548,7 @@ function groupFeedEntriesByRun(feed: ReadonlyArray<ThreadFeedEntry>): {
     if (
       group !== undefined &&
       group.entries.length > 0 &&
-      entry.type === "activity-group" &&
-      entry.activities.some((activity) => activity.projectedItem.item.type === "notification")
+      feedEntryIsContinuationNotification(entry)
     ) {
       // Back-to-back notifications split once, after the last of them.
       const previous = group.continuationSegments.at(-1);

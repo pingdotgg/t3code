@@ -1019,6 +1019,12 @@ export function timelineEntryStartsResponse(entry: TimelineEntry): boolean {
   );
 }
 
+function timelineEntryIsContinuationNotification(entry: TimelineEntry): boolean {
+  if (entry.kind !== "work" || entry.entry.itemType !== "notification") return false;
+  const item = entry.entry.projectedItem?.item ?? entry.entry.structuredPayload;
+  return item?.type === "notification" && item.source.kind === "system";
+}
+
 function timelineEntryEnd(entry: TimelineEntry): string {
   if (entry.kind === "message") return entry.message.updatedAt;
   // Work cut short by Stop or a restart ends when it stopped, not when it started.
@@ -1205,7 +1211,7 @@ function groupTimelineEntriesByTurn(
         ? { createdAt: entry.createdAt, anchorEntryId: nextEntry.id }
         : null;
       const boundaryRunId = responseBoundaryRunId(entry);
-      if (entry.kind === "work" && entry.entry.itemType === "notification") {
+      if (timelineEntryIsContinuationNotification(entry)) {
         const boundaryGroup = boundaryRunId === null ? undefined : groupsByRunId.get(boundaryRunId);
         if (boundaryGroup !== undefined && boundaryGroup.entries.length > 0) {
           const previous = boundaryGroup.continuationSegments.at(-1);
