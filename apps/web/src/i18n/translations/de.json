@@ -15861,16 +15861,16 @@
   "e15dec65e9af7991": "Keine archivierten Threads",
   "d0091af66f464127": "Verbundene Umgebungen werden geprüft.",
   "733f2678bd120c7e": "Archivierte Threads erscheinen hier.",
-  "d0f1c09ce8cffc05": [
+  "5792186af998d39a": [
     "Archiviert ",
     {
       "i": 1,
-      "v": "rt"
+      "v": "v"
     },
     " · Erstellt ",
     {
       "i": 2,
-      "v": "rt"
+      "v": "v"
     }
   ],
   "71b051cc106b540c": [
