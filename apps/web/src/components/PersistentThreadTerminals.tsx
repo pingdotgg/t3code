@@ -1,6 +1,8 @@
+import { useAtomValue } from "@effect/atom-react";
 import {
   AuthTerminalOperateScope,
   type EnvironmentId,
+  type ProviderInstanceId,
   type ResolvedKeybindingsConfig,
   type ScopedThreadRef,
   type ThreadId,
@@ -22,6 +24,17 @@ import {
   type RightPanelSurface,
 } from "../rightPanelStore";
 import { useProject, useQuietThreadShell } from "../state/entities";
+import {
+  getCodexCliTerminalLabel,
+  isCodexCliTerminalId,
+  orderCodexCliProviders,
+} from "../lib/codexCli.logic";
+import {
+  launchCodexCliSession,
+  selectThreadCodexCliSessions,
+  useCodexCliSessionsStore,
+} from "../state/codexCliSessions";
+import { providersIgnoringCheckedAtAtom, serverEnvironment } from "../state/server";
 import { useEnvironmentScope } from "../state/session";
 import { useKnownTerminalSessions, useTerminalDrawerSessions } from "../state/terminalSessions";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -58,6 +71,7 @@ interface PersistentThreadTerminalDrawerProps {
   splitVerticalShortcutLabel: string | undefined;
   newShortcutLabel: string | undefined;
   closeShortcutLabel: string | undefined;
+  codexCliShortcutLabel?: string | undefined;
   keybindings: ResolvedKeybindingsConfig;
   onAddTerminalContext: (selection: TerminalContextSelection) => void;
 }
@@ -72,11 +86,18 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
   splitVerticalShortcutLabel,
   newShortcutLabel,
   closeShortcutLabel,
+  codexCliShortcutLabel,
   keybindings,
   onAddTerminalContext,
 }: PersistentThreadTerminalDrawerProps) {
   const messages = useMessages();
   const canOperateTerminal = useEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope);
+  const canOpenCodexCli = useAtomValue(
+    serverEnvironment.openCodexCli.permissionAtom(threadRef.environmentId),
+  );
+  const environmentProviders = useAtomValue(
+    providersIgnoringCheckedAtAtom(threadRef.environmentId),
+  );
   const terminalActions = useThreadTerminalActions(threadRef);
   const serverThread = useQuietThreadShell(threadRef);
   const draftThread = useComposerDraftStore((store) => store.getDraftThreadByRef(threadRef));
@@ -89,6 +110,16 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
   const terminalUiState = useTerminalUiStateStore((state) =>
     selectThreadTerminalUiState(state.terminalUiStateByThreadKey, threadRef),
   );
+  const codexCliSessions = useCodexCliSessionsStore((state) =>
+    selectThreadCodexCliSessions(state.sessionsByThreadKey, threadRef),
+  );
+  const codexCliProviders =
+    serverThread && project && canOpenCodexCli
+      ? orderCodexCliProviders(
+          environmentProviders,
+          serverThread.runtime?.providerInstanceId ?? serverThread.modelSelection.instanceId,
+        )
+      : [];
   const visible = active && terminalUiState.terminalOpen;
   const metadata = useTerminalDrawerSessions(threadRef.environmentId, threadId);
   const knownTerminalSessions = metadata?.sessions;
@@ -102,12 +133,28 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
   const drawerTerminalSessions =
     knownTerminalSessions?.filter((session) => !panelTerminalIds.has(session.target.terminalId)) ??
     [];
+  const startingCodexCliTerminalIds = new Set<string>();
+  const codexCliTerminalIds = new Set<string>();
+  for (const session of Object.values(codexCliSessions)) {
+    codexCliTerminalIds.add(session.terminalId);
+    if (session.phase === "starting") {
+      startingCodexCliTerminalIds.add(session.terminalId);
+    }
+  }
+  for (const terminalId of terminalUiState.terminalIds) {
+    if (isCodexCliTerminalId(terminalId)) {
+      codexCliTerminalIds.add(terminalId);
+    }
+  }
   const terminalLabelsById = new Map<string, string>();
   for (const session of drawerTerminalSessions) {
     terminalLabelsById.set(
       session.target.terminalId,
       resolveTerminalSessionLabel(session.target.terminalId, session.state.summary, messages),
     );
+  }
+  for (const terminalId of codexCliTerminalIds) {
+    terminalLabelsById.set(terminalId, getCodexCliTerminalLabel(terminalId, messages));
   }
   const terminalLaunchLocationsById = new Map<string, TerminalLaunchLocationWithEnv>();
   for (const session of drawerTerminalSessions) {
@@ -182,6 +229,21 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
   const createNewTerminal = useStableCallback(() =>
     launchDrawerTerminal((terminalId) => storeNewTerminal(threadRef, terminalId)),
   );
+  const openCodexCli = useStableCallback((providerInstanceId: ProviderInstanceId) => {
+    if (!serverThread || !project) return;
+    const codexWorktreePath = serverThread.worktreePath;
+    const codexCwd = projectScriptCwd({
+      project: { cwd: project.workspaceRoot },
+      worktreePath: codexWorktreePath,
+    });
+    launchCodexCliSession({
+      threadRef,
+      cwd: codexCwd,
+      worktreePath: codexWorktreePath,
+      providerInstanceId,
+      knownTerminalIds: knownTerminalSessions?.map((session) => session.target.terminalId) ?? null,
+    });
+  });
 
   const activateTerminal = (terminalId: string) => {
     storeSetActiveTerminal(threadRef, terminalId);
@@ -237,6 +299,11 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
             onSplitTerminal={splitTerminal}
             onSplitTerminalVertical={splitTerminalVertical}
             onNewTerminal={createNewTerminal}
+            codexCliProviders={codexCliProviders}
+            onOpenCodexCli={codexCliProviders.length > 0 ? openCodexCli : undefined}
+            codexCliShortcutLabel={visible ? codexCliShortcutLabel : undefined}
+            startingCodexCliTerminalIds={startingCodexCliTerminalIds}
+            codexCliTerminalIds={codexCliTerminalIds}
             splitShortcutLabel={visible ? splitShortcutLabel : undefined}
             splitVerticalShortcutLabel={visible ? splitVerticalShortcutLabel : undefined}
             newShortcutLabel={visible ? newShortcutLabel : undefined}
