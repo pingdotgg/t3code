@@ -403,12 +403,18 @@ const makeCommandArgumentDraftRow = (value: string) => ({
 });
 
 // A reseed keeps the id of the next unclaimed row with the same value, so another tab's edit
-// does not remount a row mid-typing and drop what it holds.
-function toCommandArgumentRows(
+// does not remount a row mid-typing and drop what it holds. A value that lost copies remounts:
+// nothing says which copy went, so a deleted row's unfinished edit must not land on a survivor.
+export function toCommandArgumentRows(
   args: ReadonlyArray<string>,
   previousRows: ReadonlyArray<{ readonly id: string; readonly value: string }> = [],
 ) {
-  const unclaimed = [...previousRows];
+  const count = (values: ReadonlyArray<string>, value: string) =>
+    values.filter((candidate) => candidate === value).length;
+  const previousValues = previousRows.map((row) => row.value);
+  const unclaimed = previousRows.filter(
+    (row) => count(previousValues, row.value) <= count(args, row.value),
+  );
   return args.map((value) => {
     const match = unclaimed.findIndex((row) => row.value === value);
     const [previous] = match < 0 ? [] : unclaimed.splice(match, 1);
