@@ -409,7 +409,7 @@ final class ChatController: UIViewController {
         super.viewDidAppear(animated)
         hasAppeared = true
         workspace?.showing(self)
-        if pendingTimeline { displayTimeline() }
+        if pendingTimeline { displayTimeline(animateFollow: animated) }
         if focusOnAppear && !coveredByTool {
             focusOnAppear = false
             if !composer.queuedForDelivery { composer.focus() }
@@ -517,21 +517,29 @@ final class ChatController: UIViewController {
         composer.insert(text)
     }
 
-    private func openCommand(_ item: TimelineItem) {
+    private func openOutput(_ item: TimelineItem) {
         // The tools can outlive this chat controller. A fork can also show its parent's command.
         guard let threadID = item.raw["threadId"].string ?? threadID else { return }
         func makeReader() -> TimelineToolController {
             let reader = TimelineToolController(item: item) { [data] id in
                 try await data.item(threadID: threadID, itemID: id)
             }
-            reader.commandStream = { [data, weak workspace] id in
-                guard workspace?.catalog?.supportsCommandOutput == true else { return nil }
-                return try await data.commandOutput(threadID: threadID, itemID: id)
+            if item.raw["type"] == "command_execution" {
+                reader.commandStream = { [data, weak workspace] id in
+                    guard workspace?.catalog?.supportsCommandOutput == true else { return nil }
+                    return try await data.commandOutput(threadID: threadID, itemID: id)
+                }
+            }
+            reader.openAttachment = { [weak reader] file, siblings in
+                guard let reader, let tools = reader.navigationController as? ThreadTools,
+                      tools.topViewController === reader, let chat = tools.activeSource else { return }
+                RichToolOutput.present(file, siblings: siblings, rpc: chat.rpc, environment: chat.environment,
+                                       machine: chat.machineName, from: reader, conversation: chat.outputConversation)
             }
             return reader
         }
         if let workspace, workspace.chat === self, workspace.canShowInspector || workspace.hasHinge {
-            workspace.showTool(.command, from: self, replacing: threadTools?.command?.itemID != item.id, make: makeReader)
+            workspace.showTool(.output, from: self, replacing: threadTools?.output?.itemID != item.id, make: makeReader)
         } else {
             timeline.presentReader(makeReader())
         }
@@ -577,7 +585,7 @@ final class ChatController: UIViewController {
             guard let self, let threadID else { throw WorkspaceError.unavailable }
             return try await data.item(threadID: threadID, itemID: itemID)
         }
-        timeline.onOpenCommand = { [weak self] in self?.openCommand($0) }
+        timeline.onOpenDetails = { [weak self] in self?.openOutput($0) }
         timeline.onOpenAttachment = { [weak self] item, siblings in
             guard let self else { return }
             RichToolOutput.present(item, siblings: siblings, rpc: rpc, environment: environment, machine: machineName,
@@ -864,12 +872,13 @@ final class ChatController: UIViewController {
         revealSearchIfReady()
     }
 
-    private func displayTimeline() {
-        // A compact sheet covers the transcript. Keep receiving updates,
-        // then lay out the latest version once when the reader closes.
-        pendingTimeline = coveredByTool || (readingOutput && view.window?.traitCollection.horizontalSizeClass == .compact)
+    private func displayTimeline(animateFollow: Bool = false) {
+        // Show the first live page immediately. Keep receiving tokens while it
+        // slides in, then follow the latest line once the push finishes.
+        let opening = !hasAppeared && timeline.followingLivePage && transitionCoordinator?.isAnimated == true
+        pendingTimeline = opening || coveredByTool || (readingOutput && view.window?.traitCollection.horizontalSizeClass == .compact)
         guard !pendingTimeline, let detail else { return }
-        timeline.display(detail, loading: loadingHistory)
+        timeline.display(detail, loading: loadingHistory, animateFollow: animateFollow)
     }
 
     private func loadEarlier(_ request: TimelineRequest) {

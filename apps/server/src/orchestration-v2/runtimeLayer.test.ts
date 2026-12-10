@@ -482,7 +482,7 @@ const layerResourceCleanupTest = ResourceCleanupService.layer.pipe(
   ),
 );
 
-const layerProjectDeletionTest = Layer.mergeAll(
+const layerProjectCommands = Layer.mergeAll(
   RuntimeLayer.layer.pipe(Layer.provide(RuntimeLayer.layerProjectService)),
   RuntimeLayer.layerProjectService,
   RuntimeLayer.layerEventSink,
@@ -521,9 +521,9 @@ const layerProjectDeletionTest = Layer.mergeAll(
   Layer.provideMerge(layerServerConfig),
   Layer.provide(ServerSettings.layerTest()),
   Layer.provide(layerTestProviderInstanceRegistry),
-  Layer.provide(layerGitWorkflowTest),
   Layer.provideMerge(layerPlatformTest),
 );
+const layerProjectDeletionTest = layerProjectCommands.pipe(Layer.provide(layerGitWorkflowTest));
 
 it.layer(layerProjectDeletionTest)("project deletion during thread commands", (it) => {
   it.effect.each(["thread"] as const)(
@@ -4374,12 +4374,26 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.isTrue((yield* maintenance.rebuild).valid);
       assert.deepEqual(yield* watchOf, recorded);
 
+      const staleStop = yield* orchestrator
+        .dispatch({
+          type: "thread.pull-request.watch",
+          commandId: CommandId.make("pr-watch-stale-stop"),
+          threadId,
+          ...key,
+          watching: false,
+          expectedActiveWatch: "2020-01-01T00:00:00.000Z",
+        })
+        .pipe(Effect.flip);
+      assert.equal(staleStop._tag, "OrchestratorDispatchError");
+      assert.deepEqual(yield* watchOf, recorded);
+
       yield* orchestrator.dispatch({
         type: "thread.pull-request.watch",
         commandId: CommandId.make("pr-watch-stop"),
         threadId,
         ...key,
         watching: false,
+        expectedActiveWatch: started.startedAt,
       });
       const late = yield* orchestrator
         .dispatch({
@@ -11488,7 +11502,9 @@ const layerScratchPromotionTest = ThreadWorkspaceService.layer.pipe(
     }),
   ),
   Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-  Layer.provideMerge(layerProjectDeletionTest),
+  Layer.provideMerge(layerProjectCommands),
+  Layer.provide(layerNoTaskFolders),
+  Layer.provideMerge(layerRealGit),
 );
 
 it.layer(layerScratchPromotionTest)("turning a No project thread into a project", (it) => {
@@ -11584,6 +11600,11 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       const tasks = yield* ScheduledTaskService.ScheduledTaskService;
       const fileSystem = yield* FileSystem.FileSystem;
       const destination = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-thread-move-" });
+      yield* (yield* GitVcsDriver.GitVcsDriver).execute({
+        operation: "test.moveWorkspace",
+        cwd: destination,
+        args: ["init", "-b", "trail-maps"],
+      });
       const newProjectId = ProjectId.make("move-thread-destination");
       yield* projects.create({
         commandId: CommandId.make("move-thread-project"),
@@ -11608,18 +11629,40 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
         createdBy: "user",
         creationSource: "web",
       });
-      const target = { type: "project", projectId: newProjectId } as const;
-      const moved = yield* workspace.moveWorkspace({ threadId, target });
+      const target = {
+        type: "project",
+        projectId: newProjectId,
+        expectedWorkspaceRoot: destination,
+      } as const;
+      const expectedSource = {
+        projectId: SCRATCH_PROJECT_ID,
+        workspaceRoot: SCRATCH_ROOT,
+        worktreePath: folder,
+      };
+      const stale = yield* workspace
+        .moveWorkspace({
+          threadId,
+          target: { ...target, expectedWorkspaceRoot: folder },
+          expectedSource,
+        })
+        .pipe(Effect.flip);
+      assert.match(stale.message, /destination folder changed/);
+      const moved = yield* workspace.moveWorkspace({ threadId, target, expectedSource });
       assert.deepEqual(moved, { projectId: newProjectId, cwd: destination });
       const shell = yield* shellOf(threadId);
       assert.equal(shell?.id, threadId);
       assert.equal(shell?.projectId, newProjectId);
       assert.isNull(shell?.worktreePath);
+      assert.equal(shell?.branch, "trail-maps");
+      const outdated = yield* workspace
+        .moveWorkspace({ threadId, target, expectedSource })
+        .pipe(Effect.flip);
+      assert.match(outdated.message, /workspace changed/);
       const saved = (yield* tasks.list()).tasks.find((candidate) => candidate.id === task.id);
       assert.equal(saved?.threadId, threadId);
       assert.equal(saved?.projectId, newProjectId);
 
-      yield* orchestrator.dispatch({
+      yield* (yield* ThreadManagementService.ThreadManagementService).dispatch({
         type: "message.dispatch",
         commandId: CommandId.make("move-thread-send"),
         threadId,
@@ -11629,7 +11672,16 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
         modelSelection,
         dispatchMode: { type: "start_immediately" },
         createdBy: "user",
-        creationSource: "web",
+        creationSource: "mobile",
+        expectedThread: {
+          projectId: newProjectId,
+          branch: "trail-maps",
+          worktreePath: null,
+          directory: destination,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        },
       });
       const projection = yield* orchestrator.getThreadProjection(threadId);
       assert.equal(projection.checkpointScopes.at(-1)?.cwd, destination);
@@ -11651,6 +11703,13 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       const replacement = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-repair-replacement-",
       });
+      if (status === "interrupted") {
+        yield* (yield* GitVcsDriver.GitVcsDriver).execute({
+          operation: "test.repairWorkspace",
+          cwd: replacement,
+          args: ["init", "-b", "recovered"],
+        });
+      }
       const prefix = `repair-${status}`;
       const projectId = ProjectId.make(`${prefix}-project`);
       yield* projects.create({
@@ -11672,7 +11731,7 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
             modelSelection,
             runtimeMode: "full-access",
             interactionMode: "default",
-            branch: null,
+            branch: "previous",
             worktreePath: null,
           })
           .pipe(Effect.as(ThreadId.make(`${prefix}-${suffix}`)));
@@ -11807,6 +11866,9 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
         cwd: replacement,
       });
       assert.equal((yield* root).workspaceRoot, replacement);
+      for (const id of [failed, idle]) {
+        assert.equal((yield* shellOf(id))?.branch, status === "interrupted" ? "recovered" : null);
+      }
       assert.isUndefined(yield* session);
     }).pipe(Effect.scoped),
   );

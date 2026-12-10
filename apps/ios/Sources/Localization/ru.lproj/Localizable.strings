@@ -403,8 +403,11 @@
 "Could not get a pairing code. Enter a code from that machine." = "Не удалось получить код сопряжения. Введите код с того компьютера.";
 "Could not load linked machines." = "Не удалось загрузить список привязанных компьютеров.";
 "Could not load linked machines. Close this request and try again." = "Не удалось загрузить список привязанных компьютеров. Закройте этот запрос и повторите попытку.";
+"Couldn’t resume this thread" = "Не удалось возобновить диалог";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "На другом компьютере создайте привязку в разделе «Общий доступ» и вставьте её код сюда.";
+"Current branch %@" = "Текущая ветка %@";
 "Delete thread…" = "Удалить ветку…";
+"Detached HEAD" = "Отсоединённый HEAD";
 "Discard all messages in this draft?" = "Удалить все сообщения из этого черновика?";
 "Drag code" = "Перетащить код";
 "Copy checkout path" = "Копировать путь к рабочей копии";
@@ -575,6 +578,7 @@
 "Drafts only" = "Только черновики";
 "Duplicate keys run once in seven days. Grouping runs the latest matching request when the window closes." = "Одинаковые ключи запускаются раз в семь дней. При группировке в конце интервала выполняется последний подходящий запрос.";
 "Duplicate request key" = "Ключ дублирующегося запроса";
+"Each line can run a command or send input to a running program." = "Каждая строка может выполнить команду или передать данные работающей программе.";
 "Each line can run a command." = "Каждая строка может выполнить команду.";
 "Earlier agents" = "Предыдущие агенты";
 "Earlier backups deleted. Tap Save to try again." = "Предыдущие копии удалены. Нажмите «Сохранить», чтобы повторить попытку.";
@@ -975,6 +979,7 @@
 "No review guide yet" = "Гида по ревью пока нет";
 "No reviews" = "Нет ревью";
 "No running workflows." = "Нет запущенных воркфлоу.";
+"No saved branch" = "Нет сохранённой ветки";
 "No saved previews" = "Нет сохранённых превью";
 "No scheduled tasks yet." = "Запланированных задач пока нет.";
 "No thread settings available." = "Нет доступных настроек треда.";
@@ -1014,6 +1019,7 @@
 "Only people with access to this environment can open the thread link." = "Ссылку на тред могут открыть только пользователи с доступом к окружению.";
 "Only the first results are shown. Refine your search to see more." = "Есть ещё результаты поиска. Уточните запрос, чтобы увидеть их.";
 "Open %@" = "Открыть %@";
+"Open Changes" = "Открыть изменения";
 "Open quote" = "Открыть цитату";
 "Open T3 to refresh" = "Откройте T3 для обновления";
 "Open" = "Открыть";
@@ -1116,6 +1122,7 @@
 "Questions closed" = "Вопросы закрыты";
 "Questions to consider" = "Вопросы для размышления";
 "Queue" = "Очередь";
+"Queue changed · Review edit" = "Очередь изменилась · Проверить правки";
 "Queue next" = "В очередь";
 "Queued for delivery" = "В очереди на отправку";
 "Queued · %@" = "В очереди · %@";
@@ -1123,6 +1130,7 @@
 "Queued" = "В очереди";
 "Queued message" = "Сообщение в очереди";
 "Quote" = "Цитировать";
+"Quote comments can contain up to 8,000 characters." = "Комментарий к цитате может содержать до 8 000 символов.";
 "Raw token cost" = "Расчётная стоимость токенов";
 "Reachable" = "Доступен";
 "Reactions" = "Реакции";
@@ -1231,6 +1239,7 @@
 "Respond to the request before queuing a reply." = "Ответьте на запрос перед добавлением сообщения в очередь.";
 "Restart" = "Перезапустить";
 "Restore saved filters" = "Восстановить сохранённые фильтры";
+"Restore the original checkout, then tap Resume." = "Восстановите исходную рабочую копию и нажмите «Возобновить».";
 "Result" = "Результат";
 "Resume" = "Возобновить";
 "Resume at reset" = "Возобновить после сброса";
@@ -1291,6 +1300,8 @@
 "Rotate device" = "Повернуть устройство";
 "Routes" = "Маршруты";
 "Row details" = "Сведения в строке";
+"Run %@" = "Запустить %@";
+"Run script" = "Запустить скрипт";
 "Run tests" = "Запустить тесты";
 "Run" = "Запуск";
 "Run at" = "Запускать в";
@@ -1339,6 +1350,8 @@
 "Save to workspace…" = "Сохранить в рабочую область…";
 "Saved %@" = "Сохранено %@";
 "Saved address" = "Сохранённый адрес";
+"Saved draft" = "Сохранённый черновик";
+"Saved drafts" = "Сохранённые черновики";
 "Saved on the server. Recovery copies are on this device." = "Файл сохранён на сервере. Резервные копии находятся на этом устройстве.";
 "Saved on this device" = "Сохранено на этом устройстве";
 "Saved securely" = "Безопасно сохранено";
@@ -1347,6 +1360,7 @@
 "Schedule" = "Расписание";
 "Scheduled task" = "Запланированная задача";
 "Scheduled tasks" = "Запланированные задачи";
+"Script not sent. Check the terminal and choose the script again." = "Скрипт не отправлен. Проверьте терминал и выберите скрипт снова.";
 "Search" = "Поиск";
 "Search issues" = "Поиск issue";
 "Search models" = "Поиск моделей";
@@ -1482,7 +1496,6 @@
 "Stack" = "Стек";
 "Stalled" = "Нет прогресса";
 "Standard" = "Стандартная";
-"Start a new terminal for this script." = "Откройте новый терминал для этого скрипта.";
 "Start a new worktree from" = "Основа нового рабочего дерева";
 "Start a thread" = "Начать тред";
 "Start a thread on the first run" = "Создать тред при первом запуске";
@@ -1508,6 +1521,7 @@
 "Stop sharing" = "Прекратить общий доступ";
 "Stop sharing?" = "Прекратить общий доступ?";
 "Stop turn" = "Остановить ход";
+"Stop watching" = "Перестать следить";
 "Stop work in this thread?" = "Остановить работу в этом треде?";
 "Stop workflow?" = "Остановить воркфлоу?";
 "Stopped" = "Остановлено";
@@ -1525,6 +1539,7 @@
 "Supervised" = "Под контролем";
 "Supported providers approve routine actions. Others still ask." = "Провайдеры с поддержкой этой функции одобряют стандартные действия. Остальные по-прежнему запрашивают подтверждение.";
 "Switch" = "Переключиться";
+"Switch drafts" = "Сменить черновик";
 "Switch T3 Connect accounts?" = "Сменить аккаунт T3 Connect?";
 "Switch to %@" = "Переключиться на %@";
 "Switch to %@?" = "Переключиться на %@?";
@@ -1576,11 +1591,11 @@
 "The destination gets this conversation, unpushed commits, and uncommitted changes. This copy becomes read-only." = "Тред переносится вместе с перепиской и кодом, включая неотправленные коммиты и незакоммиченные изменения. Эта копия станет доступной только для чтения.";
 "The device lease ended." = "Срок аренды устройства истёк.";
 "The device stream stopped." = "Трансляция с устройства остановлена.";
+"The draft changed. Open the quote again." = "Черновик изменился. Откройте цитату ещё раз.";
 "The file changed on the server. Your edits are still here." = "Файл изменился на сервере. Ваши правки остались здесь.";
 "The guest loses access and the link stops working." = "Гость потеряет доступ, а ссылка перестанет работать.";
 "The guest loses access. Waiting messages and their attachments will be removed." = "Гость потеряет доступ. Ожидающие сообщения и вложения будут удалены.";
 "The host no longer has progress for this clone. Check the project folder." = "На хосте больше нет данных о ходе клонирования. Проверьте папку проекта.";
-"The message left the queue. Your edits and new attachments are in the draft." = "Сообщение вышло из очереди. Правки и новые вложения сохранены в черновике.";
 "The model or its settings changed. Check the model before sending." = "Модель или её настройки изменились. Проверьте модель перед отправкой.";
 "The original and your draft stay unchanged." = "Оригинал и ваш черновик останутся без изменений.";
 "The original destination is unavailable. Copy the message or open an attachment to save it." = "Исходное место назначения недоступно. Скопируйте сообщение или откройте вложение, чтобы сохранить его.";
@@ -1592,7 +1607,6 @@
 "The provider did not report a reset time. Retry when your limit resets." = "Достигнут лимит использования. Провайдер не сообщил время сброса. Повторите вручную, когда лимит станет доступен.";
 "The provider has no child work to show." = "У провайдера нет подзадач для показа.";
 "The provider returned no usable clone URL." = "Провайдер не вернул подходящий URL для клонирования.";
-"The queued message changed. Your edits and new attachments are in the draft." = "Сообщение в очереди изменилось. Ваши правки и новые вложения сохранены в черновике.";
 "The request expired or another device already handled it." = "Запрос истёк или был обработан на другом устройстве.";
 "The request failed." = "Не удалось выполнить запрос.";
 "The request was declined or failed." = "Запрос отклонён или завершился ошибкой.";
@@ -1645,6 +1659,7 @@
 "This clears the current rate limits." = "Текущие ограничения частоты запросов будут сброшены.";
 "This clears the shared scrollback." = "Общая история вывода будет очищена.";
 "This command is unavailable here." = "Эта команда здесь недоступна.";
+"This comment makes the message too long. Shorten the comment or draft." = "С этим комментарием сообщение слишком длинное. Сократите комментарий или черновик.";
 "This connection can only read runs." = "Через это подключение можно только просматривать запуски.";
 "This connection can view providers but cannot manage accounts." = "Это подключение позволяет просматривать провайдеров, но не управлять аккаунтами.";
 "This connection cannot answer the request." = "Через это подключение нельзя ответить на запрос.";
@@ -1713,6 +1728,7 @@
 "This thread will use the default MCP servers and skills." = "В этом треде будут использоваться серверы MCP и навыки по умолчанию.";
 "This tool returned no text." = "Инструмент не вернул текст.";
 "This updates the default branch on the remote." = "Обновится основная ветка удалённого репозитория.";
+"This watch changed. Check the linked thread and try again." = "Состояние отслеживания изменилось. Проверьте связанное обсуждение и повторите попытку.";
 "This workspace is no longer available. Choose a workspace before sending." = "Эта рабочая область больше недоступна. Перед отправкой выберите другую.";
 "This workspace is no longer open." = "Эта рабочая область закрыта.";
 "Thread" = "Тред";
@@ -1809,6 +1825,7 @@
 "Use a request field such as %@. Leave empty to turn off." = "Используйте поле запроса, например %@. Оставьте пустым для отключения.";
 "Use a reset credit for %@?" = "Использовать кредит сброса для %@?";
 "Use a shorter search" = "Сократите запрос";
+"Use as draft" = "Использовать как черновик";
 "Use credit" = "Использовать кредит";
 "Use default" = "По умолчанию";
 "Use desktop or web for the webhook URL and signature settings." = "Настройте URL вебхука и подпись в настольном приложении или веб-версии.";
@@ -1823,6 +1840,7 @@
 "Use this link" = "Использовать эту привязку";
 "Use this value" = "Использовать это значение";
 "Use up to 64 characters. Tags are case-sensitive." = "До 64 символов. Регистр имеет значение.";
+"Use visible text and line breaks only." = "Используйте только видимый текст и переносы строк.";
 "Use worktree" = "Использовать рабочее дерево";
 "Using %@" = "Используется %@";
 "Value" = "Значение";
@@ -1847,6 +1865,7 @@
 "Wake now" = "Разбудить сейчас";
 "Wake time" = "Время возобновления";
 "Warnings on %lld machines" = "Предупреждения на %lld компьютерах";
+"Watch for changes" = "Следить за изменениями";
 "Watch live" = "Следить в реальном времени";
 "Webhook" = "Вебхук";
 "Webhook settings" = "Настройки вебхука";

@@ -75,6 +75,7 @@
 "Create a branch from %@." = "Create a branch from %@.";
 "Create a pull request for %@?" = "Create a pull request for %@?";
 "Creates a project in %@" = "Creates a project in %@";
+"Current branch %@" = "Current branch %@";
 "Delete “%@”?" = "Delete “%@”?";
 "Disable %@?" = "Disable %@?";
 "Enable %@" = "Enable %@";
@@ -142,6 +143,7 @@
 "Return to %@" = "Return to %@";
 "Review guest messages (%lld)" = "Review guest messages (%lld)";
 "Revoke access for %@?" = "Revoke access for %@?";
+"Run %@" = "Run %@";
 "Running %@" = "Running %@";
 "Running threads that use this account on %@ will stop. Their history will stay available." = "Running threads that use this account on %@ will stop. Their history will stay available.";
 "Save earlier damaged backup %lld to Files" = "Save earlier damaged backup %lld to Files";

@@ -297,7 +297,7 @@ final class DeviceAccessViewController: SettingsList {
         alert.addAction(UIAlertAction(title: action, style: .destructive) { [weak self, weak inspection] _ in
             guard let self, let inspection, navigationController?.topViewController === inspection, !removing else { return }
             guard canEdit, self.source == source, current(item) != nil else {
-                inspection.failure(String(localized: "Access changed. Check the list again."))
+                showChangedAccess(on: inspection)
                 return
             }
             removing = true
@@ -307,6 +307,13 @@ final class DeviceAccessViewController: SettingsList {
             Task { await self.remove(item, name: name, source: source, page: inspection) }
         })
         inspection.present(alert, animated: true)
+    }
+
+    private func showChangedAccess(on page: SettingsPane) {
+        // A refresh can still be in flight. Retire the old confirmation and its Remove action immediately.
+        let message = String(localized: "Access changed. Check the list again.")
+        page.build = { [host] _ in [Section(host, [Row(message)])] }
+        page.rebuild()
     }
 
     private func remove(_ item: LinkedMachineAccess, name: String, source: RPCSubscription, page: SettingsPane) async {
@@ -333,7 +340,9 @@ final class DeviceAccessViewController: SettingsList {
                 page.navigationController?.popViewController(animated: true)
             })
             visible.present(alert, animated: true)
-        case .changed: visible.failure(String(localized: "Access changed. Check the list again."))
+        case .changed:
+            if visible === page { showChangedAccess(on: page) }
+            else { visible.failure(String(localized: "Access changed. Check the list again.")) }
         case nil: visible.failure(String(localized: "Could not confirm the change. Refresh and check access."))
         }
     }

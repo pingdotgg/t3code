@@ -4849,6 +4849,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} is a subagent; its parent thread watches pull requests.`,
       });
     }
+    if (
+      command.type === "thread.pull-request.watch" &&
+      !command.watching &&
+      command.expectedActiveWatch !== undefined
+    ) {
+      const key = normalizeThreadPullRequestKey(command);
+      const link = threadPullRequestsOf(thread).find(
+        (entry) => entry.source !== "stack-dismissed" && threadPullRequestKeysEqual(entry, key),
+      );
+      if (link?.watch?.startedAt !== command.expectedActiveWatch) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "This watch changed. Check the linked thread and try again.",
+        });
+      }
+    }
     // Agent watches use the latest executed run to catch calls racing Stop; users can still watch.
     if (
       command.type === "thread.pull-request.watch" &&
@@ -5151,7 +5168,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         return yield* reject("The thread's workspace changed. Try again.");
       }
-      if (thread.archivedAt !== null || thread.lineage.relationshipToParent === "subagent") {
+      if (
+        (thread.archivedAt !== null && !command.projectDirectoryRepaired) ||
+        thread.lineage.relationshipToParent === "subagent"
+      ) {
         return yield* reject(
           "Only active threads outside a subagent session can change workspace.",
         );
@@ -5178,6 +5198,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         return yield* reject("The destination project is unavailable.");
       }
+      if (target.value.workspaceRoot !== command.expectedDestinationRoot) {
+        return yield* reject("The destination folder changed. Choose the destination again.");
+      }
       const cwd = command.worktreePath ?? target.value.workspaceRoot;
       if (
         !(yield* fileSystem.stat(cwd).pipe(
@@ -5188,7 +5211,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return yield* reject(`The destination directory is unavailable: ${cwd}`);
       }
       workspaceChanged =
-        command.projectId !== thread.projectId || command.worktreePath !== thread.worktreePath;
+        command.projectDirectoryRepaired === true ||
+        command.projectId !== thread.projectId ||
+        command.worktreePath !== thread.worktreePath ||
+        command.branch !== thread.branch;
     } else if (command.type === "thread.metadata.update") {
       workspaceChanged =
         command.worktreePath !== undefined && command.worktreePath !== thread.worktreePath;
@@ -5626,7 +5652,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...thread,
             projectId: command.projectId,
             worktreePath: command.worktreePath,
-            ...(workspaceChanged ? { branch: null, branchPullRequest: null, updatedAt: now } : {}),
+            ...(workspaceChanged
+              ? { branch: command.branch, branchPullRequest: null, updatedAt: now }
+              : {}),
           };
         case "thread.metadata.update": {
           const previousRecovery =
@@ -17897,6 +17925,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ];
         for (const run of queued) {
           const position = messageOrder.indexOf(run);
+          // A versioned Send now approves just the selected message. Older clients
+          // use an unversioned start to resume the queue in a different order.
+          const keepHold =
+            command.type === "queued-run.start" &&
+            command.expectedMessage !== undefined &&
+            run.id !== command.runId &&
+            run.queueHeld === true;
           yield* emit(
             events,
             command,
@@ -17908,7 +17943,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             occurredAt: now,
             payload: {
               ...run,
-              queueHeld: false,
+              queueHeld: keepHold,
               ...(position === -1 ? {} : { queuePosition: position + 1 }),
             },
           });
@@ -18269,6 +18304,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: command.commandId,
         threadId: commandThreadId(command),
         commandType: command.type,
+        ...(command.type === "thread.workspace.move" ? { workspaceMove: command } : {}),
         ...("ifUnchangedSinceSequence" in command && command.ifUnchangedSinceSequence !== undefined
           ? { ifUnchangedSinceSequence: command.ifUnchangedSinceSequence }
           : {}),

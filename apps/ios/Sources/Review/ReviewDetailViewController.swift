@@ -7,7 +7,7 @@ final class ReviewDetailViewController: UITableViewController {
         case open(URL), chat, diff(String?), compose(ReviewReply), older(JSON?), checks, retry
         case actions, mutation(ReviewMutation), draft(ReviewLineDraft), review
         case guide, file(ReviewLocation), layer(ReviewItem)
-        case thread(String), link(String, Bool), retryThreads, returnToDraft
+        case thread(String), link(String, Bool), watch(ReviewWatch), retryThreads, returnToDraft
     }
 
     private struct Row {
@@ -41,6 +41,7 @@ final class ReviewDetailViewController: UITableViewController {
     private var linksTask: Task<Void, Never>?
     private var openingThread: Task<Void, Never>?
     private var linkedThreads: [ReviewThread]?
+    private var watches: [String: ReviewWatch] = [:]
     private var linksFailure: String?
     private lazy var files = ReviewFileLookup(environmentID: environment.id, reference: item.reference)
 
@@ -65,6 +66,11 @@ final class ReviewDetailViewController: UITableViewController {
         super.viewWillAppear(animated)
         loadThreads()
         render()
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        linksTask?.cancel()
     }
 
     override func viewDidLoad() {
@@ -468,6 +474,7 @@ final class ReviewDetailViewController: UITableViewController {
         case .chat: startChat(item.prompt)
         case .thread(let id): openThread(id)
         case .link(let id, let link): setLink(id, link: link)
+        case .watch(let watch): toggleWatch(watch)
         case .retryThreads: loadThreads()
         case .returnToDraft: returnToDraft()
         case .diff(let commit): showChanges(commit: commit)
@@ -560,13 +567,28 @@ private extension ReviewDetailViewController {
         linksTask?.cancel()
         guard environment.permissions.contains("orchestration:read"), let workspace,
               item.kind == .pullRequest || workspace.catalog?.supportsIssueLinkedThreads == true else { return }
-        linksTask = Task { [weak self, rpc, item] in
+        linksTask = Task { [weak self, rpc, item, data = workspace.data] in
             do {
                 let result = try await rpc.call(item.kind.rawValue + ".linkedThreads", item.linkedThreadsInput)
-                guard let self, !Task.isCancelled else { return }
-                linkedThreads = (result["threads"].array ?? []).compactMap(ReviewThread.init)
-                linksFailure = nil
-                render()
+                guard !Task.isCancelled else { return }
+                let links = (result["threads"].array ?? []).compactMap(ReviewThread.init)
+                self?.linkedThreads = links
+                self?.linksFailure = nil
+                self?.render()
+                guard !links.isEmpty, item.kind == .pullRequest, self?.workspace?.canWrite == true,
+                      self?.workspace?.catalog?.supportsThreadPullRequestWatch == true else { return }
+                // linkedThreads carries titles. The shared shell carries the live watch on each link.
+                let ids = Set(links.map(\.id))
+                for try await shell in await data.shell() {
+                    guard let self, !Task.isCancelled else { return }
+                    var updated: [String: ReviewWatch] = [:]
+                    for thread in shell.threads where ids.contains(thread.id) {
+                        updated[thread.id] = ReviewWatch(thread.raw, item: item)
+                    }
+                    guard updated != watches else { continue }
+                    watches = updated
+                    render()
+                }
             } catch {
                 guard let self, !Task.isCancelled else { return }
                 linksFailure = error.localizedDescription
@@ -589,10 +611,18 @@ private extension ReviewDetailViewController {
 
     func addConversations() {
         guard let workspace else { return }
-        var rows = visibleLinks.map { link in
+        var rows: [Row] = []
+        let links = visibleLinks
+        for link in links {
             let status = link.archived ? String(localized: "Archived thread") :
                 (link.settled ? String(localized: "Settled thread") : nil)
-            return Row(title: link.title, detail: status, symbol: "bubble.left", action: .thread(link.id))
+            rows.append(Row(title: link.title, detail: status, symbol: "bubble.left", action: .thread(link.id)))
+            if let watch = watches[link.id], canChangeWatch(watch) {
+                let title = watch.watching ? String(localized: "Stop watching") : String(localized: "Watch for changes")
+                let target = [environment.name, workspace.project(watch.projectID)?.title, links.count > 1 ? link.title : nil]
+                    .compactMap { $0 }.joined(separator: " · ")
+                rows.append(Row(title: title, detail: target, symbol: watch.watching ? "eye.slash" : "eye", action: .watch(watch)))
+            }
         }
         if let linksFailure {
             rows.append(Row(title: String(localized: "Retry linked threads"), detail: linksFailure,
@@ -614,6 +644,31 @@ private extension ReviewDetailViewController {
                             action: .link(thread.id, !linked)))
         }
         if !rows.isEmpty { sections.append((String(localized: "Threads"), rows)) }
+    }
+
+    func canChangeWatch(_ watch: ReviewWatch) -> Bool {
+        guard linksFailure == nil, let workspace, workspace.canOperate, workspace.catalogReady,
+              workspace.catalog?.supportsThreadPullRequestWatch == true else { return false }
+        return watch.watching || detail["state"] == "open"
+    }
+
+    func toggleWatch(_ watch: ReviewWatch) {
+        guard !writing else { return }
+        writing = true
+        Task {
+            defer { writing = false }
+            do {
+                let family = try await rpc.call("orchestration.getThreadFamily", ["threadId": .string(watch.threadID)])
+                guard viewIfLoaded?.window != nil, navigationController?.topViewController === self else { return }
+                guard canChangeWatch(watch), watches[watch.threadID] == watch, visibleLinks.contains(where: { $0.id == watch.threadID }),
+                      let row = family["threads"].array?.first(where: { $0["id"].string == watch.threadID }),
+                      ReviewWatch(row, item: item) == watch else {
+                    loadThreads()
+                    throw RPCError(String(localized: "This watch changed. Check the linked thread and try again."))
+                }
+                _ = try await rpc.call("orchestration.dispatchCommand", watch.command)
+            } catch { reportFailure(error) }
+        }
     }
 
     func setLink(_ id: String, link: Bool) {

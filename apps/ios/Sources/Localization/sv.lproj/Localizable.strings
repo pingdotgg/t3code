@@ -403,8 +403,11 @@
 "Could not get a pairing code. Enter a code from that machine." = "Det gick inte att hämta en parkopplingskod. Ange en kod från den andra datorn.";
 "Could not load linked machines." = "Det gick inte att läsa in länkade datorer.";
 "Could not load linked machines. Close this request and try again." = "Det gick inte att läsa in länkade datorer. Stäng den här begäran och försök igen.";
+"Couldn’t resume this thread" = "Tråden kunde inte återupptas";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "Skapa en länk under Delning och åtkomst på den andra datorn och klistra sedan in koden här.";
+"Current branch %@" = "Aktuell gren %@";
 "Delete thread…" = "Radera tråd…";
+"Detached HEAD" = "Frikopplad HEAD";
 "Discard all messages in this draft?" = "Vill du kasta alla meddelanden i det här utkastet?";
 "Drag code" = "Dra kod";
 "Copy checkout path" = "Kopiera sökvägen till utcheckningen";
@@ -575,6 +578,7 @@
 "Drafts only" = "Bara utkast";
 "Duplicate keys run once in seven days. Grouping runs the latest matching request when the window closes." = "Samma nyckel körs bara en gång på sju dagar. Gruppering kör den senaste matchande begäran när tidsfönstret stängs.";
 "Duplicate request key" = "Nyckel för dubblettbegäran";
+"Each line can run a command or send input to a running program." = "Varje rad kan köra ett kommando eller skicka indata till ett program som körs.";
 "Each line can run a command." = "Varje rad kan köra ett kommando.";
 "Earlier agents" = "Tidigare agenter";
 "Earlier backups deleted. Tap Save to try again." = "De tidigare säkerhetskopiorna har raderats. Tryck på ”Spara” för att försöka igen.";
@@ -975,6 +979,7 @@
 "No review guide yet" = "Ingen granskningsguide än";
 "No reviews" = "Inga granskningar";
 "No running workflows." = "Inga arbetsflöden körs.";
+"No saved branch" = "Ingen sparad gren";
 "No saved previews" = "Inga sparade förhandsvisningar";
 "No scheduled tasks yet." = "Inga schemalagda uppgifter än.";
 "No thread settings available." = "Inga trådinställningar tillgängliga.";
@@ -1014,6 +1019,7 @@
 "Only people with access to this environment can open the thread link." = "Bara personer med åtkomst till miljön kan öppna trådlänken.";
 "Only the first results are shown. Refine your search to see more." = "Fler sökresultat finns. Förfina sökningen för att se dem.";
 "Open %@" = "Öppna %@";
+"Open Changes" = "Öppna ändringar";
 "Open quote" = "Öppna citat";
 "Open T3 to refresh" = "Öppna T3 för att uppdatera";
 "Open" = "Öppna";
@@ -1116,6 +1122,7 @@
 "Questions closed" = "Frågorna är stängda";
 "Questions to consider" = "Frågor att fundera på";
 "Queue" = "Kö";
+"Queue changed · Review edit" = "Kön har ändrats · Granska redigering";
 "Queue next" = "Lägg i kö";
 "Queued for delivery" = "I kö för att skickas";
 "Queued · %@" = "I kö · %@";
@@ -1123,6 +1130,7 @@
 "Queued" = "I kö";
 "Queued message" = "Köat meddelande";
 "Quote" = "Citera";
+"Quote comments can contain up to 8,000 characters." = "En kommentar till ett citat kan innehålla högst 8 000 tecken.";
 "Raw token cost" = "Beräknad tokenkostnad";
 "Reachable" = "Nåbar";
 "Reactions" = "Reaktioner";
@@ -1231,6 +1239,7 @@
 "Respond to the request before queuing a reply." = "Besvara förfrågan innan du lägger ett svar i kön.";
 "Restart" = "Starta om";
 "Restore saved filters" = "Återställ sparade filter";
+"Restore the original checkout, then tap Resume." = "Återställ den ursprungliga arbetskopian och tryck på Återuppta.";
 "Result" = "Resultat";
 "Resume" = "Återuppta";
 "Resume at reset" = "Återuppta vid återställning";
@@ -1291,6 +1300,8 @@
 "Rotate device" = "Rotera enhet";
 "Routes" = "Rutter";
 "Row details" = "Radinformation";
+"Run %@" = "Kör %@";
+"Run script" = "Kör skript";
 "Run tests" = "Kör tester";
 "Run" = "Körning";
 "Run at" = "Kör kl.";
@@ -1339,6 +1350,8 @@
 "Save to workspace…" = "Spara i arbetsytan…";
 "Saved %@" = "Sparade %@";
 "Saved address" = "Sparad adress";
+"Saved draft" = "Sparat utkast";
+"Saved drafts" = "Sparade utkast";
 "Saved on the server. Recovery copies are on this device." = "Sparat på servern. Säkerhetskopiorna finns på den här enheten.";
 "Saved on this device" = "Sparat på den här enheten";
 "Saved securely" = "Sparat säkert";
@@ -1347,6 +1360,7 @@
 "Schedule" = "Schema";
 "Scheduled task" = "Schemalagd uppgift";
 "Scheduled tasks" = "Schemalagda uppgifter";
+"Script not sent. Check the terminal and choose the script again." = "Skriptet skickades inte. Kontrollera terminalen och välj skriptet igen.";
 "Search" = "Sök";
 "Search issues" = "Sök ärenden";
 "Search models" = "Sök modeller";
@@ -1482,7 +1496,6 @@
 "Stack" = "Stack";
 "Stalled" = "Har stannat";
 "Standard" = "Standard";
-"Start a new terminal for this script." = "Öppna en ny terminal för det här skriptet.";
 "Start a new worktree from" = "Utgångspunkt för ny worktree";
 "Start a thread" = "Starta en tråd";
 "Start a thread on the first run" = "Starta en tråd vid första körningen";
@@ -1508,6 +1521,7 @@
 "Stop sharing" = "Sluta dela";
 "Stop sharing?" = "Sluta dela?";
 "Stop turn" = "Stoppa tur";
+"Stop watching" = "Sluta bevaka";
 "Stop work in this thread?" = "Stoppa arbetet i den här tråden?";
 "Stop workflow?" = "Stoppa arbetsflödet?";
 "Stopped" = "Stoppat";
@@ -1525,6 +1539,7 @@
 "Supervised" = "Övervakat";
 "Supported providers approve routine actions. Others still ask." = "Leverantörer som stöder funktionen godkänner rutinåtgärder. Övriga frågar fortfarande.";
 "Switch" = "Växla";
+"Switch drafts" = "Växla utkast";
 "Switch T3 Connect accounts?" = "Byta T3 Connect-konto?";
 "Switch to %@" = "Byt till %@";
 "Switch to %@?" = "Byta till %@?";
@@ -1576,11 +1591,11 @@
 "The destination gets this conversation, unpushed commits, and uncommitted changes. This copy becomes read-only." = "Tråden flyttas med sin konversation och sin kod, inklusive commits som du inte har pushat och ändringar som inte är committade. Den här kopian blir skrivskyddad.";
 "The device lease ended." = "Enhetens lånetid har gått ut.";
 "The device stream stopped." = "Strömmen från enheten har stoppats.";
+"The draft changed. Open the quote again." = "Utkastet har ändrats. Öppna citatet igen.";
 "The file changed on the server. Your edits are still here." = "Filen har ändrats på servern. Dina ändringar finns kvar här.";
 "The guest loses access and the link stops working." = "Gästen förlorar åtkomsten och länken slutar fungera.";
 "The guest loses access. Waiting messages and their attachments will be removed." = "Gästen förlorar åtkomsten. Väntande meddelanden och bilagor tas bort.";
 "The host no longer has progress for this clone. Check the project folder." = "Värddatorn har inte längre status för kloningen. Kontrollera projektmappen.";
-"The message left the queue. Your edits and new attachments are in the draft." = "Meddelandet lämnade kön. Dina ändringar och nya bilagor finns i utkastet.";
 "The model or its settings changed. Check the model before sending." = "Modellen eller dess inställningar har ändrats. Kontrollera modellen innan du skickar.";
 "The original and your draft stay unchanged." = "Originalet och ditt utkast ändras inte.";
 "The original destination is unavailable. Copy the message or open an attachment to save it." = "Det ursprungliga målet är inte tillgängligt. Kopiera meddelandet eller öppna en bilaga för att spara den.";
@@ -1592,7 +1607,6 @@
 "The provider did not report a reset time. Retry when your limit resets." = "Användningsgränsen har nåtts. Leverantören rapporterade ingen återställningstid. Försök igen manuellt när din gräns är tillgänglig.";
 "The provider has no child work to show." = "Leverantören har inga underuppgifter att visa.";
 "The provider returned no usable clone URL." = "Leverantören gav ingen användbar URL för kloning.";
-"The queued message changed. Your edits and new attachments are in the draft." = "Meddelandet i kön har ändrats. Dina ändringar och nya bilagor finns i utkastet.";
 "The request expired or another device already handled it." = "Begäran har gått ut eller hanterats på en annan enhet.";
 "The request failed." = "Begäran misslyckades.";
 "The request was declined or failed." = "Begäran avslogs eller misslyckades.";
@@ -1645,6 +1659,7 @@
 "This clears the current rate limits." = "Det här nollställer de aktuella gränserna.";
 "This clears the shared scrollback." = "Den delade historiken för utdata rensas.";
 "This command is unavailable here." = "Kommandot är inte tillgängligt här.";
+"This comment makes the message too long. Shorten the comment or draft." = "Meddelandet blir för långt med den här kommentaren. Korta kommentaren eller utkastet.";
 "This connection can only read runs." = "Anslutningen kan bara läsa körningar.";
 "This connection can view providers but cannot manage accounts." = "Med den här anslutningen kan du se leverantörer men inte hantera konton.";
 "This connection cannot answer the request." = "Den här anslutningen kan inte besvara begäran.";
@@ -1713,6 +1728,7 @@
 "This thread will use the default MCP servers and skills." = "Tråden använder förvalda MCP-servrar och färdigheter.";
 "This tool returned no text." = "Verktyget returnerade ingen text.";
 "This updates the default branch on the remote." = "Detta uppdaterar standardgrenen i fjärrarkivet.";
+"This watch changed. Check the linked thread and try again." = "Bevakningen har ändrats. Kontrollera den länkade tråden och försök igen.";
 "This workspace is no longer available. Choose a workspace before sending." = "Den här arbetsytan är inte längre tillgänglig. Välj en arbetsyta innan du skickar.";
 "This workspace is no longer open." = "Den här arbetsytan är stängd.";
 "Thread" = "Tråd";
@@ -1809,6 +1825,7 @@
 "Use a request field such as %@. Leave empty to turn off." = "Använd ett anropsfält som %@. Lämna tomt för att stänga av.";
 "Use a reset credit for %@?" = "Använda en återställningskredit för %@?";
 "Use a shorter search" = "Använd en kortare söktext";
+"Use as draft" = "Använd som utkast";
 "Use credit" = "Använd kredit";
 "Use default" = "Använd standard";
 "Use desktop or web for the webhook URL and signature settings." = "Ställ in webhookens URL och signatur i datorappen eller på webben.";
@@ -1823,6 +1840,7 @@
 "Use this link" = "Använd den här länken";
 "Use this value" = "Använd det här värdet";
 "Use up to 64 characters. Tags are case-sensitive." = "Högst 64 tecken. Taggar skiljer på stora och små bokstäver.";
+"Use visible text and line breaks only." = "Använd bara synlig text och radbrytningar.";
 "Use worktree" = "Använd worktree";
 "Using %@" = "Använder %@";
 "Value" = "Värde";
@@ -1847,6 +1865,7 @@
 "Wake now" = "Väck nu";
 "Wake time" = "Tid för återupptagning";
 "Warnings on %lld machines" = "Varningar på %lld datorer";
+"Watch for changes" = "Bevaka ändringar";
 "Watch live" = "Följ live";
 "Webhook" = "Webhook";
 "Webhook settings" = "Webhookinställningar";

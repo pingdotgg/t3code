@@ -7,7 +7,7 @@ extension UIImage {
 }
 
 enum WorkspaceAction: String, CaseIterable, Sendable {
-    case newThread, newProject, search, find, messages, files, changes, terminal, browser, devices, command, agents, copyLink, moveWorkspace
+    case newThread, newProject, search, find, messages, files, changes, terminal, browser, devices, output, agents, copyLink, moveWorkspace
     case pulls, issues, triage, workflows, schedules, usage, openLink, sharedItems, sidebar, machines, nextMachine, settings
 
     var label: (title: String, symbol: String) {
@@ -22,7 +22,7 @@ enum WorkspaceAction: String, CaseIterable, Sendable {
         case .terminal: (String(localized: "Terminal"), "t3-terminal")
         case .browser: (String(localized: "Browser"), "t3-globe")
         case .devices: (String(localized: "Devices"), "t3-smartphone")
-        case .command: (String(localized: "Command"), "text.alignleft")
+        case .output: (String(localized: "Output"), "text.alignleft")
         case .agents: (String(localized: "Agents"), "person.2")
         case .copyLink: (String(localized: "Copy thread link"), "link")
         case .moveWorkspace: (String(localized: "Move to project…"), "folder")

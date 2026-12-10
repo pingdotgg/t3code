@@ -41,12 +41,17 @@ struct ComposerTrigger: Equatable {
 
     // Completion observes an unfinished fence. The server excludes only closed
     // blocks when it resolves explicit references in a submitted message.
-    static func fences(_ text: Substring) -> (closed: [Range<String.Index>], open: Bool) {
+    static func fences(_ text: Substring, excluding labels: [NSRange] = []) -> (closed: [Range<String.Index>], open: Bool) {
         guard text.contains("```") || text.contains("~~~") else { return ([], false) }
         var blocks: [Range<String.Index>] = []
         var fence: Substring?
         for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
             let content = line.drop(while: { $0 == " " })
+            // A preview can start with a code fence. The transmitted marker starts with "[".
+            if !labels.isEmpty, content.hasPrefix("```") || content.hasPrefix("~~~") {
+                let delimiter = NSRange(location: content.startIndex.utf16Offset(in: text), length: 3)
+                if labels.contains(where: { NSIntersectionRange(delimiter, $0).length > 0 }) { continue }
+            }
             if let opening = fence {
                 if content.hasPrefix(opening), content.dropFirst(opening.count).allSatisfy({ $0 == opening.first || $0.isWhitespace }) {
                     blocks.append(opening.startIndex..<line.endIndex)

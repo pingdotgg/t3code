@@ -6,6 +6,7 @@ extension ChatController {
         guard let workspace, !showingCache else { return [] }
         let filesVisible = showsFilesButton && (threadTools?.activeTool ?? .files) == .files
         var main: [UIMenuElement] = workspace.menuActions(filesVisible ? [.terminal] : [.files, .terminal], from: self)
+        if let scripts = projectScriptsMenu() { main.append(scripts) }
         if canReviewChanges {
             main.append(UIAction(title: String(localized: "Uncommitted changes"), image: UIImage(named: "t3-git-compare-arrows")) { [weak self] _ in
                 self?.changes(workingTree: true)
@@ -391,8 +392,57 @@ extension ChatController {
                     throw RPCError(String(localized: "Update the host to resume this thread safely."))
                 }
                 // A user dispatch already releases held messages. A separate queue.resume could undo a later Stop.
-                try await commands.resume(detail: latest, directory: directory, runID: target.runID, selection: selection)
+                do {
+                    try await commands.resume(detail: latest, directory: directory, runID: target.runID, selection: selection)
+                } catch let error as RPCError where error.detail["rejected"] == true && error.detail["reason"] == "checkout" {
+                    showResumeCheckout(latest.thread, directory: directory, on: subscription)
+                }
             }
+        }
+    }
+
+    private func showResumeCheckout(_ expected: ThreadSummary, directory: String, on subscription: RPCSubscription) {
+        guard workspace?.chat === self, isChatVisible, threadID == expected.id, activeSubscription == subscription else { return }
+        func canInspect(_ chat: ChatController) -> Bool {
+            chat.workspace?.chat === chat && chat.isChatVisible && chat.activeSubscription == subscription &&
+                chat.threadID == expected.id && chat.project.id == expected.projectId && chat.cwd.utf8.elementsEqual(directory.utf8) &&
+                chat.workspace?.availableActions(for: chat).contains(.changes) == true
+        }
+        let folder = visibleApprovalText("\(machineName)\n\(directory)")
+        let required = expected.branch.map { String(localized: "Requires branch \(visibleApprovalText($0))") }
+            ?? String(localized: "No saved branch")
+        let restore = String(localized: "Restore the original checkout, then tap Resume.")
+        func message(_ current: String?) -> String {
+            let branches = [required, current].compactMap { $0 }.joined(separator: "\n")
+            return [folder, branches, restore].joined(separator: "\n\n")
+        }
+        let inspect = canInspect(self)
+        let alert = UIAlertController(title: String(localized: "Couldn’t resume this thread"),
+                                      message: message(inspect ? String(localized: "Reading repository…") : nil), preferredStyle: .alert)
+        if inspect {
+            alert.addAction(UIAlertAction(title: String(localized: "Open Changes"), style: .default) { [weak self] _ in
+                guard let self, canInspect(self) else { return }
+                workspace?.runTool(.changes, from: self)
+            })
+        }
+        alert.addAction(UIAlertAction(title: inspect ? String(localized: "Cancel") : String(localized: "OK"), style: .cancel))
+        present(alert, animated: true)
+        guard inspect else { return }
+        // The refused thread still reports the expected branch. Read the host without waiting to show the refusal.
+        Task { [weak self, weak alert, rpc] in
+            let status = try? await rpc.call("vcs.refreshStatus", ["cwd": .string(directory), "localOnly": true], whileActive: subscription)
+            guard let self, let alert else { return }
+            let available = canInspect(self)
+            alert.actions.first(where: { $0.style == .default })?.isEnabled = available
+            var current: String?
+            if available, let status {
+                if let branch = status["refName"].string {
+                    current = String(localized: "Current branch \(visibleApprovalText(branch))")
+                } else if let isRepo = status["isRepo"].bool {
+                    current = isRepo ? String(localized: "Detached HEAD") : String(localized: "No repository")
+                }
+            }
+            alert.message = message(current)
         }
     }
 
@@ -470,7 +520,7 @@ extension ChatController {
                 return self
             }
             var actions: [UIMenuElement] = []
-            if canStart, !editing {
+            if canStart, composer.editingQueuedRunID == nil, workspace?.catalog?.supportsSingleQueuedStart == true {
                 actions.append(UIAction(title: String(localized: "Send now"), image: UIImage(systemName: "arrow.up.circle")) { [weak self] _ in
                     self?.startQueue(commands, threadID: id, sequence: displayedSequence, run: run, item: item)
                 })
@@ -519,7 +569,8 @@ extension ChatController {
             guard canCompose, !workspaceMissing, !composer.isRewinding, threadID == id, activeSubscription == commands.subscription,
                   directory.utf8.elementsEqual(cwd.utf8), let detail, detail.canStartQueuedRun else { throw changed }
             if let run {
-                guard let runID = run["id"].string, composer.editingQueuedRunID != runID,
+                guard let runID = run["id"].string, composer.editingQueuedRunID == nil,
+                      workspace?.catalog?.supportsSingleQueuedStart == true,
                       workspace?.catalogReady == true, workspace?.catalog?.supportsQueuePreconditions == true,
                       detail.containsQueued(run, item: item), let revision = item.flatMap(QueuedMessageRevision.init) else { throw changed }
                 try await commands.startQueued(threadID: id, runID: runID, revision: revision)

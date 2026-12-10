@@ -4,8 +4,6 @@ final class TerminalCommandReview: UIStackView, UITextViewDelegate {
     private weak var chat: ChatController?
     private var socket: Int
     private weak var writer: TerminalWriter?
-    let script: TerminalScript?
-    weak var scriptWriter: TerminalWriter?
     let field = UITextView()
     let cancel = UIButton(configuration: .plain())
     let newTerminal = UIButton(configuration: .plain())
@@ -24,10 +22,9 @@ final class TerminalCommandReview: UIStackView, UITextViewDelegate {
         return field.text
     }
 
-    init(_ code: String, chat: ChatController, socket: Int, script: TerminalScript? = nil) {
+    init(_ code: String, chat: ChatController, socket: Int) {
         self.chat = chat
         self.socket = socket
-        self.script = script
         super.init(frame: .zero)
         axis = .vertical
         spacing = 4

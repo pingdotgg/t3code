@@ -403,8 +403,11 @@
 "Could not get a pairing code. Enter a code from that machine." = "Nie udało się uzyskać kodu parowania. Wpisz kod z tamtego komputera.";
 "Could not load linked machines." = "Nie udało się wczytać połączonych komputerów.";
 "Could not load linked machines. Close this request and try again." = "Nie udało się wczytać połączonych komputerów. Zamknij tę prośbę i spróbuj ponownie.";
+"Couldn’t resume this thread" = "Nie można wznowić tego wątku";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "Na drugim komputerze utwórz połączenie w sekcji „Udostępnianie i dostęp”, a następnie wklej tutaj jego kod.";
+"Current branch %@" = "Bieżąca gałąź %@";
 "Delete thread…" = "Usuń wątek…";
+"Detached HEAD" = "Odłączony HEAD";
 "Discard all messages in this draft?" = "Odrzucić wszystkie wiadomości w tym szkicu?";
 "Drag code" = "Przeciągnij kod";
 "Copy checkout path" = "Skopiuj ścieżkę checkoutu";
@@ -575,6 +578,7 @@
 "Drafts only" = "Tylko szkice";
 "Duplicate keys run once in seven days. Grouping runs the latest matching request when the window closes." = "Ten sam klucz uruchamia zadanie raz na siedem dni. Grupowanie uruchamia ostatnie pasujące żądanie po zakończeniu przedziału.";
 "Duplicate request key" = "Klucz duplikatu żądania";
+"Each line can run a command or send input to a running program." = "Każdy wiersz może uruchomić polecenie lub przesłać dane do działającego programu.";
 "Each line can run a command." = "Każdy wiersz może uruchomić polecenie.";
 "Earlier agents" = "Wcześniejsi agenci";
 "Earlier backups deleted. Tap Save to try again." = "Usunięto wcześniejsze kopie. Stuknij „Zapisz”, aby spróbować ponownie.";
@@ -975,6 +979,7 @@
 "No review guide yet" = "Nie ma jeszcze przewodnika przeglądu";
 "No reviews" = "Brak przeglądów";
 "No running workflows." = "Brak aktywnych przepływów pracy.";
+"No saved branch" = "Brak zapisanej gałęzi";
 "No saved previews" = "Brak zapisanych podglądów";
 "No scheduled tasks yet." = "Nie ma jeszcze zaplanowanych zadań.";
 "No thread settings available." = "Brak dostępnych ustawień wątku.";
@@ -1014,6 +1019,7 @@
 "Only people with access to this environment can open the thread link." = "Link do wątku mogą otworzyć tylko osoby z dostępem do tego środowiska.";
 "Only the first results are shown. Refine your search to see more." = "Więcej wyników wyszukiwania jest dostępnych. Doprecyzuj wyszukiwanie, aby je zobaczyć.";
 "Open %@" = "Otwórz %@";
+"Open Changes" = "Otwórz zmiany";
 "Open quote" = "Otwórz cytat";
 "Open T3 to refresh" = "Otwórz T3, aby odświeżyć";
 "Open" = "Otwórz";
@@ -1116,6 +1122,7 @@
 "Questions closed" = "Pytania zamknięte";
 "Questions to consider" = "Pytania do rozważenia";
 "Queue" = "Kolejka";
+"Queue changed · Review edit" = "Kolejka zmieniona · Sprawdź edycję";
 "Queue next" = "Dodaj do kolejki";
 "Queued for delivery" = "W kolejce do wysłania";
 "Queued · %@" = "W kolejce · %@";
@@ -1123,6 +1130,7 @@
 "Queued" = "W kolejce";
 "Queued message" = "Wiadomość w kolejce";
 "Quote" = "Cytuj";
+"Quote comments can contain up to 8,000 characters." = "Komentarz do cytatu może mieć do 8000 znaków.";
 "Raw token cost" = "Szacowany koszt tokenów";
 "Reachable" = "Osiągalny";
 "Reactions" = "Reakcje";
@@ -1231,6 +1239,7 @@
 "Respond to the request before queuing a reply." = "Odpowiedz na prośbę przed dodaniem odpowiedzi do kolejki.";
 "Restart" = "Uruchom ponownie";
 "Restore saved filters" = "Przywróć zapisane filtry";
+"Restore the original checkout, then tap Resume." = "Przywróć pierwotną kopię roboczą i stuknij Wznów.";
 "Result" = "Wynik";
 "Resume" = "Wznów";
 "Resume at reset" = "Wznów przy resecie";
@@ -1291,6 +1300,8 @@
 "Rotate device" = "Obróć urządzenie";
 "Routes" = "Trasy";
 "Row details" = "Szczegóły wiersza";
+"Run %@" = "Uruchom %@";
+"Run script" = "Uruchom skrypt";
 "Run tests" = "Uruchom testy";
 "Run" = "Uruchom";
 "Run at" = "Uruchom o";
@@ -1339,6 +1350,8 @@
 "Save to workspace…" = "Zapisz w obszarze roboczym…";
 "Saved %@" = "Zapisano %@";
 "Saved address" = "Zapisany adres";
+"Saved draft" = "Zapisany szkic";
+"Saved drafts" = "Zapisane szkice";
 "Saved on the server. Recovery copies are on this device." = "Zapisano na serwerze. Kopie zapasowe są na tym urządzeniu.";
 "Saved on this device" = "Zapisano na tym urządzeniu";
 "Saved securely" = "Zapisano bezpiecznie";
@@ -1347,6 +1360,7 @@
 "Schedule" = "Harmonogram";
 "Scheduled task" = "Zaplanowane zadanie";
 "Scheduled tasks" = "Zaplanowane zadania";
+"Script not sent. Check the terminal and choose the script again." = "Nie wysłano skryptu. Sprawdź terminal i ponownie wybierz skrypt.";
 "Search" = "Szukaj";
 "Search issues" = "Szukaj zgłoszeń";
 "Search models" = "Szukaj modeli";
@@ -1482,7 +1496,6 @@
 "Stack" = "Stos";
 "Stalled" = "Brak postępu";
 "Standard" = "Standardowa";
-"Start a new terminal for this script." = "Otwórz nowy terminal dla tego skryptu.";
 "Start a new worktree from" = "Podstawa nowego worktree";
 "Start a thread" = "Rozpocznij wątek";
 "Start a thread on the first run" = "Utwórz wątek przy pierwszym uruchomieniu";
@@ -1508,6 +1521,7 @@
 "Stop sharing" = "Przestań udostępniać";
 "Stop sharing?" = "Przestać udostępniać?";
 "Stop turn" = "Zatrzymaj turę";
+"Stop watching" = "Przestań obserwować";
 "Stop work in this thread?" = "Zatrzymać pracę w tym wątku?";
 "Stop workflow?" = "Zatrzymać workflow?";
 "Stopped" = "Zatrzymane";
@@ -1525,6 +1539,7 @@
 "Supervised" = "Nadzorowany";
 "Supported providers approve routine actions. Others still ask." = "Dostawcy obsługujący tę funkcję zatwierdzają rutynowe działania. Pozostali nadal pytają o zgodę.";
 "Switch" = "Przełącz";
+"Switch drafts" = "Przełącz szkice";
 "Switch T3 Connect accounts?" = "Zmienić konto T3 Connect?";
 "Switch to %@" = "Przełącz na %@";
 "Switch to %@?" = "Przełączyć na %@?";
@@ -1576,11 +1591,11 @@
 "The destination gets this conversation, unpushed commits, and uncommitted changes. This copy becomes read-only." = "Wątek przenosi się z rozmową i kodem, łącznie z niewypchniętymi commitami i niezatwierdzonymi zmianami. Ta kopia staje się tylko do odczytu.";
 "The device lease ended." = "Czas rezerwacji urządzenia dobiegł końca.";
 "The device stream stopped." = "Strumień z urządzenia został zatrzymany.";
+"The draft changed. Open the quote again." = "Wersja robocza się zmieniła. Otwórz cytat ponownie.";
 "The file changed on the server. Your edits are still here." = "Plik zmienił się na serwerze. Twoje zmiany nadal są tutaj.";
 "The guest loses access and the link stops working." = "Gość straci dostęp, a link przestanie działać.";
 "The guest loses access. Waiting messages and their attachments will be removed." = "Gość straci dostęp. Oczekujące wiadomości i załączniki zostaną usunięte.";
 "The host no longer has progress for this clone. Check the project folder." = "Host nie ma już danych o postępie klonowania. Sprawdź folder projektu.";
-"The message left the queue. Your edits and new attachments are in the draft." = "Wiadomość opuściła kolejkę. Zmiany i nowe załączniki są w wersji roboczej.";
 "The model or its settings changed. Check the model before sending." = "Model lub jego ustawienia uległy zmianie. Sprawdź model przed wysłaniem.";
 "The original and your draft stay unchanged." = "Oryginał i szkic pozostaną bez zmian.";
 "The original destination is unavailable. Copy the message or open an attachment to save it." = "Pierwotne miejsce docelowe jest niedostępne. Skopiuj wiadomość lub otwórz załącznik, aby go zapisać.";
@@ -1592,7 +1607,6 @@
 "The provider did not report a reset time. Retry when your limit resets." = "Osiągnięto limit użycia. Dostawca nie zgłosił czasu resetu. Ponów ręcznie, gdy limit będzie dostępny.";
 "The provider has no child work to show." = "Dostawca nie ma podzadań do wyświetlenia.";
 "The provider returned no usable clone URL." = "Dostawca nie zwrócił prawidłowego adresu URL do klonowania.";
-"The queued message changed. Your edits and new attachments are in the draft." = "Wiadomość w kolejce się zmieniła. Twoje zmiany i nowe załączniki są w szkicu.";
 "The request expired or another device already handled it." = "Żądanie wygasło lub zostało już obsłużone na innym urządzeniu.";
 "The request failed." = "Żądanie nie powiodło się.";
 "The request was declined or failed." = "Żądanie odrzucono lub nie udało się go wykonać.";
@@ -1645,6 +1659,7 @@
 "This clears the current rate limits." = "Spowoduje to wyzerowanie bieżących limitów użycia.";
 "This clears the shared scrollback." = "Wspólna historia wyjścia zostanie wyczyszczona.";
 "This command is unavailable here." = "To polecenie jest tutaj niedostępne.";
+"This comment makes the message too long. Shorten the comment or draft." = "Z tym komentarzem wiadomość jest za długa. Skróć komentarz lub wersję roboczą.";
 "This connection can only read runs." = "To połączenie pozwala tylko przeglądać uruchomienia.";
 "This connection can view providers but cannot manage accounts." = "To połączenie pozwala wyświetlać dostawców, ale nie pozwala zarządzać kontami.";
 "This connection cannot answer the request." = "To połączenie nie pozwala odpowiedzieć na żądanie.";
@@ -1713,6 +1728,7 @@
 "This thread will use the default MCP servers and skills." = "Ten wątek będzie używać domyślnych serwerów MCP i umiejętności.";
 "This tool returned no text." = "Narzędzie nie zwróciło tekstu.";
 "This updates the default branch on the remote." = "Zaktualizuje to domyślną gałąź w zdalnym repozytorium.";
+"This watch changed. Check the linked thread and try again." = "Stan obserwacji się zmienił. Sprawdź powiązany wątek i spróbuj ponownie.";
 "This workspace is no longer available. Choose a workspace before sending." = "Ten obszar roboczy nie jest już dostępny. Przed wysłaniem wiadomości wybierz inny.";
 "This workspace is no longer open." = "Ten obszar roboczy jest już zamknięty.";
 "Thread" = "Wątek";
@@ -1809,6 +1825,7 @@
 "Use a request field such as %@. Leave empty to turn off." = "Użyj pola żądania, np. %@. Pozostaw puste, aby wyłączyć.";
 "Use a reset credit for %@?" = "Użyć kredytu resetowania dla %@?";
 "Use a shorter search" = "Skróć wyszukiwany tekst";
+"Use as draft" = "Użyj jako szkicu";
 "Use credit" = "Użyj kredytu";
 "Use default" = "Użyj domyślnych";
 "Use desktop or web for the webhook URL and signature settings." = "Adres webhooka i podpis ustaw na komputerze lub w przeglądarce.";
@@ -1823,6 +1840,7 @@
 "Use this link" = "Użyj tego połączenia";
 "Use this value" = "Użyj tej wartości";
 "Use up to 64 characters. Tags are case-sensitive." = "Użyj maksymalnie 64 znaków. Wielkość liter ma znaczenie.";
+"Use visible text and line breaks only." = "Używaj tylko widocznego tekstu i znaków nowego wiersza.";
 "Use worktree" = "Użyj worktree";
 "Using %@" = "Użycie %@";
 "Value" = "Wartość";
@@ -1847,6 +1865,7 @@
 "Wake now" = "Obudź teraz";
 "Wake time" = "Czas wznowienia";
 "Warnings on %lld machines" = "Ostrzeżenia na %lld komputerach";
+"Watch for changes" = "Obserwuj zmiany";
 "Watch live" = "Śledź na żywo";
 "Webhook" = "Webhook";
 "Webhook settings" = "Ustawienia webhooka";

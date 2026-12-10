@@ -84,10 +84,13 @@ final class TerminalTests: XCTestCase {
         XCTAssertEqual(paste, "🪴\tred [31m\rline\rlast ")
     }
 
-    func testReviewedTerminalInputRejectsLineBreaksAndHiddenKeys() {
+    func testReviewedLinesAndSavedScriptsRejectHiddenTerminalKeys() {
         XCTAssertTrue(TerminalInput.canInsert("swift test --filter Café"))
+        XCTAssertEqual(TerminalInput.script("swift build\r\nswift test"), " swift build\nswift test\r")
         for key in ["\r", "\n", "\t", "\u{1B}", "\u{7F}", "\u{85}", "\u{2028}", "\u{202E}", "\u{200B}"] {
-            XCTAssertFalse(TerminalInput.canInsert("echo one" + key + "echo two"))
+            let text = "echo one" + key + "echo two"
+            XCTAssertFalse(TerminalInput.canInsert(text))
+            if key != "\n" { XCTAssertNil(TerminalInput.script(text)) }
         }
     }
 

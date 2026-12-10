@@ -3939,6 +3939,8 @@ export const OrchestrationV2Command = Schema.Union([
      * looked. A stopped link whose last ended watch differs was stopped since, and stays stopped.
      */
     expectedEndedWatch: Schema.optional(Schema.NullOr(IsoDateTime)),
+    /** Only stop the watch the caller saw, even if another client restarted it. */
+    expectedActiveWatch: Schema.optional(IsoDateTime),
     link: Schema.optional(
       Schema.Struct({
         url: TrimmedNonEmptyString,
@@ -4297,8 +4299,12 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     projectId: ProjectId,
     worktreePath: Schema.NullOr(TrimmedNonEmptyString),
+    branch: Schema.NullOr(TrimmedNonEmptyString),
+    projectDirectoryRepaired: Schema.optional(Schema.Boolean),
     expectedProjectId: ProjectId,
     expectedWorktreePath: Schema.NullOr(TrimmedNonEmptyString),
+    expectedSourceRoot: TrimmedNonEmptyString,
+    expectedDestinationRoot: TrimmedNonEmptyString,
   }),
   /** Moves a thread to a project rooted at the folder it already works in, so its cwd never changes. */
   Schema.Struct({

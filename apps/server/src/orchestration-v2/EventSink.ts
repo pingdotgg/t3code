@@ -1,6 +1,7 @@
 import {
   CommandId,
   type OrchestrationV2Run,
+  type OrchestrationV2ServerCommand,
   OrchestrationV2DomainEvent,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Subagent,
@@ -213,6 +214,10 @@ export interface EventSinkV2Shape {
     readonly threadId: ThreadId;
     readonly commandType: string;
     readonly ifUnchangedSinceSequence?: number;
+    readonly workspaceMove?: Extract<
+      OrchestrationV2ServerCommand,
+      { type: "thread.workspace.move" }
+    >;
     readonly acceptedAt: DateTime.Utc;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
     readonly effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
@@ -850,6 +855,27 @@ const layerBase: Layer.Layer<
                 input,
                 "The thread changed before this action was applied.",
                 current,
+              );
+            }
+          }
+
+          // The thread lock does not serialize project folder changes. Check both
+          // roots in the same writer transaction as the move.
+          const move = input.workspaceMove;
+          if (move !== undefined) {
+            const matches = yield* sql`
+              SELECT 1 FROM projection_projects source
+              JOIN projection_projects destination ON destination.project_id = ${move.projectId}
+              WHERE source.project_id = ${move.expectedProjectId}
+                AND source.deleted_at IS NULL AND source.workspace_root = ${move.expectedSourceRoot}
+                AND destination.deleted_at IS NULL AND destination.archived_at IS NULL
+                AND destination.workspace_root = ${move.expectedDestinationRoot}
+            `;
+            if (matches.length === 0) {
+              return yield* rejectReservedCommand(
+                input,
+                "The thread's workspace changed. Choose the destination again.",
+                yield* eventStore.latestSequence({ threadId: input.threadId }),
               );
             }
           }

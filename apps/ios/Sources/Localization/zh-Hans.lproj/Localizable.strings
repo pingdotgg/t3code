@@ -403,8 +403,11 @@
 "Could not get a pairing code. Enter a code from that machine." = "无法获取配对码。请输入从那台机器获取的配对码。";
 "Could not load linked machines." = "无法加载已关联的机器。";
 "Could not load linked machines. Close this request and try again." = "无法加载已关联的机器。请关闭此请求后重试。";
+"Couldn’t resume this thread" = "无法继续此对话";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "请在另一台机器的“共享与访问”中创建关联，然后将配对码粘贴到这里。";
+"Current branch %@" = "当前分支 %@";
 "Delete thread…" = "删除对话…";
+"Detached HEAD" = "HEAD 已分离";
 "Discard all messages in this draft?" = "要丢弃此草稿中的所有消息吗？";
 "Drag code" = "拖动代码";
 "Copy checkout path" = "复制工作副本路径";
@@ -575,6 +578,7 @@
 "Drafts only" = "仅草稿";
 "Duplicate keys run once in seven days. Grouping runs the latest matching request when the window closes." = "相同的键在七天内只执行一次。启用分组后，将在时间窗口结束时执行最后一个匹配的请求。";
 "Duplicate request key" = "重复请求键";
+"Each line can run a command or send input to a running program." = "每一行都可能执行命令或向正在运行的程序发送输入。";
 "Each line can run a command." = "每一行都可能执行一条命令。";
 "Earlier agents" = "此前的智能体";
 "Earlier backups deleted. Tap Save to try again." = "已删除较早的备份。请轻点“保存”重试。";
@@ -975,6 +979,7 @@
 "No review guide yet" = "暂无审查导览";
 "No reviews" = "无审查结果";
 "No running workflows." = "没有正在运行的工作流。";
+"No saved branch" = "没有已保存的分支";
 "No saved previews" = "没有已保存的预览";
 "No scheduled tasks yet." = "尚无定时任务。";
 "No thread settings available." = "没有可用的会话设置。";
@@ -1014,6 +1019,7 @@
 "Only people with access to this environment can open the thread link." = "只有能访问此环境的人才能打开会话链接。";
 "Only the first results are shown. Refine your search to see more." = "还有更多搜索结果。请细化搜索以查看。";
 "Open %@" = "打开 %@";
+"Open Changes" = "打开更改";
 "Open quote" = "打开引文";
 "Open T3 to refresh" = "打开 T3 以刷新";
 "Open" = "打开";
@@ -1116,6 +1122,7 @@
 "Questions closed" = "问题已关闭";
 "Questions to consider" = "值得思考的问题";
 "Queue" = "队列";
+"Queue changed · Review edit" = "队列已更改 · 检查编辑内容";
 "Queue next" = "加入队列";
 "Queued for delivery" = "已加入发送队列";
 "Queued · %@" = "待发送 · %@";
@@ -1123,6 +1130,7 @@
 "Queued" = "排队中";
 "Queued message" = "排队消息";
 "Quote" = "引用";
+"Quote comments can contain up to 8,000 characters." = "引用评论最多可包含 8,000 个字符。";
 "Raw token cost" = "原始 token 费用";
 "Reachable" = "可访问";
 "Reactions" = "表情回应";
@@ -1231,6 +1239,7 @@
 "Respond to the request before queuing a reply." = "请先处理请求，再将回复加入队列。";
 "Restart" = "重新开始";
 "Restore saved filters" = "恢复已保存的筛选条件";
+"Restore the original checkout, then tap Resume." = "请恢复原来的工作副本，然后轻点“继续”。";
 "Result" = "结果";
 "Resume" = "继续";
 "Resume at reset" = "重置后自动继续";
@@ -1291,6 +1300,8 @@
 "Rotate device" = "旋转设备";
 "Routes" = "线路";
 "Row details" = "行详情";
+"Run %@" = "运行 %@";
+"Run script" = "运行脚本";
 "Run tests" = "运行测试";
 "Run" = "运行";
 "Run at" = "运行时间";
@@ -1339,6 +1350,8 @@
 "Save to workspace…" = "保存到工作区…";
 "Saved %@" = "已保存 %@";
 "Saved address" = "已保存的地址";
+"Saved draft" = "已保存的草稿";
+"Saved drafts" = "已保存的草稿";
 "Saved on the server. Recovery copies are on this device." = "已保存到服务器。恢复副本保存在此设备上。";
 "Saved on this device" = "已保存在此设备上";
 "Saved securely" = "已安全保存";
@@ -1347,6 +1360,7 @@
 "Schedule" = "定时规则";
 "Scheduled task" = "定时任务";
 "Scheduled tasks" = "定时任务";
+"Script not sent. Check the terminal and choose the script again." = "未发送脚本。请检查终端并重新选择脚本。";
 "Search" = "搜索";
 "Search issues" = "搜索 issue";
 "Search models" = "搜索模型";
@@ -1482,7 +1496,6 @@
 "Stack" = "堆叠";
 "Stalled" = "已停滞";
 "Standard" = "标准";
-"Start a new terminal for this script." = "请为此脚本打开新终端。";
 "Start a new worktree from" = "新工作树的基准";
 "Start a thread" = "发起会话";
 "Start a thread on the first run" = "首次运行时新建会话";
@@ -1508,6 +1521,7 @@
 "Stop sharing" = "停止分享";
 "Stop sharing?" = "停止共享？";
 "Stop turn" = "停止本轮";
+"Stop watching" = "停止关注";
 "Stop work in this thread?" = "停止此会话中的任务？";
 "Stop workflow?" = "停止工作流？";
 "Stopped" = "已停止";
@@ -1525,6 +1539,7 @@
 "Supervised" = "需审批";
 "Supported providers approve routine actions. Others still ask." = "支持此功能的提供方会批准常规操作。其他提供方仍会先询问。";
 "Switch" = "切换";
+"Switch drafts" = "切换草稿";
 "Switch T3 Connect accounts?" = "切换 T3 Connect 账户？";
 "Switch to %@" = "切换到 %@";
 "Switch to %@?" = "切换到 %@？";
@@ -1576,11 +1591,11 @@
 "The destination gets this conversation, unpushed commits, and uncommitted changes. This copy becomes read-only." = "会话会连同对话和代码一起移动，包括尚未推送的提交和未提交的更改。此副本将变为只读。";
 "The device lease ended." = "设备租期已结束。";
 "The device stream stopped." = "设备画面传输已停止。";
+"The draft changed. Open the quote again." = "草稿已更改。请重新打开引用。";
 "The file changed on the server. Your edits are still here." = "服务器上的文件已更改。你的修改仍保留在这里。";
 "The guest loses access and the link stops working." = "访客将失去访问权限，链接将失效。";
 "The guest loses access. Waiting messages and their attachments will be removed." = "访客将失去访问权限。待处理的消息及其附件将被移除。";
 "The host no longer has progress for this clone. Check the project folder." = "主机已没有此次克隆的进度信息。请检查项目文件夹。";
-"The message left the queue. Your edits and new attachments are in the draft." = "消息已离开队列。你的更改和新附件已保存在草稿中。";
 "The model or its settings changed. Check the model before sending." = "模型或其设置已更改。请在发送前检查模型。";
 "The original and your draft stay unchanged." = "原文件和你的草稿将保持不变。";
 "The original destination is unavailable. Copy the message or open an attachment to save it." = "原发送目标不可用。你可以复制消息，或打开附件进行保存。";
@@ -1592,7 +1607,6 @@
 "The provider did not report a reset time. Retry when your limit resets." = "已达到用量限制。提供方未报告重置时间。请在额度可用时手动重试。";
 "The provider has no child work to show." = "提供商没有可显示的子任务。";
 "The provider returned no usable clone URL." = "提供方未返回可用的克隆地址。";
-"The queued message changed. Your edits and new attachments are in the draft." = "队列中的消息已更改。你的修改和新附件已保存在草稿中。";
 "The request expired or another device already handled it." = "请求已过期，或已在其他设备上处理。";
 "The request failed." = "请求失败。";
 "The request was declined or failed." = "请求被拒绝或执行失败。";
@@ -1645,6 +1659,7 @@
 "This clears the current rate limits." = "这会重置当前的速率限制。";
 "This clears the shared scrollback." = "这会清除共享的终端回滚记录。";
 "This command is unavailable here." = "此处无法使用此命令。";
+"This comment makes the message too long. Shorten the comment or draft." = "添加这条评论后消息过长。请缩短评论或草稿。";
 "This connection can only read runs." = "此连接只能查看运行记录。";
 "This connection can view providers but cannot manage accounts." = "此连接可查看提供方，但无法管理账户。";
 "This connection cannot answer the request." = "此连接无法答复请求。";
@@ -1713,6 +1728,7 @@
 "This thread will use the default MCP servers and skills." = "此会话将使用默认的 MCP 服务器和技能。";
 "This tool returned no text." = "此工具未返回文本。";
 "This updates the default branch on the remote." = "这会更新远程仓库的默认分支。";
+"This watch changed. Check the linked thread and try again." = "关注状态已更改。请检查关联的对话，然后重试。";
 "This workspace is no longer available. Choose a workspace before sending." = "此工作区已不可用。请先选择工作区，再发送。";
 "This workspace is no longer open." = "此工作区已关闭。";
 "Thread" = "会话";
@@ -1809,6 +1825,7 @@
 "Use a request field such as %@. Leave empty to turn off." = "使用 %@ 等请求字段。留空即可关闭。";
 "Use a reset credit for %@?" = "为 %@ 使用一次重置额度？";
 "Use a shorter search" = "缩短搜索内容";
+"Use as draft" = "用作草稿";
 "Use credit" = "使用额度";
 "Use default" = "使用默认值";
 "Use desktop or web for the webhook URL and signature settings." = "请在桌面端或网页端设置 Webhook 地址和签名。";
@@ -1823,6 +1840,7 @@
 "Use this link" = "使用此关联";
 "Use this value" = "使用此值";
 "Use up to 64 characters. Tags are case-sensitive." = "最多 64 个字符。标签区分大小写。";
+"Use visible text and line breaks only." = "请仅使用可见文本和换行符。";
 "Use worktree" = "使用工作树";
 "Using %@" = "正在使用 %@";
 "Value" = "值";
@@ -1847,6 +1865,7 @@
 "Wake now" = "立即唤醒";
 "Wake time" = "唤醒时间";
 "Warnings on %lld machines" = "%lld 台主机有警告";
+"Watch for changes" = "关注更改";
 "Watch live" = "实时查看";
 "Webhook" = "Webhook";
 "Webhook settings" = "Webhook 设置";

@@ -6,6 +6,12 @@ struct ComposerReference: Codable, Equatable, Sendable {
     var range: NSRange
     let record: JSON
 
+    var citation: AssistantCitation? {
+        guard record["kind"] == "assistant-citation", let source = record["source"].string,
+              let citation = AssistantCitation(source), citation.label == record["label"].string else { return nil }
+        return citation
+    }
+
     static func label(_ record: JSON) -> String? {
         if record["kind"] == "assistant-citation" { return record["label"].string }
         guard let label = record["label"].string, !label.isEmpty, record["version"] == 1,
@@ -67,7 +73,7 @@ struct ComposerReference: Codable, Equatable, Sendable {
         var start = text.startIndex
         var records: [JSON] = []
         var used: [String: JSON] = [:]
-        let code = ComposerTrigger.fences(text[...]).closed
+        let code = ComposerTrigger.fences(text[...], excluding: references.map(\.range)).closed
         for reference in references {
             var record = reference.record
             guard let range = Range(reference.range, in: text), range.lowerBound >= start,
@@ -75,7 +81,7 @@ struct ComposerReference: Codable, Equatable, Sendable {
                   let kind = record["kind"].string,
                   !code.contains(where: { $0.contains(range.lowerBound) }) else { continue }
             if kind == "assistant-citation" {
-                guard let source = record["source"].string, AssistantCitation(source)?.label == visible else { continue }
+                guard let source = record["source"].string, reference.citation != nil else { continue }
                 result += text[start..<range.lowerBound] + source
                 start = range.upperBound
                 continue
@@ -155,5 +161,38 @@ struct ComposerReference: Codable, Equatable, Sendable {
             "startIndex": 0, "endIndex": 0, "rangeLabel": .string(title),
             "text": .string(text), "diff": "", "pullRequest": metadata
         ]
+    }
+}
+
+extension ComposerDraft {
+    mutating func setComment(_ comment: String, for reference: ComposerReference) throws -> NSRange {
+        guard var bindings = references, let index = bindings.firstIndex(of: reference),
+              let span = Range(reference.range, in: text), let citation = reference.citation,
+              text[span].utf8.elementsEqual(citation.label.utf8) else {
+            throw ComposerProblem("The draft changed. Open the quote again.")
+        }
+        let note = comment.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard note.utf16.count <= AssistantCitation.maxCommentLength else {
+            throw ComposerProblem("Quote comments can contain up to 8,000 characters.")
+        }
+        let source = citation.source(withComment: note)
+        guard let revised = AssistantCitation(source) else {
+            throw ComposerProblem("This comment makes the message too long. Shorten the comment or draft.")
+        }
+        let label = revised.label
+        let range = NSRange(location: reference.range.location, length: label.utf16.count)
+        let updated = text.replacingCharacters(in: span, with: label)
+        bindings[index] = ComposerReference(range: range, record: [
+            "kind": "assistant-citation", "source": .string(source), "label": .string(label)
+        ])
+        for i in bindings.indices where i > index {
+            bindings[i].range.location += range.length - reference.range.length
+        }
+        guard ComposerReference.encode(updated, references: bindings).text.utf16.count <= Self.maxInputLength else {
+            throw ComposerProblem("This comment makes the message too long. Shorten the comment or draft.")
+        }
+        text = updated
+        references = bindings
+        return range
     }
 }

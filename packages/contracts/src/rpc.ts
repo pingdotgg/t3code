@@ -1824,18 +1824,32 @@ const WsProjectsCreateFromThreadRpc = Rpc.make(WS_METHODS.projectsCreateFromThre
 });
 
 export const ThreadWorkspaceDestination = Schema.Union([
-  Schema.Struct({ type: Schema.Literal("project"), projectId: ProjectId }),
+  Schema.Struct({
+    type: Schema.Literal("project"),
+    projectId: ProjectId,
+    expectedWorkspaceRoot: Schema.optional(TrimmedNonEmptyString),
+  }),
   Schema.Struct({ type: Schema.Literal("scratch") }),
   Schema.Struct({ type: Schema.Literal("directory"), path: TrimmedNonEmptyString }),
   Schema.Struct({ type: Schema.Literal("project-directory"), path: TrimmedNonEmptyString }),
 ]);
 export type ThreadWorkspaceDestination = typeof ThreadWorkspaceDestination.Type;
 
+export const ThreadWorkspaceMoveInput = Schema.Struct({
+  threadId: ThreadId,
+  target: ThreadWorkspaceDestination,
+  expectedSource: Schema.optional(
+    Schema.Struct({
+      projectId: ProjectId,
+      workspaceRoot: TrimmedNonEmptyString,
+      worktreePath: Schema.NullOr(TrimmedNonEmptyString),
+    }),
+  ),
+});
+export type ThreadWorkspaceMoveInput = typeof ThreadWorkspaceMoveInput.Type;
+
 const WsThreadsMoveWorkspaceRpc = Rpc.make(WS_METHODS.threadsMoveWorkspace, {
-  payload: Schema.Struct({
-    threadId: ThreadId,
-    target: ThreadWorkspaceDestination,
-  }),
+  payload: ThreadWorkspaceMoveInput,
   success: Schema.Struct({ projectId: ProjectId, cwd: TrimmedNonEmptyString }),
   error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
 });

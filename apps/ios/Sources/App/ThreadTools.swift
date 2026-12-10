@@ -3,7 +3,7 @@ import UIKit
 // Keep the stacks for one conversation. Only the selected stack is attached,
 // so terminal, browser and Git subscriptions follow normal appearance events.
 final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
-    private static let tools: [WorkspaceAction] = [.files, .changes, .terminal, .browser, .devices, .command]
+    private static let tools: [WorkspaceAction] = [.files, .changes, .terminal, .browser, .devices, .output]
     private weak var workspace: WorkspaceController?
     weak var source: ChatController?
     private var saved: [WorkspaceAction: [UIViewController]] = [:]
@@ -20,8 +20,8 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
         stack(.changes).first as? GitViewController
     }
 
-    var command: TimelineToolController? {
-        stack(.command).first as? TimelineToolController
+    var output: TimelineToolController? {
+        stack(.output).first as? TimelineToolController
     }
 
     var isReviewingCommand: Bool {

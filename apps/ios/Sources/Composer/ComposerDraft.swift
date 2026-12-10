@@ -56,15 +56,56 @@ struct ComposerDraft: Codable, Equatable {
     var outbox: OfflineSend?
     var queuedSends: [OfflineSend]?
     var pendingSend: PendingSend?
+    var savedMessages: [SavedMessage]?
+
+    // A rejected edit is a separate draft. It must never inherit delivery intent
+    // or be included when the user sends the original message.
+    struct SavedMessage: Codable, Equatable {
+        let message: DraftMessage
+        let choice: ChatSelection?
+        let modelHint: DraftModel?
+        let fromQueue: Bool
+
+        init(_ draft: ComposerDraft) {
+            message = draft.message
+            choice = draft.choice
+            modelHint = draft.modelHint
+            fromQueue = draft.edit != nil
+        }
+
+        var preview: String {
+            let text = message.text.prefix(85).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            return ([text] + message.attachments.prefix(2).map(\.name)).filter { !$0.isEmpty }.joined(separator: " · ")
+        }
+    }
 
     var queue: [OfflineSend] {
         get { queuedSends ?? [] }
         set { queuedSends = newValue.isEmpty ? nil : newValue }
     }
     var waitingToSend: Bool { queue.first?.paused == false && pendingSend == nil }
-    var hasUnsentWork: Bool { hasContent || pendingSend != nil || !queue.isEmpty }
+    var hasUnsentWork: Bool { hasContent || pendingSend != nil || !queue.isEmpty || savedMessages?.isEmpty == false }
     var localFiles: [ComposerAttachment] {
-        attachments + (pendingSend?.message.attachments ?? []) + queue.flatMap { $0.attempt.message.attachments }
+        let saved = savedMessages?.flatMap { $0.message.attachments } ?? []
+        return attachments + saved + (pendingSend?.message.attachments ?? []) + queue.flatMap { $0.attempt.message.attachments }
+    }
+
+    mutating func takeSavedMessage(_ saved: SavedMessage, discard: Bool) -> Bool {
+        guard edit == nil, pendingSend == nil, var messages = savedMessages,
+              let index = messages.firstIndex(of: saved) else { return false }
+        messages.remove(at: index)
+        if !discard {
+            if !text.isEmpty || !attachments.isEmpty { messages.insert(SavedMessage(self), at: index) }
+            text = saved.message.text
+            references = saved.message.references
+            attachments = saved.message.attachments
+            freshContext = saved.message.freshContext ? true : nil
+            choice = saved.choice
+            choiceSubmitted = nil
+            modelHint = saved.modelHint
+        }
+        savedMessages = messages.isEmpty ? nil : messages
+        return true
     }
 
     var message: DraftMessage {

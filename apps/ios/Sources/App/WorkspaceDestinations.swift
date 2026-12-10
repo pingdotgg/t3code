@@ -45,7 +45,7 @@ extension WorkspaceController {
             case .changes: return liveChat && scopes.contains("orchestration:read")
             case .terminal: return liveChat && hasThread && !scopes.isDisjoint(with: ["terminal:read", "terminal:operate"])
             case .browser, .devices: return liveChat && hasThread && scopes.contains("orchestration:read")
-            case .command: return chat?.threadTools?.command != nil
+            case .output: return chat?.threadTools?.output != nil
             case .agents: return liveChat && hasThread && scopes.contains("orchestration:read")
             case .pulls, .issues, .workflows, .schedules: return live && scopes.contains("orchestration:read")
             case .usage: return live && scopes.contains("diagnostics:read")
@@ -420,9 +420,9 @@ extension WorkspaceController {
         case .files: source.files()
         case .changes: source.changes()
         case .terminal: source.terminal()
-        case .command:
-            guard let reader = source.threadTools?.command else { return }
-            showTool(.command, from: source) { reader }
+        case .output:
+            guard let reader = source.threadTools?.output else { return }
+            showTool(.output, from: source) { reader }
         case .browser: source.browser()
         case .devices:
             guard let id = source.threadID else { return }
@@ -457,7 +457,7 @@ extension WorkspaceController {
             if !chat.isChatVisible { revealConversation() }
             if action == .find { chat.timeline.findInThread() }
             else { chat.timeline.showMessageIndex() }
-        case .files, .changes, .terminal, .browser, .devices, .command:
+        case .files, .changes, .terminal, .browser, .devices, .output:
             if let chat { runTool(action, from: chat) }
         case .agents:
             if let chat, !chat.isChatVisible { revealConversation() }

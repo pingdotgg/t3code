@@ -130,10 +130,12 @@ struct ProviderCatalog: Equatable, Sendable {
     let supportsCommandOutput: Bool
     let supportsRootBranchCheck: Bool
     let supportsQueuePreconditions: Bool
+    let supportsSingleQueuedStart: Bool
     let supportsThreadWorkspaceMoves: Bool
     let supportsProjectFromScratch: Bool
     let supportsForceStop: Bool
     let supportsIssueLinkedThreads: Bool
+    let supportsThreadPullRequestWatch: Bool
     let supportsFreshContext: Bool
     let supportsHandoff: Bool
     let supportsPeerLinkPairingCodes: Bool
@@ -159,10 +161,14 @@ struct ProviderCatalog: Equatable, Sendable {
         supportsCommandOutput = capabilities["commandOutputStreaming"].bool == true
         supportsRootBranchCheck = capabilities["rootBranchPrecondition"].bool == true
         supportsQueuePreconditions = capabilities["queuePreconditions"].bool == true
-        supportsThreadWorkspaceMoves = capabilities["threadWorkspaceMoves"].bool == true
+        supportsSingleQueuedStart = capabilities["singleQueuedStart"].bool == true
+        supportsThreadWorkspaceMoves = capabilities["threadWorkspaceMoves"].bool == true &&
+            capabilities["threadWorkspaceMovePreconditions"].bool == true
         supportsProjectFromScratch = capabilities["threadProjectFromScratch"].bool == true
         supportsForceStop = capabilities["threadForceStop"].bool == true
         supportsIssueLinkedThreads = capabilities["issueLinkedThreads"].bool == true
+        supportsThreadPullRequestWatch = capabilities["threadPullRequestWatch"].bool == true &&
+            capabilities["threadPullRequestWatchPreconditions"].bool == true
         supportsFreshContext = capabilities["freshContext"].bool == true
         hiddenThreadTags = SidebarTags.hiddenTags(settings: settings)
         snoozePresets = settings["snoozePresets"].array

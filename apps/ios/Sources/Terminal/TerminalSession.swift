@@ -6,6 +6,7 @@ struct TerminalScript {
     private let value: JSON
     let name: String
     let command: String
+    let input: String?
 
     init?(_ value: JSON, project: Project) {
         guard let name = value["name"].string, !name.isEmpty, let command = value["command"].string,
@@ -15,6 +16,7 @@ struct TerminalScript {
         self.value = value
         self.name = name
         self.command = command
+        input = TerminalInput.script(command)
     }
 
     var label: String {
@@ -36,9 +38,6 @@ struct TerminalScript {
         default: "play"
         }
     }
-
-    // Match mobile's history suppression on shells that support it. Return stays a separate key.
-    var input: String { " " + command }
 
     func isCurrent(in project: Project, catalog: ProviderCatalog) -> Bool {
         project.id == projectID && root.utf8.elementsEqual(project.workspaceRoot.utf8) &&
@@ -68,10 +67,21 @@ struct TerminalTab: Equatable {
             let cwd = value["cwd"].string
         else { return nil }
         self.id = id
-        label = value["label"].string ?? String(localized: "Terminal")
+        let name = value["label"].string
+        if name == "spawn-helper" {
+            label = String(localized: "Terminal") + (Self.number(id).map { " \($0)" } ?? "")
+        } else {
+            label = name ?? String(localized: "Terminal")
+        }
         self.cwd = cwd
         worktreePath = value["worktreePath"].string
         running = value["status"] == "running" || value["status"] == "starting"
+    }
+
+    static func number(_ id: String) -> Int? {
+        let parts = id.split(separator: "-", maxSplits: 2)
+        guard parts.count >= 2, parts[0] == "term" || parts[0] == "terminal" else { return nil }
+        return Int(parts[1])
     }
 }
 
@@ -178,12 +188,7 @@ struct TerminalTabs {
     }
 
     var nextID: String {
-        let used = Set(
-            tabs.compactMap { tab -> Int? in
-                let parts = tab.id.split(separator: "-", maxSplits: 2)
-                guard parts.count >= 2, parts[0] == "term" || parts[0] == "terminal" else { return nil }
-                return Int(parts[1])
-            })
+        let used = Set(tabs.compactMap { TerminalTab.number($0.id) })
         var number = 1
         while used.contains(number) { number += 1 }
         return "term-\(number)"
@@ -225,15 +230,26 @@ enum TerminalInput {
     // Keep the reviewed line in one write. Never strip or replace characters on its way to the PTY.
     static func canInsert(_ text: String) -> Bool {
         guard text.utf16.count <= limit, text.utf8.contains(where: { $0 != 32 }) else { return false }
-        return text.unicodeScalars.allSatisfy { scalar in
-            if scalar == " " { return true }
-            switch scalar.properties.generalCategory {
-            case .control, .format, .lineSeparator, .paragraphSeparator, .spaceSeparator,
-                 .privateUse, .unassigned, .surrogate:
-                return false
-            default:
-                return !scalar.properties.isDefaultIgnorableCodePoint
-            }
+        return text.unicodeScalars.allSatisfy(visible)
+    }
+
+    // Saved scripts use the same history prefix and final Return as mobile.
+    // Keep all lines in one conditional write. Other controls could send terminal keys.
+    static func script(_ command: String) -> String? {
+        let text = command.replacingOccurrences(of: "\r\n", with: "\n")
+        guard text.utf16.count + 2 <= limit, text.utf8.contains(where: { $0 != 32 && $0 != 10 }),
+              text.unicodeScalars.allSatisfy({ $0 == "\n" || visible($0) }) else { return nil }
+        return " " + text + "\r"
+    }
+
+    private static func visible(_ scalar: UnicodeScalar) -> Bool {
+        if scalar == " " { return true }
+        switch scalar.properties.generalCategory {
+        case .control, .format, .lineSeparator, .paragraphSeparator, .spaceSeparator,
+             .privateUse, .unassigned, .surrogate:
+            return false
+        default:
+            return !scalar.properties.isDefaultIgnorableCodePoint
         }
     }
 
@@ -280,7 +296,7 @@ enum TerminalInput {
 // One writer per live PTY. Batch pending keystrokes while the last write crosses the network.
 @MainActor
 final class TerminalWriter {
-    enum Input { case keys, reply, insertion }
+    enum Input { case keys, reply, insertion, script }
 
     let subscription: RPCSubscription
     var checksProcess: Bool { (target["expectedPid"].int ?? 0) > 0 }

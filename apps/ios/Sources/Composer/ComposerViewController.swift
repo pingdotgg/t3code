@@ -116,6 +116,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     private let offlineButton = UIButton(type: .system)
     private let freshNotice = UIButton(type: .system)
     private let editNotice = UIButton(type: .system)
+    private let savedDraft = UIButton(type: .system)
     private let existingFiles = ComposerStrip()
     private let rewindNotice = UILabel()
     private let picker = AttachmentPicker()
@@ -135,7 +136,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     private let send = UIButton(type: .system)
     private lazy var actions = UIStackView(arrangedSubviews: [models, stop, send])
     private lazy var surface = ComposerStack(rows: [existingFiles, files], content: [input])
-    private lazy var column = ComposerStack(rows: [notice, rewindNotice, freshNotice, editNotice, offlineButton],
+    private lazy var column = ComposerStack(rows: [notice, rewindNotice, freshNotice, editNotice, savedDraft, offlineButton],
                                             content: [suggestions, surface])
 
     static func removeDrafts(environmentID: String) {
@@ -814,6 +815,10 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         editor.textStorage.delegate = self
         view.backgroundColor = .black
         editor.delegate = self
+        let quoteTap = UITapGestureRecognizer(target: self, action: #selector(tapQuote(_:)))
+        quoteTap.delegate = self
+        quoteTap.cancelsTouchesInView = false
+        editor.addGestureRecognizer(quoteTap)
         editor.completions = suggestions
         editor.submit = { [weak self] alternate in
             guard let self else { return }
@@ -874,15 +879,23 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         editNotice.setImage(UIImage(systemName: "xmark.circle"), for: .normal)
         editNotice.accessibilityHint = String(localized: "Cancel editing")
         editNotice.addAction(UIAction { [weak self] _ in self?.cancelEdit() }, for: .touchUpInside)
+        savedDraft.accessibilityIdentifier = "composer.savedDraft"
+        savedDraft.showsMenuAsPrimaryAction = true
+        savedDraft.preferredMenuElementOrder = .fixed
+        savedDraft.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
+            done(self?.savedDraftMenu() ?? [])
+        }])
         offlineButton.accessibilityIdentifier = "composer.offline"
         offlineButton.showsMenuAsPrimaryAction = true
         offlineButton.preferredMenuElementOrder = .fixed
         offlineButton.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
             done(self?.deliveryMenu() ?? [])
         }])
-        let offlineHeight = offlineButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
-        offlineHeight.priority = .defaultHigh
-        offlineHeight.isActive = true
+        for button in [savedDraft, offlineButton] {
+            let height = button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
+            height.priority = .defaultHigh
+            height.isActive = true
+        }
         column.spacing = 4
         column.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(column)
@@ -1488,6 +1501,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         let offline = self.offline
         let problem = offline ? (hasContent && !busy ? offlineProblem : nil) : draftProblem
         updateOfflineButton(problem: problem)
+        updateSavedDraftButton()
         column.includeVisibleRows()
         let canQueue = offline && draft.pendingSend == nil && draft.queue.first?.paused != true &&
             (parent as? ChatController)?.thread?.archivedAt == nil && problem == nil
@@ -1891,9 +1905,59 @@ private extension ComposerViewController {
     }
 }
 
+extension ComposerViewController: UIGestureRecognizerDelegate {
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        draft.references?.contains { $0.record["kind"] == "assistant-citation" } == true
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool { true }
+
+    @objc private func tapQuote(_ tap: UITapGestureRecognizer) {
+        let point = tap.location(in: editor)
+        guard let character = editor.characterRange(at: point), editor.firstRect(for: character).contains(point) else { return }
+        let offset = editor.offset(from: editor.beginningOfDocument, to: character.start)
+        guard let ref = draft.references?.first(where: { NSLocationInRange(offset, $0.range) }) else { return }
+        openQuote(ref)
+    }
+
+    func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
+        guard let ref = draft.references?.first(where: {
+            NSLocationInRange(range.location, $0.range) && NSMaxRange(range) <= NSMaxRange($0.range)
+        }), ref.citation != nil else { return nil }
+        let open = UIAction(title: String(localized: "Open quote"), image: UIImage(systemName: "text.quote")) { [weak self] _ in
+            self?.openQuote(ref)
+        }
+        return UIMenu(children: [open] + suggestedActions)
+    }
+
+    private func openQuote(_ reference: ComposerReference) {
+        guard let key = draftKey, !sendBusy, editor.isEditable, editor.markedTextRange == nil,
+              presentedViewController == nil, draft.references?.contains(reference) == true,
+              let citation = reference.citation else { return }
+        let sheet = CitationViewController(citation: citation)
+        sheet.saveComment = { [weak self, draftIdentity, editingQueuedRunID] note in
+            guard let self, self.draftIdentity == draftIdentity, draftKey == key,
+                  self.editingQueuedRunID == editingQueuedRunID, !sendBusy, editor.isEditable else {
+                throw ComposerProblem("The draft changed. Open the quote again.")
+            }
+            let range = try draft.setComment(note, for: reference)
+            displayDraftText()
+            editor.selectedRange = NSRange(location: NSMaxRange(range), length: 0)
+            textViewDidChange(editor)
+            persist()
+        }
+        present(UINavigationController(rootViewController: sheet), animated: true)
+    }
+}
+
 extension ComposerViewController {
     func editQueued(run: JSON, item: JSON) {
         guard !isRewinding, !importing, sending.isEmpty, !deliveringMessage, draft.queue.isEmpty, !savingEdit else { return }
+        guard draft.pendingSend == nil else {
+            error(String(localized: "Check the previous send before changing this draft."))
+            return
+        }
         if let existing = draft.edit {
             if existing.runID == run["id"].string { focus() }
             else { error(String(localized: "Finish editing the current queued message first.")) }
@@ -1916,7 +1980,8 @@ extension ComposerViewController {
         }
         let choice = item["followsThreadSelection"] == true || run["modelSelection"] == .null
             ? current
-            : catalog?.selection(modelSelection: run["modelSelection"])
+            : catalog?.selection(modelSelection: run["modelSelection"], runtimeMode: current?.runtimeMode,
+                                 interactionMode: current?.interactionMode)
         guard let edit = QueuedEdit(run: run, item: item, selection: choice), isCurrent(edit) else {
             error(String(localized: "This queued message cannot be edited."))
             return
@@ -1924,6 +1989,7 @@ extension ComposerViewController {
         save()
         let original = ComposerReference.decode(edit.originalText, context: edit.context)
         draft = ComposerDraft(text: original.text, references: original.references, choice: choice, edit: edit)
+        editor.undoManager?.removeAllActions(withTarget: editor)
         error(nil)
         showDraft()
     }
@@ -1941,13 +2007,63 @@ extension ComposerViewController {
     }
 
     private func recoverFinishedEdit() {
-        guard let edit = draft.edit, let queuedIDs, !savingEdit, !importing, !isCurrent(edit) else { return }
-        let changed = edit.changed(draft)
-        finishEdit(keepChanges: changed, focusEditor: false)
-        if changed {
-            error(queuedIDs.contains(edit.runID)
-                  ? String(localized: "The queued message changed. Your edits and new attachments are in the draft.")
-                  : String(localized: "The message left the queue. Your edits and new attachments are in the draft."))
+        guard let edit = draft.edit, queuedIDs != nil, !savingEdit, !importing, !isCurrent(edit) else { return }
+        finishEdit(keepChanges: edit.changed(draft), focusEditor: false)
+    }
+
+    private func updateSavedDraftButton() {
+        guard let messages = draft.savedMessages, let first = messages.first else {
+            savedDraft.isHidden = true
+            return
+        }
+        let title = first.fromQueue ? String(localized: "Queue changed · Review edit")
+            : messages.count == 1 ? String(localized: "Saved draft") : String(localized: "Saved drafts")
+        if savedDraft.configuration?.title != title {
+            var config = UIButton.Configuration.plain()
+            config.title = title
+            config.image = UIImage(systemName: "doc.on.doc")
+            config.imagePadding = 6
+            config.baseForegroundColor = first.fromQueue ? .systemOrange : .tintColor
+            savedDraft.configuration = config
+        }
+        savedDraft.isEnabled = !sendBusy && draft.pendingSend == nil
+        savedDraft.isHidden = false
+    }
+
+    private func savedDraftMenu() -> [UIMenuElement] {
+        guard let key = draftKey, let saved = draft.savedMessages else { return [] }
+        return saved.map { item in
+            let title = draft.hasContent ? String(localized: "Switch drafts") : String(localized: "Use as draft")
+            let swap = UIAction(title: title, image: UIImage(systemName: "arrow.left.arrow.right")) { [weak self] _ in
+                self?.takeSavedDraft(item, key: key, discard: false)
+            }
+            let discard = UIAction(title: String(localized: "Discard"), image: UIImage(systemName: "trash"),
+                                   attributes: .destructive) { [weak self] _ in
+                guard let self, draftKey == key else { return }
+                let alert = UIAlertController(title: String(localized: "Discard draft?"), message: item.preview, preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+                alert.addAction(UIAlertAction(title: String(localized: "Discard"), style: .destructive) { [weak self] _ in
+                    self?.takeSavedDraft(item, key: key, discard: true)
+                })
+                present(alert, animated: true)
+            }
+            return UIMenu(title: item.preview, options: .displayInline, children: [swap, discard])
+        }
+    }
+
+    private func takeSavedDraft(_ item: ComposerDraft.SavedMessage, key: String, discard: Bool) {
+        guard !sendBusy, draftKey == key, ComposerDrafts.readIfValid(key) == draft,
+              draft.takeSavedMessage(item, discard: discard) else { return }
+        if discard {
+            save()
+            updateSend()
+            persist()
+            ComposerDrafts.removeUnused(item.message.attachments)
+        } else {
+            error(nil)
+            editor.undoManager?.removeAllActions(withTarget: editor)
+            showDraft()
+            persist()
         }
     }
 
@@ -1963,22 +2079,20 @@ extension ComposerViewController {
     }
 
     private func finishEdit(keepChanges: Bool = false, focusEditor: Bool = true) {
-        guard let target, draft.edit != nil else { return }
-        var original = ComposerDrafts.read(target.id)
+        guard let target, draft.edit != nil, var original = ComposerDrafts.readIfValid(target.id) else { return }
         let editedFiles = draft.attachments
-        if keepChanges {
-            if !original.hasContent && original.choice == nil {
-                original.choice = draft.choice
-                original.modelHint = draft.modelHint
-            }
-            original.appendText(draft.text, references: draft.references)
-            original.attachments += draft.attachments
+        let recovered = keepChanges && (!draft.text.isEmpty || !editedFiles.isEmpty)
+        if recovered {
+            original.savedMessages = [.init(draft)] + (original.savedMessages ?? [])
         }
         ComposerDrafts.save(.init(), for: target.id + "/edit")
-        if !keepChanges { ComposerDrafts.removeUnused(editedFiles) }
         draft = original
+        editor.undoManager?.removeAllActions(withTarget: editor)
         error(nil)
         showDraft(focusEditor: focusEditor)
+        persist()
+        if recovered { UIAccessibility.post(notification: .announcement, argument: savedDraft.configuration?.title) }
+        else { ComposerDrafts.removeUnused(editedFiles) }
     }
 
     private func validateEditConnection(_ subscription: RPCSubscription) -> Bool {
@@ -2026,19 +2140,28 @@ extension ComposerViewController {
                 guard text.utf16.count <= ComposerDraft.maxInputLength else { throw ComposerProblem("Messages can contain up to 120,000 characters.") }
                 if let problem = draftProblem { throw RPCError(problem) }
                 let uploads = try await ComposerAttachment.upload(draft.attachments, rpc: target.rpc)
-                let payload = try edit.command(threadID: threadID, text: text, choice: draft.choice, uploads: uploads,
-                                               references: wire.context)
-                let problem = draftProblem
-                guard validateEditConnection(subscription), isCurrent(edit), problem == nil,
-                      validateReferences(in: (text, payload["context"])) else {
+                func discardUploads() async {
                     for file in uploads {
                         _ = try? await target.rpc.call("attachments.delete", ["attachmentId": file["id"]], whileActive: subscription)
                     }
+                }
+                let payload = try edit.command(threadID: threadID, text: text, choice: draft.choice, uploads: uploads,
+                                               references: wire.context)
+                let problem = draftProblem
+                guard self.target?.id == target.id, draft.edit == edit, validateEditConnection(subscription),
+                      isCurrent(edit), problem == nil,
+                      validateReferences(in: (text, payload["context"])) else {
+                    await discardUploads()
                     if let problem { throw RPCError(problem) }
                     return
                 }
-                _ = try await target.rpc.call("orchestration.dispatchCommand", payload, whileActive: subscription)
-                finishEdit()
+                do {
+                    _ = try await target.rpc.call("orchestration.dispatchCommand", payload, whileActive: subscription)
+                    if self.target?.id == target.id, draft.edit == edit { finishEdit() }
+                } catch let failure as RPCError where failure.detail["rejected"] == true {
+                    if self.target?.id == target.id, draft.edit == edit { finishEdit(keepChanges: true, focusEditor: false) }
+                    await discardUploads()
+                }
             } catch {
                 self.error(error.localizedDescription)
             }

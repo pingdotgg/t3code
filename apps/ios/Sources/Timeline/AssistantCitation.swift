@@ -3,6 +3,7 @@ import Foundation
 // The shared v1 marker carries its own quote. It never supplies a server URL.
 struct AssistantCitation: Sendable {
     static let marker = "[Assistant quote](t3-citation://v1/"
+    static let maxCommentLength = 8000
     let machine: String
     let thread: String
     let message: String
@@ -11,6 +12,7 @@ struct AssistantCitation: Sendable {
     let suffix: String
     let start: Int
     let comment: String?
+    private let sourceWithoutComment: String
 
     init?(_ source: String) {
         guard source.hasPrefix(Self.marker), source.hasSuffix(")"), source.utf16.count <= 256_187,
@@ -26,10 +28,13 @@ struct AssistantCitation: Sendable {
             value.replacingOccurrences(of: "+", with: " ").removingPercentEncoding
         }
         var query: [String: String] = [:]
-        for part in source[separator...].dropFirst().dropLast().split(separator: "&", omittingEmptySubsequences: false) {
+        let fields = source[separator...].dropFirst().dropLast().split(separator: "&", omittingEmptySubsequences: false)
+        var commentField: Substring?
+        for part in fields {
             let pair = part.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
             guard pair.count == 2, let name = decode(pair[0]), query[name] == nil, let value = decode(pair[1]) else { return nil }
             query[name] = value
+            if name == "comment" { commentField = part }
         }
         func offset(_ key: String) -> Int? {
             guard let value = query[key], value.utf8.count <= 16, value.utf8.allSatisfy({ (48...57).contains($0) }),
@@ -41,13 +46,28 @@ struct AssistantCitation: Sendable {
               let text = query["text"], text.utf16.count <= 8000, text.contains(where: { !$0.isWhitespace }),
               let prefix = query["prefix"], prefix.utf16.count <= 32,
               let suffix = query["suffix"], suffix.utf16.count <= 32,
-              (query["comment"]?.utf16.count ?? 0) <= 8000 else { return nil }
+              (query["comment"]?.utf16.count ?? 0) <= Self.maxCommentLength else { return nil }
         (machine, thread, message) = (ids[0], ids[1], ids[2])
         self.text = text
         self.start = start
         self.prefix = prefix
         self.suffix = suffix
         comment = query["comment"]
+        // Keep the original selector and escaping, including links saved by other clients.
+        if let commentField {
+            sourceWithoutComment = source[...separator] + fields.filter { $0 != commentField }.joined(separator: "&") + ")"
+        } else {
+            sourceWithoutComment = source
+        }
+    }
+
+    func source(withComment note: String) -> String {
+        note.isEmpty ? sourceWithoutComment : sourceWithoutComment.dropLast() + "&comment=\(Self.escape(note)))"
+    }
+
+    private static func escape(_ value: String) -> String {
+        let safe = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.~")
+        return value.addingPercentEncoding(withAllowedCharacters: safe) ?? ""
     }
 
     var label: String {
@@ -79,8 +99,6 @@ struct AssistantCitation: Sendable {
         let normalized = flatten(body)
         let prefix = clip(before.utf16.suffix(32))
         let suffix = clip(normalized.utf16.dropFirst(end).prefix(32))
-        let safe = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.~")
-        func escape(_ value: String) -> String { value.addingPercentEncoding(withAllowedCharacters: safe) ?? "" }
         let path = [machine, thread, message].map(escape).joined(separator: "/")
         let source = marker + path + "?text=\(escape(quote))&start=\(start)&end=\(end)&prefix=\(escape(prefix))&suffix=\(escape(suffix)))"
         return Self(source) == nil ? nil : source

@@ -403,8 +403,11 @@
 "Could not get a pairing code. Enter a code from that machine." = "ペアリングコードを取得できませんでした。リンク先のマシンで取得したコードを入力してください。";
 "Could not load linked machines." = "リンク済みのマシンを読み込めませんでした。";
 "Could not load linked machines. Close this request and try again." = "リンク済みのマシンを読み込めませんでした。このリクエストを閉じて、もう一度お試しください。";
+"Couldn’t resume this thread" = "このスレッドを再開できませんでした";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "もう一方のマシンの「共有とアクセス」でリンクを作成し、そのコードをここに貼り付けてください。";
+"Current branch %@" = "現在のブランチ %@";
 "Delete thread…" = "スレッドを削除…";
+"Detached HEAD" = "HEAD が分離されています";
 "Discard all messages in this draft?" = "この下書きのすべてのメッセージを破棄しますか？";
 "Drag code" = "コードをドラッグ";
 "Copy checkout path" = "チェックアウトのパスをコピー";
@@ -575,6 +578,7 @@
 "Drafts only" = "下書きのみ";
 "Duplicate keys run once in seven days. Grouping runs the latest matching request when the window closes." = "同じキーは7日間に1回だけ実行されます。グループ化すると、期間終了時に最後に一致したリクエストを実行します。";
 "Duplicate request key" = "重複リクエストのキー";
+"Each line can run a command or send input to a running program." = "各行はコマンドとして実行されるか、実行中のプログラムに入力として送信されます。";
 "Each line can run a command." = "各行でコマンドが実行される場合があります。";
 "Earlier agents" = "以前のエージェント";
 "Earlier backups deleted. Tap Save to try again." = "以前のバックアップを削除しました。「保存」をタップしてもう一度お試しください。";
@@ -975,6 +979,7 @@
 "No review guide yet" = "レビューガイドはまだありません";
 "No reviews" = "レビューなし";
 "No running workflows." = "実行中のワークフローはありません。";
+"No saved branch" = "保存されたブランチなし";
 "No saved previews" = "保存済みのプレビューはありません";
 "No scheduled tasks yet." = "まだスケジュールタスクはありません。";
 "No thread settings available." = "利用できるスレッド設定はありません。";
@@ -1014,6 +1019,7 @@
 "Only people with access to this environment can open the thread link." = "この環境にアクセスできる人だけがスレッドのリンクを開けます。";
 "Only the first results are shown. Refine your search to see more." = "他にも検索結果があります。表示するには検索を絞り込んでください。";
 "Open %@" = "%@ を開く";
+"Open Changes" = "変更を開く";
 "Open quote" = "引用を開く";
 "Open T3 to refresh" = "T3を開いて更新";
 "Open" = "開く";
@@ -1116,6 +1122,7 @@
 "Questions closed" = "質問受付終了";
 "Questions to consider" = "検討すべき質問";
 "Queue" = "キュー";
+"Queue changed · Review edit" = "キューが変更されました · 編集内容を確認";
 "Queue next" = "次の処理としてキューに追加";
 "Queued for delivery" = "送信待ちに追加しました";
 "Queued · %@" = "送信待ち · %@";
@@ -1123,6 +1130,7 @@
 "Queued" = "待機中";
 "Queued message" = "キュー内のメッセージ";
 "Quote" = "引用";
+"Quote comments can contain up to 8,000 characters." = "引用のコメントは8,000文字までです。";
 "Raw token cost" = "トークンの換算費用";
 "Reachable" = "接続可能";
 "Reactions" = "リアクション";
@@ -1231,6 +1239,7 @@
 "Respond to the request before queuing a reply." = "返信をキューに入れる前にリクエストに回答してください。";
 "Restart" = "やり直す";
 "Restore saved filters" = "保存した絞り込み条件に戻す";
+"Restore the original checkout, then tap Resume." = "元のチェックアウトに戻してから「再開」をタップしてください。";
 "Result" = "結果";
 "Resume" = "再開";
 "Resume at reset" = "リセット時に再開";
@@ -1291,6 +1300,8 @@
 "Rotate device" = "デバイスを回転";
 "Routes" = "ルート";
 "Row details" = "行の詳細";
+"Run %@" = "%@ を実行";
+"Run script" = "スクリプトを実行";
 "Run tests" = "テストを実行";
 "Run" = "実行";
 "Run at" = "実行時刻";
@@ -1339,6 +1350,8 @@
 "Save to workspace…" = "ワークスペースに保存…";
 "Saved %@" = "%@ を保存しました";
 "Saved address" = "保存済みのアドレス";
+"Saved draft" = "保存済みの下書き";
+"Saved drafts" = "保存済みの下書き";
 "Saved on the server. Recovery copies are on this device." = "サーバーに保存しました。バックアップはこのデバイスにあります。";
 "Saved on this device" = "このデバイスに保存済み";
 "Saved securely" = "安全に保存しました";
@@ -1347,6 +1360,7 @@
 "Schedule" = "スケジュール";
 "Scheduled task" = "スケジュールタスク";
 "Scheduled tasks" = "スケジュールタスク";
+"Script not sent. Check the terminal and choose the script again." = "スクリプトは送信されませんでした。ターミナルを確認し、スクリプトを選び直してください。";
 "Search" = "検索";
 "Search issues" = "Issue を検索";
 "Search models" = "モデルを検索";
@@ -1482,7 +1496,6 @@
 "Stack" = "スタック";
 "Stalled" = "停滞中";
 "Standard" = "標準";
-"Start a new terminal for this script." = "このスクリプト用に新しいターミナルを開いてください。";
 "Start a new worktree from" = "新しいワークツリーの作成元";
 "Start a thread" = "スレッドを開始";
 "Start a thread on the first run" = "初回実行時にスレッドを開始";
@@ -1508,6 +1521,7 @@
 "Stop sharing" = "共有を停止";
 "Stop sharing?" = "共有を停止しますか？";
 "Stop turn" = "ターンを停止";
+"Stop watching" = "監視を停止";
 "Stop work in this thread?" = "このスレッドの作業を停止しますか？";
 "Stop workflow?" = "ワークフローを停止しますか？";
 "Stopped" = "停止済み";
@@ -1525,6 +1539,7 @@
 "Supervised" = "要承認";
 "Supported providers approve routine actions. Others still ask." = "対応するプロバイダーは日常的な操作を自動で承認します。それ以外のプロバイダーは引き続き確認を求めます。";
 "Switch" = "切り替える";
+"Switch drafts" = "下書きを切り替える";
 "Switch T3 Connect accounts?" = "T3 Connect のアカウントを切り替えますか？";
 "Switch to %@" = "%@ に切り替え";
 "Switch to %@?" = "%@ に切り替えますか？";
@@ -1576,11 +1591,11 @@
 "The destination gets this conversation, unpushed commits, and uncommitted changes. This copy becomes read-only." = "スレッドは会話とコードごと移動します。プッシュしていないコミットや未コミットの変更も含まれます。このコピーは読み取り専用になります。";
 "The device lease ended." = "デバイスの利用期間が終了しました。";
 "The device stream stopped." = "デバイスのストリームが停止しました。";
+"The draft changed. Open the quote again." = "下書きが変更されました。引用をもう一度開いてください。";
 "The file changed on the server. Your edits are still here." = "サーバー上でファイルが変更されました。編集内容はここに残っています。";
 "The guest loses access and the link stops working." = "ゲストはアクセスできなくなり、リンクは使えなくなります。";
 "The guest loses access. Waiting messages and their attachments will be removed." = "ゲストのアクセスを取り消します。保留中のメッセージと添付ファイルは削除されます。";
 "The host no longer has progress for this clone. Check the project folder." = "ホストにこのクローンの進捗情報がありません。プロジェクトフォルダを確認してください。";
-"The message left the queue. Your edits and new attachments are in the draft." = "メッセージは送信待ちではなくなりました。編集内容と新しい添付ファイルは下書きにあります。";
 "The model or its settings changed. Check the model before sending." = "モデルまたはその設定が変更されました。送信前にモデルを確認してください。";
 "The original and your draft stay unchanged." = "元のファイルと下書きは変更されません。";
 "The original destination is unavailable. Copy the message or open an attachment to save it." = "元の送信先は利用できません。メッセージをコピーするか、添付ファイルを開いて保存してください。";
@@ -1592,7 +1607,6 @@
 "The provider did not report a reset time. Retry when your limit resets." = "使用量の上限に達しました。プロバイダーからリセット時刻が報告されていません。上限が回復したら手動で再試行してください。";
 "The provider has no child work to show." = "プロバイダーに表示可能なサブタスクはありません。";
 "The provider returned no usable clone URL." = "プロバイダーから有効なクローン用 URL が返されませんでした。";
-"The queued message changed. Your edits and new attachments are in the draft." = "送信待ちのメッセージが変更されました。編集内容と新しい添付ファイルは下書きにあります。";
 "The request expired or another device already handled it." = "リクエストの期限が切れたか、別のデバイスで処理済みです。";
 "The request failed." = "リクエストに失敗しました。";
 "The request was declined or failed." = "リクエストが拒否されたか、処理に失敗しました。";
@@ -1645,6 +1659,7 @@
 "This clears the current rate limits." = "現在のレート制限をリセットします。";
 "This clears the shared scrollback." = "共有のスクロール履歴を消去します。";
 "This command is unavailable here." = "このコマンドはここでは使えません。";
+"This comment makes the message too long. Shorten the comment or draft." = "このコメントを含めるとメッセージが長すぎます。コメントか下書きを短くしてください。";
 "This connection can only read runs." = "この接続では実行履歴の閲覧のみ可能です。";
 "This connection can view providers but cannot manage accounts." = "この接続ではプロバイダーを表示できますが、アカウントは管理できません。";
 "This connection cannot answer the request." = "この接続ではリクエストに回答できません。";
@@ -1713,6 +1728,7 @@
 "This thread will use the default MCP servers and skills." = "このスレッドでは既定の MCP サーバーとスキルを使用します。";
 "This tool returned no text." = "このツールはテキストを返しませんでした。";
 "This updates the default branch on the remote." = "リモートの既定ブランチを更新します。";
+"This watch changed. Check the linked thread and try again." = "監視の状態が変わりました。リンクされたスレッドを確認し、もう一度お試しください。";
 "This workspace is no longer available. Choose a workspace before sending." = "このワークスペースはもう利用できません。送信前にワークスペースを選択してください。";
 "This workspace is no longer open." = "このワークスペースは閉じています。";
 "Thread" = "スレッド";
@@ -1809,6 +1825,7 @@
 "Use a request field such as %@. Leave empty to turn off." = "%@ などのリクエストフィールドを使用します。空欄にすると無効になります。";
 "Use a reset credit for %@?" = "%@ にリセットクレジットを使用しますか？";
 "Use a shorter search" = "検索語を短くしてください";
+"Use as draft" = "下書きとして使用";
 "Use credit" = "クレジットを使用";
 "Use default" = "デフォルトを使用";
 "Use desktop or web for the webhook URL and signature settings." = "Webhook URL と署名はデスクトップまたはウェブで設定してください。";
@@ -1823,6 +1840,7 @@
 "Use this link" = "このリンクを使用";
 "Use this value" = "この値を使用";
 "Use up to 64 characters. Tags are case-sensitive." = "64文字以内で入力してください。タグは大文字と小文字を区別します。";
+"Use visible text and line breaks only." = "表示可能なテキストと改行のみを使用してください。";
 "Use worktree" = "ワークツリーを使用";
 "Using %@" = "%@ を使用中";
 "Value" = "値";
@@ -1847,6 +1865,7 @@
 "Wake now" = "今すぐ再開";
 "Wake time" = "再開時刻";
 "Warnings on %lld machines" = "%lld 台のマシンで警告";
+"Watch for changes" = "変更を監視";
 "Watch live" = "リアルタイムで見る";
 "Webhook" = "Webhook";
 "Webhook settings" = "Webhook 設定";

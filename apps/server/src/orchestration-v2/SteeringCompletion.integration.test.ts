@@ -850,7 +850,7 @@ it.effect.each([
     }),
 );
 
-it.effect("sends a selected held message once and preserves the remaining queue order", () =>
+it.effect.each([true, false])("sends a selected held message once (guarded: %s)", (guarded) =>
   Effect.gen(function* () {
     const { started, steered, layer, startFirstTurn } =
       yield* nextTurnSelectionHarness("send-held-message");
@@ -901,11 +901,17 @@ it.effect("sends a selected held message once and preserves the remaining queue 
           })),
         ],
       });
+      const message = before.messages.find((item) => item.id === selected.userMessageId)!;
       const command = {
         type: "queued-run.start" as const,
         commandId: CommandId.make("send-selected"),
         threadId,
         runId: selected.id,
+        ...(guarded
+          ? {
+              expectedMessage: { id: message.id, updatedAt: DateTime.formatIso(message.updatedAt) },
+            }
+          : {}),
       };
       yield* orchestrator.dispatch(command);
       yield* worker.drain();
@@ -929,14 +935,19 @@ it.effect("sends a selected held message once and preserves the remaining queue 
         after.runs.filter((run) => run.status === "queued").map((run) => run.userMessageId),
         [MessageId.make("message:queued-first"), MessageId.make("message:queued-last")],
       );
-      assert.isFalse(after.runs.some((run) => run.status === "queued" && run.queueHeld));
+      for (const run of after.runs) {
+        if (run.status === "queued") assert.equal(run.queueHeld, guarded);
+      }
       const duplicate = yield* orchestrator
         .dispatch({
           ...command,
           commandId: CommandId.make("send-selected-again"),
         })
         .pipe(Effect.flip);
-      assert.equal(duplicate._tag, "OrchestratorDispatchError");
+      assert.equal(
+        duplicate._tag,
+        guarded ? "OrchestratorCommandRejectedError" : "OrchestratorDispatchError",
+      );
     }).pipe(Effect.provide(layer));
   }),
 );

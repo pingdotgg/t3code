@@ -384,7 +384,7 @@ final class ComposerTests: XCTestCase {
     }
 
     @MainActor
-    func testAnEditThatLeavesTheQueueReturnsToTheOriginalDraft() async throws {
+    func testAnEditThatLeavesTheQueueStaysSeparateFromTheOriginalDraft() async throws {
         let environment = UUID().uuidString
         defer { ComposerDrafts.remove(environmentID: environment) }
         let key = environment + "/thread/example"
@@ -399,7 +399,9 @@ final class ComposerTests: XCTestCase {
         composer.insert(" revised")
         XCTAssertEqual(ComposerDrafts.read(key).text, "Unsent message")
         composer.updateQueuedRuns([], items: [])
-        XCTAssertEqual(ComposerDrafts.read(key).text, "Unsent message\n\nQueued message revised")
+        let original = ComposerDrafts.read(key)
+        XCTAssertEqual(original.message.text, "Unsent message")
+        XCTAssertEqual(original.savedMessages?.first?.message.text, "Queued message revised")
         XCTAssertNil(ComposerDrafts.read(key + "/edit").edit)
         await rpc.close()
     }
@@ -415,7 +417,10 @@ final class ComposerTests: XCTestCase {
         let edit = try XCTUnwrap(QueuedEdit(run: run, item: item, selection: nil))
         let local = try ComposerAttachment.paste("Local change", name: "new.txt")
         ComposerDrafts.save(ComposerDraft(text: "Unsent"), for: key)
-        ComposerDrafts.save(ComposerDraft(text: "Review this", attachments: [local], edit: edit), for: key + "/edit")
+        let ref = ComposerReference(range: NSRange(location: 7, length: 6),
+                                    record: ComposerReference.machine("host", name: "Build"))
+        let localEdit = ComposerDraft(text: "Review @Build", references: [ref], attachments: [local], edit: edit)
+        ComposerDrafts.save(localEdit, for: key + "/edit")
         ComposerDrafts.persist()
 
         let rpc = RPCClient(environmentID: environment)
@@ -427,10 +432,18 @@ final class ComposerTests: XCTestCase {
         item["attachments"] = [["id": "remote", "name": "remote.txt"]]
         composer.updateQueuedRuns([run], items: [item])
         ComposerDrafts.persist()
-        let recovered = ComposerDrafts.read(key)
+        var recovered = ComposerDrafts.read(key)
         XCTAssertNil(composer.editingQueuedRunID)
-        XCTAssertEqual(recovered.text, "Unsent\n\nReview this")
-        XCTAssertEqual(recovered.attachments, [local])
+        let saved = try XCTUnwrap(recovered.savedMessages?.first)
+        XCTAssertEqual(saved.message, localEdit.message)
+        XCTAssertEqual(recovered.message.text, "Unsent")
+        XCTAssertTrue(recovered.message.attachments.isEmpty)
+        XCTAssertEqual(SavedDraft.read(key, environmentID: environment)?.messages, [recovered.message, saved.message])
+        XCTAssertTrue(recovered.takeSavedMessage(saved, discard: false))
+        XCTAssertEqual(recovered.message, localEdit.message)
+        recovered.acknowledge(saved.message)
+        XCTAssertEqual(recovered.savedMessages?.first?.message.text, "Unsent")
+        ComposerDrafts.removeUnused([local])
         XCTAssertEqual(try String(contentsOf: local.fileURL, encoding: .utf8), "Local change")
         await rpc.close()
     }

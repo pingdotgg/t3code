@@ -49,6 +49,50 @@ struct ReviewThread {
     }
 }
 
+struct ReviewWatch: Equatable {
+    let threadID: String
+    let projectID: String
+    private let key: JSON
+    private let linkedAt: JSON
+    private let startedAt: JSON
+    private let endedWatch: JSON
+
+    var watching: Bool { startedAt != .null }
+
+    init?(_ thread: JSON, item: ReviewItem) {
+        guard item.kind == .pullRequest, let id = thread["id"].string, let project = thread["projectId"].string,
+              thread["deletedAt"] == .null, thread["lineage"]["sideChat"] != true,
+              let link = thread["pullRequests"].array?.first(where: {
+                  $0["source"] != "stack-dismissed" && $0["number"] == item.reference["number"] &&
+                  $0["host"].string?.lowercased() == item.reference["host"].string?.lowercased() &&
+                  $0["repository"].string?.lowercased() == item.reference["repository"].string?.lowercased()
+              }) else { return nil }
+        if link["watch"] == .null {
+            guard thread["archivedAt"] == .null, thread["settledAt"] == .null, thread["settledOverride"] != "settled",
+                  thread["lineage"]["relationshipToParent"] != "subagent",
+                  link["snapshot"] == .null || link["snapshot"]["state"] == "open" else { return nil }
+        }
+        threadID = id
+        projectID = project
+        key = ["host": link["host"], "repository": link["repository"], "number": link["number"]]
+        linkedAt = link["linkedAt"]
+        startedAt = link["watch"]["startedAt"]
+        endedWatch = link["endedWatch"]["startedAt"]
+    }
+
+    var command: JSON {
+        var input = key
+        input["type"] = "thread.pull-request.watch"
+        input["threadId"] = .string(threadID)
+        input["commandId"] = .string(UUID().uuidString)
+        input["watching"] = .bool(!watching)
+        // A late tap must not undo a Stop or cancel a replacement watch on another device.
+        if watching { input["expectedActiveWatch"] = startedAt }
+        else { input["expectedEndedWatch"] = endedWatch }
+        return input
+    }
+}
+
 extension ReviewItem {
     func draftCheckout(branch: String?, permissions: Set<String>) -> JSON? {
         guard kind == .pullRequest, let branch, !branch.isEmpty, let url,

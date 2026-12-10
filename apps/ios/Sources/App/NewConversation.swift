@@ -146,12 +146,13 @@ struct SidebarDraft: Equatable, Sendable {
     var pending: Bool { draft.pendingSend != nil }
     var queuedCount: Int { draft.queue.count }
     private var canRecover: Bool { !pending && !draft.waitingToSend }
-    var canCopy: Bool { canRecover && (queuedCount > 0 || draft.hasContent) }
+    var canCopy: Bool { canRecover && draft.hasUnsentWork }
 
     var messages: [DraftMessage] {
         var messages = draft.queue.map { $0.attempt.message }
         if messages.isEmpty, let sent = draft.pendingSend?.message, sent != draft.message { messages.append(sent) }
         if draft.hasContent { messages.append(draft.message) }
+        if let saved = draft.savedMessages { messages += saved.map(\.message) }
         return messages
     }
 
@@ -191,7 +192,8 @@ struct SidebarDraft: Equatable, Sendable {
             guard draft.edit == nil, !path.hasSuffix("/edit"), draft.hasUnsentWork else { return nil }
             target = .reply(String(path.dropFirst("thread/".count)))
         } else { return nil }
-        let message = draft.queue.first?.attempt.message ?? (draft.hasContent ? draft.message : draft.pendingSend?.message ?? draft.message)
+        let fallbackMessage = draft.pendingSend?.message ?? draft.savedMessages?.first?.message ?? draft.message
+        let message = draft.queue.first?.attempt.message ?? (draft.hasContent ? draft.message : fallbackMessage)
         let text = message.text.prefix(120).trimmingCharacters(in: .whitespacesAndNewlines)
         let checkout = draft.workspace.map(NewWorkspacePicker.title(for:))
         let fallback = message.attachments.first?.name ?? file ?? draft.choice?.model ?? checkout ?? String(localized: "Draft")
@@ -358,7 +360,7 @@ extension WorkspaceController {
             reportFailure(ComposerProblem("Add a message or attachment before copying."))
             return
         }
-        if saved.pending || saved.queuedCount > 0 { showRecovery(saved); return }
+        if saved.pending || saved.queuedCount > 0 || saved.messages.count > 1 { showRecovery(saved); return }
         let nav = UINavigationController(rootViewController: copyDestination(for: saved))
         placeSheet(nav, leading: hasInspector)
         present(nav, animated: true)
@@ -438,7 +440,9 @@ private final class LocalDraftViewController: UITableViewController {
         guard section == 0 else {
             return section < saved.queuedCount ? String(localized: "Queued message") : String(localized: "Draft")
         }
-        let note = String(localized: "The original destination is unavailable. Copy the message or open an attachment to save it.")
+        let note = if case .local = workspace?.draftRoute(saved.preview.id) {
+            String(localized: "The original destination is unavailable. Copy the message or open an attachment to save it.")
+        } else { saved.preview.title }
         if saved.pending {
             return note + "\n\n" + String(localized: "Send was not confirmed. Check the original thread before sending again.")
         }

@@ -6,13 +6,11 @@ final class ToolPane: UIViewController {
     private let tools: ThreadTools
     private let switcher = ToolSwitcher()
     private var displayedTools: [WorkspaceAction]?
-    private var needsSwitcher: Bool { switcher.arrangedSubviews.count > 1 }
     private var bottom: NSLayoutConstraint?
     var showsThread = false {
         didSet {
             guard showsThread != oldValue else { return }
-            displayedTools = nil
-            tools.updateButtons()
+            updateSwitcherVisibility()
             tools.topViewController?.viewIfLoaded?.setNeedsLayout()
         }
     }
@@ -49,23 +47,32 @@ final class ToolPane: UIViewController {
     func showSwitcher(_ items: [WorkspaceAction], selected: WorkspaceAction?, run: @escaping (WorkspaceAction) -> Void) {
         // Keep button frames in place while the keyboard uncovers the switcher.
         if displayedTools == items {
-            for (item, view) in zip(items, switcher.arrangedSubviews.dropFirst(showsThread ? 1 : 0)) {
+            for (item, view) in zip(items, switcher.arrangedSubviews.dropFirst()) {
                 guard let button = view as? UIButton,
                       button.accessibilityTraits.contains(.selected) != (item == selected) else { continue }
                 style(button, title: item.label.title, active: item == selected)
             }
             return
         }
-        displayedTools = items
-        switcher.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        if showsThread {
+        if displayedTools == nil {
             addButton(String(localized: "Thread"), symbol: "t3-message-square", id: "thread", active: false) { [weak self] in
                 self?.showThread()
             }
+        } else {
+            switcher.arrangedSubviews.dropFirst().forEach { $0.removeFromSuperview() }
         }
+        displayedTools = items
         for item in items {
             addButton(item.label.title, symbol: item.label.symbol, id: item.rawValue, active: item == selected) { run(item) }
         }
+        updateSwitcherVisibility()
+    }
+
+    private func updateSwitcherVisibility() {
+        guard let displayedTools else { return }
+        switcher.arrangedSubviews.first?.isHidden = !showsThread
+        let needsSwitcher = displayedTools.count + (showsThread ? 1 : 0) > 1
+        guard bottom == nil || switcher.isHidden == needsSwitcher else { return }
         switcher.isHidden = !needsSwitcher
         bottom?.isActive = false
         bottom = tools.view.bottomAnchor.constraint(equalTo: needsSwitcher ? switcher.topAnchor : view.bottomAnchor)

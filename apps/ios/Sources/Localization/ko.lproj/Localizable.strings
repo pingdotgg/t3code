@@ -403,8 +403,11 @@
 "Could not get a pairing code. Enter a code from that machine." = "페어링 코드를 가져올 수 없습니다. 해당 기기에서 받은 코드를 입력하세요.";
 "Could not load linked machines." = "연결된 기기를 불러올 수 없습니다.";
 "Could not load linked machines. Close this request and try again." = "연결된 기기를 불러올 수 없습니다. 이 요청을 닫고 다시 시도하세요.";
+"Couldn’t resume this thread" = "이 스레드를 재개할 수 없음";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "다른 기기의 ‘공유 및 액세스’에서 링크를 만든 후 여기에 코드를 붙여 넣으세요.";
+"Current branch %@" = "현재 브랜치 %@";
 "Delete thread…" = "스레드 삭제…";
+"Detached HEAD" = "분리된 HEAD";
 "Discard all messages in this draft?" = "이 초안의 모든 메시지를 버릴까요?";
 "Drag code" = "코드 드래그";
 "Copy checkout path" = "체크아웃 경로 복사";
@@ -575,6 +578,7 @@
 "Drafts only" = "초안만";
 "Duplicate keys run once in seven days. Grouping runs the latest matching request when the window closes." = "같은 키는 7일에 한 번만 실행됩니다. 그룹화하면 기간이 끝날 때 마지막으로 일치한 요청을 실행합니다.";
 "Duplicate request key" = "중복 요청 키";
+"Each line can run a command or send input to a running program." = "각 줄은 명령을 실행하거나 실행 중인 프로그램에 입력을 보낼 수 있습니다.";
 "Each line can run a command." = "각 줄마다 명령이 실행될 수 있습니다.";
 "Earlier agents" = "이전 에이전트";
 "Earlier backups deleted. Tap Save to try again." = "이전 백업을 삭제했습니다. ‘저장’을 탭해 다시 시도하세요.";
@@ -975,6 +979,7 @@
 "No review guide yet" = "아직 검토 가이드가 없습니다";
 "No reviews" = "검토 없음";
 "No running workflows." = "실행 중인 워크플로가 없습니다.";
+"No saved branch" = "저장된 브랜치 없음";
 "No saved previews" = "저장된 미리 보기 없음";
 "No scheduled tasks yet." = "아직 예약된 작업이 없습니다.";
 "No thread settings available." = "사용 가능한 스레드 설정이 없습니다.";
@@ -1014,6 +1019,7 @@
 "Only people with access to this environment can open the thread link." = "이 환경에 접근할 수 있는 사람만 스레드 링크를 열 수 있습니다.";
 "Only the first results are shown. Refine your search to see more." = "검색 결과가 더 있습니다. 보려면 검색어를 구체화하세요.";
 "Open %@" = "%@ 열기";
+"Open Changes" = "변경 사항 열기";
 "Open quote" = "인용문 열기";
 "Open T3 to refresh" = "T3를 열어 새로 고침";
 "Open" = "열기";
@@ -1116,6 +1122,7 @@
 "Questions closed" = "질문 종료";
 "Questions to consider" = "생각해 볼 질문";
 "Queue" = "대기열";
+"Queue changed · Review edit" = "대기열 변경됨 · 수정 내용 검토";
 "Queue next" = "다음 순서로 대기";
 "Queued for delivery" = "전송 대기열에 추가됨";
 "Queued · %@" = "대기 중 · %@";
@@ -1123,6 +1130,7 @@
 "Queued" = "대기 중";
 "Queued message" = "대기 메시지";
 "Quote" = "인용";
+"Quote comments can contain up to 8,000 characters." = "인용 댓글은 최대 8,000자까지 입력할 수 있습니다.";
 "Raw token cost" = "토큰 기준 비용";
 "Reachable" = "연결 가능";
 "Reactions" = "반응";
@@ -1231,6 +1239,7 @@
 "Respond to the request before queuing a reply." = "답장을 대기열에 넣기 전에 요청에 응답하세요.";
 "Restart" = "다시 시작";
 "Restore saved filters" = "저장된 필터 복원";
+"Restore the original checkout, then tap Resume." = "기존 체크아웃을 복원한 후 재개를 탭하세요.";
 "Result" = "결과";
 "Resume" = "재개";
 "Resume at reset" = "초기화 시 재개";
@@ -1291,6 +1300,8 @@
 "Rotate device" = "기기 회전";
 "Routes" = "경로";
 "Row details" = "행 세부 정보";
+"Run %@" = "%@ 실행";
+"Run script" = "스크립트 실행";
 "Run tests" = "테스트 실행";
 "Run" = "실행";
 "Run at" = "실행 시간";
@@ -1339,6 +1350,8 @@
 "Save to workspace…" = "작업 영역에 저장…";
 "Saved %@" = "%@ 저장됨";
 "Saved address" = "저장된 주소";
+"Saved draft" = "저장된 초안";
+"Saved drafts" = "저장된 초안";
 "Saved on the server. Recovery copies are on this device." = "서버에 저장했습니다. 복구용 사본은 이 기기에 있습니다.";
 "Saved on this device" = "이 기기에 저장됨";
 "Saved securely" = "안전하게 저장됨";
@@ -1347,6 +1360,7 @@
 "Schedule" = "일정";
 "Scheduled task" = "예약된 작업";
 "Scheduled tasks" = "예약된 작업";
+"Script not sent. Check the terminal and choose the script again." = "스크립트를 보내지 못했습니다. 터미널을 확인한 후 스크립트를 다시 선택하세요.";
 "Search" = "검색";
 "Search issues" = "이슈 검색";
 "Search models" = "모델 검색";
@@ -1482,7 +1496,6 @@
 "Stack" = "스택";
 "Stalled" = "멈춤";
 "Standard" = "표준";
-"Start a new terminal for this script." = "이 스크립트를 실행할 새 터미널을 여세요.";
 "Start a new worktree from" = "새 워크트리의 기준 브랜치";
 "Start a thread" = "스레드 시작";
 "Start a thread on the first run" = "첫 실행 시 스레드 시작";
@@ -1508,6 +1521,7 @@
 "Stop sharing" = "공유 중지";
 "Stop sharing?" = "공유를 중지할까요?";
 "Stop turn" = "턴 중지";
+"Stop watching" = "확인 중지";
 "Stop work in this thread?" = "이 스레드의 작업을 중지할까요?";
 "Stop workflow?" = "워크플로를 중지할까요?";
 "Stopped" = "중지됨";
@@ -1525,6 +1539,7 @@
 "Supervised" = "감독";
 "Supported providers approve routine actions. Others still ask." = "이 기능을 지원하는 제공자는 일상적인 작업을 자동으로 승인합니다. 그 외의 제공자는 계속 확인을 요청합니다.";
 "Switch" = "전환";
+"Switch drafts" = "초안 전환";
 "Switch T3 Connect accounts?" = "T3 Connect 계정을 전환할까요?";
 "Switch to %@" = "%@(으)로 전환";
 "Switch to %@?" = "%@(으)로 전환할까요?";
@@ -1576,11 +1591,11 @@
 "The destination gets this conversation, unpushed commits, and uncommitted changes. This copy becomes read-only." = "스레드는 대화와 코드와 함께 이동하며, 푸시하지 않은 커밋과 커밋하지 않은 변경 사항도 포함됩니다. 이 사본은 읽기 전용이 됩니다.";
 "The device lease ended." = "기기 사용 기간이 끝났습니다.";
 "The device stream stopped." = "기기 스트림이 중지되었습니다.";
+"The draft changed. Open the quote again." = "초안이 변경되었습니다. 인용문을 다시 여세요.";
 "The file changed on the server. Your edits are still here." = "서버에서 파일이 변경되었습니다. 수정 내용은 여기에 그대로 있습니다.";
 "The guest loses access and the link stops working." = "게스트가 액세스 권한을 잃고 링크가 더 이상 작동하지 않습니다.";
 "The guest loses access. Waiting messages and their attachments will be removed." = "게스트의 접근 권한이 사라집니다. 대기 중인 메시지와 첨부 파일이 삭제됩니다.";
 "The host no longer has progress for this clone. Check the project folder." = "호스트에 이 복제의 진행 정보가 없습니다. 프로젝트 폴더를 확인하세요.";
-"The message left the queue. Your edits and new attachments are in the draft." = "메시지가 대기열에서 빠졌습니다. 변경 사항과 새 첨부 파일은 초안에 있습니다.";
 "The model or its settings changed. Check the model before sending." = "모델이나 모델 설정이 변경되었습니다. 보내기 전에 모델을 확인하세요.";
 "The original and your draft stay unchanged." = "원본과 초안은 그대로 유지됩니다.";
 "The original destination is unavailable. Copy the message or open an attachment to save it." = "원래 전송 대상을 사용할 수 없습니다. 메시지를 복사하거나 첨부 파일을 열어 저장하세요.";
@@ -1592,7 +1607,6 @@
 "The provider did not report a reset time. Retry when your limit resets." = "사용량 한도에 도달했습니다. 제공자가 초기화 시간을 보고하지 않았습니다. 한도를 다시 사용할 수 있게 되면 직접 다시 시도하세요.";
 "The provider has no child work to show." = "공급자에 표시할 하위 작업이 없습니다.";
 "The provider returned no usable clone URL." = "제공자가 사용 가능한 복제 URL을 반환하지 않았습니다.";
-"The queued message changed. Your edits and new attachments are in the draft." = "대기열의 메시지가 변경되었습니다. 수정 내용과 새 첨부 파일은 초안에 있습니다.";
 "The request expired or another device already handled it." = "요청이 만료되었거나 다른 기기에서 이미 처리했습니다.";
 "The request failed." = "요청에 실패했습니다.";
 "The request was declined or failed." = "요청이 거절되었거나 실패했습니다.";
@@ -1645,6 +1659,7 @@
 "This clears the current rate limits." = "현재 사용량 한도를 초기화합니다.";
 "This clears the shared scrollback." = "공유된 스크롤 기록이 지워집니다.";
 "This command is unavailable here." = "여기서는 이 명령을 사용할 수 없습니다.";
+"This comment makes the message too long. Shorten the comment or draft." = "이 댓글을 추가하면 메시지가 너무 길어집니다. 댓글이나 초안을 줄이세요.";
 "This connection can only read runs." = "이 연결에서는 실행 내역만 읽을 수 있습니다.";
 "This connection can view providers but cannot manage accounts." = "이 연결에서는 제공자를 볼 수 있지만 계정을 관리할 수는 없습니다.";
 "This connection cannot answer the request." = "이 연결에서는 요청에 응답할 수 없습니다.";
@@ -1713,6 +1728,7 @@
 "This thread will use the default MCP servers and skills." = "이 스레드는 기본 MCP 서버와 스킬을 사용합니다.";
 "This tool returned no text." = "도구가 텍스트를 반환하지 않았습니다.";
 "This updates the default branch on the remote." = "원격 저장소의 기본 브랜치를 업데이트합니다.";
+"This watch changed. Check the linked thread and try again." = "확인 상태가 변경되었습니다. 연결된 스레드를 확인한 후 다시 시도하세요.";
 "This workspace is no longer available. Choose a workspace before sending." = "이 작업 영역은 더 이상 사용할 수 없습니다. 보내기 전에 작업 영역을 선택하세요.";
 "This workspace is no longer open." = "이 작업 영역은 닫혔습니다.";
 "Thread" = "스레드";
@@ -1809,6 +1825,7 @@
 "Use a request field such as %@. Leave empty to turn off." = "%@ 같은 요청 필드를 사용하세요. 비워 두면 꺼집니다.";
 "Use a reset credit for %@?" = "%@에 초기화 크레딧을 사용할까요?";
 "Use a shorter search" = "검색어를 줄이세요";
+"Use as draft" = "초안으로 사용";
 "Use credit" = "크레딧 사용";
 "Use default" = "기본값 사용";
 "Use desktop or web for the webhook URL and signature settings." = "웹훅 URL 및 서명은 데스크톱 또는 웹에서 설정하세요.";
@@ -1823,6 +1840,7 @@
 "Use this link" = "이 연결 사용";
 "Use this value" = "이 값 사용";
 "Use up to 64 characters. Tags are case-sensitive." = "최대 64자입니다. 태그는 대소문자를 구분합니다.";
+"Use visible text and line breaks only." = "표시되는 텍스트와 줄바꿈만 사용하세요.";
 "Use worktree" = "워크트리 사용";
 "Using %@" = "%@ 사용 중";
 "Value" = "값";
@@ -1847,6 +1865,7 @@
 "Wake now" = "지금 깨우기";
 "Wake time" = "다시 시작할 시간";
 "Warnings on %lld machines" = "머신 %lld대에서 경고 발생";
+"Watch for changes" = "변경 사항 확인";
 "Watch live" = "실시간으로 보기";
 "Webhook" = "웹후크";
 "Webhook settings" = "웹훅 설정";

@@ -74,8 +74,7 @@ struct WorkspaceGeometry: Equatable {
     }
 }
 
-// A coasting scroll view can claim the first edge drag before UIKit starts Back.
-// Stop the coast on touch-down and leave recognition to the system.
+// Settle the scroll on edge touch-down and leave Back recognition to UIKit.
 private final class BackSwipeObserver: UITapGestureRecognizer, UIGestureRecognizerDelegate {
     private weak var navigation: UINavigationController?
 
@@ -89,14 +88,21 @@ private final class BackSwipeObserver: UITapGestureRecognizer, UIGestureRecogniz
         guard let view else { return false }
         let x = touch.location(in: view).x
         let leading = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? view.bounds.maxX - x : x - view.bounds.minX
-        guard leading <= 16, let navigation, let page = navigation.topViewController,
+        guard leading <= 24, let navigation, let page = navigation.topViewController,
               navigation.viewControllers.first !== page || (page as? ChatController)?.workspace?.isCollapsed == true,
               let content = page.viewIfLoaded, let target = touch.view, target.isDescendant(of: content)
         else { return false }
         var ancestor: UIView? = target
         while let item = ancestor {
-            if let scroll = item as? UIScrollView, scroll.isDecelerating {
-                scroll.stopScrollingAndZooming()
+            if let scroll = item as? UIScrollView, scroll.isScrollEnabled {
+                // During spring-back UIKit can clear isDecelerating before the
+                // offset is in bounds. The pan still takes the next drag then.
+                let inset = scroll.adjustedContentInset
+                let bottom = max(-inset.top, scroll.contentSize.height - scroll.bounds.height + inset.bottom)
+                let y = scroll.contentOffset.y
+                if scroll.isDecelerating || y < -inset.top || y > bottom {
+                    scroll.stopScrollingAndZooming()
+                }
             }
             if item === content { break }
             ancestor = item.superview

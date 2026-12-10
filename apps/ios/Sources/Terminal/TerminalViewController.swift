@@ -15,7 +15,9 @@ final class TerminalViewController: UIViewController {
     }
     private var attached: (tab: TerminalTab, subscription: RPCSubscription)?
     private var command: TerminalCommandReview?
-    var isReviewingCommand: Bool { command != nil }
+    private var pendingScript: TerminalScriptRun?
+    private var hasSessionList = false
+    var isReviewingCommand: Bool { command != nil || pendingScript != nil }
     private var metadata: Task<Void, Never>?
     private var attachment: Task<Void, Never>?
     private var connection: Task<Void, Never>?
@@ -127,6 +129,7 @@ final class TerminalViewController: UIViewController {
         super.viewDidDisappear(animated)
         // Keep the edited line with this tool. Its next attachment needs a fresh review.
         command?.invalidate()
+        pendingScript = nil
         disconnect()
     }
 
@@ -146,7 +149,8 @@ final class TerminalViewController: UIViewController {
             }
         }
         guard canRead else {
-            attach(selection ?? "term-1")
+            if let pendingScript { startNewTerminal(script: pendingScript) }
+            else { attach(selection ?? "term-1") }
             return
         }
         metadata = Task { [weak self, rpc] in
@@ -156,12 +160,16 @@ final class TerminalViewController: UIViewController {
                     self?.receiveMetadata(event)
                 }
             } catch {
-                if !Task.isCancelled { self?.show(error.localizedDescription, action: String(localized: "Retry")) }
+                if !Task.isCancelled {
+                    if self?.hasSessionList == false { self?.pendingScript = nil }
+                    self?.show(error.localizedDescription, action: String(localized: "Retry"))
+                }
             }
         }
     }
 
     private func disconnect() {
+        hasSessionList = false
         metadata?.cancel()
         connection?.cancel()
         detach()
@@ -181,6 +189,13 @@ final class TerminalViewController: UIViewController {
 
     private func receiveMetadata(_ event: JSON) {
         guard sessions.receive(event) else { return }
+        if !hasSessionList {
+            hasSessionList = true
+            if let pendingScript {
+                startNewTerminal(script: pendingScript)
+                return
+            }
+        }
         if event["type"] == "remove", event["terminalId"].string == selection {
             closed()
         } else if attachment == nil {
@@ -204,11 +219,13 @@ final class TerminalViewController: UIViewController {
         ["threadId": .string(sessions.threadID), "terminalId": .string(id)]
     }
 
-    private func attach(_ id: String, start: Bool = false, requestedBy review: TerminalCommandReview? = nil) {
+    private func attach(_ id: String, start: Bool = false, requestedBy review: TerminalCommandReview? = nil,
+                        script run: TerminalScriptRun? = nil) {
         let origin = review == nil ? nil : activeChat
         let socket = origin?.terminalSocket
         if let selection, selection != id { command?.invalidate() }
         detach()
+        pendingScript = run
         opened = true
         selection = id
         surface.alpha = 0
@@ -221,31 +238,35 @@ final class TerminalViewController: UIViewController {
             } else {
                 parameters["cwd"] = .string(cwd)
                 parameters["worktreePath"] = worktreePath.map(JSON.string) ?? .null
-                review?.script?.configure(&parameters, worktreePath: worktreePath)
+                run?.script.configure(&parameters, worktreePath: worktreePath)
             }
             parameters["restartIfNotRunning"] = .bool(start)
             parameters["maxHistoryBytes"] = 524288
             if let grid = surface.grid { parameters = grid.applying(to: parameters) }
         }
         let method = canOperate ? "terminal.attach" : "terminal.observe"
-        attachment = Task { [weak self, weak review, weak origin, rpc, parameters] in
+        attachment = Task { [weak self, weak review, weak origin, rpc, parameters, startsScript = run != nil] in
             do {
                 let events = try await rpc.stream(method, parameters) { ($0, $1) }
                 var first = true
                 for try await (event, subscription) in events {
                     guard !Task.isCancelled else { return }
                     self?.receive(event, id: id, subscription: subscription)
+                    if first, startsScript, let self, let pendingScript {
+                        self.pendingScript = nil
+                        sendScript(pendingScript, to: id, firstEvent: event)
+                    }
                     // Only the first snapshot of a tab created from this review can go straight to Insert.
                     if first, event["type"] == "snapshot", let self, let review, command === review,
                        view.window != nil, selection == id, activeChat === origin,
                        let writer, writer.subscription.socketID == socket {
-                        if review.script != nil { review.scriptWriter = writer }
                         if let (chat, writer) = refreshReview() { review.reviewed(writer, in: chat) }
                     }
                     first = false
                 }
             } catch {
                 if !Task.isCancelled {
+                    self?.pendingScript = nil
                     self?.writer = nil
                     self?.show(error.localizedDescription, action: String(localized: "Retry"))
                 }
@@ -314,6 +335,7 @@ final class TerminalViewController: UIViewController {
     private func closed() {
         let previous = selection
         command?.invalidate()
+        pendingScript = nil
         detach()
         selection = nil
         surface.alpha = 0
@@ -325,6 +347,7 @@ final class TerminalViewController: UIViewController {
     }
 
     private func retryConnection() {
+        pendingScript = nil
         if stopped, canOperate, let selection {
             attach(selection, start: true)
         } else if selection == nil, opened, canOperate {
@@ -334,10 +357,38 @@ final class TerminalViewController: UIViewController {
         }
     }
 
-    private func startNewTerminal(requestedBy review: TerminalCommandReview? = nil) {
+    func run(_ script: TerminalScriptRun) {
+        guard canOperate, !isReviewingCommand else { return }
+        // Opening Terminal from chat can precede its first session list.
+        pendingScript = script
+        if hasSessionList || (!canRead && connection != nil) { startNewTerminal(script: script) }
+    }
+
+    private func startNewTerminal(requestedBy review: TerminalCommandReview? = nil, script: TerminalScriptRun? = nil) {
+        if let script, !script.isCurrent(in: activeChat) {
+            pendingScript = nil
+            show(String(localized: "This script changed. Choose it again."))
+            return
+        }
         // Two clients can choose the same next number before metadata catches up.
         command?.invalidate()
-        attach(sessions.nextID + "-" + UUID().uuidString, start: true, requestedBy: review)
+        attach(sessions.nextID + "-" + UUID().uuidString, start: true, requestedBy: review, script: script)
+    }
+
+    private func sendScript(_ run: TerminalScriptRun, to id: String, firstEvent: JSON) {
+        guard firstEvent["type"] == "snapshot", firstEvent["snapshot"]["status"] == "running",
+              let tab = attached?.tab, tab.id == id, selection == id, tab.cwd.utf8.elementsEqual(cwd.utf8),
+              tab.worktreePath == worktreePath, view.window != nil, command == nil, let writer,
+              run.isCurrent(in: activeChat), writer.subscription.socketID == run.socket,
+              let input = run.script.input else {
+            if notice.isHidden { show(String(localized: "Script not sent. Check the terminal and choose the script again.")) }
+            return
+        }
+        guard writer.checksProcess else {
+            show(String(localized: "This server cannot verify the terminal process. Copy the command instead."))
+            return
+        }
+        writer.write(input, as: .script)
     }
 
     private func sendSizeIfNeeded() {
@@ -395,7 +446,7 @@ final class TerminalViewController: UIViewController {
         }
         navigationItem.titleMenuProvider = { [weak self] _ in
             var items: [UIMenuElement] = choices
-            if let scripts = self?.scriptMenu() { items.append(scripts) }
+            if let self, let scripts = activeChat?.projectScriptsMenu(in: self) { items.append(scripts) }
             return items.isEmpty ? nil : UIMenu(children: items)
         }
 
@@ -482,42 +533,10 @@ final class TerminalViewController: UIViewController {
         }
     }
 
-    private var scriptSource: (chat: ChatController, project: Project, catalog: ProviderCatalog)? {
-        guard view.window != nil, let chat = activeChat, let workspace = chat.workspace,
-              workspace.shellReady, workspace.catalogReady, workspace.changingWorkspace != sessions.threadID,
-              let catalog = workspace.catalog, let project = workspace.project(chat.project.id),
-              chat.thread?.projectId == project.id, !project.workspaceRoot.isEmpty else { return nil }
-        return (chat, project, catalog)
-    }
-
-    private func scriptMenu() -> UIMenu? {
-        guard let (chat, project, catalog) = scriptSource else { return nil }
-        let socket = chat.terminalSocket
-        let enabled = canOperate && socket != nil && command == nil
-        var items = catalog.scripts(for: project).compactMap { value -> UIAction? in
-            guard let script = TerminalScript(value, project: project) else { return nil }
-            let singleLine = TerminalInput.canInsert(script.input)
-            let subtitle = singleLine ? script.command : String(localized: "Use one line of visible text.")
-            return UIAction(title: visibleApprovalText(script.label), subtitle: subtitle,
-                            image: UIImage(systemName: script.symbol), attributes: enabled && singleLine ? [] : .disabled
-            ) { [weak self, weak chat] _ in
-                guard let self, let chat, let socket, let source = scriptSource, source.chat === chat,
-                      chat.terminalSocket == socket, command == nil, singleLine,
-                      script.isCurrent(in: source.project, catalog: source.catalog) else { return }
-                review(script.input, from: chat, socket: socket, script: script)
-            }
-        }
-        if items.isEmpty {
-            items.append(UIAction(title: String(localized: "No project scripts"), image: UIImage(systemName: "play"),
-                                  attributes: .disabled) { _ in })
-        }
-        return UIMenu(options: .displayInline, children: items)
-    }
-
-    func review(_ code: String, from chat: ChatController, socket: Int, script: TerminalScript? = nil) {
+    func review(_ code: String, from chat: ChatController, socket: Int) {
         loadViewIfNeeded()
-        guard command == nil else { return }
-        let review = TerminalCommandReview(code, chat: chat, socket: socket, script: script)
+        guard !isReviewingCommand else { return }
+        let review = TerminalCommandReview(code, chat: chat, socket: socket)
         command = review
         stack.addArrangedSubview(review)
         review.cancel.addAction(UIAction { [weak self, weak review] _ in
@@ -542,13 +561,9 @@ final class TerminalViewController: UIViewController {
             endReview()
             surface.focus()
         }, for: .primaryActionTriggered)
-        if script != nil {
-            startNewTerminal(requestedBy: review)
-        } else {
-            surface.showPrompt()
-            review.hasOutput = surface.hasOutput
-            updateControls()
-        }
+        surface.showPrompt()
+        review.hasOutput = surface.hasOutput
+        updateControls()
     }
 
     private var activeChat: ChatController? {
@@ -645,12 +660,6 @@ final class TerminalViewController: UIViewController {
         let problem: String?
         if !writer.checksProcess {
             problem = String(localized: "This server cannot verify the terminal process. Copy the command instead.")
-        } else if let script = command.script, scriptSource.map({ script.isCurrent(in: $0.project, catalog: $0.catalog) }) != true {
-            command.newTerminal.isEnabled = false
-            problem = String(localized: "This script changed. Choose it again.")
-        } else if command.script != nil && command.scriptWriter !== writer {
-            // Another shell can share the same cwd without the script's environment or settle policy.
-            problem = String(localized: "Start a new terminal for this script.")
         } else if !attached.cwd.utf8.elementsEqual(cwd.utf8) || attached.worktreePath != worktreePath {
             problem = String(localized: "This terminal started in another folder. Choose New Terminal.")
         } else {

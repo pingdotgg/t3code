@@ -403,8 +403,11 @@
 "Could not get a pairing code. Enter a code from that machine." = "Kopplungscode konnte nicht abgerufen werden. Gib einen Code von diesem Rechner ein.";
 "Could not load linked machines." = "Verknüpfte Rechner konnten nicht geladen werden.";
 "Could not load linked machines. Close this request and try again." = "Verknüpfte Rechner konnten nicht geladen werden. Schließe diese Anfrage und versuche es erneut.";
+"Couldn’t resume this thread" = "Thread konnte nicht fortgesetzt werden";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "Erstelle auf dem anderen Rechner unter „Freigabe & Zugriff“ eine Verknüpfung und füge den Code hier ein.";
+"Current branch %@" = "Aktueller Branch %@";
 "Delete thread…" = "Thread löschen…";
+"Detached HEAD" = "Losgelöster HEAD";
 "Discard all messages in this draft?" = "Alle Nachrichten in diesem Entwurf verwerfen?";
 "Drag code" = "Code ziehen";
 "Copy checkout path" = "Checkout-Pfad kopieren";
@@ -575,6 +578,7 @@
 "Drafts only" = "Nur Entwürfe";
 "Duplicate keys run once in seven days. Grouping runs the latest matching request when the window closes." = "Gleiche Schlüssel werden nur einmal in sieben Tagen ausgeführt. Bei Gruppierung wird am Ende des Zeitfensters die letzte passende Anfrage ausgeführt.";
 "Duplicate request key" = "Schlüssel für doppelte Anfragen";
+"Each line can run a command or send input to a running program." = "Jede Zeile kann einen Befehl ausführen oder Eingaben an ein laufendes Programm senden.";
 "Each line can run a command." = "Jede Zeile kann einen Befehl ausführen.";
 "Earlier agents" = "Frühere Agenten";
 "Earlier backups deleted. Tap Save to try again." = "Frühere Backups gelöscht. Tippe auf „Speichern“, um es erneut zu versuchen.";
@@ -975,6 +979,7 @@
 "No review guide yet" = "Noch kein Review-Leitfaden";
 "No reviews" = "Keine Reviews";
 "No running workflows." = "Keine laufenden Workflows.";
+"No saved branch" = "Kein gespeicherter Branch";
 "No saved previews" = "Keine gespeicherten Vorschauen";
 "No scheduled tasks yet." = "Noch keine geplanten Aufgaben.";
 "No thread settings available." = "Keine Thread-Einstellungen verfügbar.";
@@ -1014,6 +1019,7 @@
 "Only people with access to this environment can open the thread link." = "Nur Personen mit Zugriff auf diese Umgebung können den Thread-Link öffnen.";
 "Only the first results are shown. Refine your search to see more." = "Weitere Suchergebnisse verfügbar. Verfeinere deine Suche, um sie zu sehen.";
 "Open %@" = "%@ öffnen";
+"Open Changes" = "Änderungen öffnen";
 "Open quote" = "Zitat öffnen";
 "Open T3 to refresh" = "Zum Aktualisieren T3 öffnen";
 "Open" = "Öffnen";
@@ -1116,6 +1122,7 @@
 "Questions closed" = "Fragen abgeschlossen";
 "Questions to consider" = "Fragen zum Nachdenken";
 "Queue" = "Warteschlange";
+"Queue changed · Review edit" = "Warteschlange geändert · Bearbeitung prüfen";
 "Queue next" = "Als Nächstes einreihen";
 "Queued for delivery" = "Zum Senden vorgemerkt";
 "Queued · %@" = "Vorgemerkt · %@";
@@ -1123,6 +1130,7 @@
 "Queued" = "In der Warteschlange";
 "Queued message" = "Eingereihte Nachricht";
 "Quote" = "Zitieren";
+"Quote comments can contain up to 8,000 characters." = "Ein Zitatkommentar darf bis zu 8.000 Zeichen enthalten.";
 "Raw token cost" = "Reine Tokenkosten";
 "Reachable" = "Erreichbar";
 "Reactions" = "Reaktionen";
@@ -1231,6 +1239,7 @@
 "Respond to the request before queuing a reply." = "Beantworte zuerst die Anfrage, bevor du eine Antwort vormerkst.";
 "Restart" = "Neu starten";
 "Restore saved filters" = "Gespeicherte Filter wiederherstellen";
+"Restore the original checkout, then tap Resume." = "Stelle den ursprünglichen Checkout wieder her und tippe auf „Fortsetzen“.";
 "Result" = "Ergebnis";
 "Resume" = "Fortsetzen";
 "Resume at reset" = "Bei Zurücksetzung fortsetzen";
@@ -1291,6 +1300,8 @@
 "Rotate device" = "Gerät drehen";
 "Routes" = "Routen";
 "Row details" = "Zeilendetails";
+"Run %@" = "%@ ausführen";
+"Run script" = "Skript ausführen";
 "Run tests" = "Tests ausführen";
 "Run" = "Ausführung";
 "Run at" = "Ausführen um";
@@ -1339,6 +1350,8 @@
 "Save to workspace…" = "Im Arbeitsbereich speichern…";
 "Saved %@" = "%@ gespeichert";
 "Saved address" = "Gespeicherte Adresse";
+"Saved draft" = "Gespeicherter Entwurf";
+"Saved drafts" = "Gespeicherte Entwürfe";
 "Saved on the server. Recovery copies are on this device." = "Auf dem Server gespeichert. Die Sicherungskopien liegen auf diesem Gerät.";
 "Saved on this device" = "Auf diesem Gerät gespeichert";
 "Saved securely" = "Sicher gespeichert";
@@ -1347,6 +1360,7 @@
 "Schedule" = "Zeitplan";
 "Scheduled task" = "Geplante Aufgabe";
 "Scheduled tasks" = "Geplante Aufgaben";
+"Script not sent. Check the terminal and choose the script again." = "Skript nicht gesendet. Prüfe das Terminal und wähle das Skript erneut aus.";
 "Search" = "Suchen";
 "Search issues" = "Issues durchsuchen";
 "Search models" = "Modelle suchen";
@@ -1482,7 +1496,6 @@
 "Stack" = "Stack";
 "Stalled" = "Stockt";
 "Standard" = "Standard";
-"Start a new terminal for this script." = "Starte ein neues Terminal für dieses Skript.";
 "Start a new worktree from" = "Basis für den neuen Worktree";
 "Start a thread" = "Thread starten";
 "Start a thread on the first run" = "Bei der ersten Ausführung einen Thread starten";
@@ -1508,6 +1521,7 @@
 "Stop sharing" = "Freigabe beenden";
 "Stop sharing?" = "Freigabe beenden?";
 "Stop turn" = "Durchgang stoppen";
+"Stop watching" = "Beobachtung beenden";
 "Stop work in this thread?" = "Arbeit in diesem Thread stoppen?";
 "Stop workflow?" = "Workflow stoppen?";
 "Stopped" = "Gestoppt";
@@ -1525,6 +1539,7 @@
 "Supervised" = "Beaufsichtigt";
 "Supported providers approve routine actions. Others still ask." = "Unterstützte Anbieter genehmigen Routineaktionen. Andere fragen weiterhin nach.";
 "Switch" = "Wechseln";
+"Switch drafts" = "Entwürfe wechseln";
 "Switch T3 Connect accounts?" = "T3 Connect-Konto wechseln?";
 "Switch to %@" = "Zu %@ wechseln";
 "Switch to %@?" = "Zu %@ wechseln?";
@@ -1576,11 +1591,11 @@
 "The destination gets this conversation, unpushed commits, and uncommitted changes. This copy becomes read-only." = "Der Thread zieht mit seiner Unterhaltung und seinem Code um, einschließlich nicht gepushter Commits und nicht committeter Änderungen. Diese Kopie wird schreibgeschützt.";
 "The device lease ended." = "Die Nutzungszeit für das Gerät ist abgelaufen.";
 "The device stream stopped." = "Der Gerätestream wurde beendet.";
+"The draft changed. Open the quote again." = "Der Entwurf hat sich geändert. Öffne das Zitat erneut.";
 "The file changed on the server. Your edits are still here." = "Die Datei wurde auf dem Server geändert. Deine Änderungen sind weiterhin verfügbar.";
 "The guest loses access and the link stops working." = "Der Gast verliert den Zugriff und der Link funktioniert nicht mehr.";
 "The guest loses access. Waiting messages and their attachments will be removed." = "Der Gast verliert den Zugriff. Wartende Nachrichten und Anhänge werden entfernt.";
 "The host no longer has progress for this clone. Check the project folder." = "Der Host meldet keinen Fortschritt mehr. Prüfe den Projektordner.";
-"The message left the queue. Your edits and new attachments are in the draft." = "Die Nachricht ist nicht mehr in der Warteschlange. Änderungen und neue Anhänge sind im Entwurf.";
 "The model or its settings changed. Check the model before sending." = "Das Modell oder seine Einstellungen haben sich geändert. Prüfe das Modell vor dem Senden.";
 "The original and your draft stay unchanged." = "Das Original und dein Entwurf bleiben unverändert.";
 "The original destination is unavailable. Copy the message or open an attachment to save it." = "Das ursprüngliche Ziel ist nicht verfügbar. Kopiere die Nachricht oder öffne einen Anhang, um ihn zu speichern.";
@@ -1592,7 +1607,6 @@
 "The provider did not report a reset time. Retry when your limit resets." = "Nutzungslimit erreicht. Der Anbieter hat keinen Zeitpunkt für die Zurücksetzung gemeldet. Versuch es manuell erneut, wenn dein Limit verfügbar ist.";
 "The provider has no child work to show." = "Der Anbieter zeigt keine Unteraufgaben an.";
 "The provider returned no usable clone URL." = "Der Anbieter hat keine verwendbare URL zum Klonen zurückgegeben.";
-"The queued message changed. Your edits and new attachments are in the draft." = "Die Nachricht in der Warteschlange wurde geändert. Deine Änderungen und neuen Anhänge sind im Entwurf.";
 "The request expired or another device already handled it." = "Die Anfrage ist abgelaufen oder wurde auf einem anderen Gerät bearbeitet.";
 "The request failed." = "Die Anfrage ist fehlgeschlagen.";
 "The request was declined or failed." = "Die Anfrage wurde abgelehnt oder ist fehlgeschlagen.";
@@ -1645,6 +1659,7 @@
 "This clears the current rate limits." = "Die aktuellen Nutzungslimits werden zurückgesetzt.";
 "This clears the shared scrollback." = "Der gemeinsame Ausgabeverlauf wird gelöscht.";
 "This command is unavailable here." = "Dieser Befehl ist hier nicht verfügbar.";
+"This comment makes the message too long. Shorten the comment or draft." = "Mit diesem Kommentar ist die Nachricht zu lang. Kürze den Kommentar oder den Entwurf.";
 "This connection can only read runs." = "Diese Verbindung kann Ausführungen nur lesen.";
 "This connection can view providers but cannot manage accounts." = "Über diese Verbindung kannst du Anbieter anzeigen, aber keine Konten verwalten.";
 "This connection cannot answer the request." = "Diese Verbindung kann die Anfrage nicht beantworten.";
@@ -1713,6 +1728,7 @@
 "This thread will use the default MCP servers and skills." = "Dieser Thread verwendet dann die standardmäßigen MCP-Server und Skills.";
 "This tool returned no text." = "Dieses Werkzeug hat keinen Text zurückgegeben.";
 "This updates the default branch on the remote." = "Dies aktualisiert den Standardbranch auf dem Remote.";
+"This watch changed. Check the linked thread and try again." = "Die Beobachtung hat sich geändert. Prüfe den verknüpften Thread und versuche es erneut.";
 "This workspace is no longer available. Choose a workspace before sending." = "Dieser Arbeitsbereich ist nicht mehr verfügbar. Wähle vor dem Senden einen Arbeitsbereich.";
 "This workspace is no longer open." = "Dieser Arbeitsbereich ist nicht mehr geöffnet.";
 "Thread" = "Thread";
@@ -1809,6 +1825,7 @@
 "Use a request field such as %@. Leave empty to turn off." = "Verwende ein Anfragefeld wie %@. Zum Deaktivieren leer lassen.";
 "Use a reset credit for %@?" = "Ein Guthaben zum Zurücksetzen für %@ verwenden?";
 "Use a shorter search" = "Kürzeren Suchbegriff verwenden";
+"Use as draft" = "Als Entwurf verwenden";
 "Use credit" = "Guthaben verwenden";
 "Use default" = "Standard verwenden";
 "Use desktop or web for the webhook URL and signature settings." = "Webhook-URL und Signatur stellst du in der Desktop- oder Web-App ein.";
@@ -1823,6 +1840,7 @@
 "Use this link" = "Diese Verknüpfung verwenden";
 "Use this value" = "Diesen Wert verwenden";
 "Use up to 64 characters. Tags are case-sensitive." = "Bis zu 64 Zeichen. Groß- und Kleinschreibung wird beachtet.";
+"Use visible text and line breaks only." = "Verwende nur sichtbaren Text und Zeilenumbrüche.";
 "Use worktree" = "Worktree verwenden";
 "Using %@" = "Verwendet %@";
 "Value" = "Wert";
@@ -1847,6 +1865,7 @@
 "Wake now" = "Jetzt wecken";
 "Wake time" = "Aufweckzeit";
 "Warnings on %lld machines" = "Warnungen auf %lld Rechnern";
+"Watch for changes" = "Änderungen beobachten";
 "Watch live" = "Live verfolgen";
 "Webhook" = "Webhook";
 "Webhook settings" = "Webhook-Einstellungen";

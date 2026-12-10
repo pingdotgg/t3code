@@ -28,7 +28,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     private var output: InlineOutput?
     private var preparingOutput: OutputPage.Preparation?
     var loadItem: ((String) async throws -> JSON)?
-    var onOpenCommand: ((TimelineItem) -> Void)?
+    var onOpenDetails: ((TimelineItem) -> Void)?
     var thumbnail: ((JSON) async -> UIImage?)? {
         didSet { viewIfLoaded?.setNeedsLayout() }
     }
@@ -158,6 +158,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     private(set) var rendering: Task<Void, Never>?
     private var followsEnd = true
     var followsLatest: Bool { followsEnd && restoring == nil && findSession == nil }
+    var followingLivePage: Bool { followsLatest && !isCached && !rows.isEmpty }
     private var jumping = false
     private var updating = false
 
@@ -400,11 +401,19 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         rebuild()
     }
 
-    func display(_ detail: ThreadDetail, loading: TimelineRequest? = nil) {
+    func display(_ detail: ThreadDetail, loading: TimelineRequest? = nil, animateFollow: Bool = false) {
+        let follow = animateFollow && followingLivePage && !jumping && !list.isTracking && !list.isDecelerating &&
+            !UIAccessibility.isReduceMotionEnabled
+        if follow { jumping = true }
         display(detail.items, hasEarlier: detail.hasMoreHistory, cursor: detail.historyCursor, gaps: detail.historyGaps,
                 loading: loading, isCached: detail.isCached,
                 order: detail.timelineOrder, snapshot: detail.timelineSnapshot, visibilityRevision: detail.visibilityRevision,
                 activeRun: detail.thread.isRunning ? detail.thread.activeRunId : nil)
+        if follow {
+            let delta = bottom - list.contentOffset.y
+            jumping = followsLatest && delta > 1 && delta < viewport.height
+            if followsLatest { list.setContentOffset(CGPoint(x: 0, y: bottom), animated: jumping) }
+        }
     }
 
     func display(_ items: [TimelineItem], hasEarlier: Bool = false, cursor: String? = nil,
@@ -1121,8 +1130,8 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     }
 
     private func showDetails(_ item: TimelineItem) {
-        if item.raw["type"] == "command_execution", let onOpenCommand {
-            onOpenCommand(item)
+        if let onOpenDetails {
+            onOpenDetails(item)
             return
         }
         presentReader(TimelineToolController(item: item, load: loadItem))
