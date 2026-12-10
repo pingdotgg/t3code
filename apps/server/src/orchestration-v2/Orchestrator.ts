@@ -5070,7 +5070,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       let stoppedForSettle = false;
       // Settling says the user is done with the thread. A question or approval still open ends
       // with it, the way Stop ends it, instead of holding the thread open until it is answered.
+      // A settle guarded on the latest run is the agent's own and never interrupts a turn.
       if (
+        command.expectedLatestRunId === undefined &&
         runningRunExists &&
         pendingRequests.some(
           (request) =>
