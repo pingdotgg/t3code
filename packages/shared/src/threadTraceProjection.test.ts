@@ -1,5 +1,6 @@
 import {
   NodeId,
+  PlanId,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
@@ -16,6 +17,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   classifyTraceItemAction,
   extractTraceCommandProgram,
+  isTraceBookkeepingItem,
   projectTurnItemToTraceItem,
 } from "./threadTraceProjection.ts";
 
@@ -50,6 +52,28 @@ describe("extractTraceCommandProgram", () => {
     expect(extractTraceCommandProgram("sudo -u root timeout 30s pytest -q")).toBe("pytest");
     expect(extractTraceCommandProgram("# comment\nexport X=1\ncargo test")).toBe("cargo");
     expect(extractTraceCommandProgram("powershell.exe -Command 'git diff'")).toBe("git");
+  });
+});
+
+describe("isTraceBookkeepingItem", () => {
+  it("hides workspace setup and plan items from tool-call counts but keeps real commands", () => {
+    const command = (input: string): OrchestrationV2TurnItem => ({
+      ...baseFields(1),
+      type: "command_execution",
+      input,
+      output: "",
+      exitCode: 0,
+    });
+    const plan: OrchestrationV2TurnItem = {
+      ...baseFields(2),
+      type: "todo_list",
+      planId: PlanId.make("plan-1"),
+      steps: [],
+    };
+
+    expect(isTraceBookkeepingItem(command("Preparing workspace"))).toBe(true);
+    expect(isTraceBookkeepingItem(command("vp test run"))).toBe(false);
+    expect(classifyTraceItemAction(plan)).toBe("assistant");
   });
 });
 

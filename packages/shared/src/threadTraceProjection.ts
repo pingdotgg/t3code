@@ -34,6 +34,32 @@ export const TRACE_MAX_DEPTH = 4;
 export const TRACE_MAX_THREADS = 64;
 export const TRACE_MAX_ITEMS_PER_THREAD = 1500;
 export const TRACE_MAX_TOTAL_ITEMS = 4000;
+
+// Structural markers, not agent activity; left in they would all count as "other" tool calls.
+const TRACE_BOOKKEEPING_ITEM_TYPES: ReadonlySet<string> = new Set([
+  "checkpoint",
+  "fork",
+  "handoff",
+  "node",
+  "notification",
+  "provider_thread",
+  "run",
+  "run_interrupt_request",
+  "run_interrupt_result",
+  "system_notice",
+  "thread_created",
+]);
+
+// The orchestrator records worktree setup as a command_execution with this literal input.
+const WORKSPACE_PREPARATION_INPUT = "Preparing workspace";
+
+export function isTraceBookkeepingItem(item: OrchestrationV2TurnItem): boolean {
+  return (
+    TRACE_BOOKKEEPING_ITEM_TYPES.has(item.type) ||
+    (item.type === "command_execution" && item.input === WORKSPACE_PREPARATION_INPUT)
+  );
+}
+
 const TRACE_MAX_NODES_PER_THREAD = 2000;
 const TRACE_MAX_PROVIDER_TURNS_PER_THREAD = 500;
 
@@ -353,6 +379,7 @@ export function classifyTraceItemAction(
       return "user";
     case "assistant_message":
     case "proposed_plan":
+    case "todo_list":
       return "assistant";
     case "reasoning":
       return "reasoning";
@@ -755,6 +782,7 @@ export function projectThreadRecordsToTraceThread(input: {
   );
   // Exclude items from rolled-back runs so trace reflects surviving execution.
   const eligibleItems = input.turnItems
+    .filter((item) => !isTraceBookkeepingItem(item))
     .filter((item) => item.runId === null || !rolledBackRunIds.has(item.runId))
     .sort((left, right) => left.ordinal - right.ordinal);
   const totalItemCount = eligibleItems.length;
