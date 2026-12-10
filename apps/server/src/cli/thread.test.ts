@@ -253,6 +253,7 @@ it.effect("send answers the question a thread waits on instead of queuing behind
       }),
     });
     const calls: Array<{ readonly tool: string; readonly args: unknown }> = [];
+    let questions = [{ id: "color" }];
     using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
       Effect.succeed({
         call: (tool, args) => {
@@ -264,7 +265,7 @@ it.effect("send answers the question a thread waits on instead of queuing behind
               action === "list"
                 ? { requestIds: ["request-1"] }
                 : action === "read"
-                  ? { requestId: "request-1", questions: [{ id: "color" }] }
+                  ? { requestId: "request-1", questions }
                   : { sequence: 7 },
           });
         },
@@ -282,6 +283,26 @@ it.effect("send answers the question a thread waits on instead of queuing behind
       args: { action: "respond", threadId, requestId: "request-1", answers: { color: "blue" } },
     });
     assert.strictEqual((yield* TestConsole.logLines).at(-1), "Answered.");
+
+    questions = [{ id: "color" }, { id: "size" }];
+    const error = yield* Effect.flip(
+      Command.runWith(threadCommand, { version: "0.0.0" })([
+        "send",
+        threadId,
+        "blue",
+        "--base-dir",
+        baseDir,
+      ]),
+    );
+    assert.strictEqual(
+      error.message,
+      `Thread ${threadId} is waiting on 2 questions. Answer them in T3 Code.`,
+    );
+    assert.deepStrictEqual(calls.at(-1)?.args, {
+      action: "read",
+      threadId,
+      requestId: "request-1",
+    });
   }).pipe(
     Effect.scoped,
     Effect.provide(
