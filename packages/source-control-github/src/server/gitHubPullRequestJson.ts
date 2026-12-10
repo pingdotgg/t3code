@@ -1424,7 +1424,14 @@ export function toReviewDismissalsPage(result: ReviewDismissals.Result): {
   };
 }
 
-function toThreadComment(comment: ThreadComment, viewer: string | null): PullRequestThreadComment {
+function toThreadComment(
+  // The hot thread reads leave `reactionGroups` out of the document entirely; the per-thread
+  // paging query carries them. Both decode through here, so the field is read optionally.
+  comment: ThreadComment & {
+    readonly reactionGroups?: ReadonlyArray<ReactionGroup> | null | undefined;
+  },
+  viewer: string | null,
+): PullRequestThreadComment {
   const reviewUrl = trimmed(comment.pullRequestReview?.url);
   return {
     id: comment.id,
@@ -1434,7 +1441,11 @@ function toThreadComment(comment: ThreadComment, viewer: string | null): PullReq
     editedAt: comment.lastEditedAt,
     url: trimmed(comment.url),
     ...(reviewUrl === null ? {} : { reviewUrl }),
-    reactions: toReactions(comment.reactionGroups, viewer),
+    // Undefined means "not loaded": the hot reads leave the field out so the client knows to
+    // ask for it, while the per-thread read always answers, even with an empty list.
+    ...(comment.reactionGroups === undefined
+      ? {}
+      : { reactions: toReactions(comment.reactionGroups, viewer) }),
   };
 }
 

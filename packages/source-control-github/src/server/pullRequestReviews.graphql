@@ -42,6 +42,14 @@ fragment ThreadComment on PullRequestReviewComment {
   pullRequestReview {
     url
   }
+}
+
+# Reactions stay off the thread reads: a nested `reactors` connection costs the same at any page
+# size, so a hundred-thread pull request pays about a hundred points for data nobody may look at.
+# The per-thread read below carries them instead, and the client fills threads in as people open
+# them — the cost accrues per viewed thread, not per sweep over every thread.
+fragment ThreadCommentWithReactions on PullRequestReviewComment {
+  ...ThreadComment
   ...Reactions
 }
 
@@ -246,7 +254,7 @@ query ReviewThreadComments(
           endCursor
         }
         nodes {
-          ...ThreadComment
+          ...ThreadCommentWithReactions
         }
       }
     }

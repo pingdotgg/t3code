@@ -1,3 +1,4 @@
+import { invalidateReactionFillForComment } from "./reactionFillStore";
 import { useAtomCommand } from "~/state/use-atom-command";
 import type {
   EnvironmentId,
@@ -194,6 +195,7 @@ export function PullRequestReactionBar({
           },
         });
         if (result._tag === "Failure") return false;
+        if (subjectId !== undefined) invalidateReactionFillForComment(subjectId);
         onRefresh();
         return true;
       }}

@@ -182,6 +182,11 @@ export function mergePullRequestThreadComments<T extends { readonly id: string }
   ];
 }
 
+/**
+ * Hot activity reads leave comment reactions out (undefined rather than empty) so the client can
+ * fill them lazily. The fill adopts the loaded version of each matching comment — same fields,
+ * reactions attached — and leaves everything else untouched.
+ */
 export function editPullRequestThreadComment<
   T extends { readonly id: string; readonly body: string },
 >(comments: ReadonlyArray<T>, commentId: string, body: string): ReadonlyArray<T> {

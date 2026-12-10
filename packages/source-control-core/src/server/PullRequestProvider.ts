@@ -500,7 +500,8 @@ export interface PullRequestProviderApi {
     input: ProviderRepositoryRef & {
       readonly number: number;
       readonly threadId: string;
-      readonly cursor: string;
+      // Undefined reads the thread's first page; the reaction fill-in relies on it.
+      readonly cursor?: string;
     },
   ) => Effect.Effect<PullRequestThreadCommentsResult, PullRequestProviderError>;
 

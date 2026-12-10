@@ -9,7 +9,7 @@ import {
   type PullRequestRef,
   type ProjectId,
 } from "@t3tools/contracts";
-import { useState } from "react";
+import { useEffect, useEffectEvent, useState, useSyncExternalStore } from "react";
 
 import { usePullRequestChecksRefresh } from "~/hooks/usePullRequestChecksRefresh";
 import { useServerConfigs } from "~/state/entities";
@@ -22,6 +22,14 @@ import {
   pullRequestListEntryToSummary,
   useSharedPullRequestSummary,
 } from "~/state/pullRequests";
+import { useAtomCommand } from "~/state/use-atom-command";
+
+import {
+  ensureThreadReactionsFilled,
+  overlayFilledReactions,
+  reactionFillVersion,
+  subscribeReactionFills,
+} from "./reactionFillStore";
 import {
   readPullRequestDetailSnapshot,
   resolveDisplayedPullRequestDetail,
@@ -138,6 +146,10 @@ export function usePullRequestDetail(
     restoreDetail: true,
   });
   const pendingEdits = useAtomValue(pullRequestPendingEditsFor(environmentId, reference));
+  const loadThreadComments = useAtomCommand(pullRequestEnvironment.threadComments, {
+    reportFailure: false,
+  });
+  const fillVersion = useSyncExternalStore(subscribeReactionFills, reactionFillVersion);
   // Retain loaded activity for the same PR when reads defer (e.g. backgrounded thread) so open editors stay mounted.
   const [retainedActivity, setRetainedActivity] = useState<{
     readonly key: string;
@@ -150,6 +162,25 @@ export function usePullRequestDetail(
     setRetainedActivity({ key: scopeKey, data: activityQuery.data });
   }
   const activity = activityQuery.data ?? currentRetainedActivity;
+  const reviewThreads = activity?.reviewThreads;
+  const fillThreadReactions = useEffectEvent(() => {
+    if (reviewThreads === undefined) return;
+    for (const thread of reviewThreads) {
+      if (!thread.comments.some((comment) => comment.reactions === undefined)) continue;
+      ensureThreadReactionsFilled(thread.id, async () => {
+        const result = await loadThreadComments({
+          environmentId,
+          input: { ...reference, threadId: thread.id },
+        });
+        return result._tag === "Failure" ? null : result.value;
+      });
+    }
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the module-level reaction fill store in step with the threads this detail shows
+  useEffect(() => {
+    fillThreadReactions();
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- new thread data or an invalidated fill re-runs the pass; the event reads everything else fresh
+  }, [reviewThreads, fillVersion]);
   const resolvedCoreDetail = resolveDisplayedPullRequestDetail({
     live: liveDetail,
     cached: cachedDetail,
@@ -191,6 +222,15 @@ export function usePullRequestDetail(
               : sharedSummary.mergedAt,
           isDraft: sharedSummary.isDraft ?? resolvedCoreDetail.isDraft,
         };
+  // fillVersion keys the overlays so they recompute when a fill lands; the store itself is
+  // module-level, which the render cache cannot see.
+  const overlaidThreads = (activity?.reviewThreads ?? []).map((thread) => {
+    if (fillVersion < 0) return thread;
+    const comments = overlayFilledReactions(thread.comments);
+    return comments === thread.comments ? thread : { ...thread, comments };
+  });
+  const overlaidComments =
+    fillVersion < 0 ? (activity?.comments ?? []) : overlayFilledReactions(activity?.comments ?? []);
   const detail =
     coreDetail === null
       ? null
@@ -217,7 +257,7 @@ export function usePullRequestDetail(
               },
           author: activity?.author ?? coreDetail.author,
           reviewers: activity?.reviewers ?? coreDetail.reviewers,
-          comments: activity?.comments ?? [],
+          comments: overlaidComments,
           commentCount: Math.max(
             activity?.commentCount ?? 0,
             new Set([
@@ -228,7 +268,7 @@ export function usePullRequestDetail(
             ]).size,
           ),
           commentsTruncated: activity?.commentsTruncated ?? false,
-          reviewThreads: activity?.reviewThreads ?? [],
+          reviewThreads: overlaidThreads,
           ...(activity?.reviewThreadsTruncated === undefined
             ? {}
             : { reviewThreadsTruncated: activity.reviewThreadsTruncated }),

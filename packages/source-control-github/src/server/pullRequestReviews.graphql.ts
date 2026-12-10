@@ -117,11 +117,21 @@ export const ThreadComment = Schema.Struct({
   /** Returns whether or not a comment has been minimized. */
   isMinimized: Schema.Boolean,
   /** The pull request review associated with this review comment. */
-  pullRequestReview: Schema.NullOr(PullRequestReviewPullRequestReview),
+  pullRequestReview: Schema.NullOr(PullRequestReviewPullRequestReview)
+})
+export interface ThreadComment extends Schema.Struct.Type<typeof ThreadComment.fields> {}
+
+/**
+ * `fragment ThreadCommentWithReactions on PullRequestReviewComment`
+ *
+ * A review comment associated with a given repository pull request.
+ */
+export const ThreadCommentWithReactions = Schema.Struct({
+  ...ThreadComment.fields,
   /** A list of reactions grouped by content left on the subject. */
   reactionGroups: Schema.NullOr(Schema.Array(ReactionGroup))
 })
-export interface ThreadComment extends Schema.Struct.Type<typeof ThreadComment.fields> {}
+export interface ThreadCommentWithReactions extends Schema.Struct.Type<typeof ThreadCommentWithReactions.fields> {}
 
 /** Information about pagination in a connection. */
 export const PageInfo = Schema.Struct({
@@ -434,7 +444,7 @@ export const ReviewThreads = GraphQL.query("ReviewThreads", {
     fragments: [
       { name: "ReviewThreadPage", body: ["on PullRequestReviewThreadConnection{totalCount pageInfo{hasNextPage endCursor}nodes{id isResolved isOutdated path line diffSide comments(first:10){totalCount pageInfo{hasNextPage endCursor}nodes{...ThreadComment}}}}"] },
       { name: "Reactions", body: ["on Reactable{__typename reactionGroups{content viewerHasReacted reactors(first:10){totalCount nodes{__typename...on User{login}...on Bot{login}...on Organization{login}...on Mannequin{login}}}}}"] },
-      { name: "ThreadComment", body: ["on PullRequestReviewComment{id author{__typename login avatarUrl}body createdAt lastEditedAt url isMinimized pullRequestReview{url}...Reactions}"] }
+      { name: "ThreadComment", body: ["on PullRequestReviewComment{id author{__typename login avatarUrl}body createdAt lastEditedAt url isMinimized pullRequestReview{url}}"] }
     ]
   },
   variables: {
@@ -484,8 +494,7 @@ export const ReviewThreadPages = GraphQL.query("ReviewThreadPages", {
     ],
     fragments: [
       { name: "ReviewThreadPage", body: ["on PullRequestReviewThreadConnection{totalCount pageInfo{hasNextPage endCursor}nodes{id isResolved isOutdated path line diffSide comments(first:10){totalCount pageInfo{hasNextPage endCursor}nodes{...ThreadComment}}}}"] },
-      { name: "ThreadComment", body: ["on PullRequestReviewComment{id author{__typename login avatarUrl}body createdAt lastEditedAt url isMinimized pullRequestReview{url}...Reactions}"] },
-      { name: "Reactions", body: ["on Reactable{__typename reactionGroups{content viewerHasReacted reactors(first:10){totalCount nodes{__typename...on User{login}...on Bot{login}...on Organization{login}...on Mannequin{login}}}}}"] }
+      { name: "ThreadComment", body: ["on PullRequestReviewComment{id author{__typename login avatarUrl}body createdAt lastEditedAt url isMinimized pullRequestReview{url}}"] }
     ]
   },
   variables: {
@@ -525,7 +534,7 @@ export const NodeCommentsPullRequestReviewCommentConnection = Schema.Struct({
   /** Information to aid in pagination. */
   pageInfo: PageInfo,
   /** A list of nodes. */
-  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(ThreadComment)))
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(ThreadCommentWithReactions)))
 })
 export interface NodeCommentsPullRequestReviewCommentConnection extends Schema.Struct.Type<typeof NodeCommentsPullRequestReviewCommentConnection.fields> {}
 
@@ -558,10 +567,11 @@ export const ReviewThreadComments = GraphQL.query("ReviewThreadComments", {
     selections: [
       { name: "viewer", body: ["{login}"] },
       { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){id}}"] },
-      { name: "node", body: ["(id:$", "threadId", "){__typename...on PullRequestReviewThread{pullRequest{id}comments(first:100 after:$", "after", "){pageInfo{hasNextPage endCursor}nodes{...ThreadComment}}}}"] }
+      { name: "node", body: ["(id:$", "threadId", "){__typename...on PullRequestReviewThread{pullRequest{id}comments(first:100 after:$", "after", "){pageInfo{hasNextPage endCursor}nodes{...ThreadCommentWithReactions}}}}"] }
     ],
     fragments: [
-      { name: "ThreadComment", body: ["on PullRequestReviewComment{id author{__typename login avatarUrl}body createdAt lastEditedAt url isMinimized pullRequestReview{url}...Reactions}"] },
+      { name: "ThreadCommentWithReactions", body: ["on PullRequestReviewComment{...ThreadComment...Reactions}"] },
+      { name: "ThreadComment", body: ["on PullRequestReviewComment{id author{__typename login avatarUrl}body createdAt lastEditedAt url isMinimized pullRequestReview{url}}"] },
       { name: "Reactions", body: ["on Reactable{__typename reactionGroups{content viewerHasReacted reactors(first:10){totalCount nodes{__typename...on User{login}...on Bot{login}...on Organization{login}...on Mannequin{login}}}}}"] }
     ]
   },

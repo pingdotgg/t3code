@@ -691,7 +691,8 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly host: string;
       readonly number: number;
       readonly threadId: string;
-      readonly cursor: string;
+      // Undefined reads the first page; the reaction fill-in relies on it.
+      readonly cursor?: string;
     }) => Effect.Effect<PullRequestThreadCommentsResult, GitHubPullRequestApiError>;
 
     readonly getViewerAccess: (input: {

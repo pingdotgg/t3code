@@ -2367,7 +2367,7 @@ export const make = Effect.gen(function* () {
             host: project.host,
             number: input.number,
             threadId: input.threadId,
-            cursor: input.cursor,
+            ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
           }).pipe(Effect.mapError(toPullRequestError("threadComments")));
         },
       ),

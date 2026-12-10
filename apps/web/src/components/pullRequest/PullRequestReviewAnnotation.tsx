@@ -250,7 +250,8 @@ export function ReviewThreadCard({
    */
   onAddToChat?: (thread: PullRequestReviewThread) => void;
   onReply: (body: string) => Promise<boolean>;
-  onLoadMore: (cursor: string) => Promise<PullRequestThreadCommentsResult | null>;
+  // Undefined reads the thread's first page, which is how the reaction fill-in re-reads.
+  onLoadMore: (cursor: string | undefined) => Promise<PullRequestThreadCommentsResult | null>;
   canEditComment: (comment: PullRequestThreadComment) => boolean;
   onEditComment: (commentId: string, body: string) => Promise<boolean>;
   onToggleResolved: () => void;

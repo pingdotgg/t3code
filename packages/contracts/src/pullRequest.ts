@@ -934,7 +934,9 @@ export type PullRequestSubmitReviewInput = typeof PullRequestSubmitReviewInput.T
 export const PullRequestThreadCommentsInput = Schema.Struct({
   ...PullRequestRef.fields,
   threadId: TrimmedNonEmptyString,
-  cursor: TrimmedNonEmptyString,
+  // Omitting the cursor reads the thread's first page. The reaction fill-in relies on it: hot
+  // reads leave comment reactions out, and the client re-reads the thread's first page to get them.
+  cursor: Schema.optional(TrimmedNonEmptyString),
 });
 export type PullRequestThreadCommentsInput = typeof PullRequestThreadCommentsInput.Type;
 

@@ -709,7 +709,18 @@ describe("review thread decoding", () => {
                 pageInfo: { hasNextPage: false, endCursor: "Y3Vyc29yOjk" },
                 nodes: [
                   { id: "t8", body: "spam", createdAt: "2026-07-01T00:00:00Z", isMinimized: true },
-                  { id: "t9", body: "last", createdAt: "2026-07-01T00:00:00Z" },
+                  {
+                    id: "t9",
+                    body: "last",
+                    createdAt: "2026-07-01T00:00:00Z",
+                    reactionGroups: [
+                      {
+                        content: "THUMBS_UP",
+                        viewerHasReacted: false,
+                        reactors: { totalCount: 1, nodes: [{ login: "bilal" }] },
+                      },
+                    ],
+                  },
                 ],
               },
             },
@@ -720,6 +731,10 @@ describe("review thread decoding", () => {
     expect(decoded.comments.map((comment) => comment.id)).toEqual(["t9"]);
     expect(decoded.hiddenCount).toBe(1);
     expect(decoded.nextCursor).toBeNull();
+    // The per-thread read carries reactions, which is what the lazy fill-in merges back.
+    expect(decoded.comments[0]?.reactions).toEqual([
+      { content: "thumbs-up", count: 1, actors: ["bilal"], viewerHasReacted: false },
+    ]);
   });
 });
 
@@ -860,7 +875,6 @@ describe("review thread decoding", () => {
             createdAt: "2026-07-01T00:00:00Z",
             editedAt: "2026-07-02T00:00:00Z",
             url: "https://github.com/acme/web/pull/1#discussion_rc1",
-            reactions: [],
           },
           {
             id: "c2",
@@ -869,7 +883,6 @@ describe("review thread decoding", () => {
             createdAt: "2026-07-01T00:00:00Z",
             editedAt: null,
             url: "https://github.com/acme/web/pull/1#discussion_rc2",
-            reactions: [],
           },
         ],
       },
