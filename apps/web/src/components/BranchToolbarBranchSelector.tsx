@@ -258,7 +258,7 @@ export function BranchToolbarBranchSelector({
       worktreePath,
       envMode: nextDraftEnvMode,
       environmentSelection: resolveEnvironmentSelectionAfterBranchChange({
-        automatic,
+        nextEnvMode: nextDraftEnvMode,
         nextWorktreePath: worktreePath,
         current: draftThread?.environmentSelection,
       }),

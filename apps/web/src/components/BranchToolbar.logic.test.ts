@@ -37,54 +37,19 @@ describe("resolveDraftEnvModeAfterBranchChange", () => {
 });
 
 describe("resolveEnvironmentSelectionAfterBranchChange", () => {
-  it("keeps Auto balance when the user picks a different base branch", () => {
+  it.each([
+    ["a new worktree's base keeps Auto balance", "worktree", null, undefined, "auto"],
+    ["a new worktree's base keeps a hand-picked machine", "worktree", null, "manual", "manual"],
+    ["an existing worktree pins its machine", "worktree", "/repo/.t3/wt/a", "auto", "manual"],
+    ["a Current checkout branch pins its machine", "local", null, "auto", "manual"],
+  ] as const)("%s", (_label, nextEnvMode, nextWorktreePath, current, expected) => {
     expect(
       resolveEnvironmentSelectionAfterBranchChange({
-        automatic: false,
-        nextWorktreePath: null,
-        current: "auto",
+        nextEnvMode,
+        nextWorktreePath,
+        current,
       }),
-    ).toBe("auto");
-  });
-
-  it("keeps Auto balance for a draft that never chose a machine", () => {
-    expect(
-      resolveEnvironmentSelectionAfterBranchChange({
-        automatic: false,
-        nextWorktreePath: null,
-        current: undefined,
-      }),
-    ).toBe("auto");
-  });
-
-  it("keeps a machine the user picked by hand when they change the base", () => {
-    expect(
-      resolveEnvironmentSelectionAfterBranchChange({
-        automatic: false,
-        nextWorktreePath: null,
-        current: "manual",
-      }),
-    ).toBe("manual");
-  });
-
-  it("pins the draft to the machine that holds the worktree the user picked", () => {
-    expect(
-      resolveEnvironmentSelectionAfterBranchChange({
-        automatic: false,
-        nextWorktreePath: "/repo/.t3/worktrees/feature-a",
-        current: "auto",
-      }),
-    ).toBe("manual");
-  });
-
-  it("leaves the choice alone when the app fills in the default base", () => {
-    expect(
-      resolveEnvironmentSelectionAfterBranchChange({
-        automatic: true,
-        nextWorktreePath: null,
-        current: "manual",
-      }),
-    ).toBe("manual");
+    ).toBe(expected);
   });
 });
 
