@@ -129,17 +129,18 @@ describe("project action editor removed elsewhere", () => {
           />
         </StrictMode>,
       );
-    const saved = {
+    const build = (command: string): ProjectScript => ({
       id: "build",
       name: "Build",
+      command,
       icon: "build",
       runOnWorktreeCreate: false,
-    } as ProjectScript;
-    await show([{ ...saved, command: "bun run build" }]);
+    });
+    await show([build("bun run build")]);
     await expect.element(page.getByRole("dialog")).toBeVisible();
     // Another window deletes the action, then adds a new one with the same name.
     await show([]);
-    await show([{ ...saved, command: "bun run build:prod" }]);
+    await show([build("bun run build:prod")]);
     (page.getByRole("button", { name: "Save changes" }).element() as HTMLElement).click();
 
     await expect.element(page.getByText("Script not found.")).toBeVisible();
