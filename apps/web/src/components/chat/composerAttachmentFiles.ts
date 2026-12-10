@@ -329,6 +329,18 @@ export function imagesToAttachBesidePastedText(input: {
   return input.files.filter(isPastedImageFile);
 }
 
+// Linux file managers copy a file's absolute path or file URI as text; Finder copies its name.
+function pastedPathFileName(line: string): string {
+  if (!/^(?:file:\/\/|\/(?!\/)|[a-z]:[\\/]|\\\\)/i.test(line)) return line;
+  const uriPath = line.replace(/^file:\/\/[^/]*/i, "");
+  try {
+    const path = uriPath === line ? line : decodeURIComponent(uriPath);
+    return path.replace(/^.*[\\/]/, "") || line;
+  } catch {
+    return line;
+  }
+}
+
 export function shouldHandleComposerAttachmentPaste(input: {
   readonly files: ReadonlyArray<File>;
   readonly plainText: string;
@@ -353,6 +365,6 @@ export function shouldHandleComposerAttachmentPaste(input: {
   const lines = input.plainText.split(/\r?\n/).filter((line) => line.length > 0);
   if (lines.length === 0) return hasImage;
   const names = new Set(input.files.map((file) => file.name));
-  if (lines.every((line) => names.has(line))) return true;
+  if (lines.every((line) => names.has(pastedPathFileName(line)))) return true;
   return hasImage && input.htmlIsOnlyImage === true;
 }

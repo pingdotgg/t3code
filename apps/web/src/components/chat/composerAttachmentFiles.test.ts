@@ -48,7 +48,7 @@ describe("composer attachment files", () => {
     ]);
   });
 
-  it("attaches a pasted PDF when its filename is the only text", () => {
+  it("attaches a pasted PDF when the only text names it", () => {
     const file = new File(["%PDF-1.4"], "report.pdf", { type: "application/pdf" });
     const input = { files: [file], plainText: file.name };
 
@@ -57,6 +57,17 @@ describe("composer attachment files", () => {
       false,
     );
     expect(shouldHandleComposerAttachmentPaste({ ...input, plainText: "\r\n" })).toBe(false);
+    // Linux file managers and Windows tools put the copied file's path or file URI in the text.
+    for (const plainText of ["/home/alice/Documents/report.pdf", "C:\\Users\\alice\\report.pdf"]) {
+      expect(shouldHandleComposerAttachmentPaste({ ...input, plainText })).toBe(true);
+    }
+    const spaced = new File(["%PDF-1.4"], "my report.pdf", { type: "application/pdf" });
+    expect(
+      shouldHandleComposerAttachmentPaste({
+        files: [spaced],
+        plainText: "file:///home/alice/my%20report.pdf",
+      }),
+    ).toBe(true);
   });
 
   it("leaves a Word image-and-text clipboard to the text path, with or without Paste as Text", () => {
