@@ -576,7 +576,6 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   const fileSystem = yield* FileSystem.FileSystem;
   const rendererHistory = yield* DesktopRendererHistory.DesktopRendererHistory;
   const hostPlatform = yield* HostProcess.Platform;
-  const hostEnvironment = yield* HostProcess.Environment;
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
   const parentScope = yield* Scope.Scope;
@@ -3692,7 +3691,6 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       () =>
         ClipboardPng.writeClipboardPngFile(resolvedPath, {
           platform: hostPlatform,
-          env: hostEnvironment,
         }),
     );
     if (copiedDirect) return;
@@ -3724,7 +3722,6 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       () =>
         ClipboardPng.writeClipboardPng(png, {
           platform: hostPlatform,
-          env: hostEnvironment,
         }),
     );
   });

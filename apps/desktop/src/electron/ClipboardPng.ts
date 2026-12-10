@@ -1,53 +1,16 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Reads local PNG headers and resolves the Wayland clipboard worker path at the desktop boundary.
+// @effect-diagnostics nodeBuiltinImport:off -- Reads local PNG files at the desktop boundary.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
-import * as NodePath from "node:path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import * as Electron from "electron";
-
-import {
-  isWaylandClipboardSupportedPlatform,
-  resolveWaylandSocketPath,
-  startWaylandClipboardThread,
-  type WaylandClipboardThread,
-} from "./WaylandClipboardThread.ts";
 
 export const LINUX_RAW_PNG_CLIPBOARD_FORMAT = 'electron application/osclipboard;format="image/png"';
 
 const MAX_CLIPBOARD_PNG_FILE_BYTES = 256 * 1024 * 1024;
 
-let cachedWaylandThread: {
-  readonly socketPath: string;
-  readonly thread: WaylandClipboardThread;
-} | null = null;
-
-function resolveWaylandWorkerPath(): string | null {
-  const candidate = NodePath.join(__dirname, "electron", "WaylandClipboardWorker.cjs");
-  return NodeFS.existsSync(candidate) ? candidate : null;
-}
-
-function getWaylandClipboardThread(
-  platform: NodeJS.Platform,
-  env: NodeJS.ProcessEnv,
-): WaylandClipboardThread | null {
-  if (!isWaylandClipboardSupportedPlatform(platform)) return null;
-  const socketPath = resolveWaylandSocketPath(env);
-  if (!socketPath) return null;
-  if (cachedWaylandThread?.socketPath === socketPath) {
-    return cachedWaylandThread.thread;
-  }
-  const workerPath = resolveWaylandWorkerPath();
-  if (!workerPath) return null;
-  cachedWaylandThread?.thread.close();
-  const thread = startWaylandClipboardThread({ workerPath, socketPath });
-  cachedWaylandThread = { socketPath, thread };
-  return thread;
-}
-
 export interface WriteClipboardPngOptions {
   readonly platform?: NodeJS.Platform;
-  readonly env?: NodeJS.ProcessEnv;
   readonly text?: string;
   readonly html?: string;
 }
@@ -63,21 +26,7 @@ export async function writeClipboardPng(
   options: WriteClipboardPngOptions = {},
 ): Promise<void> {
   const platform = options.platform ?? HostProcess.Platform.defaultValue();
-  const env = options.env ?? HostProcess.Environment.defaultValue();
   const isPng = imageMimeTypeFromBytes(png) === "image/png";
-
-  if (isPng) {
-    const wayland = getWaylandClipboardThread(platform, env);
-    if (wayland) {
-      const copied = await wayland
-        .copyPngBytes(png, {
-          ...(options.text !== undefined ? { text: options.text } : {}),
-          ...(options.html !== undefined ? { html: options.html } : {}),
-        })
-        .catch(() => false);
-      if (copied) return;
-    }
-  }
 
   const blob = new Blob([toBlobPart(png)], { type: "image/png" });
   const extraFormats: Record<string, Blob> = {};
@@ -107,10 +56,9 @@ export async function writeClipboardPng(
 
 export async function writeClipboardPngFile(
   filePath: string,
-  options: Pick<WriteClipboardPngOptions, "platform" | "env"> = {},
+  options: Pick<WriteClipboardPngOptions, "platform"> = {},
 ): Promise<boolean> {
   const platform = options.platform ?? HostProcess.Platform.defaultValue();
-  const env = options.env ?? HostProcess.Environment.defaultValue();
 
   // Read the bytes now: the clipboard must hold the image as copied, even if the file changes later.
   let handle: NodeFSP.FileHandle;
@@ -132,7 +80,7 @@ export async function writeClipboardPngFile(
       return false;
     }
     const bytes = await handle.readFile();
-    await writeClipboardPng(bytes, { platform, env });
+    await writeClipboardPng(bytes, { platform });
     return true;
   } finally {
     await handle.close();

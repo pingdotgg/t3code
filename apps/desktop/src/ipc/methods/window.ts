@@ -495,14 +495,12 @@ export const writeClipboardPng = DesktopIpc.makeIpcMethod({
   result: Schema.Void,
   handler: Effect.fn("desktop.ipc.window.writeClipboardPng")(function* (input) {
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
-    const env = yield* HostProcess.Environment;
     const png = input instanceof Uint8Array ? input : input.png;
     const text = input instanceof Uint8Array ? undefined : input.text;
     const html = input instanceof Uint8Array ? undefined : input.html;
     yield* Effect.promise(() =>
       ClipboardPng.writeClipboardPng(png, {
         platform: environment.platform,
-        env,
         ...(text !== undefined ? { text } : {}),
         ...(html !== undefined ? { html } : {}),
       }),
@@ -521,11 +519,9 @@ export const writeClipboardImageFile = DesktopIpc.makeIpcMethod({
     if (hostEnvironmentId === null || input.environmentId !== hostEnvironmentId) return false;
     const window = yield* (yield* ElectronWindow.ElectronWindow).main;
     if (Option.isNone(window) || event?.sender.id !== window.value.webContents.id) return false;
-    const env = yield* HostProcess.Environment;
     return yield* Effect.promise(() =>
       ClipboardPng.writeClipboardPngFile(input.path, {
         platform: environment.platform,
-        env,
       }).catch(() => false),
     );
   }),

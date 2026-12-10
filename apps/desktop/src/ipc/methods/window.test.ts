@@ -506,10 +506,7 @@ describe("writeClipboardPng", () => {
       clipboardWrite.mockReset().mockResolvedValueOnce(undefined);
       yield* writeClipboardPng
         .handler(pngBytes)
-        .pipe(
-          Effect.provideService(DesktopEnvironment.DesktopEnvironment, platformEnv("linux")),
-          Effect.provideService(HostProcess.Environment, {}),
-        );
+        .pipe(Effect.provideService(DesktopEnvironment.DesktopEnvironment, platformEnv("linux")));
       const linuxItem = clipboardWrite.mock.calls[0]?.[0]?.[0] as { items: Record<string, Blob> };
       assert.deepEqual(Object.keys(linuxItem.items), [LINUX_RAW_PNG_CLIPBOARD_FORMAT]);
       assert.deepEqual(
@@ -527,10 +524,7 @@ describe("writeClipboardPng", () => {
         .mockResolvedValueOnce(undefined);
       yield* writeClipboardPng
         .handler(pngBytes)
-        .pipe(
-          Effect.provideService(DesktopEnvironment.DesktopEnvironment, platformEnv("linux")),
-          Effect.provideService(HostProcess.Environment, {}),
-        );
+        .pipe(Effect.provideService(DesktopEnvironment.DesktopEnvironment, platformEnv("linux")));
       const fallbackItem = clipboardWrite.mock.calls[1]?.[0]?.[0] as {
         items: Record<string, Blob>;
       };
@@ -543,10 +537,7 @@ describe("writeClipboardPng", () => {
       clipboardWrite.mockReset().mockResolvedValueOnce(undefined);
       yield* writeClipboardPng
         .handler({ png: pngBytes, text: "Snapshot", html: "<span>Snapshot</span>" })
-        .pipe(
-          Effect.provideService(DesktopEnvironment.DesktopEnvironment, platformEnv("linux")),
-          Effect.provideService(HostProcess.Environment, {}),
-        );
+        .pipe(Effect.provideService(DesktopEnvironment.DesktopEnvironment, platformEnv("linux")));
       const item = clipboardWrite.mock.calls[0]?.[0]?.[0] as { items: Record<string, Blob> };
       assert.deepEqual(Object.keys(item.items).toSorted(), [
         LINUX_RAW_PNG_CLIPBOARD_FORMAT,
@@ -566,10 +557,7 @@ describe("writeClipboardPng", () => {
       clipboardWrite.mockReset().mockResolvedValueOnce(undefined);
       yield* writeClipboardPng
         .handler(pngBytes)
-        .pipe(
-          Effect.provideService(DesktopEnvironment.DesktopEnvironment, platformEnv("darwin")),
-          Effect.provideService(HostProcess.Environment, {}),
-        );
+        .pipe(Effect.provideService(DesktopEnvironment.DesktopEnvironment, platformEnv("darwin")));
       const macItem = clipboardWrite.mock.calls[0]?.[0]?.[0] as { items: Record<string, Blob> };
       assert.deepEqual(Object.keys(macItem.items), ["image/png"]);
     }),
@@ -597,7 +585,6 @@ describe("writeClipboardPng", () => {
                   path,
                   stateDir: dir,
                 } as DesktopEnvironment.DesktopEnvironment["Service"]),
-                Layer.succeed(HostProcess.Environment, {}),
                 Layer.mock(ElectronWindow.ElectronWindow)({
                   main: Effect.succeedSome({
                     webContents: { id: 7 },
