@@ -443,3 +443,97 @@ it.each([
     ).toEqual([held, held]);
   },
 );
+
+it.each([{ cached: true }, { cached: false }])(
+  "keeps a pasted file beside a held edit of the same size (cached: $cached)",
+  async ({ cached }) => {
+    const target = DraftId.make(`clipboard-same-size-${cached}`);
+    const store = useComposerDraftStore.getState();
+    using _draft = { [Symbol.dispose]: () => store.clearComposerContent(target) };
+    store.addFiles(target, [
+      {
+        type: "file",
+        id: "edited",
+        name: "notes.txt",
+        mimeType: "text/plain",
+        sizeBytes: 5,
+        file: new File(["edits"], "notes.txt", { type: "text/plain" }),
+      },
+    ]);
+    const sourceEnvironmentId = EnvironmentId.make("clipboard-source");
+    rememberCopiedComposerAttachments(
+      sourceEnvironmentId,
+      new Map(
+        cached
+          ? [["source-attachment", new File(["notes"], "notes.txt", { type: "text/plain" })]]
+          : [],
+      ),
+    );
+    using _copy = {
+      [Symbol.dispose]: () => rememberCopiedComposerAttachments(sourceEnvironmentId, new Map()),
+    };
+    using toast = vi.spyOn(toastManager, "add");
+    using _fetch = stubGlobal(
+      "fetch",
+      async () => new Response("notes", { headers: { "Content-Type": "text/plain" } }),
+    );
+    const input = {
+      environmentId: EnvironmentId.make("clipboard-target"),
+      linkedEnvironments: new Map(),
+      activeThread: undefined,
+      activeThreadId: null,
+      composerDraftTarget: target,
+      attachmentDraftTarget: target,
+      attachmentTargetKey: target,
+      questionAttachmentTarget: null,
+      pendingUserInputs: [],
+      composerContextRecords: new Map(),
+      composerImages: [],
+      pendingThreadImportsRef: { current: new Map() },
+      addComposerFilesToDraft: (
+        files: Parameters<typeof store.addFiles>[1],
+        options?: { readonly allowDuplicates?: boolean },
+      ) => store.addFiles(target, files, { ...options, appendReference: true }),
+    } satisfies ImportInput;
+    let importer!: Importer;
+    await using _screen = await render(
+      <Harness
+        input={input}
+        ready={(value) => {
+          importer = value;
+        }}
+      />,
+    );
+    const contextId = ComposerContextId.make("file_source");
+    const record = {
+      version: 1,
+      kind: "file",
+      contextId,
+      label: "notes.txt",
+      attachmentId: "source-attachment",
+      name: "notes.txt",
+      mimeType: "text/plain",
+      sizeBytes: 5,
+    } satisfies ComposerContextRecord;
+    await act(async () => {
+      const pasted = importer.importContextRecords([record], sourceEnvironmentId).get(contextId)!;
+      store.setPrompt(
+        target,
+        formatInlineContextReference({ kind: "file", contextId: pasted, label: "notes.txt" }),
+      );
+      await vi.waitFor(() => expect(pendingDraftWork.has(target)).toBe(false));
+    });
+    const draft = store.getComposerDraft(target)!;
+    expect(toast).not.toHaveBeenCalled();
+    const [reference] = collectComposerContextReferences(draft.prompt);
+    const pasted = draft.files.find(
+      (file) => toKindScopedComposerContextId("file", file.id) === reference?.contextId,
+    );
+    expect(pasted?.id).not.toBe("edited");
+    expect(await pasted?.file?.text()).toBe("notes");
+    expect(await Promise.all(draft.files.map((file) => file.file?.text()))).toEqual([
+      "edits",
+      "notes",
+    ]);
+  },
+);
