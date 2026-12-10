@@ -535,10 +535,18 @@ describe("ChatMarkdown code block language", () => {
     expect(screen.container.querySelector("[data-language]")?.getAttribute("data-language")).toBe(
       "gitignore",
     );
-    // The comment line still gets ini's comment colour.
+    // Plain-text fallback paints every token one colour; ini colours the comment apart.
     await expect
-      .poll(() => screen.container.querySelector(".chat-markdown-shiki [style*='color']"))
-      .not.toBeNull();
+      .poll(
+        () =>
+          new Set(
+            Array.from(
+              screen.container.querySelectorAll<HTMLElement>(".chat-markdown-shiki span[style]"),
+              (span) => span.style.color,
+            ).filter(Boolean),
+          ).size,
+      )
+      .toBeGreaterThan(1);
   });
 });
 
