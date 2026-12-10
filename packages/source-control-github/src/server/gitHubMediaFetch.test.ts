@@ -224,4 +224,134 @@ describe("GitHubMediaFetch", () => {
       expect(fixture.requests.at(-1)?.url).toBe(fixture.signedUrls.at(-1));
     }).pipe(Effect.provide(fixture.layer));
   });
+
+  it.effect(
+    "returns upstream 304 Not Modified directly, after redirects, and on Git LFS revalidation",
+    () => {
+      const seen: Array<{
+        readonly url: string;
+        readonly authorization?: string;
+        readonly ifNoneMatch?: string;
+        readonly ifModifiedSince?: string;
+      }> = [];
+      const oid = "5a8f16132efe3eb67a8dea335571beac2745147010dabcedde78dbe708e6bccd";
+      const pointer = `version https://git-lfs.github.com/spec/v1\noid sha256:${oid}\nsize 24\n`;
+      return Effect.gen(function* () {
+        const fetchMedia = yield* GitHubMediaFetch.make;
+
+        const direct = yield* fetchMedia({
+          url: "https://raw.githubusercontent.com/owner/repo/main/shot.png",
+          headers: { "if-none-match": '"raw-v1"' },
+        });
+        expect(direct?.status).toBe(304);
+        expect(direct?.headers.etag).toBe('"raw-v1"');
+
+        const redirected = yield* fetchMedia({
+          url: "https://github.com/user-attachments/assets/1a1842fb",
+          headers: {
+            "if-none-match": '"obj-v1"',
+            "if-modified-since": "Mon, 01 Jan 2026 00:00:00 GMT",
+          },
+        });
+        expect(redirected?.status).toBe(304);
+        expect(redirected?.headers.etag).toBe('"obj-v1"');
+        expect(seen.slice(-2)).toEqual([
+          {
+            url: "https://github.com/user-attachments/assets/1a1842fb",
+            authorization: "Bearer signed-in",
+            ifNoneMatch: '"obj-v1"',
+            ifModifiedSince: "Mon, 01 Jan 2026 00:00:00 GMT",
+          },
+          {
+            url: "https://objects.example.com/signed",
+            ifNoneMatch: '"obj-v1"',
+            ifModifiedSince: "Mon, 01 Jan 2026 00:00:00 GMT",
+          },
+        ]);
+
+        const lfs = yield* fetchMedia({
+          url: "https://raw.githubusercontent.com/owner/repo/HEAD/art/lfs.png",
+          headers: { "if-none-match": '"lfs-v1"' },
+        });
+        expect(lfs?.status).toBe(304);
+        expect(lfs?.headers.etag).toBe('"lfs-v1"');
+        expect(seen.slice(-2)).toEqual([
+          {
+            url: "https://raw.githubusercontent.com/owner/repo/HEAD/art/lfs.png",
+            authorization: "Bearer signed-in",
+            ifNoneMatch: '"lfs-v1"',
+          },
+          {
+            url: "https://media.githubusercontent.com/media/owner/repo/HEAD/art/lfs.png",
+            authorization: "Bearer signed-in",
+            ifNoneMatch: '"lfs-v1"',
+          },
+        ]);
+
+        const lfsChanged = yield* fetchMedia({
+          url: "https://raw.githubusercontent.com/owner/repo/HEAD/art/lfs.png",
+          headers: { "if-none-match": '"lfs-v0"' },
+        });
+        expect(lfsChanged?.status).toBe(200);
+        expect(lfsChanged?.headers["content-type"]).toBe("image/png");
+      }).pipe(
+        Effect.provide(
+          Layer.merge(
+            Layer.mock(GitHubRest.GitHubRest)({}),
+            Layer.mock(GitHubCredentials.GitHubCredentials)({
+              get: (host) =>
+                Effect.succeed({
+                  host,
+                  token: Redacted.make("signed-in"),
+                  source: "gh" as const,
+                  fingerprint: "fingerprint",
+                }),
+            }),
+          ),
+        ),
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make((request) => {
+            const url = new URL(request.url);
+            seen.push({
+              url: request.url,
+              ...(request.headers.authorization
+                ? { authorization: request.headers.authorization }
+                : {}),
+              ...(request.headers["if-none-match"]
+                ? { ifNoneMatch: request.headers["if-none-match"] }
+                : {}),
+              ...(request.headers["if-modified-since"]
+                ? { ifModifiedSince: request.headers["if-modified-since"] }
+                : {}),
+            });
+            const respond = (body: string | null, init: ResponseInit) =>
+              Effect.succeed(HttpClientResponse.fromWeb(request, new Response(body, init)));
+            if (url.hostname === "github.com") {
+              return respond(null, {
+                status: 302,
+                headers: { location: "https://objects.example.com/signed" },
+              });
+            }
+            if (url.hostname === "objects.example.com") {
+              return respond(null, { status: 304, headers: { etag: '"obj-v1"' } });
+            }
+            if (url.pathname.endsWith("/lfs.png") && url.hostname === "raw.githubusercontent.com") {
+              return respond(pointer, { headers: { "content-type": "text/plain; charset=utf-8" } });
+            }
+            if (url.hostname === "media.githubusercontent.com") {
+              return request.headers["if-none-match"] === '"lfs-v1"'
+                ? respond(null, { status: 304, headers: { etag: '"lfs-v1"' } })
+                : respond("lfs-image", {
+                    status: 200,
+                    headers: { "content-type": "image/png", etag: '"lfs-v1"' },
+                  });
+            }
+            return respond(null, { status: 304, headers: { etag: '"raw-v1"' } });
+          }),
+        ),
+        Effect.scoped,
+      );
+    },
+  );
 });

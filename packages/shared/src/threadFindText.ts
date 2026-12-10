@@ -214,7 +214,10 @@ function markdownThreadFindText(
       const resolved = candidate ? resolveMarkdownFileLink(candidate, cwd) : null;
       if (candidate && resolved) {
         const label = labelText(node);
-        if (node.tagName === "a" && !isMarkdownFileLinkLabel(label, candidate)) text += `${label} `;
+        if (node.tagName === "a" && !isMarkdownFileLinkLabel(label, candidate)) {
+          node.children?.forEach((child) => visit(child, inPre, false, true, rawBreak));
+          text += " ";
+        }
         text += fileLinkLabel(resolved.position, parentSuffixes);
         return;
       }
@@ -251,7 +254,11 @@ function markdownThreadFindText(
     const renderSkills =
       node.tagName === "code" || node.tagName === "a"
         ? false
-        : inlineSkills || node.tagName === "p" || node.tagName === "li";
+        : inlineSkills ||
+          node.tagName === "p" ||
+          node.tagName === "li" ||
+          node.tagName === "th" ||
+          node.tagName === "td";
     // Footnote and recovered over-indented <li> nodes skip direct-child breakLines in wordsHast.ts.
     const isLi =
       userMessage &&

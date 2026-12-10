@@ -559,6 +559,24 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("keeps the first line's indentation of a multi-line prompt", () =>
+    Effect.gen(function* () {
+      const fragment = '    if ready:\n        print("go")';
+      const { runtime, thread } = yield* resumed([
+        out("session.prompt", { sessionID: SESSION, text: fragment }),
+        promptAccepted,
+        event("session.execution.succeeded", { sessionID: SESSION }),
+      ]);
+      const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+      const input = turnInput(thread);
+      yield* runtime.startTurn({
+        ...input,
+        message: { ...input.message, text: `\n${fragment}\n` },
+      });
+      assert.equal((yield* Fiber.join(terminal))?.status, "completed");
+    }),
+  );
+
   it.effect("resumes through OpenCode with an empty native prompt", () =>
     Effect.gen(function* () {
       const { runtime, thread } = yield* resumed([
