@@ -396,6 +396,19 @@ describe("placementSelectionOutOfUsage", () => {
     expect(placementSelectionOutOfUsage(david, [provider], sliver, now)).toBe(true);
     expect(placementSelectionOutOfUsage(one, [provider], sliver, now)).toBe(false);
   });
+
+  it("reads an Antigravity account the hub routes", () => {
+    const agy = { instanceId: ProviderInstanceId.make("agy-pooled"), model: "agy-david/gemini" };
+    const sources = hub([
+      {
+        ...account("agy-david.json", agy.model, [
+          { id: "gemini", kind: "session", label: "Gemini", usedPercent: 100 },
+        ]),
+        driver: ProviderDriverKind.make("antigravity"),
+      },
+    ]);
+    expect(placementSelectionOutOfUsage(agy, [provider], sources, now)).toBe(true);
+  });
 });
 
 describe("placementMoveTarget", () => {
