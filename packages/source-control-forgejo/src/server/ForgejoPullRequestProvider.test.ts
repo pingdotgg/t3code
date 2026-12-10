@@ -61,6 +61,64 @@ it.effect("filters listed pull requests by the requested state", () =>
   }),
 );
 
+it.effect("lists nothing for an @me author while the viewer is unknown", () =>
+  Effect.gen(function* () {
+    const paths: Array<string> = [];
+    const provider = yield* ForgejoPullRequestProvider.make.pipe(
+      Effect.provide(
+        Layer.mock(ForgejoCli.ForgejoCli)({
+          api: (input) => {
+            paths.push(input.path);
+            return Effect.succeed(TestSourceControlHost.processOutput("[]"));
+          },
+        }),
+      ),
+    );
+    const page = yield* provider.listChangeRequests({
+      cwd: "/forgejo",
+      repository: "maria/project",
+      host: "forge.example:3000",
+      state: "open",
+      involvement: "all",
+      // `/user` answered 403, so who is signed in is unknown.
+      viewer: "",
+      limit: 10,
+      filters: { author: "@me" },
+    });
+    assert.deepStrictEqual(page.items, []);
+    assert.isFalse(page.truncated);
+    assert.isFalse(paths.some((path) => path.includes("poster=")));
+  }),
+);
+
+it.effect("lists no authored pull requests while the viewer is unknown", () =>
+  Effect.gen(function* () {
+    const paths: Array<string> = [];
+    const provider = yield* ForgejoPullRequestProvider.make.pipe(
+      Effect.provide(
+        Layer.mock(ForgejoCli.ForgejoCli)({
+          api: (input) => {
+            paths.push(input.path);
+            return Effect.succeed(TestSourceControlHost.processOutput("[]"));
+          },
+        }),
+      ),
+    );
+    const page = yield* provider.listChangeRequests({
+      cwd: "/forgejo",
+      repository: "maria/project",
+      host: "forge.example:3000",
+      state: "open",
+      involvement: "authored",
+      viewer: "",
+      limit: 10,
+    });
+    assert.deepStrictEqual(page.items, []);
+    assert.isFalse(page.truncated);
+    assert.deepStrictEqual(paths, []);
+  }),
+);
+
 const fastForwardOnly = {
   cwd: "/forgejo",
   repository: "maria/project",
