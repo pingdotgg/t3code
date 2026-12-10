@@ -19398,7 +19398,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             { type: "tool_use", id: "toolu_ws_ls", name: "Bash", input: { command: "ls" } },
           ]),
           memberToolResultLine("line-ws-result", "toolu_ws_ls", "README.md"),
-          memberAssistantLine("line-ws-3", "msg_ws_3", [{ type: "text", text: "\nUseful update\n" }]),
+          memberAssistantLine("line-ws-3", "msg_ws_3", [
+            { type: "text", text: "\nUseful update\n" },
+          ]),
         ].join(""),
       );
       yield* harness.offerAndWait(
