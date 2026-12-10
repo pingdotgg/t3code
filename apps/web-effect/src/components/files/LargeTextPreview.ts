@@ -1,4 +1,5 @@
 import { Command, Component, Mount, UiSchema } from "effect/ui";
+import { createLegacyTextEncodingDetector } from "@t3tools/shared/filePreview";
 import { Html } from "effect/ui/html";
 import { ResolvedKeybindingsConfig, ThreadId } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
@@ -119,6 +120,57 @@ interface Downloaded {
 const tooLarge = (file: Downloaded) =>
   file.lines > RENDERED_MAX_LINES || file.text.length > FULL_TEXT_MAX_BYTES;
 
+const EMPTY: Downloaded = { text: "", lines: 1, cr: false };
+const append = (chunk: string, file = EMPTY): Downloaded => ({
+  text: file.text + chunk,
+  lines: file.lines + countLineBreaks(chunk, file.cr),
+  cr: chunk ? chunk.endsWith("\r") : file.cr,
+});
+
+/** apps/web's decodeLegacy: the whole text as GBK or CP949 when it is not UTF-8 and reads as one. */
+function decodeLegacy(chunks: ReadonlyArray<Uint8Array>): string | null {
+  const strict = (encoding: string) => {
+    const decoder = new TextDecoder(encoding, { fatal: true });
+    try {
+      const text = chunks.map((chunk) => decoder.decode(chunk, { stream: true })).join("");
+      return text + decoder.decode();
+    } catch {
+      return null;
+    }
+  };
+  if (strict("utf-8") !== null) return null;
+  const detector = createLegacyTextEncodingDetector();
+  for (const chunk of chunks) detector.push(chunk);
+  return strict(detector.encoding());
+}
+
+/**
+ * A download's text so far, read as UTF-8 as it arrives (dropping a leading BOM, as the 1 MB
+ * preview read does). Once it ends, text with replacement characters that reads as GBK or CP949
+ * is swapped for that text.
+ */
+export const downloadedText = <E, R>(bytes: Stream.Stream<Uint8Array, E, R>) =>
+  Stream.suspend(() => {
+    const chunks: Array<Uint8Array> = [];
+    let replaced = false;
+    return bytes.pipe(
+      Stream.tap((chunk) => Effect.sync(() => chunks.push(chunk))),
+      Stream.decodeText,
+      Stream.tap((text) => Effect.sync(() => (replaced ||= text.includes("\uFFFD")))),
+      Stream.map((text): string | { readonly whole: string } => text),
+      Stream.concat(
+        Stream.suspend(() => {
+          const whole = replaced ? decodeLegacy(chunks) : null;
+          return whole === null ? Stream.empty : Stream.make({ whole });
+        }),
+      ),
+      Stream.scan(
+        (): Downloaded => EMPTY,
+        (file, part) => (typeof part === "string" ? append(part, file) : append(part.whole)),
+      ),
+    );
+  });
+
 export class DownloadText extends Command.Service<DownloadText>()("t3/files/DownloadLargeText", {
   args: { url: Schema.String },
   success: LargeTextPreviewMessage,
@@ -137,16 +189,7 @@ export class DownloadText extends Command.Service<DownloadText>()("t3/files/Down
             // The asset token is a path segment, which span URL redaction keeps.
             Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
             Stream.unwrap,
-            // Drops a leading BOM, as the 1 MB preview read does.
-            Stream.decodeText,
-            Stream.scan(
-              (): Downloaded => ({ text: "", lines: 1, cr: false }),
-              (file: Downloaded, chunk: string): Downloaded => ({
-                text: file.text + chunk,
-                lines: file.lines + countLineBreaks(chunk, file.cr),
-                cr: chunk ? chunk.endsWith("\r") : file.cr,
-              }),
-            ),
+            downloadedText,
             Stream.takeUntil(tooLarge),
             // A slow download swaps in what has arrived once a second.
             Stream.groupedWithin(Number.MAX_SAFE_INTEGER, "1 second"),
