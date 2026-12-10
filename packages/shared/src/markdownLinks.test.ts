@@ -34,6 +34,11 @@ describe("inlineCodeFilePathCandidate", () => {
     ["docker/Dockerfile", "docker/Dockerfile"],
     // regression: #30757 an agent's shortened path is not a file
     ["/tmp/claude-1000/...", null],
+    // regression: #47935 a bare root is not a folder chip
+    ["~/", null],
+    ["./", null],
+    ["../", null],
+    ["/", null],
     // regression: #37740 absolute paths with spaces are files, commands are not
     ["/Users/me/Path Test/notes with spaces.md", "/Users/me/Path Test/notes with spaces.md"],
     ["cd /tmp && ls", null],
