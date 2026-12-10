@@ -283,7 +283,11 @@ function shellCommandArgumentIndex(
     }
     // zsh's `-O` is the CORRECT_ALL flag, not Bash's shopt `-O name`.
     const isZshFlag = shell === "zsh" && option === "-O";
-    if ((SHELL_OPTIONS_WITH_VALUE.has(option) && !isZshFlag) || takesValue) {
+    if (
+      (SHELL_OPTIONS_WITH_VALUE.has(option) && !isZshFlag) ||
+      takesValue ||
+      (shell === "zsh" && option === "--emulate")
+    ) {
       index += 1;
       continue;
     }
