@@ -9,7 +9,7 @@ import { msg, part, plural } from "gt-react";
 
 import { m, type MessageResolver } from "../i18n/messages";
 
-export const CODEX_CLI_TERMINAL_PREFIX = "codex-cli-";
+const CODEX_CLI_TERMINAL_PREFIX = "codex-cli-";
 
 const CODEX_CLI_TERMINAL_NUMBER_PATTERN =
   /^codex-cli-(\d+)(?:-[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})?$/i;
@@ -27,7 +27,26 @@ export function isCodexCliTerminalId(terminalId: string): boolean {
   return terminalId.startsWith(CODEX_CLI_TERMINAL_PREFIX);
 }
 
-export function codexCliTerminalNumber(terminalId: string): string | undefined {
+/** Codex CLI tabs only attach to a live session, so one not starting here and unknown to the server is dead. */
+export function staleCodexCliTerminalIds(
+  terminalIds: ReadonlyArray<string>,
+  localSessionIds: ReadonlySet<string>,
+  serverTerminalIds: ReadonlySet<string>,
+): ReadonlyArray<string> {
+  return terminalIds.filter(
+    (terminalId) =>
+      isCodexCliTerminalId(terminalId) &&
+      !localSessionIds.has(terminalId) &&
+      !serverTerminalIds.has(terminalId),
+  );
+}
+
+/** A launch the user stopped ends with a `stopped` failure, which is expected; anything else is reported. */
+export function shouldReportCodexCliLaunchFailure(error: unknown, closedByUser: boolean): boolean {
+  return !closedByUser || !isCodexCliError(error) || error.reason !== "stopped";
+}
+
+function codexCliTerminalNumber(terminalId: string): string | undefined {
   return CODEX_CLI_TERMINAL_NUMBER_PATTERN.exec(terminalId)?.[1];
 }
 
@@ -61,7 +80,7 @@ export function getCodexCliTerminalLabel(terminalId: string, resolve: MessageRes
   return resolve(msg("Codex CLI"));
 }
 
-export function enabledCodexProviders<T extends CodexCliProviderCandidate>(
+function enabledCodexProviders<T extends CodexCliProviderCandidate>(
   providers: ReadonlyArray<T>,
 ): ReadonlyArray<T> {
   return providers.filter((provider) => provider.driver === "codex" && provider.enabled);
