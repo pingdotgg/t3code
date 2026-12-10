@@ -97,6 +97,12 @@ it("ends every heading, list item, and table row as its own sentence", () => {
   );
 });
 
+it("keeps a space the reply has before a mark, dropping only the padding it does not", () => {
+  expect(readAloudText("Tout est prêt&nbsp;?", true)).toBe("Tout est prêt ?");
+  expect(readAloudText("Go to https://example.com, now", true)).toBe("Go to example.com, now.");
+  expect(readAloudText("| a | ? |\n| - | - |\n| b | c |", true)).toBe("a, ?\nb, c.");
+});
+
 it("maps each spoken word back to its markdown, leaving added punctuation unmapped", () => {
   const markdown =
     "# Findings\n\nUse **readAloud** and `message.id`.\nNext  line\n\nTom &amp; Jerry\n\n| a | b |\n| - | - |\n| c | d |\n\n```ts\ncode();\n```";
@@ -158,6 +164,35 @@ it("locates a spoken word by markdown range and by its repeats in the block", ()
     start: speech.text.indexOf("saw"),
     end: speech.text.indexOf("saw") + 3,
   });
+});
+
+it("cues a file's name and lines where its path holds them, and leaves out the words only said", () => {
+  const markdown = "See [app.ts](src/app.ts#L12) and `lib/b.ts:10-20` to line 20 of app.ts";
+  const speech = readAloudSpeech(markdown, false);
+  expect(speech.text).toBe("See app.ts line 12 and b.ts lines 10 to 20 to line 20 of app.ts.");
+  const word = (text: string, last = false) => {
+    const at = last ? speech.text.lastIndexOf(text) : speech.text.indexOf(text);
+    return readAloudPosition(speech, at, at + text.length)?.word;
+  };
+  expect(word("app.ts")).toEqual({
+    start: markdown.indexOf("app.ts#"),
+    end: markdown.indexOf("#"),
+    cue: { text: "app.ts", occurrence: 0 },
+  });
+  expect(word("12")?.cue).toEqual({ text: "12", occurrence: 0 });
+  expect(word("20")).toEqual({
+    start: markdown.indexOf("20"),
+    end: markdown.indexOf("20") + 2,
+    cue: { text: "20", occurrence: 0 },
+  });
+  expect(word("line")?.cue).toBeNull();
+  expect(word("lines")?.cue).toBeNull();
+  expect(word("to")?.cue).toBeNull();
+  // The reply's own words are counted without the ones only said before them.
+  expect(word("to", true)?.cue).toEqual({ text: "to", occurrence: 0 });
+  expect(word("line", true)?.cue).toEqual({ text: "line", occurrence: 0 });
+  expect(word("20", true)?.cue).toEqual({ text: "20", occurrence: 1 });
+  expect(word("app.ts", true)?.cue).toEqual({ text: "app.ts", occurrence: 1 });
 });
 
 it("leaves rendered formulas out of the cues a renderer searches its text for", () => {
@@ -357,6 +392,11 @@ it("splits long replies without losing content or cutting surrogate pairs", () =
   const padded = `  ${text}\n`;
   for (const span of splitReadAloudSpans(padded, 20))
     expect(padded.slice(span.start, span.start + span.text.length)).toBe(span.text);
+  const zh = "我修复了这个错误。测试全部通过。现在可以合并了。";
+  expect(splitReadAloudText(zh, 20)).toEqual([
+    "我修复了这个错误。测试全部通过。",
+    "现在可以合并了。",
+  ]);
 });
 
 it("picks speech up from the start of a word's sentence, unless that runs too long", () => {

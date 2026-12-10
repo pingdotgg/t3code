@@ -31,6 +31,7 @@ import type { PendingUserInputProgress } from "../../pendingUserInput";
 import { type PendingUserInput } from "../../session-logic";
 import { type ReviewCommentContext } from "../../reviewCommentContext";
 import { collapseExpandedComposerCursor } from "../../composer-logic";
+import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
 import { collectComposerPromptInlineTokens } from "../../composer-editor-mentions";
 import { compressImageForStash } from "../../lib/imageCompression";
 import {
@@ -74,6 +75,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useOwnerWindow } from "../../lib/ownerWindow";
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
 import { isInsideRestingComposerControlScope } from "./composerEventScope";
 import { isEditableFocused } from "../../lib/editableFocus";
@@ -611,10 +613,7 @@ export function useComposerStash(input: {
     // Leading whitespace can be code indentation, so only trailing whitespace is dropped.
     const trimmedPrompt = promptRef.current.trimEnd();
     // A trailing chip only parses with whitespace after it, so keep one space to restore it.
-    const endsWithChip =
-      collectComposerPromptInlineTokens(promptRef.current).at(-1)?.end ===
-      promptRef.current.trimEnd().length;
-    const prompt = endsWithChip ? `${trimmedPrompt} ` : trimmedPrompt;
+    const prompt = restoreTrailingTokenSpace(trimmedPrompt, collectComposerPromptInlineTokens);
     const attachmentDraft = readAttachmentDraft();
     const images = [...attachmentDraft.images];
     const files = [...attachmentDraft.files];
@@ -875,6 +874,7 @@ export function useComposerStash(input: {
   const toggleStashMenuStable = useStableCallback(toggleStashMenu);
 
   const embedded = use(BackgroundThreadContext);
+  const view = useOwnerWindow();
   // Read at event time, so the scope registers once per mounted composer instead of
   // re-registering (and reshuffling capture-scope priority) whenever a guard flips.
   const handleStashShortcut = useStableCallback((event: KeyboardEvent) => {
@@ -884,7 +884,8 @@ export function useComposerStash(input: {
     event.stopPropagation();
     if (event.repeat) return;
     if (isCommandPaletteOpen() || isRevertingCheckpoint()) return;
-    if (isContextMenuOpen() || document.querySelector(OPEN_MODAL_DIALOG_SELECTOR) !== null) return;
+    if (isContextMenuOpen() || view.document.querySelector(OPEN_MODAL_DIALOG_SELECTOR) !== null)
+      return;
     if (!embedded && document.querySelector(OPEN_SHEET_SELECTOR) !== null) return;
     if (embedded && !isSideChatCommandTarget(event.target)) return;
     if (
@@ -921,12 +922,13 @@ export function useComposerStash(input: {
       { "composer.stash": handleStashShortcut },
       {
         capture: true,
+        view,
         context: readShortcutContext,
         // A side chat's composer claims the keys pressed in its pane or its popups; the main one takes the rest.
         when: (event) => isSideChatShortcutTarget(event.target) === embedded,
       },
     );
-  }, [embedded, hiddenThread, handleStashShortcut, readShortcutContext]);
+  }, [embedded, hiddenThread, handleStashShortcut, readShortcutContext, view]);
 
   return {
     stashQueue,

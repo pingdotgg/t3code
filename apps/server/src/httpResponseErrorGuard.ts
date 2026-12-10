@@ -46,6 +46,45 @@ export function keepIdleConnections<T extends NodeHttp.Server>(server: T): T {
   return server;
 }
 
+const UPLOAD_STALL_TIMEOUT_MS = 5 * 60_000;
+const longUploadSockets = new WeakSet<object>();
+
+/**
+ * Node ends a request whose body is not complete within `requestTimeout`, which a large upload
+ * on a slow link exceeds. Node reports that as a `clientError` and closes the socket only when
+ * nothing takes the event, so taking it for a socket `allowLongUpload` marked keeps that upload
+ * open and leaves the limit on every other request.
+ */
+export function exemptLongUploadsFromRequestTimeout<T extends NodeHttp.Server>(server: T): T {
+  const emit = server.emit.bind(server);
+  server.emit = (event: string, ...args: unknown[]) => {
+    const [error, socket] = args;
+    return event === "clientError" &&
+      error instanceof Error &&
+      "code" in error &&
+      error.code === "ERR_HTTP_REQUEST_TIMEOUT" &&
+      typeof socket === "object" &&
+      socket !== null &&
+      longUploadSockets.has(socket)
+      ? true
+      : emit(event, ...args);
+  };
+  return server;
+}
+
+/** Call once an upload is accepted. A socket that goes quiet is closed instead. */
+export function allowLongUpload(request: {
+  readonly socket: NodeStream.Duplex;
+  setTimeout(msecs: number): unknown;
+  once(event: "close", listener: () => void): unknown;
+}): void {
+  const { socket } = request;
+  longUploadSockets.add(socket);
+  request.setTimeout(UPLOAD_STALL_TIMEOUT_MS);
+  // A kept-alive socket carries other requests next, which keep the usual limit.
+  request.once("close", () => longUploadSockets.delete(socket));
+}
+
 /**
  * NodeHttpServer listens before serve() attaches its handlers, so requests in
  * between would hang. Its own pre-listen fallback stays silent while any other

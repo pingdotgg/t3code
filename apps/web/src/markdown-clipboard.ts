@@ -3,6 +3,9 @@ import { parseUrl } from "@t3tools/shared/url";
 
 const SKIPPED_TAGS = new Set(["BUTTON", "INPUT", "SCRIPT", "STYLE", "TEMPLATE"]);
 const SKIPPED_CLASS_NAMES = ["select-none", "sr-only"];
+export const MARKDOWN_CHROME_SELECTOR = SKIPPED_CLASS_NAMES.map(
+  (className) => `.${className}`,
+).join(", ");
 const SANITIZED_HTML_SELECTOR = [
   "button",
   "input",
@@ -10,7 +13,7 @@ const SANITIZED_HTML_SELECTOR = [
   "style",
   "svg",
   '[aria-hidden="true"]',
-  ...SKIPPED_CLASS_NAMES.map((className) => `.${className}`),
+  MARKDOWN_CHROME_SELECTOR,
 ].join(", ");
 
 const ALERT_ATTRIBUTE = "data-markdown-alert";
@@ -386,13 +389,19 @@ function markdownAnchor(label: string, href: string, inTableCell: boolean): stri
     href.replace(/[\\()]/g, "\\$&").replaceAll("&", "&amp;"),
     inTableCell,
   );
-  // Prose leaves `]` bare, but inside a label it would end the label. Drive paths stay literal.
+  // Prose leaves `]` bare, but inside a label it would end the label.
+  // Drive paths keep backslash escapes literally, so encode `]` as a character reference there.
   const text = outsideCode(label, (prose) =>
     prose.replace(/\S+/g, (word) => {
       const driveStart = driveStartOf(word);
-      return word.replace(/(?<!\\)(?:\\\\)*\]/g, (match: string, offset: number) =>
-        offset + match.length > driveStart ? match : `${match.slice(0, -1)}\\]`,
-      );
+      return word.replace(/(?<!\\)(?:\\\\)*\]/g, (match: string, offset: number) => {
+        const before = match.slice(0, -1);
+        const inDrive =
+          offset + match.length > driveStart ||
+          (before.length === 0 &&
+            /(?:^|\W)[A-Za-z]:$/.test(word.slice(Math.max(0, offset - 3), offset)));
+        return inDrive ? `${before}&#93;` : `${before}\\]`;
+      });
     }),
   );
   return `[${text}](${destination})`;

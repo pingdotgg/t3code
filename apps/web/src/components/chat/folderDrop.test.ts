@@ -47,6 +47,15 @@ describe("folderDropTarget", () => {
       "local",
     ],
     [
+      "a saved loopback server when an upload would work instead",
+      {
+        ...thinClient,
+        trustSavedLoopback: false,
+        connection: savedServer("http://127.0.0.1:3773"),
+      },
+      "remote",
+    ],
+    [
       "a saved LAN server",
       { ...thinClient, connection: savedServer("http://192.168.1.20:3773") },
       "remote",
