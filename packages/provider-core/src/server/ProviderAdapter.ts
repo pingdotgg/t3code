@@ -270,11 +270,15 @@ export class ProviderAdapterOpenSessionError extends Schema.TaggedError<Provider
     driver: ProviderDriverKind,
     providerSessionId: ProviderSessionId,
     requiresSignIn: Schema.optional(Schema.Literal(true)),
+    detail: Schema.optional(Schema.String),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
   override get message(): string {
-    return `Failed to open ${this.driver} provider session ${this.providerSessionId}.`;
+    const base = `Failed to open ${this.driver} provider session ${this.providerSessionId}.`;
+    const detail = this.detail?.trim();
+    if (detail === undefined || detail.length === 0) return base;
+    return `${base} ${detail.endsWith(".") ? detail : `${detail}.`}`;
   }
 }
 

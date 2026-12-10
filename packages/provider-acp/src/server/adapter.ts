@@ -194,6 +194,45 @@ function isAgentBusyPromptError(error: EffectAcpErrors.AcpError): boolean {
   );
 }
 
+// JSON-RPC leaves `data` open; the ACP SDKs put the agent's reason behind a
+// generic message there. It is only read to explain a skipped option or a failed open.
+const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
+const ACP_ERROR_DETAIL_MAX_CHARS = 512;
+
+function sanitizeAcpErrorDetail(detail: string): string | undefined {
+  const normalized = detail.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " ").trim();
+  if (normalized.length === 0) return undefined;
+  if (normalized.length <= ACP_ERROR_DETAIL_MAX_CHARS) return normalized;
+  let end = ACP_ERROR_DETAIL_MAX_CHARS - 1;
+  const last = normalized.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+  return `${normalized.slice(0, end)}…`;
+}
+
+function acpRequestErrorDetails(error: EffectAcpErrors.AcpRequestError): string | undefined {
+  const details = unknownRecord(error.data)?.details;
+  return typeof details === "string" ? sanitizeAcpErrorDetail(details) : undefined;
+}
+
+function acpRequestErrorDescription(error: EffectAcpErrors.AcpRequestError): string {
+  const details = acpRequestErrorDetails(error);
+  return details === undefined || error.errorMessage.includes(details)
+    ? error.errorMessage
+    : `${error.errorMessage}: ${details}`;
+}
+
+function acpRequestErrorCause(cause: unknown): EffectAcpErrors.AcpRequestError | undefined {
+  let current = Cause.isCause(cause) ? Cause.squash(cause) : cause;
+  for (let depth = 0; depth < 8 && current != null; depth++) {
+    if (isAcpRequestError(current)) return current;
+    current =
+      typeof current === "object" && "cause" in current
+        ? (current as { readonly cause?: unknown }).cause
+        : undefined;
+  }
+  return undefined;
+}
+
 type AcpAppContextEntry = NonNullable<
   ProviderAdapter.ProviderAdapterV2TurnInput["appContext"]
 >[number];
@@ -10289,16 +10328,21 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               );
               if (!advertisedValues.includes(selection.value)) continue;
             }
+            // The agent refused the value. Keep its current value and run the
+            // turn; an unfixable option must not keep the session closed.
             yield* runtime.setConfigOption(selection.id, selection.value).pipe(
+              // Keep the transient retry bounded: one retry, then warn.
+              Effect.retry({
+                times: 1,
+                while: (error) => isAcpRequestError(error) && error.code !== -32602,
+              }),
               Effect.catchTags({
                 AcpRequestError: (error) =>
-                  error.code === -32602
-                    ? Effect.logWarning("ACP session rejected a configuration option value", {
-                        optionId: selection.id,
-                        value: selection.value,
-                        detail: error.message,
-                      })
-                    : Effect.fail(error),
+                  Effect.logWarning("ACP session rejected a configuration option value", {
+                    optionId: selection.id,
+                    value: selection.value,
+                    detail: acpRequestErrorDescription(error),
+                  }),
               }),
             );
           }
@@ -13457,15 +13501,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
       },
       (effect, input) =>
         effect.pipe(
-          Effect.mapError(
-            (cause) =>
-              new ProviderAdapter.ProviderAdapterOpenSessionError({
-                driver,
-                providerSessionId: input.providerSessionId,
-                ...(flavor.requiresSignIn?.(cause) === true ? { requiresSignIn: true } : {}),
-                cause,
-              }),
-          ),
+          Effect.mapError((cause) => {
+            const requestError = acpRequestErrorCause(cause);
+            const detail =
+              requestError === undefined ? undefined : acpRequestErrorDetails(requestError);
+            return new ProviderAdapter.ProviderAdapterOpenSessionError({
+              driver,
+              providerSessionId: input.providerSessionId,
+              ...(flavor.requiresSignIn?.(cause) === true ? { requiresSignIn: true } : {}),
+              ...(detail === undefined ? {} : { detail }),
+              cause,
+            });
+          }),
         ),
     ),
   });

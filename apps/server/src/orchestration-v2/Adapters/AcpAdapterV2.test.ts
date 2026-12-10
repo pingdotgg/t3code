@@ -53,6 +53,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
@@ -2801,6 +2802,235 @@ describe("AcpAdapterV2", () => {
       const methods = yield* pollProtocolMethods(protocolEvents);
       assert.isTrue(methods.includes("session/load") || methods.includes("session/resume"));
       assert.notInclude(methods, "session/prompt");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.live("warns with the agent's details when a picked option is rejected and still opens", () => {
+    const warnings: Array<Logger.Options<unknown>> = [];
+    return Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const selfInvocation = yield* resolveSelfInvocation();
+      const mockAgentPath = yield* bundledMockAgentPath;
+      const instanceId = ProviderInstanceId.make("acp-test-config-option-warning");
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          makeRuntime: makeMockRuntime({
+            childProcessSpawner,
+            mockAgentPath,
+            environment: { T3_ACP_FAIL_SET_MODE_CONFIG_OPTION: "long" },
+          }),
+        },
+        selfInvocation,
+      });
+      const threadId = ThreadId.make("thread-acp-config-option-warning");
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const modelSelection: ModelSelection = {
+        instanceId,
+        model: "default",
+        options: [{ id: "mode", value: "architect" }],
+      };
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-acp-config-option-warning"),
+        modelSelection,
+        runtimePolicy,
+      });
+      assert.equal(runtime.providerSession.status, "ready");
+      const warning = warnings
+        .map((entry) => entry.message)
+        .find(
+          (message) =>
+            Array.isArray(message) &&
+            String(message[0]).includes("ACP session rejected a configuration option value"),
+        );
+      assert.isDefined(warning);
+      const fields = warning[1] as { optionId?: string; value?: string; detail?: string };
+      assert.equal(fields.optionId, "mode");
+      assert.equal(fields.value, "architect");
+      const detail = String(fields.detail);
+      assert.include(detail, "unknown permission_mode: architect");
+      assert.notInclude(detail, "\n");
+      assert.notInclude(detail, "\t");
+      assert.include(detail, "…");
+      assert.isAtMost(detail.length, 512 + "Internal error: ".length);
+    }).pipe(
+      Effect.provide(layerTest),
+      Effect.provide(
+        Logger.layer([Logger.make((entry) => warnings.push(entry))], {
+          mergeWithExisting: false,
+        }),
+      ),
+    );
+  });
+
+  it.live("does not split a surrogate pair when capping rejected-option details", () => {
+    const warnings: Array<Logger.Options<unknown>> = [];
+    return Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const selfInvocation = yield* resolveSelfInvocation();
+      const mockAgentPath = yield* bundledMockAgentPath;
+      const instanceId = ProviderInstanceId.make("acp-test-config-option-astral");
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          makeRuntime: makeMockRuntime({
+            childProcessSpawner,
+            mockAgentPath,
+            environment: { T3_ACP_FAIL_SET_MODE_CONFIG_OPTION: "astral" },
+          }),
+        },
+        selfInvocation,
+      });
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const runtime = yield* adapter.openSession({
+        threadId: ThreadId.make("thread-acp-config-option-astral"),
+        providerSessionId: ProviderSessionId.make("provider-session-acp-config-option-astral"),
+        modelSelection: {
+          instanceId,
+          model: "default",
+          options: [{ id: "mode", value: "architect" }],
+        },
+        runtimePolicy,
+      });
+      assert.equal(runtime.providerSession.status, "ready");
+      const warning = warnings
+        .map((entry) => entry.message)
+        .find(
+          (message) =>
+            Array.isArray(message) &&
+            String(message[0]).includes("ACP session rejected a configuration option value"),
+        );
+      assert.isDefined(warning);
+      const fields = warning[1] as { detail?: string };
+      const detail = String(fields.detail);
+      const sanitized = detail.slice("Internal error: ".length);
+      assert.isTrue(sanitized.endsWith("…"));
+      assert.equal(sanitized.length, 511);
+      assert.notInclude(sanitized, "😀");
+      assert.notInclude(sanitized, "\uD83D");
+      assert.notInclude(sanitized, "\uDE00");
+      for (let index = 0; index < sanitized.length; index += 1) {
+        const code = sanitized.charCodeAt(index);
+        assert.isFalse(code >= 0xd800 && code <= 0xdfff);
+      }
+    }).pipe(
+      Effect.provide(layerTest),
+      Effect.provide(
+        Logger.layer([Logger.make((entry) => warnings.push(entry))], {
+          mergeWithExisting: false,
+        }),
+      ),
+    );
+  });
+
+  it.live(
+    "retries a transient picked-option failure once without warning or failing the open",
+    () => {
+      const warnings: Array<Logger.Options<unknown>> = [];
+      return Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const selfInvocation = yield* resolveSelfInvocation();
+        const mockAgentPath = yield* bundledMockAgentPath;
+        const instanceId = ProviderInstanceId.make("acp-test-config-option-retry");
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner,
+              mockAgentPath,
+              environment: { T3_ACP_FAIL_SET_MODE_CONFIG_OPTION: "once" },
+            }),
+          },
+          selfInvocation,
+        });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const runtime = yield* adapter.openSession({
+          threadId: ThreadId.make("thread-acp-config-option-retry"),
+          providerSessionId: ProviderSessionId.make("provider-session-acp-config-option-retry"),
+          modelSelection: {
+            instanceId,
+            model: "default",
+            options: [{ id: "mode", value: "architect" }],
+          },
+          runtimePolicy,
+        });
+        assert.equal(runtime.providerSession.status, "ready");
+        assert.isFalse(
+          warnings
+            .map((entry) => Logger.formatLogFmt.log(entry))
+            .some((line) => line.includes("ACP session rejected a configuration option value")),
+        );
+      }).pipe(
+        Effect.provide(layerTest),
+        Effect.provide(
+          Logger.layer([Logger.make((entry) => warnings.push(entry))], {
+            mergeWithExisting: false,
+          }),
+        ),
+      );
+    },
+  );
+
+  it.live("includes the agent's error details when the session cannot open", () =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const selfInvocation = yield* resolveSelfInvocation();
+      const mockAgentPath = yield* bundledMockAgentPath;
+      const instanceId = ProviderInstanceId.make("acp-test-open-error-details");
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          makeRuntime: makeMockRuntime({
+            childProcessSpawner,
+            mockAgentPath,
+            environment: {
+              T3_ACP_NEW_SESSION_ERROR_DATA: JSON.stringify({
+                details: `local harness unavailable\n\t${"x".repeat(600)}`,
+              }),
+            },
+          }),
+        },
+        selfInvocation,
+      });
+      const error = yield* adapter
+        .openSession({
+          threadId: ThreadId.make("thread-acp-open-error-details"),
+          providerSessionId: ProviderSessionId.make("provider-session-acp-open-error-details"),
+          modelSelection: { instanceId, model: "default" },
+          runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            cwd: process.cwd(),
+          }),
+        })
+        .pipe(Effect.flip);
+      assert.instanceOf(error, ProviderAdapter.ProviderAdapterOpenSessionError);
+      assert.include(error.message, "local harness unavailable");
+      assert.notInclude(error.message, "\n");
+      assert.notInclude(error.message, "\t");
+      assert.include(error.message, "…");
+      assert.isAtMost(error.message.length, 700);
     }).pipe(Effect.provide(layerTest)),
   );
 
