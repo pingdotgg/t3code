@@ -15,7 +15,7 @@ import { ManagedPolicyFileError } from "@t3tools/shared/managedPolicyFile";
 import * as DesktopManagedPolicy from "../app/DesktopManagedPolicy.ts";
 import {
   buildWslRuntimeInstallScript,
-  makeIsAvailable,
+  makeWslAvailability,
   buildWslRuntimePruneScript,
   buildWslRuntimeProbeScript,
   parseResolvedPath,
@@ -298,11 +298,11 @@ const registrySpawner = (keys: ReadonlyArray<string>) =>
     ),
   );
 
-const isAvailable = (
+const availability = (
   policy?: Parameters<typeof DesktopManagedPolicy.layerTest>[0],
   serviceKeys: ReadonlyArray<string> = [STORE_SERVICE],
 ) =>
-  makeIsAvailable("win32", "/windows").pipe(
+  makeWslAvailability("win32", "/windows").pipe(
     Effect.provide(
       Layer.mergeAll(
         FileSystem.layerNoop({ exists: (path) => Effect.succeed(path === WSL_EXE) }),
@@ -313,21 +313,42 @@ const isAvailable = (
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, registrySpawner(serviceKeys)),
   );
 
-describe("makeIsAvailable", () => {
+describe("makeWslAvailability", () => {
   it.effect("needs a registered WSL service, not just the System32 install stub", () =>
     Effect.gen(function* () {
-      assert.isFalse(yield* isAvailable(undefined, []));
-      assert.isTrue(yield* isAvailable(undefined, [INBOX_SERVICE]));
+      assert.isFalse((yield* availability(undefined, [])).available);
+      assert.isTrue((yield* availability(undefined, [INBOX_SERVICE])).available);
     }),
   );
 
   it.effect("turns WSL off on a machine with a managed policy, even an invalid one", () =>
     Effect.gen(function* () {
-      assert.isTrue(yield* isAvailable());
-      assert.isFalse(yield* isAvailable({ schemaVersion: 1, organization: "Example Corp" }));
+      assert.isTrue((yield* availability()).available);
       assert.isFalse(
-        yield* isAvailable(new ManagedPolicyFileError({ path: "/test", reason: "bad JSON" })),
+        (yield* availability({ schemaVersion: 1, organization: "Example Corp" })).available,
       );
+      assert.isFalse(
+        (yield* availability(new ManagedPolicyFileError({ path: "/test", reason: "bad JSON" })))
+          .available,
+      );
+    }),
+  );
+
+  it.effect("tells a managed policy apart from a missing WSL install", () =>
+    Effect.gen(function* () {
+      assert.deepEqual(yield* availability(), { available: true, blockedByPolicy: false });
+      assert.deepEqual(yield* availability({ schemaVersion: 1, organization: "Example Corp" }), {
+        available: false,
+        blockedByPolicy: true,
+      });
+      assert.deepEqual(
+        yield* availability(new ManagedPolicyFileError({ path: "/test", reason: "bad JSON" })),
+        { available: false, blockedByPolicy: true },
+      );
+      assert.deepEqual(yield* availability(undefined, []), {
+        available: false,
+        blockedByPolicy: false,
+      });
     }),
   );
 });
