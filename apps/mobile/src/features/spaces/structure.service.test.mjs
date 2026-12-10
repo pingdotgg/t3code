@@ -80,6 +80,12 @@ vi.mock("../../features/spaces/comments/SpacesCommentsButton.tsx", () => ({
   SpacesCommentsButton: () => null,
 }));
 
+vi.mock("../../features/spaces/SpacesDuplicateControls.tsx", () => ({
+  SpacesDuplicateControls: () => null,
+}));
+
+vi.mock("../../state/queries.ts", () => ({ useDebouncedValue: (value) => value }));
+
 vi.mock("../../components/ui/Dialog.tsx", () => ({}));
 
 vi.mock("../../features/settings/components/SettingsScreen.tsx", () => ({

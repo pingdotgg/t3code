@@ -29,6 +29,7 @@ import { SpacesImageUploadControls } from "./SpacesImageUploadControls";
 import { SpacesImageViewer } from "./SpacesImageViewer";
 import { SpaceBlockReader } from "./SpaceBlockReader";
 import { SpacesLibraryActions } from "./SpacesLibraryActions";
+import { SpacesDuplicateControls } from "./SpacesDuplicateControls";
 import { nativeDocumentForSpaceBlock } from "./nativeSpacesAdapter";
 import { SpacesNativeBlockEditor, spacesNativeEditorAvailable } from "./SpacesNativeBlockEditor";
 import { SpacesReferenceOpen } from "./SpacesReferences";
@@ -325,6 +326,13 @@ function DocumentReader({ lease, access }: { lease: PageLease; access: SpacesRea
               <Notice>{editorState.error ?? actionError!}</Notice>
             ) : null}
             <View className="flex-row flex-wrap gap-2">
+              {location ? (
+                <SpacesDuplicateControls
+                  environmentId={target.environmentId}
+                  page={location.page}
+                  disabled={snapshot.session.dirty || snapshot.session.pending !== null}
+                />
+              ) : null}
               {location ? (
                 <SpacesCommentsButton
                   environmentId={target.environmentId}

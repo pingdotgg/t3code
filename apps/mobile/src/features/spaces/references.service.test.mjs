@@ -264,6 +264,31 @@ it.effect(
 );
 
 it.effect(
+  "searches while typing: the last word is a prefix only when the server advertises pageLibrary",
+  () =>
+    fixture((c) =>
+      Effect.promise(async () => {
+        const page = await c.root("typeaheadneedle");
+        const owner = await c.owner();
+        expect((await owner.search("typeaheadneedle")).status).toBe("building");
+        const typed = await owner.search("typeaheadne");
+        expect(typed.status).toBe("ready");
+        expect(typed.result.items.map((hit) => hit.page.id)).toContain(page.id);
+        expect(c.calls.at(-1)).toMatchObject({ query: "typeaheadne", prefix: true });
+        c.registry.set(c.cap, {
+          ...c.capability,
+          features: { ...c.capability.features, pageLibrary: false },
+        });
+        const older = await c.owner();
+        await older.search("typeaheadne");
+        expect(c.calls.at(-1)).not.toHaveProperty("prefix");
+        owner.dispose();
+        older.dispose();
+      }),
+    ),
+);
+
+it.effect(
   "selects native Page/Block context through real capture and opens current identity without replacing a mounted dirty SQLite session",
   () =>
     fixture((c) =>

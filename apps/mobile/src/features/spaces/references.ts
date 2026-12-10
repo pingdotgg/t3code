@@ -19,6 +19,7 @@ export async function createMobileSpaceReferenceController(options: {
   const inlineContext = options.access().inlineContext;
   return new SpaceReferenceController({
     ...options,
+    search: (input) => options.search({ ...input, prefix: true }),
     access: () => {
       const access = options.access();
       return { ...access, session: access.inlineContext === inlineContext ? session() : null };

@@ -8,6 +8,7 @@ import { LegendList } from "@legendapp/list/react-native";
 import { TextInput, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ControlPill } from "../../components/ui/ControlPill";
+import { useDebouncedValue } from "../../state/queries";
 import { useSpacesReferenceController } from "../../state/spaces";
 import { MobileSpaceReferenceNavigation } from "./references";
 
@@ -76,13 +77,15 @@ export function SpacesReferenceOpen({
   );
 }
 
+const SEARCH_DEBOUNCE_MS = 250;
+
 const searchMessages = {
   idle: "Enter a search query.",
   "invalid-query": "Query exceeds the supported byte or term limit.",
   unsupported: "This environment does not advertise compatible search support.",
-  unavailable: "Results are stale or unavailable. Request First results again.",
-  building: "Search index is building. Retry First results explicitly when ready.",
-  error: msg("Search failed. Retry First results."),
+  unavailable: "Results are stale or unavailable. Search again.",
+  building: "Search index is building. Search again shortly.",
+  error: msg("Search failed. Search again."),
 };
 
 export function SpacesSearch({ environmentId }: { environmentId: EnvironmentId }) {
@@ -91,14 +94,18 @@ export function SpacesSearch({ environmentId }: { environmentId: EnvironmentId }
   const resolve = useMessages();
   const navigation = useNavigation<NativeStackNavigationProp<ReactNavigation.RootParamList>>();
   const [query, setQuery] = useState("");
+  const sent = useDebouncedValue(query, SEARCH_DEBOUNCE_MS);
   const [attempt, setAttempt] = useState(0);
+  const [retry, setRetry] = useState(0);
   const owner = useSpacesReferenceController(environmentId, attempt);
   const request = useRef(0);
   const [state, setState] = useState<{
     owner: typeof owner;
-    busy: boolean;
-    window: SpaceSearchWindow | null;
+    query: string;
+    retry: number;
+    window: SpaceSearchWindow;
   } | null>(null);
+  const [loadingNext, setLoadingNext] = useState(false);
   const [model] = useState(
     () =>
       new MobileSpaceReferenceNavigation({
@@ -112,16 +119,34 @@ export function SpacesSearch({ environmentId }: { environmentId: EnvironmentId }
           }),
       }),
   );
-  const saved = state?.owner === owner ? state : null;
+  const saved =
+    query.trim() &&
+    sent.trim() &&
+    state?.owner === owner &&
+    state.query === sent &&
+    state.retry === retry
+      ? state
+      : null;
   const window = saved?.window;
   const ready = window?.status === "ready" && window.current() ? window : null;
-  async function run(next = false) {
-    if (!owner || !navigation.isFocused()) return;
+  const busy = loadingNext || (!!owner && !!query.trim() && !!sent.trim() && !saved);
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- Runs the debounced query against the environment's search window; stale replies are dropped by request id.
+  useEffect(() => {
     const id = ++request.current;
-    setState({ owner, busy: true, window: null });
-    const result = await (next && ready ? ready.next() : owner.search(query));
-    if (id === request.current && navigation.isFocused() && owner.current())
-      setState({ owner, busy: false, window: result });
+    if (!owner || !sent.trim()) return;
+    void owner.search(sent).then((result) => {
+      if (id === request.current && owner.current())
+        setState({ owner, query: sent, retry, window: result });
+    });
+  }, [owner, sent, retry]);
+  async function loadNext() {
+    if (!owner || !ready) return;
+    const id = ++request.current;
+    setLoadingNext(true);
+    const result = await ready.next();
+    setLoadingNext(false);
+    if (id === request.current && owner.current())
+      setState({ owner, query: sent, retry, window: result });
   }
   return (
     <View className="gap-2 border-b border-border py-2">
@@ -130,30 +155,30 @@ export function SpacesSearch({ environmentId }: { environmentId: EnvironmentId }
       </Text>
       <TextInput
         accessibilityLabel={gt`Search Spaces`}
+        autoCapitalize="none"
+        autoCorrect={false}
         className="mx-4 rounded border border-border px-3 py-2 text-foreground"
         value={query}
-        onChangeText={(value) => {
-          setQuery(value);
-          request.current++;
-          owner?.invalidate();
-          setState(null);
-        }}
-        onSubmitEditing={() => void run()}
+        onChangeText={setQuery}
         returnKeyType="search"
       />
       <View className="flex-row flex-wrap gap-2 px-4">
-        <ControlPill
-          variant="pill"
-          label={gt`First results`}
-          disabled={!owner?.current()}
-          onPress={() => void run()}
-        />
-        <ControlPill
-          variant="pill"
-          label={gt`Next results`}
-          disabled={saved?.busy || !ready?.result.nextCursor}
-          onPress={() => void run(true)}
-        />
+        {ready?.result.nextCursor ? (
+          <ControlPill
+            variant="pill"
+            label={gt`Next results`}
+            disabled={busy}
+            onPress={() => void loadNext()}
+          />
+        ) : null}
+        {window && !ready ? (
+          <ControlPill
+            variant="pill"
+            label={gt`Search again`}
+            disabled={!owner?.current()}
+            onPress={() => setRetry((value) => value + 1)}
+          />
+        ) : null}
         {!owner?.current() ? (
           <ControlPill
             variant="pill"
@@ -167,7 +192,7 @@ export function SpacesSearch({ environmentId }: { environmentId: EnvironmentId }
           <T>Search requires a live compatible connection and read access.</T>
         </Text>
       ) : null}
-      {saved?.busy ? (
+      {busy ? (
         <Text className="px-4 text-foreground-muted">
           <T>Searching…</T>
         </Text>
@@ -182,7 +207,7 @@ export function SpacesSearch({ environmentId }: { environmentId: EnvironmentId }
       ) : null}
       {window?.status === "ready" && !ready ? (
         <Text className="px-4 text-foreground-muted">
-          <T>Results changed. Request First results again.</T>
+          <T>Results changed. Search again.</T>
         </Text>
       ) : null}
       {ready ? (

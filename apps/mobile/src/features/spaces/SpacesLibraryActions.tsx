@@ -34,6 +34,7 @@ import {
 } from "../../state/spaces";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { SpacesPageShareControls } from "./SpacesPageShareControls";
+import { SpacesTemplateButton } from "./SpacesTemplatePicker";
 import { SpacesRecoveryControls } from "./SpacesRecoveryControls";
 import { selectMobileSpacesBlockMove } from "./structure";
 
@@ -387,6 +388,14 @@ function Actions({
                     if (space) choose({ kind: "createPage", space });
                   }}
                 />
+                {space ? (
+                  <SpacesTemplateButton
+                    environmentId={environmentId}
+                    space={space}
+                    owner={owner}
+                    disabled={disabled || !createPage}
+                  />
+                ) : null}
                 <ControlPill
                   variant="pill"
                   label={gt`Rename space`}

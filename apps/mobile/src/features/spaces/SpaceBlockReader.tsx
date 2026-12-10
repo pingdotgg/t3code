@@ -1,4 +1,6 @@
 import { useGT, T, Var } from "gt-react-native";
+import { useAtomValue } from "@effect/atom-react";
+import { StackActions, useNavigation } from "@react-navigation/native";
 import * as Clipboard from "expo-clipboard";
 import { isKnownSpaceBlock, isSafeSpaceLink } from "@t2code/client-runtime/spaces";
 import type { SpacePageNavigationTarget } from "@t2code/client-runtime/spaces";
@@ -12,6 +14,8 @@ import { ControlPill } from "../../components/ui/ControlPill";
 import type { VisibleSpaceBlock } from "./blockVisibility";
 import type { MobileSpaceReference } from "./references";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
+import { connectedEnvironmentIdsAtom } from "../../state/presentation";
+import { openableThreadMention } from "./threadMention";
 
 const textColors = {
   light: {
@@ -48,6 +52,8 @@ function RichText(props: {
   onOpen: (target: MobileSpaceReference) => void;
 }) {
   const palette = textColors[useColorScheme() === "dark" ? "dark" : "light"];
+  const navigation = useNavigation();
+  const connected = new Set(useAtomValue(connectedEnvironmentIdsAtom));
   const runs: { run: SpaceRichText[number]; start: number }[] = [];
   let offset = 0;
   for (const run of props.runs) {
@@ -87,10 +93,11 @@ function RichText(props: {
         const mention = marks.find(
           (mark) => mark.type === "page_mention" || mark.type === "block_mention",
         );
+        const thread = openableThreadMention(marks, connected);
         return (
           <Text
             key={start}
-            accessibilityRole={link || mention ? "link" : undefined}
+            accessibilityRole={link || mention || thread ? "link" : undefined}
             style={{
               fontWeight: marks.some((mark) => mark.type === "bold") ? "bold" : undefined,
               fontStyle: marks.some((mark) => mark.type === "italic") ? "italic" : undefined,
@@ -100,20 +107,34 @@ function RichText(props: {
               color: color ? palette[color] : undefined,
               backgroundColor: highlight ? `${palette[highlight]}38` : undefined,
             }}
-            className={marks.some((mark) => mark.type === "code") ? "font-mono" : undefined}
-            onPress={
-              mention && (mention.type === "page_mention" || mention.type === "block_mention")
-                ? () =>
-                    props.onOpen({
-                      environmentId: mention.target.environmentId,
-                      target:
-                        mention.type === "block_mention"
-                          ? { kind: "block", blockId: mention.target.blockId }
-                          : { kind: "page", pageId: mention.target.pageId },
-                    })
-                : link?.type === "link"
-                  ? () => void tryOpenExternalUrl(link.href, "markdown-link")
+            className={
+              thread
+                ? "bg-subtle font-semibold"
+                : marks.some((mark) => mark.type === "code")
+                  ? "font-mono"
                   : undefined
+            }
+            onPress={
+              thread
+                ? () =>
+                    navigation.dispatch(
+                      StackActions.push("Thread", {
+                        environmentId: thread.environmentId,
+                        threadId: thread.threadId,
+                      }),
+                    )
+                : mention && (mention.type === "page_mention" || mention.type === "block_mention")
+                  ? () =>
+                      props.onOpen({
+                        environmentId: mention.target.environmentId,
+                        target:
+                          mention.type === "block_mention"
+                            ? { kind: "block", blockId: mention.target.blockId }
+                            : { kind: "page", pageId: mention.target.pageId },
+                      })
+                  : link?.type === "link"
+                    ? () => void tryOpenExternalUrl(link.href, "markdown-link")
+                    : undefined
             }
           >
             {run.text}
