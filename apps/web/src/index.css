@@ -977,7 +977,32 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     }
   }
 
-  :is(html[data-theme-id="t3-chat"], html[data-theme-id="ocean"], html[data-theme-id="iris"]) {
+  html[data-theme-id="venator"] {
+    --stage-art-top: oklch(0.67 0.015 256);
+    --stage-art-mid: oklch(0.5 0.016 256);
+    --stage-art-bottom: oklch(0.32 0.014 256);
+    --stage-art-highlight: oklch(0.94 0.008 256);
+    --stage-art-secondary: oklch(0.76 0.014 256);
+    --stage-art-tertiary: oklch(0.62 0.018 256);
+    --stage-art-line: oklch(0.92 0.008 256);
+
+    @variant dark {
+      --stage-art-top: oklch(0.46 0.014 256);
+      --stage-art-mid: oklch(0.33 0.012 256);
+      --stage-art-bottom: oklch(0.2 0.01 256);
+      --stage-art-highlight: oklch(0.88 0.01 256);
+      --stage-art-secondary: oklch(0.64 0.014 256);
+      --stage-art-tertiary: oklch(0.54 0.016 256);
+      --stage-art-line: oklch(0.86 0.01 256);
+    }
+  }
+
+  :is(
+    html[data-theme-id="t3-chat"],
+    html[data-theme-id="ocean"],
+    html[data-theme-id="iris"],
+    html[data-theme-id="venator"]
+  ) {
     --stage-night-top: color-mix(in oklch, var(--stage-art-top) 38%, var(--stage-night-base-top));
     --stage-night-mid: color-mix(in oklch, var(--stage-art-mid) 38%, var(--stage-night-base-mid));
     --stage-night-bottom: color-mix(
@@ -1004,7 +1029,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     html[data-theme-id="grove"],
     html[data-theme-id="ocean"],
     html[data-theme-id="ember"],
-    html[data-theme-id="iris"]
+    html[data-theme-id="iris"],
+    html[data-theme-id="venator"]
   ) {
     --stage-art-celeste-highlight: var(--stage-art-highlight);
     --stage-art-celeste-secondary: var(--stage-art-secondary);
@@ -1042,6 +1068,14 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     min-height: calc(var(--spacing) * 7);
     margin-bottom: calc(var(--spacing) * 3);
     border-bottom-color: transparent;
+  }
+
+  /* Keep inline timeline approval cards opaque when a custom chat background is active. */
+  html[data-chat-background-active="true"] [data-v2-item-type="approval_request"] {
+    border-radius: 0.75rem;
+    border: 1px solid var(--border);
+    background-color: var(--card);
+    padding: 0.5rem 0.75rem;
   }
 
   .chat-content-lane {
