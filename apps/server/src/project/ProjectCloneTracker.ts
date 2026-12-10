@@ -65,6 +65,7 @@ export interface ProjectCloneHooks {
   readonly onCloned: (input: {
     readonly projectId: ProjectId;
     readonly workspaceRoot: string;
+    readonly subdirectory: string | null;
   }) => Effect.Effect<void>;
 }
 
@@ -92,6 +93,7 @@ interface TrackedClone {
     readonly destinationPath: string;
     readonly repository: SourceControlRepositoryInfo | null;
     readonly protocol: SourceControlCloneProtocol;
+    readonly subdirectory: string | null;
   };
 }
 
@@ -251,7 +253,11 @@ export const make = Effect.gen(function* () {
       ),
       Effect.flatMap(() =>
         tracked.hooks
-          .onCloned({ projectId, workspaceRoot: tracked.input.destinationPath })
+          .onCloned({
+            projectId,
+            workspaceRoot: tracked.input.destinationPath,
+            subdirectory: tracked.input.subdirectory,
+          })
           .pipe(Effect.ignoreCause({ log: true })),
       ),
       Effect.ignoreCause(),
@@ -322,6 +328,7 @@ export const make = Effect.gen(function* () {
             destinationPath: prepared.destinationPath,
             repository: prepared.repository,
             protocol: input.protocol ?? "auto",
+            subdirectory: input.subdirectory ?? null,
           },
         });
         return [overlapping.map((stale) => stale.snapshot.projectId), next] as const;

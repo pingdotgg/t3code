@@ -3882,8 +3882,10 @@ export const layerWsRpc = (
         [WS_METHODS.sourceControlAppAccess]: (input) => sourceControlSignIn.access(input),
         [WS_METHODS.sourceControlStarred]: (input) => sourceControlSignIn.starred(input),
         [WS_METHODS.sourceControlStar]: (input) => sourceControlSignIn.star(input),
-        [WS_METHODS.projectCloneStart]: (input) =>
-          projectCloneTracker.start(input, {
+        [WS_METHODS.projectCloneStart]: Effect.fnUntraced(function* (input) {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          return yield* projectCloneTracker.start(input, {
             createProject: (project) =>
               projectService
                 .create({
@@ -3904,22 +3906,38 @@ export const layerWsRpc = (
                         }),
                   ),
                 ),
-            onCloned: (project) =>
-              repositoryIdentityResolver.resolve(project.workspaceRoot, { refresh: true }).pipe(
-                Effect.andThen(
-                  projectService.update({
-                    commandId: CommandId.make(`project-clone-done:${project.projectId}`),
-                    projectId: project.projectId,
-                  }),
-                ),
-                Effect.andThen(refreshGitStatus(project.workspaceRoot)),
+            onCloned: Effect.fn("ws.projectClone.onCloned")(
+              function* (project) {
+                // A project rooted below its repository's top folder opens there again,
+                // unless the cloned branch lacks that folder.
+                const nested =
+                  project.subdirectory === null
+                    ? null
+                    : path.join(project.workspaceRoot, project.subdirectory);
+                const inside =
+                  nested !== null &&
+                  !path.relative(project.workspaceRoot, nested).startsWith("..") &&
+                  (yield* fileSystem.stat(nested).pipe(
+                    Effect.map((stat) => stat.type === "Directory"),
+                    Effect.orElseSucceed(() => false),
+                  ));
+                const workspaceRoot = inside ? nested : project.workspaceRoot;
+                yield* repositoryIdentityResolver.resolve(workspaceRoot, { refresh: true });
+                yield* projectService.update({
+                  commandId: CommandId.make(`project-clone-done:${project.projectId}`),
+                  projectId: project.projectId,
+                  workspaceRoot,
+                });
+                yield* refreshGitStatus(workspaceRoot);
                 // The folder was empty when the project was created, so the cached
                 // enrichment says "no repository" and clients cannot group it yet.
-                Effect.andThen(projectEnrichment.invalidate([project.workspaceRoot])),
-                Effect.andThen(projectEnrichment.request(project.workspaceRoot)),
-                Effect.ignoreCause({ log: true }),
-              ),
-          }),
+                yield* projectEnrichment.invalidate([workspaceRoot]);
+                yield* projectEnrichment.request(workspaceRoot);
+              },
+              Effect.ignoreCause({ log: true }),
+            ),
+          });
+        }),
         [WS_METHODS.projectsEnsureScratch]: () =>
           managedFolders.ensureScratchProject.pipe(
             Effect.mapError(
