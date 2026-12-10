@@ -373,7 +373,7 @@ const resolveCanonicalWorkspaceFile = Effect.fn("AssetAccess.resolveCanonicalWor
     if (relative === "" || relative.startsWith("..") || path.isAbsolute(relative)) return null;
 
     if (input.previewBaseRelativePath !== undefined) {
-      // The opened entry's own folder may be hidden; nothing below it may.
+      // The opened entry and its folder may be hidden; dependencies may not.
       const canonicalBase = yield* ProjectFaviconResolver.optionOnNotFound(
         canonicalPath(path.join(canonicalRoot.value, input.previewBaseRelativePath)),
       );
@@ -383,7 +383,12 @@ const resolveCanonicalWorkspaceFile = Effect.fn("AssetAccess.resolveCanonicalWor
       const outsideBase = belowBase.startsWith("..") || path.isAbsolute(belowBase);
       // Only the opened page may resolve outside its folder; the files it loads may not.
       if (outsideBase && input.previewEntry !== true) return null;
-      if (!isPreviewDependencyPath(outsideBase ? relative : belowBase, path)) return null;
+      if (
+        input.previewEntry === true
+          ? !isWorkspacePreviewEntryPath(canonicalFile.value)
+          : !isPreviewDependencyPath(outsideBase ? relative : belowBase, path)
+      )
+        return null;
     }
 
     const info = yield* ProjectFaviconResolver.optionOnNotFound(
@@ -1193,7 +1198,8 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
       ? ({ kind: "file", path: exactWorkspaceFile } satisfies ResolvedAsset)
       : null;
   }
-  if (!isPreviewDependencyPath(decodedPath, path)) return null;
+  if (decodedPath !== claims.entryFileName && !isPreviewDependencyPath(decodedPath, path))
+    return null;
   const joinedRelativePath =
     claims.baseRelativePath === "." ? decodedPath : path.join(claims.baseRelativePath, decodedPath);
   if (claims.entryFileName !== undefined) {
