@@ -469,8 +469,9 @@ export class VoiceInputController {
     }
   }
 
-  stop(): Promise<void> {
-    if (this.state.phase !== "recording") return Promise.resolve();
+  /** Resolves true only when this stop committed a transcript to the draft. */
+  stop(): Promise<boolean> {
+    if (this.state.phase !== "recording") return Promise.resolve(false);
     return this.finishRecording(false, null);
   }
 
@@ -544,7 +545,7 @@ export class VoiceInputController {
       if (!status.url) {
         return this.interruptRecording();
       }
-      return this.finishRecording(true, status.url);
+      return this.finishRecording(true, status.url).then(() => {});
     }
   }
 
@@ -572,9 +573,9 @@ export class VoiceInputController {
   private async finishRecording(
     alreadyStopped: boolean,
     completedUri: string | null,
-  ): Promise<void> {
+  ): Promise<boolean> {
     if (this.finishing || (this.state.phase !== "recording" && this.state.phase !== "preparing"))
-      return;
+      return false;
     this.finishing = true;
     const operationToken = this.operationToken;
     this.setState({ phase: "transcribing", error: null, errorAction: null });
@@ -584,7 +585,7 @@ export class VoiceInputController {
       await this.releaseAudioSession();
       this.recordingUri = completedUri ?? this.dependencies.recorder.uri ?? this.recordingUri;
       this.rememberRecordingUri(this.recordingUri);
-      if (!this.isCurrent(operationToken)) return;
+      if (!this.isCurrent(operationToken)) return false;
       const transcription = this.transcription;
       const recordingUri = this.recordingUri;
       if (
@@ -598,7 +599,7 @@ export class VoiceInputController {
           "retry",
           "finish-failed",
         );
-        return;
+        return false;
       }
 
       const signal = this.transcriptionAbortController.signal;
@@ -631,9 +632,9 @@ export class VoiceInputController {
           }
           this.setFailure(transcriptionFailure(error, this.resolve), "retry");
         }
-        return;
+        return false;
       }
-      if (!this.isCurrent(operationToken)) return;
+      if (!this.isCurrent(operationToken)) return false;
 
       const postProcessingAbortController = new AbortController();
       const cleanup =
@@ -666,7 +667,7 @@ export class VoiceInputController {
             this.dependencies.onPostProcessingError?.(error);
           }
         }
-        if (!this.isCurrent(operationToken)) return;
+        if (!this.isCurrent(operationToken)) return false;
       }
 
       const result = resolveTranscriptCommit(
@@ -683,15 +684,16 @@ export class VoiceInputController {
           "retry",
           "draft-changed",
         );
-        return;
+        return false;
       }
       if (result.kind === "empty") {
         this.setError(this.text(msg("No speech was detected.")), "retry", "no-speech");
-        return;
+        return false;
       }
 
       this.dependencies.commitDraft(result.text, result.selection);
       this.setState(IDLE_STATE);
+      return true;
     } catch {
       if (this.isCurrent(operationToken)) {
         this.setError(
@@ -700,6 +702,7 @@ export class VoiceInputController {
           "finish-failed",
         );
       }
+      return false;
     } finally {
       this.finishing = false;
       await this.releaseResources();

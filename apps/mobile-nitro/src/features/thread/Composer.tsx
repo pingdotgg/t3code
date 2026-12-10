@@ -50,13 +50,14 @@ import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { trimMessageText } from "@t3tools/shared/model";
 import { msg } from "gt-i18n";
 import * as Cause from "effect/Cause";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { LiquidGlassView } from "nitro-ui-glass";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useIsSplitExpanded } from "../../navigation/splitView.ts";
+import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { useIOSChromePosture, usesLargeIOSComposerControls } from "../../ui/chromePosture.ts";
 
 import { openModelPicker, useModelSummary, useThreadPicks } from "../modelPicker/ModelPicker.tsx";
@@ -191,13 +192,16 @@ function RoundButton(props: {
   readonly filled: boolean;
   readonly large?: boolean;
   readonly enabled?: boolean;
-  readonly tone?: "danger";
+  readonly loading?: boolean;
+  readonly tone?: "danger" | "secondary";
   /** A native menu over the button, opened by a long press. */
   readonly menu?: React.ReactNode;
 }) {
   const theme = useTheme();
-  const enabled = props.enabled ?? true;
+  const loading = props.loading === true;
+  const enabled = (props.enabled ?? true) && !loading;
   const danger = props.tone === "danger";
+  const secondary = props.tone === "secondary";
   const sendSize = props.large ? 42 : 30;
   const sendIconSize = props.large ? 19 : 15;
   const iconSize = props.large ? 20 : 18;
@@ -207,7 +211,7 @@ function RoundButton(props: {
         if (enabled) props.onPress();
       }}
       layout={{
-        width: props.filled && props.large ? 52 : BUTTON,
+        width: props.filled && !secondary && props.large ? 52 : BUTTON,
         height: BUTTON,
         justifyContent: "center",
         alignItems: "center",
@@ -222,19 +226,35 @@ function RoundButton(props: {
             alignItems: "center",
           }}
           style={{
-            background: !enabled
-              ? theme.composerSendDisabled
-              : danger
-                ? theme.dangerBackground
-                : theme.primary,
+            background: secondary
+              ? theme.subtle
+              : !enabled && !loading
+                ? theme.composerSendDisabled
+                : danger
+                  ? theme.dangerBackground
+                  : theme.primary,
             cornerRadius: sendSize / 2,
           }}
         >
-          <Icon
-            name={props.icon}
-            size={sendIconSize}
-            color={!enabled ? theme.tertiary : danger ? theme.danger : theme.primaryForeground}
-          />
+          {loading ? (
+            <ActivityIndicator layout={{ width: sendIconSize, height: sendIconSize }} />
+          ) : (
+            <Icon
+              name={props.icon}
+              size={sendIconSize}
+              color={
+                secondary
+                  ? enabled
+                    ? theme.icon
+                    : theme.tertiary
+                  : !enabled
+                    ? theme.tertiary
+                    : danger
+                      ? theme.danger
+                      : theme.primaryForeground
+              }
+            />
+          )}
         </View>
       ) : (
         <Icon
@@ -385,7 +405,7 @@ function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compac
 }
 
 // Each mounted thread composer, so the queue sheet's Edit and quote actions can update its draft.
-const draftLoaders = new Map<string, (text: string) => void>();
+const draftLoaders = new Map<string, (text: string, caret?: number) => void>();
 const citationInserters = new Map<string, (citation: AssistantCitation) => void>();
 
 const draftKeyOf = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
@@ -616,6 +636,11 @@ export function Composer(props: {
     (config) => config !== null,
   );
 
+  const [pendingVoiceSend, setPendingVoiceSend] = useState<{
+    readonly key: string;
+    readonly committed: boolean;
+  } | null>(null);
+  const mounted = useRef(false);
   const dictation = useDictation({
     ownerKey: composerKey,
     label: props.run !== undefined ? m(msg("Thread")) : m(msg("New thread")),
@@ -628,17 +653,21 @@ export function Composer(props: {
       };
     },
     commit: (text, nextSelection) => {
-      const loader = draftLoaders.get(composerKey);
-      if (loader) {
-        replaceDraft(text, nextSelection.end);
-      } else {
-        setComposerDraftText(composerKey, text);
+      // draftLoaders is last-writer-wins across mounts of one thread, so a still-mounted
+      // starting composer commits to itself; the loader and store cover a closed one.
+      if (mounted.current) {
+        latestReplaceDraft.current(text, nextSelection.end);
+        return;
       }
+      const loader = draftLoaders.get(composerKey);
+      if (loader) loader(text, nextSelection.end);
+      else setComposerDraftText(composerKey, text);
     },
   });
   const phase = dictation.state.phase;
   const capturing = phase === "preparing" || phase === "recording";
   const transcribing = phase === "transcribing" || phase === "post-processing";
+  const dictating = capturing || transcribing;
   const keptAttachments = queuedEdit?.existingAttachments ?? [];
   const attachmentBlock = attachmentSendBlockReason(
     environmentId,
@@ -654,16 +683,14 @@ export function Composer(props: {
     keptAttachments.length > 0 ||
     (queuedEdit === null && reviewCommentCount > 0);
   const workspaceBlocked = props.workspaceMissing === true && queuedEdit === null;
-  const canSend =
-    hasContent &&
+  const canSendWithoutContent =
     !workspaceBlocked &&
     attachmentBlock === null &&
     !operateDenied &&
     !modelUnavailable &&
-    !capturing &&
-    !transcribing &&
     !savingEdit &&
     !uploading;
+  const canSend = hasContent && canSendWithoutContent && !dictating;
   const controls = props.run?.controls;
   const redirectsApproval = (props.run?.approvals.length ?? 0) > 0;
   // `/side`, `/clear`, `/usage` and Codex's `/feedback` run here, so they never queue or steer.
@@ -687,6 +714,8 @@ export function Composer(props: {
   );
   const empty = !hasContent;
   const showStop = empty && controls?.interruptibleRunId != null && queuedEdit === null;
+  const showsDictationSend = dictating && !showStop;
+  const isSendingDictation = pendingVoiceSend?.key === composerKey && dictating;
   const showResume =
     empty && !showStop && !workspaceBlocked && queuedEdit === null && controls?.canResume === true;
   const compaction = useCompactBeforeSend(props.threadRef, composerKey, {
@@ -897,6 +926,25 @@ export function Composer(props: {
     settle(failure);
   };
 
+  const sendDictation = async () => {
+    if (phase !== "recording" || !canSendWithoutContent) return;
+    const key = composerKey;
+    setPendingVoiceSend({ key, committed: false });
+    const committed = await dictation.stop();
+    setPendingVoiceSend(committed ? { key, committed: true } : null);
+  };
+
+  const sendPendingVoiceDraft = useEffectEvent(() => {
+    void send();
+  });
+
+  useEffect(() => {
+    if (!pendingVoiceSend?.committed) return;
+    // oxlint-disable-next-line react/set-state-in-effect -- Consumes the committed voice send so it runs once.
+    setPendingVoiceSend(null);
+    if (pendingVoiceSend.key === composerKey && canSend) sendPendingVoiceDraft();
+  }, [canSend, composerKey, pendingVoiceSend]);
+
   const resume = async () => {
     if (resuming || props.run === undefined) return;
     setResuming(true);
@@ -918,7 +966,7 @@ export function Composer(props: {
       : null;
   const editable = !uploading && !savingEdit;
   // apps/mobile's expanded editor: a multi-line draft takes the row and the controls move below.
-  const expanded = textSize.expanded && draft !== "" && !capturing;
+  const expanded = textSize.expanded && draft !== "" && !dictating;
   const editorHeight = Math.min(
     MAX_INPUT_HEIGHT,
     Math.max(BUTTON, textSize.height + 2 * TEXT_INSET),
@@ -1067,6 +1115,15 @@ export function Composer(props: {
         enabled={canOperate}
       />
     );
+  const stopButton = (
+    <RoundButton
+      icon="stop.fill"
+      onPress={() => props.run?.onStop()}
+      filled
+      large={usesLargeControls}
+      tone="danger"
+    />
+  );
   const trailingControls = (
     <>
       {compactControl}
@@ -1083,13 +1140,7 @@ export function Composer(props: {
         />
       ) : null}
       {showStop ? (
-        <RoundButton
-          icon="stop.fill"
-          onPress={() => props.run?.onStop()}
-          filled
-          large={usesLargeControls}
-          tone="danger"
-        />
+        stopButton
       ) : showResume ? (
         <RoundButton
           icon="play"
@@ -1112,9 +1163,11 @@ export function Composer(props: {
     <View
       ref={(view) => {
         if (view === null) return;
-        draftLoaders.set(composerKey, (text) => latestReplaceDraft.current(text));
+        mounted.current = true;
+        draftLoaders.set(composerKey, (text, caret) => latestReplaceDraft.current(text, caret));
         citationInserters.set(composerKey, (citation) => latestInsertCitation.current(citation));
         return () => {
+          mounted.current = false;
           draftLoaders.delete(composerKey);
           citationInserters.delete(composerKey);
         };
@@ -1267,14 +1320,14 @@ export function Composer(props: {
           <View
             layout={{
               minHeight,
-              paddingLeft: capturing ? 16 : rowPadding,
+              paddingLeft: dictating ? 16 : rowPadding,
               paddingRight: rowPadding,
               paddingTop: rowPaddingVertical,
               paddingBottom: rowPaddingVertical,
             }}
           >
             <View layout={{ flexDirection: "row", alignItems: "flex-end", gap: 2 }}>
-              {capturing ? (
+              {dictating ? (
                 <View
                   layout={{
                     flex: 1,
@@ -1283,6 +1336,7 @@ export function Composer(props: {
                     alignItems: "center",
                     gap: 10,
                   }}
+                  style={transcribing ? { opacity: 0.35 } : undefined}
                 >
                   <View
                     layout={{ width: 8, height: 8 }}
@@ -1297,7 +1351,7 @@ export function Composer(props: {
                 <>
                   {expanded ? null : attachButton}
                   <ComposerEditor
-                    placeholder={transcribing ? m(msg("Transcribing")) : placeholder}
+                    placeholder={placeholder}
                     textColor={theme.foreground}
                     placeholderColor={theme.secondary}
                     fontSize={FONT_SIZE}
@@ -1377,15 +1431,34 @@ export function Composer(props: {
                   />
                 </>
               )}
-              {capturing || transcribing ? (
+              {dictating ? (
                 <>
                   <RoundButton icon="xmark" onPress={dictation.cancel} filled={false} />
                   <RoundButton
                     icon="checkmark"
                     onPress={dictation.stop}
                     filled
+                    large={usesLargeControls}
+                    tone={showsDictationSend ? "secondary" : undefined}
                     enabled={phase === "recording"}
+                    loading={
+                      showsDictationSend
+                        ? phase !== "recording" && !isSendingDictation
+                        : phase !== "recording"
+                    }
                   />
+                  {showsDictationSend ? (
+                    <RoundButton
+                      icon={presentation.icon}
+                      onPress={sendDictation}
+                      filled
+                      large={usesLargeControls}
+                      enabled={phase === "recording" && canSendWithoutContent}
+                      loading={transcribing && isSendingDictation}
+                    />
+                  ) : (
+                    stopButton
+                  )}
                 </>
               ) : expanded ? null : (
                 <>

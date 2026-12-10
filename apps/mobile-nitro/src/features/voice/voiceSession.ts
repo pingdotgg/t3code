@@ -193,8 +193,8 @@ class GlobalVoiceSession {
     return controller.start();
   }
 
-  stop(): void {
-    void this.controller?.stop();
+  stop(): Promise<boolean> {
+    return this.controller?.stop() ?? Promise.resolve(false);
   }
 
   cancel(ownerKey?: string | null): void {

@@ -92,7 +92,7 @@ describe("environment voice input", () => {
       getTranscriber: () => ({ prepare: async () => preparedTranscription(transcribe) }),
     });
     await harness.controller.start();
-    await harness.controller.stop();
+    expect(await harness.controller.stop()).toBe(false);
     expect(harness.controller.currentState.phase).toBe("error");
     expect(harness.deleted).toEqual([]);
 
@@ -290,7 +290,7 @@ describe("VoiceInputController", () => {
       error: null,
       url: "file:///voice.m4a",
     });
-    await stopping;
+    expect(await stopping).toBe(true);
 
     expect(harness.commits).toEqual([
       { text: "hello new text", selection: { start: 14, end: 14 } },
@@ -348,7 +348,7 @@ describe("VoiceInputController", () => {
       expect(prepare).not.toHaveBeenCalled();
       expect(next.recorder.prepareToRecordAsync).not.toHaveBeenCalled();
       audioRelease.resolve(undefined);
-      await stopping;
+      expect(await stopping).toBe(false);
       await nextStart;
 
       expect(harness.commits).toEqual([]);

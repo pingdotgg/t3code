@@ -146,7 +146,7 @@ describe("getLocalVoiceTranscriber", () => {
       const dictation = createDictation();
       await dictation.controller.start();
 
-      let finishing: Promise<void> | undefined;
+      let finishing: Promise<boolean> | undefined;
       const cancelled = ending === "cancel" || ending === "cancel after stop";
       if (ending.endsWith("after stop")) finishing = dictation.controller.stop();
       if (cancelled) {

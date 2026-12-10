@@ -332,7 +332,7 @@ export class VoiceInputSession {
   }
 
   stop(): Promise<void> {
-    return this.controller.stop();
+    return this.controller.stop().then(() => {});
   }
 
   cancel(): void {
