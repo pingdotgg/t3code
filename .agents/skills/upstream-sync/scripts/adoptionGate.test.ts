@@ -271,25 +271,39 @@ describe("adoptionGate adoption items", () => {
     ]);
   });
 
-  it.each(["absent", "untracked", "deleted at HEAD"])(
-    "fails and names a behavior check %s",
-    (kind) => {
-      using fixture = createFixture();
-      if (kind === "deleted at HEAD") fixture.git("rm", CHECK);
-      const missing = kind === "deleted at HEAD" ? CHECK : MISSING;
-      fixture.commit({
-        "adopted/a.txt": EDIT,
-        "checks/second.ts": "export {};\n",
-        [REGISTER]: registerText({
-          exceptions: [exceptionRow({ checks: `\`checks/second.ts\`<br>\`${missing}\`` })],
-        }),
-      });
-      if (kind === "untracked") fixture.write(missing, "export {};\n");
-      const items = report(fixture, 3).items.slice(2);
-      expect(items).toEqual([adoption("adopted/a.txt", "fail", "none")]);
-      expect(items[0]?.detail).toContain(missing);
-    },
-  );
+  it.each([
+    ["absent", MISSING],
+    ["untracked", MISSING],
+    ["deleted at HEAD", CHECK],
+    ["a directory at HEAD", "checks/nested"],
+  ])("fails and names a behavior check that is %s", (kind, missing) => {
+    using fixture = createFixture();
+    if (kind === "deleted at HEAD") fixture.git("rm", CHECK);
+    fixture.commit({
+      "adopted/a.txt": EDIT,
+      "checks/nested/second.ts": "export {};\n",
+      [REGISTER]: registerText({
+        exceptions: [exceptionRow({ checks: `\`${missing}\`<br>\`checks/nested/second.ts\`` })],
+      }),
+    });
+    if (kind === "untracked") fixture.write(missing, "export {};\n");
+    const items = report(fixture, 3).items.slice(2);
+    expect(items).toEqual([adoption("adopted/a.txt", "fail", "none")]);
+    expect(items[0]?.detail).toContain(missing);
+  });
+
+  it("fails when the last of several behavior checks is missing", () => {
+    using fixture = createFixture();
+    fixture.commit({
+      "adopted/a.txt": EDIT,
+      [REGISTER]: registerText({
+        exceptions: [exceptionRow({ checks: `\`${CHECK}\`<br>\`${MISSING}\`` })],
+      }),
+    });
+    const items = report(fixture, 3).items.slice(2);
+    expect(items).toEqual([adoption("adopted/a.txt", "fail", "none")]);
+    expect(items[0]?.detail).toContain(MISSING);
+  });
 
   it("accepts a valid exception after a matching exception with a missing check", () => {
     using fixture = createFixture(
@@ -301,16 +315,19 @@ describe("adoptionGate adoption items", () => {
     ]);
   });
 
-  it("reports a rename-only change before considering exception checks", () => {
-    using fixture = createFixture();
-    fixture.commit({
-      "adopted/a.txt": "Welcome to RuCode\n",
-      [REGISTER]: registerText({ exceptions: [exceptionRow({ checks: `\`${MISSING}\`` })] }),
-    });
-    expect(report(fixture, 0).items.slice(2)).toEqual([
-      adoption("adopted/a.txt", "exception", "identity-only"),
-    ]);
-  });
+  it.each([CHECK, MISSING])(
+    "reports a rename-only change before considering the exception for %s",
+    (check) => {
+      using fixture = createFixture();
+      fixture.commit({
+        "adopted/a.txt": "Welcome to RuCode\n",
+        [REGISTER]: registerText({ exceptions: [exceptionRow({ checks: `\`${check}\`` })] }),
+      });
+      expect(report(fixture, 0).items.slice(2)).toEqual([
+        adoption("adopted/a.txt", "exception", "identity-only"),
+      ]);
+    },
+  );
 
   it("prefers a row update to both identity-only and a valid reviewed exception", () => {
     using fixture = createFixture();

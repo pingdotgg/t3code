@@ -146,9 +146,10 @@ function exceptionResult(
       !exception.paths.some((glob) => NodePath.posix.matchesGlob(path, glob))
     )
       continue;
-    const missing = exception.behaviorChecks.find(
-      (check) => git(cwd, ["cat-file", "-e", `HEAD:${check}`], [0, 1, 128]).status !== 0,
-    );
+    const missing = exception.behaviorChecks.find((check) => {
+      const result = git(cwd, ["cat-file", "-t", `HEAD:${check}`], [0, 1, 128]);
+      return result.status !== 0 || result.stdout.trim() !== "blob";
+    });
     if (missing === undefined) {
       return { status: "exception", via: "exception", detail: singleLine(exception.reason) };
     }
