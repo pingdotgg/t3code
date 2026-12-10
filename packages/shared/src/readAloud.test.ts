@@ -95,6 +95,9 @@ it("ends every heading, list item, and table row as its own sentence", () => {
   expect(readAloudText(text, true)).toBe(
     "Next steps.\nRun the tests.\nPush the branch:\ncheck CI.\nFile, Change.\na.ts, Adds x.\nSee (the docs).",
   );
+  expect(readAloudText("- هل فشل الاختبار؟\n- ٹیسٹ ناکام ہوا۔", true)).toBe(
+    "هل فشل الاختبار؟\nٹیسٹ ناکام ہوا۔",
+  );
 });
 
 it("keeps a space the reply has before a mark, dropping only the padding it does not", () => {
