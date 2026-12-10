@@ -11574,43 +11574,35 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             message.subtype === "task_started"
           ) {
             const now = yield* DateTime.now;
-            const reopened = yield* Ref.modify(sessionSubagentsByTaskId, (current) => {
-              const registered = current.get(message.task_id);
-              if (registered === undefined || registered.task.status === "running") {
-                return [undefined, current] as const;
-              }
-              const { progress: _staleProgress, ...priorTask } = registered.task;
-              const task = {
-                ...priorTask,
-                status: "running",
-                result: null,
-                startedAt: now,
-                completedAt: null,
-                updatedAt: now,
-              } satisfies OrchestrationV2Subagent;
-              return [
-                { task, selfResumed: registered.runToolUseId === message.tool_use_id },
-                new Map(current).set(message.task_id, {
-                  ...registered,
-                  confirmedOutcome: undefined,
-                  ...(message.run_id === undefined
-                    ? {}
-                    : { resultNativeItemId: `task:${message.task_id}:result:${message.run_id}` }),
-                  resultItemOrdinal: null,
-                  task,
-                }),
-              ] as const;
-            });
-            if (reopened !== undefined) {
-              isResumedSubagentTaskStarted = reopened.selfResumed;
-              // Until the continuation opens, this row is all that shows the subagent is working
-              // again; a delegate whose row reads finished gets its session released.
-              yield* emitProviderEvent({
-                type: "subagent.updated",
-                driver: CLAUDE_PROVIDER,
-                subagent: reopened.task,
-              });
-            }
+            isResumedSubagentTaskStarted = yield* Ref.modify(
+              sessionSubagentsByTaskId,
+              (current) => {
+                const registered = current.get(message.task_id);
+                if (registered === undefined || registered.task.status === "running") {
+                  return [false, current] as const;
+                }
+                const { progress: _staleProgress, ...priorTask } = registered.task;
+                return [
+                  registered.runToolUseId === message.tool_use_id,
+                  new Map(current).set(message.task_id, {
+                    ...registered,
+                    confirmedOutcome: undefined,
+                    ...(message.run_id === undefined
+                      ? {}
+                      : { resultNativeItemId: `task:${message.task_id}:result:${message.run_id}` }),
+                    resultItemOrdinal: null,
+                    task: {
+                      ...priorTask,
+                      status: "running",
+                      result: null,
+                      startedAt: now,
+                      completedAt: null,
+                      updatedAt: now,
+                    },
+                  }),
+                ] as const;
+              },
+            );
           }
           const isWakeTurnStart = isClaudeTurnStartMessage(message);
           const isWakeEvidence =
