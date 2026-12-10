@@ -761,6 +761,7 @@ describe("Pi skill references", () => {
       "Hello",
       "$missing",
       "Use ($alpha)",
+      "Use the formula $alpha$ here.",
     ]) {
       assert.isUndefined(await hook({ text }, { ui: { notify: assert.fail } }));
     }
