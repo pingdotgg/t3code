@@ -95,7 +95,11 @@ function relativeHeaderPaths(patch: string | undefined, workspaceRoot: string | 
         return "Index: " + relative(line.slice("Index: ".length));
       }
       if (line.startsWith("@@")) inHeader = false;
-      else if (lines[index - 1] === "" && /^--- .*\n\+\+\+ /.test(`${line}\n${lines[index + 1]}`))
+      else if (
+        lines[index - 1] === "" &&
+        line.startsWith("--- ") &&
+        lines[index + 1]?.startsWith("+++ ")
+      )
         inHeader = true;
       const name = inHeader ? /^(---|\+\+\+)(\s+)(.*)$/.exec(line) : null;
       return name ? `${name[1]}${name[2]}${relative(name[3]!)}` : line;
