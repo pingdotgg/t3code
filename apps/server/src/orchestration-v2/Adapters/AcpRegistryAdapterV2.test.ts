@@ -3184,53 +3184,65 @@ describe("AcpRegistryAdapterV2", () => {
       }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
-  it.effect("links a child announced without state or a named sender to its parent", () =>
-    Effect.gen(function* () {
-      const session = yield* openClaudeReplaySession(
-        [
-          ...claudeFrames.open,
-          ...claudeFrames.prompt(1),
-          claudeFrames.update(CLAUDE_ROOT_SESSION, {
-            sessionUpdate: "subagent_update",
-            sessionId: "child-1",
-          }),
-          claudeFrames.update("child-1", {
-            sessionUpdate: "session_message",
-            messageId: "delegation-1",
-            senderSessionId: null,
-            content: [{ type: "text", text: "Check the tests" }],
-          }),
-          claudeFrames.update("child-1", {
-            sessionUpdate: "agent_message_chunk",
-            messageId: "child-reply",
-            content: { type: "text", text: "Tests pass." },
-          }),
-          claudeFrames.update("child-1", {
-            sessionUpdate: "state_update",
-            state: "idle",
-            stopReason: "end_turn",
-          }),
-          claudeFrames.idle("end_turn"),
-        ],
-        undefined,
-        true,
-        { source: "local", commandPath: "/opt/bin/qoder-agent-acp" },
-      );
-      yield* session.runtime.startTurn(session.turnInput(1));
-      const events = yield* session.until((event) => event.type === "turn.terminal");
-      const child = events.findLast((event) => event.type === "subagent.updated");
-      if (child?.type !== "subagent.updated") throw new Error("Missing subagent update");
-      assert.equal(child.subagent.prompt, "Check the tests");
-      assert.isTrue(
-        events.some(
-          (event) =>
-            event.type === "message.updated" &&
-            event.message.threadId === child.subagent.childThreadId &&
-            event.message.text === "Tests pass.",
-        ),
-        "the child's reply lands in its own thread",
-      );
-    }).pipe(Effect.provide(layerTest), Effect.scoped),
+  it.effect(
+    "links a child announced without state or a named sender, and does not cancel it on unknown",
+    () =>
+      Effect.gen(function* () {
+        const session = yield* openClaudeReplaySession(
+          [
+            ...claudeFrames.open,
+            ...claudeFrames.prompt(1),
+            claudeFrames.update(CLAUDE_ROOT_SESSION, {
+              sessionUpdate: "subagent_update",
+              sessionId: "child-1",
+            }),
+            claudeFrames.update("child-1", {
+              sessionUpdate: "session_message",
+              messageId: "delegation-1",
+              senderSessionId: null,
+              content: [{ type: "text", text: "Check the tests" }],
+            }),
+            claudeFrames.update("child-1", {
+              sessionUpdate: "agent_message_chunk",
+              messageId: "child-reply",
+              content: { type: "text", text: "Tests pass." },
+            }),
+            claudeFrames.childState(CLAUDE_ROOT_SESSION, "child-1", "unknown"),
+            claudeFrames.update("child-1", {
+              sessionUpdate: "state_update",
+              state: "idle",
+              stopReason: "end_turn",
+            }),
+            claudeFrames.idle("end_turn"),
+          ],
+          undefined,
+          true,
+          { source: "local", commandPath: "/opt/bin/qoder-agent-acp" },
+        );
+        yield* session.runtime.startTurn(session.turnInput(1));
+        const events = yield* session.until((event) => event.type === "turn.terminal");
+        const child = events.findLast((event) => event.type === "subagent.updated");
+        if (child?.type !== "subagent.updated") throw new Error("Missing subagent update");
+        assert.equal(child.subagent.prompt, "Check the tests");
+        assert.isFalse(
+          events.some(
+            (event) =>
+              event.type === "subagent.updated" &&
+              event.subagent.status !== "running" &&
+              event.subagent.status !== "completed",
+          ),
+          "an unknown state is not a cancellation",
+        );
+        assert.isTrue(
+          events.some(
+            (event) =>
+              event.type === "message.updated" &&
+              event.message.threadId === child.subagent.childThreadId &&
+              event.message.text === "Tests pass.",
+          ),
+          "the child's reply lands in its own thread",
+        );
+      }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
   it.effect("keeps a tool-launched subagent's output when the agent negotiates ACP v2", () =>

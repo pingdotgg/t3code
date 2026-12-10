@@ -40,8 +40,8 @@ export function extractAcpV2SubagentSessionEvent(
     const child = decodeChildState(update.raw);
     if (Option.isNone(child)) return;
     const { sessionId, state } = child.value;
-    // An announcement without state links the child and leaves its status unchanged.
-    if (state == null) {
+    // Without a state, or with "unknown" (not an outcome in ACP), only the parent link changes.
+    if (state == null || state.state === "unknown") {
       return { type: "state", childSessionId: sessionId, parentSessionId: notification.sessionId };
     }
     const unfinishedMessage = acpUnfinishedStopMessage(state.stopReason);
@@ -54,7 +54,7 @@ export function extractAcpV2SubagentSessionEvent(
           ? "running"
           : state.stopReason === "error" || unfinishedMessage !== undefined
             ? "failed"
-            : state.stopReason === "cancelled" || state.state === "unknown"
+            : state.stopReason === "cancelled"
               ? "cancelled"
               : "completed",
       result: state.error?.message ?? unfinishedMessage ?? null,
