@@ -23213,8 +23213,6 @@
   "39b83a62239554fc": "Restablecer la dirección de las barras de límites de uso al valor predeterminado",
   "1d28859f957f9a4b": "Usado",
   "4817dcff4ca87b3a": ["Debería haberse usado un ", ["elapsed"], "% a estas alturas"],
-  "3a0b06ce45547697": "Modelos gratuitos. Inicia sesión para usar Zen & Go u otros proveedores.",
-  "0cc20787d95bab6d": "Modelos gratuitos sin cuenta. Inicio de sesión en Zen & Go con 1 clic.",
   "61a7e09ecc3d7c50": "Iniciando la descarga de OpenCode…",
   "94f6b0418b3fad68": "Instala OpenCode 2 independiente.",
   "557302853a6fc25b": ["Mostrar todos (", ["count"], ")"],
@@ -23270,5 +23268,25 @@
   "c8c2075c3857e8da": "OpenCode no tiene modelos gratuitos ahora mismo. Inicia sesión en un agente abajo.",
   "a7c4dc2239de4b25": "Instala OpenCode y abre un hilo con sus modelos gratuitos, que OpenCode ofrece con límites de uso. No necesitas cuenta. O inicia sesión en un agente abajo.",
   "bba1e3a22505b87f": "Iniciando…",
-  "02f395a69ee5e5ab": "Empezar gratis"
+  "02f395a69ee5e5ab": "Empezar gratis",
+  "0b59cd5c218adfba": "Modelos gratuitos. Inicia sesión para los planes de pago Zen y Go de OpenCode u otros proveedores.",
+  "298ed15e47b0218e": ["Necesita ", ["tool"], " para instalarse"],
+  "b025ed2ab33fd4f4": "Modelos gratuitos, sin cuenta. O inicia sesión en los planes de pago Zen y Go de OpenCode.",
+  "fd96c484864d519a": "Casi listo.",
+  "7198ee0aaef64b3b": "Empieza tu primer chat.",
+  "8795d9bccb171260": ["Empieza tu primer chat en ", ["computer"], "."],
+  "cfa76a23bd86106f": "Gratis con OpenCode, o inicia sesión en un agente que ya usas.",
+  "6a4958b43d85b0db": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Mostrar ", ["count"], " herramienta omitida"],
+        "other": ["Mostrar ", ["count"], " herramientas omitidas"]
+      }
+    ]
+  ],
+  "67df75f8b823a34b": "No se pudo iniciar OpenCode. Inténtalo de nuevo o inicia sesión en un agente abajo.",
+  "6ab05d286639293e": "Instalando…",
+  "ff4ddd18251b857d": "Modelos gratuitos · Sin cuenta"
 }

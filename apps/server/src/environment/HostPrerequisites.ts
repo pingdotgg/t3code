@@ -38,7 +38,8 @@ type HostPrerequisiteFacts =
       readonly git: boolean;
       readonly curl: boolean;
       readonly packageManager: LinuxPackageManager | null;
-      readonly root: boolean;
+      // Root, sudo that runs without asking for a password, or neither.
+      readonly admin: "root" | "passwordlessSudo" | "password";
     }
   | {
       readonly platform: "win32";
@@ -65,11 +66,11 @@ function missingHostPrerequisites(facts: HostPrerequisiteFacts): HostPrerequisit
     case "linux": {
       const linuxFix = (pkg: string, download: string): HostPrerequisite["fix"] => {
         if (facts.packageManager === null) return { type: "download", url: download };
-        const sudo = facts.packageManager !== "brew" && !facts.root;
+        const sudo = facts.packageManager !== "brew" && facts.admin !== "root";
         return {
           type: "command",
           command: `${sudo ? "sudo " : ""}${LINUX_INSTALL[facts.packageManager]} ${pkg}`,
-          needsAdmin: sudo,
+          needsAdmin: sudo && facts.admin !== "passwordlessSudo",
         };
       };
       return [
@@ -119,6 +120,15 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => false),
     );
 
+  // `-n` fails instead of prompting, so this never waits on a password.
+  const passwordlessSudo = spawner
+    .exitCode(ChildProcess.make("sudo", ["-n", "true"], { stdin: "ignore" }))
+    .pipe(
+      Effect.timeout(Duration.seconds(5)),
+      Effect.map((code) => code === 0),
+      Effect.orElseSucceed(() => false),
+    );
+
   const fileExists = (filePath: string) =>
     fileSystem.exists(filePath).pipe(Effect.orElseSucceed(() => false));
 
@@ -148,13 +158,19 @@ const make = Effect.gen(function* () {
           break;
         }
       }
-      return {
-        platform,
-        git: yield* onPath("git"),
-        curl: yield* onPath("curl"),
-        packageManager,
-        root: typeof process.getuid === "function" && process.getuid() === 0,
-      };
+      const git = yield* onPath("git");
+      const curl = yield* onPath("curl");
+      const root = typeof process.getuid === "function" && process.getuid() === 0;
+      // sudo is only asked about when a fix would use it.
+      const admin = root
+        ? "root"
+        : (!git || !curl) &&
+            packageManager !== null &&
+            packageManager !== "brew" &&
+            (yield* passwordlessSudo)
+          ? "passwordlessSudo"
+          : "password";
+      return { platform, git, curl, packageManager, admin };
     }
     if (platform === "win32") {
       const enabled = yield* instances.listInstances;

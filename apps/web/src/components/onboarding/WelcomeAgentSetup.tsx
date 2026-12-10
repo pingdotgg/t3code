@@ -183,6 +183,7 @@ export function useWelcomeSetup({
   );
   // Each agent's running Set up, which Cancel and the page closing stop.
   const controllersRef = useRef(new Map<ProviderInstanceId, AbortController>());
+  const runningRef = useRef(new Map<ProviderInstanceId, Promise<boolean>>());
   // The agents whose sign-in already started for this Set up, or went to a terminal, so it starts
   // once by itself.
   const signInBegunRef = useRef(new Set<ProviderInstanceId>());
@@ -317,22 +318,23 @@ export function useWelcomeSetup({
     return outcome === true;
   };
 
-  // Turns the agent on and installs it. The step list shows how far it got.
+  // Turns the agent on and installs it. The step list shows how far it got. Resolves false when
+  // turning on or installing failed.
   const prepare = async (instanceId: ProviderInstanceId, signal: AbortSignal) => {
     let snapshot = await waitFor(instanceId, ({ step }) => step !== "wait", signal);
     // Each pass takes one step; a step the status does not move past in time ends the run.
     for (let pass = 0; snapshot !== null && pass < 4; pass += 1) {
       const { provider, step } = snapshot;
       if (step === "turnOn") {
-        if (!(await turnOn(provider))) return;
+        if (!(await turnOn(provider))) return false;
       } else if (step === "install") {
         // The server picks an install stream when it is subscribed, and Set up can have moved
         // Codex from its ChatGPT account installer to the CLI's since then.
         appAtomRegistry.refresh(installAtom(instanceId));
-        if (!(await install(provider, signal))) return;
+        if (!(await install(provider, signal))) return false;
         void refreshProviders({ environmentId, input: { instanceId } });
       } else {
-        return;
+        return true;
       }
       // The first status after a step can still be the old one, so wait for the step to change.
       snapshot = await waitFor(
@@ -341,35 +343,45 @@ export function useWelcomeSetup({
         AbortSignal.any([signal, AbortSignal.timeout(STEP_SETTLE_TIMEOUT_MS)]),
       );
     }
+    // Stopped, or a status that did not settle in time: the agent's status says what is left.
+    return true;
   };
 
   const runPrepare = (instanceId: ProviderInstanceId) => {
-    if (controllersRef.current.has(instanceId)) return;
+    const running = runningRef.current.get(instanceId);
+    if (running !== undefined) return running;
     const controller = new AbortController();
     controllersRef.current.set(instanceId, controller);
     setPreparing((current) => withId(current, instanceId, true));
-    void prepare(instanceId, controller.signal)
-      .catch(() => undefined)
-      .then(() => {
+    const run = prepare(instanceId, controller.signal)
+      .catch(() => false)
+      .then((ok) => {
         if (controllersRef.current.get(instanceId) === controller) {
           controllersRef.current.delete(instanceId);
+          runningRef.current.delete(instanceId);
         }
         if (!controller.signal.aborted) {
           setPreparing((current) => withId(current, instanceId, false));
         }
+        return ok;
       });
+    runningRef.current.set(instanceId, run);
+    return run;
   };
 
-  /** Queues agents in the order given and starts their installs at once. */
+  /**
+   * Queues agents in the order given and starts their installs at once. Resolves with whether each
+   * one turned on and installed.
+   */
   const start = (instanceIds: ReadonlyArray<ProviderInstanceId>) => {
     // An agent already queued keeps its Set up, including a sign-in handed to a terminal.
     for (const id of instanceIds) if (!queue.includes(id)) signInBegunRef.current.delete(id);
     setQueue((current) => enqueueSetup(current, instanceIds));
-    for (const id of instanceIds) runPrepare(id);
+    return Promise.all(instanceIds.map(runPrepare));
   };
 
   /** Tries the install again after it failed or stopped. */
-  const retryInstall = (instanceId: ProviderInstanceId) => runPrepare(instanceId);
+  const retryInstall = (instanceId: ProviderInstanceId) => void runPrepare(instanceId);
 
   const startSignIn = async (provider: ServerProvider, methodId: string | undefined) => {
     const instanceId = provider.instanceId;
@@ -454,6 +466,7 @@ export function useWelcomeSetup({
   const cancel = (instanceId: ProviderInstanceId) => {
     controllersRef.current.get(instanceId)?.abort();
     controllersRef.current.delete(instanceId);
+    runningRef.current.delete(instanceId);
     setPreparing((current) => withId(current, instanceId, false));
     setQueue((current) => current.filter((id) => id !== instanceId));
     // Only the install this page started: the stream can show another instance's install.
@@ -524,6 +537,8 @@ export function SetupAgentRow({
   waiting,
   primary,
   canSetUp,
+  freeOffered,
+  installBlockedBy,
   terminalAvailable,
   platform,
   setup,
@@ -541,6 +556,10 @@ export function SetupAgentRow({
   // The first agent to set up gets the filled Set up button.
   readonly primary: boolean;
   readonly canSetUp: boolean;
+  // The Start free row above already offers OpenCode's free models.
+  readonly freeOffered: boolean;
+  // A host tool the install needs and the host lacks, such as curl.
+  readonly installBlockedBy: string | null;
   // Whether this agent has a terminal command to fall back on.
   readonly terminalAvailable: boolean;
   readonly platform: Platform;
@@ -587,7 +606,9 @@ export function SetupAgentRow({
         <span className="inline-flex flex-wrap items-center gap-1.5">
           <ReadyMark />
           {isOpenCodeFreeReady ? (
-            <span>· {gt`Free models. Sign in for Zen & Go or other providers.`}</span>
+            <span>
+              · {gt`Free models. Sign in for OpenCode's paid Zen and Go plans, or other providers.`}
+            </span>
           ) : provider.auth.label ? (
             <span>· {provider.auth.label}</span>
           ) : null}
@@ -603,8 +624,10 @@ export function SetupAgentRow({
         gt`Checking…`
       ) : waiting ? (
         installedLine
-      ) : provider.driver === "opencode" ? (
-        gt`Free models, no account. 1-click Zen & Go sign-in.`
+      ) : installBlockedBy !== null ? (
+        gt`Needs ${{ tool: installBlockedBy }} to install`
+      ) : provider.driver === "opencode" && !freeOffered ? (
+        gt`Free models, no account. Or sign in to OpenCode's paid Zen and Go plans.`
       ) : (
         gt`Not set up`
       );
@@ -629,10 +652,10 @@ export function SetupAgentRow({
     ) : phase === "wait" ? null : (
       <Button
         size="xs"
-        variant={primary ? "default" : "outline"}
+        variant={primary && installBlockedBy === null ? "default" : "outline"}
         aria-label={gt`Set up ${{ agent: name }}`}
-        disabled={!canSetUp}
-        onClick={() => setup.start([instanceId])}
+        disabled={!canSetUp || installBlockedBy !== null}
+        onClick={() => void setup.start([instanceId])}
       >
         <T>Set up</T>
       </Button>

@@ -22913,8 +22913,6 @@
   "39b83a62239554fc": "Reset usage limit bar direction to default",
   "1d28859f957f9a4b": "Used",
   "4817dcff4ca87b3a": [["elapsed"], "% used by now"],
-  "3a0b06ce45547697": "Free models. Sign in for Zen & Go or other providers.",
-  "0cc20787d95bab6d": "Free models, no account. 1-click Zen & Go sign-in.",
   "61a7e09ecc3d7c50": "Starting OpenCode download…",
   "94f6b0418b3fad68": "Installs standalone OpenCode 2.",
   "557302853a6fc25b": ["Show all ", ["count"]],
@@ -22970,5 +22968,25 @@
   "c8c2075c3857e8da": "OpenCode has no free models right now. Sign in to an agent below instead.",
   "a7c4dc2239de4b25": "Installs OpenCode and opens a thread on its free models, which OpenCode provides with rate limits. No account needed. Or sign in to an agent below.",
   "bba1e3a22505b87f": "Starting…",
-  "02f395a69ee5e5ab": "Start free"
+  "02f395a69ee5e5ab": "Start free",
+  "0b59cd5c218adfba": "Free models. Sign in for OpenCode's paid Zen and Go plans, or other providers.",
+  "298ed15e47b0218e": ["Needs ", ["tool"], " to install"],
+  "b025ed2ab33fd4f4": "Free models, no account. Or sign in to OpenCode's paid Zen and Go plans.",
+  "fd96c484864d519a": "Almost set.",
+  "7198ee0aaef64b3b": "Start your first chat.",
+  "8795d9bccb171260": ["Start your first chat on ", ["computer"], "."],
+  "cfa76a23bd86106f": "Free with OpenCode, or sign in to an agent you already use.",
+  "6a4958b43d85b0db": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Show ", ["count"], " skipped tool"],
+        "other": ["Show ", ["count"], " skipped tools"]
+      }
+    ]
+  ],
+  "67df75f8b823a34b": "Could not start OpenCode. Try again, or sign in to an agent below.",
+  "6ab05d286639293e": "Installing…",
+  "ff4ddd18251b857d": "Free models · No account"
 }

@@ -1,4 +1,10 @@
-import type { HostPrerequisiteKind, ServerProvider } from "@t3tools/contracts";
+import type {
+  HostPrerequisite,
+  HostPrerequisiteKind,
+  ProviderInstanceId,
+  ServerProvider,
+} from "@t3tools/contracts";
+import { isVendorCliInstallDriver } from "@t3tools/shared/vendorCliInstall";
 
 /** Tool names stay English in every language. */
 export const HOST_PREREQUISITE_NAMES: Record<HostPrerequisiteKind, string> = {
@@ -37,4 +43,59 @@ export function freeStartProvider(providers: ReadonlyArray<ServerProvider>): Ser
 /** Ready on free models with nothing to pick from means OpenCode is offering none right now. */
 export function freeModelsUnavailable(provider: ServerProvider): boolean {
   return isProviderReadyForPrompt(provider) && provider.models.length === 0;
+}
+
+/**
+ * The host tool an agent's install needs but the host lacks, or null. The vendors' install
+ * scripts download with curl; OpenCode's managed install does not.
+ */
+export function installBlockedBy(
+  provider: ServerProvider,
+  missing: ReadonlyArray<HostPrerequisite>,
+): HostPrerequisiteKind | null {
+  if (provider.installed || !isVendorCliInstallDriver(provider.driver)) return null;
+  return missing.some((item) => item.kind === "curl") ? "curl" : null;
+}
+
+/**
+ * Start free from the click until the first thread opens. Each start is a new attempt, and a
+ * result from an older attempt is dropped.
+ */
+export type FreeStartState =
+  | { readonly phase: "idle"; readonly attempt: number }
+  | {
+      readonly phase: "installing" | "starting" | "opening" | "failed";
+      readonly attempt: number;
+      readonly instanceId: ProviderInstanceId;
+    };
+
+export type FreeStartEvent =
+  | { readonly type: "start"; readonly instanceId: ProviderInstanceId }
+  // The agent is on and installed.
+  | { readonly type: "installed"; readonly attempt: number }
+  // The agent is ready on free models, so the first thread opens.
+  | { readonly type: "ready"; readonly attempt: number }
+  // Install, start, or opening the thread failed or took too long.
+  | { readonly type: "failed"; readonly attempt: number }
+  | { readonly type: "cancel" };
+
+export const FREE_START_IDLE: FreeStartState = { phase: "idle", attempt: 0 };
+
+export function freeStartTransition(state: FreeStartState, event: FreeStartEvent): FreeStartState {
+  if (event.type === "start") {
+    if (state.phase === "installing" || state.phase === "starting" || state.phase === "opening") {
+      return state;
+    }
+    return { phase: "installing", attempt: state.attempt + 1, instanceId: event.instanceId };
+  }
+  if (event.type === "cancel") return { phase: "idle", attempt: state.attempt };
+  if (state.phase === "idle" || event.attempt !== state.attempt) return state;
+  switch (event.type) {
+    case "installed":
+      return state.phase === "installing" ? { ...state, phase: "starting" } : state;
+    case "ready":
+      return state.phase === "starting" ? { ...state, phase: "opening" } : state;
+    case "failed":
+      return state.phase === "failed" ? state : { ...state, phase: "failed" };
+  }
 }

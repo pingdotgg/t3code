@@ -23054,8 +23054,6 @@
   "39b83a62239554fc": "Återställ riktning för användningsgränsstaplar till standard",
   "1d28859f957f9a4b": "Använt",
   "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"],
-  "3a0b06ce45547697": "Gratismodeller. Logga in för Zen & Go eller andra leverantörer.",
-  "0cc20787d95bab6d": "Gratismodeller utan konto. Inloggning till Zen & Go med 1 klick.",
   "61a7e09ecc3d7c50": "Startar nedladdning av OpenCode…",
   "94f6b0418b3fad68": "Installerar fristående OpenCode 2.",
   "557302853a6fc25b": ["Visa alla ", ["count"]],
@@ -23111,5 +23109,25 @@
   "c8c2075c3857e8da": "OpenCode har inga gratismodeller just nu. Logga in på en agent nedan i stället.",
   "a7c4dc2239de4b25": "Installerar OpenCode och öppnar en tråd med dess gratismodeller, som OpenCode tillhandahåller med begränsningar. Inget konto behövs. Eller logga in på en agent nedan.",
   "bba1e3a22505b87f": "Startar…",
-  "02f395a69ee5e5ab": "Börja gratis"
+  "02f395a69ee5e5ab": "Börja gratis",
+  "0b59cd5c218adfba": "Gratismodeller. Logga in för OpenCodes betalplaner Zen och Go eller andra leverantörer.",
+  "298ed15e47b0218e": ["Behöver ", ["tool"], " för att installeras"],
+  "b025ed2ab33fd4f4": "Gratismodeller, inget konto. Eller logga in på OpenCodes betalplaner Zen och Go.",
+  "fd96c484864d519a": "Nästan klart.",
+  "7198ee0aaef64b3b": "Starta din första chatt.",
+  "8795d9bccb171260": ["Starta din första chatt på ", ["computer"], "."],
+  "cfa76a23bd86106f": "Gratis med OpenCode, eller logga in på en agent du redan använder.",
+  "6a4958b43d85b0db": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Visa ", ["count"], " överhoppat verktyg"],
+        "other": ["Visa ", ["count"], " överhoppade verktyg"]
+      }
+    ]
+  ],
+  "67df75f8b823a34b": "Det gick inte att starta OpenCode. Försök igen eller logga in på en agent nedan.",
+  "6ab05d286639293e": "Installerar…",
+  "ff4ddd18251b857d": "Gratismodeller · Inget konto"
 }

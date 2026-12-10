@@ -24848,8 +24848,6 @@
   "39b83a62239554fc": "Zresetuj kierunek pasków limitów użycia do domyślnego",
   "1d28859f957f9a4b": "Wykorzystano",
   "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"],
-  "3a0b06ce45547697": "Darmowe modele. Zaloguj się, aby korzystać z Zen & Go lub innych dostawców.",
-  "0cc20787d95bab6d": "Darmowe modele bez konta. Logowanie do Zen & Go jednym kliknięciem.",
   "61a7e09ecc3d7c50": "Rozpoczynanie pobierania OpenCode…",
   "94f6b0418b3fad68": "Instaluje samodzielną wersję OpenCode 2.",
   "557302853a6fc25b": ["Pokaż wszystkie (", ["count"], ")"],
@@ -24905,5 +24903,27 @@
   "c8c2075c3857e8da": "OpenCode nie ma teraz darmowych modeli. Zamiast tego zaloguj się do agenta poniżej.",
   "a7c4dc2239de4b25": "Instaluje OpenCode i otwiera wątek z darmowymi modelami, które OpenCode udostępnia z limitami. Konto nie jest potrzebne. Możesz też zalogować się do agenta poniżej.",
   "bba1e3a22505b87f": "Uruchamianie…",
-  "02f395a69ee5e5ab": "Zacznij za darmo"
+  "02f395a69ee5e5ab": "Zacznij za darmo",
+  "0b59cd5c218adfba": "Darmowe modele. Zaloguj się, aby korzystać z płatnych planów Zen i Go od OpenCode lub innych dostawców.",
+  "298ed15e47b0218e": ["Do instalacji potrzebny jest ", ["tool"]],
+  "b025ed2ab33fd4f4": "Darmowe modele, bez konta. Albo zaloguj się do płatnych planów Zen i Go od OpenCode.",
+  "fd96c484864d519a": "Prawie gotowe.",
+  "7198ee0aaef64b3b": "Rozpocznij pierwszy czat.",
+  "8795d9bccb171260": ["Rozpocznij pierwszy czat na ", ["computer"], "."],
+  "cfa76a23bd86106f": "Za darmo z OpenCode albo zaloguj się do agenta, którego już używasz.",
+  "6a4958b43d85b0db": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Pokaż ", ["count"], " pominięte narzędzie"],
+        "few": ["Pokaż ", ["count"], " pominięte narzędzia"],
+        "many": ["Pokaż ", ["count"], " pominiętych narzędzi"],
+        "other": ["Pokaż ", ["count"], " pominiętego narzędzia"]
+      }
+    ]
+  ],
+  "67df75f8b823a34b": "Nie udało się uruchomić OpenCode. Spróbuj ponownie lub zaloguj się do agenta poniżej.",
+  "6ab05d286639293e": "Instalowanie…",
+  "ff4ddd18251b857d": "Darmowe modele · Bez konta"
 }

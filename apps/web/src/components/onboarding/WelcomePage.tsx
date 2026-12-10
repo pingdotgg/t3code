@@ -14,10 +14,14 @@ import type {
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { resolveProviderInstanceDisplayName as agentName } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
+  FREE_START_IDLE,
   freeModelsUnavailable,
   freeStartProvider,
+  freeStartTransition,
   HOST_PREREQUISITE_NAMES,
+  installBlockedBy,
   isProviderReadyForPrompt,
+  type FreeStartState,
 } from "@t3tools/client-runtime/state/first-agent";
 import {
   isAtomCommandInterrupted,
@@ -50,7 +54,7 @@ import {
   WrenchIcon,
 } from "lucide-react";
 import { msg, T, useGT, useLocale, useMessages, Var, plural, part } from "gt-react";
-import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useReducer, useRef, useState, type ReactNode } from "react";
 
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { MOBILE_APP_URL } from "../../branding";
@@ -309,6 +313,7 @@ export function WelcomePage({
   const newCount = selected.filter(projectImport.isNew).length;
   const { scratchEnvironmentId, openScratchProject } = useScratchProject();
   // Start free lands in a thread without a project on this computer, on OpenCode's default model.
+  // Resolves false when setup could not finish.
   const startFree = async (provider: ServerProvider) => {
     const project =
       scratchEnvironmentId(environmentId) === environmentId
@@ -316,7 +321,7 @@ export function WelcomePage({
         : null;
     const providers = appAtomRegistry.get(serverEnvironment.providersValueAtom(environmentId));
     const model = getDefaultProviderInstanceModel(providers ?? [], provider.instanceId);
-    await finish(
+    return finish(
       project === null ? undefined : scopeProjectRef(project.environmentId, project.id),
       undefined,
       0,
@@ -419,34 +424,45 @@ export function WelcomePage({
 /** A bright first sentence and a muted second one, as on the phone's Welcome. */
 function WelcomeHeadline({
   readyCount,
+  toolsMissing,
+  freeOffered,
   label,
   action,
 }: {
   readonly readyCount: number;
+  // A tool setup needs is missing and not skipped, so the user is not done yet.
+  readonly toolsMissing: boolean;
+  // Start free is offered, which needs no install, sign-in, or code from the user.
+  readonly freeOffered: boolean;
   // Another computer's name; the primary computer needs none.
   readonly label: string | null;
   // Sits at the end of the headline, such as Set up all.
   readonly action: ReactNode;
 }) {
   const gt = useGT();
+  const agentsReady = gt`${plural(
+    { count: readyCount },
+    {
+      one: part`${{ count: readyCount }} agent ready.`,
+      other: part`${{ count: readyCount }} agents ready.`,
+    },
+  )}`;
   const [bright, muted] =
     readyCount > 0
-      ? [
-          gt`You're set.`,
-          gt`${plural(
-            { count: readyCount },
-            {
-              one: part`${{ count: readyCount }} agent ready.`,
-              other: part`${{ count: readyCount }} agents ready.`,
-            },
-          )}`,
-        ]
-      : [
-          label === null
-            ? gt`Set up your agents.`
-            : gt`Set up your agents on ${{ computer: label }}.`,
-          gt`Install, sign in, paste a code.`,
-        ];
+      ? [toolsMissing ? gt`Almost set.` : gt`You're set.`, agentsReady]
+      : freeOffered
+        ? [
+            label === null
+              ? gt`Start your first chat.`
+              : gt`Start your first chat on ${{ computer: label }}.`,
+            gt`Free with OpenCode, or sign in to an agent you already use.`,
+          ]
+        : [
+            label === null
+              ? gt`Set up your agents.`
+              : gt`Set up your agents on ${{ computer: label }}.`,
+            gt`Install, sign in, paste a code.`,
+          ];
   return (
     <div className="flex flex-wrap items-center justify-between gap-3">
       <h1 className="text-2xl font-semibold tracking-tight text-foreground">
@@ -516,23 +532,43 @@ function WelcomeSection({
 
 const SkippedPrerequisites = Schema.Array(Schema.String);
 
-/**
- * Tools the computer is missing, each with a fix that runs here when it needs no administrator
- * password. Checks again when a fix's command ends and when the window regains focus, since the
- * macOS and Windows installers finish in their own windows. Every row can be skipped.
- */
-function PrerequisitesSection({ environmentId }: { readonly environmentId: EnvironmentId }) {
-  const gt = useGT();
-  const prerequisites = useEnvironmentQuery(
+/** What the computer is missing, and which of those the user skipped on this browser. */
+function useHostPrerequisites(environmentId: EnvironmentId) {
+  const query = useEnvironmentQuery(
     serverEnvironment.hostPrerequisites({ environmentId, input: {} }),
   );
-  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
-  const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const [skipped, setSkipped] = useLocalStorage(
     `t3code:welcome-skipped-prerequisites:${environmentId}`,
     [],
     SkippedPrerequisites,
   );
+  const all = query.data?.missing ?? [];
+  const missing = all.filter((item) => !skipped.includes(item.kind));
+  return {
+    all,
+    missing,
+    skippedCount: all.length - missing.length,
+    skip: (kind: HostPrerequisite["kind"]) => setSkipped([...skipped, kind]),
+    showSkipped: () => setSkipped([]),
+    refresh: query.refresh,
+  };
+}
+
+/**
+ * Tools the computer is missing, each with a fix that runs here when it needs no administrator
+ * password. Checks again when a fix's command ends and when the window regains focus, since the
+ * macOS and Windows installers finish in their own windows. Every row can be skipped and shown again.
+ */
+function PrerequisitesSection({
+  environmentId,
+  prerequisites,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly prerequisites: ReturnType<typeof useHostPrerequisites>;
+}) {
+  const gt = useGT();
+  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const [fixing, setFixing] = useState<HostPrerequisite | null>(null);
   const recheck = useEffectEvent(prerequisites.refresh);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an installer that runs in its own window ends unseen, so returning to this window checks again
@@ -541,10 +577,8 @@ function PrerequisitesSection({ environmentId }: { readonly environmentId: Envir
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
   }, []);
-  const missing = (prerequisites.data?.missing ?? []).filter(
-    (item) => !skipped.includes(item.kind),
-  );
-  if (missing.length === 0 && fixing === null) return null;
+  const { missing, skippedCount } = prerequisites;
+  if (missing.length === 0 && fixing === null && skippedCount === 0) return null;
   const reason = (kind: HostPrerequisite["kind"]) => {
     switch (kind) {
       case "developerTools":
@@ -570,9 +604,22 @@ function PrerequisitesSection({ environmentId }: { readonly environmentId: Envir
           canRun={canOperateTerminal && serverConfig !== null}
           running={fixing?.kind === item.kind}
           onRun={() => setFixing(item)}
-          onSkip={() => setSkipped([...skipped, item.kind])}
+          onSkip={() => prerequisites.skip(item.kind)}
         />
       ))}
+      {skippedCount > 0 ? (
+        <div className="flex min-h-10 items-center pl-8 text-xs">
+          <InlineButton tone="muted" onClick={prerequisites.showSkipped}>
+            {gt`${plural(
+              { count: skippedCount },
+              {
+                one: part`Show ${{ count: skippedCount }} skipped tool`,
+                other: part`Show ${{ count: skippedCount }} skipped tools`,
+              },
+            )}`}
+          </InlineButton>
+        </div>
+      ) : null}
       {fixing !== null && fixing.fix.type === "command" && serverConfig !== null ? (
         <AgentInstallTerminal
           key={fixing.kind}
@@ -705,6 +752,8 @@ const isImportSource = Schema.is(AgentSessionSource);
 
 const ACP_REGISTRY_DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
 const OPENCODE_DRIVER_KIND = ProviderDriverKind.make("opencode");
+// OpenCode's server usually reports ready seconds after install; past this, Start free offers a retry.
+const FREE_START_READY_TIMEOUT_MS = 120_000;
 
 /** The headline, with Set up all, and the agents: one first-class agent open at a time. */
 function AgentsSection({
@@ -721,8 +770,8 @@ function AgentsSection({
   readonly setupInstanceId: ProviderInstanceId | undefined;
   // The project scan only reads agents that are on, so turning one on can find more history.
   readonly onImportSourceEnabled: () => void;
-  // Opens the first thread once Start free's agent is ready.
-  readonly onStartFree: (provider: ServerProvider) => Promise<void>;
+  // Opens the first thread once Start free's agent is ready; false when that failed.
+  readonly onStartFree: (provider: ServerProvider) => Promise<boolean>;
 }) {
   const { serverConfig, checking, readyCount, firstClass, found, available } =
     useWelcomeAgents(environmentId);
@@ -741,9 +790,8 @@ function AgentsSection({
   const [optionalSignInIds, setOptionalSignInIds] = useState<ReadonlySet<ProviderInstanceId>>(
     () => new Set(),
   );
-  // The OpenCode instance Start free is setting up; the page lands once it is ready.
-  const [freeStartId, setFreeStartId] = useState<ProviderInstanceId | null>(null);
-  const freeLandingRef = useRef(false);
+  const [freeStart, dispatchFreeStart] = useReducer(freeStartTransition, FREE_START_IDLE);
+  const prerequisites = useHostPrerequisites(environmentId);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the environment to refresh its provider list when the environment changes
   useEffect(() => {
@@ -872,7 +920,9 @@ function AgentsSection({
         (provider) => provider.instanceId === instanceId && phaseOf(provider) === "done",
       ),
     onCancel: (instanceId) => {
-      if (freeStartId === instanceId) setFreeStartId(null);
+      if (freeStart.phase !== "idle" && freeStart.instanceId === instanceId) {
+        dispatchFreeStart({ type: "cancel" });
+      }
       if (optionalSignInIds.has(instanceId)) {
         setOptionalSignInIds((current) => {
           const next = new Set(current);
@@ -884,7 +934,14 @@ function AgentsSection({
     },
   });
   const canSetUp = canManageProviders && serverConfig !== null;
-  const toSetUp = firstClass.filter((provider) => stepOf(provider) !== "done");
+  // Installs that would fail for a tool the computer lacks wait for it, even if it was skipped.
+  const blockedBy = (provider: ServerProvider) => {
+    const kind = installBlockedBy(provider, prerequisites.all);
+    return kind === null ? null : HOST_PREREQUISITE_NAMES[kind];
+  };
+  const toSetUp = firstClass.filter(
+    (provider) => stepOf(provider) !== "done" && blockedBy(provider) === null,
+  );
   const needsWork = (instanceId: ProviderInstanceId) =>
     firstClass.some(
       (provider) => provider.instanceId === instanceId && phaseOf(provider) !== "done",
@@ -896,28 +953,54 @@ function AgentsSection({
       next.add(instanceId);
       return next;
     });
-    setup.start([instanceId]);
+    void setup.start([instanceId]);
   };
 
-  // Offered while no agent is ready; sign-in stays below it as the other way in.
+  // Offered while no agent is ready; sign-in stays below it as the other way in. Once pressed, the
+  // row stays until the first thread opens, whatever the agent's status does meanwhile.
   const freeProvider =
-    readyCount === 0 || freeStartId !== null ? freeStartProvider(firstClass) : null;
-  const freeStarting = freeProvider !== null && freeStartId === freeProvider.instanceId;
-  const freeReady =
-    freeStarting && isProviderReadyForPrompt(freeProvider) && !freeModelsUnavailable(freeProvider);
+    freeStart.phase !== "idle"
+      ? (firstClass.find((provider) => provider.instanceId === freeStart.instanceId) ?? null)
+      : readyCount === 0
+        ? freeStartProvider(firstClass)
+        : null;
+  const freeShown = freeStart.phase !== "idle" || freeProvider !== null;
   // OpenCode installed but offering no free models: the normal setup stays, with a note.
-  const freeEmpty = freeStarting && freeModelsUnavailable(freeProvider);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lands in the first thread once the server reports Start free's agent ready, which can be minutes after the click
+  const freeEmpty =
+    freeStart.phase !== "idle" && freeProvider !== null && freeModelsUnavailable(freeProvider);
+  const freeReady =
+    freeStart.phase === "starting" &&
+    freeProvider !== null &&
+    isProviderReadyForPrompt(freeProvider) &&
+    !freeEmpty;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the first thread once the server reports Start free's agent ready, which can be minutes after the click
   useEffect(() => {
-    if (!freeReady || freeProvider === null || freeLandingRef.current) return;
-    freeLandingRef.current = true;
-    void onStartFree(freeProvider).finally(() => {
-      freeLandingRef.current = false;
+    const { attempt } = freeStart;
+    if (freeStart.phase === "starting" && freeEmpty) {
+      dispatchFreeStart({ type: "failed", attempt });
+      return;
+    }
+    if (!freeReady || freeProvider === null) return;
+    dispatchFreeStart({ type: "ready", attempt });
+    void onStartFree(freeProvider).then((opened) => {
+      if (!opened) dispatchFreeStart({ type: "failed", attempt });
     });
-  }, [freeProvider, freeReady, onStartFree]);
-  const startFree = (provider: ServerProvider) => {
-    setFreeStartId(provider.instanceId);
-    setup.start([provider.instanceId]);
+  }, [freeEmpty, freeProvider, freeReady, freeStart, onStartFree]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- bounds the wait for the server to report OpenCode ready, so Start free ends in a retry instead of waiting forever
+  useEffect(() => {
+    if (freeStart.phase !== "starting") return;
+    const { attempt } = freeStart;
+    const timer = window.setTimeout(
+      () => dispatchFreeStart({ type: "failed", attempt }),
+      FREE_START_READY_TIMEOUT_MS,
+    );
+    return () => window.clearTimeout(timer);
+  }, [freeStart]);
+  const startFree = async (provider: ServerProvider) => {
+    const attempt = freeStart.attempt + 1;
+    dispatchFreeStart({ type: "start", instanceId: provider.instanceId });
+    const [installed] = await setup.start([provider.instanceId]);
+    dispatchFreeStart({ type: installed ? "installed" : "failed", attempt });
   };
 
   // A chat banner's Set up opens this page to set up its agent; that waits for the agent's status.
@@ -928,7 +1011,7 @@ function AgentsSection({
     if (bannerSetupStartedRef.current || setupInstanceId === undefined) return;
     if (!canSetUp || !bannerAgentListed) return;
     bannerSetupStartedRef.current = true;
-    setup.start([setupInstanceId]);
+    void setup.start([setupInstanceId]);
   }, [bannerAgentListed, canSetUp, setup, setupInstanceId]);
 
   const settingsAction = (provider: ServerProvider, actionLabel: string) => (
@@ -1007,6 +1090,8 @@ function AgentsSection({
     <>
       <WelcomeHeadline
         readyCount={readyCount}
+        toolsMissing={prerequisites.missing.length > 0}
+        freeOffered={freeShown}
         label={isPrimary ? null : label}
         action={
           toSetUp.length > 1 ? (
@@ -1016,7 +1101,7 @@ function AgentsSection({
               disabled={
                 !canSetUp || toSetUp.every((provider) => setup.queue.includes(provider.instanceId))
               }
-              onClick={() => setup.start(toSetUp.map((provider) => provider.instanceId))}
+              onClick={() => void setup.start(toSetUp.map((provider) => provider.instanceId))}
             >
               <T>Set up all</T>
             </Button>
@@ -1024,14 +1109,16 @@ function AgentsSection({
         }
       />
       <div className="mt-10 border-t border-border/60">
-        <PrerequisitesSection environmentId={environmentId} />
+        <PrerequisitesSection environmentId={environmentId} prerequisites={prerequisites} />
         <WelcomeSection title={gt`Agents`}>
-          {freeProvider !== null ? (
+          {freeShown ? (
             <StartFreeRow
-              starting={freeStarting && (setup.preparing.has(freeProvider.instanceId) || freeReady)}
+              state={freeStart}
               empty={freeEmpty}
-              disabled={!canSetUp}
-              onStart={() => startFree(freeProvider)}
+              disabled={!canSetUp || freeProvider === null}
+              onStart={() => {
+                if (freeProvider !== null) void startFree(freeProvider);
+              }}
             />
           ) : null}
           {firstClass.map((provider) => (
@@ -1047,8 +1134,10 @@ function AgentsSection({
                 setup.queue.includes(provider.instanceId) &&
                 needsWork(provider.instanceId)
               }
-              primary={freeProvider === null && toSetUp[0] === provider && openId === null}
+              primary={!freeShown && toSetUp[0] === provider && openId === null}
               canSetUp={canSetUp}
+              freeOffered={freeShown}
+              installBlockedBy={blockedBy(provider)}
               terminalAvailable={
                 canOperateTerminal && terminalCommandFor(provider, serverConfig) !== null
               }
@@ -1168,17 +1257,19 @@ function AgentsSection({
 
 /** The no-account way in: OpenCode's free models, with signing in to an agent below as the other way. */
 function StartFreeRow({
-  starting,
+  state,
   empty,
   disabled,
   onStart,
 }: {
-  readonly starting: boolean;
+  readonly state: FreeStartState;
   // OpenCode is ready but its server lists no free models right now.
   readonly empty: boolean;
   readonly disabled: boolean;
   readonly onStart: () => void;
 }) {
+  const busy =
+    state.phase === "installing" || state.phase === "starting" || state.phase === "opening";
   return (
     <div className="flex min-h-10 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border/60 pt-1 pb-3">
       <RowIcon>
@@ -1195,6 +1286,8 @@ function StartFreeRow({
         <span className="block text-xs text-muted-foreground">
           {empty ? (
             <T>OpenCode has no free models right now. Sign in to an agent below instead.</T>
+          ) : state.phase === "failed" ? (
+            <T>Could not start OpenCode. Try again, or sign in to an agent below.</T>
           ) : (
             <T>
               Installs OpenCode and opens a thread on its free models, which OpenCode provides with
@@ -1203,8 +1296,16 @@ function StartFreeRow({
           )}
         </span>
       </span>
-      <Button size="sm" disabled={disabled || starting || empty} onClick={onStart}>
-        {starting ? <T>Starting…</T> : <T>Start free</T>}
+      <Button size="sm" disabled={disabled || busy || empty} onClick={onStart}>
+        {state.phase === "installing" ? (
+          <T>Installing…</T>
+        ) : busy ? (
+          <T>Starting…</T>
+        ) : state.phase === "failed" ? (
+          <T>Try again</T>
+        ) : (
+          <T>Start free</T>
+        )}
       </Button>
     </div>
   );

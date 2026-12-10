@@ -23284,8 +23284,6 @@
   "39b83a62239554fc": "Richtung der Nutzungslimit-Balken auf Standard zurücksetzen",
   "1d28859f957f9a4b": "Verbraucht",
   "4817dcff4ca87b3a": [["elapsed"], " % sollten jetzt verbraucht sein"],
-  "3a0b06ce45547697": "Kostenlose Modelle. Melde dich für Zen & Go oder andere Anbieter an.",
-  "0cc20787d95bab6d": "Kostenlose Modelle ohne Konto. 1-Klick-Anmeldung für Zen & Go.",
   "61a7e09ecc3d7c50": "OpenCode-Download wird gestartet…",
   "94f6b0418b3fad68": "Installiert eigenständiges OpenCode 2.",
   "557302853a6fc25b": ["Alle ", ["count"], " anzeigen"],
@@ -23341,5 +23339,25 @@
   "c8c2075c3857e8da": "OpenCode bietet gerade keine kostenlosen Modelle an. Melde dich stattdessen unten bei einem Agenten an.",
   "a7c4dc2239de4b25": "Installiert OpenCode und öffnet einen Thread mit seinen kostenlosen Modellen, die OpenCode mit Ratenlimits bereitstellt. Kein Konto nötig. Oder melde dich unten bei einem Agenten an.",
   "bba1e3a22505b87f": "Wird gestartet…",
-  "02f395a69ee5e5ab": "Kostenlos starten"
+  "02f395a69ee5e5ab": "Kostenlos starten",
+  "0b59cd5c218adfba": "Kostenlose Modelle. Melde dich für die kostenpflichtigen Zen- und Go-Tarife von OpenCode oder andere Anbieter an.",
+  "298ed15e47b0218e": ["Zur Installation wird ", ["tool"], " benötigt"],
+  "b025ed2ab33fd4f4": "Kostenlose Modelle, kein Konto. Oder melde dich für die kostenpflichtigen Zen- und Go-Tarife von OpenCode an.",
+  "fd96c484864d519a": "Fast fertig.",
+  "7198ee0aaef64b3b": "Starte deinen ersten Chat.",
+  "8795d9bccb171260": ["Starte deinen ersten Chat auf ", ["computer"], "."],
+  "cfa76a23bd86106f": "Kostenlos mit OpenCode, oder melde dich bei einem Agenten an, den du schon nutzt.",
+  "6a4958b43d85b0db": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " übersprungenes Tool anzeigen"],
+        "other": [["count"], " übersprungene Tools anzeigen"]
+      }
+    ]
+  ],
+  "67df75f8b823a34b": "OpenCode konnte nicht gestartet werden. Versuche es erneut oder melde dich unten bei einem Agenten an.",
+  "6ab05d286639293e": "Wird installiert…",
+  "ff4ddd18251b857d": "Kostenlose Modelle · Kein Konto"
 }

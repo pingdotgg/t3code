@@ -23320,8 +23320,6 @@
   "39b83a62239554fc": "Réinitialiser le sens des barres de limite d’utilisation à la valeur par défaut",
   "1d28859f957f9a4b": "Utilisé",
   "4817dcff4ca87b3a": [["elapsed"], " % utilisé à ce stade"],
-  "3a0b06ce45547697": "Modèles gratuits. Connectez-vous pour Zen & Go ou d’autres fournisseurs.",
-  "0cc20787d95bab6d": "Modèles gratuits sans compte. Connexion à Zen & Go en 1 clic.",
   "61a7e09ecc3d7c50": "Démarrage du téléchargement d’OpenCode…",
   "94f6b0418b3fad68": "Installe OpenCode 2 autonome.",
   "557302853a6fc25b": ["Afficher les ", ["count"]],
@@ -23377,5 +23375,25 @@
   "c8c2075c3857e8da": "OpenCode n'a pas de modèles gratuits pour le moment. Connectez-vous plutôt à un agent ci-dessous.",
   "a7c4dc2239de4b25": "Installe OpenCode et ouvre un fil avec ses modèles gratuits, fournis par OpenCode avec des limites d'utilisation. Aucun compte requis. Ou connectez-vous à un agent ci-dessous.",
   "bba1e3a22505b87f": "Démarrage…",
-  "02f395a69ee5e5ab": "Commencer gratuitement"
+  "02f395a69ee5e5ab": "Commencer gratuitement",
+  "0b59cd5c218adfba": "Modèles gratuits. Connectez-vous pour les offres payantes Zen et Go d'OpenCode ou d'autres fournisseurs.",
+  "298ed15e47b0218e": ["Nécessite ", ["tool"], " pour s'installer"],
+  "b025ed2ab33fd4f4": "Modèles gratuits, sans compte. Ou connectez-vous aux offres payantes Zen et Go d'OpenCode.",
+  "fd96c484864d519a": "Presque prêt.",
+  "7198ee0aaef64b3b": "Lancez votre premier chat.",
+  "8795d9bccb171260": ["Lancez votre premier chat sur ", ["computer"], "."],
+  "cfa76a23bd86106f": "Gratuit avec OpenCode, ou connectez-vous à un agent que vous utilisez déjà.",
+  "6a4958b43d85b0db": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Afficher ", ["count"], " outil ignoré"],
+        "other": ["Afficher ", ["count"], " outils ignorés"]
+      }
+    ]
+  ],
+  "67df75f8b823a34b": "Impossible de démarrer OpenCode. Réessayez ou connectez-vous à un agent ci-dessous.",
+  "6ab05d286639293e": "Installation…",
+  "ff4ddd18251b857d": "Modèles gratuits · Sans compte"
 }
