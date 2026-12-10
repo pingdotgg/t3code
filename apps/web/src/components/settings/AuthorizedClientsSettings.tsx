@@ -229,10 +229,12 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
     window.isSecureContext &&
     navigator.clipboard?.writeText != null;
 
-  const { copyToClipboard } = useCopyToClipboard<{
+  const [lastCopiedKind, setLastCopiedKind] = useState<"code" | "link" | null>(null);
+  const { copyToClipboard, isCopied } = useCopyToClipboard<{
     value: string;
     kind: "code" | "hosted-link" | "link";
   }>({
+    onCopy: ({ kind }) => setLastCopiedKind(kind === "code" ? "code" : "link"),
     onError: (error, { value, kind }) => {
       // Captured per attempt so concurrent copies cannot make the dialog
       // reveal a different value than the one that failed.
@@ -260,6 +262,9 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
 
   const copyKindForUrl = (url: string): "hosted-link" | "link" =>
     isHostedAppPairingUrl(url) ? "hosted-link" : "link";
+
+  const isCodeCopied = isCopied && lastCopiedKind === "code";
+  const isLinkCopied = isCopied && lastCopiedKind === "link";
 
   const handleCopyCode = () => {
     if (credential) copyPairingValue(credential, "code");
@@ -333,7 +338,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
             {!credential ? null : canCopyToClipboard ? (
               shareablePairingUrl ? null : (
                 <Button size="xs" variant="outline" onClick={handleCopyCode}>
-                  <T>Copy code</T>
+                  {isCodeCopied ? <T>Copied</T> : <T>Copy code</T>}
                 </Button>
               )
             ) : (
@@ -384,7 +389,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
                 </Button>
                 {canCopyToClipboard ? (
                   <Button variant="outline" onClick={handleCopyCode}>
-                    <T>Copy code</T>
+                    {isCodeCopied ? <T>Copied</T> : <T>Copy code</T>}
                   </Button>
                 ) : null}
               </DialogFooter>
@@ -462,11 +467,11 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
                 className="shrink-0"
                 onClick={() => copyPairingValue(qrPairingUrl, copyKindForUrl(qrPairingUrl))}
               >
-                <T>Copy link</T>
+                {isLinkCopied ? <T>Copied</T> : <T>Copy link</T>}
               </Button>
             </div>
             <Button size="xs" variant="ghost" onClick={handleCopyCode}>
-              <T>Copy code only</T>
+              {isCodeCopied ? <T>Copied</T> : <T>Copy code only</T>}
             </Button>
           </div>
           {canRenderQrForSelection ? (
