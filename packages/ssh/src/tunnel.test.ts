@@ -1108,6 +1108,7 @@ server.listen(Number(flag("--port") ?? 0), host, () => {
 
       assert.equal(result.remoteServerKind, "external");
       assert.equal(result.remotePort, externalPort);
+      assert.equal(result.remoteHost, "::1");
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
