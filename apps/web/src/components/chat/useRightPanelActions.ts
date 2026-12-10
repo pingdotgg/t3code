@@ -125,7 +125,12 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     if (!activeThreadRef) return false;
     const { byThreadKey, toggle } = useRightPanelStore.getState();
     const { surfaces } = selectThreadRightPanelState(byThreadKey, activeThreadRef);
-    if (!diffAvailable && !surfaces.some((surface) => surface.kind === "diff")) return false;
+    // Without a Git diff, only a retained tool-call diff still has something to show.
+    const retainsToolCallDiff =
+      surfaces.some((surface) => surface.kind === "diff") &&
+      useDiffPanelStore.getState().byThreadKey[scopedThreadKey(activeThreadRef)]?.kind ===
+        "tool-call";
+    if (!diffAvailable && !diffOpen && !retainsToolCallDiff) return false;
     if (!diffOpen) {
       onDiffPanelOpen?.();
     }
