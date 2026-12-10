@@ -2,6 +2,7 @@ import { vi } from "vite-plus/test";
 import {
   EnvironmentId,
   AuthSourceControlWriteScope,
+  EnvironmentAuthorizationError,
   GitCommandError,
   WS_METHODS,
   type VcsListRefsInput,
@@ -699,6 +700,50 @@ describe("cached VCS refs", () => {
         expect(failure).toBe(gitError);
         expect(yield* Ref.get(calls)).toBe(1);
       }),
+  );
+
+  it.effect("reloads refs on a replacement session after an authorization failure", () =>
+    Effect.gen(function* () {
+      const denied = yield* Deferred.make<void>();
+      const deniedClient = {
+        [WS_METHODS.vcsListRefs]: () =>
+          Deferred.succeed(denied, undefined).pipe(
+            Effect.andThen(
+              Effect.fail(
+                new EnvironmentAuthorizationError({
+                  requiredScope: AuthSourceControlWriteScope,
+                  message: "Access is not granted.",
+                }),
+              ),
+            ),
+          ),
+      } as unknown as WsRpcProtocolClient;
+      const authorizedClient = {
+        [WS_METHODS.vcsListRefs]: () => Effect.succeed(LIVE_REFS),
+      } as unknown as WsRpcProtocolClient;
+      const liveSession = yield* SubscriptionRef.make(Option.some(session(deniedClient)));
+      const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+        target: TARGET,
+        state: yield* SubscriptionRef.make(CONNECTED_CONNECTION_STATE),
+        session: liveSession,
+        prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
+        connect: Effect.void,
+        disconnect: Effect.void,
+        retryNow: Effect.void,
+      } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+
+      const fiber = yield* Stream.unwrap(
+        makeCachedVcsRefsChanges({ cwd: "/repo", limit: 100 }).pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          Effect.provideService(Persistence.EnvironmentCacheStore, cacheWithRefs(Option.none())),
+        ),
+      ).pipe(Stream.runHead, Effect.forkChild);
+
+      yield* Deferred.await(denied);
+      yield* TestClock.adjust("1 second");
+      yield* SubscriptionRef.set(liveSession, Option.some(session(authorizedClient)));
+      expect(Option.getOrThrow(yield* Fiber.join(fiber))).toEqual(LIVE_REFS);
+    }),
   );
 
   it.effect("retries a transient GitCommandError from vcsListRefs", () =>

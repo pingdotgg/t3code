@@ -8,9 +8,12 @@ import {
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
   AuthFilesystemReadScope,
+  GitCommandError,
   type OrchestrationMessageContext,
   resolveEnvironmentMachineKind,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import * as Schema from "effect/Schema";
 import { msg, part, select } from "gt-i18n";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -53,6 +56,7 @@ const HEADING_PROJECT_SLOT = "\uE000";
 // The hero sits a third of the way down the space above the composer, like apps/mobile; measured
 // against it, the composer's own top margin adds a little to the third.
 const HERO_RISE = 0.37;
+const isGitCommandError = Schema.is(GitCommandError);
 
 /** apps/mobile's ComposerInlineControl: a quiet icon-and-label control above the draft. */
 function InlineControl(props: {
@@ -244,6 +248,13 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     const ready = environmentId !== null && readEnvironmentReady(environmentId);
     if (ready && branchesResult._tag === "Initial" && project !== null && !isScratchDraft)
       return m(msg("Still reading the project's branches."));
+    // A failed refs read says nothing about whether this is a repository; never fall back to local.
+    if (ready && branchesResult._tag === "Failure" && project !== null && !isScratchDraft) {
+      const cause = Cause.squash(branchesResult.cause);
+      return isGitCommandError(cause)
+        ? cause.detail
+        : (errorDisplayMessage(cause, mNow) ?? m(msg("Failed to load refs.")));
+    }
     setSubmitting(true);
     const result = await startNewChat({
       draft: effective,

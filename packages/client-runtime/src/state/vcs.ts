@@ -60,12 +60,12 @@ const VCS_REFS_RETRY_SCHEDULE = Schedule.exponential("1 second").pipe(
   ),
 );
 
-// Locks and spawn hiccups clear on their own; these failures need the user to act.
+// Locks and spawn hiccups clear on their own; these failures need the user to repair the checkout.
+// Authorization failures keep retrying so a restored session reloads refs.
 function isPermanentVcsRefsFailure(error: { readonly _tag: string; readonly reason?: unknown }) {
   return (
-    error._tag === "EnvironmentAuthorizationError" ||
-    (error._tag === "GitCommandError" &&
-      (error.reason === "corrupt_repository" || error.reason === "not_a_repository"))
+    error._tag === "GitCommandError" &&
+    (error.reason === "corrupt_repository" || error.reason === "not_a_repository")
   );
 }
 
