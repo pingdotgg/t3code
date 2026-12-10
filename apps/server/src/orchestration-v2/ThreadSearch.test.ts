@@ -478,6 +478,7 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
       const labeled = ThreadId.make("thread:heron-label");
       const addressOnly = ThreadId.make("thread:heron-address");
       const mention = ThreadId.make("thread:heron-mention");
+      const escaped = ThreadId.make("thread:heron-escaped");
       yield* createProject(project);
       yield* Effect.forEach(
         [
@@ -491,6 +492,55 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
             "heron-mention",
             "user",
             String.raw`Fix [\_\_init\_\_.py](pkg/__init__.py), [\_café\_.py](pkg/_caf%C3%A9_.py), [\~\~draft\~\~.md](./notes/~~draft~~.md), [&#91;TODO&#93;.md](notes/%5BTODO%5D.md), and [\&#91;lit\&#93;.md](./notes/%26%2391;lit%26%2393;.md)`,
+          ),
+          thread(escaped, project),
+          message(
+            escaped,
+            "heron-citations",
+            "assistant",
+            String.raw`Updated [posts.\$postId.tsx](<src/routes/posts.$postId.tsx#L12>), [\[\[...slug\]\].tsx](<src/pages/[[...slug]].tsx#L1>), and [a\^b.ts](<./src/a^b.ts#L3>)`,
+          ),
+          message(
+            escaped,
+            "heron-links",
+            "user",
+            String.raw`See [Fix \$50 \| bug](t3-thread://v1/t1) and [a\`b\<c.ts](./src/a%60b%3Cc.ts)`,
+          ),
+          message(
+            escaped,
+            "heron-controls",
+            "user",
+            String.raw`Path [C:\foo\bar](https://win.dev/p), \[kept](https://esc.dev/x), \![bang](https://bang.dev/y), [docs](https://secret.dev/doc) and [\[fix\](retention)](t3-thread://v1/t2)`,
+          ),
+          message(
+            escaped,
+            "heron-badge",
+            "user",
+            String.raw`Open [![\_badge\_](https://img.example/badge-artwork.png)](https://docs.example/releases) now`,
+          ),
+          message(
+            escaped,
+            "heron-nested",
+            "user",
+            String.raw`[\![\_esc\_](https://img.example/escprivate.png)](https://literal.example/outerliteral) and [![see ![\_deep\_](https://img.example/deepaltprivate) now](https://img.example/deepimageprivate)](https://docs.example/deepouterprivate)`,
+          ),
+          message(
+            escaped,
+            "heron-code",
+            "user",
+            "Open [see `[sample](literalneedle)` now](https://example.test/outerneedle).",
+          ),
+          message(
+            escaped,
+            "heron-code-escaped",
+            "user",
+            "See [\\_caption\\_ `[data](escapecode)` here](https://example.test/escapeouter).",
+          ),
+          message(
+            escaped,
+            "heron-code-cr",
+            "user",
+            "See [\\_firstparagraph\\_ `one](https://example.test/firsthidden).\r\rSee [\\_secondparagraph\\_ `two](https://example.test/secondhidden).",
           ),
         ],
         projections.apply,
@@ -516,6 +566,56 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
         );
       }
       assert.deepEqual((yield* search.search({ query: "[lit" })).matches, []);
+      for (const [query, expectedSnippetPart] of [
+        ["posts.$postId.tsx", "posts.$postId.tsx"],
+        ["[[...slug]].tsx", "[[...slug]].tsx"],
+        ["a^b.ts", "a^b.ts"],
+        ["Fix $50 | bug", "Fix $50 | bug"],
+        ["a`b<c.ts", "b<c.ts"],
+        [String.raw`C:\foo\bar`, String.raw`C:\foo\bar`],
+        ["esc.dev", String.raw`\[kept](https://esc.dev/x)`],
+        ["bang", String.raw`\!bang`],
+        ["retention", "[fix](retention)"],
+        ["docs", "docs"],
+        ["_badge_", "Open _badge_ now"],
+        ["_esc_", "_esc_"],
+        ["_deep_", "see _deep_ now"],
+        ["literalneedle", "[sample](literalneedle)"],
+        ["_caption_", "_caption_"],
+        ["escapecode", "[data](escapecode)"],
+        ["_secondparagraph_", "_secondparagraph_"],
+      ] as const) {
+        const hits = (yield* search.search({ query })).matches;
+        assert.deepEqual(
+          hits.map((match) => match.threadId),
+          [escaped],
+          query,
+        );
+        assert.isTrue(
+          hits[0]!.snippet.includes(expectedSnippetPart),
+          `${query}: expected ${hits[0]!.snippet} to include ${expectedSnippetPart}`,
+        );
+      }
+      for (const hidden of [
+        "src/pages",
+        "src/routes",
+        "win.dev",
+        "bang.dev",
+        "secret.dev",
+        "t3-thread",
+        "badge-artwork",
+        "docs.example",
+        "escprivate",
+        "deepaltprivate",
+        "deepimageprivate",
+        "deepouterprivate",
+        "outerneedle",
+        "escapeouter",
+        "firsthidden",
+        "secondhidden",
+      ]) {
+        assert.deepEqual((yield* search.search({ query: hidden })).matches, [], hidden);
+      }
     }),
   );
 });
