@@ -1,0 +1,7 @@
+{
+  "id": "dd784-apps-server-src-observability-rpcinstrumentation-ts",
+  "upstreamPath": "apps/server/src/observability/RpcInstrumentation.ts",
+  "summary": "为新增 Bot Run RPC 登记指标分组。",
+  "reason": "运行列表和手动触发沿用 Bots 的 RPC 指标分组。",
+  "exitCondition": "上游提供等价的 Bot Run 调度与运行历史能力时移除。"
+}

@@ -1,0 +1,7 @@
+{
+  "id": "dd784-packages-client-runtime-src-rpc-client-ts",
+  "upstreamPath": "packages/client-runtime/src/rpc/client.ts",
+  "summary": "在订阅白名单登记 botRuns.subscribe。",
+  "reason": "运行页签需要实时读取 Run 结局。",
+  "exitCondition": "上游提供等价的 Bot Run 调度与运行历史能力时移除。"
+}

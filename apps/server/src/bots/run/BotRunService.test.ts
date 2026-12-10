@@ -17,11 +17,13 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -73,6 +75,8 @@ const fixture = Effect.gen(function* () {
     env: Record<string, string>;
   }> = [];
   const failLaunch = { value: false };
+  const interrupted: ThreadId[] = [];
+  const opened = yield* Queue.unbounded<ThreadId>();
   const folders = Layer.mock(ManagedProjectFolders)({
     namedProjectsRoot: home,
     ensureBotHomeProject: (botId) =>
@@ -131,6 +135,7 @@ const fixture = Effect.gen(function* () {
         } as unknown as OrchestrationV2ThreadProjection;
         const events = yield* Queue.unbounded<OrchestrationV2StoredEvent>();
         threads.set(threadId, { projection, events, error: null, deleted: false });
+        yield* Queue.offer(opened, threadId);
         return { threadId, projection, resumed: false };
       }),
   });
@@ -140,6 +145,14 @@ const fixture = Effect.gen(function* () {
         Layer.mock(Orchestrator.OrchestratorV2)({
           getThreadEventSequence: () => Effect.succeed(0),
           getThreadRecords: (id) => Effect.sync(() => threads.get(id)!.projection),
+          interruptRunFollowingRestart: (command) =>
+            Effect.sync(() => {
+              interrupted.push(command.threadId);
+              const thread = threads.get(command.threadId)!;
+              const run = { ...thread.projection.runs[0]!, status: "interrupted" } as const;
+              thread.projection = { ...thread.projection, runs: [run] };
+              return { run, dispatch: { sequence: 1, storedEvents: [] } };
+            }),
           restartContinuationPending: () => Effect.succeed(false),
           streamStoredEventsFrom: (input) =>
             input?.eventType === "run.updated" && input.threadId !== undefined
@@ -167,19 +180,25 @@ const fixture = Effect.gen(function* () {
       ),
     ),
   );
-  const context = yield* Layer.build(
-    layer.pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          launchLayer,
-          management,
-          folders,
-          Layer.mock(ProviderInstanceRegistry)({ getInstance: () => Effect.undefined }),
-          ServerConfig.layerTest(home, home),
-        ),
+  const services = layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        launchLayer,
+        management,
+        folders,
+        Layer.mock(ProviderInstanceRegistry)({ getInstance: () => Effect.undefined }),
+        ServerConfig.layerTest(home, home),
       ),
     ),
   );
+  const open = Effect.fnUntraced(function* () {
+    const scope = yield* Scope.make();
+    const stop = Scope.close(scope, Exit.void);
+    yield* Effect.addFinalizer(() => stop);
+    const context = yield* Layer.buildWithScope(services, scope);
+    return { context, stop };
+  });
+  const { context, stop } = yield* open();
   const endThread = (
     id: ThreadId,
     status: ThreadManagement.ThreadManagementTerminalRunStatus,
@@ -203,7 +222,20 @@ const fixture = Effect.gen(function* () {
         },
       } as OrchestrationV2StoredEvent);
     });
-  return { home, fs, path, launches, failLaunch, threads, context, endThread };
+  return {
+    home,
+    fs,
+    path,
+    launches,
+    failLaunch,
+    threads,
+    context,
+    endThread,
+    interrupted,
+    opened,
+    open,
+    stop,
+  };
 });
 
 const withFixture = <A, E, R>(
@@ -220,6 +252,154 @@ const terminal = (runs: BotRunService["Service"], id: BotRunId) =>
     Stream.runHead,
     Effect.forkChild({ startImmediately: true }),
   );
+
+const dailySchedule = Effect.fnUntraced(function* () {
+  const registry = yield* BotRegistry;
+  const sql = yield* BotDatabase;
+  const bot = yield* registry.create(
+    {
+      name: "Daily schedule",
+      from: { kind: "manual", prompt: "Check status" },
+      schedules: [{ cron: "0 3 * * *", prompt: "Daily check" }],
+    },
+    { kind: "user" },
+  );
+  const schedule = bot.schedules[0]!;
+  yield* sql`UPDATE bot_schedules SET enabled = 1 WHERE id = ${schedule.id}`;
+  yield* registry.setEnabled(bot.id, true);
+  return { bot, schedule };
+});
+
+const scheduleDay = (day: number, hour: number) =>
+  DateTime.formatIso(
+    DateTime.makeZonedUnsafe(
+      { year: 2026, month: 12, day, hour },
+      {
+        timeZone: DateTime.zoneMakeLocal(),
+        adjustForTimeZone: true,
+      },
+    ),
+  );
+const beforeDue = () => TestClock.setTime(Date.parse(scheduleDay(9, 2)));
+
+it.effect("S7 restores the original 60-minute timeout after a restart at minute 59", () =>
+  withFixture(({ open, stop, interrupted }) =>
+    Effect.gen(function* () {
+      const registry = yield* BotRegistry;
+      const runs = yield* BotRunService;
+      const bot = yield* registry.create(
+        { name: "Timeout", from: { kind: "manual", prompt: "Check status" } },
+        { kind: "user" },
+      );
+      const run = yield* runs.trigger(bot.id, manual);
+      yield* TestClock.adjust("59 minutes");
+      expect((yield* runs.get(run.id)).outcome.status).toBe("running");
+      expect(interrupted).toEqual([]);
+      yield* stop;
+
+      const restarted = yield* open();
+      yield* Effect.gen(function* () {
+        const recovered = yield* BotRunService;
+        expect((yield* recovered.get(run.id)).startedAt).toBe(run.startedAt);
+        yield* TestClock.adjust("59 seconds");
+        expect((yield* recovered.get(run.id)).outcome.status).toBe("running");
+        expect(interrupted).toEqual([]);
+        yield* TestClock.adjust("1 second");
+        expect(yield* recovered.get(run.id)).toMatchObject({
+          endedAt: DateTime.formatIso(
+            DateTime.add(DateTime.makeUnsafe(run.startedAt), { minutes: 60 }),
+          ),
+          outcome: { status: "timed_out" },
+        });
+        expect(interrupted).toEqual([run.threadId]);
+      }).pipe(Effect.provide(restarted.context));
+    }),
+  ),
+);
+
+it.effect("S8 catches up once after downtime, then follows the next cron occurrence", () =>
+  beforeDue().pipe(
+    Effect.andThen(
+      withFixture(({ open, stop, launches, opened, endThread }) =>
+        Effect.gen(function* () {
+          const { bot, schedule } = yield* dailySchedule();
+          yield* TestClock.adjust(0);
+          const sql = yield* BotDatabase;
+          expect(
+            yield* sql`SELECT next_due_at FROM bot_schedules WHERE id = ${schedule.id}`,
+          ).toEqual([{ next_due_at: scheduleDay(9, 3) }]);
+          yield* stop;
+          yield* TestClock.setTime(Date.parse(scheduleDay(9, 5)));
+          const restarted = yield* open();
+          yield* Effect.gen(function* () {
+            const runs = yield* BotRunService;
+            const registry = yield* BotRegistry;
+            yield* Queue.take(opened);
+            const [run] = yield* runs.listForBot(bot.id, page);
+            expect(run).toMatchObject({
+              trigger: { kind: "schedule", dueAt: scheduleDay(9, 3) },
+              startedAt: scheduleDay(9, 5),
+            });
+            expect(launches).toHaveLength(1);
+            expect(yield* registry.list()).toMatchObject([
+              {
+                schedules: [
+                  {
+                    nextDueAt: scheduleDay(10, 3),
+                    lastResult: { status: "running", runId: run!.id },
+                  },
+                ],
+              },
+            ]);
+            const finished = yield* terminal(runs, run!.id);
+            yield* runs.finish(run!.id, "Daily check");
+            yield* endThread(run!.threadId!, "completed");
+            yield* Fiber.join(finished);
+            expect(yield* registry.list()).toMatchObject([
+              {
+                schedules: [{ lastResult: { status: "succeeded" } }],
+              },
+            ]);
+            yield* TestClock.setTime(Date.parse(scheduleDay(10, 3)));
+            yield* Queue.take(opened);
+            expect(launches).toHaveLength(2);
+            expect(yield* runs.listForBot(bot.id, page)).toHaveLength(2);
+          }).pipe(Effect.provide(restarted.context));
+        }),
+      ),
+    ),
+  ),
+);
+
+it.effect("S9 rejects manual triggers and records skipped scheduled triggers while busy", () =>
+  beforeDue().pipe(
+    Effect.andThen(
+      withFixture(({ launches }) =>
+        Effect.gen(function* () {
+          const { bot, schedule } = yield* dailySchedule();
+          const runs = yield* BotRunService;
+          const registry = yield* BotRegistry;
+          const sql = yield* BotDatabase;
+          yield* TestClock.setTime(Date.parse(scheduleDay(9, 2)) + 59 * 60_000);
+          const run = yield* runs.trigger(bot.id, manual);
+          const [busy] = yield* Effect.all(
+            [Effect.flip(runs.trigger(bot.id, manual)), TestClock.adjust("1 minute")],
+            { concurrency: 2 },
+          );
+          expect(busy).toMatchObject({ _tag: "BotBusyError", message: "上一轮仍在运行" });
+          const skipped = { status: "skipped", dueAt: scheduleDay(9, 3), reason: "上一轮仍在运行" };
+          const [row] = yield* sql<{ last_result_json: string }>`
+        SELECT last_result_json FROM bot_schedules WHERE id = ${schedule.id}
+      `;
+          expect(JSON.parse(row!.last_result_json)).toEqual(skipped);
+          expect(yield* registry.list()).toMatchObject([{ schedules: [{ lastResult: skipped }] }]);
+          expect(yield* runs.listForBot(bot.id, page)).toEqual([run]);
+          expect(launches).toHaveLength(1);
+        }),
+      ),
+    ),
+  ),
+);
 
 it.effect(
   "S3/S11/S17/S18 use the launch snapshot, preserve the first finish and reject late writes",

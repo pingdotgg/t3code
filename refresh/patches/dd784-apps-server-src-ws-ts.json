@@ -1,0 +1,7 @@
+{
+  "id": "dd784-apps-server-src-ws-ts",
+  "upstreamPath": "apps/server/src/ws.ts",
+  "summary": "把 Bot Run RPC 接到服务器生命周期内的 BotRunService。",
+  "reason": "WebSocket 客户端共享调度、运行记录与读取结果。",
+  "exitCondition": "上游提供等价的 Bot Run 调度与运行历史能力时移除。"
+}

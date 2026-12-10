@@ -57,6 +57,27 @@ export const botsMessages = {
   // DD-784
   runs: msg("Runs"),
   schedule: msg("Schedule"),
+  runNow: msg("Run now"),
+  runBusy: msg("The previous run is still running."),
+  runFailed: msg("Could not start the Bot run."),
+  loadRunsFailed: msg("Could not load Bot runs."),
+  noRuns: msg("No runs yet"),
+  openRunThread: msg("Open conversation"),
+  runThreadNotStarted: msg("No thread was opened"),
+  runThreadDeleted: msg("Thread deleted"),
+  runStartedAt: msg("Triggered at"),
+  runDuration: msg("Duration"),
+  runOutputs: msg("Outputs"),
+  runStatus: msg("Status"),
+  runThread: msg("Conversation"),
+  runDetails: msg("Details"),
+  runRunning: msg("Running"),
+  runSucceeded: msg("Succeeded"),
+  runSilentFailure: msg("No finish receipt"),
+  runErrored: msg("Failed"),
+  runTimedOut: msg("Timed out"),
+  scheduleLastResult: msg("Last result"),
+  scheduleSkippedBusy: msg("Skipped because the previous run is still running."),
   // DD-785 adds handoff copy to the existing thread UI.
   // DD-786
   activity: msg("Activity log"),
@@ -65,4 +86,12 @@ export const botsMessages = {
   inbox: msg("Inbox"),
   openInbox: msg("Open Inbox"),
   // DD-788 reserves no standalone UI.
+} as const;
+
+export const runStatusMessages = {
+  running: botsMessages.runRunning,
+  succeeded: botsMessages.runSucceeded,
+  silent_failure: botsMessages.runSilentFailure,
+  errored: botsMessages.runErrored,
+  timed_out: botsMessages.runTimedOut,
 } as const;

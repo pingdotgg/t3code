@@ -5,6 +5,8 @@ import { AsyncResult } from "effect/reactivity";
 import { useLocale, useMessages } from "gt-react";
 import { EllipsisIcon } from "lucide-react";
 import { useState } from "react";
+import * as Cause from "effect/Cause";
+import * as Option from "effect/Option";
 
 import {
   AlertDialog,
@@ -29,9 +31,10 @@ import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { useAtomCommand } from "../state/use-atom-command";
 import { BotAvatar } from "./BotAvatar";
 import { BotHome } from "./BotHome";
+import { BotRunList } from "./BotRunList";
 import { BotSettingsForm } from "./BotSettingsForm";
 import { NewBotForm } from "./NewBotForm";
-import { botsMessages } from "./messages";
+import { botsMessages, runStatusMessages } from "./messages";
 import {
   botDialog,
   botEnvironment,
@@ -192,7 +195,11 @@ function BotDetails({
   const canRemove = useAtomValue(botEnvironment.remove.permissionAtom(environmentId));
   const setEnabled = useAtomCommand(botEnvironment.setEnabled, { reportFailure: false });
   const remove = useAtomCommand(botEnvironment.remove, { reportFailure: false });
-  const [tab, setTab] = useState<"schedule" | "settings" | "home">(initialTab ?? "schedule");
+  const canRun = useAtomValue(botEnvironment.runNow.permissionAtom(environmentId));
+  const runNow = useAtomCommand(botEnvironment.runNow, { reportFailure: false });
+  const [tab, setTab] = useState<(typeof tabs)[number][0]>(initialTab ?? "runs");
+  const [runPending, setRunPending] = useState(false);
+  const [runError, setRunError] = useState<"busy" | "failed" | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const conversation = useOpenBotConversation(environmentId);
@@ -228,6 +235,26 @@ function BotDetails({
           }}
         >
           {m(botsMessages.openConversationButton)}
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={!canRun || runPending}
+          onClick={async () => {
+            setRunPending(true);
+            setRunError(null);
+            const result = await runNow({ environmentId, input: { botId: bot.id } });
+            setRunPending(false);
+            setTab("runs");
+            if (result._tag === "Failure") {
+              const failure = Cause.findErrorOption(result.cause);
+              setRunError(
+                Option.isSome(failure) && failure.value._tag === "BotBusyError" ? "busy" : "failed",
+              );
+            }
+          }}
+        >
+          {m(botsMessages.runNow)}
         </Button>
         <label className="flex items-center gap-2 text-sm">
           <Switch
@@ -268,16 +295,20 @@ function BotDetails({
             size="xs"
             variant={id === tab ? "secondary" : "ghost"}
             aria-pressed={id === tab}
-            disabled={id === "runs"}
-            onClick={() => {
-              if (id !== "runs") setTab(id);
-            }}
+            onClick={() => setTab(id)}
           >
             {m(label)}
           </Button>
         ))}
       </div>
-      {tab === "schedule" ? (
+      {runError && (
+        <p role="alert" className="text-sm text-destructive">
+          {m(runError === "busy" ? botsMessages.runBusy : botsMessages.runFailed)}
+        </p>
+      )}
+      {tab === "runs" ? (
+        <BotRunList bot={bot} environmentId={environmentId} />
+      ) : tab === "schedule" ? (
         bot.schedules.length > 0 ? (
           <ul className="divide-y divide-border">
             {bot.schedules.map((schedule) => (
@@ -295,6 +326,14 @@ function BotDetails({
                     </time>
                   </span>
                 )}
+                <span className="text-xs">
+                  {m(botsMessages.scheduleLastResult)} ·{" "}
+                  {schedule.lastResult === null || schedule.lastResult === undefined
+                    ? m(botsMessages.none)
+                    : schedule.lastResult.status === "skipped"
+                      ? m(botsMessages.scheduleSkippedBusy)
+                      : m(runStatusMessages[schedule.lastResult.status])}
+                </span>
               </li>
             ))}
           </ul>

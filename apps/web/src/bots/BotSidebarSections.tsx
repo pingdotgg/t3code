@@ -12,6 +12,8 @@ import {
   useSidebarMobile,
 } from "../components/ui/sidebar";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
+import { useQuietThreadShell } from "../state/entities";
+import { useThreadRouteRef } from "../hooks/useThreadRouteTarget";
 import { BotAvatar } from "./BotAvatar";
 import { isThreadRoutePathname } from "../threadRoutes";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -54,6 +56,7 @@ export function SidebarBotsSection() {
   const environmentId = useAtomValue(primaryEnvironmentIdAtom);
   const conversation = useOpenBotConversation(environmentId);
   const pathname = useLocation({ select: (location) => location.pathname });
+  const currentThread = useQuietThreadShell(useThreadRouteRef());
   const canCreateBot = useAtomValue(canCreateBotAtom);
   const bots = result ? AsyncResult.getOrElse(result, () => []) : [];
   return (
@@ -84,7 +87,10 @@ export function SidebarBotsSection() {
             environmentId && bot.conversationThreadId
               ? scopeThreadRef(environmentId, bot.conversationThreadId)
               : null;
-          const selected = ref !== null && isThreadRoutePathname(pathname, ref);
+          const selected =
+            (ref !== null && isThreadRoutePathname(pathname, ref)) ||
+            (currentThread?.environmentId === environmentId &&
+              currentThread?.projectId === bot.homeProjectId);
           return (
             <SidebarMenuItem key={bot.id} className="flex items-center">
               <SidebarMenuButton

@@ -1,0 +1,7 @@
+{
+  "id": "dd784-packages-contracts-src-rpc-ts",
+  "upstreamPath": "packages/contracts/src/rpc.ts",
+  "summary": "注册 Bot Run RPC 和结果订阅。",
+  "reason": "浏览器用相同的消息合同触发与读取宿主 Run。",
+  "exitCondition": "上游提供等价的 Bot Run 调度与运行历史能力时移除。"
+}

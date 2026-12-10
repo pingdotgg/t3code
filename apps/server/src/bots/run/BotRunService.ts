@@ -6,6 +6,7 @@ import {
   BotRunId,
   BotRunNotFoundError,
   BotRunTrigger,
+  BotScheduleResult,
   CommandId,
   IsoDateTime,
   MessageId,
@@ -31,6 +32,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
+import * as ServerActivation from "../../serverActivation.ts";
 import { ThreadLaunchService } from "../../orchestration-v2/ThreadLaunchService.ts";
 import {
   ThreadManagementService,
@@ -38,17 +40,20 @@ import {
 } from "../../orchestration-v2/ThreadManagementService.ts";
 import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
-import { BotDatabase } from "../BotDatabase.ts";
-import { TemplateLoader, ensureBotHomeProject } from "../contract/services.ts";
+import { BotDatabase, BotScheduleResults } from "../BotDatabase.ts";
+import { BotRegistry, TemplateLoader, ensureBotHomeProject } from "../contract/services.ts";
+import { runBotSchedules } from "../registry/schedules.ts";
 import { registerBotRunThread } from "./botRunEnv.ts";
 
 const FINISH_GRACE_MS = 60_000;
+const RUN_TIMEOUT_MS = 60 * 60_000;
 const triggerCodec = Schema.fromJsonString(BotRunTrigger);
 const versionCodec = Schema.fromJsonString(Schema.NullOr(TemplateVersion));
 const receiptCodec = Schema.fromJsonString(RunStartReceipt);
 const encodeTrigger = Schema.encodeSync(triggerCodec);
 const encodeVersion = Schema.encodeSync(versionCodec);
 const encodeReceipt = Schema.encodeSync(receiptCodec);
+const encodeScheduleResult = Schema.encodeSync(Schema.fromJsonString(BotScheduleResult));
 const decodeTrigger = Schema.decodeSync(triggerCodec);
 const decodeVersion = Schema.decodeSync(versionCodec);
 const decodeReceipt = Schema.decodeSync(receiptCodec);
@@ -109,9 +114,12 @@ function toRun(row: RunRow): BotRun {
 
 const isoTime = (millis: number) =>
   IsoDateTime.make(DateTime.formatIso(DateTime.makeUnsafe(millis)));
+const runMessageId = (id: BotRunId) => MessageId.make(`bot-run:${id}:prompt`);
 
 export const make = Effect.gen(function* () {
   const sql = yield* BotDatabase;
+  const scheduleResults = yield* BotScheduleResults;
+  const registry = yield* BotRegistry;
   const launch = yield* ThreadLaunchService;
   const threads = yield* ThreadManagementService;
   const templates = yield* TemplateLoader;
@@ -164,7 +172,7 @@ export const make = Effect.gen(function* () {
 
   const end = Effect.fn("BotRunService.end")(function* (input: {
     readonly id: BotRunId;
-    readonly status: "succeeded" | "silent_failure" | "errored";
+    readonly status: Exclude<BotRunOutcome["status"], "running">;
     readonly now: number;
     readonly reason?: string;
     readonly clearThread?: boolean;
@@ -175,7 +183,12 @@ export const make = Effect.gen(function* () {
         thread_id = CASE WHEN ${input.clearThread ? 1 : 0} = 1 THEN NULL ELSE thread_id END
       WHERE id = ${input.id} AND status = 'running' RETURNING *
     `.pipe(Effect.orDie);
-    if (row !== undefined) yield* publish(row);
+    if (row !== undefined) {
+      yield* publish(row);
+      if (decodeTrigger(row.trigger_json).kind === "schedule") {
+        yield* sql.afterCommit(PubSub.publish(scheduleResults, undefined));
+      }
+    }
     return row;
   });
 
@@ -198,19 +211,56 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  const awaitFinish = Effect.fn("BotRunService.awaitFinish")(function* (
+    id: BotRunId,
+    deadline: number,
+  ) {
+    yield* Effect.sleep(Duration.millis(Math.max(0, deadline - (yield* Clock.currentTimeMillis))));
+    yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const row = yield* readRow(id);
+          yield* judgeCompleted(row, yield* Clock.currentTimeMillis);
+        }),
+      )
+      .pipe(Effect.orDie);
+  });
+
   const watch = Effect.fn("BotRunService.watch")(
-    function* (id: BotRunId, projectId: ProjectId, threadId: ThreadId, runId: RunId) {
-      const { run } = yield* threads.waitForThread({
-        projectId,
-        threadId,
-        runId,
-        timeoutMs: Number.POSITIVE_INFINITY,
-      });
+    function* (row: RunRow, projectId: ProjectId, threadId: ThreadId, runId: RunId) {
+      const { id } = row;
+      const expiresAt = Date.parse(row.started_at) + RUN_TIMEOUT_MS;
+      const remaining = expiresAt - (yield* Clock.currentTimeMillis);
+      const { run: settled, timedOut } =
+        remaining <= 0
+          ? { run: null, timedOut: true }
+          : yield* threads.waitForThread({ projectId, threadId, runId, timeoutMs: remaining });
+      let run = settled;
+      if (timedOut) {
+        const result = yield* threads.interruptThread({
+          projectId,
+          threadId,
+          runId,
+          commandId: CommandId.make(`bot-run:${id}:timeout`),
+          followRestart: true,
+          reason: "Bot Run reached its 60-minute limit.",
+        });
+        if (result.type !== "already_terminal") {
+          yield* end({ id, status: "timed_out", now: yield* Clock.currentTimeMillis });
+          return;
+        }
+        run = result.run;
+      }
       const now = yield* Clock.currentTimeMillis;
       if (run?.status !== "completed") {
         const shell = yield* threads.getThreadShell(threadId);
         const status = run !== null && isTerminalRunStatus(run.status) ? run.status : "unavailable";
-        yield* end({ id, status: "errored", now, reason: shell?.lastError ?? `Thread: ${status}` });
+        yield* end({
+          id,
+          status: "errored",
+          now,
+          reason: shell?.lastError ?? `Thread: ${status}`,
+        });
         return;
       }
 
@@ -228,25 +278,14 @@ export const make = Effect.gen(function* () {
           }),
         )
         .pipe(Effect.orDie);
-      if (judged?.status !== "running") return;
-      yield* Effect.sleep(
-        Duration.millis(Math.max(0, deadline - (yield* Clock.currentTimeMillis))),
-      );
-      yield* sql
-        .withTransaction(
-          Effect.gen(function* () {
-            const row = yield* readRow(id);
-            yield* judgeCompleted(row, yield* Clock.currentTimeMillis);
-          }),
-        )
-        .pipe(Effect.orDie);
+      if (judged?.status === "running") yield* awaitFinish(id, deadline);
     },
-    (effect, id, _projectId, threadId) =>
+    (effect, row, _projectId, threadId) =>
       effect.pipe(
         Effect.catch((error) =>
           Effect.gen(function* () {
             yield* end({
-              id,
+              id: row.id,
               status: "errored",
               now: yield* Clock.currentTimeMillis,
               reason: error.message,
@@ -261,6 +300,7 @@ export const make = Effect.gen(function* () {
     botId: BotId,
     by: BotRunTrigger,
     input?: string,
+    advance?: { readonly cron: string; readonly nextDueAt: string | null },
   ) {
     const [source] = yield* sql`
       SELECT name, source_json, model_selection_json, credential_refs_json, allowed_topics_json,
@@ -277,13 +317,45 @@ export const make = Effect.gen(function* () {
     const template = loaded?._tag === "Success" ? loaded.success : null;
     const id = BotRunId.make(yield* random.uuidV4().pipe(Effect.orDie));
     const startedAt = yield* Clock.currentTimeMillis;
-    const [reserved] = yield* sql<RunRow>`
+    const reserve = sql<RunRow>`
       INSERT INTO bot_runs (id, bot_id, trigger_json, input, template_version_json, started_at, status)
       SELECT ${id}, id, ${encodeTrigger(by)}, ${input ?? null},
         ${template === null ? null : encodeVersion(template.version)}, ${isoTime(startedAt)}, 'running'
       FROM bots WHERE id = ${botId} AND status <> 'deleted'
       ON CONFLICT (bot_id) WHERE status = 'running' DO NOTHING RETURNING *
-    `.pipe(Effect.orDie);
+    `;
+    const [reserved] =
+      by.kind === "schedule" && advance !== undefined
+        ? yield* sql
+            .withTransaction(
+              Effect.gen(function* () {
+                const [claimed] = yield* sql`
+                  UPDATE bot_schedules SET next_due_at = ${advance.nextDueAt}, last_due_at = ${by.dueAt}
+                  WHERE id = ${by.scheduleId} AND bot_id = ${botId} AND enabled = 1
+                    AND cron = ${advance.cron} AND next_due_at = ${by.dueAt}
+                    AND EXISTS (SELECT 1 FROM bots WHERE id = ${botId} AND status = 'enabled')
+                  RETURNING id
+                `;
+                if (claimed === undefined) return yield* new BotNotFoundError({ botId });
+                const rows = yield* reserve;
+                const lastResult: BotScheduleResult =
+                  rows.length > 0
+                    ? { status: "running", dueAt: by.dueAt, runId: id }
+                    : {
+                        status: "skipped",
+                        dueAt: by.dueAt,
+                        reason: new BotBusyError({ botId }).message,
+                      };
+                yield* sql`
+                  UPDATE bot_schedules SET last_result_json = ${encodeScheduleResult(lastResult)}
+                  WHERE id = ${by.scheduleId}
+                `;
+                yield* sql.afterCommit(PubSub.publish(scheduleResults, undefined));
+                return rows;
+              }),
+            )
+            .pipe(Effect.catchTags({ SqlError: Effect.die }))
+        : yield* reserve.pipe(Effect.orDie);
     if (reserved === undefined) {
       const [bot] =
         yield* sql`SELECT id FROM bots WHERE id = ${botId} AND status <> 'deleted'`.pipe(
@@ -348,7 +420,7 @@ export const make = Effect.gen(function* () {
       `.pipe(Effect.orDie);
       registrations.set(allocated, registerBotRunThread(allocated, id));
 
-      const messageId = MessageId.make(`bot-run:${id}:prompt`);
+      const messageId = runMessageId(id);
       const text = [
         template?.soul,
         template?.prompt ?? bot.manual_prompt,
@@ -378,8 +450,9 @@ export const make = Effect.gen(function* () {
         yield* failLaunch("线程已创建，但未开启首轮运行");
         return;
       }
-      yield* publish(yield* readRow(id).pipe(Effect.orDie));
-      yield* watch(id, home.projectId, allocated, run.id).pipe(
+      const row = yield* readRow(id).pipe(Effect.orDie);
+      yield* publish(row);
+      yield* watch(row, home.projectId, allocated, run.id).pipe(
         Effect.interruptible,
         Effect.forkIn(scope),
       );
@@ -455,6 +528,58 @@ export const make = Effect.gen(function* () {
       Stream.filter((run) => botId === undefined || run.botId === botId),
       Stream.mapEffect((run) => withThreadState([run]).pipe(Effect.map(([record]) => record!))),
     );
+
+  const pending = yield* sql<RunRow>`SELECT * FROM bot_runs WHERE status = 'running'`.pipe(
+    Effect.orDie,
+  );
+  const restoreRuns = Effect.forEach(
+    pending,
+    (row) =>
+      Effect.gen(function* () {
+        if (row.finish_deadline_ms !== null) {
+          if (row.thread_id !== null) {
+            registrations.set(row.thread_id, registerBotRunThread(row.thread_id, row.id));
+          }
+          yield* awaitFinish(row.id, row.finish_deadline_ms).pipe(Effect.forkIn(scope));
+          return;
+        }
+        if (row.thread_id !== null) {
+          const threadId = row.thread_id;
+          const projection = yield* threads
+            .getThreadRecords(threadId, ["runs"])
+            .pipe(
+              Effect.catchTags({ OrchestratorProjectionError: () => Effect.succeed(null) }),
+              Effect.orDie,
+            );
+          const run = projection?.runs.find(
+            ({ userMessageId }) => userMessageId === runMessageId(row.id),
+          );
+          if (projection !== null && run !== undefined) {
+            registrations.set(threadId, registerBotRunThread(threadId, row.id));
+            yield* watch(row, projection.thread.projectId, threadId, run.id).pipe(
+              Effect.forkIn(scope),
+            );
+            return;
+          }
+        }
+        yield* end({
+          id: row.id,
+          status: "errored",
+          now: yield* Clock.currentTimeMillis,
+          reason: "The Bot Run thread was unavailable after restart.",
+        });
+      }),
+    { discard: true },
+  );
+  yield* ServerActivation.forkParked(
+    restoreRuns.pipe(
+      Effect.andThen(
+        runBotSchedules(sql, registry.subscribe(), (botId, by, advance) =>
+          trigger(botId, by, undefined, advance),
+        ),
+      ),
+    ),
+  );
 
   return { trigger, start, finish, get, listForBot, subscribe };
 });

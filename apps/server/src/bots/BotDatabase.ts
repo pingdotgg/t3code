@@ -4,12 +4,17 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
 
 export class BotDatabase extends Context.Service<BotDatabase, SqlClient.SqlClient>()(
   "t3/bots/BotDatabase",
+) {}
+
+export class BotScheduleResults extends Context.Service<BotScheduleResults, PubSub.PubSub<void>>()(
+  "t3/bots/BotDatabase/BotScheduleResults",
 ) {}
 
 const make = Effect.gen(function* () {
@@ -39,9 +44,30 @@ const make = Effect.gen(function* () {
         cron TEXT NOT NULL,
         prompt TEXT NOT NULL,
         enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+        next_due_at TEXT,
         last_due_at TEXT,
         last_result_json TEXT
       )
+    `;
+      const scheduleColumns = yield* sql<{ name: string }>`PRAGMA table_info(bot_schedules)`;
+      if (!scheduleColumns.some(({ name }) => name === "next_due_at")) {
+        yield* sql`ALTER TABLE bot_schedules ADD COLUMN next_due_at TEXT`;
+      }
+      yield* sql`
+      CREATE TRIGGER IF NOT EXISTS bot_schedules_reset_due
+      AFTER UPDATE OF cron, enabled ON bot_schedules
+      WHEN OLD.cron <> NEW.cron OR OLD.enabled <> NEW.enabled
+      BEGIN
+        UPDATE bot_schedules SET next_due_at = NULL WHERE id = NEW.id;
+      END
+    `;
+      yield* sql`
+      CREATE TRIGGER IF NOT EXISTS bots_reset_schedule_due
+      AFTER UPDATE OF status ON bots
+      WHEN OLD.status <> NEW.status
+      BEGIN
+        UPDATE bot_schedules SET next_due_at = NULL WHERE bot_id = NEW.id;
+      END
     `;
       yield* sql`
       CREATE TABLE IF NOT EXISTS bot_runs (
@@ -130,8 +156,11 @@ export const layerFromHome = (baseDir: string) =>
       const path = yield* Path.Path;
       const fs = yield* FileSystem.FileSystem;
       yield* fs.makeDirectory(baseDir, { recursive: true });
-      return Layer.effect(BotDatabase, make).pipe(
-        Layer.provide(NodeSqliteClient.layer({ filename: path.join(baseDir, "bots.sqlite") })),
+      return Layer.merge(
+        Layer.effect(BotDatabase, make).pipe(
+          Layer.provide(NodeSqliteClient.layer({ filename: path.join(baseDir, "bots.sqlite") })),
+        ),
+        Layer.effect(BotScheduleResults, PubSub.sliding<void>(1)),
       );
     }),
   );

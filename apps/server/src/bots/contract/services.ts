@@ -168,8 +168,6 @@ export const botConversationsLayer = Layer.effect(BotConversations, Conversation
   Layer.provide(BotDatabase.layer),
 );
 
-// DD-784 uses BotRunService for Schedule outcomes and recovery.
-
 // DD-785
 export class BotThreadGuard extends Context.Service<
   BotThreadGuard,
@@ -238,12 +236,14 @@ export const botManagementLayer = botRegistryLayer.pipe(
   Layer.provide(BotDatabase.layer),
 );
 
+export const botRunLayer = Layer.effect(BotRunService, Runs.make).pipe(
+  Layer.provide(Layer.merge(botManagementLayer, BotDatabase.layer)),
+);
+
 export const layer = Layer.mergeAll(
   botManagementLayer,
   topicBusLayer,
-  Layer.effect(BotRunService, Runs.make).pipe(
-    Layer.provide(Layer.merge(templateLoaderLayer, BotDatabase.layer)),
-  ),
+  botRunLayer,
   botConversationsLayer,
   Layer.succeed(BotThreadGuard, {
     actingBot: notImplemented,

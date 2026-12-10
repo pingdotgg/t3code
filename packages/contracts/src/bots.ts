@@ -66,11 +66,22 @@ export const BotAvatar = Schema.Struct({
 export type BotAvatar = typeof BotAvatar.Type;
 
 const ScheduleDefinition = Schema.Struct({ cron: Schema.String, prompt: Schema.String });
+export const BotScheduleResult = Schema.Union([
+  Schema.Struct({
+    status: Schema.Literals(["running", "succeeded", "silent_failure", "errored", "timed_out"]),
+    dueAt: IsoDateTime,
+    runId: BotRunId,
+  }),
+  Schema.Struct({ status: Schema.Literal("skipped"), dueAt: IsoDateTime, reason: Schema.String }),
+]);
+export type BotScheduleResult = typeof BotScheduleResult.Type;
+
 export const BotSchedule = Schema.Struct({
   ...ScheduleDefinition.fields,
   id: ScheduleId,
   enabled: Schema.Boolean,
   nextDueAt: Schema.optionalKey(Schema.NullOr(IsoDateTime)),
+  lastResult: Schema.optionalKey(Schema.NullOr(BotScheduleResult)),
 });
 export type BotSchedule = typeof BotSchedule.Type;
 

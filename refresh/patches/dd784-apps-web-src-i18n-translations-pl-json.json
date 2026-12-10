@@ -1,0 +1,7 @@
+{
+  "id": "dd784-apps-web-src-i18n-translations-pl-json",
+  "upstreamPath": "apps/web/src/i18n/translations/pl.json",
+  "summary": "添加 Bot 运行页签与调度结果文案。",
+  "reason": "立即运行、运行记录及调度结果沿用 Web 的本地化入口。",
+  "exitCondition": "上游提供等价的 Bot Run 调度与运行历史能力时移除。"
+}

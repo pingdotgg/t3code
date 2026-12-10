@@ -50,6 +50,14 @@ export function createBotEnvironmentAtoms<R, E>(
     onSuccess: ({ environmentId }, registry) =>
       Effect.sync(() => registry.refresh(templates({ environmentId, input: {} }))),
   });
+  const runs = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+    label: "environment-data:bots:runs",
+    tag: WS_METHODS.botRunsSubscribe,
+  });
+  const runNow = createEnvironmentRpcCommand(runtime, {
+    label: "bots:run-now",
+    tag: WS_METHODS.botRunsTrigger,
+  });
   return {
     list,
     templates,
@@ -60,5 +68,7 @@ export function createBotEnvironmentAtoms<R, E>(
     remove,
     importTemplate,
     openConversation,
+    runs,
+    runNow,
   };
 }

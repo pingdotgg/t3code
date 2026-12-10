@@ -4,10 +4,13 @@ import {
   botManagementLayer,
   BotRegistry,
   TemplateLoader,
+  botRunLayer,
+  BotRunService,
 } from "./bots/contract/services.ts";
 import {
   AgentToolsListError,
   BotManagementWsRpcs,
+  BotRunWsRpcs,
   isBuiltInBotTemplateId,
   GitCommandError,
   OrchestrationDispatchCommandError,
@@ -1207,9 +1210,11 @@ type SplitWsRpc = Extract<
 >;
 const isSplitWsRpc = (rpc: ServerWsRpc): rpc is SplitWsRpc =>
   SPLIT_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
-type BotManagementRpcTag = (typeof BotManagementWsRpcs)[number]["_tag"];
+type BotManagementRpcTag = (typeof BotManagementWsRpcs | typeof BotRunWsRpcs)[number]["_tag"];
 type BotManagementRpc = Extract<ServerWsRpc, { readonly _tag: BotManagementRpcTag }>;
-const botManagementTags = new Set<string>(BotManagementWsRpcs.map((rpc) => rpc._tag));
+const botManagementTags = new Set<string>(
+  [...BotManagementWsRpcs, ...BotRunWsRpcs].map((rpc) => rpc._tag),
+);
 const isBotManagementRpc = (rpc: ServerWsRpc): rpc is BotManagementRpc =>
   botManagementTags.has(rpc._tag);
 const isOtherWsRpc = (
@@ -1225,17 +1230,23 @@ const CoreServerWsRpcGroup = RpcGroup.make(
 const SplitWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isSplitWsRpc));
 const OtherWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isOtherWsRpc));
 const BotManagementWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isBotManagementRpc));
-const botWsLayer = Layer.merge(botManagementLayer, botConversationsLayer);
+const botWsLayer = Layer.mergeAll(botManagementLayer, botConversationsLayer, botRunLayer);
 
 const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
   Effect.gen(function* () {
     const bots = yield* BotRegistry;
     const templates = yield* TemplateLoader;
     const conversations = yield* BotConversations;
+    const runs = yield* BotRunService;
     return {
       [WS_METHODS.botsList]: () => bots.list(),
       [WS_METHODS.botsSubscribe]: () =>
         Stream.merge(bots.subscribe(), conversations.changes.pipe(Stream.mapEffect(bots.list))),
+      [WS_METHODS.botRunsSubscribe]: ({ botId, page }) =>
+        Stream.merge(
+          runs.subscribe(botId).pipe(Stream.map(() => undefined)),
+          Stream.succeed(undefined),
+        ).pipe(Stream.mapEffect(() => runs.listForBot(botId, page))),
       [WS_METHODS.botsCreate]: (input) => bots.create(input, { kind: "user" }),
       [WS_METHODS.botsUpdate]: ({ botId, patch }) => bots.update(botId, patch),
       [WS_METHODS.botsSetEnabled]: ({ botId, enabled }) => bots.setEnabled(botId, enabled),
@@ -1256,6 +1267,10 @@ const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
       [WS_METHODS.botTemplatesImport]: ({ dir }) => templates.importDir(dir),
       [WS_METHODS.botsOpenConversation]: ({ botId }) => conversations.open(botId),
       [WS_METHODS.botsListThreads]: ({ botId }) => conversations.listForBot(botId),
+      [WS_METHODS.botRunsTrigger]: ({ botId }) =>
+        runs.trigger(botId, { kind: "manual", by: "user" }),
+      [WS_METHODS.botRunsGet]: ({ runId }) => runs.get(runId),
+      [WS_METHODS.botRunsList]: ({ botId, page }) => runs.listForBot(botId, page),
     };
   }),
 );
@@ -2049,7 +2064,7 @@ export const layerWsRpc = (
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
   reportProfiles: ServerBrowser.ProfileReporter,
   settingsClient: ServerSettings.SettingsClient,
-  botServices?: Context.Context<BotRegistry | TemplateLoader | BotConversations>,
+  botServices?: Context.Context<BotRegistry | TemplateLoader | BotConversations | BotRunService>,
 ) =>
   Layer.effectContext(
     Effect.gen(function* () {
@@ -4782,6 +4797,7 @@ export const layer = Layer.unwrap(
     const botServices = Context.make(BotRegistry, yield* BotRegistry).pipe(
       Context.add(TemplateLoader, yield* TemplateLoader),
       Context.add(BotConversations, yield* BotConversations),
+      Context.add(BotRunService, yield* BotRunService),
     );
     return HttpRouter.add(
       "GET",

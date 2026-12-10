@@ -28,7 +28,7 @@ import * as Stream from "effect/Stream";
 
 import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
-import { BotDatabase } from "../BotDatabase.ts";
+import { BotDatabase, BotScheduleResults } from "../BotDatabase.ts";
 import { parseCredentialRef } from "../credentials/parseCredentialRef.ts";
 import { nextBotDueAt, parseBotCron } from "./schedules.ts";
 
@@ -98,6 +98,7 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
   readonly load: (templateId: string) => Effect.Effect<LoadedTemplate, TemplateError>;
 }) {
   const sql = yield* BotDatabase;
+  const scheduleResults = yield* BotScheduleResults;
   const folders = yield* ManagedProjectFolders;
   const providers = yield* ProviderInstanceRegistry;
   const random = yield* SecureRandom.SecureRandom;
@@ -107,7 +108,14 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
     sql<BotRow>`
     SELECT bots.*, (
       SELECT json_group_array(json_object(
-        'id', id, 'cron', cron, 'prompt', prompt, 'enabled', json(iif(enabled, 'true', 'false'))
+        'id', id, 'cron', cron, 'prompt', prompt, 'enabled', json(iif(enabled, 'true', 'false')),
+        'lastResult', json(CASE
+          WHEN json_extract(last_result_json, '$.runId') IS NULL THEN last_result_json
+          ELSE json_set(last_result_json, '$.status', COALESCE(
+            (SELECT status FROM bot_runs WHERE id = json_extract(last_result_json, '$.runId')),
+            'running'
+          ))
+        END)
       ) ORDER BY rowid)
       FROM bot_schedules WHERE bot_id = bots.id
     ) AS schedules
@@ -299,14 +307,17 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
 
   const subscribe = () =>
     Stream.unwrap(
-      PubSub.subscribe(changes).pipe(
-        Effect.map((subscription) =>
-          Stream.concat(
-            Stream.fromEffect(list()),
-            Stream.fromEffectRepeat(PubSub.take(subscription).pipe(Effect.andThen(list))),
-          ),
-        ),
-      ),
+      Effect.gen(function* () {
+        const subscription = yield* PubSub.subscribe(changes);
+        const results = yield* PubSub.subscribe(scheduleResults);
+        return Stream.concat(
+          Stream.fromEffect(list()),
+          Stream.merge(
+            Stream.fromSubscription(subscription),
+            Stream.fromSubscription(results),
+          ).pipe(Stream.mapEffect(list)),
+        );
+      }),
     );
 
   return { list, create, update, setEnabled, remove, subscribe };

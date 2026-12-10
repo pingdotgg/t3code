@@ -1,0 +1,7 @@
+{
+  "id": "dd784-apps-server-src-auth-rpcauthorization-ts",
+  "upstreamPath": "apps/server/src/auth/RpcAuthorization.ts",
+  "summary": "保护 Bot Run RPC 的读写权限。",
+  "reason": "立即运行需要 operate 授权，查看记录需要 read 授权。",
+  "exitCondition": "上游提供等价的 Bot Run 调度与运行历史能力时移除。"
+}

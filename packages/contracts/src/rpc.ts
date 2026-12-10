@@ -12,6 +12,11 @@ import {
   CreateBotInput,
   TemplateError,
   TemplateManifest,
+  BotBusyError,
+  BotRun,
+  BotRunId,
+  BotRunNotFoundError,
+  BotRunPage,
 } from "./bots.ts";
 import {
   OrchestrationV2SearchThreadError,
@@ -534,6 +539,7 @@ import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
 export const BOT_WS_METHODS = {
   botsList: "bots.list",
   botsSubscribe: "bots.subscribe",
+  botRunsSubscribe: "botRuns.subscribe",
   botsCreate: "bots.create",
   botsUpdate: "bots.update",
   botsSetEnabled: "bots.setEnabled",
@@ -544,7 +550,6 @@ export const BOT_WS_METHODS = {
   botRunsTrigger: "botRuns.trigger",
   botRunsGet: "botRuns.get",
   botRunsList: "botRuns.list",
-  botRunsSubscribe: "botRuns.subscribe",
   botSchedulesSetEnabled: "botSchedules.setEnabled",
   botsOpenConversation: "bots.openConversation",
   botsListThreads: "bots.listThreads",
@@ -2788,6 +2793,30 @@ export const BotManagementWsRpcs = [
   }),
 ] as const;
 
+export const BotRunWsRpcs = [
+  Rpc.make(WS_METHODS.botRunsTrigger, {
+    payload: Schema.Struct({ botId: BotId }),
+    success: BotRun,
+    error: Schema.Union([BotBusyError, BotNotFoundError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.botRunsGet, {
+    payload: Schema.Struct({ runId: BotRunId }),
+    success: BotRun,
+    error: Schema.Union([BotRunNotFoundError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.botRunsList, {
+    payload: Schema.Struct({ botId: BotId, page: BotRunPage }),
+    success: Schema.Array(BotRun),
+    error: EnvironmentAuthorizationError,
+  }),
+  Rpc.make(WS_METHODS.botRunsSubscribe, {
+    payload: Schema.Struct({ botId: BotId, page: BotRunPage }),
+    success: Schema.Array(BotRun),
+    error: EnvironmentAuthorizationError,
+    stream: true,
+  }),
+] as const;
+
 export const WsRpcGroup = RpcGroup.make(
   ...BotManagementWsRpcs,
   WsIssuesListRpc,
@@ -3064,4 +3093,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribeThreadRpc,
   WsOrchestrationV2SubscribeCommandOutputRpc,
   WsOrchestrationV2SubscribePromptSuggestionRpc,
-).middleware(RpcScopeAuthorization);
+)
+  .middleware(RpcScopeAuthorization)
+  .merge(RpcGroup.make(...BotRunWsRpcs).middleware(RpcScopeAuthorization));
