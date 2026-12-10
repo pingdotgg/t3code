@@ -113,6 +113,7 @@ import { ComposerCommandPopover } from "./ComposerCommandPopover";
 import { ComposerPopoverAnchor } from "./ComposerPopoverAnchor";
 import { ComposerQueuedEditAttachments } from "./ComposerQueuedEdit";
 import { useComposerCommandMenu } from "./use-composer-command-menu";
+import { useComposerSessionPrewarm } from "./useComposerSessionPrewarm";
 import type { ComposerEnvironmentCandidate } from "@t3tools/client-runtime/composerThreadItems";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import {
@@ -558,6 +559,17 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   };
 
   const onEditorFocusChange = props.onEditorFocusChange;
+  const { onTypingChange: onSessionPrewarmTypingChange, cancel: cancelSessionPrewarm } =
+    useComposerSessionPrewarm({
+      environmentId: props.environmentId,
+      threadId: props.isDraft ? null : props.selectedThread.id,
+      latestRunId: props.selectedThread.latestRun?.runId ?? null,
+      eligible:
+        props.canOperateThread &&
+        props.isDraft !== true &&
+        !props.activeThreadBusy &&
+        !isSubmissionLocked,
+    });
   const handleFocus = () => {
     setIsFocused(true);
     settingsSheetPresentation.onEditorFocusChange(true);
@@ -571,6 +583,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   };
   const handleSend = async (followUp?: ActiveTurnComposerAction) => {
     if (isSubmissionLocked || sendBlockedReason !== null) return;
+    cancelSessionPrewarm();
     // Sending now would leave a still-converting pasted image out of the turn, so wait for it.
     if (nativeImageSubmit.deferSend(followUp)) return;
     if (pendingPastedTextAttachmentCountRef.current > 0) return;
@@ -931,7 +944,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   selection={composerMenu.selection}
                   onChangeText={(text) => {
                     perfProbe?.key();
-                    if (!isSubmissionLocked) props.onChangeDraftMessage(text);
+                    if (!isSubmissionLocked) {
+                      onSessionPrewarmTypingChange(text);
+                      props.onChangeDraftMessage(text);
+                    }
                   }}
                   onSelectionChange={composerMenu.onSelectionChange}
                   onPasteImages={(uris) => {

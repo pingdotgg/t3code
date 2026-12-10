@@ -1,5 +1,8 @@
 import { isOrchestrationV2WorkActive, type OrchestrationV2Subagent } from "@t3tools/contracts";
 
+/** Default idle timeout before ProviderSessionManager releases a resumable provider session. */
+export const PROVIDER_SESSION_DEFAULT_IDLE_TIMEOUT_MS = 2 * 60 * 1_000;
+
 export function deriveSubagentElapsedMs(
   agent: {
     readonly status: OrchestrationV2Subagent["status"];

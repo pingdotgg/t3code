@@ -575,7 +575,54 @@ const loadSecondaryConnectionRegistration = Effect.fn(
 
 // The bridge has no topology event. Cache registrations until bearer credentials near expiry.
 const PLATFORM_POLL_INTERVAL = "3 seconds";
+const DESKTOP_BOOTSTRAP_POLL_INTERVAL = "250 millis";
+const DESKTOP_BOOTSTRAP_POLL_WINDOW_MS = 15_000;
 const SECONDARY_BEARER_REFRESH_SKEW_MS = 5_000;
+
+export type PlatformPollState =
+  | { readonly phase: "initial"; readonly bootstrapDeadlineEpochMs: number | null }
+  | { readonly phase: "desktop-bootstrap"; readonly deadlineEpochMs: number }
+  | { readonly phase: "steady" };
+
+export function initialPlatformPollState(input: {
+  readonly isDesktop: boolean;
+  readonly nowEpochMs: number;
+}): PlatformPollState {
+  return {
+    phase: "initial",
+    bootstrapDeadlineEpochMs: input.isDesktop
+      ? input.nowEpochMs + DESKTOP_BOOTSTRAP_POLL_WINDOW_MS
+      : null,
+  };
+}
+
+export function nextPlatformPollState(input: {
+  readonly state: PlatformPollState;
+  readonly hasPrimaryRegistration: boolean;
+  readonly nowEpochMs: number;
+}): PlatformPollState {
+  if (input.hasPrimaryRegistration || input.state.phase === "steady") {
+    return { phase: "steady" };
+  }
+  const deadlineEpochMs =
+    input.state.phase === "initial"
+      ? input.state.bootstrapDeadlineEpochMs
+      : input.state.deadlineEpochMs;
+  if (deadlineEpochMs === null || input.nowEpochMs >= deadlineEpochMs) {
+    return { phase: "steady" };
+  }
+  return input.state.phase === "desktop-bootstrap"
+    ? input.state
+    : { phase: "desktop-bootstrap", deadlineEpochMs };
+}
+
+export function platformPollDelay(
+  state: Exclude<PlatformPollState, { readonly phase: "initial" }>,
+): typeof DESKTOP_BOOTSTRAP_POLL_INTERVAL | typeof PLATFORM_POLL_INTERVAL {
+  return state.phase === "desktop-bootstrap"
+    ? DESKTOP_BOOTSTRAP_POLL_INTERVAL
+    : PLATFORM_POLL_INTERVAL;
+}
 
 function secondaryBearerExpiresAtEpochMs(
   issuedAtEpochMs: number,
@@ -865,9 +912,25 @@ const layerPlatformConnectionSource = Layer.effect(
       return registrations as ReadonlyArray<PlatformConnectionRegistration>;
     }).pipe(Effect.provide(FetchHttpClient.layer));
 
+    const initialPollState = initialPlatformPollState({
+      isDesktop: window.desktopBridge !== undefined,
+      nowEpochMs: yield* Clock.currentTimeMillis,
+    });
+
     return PlatformConnectionSource.PlatformConnectionSource.of({
-      registrations: Stream.tick(PLATFORM_POLL_INTERVAL).pipe(
-        Stream.mapEffect(() => buildPlatformRegistrations),
+      registrations: Stream.unfold(initialPollState, (pollState) =>
+        Effect.gen(function* () {
+          if (pollState.phase !== "initial") {
+            yield* Effect.sleep(platformPollDelay(pollState));
+          }
+          const next = yield* buildPlatformRegistrations;
+          const nextState = nextPlatformPollState({
+            state: pollState,
+            hasPrimaryRegistration: (yield* Ref.get(cacheRef)).has(PRIMARY_LOCAL_ENVIRONMENT_ID),
+            nowEpochMs: yield* Clock.currentTimeMillis,
+          });
+          return [next, nextState] as const;
+        }),
       ),
     });
   }),

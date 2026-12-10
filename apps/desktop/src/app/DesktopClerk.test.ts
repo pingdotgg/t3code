@@ -45,6 +45,7 @@ import * as DesktopClerk from "./DesktopClerk.ts";
 import * as DesktopWebLinks from "./DesktopWebLinks.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopPreReadyFileSystem from "./DesktopPreReadyFileSystem.ts";
+import * as DesktopWindow from "../window/DesktopWindow.ts";
 
 const ignoreWebLinks = DesktopWebLinks.DesktopWebLinks.of({
   receive: () => Effect.void,
@@ -477,6 +478,44 @@ it.effect("hands web and app links to the renderer and leaves other links alone"
           setRendererReady: () => Effect.void,
         }),
       ),
+    );
+  }),
+);
+
+it.effect("activates desktop window on a second-instance launch with no app link", () =>
+  Effect.gen(function* () {
+    storageMock.mockReturnValue(storageAdapter);
+    createClerkBridgeMock.mockReturnValue({ cleanup: vi.fn(), isPrimaryInstance: true });
+    const listeners = new Map<string, (...args: unknown[]) => void>();
+    const electronApp = {
+      whenReady: Effect.void,
+      on: (name: string, listener: (...args: unknown[]) => void) =>
+        Effect.sync(() => {
+          listeners.set(name, listener);
+        }),
+    } as unknown as ElectronApp.ElectronApp["Service"];
+    let activateCount = 0;
+
+    yield* Effect.gen(function* () {
+      const clerk = yield* DesktopClerk.DesktopClerk;
+      yield* clerk.configure;
+      listeners.get("second-instance")?.({}, ["t3code"]);
+      yield* Effect.yieldNow;
+      assert.strictEqual(activateCount, 1);
+    }).pipe(
+      Effect.provide(layerDesktopClerk(true, [], "linux", undefined, undefined, listeners)),
+      Effect.provideService(HostProcess.Arguments, ["t3code"]),
+      Effect.provideService(ElectronApp.ElectronApp, electronApp),
+      Effect.provideService(
+        ElectronWindow.ElectronWindow,
+        {} as ElectronWindow.ElectronWindow["Service"],
+      ),
+      Effect.provideService(DesktopWindow.DesktopWindow, {
+        activate: Effect.sync(() => {
+          activateCount += 1;
+        }),
+      } as unknown as DesktopWindow.DesktopWindow["Service"]),
+      Effect.provideService(DesktopWebLinks.DesktopWebLinks, ignoreWebLinks),
     );
   }),
 );

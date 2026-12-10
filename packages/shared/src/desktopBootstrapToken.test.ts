@@ -7,7 +7,9 @@ import * as Effect from "effect/Effect";
 
 import {
   DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS,
+  currentDesktopActiveRunsToken,
   currentDesktopBootstrapToken,
+  isValidDesktopActiveRunsToken,
   isValidDesktopBootstrapToken,
 } from "./desktopBootstrapToken.ts";
 
@@ -48,6 +50,18 @@ describe("desktop bootstrap token", () => {
 
       expect(yield* isValidDesktopBootstrapToken(SECRET, token, WINDOW)).toBe(false);
       expect(yield* isValidDesktopBootstrapToken(SECRET, "short", WINDOW)).toBe(false);
+    }).pipe(Effect.provide(PlatformNodeCrypto.layerMac)),
+  );
+
+  it.effect("separates active-runs probe tokens from bootstrap tokens", () =>
+    Effect.gen(function* () {
+      const activeRunsToken = yield* currentDesktopActiveRunsToken(SECRET, WINDOW);
+      const bootstrapToken = yield* currentDesktopBootstrapToken(SECRET, WINDOW);
+
+      expect(activeRunsToken).not.toBe(bootstrapToken);
+      expect(yield* isValidDesktopActiveRunsToken(SECRET, activeRunsToken, WINDOW)).toBe(true);
+      expect(yield* isValidDesktopActiveRunsToken(SECRET, bootstrapToken, WINDOW)).toBe(false);
+      expect(yield* isValidDesktopBootstrapToken(SECRET, activeRunsToken, WINDOW)).toBe(false);
     }).pipe(Effect.provide(PlatformNodeCrypto.layerMac)),
   );
 });

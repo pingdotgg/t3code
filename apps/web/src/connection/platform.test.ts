@@ -17,8 +17,11 @@ import {
 import {
   canRetainCachedPlatformRegistrationAfterRefreshFailure,
   canReuseCachedPlatformRegistration,
+  initialPlatformPollState,
   isRejectedSecondaryBootstrap,
+  nextPlatformPollState,
   nextRejectedSecondaryBootstrap,
+  platformPollDelay,
   prepareDesktopSshEnvironment,
   provisionDesktopSshEnvironment,
   secondaryRegistrationsToRetainAfterTopologyRead,
@@ -412,5 +415,63 @@ describe("desktop-local bearer cache across token changes", () => {
       canRetainCachedPlatformRegistrationAfterRefreshFailure(cached, "http://a|ws://a", 16_000),
     ).toBe(true);
     expect(canReuseCachedPlatformRegistration(cached, "http://b|ws://b", 10_000)).toBe(false);
+  });
+});
+
+describe("desktop primary bootstrap poll window", () => {
+  it("polls rapidly only during the bounded desktop startup window and falls back to steady polling", () => {
+    const start = initialPlatformPollState({ isDesktop: true, nowEpochMs: 1_000 });
+    const bootstrapping = nextPlatformPollState({
+      state: start,
+      hasPrimaryRegistration: false,
+      nowEpochMs: 1_100,
+    });
+    expect(bootstrapping).toEqual({ phase: "desktop-bootstrap", deadlineEpochMs: 16_000 });
+    if (bootstrapping.phase !== "initial") {
+      expect(platformPollDelay(bootstrapping)).toBe("250 millis");
+    }
+
+    const stillBootstrapping = nextPlatformPollState({
+      state: bootstrapping,
+      hasPrimaryRegistration: false,
+      nowEpochMs: 15_999,
+    });
+    expect(stillBootstrapping).toBe(bootstrapping);
+
+    const expired = nextPlatformPollState({
+      state: stillBootstrapping,
+      hasPrimaryRegistration: false,
+      nowEpochMs: 16_000,
+    });
+    expect(expired).toEqual({ phase: "steady" });
+    if (expired.phase !== "initial") {
+      expect(platformPollDelay(expired)).toBe("3 seconds");
+    }
+
+    const afterPrimary = nextPlatformPollState({
+      state: bootstrapping,
+      hasPrimaryRegistration: true,
+      nowEpochMs: 2_000,
+    });
+    expect(afterPrimary).toEqual({ phase: "steady" });
+
+    // Once steady, losing the primary later does not re-enter the startup fast-poll window.
+    expect(
+      nextPlatformPollState({
+        state: afterPrimary,
+        hasPrimaryRegistration: false,
+        nowEpochMs: 2_500,
+      }),
+    ).toEqual({ phase: "steady" });
+
+    // Non-desktop hosts start directly in steady polling after the initial build.
+    const webInitial = initialPlatformPollState({ isDesktop: false, nowEpochMs: 1_000 });
+    expect(
+      nextPlatformPollState({
+        state: webInitial,
+        hasPrimaryRegistration: false,
+        nowEpochMs: 1_000,
+      }),
+    ).toEqual({ phase: "steady" });
   });
 });
