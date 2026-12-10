@@ -307,5 +307,20 @@ describe("groupIssues", () => {
       [],
     );
     expect(workspaces!.more).toEqual([environmentId, "env-2"]);
+
+    // The same rows say nothing of the next page when the first environment has none: another
+    // account's "Assigned to me" can carry on past them.
+    const [exhausted] = groupIssues(
+      holdIssuePages(
+        [
+          [environmentId, answer({ ...page, nextCursors: {} })],
+          ["env-2" as EnvironmentId, page],
+        ],
+        new Map(),
+      ),
+      "",
+      [],
+    );
+    expect(exhausted!.more).toEqual(["env-2"]);
   });
 });

@@ -248,7 +248,7 @@ export function groupIssues(
       more: EnvironmentId[];
     }
   >();
-  const listed = new Set<string>();
+  const listed = new Map<string, EnvironmentId>();
   const reported = new Map<string, EnvironmentId>();
   const needle = query.toLowerCase();
   for (const [environmentId, page] of held) {
@@ -259,7 +259,7 @@ export function groupIssues(
       if (!group.tracker.configured && tracker.configured) group.tracker = tracker;
     }
     const kept = new Set<string>();
-    const duplicated = new Set<string>();
+    const duplicated = new Map<string, Set<EnvironmentId>>();
     for (const entry of page.entries) {
       const key = issueTrackerKey(entry);
       const group = byTracker.get(key);
@@ -273,20 +273,24 @@ export function groupIssues(
       )
         continue;
       // Environments holding the same repository answer the same issue; the first one keeps it.
-      if (listed.has(entry.url)) {
-        duplicated.add(key);
+      const listedBy = listed.get(entry.url);
+      if (listedBy !== undefined) {
+        duplicated.set(key, (duplicated.get(key) ?? new Set()).add(listedBy));
         continue;
       }
-      listed.add(entry.url);
+      listed.set(entry.url, environmentId);
       kept.add(key);
       group.rows.push({ ...entry, environmentId });
     }
     for (const tracker of page.answer.trackers) {
       const key = issueTrackerKey(tracker);
-      // Its next page would only repeat rows another environment lists, as all of these did.
-      if (duplicated.has(key) && !kept.has(key)) continue;
+      const group = byTracker.get(key)!;
+      // Every row here repeats one an environment that still carries on lists, so its button
+      // suffices; once that one has no next page, this one offers its own again.
+      if (!kept.has(key) && [...(duplicated.get(key) ?? [])].some((e) => group.more.includes(e)))
+        continue;
       if (Object.keys(page.nextCursors).some((c) => c.startsWith(`${tracker.host} `)))
-        byTracker.get(key)!.more.push(environmentId);
+        group.more.push(environmentId);
     }
     for (const error of page.errors) {
       const project = projects.find(
