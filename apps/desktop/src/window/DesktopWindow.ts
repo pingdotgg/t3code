@@ -900,7 +900,18 @@ export const make = Effect.gen(function* () {
       popout.webContents.setZoomLevel(window.webContents.getZoomLevel());
       if (environment.platform === "darwin") {
         syncMacosWindowButtons(popout);
-        popout.on("leave-full-screen", () => syncMacosWindowButtons(popout));
+        // The page that draws the pop-out runs in this window, so it hears the pop-out's state here.
+        popout.on("enter-full-screen", () => {
+          if (!window.isDestroyed()) {
+            window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, true, frameName);
+          }
+        });
+        popout.on("leave-full-screen", () => {
+          syncMacosWindowButtons(popout);
+          if (!window.isDestroyed()) {
+            window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, false, frameName);
+          }
+        });
       }
       popout.webContents.setWindowOpenHandler(openWebLink);
       // A focused pop-out must not let the quit shortcut skip its confirmation.

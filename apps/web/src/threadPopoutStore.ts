@@ -1,5 +1,6 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { AssistantCitation, ScopedThreadRef } from "@t3tools/contracts";
+import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { create } from "zustand";
 
 import { isElectron } from "./env";
@@ -193,6 +194,21 @@ function mirrorDocumentStyles(child: Document): () => void {
 }
 
 /**
+ * Marks the pop-out's body while macOS draws its window buttons over the page, which it does
+ * except in full screen. A new pop-out is never full screen. The root's attributes are this
+ * page's, which `mirrorDocumentStyles` copies over.
+ */
+function trackWindowButtons(child: Document, name: string): () => void {
+  if (!isMacPlatform(navigator.platform)) return () => {};
+  child.body.toggleAttribute("data-popout-window-buttons", true);
+  const onChange = window.desktopBridge?.onWindowFullscreenStateChange;
+  if (typeof onChange !== "function") return () => {};
+  return onChange((fullscreen) => {
+    child.body.toggleAttribute("data-popout-window-buttons", !fullscreen);
+  }, name);
+}
+
+/**
  * A node made by another window's document is not an instance of this page's `Element`, which
  * breaks `instanceof` checks across the app and its libraries. React, and libraries that portal
  * into a node of their own, make nodes with the document they draw in. The pop-out's document
@@ -265,7 +281,12 @@ export async function openThreadPopout(threadRef: ScopedThreadRef): Promise<bool
     const child = window.open("about:blank", name, "popup");
     if (child === null) return false;
     makeNodesWithThisDocument(child.document);
-    const stopMirroringStyles = mirrorDocumentStyles(child.document);
+    const stopMirroringDocument = mirrorDocumentStyles(child.document);
+    const stopTrackingWindowButtons = trackWindowButtons(child.document, name);
+    const stopMirroringStyles = () => {
+      stopMirroringDocument();
+      stopTrackingWindowButtons();
+    };
     pending = { window: child, stopMirroringStyles };
     // A window closed while it gets ready never reports its styles as loaded.
     const closed = new Promise<"closed">((resolve) => {

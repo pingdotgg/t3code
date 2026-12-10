@@ -916,10 +916,6 @@ export default function ChatView(props: ChatViewProps) {
     return () => view.removeEventListener("dragend", clearWorkspaceFileDrag);
   }, [isWorkspaceFileDragActive, view]);
   const prefersPlanSidebarSheet = useRightPanelSheetLayout();
-  // macOS draws its window buttons over the page, except in a full-screen window.
-  const windowFullscreen = useMediaQuery("(display-mode: fullscreen)");
-  const popoutClearsWindowButtons =
-    poppedOut && isMacPlatform(navigator.platform) && !windowFullscreen;
   const isMobileViewport = useMediaQuery("max-sm");
   // Focusing the composer without a tap raises the on-screen keyboard on touch devices.
   const isCoarsePointer = useMediaQuery({ pointer: "coarse" });
@@ -3989,7 +3985,6 @@ export default function ChatView(props: ChatViewProps) {
     <div
       ref={setWorkspaceLayoutElement}
       className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background"
-      data-popout-window-buttons={popoutClearsWindowButtons ? "" : undefined}
     >
       {embedded ? null : (
         <DeviceSetupDialogHost threadKey={activeThreadKey} threadRef={activeThreadRef} />
